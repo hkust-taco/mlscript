@@ -168,7 +168,7 @@ private object LitCases:
     case (S(acc), Case.Lit(litVal) -> b) => S((litVal -> b) :: acc)
     case _ => N
 
-private case class MatchChain(scrut: Value.SimpleRef, cases: List[MatchType], dflt: Opt[Block], rest: Block)
+private case class MatchChain(scrut: Value.Ref, cases: List[MatchType], dflt: Opt[Block], rest: Block)
 
 // Helper that determines whether a default branch is empty
 private def isEmptyDflt(dflt: Opt[Block]) = dflt match
@@ -180,13 +180,13 @@ private def isEmptyDflt(dflt: Opt[Block]) = dflt match
 @tailrec
 private def findMatchChainRec(
   b: Block,
-  scrutRef: Value.SimpleRef,
+  scrutRef: Value.Ref,
   acc: List[MatchType]
 )(using postCondAnalysis: PostCondAnalysis): MatchChain =
   object TailAssign:
     def unapply(b: Block) =
       if b.isAbortive then N
-      else postCondAnalysis.analyze(b).varsMap.get(scrutRef.sym) match
+      else postCondAnalysis.analyze(b).varsMap.get(scrutRef.symbol) match
         case S(value) => S(value)
         case N => N
   
@@ -262,7 +262,7 @@ private def findMatchChainRec(
     case S(_: MatchType.MAbortive) | N => join // OK
     case S(_) => fail
 
-private case class SwitchLike(scrut: Value.SimpleRef, cases: List[SwitchCase], dflt: Opt[Block], rest: Block)
+private case class SwitchLike(scrut: Value.Ref, cases: List[SwitchCase], dflt: Opt[Block], rest: Block)
 
 // Converts a match chain to a switch.
 private def matchChainToSwitch(m: MatchChain): SwitchLike =
@@ -293,7 +293,8 @@ object SpecializedSwitch:
     case _ => assign.rest
   
   def unapply(b: Block)(using PostCondAnalysis) = b match
-    case m @ Match(scrut = r @ Value.SimpleRef(l)) =>
+    // * A `MemberRef` (e.g., a top-level `val`) is never assigned, so it can only head non-fallthrough chains.
+    case m @ Match(scrut = r: Value.Ref) =>
       val chain = findMatchChainRec(m, r, Nil)
       val SwitchLike(scrut, cases, dflt, rest) = matchChainToSwitch(chain)
       if cases.size < 2 then N

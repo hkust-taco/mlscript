@@ -323,3 +323,18 @@ f(0, 0)
 f(1, 0)
 //│ = "x = 1"
 
+// A top-level `val` scrutinee is a `MemberRef`
+:sjs
+:expect "b"
+val x = 2
+if x is
+  1 then "a"
+  2 then "b"
+  3 then "c"
+  else "d"
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let x; x = 2; switch (x) { case 1: return "a"; case 2: return "b"; case 3: return "c"; } return "d"
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = "b"
+//│ x = 2
+
