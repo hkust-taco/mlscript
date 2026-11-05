@@ -799,7 +799,7 @@ fun handled() =
 //│ };
 //│ define Handler$h$ as class Handler$h$⁰ extends RscEffect¹ {
 //│   method op⁰ = fun op¹(x: rsc C²): ? {
-//│     let suspendRes: ?, Handler$h$op$here: ?;
+//│     let suspendRes: ?, Handler$h$op$here: Function⁰;
 //│     set Handler$h$op$here = Handler$h$op$⁰(x);
 //│     return runtime⁰.mkEffect﹖(Handler$h$⁰.this, Handler$h$op$here)
 //│   }
@@ -810,14 +810,14 @@ fun handled() =
 //│   return h.op﹖(tmp)
 //│ };
 //│ define handled⁰ as fun handled¹(): ? {
-//│   let h: ?, tmp: ?, handleBlock$$here: ?, pc: Int⁰;
+//│   let h: ?, tmp: ?, handleBlock$$here: Function⁰, pc: Int⁰;
 //│   match runtime⁰.resumePc﹖
 //│     -1 =>
 //│       set pc = 0;
 //│       end
 //│     else
 //│       let saveOffset: Int⁰;
-//│       set pc = runtime⁰.resumePc﹖;
+//│       set pc = (runtime⁰.resumePc﹖ as! Int⁰);
 //│       set runtime⁰.resumePc﹖ = -1;
 //│       end
 //│   loop main:
@@ -831,7 +831,8 @@ fun handled() =
 //│             null =>
 //│               break brk0
 //│             else
-//│               return runtime⁰.unwind﹖(handled¹, 1, null, null, null, 1, 0, 0)
+//│               do runtime⁰.unwind﹖(handled¹, 1, null, null, null, 1, 0, 0);
+//│               return undefined
 //│           end
 //│         set pc = 1;
 //│         end
@@ -875,7 +876,7 @@ fun handledRsc() =
 //│ };
 //│ define Handler$h$ as class Handler$h$¹ extends RscEffect¹ {
 //│   method op² = fun op³(x: ?): ? {
-//│     let suspendRes: ?, Handler$h$op$here: ?;
+//│     let suspendRes: ?, Handler$h$op$here: Function⁰;
 //│     set Handler$h$op$here = Handler$h$op$¹(x);
 //│     return runtime⁰.mkEffect﹖(Handler$h$¹.this, Handler$h$op$here)
 //│   }
@@ -891,7 +892,7 @@ fun handledRsc() =
 //│       end
 //│     else
 //│       let saveOffset: Int⁰;
-//│       set pc = runtime⁰.resumePc﹖;
+//│       set pc = (runtime⁰.resumePc﹖ as! Int⁰);
 //│       set runtime⁰.resumePc﹖ = -1;
 //│       end
 //│   loop main:
@@ -904,7 +905,8 @@ fun handledRsc() =
 //│             null =>
 //│               break brk0
 //│             else
-//│               return runtime⁰.unwind﹖(handledRsc¹, 1, null, null, null, 1, 0, 0)
+//│               do runtime⁰.unwind﹖(handledRsc¹, 1, null, null, null, 1, 0, 0);
+//│               return undefined
 //│           end
 //│         set pc = 1;
 //│         end

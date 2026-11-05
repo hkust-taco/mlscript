@@ -10,10 +10,11 @@ fun nonsense(xs) = if xs is
 //│ let nonsense;
 //│ nonsense = function nonsense(xs) {
 //│   if (runtime.Tuple.isArrayLike(xs) && xs.length >= 0) {
-//│     let xs1, tmp;
+//│     let xs1, inlinedVal, tmp;
 //│     xs1 = xs /* as! Unknown */;
 //│     tmp = xs1.length - 0;
-//│     return runtime.safeCall(xs1.slice(0, tmp)) /* as! Unknown */
+//│     inlinedVal = runtime.safeCall(xs1.slice(0, tmp)) /* as! Unknown */;
+//│     return inlinedVal /* as!! Array */
 //│   }
 //│   throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ };
@@ -68,17 +69,18 @@ fun nested_tuple_patterns(xs) = if xs is
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let nested_tuple_patterns;
 //│ nested_tuple_patterns = function nested_tuple_patterns(xs) {
-//│   let lastElement1$, element0$, element1$, element0$1, tmp6, tmp7;
+//│   let lastElement1$, middleElements, element0$, element1$, element0$1, tmp6, tmp7;
 //│   if (runtime.Tuple.isArrayLike(xs) && xs.length >= 2) {
 //│     let xs1, inlinedVal, tmp8;
 //│     element0$ = runtime.Tuple.get(xs /* as! Unknown */, 0);
 //│     xs1 = xs /* as! Unknown */;
 //│     tmp8 = xs1.length - 1;
 //│     inlinedVal = runtime.safeCall(xs1.slice(1, tmp8)) /* as! Unknown */;
+//│     middleElements = inlinedVal /* as!! Array */;
 //│     lastElement1$ = runtime.Tuple.get(xs /* as! Unknown */, -1);
-//│     if (runtime.Tuple.isArrayLike(inlinedVal) && inlinedVal.length === 2) {
-//│       element0$1 = runtime.Tuple.get(inlinedVal, 0);
-//│       element1$ = runtime.Tuple.get(inlinedVal, 1);
+//│     if (runtime.Tuple.isArrayLike(middleElements) && middleElements.length === 2) {
+//│       element0$1 = runtime.Tuple.get(middleElements, 0);
+//│       element1$ = runtime.Tuple.get(middleElements, 1);
 //│       tmp6 = element0$ + element0$1;
 //│       tmp7 = tmp6 + element1$;
 //│       return tmp7 + lastElement1$

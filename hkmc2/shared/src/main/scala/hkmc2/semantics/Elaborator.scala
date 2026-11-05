@@ -744,6 +744,9 @@ object Elaborator:
     def initRuntimeSymbolsFromFile(file: io.Path, prelude: Ctx)(using TL, Raise, CompilerCtx): Unit =
       if cachedRuntimeSymbols.isEmpty then
         cachedRuntimeSymbols = S(RuntimeSymbols.fromBlock(CompilerCtx.get.getElaboratedBlock(file, prelude).term))
+    /** Whether the runtime's symbols are available. The Prelude and the runtime itself are
+      * elaborated and erased before they are. */
+    def runtimeSymbolsInitialized: Bool = cachedRuntimeSymbols.isDefined
     private def runtimeSymbols: RuntimeSymbols =
       cachedRuntimeSymbols.getOrElse:
         lastWords("Runtime symbols have not been initialized from Runtime.mls.")
@@ -1737,6 +1740,10 @@ extends Importer:
       // * so parentheses are transparent, and `x |> (_ + 1)` means `x |> (y => y + 1)`.
       if lang.newUnderscoreAndApplicationSyntax then subterm(e, interp)
       else term(e, interp)
+    // Empty braces in term or type position denote a record. Statement bodies
+    // use `block` directly and still produce Unit; its expression spelling is `()`.
+    case Block(Nil) =>
+      withTypeBinders(Term.Rcd(mut = false, Nil)).withLocOf(tree)
     case b: Block =>
       ctx.nestLocal("‹block›").givenIn:
         block(b, hasResult = true, resultInterp = interp)._1 match
