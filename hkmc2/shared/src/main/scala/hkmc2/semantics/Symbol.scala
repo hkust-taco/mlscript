@@ -10,7 +10,7 @@ import hkmc2.utils.*
 
 import Elaborator.State
 import Tree.Ident
-import hkmc2.codegen.{ErasedType, ErasedResult, ErasedCallableSignature, ErasedFuncSignature, ErasedGetterSignature, ErasedValueType, HasDelayedErasedType}
+import hkmc2.codegen.{ErasedType, ErasedResult, ErasedCallableSignature, ErasedFuncSignature, ErasedGetterSignature, ErasedParamList, ErasedValueType, HasDelayedErasedType}
 import hkmc2.utils.SymbolSubst
 import sourcecode.{FileName, Line}
 
@@ -347,7 +347,7 @@ final class BuiltinSymbol(val nme: Str, val arity: BuiltinSymbol.Arity, val isPu
       case "!" | "==" | "!=" | "===" | "!==" | "<" | "<=" | ">" | ">=" => S(ErasedType.Bool)
       case "typeof" => S(ErasedType.Str)
       case _ => N
-    ErasedFuncSignature.Signature(List(List.fill(count)(N)), ErasedResult.Direct(ret))
+    ErasedFuncSignature.Signature(ErasedParamList(List.fill(count)(N), N) :: Nil, ErasedResult.Direct(ret))
   
   // * A basic approximation of builtin operator types
   lazy val signature : semantics.flow.Producer =
@@ -525,12 +525,19 @@ class TermSymbol(val k: TermDefKind, val owner: Opt[InnerSymbol], val id: Tree.I
       (isLetOrParamBinding || visibility.exists(_ is Visibility.Private))
   
   /** The erased type of what a reference to this term evaluates to in the current IR (see [[irErasure]]).
+    * Reading a getter produces its call result.
     *
     * A definition with an [[erasedSignature]] evaluates to a closure the compiler builds, i.e. a first-class
-    * `Function`. The signature describes calls to the definition, not the type of that closure.
+    * `Function`. The signature describes calls to the definition.
     */
   def erasedType: Opt[ErasedValueType] = TermSymbol.referenceType(irErasure)
   def sourceErasedType(using codegen.Erasure): Opt[ErasedValueType] = TermSymbol.referenceType(sourceErasure)
+
+  /** The erased type of a bare IR path referring to this term. A getter path only identifies the callee
+    * of a read, so its enclosing nullary `Call` supplies the value type.
+    */
+  def bareReferenceType: Opt[ErasedValueType] =
+    TermSymbol.referenceType(irErasure.filterNot(_.isInstanceOf[ErasedGetterSignature]))
   
   /** The erased signature of a `fun` definition with parameter lists in the current IR, or `N` if it has none. */
   def erasedSignature: Opt[ErasedFuncSignature] = TermSymbol.funcSignature(irErasure)
@@ -894,6 +901,24 @@ class PatternSymbol(val id: Tree.Ident, val params: Opt[Tree.Tup], val body: Tre
   /** The fixed-point machine compiled from this definition, memoized across
     * `@compile` match sites (see `ups.FixedPointCompiler`). */
   var fixedPointMachine: Opt[ups.FixedPointCompiler.Machine] = N
+
+  /** A method that lowering generates for the definition of this pattern (see `ups.SplitCompiler.compilePattern`).
+    * It takes the pattern objects that the pattern parameters of the definition stand for, followed by the
+    * value to match, and returns a match result.
+    *
+    * A match against this pattern calls the method, in the compilation unit of the definition and in those
+    * that import it. The symbols of the method therefore exist as soon as the pattern has a symbol: `member` is
+    * the member under which the class of the pattern defines the method, and `term` is the definition symbol
+    * that a match selects. Erasure assigns the signature of `term` when it erases the definition of the pattern.
+    */
+  final class Method(name: Str):
+    val member: BlockMemberSymbol = BlockMemberSymbol(name, Nil)
+    val term: TermSymbol = TermSymbol(syntax.Fun, S(PatternSymbol.this), Tree.Ident(name))
+    member.tsym = S(term)
+  /** The method that matches a whole value against this pattern. */
+  val unapply: Method = Method("unapply")
+  /** The method that matches a prefix of a string against this pattern. */
+  val unapplyStringPrefix: Method = Method("unapplyStringPrefix")
 
   override def subst(using sub: SymbolSubst): PatternSymbol = sub.mapPatSym(this)
 

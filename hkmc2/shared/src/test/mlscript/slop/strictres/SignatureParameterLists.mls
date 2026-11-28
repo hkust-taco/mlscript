@@ -164,7 +164,7 @@ parenthesizedValue(1)
 :siret
 fun scaled: Int -> Int = x => x * 2
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define scaled⁰ as fun scaled¹(x: Int⁰): Int⁰ { return *⁰(x, 2) }; end
+//│ define scaled⁰ as fun scaled¹(x: Int⁰): Int⁰ { return *⁰‹(?, ?) => ?›(x, 2) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // So can the implementation of a separate signature, including after its written lists.
@@ -238,7 +238,7 @@ fun earlyResult(x)(y) =
 //│   @private
 //│   define lambda as fun lambda⁰(y: Int⁰): Unknown {
 //│     let scrut: Bool⁰;
-//│     set scrut = >⁰(y, 0);
+//│     set scrut = >⁰‹(?, ?) => Bool⁰›(y, 0);
 //│     match scrut
 //│       true =>
 //│         return "early"
@@ -282,7 +282,7 @@ fun declared(x)(y): Num =
 //│   @private
 //│   define lambda as fun lambda¹(y: Int⁰): Num⁰ {
 //│     let scrut: Bool⁰;
-//│     set scrut = >⁰(y, 0);
+//│     set scrut = >⁰‹(?, ?) => Bool⁰›(y, 0);
 //│     match scrut
 //│       true =>
 //│         return x
@@ -417,6 +417,21 @@ fun computed: Int -> Int =
 //│ ╟── The signature is declared here
 //│ ║  l.+1: 	fun computed: Int -> Int =
 //│ ║        	              ^^^^^^^^^^
+//│ ╙── The body can write the missing lists as an immediate function literal. Parenthesize the result type to return a function value.
+
+// A call to a rejected method must not try to apply its declared list to the getter implementation.
+:e
+class MissingList with
+  fun add: Int -> Int =
+    let offset = 1
+    value => value + offset
+fun invokeRejected(receiver: MissingList) = receiver.add(41)
+//│ ╔══[COMPILATION ERROR] Implementation of 'add' must preserve the number of parameter lists
+//│ ║  l.+2: 	  fun add: Int -> Int =
+//│ ║        	  ^^^^^^^^^^^^^^^^^^^
+//│ ╟── The signature is declared here
+//│ ║  l.+2: 	  fun add: Int -> Int =
+//│ ║        	           ^^^^^^^^^^
 //│ ╙── The body can write the missing lists as an immediate function literal. Parenthesize the result type to return a function value.
 
 :e

@@ -69,7 +69,7 @@ fun continueFromNestedFunctionWithEffects() =
 continueFromNestedFunctionWithEffects()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let loop, handleBlock$, NonLocalLabelEffectbreak, NonLocalLabelEffectcontinue, NonLocalLabelEffect, Capture$scope0, handleBlock$$, NonLocalLabelEffectbreak$, tmp;
-//│ do runtime⁰.resetEffects﹖();
+//│ do runtime⁰.resetEffects⁰();
 //│ define NonLocalLabelEffectcontinue as fun NonLocalLabelEffectcontinue⁰(resume) {
 //│   return runtime⁰.Continue⁰
 //│ };
@@ -81,38 +81,41 @@ continueFromNestedFunctionWithEffects()
 //│   return value
 //│ };
 //│ define loop as fun loop⁰(scope0$cap, nonLocalHandler$root) {
-//│   let scrut, tmp1, pc;
-//│   match runtime⁰.resumePc﹖
+//│   let scrut, tmp1, tmp2, tmp3, tmp4, pc;
+//│   match runtime⁰.resumePc⁰
 //│     -1 =>
 //│       set pc = 0;
 //│       end
 //│     else
 //│       let saveOffset;
-//│       set pc = (runtime⁰.resumePc﹖ as! Int⁰);
-//│       set runtime⁰.resumePc﹖ = -1;
+//│       set pc = runtime⁰.resumePc⁰;
+//│       set runtime⁰.resumePc⁰ = -1;
 //│       end
 //│   loop main:
 //│     match pc
 //│       2 =>
-//│         do runtime⁰.resumeValue﹖;
+//│         do runtime⁰.resumeValue⁰;
 //│         set pc = 1;
 //│         end
 //│     match pc
 //│       1 =>
-//│         set tmp1 = +⁰(scope0$cap.i$0⁰, 1);
-//│         set scope0$cap.i$0⁰ = tmp1;
+//│         set tmp3 = scope0$cap.i$0⁰;
+//│         set tmp4 = +⁰(tmp3, 1);
+//│         set scope0$cap.i$0⁰ = tmp4;
 //│         return nonLocalHandler$root.continue﹖()
 //│       0 =>
-//│         set scrut = >=⁰(scope0$cap.i$0⁰, 3);
+//│         set tmp1 = scope0$cap.i$0⁰;
+//│         set scrut = >=⁰(tmp1, 3);
 //│         match scrut
 //│           true =>
-//│             set runtime⁰.resumeValue﹖ = nonLocalHandler$root.break﹖(scope0$cap.i$0⁰);
-//│             match runtime⁰.curEffect﹖
+//│             set tmp2 = scope0$cap.i$0⁰;
+//│             set runtime⁰.resumeValue⁰ = nonLocalHandler$root.break﹖(tmp2);
+//│             match runtime⁰.curEffect⁰
 //│               null =>
 //│                 set pc = 2;
 //│                 continue main
 //│               else
-//│                 do runtime⁰.unwind﹖(loop⁰, 2, "NonLocalLabelControlFlow.mls:65:24", null, null, 1, 2, scope0$cap, nonLocalHandler$root, 0);
+//│                 do runtime⁰.unwind⁰(loop⁰, 2, "NonLocalLabelControlFlow.mls:65:24", null, null, 1, 2, scope0$cap, nonLocalHandler$root, 0);
 //│                 return undefined
 //│             end
 //│           else
@@ -132,11 +135,11 @@ continueFromNestedFunctionWithEffects()
 //│   method break⁰ = fun break¹(value) {
 //│     let suspendRes, NonLocalLabelEffectbreak$here;
 //│     set NonLocalLabelEffectbreak$here = NonLocalLabelEffectbreak$⁰(value);
-//│     return runtime⁰.mkEffect﹖(NonLocalLabelEffect⁰.this, NonLocalLabelEffectbreak$here)
+//│     return runtime⁰.mkEffect⁰(NonLocalLabelEffect⁰.this, NonLocalLabelEffectbreak$here)
 //│   }
 //│   method continue⁰ = fun continue¹() {
 //│     let suspendRes;
-//│     return runtime⁰.mkEffect﹖(NonLocalLabelEffect⁰.this, NonLocalLabelEffectcontinue⁰)
+//│     return runtime⁰.mkEffect⁰(NonLocalLabelEffect⁰.this, NonLocalLabelEffectcontinue⁰)
 //│   }
 //│ };
 //│ define handleBlock$ as fun handleBlock$⁰(scope0$cap, nonLocalHandler$root) {
@@ -151,16 +154,16 @@ continueFromNestedFunctionWithEffects()
 //│ };
 //│ define continueFromNestedFunctionWithEffects⁰ as fun continueFromNestedFunctionWithEffects¹() {
 //│   let i, root$result, nonLocalHandler$root, labelBodyResult, labelContinueDispatch, tmp1, scope0$cap, handleBlock$$here, pc;
-//│   match runtime⁰.resumePc﹖
+//│   match runtime⁰.resumePc⁰
 //│     -1 =>
 //│       set pc = 0;
 //│       end
 //│     else
 //│       let saveOffset;
-//│       set pc = (runtime⁰.resumePc﹖ as! Int⁰);
-//│       set saveOffset = (runtime⁰.resumeIdx﹖ as! Int⁰);
-//│       set scope0$cap = (runtime⁰.resumeArr﹖.saveOffset as! Capture$scope0¹);
-//│       set runtime⁰.resumePc﹖ = -1;
+//│       set pc = runtime⁰.resumePc⁰;
+//│       set saveOffset = (runtime⁰.resumeIdx⁰ as! Int⁰);
+//│       set scope0$cap = (runtime⁰.resumeArr⁰.saveOffset as! Capture$scope0¹);
+//│       set runtime⁰.resumePc⁰ = -1;
 //│       end
 //│   loop main:
 //│     match pc
@@ -174,19 +177,19 @@ continueFromNestedFunctionWithEffects()
 //│         block brk1:
 //│           set nonLocalHandler$root = new mut NonLocalLabelEffect⁰();
 //│           set handleBlock$$here = handleBlock$$⁰(scope0$cap, nonLocalHandler$root);
-//│           set runtime⁰.resumeValue﹖ = runtime⁰.enterHandleBlock﹖(nonLocalHandler$root, handleBlock$$here);
-//│           match runtime⁰.curEffect﹖
+//│           set runtime⁰.resumeValue⁰ = runtime⁰.enterHandleBlock⁰(nonLocalHandler$root, handleBlock$$here);
+//│           match runtime⁰.curEffect⁰
 //│             null =>
 //│               break brk1
 //│             else
-//│               do runtime⁰.unwind﹖(continueFromNestedFunctionWithEffects¹, 3, null, null, null, 1, 0, 1, scope0$cap);
+//│               do runtime⁰.unwind⁰(continueFromNestedFunctionWithEffects¹, 3, null, null, null, 1, 0, 1, scope0$cap);
 //│               return undefined
 //│           end
 //│         set pc = 3;
 //│         end
 //│     match pc
 //│       3 =>
-//│         set tmp1 = runtime⁰.resumeValue﹖;
+//│         set tmp1 = runtime⁰.resumeValue⁰;
 //│         set labelBodyResult = tmp1;
 //│         set labelContinueDispatch = ===⁰(labelBodyResult, runtime⁰.Continue﹖);
 //│         match labelContinueDispatch
@@ -206,11 +209,11 @@ continueFromNestedFunctionWithEffects()
 //│   end
 //│ };
 //│ set tmp = continueFromNestedFunctionWithEffects¹();
-//│ match runtime⁰.curEffect﹖
+//│ match runtime⁰.curEffect⁰
 //│   null =>
 //│     return tmp
 //│   else
-//│     set tmp = runtime⁰.topLevelEffect﹖(false);
+//│     set tmp = runtime⁰.topLevelEffect⁰(false);
 //│     return tmp
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

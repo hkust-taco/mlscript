@@ -4,6 +4,8 @@ package ucs
 
 import hkmc2.utils.*, shorthands.*
 import syntax.Tree, Tree.*, Elaborator.{Ctx, State, ctx}
+import hkmc2.codegen.{ErasedCallee, ErasedFuncSignature, ErasedParamList, ErasedResult, ErasedType, ErasedValueType,
+  LoweredParamList}
 
 /** Build matcher terms after resolution. Nominal references carry their known
   * targets; accesses to generated records and pattern protocols use structural
@@ -29,6 +31,13 @@ trait TermSynthesizer(using State):
     sel.resolvedTargets = target :: Nil
     sel.resolvedMembers = member :: Nil
     sel
+  /** The selection of the generated method `method` of a pattern definition on `p`, a reference to that
+    * pattern. A call of the selection takes the signature that erasure assigned to the method. */
+  protected final def sel(p: Term, method: PatternSymbol#Method): Term.NewSel =
+    val sel = new Term.NewSel(p, Ident(method.member.nme), N)(FlowSymbol.synthSel(method.member.nme))
+    sel.resolvedTargets = method.term :: Nil
+    sel.resolvedMembers = method.member :: Nil
+    sel
   protected final def int(i: Int) = Term.Lit(IntLit(BigInt(i)))
   protected final def str(s: Str) = Term.Lit(StrLit(s))
   protected final def `null` = Term.Lit(UnitLit(true))
@@ -39,6 +48,34 @@ trait TermSynthesizer(using State):
   protected final def app(l: Term, r: Term, label: Str): Term.App = app(l, r, FlowSymbol(label))
   protected final def app(l: Term, r: Term, s: FlowSymbol): Term.App =
     Term.App(l, r)(App(Dummy, Dummy), N, s)
+  
+  /** An application of `l` to `r` like `app`, of a function whose calls follow `signature`.
+    *
+    * Erasure assigns the possible callees of the applications of the source program (see [[ErasedCallee]]). It
+    * does not visit the applications that these compilers synthesize after it has run. Such an application
+    * calls a function that its compiler generates, or a method of the pattern protocol, so the compiler
+    * supplies the signature itself. Lowering uses it when the callee publishes no signature of its own.
+    */
+  protected final def call(l: Term, r: Term, label: Str, signature: ErasedFuncSignature): Term.App =
+    val application = app(l, r, label)
+    application.calleeSlot.callee = ErasedCallee.Known(signature)
+    application
+  
+  /** The signature of a function that these compilers generate with the parameter list `params` and a body
+    * that returns values of `result`, as they tell `Term.erasedLambda`. `N` stands for a result without a known
+    * representation. */
+  protected final def generatedSignature(params: ParamList, result: Opt[ErasedValueType]): ErasedFuncSignature =
+    ErasedFuncSignature.Signature(LoweredParamList.erasedLayout(params) :: Nil, ErasedResult.Direct(result))
+  
+  /** The signature of a function that takes the value to match and returns values of `result`: a matcher
+    * function that these compilers generate, or a method of the pattern protocol applied to a pattern object
+    * of unknown definition. */
+  protected final def matcherSignature(result: Opt[ErasedValueType]): ErasedFuncSignature =
+    ErasedFuncSignature.Signature(ErasedParamList(S(ErasedType.Unknown) :: Nil, N) :: Nil, ErasedResult.Direct(result))
+  
+  /** A parameter that receives the value to match, which can be any value: a reference of unknown class. */
+  protected final def inputSymbol(name: Str): VarSymbol =
+    VarSymbol(Ident(name), erasedType = S(ErasedType.Unknown), mut = false)
   protected final def `new`(cls: Term, args: Ls[Term], label: Str): Term.New = 
     Term.New(cls, args, N)(FlowSymbol.neww(), N)
   protected final def rcd(fields: RcdField*): Term.Rcd = Term.Rcd(false, fields.toList)
@@ -134,8 +171,9 @@ trait TermSynthesizer(using State):
       localPatternSymbol: LocalVarSymbol,
       inner: => Split,
   )(fallback: Split): Split =
-    val call = app(localPatternSymbol.safeRef, tup(fld(scrut)), s"result of ${localPatternSymbol.nme}")
-    tempLet("matchSuccess", call): resultSymbol =>
+    val result = call(localPatternSymbol.safeRef, tup(fld(scrut)), s"result of ${localPatternSymbol.nme}",
+      matcherSignature(S(ErasedType.MatchResult)))
+    tempLet("matchSuccess", result): resultSymbol =>
       Branch(resultSymbol.safeRef, matchSuccessPattern(N), inner) ~: fallback
   
   protected final def makeTupleBranch(
