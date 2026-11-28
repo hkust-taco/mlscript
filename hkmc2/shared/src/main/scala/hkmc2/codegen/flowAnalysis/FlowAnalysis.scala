@@ -312,6 +312,10 @@ class ProdFun(
   val effect: EffectVar,
 ) extends ProdStrat with StratWithOrigin[FunId]:
   def paramInfo: (Int, Int, Bool) = (params.size, requiredParamCount, restParam.isDefined)
+  /** The closure produced at this program point, including the unapplied lists of a named function. */
+  def erasedType: Opt[ErasedValueType] = exprId match
+    case (symbol: TermSymbol, applied: Int) => symbol.erasedSignature.flatMap(_.afterLists(applied)).map(ErasedClosureType(_))
+    case id: ResultId => id.result.erasedType
   val dests: mutable.Set[ConsFun | MarkerConsStrat] = MutSet.empty
   override def toString(): String =
     s"(${params.map(_.toString()).mkString(", ")}) -> ${res.toString()}"
@@ -1820,7 +1824,7 @@ class FlowConstraintSolver(
           register(c)
           val actual = p match
             case ctor: Ctor => S(ctor.allocatedType)
-            case _: ProdFun => S(ErasedType.Function(S(false)))
+            case fun: ProdFun => fun.erasedType
             case UnknownProd => N
             case UnsafeEta => lastWords("effect producer in cast value flow")
             case _: StratVar => lastWords("cast producer variable was not propagated")

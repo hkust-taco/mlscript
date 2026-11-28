@@ -818,7 +818,7 @@ fun curried(a: Int)(b: Int): Int = a + b
 fun useFn(g: Function) = g(1)
 useFn(curried(1))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Function⁰;
+//│ let tmp: ((Int⁰) => Int⁰);
 //│ define curried⁰ as fun curried¹(a: Int⁰)(b: Int⁰): Int⁰ {
 //│   return +⁰‹(?, ?) => ?›(a, b)
 //│ };
@@ -873,7 +873,7 @@ val bad: Str = thunk
 :ge
 fun called() = 3
 val notCalled: Str = called
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Function' at an unrelated type 'Str'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type '() -> Int' at an unrelated type 'Str'
 //│ ║  l.+2: 	val notCalled: Str = called
 //│ ╙──      	                     ^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -957,10 +957,10 @@ fun mk: (Int -> Int) = (x: Int) => x
 val g: (Int -> Int) = (x: Int) => x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda, lambda1;
-//│ define applyF⁰ as fun applyF¹(f: Function⁰): Int⁰ {
+//│ define applyF⁰ as fun applyF¹(f: ((Int⁰) => Int⁰)): Int⁰ {
 //│   return f‹(Int⁰) => Int⁰›(1)
 //│ };
-//│ define mk² as fun mk³(): Function⁰ {
+//│ define mk² as fun mk³(): ((Int⁰) => Int⁰) {
 //│   let lambda2;
 //│   @private
 //│   define lambda2 as fun lambda¹(x: Int⁰): Int⁰ {
@@ -971,18 +971,18 @@ val g: (Int -> Int) = (x: Int) => x
 //│ define lambda as fun lambda²(x: Int⁰): Int⁰ {
 //│   return x
 //│ };
-//│ do applyF¹‹(Function⁰) => Int⁰›(lambda²);
+//│ do applyF¹‹(((Int⁰) => Int⁰)) => Int⁰›(lambda²);
 //│ define lambda1 as fun lambda³(x: Int⁰): Int⁰ {
 //│   return x
 //│ };
-//│ define g² as val g³: Function⁰ = lambda³;
+//│ define g² as val g³: ((Int⁰) => Int⁰) = lambda³;
 //│ end
 
 
 // An arrow-annotated parameter rejects an unrelated integer argument during erasure.
 :ge
 fun badFn() = applyF(42)
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Function'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type '(Int) -> Int'
 //│ ║  l.+1: 	fun badFn() = applyF(42)
 //│ ╙──      	                     ^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -1016,8 +1016,8 @@ declare fun addFn: ((Int, Int) -> Int)
 fun useAddFn() = useInt(addFn(1, 2))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define useAddFn⁰ as fun useAddFn¹(): Int⁰ {
-//│   let tmp: Function⁰, tmp1: Int⁰;
-//│   set tmp = globalThis⁰.addFn⁰‹=> Function⁰›;
+//│   let tmp: ((Int⁰, Int⁰) => Int⁰), tmp1: Int⁰;
+//│   set tmp = globalThis⁰.addFn⁰‹=> ((Int⁰, Int⁰) => Int⁰)›;
 //│   set tmp1 = tmp‹(Int⁰, Int⁰) => Int⁰›(1, 2);
 //│   return useInt¹‹(Int⁰) => Int⁰›(tmp1)
 //│ };
@@ -1039,7 +1039,7 @@ fun useCurried() = useInt(curried(1)(2))
 fun usePartial() = useFn(curried(1))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define usePartial⁰ as fun usePartial¹(): Unknown {
-//│   let tmp: Function⁰;
+//│   let tmp: ((Int⁰) => Int⁰);
 //│   set tmp = globalThis⁰.curried²‹(Int⁰) => (Int⁰) => Int⁰›(1);
 //│   return useFn¹‹(Function⁰) => Unknown›(tmp)
 //│ };
@@ -1080,8 +1080,8 @@ fun getFn: (Int -> Int)
 fun useGetFn() = useFn(getFn)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define useGetFn⁰ as fun useGetFn¹(): Unknown {
-//│   let tmp: Function⁰;
-//│   set tmp = getFn⁰‹() => Function⁰›();
+//│   let tmp: ((Int⁰) => Int⁰);
+//│   set tmp = getFn⁰‹() => ((Int⁰) => Int⁰)›();
 //│   return useFn¹‹(Function⁰) => Unknown›(tmp)
 //│ };
 //│ end
@@ -1119,7 +1119,7 @@ module Plain with
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Plain⁰ as class Plain¹
 //│ module Plain² {
-//│   method f⁶ = fun f⁷: Function⁰ {
+//│   method f⁶ = fun f⁷: ((Int⁰) => Int⁰) {
 //│     let lambda;
 //│     @private
 //│     define lambda as fun lambda⁴(x: Int⁰): Int⁰ { return x };
@@ -1138,8 +1138,8 @@ declare module Ext with
 fun useExt() = useFn(Ext.member)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define useExt⁰ as fun useExt¹(): Unknown {
-//│   let tmp: Function⁰;
-//│   set tmp = globalThis⁰.Ext⁰.member⁰‹=> Function⁰›;
+//│   let tmp: ((Int⁰) => Int⁰);
+//│   set tmp = globalThis⁰.Ext⁰.member⁰‹=> ((Int⁰) => Int⁰)›;
 //│   return useFn¹‹(Function⁰) => Unknown›(tmp)
 //│ };
 //│ end
@@ -1147,8 +1147,8 @@ fun useExt() = useFn(Ext.member)
 fun usePlain() = useFn(Plain.f)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define usePlain⁰ as fun usePlain¹(): Unknown {
-//│   let tmp: Function⁰;
-//│   set tmp = Plain².f⁷‹=> Function⁰›;
+//│   let tmp: ((Int⁰) => Int⁰);
+//│   set tmp = Plain².f⁷‹=> ((Int⁰) => Int⁰)›;
 //│   return useFn¹‹(Function⁰) => Unknown›(tmp)
 //│ };
 //│ end
@@ -1159,8 +1159,8 @@ fun usePlain() = useFn(Plain.f)
 fun applyExt() = useInt(Ext.member(1))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define applyExt⁰ as fun applyExt¹(): Int⁰ {
-//│   let tmp: Function⁰, tmp1: Int⁰;
-//│   set tmp = globalThis⁰.Ext⁰.member⁰‹=> Function⁰›;
+//│   let tmp: ((Int⁰) => Int⁰), tmp1: Int⁰;
+//│   set tmp = globalThis⁰.Ext⁰.member⁰‹=> ((Int⁰) => Int⁰)›;
 //│   set tmp1 = tmp‹(Int⁰) => Int⁰›(1);
 //│   return useInt¹‹(Int⁰) => Int⁰›(tmp1)
 //│ };
@@ -1169,8 +1169,8 @@ fun applyExt() = useInt(Ext.member(1))
 fun applyPlain() = useInt(Plain.f(1))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define applyPlain⁰ as fun applyPlain¹(): Int⁰ {
-//│   let tmp: Function⁰, tmp1: Int⁰;
-//│   set tmp = Plain².f⁷‹=> Function⁰›;
+//│   let tmp: ((Int⁰) => Int⁰), tmp1: Int⁰;
+//│   set tmp = Plain².f⁷‹=> ((Int⁰) => Int⁰)›;
 //│   set tmp1 = tmp‹(Int⁰) => Int⁰›(1);
 //│   return useInt¹‹(Int⁰) => Int⁰›(tmp1)
 //│ };
@@ -1182,8 +1182,8 @@ fun applyPlain() = useInt(Plain.f(1))
 fun applyGetFn() = useInt(getFn(1))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define applyGetFn⁰ as fun applyGetFn¹(): Int⁰ {
-//│   let tmp: Function⁰, tmp1: Int⁰;
-//│   set tmp = getFn⁰‹() => Function⁰›();
+//│   let tmp: ((Int⁰) => Int⁰), tmp1: Int⁰;
+//│   set tmp = getFn⁰‹() => ((Int⁰) => Int⁰)›();
 //│   set tmp1 = tmp‹(Int⁰) => Int⁰›(1);
 //│   return useInt¹‹(Int⁰) => Int⁰›(tmp1)
 //│ };
@@ -1219,14 +1219,14 @@ fun selUntyped(): Int = @untyped Plain.f
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define selUntyped⁰ as fun selUntyped¹(): Int⁰ {
 //│   let tmp: Unknown;
-//│   set tmp = Plain².f⁷‹=> Function⁰›;
+//│   set tmp = Plain².f⁷‹=> ((Int⁰) => Int⁰)›;
 //│   return (tmp as! Int⁰)
 //│ };
 //│ end
 
 :ge
 fun selTyped(): Int = Plain.f
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Function' at an unrelated type 'Int'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type '(Int) -> Int' at an unrelated type 'Int'
 //│ ║  l.+1: 	fun selTyped(): Int = Plain.f
 //│ ╙──      	                      ^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -1423,7 +1423,7 @@ fun capturingLoop(n: Int, acc: Str) =
     capturingLoop(n - 1, h())
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define capturingLoop⁰ as fun capturingLoop¹(n: Int⁰, acc: Str⁰): Str⁰ {
-//│   let scrut: Bool⁰, g: Function⁰, h: Function⁰, tmp: Int⁰, tmp1: Str⁰;
+//│   let scrut: Bool⁰, g: (() => Str⁰), h: (() => Str⁰), tmp: Int⁰, tmp1: Str⁰;
 //│   set scrut = <=⁰‹(?, ?) => Bool⁰›(n, 0);
 //│   match scrut
 //│     true =>

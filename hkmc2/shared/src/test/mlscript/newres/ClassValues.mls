@@ -271,7 +271,7 @@ new rawCurried(17)(18).y
 //│ = 18
 
 let partial = new rawCurried(19)
-//│ partial = fun partial
+//│ partial = fun
 
 :expect 20
 partial(20).y
@@ -311,7 +311,7 @@ let later = Enclosing(200)
 let currentClass = earlier.Nested.class
 let construct = new currentClass
 set currentClass = later.Nested.class
-//│ construct = fun construct
+//│ construct = fun
 //│ currentClass = class Nested
 //│ earlier = Enclosing(100)
 //│ later = Enclosing(200)
@@ -398,7 +398,7 @@ new curriedCtor(43)(44).y
 //│ = 44
 
 let partialCtor = new curriedCtor(45)
-//│ partialCtor = fun partialCtor
+//│ partialCtor = fun
 
 :expect 46
 partialCtor(46).y
@@ -419,7 +419,7 @@ let capturedRecord = {make: earlier.Nested}
 let currentCtor = earlier.Nested
 let ctorFactory = new currentCtor
 set currentCtor = later.Nested
-//│ ctorFactory = fun ctorFactory
+//│ ctorFactory = fun
 //│ currentCtor = fun Nested { class: class Nested }
 
 :noInline

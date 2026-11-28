@@ -4,7 +4,7 @@ package semantics
 import scala.collection.mutable
 
 import hkmc2.utils.*, shorthands.*
-import syntax.*, Elaborator.State, codegen.{Erasure, ErasedType, ErasedValueType, ErasedCallableSignature, CanonicalErasedValueType}
+import syntax.*, Elaborator.State, codegen.{Erasure, ErasedType, ErasedClosureType, ErasedValueType, ErasedCallableSignature, CanonicalErasedValueType}
 import Term.*
 import ucs.FlatPattern
 
@@ -63,6 +63,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
     case s: TypeAliasSymbol => s.subst
 
   private def canonicalType(source: CanonicalErasedValueType): CanonicalErasedValueType = source match
+    case c: ErasedClosureType.CanonicalClosure => ErasedClosureType.CanonicalClosure(c.signature.mapCanonical(canonicalType))
     case ErasedType.AnyRef(rsc, symbol) => ErasedType.AnyRef(rsc, mapType(symbol))
     case source @ ErasedType.Incompatible(left, right) =>
       ErasedType.Incompatible(canonicalType(left), canonicalType(right))(source.reported)
@@ -70,6 +71,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
 
   private def valueType(source: ErasedValueType): ErasedValueType = source match
     case source: CanonicalErasedValueType => canonicalType(source)
+    case c: ErasedClosureType => ErasedClosureType(c.signature.mapTypes(valueType))
     case source: ErasedType.ValueLike =>
       val symbol = mapType(summon[Erasure].typeSymbol(source))
       new ErasedType.ValueLike(source.rsc, symbol)

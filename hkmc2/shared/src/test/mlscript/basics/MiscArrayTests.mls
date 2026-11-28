@@ -56,7 +56,7 @@ xs |.
 //│ ╟── Function 'map' expected 2 arguments, but got 1
 //│ ║  l.XX: 	private fun map(xs: Array, f) = xs.map((x, ...bs) => f(x))
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Function' at an unrelated type 'Array'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type '(?) -> ?' at an unrelated type 'Array'
 //│ ║  l.+2: 	  map(x => x * 2)
 //│ ╙──      	      ^^^^^^^^^^
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
@@ -74,7 +74,7 @@ xs|.
 //│ ╟── Function 'map' expected 2 arguments, but got 1
 //│ ║  l.XX: 	private fun map(xs: Array, f) = xs.map((x, ...bs) => f(x))
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Function' at an unrelated type 'Array'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type '(?) -> ?' at an unrelated type 'Array'
 //│ ║  l.+2: 	  map(x => x * 2)
 //│ ╙──      	      ^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

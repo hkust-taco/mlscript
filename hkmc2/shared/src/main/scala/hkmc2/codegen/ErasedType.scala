@@ -284,8 +284,41 @@ object ErasedType:
       case (_: Primitive, _) | (_, _: Primitive) => Incompatible(lhs, rhs)(reported = false)
       // * The top type absorbs every reference type.
       case (Unknown, _) | (_, Unknown) => Unknown
+      case (l: ErasedClosureType.CanonicalClosure, r: ErasedClosureType.CanonicalClosure) =>
+        joinClosures(l.signature, r.signature).getOrElse(Function(S(false)).canonicalize)
+      case (_: ErasedClosureType, r) => lub(Function(S(false)).canonicalize, r)
+      case (l, _: ErasedClosureType) => lub(l, Function(S(false)).canonicalize)
       // * Two reference types: their nearest common ancestor, at worst `Object`.
       case (AnyRef(_, l), AnyRef(_, r)) => CanonicalErasedValueType(rsc = S(false), lubSym(l, r))
+
+  /** A common calling convention accepts inputs that either function can receive and returns a common
+    * representation of their results. When the implementations group lists differently, only the first
+    * application is shared. An incompatible layout has only the nominal function type in common.
+    */
+  private def joinClosures(left: ErasedFuncSignature.CanonicalSignature, right: ErasedFuncSignature.CanonicalSignature)
+      (using Ctx, State): Opt[CanonicalErasedValueType] =
+    def commonInput(a: Opt[CanonicalErasedValueType], b: Opt[CanonicalErasedValueType]): Opt[Opt[CanonicalErasedValueType]] =
+      val l = a.getOrElse(Unknown)
+      val r = b.getOrElse(Unknown)
+      if l == r then S(a.orElse(b))
+      else if needsCast(l, r).contains(false) then S(a)
+      else if needsCast(r, l).contains(false) then S(b)
+      else N
+    def joinList(a: ErasedParamList[CanonicalErasedValueType], b: ErasedParamList[CanonicalErasedValueType]) =
+      if a.params.sizeCompare(b.params) != 0 || a.rest.isDefined != b.rest.isDefined then N
+      else
+        val inputs = a.params.lazyZip(b.params).map(commonInput)
+        val rest = a.rest.flatMap(x => b.rest.map(y => commonInput(x, y)))
+        Option.when(inputs.forall(_.isDefined) && rest.forall(_.isDefined)):
+          ErasedParamList(inputs.flatten, rest.flatten)
+    val grouped = left.paramListCount == right.paramListCount
+    val l = if grouped then left else left.firstApplication.canonicalize
+    val r = if grouped then right else right.firstApplication.canonicalize
+    val lists = l.paramLists.lazyZip(r.paramLists).map(joinList)
+    val result = lub(l.ret.getOrElse(Unknown), r.ret.getOrElse(Unknown))
+    Option.when(lists.forall(_.isDefined) && !result.isInstanceOf[Incompatible]):
+      ErasedClosureType.CanonicalClosure(ErasedFuncSignature.CanonicalSignature(lists.flatten,
+        ErasedResult.Direct(Option.when(l.ret.isDefined || r.ret.isDefined)(result))))
 
   /** Erases a type-annotated term to an [[ErasedValueType]].
     *
@@ -304,8 +337,8 @@ object ErasedType:
       S(Intersection(eraseSign(lhs).getOrElse(Unknown) :: eraseSign(rhs).getOrElse(Unknown) :: Nil))
     case DynTy() => S(ErasedType.Unknown)
     case UnitVal() => S(ErasedType.Unit)
-    // * A written arrow denotes a function value, and every function value is a `Function`.
-    case FunTy(_, _, _) => S(ErasedType.Function(rsc = S(false)))
+    case FunTy(params, result, _) => S(ErasedClosureType(ErasedFuncSignature.Signature(
+      ErasedParamList.ofArrow(params)(eraseSign) :: Nil, ErasedResult.Direct(eraseSign(result)))))
     // * Quantification erases away: what a `forall` denotes is what its body denotes.
     case Forall(_, _, body) => eraseSign(body)
     case _ =>
@@ -362,6 +395,10 @@ object ErasedType:
       // * `T -> Unknown` needs no cast; `Unknown -> T` needs a checked downcast.
       case (_, Unknown) => S(false)
       case (Unknown, _) => S(true)
+      case (a: ErasedClosureType.CanonicalClosure, e: ErasedClosureType.CanonicalClosure) =>
+        closureCast(a.signature, e.signature)
+      case (_: ErasedClosureType, e) => needsCast(Function(S(false)).canonicalize, e)
+      case (a, _: ErasedClosureType) => needsCast(a, Function(S(false)).canonicalize).map(_ => true)
       case (AnyRef(_, a), AnyRef(_, e)) =>
         if a is e then S(false)
         else (isSubtypeOf(a, e), isSubtypeOf(e, a)) match
@@ -374,6 +411,23 @@ object ErasedType:
           // * Undecidable (unlinked import / cyclic chain): treat the value's type as the top type `Unknown`
           // * for this decision and emit a conservative checked cast.
           case _ => S(true)
+
+  /** A caller supplies the target's parameters to the source function and receives the source's result.
+    * Compare one application at a time so a returned closure and a partially applied definition agree.
+    * Extra arguments and rest elements use the general reference convention when the layouts differ.
+    */
+  private def closureCast(actual: ErasedFuncSignature, expected: ErasedFuncSignature)(using Ctx, State): Opt[Bool] =
+    val a = actual.paramLists.head
+    val e = expected.paramLists.head
+    def compare(from: Opt[ErasedValueType], to: Opt[ErasedValueType]): Opt[Bool] =
+      needsCast(from.getOrElse(Unknown).canonicalize, to.getOrElse(Unknown).canonicalize)
+    val params = e.params.iterator.zipAll(a.params.iterator, N, N).map(compare)
+    val rest = (e.rest, a.rest) match
+      case (S(from), S(to)) => compare(from, to)
+      case _ => S(false)
+    val checks = params ++ Iterator(rest, compare(actual.resultAfter(1), expected.resultAfter(1)))
+    checks.foldLeft[Opt[Bool]](S(a.params.length != e.params.length || a.rest.isDefined != e.rest.isDefined)):
+      (combined, check) => combined.flatMap(needed => check.map(needed || _))
 
 /** An erased type or signature of the Block IR, which has a canonical form that is computed once and memoized. */
 sealed trait Canonicalizable:
@@ -433,6 +487,11 @@ sealed abstract class ErasedValueType extends Canonicalizable:
     def qualify(s: Symbol, acc: Ls[Str]): Ls[Str] =
       ownerOf(s).fold(s.nme :: acc)(o => qualify(o, s.nme :: acc))
     canonicalize match
+      case c: ErasedClosureType.CanonicalClosure =>
+        def slot(tpe: Opt[ErasedValueType]) = tpe.fold("?")(_.describe)
+        c.signature.paramLists.foldRight(slot(c.signature.ret)): (ps, res) =>
+          val params = ps.params.map(slot) ::: ps.rest.map(p => "..." + slot(p)).toList
+          s"(${params.mkString(", ")}) -> $res"
       case ErasedType.Unknown => "Unknown"
       case ErasedType.Nothing => "Nothing"
       case ErasedType.Incompatible(l, r) => s"‹incompatible(${l.describe}, ${r.describe})›"
@@ -440,6 +499,23 @@ sealed abstract class ErasedValueType extends Canonicalizable:
       case ErasedType.AnyRef(_, sym) =>
         val name = qualify(sym, Nil).mkString(".")
         if sym.asMod.isDefined then s"module $name" else name
+
+
+/** A first-class function value. Its signature describes the remaining physical parameter lists and the
+  * representation returned after applying them. Nested closure results retain their own calling conventions.
+  */
+sealed trait ErasedClosureType extends ErasedValueType:
+  val signature: ErasedFuncSignature
+
+object ErasedClosureType:
+  def apply(signature: ErasedFuncSignature): ErasedClosureType = Unresolved(signature)
+
+  private final case class Unresolved(signature: ErasedFuncSignature) extends ErasedClosureType:
+    type Canonical = CanonicalClosure
+    protected def computeCanonicalize(using Ctx, State): CanonicalClosure = CanonicalClosure(signature.canonicalize)
+
+  final case class CanonicalClosure(signature: ErasedFuncSignature.CanonicalSignature)
+      extends ErasedClosureType, CanonicalErasedValueType
 
 
 /** The result behavior of a definition, before any async or generator wrapping.
@@ -501,6 +577,17 @@ final case class ErasedParamList[+T <: ErasedValueType](params: Ls[Opt[T]], rest
     ErasedParamList(params.map(_.map(f)), rest.map(_.map(f)))
 
 object ErasedParamList:
+  /** Physical slots of a written arrow. A spread followed by trailing parameters receives every
+    * argument after the required prefix in its rest array, as in a function definition.
+    */
+  def ofArrow(domain: Term)(slot: Term => Opt[ErasedValueType]): ErasedParamList[ErasedValueType] = domain match
+    case Tup(fields) =>
+      val (prefix, rest) = fields.span(_.isInstanceOf[Fld])
+      val fixed = prefix.collect { case f: Fld => f }
+      val ps = if rest.lengthCompare(1) > 0 then fixed.takeWhile(!_.flags.opt) else fixed
+      ErasedParamList(ps.map(f => slot(f.term)), rest.headOption.map(_ => S(ErasedType.Array)))
+    case single => ErasedParamList(slot(single) :: Nil, N)
+
   /** The physical layout of a lowered parameter list, typed by its parameter symbols. */
   def of(ps: LoweredParamList): ErasedParamList[ErasedValueType] =
     ErasedParamList(ps.params.map(_.sym.erasedType), ps.restParam.map(_.sym.erasedType))
@@ -519,6 +606,8 @@ object ErasedFuncSignature:
       override val result: ErasedResult[CanonicalErasedValueType])(using Ctx, State) extends ErasedFuncSignature:
     assertHasParamLists(paramLists)
     override val ret: Opt[CanonicalErasedValueType] = result.callType.map(_.canonicalize)
+    def mapCanonical(f: CanonicalErasedValueType => CanonicalErasedValueType): CanonicalSignature =
+      CanonicalSignature(paramLists.map(_.map(f)), result.map(f))
     type Canonical = this.type
     override protected def computeCanonicalize(using Ctx, State): this.type = this
 
@@ -546,10 +635,10 @@ object ErasedFuncSignature:
 /** The erased signature of a definition with parameter lists.
   *
   * A signature is not an [[ErasedValueType]], as it types no value: a reference to a definition evaluates to a
-  * first-class function, whose value type is [[ErasedType.Function]].
+  * first-class function, whose value type is [[ErasedClosureType]].
   *
   * `paramLists` mirrors the definition's parameter *lists*, so that calls to curried functions can be typed by the
-  * number of argument lists they apply. A partial application returns Function; only the last application wraps
+  * number of argument lists they apply. A partial application returns a closure over the remaining lists; only the last application wraps
   * an async or generator result.
   *
   * `paramLists` is nonempty. A definition with no written parameter lists is either a getter, described by
@@ -560,13 +649,16 @@ sealed abstract class ErasedFuncSignature extends ErasedCallableSignature:
   val paramLists: Ls[ErasedParamList[ErasedValueType]]
   def mapTypes(f: ErasedValueType => ErasedValueType): ErasedFuncSignature =
     ErasedFuncSignature.Signature(paramLists.map(_.map(f)), result.map(f))
+  /** The value returned after applying `count` parameter lists. */
+  def resultAfter(count: Int): Opt[ErasedValueType] =
+    afterLists(count).map(ErasedClosureType(_)).orElse(ret)
   /** The signature of applying the first parameter list alone, which returns a function when other lists
     * follow. Two functions with this signature in common accept the same call of one argument list, even when
     * their later lists differ.
     */
   def firstApplication: ErasedFuncSignature = paramLists match
     case first :: _ :: _ =>
-      ErasedFuncSignature.Signature(first :: Nil, ErasedResult.Direct(S(ErasedType.Function(S(false)))))
+      ErasedFuncSignature.Signature(first :: Nil, ErasedResult.Direct(resultAfter(1)))
     case _ => this
   /** The signature of the function that the application of the first `count` parameter lists returns, or `N`
     * when no parameter list remains.
@@ -703,6 +795,19 @@ enum ErasedCallee:
         case _ => N
     unique(identity).filter(_.paramListCount >= listCount).orElse:
       if listCount == 1 then unique(_.firstApplication) else N
+    .orElse:
+      valueType.canonicalize match
+        case closure: ErasedClosureType if closure.signature.paramListCount >= listCount => S(closure.signature)
+        case _ => N
+
+  /** A representation shared by all the alternatives, including a shared entry point whose returned
+    * closures have different signatures. Unknown intersection components impose no representation constraint.
+    */
+  def valueType: ErasedValueType = this match
+    case Known(sig) => ErasedClosureType(sig)
+    case All(parts) if parts.nonEmpty => ErasedType.Intersection(parts.map(_.valueType))
+    case OneOf(parts) if parts.nonEmpty => ErasedType.Union.mk(parts.map(_.valueType))
+    case _ => ErasedType.Unknown
 
   /** The signatures of all the possible callees that have a known one. */
   def knownSignatures: Iterator[ErasedFuncSignature] = this match

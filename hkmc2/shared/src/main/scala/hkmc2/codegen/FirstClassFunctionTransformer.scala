@@ -55,8 +55,9 @@ class FirstClassFunctionTransformer
     new SymbolRefresherWalker(bindings).refreshParamList(params)
     val wrapperParams = new SymbolMapTransformer(bindings).applyParamList(params)
     val forwarding = OptionalParams.forwarding(wrapperParams, fixedArity = false)
-    val callDef = FunDefn.withFreshSymbol(Some(clsSym), new BlockMemberSymbol("call", Nil, true), forwarding.params :: Nil, N,
-      Return(Call.of(p, forwarding.args :: Nil)(CallMetadata.defaultMlsFun, N)))(N, annotations = Nil)
+    val forwarded = Call.of(p, forwarding.args :: Nil)(CallMetadata.defaultMlsFun, N)
+    val callDef = FunDefn.withFreshSymbol(Some(clsSym), new BlockMemberSymbol("call", Nil, true), forwarding.params :: Nil,
+      forwarded.erasedType, Return(forwarded))(N, annotations = Nil)
     ClsLikeDefn(None, clsSym, defSym, None, syntax.Cls, None, Nil,
       Some(State.globalThisSymbol.asThis.sel(ctx.builtins.Function)),
       callDef :: Nil, Nil, Nil, Assign.discard(
@@ -110,6 +111,7 @@ class FirstClassFunctionTransformer
     // * A member selected through its runtime key, such as an `@jsSymbol` method, is a method
     // * reference just like a resolved `Select`.
     case DynSelect(_, _, DynSelectKind.Member(s)) if s.k is syntax.Fun => etaExpandMethod(p, s)(k)
+    case cast: CastPath => super.applyPath(cast)(k)
     case _ => k(p)
   
   private def etaExpandMethod(p: Path, s: TermSymbol)(k: Path => Block): Block =
@@ -165,12 +167,13 @@ class FirstClassFunctionTransformer
           case head :: rest =>
             val newBody = rec(rest)
             val funSym = new BlockMemberSymbol("lambda$", Nil, false)
-            val funDef = FunDefn.withFreshSymbol(None, funSym, head :: Nil, N, newBody)(N, annotations = Nil)
+            val funDef = FunDefn.withFreshSymbol(None, funSym, head :: Nil, Block.returnType(newBody), newBody)(N, annotations = Nil)
             Scoped(Set(funSym), Define(funDef, Return(funDef.sym.asMemberRef(funDef.dSym))))
           case Nil => fd.body
         // The curried definition keeps its symbol under its new signature (see `TermSymbol.irErasure`).
-        val signature = FunDefn.Signature.fromParams(head :: Nil, ErasedResult.fromAnnotations(N, fd.annotations))
-        FunDefn(fd.owner, fd.sym, fd.dSym, signature, rec(tail))(fd.configOverride, fd.annotations)
+        val body = rec(tail)
+        val signature = FunDefn.Signature.fromParams(head :: Nil, ErasedResult.Direct(Block.returnType(body)))
+        FunDefn(fd.owner, fd.sym, fd.dSym, signature, body)(fd.configOverride, fd.annotations)
   
   def transform(b: Block): Block =
     val desugared = new DesugarMultipleParamList().applyBlock(b)
@@ -237,9 +240,7 @@ object FirstClassFunctionTransformer:
       case args :: rest =>
         val prefix = Call(callee, args :: Nil)(signature, c.metadata.copy(annotations = Nil), c.toLoc)
         val tmp = TempSymbol(N, initErasedType = prefix.erasedType, "callPrefix")
-        val result = if remainingParams.tail.isEmpty then source.result
-          else ErasedResult.Direct(S(ErasedType.Function(S(false))))
-        val next = ErasedFuncSignature.Signature(remainingParams.head :: Nil, result)
+        val next = ErasedFuncSignature.Signature(remainingParams, source.result).firstApplication
         Scoped(Set.single(tmp), Assign(tmp, prefix,
           applyLists(tmp.asSimpleRef.selSN("call"), next, rest, remainingParams.tail)))
       case Nil => lastWords("A curried application needs an argument list")

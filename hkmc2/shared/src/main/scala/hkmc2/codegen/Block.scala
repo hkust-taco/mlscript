@@ -1297,9 +1297,9 @@ sealed abstract class Result extends Located:
       ErasedType.builtinOperatorResult(op.nme, args.map(_.value)).orElse(c.signature.ret)
     // * An exactly-applied call yields the callee's result type, and an under-applied call yields a closure,
     // * not a residual definition signature. A call never applies more lists than its signature has.
-    case c @ Call(fun, argss) =>
-      if argss.sizeCompare(c.signature.paramListCount) == 0 then c.signature.ret
-      else S(ErasedType.Function(rsc = S(false)))
+    case c @ Call(fun, argss) => c.signature match
+      case sig: ErasedFuncSignature => sig.resultAfter(argss.length)
+      case sig: ErasedGetterSignature => sig.ret
     case Cast(_, target, _) => S(target)
     // * `Instantiate` always yields an instance of the class, since the constructor is guaranteed to be fully-applied
     // * after lowering.
@@ -1312,7 +1312,7 @@ sealed abstract class Result extends Located:
     case tuple: Tuple => S(if tuple.hasLazySpread then ErasedType.Unknown else ErasedType.Array)
     // The whole record has the same reference representation regardless of its fields.
     case _: Record => S(ErasedType.Unknown)
-    case _: Lambda => S(ErasedType.Function(rsc = S(false)))
+    case lam: Lambda => S(ErasedClosureType(lam.signature))
 
   /** `undefined` is an unspecified value of any representation, including unboxed primitives.
     * The Cast smart constructor preserves the literal, whose Nothing type leaves the representation unconstrained.
@@ -1720,8 +1720,9 @@ object Cast:
       case _ if fits(value.erasedType_!, target) => value
       case _ => new CastPath(value, target, check)(toLoc)
 
-/** An anonymous function. Its body returns values of `bodyType`. The lambda itself has representation `Function`. */
+/** An anonymous function. Its body returns values of `bodyType`. */
 case class Lambda(params: LoweredParamList, body: Block)(val bodyType: Opt[ErasedValueType], val annot: Ls[Annot], val toLoc: Opt[Loc]) extends Result:
+  lazy val signature = ErasedFuncSignature.Signature(ErasedParamList.of(params) :: Nil, ErasedResult.fromAnnotations(bodyType, annot))
   def withLoc(loc: Opt[Loc]): Lambda = if loc == toLoc then this else copy()(bodyType, annot, loc)
   lazy val affine: Bool = annot.exists(_.isInstanceOf[Annot.Affine])
 

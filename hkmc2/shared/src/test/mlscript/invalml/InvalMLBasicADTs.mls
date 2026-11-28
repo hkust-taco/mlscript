@@ -117,7 +117,7 @@ f
 
 :e
 Lam(42)
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Function'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type '(Expr) -> Expr'
 //│ ║  l.+1: 	Lam(42)
 //│ ╙──      	    ^^
 //│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type (Expr[out 'U]) ->{⊥} Expr[out 'V]

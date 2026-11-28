@@ -66,6 +66,9 @@ inc("oops")
 
 fun inc(x) = x + 1
 inc as Int
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type '(?) -> ?' at an unrelated type 'Int'
+//│ ║  l.+2: 	inc as Int
+//│ ╙──      	^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
 //│ ║  l.+2: 	inc as Int
 //│ ║        	^^^

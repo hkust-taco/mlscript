@@ -12,13 +12,13 @@ fun apply(f: Int -> Str, x: Any): Str = f(x)
 apply(n => n.toString(), 42)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda;
-//│ define apply⁰ as fun apply¹(f: Function⁰, x: Unknown): Str⁰ {
+//│ define apply⁰ as fun apply¹(f: ((Int⁰) => Str⁰), x: Unknown): Str⁰ {
 //│   return f‹(Int⁰) => Str⁰›((x as! Int⁰))
 //│ };
 //│ define lambda as fun lambda⁰(n: Int⁰): Str⁰ {
 //│   return n.toString⁰‹(...Array⁰) => Str⁰›()
 //│ };
-//│ return apply¹‹(Function⁰, Unknown) => Str⁰›(lambda⁰, 42)
+//│ return apply¹‹(((Int⁰) => Str⁰), Unknown) => Str⁰›(lambda⁰, 42)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = "42"
 
@@ -31,12 +31,12 @@ fun applyCurried(f: Int -> Int -> Int): Int = f(1)(2)
 applyCurried(a => b => a + b)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda;
-//│ define applyCurried⁰ as fun applyCurried¹(f: Function⁰): Int⁰ {
-//│   let callPrefix: Function⁰;
-//│   set callPrefix = f‹(Int⁰) => Function⁰›(1);
+//│ define applyCurried⁰ as fun applyCurried¹(f: ((Int⁰) => ((Int⁰) => Int⁰))): Int⁰ {
+//│   let callPrefix: ((Int⁰) => Int⁰);
+//│   set callPrefix = f‹(Int⁰) => ((Int⁰) => Int⁰)›(1);
 //│   return callPrefix‹(Int⁰) => Int⁰›(2)
 //│ };
-//│ define lambda as fun lambda²(a: Int⁰): Function⁰ {
+//│ define lambda as fun lambda²(a: Int⁰): ((Int⁰) => Int⁰) {
 //│   let lambda1;
 //│   @private
 //│   define lambda1 as fun lambda¹(b: Int⁰): Int⁰ {
@@ -44,7 +44,7 @@ applyCurried(a => b => a + b)
 //│   };
 //│   return lambda¹
 //│ };
-//│ return applyCurried¹‹(Function⁰) => Int⁰›(lambda²)
+//│ return applyCurried¹‹(((Int⁰) => ((Int⁰) => Int⁰))) => Int⁰›(lambda²)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 3
 
@@ -56,8 +56,8 @@ applyCurried(a => b => a + b)
 fun adder(a: Int): Int -> Int = b => a + b
 adder(1)(2)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let baseCall: Function⁰;
-//│ define adder⁰ as fun adder¹(a: Int⁰): Function⁰ {
+//│ let baseCall: ((Int⁰) => Int⁰);
+//│ define adder⁰ as fun adder¹(a: Int⁰): ((Int⁰) => Int⁰) {
 //│   let lambda;
 //│   @private
 //│   define lambda as fun lambda³(b: Int⁰): Int⁰ {
@@ -65,7 +65,7 @@ adder(1)(2)
 //│   };
 //│   return lambda³
 //│ };
-//│ set baseCall = adder¹‹(Int⁰) => Function⁰›(1);
+//│ set baseCall = adder¹‹(Int⁰) => ((Int⁰) => Int⁰)›(1);
 //│ return baseCall‹(Int⁰) => Int⁰›(2)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 3
@@ -80,12 +80,12 @@ applyDynamic(a => b => a + b)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda;
 //│ @private
-//│ define applyDynamic⁰ as fun applyDynamic¹(f: Function⁰): Int⁰ {
-//│   let callPrefix: Function⁰;
-//│   set callPrefix = f‹(Int⁰) => Function⁰›(1);
+//│ define applyDynamic⁰ as fun applyDynamic¹(f: ((Int⁰) => ((Int⁰) => Int⁰))): Int⁰ {
+//│   let callPrefix: ((Int⁰) => Int⁰);
+//│   set callPrefix = f‹(Int⁰) => ((Int⁰) => Int⁰)›(1);
 //│   return callPrefix‹(Int⁰) => Int⁰›(2)
 //│ };
-//│ define lambda as fun lambda⁵(a: Int⁰): Function⁰ {
+//│ define lambda as fun lambda⁵(a: Int⁰): ((Int⁰) => Int⁰) {
 //│   let lambda1;
 //│   @private
 //│   define lambda1 as fun lambda⁴(b: Int⁰): Int⁰ {
@@ -93,7 +93,7 @@ applyDynamic(a => b => a + b)
 //│   };
 //│   return lambda⁴
 //│ };
-//│ return applyDynamic¹‹(Function⁰) => Int⁰›(lambda⁵)
+//│ return applyDynamic¹‹(((Int⁰) => ((Int⁰) => Int⁰))) => Int⁰›(lambda⁵)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 3
 
@@ -111,10 +111,10 @@ applyVariadic(count)
 //│   set tmp = rest.length⁰;
 //│   return +⁰‹(?, ?) => ?›(tmp, 1)
 //│ };
-//│ define applyVariadic⁰ as fun applyVariadic¹(f: Function⁰): Int⁰ {
+//│ define applyVariadic⁰ as fun applyVariadic¹(f: ((Int⁰, ...Array⁰) => Int⁰)): Int⁰ {
 //│   return f‹(Int⁰, ...Array⁰) => Int⁰›(1, 2, 3)
 //│ };
-//│ return applyVariadic¹‹(Function⁰) => Int⁰›(count¹)
+//│ return applyVariadic¹‹(((Int⁰, ...Array⁰) => Int⁰)) => Int⁰›(count¹)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 3
 
@@ -179,9 +179,9 @@ class Adder with
 let adder = new Adder
 adder.add(41)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Function⁰;
+//│ let tmp: ((Int⁰) => Int⁰);
 //│ define Adder⁰ as class Adder¹ {
-//│   method add⁰ = fun add¹: Function⁰ {
+//│   method add⁰ = fun add¹: ((Int⁰) => Int⁰) {
 //│     let lambda;
 //│     @private
 //│     define lambda as fun lambda⁶(x: Int⁰): Int⁰ {
@@ -191,7 +191,7 @@ adder.add(41)
 //│   }
 //│ };
 //│ set adder² = new Adder¹();
-//│ set tmp = adder².add¹‹=> Function⁰›;
+//│ set tmp = adder².add¹‹=> ((Int⁰) => Int⁰)›;
 //│ return tmp‹(Int⁰) => Int⁰›(41)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
@@ -211,16 +211,16 @@ useHandler(Handler(x => x + 1))
 //│   return h.run⁰‹(Int⁰) => Int⁰›(41)
 //│ };
 //│ define Handler¹ as class Handler⁰ {
-//│   val run¹: Function⁰;
-//│   constructor Handler²(run: Function⁰) {
-//│     define run¹ as val run⁰: Function⁰ = run;
+//│   val run¹: ((Int⁰) => Int⁰);
+//│   constructor Handler²(run: ((Int⁰) => Int⁰)) {
+//│     define run¹ as val run⁰: ((Int⁰) => Int⁰) = run;
 //│     end
 //│   }
 //│ };
 //│ define lambda as fun lambda⁷(x: Int⁰): Int⁰ {
 //│   return +⁰‹(?, ?) => ?›(x, 1)
 //│ };
-//│ set tmp = Handler²‹(Function⁰) => Handler⁰›(lambda⁷);
+//│ set tmp = Handler²‹(((Int⁰) => Int⁰)) => Handler⁰›(lambda⁷);
 //│ return useHandler¹‹(Handler⁰) => Int⁰›(tmp)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
@@ -239,7 +239,7 @@ fun viaVariables(h: Handler) =
 viaVariables(Handler(x => x + 1))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda, tmp: Handler⁰;
-//│ define makeIncrement⁰ as fun makeIncrement¹(): Function⁰ {
+//│ define makeIncrement⁰ as fun makeIncrement¹(): ((Int⁰) => Int⁰) {
 //│   let lambda1;
 //│   @private
 //│   define lambda1 as fun lambda⁸(x: Int⁰): Int⁰ {
@@ -248,9 +248,9 @@ viaVariables(Handler(x => x + 1))
 //│   return lambda⁸
 //│ };
 //│ define viaVariables⁰ as fun viaVariables¹(h: Handler⁰): Array⁰ {
-//│   let run: Function⁰, increment: Function⁰, tmp1: Int⁰, tmp2: Int⁰;
+//│   let run: ((Int⁰) => Int⁰), increment: ((Int⁰) => Int⁰), tmp1: Int⁰, tmp2: Int⁰;
 //│   set run = h.run⁰;
-//│   set increment = makeIncrement¹‹() => Function⁰›();
+//│   set increment = makeIncrement¹‹() => ((Int⁰) => Int⁰)›();
 //│   set tmp1 = run‹(Int⁰) => Int⁰›(41);
 //│   set tmp2 = increment‹(Int⁰) => Int⁰›(41);
 //│   return [tmp1, tmp2]
@@ -258,7 +258,7 @@ viaVariables(Handler(x => x + 1))
 //│ define lambda as fun lambda⁹(x: Int⁰): Int⁰ {
 //│   return +⁰‹(?, ?) => ?›(x, 1)
 //│ };
-//│ set tmp = Handler²‹(Function⁰) => Handler⁰›(lambda⁹);
+//│ set tmp = Handler²‹(((Int⁰) => Int⁰)) => Handler⁰›(lambda⁹);
 //│ return viaVariables¹‹(Handler⁰) => Array⁰›(tmp)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [42, 42]
@@ -276,7 +276,7 @@ fun viaClass(w: Wrapper[Int]): Int = w.transform(41)
 [viaAlias(n => n + 1, 41), viaClass(Wrapper(n => n + 1))]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda, tmp: Int⁰, lambda1, tmp1: Wrapper⁰, tmp2: Int⁰;
-//│ define viaAlias⁰ as fun viaAlias¹(f: Function⁰, x: Int⁰): Int⁰ {
+//│ define viaAlias⁰ as fun viaAlias¹(f: ((Int⁰) => Int⁰), x: Int⁰): Int⁰ {
 //│   return f‹(Int⁰) => Int⁰›(x)
 //│ };
 //│ define viaClass⁰ as fun viaClass¹(w: Wrapper⁰): Int⁰ {
@@ -285,11 +285,11 @@ fun viaClass(w: Wrapper[Int]): Int = w.transform(41)
 //│ define lambda as fun lambda¹⁰(n: Int⁰): Int⁰ {
 //│   return +⁰‹(?, ?) => ?›(n, 1)
 //│ };
-//│ set tmp = viaAlias¹‹(Function⁰, Int⁰) => Int⁰›(lambda¹⁰, 41);
+//│ set tmp = viaAlias¹‹(((Int⁰) => Int⁰), Int⁰) => Int⁰›(lambda¹⁰, 41);
 //│ define lambda1 as fun lambda¹¹(n: Int⁰): Int⁰ {
 //│   return +⁰‹(?, ?) => ?›(n, 1)
 //│ };
-//│ set tmp1 = Wrapper¹‹(Function⁰) => Wrapper⁰›(lambda¹¹);
+//│ set tmp1 = Wrapper¹‹(((Unknown) => Unknown)) => Wrapper⁰›((lambda¹¹ as! ((Unknown) => Unknown)));
 //│ set tmp2 = viaClass¹‹(Wrapper⁰) => Int⁰›(tmp1);
 //│ return [tmp, tmp2]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -304,7 +304,7 @@ fun viaGenericClass[A](w: Wrapper[A], x: A): A = w.transform(x)
 [viaTypeParameter(n => n + 1, 41), viaGenericClass(Wrapper(s => s), "a")]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda, tmp: Unknown, lambda1, tmp1: Wrapper⁰, tmp2: Unknown;
-//│ define viaTypeParameter⁰ as fun viaTypeParameter¹(f: Function⁰, x: Unknown): Unknown {
+//│ define viaTypeParameter⁰ as fun viaTypeParameter¹(f: ((Unknown) => Unknown), x: Unknown): Unknown {
 //│   return f‹(Unknown) => Unknown›(x)
 //│ };
 //│ define viaGenericClass⁰ as fun viaGenericClass¹(w: Wrapper⁰, x: Unknown): Unknown {
@@ -313,11 +313,11 @@ fun viaGenericClass[A](w: Wrapper[A], x: A): A = w.transform(x)
 //│ define lambda as fun lambda¹²(n: Int⁰): Int⁰ {
 //│   return +⁰‹(?, ?) => ?›(n, 1)
 //│ };
-//│ set tmp = viaTypeParameter¹‹(Function⁰, Unknown) => Unknown›(lambda¹², 41);
+//│ set tmp = viaTypeParameter¹‹(((Unknown) => Unknown), Unknown) => Unknown›((lambda¹² as! ((Unknown) => Unknown)), 41);
 //│ define lambda1 as fun lambda¹³(s: Str⁰): Str⁰ {
 //│   return s
 //│ };
-//│ set tmp1 = Wrapper¹‹(Function⁰) => Wrapper⁰›(lambda¹³);
+//│ set tmp1 = Wrapper¹‹(((Unknown) => Unknown)) => Wrapper⁰›((lambda¹³ as! ((Unknown) => Unknown)));
 //│ set tmp2 = viaGenericClass¹‹(Wrapper⁰, Unknown) => Unknown›(tmp1, "a");
 //│ return [tmp, tmp2]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -339,7 +339,7 @@ viaDefinitions()
 //│   return +⁰‹(?, ?) => ?›(x, 1)
 //│ };
 //│ define viaDefinitions⁰ as fun viaDefinitions¹(): Array⁰ {
-//│   let named: Function⁰, anonymous: Function⁰, tmp: Int⁰, tmp1: Int⁰, anonymous1;
+//│   let named: ((Int⁰) => Int⁰), anonymous: ((Int⁰) => Int⁰), tmp: Int⁰, tmp1: Int⁰, anonymous1;
 //│   set named = increment¹;
 //│   @private
 //│   define anonymous1 as fun anonymous⁰(x: Int⁰): Int⁰ {
@@ -373,7 +373,7 @@ viaPartialApplications()
 //│   return +⁰‹(?, ?) => ?›(tmp, c)
 //│ };
 //│ define viaPartialApplications⁰ as fun viaPartialApplications¹(): Int⁰ {
-//│   let sum: Function⁰, sumOne: Function⁰, sumThreeMore: Function⁰;
+//│   let sum: ((Int⁰) => (Int⁰) => (Int⁰) => Int⁰), sumOne: ((Int⁰) => (Int⁰) => Int⁰), sumThreeMore: ((Int⁰) => Int⁰);
 //│   set sum = sumThree¹;
 //│   set sumOne = sum‹(Int⁰) => (Int⁰) => (Int⁰) => Int⁰›(1);
 //│   set sumThreeMore = sumOne‹(Int⁰) => (Int⁰) => Int⁰›(2);
@@ -397,7 +397,7 @@ fun viaConstructor() =
 viaConstructor()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define viaConstructor⁰ as fun viaConstructor¹(): Int⁰ {
-//│   let make: Function⁰, pair: Pair⁰;
+//│   let make: ((Int⁰, Int⁰) => Pair⁰), pair: Pair⁰;
 //│   set make = Pair¹;
 //│   set pair = make‹(Int⁰, Int⁰) => Pair⁰›(1, 2);
 //│   return +⁰‹(?, ?) => ?›(pair.first⁰, pair.second⁰)
@@ -418,7 +418,7 @@ fun viaInstantiation() =
 viaInstantiation()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define viaInstantiation⁰ as fun viaInstantiation¹(): Int⁰ {
-//│   let make: Function⁰, pair: Pair⁰, make1;
+//│   let make: ((Int⁰, Int⁰) => Pair⁰), pair: Pair⁰, make1;
 //│   @private
 //│   define make1 as fun make⁰(first: Int⁰, second: Int⁰): Pair⁰ {
 //│     return new Pair⁰(first, second)
@@ -479,7 +479,7 @@ viaMethod(Counter(41))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let tmp: Counter⁰;
 //│ define viaMethod⁰ as fun viaMethod¹(counter: Counter⁰): Int⁰ {
-//│   let plus: Function⁰;
+//│   let plus: ((Int⁰) => Int⁰);
 //│   set plus = counter.plus⁰;
 //│   return plus‹(Int⁰) => Int⁰›(1)
 //│ };
@@ -500,8 +500,8 @@ fun eitherDefinition(c: Bool) =
   let h = if c then increment else (x: Int) => x - 1
   h(1)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define declaredOrLambda⁰ as fun declaredOrLambda¹(c: Bool⁰, f: Function⁰): Int⁰ {
-//│   let h: Function⁰, tmp: Function⁰;
+//│ define declaredOrLambda⁰ as fun declaredOrLambda¹(c: Bool⁰, f: ((Int⁰) => Int⁰)): Int⁰ {
+//│   let h: ((Int⁰) => Int⁰), tmp: ((Int⁰) => Int⁰);
 //│   match c
 //│     true =>
 //│       set tmp = f;
@@ -518,7 +518,7 @@ fun eitherDefinition(c: Bool) =
 //│   return h‹(Int⁰) => Int⁰›(1)
 //│ };
 //│ define eitherDefinition⁰ as fun eitherDefinition¹(c: Bool⁰): Int⁰ {
-//│   let h: Function⁰, tmp: Function⁰;
+//│   let h: ((Int⁰) => Int⁰), tmp: ((Int⁰) => Int⁰);
 //│   match c
 //│     true =>
 //│       set tmp = increment¹;
@@ -548,8 +548,8 @@ fun curriedOrDeclared(c: Bool, f: Int -> Int -> Int) =
 //│ define addTwo⁰ as fun addTwo¹(a: Int⁰)(b: Int⁰): Int⁰ {
 //│   return +⁰‹(?, ?) => ?›(a, b)
 //│ };
-//│ define curriedOrDeclared⁰ as fun curriedOrDeclared¹(c: Bool⁰, f: Function⁰): Int⁰ {
-//│   let h: Function⁰, tmp: Function⁰, callPrefix: Function⁰;
+//│ define curriedOrDeclared⁰ as fun curriedOrDeclared¹(c: Bool⁰, f: ((Int⁰) => ((Int⁰) => Int⁰))): Int⁰ {
+//│   let h: ((Int⁰) => ((Int⁰) => Int⁰)), tmp: ((Int⁰) => ((Int⁰) => Int⁰)), callPrefix: ((Int⁰) => Int⁰);
 //│   match c
 //│     true =>
 //│       set tmp = f;
@@ -558,7 +558,7 @@ fun curriedOrDeclared(c: Bool, f: Int -> Int -> Int) =
 //│       set tmp = addTwo¹;
 //│       end
 //│   set h = tmp;
-//│   set callPrefix = h‹(Int⁰) => Function⁰›(1);
+//│   set callPrefix = h‹(Int⁰) => ((Int⁰) => Int⁰)›(1);
 //│   return callPrefix‹(Int⁰) => Int⁰›(2)
 //│ };
 //│ end
@@ -571,8 +571,8 @@ fun eitherCallee(c: Bool, f: Int -> Int, g: Num -> Num) =
   let h = if c then f else g
   h(1)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define eitherCallee⁰ as fun eitherCallee¹(c: Bool⁰, f: Function⁰, g: Function⁰): Num⁰ {
-//│   let h: Function⁰, tmp: Function⁰;
+//│ define eitherCallee⁰ as fun eitherCallee¹(c: Bool⁰, f: ((Int⁰) => Int⁰), g: ((Num⁰) => Num⁰)): Num⁰ {
+//│   let h: ((Int⁰) => Num⁰), tmp: ((Int⁰) => Num⁰);
 //│   match c
 //│     true =>
 //│       set tmp = f;
@@ -581,7 +581,7 @@ fun eitherCallee(c: Bool, f: Int -> Int, g: Num -> Num) =
 //│       set tmp = g;
 //│       end
 //│   set h = tmp;
-//│   return (h‹(...Array⁰) => ?›(1) as! Num⁰)
+//│   return h‹(Int⁰) => Num⁰›(1)
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -719,8 +719,8 @@ checkedFirst(42)
 fun addThree(a: Int)(b: Int)(c: Int): Int = a + b + c
 addThree(10)(12)(20)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let lambda$, lambda$1, Function$, Function$1, callPrefix: ?, callPrefix1: Function⁰;
-//│ define lambda$ as fun lambda$⁰(a: Int⁰, b: Int⁰, c: Int⁰): ? {
+//│ let lambda$, lambda$1, Function$, Function$1, callPrefix: ((Int⁰) => ((Int⁰) => Int⁰)), callPrefix1: ((Int⁰) => Int⁰);
+//│ define lambda$ as fun lambda$⁰(a: Int⁰, b: Int⁰, c: Int⁰): Int⁰ {
 //│   let tmp: Int⁰;
 //│   set tmp = +⁰‹(?, ?) => ?›(a, b);
 //│   return +⁰‹(?, ?) => ?›(tmp, c)
@@ -735,11 +735,11 @@ addThree(10)(12)(20)
 //│     set Function$⁰.this.b⁰ = b;
 //│     end
 //│   }
-//│   method call⁰ = fun call¹(c: Int⁰): ? {
-//│     return lambda$⁰‹(Int⁰, Int⁰, Int⁰) => ?›(Function$⁰.this.a⁰, Function$⁰.this.b⁰, c)
+//│   method call⁰ = fun call¹(c: Int⁰): Int⁰ {
+//│     return lambda$⁰‹(Int⁰, Int⁰, Int⁰) => Int⁰›(Function$⁰.this.a⁰, Function$⁰.this.b⁰, c)
 //│   }
 //│ };
-//│ define lambda$1 as fun lambda$¹(a: Int⁰, b: Int⁰): ? {
+//│ define lambda$1 as fun lambda$¹(a: Int⁰, b: Int⁰): ((Int⁰) => Int⁰) {
 //│   let tmp: Function$⁰;
 //│   set tmp = new Function$⁰(a, b);
 //│   return tmp
@@ -752,17 +752,17 @@ addThree(10)(12)(20)
 //│     set Function$¹.this.a¹ = a;
 //│     end
 //│   }
-//│   method call² = fun call³(b: Int⁰): ? {
-//│     return lambda$¹‹(Int⁰, Int⁰) => ?›(Function$¹.this.a¹, b)
+//│   method call² = fun call³(b: Int⁰): ((Int⁰) => Int⁰) {
+//│     return lambda$¹‹(Int⁰, Int⁰) => ((Int⁰) => Int⁰)›(Function$¹.this.a¹, b)
 //│   }
 //│ };
-//│ define addThree⁰ as fun addThree¹(a: Int⁰): ? {
+//│ define addThree⁰ as fun addThree¹(a: Int⁰): ((Int⁰) => ((Int⁰) => Int⁰)) {
 //│   let tmp: Function$¹;
 //│   set tmp = new Function$¹(a);
 //│   return tmp
 //│ };
-//│ set callPrefix = addThree¹‹(Int⁰) => ?›(10);
-//│ set callPrefix1 = callPrefix.call﹖‹(Int⁰) => Function⁰›(12);
+//│ set callPrefix = addThree¹‹(Int⁰) => ((Int⁰) => ((Int⁰) => Int⁰))›(10);
+//│ set callPrefix1 = callPrefix.call﹖‹(Int⁰) => ((Int⁰) => Int⁰)›(12);
 //│ return callPrefix1.call﹖‹(Int⁰) => Int⁰›(20)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
@@ -788,16 +788,16 @@ viaFunctionObjects()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let Function$;
 //│ define Function$ as class Function$² extends globalThis⁰.Function⁰ {
-//│   method call⁴ = fun call⁵(a: Int⁰): ? {
-//│     return addThree¹‹(Int⁰) => ?›(a)
+//│   method call⁴ = fun call⁵(a: Int⁰): ((Int⁰) => ((Int⁰) => Int⁰)) {
+//│     return addThree¹‹(Int⁰) => ((Int⁰) => ((Int⁰) => Int⁰))›(a)
 //│   }
 //│ };
 //│ define viaFunctionObjects⁰ as fun viaFunctionObjects¹(): Int⁰ {
-//│   let add: Function⁰, addTen: Function⁰, callPrefix: Function⁰, tmp: Function$²;
+//│   let add: ((Int⁰) => (Int⁰) => (Int⁰) => Int⁰), addTen: ((Int⁰) => (Int⁰) => Int⁰), callPrefix: ((Int⁰) => Int⁰), tmp: Function$²;
 //│   set tmp = new Function$²();
 //│   set add = tmp;
-//│   set addTen = add.call﹖‹(Int⁰) => Function⁰›(10);
-//│   set callPrefix = addTen.call﹖‹(Int⁰) => Function⁰›(12);
+//│   set addTen = add.call﹖‹(Int⁰) => ((Int⁰) => (Int⁰) => Int⁰)›(10);
+//│   set callPrefix = addTen.call﹖‹(Int⁰) => ((Int⁰) => Int⁰)›(12);
 //│   return callPrefix.call﹖‹(Int⁰) => Int⁰›(20)
 //│ };
 //│ return viaFunctionObjects¹‹() => Int⁰›()
@@ -817,7 +817,7 @@ fun viaStoredDeclaration(value: Int32): Int32 =
   finish(value)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define viaStoredDeclaration⁰ as fun viaStoredDeclaration¹(value: Int32): Int32 {
-//│   let combine: Function⁰, finish: Function⁰;
+//│   let combine: ((Int32) => ((Int32) => Int32)), finish: ((Int32) => Int32);
 //│   set combine = globalThis⁰.combine32⁰;
 //│   set finish = combine‹(Int32) => (Int32) => Int32›(value);
 //│   return finish‹(Int32) => Int32›(value)
@@ -835,9 +835,9 @@ fun viaStoredMethod(ops: {combine: Int32 -> Int32 -> Int32}, value: Int32): Int3
   finish(value)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define viaStoredMethod⁰ as fun viaStoredMethod¹(ops: Unknown, value: Int32): Int32 {
-//│   let combine: Function⁰, finish: Function⁰;
+//│   let combine: ((Int32) => ((Int32) => Int32)), finish: ((Int32) => Int32);
 //│   set combine = ops.combine⁰;
-//│   set finish = combine‹(Int32) => Function⁰›(value);
+//│   set finish = combine‹(Int32) => ((Int32) => Int32)›(value);
 //│   return finish‹(Int32) => Int32›(value)
 //│ };
 //│ end

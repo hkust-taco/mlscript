@@ -21,7 +21,7 @@ private fun viaBindings() =
 //│   return x
 //│ };
 //│ @private
-//│ define applyBoth⁰ as fun applyBoth¹(f: Function⁰): Array⁰ {
+//│ define applyBoth⁰ as fun applyBoth¹(f: ((Unknown) => Unknown)): Array⁰ {
 //│   let tmp2: Unknown, tmp3: Unknown;
 //│   set tmp2 = f‹(Unknown) => Unknown›(1);
 //│   set tmp3 = f‹(Unknown) => Unknown›("s");
@@ -29,7 +29,7 @@ private fun viaBindings() =
 //│ };
 //│ @private
 //│ define viaBindings⁰ as fun viaBindings¹(): Array⁰ {
-//│   let f: Function⁰, g: Function⁰, tmp2: Unknown, tmp3: Unknown, f1;
+//│   let f: ((Unknown) => Unknown), g: ((Unknown) => Unknown), tmp2: Unknown, tmp3: Unknown, f1;
 //│   @private
 //│   define f1 as fun f⁰(x: Unknown): Unknown {
 //│     return x
@@ -40,7 +40,7 @@ private fun viaBindings() =
 //│   set tmp3 = g‹(Unknown) => Unknown›("s");
 //│   return [tmp2, tmp3]
 //│ };
-//│ set tmp = applyBoth¹‹(Function⁰) => Array⁰›(ident¹);
+//│ set tmp = applyBoth¹‹(((Unknown) => Unknown)) => Array⁰›(ident¹);
 //│ set tmp1 = viaBindings¹‹() => Array⁰›();
 //│ return [tmp, tmp1]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

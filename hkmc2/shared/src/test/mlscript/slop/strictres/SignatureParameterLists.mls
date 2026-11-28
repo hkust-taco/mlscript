@@ -233,7 +233,7 @@ fun earlyResult(x)(y) =
   if y > 0 do return "early"
   x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define earlyResult⁰ as fun earlyResult¹(x: Int⁰): Function⁰ {
+//│ define earlyResult⁰ as fun earlyResult¹(x: Int⁰): ((Int⁰) => Unknown) {
 //│   let lambda;
 //│   @private
 //│   define lambda as fun lambda⁰(y: Int⁰): Unknown {
@@ -277,7 +277,7 @@ fun declared(x)(y): Num =
   if y > 0 do return x
   y
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define declared⁰ as fun declared¹(x: Int⁰): Function⁰ {
+//│ define declared⁰ as fun declared¹(x: Int⁰): ((Int⁰) => Num⁰) {
 //│   let lambda;
 //│   @private
 //│   define lambda as fun lambda¹(y: Int⁰): Num⁰ {

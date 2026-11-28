@@ -64,8 +64,8 @@ captureWord(input32)
 private val referenceFactory = (value: Int) => (ignored: Int) => value
 referenceFactory(42)(1)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let lambda, callPrefix: Function⁰;
-//│ define lambda as fun lambda²(value: Int⁰): Function⁰ {
+//│ let lambda, callPrefix: ((Int⁰) => Int⁰);
+//│ define lambda as fun lambda²(value: Int⁰): ((Int⁰) => Int⁰) {
 //│   let lambda1;
 //│   @private
 //│   define lambda1 as fun lambda¹(ignored: Int⁰): Int⁰ {
@@ -74,8 +74,8 @@ referenceFactory(42)(1)
 //│   return lambda¹
 //│ };
 //│ @private
-//│ define referenceFactory⁰ as val referenceFactory¹: Function⁰ = lambda²;
-//│ set callPrefix = referenceFactory¹‹(Int⁰) => Function⁰›(42);
+//│ define referenceFactory⁰ as val referenceFactory¹: ((Int⁰) => ((Int⁰) => Int⁰)) = lambda²;
+//│ set callPrefix = referenceFactory¹‹(Int⁰) => ((Int⁰) => Int⁰)›(42);
 //│ return callPrefix‹(Int⁰) => Int⁰›(1)
 
 // A call through the function value takes the signature of the lambda, including its unboxed parameter and result.
@@ -84,8 +84,8 @@ referenceFactory(42)(1)
 private val factory = (value: Int32) => (ignored: Int) => value
 factory(input32)(1)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let lambda, callPrefix: Function⁰;
-//│ define lambda as fun lambda⁴(value: Int32): Function⁰ {
+//│ let lambda, callPrefix: ((Int⁰) => Int32);
+//│ define lambda as fun lambda⁴(value: Int32): ((Int⁰) => Int32) {
 //│   let lambda1;
 //│   @private
 //│   define lambda1 as fun lambda³(ignored: Int⁰): Int32 {
@@ -94,8 +94,8 @@ factory(input32)(1)
 //│   return lambda³
 //│ };
 //│ @private
-//│ define factory⁰ as val factory¹: Function⁰ = lambda⁴;
-//│ set callPrefix = factory¹‹(Int32) => Function⁰›(input32⁰);
+//│ define factory⁰ as val factory¹: ((Int32) => ((Int⁰) => Int32)) = lambda⁴;
+//│ set callPrefix = factory¹‹(Int32) => ((Int⁰) => Int32)›(input32⁰);
 //│ return callPrefix‹(Int⁰) => Int32›(1)
 
 // Erasure failure rejects the whole block before branch cloning or closure construction.

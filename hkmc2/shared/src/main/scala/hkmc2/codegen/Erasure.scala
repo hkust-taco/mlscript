@@ -65,27 +65,39 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     case SpecializedShape(value, _, _) => valueType(value)
     case nominal: NominalInstanceView => S(nominalType(nominal.defn))
     case base: BaseShape => S(nominalType(base.defn))
-    case construction: NewShape => S(
-      if construction.isSaturated then ErasedType.ValueLike(S(false), construction.cls)
-      else ErasedType.Function(S(false)))
-    case application: AppShape => S(
-      if !application.isSaturated then ErasedType.Function(S(false))
-      else application.applicationHead._1 match
-        case definition: DefnShape => definition.clsDef.flatMap(constructorCallResult).getOrElse(ErasedType.Unknown)
-        case _ => ErasedType.Unknown)
+    case construction: NewShape =>
+      val result = ErasedType.ValueLike(S(false), construction.cls)
+      if construction.isSaturated then S(result)
+      else S(closureOf(construction, ErasedResult.Direct(S(result))))
+    case application: AppShape => application.applicationHead._1 match
+      case definition: DefnShape if !application.isSaturated =>
+        definition.defn match
+          case td: TermDefinition => S(functionValue(td, application.unappliedParams.length))
+          case cls: ClassLikeDef => S(closureOf(application, ErasedResult.Direct(constructorCallResult(cls))))
+          case _ => S(ErasedType.Function(S(false)))
+      case definition: DefnShape => S(definition.clsDef.flatMap(constructorCallResult).getOrElse(ErasedType.Unknown))
+      case _ => S(ErasedType.Unknown)
     case definition: DefnShape => S(definition.defn match
       case module: ModuleOrObjectDef => nominalType(module)
-      case _: TermDefinition => ErasedType.Function(S(false))
+      case td: TermDefinition => functionValue(td, td.physicalParams.length)
       // A class value denotes the constructor object, not an instance of that class.
       case _ => ErasedType.Unknown)
     case intro: IntroShape => intro.trm match
-      case _: Lam => S(ErasedType.Function(S(false)))
+      case lam: Lam =>
+        eraseLambda(lam)
+        S(closureOf(intro, ErasedResult.Direct(Option.when(lam.resultSlot.isErasureReady)(lam.resultSlot.erasedType).flatten)))
       case UnitVal() => S(ErasedType.Unit)
       // Undefined places no constraint on the slot's representation. An undefined-only
       // slot still receives the ordinary default representation and keeps it across consumers.
       case Lit(syntax.Tree.UnitLit(false)) => N
       case Lit(lit) => S(ErasedType.ofLiteral(lit))
-    case _: CallableTypeShape => S(ErasedType.Function(S(false)))
+    case callable: CallableTypeShape =>
+      def slot(tpe: DeclaredType) = eraseDeclared(tpe, Set.empty)
+      val params = callable.paramLists.map: ps =>
+        val fixed = if ps.trailing.isEmpty then ps.params else ps.params.take(ps.leadingRequired)
+        ErasedParamList(fixed.map(_.tpe.map(slot)), ps.variadic.map(_ => S(ErasedType.Array)))
+      val result = ErasedResult.fromAnnotations(callable.result.map(slot), callable.wrappedResult.map(_.annotation).toList)
+      S(ErasedClosureType(ErasedFuncSignature.Signature(params, result)))
     case tuple: TupleShape => S(if tuple.collection.isEmpty then ErasedType.Array else ErasedType.Unknown)
     case view: IntersectionView =>
       S(ErasedType.Intersection(view.values.map(value => valueType(value).getOrElse(ErasedType.Nothing))))
@@ -96,6 +108,22 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       S(ErasedType.Unknown)
     case _: NamespaceProbe =>
       lastWords("Erasure inputs must filter namespace probes before completion")
+
+  /** The remaining entry points of an observed function or constructor. A recursive observation can reach
+    * a parameter while its representation is being computed; its slot is then unknown at that edge.
+    */
+  private def closureOf(shape: TermShape, result: ErasedResult[ErasedValueType]): ErasedValueType =
+    val lists = shape.unappliedParams.map(_._1)
+    lists.foreach(_.allParams.foreach(eraseParameter))
+    if lists.isEmpty || !lists.forall(_.allParams.forall(_.sym.isErasureReady)) then ErasedType.Function(S(false))
+    else ErasedClosureType(ErasedFuncSignature.Signature(lists.map(LoweredParamList.erasedLayout), result))
+
+  private def functionValue(td: TermDefinition, remaining: Int): ErasedValueType =
+    if definitionsBySymbol.contains(td.tsym) then eraseDefinition(td)
+    val signature = Option.when(td.tsym.isErasureReady)(td.tsym.sourceErasure).flatten.collect:
+      case sig: ErasedFuncSignature => sig
+    signature.flatMap(sig => sig.afterLists((sig.paramListCount - remaining).max(0)))
+      .fold(ErasedType.Function(S(false)))(ErasedClosureType(_))
 
   private def nominalType(definition: ClassLikeDef): ErasedValueType = definition.sym match
     case symbol: (ClassSymbol | ModuleOrObjectSymbol) => ErasedType.ValueLike(S(false), symbol)
@@ -171,23 +199,54 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     */
   def typeSymbol(tpe: ErasedType.ValueLike): TypeSymbol = tpe.sym
 
-  /** Erase an interpretation registered during elaboration, without installing new listeners. */
-  private def erase(resolution: TypeResolution, seen: Set[TypeResolution]): ErasedValueType =
+  private type Bindings = Map[VarSymbol, () => ErasedValueType]
+
+  private def eraseDeclared(tpe: DeclaredType, seen: Set[TypeResolution]): ErasedValueType =
+    erase(tpe.resolution, seen, erasedBindings(tpe.bindings, seen), Nil)
+
+  private def erasedBindings(bindings: Map[VarSymbol, TypeArgument], seen: Set[TypeResolution]): Bindings =
+    bindings.iterator.map: (symbol, argument) =>
+      symbol -> (() => eraseDeclared(argument.output, seen))
+    .toMap
+
+  /** Erase an interpretation registered during elaboration, without installing new listeners. Type
+    * arguments can determine the slots of an arrow reached through a parameterized alias.
+    */
+  private def erase(resolution: TypeResolution, seen: Set[TypeResolution], bindings: Bindings,
+      args: Ls[ErasedValueType]): ErasedValueType =
     import TypeShape.*
     if seen(resolution) || resolution.hasErrors then ErasedType.Unknown
     else
       val next = seen + resolution
+      def child(tpe: TypeResolution) = erase(tpe, next, bindings, Nil)
       resolution.shapes.toList match
-        case Nominal(defn) :: Nil => defn.sym match
-          case symbol: (ClassSymbol | ModuleOrObjectSymbol) => ErasedType.ValueLike(S(false), symbol)
-          case _ => ErasedType.Unknown
-        case Alias(_, rhs) :: Nil => rhs.fold(ErasedType.Unknown)(erase(_, next))
-        case Union(left, right) :: Nil => ErasedType.union(erase(left, next), erase(right, next))
-        case Intersection(left, right) :: Nil => ErasedType.Intersection(erase(left, next) :: erase(right, next) :: Nil)
-        case Reference(base, _, _, _) :: Nil => erase(base, next)
-        case Applied(base, _) :: Nil => erase(base, next)
-        case Function(_, _) :: Nil => ErasedType.Function(S(false))
-        case Polymorphic(_, _, body) :: Nil => erase(body, next)
+        case Nominal(defn) :: Nil => nominalType(defn)
+        case Alias(symbol, rhs) :: Nil =>
+          val params = symbol.defn.toList.flatMap(_.tparams)
+          val bound = if params.sizeCompare(args) == 0 then bindings ++ params.lazyZip(args).map((p, t) => p.sym -> (() => t)) else bindings
+          rhs.fold(ErasedType.Unknown)(erase(_, next, bound, Nil))
+        case Union(left, right) :: Nil => ErasedType.union(child(left), child(right))
+        case Intersection(left, right) :: Nil => ErasedType.Intersection(child(left) :: child(right) :: Nil)
+        case Reference(base, _, captured, _) :: Nil => erase(base, next, erasedBindings(captured, next) ++ bindings, args)
+        case Applied(base, arguments) :: Nil =>
+          val types = arguments.map:
+            case TypeArgumentResolution.Type(tpe) => child(tpe)
+            case TypeArgumentResolution.Wildcard(_, _, output) => output.fold(ErasedType.Unknown)(child)
+          erase(base, next, bindings, types)
+        case Parameter(symbol = sym) :: Nil => bindings.get(sym).fold(ErasedType.Unknown)(_())
+        case Contextual(ref) :: Nil => eraseDeclared(ref.tpe, next)
+        case CapturedArgument(arg) :: Nil => eraseDeclared(arg.output, next)
+        case Inferred(value) :: Nil => valueType(value).getOrElse(ErasedType.Unknown)
+        case Combined(formula) :: Nil =>
+          val clauses = formula.clauses.iterator.map: clause =>
+            val members = formula.orderedAtoms.iterator.filter(clause).map(eraseDeclared(_, next)).toList
+            if members.isEmpty then ErasedType.Unknown else ErasedType.Intersection(members)
+          .toList
+          if clauses.isEmpty then ErasedType.Nothing else ErasedType.Union.mk(clauses)
+        case Function(params, ret) :: Nil =>
+          val layout = ErasedParamList.ofArrow(params)(t => t.typeInterpretation.map(child))
+          ErasedClosureType(ErasedFuncSignature.Signature(layout :: Nil, ErasedResult.Direct(S(child(ret)))))
+        case Polymorphic(_, _, body) :: Nil => child(body)
         case Unit :: Nil => ErasedType.Unit
         case Bottom :: Nil => ErasedType.Nothing
         case _ => ErasedType.Unknown
@@ -200,7 +259,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
   private def eraseSignature(sign: Term): Opt[ErasedValueType] =
     if config.language.useNewResolution then
       assert(sign.typeInterpretation.isDefined, "Signature was not registered during elaboration")
-      S(erase(sign.typeInterpretation.get, Set.empty))
+      S(erase(sign.typeInterpretation.get, Set.empty, Map.empty, Nil))
     else ErasedType.eraseSign(sign)
 
   /** The signature of applying one argument list to a value of the declared function type that `callee`
@@ -301,7 +360,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     * Reuse the error in its result signature so overrides cannot mistake a skipped result for `Unknown`.
     */
   private def parameterError(params: IterableOnce[ParamList]): Opt[ErasedType.Incompatible] =
-    params.iterator.flatMap(_.allParams).flatMap(p => representationError(p.sym.erasedType)).nextOption()
+    params.iterator.flatMap(_.allParams).filter(_.sym.isErasureReady).flatMap(p => representationError(p.sym.erasedType)).nextOption()
   
   private def declaredType(sign: Opt[Term], modulefulness: Modulefulness): Opt[ErasedValueType] =
     modulefulness.msym match
@@ -381,6 +440,76 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         else S(ErasedFuncSignature.Signature(td.signatureParams.map(LoweredParamList.erasedLayout), result))
       case _ => N
 
+  // Higher-order observations can lead back to a slot through the function that it holds.
+  // Only that recursive edge lacks a finite closure signature. Finish all other dependencies on demand.
+  private val activeSlots = mutable.Set.empty[ResolvedValues.InputSlot]
+  private def initializing(slot: ResolvedValues.InputSlot)(assign: => Unit): Unit =
+    if activeSlots.add(slot) then
+      try assign finally activeSlots -= slot
+
+  private def eraseLambda(lam: Lam): Unit =
+    if !lam.resultSlot.isErasureReady then initializing(lam.resultSlot):
+      lam.params.allParams.foreach(eraseParameter)
+      val slot = lam.resultSlot
+      if lam.params.allParams.forall(_.sym.isErasureReady) then slot.erasedType = parameterError(Iterator.single(lam.params)).orElse:
+        lam.declaredResult match
+          case S(sign) => eraseSignature(sign).map(representable(_, sign.toLoc, N))
+          case N => inferredType(slot).map(representable(_, lam.body.toLoc, S(slot)))
+
+  private lazy val restParameters = declarations.statements.iterator.flatMap:
+    case td: TermDefinition => td.physicalParams.iterator
+    case cls: ClassLikeDef => cls.paramsOpt.iterator ++ cls.auxParams.iterator
+    case Lam(ps, _) => Iterator.single(ps)
+    case _ => Iterator.empty
+  .flatMap(_.variadic.iterator.map(_.param.sym)).toSet
+
+
+  private lazy val inheritedParams = overrideChecks.inheritedParameters
+
+  /** Initializes a parameter's representation from its annotation or the joined representations
+    * of its inherited counterparts. A rest parameter with neither gets `Array`; an ordinary
+    * parameter with neither takes the observed inputs to its shared slot. Recursion initializes local inherited
+    * parameters first. Cycle detection leaves pending inherited parameters which
+    * contribute `Unknown`. Making a required inherited parameter optional also admits its null default.
+    */
+  private def eraseParameter(p: Param): Unit =
+    if !p.sym.isErasureReady then initializing(p.sym):
+      val declared = declaredParameterType(p)
+      val erased = declared.orElse:
+        inheritedParams.get(p.sym) match
+          case S(inherited) =>
+            // Imported parameters are already erased; erroneous inheritance cycles can leave a
+            // local parameter pending. Do not read it or initialize a symbol twice on such a cycle.
+            inherited.foreach: param =>
+              if declarations.parameters.contains(param.sym) then eraseParameter(param)
+            val types = inherited.map: param =>
+              if param.sym.isErasureReady then param.sym.erasedType.getOrElse(ErasedType.Unknown) else ErasedType.Unknown
+            // Making a required slot optional additionally admits null on direct subclass calls.
+            // Its inherited argument channel is unchanged for calls through the base interface.
+            val defaults = if p.flags.opt && inherited.exists(!_.flags.opt) then ErasedType.Unknown :: Nil else Nil
+            S(ErasedType.Union.mk(types ::: defaults))
+          // Rest binding constructs an Array, including when lowering slices off trailing
+          // arguments. Use that representation unless a declared or inherited type supplies one.
+          case N => Option.when(restParameters(p.sym))(ErasedType.Array).orElse(inferredType(p.sym))
+            .orElse(patternInputType(p.sym))
+      // Inherited parameter types can also join into a type without a representation.
+      p.sym.erasedType = erased.map(representable(_, p.sign.flatMap(_.toLoc).orElse(p.toLoc),
+        if declared.isEmpty && !inheritedParams.contains(p.sym) then S(p.sym) else N))
+
+  private lazy val definitionsBySymbol = sourceDefinitions.map(td => td.tsym -> td).toMap
+  /** Publishes a declaration's erased signature after initializing its local inherited members,
+    * so an unannotated override can inherit their result representation. Imported members already
+    * have erased signatures. Cycle detection breaks erroneous inheritance cycles. Signature computation
+    * only consults inherited results whose members have completed erasure.
+    */
+  private def eraseDefinition(td: TermDefinition): Unit =
+    if td.tsym.needsErasure then initializing(td.tsym):
+      td.physicalParams.foreach(_.allParams.foreach(eraseParameter))
+      td.tsym.overriddenMembers.flatMap(definitionsBySymbol.get).foreach(eraseDefinition)
+      // Definitions rejected before erasure still need initialized signatures for diagnostic recovery.
+      if td.physicalParams.forall(_.allParams.forall(_.sym.isErasureReady)) then td.tsym.initializeErasure:
+        if td.isErroneous then N else erasedDefinitionSignature(td, overrideChecks)
+
   locally:
     val statements = declarations.statements
     val parameters = declarations.parameters.values.toList
@@ -396,13 +525,6 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     statements.foreach:
       case cls: ClassLikeDef => cls.ext.foreach(parentHead)
       case _ => ()
-
-    val restParameters = statements.iterator.flatMap:
-      case td: TermDefinition => td.physicalParams.iterator
-      case cls: ClassLikeDef => cls.paramsOpt.iterator ++ cls.auxParams.iterator
-      case Lam(ps, _) => Iterator.single(ps)
-      case _ => Iterator.empty
-    .flatMap(_.variadic.iterator.map(_.param.sym)).toSet
 
     def parentClasses(parent: New): Ls[ClassLikeDef] =
       (parent.cls.resolvedSym.flatMap(_.asClsOrMod).flatMap(_.defn).toList :::
@@ -497,39 +619,8 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     // counts alone do not suffice: optional and trailing parameters can redistribute the inputs.
     // Use the traversed definitions: handler declarations omit the resumption parameter list here.
     overrideChecks.checkExposedSignatures()
-    val inheritedParams = overrideChecks.inheritedParameters
-    val parameterSymbols = parameters.iterator.map(_.sym).toSet
-    /** Initializes a parameter's representation from its annotation or the joined representations
-      * of its inherited counterparts. A rest parameter with neither gets `Array`; an ordinary
-      * parameter with neither takes the observed inputs to its shared slot. Recursion initializes local inherited
-      * parameters first, while `visiting` breaks inheritance cycles; pending inherited parameters
-      * contribute `Unknown`. Making a required inherited parameter optional also admits its null default.
-      */
-    def eraseParameter(p: Param, visiting: Set[VarSymbol]): Unit =
-      if !p.sym.isErasureReady && !visiting(p.sym) then
-        val declared = declaredParameterType(p)
-        val erased = declared.orElse:
-          inheritedParams.get(p.sym) match
-            case S(inherited) =>
-              // Imported parameters are already erased; erroneous inheritance cycles can leave a
-              // local parameter pending. Do not read it or initialize a symbol twice on such a cycle.
-              inherited.foreach: param =>
-                if parameterSymbols(param.sym) then eraseParameter(param, visiting + p.sym)
-              val types = inherited.map: param =>
-                if param.sym.isErasureReady then param.sym.erasedType.getOrElse(ErasedType.Unknown) else ErasedType.Unknown
-              // Making a required slot optional additionally admits null on direct subclass calls.
-              // Its inherited argument channel is unchanged for calls through the base interface.
-              val defaults = if p.flags.opt && inherited.exists(!_.flags.opt) then ErasedType.Unknown :: Nil else Nil
-              S(ErasedType.Union.mk(types ::: defaults))
-            // Rest binding constructs an Array, including when lowering slices off trailing
-            // arguments. Use that representation unless a declared or inherited type supplies one.
-            case N => Option.when(restParameters(p.sym))(ErasedType.Array).orElse(inferredType(p.sym))
-              .orElse(patternInputType(p.sym))
-        // Inherited parameter types can also join into a type without a representation.
-        p.sym.erasedType = erased.map(representable(_, p.sign.flatMap(_.toLoc).orElse(p.toLoc),
-          if declared.isEmpty && !inheritedParams.contains(p.sym) then S(p.sym) else N))
     parameters.foreach: p =>
-      eraseParameter(p, Set.empty)
+      eraseParameter(p)
       // Public fields have a BlockMemberSymbol; private/auxiliary constructor fields have a TermSymbol.
       // Their source signatures belong to the parameter, not to the synthesized field definition.
       val field = p.fldSym.flatMap:
@@ -547,11 +638,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     statements.foreach:
       // Code generation and the InvalML typer can each erase the same elaborated tree.
       case lam: Lam if !lam.resultSlot.isErasureReady =>
-        val slot = lam.resultSlot
-        slot.erasedType = parameterError(Iterator.single(lam.params)).orElse:
-          lam.declaredResult match
-            case S(sign) => eraseSignature(sign).map(representable(_, sign.toLoc, N))
-            case N => inferredType(slot).map(representable(_, lam.body.toLoc, S(slot)))
+        eraseLambda(lam)
       case asc: Asc if !asc.isErasureReady =>
         asc.erasedType = eraseSignature(asc.ty).map(representable(_, asc.ty.toLoc, N))
       case pattern: PatternDef =>
@@ -567,19 +654,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
           else N
       case _ => ()
     // Erase inherited results before their overrides, guarding against erroneous inheritance cycles.
-    val definitionsBySymbol = sourceDefinitions.map(td => td.tsym -> td).toMap
-    /** Publishes a declaration's erased signature after initializing its local inherited members,
-      * so an unannotated override can inherit their result representation. Imported members already
-      * have erased signatures. `visiting` breaks erroneous inheritance cycles; signature computation
-      * only consults inherited results whose members have completed erasure.
-      */
-    def eraseDefinition(td: TermDefinition, visiting: Set[TermSymbol]): Unit =
-      if td.tsym.needsErasure && !visiting(td.tsym) then
-        td.tsym.overriddenMembers.flatMap(definitionsBySymbol.get).foreach(eraseDefinition(_, visiting + td.tsym))
-        // Definitions rejected before erasure still need initialized signatures for diagnostic recovery.
-        td.tsym.initializeErasure:
-          if td.isErroneous then N else erasedDefinitionSignature(td, overrideChecks)
-    sourceDefinitions.foreach(eraseDefinition(_, Set.empty))
+    sourceDefinitions.foreach(eraseDefinition)
     def variableType(sym: ResolvedValues.InputSymbol): Opt[ErasedValueType] =
       inferredType(sym).map(representable(_, sym.toLoc, S(sym))).orElse(patternInputType(sym))
     declarations.variables.foreach:

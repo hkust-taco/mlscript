@@ -298,7 +298,7 @@ passMono(true) + passMono(false)
 //│ };
 //│ @private
 //│ define passMono⁰ as fun passMono¹(c: Bool⁰): Int⁰ {
-//│   let reader: Function⁰, tmp2: Function⁰, tmp3: Int32, tmp4: Int32, Word_bits: Int32;
+//│   let reader: ((Word¹) => Int⁰), tmp2: ((Word¹) => Int⁰), tmp3: Int32, tmp4: Int32, Word_bits: Int32;
 //│   match c
 //│     true =>
 //│       set tmp2 = readC¹;

@@ -60,7 +60,7 @@ inc / 2
 :re
 :ge
 n / 2
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Function'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type '(Unknown) -> Unknown'
 //│ ║  l.+1: 	n / 2
 //│ ╙──      	^
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————

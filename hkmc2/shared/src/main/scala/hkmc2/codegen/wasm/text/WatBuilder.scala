@@ -58,6 +58,7 @@ extension (et: ErasedValueType)
     val elabCtx = ctx.elabCtx
     elabCtx.givenIn:
       et.canonicalize match
+        case _: ErasedClosureType => ctx.getType(elabCtx.builtins.Function).map(RefType(_, nullable = true))
         case ErasedType.AnyRef(_, tpeSym) =>
           if tpeSym eq elabCtx.builtins.Object then
             S(RefType.anyref)

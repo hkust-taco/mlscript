@@ -214,13 +214,13 @@ apply(41) \ _ + 1
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda;
 //│ @private
-//│ define apply⁰ as fun apply¹(value: Int⁰, f: Function⁰): Int⁰ {
+//│ define apply⁰ as fun apply¹(value: Int⁰, f: ((Int⁰) => Int⁰)): Int⁰ {
 //│   return f‹(Int⁰) => Int⁰›(value)
 //│ };
 //│ define lambda as fun lambda⁰(_0: Int⁰): Int⁰ {
 //│   return +⁰‹(?, ?) => ?›(_0, 1)
 //│ };
-//│ return apply¹‹(Int⁰, Function⁰) => Int⁰›(41, lambda⁰)
+//│ return apply¹‹(Int⁰, ((Int⁰) => Int⁰)) => Int⁰›(41, lambda⁰)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
 

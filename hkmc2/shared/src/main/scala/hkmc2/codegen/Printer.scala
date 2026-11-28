@@ -35,6 +35,7 @@ class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
     if tpeSym.asMod.isDefined then doc"module ${print(tpeSym)}" else print(tpeSym)
 
   def print(cet: CanonicalErasedValueType)(using Scope): Document = cet match
+    case c: ErasedClosureType.CanonicalClosure => doc"(${print(c.signature)})"
     case ErasedType.Unknown => doc"Unknown"
     case ErasedType.Nothing => doc"Nothing"
     case ErasedType.Incompatible(lhs, rhs) => doc"‹incompatible(${print(lhs)}, ${print(rhs)})›"

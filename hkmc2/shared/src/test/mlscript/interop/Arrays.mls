@@ -19,7 +19,7 @@ arr.map((e, ...) => e === false)
 //│ lambda1 = (undefined, function (e, ..._) {
 //│   return e === false
 //│ });
-//│ return runtime.safeCall(tmp1.map(lambda1))
+//│ return runtime.safeCall(tmp1.map(lambda1 /* as! (Unknown, Int, Array) -> Unknown */))
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [false, true]
 
@@ -28,8 +28,10 @@ arr.map((_, ...) => 1)
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let tmp2, lambda2;
 //│ tmp2 = arr;
-//│ lambda2 = (undefined, function (_, ..._1) { return 1 });
-//│ return runtime.safeCall(tmp2.map(lambda2))
+//│ lambda2 = (undefined, function (_, ..._1) {
+//│   return 1
+//│ });
+//│ return runtime.safeCall(tmp2.map(lambda2 /* as! (Unknown, Int, Array) -> Unknown */))
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [1, 1]
 

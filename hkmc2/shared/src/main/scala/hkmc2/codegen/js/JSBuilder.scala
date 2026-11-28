@@ -290,7 +290,8 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
     case params :: Nil =>
       Return(Lambda(params, body)(N, if generator then Annot.Generator()(N) :: Nil else Nil, N))
     case params :: rest =>
-      Return(Lambda(params, curriedFunctionBody(rest, body, generator))(S(ErasedType.Function(S(false))), Nil, N))
+      val inner = curriedFunctionBody(rest, body, generator)
+      Return(Lambda(params, inner)(Block.returnType(inner), Nil, N))
 
   /** Looks through the casts that a JS program does not materialize. */
   @tailrec

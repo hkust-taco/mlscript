@@ -79,14 +79,14 @@ delay(42).run()
 //│   return value
 //│ };
 //│ define delay⁰ as fun delay¹(value: Int⁰): Thunk⁰ {
-//│   let lambda$here: Function⁰;
+//│   let lambda$here: (() => Int⁰);
 //│   set lambda$here = lambda$⁰‹(Int⁰) => () => Int⁰›(value);
 //│   return new Thunk⁰(lambda$here)
 //│ };
 //│ define Thunk¹ as class Thunk⁰ {
-//│   val run⁰: Function⁰;
-//│   constructor Thunk²(run: Function⁰) {
-//│     define run⁰ as val run¹: Function⁰ = run;
+//│   val run⁰: (() => Int⁰);
+//│   constructor Thunk²(run: (() => Int⁰)) {
+//│     define run⁰ as val run¹: (() => Int⁰) = run;
 //│     end
 //│   }
 //│ };
@@ -192,7 +192,7 @@ fun curriedAdd(x)(a) = x + a
 //│   return +⁰(x, a)
 //│ };
 //│ set tmp = curriedAdd¹(123);
-//│ return (tmp as! Function⁰)(1)
+//│ return (tmp as! ((Unknown) => Unknown))(1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 124
 

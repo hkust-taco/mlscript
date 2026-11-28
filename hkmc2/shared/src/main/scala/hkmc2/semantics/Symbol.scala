@@ -10,7 +10,7 @@ import hkmc2.utils.*
 
 import Elaborator.State
 import Tree.Ident
-import hkmc2.codegen.{ErasedType, ErasedResult, ErasedCallableSignature, ErasedFuncSignature, ErasedGetterSignature, ErasedParamList, ErasedValueType, HasDelayedErasedType}
+import hkmc2.codegen.{ErasedType, ErasedClosureType, ErasedResult, ErasedCallableSignature, ErasedFuncSignature, ErasedGetterSignature, ErasedParamList, ErasedValueType, HasDelayedErasedType}
 import hkmc2.utils.SymbolSubst
 import sourcecode.{FileName, Line}
 
@@ -336,7 +336,7 @@ final class BuiltinSymbol(val nme: Str, val arity: BuiltinSymbol.Arity, val isPu
   def binary: Bool = arity is BuiltinSymbol.Arity.Binary
   def functionLike: Bool = arity is BuiltinSymbol.Arity.Variadic
   
-  lazy val erasedType: ErasedValueType = ErasedType.Function(rsc = S(false))
+  lazy val erasedType: ErasedValueType = erasedSignature.fold(ErasedType.Function(rsc = S(false)))(ErasedClosureType(_))
   
   /** Each operator symbol has one calling convention. Operand types stay unknown because these are
     * dynamic host operations; in particular, arithmetic may produce numbers, strings, or big integers.
@@ -475,7 +475,7 @@ class TermSymbol(val k: TermDefKind, val owner: Opt[InnerSymbol], val id: Tree.I
     * `initializeErasure` is an error.
     *
     * Stored value definitions use the `ErasedValueType` arm, including function-valued slots whose
-    * representation is `Function`. Function definitions use the `ErasedCallableSignature` arm:
+    * representation records their erased closure signature. Function definitions use the `ErasedCallableSignature` arm:
     * `ErasedFuncSignature` describes one or more physical parameter lists (including an implicit empty list),
     * while `ErasedGetterSignature` describes getters with no physical parameter list.
     *
@@ -562,7 +562,7 @@ object TermSymbol:
   
   private def referenceType(erasure: Opt[ErasedValueType | ErasedCallableSignature]): Opt[ErasedValueType] =
     erasure match
-    case S(_: ErasedFuncSignature) => S(ErasedType.Function(rsc = S(false)))
+    case S(sig: ErasedFuncSignature) => S(ErasedClosureType(sig))
     case S(sig: ErasedGetterSignature) => sig.ret
     case S(tpe: ErasedValueType) => S(tpe)
     case N => N

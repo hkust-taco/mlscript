@@ -136,7 +136,7 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
           else slotTypeFromFlow(producersOf(c.args.find(_._1 == field).get._2), field.erasedFieldType, seen + c)
         S(fieldType.getOrElse(ErasedType.Unknown))
       case N => S(c.allocatedType)
-    case _: ProdFun => S(ErasedType.Function(S(false)))
+    case fun: ProdFun => fun.erasedType
     case UnknownProd => N
     case UnsafeEta => lastWords("effect producer in value flow")
     case _: StratVar => lastWords("unexpected strat var")

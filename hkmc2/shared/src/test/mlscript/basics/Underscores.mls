@@ -65,7 +65,7 @@ import "../../mlscript-compile/Iter.mls"
 open Iter.{ * }
 
 filtering of [], _ =>
-  1
+  true
 //│ = IterableImpl(_)
 
 => print(_)

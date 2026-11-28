@@ -27,11 +27,11 @@ applyTo(keepFirst, 1) + applyTo(keepFirstPlusOne, 1)
 //│   return +⁰‹(?, ?) => ?›(a, 1)
 //│ };
 //│ @private
-//│ define applyTo⁰ as fun applyTo¹(f: Function⁰, x: Int⁰): Int⁰ {
+//│ define applyTo⁰ as fun applyTo¹(f: ((Int⁰, Int⁰) => Int⁰), x: Int⁰): Int⁰ {
 //│   return f‹(Int⁰) => Int⁰›(x)
 //│ };
-//│ set tmp = applyTo¹‹(Function⁰, Int⁰) => Int⁰›(keepFirst¹, 1);
-//│ set tmp1 = applyTo¹‹(Function⁰, Int⁰) => Int⁰›(keepFirstPlusOne¹, 1);
+//│ set tmp = applyTo¹‹(((Int⁰, Int⁰) => Int⁰), Int⁰) => Int⁰›(keepFirst¹, 1);
+//│ set tmp1 = applyTo¹‹(((Int⁰, Int⁰) => Int⁰), Int⁰) => Int⁰›(keepFirstPlusOne¹, 1);
 //│ return +⁰‹(?, ?) => ?›(tmp, tmp1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 3
@@ -51,11 +51,11 @@ applyBoth(addBoth, 1) + applyBoth(addBoth, 0)
 //│   return +⁰‹(?, ?) => ?›(a, b)
 //│ };
 //│ @private
-//│ define applyBoth⁰ as fun applyBoth¹(f: Function⁰, x: Int⁰): Int⁰ {
+//│ define applyBoth⁰ as fun applyBoth¹(f: ((Int⁰, Int⁰) => Int⁰), x: Int⁰): Int⁰ {
 //│   return f‹(Int⁰, Int⁰) => Int⁰›(x, 1)
 //│ };
-//│ set tmp = applyBoth¹‹(Function⁰, Int⁰) => Int⁰›(addBoth¹, 1);
-//│ set tmp1 = applyBoth¹‹(Function⁰, Int⁰) => Int⁰›(addBoth¹, 0);
+//│ set tmp = applyBoth¹‹(((Int⁰, Int⁰) => Int⁰), Int⁰) => Int⁰›(addBoth¹, 1);
+//│ set tmp1 = applyBoth¹‹(((Int⁰, Int⁰) => Int⁰), Int⁰) => Int⁰›(addBoth¹, 0);
 //│ return +⁰‹(?, ?) => ?›(tmp, tmp1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 3
@@ -76,9 +76,9 @@ viaPrefix(addCurried, 1)(2) + viaPrefix(mulCurried, 3)(4)
 //│ eta-expansion > viaPrefix⁰#0 @ viaPrefix¹: [2, 1]
 //│ eta-expansion > <<< eta-expansion targets shapes <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let tmp: Int⁰, baseCall: Function⁰, tmp1: Int⁰, viaPrefix$viaPrefix;
+//│ let tmp: Int⁰, baseCall: ((Int⁰) => Int⁰), tmp1: Int⁰, viaPrefix$viaPrefix;
 //│ @private @private
-//│ define viaPrefix$viaPrefix as fun viaPrefix$viaPrefix⁰(k: Function⁰, x: Int⁰)(eta$0$0: Int⁰): Int⁰ {
+//│ define viaPrefix$viaPrefix as fun viaPrefix$viaPrefix⁰(k: ((Int⁰) => (Int⁰) => Int⁰), x: Int⁰)(eta$0$0: Int⁰): Int⁰ {
 //│   return k‹(Int⁰) => (Int⁰) => Int⁰›(x)(eta$0$0)
 //│ };
 //│ @affine(1)
@@ -89,11 +89,11 @@ viaPrefix(addCurried, 1)(2) + viaPrefix(mulCurried, 3)(4)
 //│   return *⁰‹(?, ?) => ?›(a, b)
 //│ };
 //│ @private
-//│ define viaPrefix⁰ as fun viaPrefix¹(k: Function⁰, x: Int⁰): Function⁰ {
+//│ define viaPrefix⁰ as fun viaPrefix¹(k: ((Int⁰) => (Int⁰) => Int⁰), x: Int⁰): ((Int⁰) => Int⁰) {
 //│   return k‹(Int⁰) => (Int⁰) => Int⁰›(x)
 //│ };
-//│ set tmp = viaPrefix$viaPrefix⁰‹(Function⁰, Int⁰) => (Int⁰) => Int⁰›(addCurried¹, 1)(2);
-//│ set baseCall = viaPrefix¹‹(Function⁰, Int⁰) => Function⁰›(mulCurried¹, 3);
+//│ set tmp = viaPrefix$viaPrefix⁰‹(((Int⁰) => (Int⁰) => Int⁰), Int⁰) => (Int⁰) => Int⁰›(addCurried¹, 1)(2);
+//│ set baseCall = viaPrefix¹‹(((Int⁰) => (Int⁰) => Int⁰), Int⁰) => ((Int⁰) => Int⁰)›(mulCurried¹, 3);
 //│ set tmp1 = baseCall‹(Int⁰) => Int⁰›(4);
 //│ return +⁰‹(?, ?) => ?›(tmp, tmp1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -117,29 +117,29 @@ viaValue(addOnce, 1)(2)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let viaValue_pass$pass, viaValue$viaValue;
 //│ @private @private
-//│ define viaValue_pass$pass as fun viaValue_pass$pass⁰(k: Function⁰)(eta$0$0: Int⁰): Int⁰ {
+//│ define viaValue_pass$pass as fun viaValue_pass$pass⁰(k: ((Int⁰) => Int⁰))(eta$0$0: Int⁰): Int⁰ {
 //│   return k‹(Int⁰) => Int⁰›(eta$0$0)
 //│ };
 //│ @private @private
-//│ define viaValue$viaValue as fun viaValue$viaValue⁰(k: Function⁰, x: Int⁰)(eta$0$0: Int⁰): Int⁰ {
-//│   let tmp: Function⁰;
+//│ define viaValue$viaValue as fun viaValue$viaValue⁰(k: ((Int⁰) => (Int⁰) => Int⁰), x: Int⁰)(eta$0$0: Int⁰): Int⁰ {
+//│   let tmp: ((Int⁰) => Int⁰);
 //│   set tmp = k‹(Int⁰) => (Int⁰) => Int⁰›(x);
-//│   return viaValue_pass$pass⁰‹(Function⁰) => (Int⁰) => Int⁰›(tmp)(eta$0$0)
+//│   return viaValue_pass$pass⁰‹(((Int⁰) => Int⁰)) => (Int⁰) => Int⁰›(tmp)(eta$0$0)
 //│ };
 //│ @affine(1)
 //│ define addOnce⁰ as fun addOnce¹(a: Int⁰)(b: Int⁰): Int⁰ {
 //│   return +⁰‹(?, ?) => ?›(a, b)
 //│ };
 //│ @private
-//│ define pass⁰ as fun pass¹(k: Function⁰): Function⁰ {
+//│ define pass⁰ as fun pass¹(k: ((Int⁰) => Int⁰)): ((Int⁰) => Int⁰) {
 //│   return k
 //│ };
 //│ @private
-//│ define viaValue⁰ as fun viaValue¹(k: Function⁰, x: Int⁰): Function⁰ {
-//│   let tmp: Function⁰;
+//│ define viaValue⁰ as fun viaValue¹(k: ((Int⁰) => (Int⁰) => Int⁰), x: Int⁰): ((Int⁰) => Int⁰) {
+//│   let tmp: ((Int⁰) => Int⁰);
 //│   set tmp = k‹(Int⁰) => (Int⁰) => Int⁰›(x);
-//│   return pass¹‹(Function⁰) => Function⁰›(tmp)
+//│   return pass¹‹(((Int⁰) => Int⁰)) => ((Int⁰) => Int⁰)›(tmp)
 //│ };
-//│ return viaValue$viaValue⁰‹(Function⁰, Int⁰) => (Int⁰) => Int⁰›(addOnce¹, 1)(2)
+//│ return viaValue$viaValue⁰‹(((Int⁰) => (Int⁰) => Int⁰), Int⁰) => (Int⁰) => Int⁰›(addOnce¹, 1)(2)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 3

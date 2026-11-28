@@ -228,8 +228,8 @@ type EitherOperation = (Curried & LooseOperation) | (TaggedCurried & LooseOperat
 fun callEither(source: EitherOperation, value: Int32): Int32 = source.invoke(0)(value)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define callEither⁰ as fun callEither¹(source: Unknown, value: Int32): Int32 {
-//│   let callPrefix: Function⁰;
-//│   set callPrefix = source.invoke¹‹(Int⁰) => Function⁰›(0);
+//│   let callPrefix: ((Int32) => Int32);
+//│   set callPrefix = source.invoke¹‹(Int⁰) => ((Int32) => Int32)›(0);
 //│   return callPrefix‹(Int32) => Int32›(value)
 //│ };
 //│ end

@@ -285,7 +285,7 @@ isO(O)
 //│ deforest > 	match: x⁰
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let $x_O, $x_rest, deforest$lam: Function⁰;
+//│ let $x_O, $x_rest, deforest$lam: (() => ?);
 //│ @affine(1) @private
 //│ define $x_O as fun $x_O⁰()(): Int⁰ {
 //│   return 1
@@ -904,7 +904,7 @@ f(A, A)
 //│ deforest > 	match: b¹⁵
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let f$b_A, f$b_rest, f$a_rest, f$f, deforest$lam: Function⁰;
+//│ let f$b_A, f$b_rest, f$a_rest, f$f, deforest$lam: (() => ?);
 //│ @private @private
 //│ define f$f as fun f$f⁰(a: A³, b: Function⁰): Int⁰ {
 //│   match a

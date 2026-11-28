@@ -297,7 +297,8 @@ class FlowAnalysisBasedRewrite(
       val wrappedBody = etaParams.map(_.params).foldRight(body2): (params, body) =>
         Return(Lambda(params, body)(Block.returnType(body), Nil, N))
       if (params2 is lam.params) && (wrappedBody is lam.body) then lam
-      else Lambda(params2, wrappedBody)(lam.bodyType, lam.annot, lam.toLoc)
+      else Lambda(params2, wrappedBody)(
+        if etaParams.isEmpty then lam.bodyType else Block.returnType(wrappedBody), lam.annot, lam.toLoc)
     
   end Rewriter
   
@@ -363,11 +364,20 @@ class FlowAnalysisBasedRewrite(
     */
   override protected def rewrittenLambdaSignature(instId: InstantiationId, lam: Lambda): Opt[ErasedFuncSignature] =
     val lamId: ConcreteFunId = ConcreteId(lam.uid, instId)
-    val expanded = etaTargetLists(lamId, lam.params :: Nil).nonEmpty
+    val eta = etaTargetLists(lamId, lam.params :: Nil)
     val (kept, removed) = filterParamList(lam.params, deadParamElimSolver.eliminableParams(lamId))
-    Option.when(expanded || removed.nonEmpty):
-      val result = if expanded then S(ErasedType.Function(S(false))) else lam.bodyType
-      ErasedFuncSignature.Signature(ErasedParamList.of(kept) :: Nil, ErasedResult.Direct(result))
+    Option.when(eta.nonEmpty || removed.nonEmpty):
+      val result = eta.lastOption.fold(lam.bodyType): (targets, _) =>
+        val results = targets.prodFuns.iterator.map(_.erasedType.collect:
+          case c: ErasedClosureType => c.signature.resultAfter(1)
+        .flatten).toList
+        if results.forall(_.isDefined) then S(ErasedType.Union.mk(results.flatten)) else N
+      val bodyType = eta.foldRight(result): (list, ret) =>
+        val (targets, eliminated) = list
+        val params = (0 until targets.paramCount).iterator.filterNot(eliminated).map(etaParamType(targets, _)).toList
+        val layout = ErasedParamList(params, Option.when(targets.hasRestParam)(N))
+        S(ErasedClosureType(ErasedFuncSignature.Signature(layout :: Nil, ErasedResult.Direct(ret))))
+      ErasedFuncSignature.Signature(ErasedParamList.of(kept) :: Nil, ErasedResult.fromAnnotations(bodyType, lam.annot))
   // ====== end: implements the abstract members of `PolyInstantiationRewrite` ======
   
 end FlowAnalysisBasedRewrite
