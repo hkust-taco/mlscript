@@ -20,7 +20,6 @@ import hkmc2.Config.EffectHandlers
 class AsyncLowering(using TL, Raise, Elaborator.State, Elaborator.Ctx, Config):
   
   private class Rewriter extends BlockTransformer(SymbolSubst.Id):
-    val wrappers = collection.mutable.Set.empty[TermSymbol]
     var inAsyncFun: Bool = false
     
     inline def wrapAwait[T](innerAllowAwait: Bool)(inline thunk: => T): T =
@@ -50,8 +49,7 @@ class AsyncLowering(using TL, Raise, Elaborator.State, Elaborator.Ctx, Config):
       // Keep the wrapper's definition symbol so imported and recursive calls see
       // its current IR signature. The source erasure retains the async body result.
       val wrapperSignature = fun.signature.forWrapper(noAsync)
-      if wrapperSignature isnt fun.signature then wrappers += fun.dSym
-      val wrapped = Call.of(RuntimePath.member("toJsAsync"),
+      val wrapped = Call(RuntimePath.member("toJsAsync"),
         (body.asPath.asArg :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, N)
       // The dynamic runtime helper has no result annotation. Reestablish the wrapper's
       // return representation here so it survives both ordinary returns and inlining.
@@ -72,6 +70,4 @@ class AsyncLowering(using TL, Raise, Elaborator.State, Elaborator.Ctx, Config):
           super.applyPath(p)(k)
   
   def transform(prog: Program): Program =
-    val rewriter = new Rewriter
-    val result = rewriter.applyProgram(prog)
-    result.mapMain(Call.refreshSignatures(_, rewriter.wrappers))
+    new Rewriter().applyProgram(prog)

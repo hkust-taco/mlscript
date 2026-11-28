@@ -4,10 +4,11 @@
 
 
 // A flow-based rewrite changes the parameters of functions together with the arguments of the calls that reach
-// them, including the calls of function values. Such a call carries the signature of the functions that it can
-// reach, so the rewrite gives it the signature that those functions have once rewritten.
+// them, including calls through function values. Each slot that receives the rewritten functions
+// takes their new closure type, which supplies the calling convention at its uses.
 
 // Dead parameter elimination removes the second parameter of both functions and the second argument of the call.
+:checkIR
 :flowBasedOpt mono
 :soir
 :siret
@@ -27,11 +28,11 @@ applyTo(keepFirst, 1) + applyTo(keepFirstPlusOne, 1)
 //│   return +⁰‹(?, ?) => ?›(a, 1)
 //│ };
 //│ @private
-//│ define applyTo⁰ as fun applyTo¹(f: ((Int⁰, Int⁰) => Int⁰), x: Int⁰): Int⁰ {
+//│ define applyTo⁰ as fun applyTo¹(f: ((Int⁰) => Int⁰), x: Int⁰): Int⁰ {
 //│   return f‹(Int⁰) => Int⁰›(x)
 //│ };
-//│ set tmp = applyTo¹‹(((Int⁰, Int⁰) => Int⁰), Int⁰) => Int⁰›(keepFirst¹, 1);
-//│ set tmp1 = applyTo¹‹(((Int⁰, Int⁰) => Int⁰), Int⁰) => Int⁰›(keepFirstPlusOne¹, 1);
+//│ set tmp = applyTo¹‹(((Int⁰) => Int⁰), Int⁰) => Int⁰›(keepFirst¹, 1);
+//│ set tmp1 = applyTo¹‹(((Int⁰) => Int⁰), Int⁰) => Int⁰›(keepFirstPlusOne¹, 1);
 //│ return +⁰‹(?, ?) => ?›(tmp, tmp1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 3
@@ -143,3 +144,46 @@ viaValue(addOnce, 1)(2)
 //│ return viaValue$viaValue⁰‹(((Int⁰) => (Int⁰) => Int⁰), Int⁰) => (Int⁰) => Int⁰›(addOnce¹, 1)(2)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 3
+
+// A returned callback can pass through another higher-order function before it is called.
+// Removing its unused parameter changes both the result slot and the closure type of the forwarder.
+:flowBasedOpt mono
+:checkIR
+:soir
+:siret
+:expect 42
+private fun leftValue(x: Int, unused: Int): Int = x
+private fun rightValue(x: Int, unused: Int): Int = x + 1
+private fun chooseValue(c: Bool) = if c then leftValue else rightValue
+private fun forwardValue(choose, c: Bool) = choose(c)
+forwardValue(chooseValue, true)(40, 100) + forwardValue(chooseValue, false)(1, 100)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ let tmp: Int⁰, tmp1: Int⁰, baseCall: ((Int⁰) => Int⁰), baseCall1: ((Int⁰) => Int⁰);
+//│ @private
+//│ define leftValue⁰ as fun leftValue¹(x: Int⁰): Int⁰ {
+//│   return x
+//│ };
+//│ @private
+//│ define rightValue⁰ as fun rightValue¹(x: Int⁰): Int⁰ {
+//│   return +⁰‹(?, ?) => ?›(x, 1)
+//│ };
+//│ @private
+//│ define chooseValue⁰ as fun chooseValue¹(c: Bool⁰): ((Int⁰) => Int⁰) {
+//│   match c
+//│     true =>
+//│       return leftValue¹
+//│     else
+//│       return rightValue¹
+//│   end
+//│ };
+//│ @private
+//│ define forwardValue⁰ as fun forwardValue¹(choose: ((Bool⁰) => ((Int⁰) => Int⁰)), c: Bool⁰): ((Int⁰) => Int⁰) {
+//│   return choose‹(Bool⁰) => ((Int⁰) => Int⁰)›(c)
+//│ };
+//│ set baseCall = forwardValue¹‹(((Bool⁰) => ((Int⁰) => Int⁰)), Bool⁰) => ((Int⁰) => Int⁰)›(chooseValue¹, true);
+//│ set tmp = baseCall‹(Int⁰) => Int⁰›(40);
+//│ set baseCall1 = forwardValue¹‹(((Bool⁰) => ((Int⁰) => Int⁰)), Bool⁰) => ((Int⁰) => Int⁰)›(chooseValue¹, false);
+//│ set tmp1 = baseCall1‹(Int⁰) => Int⁰›(1);
+//│ return +⁰‹(?, ?) => ?›(tmp, tmp1)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42

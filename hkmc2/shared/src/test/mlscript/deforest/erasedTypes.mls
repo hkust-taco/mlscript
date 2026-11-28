@@ -66,7 +66,7 @@ fun selected(n: Int, k: Str) =
 //│   return null
 //│ };
 //│ define selected⁰ as fun selected¹(n: Int⁰, k: Str⁰): Array⁰ {
-//│   let x: Int⁰, arg$Box$0$: Int⁰, b: Function⁰, Box_v: Int⁰;
+//│   let x: Int⁰, arg$Box$0$: Int⁰, b: ((Int⁰, Int⁰, Str⁰) => Array⁰), Box_v: Int⁰;
 //│   set Box_v = n;
 //│   set b = selected$b_Box⁰‹(Int⁰) => (Int⁰, Int⁰, Str⁰) => Array⁰›(Box_v);
 //│   return b‹(Int⁰, Int⁰, Str⁰) => Array⁰›(arg$Box$0$, x, k)
@@ -104,7 +104,7 @@ fun withRest(n: Int, k: Str) =
 //│   return [fv_r, fv_k]
 //│ };
 //│ define withRest⁰ as fun withRest¹(n: Int⁰, k: Str⁰): Array⁰ {
-//│   let r: Int⁰, x: Int⁰, arg$Box$0$: Int⁰, tmp: Int⁰, b: Function⁰, Box_v: Int⁰;
+//│   let r: Int⁰, x: Int⁰, arg$Box$0$: Int⁰, tmp: Int⁰, b: ((Int⁰, Int⁰, Int⁰, Int⁰, Str⁰) => Array⁰), Box_v: Int⁰;
 //│   set Box_v = n;
 //│   set b = withRest$b_Box⁰‹(Int⁰) => (Int⁰, Int⁰, Int⁰, Int⁰, Str⁰) => Array⁰›(Box_v);
 //│   return b‹(Int⁰, Int⁰, Int⁰, Int⁰, Str⁰) => Array⁰›(arg$Box$0$, x, tmp, r, k)
@@ -134,7 +134,7 @@ fun noFields(n: Int, s: Str) =
 //│   return null
 //│ };
 //│ define noFields⁰ as fun noFields¹(n: Int⁰, s: Str⁰): Int⁰ {
-//│   let p: Function⁰, Pair_a: Int⁰, Pair_b: Str⁰;
+//│   let p: (() => Int⁰), Pair_a: Int⁰, Pair_b: Str⁰;
 //│   set Pair_a = n;
 //│   set Pair_b = s;
 //│   set p = noFields$p_Pair⁰‹(Int⁰, Str⁰) => () => Int⁰›(Pair_a, Pair_b);
@@ -156,7 +156,7 @@ consume(produce(2))
 //│ deforest > 	fields: box⁰.v¹
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let $box_Box, $box_rest, tmp: Function⁰;
+//│ let $box_Box, $box_rest, tmp: ((Int⁰, Int⁰) => Int⁰);
 //│ @affine(1) @private
 //│ define $box_Box as fun $box_Box⁰(Box_v: Int⁰)(fv_arg$Box$0$: Int⁰, fv_value: Int⁰): Int⁰ {
 //│   set fv_arg$Box$0$ = Box_v;
@@ -168,7 +168,7 @@ consume(produce(2))
 //│   return null
 //│ };
 //│ @private
-//│ define produce⁰ as fun produce¹(n: Int⁰): Function⁰ {
+//│ define produce⁰ as fun produce¹(n: Int⁰): ((Int⁰, Int⁰) => Int⁰) {
 //│   let scrut: Bool⁰, tmp1: Int⁰;
 //│   set scrut = Predef⁰.equals⁰‹(Unknown, Unknown) => Bool⁰›(n, 0);
 //│   match scrut
@@ -178,16 +178,16 @@ consume(produce(2))
 //│       return $box_Box⁰‹(Int⁰) => (Int⁰, Int⁰) => Int⁰›(Box_v)
 //│     else
 //│       set tmp1 = -⁰‹(?, ?) => ?›(n, 1);
-//│       return produce¹‹(Int⁰) => Function⁰›(tmp1)
+//│       return produce¹‹(Int⁰) => ((Int⁰, Int⁰) => Int⁰)›(tmp1)
 //│   end
 //│ };
 //│ @private
-//│ define consume⁰ as fun consume¹(box: Function⁰): Int⁰ {
+//│ define consume⁰ as fun consume¹(box: ((Int⁰, Int⁰) => Int⁰)): Int⁰ {
 //│   let value: Int⁰, arg$Box$0$: Int⁰;
 //│   return box‹(Int⁰, Int⁰) => Int⁰›(arg$Box$0$, value)
 //│ };
-//│ set tmp = produce¹‹(Int⁰) => Function⁰›(2);
-//│ return consume¹‹(Function⁰) => Int⁰›(tmp)
+//│ set tmp = produce¹‹(Int⁰) => ((Int⁰, Int⁰) => Int⁰)›(2);
+//│ return consume¹‹(((Int⁰, Int⁰) => Int⁰)) => Int⁰›(tmp)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
 
@@ -285,7 +285,7 @@ isO(O)
 //│ deforest > 	match: x⁰
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let $x_O, $x_rest, deforest$lam: (() => ?);
+//│ let $x_O, $x_rest, deforest$lam: (() => Int⁰);
 //│ @affine(1) @private
 //│ define $x_O as fun $x_O⁰()(): Int⁰ {
 //│   return 1
@@ -295,12 +295,12 @@ isO(O)
 //│   return null
 //│ };
 //│ @private
-//│ define isO⁰ as fun isO¹(x: Function⁰): Int⁰ {
+//│ define isO⁰ as fun isO¹(x: (() => Int⁰)): Int⁰ {
 //│   return x‹() => Int⁰›()
 //│ };
 //│ define O¹ as object O⁰;
 //│ set deforest$lam = $x_O⁰‹() => () => Int⁰›();
-//│ return isO¹‹(Function⁰) => Int⁰›(deforest$lam)
+//│ return isO¹‹((() => Int⁰)) => Int⁰›(deforest$lam)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
 
@@ -364,7 +364,7 @@ get(H(Box(42), 1), true)
 //│ deforest > 	fields: scrut⁰.v¹
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: H³, $scrut_Box, $scrut_rest, $c_rest, tmp1: Function⁰, Box_v: Int⁰;
+//│ let tmp: H³, $scrut_Box, $scrut_rest, $c_rest, tmp1: ((Int⁰, Int⁰) => Int⁰), Box_v: Int⁰;
 //│ @affine(1) @private
 //│ define $scrut_Box as fun $scrut_Box⁰(Box_v1: Int⁰)(fv_arg$Box$0$: Int⁰, fv_v: Int⁰): Int⁰ {
 //│   set fv_arg$Box$0$ = Box_v1;
@@ -381,10 +381,10 @@ get(H(Box(42), 1), true)
 //│ };
 //│ @private
 //│ define get² as fun get³(h: H³, c: Bool⁰): Int⁰ {
-//│   let v: Int⁰, arg$Box$0$: Int⁰, scrut: Function⁰;
+//│   let v: Int⁰, arg$Box$0$: Int⁰, scrut: ((Int⁰, Int⁰) => Int⁰);
 //│   match c
 //│     true =>
-//│       set scrut = (h.b⁶ as! Function⁰);
+//│       set scrut = (h.b⁶ as! ((Int⁰, Int⁰) => Int⁰));
 //│       return scrut‹(Int⁰, Int⁰) => Int⁰›(arg$Box$0$, v)
 //│     else
 //│       return h.n⁵
@@ -423,14 +423,14 @@ get(idpoly(Box(42)))
 //│ deforest > 	fields: b⁸.v¹
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let get$b_Box, get$b_rest, get$get, tmp: Function⁰, tmp1: Function⁰, idpoly$idpoly, Box_v: Int⁰;
+//│ let get$b_Box, get$b_rest, get$get, tmp: ((Int⁰, Int⁰) => Int⁰), tmp1: ((Int⁰, Int⁰) => Int⁰), idpoly$idpoly, Box_v: Int⁰;
 //│ @private @private
-//│ define get$get as fun get$get⁰(b: Function⁰): Int⁰ {
+//│ define get$get as fun get$get⁰(b: ((Int⁰, Int⁰) => Int⁰)): Int⁰ {
 //│   let v: Int⁰, arg$Box$0$: Int⁰;
 //│   return b‹(Int⁰, Int⁰) => Int⁰›(arg$Box$0$, v)
 //│ };
 //│ @private @private
-//│ define idpoly$idpoly as fun idpoly$idpoly⁰(x: Function⁰): Function⁰ {
+//│ define idpoly$idpoly as fun idpoly$idpoly⁰(x: ((Int⁰, Int⁰) => Int⁰)): ((Int⁰, Int⁰) => Int⁰) {
 //│   return x
 //│ };
 //│ @affine(1) @private
@@ -461,8 +461,8 @@ get(idpoly(Box(42)))
 //│ };
 //│ set Box_v = 42;
 //│ set tmp = get$b_Box⁰‹(Int⁰) => (Int⁰, Int⁰) => Int⁰›(Box_v);
-//│ set tmp1 = idpoly$idpoly⁰‹(Function⁰) => Function⁰›(tmp);
-//│ return get$get⁰‹(Function⁰) => Int⁰›(tmp1)
+//│ set tmp1 = idpoly$idpoly⁰‹(((Int⁰, Int⁰) => Int⁰)) => ((Int⁰, Int⁰) => Int⁰)›(tmp);
+//│ return get$get⁰‹(((Int⁰, Int⁰) => Int⁰)) => Int⁰›(tmp1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
 
@@ -480,14 +480,14 @@ get(idpoly(Box(42))) + idpoly(Box(1)).v
 //│ deforest > 	select: v
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Int⁰, get$b_Box, get$b_rest, get$get, tmp1: Int⁰, tmp2: Function⁰, tmp3: Int⁰, tmp4: Function⁰, idpoly$idpoly, idpoly$idpoly1, Box_v: Int⁰, Box_v1: Int⁰;
+//│ let tmp: Int⁰, get$b_Box, get$b_rest, get$get, tmp1: Int⁰, tmp2: ((Int⁰, Int⁰) => Int⁰), tmp3: Int⁰, tmp4: ((Int⁰, Int⁰) => Int⁰), idpoly$idpoly, idpoly$idpoly1, Box_v: Int⁰, Box_v1: Int⁰;
 //│ @private @private
-//│ define get$get as fun get$get¹(b: Function⁰): Int⁰ {
+//│ define get$get as fun get$get¹(b: ((Int⁰, Int⁰) => Int⁰)): Int⁰ {
 //│   let v: Int⁰, arg$Box$0$: Int⁰;
 //│   return b‹(Int⁰, Int⁰) => Int⁰›(arg$Box$0$, v)
 //│ };
 //│ @private @private
-//│ define idpoly$idpoly as fun idpoly$idpoly¹(x: Function⁰): Function⁰ {
+//│ define idpoly$idpoly as fun idpoly$idpoly¹(x: ((Int⁰, Int⁰) => Int⁰)): ((Int⁰, Int⁰) => Int⁰) {
 //│   return x
 //│ };
 //│ @private @private
@@ -522,8 +522,8 @@ get(idpoly(Box(42))) + idpoly(Box(1)).v
 //│ };
 //│ set Box_v = 42;
 //│ set tmp2 = get$b_Box¹‹(Int⁰) => (Int⁰, Int⁰) => Int⁰›(Box_v);
-//│ set tmp4 = idpoly$idpoly¹‹(Function⁰) => Function⁰›(tmp2);
-//│ set tmp = get$get¹‹(Function⁰) => Int⁰›(tmp4);
+//│ set tmp4 = idpoly$idpoly¹‹(((Int⁰, Int⁰) => Int⁰)) => ((Int⁰, Int⁰) => Int⁰)›(tmp2);
+//│ set tmp = get$get¹‹(((Int⁰, Int⁰) => Int⁰)) => Int⁰›(tmp4);
 //│ set Box_v1 = 1;
 //│ set tmp3 = Box_v1;
 //│ set tmp1 = idpoly$idpoly²‹(Int⁰) => Int⁰›(tmp3);
@@ -546,24 +546,24 @@ get(idTwice(Box(42)))
 //│ deforest > 	fields: b¹⁰.v¹
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let get$b_Box, get$b_rest, get$get, tmp: Function⁰, tmp1: Function⁰, idTwice$idTwice, idTwice_idpoly$idpoly, idTwice_idpoly$idpoly1, Box_v: Int⁰;
+//│ let get$b_Box, get$b_rest, get$get, tmp: ((Int⁰, Int⁰) => Int⁰), tmp1: ((Int⁰, Int⁰) => Int⁰), idTwice$idTwice, idTwice_idpoly$idpoly, idTwice_idpoly$idpoly1, Box_v: Int⁰;
 //│ @private @private
-//│ define get$get as fun get$get²(b: Function⁰): Int⁰ {
+//│ define get$get as fun get$get²(b: ((Int⁰, Int⁰) => Int⁰)): Int⁰ {
 //│   let v: Int⁰, arg$Box$0$: Int⁰;
 //│   return b‹(Int⁰, Int⁰) => Int⁰›(arg$Box$0$, v)
 //│ };
 //│ @private @private
-//│ define idTwice$idTwice as fun idTwice$idTwice⁰(x: Function⁰): Function⁰ {
-//│   let tmp2: Function⁰;
-//│   set tmp2 = idTwice_idpoly$idpoly⁰‹(Function⁰) => Function⁰›(x);
-//│   return idTwice_idpoly$idpoly¹‹(Function⁰) => Function⁰›(tmp2)
+//│ define idTwice$idTwice as fun idTwice$idTwice⁰(x: ((Int⁰, Int⁰) => Int⁰)): ((Int⁰, Int⁰) => Int⁰) {
+//│   let tmp2: ((Int⁰, Int⁰) => Int⁰);
+//│   set tmp2 = idTwice_idpoly$idpoly⁰‹(((Int⁰, Int⁰) => Int⁰)) => ((Int⁰, Int⁰) => Int⁰)›(x);
+//│   return idTwice_idpoly$idpoly¹‹(((Int⁰, Int⁰) => Int⁰)) => ((Int⁰, Int⁰) => Int⁰)›(tmp2)
 //│ };
 //│ @private @private
-//│ define idTwice_idpoly$idpoly as fun idTwice_idpoly$idpoly⁰(x: Function⁰): Function⁰ {
+//│ define idTwice_idpoly$idpoly as fun idTwice_idpoly$idpoly⁰(x: ((Int⁰, Int⁰) => Int⁰)): ((Int⁰, Int⁰) => Int⁰) {
 //│   return x
 //│ };
 //│ @private @private
-//│ define idTwice_idpoly$idpoly1 as fun idTwice_idpoly$idpoly¹(x: Function⁰): Function⁰ {
+//│ define idTwice_idpoly$idpoly1 as fun idTwice_idpoly$idpoly¹(x: ((Int⁰, Int⁰) => Int⁰)): ((Int⁰, Int⁰) => Int⁰) {
 //│   return x
 //│ };
 //│ @affine(1) @private
@@ -600,8 +600,8 @@ get(idTwice(Box(42)))
 //│ };
 //│ set Box_v = 42;
 //│ set tmp = get$b_Box²‹(Int⁰) => (Int⁰, Int⁰) => Int⁰›(Box_v);
-//│ set tmp1 = idTwice$idTwice⁰‹(Function⁰) => Function⁰›(tmp);
-//│ return get$get²‹(Function⁰) => Int⁰›(tmp1)
+//│ set tmp1 = idTwice$idTwice⁰‹(((Int⁰, Int⁰) => Int⁰)) => ((Int⁰, Int⁰) => Int⁰)›(tmp);
+//│ return get$get²‹(((Int⁰, Int⁰) => Int⁰)) => Int⁰›(tmp1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
 
@@ -671,13 +671,13 @@ test(false, true)
 //│ let test_cons$x_Box, test_cons$x_rest, test_cons$x_Box1, test_cons$x_rest1, test$test, test_cons$cons, test_cons$cons1, test_g$g, test_g$g1;
 //│ @private @private
 //│ define test$test as fun test$test⁰(c: Bool⁰, d: Bool⁰): Int⁰ {
-//│   let notFused: Box², fused: Function⁰, tmp: Object⁰, Box_v: Int⁰;
+//│   let notFused: Box², fused: ((Int⁰, Int⁰) => Int⁰), tmp: Object⁰, Box_v: Int⁰;
 //│   set Box_v = 0;
 //│   set fused = test_cons$x_Box⁰‹(Int⁰) => (Int⁰, Int⁰) => Int⁰›(Box_v);
 //│   set notFused = Box¹‹(Int⁰) => Box²›(1);
 //│   match c
 //│     true =>
-//│       return test_cons$cons⁰‹(Function⁰) => Int⁰›(fused)
+//│       return test_cons$cons⁰‹(((Int⁰, Int⁰) => Int⁰)) => Int⁰›(fused)
 //│     else
 //│       match d
 //│         true =>
@@ -691,12 +691,12 @@ test(false, true)
 //│   end
 //│ };
 //│ @private @private
-//│ define test_cons$cons as fun test_cons$cons⁰(x: Function⁰): Int⁰ {
+//│ define test_cons$cons as fun test_cons$cons⁰(x: ((Int⁰, Int⁰) => Int⁰)): Int⁰ {
 //│   let v: Int⁰, arg$Box$0$: Int⁰;
 //│   return x‹(Int⁰, Int⁰) => Int⁰›(arg$Box$0$, v)
 //│ };
 //│ @private @private
-//│ define test_cons$cons1 as fun test_cons$cons¹(x: Function⁰): Int⁰ {
+//│ define test_cons$cons1 as fun test_cons$cons¹(x: ((Int⁰, Int⁰) => Int⁰)): Int⁰ {
 //│   let v: Int⁰, arg$Box$0$: Int⁰;
 //│   return x‹(Int⁰, Int⁰) => Int⁰›(arg$Box$0$, v)
 //│ };
@@ -746,13 +746,13 @@ test(false, true)
 //│ };
 //│ @private
 //│ define test⁰ as fun test¹(c: Bool⁰, d: Bool⁰): Int⁰ {
-//│   let notFused: Box², fused: Function⁰, tmp: Object⁰, Box_v: Int⁰;
+//│   let notFused: Box², fused: ((Int⁰, Int⁰) => Int⁰), tmp: Object⁰, Box_v: Int⁰;
 //│   set Box_v = 0;
 //│   set fused = test_cons$x_Box¹‹(Int⁰) => (Int⁰, Int⁰) => Int⁰›(Box_v);
 //│   set notFused = Box¹‹(Int⁰) => Box²›(1);
 //│   match c
 //│     true =>
-//│       return test_cons$cons¹‹(Function⁰) => Int⁰›(fused)
+//│       return test_cons$cons¹‹(((Int⁰, Int⁰) => Int⁰)) => Int⁰›(fused)
 //│     else
 //│       match d
 //│         true =>
@@ -904,12 +904,12 @@ f(A, A)
 //│ deforest > 	match: b¹⁵
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let f$b_A, f$b_rest, f$a_rest, f$f, deforest$lam: (() => ?);
+//│ let f$b_A, f$b_rest, f$a_rest, f$f, deforest$lam: (() => Int⁰);
 //│ @private @private
-//│ define f$f as fun f$f⁰(a: A³, b: Function⁰): Int⁰ {
+//│ define f$f as fun f$f⁰(a: A³, b: (() => Int⁰)): Int⁰ {
 //│   match a
 //│     AA⁰ =>
-//│       return f$f⁰‹(A³, Function⁰) => Int⁰›(a, undefined)
+//│       return f$f⁰‹(A³, (() => Int⁰)) => Int⁰›(a, undefined)
 //│     else
 //│       return b‹() => Int⁰›()
 //│   end
@@ -950,7 +950,7 @@ f(A, A)
 //│   }
 //│ };
 //│ set deforest$lam = f$b_A⁰‹() => () => Int⁰›();
-//│ return f$f⁰‹(A³, Function⁰) => Int⁰›(A³, deforest$lam)
+//│ return f$f⁰‹(A³, (() => Int⁰)) => Int⁰›(A³, deforest$lam)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 0
 
@@ -972,9 +972,9 @@ private fun f(a) = if a is A then 0 else 1
 //│ deforest > 	match: a²
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Int⁰, tmp1: Int⁰, f$a_A, f$a_rest, f$a_A1, f$a_rest1, g$g, tmp2: Function⁰, tmp3: Function⁰, f$f, g$g1, f$f1;
+//│ let tmp: Int⁰, tmp1: Int⁰, f$a_A, f$a_rest, f$a_A1, f$a_rest1, g$g, tmp2: (() => Int⁰), tmp3: (() => Int⁰), f$f, g$g1, f$f1;
 //│ @private @private
-//│ define g$g as fun g$g⁰(c: Bool⁰): Function⁰ {
+//│ define g$g as fun g$g⁰(c: Bool⁰): (() => Int⁰) {
 //│   match c
 //│     true =>
 //│       return f$a_A⁰‹() => () => Int⁰›()
@@ -984,11 +984,11 @@ private fun f(a) = if a is A then 0 else 1
 //│   end
 //│ };
 //│ @private @private
-//│ define f$f as fun f$f¹(a: Function⁰): Int⁰ {
+//│ define f$f as fun f$f¹(a: (() => Int⁰)): Int⁰ {
 //│   return a‹() => Int⁰›()
 //│ };
 //│ @private @private
-//│ define g$g1 as fun g$g¹(c: Bool⁰): Function⁰ {
+//│ define g$g1 as fun g$g¹(c: Bool⁰): (() => Int⁰) {
 //│   match c
 //│     true =>
 //│       return f$a_A¹‹() => () => Int⁰›()
@@ -998,7 +998,7 @@ private fun f(a) = if a is A then 0 else 1
 //│   end
 //│ };
 //│ @private @private
-//│ define f$f1 as fun f$f²(a: Function⁰): Int⁰ {
+//│ define f$f1 as fun f$f²(a: (() => Int⁰)): Int⁰ {
 //│   return a‹() => Int⁰›()
 //│ };
 //│ @affine(1) @private
@@ -1040,10 +1040,10 @@ private fun f(a) = if a is A then 0 else 1
 //│   end
 //│ };
 //│ define A⁶ as object A⁵;
-//│ set tmp2 = g$g⁰‹(Bool⁰) => Function⁰›(true);
-//│ set tmp = f$f¹‹(Function⁰) => Int⁰›(tmp2);
-//│ set tmp3 = g$g¹‹(Bool⁰) => Function⁰›(false);
-//│ set tmp1 = f$f²‹(Function⁰) => Int⁰›(tmp3);
+//│ set tmp2 = g$g⁰‹(Bool⁰) => (() => Int⁰)›(true);
+//│ set tmp = f$f¹‹((() => Int⁰)) => Int⁰›(tmp2);
+//│ set tmp3 = g$g¹‹(Bool⁰) => (() => Int⁰)›(false);
+//│ set tmp1 = f$f²‹((() => Int⁰)) => Int⁰›(tmp3);
 //│ return [tmp, tmp1]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] Error: error

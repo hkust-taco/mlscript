@@ -17,7 +17,7 @@ import semantics.Elaborator.{Ctx, State}
   *  - each definition is its symbol's current `irDefn`. Code that works on the IR reads a definition's signature
   *    through its symbol (see `TermSymbol.irErasure`), and cross-unit inlining reads its body; a pass that builds a
   *    definition and then discards it leaves `irDefn` pointing at the discarded one;
-  *  - a call of a known definition uses its current signature, including after a rewrite that keeps its symbol.
+  *  - the callee accepts the applied argument lists and its closure parameters agree with their arguments.
   *  - a path that reads a known getter occurs only as the callee of a call without argument lists.
   */
 class BlockChecker()(using DebugPrinter, State, Raise, Ctx) extends BlockTraverser:
@@ -33,16 +33,35 @@ class BlockChecker()(using DebugPrinter, State, Raise, Ctx) extends BlockTravers
           extraInfo = S(info)
         )
   
+  private def checkClosureSlot(value: Result, slot: Opt[ErasedValueType]): Unit =
+    slot.map(_.canonicalize) match
+      case S(expected: ErasedClosureType.CanonicalClosure) =>
+        val actual = value.erasedType_!.canonicalize
+        assert(ErasedType.needsCast(actual, expected).contains(false),
+          s"Value of type ${actual.describe} needs a cast at closure slot ${expected.describe}")
+      case _ => ()
+
   override def applyBlock(b: Block): Unit =
     b match
     case Scoped(syms, body) =>
       syms.foreach(checkSymbol(_, b))
+    case Assign(s: LocalVarSymbol, rhs, _) => checkClosureSlot(rhs, s.erasedType)
     case _ => ()
     super.applyBlock(b)
   
   override def applyResult(r: Result): Unit = r match
     case c: Call =>
-      c.checkTargetSignature()
+      val signature = c.signature
+      val count = signature.paramListCount
+      assert((count == 0) == c.argss.isEmpty && c.argss.sizeCompare(count) <= 0,
+        "The callee's erased signature must accept the applied argument lists")
+      signature match
+        case sig: ErasedFuncSignature =>
+          // A spread can supply an unknown number of positions. Only the fixed prefix has a known mapping.
+          c.argss.iterator.zip(sig.paramLists.iterator).foreach: (args, params) =>
+            args.iterator.takeWhile(_.spread.isEmpty).zip(params.params.iterator).foreach: (arg, slot) =>
+              checkClosureSlot(arg.value, slot)
+        case _: ErasedGetterSignature => ()
       // The checked signature admits no argument lists for a getter. Its receiver and key are value positions.
       super.applyPath(c.fun)
       c.argss.foreach(_.foreach(applyArg))
@@ -80,6 +99,7 @@ class BlockChecker()(using DebugPrinter, State, Raise, Ctx) extends BlockTravers
   
   override def applyValDefn(defn: ValDefn): Unit =
     checkIrDefn(defn.tsym, defn)
+    checkClosureSlot(defn.rhs, defn.tsym.erasedType)
     super.applyValDefn(defn)
   
 end BlockChecker

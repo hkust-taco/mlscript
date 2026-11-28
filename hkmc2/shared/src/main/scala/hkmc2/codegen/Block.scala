@@ -422,7 +422,7 @@ object Block:
     * Canonicalization is deferred to the consumer, which supplies the elaboration context and state needed to
     * resolve type aliases and find common ancestors.
     */
-  def returnType(block: Block): Opt[ErasedValueType] =
+  def returnType(block: Block)(using Ctx, State): Opt[ErasedValueType] =
     val types = Buffer.empty[ErasedValueType]
     val collector = new BlockTraverserShallow:
       override def applyBlock(b: Block): Unit = b match
@@ -610,11 +610,11 @@ object HandleBlock:
 
   def suspend(tag: Path, handlerFun: Path)(using Elaborator.Ctx): Result =
     val bms = Elaborator.ctx.builtins.runtime.suspend
-    Call.of(bms.asMemberRef(bms.asPrincipal.get), (tag.asArg :: handlerFun.asArg :: Nil) ne_:: Nil)(CallMetadata.mlsFunWithEffect, N)
+    Call(bms.asMemberRef(bms.asPrincipal.get), (tag.asArg :: handlerFun.asArg :: Nil) ne_:: Nil)(CallMetadata.mlsFunWithEffect, N)
 
   def handleSuspension(tag: Path, bodyFun: Path)(using Elaborator.Ctx): Result =
     val bms = Elaborator.ctx.builtins.runtime.handle_suspension
-    Call.of(bms.asMemberRef(bms.asPrincipal.get), (tag.asArg :: bodyFun.asArg :: Nil) ne_:: Nil)(CallMetadata.mlsFunWithEffect, N)
+    Call(bms.asMemberRef(bms.asPrincipal.get), (tag.asArg :: bodyFun.asArg :: Nil) ne_:: Nil)(CallMetadata.mlsFunWithEffect, N)
   
   def optTailResumptive(resumeSym: VarSymbol, body: Block)(using Config): Opt[Block] =
     if !config.effectHandlers.exists(_.optTailResumptiveHandlers) then N
@@ -980,7 +980,7 @@ object ValDefn:
       annotations: Ls[Annot],
     )(using State)
     : ValDefn =
-      ValDefn(tsym = TermSymbol(k, owner, Tree.Ident(sym.nme), erasure = rhs.erasedType), sym, rhs)(configOverride, annotations)
+      ValDefn(tsym = TermSymbol(k, owner, Tree.Ident(sym.nme), erasure = rhs.valueType), sym, rhs)(configOverride, annotations)
 
 
 /** Class metadata, available independently of its executable body.
@@ -1264,43 +1264,16 @@ sealed abstract class Result extends Located:
   /** The erased type of the value produced by this node, when the IR can supply one.
     * `N` means the node supplies no value-type information. An unresolved property read, for example,
     * can produce a value whose representation is unknown. A bare path to a known getter also has `N`
-    * because only the enclosing `Call(path, Nil)` evaluates the getter and carries its result type.
+    * because only the enclosing `Call(path, Nil)` evaluates the getter and produces its result.
     *
     * A node known to use the general reference representation supplies `S(ErasedType.Unknown)`.
     * [[erasedType_!]] also uses this top reference type as the fallback for `N`. [[ErasedType.Nothing]]
     * is an explicit bottom type, as on the `undefined` literal.
     */
-  lazy val erasedType: Opt[ErasedValueType] = this match
-    case Value.SimpleRef(sym) => sym match
-      case l: LocalVarSymbol => l.erasedType
-      case sym: BuiltinSymbol => S(sym.erasedType)
-    // `SimpleRef` covers locals and builtins. A `val` or `fun` is a block member, so its unqualified
-    // references use `MemberRef`. Its declared type lives on the associated `TermSymbol`. A resolved
-    // selection such as `this.field` uses the same symbol to find the field's type.
-    case path @ (_: Value.MemberRef | _: Select | _: SuperSelect | _: DynSelect) => path.targetSymbol match
-      case S(term: TermSymbol) => term.bareReferenceType
-      case S(mod: ModuleOrObjectSymbol) => mod.erasedType
-      // A reference to a class denotes the class object (a `Class`). Class objects and pattern
-      // singletons have no nominal erased type of their own.
-      case S(_: ClassSymbol | _: PatternSymbol) => S(ErasedType.Unknown)
-      // Only an ill-formed program can refer to a type alias as a value. An unresolved
-      // selection (dynamic field access) has no member declaration to supply a type.
-      case S(_: TypeAliasSymbol) | N => N
-    case Value.This(cls: ClassSymbol) => S(ErasedType.ValueLike(rsc = S(false), cls))
-    case Value.This(mod: ModuleOrObjectSymbol) => mod.erasedType
-    // A pattern receiver is its singleton. The host supplies the dynamic global receiver.
-    case Value.This(_: PatternSymbol | _: TopLevelSymbol) => S(ErasedType.Unknown)
-    case Value.Lit(lit) => S(ErasedType.ofLiteral(lit))
-    // * WORKAROUND (see `semantics.BuiltinOperatorResults`): dynamic arithmetic signatures do not
-    // * express operand-dependent results, which resolution approximates from their representations.
-    case c @ Call(Value.SimpleRef(op: BuiltinSymbol), args :: Nil) if args.forall(_.spread.isEmpty) =>
-      ErasedType.builtinOperatorResult(op.nme, args.map(_.value)).orElse(c.signature.ret)
-    // * An exactly-applied call yields the callee's result type, and an under-applied call yields a closure,
-    // * not a residual definition signature. A call never applies more lists than its signature has.
-    case c @ Call(fun, argss) => c.signature match
-      case sig: ErasedFuncSignature => sig.resultAfter(argss.length)
-      case sig: ErasedGetterSignature => sig.ret
-    case Cast(_, target, _) => S(target)
+  def erasedType(using Ctx, State): Opt[ErasedValueType] = this match
+    case p: Path => p.valueType
+    case c: Call => c.resultType
+    case cast: CastResult => S(cast.target)
     // * `Instantiate` always yields an instance of the class, since the constructor is guaranteed to be fully-applied
     // * after lowering.
     case Instantiate(_, cls, _) =>
@@ -1324,7 +1297,7 @@ sealed abstract class Result extends Located:
     case _ => false
 
   /** The value type, using the top type when no representation is known. */
-  lazy val erasedType_! : ErasedValueType = erasedType.getOrElse(ErasedType.Unknown)
+  def erasedType_!(using Ctx, State): ErasedValueType = erasedType.getOrElse(ErasedType.Unknown)
 
   /** Coerces this result to `expected`, yielding it unchanged when no coercion is required.
     *
@@ -1345,17 +1318,18 @@ sealed abstract class Result extends Located:
     castRequirementTo(expected, reportUnrelated(loc)).map: needed =>
       if needed then Cast.refined(this, expected, config.checkCasts)(loc) else this
   
-  /** Coerces this result to `expected` and passes it to `coerced`. When the representations
+  /** Coerces this result from its planned `source` representation to `expected` and passes it to `coerced`.
+    * A rewrite can know the result of a forward call before it publishes the target's new definition. When the representations
     * are unrelated, calls `unrelated` so the caller can replace an unreachable use of the value.
     * Unrepresentable unions still report an error and pass the unchanged result to `coerced`.
     */
-  def coerceToOr[R](expected: ErasedValueType, loc: Opt[Loc])(coerced: Result => R)
+  def coerceFromToOr[R](source: ErasedValueType, expected: ErasedValueType, loc: Opt[Loc])(coerced: Result => R)
       (unrelated: (CanonicalErasedValueType, CanonicalErasedValueType) => R)(using Ctx, State, Raise, Config): R =
-    val actual = erasedType_!.canonicalize
+    val actual = source.canonicalize
     val declared = expected.canonicalize
     ErasedType.needsCast(actual, declared) match
       case S(false) => coerced(this)
-      case S(true) => coerced(Cast.refined(this, expected, config.checkCasts)(loc))
+      case S(true) => coerced(Cast(this, expected, config.checkCasts)(loc))
       case N if actual.isInstanceOf[ErasedType.Incompatible] || declared.isInstanceOf[ErasedType.Incompatible] =>
         reportUnrelated(loc)(actual, declared)
         coerced(this)
@@ -1455,64 +1429,41 @@ object CallMetadata:
   * of properties whose definitions are unknown. A known getter always takes this form, including when another
   * call applies its result. A method call keeps the receiver on its selection.
   *
-  * When `fun` refers to a definition that publishes a callable signature, `signature` is that signature.
-  * Any other callee is a function value. Lowering gives its call the signature that every value resolution
-  * found for that application has (see [[ErasedCallee]]): that of a declared function type, or that of a
-  * function definition or lambda. Such a call is a partial application when the function is a curried
-  * definition. Lowering otherwise gives it [[ErasedFuncSignature.dynamic]]. Rewrites that change the callee, the
-  * argument lists, or the functions that a function value can be must provide the corresponding signature.
+  * The callee supplies its calling convention. A function value exposes it through its closure type,
+  * and a getter read takes its result from the selected declaration.
   */
-case class Call(fun: Path, argss: Ls[Ls[Arg]])
-    (val signature: ErasedCallableSignature, val metadata: CallMetadata, val toLoc: Opt[Loc]) extends Result:
-  // A function signature has at least one parameter list, so only getter reads apply no argument list.
-  require(argss.nonEmpty || signature.paramListCount == 0, "A call of a function must apply an argument list")
-  require(argss.sizeCompare(signature.paramListCount) <= 0,
-    s"A call applies ${argss.length} argument lists to a callee with ${signature.paramListCount} parameter lists")
-  /** Rewrites can build forward calls before publishing a new definition under the same symbol. Check the
-    * signature against the completed IR. Calls constructed against a published definition also check it immediately. */
-  def checkTargetSignature(): Unit =
-    assert(Call.publishedSignature(fun).forall(_ is signature),
-      "A call of a definition must use the signature published by that definition")
-  def withLoc(loc: Opt[Loc]): Call = if loc == toLoc then this else copy()(signature, metadata, loc)
-  /** This call, rebuilt by a rewrite that changes how its callee and arguments are expressed, but not which
-    * argument lists it applies to which value. A callee that publishes a signature imposes it, as when renaming a
-    * definition gives it a refreshed signature; other callees keep the signature of this call.
-    */
-  def rebuilt(fun: Path, argss: Ls[Ls[Arg]]): Result =
-    val target = Call.publishedSignature(fun).getOrElse(signature)
-    // A source call can span several lists of an import that the function-object transform has curried.
-    // Substituting its operands preserves the source grouping until `FirstClassFunctionTransformer.bindCall`
-    // emits the intermediate function-object calls.
-    if argss.sizeCompare(target.paramListCount) > 0 && fun.targetSymbol.exists(this.fun.targetSymbol.contains) then
-      copy(fun, argss)(signature, metadata, toLoc)
-    else Call(fun, argss)(target, metadata, toLoc)
-  lazy val isKnownUnsaturatedCall: Bool =
+case class Call(fun: Path, argss: Ls[Ls[Arg]])(val metadata: CallMetadata, val toLoc: Opt[Loc]) extends Result:
+  def signature(using Ctx, State): ErasedCallableSignature = Call.signatureOf(fun, argss.length)
+  def resultType(using Ctx, State): Opt[ErasedValueType] = this match
+    // Dynamic arithmetic operators can return a more precise type for known operands.
+    case Call(Value.SimpleRef(op: BuiltinSymbol), args :: Nil) if args.forall(_.spread.isEmpty) =>
+      ErasedType.builtinOperatorResult(op.nme, args.map(_.value)).orElse(signature.ret)
+    case _ => signature match
+      case sig: ErasedFuncSignature => sig.resultAfter(argss.length)
+      case sig: ErasedGetterSignature => sig.ret
+  def withLoc(loc: Opt[Loc]): Call = if loc == toLoc then this else copy()(metadata, loc)
+  def rebuilt(fun: Path, argss: Ls[Ls[Arg]]): Result = Call(fun, argss)(metadata, toLoc)
+  def isKnownUnsaturatedCall: Bool =
     fun.targetSymbol match
     case S(ts: TermSymbol) =>
       ts.irDefn.exists:
         case fd: FunDefn => argss.lengthCompare(fd.params.length) < 0
         case _ => false
     case _ => false
-  // `signature` and `metadata` live in a secondary constructor list, so case-class equality
-  // would otherwise ignore them, including annotations such as @tailcall.
+  // Metadata lives in a secondary constructor list, so case-class equality
+  // would otherwise ignore annotations such as @tailcall.
   override def equals(obj: Any): Bool = obj match
     case that: Call =>
       fun == that.fun &&
         argss == that.argss &&
-        signature == that.signature &&
         metadata == that.metadata
     case _ => false
   override def hashCode: Int =
-    (fun, argss, signature, metadata).hashCode
+    (fun, argss, metadata).hashCode
 
 object Call:
   
-  def raw(fun: Path, argss: Ls[Ls[Arg]])(signature: ErasedCallableSignature, metadata: CallMetadata, toLoc: Opt[Loc]): Call =
-    val call = new Call(fun, argss)(signature, metadata, toLoc)
-    call.checkTargetSignature()
-    call
-  
-  def apply(fun: Path, argss: Ls[Ls[Arg]])(signature: ErasedCallableSignature, metadata: CallMetadata, toLoc: Opt[Loc]): Result =
+  def apply(fun: Path, argss: Ls[Ls[Arg]])(metadata: CallMetadata, toLoc: Opt[Loc]): Result =
     fun match
     case Value.SimpleRef(sym: BuiltinSymbol) =>
       argss match
@@ -1522,7 +1473,7 @@ object Call:
         evalBuiltin(sym, arg1)(toLoc)(return _)
       case _ =>
     case _ =>
-    raw(fun, argss)(signature, metadata, toLoc)
+    new Call(fun, argss)(metadata, toLoc)
   
   /** The signature published by the definition or builtin that `fun` refers to, if any.
     *
@@ -1535,39 +1486,14 @@ object Call:
         case sig: ErasedCallableSignature => sig
       case _ => N
   
-  /** A pass can change a definition's signature under its existing symbol. Recursive and forward calls can
-    * precede the new definition, so bind their immutable signatures once the pass has published all its definitions.
-    * Calls through function values retain the signature derived at their use site: a pass that also changes the
-    * calling convention of the values of a definition has to update those calls itself (see
-    * `PolyInstantiationRewrite.rewrittenCallSignature`).
+  /** The callable representation of a path. A resolved declaration supplies a getter or method signature.
+    * For a stored value, use the closure's signature. Unknown properties and dynamically called values
+    * follow the reference calling convention.
     */
-  def refreshSignatures(block: Block, changed: collection.Set[TermSymbol]): Block =
-    if changed.isEmpty then block else
-      new BlockTransformer(SymbolSubst.Id):
-        override def applyResult(r: Result)(k: Result => Block): Block = r match
-          case c: Call =>
-            val signature = c.fun.targetSymbol match
-              case S(ts: TermSymbol) if changed(ts) => publishedSignature(c.fun).getOrElse(c.signature)
-              case _ => c.signature
-            k(if signature is c.signature then c else c.copy()(signature, c.metadata, c.toLoc))
-          case _ => super.applyResult(r)(k)
-      .applyBlock(block)
-  
-  /** The signature for applying `listCount` argument lists to `fun` when nothing is known about `fun` beyond its
-    * IR: the signature it publishes, or else a dynamic one. A pass that calls a function of the runtime module
-    * selects it with its symbol (see [[RuntimePath]]), so that the call takes the signature of the function.
-    */
-  def signatureOf(fun: Path, listCount: Int): ErasedCallableSignature =
+  def signatureOf(fun: Path, listCount: Int)(using Ctx, State): ErasedCallableSignature =
     publishedSignature(fun).getOrElse:
-      if listCount == 0 then ErasedGetterSignature.dynamic else ErasedFuncSignature.dynamic(listCount)
-  
-  /** A call of `fun` applying `argss`, using [[signatureOf]]. */
-  def of(fun: Path, argss: Ls[Ls[Arg]])(metadata: CallMetadata, toLoc: Opt[Loc]): Result =
-    Call(fun, argss)(signatureOf(fun, argss.length), metadata, toLoc)
-  
-  /** Like [[of]], without folding applications of builtins. */
-  def rawOf(fun: Path, argss: Ls[Ls[Arg]])(metadata: CallMetadata, toLoc: Opt[Loc]): Call =
-    raw(fun, argss)(signatureOf(fun, argss.length), metadata, toLoc)
+      if listCount == 0 then ErasedGetterSignature.dynamic
+      else fun.closureSignature.getOrElse(ErasedFuncSignature.dynamic(listCount))
   
   private def literalArgValues(args: Ls[Arg]): Opt[Ls[Value]] =
     args.foldRight[Opt[Ls[Value]]](S(Nil)):
@@ -1683,7 +1609,7 @@ object Cast:
     */
   def path(value: Path, target: ErasedValueType, check: Bool)(toLoc: Opt[Loc]): Path =
     value match
-      case _ if value.erasedType.contains(ErasedType.Nothing) => value
+      case _ if value.valueType.contains(ErasedType.Nothing) => value
       case CastPath(inner, _, false) => new CastPath(inner, target, check)(toLoc)
       case _ => new CastPath(value, target, check)(toLoc)
   
@@ -1714,7 +1640,7 @@ object Cast:
   /** Refines a cast as in [[refined]], preserving its use in a path position. */
   def refinedPath(value: Path, target: ErasedValueType, check: Bool)(toLoc: Opt[Loc])(using Ctx, State): Path =
     value match
-      case _ if value.erasedType.contains(ErasedType.Nothing) => value
+      case _ if value.valueType.contains(ErasedType.Nothing) => value
       case inner: CastPath if canDropInner(inner, target, check) =>
         refinedPath(inner.value, target, check)(toLoc)
       case _ if fits(value.erasedType_!, target) => value
@@ -1736,6 +1662,31 @@ case class Record(mut: Bool, elems: Ls[RcdArg])(val toLoc: Opt[Loc]) extends Res
 
 
 sealed abstract class Path extends TrivialResult:
+  /** The erased representation of this value. A member reference observes its definition's current
+    * signature, which can change when an IR pass rewrites the definition under the same symbol.
+    */
+  def valueType: Opt[ErasedValueType] = this match
+    case Value.SimpleRef(sym) => sym match
+      case l: LocalVarSymbol => l.erasedType
+      case sym: BuiltinSymbol => S(sym.erasedType)
+    // `SimpleRef` covers locals and builtins. A `val` or `fun` is a block member, so its unqualified
+    // references use `MemberRef`. Its declared type lives on the associated `TermSymbol`. A resolved
+    // selection such as `this.field` uses the same symbol to find the field's type.
+    case _: Value.MemberRef | _: Select | _: SuperSelect | _: DynSelect => targetSymbol match
+      case S(term: TermSymbol) => term.bareReferenceType
+      case S(mod: ModuleOrObjectSymbol) => mod.erasedType
+      // A reference to a class denotes the class object (a `Class`). Class objects and pattern
+      // singletons have no nominal erased type of their own.
+      case S(_: ClassSymbol | _: PatternSymbol) => S(ErasedType.Unknown)
+      // Only an ill-formed program can refer to a type alias as a value. An unresolved
+      // selection (dynamic field access) has no member declaration to supply a type.
+      case S(_: TypeAliasSymbol) | N => N
+    case Value.This(cls: ClassSymbol) => S(ErasedType.ValueLike(rsc = S(false), cls))
+    case Value.This(mod: ModuleOrObjectSymbol) => mod.erasedType
+    // A pattern receiver is its singleton. The host supplies the dynamic global receiver.
+    case Value.This(_: PatternSymbol | _: TopLevelSymbol) => S(ErasedType.Unknown)
+    case Value.Lit(lit) => S(ErasedType.ofLiteral(lit))
+    case cast: CastPath => S(cast.target)
   override def withLoc(loc: Opt[Loc]): Path
   override def withLocOf(source: Located): Path = withLoc(source.toLoc)
   /** Whether repeated reads denote the same value, even across calls that mutate state.
@@ -1777,6 +1728,18 @@ sealed abstract class Path extends TrivialResult:
     * `let constructors = {make: Direct}`, `constructors.make` reads field `make` but resolves to class `Direct`. */
   def sel(sym: DefinitionSymbol[?]): Select = Select(this, Tree.Ident(sym.nme))(S(sym), N)(false)
   def selSN(id: Str): Path = selN(new Tree.Ident(id))
+  /** The known entry points of a stored function, including the common signature of a union of closures. */
+  def closureSignature(using Ctx, State): Opt[ErasedFuncSignature] = valueType.flatMap:
+    case c: ErasedClosureType => S(c.signature)
+    case tpe => tpe.canonicalize match
+      case c: ErasedClosureType => S(c.signature)
+      case _ => N
+  /** Give a function value the calling convention established by resolution or flow analysis. A cast
+    * can refine an unknown field or a shared storage slot at the use where its targets are known.
+    */
+  def withClosureType(signature: ErasedFuncSignature)(using Ctx, State): Path = closureSignature match
+    case S(current) if current.canonicalize == signature.canonicalize => this
+    case _ => Cast.path(this, ErasedClosureType(signature), check = false)(toLoc)
   def asArg = Arg(spread = N, this)
   def targetSymbol: Opt[DefinitionSymbol[?]] = this match
     case ref: Value.MemberRef => S(ref.disamb)

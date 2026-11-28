@@ -297,6 +297,11 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
     allBranchesOfDtor.keysIterator.foreach(fvsForDtor)
   }
 
+  // Captures can be ordinary functions whose own inputs or results fusion changes. Propagate those
+  // changes with branch closures represented as references before constructing their entry signatures.
+  private val branchSignatures = if dtorBranchFnFvs.isEmpty then Map.empty else
+    solver.typeBranchClosures(dtorBranchFnFvs, branchFunParamFieldSyms, propagateClosureTypes())
+
   // update the correct new erased type info to the new symbols before rewriting bodies that refer to them.
   // we do this after information like free variables are computed, as those are needed for branch function types
   locally {
@@ -311,20 +316,21 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
   private def captureType(instId: InstantiationId, s: LocalVarSymbol): Opt[ErasedValueType] =
     retypedVariables.get(instId -> s).orElse(retypedVariables.get(Nil -> s)).orElse(s.erasedType)
   
-  private def captureParams(instId: InstantiationId, fvs: Ls[LocalVarSymbol]): LoweredParamList =
-    // Parameters replace the extracted body's free variables. Preserve mutability and use the
-    // representation after fusion, so the copied body's reads and assignments remain valid.
-    fvs.map: s =>
-      new VarSymbol(Tree.Ident(s"fv_${s.nme}"), erasedType = captureType(instId, s), mut = s.mut)
-    .asParamList
+  // Parameters replace the extracted body's free variables. Preserve their mutability so assignments
+  // in the copied body remain valid.
+  private def captureParam(s: LocalVarSymbol, tpe: Opt[ErasedValueType]): VarSymbol =
+    new VarSymbol(Tree.Ident(s"fv_${s.nme}"), erasedType = tpe, mut = s.mut)
   
-  // Fusion applies only the first parameter list of each branch function. Recursive partial
-  // applications need the arity before the body is rewritten to give the closure type Function.
-  // The rewritten body determines the result of a full application.
+  // Fusion partially applies branch functions before their bodies have been rewritten. Publish both lists
+  // and the result so those partial applications have the same types as the slots that receive them.
   private val branchParams = branchFunSyms.map: (branchId, syms) =>
-    val params = branchFunParamFieldSyms(branchId).asParamList ::
-      captureParams(branchId._1.instId, dtorBranchFnFvs(branchId._1)) :: Nil
-    syms._2.initializeErasure(S(FunDefn.Signature.fromParams(params, ErasedResult.Direct(N)).erasure))
+    val entry = branchSignatures(branchId._1)
+    val fvs = dtorBranchFnFvs(branchId._1)
+    val types = entry.paramLists.head.params
+    assert(fvs.sizeCompare(types) == 0)
+    val captures = fvs.lazyZip(types).map(captureParam)
+    val params = branchFunParamFieldSyms(branchId).asParamList :: captures.asParamList :: Nil
+    syms._2.initializeErasure(S(FunDefn.Signature.fromParams(params, entry.result).erasure))
     branchId -> params
   
   // Rewrites the program under a specific instantiation id
@@ -373,18 +379,22 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
     // unrelated to it is never produced (it is read in a dead branch, or is the result of a call that never
     // returns): its effects are kept, and `undefined` stands in for it
     private def coerceIntoFlowTypedSlot(r: Result, tpe: ErasedValueType)(k: Result => Block): Block =
-      r.coerceToOr(tpe, N)(k): (_, _) =>
+      val planned = r match
+        case FunRef(f, _) if pre.res.funSymToFunDefn.contains(f) =>
+          signatureInPlace(f).erasure match
+            case sig: ErasedFuncSignature => S(ErasedClosureType(sig))
+            case _: ErasedGetterSignature => N
+        case Call(FunRef(f, _), argss) if pre.res.funSymToFunDefn.contains(f) => signatureInPlace(f).erasure match
+          case sig: ErasedFuncSignature => sig.resultAfter(argss.length)
+          case sig: ErasedGetterSignature => sig.ret
+        case _ => r.erasedType
+      r.coerceFromToOr(planned.getOrElse(ErasedType.Unknown), tpe, N)(k): (_, _) =>
         Assign.discard(r, k(Value.Lit(Tree.UnitLit(false))(N).coerceTo(tpe, N)))
-    
-    // The signature planned for the definition that a reference to `f` reaches when this rewrite keeps
-    // the reference, ie when the instance it denotes has no copy and remains the original definition.
-    private def signatureInPlace(f: TermSymbol): FunDefn.Signature =
-      signatureAt(if pre.res.rootFunDefns.contains(f) then inPlaceInstId(f) else instId, f)
     
     // calls `fun` with possibly remapped `args`
     def mkCall(fun: Path, args: Ls[LocalVarSymbol])(k: Result => Block): Block =
       applyArgs(args.map(s => Arg(N, s.asPath))): args2 =>
-        k(Call.of(fun, args2 :: Nil)(CallMetadata.defaultMlsFun, N))
+        k(Call(fun, args2 :: Nil)(CallMetadata.defaultMlsFun, N))
     
     def callRest(id: RestFunId)(k: Result => Block): Block =
       mkCall(newRestFuns(id).force_!.asPath, restFnFvs(id))(k)
@@ -400,10 +410,9 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
       */
     private def callBranchClosure(closure: Path, dtorId: CtorDtorId)(k: Result => Block): Block =
       val fvs = dtorBranchFnFvs(dtorId)
-      val signature = ErasedFuncSignature.Signature(
-        ErasedParamList(fvs.map(captureType(dtorId.instId, _)), N) :: Nil, ErasedResult.Direct(returnType.retyped))
+      val signature = branchSignatures(dtorId)
       applyArgs(fvs.map(s => Arg(N, s.asPath))): args =>
-        k(Call(closure, args :: Nil)(signature, CallMetadata.defaultMlsFun, N))
+        k(Call(closure.withClosureType(signature), args :: Nil)(CallMetadata.defaultMlsFun, N))
     
     override def applyResult(r: Result)(k: Result => Block): Block =
       r match
@@ -445,11 +454,6 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
           val fieldSyms = mkCtorFieldSyms(ctor.uid.concreteId)
           val (branchFunBms, branchFunTSym) = branchFunSyms(ctorWhichBranch(ctor.uid.concreteId))
           fillFieldSyms(fieldSyms, mkCall(branchFunBms.asMemberRef(branchFunTSym), fieldSyms)(k))
-      case c @ Call(fun @ FunRef(f, _), Nil) if pre.res.funSymToFunDefn.contains(f) =>
-        // A read can precede publication of the rewritten getter. Use its planned result for slot coercion.
-        applyPath(fun): path =>
-          val sig = if path.targetSymbol.contains(f) then signatureInPlace(f).erasure else Call.signatureOf(path, 0)
-          k(if (path is fun) && (sig is c.signature) then c else c.copy(fun = path)(sig, c.metadata, c.toLoc))
       case c @ Call(FunRef(f, _), _) => super.applyResult(c):
         case call2 @ Call(FunRef(f2, _), argss2) =>
           // In-place rewrites keep the definition symbol. Its current IR signature can
@@ -485,7 +489,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
               )(_)): argss4 =>
                 // A recursive call can precede publication of the rewritten definition. Its consumers
                 // need the planned result representation when coercing it into their own slots.
-                k(call2.copy(argss = argss4.map(_.map(_._1)))(rewrittenSignature, call2.metadata, call2.toLoc))
+                k(call2.copy(argss = argss4.map(_.map(_._1)))(call2.metadata, call2.toLoc))
             case _ => k(call2)
         case c2 => k(c2)
       case _ => super.applyResult(r)(k)
@@ -580,11 +584,23 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
       (rest: Rewriter => Block): FunDefn =
     val captures = params.last.paramSyms
     assert(fvs.sizeCompare(captures) == 0)
-    val rewriter = mkCopyRewriter(instId, Nil, body, Map.from(fvs.lazyZip(captures)))
+    // A recursive capture has a finite reference type at the branch entry. Restore the solved type
+    // in the copied body, where the captured value can itself be called or passed to another branch.
+    val bindings = fvs.lazyZip(captures).map: (fv, param) =>
+      val tpe = captureType(instId, fv)
+      val local = if tpe.map(_.canonicalize) == param.erasedType.map(_.canonicalize) then param
+        else SymbolRefresher.copyVarSymbol(param, tpe)
+      fv -> local
+    val rewriter = mkCopyRewriter(instId, Nil, body, bindings.toMap)
     def extract: Block =
       val rewritten = rewriter.applyBlock(body)
       if rewritten.isAbortive then rewritten else Begin(rewritten, rest(rewriter))
-    val complete = solver.enclosingFun(from).fold(extract)(rewriter.returningIntoResultOf(_)(extract))
+    val extracted = solver.enclosingFun(from).fold(extract)(rewriter.returningIntoResultOf(_)(extract))
+    val complete = bindings.lazyZip(captures).foldRight(extracted):
+      case (((_, local), param), rest) if local isnt param =>
+        val value = param.asSimpleRef.coerceToKnown(local.erasedType.getOrElse(ErasedType.Unknown), N)
+        Scoped(Set.single(local), Assign(local, value, rest))
+      case (_, rest) => rest
     val result = ErasedResult.Direct(Block.returnType(complete).map(_.canonicalize))
     val signature = FunDefn.Signature.fromParams(params, result)
     FunDefn(N, syms._1, syms._2, signature, complete)(N, annotations)
@@ -597,7 +613,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
         val instId = id.getInstId
         val (body, parent) = restOriginalBodiesAndParentRest(id.withoutInstId)
         val fvs = restFnFvs(id)
-        val fun = extractedFun(id.withoutInstId, instId, syms, captureParams(instId, fvs) :: Nil, fvs, body,
+        val fun = extractedFun(id.withoutInstId, instId, syms, fvs.map(s => captureParam(s, captureType(instId, s))).asParamList :: Nil, fvs, body,
             PrivateModifier :: Nil): rewriter =>
           parent match
           case S(parentId) => rewriter.callRest(parentId.withInstId(instId))(Return(_))
@@ -632,29 +648,8 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
             else FunDefn(fun.owner, fun.sym, dSym, signature, rewrittenBody)(fun.configOverride, annotations)
           case None => super.applyFunDefn(fun)
   
-  def retypedVariables = solver.retypedVariables
+  def retypedValues = solver.retypedVariables
+  def retypedReturns = solver.retypedResults
   
-  // A function is retyped if fusion retypes one of its parameters or changes what it returns.
-  // Every instance of a function has a copy of the variable of its definition symbol, whether or not
-  // the instance is called. Finding the instances through the calls they receive would leave the
-  // signature of an uncalled function behind the retyped values its body returns, and would miss
-  // the definitions without parameter lists, which calls do not reach.
-  lazy val rewrittenSignatures: LinkedHashMap[(InstantiationId, TermSymbol), FunDefn.Signature] =
-    val res = LinkedHashMap.empty[(InstantiationId, TermSymbol), FunDefn.Signature]
-    for
-      case (fun: TermSymbol, instId, _) <- collector.symbolFlows
-      definition <- pre.res.funSymToFunDefn.get(fun)
-    do
-      val original = definition.signature
-      val params = retypedParams(instId, original.params)
-      val maybeNewReturnType = solver.retypedResults.get(instId -> fun)
-      if maybeNewReturnType.isDefined || (params isnt original.params) then
-        val retType = maybeNewReturnType.orElse(original.result.bodyType)
-        val result = original.result match
-          case _: ErasedResult.Direct[?] => ErasedResult.Direct(retType)
-          case _: ErasedResult.Async[?] => ErasedResult.Async(retType)
-          case _: ErasedResult.Generator[?] => ErasedResult.Generator(retType)
-        res(instId -> fun) = FunDefn.Signature.fromParams(params, result)
-    res
   // ====== end: implements the abstract members of `PolyInstantiationRewrite` ======
 end DeforestRewriter

@@ -293,7 +293,7 @@ singleton(42)
 //│   return null
 //│ };
 //│ define singleton⁰ as fun singleton¹(value: Int⁰): Int⁰ {
-//│   let empty: Function⁰;
+//│   let empty: ((Int⁰) => Int⁰);
 //│   set empty = $empty_Empty⁰‹() => (Int⁰) => Int⁰›();
 //│   return empty‹(Int⁰) => Int⁰›(value)
 //│ };
@@ -337,7 +337,7 @@ continuation(42, "done")
 //│   return fv_result
 //│ };
 //│ define continuation⁰ as fun continuation¹(value: Int⁰, result: Str⁰): Str⁰ {
-//│   let ignored: Int⁰, x: Int⁰, arg$Item$0$: Int⁰, tmp: Int⁰, item: Function⁰, Item_value: Int⁰;
+//│   let ignored: Int⁰, x: Int⁰, arg$Item$0$: Int⁰, tmp: Int⁰, item: ((Int⁰, Int⁰, Int⁰, Int⁰, Str⁰) => Str⁰), Item_value: Int⁰;
 //│   set Item_value = value;
 //│   set item = $item_Item⁰‹(Int⁰) => (Int⁰, Int⁰, Int⁰, Int⁰, Str⁰) => Str⁰›(Item_value);
 //│   return item‹(Int⁰, Int⁰, Int⁰, Int⁰, Str⁰) => Str⁰›(arg$Item$0$, x, tmp, ignored, result)

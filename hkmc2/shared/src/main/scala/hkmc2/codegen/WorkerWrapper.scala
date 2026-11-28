@@ -24,8 +24,6 @@ class WorkerWrapper
   extends BlockTransformer(SymbolSubst.Id):
   import tl.*
 
-  private val generatorWrappers = collection.mutable.Set.empty[TermSymbol]
-
   private def withInline(annotations: Ls[Annot]): Ls[Annot] =
     if annotations.exists(_.isInstanceOf[Annot.Inline]) then annotations else Annot.Inline()(N) :: annotations
   
@@ -85,7 +83,7 @@ class WorkerWrapper
     val workerArgs = fun.params.flatMap(_.params).map: param =>
       Arg(N, param.sym.asSimpleRef)
     val wrapperBody = Return(
-      Call.of(worker.asPath, workerArgs :: Nil)(CallMetadata.mlsFunWithEffect, N),
+      Call(worker.asPath, workerArgs :: Nil)(CallMetadata.mlsFunWithEffect, N),
     )
     // The generator body now belongs to the worker. The wrapper returns its Iterator directly
     // under the same symbol, whose source erasure keeps the payload for later source cloning.
@@ -93,7 +91,6 @@ class WorkerWrapper
       case Annot.NoInline() | Annot.Generator() => false
       case _ => true)
     val wrapperSignature = if fun.generator then fun.signature.forWrapper(wrapperAnnotations) else fun.signature
-    if wrapperSignature isnt fun.signature then generatorWrappers += fun.dSym
     val wrapper = FunDefn(
       fun.owner,
       fun.sym,
@@ -110,7 +107,7 @@ class WorkerWrapper
     else fun.copy(fun.owner, fun.sym, fun.dSym, fun.signature, body)(fun.configOverride, annotations)
   
   override def applyProgram(prog: Program): Program =
-    val res = super.applyProgram(prog).mapMain(Call.refreshSignatures(_, generatorWrappers))
+    val res = super.applyProgram(prog)
     if res isnt prog then log("▶ Worker-wrapper:\n" + printer(res))
     res
   

@@ -325,7 +325,12 @@ object BuiltinSymbol:
     // `super` forwards the selected constructor's arguments, including spreads.
     case Variadic extends Arity(N)
 
-final class BuiltinSymbol(val nme: Str, val arity: BuiltinSymbol.Arity, val isPure: Bool)(using State)
+  /** The lexical parent constructor as seen by a class, including the parameters introduced by lifting. */
+  final class SuperConstructor(val constructorSignature: ErasedFuncSignature)(using State)
+      extends BuiltinSymbol("super", Arity.Variadic, isPure = false):
+    override lazy val erasedSignature: Opt[ErasedFuncSignature] = S(constructorSignature)
+
+sealed class BuiltinSymbol(val nme: Str, val arity: BuiltinSymbol.Arity, val isPure: Bool)(using State)
     extends Symbol:
   def toLoc: Option[Loc] = N
   override def prefix: Str = "builtin:"

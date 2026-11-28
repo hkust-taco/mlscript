@@ -23,7 +23,7 @@ pattern SumPair = Pair(a, b) => a + b
 //│       Pair⁰ =>
 //│         set arg$Pair$0$ = input.first⁰;
 //│         set arg$Pair$1$ = input.second⁰;
-//│         set transformResult = transform(arg$Pair$0$, arg$Pair$1$);
+//│         set transformResult = (transform as! ((?, ?) => ?))(arg$Pair$0$, arg$Pair$1$);
 //│         return new runtime⁰.MatchSuccess⁰(transformResult, null)
 //│       else
 //│         return new runtime⁰.MatchFailure⁰(null)

@@ -45,7 +45,7 @@ private fun uncalled(n: Int, c: Bool): Box =
 //│ };
 //│ @private
 //│ define uncalled⁰ as fun uncalled¹(n: Int⁰, c: Bool⁰): Object⁰ {
-//│   let v: Int⁰, arg$Box$0$: Int⁰, tmp: Int⁰, x: Function⁰, Box_v: Int⁰;
+//│   let v: Int⁰, arg$Box$0$: Int⁰, tmp: Int⁰, x: ((Int⁰, Int⁰, Int⁰) => Object⁰), Box_v: Int⁰;
 //│   set Box_v = n;
 //│   set x = $x_Box⁰‹(Int⁰) => (Int⁰, Int⁰, Int⁰) => Box¹›(Box_v);
 //│   match c
@@ -89,14 +89,14 @@ Mono.read
 //│ };
 //│ define Mono⁰ as class Mono¹
 //│ module Mono² {
-//│   method boxed⁰ = fun boxed¹: Function⁰ {
+//│   method boxed⁰ = fun boxed¹: ((Int⁰, Int⁰) => Int⁰) {
 //│     let Box_v: Int⁰;
 //│     set Box_v = 1;
 //│     return $scrut_Box⁰‹(Int⁰) => (Int⁰, Int⁰) => Int⁰›(Box_v)
 //│   }
 //│   method read⁰ = fun read¹: Int⁰ {
-//│     let v: Int⁰, arg$Box$0$: Int⁰, scrut: Function⁰;
-//│     set scrut = Mono².this.boxed¹‹=> Function⁰›;
+//│     let v: Int⁰, arg$Box$0$: Int⁰, scrut: ((Int⁰, Int⁰) => Int⁰);
+//│     set scrut = Mono².this.boxed¹‹=> ((Int⁰, Int⁰) => Int⁰)›;
 //│     return scrut‹(Int⁰, Int⁰) => Int⁰›(arg$Box$0$, v)
 //│   }
 //│ };
@@ -129,19 +129,19 @@ Poly.read()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let read$scrut_Box, read$scrut_rest, read$scrut_Box1, read$scrut_rest1, read_boxed$boxed, read$read, read_boxed$boxed1;
 //│ @private @private
-//│ define read_boxed$boxed as fun read_boxed$boxed⁰: Function⁰ {
+//│ define read_boxed$boxed as fun read_boxed$boxed⁰: ((Int⁰, Int⁰) => Int⁰) {
 //│   let Box_v: Int⁰;
 //│   set Box_v = 1;
 //│   return read$scrut_Box⁰‹(Int⁰) => (Int⁰, Int⁰) => Int⁰›(Box_v)
 //│ };
 //│ @private
 //│ define read$read as fun read$read⁰(): Int⁰ {
-//│   let v: Int⁰, arg$Box$0$: Int⁰, scrut: Function⁰;
-//│   set scrut = read_boxed$boxed⁰‹=> Function⁰›;
+//│   let v: Int⁰, arg$Box$0$: Int⁰, scrut: ((Int⁰, Int⁰) => Int⁰);
+//│   set scrut = read_boxed$boxed⁰‹=> ((Int⁰, Int⁰) => Int⁰)›;
 //│   return scrut‹(Int⁰, Int⁰) => Int⁰›(arg$Box$0$, v)
 //│ };
 //│ @private @private
-//│ define read_boxed$boxed1 as fun read_boxed$boxed¹: Function⁰ {
+//│ define read_boxed$boxed1 as fun read_boxed$boxed¹: ((Int⁰, Int⁰) => Int⁰) {
 //│   let Box_v: Int⁰;
 //│   set Box_v = 1;
 //│   return read$scrut_Box¹‹(Int⁰) => (Int⁰, Int⁰) => Int⁰›(Box_v)
@@ -172,8 +172,8 @@ Poly.read()
 //│     return Box⁰‹(Int⁰) => Box¹›(1)
 //│   }
 //│   method read² = fun read³(): Int⁰ {
-//│     let v: Int⁰, arg$Box$0$: Int⁰, scrut: Function⁰;
-//│     set scrut = read_boxed$boxed¹‹=> Function⁰›;
+//│     let v: Int⁰, arg$Box$0$: Int⁰, scrut: ((Int⁰, Int⁰) => Int⁰);
+//│     set scrut = read_boxed$boxed¹‹=> ((Int⁰, Int⁰) => Int⁰)›;
 //│     return scrut‹(Int⁰, Int⁰) => Int⁰›(arg$Box$0$, v)
 //│   }
 //│ };
@@ -298,19 +298,19 @@ passMono(true) + passMono(false)
 //│ };
 //│ @private
 //│ define passMono⁰ as fun passMono¹(c: Bool⁰): Int⁰ {
-//│   let reader: ((Word¹) => Int⁰), tmp2: ((Word¹) => Int⁰), tmp3: Int32, tmp4: Int32, Word_bits: Int32;
+//│   let tmp2: Int32, tmp3: Int32, reader: ((Int32) => Int⁰), tmp4: ((Int32) => Int⁰), Word_bits: Int32;
 //│   match c
 //│     true =>
-//│       set tmp2 = readC¹;
+//│       set tmp4 = readC¹;
 //│       end
 //│     else
-//│       set tmp2 = readD¹;
+//│       set tmp4 = readD¹;
 //│       end
-//│   set reader = tmp2;
-//│   set tmp3 = globalThis⁰.Math⁰.imul⁰‹(Int⁰, Int⁰) => Int32›(21, 1);
-//│   set Word_bits = tmp3;
-//│   set tmp4 = Word_bits;
-//│   return reader‹(Int32) => Int⁰›(tmp4)
+//│   set reader = tmp4;
+//│   set tmp2 = globalThis⁰.Math⁰.imul⁰‹(Int⁰, Int⁰) => Int32›(21, 1);
+//│   set Word_bits = tmp2;
+//│   set tmp3 = Word_bits;
+//│   return reader‹(Int32) => Int⁰›(tmp3)
 //│ };
 //│ set tmp = passMono¹‹(Bool⁰) => Int⁰›(true);
 //│ set tmp1 = passMono¹‹(Bool⁰) => Int⁰›(false);
@@ -349,7 +349,7 @@ arrived(route(true, true, 1))
 //│ deforest > 	match: a⁰
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let $s_Step, $s_rest, $c_rest, $σ_rest, $d_rest, $a_Away, $a_rest, tmp: Function⁰;
+//│ let $s_Step, $s_rest, $c_rest, $σ_rest, $d_rest, $a_Away, $a_rest, tmp: (() => Int⁰);
 //│ @affine(1) @private
 //│ define $s_Step as fun $s_Step⁰(Step_x: Int⁰)(fv_arg$Step$0$: Int⁰, fv_x: Int⁰, fv_scrut: Bool⁰): Nothing {
 //│   set fv_arg$Step$0$ = Step_x;
@@ -397,8 +397,8 @@ arrived(route(true, true, 1))
 //│   throw globalThis⁰.Error⁰‹(Unknown, Unknown) => Error¹›("halt")
 //│ };
 //│ @private
-//│ define route⁰ as fun route¹(c: Bool⁰, d: Bool⁰, n: Int⁰): Function⁰ {
-//│   let x: Int⁰, scrut: Bool⁰, arg$Step$0$: Int⁰, s: Function⁰;
+//│ define route⁰ as fun route¹(c: Bool⁰, d: Bool⁰, n: Int⁰): (() => Int⁰) {
+//│   let x: Int⁰, scrut: Bool⁰, arg$Step$0$: Int⁰, s: ((Int⁰, Int⁰, Bool⁰) => (() => Int⁰));
 //│   match d
 //│     true =>
 //│       return $a_Away⁰‹() => () => Int⁰›()
@@ -409,7 +409,7 @@ arrived(route(true, true, 1))
 //│       block σ:
 //│         match c
 //│           true =>
-//│             return s‹(Int⁰, Int⁰, Bool⁰) => Function⁰›(arg$Step$0$, x, scrut)
+//│             return s‹(Int⁰, Int⁰, Bool⁰) => (() => Int⁰)›(arg$Step$0$, x, scrut)
 //│           else
 //│             return $σ_rest⁰‹() => Nothing›()
 //│         end
@@ -418,7 +418,7 @@ arrived(route(true, true, 1))
 //│   end
 //│ };
 //│ @private
-//│ define arrived⁰ as fun arrived¹(a: Function⁰): Int⁰ {
+//│ define arrived⁰ as fun arrived¹(a: (() => Int⁰)): Int⁰ {
 //│   return a‹() => Int⁰›()
 //│ };
 //│ define Away¹ as object Away⁰;
@@ -430,8 +430,8 @@ arrived(route(true, true, 1))
 //│     end
 //│   }
 //│ };
-//│ set tmp = route¹‹(Bool⁰, Bool⁰, Int⁰) => Function⁰›(true, true, 1);
-//│ return arrived¹‹(Function⁰) => Int⁰›(tmp)
+//│ set tmp = route¹‹(Bool⁰, Bool⁰, Int⁰) => (() => Int⁰)›(true, true, 1);
+//│ return arrived¹‹((() => Int⁰)) => Int⁰›(tmp)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 0
 
@@ -492,7 +492,7 @@ nested(1)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let $a_Box, $a_rest, $b_Box, $b_rest;
 //│ @affine(1) @private
-//│ define $a_Box as fun $a_Box⁰(Box_v: Int⁰)(fv_arg$Box$0$: Int⁰, fv_x: Int⁰, fv_tmp: Int⁰, fv_b: Function⁰, fv_arg$Box$0$1: Int⁰, fv_y: Int⁰): Int⁰ {
+//│ define $a_Box as fun $a_Box⁰(Box_v: Int⁰)(fv_arg$Box$0$: Int⁰, fv_x: Int⁰, fv_tmp: Int⁰, fv_b: ((Int⁰, Int⁰) => Int⁰), fv_arg$Box$0$1: Int⁰, fv_y: Int⁰): Int⁰ {
 //│   let Box_v1: Int⁰;
 //│   set fv_arg$Box$0$ = Box_v;
 //│   set fv_x = fv_arg$Box$0$;
@@ -517,10 +517,10 @@ nested(1)
 //│ };
 //│ @private
 //│ define nested⁰ as fun nested¹(n: Int⁰): Int⁰ {
-//│   let x: Int⁰, y: Int⁰, arg$Box$0$: Int⁰, tmp: Int⁰, arg$Box$0$1: Int⁰, b: Function⁰, a: Function⁰, Box_v: Int⁰;
+//│   let x: Int⁰, y: Int⁰, arg$Box$0$: Int⁰, tmp: Int⁰, arg$Box$0$1: Int⁰, a: ((Int⁰, Int⁰, Int⁰, ((Int⁰, Int⁰) => Int⁰), Int⁰, Int⁰) => Int⁰), b: ((Int⁰, Int⁰) => Int⁰), Box_v: Int⁰;
 //│   set Box_v = n;
-//│   set a = $a_Box⁰‹(Int⁰) => (Int⁰, Int⁰, Int⁰, Function⁰, Int⁰, Int⁰) => Int⁰›(Box_v);
-//│   return a‹(Int⁰, Int⁰, Int⁰, Function⁰, Int⁰, Int⁰) => Int⁰›(arg$Box$0$, x, tmp, b, arg$Box$0$1, y)
+//│   set a = $a_Box⁰‹(Int⁰) => (Int⁰, Int⁰, Int⁰, ((Int⁰, Int⁰) => Int⁰), Int⁰, Int⁰) => Int⁰›(Box_v);
+//│   return a‹(Int⁰, Int⁰, Int⁰, ((Int⁰, Int⁰) => Int⁰), Int⁰, Int⁰) => Int⁰›(arg$Box$0$, x, tmp, b, arg$Box$0$1, y)
 //│ };
 //│ return nested¹‹(Int⁰) => Int⁰›(1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -556,14 +556,14 @@ Methods.read(3)
 //│ };
 //│ define Methods⁰ as class Methods¹
 //│ module Methods² {
-//│   method make⁰ = fun make¹(n: Int⁰): Function⁰ {
+//│   method make⁰ = fun make¹(n: Int⁰): ((Int⁰, Int⁰) => Int⁰) {
 //│     let Box_v: Int⁰;
 //│     set Box_v = n;
 //│     return $scrut_Box¹‹(Int⁰) => (Int⁰, Int⁰) => Int⁰›(Box_v)
 //│   }
 //│   method read⁴ = fun read⁵(n: Int⁰): Int⁰ {
-//│     let v: Int⁰, arg$Box$0$: Int⁰, scrut: Function⁰;
-//│     set scrut = Methods².this.make¹‹(Int⁰) => Function⁰›(n);
+//│     let v: Int⁰, arg$Box$0$: Int⁰, scrut: ((Int⁰, Int⁰) => Int⁰);
+//│     set scrut = Methods².this.make¹‹(Int⁰) => ((Int⁰, Int⁰) => Int⁰)›(n);
 //│     return scrut‹(Int⁰, Int⁰) => Int⁰›(arg$Box$0$, v)
 //│   }
 //│ };

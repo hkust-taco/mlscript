@@ -107,11 +107,11 @@ staged module LiftedLambda with
 //│   }
 //│   method foo⁰ = fun foo¹(x) {
 //│     let tmp;
-//│     set tmp = new Function$⁰(x);
+//│     set tmp = (new Function$⁰(x) as!! ((Unknown) => Unknown));
 //│     return tmp
 //│   }
 //│   method foo_instr⁰ = fun foo_instr¹() {
-//│     let x, tmp, sym, tmp1, sym1, var1, tmp2, tmp3, sym2, tmp4, tmp5, sym3, var2, tmp6, inst, sym4, tmp7, return1, assign, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13;
+//│     let x, tmp, sym, tmp1, sym1, var1, tmp2, tmp3, sym2, tmp4, tmp5, sym3, var2, tmp6, inst, target, cast, sym4, tmp7, return1, assign, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13;
 //│     set sym = Block⁰.Symbol﹖("tmp");
 //│     set tmp1 = [sym];
 //│     set sym1 = Block⁰.Symbol﹖("x");
@@ -125,11 +125,13 @@ staged module LiftedLambda with
 //│     set var2 = Block⁰.ValueMemberRef﹖(sym3);
 //│     set tmp6 = [tmp2];
 //│     set inst = Block⁰.Instantiate﹖(var2, tmp6);
+//│     set target = Block⁰.Symbol﹖("(Unknown) -> Unknown");
+//│     set cast = Block⁰.Cast﹖(inst, target, false);
 //│     set sym4 = Block⁰.Symbol﹖("tmp");
 //│     set tmp7 = Block⁰.ValueSimpleRef﹖(sym4);
 //│     set tmp = tmp7;
 //│     set return1 = Block⁰.Return﹖(tmp7);
-//│     set assign = Block⁰.Assign﹖(sym4, inst, return1);
+//│     set assign = Block⁰.Assign﹖(sym4, cast, return1);
 //│     set tmp8 = Block⁰.Scoped﹖(tmp1, assign);
 //│     set tmp9 = Block⁰.Symbol﹖("x");
 //│     set tmp10 = Block⁰.Symbol﹖("foo");
@@ -144,7 +146,7 @@ staged module LiftedLambda with
 //│ > fun ctor_() = ()
 //│ > fun foo(x) =
 //│ >   let {tmp}
-//│ >   tmp = new Function_(x)
+//│ >   tmp = (new Function_(x) as!! (Unknown) -> Unknown)
 //│ >   tmp
 
 
@@ -160,7 +162,7 @@ staged module LiftedMultParams with
 //│ define Function$ as staged class Function$¹ extends globalThis⁰.Function⁰ {
 //│   private val x¹;
 //│   constructor(x) {
-//│     do super⁰();
+//│     do super¹();
 //│     end;
 //│     set Function$¹.this.x¹ = x;
 //│     end
@@ -190,11 +192,11 @@ staged module LiftedMultParams with
 //│   }
 //│   method foo² = fun foo³(x) {
 //│     let tmp;
-//│     set tmp = new Function$¹(x);
+//│     set tmp = (new Function$¹(x) as!! ((Unknown) => Unknown));
 //│     return tmp
 //│   }
 //│   method foo_instr² = fun foo_instr³() {
-//│     let x, tmp, sym, tmp1, sym1, var1, tmp2, tmp3, sym2, tmp4, tmp5, sym3, var2, tmp6, inst, sym4, tmp7, return1, assign, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13;
+//│     let x, tmp, sym, tmp1, sym1, var1, tmp2, tmp3, sym2, tmp4, tmp5, sym3, var2, tmp6, inst, target, cast, sym4, tmp7, return1, assign, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13;
 //│     set sym = Block⁰.Symbol﹖("tmp");
 //│     set tmp1 = [sym];
 //│     set sym1 = Block⁰.Symbol﹖("x");
@@ -208,11 +210,13 @@ staged module LiftedMultParams with
 //│     set var2 = Block⁰.ValueMemberRef﹖(sym3);
 //│     set tmp6 = [tmp2];
 //│     set inst = Block⁰.Instantiate﹖(var2, tmp6);
+//│     set target = Block⁰.Symbol﹖("(Unknown) -> Unknown");
+//│     set cast = Block⁰.Cast﹖(inst, target, false);
 //│     set sym4 = Block⁰.Symbol﹖("tmp");
 //│     set tmp7 = Block⁰.ValueSimpleRef﹖(sym4);
 //│     set tmp = tmp7;
 //│     set return1 = Block⁰.Return﹖(tmp7);
-//│     set assign = Block⁰.Assign﹖(sym4, inst, return1);
+//│     set assign = Block⁰.Assign﹖(sym4, cast, return1);
 //│     set tmp8 = Block⁰.Scoped﹖(tmp1, assign);
 //│     set tmp9 = Block⁰.Symbol﹖("x");
 //│     set tmp10 = Block⁰.Symbol﹖("foo");
@@ -227,5 +231,5 @@ staged module LiftedMultParams with
 //│ > fun ctor_() = ()
 //│ > fun foo(x) =
 //│ >   let {tmp}
-//│ >   tmp = new Function_(x)
+//│ >   tmp = (new Function_(x) as!! (Unknown) -> Unknown)
 //│ >   tmp

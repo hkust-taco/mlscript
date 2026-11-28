@@ -28,7 +28,7 @@ pattern SumPair = Pair(a, b) => a + b
 //│       Pair⁰ =>
 //│         set arg$Pair$0$ = input.first⁰;
 //│         set arg$Pair$1$ = input.second⁰;
-//│         set transformResult = transform‹(Unknown, Unknown) => Unknown›(arg$Pair$0$, arg$Pair$1$);
+//│         set transformResult = (transform as! ((Unknown, Unknown) => Unknown))‹(Unknown, Unknown) => Unknown›(arg$Pair$0$, arg$Pair$1$);
 //│         return new runtime⁰.MatchSuccess⁰(transformResult, null)
 //│       else
 //│         return new runtime⁰.MatchFailure⁰(null)
@@ -81,12 +81,12 @@ pattern Twice(pattern P) = [P, P]
 //│       Array(2) =>
 //│         set element0$ = runtime⁰.Tuple⁰.get⁰‹(Unknown, Int⁰) => Unknown›(input, 0);
 //│         set element1$ = runtime⁰.Tuple⁰.get⁰‹(Unknown, Int⁰) => Unknown›(input, 1);
-//│         set matchSuccess_P = P.unapply﹖‹(Unknown) => MatchResult⁰›(element0$);
+//│         set matchSuccess_P = (P.unapply﹖ as! ((Unknown) => MatchResult⁰))‹(Unknown) => MatchResult⁰›(element0$);
 //│         match matchSuccess_P
 //│           MatchSuccess⁰ =>
 //│             set output = matchSuccess_P.output⁰;
 //│             set bindings = matchSuccess_P.bindings⁰;
-//│             set matchSuccess_P1 = P.unapply﹖‹(Unknown) => MatchResult⁰›(element1$);
+//│             set matchSuccess_P1 = (P.unapply﹖ as! ((Unknown) => MatchResult⁰))‹(Unknown) => MatchResult⁰›(element1$);
 //│             match matchSuccess_P1
 //│               MatchSuccess⁰ =>
 //│                 set output1 = matchSuccess_P1.output⁰;

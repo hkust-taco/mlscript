@@ -81,7 +81,7 @@ object Lifter:
   * Lifts classes and functions to the top-level. Also automatically rewrites lambdas.
   * Assumes the input block does not have any `HandleBlock`s.
   */
-class Lifter(topLevelBlk: Block)(using State, Raise, Config):
+class Lifter(topLevelBlk: Block)(using State, Elaborator.Ctx, Raise, Config):
   // TODO: implement tracing debug system
 
   import Lifter.*
@@ -371,7 +371,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
 
         override def applyResult(r: Result)(k: Result => Block): Block =
           r match
-          case c @ Call(Value.RefLike(State.superSymbol), argss) => superClass match
+          case c @ Call(Value.SimpleRef(_: BuiltinSymbol.SuperConstructor), argss) => superClass match
             case S(sc) => applyArgss(argss): newArgs =>
               sc.rewriteSuperCall(c, newArgs)(k)
             case N => super.applyResult(c)(k)
@@ -1128,7 +1128,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           syms.map(sym => Arg(N, sym.asSimpleRef)) ::: Arg(S(SpreadKind.Eager), value.asSimpleRef) :: Nil
         case None => syms.map(s => Arg(N, s.asSimpleRef))
       
-      val call = new Call(mainSym.asMemberRef(mainDsym), args :: Nil)(mainSignature.erasure, CallMetadata.mlsFunWithEffect, N)
+      val call = new Call(mainSym.asMemberRef(mainDsym), args :: Nil)(CallMetadata.mlsFunWithEffect, N)
       val bod = Return(call)
       // The wrapper forwards a Promise, Iterator, or remaining function directly. Its Direct signature
       // must not be lowered as another async or generator body. The added capture list still shifts
@@ -1137,7 +1137,9 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
         case a @ Annot.Affine(n) => Annot.Affine(n + 1)(a.toLoc)
         case a if !a.isInstanceOf[Annot.Generator] && !a.isInstanceOf[Annot.Async] => a
       
-      val signature = FunDefn.Signature.fromParams(newPlists, ErasedResult.Direct(call.erasedType))
+      val signature = FunDefn.Signature.fromParams(newPlists, ErasedResult.Direct(mainSignature.erasure match
+        case sig: ErasedFuncSignature => sig.resultAfter(1)
+        case _: ErasedGetterSignature => lastWords("A capture wrapper forwards an argument list")))
       auxDsym.initializeErasure(S(signature.erasure))
       FunDefn(
         N,
@@ -1152,17 +1154,17 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     def rewriteCall(c: Call, argss: List[List[Arg]])(using ctx: LifterCtxNew): Call =
       if isTrivial then
         if argss is c.argss then c
-        else c.copy(argss = argss)(c.signature, c.metadata, c.toLoc)
+        else c.copy(argss = argss)(c.metadata, c.toLoc)
       else
         new Call(
           mainSym.asMemberRef(mainDsym),
           (formatArgs ::: argss.head) :: argss.tail
-        )(mainSignature.erasure, c.metadata.copy(isMlsFun = true), c.toLoc)
+        )(c.metadata.copy(isMlsFun = true), c.toLoc)
     
     def rewriteRef(using ctx: LifterCtxNew): Call =
       if isTrivial then lastWords("tried to rewrite a ref to a trivial function")
       aux.force // forces computation
-      Call.rawOf(
+      new Call(
         auxSym.asMemberRef(auxDsym),
         formatArgs :: Nil
       )(CallMetadata.defaultMlsFun, N)
@@ -1282,7 +1284,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     def rewriteCtorRef: Call =
       if isTrivial then lastWords("tried to rewrite a ref to a trivial class ctor")
       flat.force
-      Call.rawOf(
+      new Call(
         flattenedSym.asMemberRef(flattenedDSym),
         formatArgs :: Nil
       )(CallMetadata.defaultMlsFun, N)
@@ -1314,12 +1316,12 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
         val first = signature.paramLists.head
         val lifted = ErasedFuncSignature.Signature(
           ErasedParamList(captures ::: first.params, first.rest) :: signature.paramLists.tail, signature.result)
-        k(Call(superCall.fun, (formatArgs ::: argss.head) :: argss.tail)(lifted, CallMetadata.defaultMlsFun, superCall.toLoc))
+        k(Call(BuiltinSymbol.SuperConstructor(lifted).asSimpleRef, (formatArgs ::: argss.head) :: argss.tail)(CallMetadata.defaultMlsFun, superCall.toLoc))
       else
         // Parameterized class: use Instantiate with original args + lifter args inserted after the first list
         val lifted = ErasedFuncSignature.Signature(
           signature.paramLists.head :: ErasedParamList(captures, N) :: signature.paramLists.tail, signature.result)
-        k(Call(superCall.fun, argss.head :: formatArgs :: argss.tail)(lifted, CallMetadata.mlsFunWithEffect, superCall.toLoc))
+        k(Call(BuiltinSymbol.SuperConstructor(lifted).asSimpleRef, argss.head :: formatArgs :: argss.tail)(CallMetadata.mlsFunWithEffect, superCall.toLoc))
     
     def rewriteCall(c: Call, argss: List[List[Arg]])(k: Result => Block)(using ctx: LifterCtxNew): Block =
       if obj.isObj then lastWords("tried to rewrite instantiate for an object")
@@ -1327,13 +1329,13 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       val clsParamLists = cls.paramsOpt.toList ::: cls.auxParams
       def callFlattenedCtor: Call =
         flat.force
-        Call.rawOf(
+        new Call(
           flattenedSym.asMemberRef(flattenedDSym),
           formatArgs :: argss
         )(c.metadata.copy(isMlsFun = true, mayRaiseEffects = false), c.toLoc)
       if isTrivial then
         if c.argss is argss then k(c)
-        else k(c.copy(argss = argss)(c.signature, c.metadata, c.toLoc))
+        else k(c.copy(argss = argss)(c.metadata, c.toLoc))
       else if cls.paramsOpt.isEmpty && cls.auxParams.isEmpty then
         // Paramless class: unreachable
         lastWords("Call to paramless class")
@@ -1501,5 +1503,4 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     val newSyms = syms ++ topLevelRewriter.extraDefns.map(_.sym)
     val withDefns = topLevelRewriter.extraDefns.foldLeft(transformed):
       case (acc, d) => Define(d, acc)
-    val changed = ctx.liftedScopes.valuesIterator.collect { case f: LiftedFunc if !f.isTrivial => f.mainDsym }.toSet
-    Call.refreshSignatures(Scoped(newSyms, withDefns), changed)
+    Scoped(newSyms, withDefns)

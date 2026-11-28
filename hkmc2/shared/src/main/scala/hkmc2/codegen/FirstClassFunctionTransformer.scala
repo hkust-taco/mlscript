@@ -55,17 +55,19 @@ class FirstClassFunctionTransformer
     new SymbolRefresherWalker(bindings).refreshParamList(params)
     val wrapperParams = new SymbolMapTransformer(bindings).applyParamList(params)
     val forwarding = OptionalParams.forwarding(wrapperParams, fixedArity = false)
-    val forwarded = Call.of(p, forwarding.args :: Nil)(CallMetadata.defaultMlsFun, N)
+    val forwarded = Call(p, forwarding.args :: Nil)(CallMetadata.defaultMlsFun, N)
     val callDef = FunDefn.withFreshSymbol(Some(clsSym), new BlockMemberSymbol("call", Nil, true), forwarding.params :: Nil,
       forwarded.erasedType, Return(forwarded))(N, annotations = Nil)
-    ClsLikeDefn(None, clsSym, defSym, None, syntax.Cls, None, Nil,
+    val cls = ClsLikeDefn(None, clsSym, defSym, None, syntax.Cls, None, Nil,
       Some(State.globalThisSymbol.asThis.sel(ctx.builtins.Function)),
       callDef :: Nil, Nil, Nil, Assign.discard(
         // The parent is the JavaScript `Function` class, whose constructor is called without arguments.
-        Call(State.builtinOpsMap("super").asSimpleRef, Nil :: Nil)(
-          ErasedFuncSignature.Signature(ErasedParamList(Nil, N) :: Nil, ErasedResult.Direct(S(ErasedType.Unit))),
-          CallMetadata.defaultFun, N),
+        Call(BuiltinSymbol.SuperConstructor(ErasedFuncSignature.Signature(
+          ErasedParamList(Nil, N) :: Nil, ErasedResult.Direct(S(ErasedType.Unit)))).asSimpleRef,
+          Nil :: Nil)(CallMetadata.defaultFun, N),
         End()), End(), None, None, None, methodKeys = Map.empty)(N, annotations = Nil)
+    val signature = ErasedFuncSignature.Signature(ErasedParamList.of(params) :: Nil, callDef.signature.result)
+    (cls, ErasedClosureType(signature))
 
   private def getParamList(l: BlockMemberSymbol): Option[LoweredParamList] = funDefns.get(l) match
     case Some(fd) => fd.params.headOption
@@ -90,10 +92,13 @@ class FirstClassFunctionTransformer
         case _ => false
   
   private def etaExpandPath(p: Path, params: LoweredParamList)(k: Path => Block): Block =
-    val clsDef = generateFCFunctionClass(p, params)
-    val tmp = new TempSymbol(None, initErasedType = S(ErasedType.ValueLike(rsc = S(false), clsDef.isym.asClsOrMod.get)))
+    val (clsDef, closure) = generateFCFunctionClass(p, params)
+    val tmp = new TempSymbol(None, initErasedType = S(closure))
     val cls = clsDef.sym.asMemberRef(clsDef.isym)
-    Scoped(Set(clsDef.sym, tmp), Define(clsDef, Assign(tmp, Instantiate(false, cls, Nil :: Nil)(InstantiateMetadata.empty, p.toLoc), k(tmp.asSimpleRef.withLoc(p.toLoc)))))
+    val instance = Instantiate(false, cls, Nil :: Nil)(InstantiateMetadata.empty, p.toLoc)
+    // The allocated class implements this closure's entry point through its generated `call` method.
+    val value = Cast(instance, closure, check = false)(p.toLoc)
+    Scoped(Set(clsDef.sym, tmp), Define(clsDef, Assign(tmp, value, k(tmp.asSimpleRef.withLoc(p.toLoc)))))
   
   override def applyPath(p: Path)(k: Path => Block): Block = p match
     case ref @ Value.MemberRef(l, disamb) => disamb match
@@ -154,6 +159,7 @@ class FirstClassFunctionTransformer
           raise(ErrorReport(msg"Cannot determine if the dynamic selection is a function object." -> s.toLoc :: Nil,
               source = Diagnostic.Source.Compilation))
           call(fun)
+        case _: CastPath => applyPath(fun)(callObject)
         case _ => call(fun)
     case _: Lambda => lastWords("Lambda functions should be rewritten into function definitions first.")
     case _ => super.applyResult(r)(k)
@@ -186,7 +192,7 @@ object FirstClassFunctionTransformer:
     * code also reflects. The pipeline runs this pass after staging, so that optimizers and backends see calls
     * that follow the conventions of the completed IR definitions, including imported ones.
     */
-  def bindCalls(block: Block)(using State): Block =
+  def bindCalls(block: Block)(using State, Elaborator.Ctx): Block =
     new BlockTransformer(SymbolSubst.Id):
       override def applyResult(r: Result)(k: Result => Block): Block = r match
         case c: Call => bindCall(c, c.fun, c.argss)(k)
@@ -194,7 +200,7 @@ object FirstClassFunctionTransformer:
     .applyBlock(block)
   
   /** Passes to `k` the call `c`, with `fun` as its callee and `argss` as its argument lists, under the signature
-    * that `fun` publishes. A callee that publishes no signature keeps the signature of `c`.
+    * of `fun`.
     *
     * The function-object transform is the only pass that removes parameter lists from a definition that keeps its
     * symbol: the definition retains its first list and returns a function object for the lists that follow. A
@@ -202,13 +208,12 @@ object FirstClassFunctionTransformer:
     * unit or in the one that defines it. The call then applies the first list, and each later list applies the
     * `call` method of the object that the previous call returned (see [[applyCurried]]).
     */
-  def bindCall(c: Call, fun: Path, argss: Ls[Ls[Arg]])(k: Result => Block)(using State): Block =
-    Call.publishedSignature(fun).getOrElse(c.signature) match
+  def bindCall(c: Call, fun: Path, argss: Ls[Ls[Arg]])(k: Result => Block)(using State, Elaborator.Ctx): Block =
+    Call.signatureOf(fun, argss.length) match
       case entry: ErasedFuncSignature if argss.sizeCompare(entry.paramListCount) > 0 =>
         applyCurried(c, fun, argss, entry)(k)
-      case target =>
-        k(if (fun is c.fun) && (argss is c.argss) && (target is c.signature) then c
-          else Call(fun, argss)(target, c.metadata, c.toLoc))
+      case _ =>
+        k(if (fun is c.fun) && (argss is c.argss) then c else c.rebuilt(fun, argss))
   
   /** Passes to `k` the call `c` of a function value, as a call of the function object `obj` that stands for
     * that value, applying `argss`.
@@ -219,29 +224,27 @@ object FirstClassFunctionTransformer:
     * the application of its first list, and each later list of `argss` applies the `call` method of the object
     * that the previous call returned.
     */
-  def bindObjectCall(c: Call, obj: Path, argss: Ls[Ls[Arg]])(k: Result => Block)(using State): Block =
+  def bindObjectCall(c: Call, obj: Path, argss: Ls[Ls[Arg]])(k: Result => Block)(using State, Elaborator.Ctx): Block =
     c.signature match
       case source: ErasedFuncSignature => applyCurried(c, obj.selSN("call"), argss, source.firstApplication)(k)
       case _: ErasedGetterSignature => lastWords("A call that applies argument lists has a function signature")
   
   /** Applies `argss` to `fun`, a definition converted to function objects, whose signature `entry` has a single
-    * parameter list. The signature of `c`, which groups the lists as the source definition does, supplies the
-    * parameter and result types of the `call` methods.
+    * parameter list. Each application returns the closure whose signature types the following `call` method.
     */
   private def applyCurried(c: Call, fun: Path, argss: Ls[Ls[Arg]], entry: ErasedFuncSignature)
-        (k: Result => Block)(using State): Block =
+        (k: Result => Block)(using State, Elaborator.Ctx): Block =
     assert(entry.paramListCount == 1, "A definition converted to function objects takes one parameter list")
-    val source = c.signature match
-      case s: ErasedFuncSignature => s
-      case _ => lastWords("A curried application needs a function signature")
-    def applyLists(callee: Path, signature: ErasedFuncSignature, lists: Ls[Ls[Arg]],
-          remainingParams: Ls[ErasedParamList[ErasedValueType]]): Block = lists match
-      case args :: Nil => k(Call(callee, args :: Nil)(signature, c.metadata, c.toLoc))
-      case args :: rest =>
-        val prefix = Call(callee, args :: Nil)(signature, c.metadata.copy(annotations = Nil), c.toLoc)
-        val tmp = TempSymbol(N, initErasedType = prefix.erasedType, "callPrefix")
-        val next = ErasedFuncSignature.Signature(remainingParams, source.result).firstApplication
-        Scoped(Set.single(tmp), Assign(tmp, prefix,
-          applyLists(tmp.asSimpleRef.selSN("call"), next, rest, remainingParams.tail)))
-      case Nil => lastWords("A curried application needs an argument list")
-    applyLists(fun, entry, argss, source.paramLists.tail)
+    def applyLists(callee: Path, signature: ErasedFuncSignature, lists: Ls[Ls[Arg]]): Block =
+      val method = if Call.publishedSignature(callee).isDefined then callee else callee.withClosureType(signature)
+      lists match
+        case args :: Nil => k(Call(method, args :: Nil)(c.metadata, c.toLoc))
+        case args :: rest =>
+          val prefix = Call(method, args :: Nil)(c.metadata.copy(annotations = Nil), c.toLoc)
+          val tmp = TempSymbol(N, initErasedType = prefix.erasedType, "callPrefix")
+          val next = prefix.erasedType_!.canonicalize match
+            case closure: ErasedClosureType => closure.signature.firstApplication
+            case _ => ErasedFuncSignature.dynamic(1)
+          Scoped(Set.single(tmp), Assign(tmp, prefix, applyLists(tmp.asSimpleRef.selSN("call"), next, rest)))
+        case Nil => lastWords("A curried application needs an argument list")
+    applyLists(fun, entry, argss)

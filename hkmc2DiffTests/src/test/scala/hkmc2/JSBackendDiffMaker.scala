@@ -302,7 +302,7 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
             import codegen.*
             Assign(
               NoSymbol,
-              Call.of(
+              Call(
                 Elaborator.State.runtimeSymbol.asSimpleRef.selSN("printRaw"),
                 (Arg(N, sym.asPath) :: Nil) :: Nil)(CallMetadata.defaultMlsFun, N),
               End())

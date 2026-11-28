@@ -172,7 +172,7 @@ object ErasedType:
     case syntax.Tree.UnitLit(true) => Unknown
     case syntax.Tree.UnitLit(false) => Nothing
 
-  /** The builtin `Function` reference type, used as the value type of a first-class function.
+  /** The nominal supertype of functions whose calling convention is unknown.
     *
     * - `rsc` is true if this reference is a resource function.
     */
@@ -529,6 +529,11 @@ enum ErasedResult[+T <: ErasedValueType](val bodyType: Opt[T]):
   case Async(tpe: Opt[T]) extends ErasedResult(tpe)
   case Generator(tpe: Opt[T]) extends ErasedResult(tpe)
 
+  def withBodyType[U <: ErasedValueType](tpe: Opt[U]): ErasedResult[U] = this match
+    case Direct(_) => Direct(tpe)
+    case Async(_) => Async(tpe)
+    case Generator(_) => Generator(tpe)
+
   def callType: Opt[ErasedValueType] = this match
     case Direct(tpe) => tpe
     case Async(_) => S(ErasedType.ValueLike(S(false), ctx.builtins.Promise))
@@ -551,7 +556,7 @@ object ErasedResult:
   * TermSymbol publishes the complete signature once, before lowering or importing it.
   * Copying a source body must rename its payload types along with the parameter types.
   *
-  * Every IR [[Call]] also carries one of these, describing the callee as seen by that call site.
+  * An IR [[Call]] derives this signature from its callee.
   */
 sealed abstract class ErasedCallableSignature extends Canonicalizable:
   type Canonical <: ErasedCallableSignature
@@ -650,15 +655,20 @@ sealed abstract class ErasedFuncSignature extends ErasedCallableSignature:
   def mapTypes(f: ErasedValueType => ErasedValueType): ErasedFuncSignature =
     ErasedFuncSignature.Signature(paramLists.map(_.map(f)), result.map(f))
   /** The value returned after applying `count` parameter lists. */
-  def resultAfter(count: Int): Opt[ErasedValueType] =
-    afterLists(count).map(ErasedClosureType(_)).orElse(ret)
+  def resultAfter(count: Int)(using Ctx, State): Opt[ErasedValueType] =
+    if count <= paramListCount then afterLists(count).map(ErasedClosureType(_)).orElse(ret)
+    // Grouped source applications can precede the splitting of a function-object call into
+    // individual entries. Each extra list then applies the closure returned by the preceding entry.
+    else ret.map(_.canonicalize).flatMap:
+      case c: ErasedClosureType => c.signature.resultAfter(count - paramListCount)
+      case _ => N
   /** The signature of applying the first parameter list alone, which returns a function when other lists
     * follow. Two functions with this signature in common accept the same call of one argument list, even when
     * their later lists differ.
     */
   def firstApplication: ErasedFuncSignature = paramLists match
     case first :: _ :: _ =>
-      ErasedFuncSignature.Signature(first :: Nil, ErasedResult.Direct(resultAfter(1)))
+      ErasedFuncSignature.Signature(first :: Nil, ErasedResult.Direct(afterLists(1).map(ErasedClosureType(_))))
     case _ => this
   /** The signature of the function that the application of the first `count` parameter lists returns, or `N`
     * when no parameter list remains.

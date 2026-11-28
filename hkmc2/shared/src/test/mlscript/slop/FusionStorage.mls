@@ -76,7 +76,7 @@ read(Holder(Box(42), 1), true)
 //│ deforest > 	fields: scrut⁰.value⁰
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Holder³, $scrut_Box, $scrut_rest, $choose_rest, tmp1: Function⁰, Box_value: Int⁰;
+//│ let tmp: Holder³, $scrut_Box, $scrut_rest, $choose_rest, tmp1: ((Int⁰, Int⁰) => Int⁰), Box_value: Int⁰;
 //│ @affine(1) @private
 //│ define $scrut_Box as fun $scrut_Box⁰(Box_value1: Int⁰)(fv_arg$Box$0$: Int⁰, fv_value: Int⁰): Int⁰ {
 //│   set fv_arg$Box$0$ = Box_value1;
@@ -93,10 +93,10 @@ read(Holder(Box(42), 1), true)
 //│ };
 //│ @private
 //│ define read² as fun read³(holder: Holder³, choose: Bool⁰): Int⁰ {
-//│   let value: Int⁰, arg$Box$0$: Int⁰, scrut: Function⁰;
+//│   let value: Int⁰, arg$Box$0$: Int⁰, scrut: ((Int⁰, Int⁰) => Int⁰);
 //│   match choose
 //│     true =>
-//│       set scrut = (holder.box² as! Function⁰);
+//│       set scrut = (holder.box² as! ((Int⁰, Int⁰) => Int⁰));
 //│       return scrut‹(Int⁰, Int⁰) => Int⁰›(arg$Box$0$, value)
 //│     else
 //│       return holder.other²

@@ -169,7 +169,7 @@ private fun newDate() = new Date()
 //│ = ["string", "object"]
 
 
-// The getter read and the application of its returned function each carry their own signature.
+// The getter declaration types the read, and its result types the application of the returned function.
 :sir
 :siret
 :checkIR
@@ -280,7 +280,7 @@ fun viaClass(w: Wrapper[Int]): Int = w.transform(41)
 //│   return f‹(Int⁰) => Int⁰›(x)
 //│ };
 //│ define viaClass⁰ as fun viaClass¹(w: Wrapper⁰): Int⁰ {
-//│   return w.transform⁰‹(Int⁰) => Int⁰›(41)
+//│   return (w.transform⁰ as! ((Int⁰) => Int⁰))‹(Int⁰) => Int⁰›(41)
 //│ };
 //│ define lambda as fun lambda¹⁰(n: Int⁰): Int⁰ {
 //│   return +⁰‹(?, ?) => ?›(n, 1)
@@ -354,8 +354,8 @@ viaDefinitions()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [42, 42]
 
-// A call that supplies fewer argument lists than its signature has parameter lists is a partial application. It
-// carries the signature of the whole definition, and a call of its result carries the lists that remain.
+// A call that supplies fewer argument lists than its signature has parameter lists is a partial application.
+// Its result is a closure over the remaining parameter lists.
 :sir
 :siret
 :expect 42
@@ -729,7 +729,7 @@ addThree(10)(12)(20)
 //│   private val a⁰: Int⁰;
 //│   private val b⁰: Int⁰;
 //│   constructor(a: Int⁰, b: Int⁰) {
-//│     do super⁰‹() => Unit⁰›();
+//│     do super¹‹() => Unit⁰›();
 //│     end;
 //│     set Function$⁰.this.a⁰ = a;
 //│     set Function$⁰.this.b⁰ = b;
@@ -740,14 +740,14 @@ addThree(10)(12)(20)
 //│   }
 //│ };
 //│ define lambda$1 as fun lambda$¹(a: Int⁰, b: Int⁰): ((Int⁰) => Int⁰) {
-//│   let tmp: Function$⁰;
-//│   set tmp = new Function$⁰(a, b);
+//│   let tmp: ((Int⁰) => Int⁰);
+//│   set tmp = (new Function$⁰(a, b) as!! ((Int⁰) => Int⁰));
 //│   return tmp
 //│ };
 //│ define Function$1 as class Function$¹ extends globalThis⁰.Function⁰ {
 //│   private val a¹: Int⁰;
 //│   constructor(a: Int⁰) {
-//│     do super⁰‹() => Unit⁰›();
+//│     do super²‹() => Unit⁰›();
 //│     end;
 //│     set Function$¹.this.a¹ = a;
 //│     end
@@ -757,13 +757,13 @@ addThree(10)(12)(20)
 //│   }
 //│ };
 //│ define addThree⁰ as fun addThree¹(a: Int⁰): ((Int⁰) => ((Int⁰) => Int⁰)) {
-//│   let tmp: Function$¹;
-//│   set tmp = new Function$¹(a);
+//│   let tmp: ((Int⁰) => ((Int⁰) => Int⁰));
+//│   set tmp = (new Function$¹(a) as!! ((Int⁰) => ((Int⁰) => Int⁰)));
 //│   return tmp
 //│ };
 //│ set callPrefix = addThree¹‹(Int⁰) => ((Int⁰) => ((Int⁰) => Int⁰))›(10);
-//│ set callPrefix1 = callPrefix.call﹖‹(Int⁰) => ((Int⁰) => Int⁰)›(12);
-//│ return callPrefix1.call﹖‹(Int⁰) => Int⁰›(20)
+//│ set callPrefix1 = (callPrefix.call﹖ as!! ((Int⁰) => ((Int⁰) => Int⁰)))‹(Int⁰) => ((Int⁰) => Int⁰)›(12);
+//│ return (callPrefix1.call﹖ as!! ((Int⁰) => Int⁰))‹(Int⁰) => Int⁰›(20)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
 
@@ -793,12 +793,12 @@ viaFunctionObjects()
 //│   }
 //│ };
 //│ define viaFunctionObjects⁰ as fun viaFunctionObjects¹(): Int⁰ {
-//│   let add: ((Int⁰) => (Int⁰) => (Int⁰) => Int⁰), addTen: ((Int⁰) => (Int⁰) => Int⁰), callPrefix: ((Int⁰) => Int⁰), tmp: Function$²;
-//│   set tmp = new Function$²();
+//│   let add: ((Int⁰) => (Int⁰) => (Int⁰) => Int⁰), addTen: ((Int⁰) => (Int⁰) => Int⁰), callPrefix: ((Int⁰) => Int⁰), tmp: ((Int⁰) => ((Int⁰) => ((Int⁰) => Int⁰)));
+//│   set tmp = (new Function$²() as!! ((Int⁰) => ((Int⁰) => ((Int⁰) => Int⁰))));
 //│   set add = tmp;
-//│   set addTen = add.call﹖‹(Int⁰) => ((Int⁰) => (Int⁰) => Int⁰)›(10);
-//│   set callPrefix = addTen.call﹖‹(Int⁰) => ((Int⁰) => Int⁰)›(12);
-//│   return callPrefix.call﹖‹(Int⁰) => Int⁰›(20)
+//│   set addTen = (add.call﹖ as!! ((Int⁰) => ((Int⁰) => (Int⁰) => Int⁰)))‹(Int⁰) => ((Int⁰) => (Int⁰) => Int⁰)›(10);
+//│   set callPrefix = (addTen.call﹖ as!! ((Int⁰) => ((Int⁰) => Int⁰)))‹(Int⁰) => ((Int⁰) => Int⁰)›(12);
+//│   return (callPrefix.call﹖ as!! ((Int⁰) => Int⁰))‹(Int⁰) => Int⁰›(20)
 //│ };
 //│ return viaFunctionObjects¹‹() => Int⁰›()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -819,7 +819,7 @@ fun viaStoredDeclaration(value: Int32): Int32 =
 //│ define viaStoredDeclaration⁰ as fun viaStoredDeclaration¹(value: Int32): Int32 {
 //│   let combine: ((Int32) => ((Int32) => Int32)), finish: ((Int32) => Int32);
 //│   set combine = globalThis⁰.combine32⁰;
-//│   set finish = combine‹(Int32) => (Int32) => Int32›(value);
+//│   set finish = (combine as!! ((Int32) => (Int32) => Int32))‹(Int32) => (Int32) => Int32›(value);
 //│   return finish‹(Int32) => Int32›(value)
 //│ };
 //│ end

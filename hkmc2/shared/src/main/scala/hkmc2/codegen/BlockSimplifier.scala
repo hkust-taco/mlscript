@@ -1217,7 +1217,7 @@ class BlockSimplifier
         // * The combined call must not apply more argument lists than the signature of the prefix's callee has.
         case S(prefix) if (prefix.argss ::: argss).sizeCompare(prefix.signature.paramListCount) <= 0 =>
           registerChange(s"${loc.showDbg} call prefix ~> ${prefix.showDbg}")
-          val combined = Call(prefix.fun, prefix.argss ::: argss)(prefix.signature,
+          val combined = Call(prefix.fun, prefix.argss ::: argss)(
             CallMetadata(
               prefix.metadata.isMlsFun,
               prefix.metadata.mayRaiseEffects || c.metadata.mayRaiseEffects,
@@ -1961,7 +1961,7 @@ class BlockSimplifier
                   case Nil =>
                     val resSym = TempSymbol(
                       N,
-                      initErasedType = if extraArgss.isEmpty then call.erasedType else N,
+                      initErasedType = if extraArgss.isEmpty then call.erasedType else info.defn.signature.erasure.ret,
                       "inlinedVal",
                     )
                     val copier = Copier(resSym, mapping, boundReceivers)
@@ -1969,18 +1969,9 @@ class BlockSimplifier
                     if extraArgss.isEmpty then
                       acc(Scoped(Set.single(resSym), newBlk(k(resSym.asSimpleRef))))
                     else
-                      // The inlined definition returns a function, which the call applies to its remaining
-                      // argument lists. The signature of the call describes every list that the call applies,
-                      // so the parameter lists that follow those of the definition, with the result of the
-                      // call, form the signature of that remaining application.
-                      val remainingSignature = call.signature match
-                        case sig: ErasedFuncSignature => sig.afterLists(info.defn.params.length)
-                        case _: ErasedGetterSignature => N
+                      // Apply the extra lists to the closure returned by the inlined body.
                       acc(Scoped(Set(resSym), newBlk(
                         k(Call(resSym.asSimpleRef, extraArgss)(
-                          // A call applies at most as many argument lists as its signature has parameter lists.
-                          remainingSignature.getOrElse(lastWords(
-                            s"The call of ${callee.showDbg} applies more argument lists than its signature has")),
                           call.metadata.copy(
                             annotations = call.metadata.annotations.filterNot(_.isInstanceOf[Annot.TailCall]),
                           ), call.toLoc)))))

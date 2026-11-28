@@ -27,9 +27,9 @@ pattern Steps = @compile (Step as Steps | _)
 //│         Add⁰ =>
 //│           set lhs = input1.lhs⁰;
 //│           set rhs = input1.rhs⁰;
-//│           set tmp = matcher1$(lhs);
+//│           set tmp = (matcher1$ as! ((Unknown) => MatchResult⁰))(lhs);
 //│           set lhs1 = { "input": lhs, "result": tmp };
-//│           set tmp1 = matcher2$(rhs);
+//│           set tmp1 = (matcher2$ as! ((Unknown) => MatchResult⁰))(rhs);
 //│           set rhs1 = { "input": rhs, "result": tmp1 };
 //│           set result1$ = lhs1.result﹖;
 //│           match result1$
@@ -68,7 +68,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│       match input1
 //│         Lit¹ =>
 //│           set value = input1.value⁰;
-//│           set tmp = matcher3$(value);
+//│           set tmp = (matcher3$ as! ((Unknown) => MatchResult⁰))(value);
 //│           set value1 = { "input": value, "result": tmp };
 //│           set result3$ = value1.result﹖;
 //│           match result3$
@@ -91,7 +91,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│       match input1
 //│         Lit¹ =>
 //│           set value = input1.value⁰;
-//│           set tmp = matcher4$(value);
+//│           set tmp = (matcher4$ as! ((Unknown) => MatchResult⁰))(value);
 //│           set value1 = { "input": value, "result": tmp };
 //│           set result4$ = value1.result﹖;
 //│           match result4$
@@ -140,7 +140,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│       let scrut0, scrut1, redexResult, contractum, frameChild0, frameChild1, frameInert0, frameInert1, frameNode, frameTail, frameHole, unchanged, redexResult1, contractum1, sideOk, unchanged1, redexResult2, contractum2, tmp, tmp1, tmp2, tmp3, tmp4;
 //│       match mode
 //│         0 =>
-//│           set redexResult = matcher0$(focus);
+//│           set redexResult = (matcher0$ as! ((Unknown) => MatchResult⁰))(focus);
 //│           match redexResult
 //│             MatchSuccess⁰ =>
 //│               set contractum = redexResult.output⁰;
@@ -184,7 +184,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│                     else
 //│                       set tmp1 = new Add⁰(focus, frameChild1);
 //│                       end
-//│                   set redexResult2 = matcher0$(tmp1);
+//│                   set redexResult2 = (matcher0$ as! ((Unknown) => MatchResult⁰))(tmp1);
 //│                   match redexResult2
 //│                     MatchSuccess⁰ =>
 //│                       set contractum2 = redexResult2.output⁰;
@@ -196,7 +196,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│                       block alt$x:
 //│                         match frameInert1
 //│                           false =>
-//│                             set sideOk = matcher__Lit$(focus);
+//│                             set sideOk = (matcher__Lit$ as! ((Unknown) => Bool⁰))(focus);
 //│                             match sideOk
 //│                               true =>
 //│                                 set tmp2 = { "tag": 0, "c0": focus, "c1": frameChild1, "i0": true, "i1": frameInert1, "n": tmp1, "h": 1, "t": frameTail };
@@ -221,7 +221,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│                     else
 //│                       set tmp3 = new Add⁰(frameChild0, focus);
 //│                       end
-//│                   set redexResult1 = matcher0$(tmp3);
+//│                   set redexResult1 = (matcher0$ as! ((Unknown) => MatchResult⁰))(tmp3);
 //│                   match redexResult1
 //│                     MatchSuccess⁰ =>
 //│                       set contractum1 = redexResult1.output⁰;

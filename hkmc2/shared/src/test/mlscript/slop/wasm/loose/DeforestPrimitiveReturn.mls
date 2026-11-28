@@ -30,7 +30,7 @@ wasm.ref.i31(f(wasm.i32.const(42)))
 //│ };
 //│ @private
 //│ define f⁰ as fun f¹(n: Int32): Int32 {
-//│   let b: Function⁰;
+//│   let b: ((Int32) => Int32);
 //│   set b = $b_Empty⁰‹() => (Int32) => Int32›();
 //│   return b‹(Int32) => Int32›(n)
 //│ };
@@ -376,7 +376,7 @@ wasm.ref.i31(readWord(makeWord(wasm.i32.const(42))))
 //│ };
 //│ @private
 //│ define makeWord⁰ as fun makeWord¹(n: Int32): Int32 {
-//│   let tmp3: Int32, flag: Function⁰;
+//│   let tmp3: Int32, flag: ((Int32) => Int32);
 //│   set flag = $flag_Empty⁰‹() => (Int32) => Int32›();
 //│   return flag‹(Int32) => Int32›(n)
 //│ };
