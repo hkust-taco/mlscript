@@ -74,13 +74,13 @@ use[Pair[Int, Str]].label
 // A bare inferred query uses its observed type. The unrelated lexical Dog must
 // not widen a Cat query, but becomes a second match when Dog later joins its flow.
 fun instanceFor[T](value: T)(using instance: T) = instance
-fun lookupWith(using Cat, Dog) =
+private fun lookupWith(using Cat, Dog) =
   fun lookup(value) = instanceFor(value)
   lookup(new Cat)
   lookup
 
 :expect true
-let lookup = lookupWith(using new Cat, new Dog)
+private val lookup = lookupWith(using new Cat, new Dog)
 lookup(new Cat) is Cat
 //│ = true
 //│ lookup = fun lookup

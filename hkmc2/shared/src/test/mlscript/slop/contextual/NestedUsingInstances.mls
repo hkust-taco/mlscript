@@ -30,17 +30,16 @@ module Ex with
 //│             k = Ins
 //│             sym = member:contextual_instance_0⁰
 //│             tsym = term:Ex⁰/contextual_instance_0¹
-//│             sign = S of Capture:
+//│             writtenType = S of Capture:
 //│               base = MemberRef of member:Int⁰
 //│               thru = term:Ex⁰/contextual_instance_0¹
 //│             body = S of Lit of IntLit of 1
 //│             flags = (result annotation)
-//│             modulefulness = Modulefulness of N
+//│             writtenModulefulness = Modulefulness of N
 //│         res = MemberRef of member:get⁰
 //│   res = Lit of UnitLit of false
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-:fixme // handler parent resolution, independent of contextual insertion
 :lift
 :effectHandlers
 fun g =
@@ -49,8 +48,5 @@ fun g =
     using Int = 42
     get
   f
-//│ ╔══[COMPILATION ERROR] Member reference 'Object' has no resolved target
-//│ ║  l.+3: 	    handle h = Object with {}
-//│ ╙──      	               ^^^^^^
 
 

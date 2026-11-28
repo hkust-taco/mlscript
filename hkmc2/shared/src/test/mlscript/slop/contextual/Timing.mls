@@ -20,21 +20,26 @@ using Token = new Token
 cascade
 //│ = 42
 
-:fixme // generic override representation check, independent of contextual insertion
 // Later incompatible callers cannot change a previously selected instance.
 abstract class Show[A] with
   fun show(value: A): Str
-class IntShow extends Show[Int] with
+
+:fixme // The annotated override narrows its inherited parameter representation.
+class AnnotatedIntShow extends Show[Int] with
   fun show(value: Int): Str = "int"
-using Show[Int] = new IntShow
-fun show[A](value: A)(using s: Show[A]) = s.show(value)
-fun unannotated(value) = show(value)
 //│ ╔══[COMPILATION ERROR] Parameter 'value' of overriding member 'show' is represented as 'Int', which cannot hold the values represented as 'Unknown' that the member it overrides accepts
-//│ ║  l.+4: 	  fun show(value: Int): Str = "int"
+//│ ║  l.+2: 	  fun show(value: Int): Str = "int"
 //│ ║        	           ^^^^^^^^^^
 //│ ╟── The overridden member 'show' is defined here
-//│ ║  l.+2: 	  fun show(value: A): Str
+//│ ║  l.XX: 	  fun show(value: A): Str
 //│ ╙──      	      ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+class IntShow extends Show[Int] with
+  fun show(value): Str = "int"
+using Show[Int] = new IntShow
+fun show[A](value: A)(using s: Show[A]) = s.show(value)
+private fun unannotated(value) = show(value)
 
 :expect "int"
 unannotated(1)
@@ -49,8 +54,8 @@ unannotated("later")
 //│ ║  l.+1: 	unannotated("later")
 //│ ║        	            ^^^^^^^
 //│ ╟── The contextual argument is supplied implicitly here, where its instance was selected.
-//│ ║  l.XX: 	fun unannotated(value) = show(value)
-//│ ║        	                         ^^^^^^^^^^^
+//│ ║  l.XX: 	private fun unannotated(value) = show(value)
+//│ ║        	                                 ^^^^^^^^^^^
 //│ ╟── The contextual argument is passed to this parameter.
 //│ ║  l.XX: 	fun show[A](value: A)(using s: Show[A]) = s.show(value)
 //│ ║        	                      ^^^^^^^^^^^^^^^^

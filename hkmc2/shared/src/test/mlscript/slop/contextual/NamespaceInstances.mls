@@ -15,12 +15,12 @@ fun render[A](value: A)(using show: Show[A]) = show.show(value)
 //│ ╟── The overridden member 'show' is defined here
 //│ ║  l.+2: 	  fun show(value: A): Str
 //│ ╙──      	      ^^^^
-//│ ═══[RUNTIME ERROR] TypeError: Class extends value undefined is not a constructor or null
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :fixme // The preceding generic override error prevents module initialization.
 :expect "int"
 render(1)
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'Symbol(mlscript.contextualInstances)')
+//│ ═══[RUNTIME ERROR] TypeError: render is not a function
 //│ ═══[RUNTIME ERROR] Expected: '"int"', got: 'undefined'
 
 :fixme // generic override representation check, independent of contextual insertion
@@ -36,7 +36,7 @@ render(1)
 //│ ╟── The overridden member 'show' is defined here
 //│ ║  l.XX: 	  fun show(value: A): Str
 //│ ╙──      	      ^^^^
-//│ ═══[RUNTIME ERROR] TypeError: Class extends value undefined is not a constructor or null
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ ═══[RUNTIME ERROR] Expected: '"lexical"', got: 'undefined'
 
 :fixme // Nested companion initialization uses the class before its constructor is available.

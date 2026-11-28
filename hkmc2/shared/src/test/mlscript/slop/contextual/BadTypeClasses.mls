@@ -14,6 +14,7 @@ module M with
 //│ ╟── Member 'f' requires an implementation
 //│ ║  l.+2: 	  fun f(foo: Int, using bar: Int)
 //│ ╙──      	      ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 module M with
   fun f(using Int) = ()

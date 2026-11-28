@@ -14,20 +14,20 @@ class Different with
   fun method(using show: Show[List[List[Str]]]) = show.label
 
 :expect ["list(list(int))", "list(list(int))"]
-fun agree(receiver) = receiver.method
+private fun agree(receiver) = receiver.method
 [agree(new First), agree(new Same)]
 //│ = ["list(list(int))", "list(list(int))"]
 
 // The outer and next-level functions agree, but the leaves do not.
 :e
-fun disagree(receiver) = receiver.method
+private fun disagree(receiver) = receiver.method
 [disagree(new First), disagree(new Different)]
 //│ ╔══[COMPILATION ERROR] Contextual argument resolution error caused by application
 //│ ║  l.+2: 	[disagree(new First), disagree(new Different)]
 //│ ║        	                      ^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── This expression's callees select different instances for the contextual argument supplied implicitly here.
-//│ ║  l.+1: 	fun disagree(receiver) = receiver.method
-//│ ║        	                         ^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	private fun disagree(receiver) = receiver.method
+//│ ║        	                                 ^^^^^^^^^^^^^^^
 //│ ╟── The contextual argument is passed to this parameter.
 //│ ║  l.XX: 	  using fun list[A](using element: Show[A]): Show[List[A]] = Show[List[A]]("list(" + element.label + ")")
 //│ ║        	                    ^^^^^^^^^^^^^^^^^^^^^^
@@ -50,14 +50,14 @@ fun reveal(using value: Different) = value
 
 // The incompatible callee arrives during settlement, after nested selection.
 :e
-fun late(receiver) = receiver.method
+private fun late(receiver) = receiver.method
 [late(new First), late(reveal)]
 //│ ╔══[COMPILATION ERROR] Contextual argument resolution error caused by member reference
 //│ ║  l.+2: 	[late(new First), late(reveal)]
 //│ ║        	                       ^^^^^^
 //│ ╟── This expression's callees select different instances for the contextual argument supplied implicitly here.
-//│ ║  l.+1: 	fun late(receiver) = receiver.method
-//│ ║        	                     ^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	private fun late(receiver) = receiver.method
+//│ ║        	                             ^^^^^^^^^^^^^^^
 //│ ╟── The contextual argument is passed to this parameter.
 //│ ║  l.XX: 	  using fun list[A](using element: Show[A]): Show[List[A]] = Show[List[A]]("list(" + element.label + ")")
 //│ ║        	                    ^^^^^^^^^^^^^^^^^^^^^^
@@ -86,7 +86,7 @@ class Numbers with
   fun method(using show: Numeric[List[Num]]) = show.label
 
 :expect ["num", "num"]
-fun sameLeaf(receiver) = receiver.method
+private fun sameLeaf(receiver) = receiver.method
 [sameLeaf(new Integers), sameLeaf(new Numbers)]
 //│ = ["num", "num"]
 
@@ -103,19 +103,19 @@ class IntStr with
   fun method(using show: Show[Pair[Int, Str]]) = show.label
 
 :expect ["int/int", "int/int"]
-fun sameClauses(receiver) = receiver.method
+private fun sameClauses(receiver) = receiver.method
 [sameClauses(new BothInt), sameClauses(new OtherBothInt)]
 //│ = ["int/int", "int/int"]
 
 :e
-fun differentClauses(receiver) = receiver.method
+private fun differentClauses(receiver) = receiver.method
 [differentClauses(new BothInt), differentClauses(new IntStr)]
 //│ ╔══[COMPILATION ERROR] Contextual argument resolution error caused by application
 //│ ║  l.+2: 	[differentClauses(new BothInt), differentClauses(new IntStr)]
 //│ ║        	                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── This expression's callees select different instances for the contextual argument supplied implicitly here.
-//│ ║  l.+1: 	fun differentClauses(receiver) = receiver.method
-//│ ║        	                                 ^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	private fun differentClauses(receiver) = receiver.method
+//│ ║        	                                         ^^^^^^^^^^^^^^^
 //│ ╟── The contextual argument is passed to this parameter.
 //│ ║  l.XX: 	  using fun show[A, B](using first: Show[A])(using second: Show[B]): Show[Pair[A, B]] =
 //│ ║        	                                             ^^^^^^^^^^^^^^^^^^^^^

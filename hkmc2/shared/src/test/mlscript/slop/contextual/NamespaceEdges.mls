@@ -79,7 +79,7 @@ module Child with
 
 :expect "parent"
 fun instanceFor[T](value: T)(using instance: T): T = instance
-fun later(value) = instanceFor(value).label
+private fun later(value) = instanceFor(value).label
 later(new Parent)
 //│ = "parent"
 
@@ -90,8 +90,8 @@ later(new Child)
 //│ ║  l.+1: 	later(new Child)
 //│ ║        	^^^^^^^^^^^^^^^^
 //│ ╟── The instance of the contextual argument supplied implicitly here was selected before flow revealed the implicit namespace module 'Child' of its type.
-//│ ║  l.XX: 	fun later(value) = instanceFor(value).label
-//│ ║        	                   ^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	private fun later(value) = instanceFor(value).label
+//│ ║        	                           ^^^^^^^^^^^^^^^^^^
 //│ ╟── The contextual argument is passed to this parameter.
 //│ ║  l.XX: 	fun instanceFor[T](value: T)(using instance: T): T = instance
 //│ ║        	                             ^^^^^^^^^^^^^^^^^
@@ -116,7 +116,7 @@ module SubContainer {
 }
 
 :expect "selected"
-fun laterBound(value) = instanceFor(value).label
+private fun laterBound(value) = instanceFor(value).label
 laterBound(Container[Str]("first"))
 //│ = "selected"
 
@@ -132,8 +132,8 @@ laterBound(Container[Int]("third"))
 //│ ║  l.+1: 	laterBound(Container[Int]("third"))
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── The instance of the contextual argument supplied implicitly here was selected before flow revealed the implicit namespace module 'SubContainer' of its type.
-//│ ║  l.XX: 	fun laterBound(value) = instanceFor(value).label
-//│ ║        	                        ^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	private fun laterBound(value) = instanceFor(value).label
+//│ ║        	                                ^^^^^^^^^^^^^^^^^^
 //│ ╟── The contextual argument is passed to this parameter.
 //│ ║  l.XX: 	fun instanceFor[T](value: T)(using instance: T): T = instance
 //│ ║        	                             ^^^^^^^^^^^^^^^^^

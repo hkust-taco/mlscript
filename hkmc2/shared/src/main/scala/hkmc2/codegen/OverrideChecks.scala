@@ -21,7 +21,7 @@ import hkmc2.Message.MessageContext
   * `definitions` contains at most one declaration per member symbol.
   */
 final class OverrideChecks(definitions: Ls[TermDefinition])(using Config, Ctx, State, Erasure, Raise):
-  import OverrideChecks.{report, within, describe}
+  import OverrideChecks.{report, within, representable, describe}
   
   /** A declaration pair with compatible argument bindings, ready for representation checking.
     * `parameters` pairs each overriding parameter with its inherited counterpart. `inherited` retains
@@ -30,7 +30,7 @@ final class OverrideChecks(definitions: Ls[TermDefinition])(using Config, Ctx, S
     */
   private case class Edge(overriding: TermDefinition, inherited: TermDefinition, parameters: Ls[(Param, Param)])
   
-  private val edges = definitions.flatMap: td =>
+  private def matchingBases(td: TermDefinition)(invalid: (TermSymbol, OverrideLayout.Failure) => Unit): Ls[Edge] =
     td.tsym.overriddenMembers.flatMap: base =>
       softAssert(base.defn.nonEmpty, "An inherited declaration must retain its source signature for override validation")
       // `Inheritance.validateMember` reports an override that changes the kind of definition; comparing
@@ -38,25 +38,51 @@ final class OverrideChecks(definitions: Ls[TermDefinition])(using Config, Ctx, S
       base.defn.toList.filterNot(Inheritance.changesMemberKind(td, _)).flatMap: inherited =>
         // A handler member traversed by erasure has no resumption parameter list, unlike its symbol's
         // declaration, so the overriding side's lists come from `td`.
-        OverrideLayout.correspondingParameters(td.params, inherited.params) match
+        OverrideLayout.correspondingParameters(td.publicParams, inherited.publicParams) match
           case Left(failure) =>
-            report(base, msg"Overriding member '${td.tsym.nme}' ${failure.message}", failure.toLoc.orElse(td.tsym.toLoc))
+            invalid(base, failure)
             Nil
           case Right(parameters) => Edge(td, inherited, parameters) :: Nil
   
-  /** The inherited members whose source layouts preserve each overriding member's argument bindings.
-    * Erasure looks up an unannotated override's inherited result here for every definition,
-    * so the lookup must not scan all edges of the program.
+  private val basesByMember = definitions.iterator.map: td =>
+    td.tsym -> matchingBases(td)((base, failure) =>
+      report(base, msg"Overriding member '${td.tsym.nme}' ${failure.message}", failure.toLoc.orElse(td.tsym.toLoc)))
+  .toMap
+  private def edges: Iterator[Edge] = definitions.iterator.flatMap(td => basesByMember(td.tsym))
+
+  // An inherited annotation can come from a declaration checked in an earlier program.
+  // Read its source layout without reporting that program's diagnostics again.
+  private def baseEdges(td: TermDefinition): Ls[Edge] =
+    basesByMember.getOrElse(td.tsym, matchingBases(td)((_, _) => ()))
+
+  /** The members from which a checked `member` can inherit a result representation, in parent lookup order.
+    * The override preserves the argument bindings promised by each returned member.
     */
-  val validatedBases: Map[TermSymbol, Ls[TermSymbol]] = edges.groupMap(_.overriding.tsym)(_.inherited.tsym)
+  def validatedBases(member: TermSymbol): Iterator[TermSymbol] = basesByMember.getOrElse(member, Nil).iterator.map(_.inherited.tsym)
   
   /** Maps each overriding parameter to the inherited parameters that deliver the same argument,
     * omitted-argument default, or rest slice. Erasure joins all their representations when the
     * overriding parameter has no annotation of its own. Parameters with no inherited counterpart
     * have no entry.
     */
-  val inheritedParameters: Map[VarSymbol, Ls[Param]] = edges.flatMap(_.parameters).groupMap(_._1.sym)(_._2)
+  val inheritedParameters: Map[VarSymbol, Ls[Param]] = edges.flatMap(_.parameters).toList.groupMap(_._1.sym)(_._2)
   
+  /** The local implementations of each virtual member with compatible parameter lists. */
+  val overridingMembers: Map[TermSymbol, Ls[TermDefinition]] =
+    edges.filter(edge => Inheritance.isOpen(edge.inherited)).toList.groupMap(_.inherited.tsym)(_.overriding)
+
+  /** The parameters whose direct calls contribute values to an unannotated inherited parameter.
+    * A written parameter type fixes its own representation, and a rest parameter packs its arguments into an array. */
+  val overridingParameters: Map[VarSymbol, Ls[VarSymbol]] =
+    def unannotated(p: Param): Bool =
+      val state = p.sym.getState.newResolverState
+      p.sign.isEmpty && state.signatureParameters.get(p.sym)(using state.context).isEmpty
+    edges.filter(edge => Inheritance.isOpen(edge.inherited)).flatMap: edge =>
+      edge.parameters.collect:
+        case (actual, base) if unannotated(actual) && unannotated(base)
+          && !edge.inherited.publicParams.exists(_.variadic.exists(_.param.sym is base.sym)) => base.sym -> actual.sym
+    .toList.groupMap(_._1)(_._2)
+
   /** Reports overridable members that [[InterfaceExposure]] found reachable from this compilation unit's
     * exports, in classes and objects that other units may extend, when their signatures leave a parameter
     * or the result unspecified. Overrides in other units inherit these members' representations, which
@@ -70,35 +96,26 @@ final class OverrideChecks(definitions: Ls[TermDefinition])(using Config, Ctx, S
     * other units override.
     */
   def checkExposedSignatures(): Unit =
-    /** The inherited declarations whose parameter lists correspond to `td`'s, with the parameter pairs. */
-    def correspondingBases(td: TermDefinition): Ls[(TermDefinition, Ls[(Param, Param)])] =
-      td.tsym.overriddenMembers.flatMap(_.defn).filterNot(Inheritance.changesMemberKind(td, _)).flatMap: inherited =>
-        OverrideLayout.correspondingParameters(td.params, inherited.params).toOption.map(inherited -> _)
-    // A separate signature, as in `fun f: (Int) -> Int` followed by `fun f(x) = x`, types every written
-    // parameter; a result annotation describes only the result.
-    def hasFullSignature(td: TermDefinition): Bool =
-      td.sign.isDefined && !td.flags.hasResultAnnotation && td.params.nonEmpty
     /** Whether `base`, overridden from `td`, specifies a part; `visiting` stops at inheritance cycles. */
     def inheritedSpecifies(td: TermDefinition, base: TermDefinition, visiting: Set[TermSymbol])(
         specifies: Set[TermSymbol] => Bool): Bool =
       (base.tsym.getState isnt td.tsym.getState) || (!visiting(base.tsym) && specifies(visiting + base.tsym))
     def parameterSpecified(td: TermDefinition, param: Param, visiting: Set[TermSymbol]): Bool =
-      param.sign.isDefined || hasFullSignature(td) || locally:
-        val inherited = correspondingBases(td).flatMap: (base, parameters) =>
-          parameters.collect { case (actual, inherited) if actual.sym is param.sym => base -> inherited }
+      param.sign.isDefined || td.fullSignature.nonEmpty || locally:
+        val inherited = baseEdges(td).flatMap: edge =>
+          edge.parameters.collect { case (actual, inherited) if actual.sym is param.sym => edge.inherited -> inherited }
         // Erasure joins every corresponding inherited representation, so each must be specified.
         inherited.nonEmpty && inherited.forall: (base, inheritedParam) =>
           inheritedSpecifies(td, base, visiting)(parameterSpecified(base, inheritedParam, _))
     def resultSpecified(td: TermDefinition, visiting: Set[TermSymbol]): Bool =
       // Erasure does not inherit a result for async and generator bodies, whose results are wrappers.
-      td.sign.isDefined || (td.resultWrapperAnnotation.isEmpty && correspondingBases(td).exists: (base, _) =>
-        inheritedSpecifies(td, base, visiting)(resultSpecified(base, _)))
+      td.sign.isDefined || (td.resultWrapperAnnotation.isEmpty && baseEdges(td).exists: edge =>
+        inheritedSpecifies(td, edge.inherited, visiting)(resultSpecified(edge.inherited, _)))
     definitions.foreach: td =>
       td.tsym.getState.newResolverState.exposedOpenMember(td.tsym).foreach: path =>
-        val parameters = td.params.flatMap: ps =>
-          ps.params ::: ps.variadic.toList.flatMap(variadic => variadic.param :: variadic.trailing)
-        val missing = parameters.filterNot(parameterSpecified(td, _, Set(td.tsym)))
-        val missingResult = !resultSpecified(td, Set(td.tsym))
+        val visiting = Set.single(td.tsym)
+        val missing = td.publicParams.iterator.flatMap(_.allParams).filterNot(parameterSpecified(td, _, visiting)).toList
+        val missingResult = !resultSpecified(td, visiting)
         val required = (missingResult, missing.nonEmpty) match
           case (true, true) => S("its result type and the types of its parameters")
           case (true, false) => S(if td.k is syntax.Fun then "its result type" else "its type")
@@ -118,55 +135,71 @@ final class OverrideChecks(definitions: Ls[TermDefinition])(using Config, Ctx, S
     * lists, each source parameter occupies one slot, including optional and `drop` parameters, so the override
     * must preserve every list's length even when its source bindings permit adding or dropping inputs.
     */
-  private def wasmLayoutFailure(edge: Edge): Opt[OverrideLayout.Failure] =
-    val actual = edge.overriding.params
-    val inherited = edge.inherited.params
+  private def wasmLayoutFailure(actual: Ls[ParamList], inherited: Ls[ParamList], loc: Opt[Loc]): Opt[OverrideLayout.Failure] =
     actual.iterator.flatMap(_.variadic).nextOption() match
       case S(rest) => S(OverrideLayout.Failure(
-        msg"cannot use a variadic signature on the Wasm target", rest.param.toLoc.orElse(edge.overriding.headerLoc)))
+        msg"cannot use a variadic signature on the Wasm target", rest.param.toLoc.orElse(loc)))
       case N if inherited.exists(_.variadic.nonEmpty) => S(OverrideLayout.Failure(
-        msg"overrides a variadic signature, which the Wasm target does not support", edge.overriding.headerLoc))
+        msg"overrides a variadic signature, which the Wasm target does not support", loc))
       case N if actual.map(_.params.length) != inherited.map(_.params.length) => S(OverrideLayout.Failure(
-        msg"must preserve the number of parameters in each parameter list on the Wasm target", edge.overriding.headerLoc))
+        msg"must preserve the number of parameters in each parameter list on the Wasm target", loc))
       case N => N
   
   /** Reports source and target incompatibilities for declaration pairs that passed binding checks.
     * An overriding parameter must hold every value its inherited counterpart accepts; an overriding
-    * result must fit the inherited result representation. Both comparisons canonicalize the types
-    * and require the value to fit without a cast, treating an absent representation as `Unknown`.
+    * result must fit the inherited result representation. A mutable field also receives writes
+    * through the inherited declaration, so its representation must fit in both directions.
+    * The comparisons canonicalize the types and require values to fit without a cast, treating an
+    * absent representation as `Unknown`. They skip types without a representation, including wrapped
+    * result payloads, which erasure reports where it assigns them.
     *
     * For example, overriding `fun f(x: Int): Any` with `fun f(x: Any): Int` accepts every inherited
     * input and returns a permitted result on JavaScript. Wasm uses the inherited method's fixed parameter slots
     * for direct calls to the override too: its layout must pass [[wasmLayoutFailure]], and its inputs
     * must also fit the inherited representations. A parameter comparison reports the source failure
     * first, or the additional Wasm restriction when the source comparison succeeds.
-    * Run this after erasure initializes parameter and member signatures; pairs whose members have
-    * not both completed erasure are skipped.
+    * Run this after erasure initializes parameter and member signatures. An erroneous declaration
+    * has no reliable signature to compare with its counterpart.
     */
   def checkSignatures(): Unit =
+    val isWasm = config.target is CompilationTarget.Wasm
+    if isWasm then definitions.foreach: td =>
+      // JavaScript can ignore dropped arguments and supply defaults. Wasm calls need the
+      // same fixed slots in the signature and in the function that receives the arguments.
+      if td.body.nonEmpty && td.signatureHeader.signatureParams.nonEmpty then
+        wasmLayoutFailure(td.physicalParams, td.publicParams, td.headerLoc).foreach: failure =>
+          raise(ErrorReport(msg"Implementation of '${td.tsym.nme}' ${failure.message}" -> failure.toLoc ::
+            msg"The signature is declared here" -> td.sign.flatMap(_.toLoc) :: Nil, source = Diagnostic.Source.Compilation))
     edges.foreach: edge =>
       val td = edge.overriding
       val base = edge.inherited.tsym
-      if td.tsym.isErased && base.isErased then
-        val actualResult = td.tsym.sourceDeclaredResultType
-        val baseResult = base.sourceDeclaredResultType
-        if !within(actualResult, baseResult) then report(base,
-          msg"Overriding member '${td.tsym.nme}' produces values represented as '${describe(actualResult)
-            }', which the member it overrides cannot produce: its results are represented as '${describe(baseResult)}'",
-          td.tsym.toLoc)
-        val isWasm = config.target is CompilationTarget.Wasm
-        val targetFailure = if isWasm then wasmLayoutFailure(edge) else N
+      if !td.isErroneous && !edge.inherited.isErroneous then
+        val actualResult = td.tsym.sourceErasedResult
+        val baseResult = base.sourceErasedResult
+        val actualType = actualResult.callType
+        val baseType = baseResult.callType
+        if representable(actualResult.bodyType, baseResult.bodyType) then
+          if !within(actualType, baseType) then report(base,
+            msg"Overriding member '${td.tsym.nme}' produces values represented as '${describe(actualType)
+              }', which the member it overrides cannot produce: its results are represented as '${describe(baseType)}'",
+            td.tsym.toLoc)
+          else if (td.k is syntax.MutVal) && !within(baseType, actualType) then report(base,
+            msg"Overriding mutable field '${td.tsym.nme}' with representation '${describe(actualType)
+              }' must accept writes through the inherited field with representation '${describe(baseType)}'",
+            td.tsym.toLoc)
+        val targetFailure = if isWasm then wasmLayoutFailure(td.publicParams, edge.inherited.publicParams, td.headerLoc) else N
         targetFailure.foreach: failure =>
           report(base, msg"Overriding member '${td.tsym.nme}' ${failure.message}", failure.toLoc)
         edge.parameters.foreach: (param, inherited) =>
           val actualType = param.sym.erasedType
           val baseType = inherited.sym.erasedType
-          if !within(baseType, actualType) then report(base,
-            msg"${OverrideLayout.label(param).capitalize} of overriding member '${td.tsym.nme}' is represented as '${describe(actualType)
+          if !representable(actualType, baseType) then ()
+          else if !within(baseType, actualType) then report(base,
+            msg"${OverrideLayout.label(param, td.publicParams).capitalize} of overriding member '${td.tsym.nme}' is represented as '${describe(actualType)
               }', which cannot hold the values represented as '${describe(baseType)}' that the member it overrides accepts",
             param.toLoc)
           else if isWasm && targetFailure.isEmpty && !within(actualType, baseType) then report(base,
-            msg"${OverrideLayout.label(param).capitalize} of overriding member '${td.tsym.nme}' receives values represented as '${
+            msg"${OverrideLayout.label(param, td.publicParams).capitalize} of overriding member '${td.tsym.nme}' receives values represented as '${
               describe(actualType)}', but Wasm calls it through the signature of the member it overrides, whose parameter is represented as '${
               describe(baseType)}'",
             param.toLoc)
@@ -178,6 +211,16 @@ object OverrideChecks:
   private def within(actual: Opt[ErasedValueType], expected: Opt[ErasedValueType])(using Ctx, State): Bool =
     ErasedType.needsCast(canonical(actual), canonical(expected)).contains(false)
   
+  /** Whether both types have a representation. Erasure reports a type without one where it assigns that
+    * type, and the members of an override family share it: comparing it again would repeat that error
+    * for each member.
+    */
+  private def representable(left: Opt[ErasedValueType], right: Opt[ErasedValueType])(using Ctx, State): Bool =
+    def hasRepresentation(tpe: Opt[ErasedValueType]) = canonical(tpe) match
+      case _: ErasedType.Incompatible => false
+      case _ => true
+    hasRepresentation(left) && hasRepresentation(right)
+
   /** The user-facing description of a canonicalized representation; an absent one is `Unknown`. */
   private def describe(tpe: Opt[ErasedValueType])(using Ctx, State): Str = canonical(tpe).describe
   
@@ -187,5 +230,5 @@ object OverrideChecks:
   /** Reports an override incompatibility at `loc` and points at the overridden member's declaration. */
   private def report(base: TermSymbol, message: Message, loc: Opt[Loc])(using Raise): Unit =
     raise(ErrorReport(
-      (message -> loc) :: (msg"The overridden member '${base.nme}' is defined here" -> base.toLoc) :: Nil,
+      (message -> loc) :: (msg"The overridden member '${base.nme}' is defined here" -> base.termDeclaration.flatMap(_.headerLoc).orElse(base.toLoc)) :: Nil,
       source = Diagnostic.Source.Compilation))

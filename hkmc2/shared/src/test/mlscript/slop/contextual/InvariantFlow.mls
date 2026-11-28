@@ -46,7 +46,7 @@ class Reader with
 
 // An unannotated receiver discovers its contextual callee from a later call.
 :expect 99
-fun throughFlow(receiver) = receiver.m()
+private fun throughFlow(receiver) = receiver.m()
 throughFlow(new Reader)
 //│ = 99
 

@@ -1,7 +1,7 @@
 :.
 
 import "./mlscript-compile/DerivedLibrary.mls"
-open DerivedLibrary { List, fixed }
+open DerivedLibrary.{ List, fixed }
 
 :expect "list(int)"
 fixed(List(2))

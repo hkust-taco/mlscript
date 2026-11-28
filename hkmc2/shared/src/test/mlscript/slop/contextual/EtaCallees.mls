@@ -15,7 +15,7 @@ fun revealDifferent(using value: Different) = value
 
 // The second callee arrives during settlement, after the first expansion has selected Int.
 :expect [7, 7]
-fun bind(receiver) = receiver.method
+private fun bind(receiver) = receiver.method
 let first = bind(new First)
 let second = bind(revealSecond)
 [first(1), second(2)]
@@ -24,7 +24,7 @@ let second = bind(revealSecond)
 //│ second = fun
 
 :e
-fun mismatch(receiver) = receiver.method
+private fun mismatch(receiver) = receiver.method
 let initial = mismatch(new First)
 let different = mismatch(revealDifferent)
 [initial(1), different(2)]
@@ -32,8 +32,8 @@ let different = mismatch(revealDifferent)
 //│ ║  l.+3: 	let different = mismatch(revealDifferent)
 //│ ║        	                         ^^^^^^^^^^^^^^^
 //│ ╟── This expression's callees select different instances for the contextual argument supplied implicitly here.
-//│ ║  l.+1: 	fun mismatch(receiver) = receiver.method
-//│ ║        	                         ^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	private fun mismatch(receiver) = receiver.method
+//│ ║        	                                 ^^^^^^^^^^^^^^^
 //│ ╟── The contextual argument is passed to this parameter.
 //│ ║  l.XX: 	  fun method(x)(using s: Str) = s
 //│ ║        	                ^^^^^^^^^^^^
@@ -55,14 +55,14 @@ class Empty with
   fun method()(using n: Int) = n
 
 :expect [7, 7]
-fun callOptional(receiver) = receiver.method()
+private fun callOptional(receiver) = receiver.method()
 [callOptional(new Optional), callOptional(new Empty)]
 //│ = [7, 7]
 
 // An eta-expansion is one lambda that mirrors its callee's parameter list, so its
 // callees must have parameter lists of the same shape before the contextual list.
 :e
-fun bindOptional(receiver) = receiver.method
+private fun bindOptional(receiver) = receiver.method
 let optional = bindOptional(new Optional)
 let empty = bindOptional(new Empty)
 [optional(), empty()]
@@ -70,8 +70,8 @@ let empty = bindOptional(new Empty)
 //│ ║  l.+3: 	let empty = bindOptional(new Empty)
 //│ ║        	            ^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── This selection cannot be eta-expanded, as its callees take parameter lists of different shapes before their contextual parameter lists.
-//│ ║  l.+1: 	fun bindOptional(receiver) = receiver.method
-//│ ║        	                             ^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	private fun bindOptional(receiver) = receiver.method
+//│ ║        	                                     ^^^^^^^^^^^^^^^
 //│ ╟── The eta-expansion is a single function, whose parameters mirror this parameter list of one callee, which has an optional parameter.
 //│ ║  l.XX: 	  fun method(x?: Int)(using n: Int) = n
 //│ ║        	            ^^^^^^^^^
@@ -89,14 +89,14 @@ class Rest with
   fun method(a: Int, ...rest)(using n: Int) = n
 
 :e
-fun bindMixed(receiver) = receiver.method
+private fun bindMixed(receiver) = receiver.method
 [bindMixed(new Mixed), bindMixed(new Rest)]
 //│ ╔══[COMPILATION ERROR] Contextual argument resolution error caused by application
 //│ ║  l.+2: 	[bindMixed(new Mixed), bindMixed(new Rest)]
 //│ ║        	                       ^^^^^^^^^^^^^^^^^^^
 //│ ╟── This selection cannot be eta-expanded, as its callees take parameter lists of different shapes before their contextual parameter lists.
-//│ ║  l.+1: 	fun bindMixed(receiver) = receiver.method
-//│ ║        	                          ^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	private fun bindMixed(receiver) = receiver.method
+//│ ║        	                                  ^^^^^^^^^^^^^^^
 //│ ╟── The eta-expansion is a single function, whose parameters mirror this parameter list of one callee, which has 2 required parameters and an optional parameter.
 //│ ║  l.XX: 	  fun method(a: Int, b: Int, c?: Int)(using n: Int) = n
 //│ ║        	            ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -109,7 +109,7 @@ class AlsoOptional with
   fun method(x?: Int)(using n: Int) = n + 1
 
 :expect [7, 8]
-fun bindBoth(receiver) = receiver.method
+private fun bindBoth(receiver) = receiver.method
 let first = bindBoth(new Optional)
 let second = bindBoth(new AlsoOptional)
 [first(), second(1)]

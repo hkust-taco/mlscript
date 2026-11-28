@@ -147,7 +147,7 @@ abstract class Monoid[T] with
   fun empty: T
 
 :fixme // generic override representation check, independent of contextual insertion
-object IntAddMonoid extends Monoid[Int] with
+object AnnotatedIntAddMonoid extends Monoid[Int] with
   fun combine(a: Int, b: Int): Int = a + b
   fun empty: Int = 0
 //│ ╔══[COMPILATION ERROR] Parameter 'a' of overriding member 'combine' is represented as 'Int', which cannot hold the values represented as 'Unknown' that the member it overrides accepts
@@ -162,9 +162,10 @@ object IntAddMonoid extends Monoid[Int] with
 //│ ╟── The overridden member 'combine' is defined here
 //│ ║  l.XX: 	  fun combine(a: T, b: T): T
 //│ ╙──      	      ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :fixme // generic override representation check, independent of contextual insertion
-object IntMulMonoid extends Monoid[Int] with
+object AnnotatedIntMulMonoid extends Monoid[Int] with
   fun combine(a: Int, b: Int): Int = a * b
   fun empty: Int = 1
 //│ ╔══[COMPILATION ERROR] Parameter 'a' of overriding member 'combine' is represented as 'Int', which cannot hold the values represented as 'Unknown' that the member it overrides accepts
@@ -179,6 +180,15 @@ object IntMulMonoid extends Monoid[Int] with
 //│ ╟── The overridden member 'combine' is defined here
 //│ ║  l.XX: 	  fun combine(a: T, b: T): T
 //│ ╙──      	      ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Inherit the parameter representations so that both instances can run.
+object IntAddMonoid extends Monoid[Int] with
+  fun combine(a, b): Int = a + b
+  fun empty: Int = 0
+object IntMulMonoid extends Monoid[Int] with
+  fun combine(a, b): Int = a * b
+  fun empty: Int = 1
 
 module M with
   fun foldInt(x1: Int, x2: Int, x3: Int)(using m: Monoid[Int]): Int =

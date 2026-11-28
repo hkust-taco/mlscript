@@ -6,7 +6,7 @@
 
 import "../../../mlscript-compile/Runtime.mls"
 
-abstract class Debugger() with
+private abstract class Debugger() with
   fun break(payload)
 
 module Test with
@@ -19,7 +19,6 @@ module Test with
   fun main()(using Debugger) =
     test(12) + test(34)
 
-:fixme // Handler-parent resolution is independently incomplete.
 // :rt
 // :lot
 let res =
@@ -27,11 +26,7 @@ let res =
     fun break(payload)(resume) = resume
   using Debugger = h
   Runtime._try(() => Test.main())
-//│ ╔══[COMPILATION ERROR] Member reference 'Debugger' has no resolved target
-//│ ║  l.+2: 	  handle h = Debugger with
-//│ ╙──      	             ^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ res = undefined
+//│ res = EffectHandle(_)
 
 :fixme // Handled results have no declared interface for these selections.
 :re

@@ -37,22 +37,15 @@ s.combine(Nil, Nil)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-:fixme
-open Stack { :: }
-//│ ╔══[PARSE ERROR] Expected start of expression in this position; found end of input instead
-//│ ║  l.+1: 	open Stack { :: }
-//│ ╙──      	                ^
-//│ ╔══[COMPILATION ERROR] Illegal 'open' statement shape.
-//│ ║  l.+1: 	open Stack { :: }
-//│ ╙──      	     ^^^^^^^^^^^
+open Stack.{ :: }
 
-:fixme
-open Stack { (::) }
+:e
+open Stack.{ (::) }
 //│ ╔══[COMPILATION ERROR] Illegal 'open' statement element.
-//│ ║  l.+1: 	open Stack { (::) }
+//│ ║  l.+1: 	open Stack.{ (::) }
 //│ ╙──      	             ^^^^
 
-open Stack { Nil, :: }
+open Stack.{ Nil, :: }
 
 s.combine(1 :: 2 :: Nil, 3 :: 4 :: Nil)
 //│ = Cons(1, Cons(2, Cons(3, Cons(4, Nil))))

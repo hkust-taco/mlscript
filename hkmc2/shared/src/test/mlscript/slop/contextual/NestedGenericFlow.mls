@@ -9,10 +9,16 @@ fun read[A](value: Wrap[Wrap[Wrap[Wrap[A]]]]): A = nest[A](value).0.0.0.0
 read([[[[1]]]])
 //│ = 1
 
-// Existing transport bug (also reproduces on fdddc5842): observing this opaque
-// element should diagnose the missing interface, but repeats a lexical entry.
-:fixme
+// Selecting a member of the opaque element reports its missing interface.
 :e
 private fun one[A](value: Wrap[A]): Wrap[A] = value
 fun opaque[A](value: Wrap[A]) = one[A](value).0.m
-//│ /!!!\ Uncaught error: java.lang.AssertionError: assertion failed: Repeated entry into the same lexical resolution scope
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	fun opaque[A](value: Wrap[A]) = one[A](value).0.m
+//│ ║        	                                ^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'm' of a value with unknown shape.
+//│ ║  l.+2: 	fun opaque[A](value: Wrap[A]) = one[A](value).0.m
+//│ ║        	                                    ^
+//│ ╟── Type parameter 'A' does not specify a member interface.
+//│ ║  l.+2: 	fun opaque[A](value: Wrap[A]) = one[A](value).0.m
+//│ ╙──      	           ^

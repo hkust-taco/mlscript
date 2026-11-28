@@ -46,14 +46,15 @@ class Untyped with
 :sir
 :siret
 :expect [7, 8]
-fun bind(receiver) = receiver.take
+private fun bind(receiver) = receiver.take
 let typed = bind(new Typed)
 let untyped = bind(new Untyped)
 [typed(1), untyped(2)]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let tmp: Typed⁰, tmp1: Untyped⁰, tmp2: ?, tmp3: ?;
-//│ define bind⁰ as fun bind¹(receiver: ?): ? {
-//│   let contextualOperand: ?, contextualOperand1: Int⁰, lambda;
+//│ @private
+//│ define bind⁰ as fun bind¹(receiver: Object⁰): Function⁰ {
+//│   let contextualOperand: Object⁰, contextualOperand1: Int⁰, lambda;
 //│   set contextualOperand = receiver;
 //│   set contextualOperand1 = contextual_instance_0⁰;
 //│   @private

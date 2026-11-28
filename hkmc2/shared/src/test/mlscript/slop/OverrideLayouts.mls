@@ -1,5 +1,5 @@
 :.
-open annotations
+open annotations.{ * }
 
 
 // Renaming parameters preserves a complete optional/rest/trailing binding layout.
@@ -52,12 +52,13 @@ private class OptionalBase() with
   open fun pick(value?: Any): Any = value
 private class RequiredOverride() extends OptionalBase() with
   override fun pick(value: Any): Any = value
-//│ ╔══[COMPILATION ERROR] Overriding member 'pick' requires at least 1 argument, but the overridden member permits 0
+//│ ╔══[COMPILATION ERROR] Overriding member 'pick' requires at least 1 argument, but the declared parameter list permits 0
 //│ ║  l.+4: 	  override fun pick(value: Any): Any = value
 //│ ║        	                   ^^^^^^^^^^^^
 //│ ╟── The overridden member 'pick' is defined here
 //│ ║  l.+2: 	  open fun pick(value?: Any): Any = value
 //│ ╙──      	           ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Equal minimum arities do not preserve which actual argument fills a trailing slot.
 :ge
@@ -65,12 +66,13 @@ private class LeadingBase() with
   open fun pick(first: Any, second?: Any): Any = second
 private class ReboundTail() extends LeadingBase() with
   override fun pick(...middle: Array[Any], last: Any): Any = last
-//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the arguments bound to inherited parameter 'first'
+//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the arguments bound to parameter 'first'
 //│ ║  l.+4: 	  override fun pick(...middle: Array[Any], last: Any): Any = last
 //│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── The overridden member 'pick' is defined here
 //│ ║  l.+2: 	  open fun pick(first: Any, second?: Any): Any = second
 //│ ╙──      	           ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Extra optional slots must not consume the inherited rest tuple's elements.
 :ge
@@ -78,23 +80,25 @@ private class RestBase() with
   open fun collect(...values: Array[Any]): Any = values
 private class StolenRest() extends RestBase() with
   override fun collect(first?: Any, ...values: Array[Any]): Any = values
-//│ ╔══[COMPILATION ERROR] Overriding member 'collect' must preserve the arguments bound to inherited parameter 'values'
+//│ ╔══[COMPILATION ERROR] Overriding member 'collect' must preserve the arguments bound to parameter 'values'
 //│ ║  l.+4: 	  override fun collect(first?: Any, ...values: Array[Any]): Any = values
 //│ ║        	                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── The overridden member 'collect' is defined here
 //│ ║  l.+2: 	  open fun collect(...values: Array[Any]): Any = values
 //│ ╙──      	           ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Keeping the trailing slot does not permit stealing an element from the middle slice.
 :ge
 private class StolenMiddle() extends LayoutBase() with
   override fun collect(first: Any, optional?: Any, extra?: Any, ...middle: Array[Any], last: Any): Any = middle
-//│ ╔══[COMPILATION ERROR] Overriding member 'collect' must preserve the arguments bound to inherited parameter 'middle'
+//│ ╔══[COMPILATION ERROR] Overriding member 'collect' must preserve the arguments bound to parameter 'middle'
 //│ ║  l.+2: 	  override fun collect(first: Any, optional?: Any, extra?: Any, ...middle: Array[Any], last: Any): Any = middle
 //│ ║        	                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── The overridden member 'collect' is defined here
 //│ ║  l.XX: 	  open fun collect(first: Any, optional?: Any, ...middle: Array[Any], last: Any): Any = [first, optional, middle, last]
 //│ ╙──      	           ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Implementations may ignore inherited drop slots without shifting the retained inputs.
 :noInline
@@ -113,12 +117,13 @@ private class DropMiddle() with
   open fun pick(first: Any, drop ignored: Any, last: Any): Any = last
 private class ShiftedAfterDrop() extends DropMiddle() with
   override fun pick(first: Any, last: Any): Any = last
-//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the arguments bound to inherited parameter 'last'
+//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the arguments bound to parameter 'last'
 //│ ║  l.+4: 	  override fun pick(first: Any, last: Any): Any = last
 //│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── The overridden member 'pick' is defined here
 //│ ║  l.+2: 	  open fun pick(first: Any, drop ignored: Any, last: Any): Any = last
 //│ ╙──      	           ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // A rest channel may be ignored only when no retained suffix changes its binding.
 :noInline
@@ -136,23 +141,25 @@ private class DropMiddleRest() with
   open fun pick(first: Any, drop ...ignored: Array[Any], last: Any): Any = last
 private class ShiftedAfterRest() extends DropMiddleRest() with
   override fun pick(first: Any, last: Any): Any = last
-//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the arguments bound to inherited parameter 'last'
+//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the arguments bound to parameter 'last'
 //│ ║  l.+4: 	  override fun pick(first: Any, last: Any): Any = last
 //│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── The overridden member 'pick' is defined here
 //│ ║  l.+2: 	  open fun pick(first: Any, drop ...ignored: Array[Any], last: Any): Any = last
 //│ ╙──      	           ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // A retained non-droppable argument cannot disappear, even though JS ignores extras.
 :ge
 private class LostInput() extends FixedPair() with
   override fun pair(first: Any): Any = first
-//│ ╔══[COMPILATION ERROR] Overriding member 'pair' must preserve the arguments bound to inherited parameter 'second'
+//│ ╔══[COMPILATION ERROR] Overriding member 'pair' must preserve the arguments bound to parameter 'second'
 //│ ║  l.+2: 	  override fun pair(first: Any): Any = first
 //│ ║        	                   ^^^^^^^^^^^^
 //│ ╟── The overridden member 'pair' is defined here
 //│ ║  l.XX: 	  open fun pair(first: Any, second: Any): Any = [first, second]
 //│ ╙──      	           ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Application stages cannot be combined or split by an override.
 :ge
@@ -166,6 +173,7 @@ private class FlattenedOverride() extends CurriedBase() with
 //│ ╟── The overridden member 'pick' is defined here
 //│ ║  l.+2: 	  open fun pick(first: Any)(second: Any): Any = second
 //│ ╙──      	           ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Abstract declarations must be checked before executable code is selected.
 :ge
@@ -173,12 +181,13 @@ private abstract class AbstractLayout() with
   fun pick(value?: Any): Any
 private abstract class AbstractNarrowing() extends AbstractLayout() with
   override fun pick(value: Any): Any
-//│ ╔══[COMPILATION ERROR] Overriding member 'pick' requires at least 1 argument, but the overridden member permits 0
+//│ ╔══[COMPILATION ERROR] Overriding member 'pick' requires at least 1 argument, but the declared parameter list permits 0
 //│ ║  l.+4: 	  override fun pick(value: Any): Any
 //│ ║        	                   ^^^^^^^^^^^^
 //│ ╟── The overridden member 'pick' is defined here
 //│ ║  l.+2: 	  fun pick(value?: Any): Any
 //│ ╙──      	      ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Declarations without bodies carry the same optional/rest binding contract
 // as executable methods.
@@ -189,27 +198,30 @@ declare class DeclaredBase {
 declare class DeclaredRebinding extends DeclaredBase {
   declare override fun pick(...middle: Array[Any], last: Any): Any
 }
-//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the arguments bound to inherited parameter 'first'
+//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the arguments bound to parameter 'first'
 //│ ║  l.+5: 	  declare override fun pick(...middle: Array[Any], last: Any): Any
 //│ ║        	                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── The overridden member 'pick' is defined here
 //│ ║  l.+2: 	  declare fun pick(first: Any, second?: Any): Any
 //│ ╙──      	              ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // The same declaration-only path checks scalar representations after correspondence.
-:ge
 declare class DeclaredTypedBase {
   declare fun pick(value: Int): Int
 }
+
+:ge
 declare class DeclaredNarrowing extends DeclaredTypedBase {
   declare override fun pick(value: Str): Int
 }
 //│ ╔══[COMPILATION ERROR] Parameter 'value' of overriding member 'pick' is represented as 'Str', which cannot hold the values represented as 'Int' that the member it overrides accepts
-//│ ║  l.+5: 	  declare override fun pick(value: Str): Int
+//│ ║  l.+2: 	  declare override fun pick(value: Str): Int
 //│ ║        	                            ^^^^^^^^^^
 //│ ╟── The overridden member 'pick' is defined here
-//│ ║  l.+2: 	  declare fun pick(value: Int): Int
+//│ ║  l.XX: 	  declare fun pick(value: Int): Int
 //│ ╙──      	              ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // A written method can override a declared method that has the same parameter lists.
 // A call through the declared base passes its argument list to the overriding method.
@@ -235,35 +247,44 @@ private class ParameterlessOverDeclared() extends DeclaredTypedBase with
 //│ ╟── The overridden member 'pick' is defined here
 //│ ║  l.XX: 	  declare fun pick(value: Int): Int
 //│ ╙──      	              ^^^^
-//│ ═══[RUNTIME ERROR] TypeError: Class extends value undefined is not a constructor or null
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// The arrows in the type of a declared or abstract member without parameter lists describe
-// the function value it holds; they are not parameter lists, so a method cannot override it.
-:ge
-declare class DeclaredFunctionValue {
+private abstract class AbstractMethod() with
+  fun pick: (Int) -> Int
+
+// The unparenthesized arrow in the type of a declared or abstract member spells out its
+// parameter list, so a method overrides it, and calls through the base pass their arguments to it.
+:noInline
+:expect 4
+declare class DeclaredMethod {
   declare fun pick: (Int) -> Int
 }
-declare class MethodOverDeclaredValue extends DeclaredFunctionValue {
+declare class MethodOverDeclared extends DeclaredMethod {
   declare override fun pick(value: Int): Int
 }
-private abstract class AbstractFunctionValue() with
-  fun pick: (Int) -> Int
-private class MethodOverAbstractValue() extends AbstractFunctionValue() with
+private class MethodOverAbstract() extends AbstractMethod() with
   override fun pick(value: Int): Int = value
-//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the number of parameter lists
-//│ ║  l.+5: 	  declare override fun pick(value: Int): Int
-//│ ║        	                           ^^^^^^^^^^^^
-//│ ╟── The overridden member 'pick' is defined here
-//│ ║  l.+2: 	  declare fun pick: (Int) -> Int
-//│ ╙──      	              ^^^^
-//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the number of parameter lists
-//│ ║  l.+10: 	  override fun pick(value: Int): Int = value
-//│ ║         	                   ^^^^^^^^^^^^
-//│ ╟── The overridden member 'pick' is defined here
-//│ ║  l.+8: 	  fun pick: (Int) -> Int
-//│ ╙──      	      ^^^^
+private fun throughMethod(base: AbstractMethod) = base.pick(4)
+throughMethod(MethodOverAbstract())
+//│ = 4
 
-// A member holding a function value implements such a member, and calls apply that value.
+// A member holding a function value has no parameter list, so it cannot implement such a method.
+:ge
+private class ValueOverAbstractMethod() extends AbstractMethod() with
+  fun pick = (value: Int) => value * 10
+//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the number of parameter lists
+//│ ║  l.+2: 	  fun pick = (value: Int) => value * 10
+//│ ║        	      ^^^^
+//│ ╟── The overridden member 'pick' is defined here
+//│ ║  l.XX: 	  fun pick: (Int) -> Int
+//│ ╙──      	      ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A parenthesized function type declares a member holding a function value. A member without
+// parameter lists implements it, and calls apply that value.
+private abstract class AbstractFunctionValue() with
+  fun pick: ((Int) -> Int)
+
 :noInline
 :expect 40
 private class ValueOverAbstractValue() extends AbstractFunctionValue() with
@@ -272,14 +293,48 @@ private fun throughValue(base: AbstractFunctionValue) = base.pick(4)
 throughValue(ValueOverAbstractValue())
 //│ = 40
 
-// A function without parameter lists returns its whole annotated function value;
-// the arrows of that value are not parameter lists of the member itself.
-:expect 7
+:ge
+declare class DeclaredFunctionValue {
+  declare fun pick: ((Int) -> Int)
+}
+declare class MethodOverDeclaredValue extends DeclaredFunctionValue {
+  declare override fun pick(value: Int): Int
+}
+private class MethodOverAbstractValue() extends AbstractFunctionValue() with
+  override fun pick(value: Int): Int = value
+//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the number of parameter lists
+//│ ║  l.+5: 	  declare override fun pick(value: Int): Int
+//│ ║        	                           ^^^^^^^^^^^^
+//│ ╟── The overridden member 'pick' is defined here
+//│ ║  l.+2: 	  declare fun pick: ((Int) -> Int)
+//│ ╙──      	              ^^^^
+//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the number of parameter lists
+//│ ║  l.+8: 	  override fun pick(value: Int): Int = value
+//│ ║        	                   ^^^^^^^^^^^^
+//│ ╟── The overridden member 'pick' is defined here
+//│ ║  l.XX: 	  fun pick: ((Int) -> Int)
+//│ ╙──      	      ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A signature that spells out a parameter list makes a method, whose body can write the list as an
+// immediate function literal. Overrides can thus write the list in either way.
+:expect [7, 8]
 private class FunctionGetter() with
   open fun get: (Int) -> Int = (value: Int) => value
 private class RenamedGetter() extends FunctionGetter() with
   override fun get: (Int) -> Int = (renamed: Int) => renamed
-RenamedGetter().get(7)
+private class WrittenGetter() extends FunctionGetter() with
+  override fun get(written: Int) = written + 1
+[RenamedGetter().get(7), WrittenGetter().get(7)]
+//│ = [7, 8]
+
+// With a parenthesized function type, the members return their whole function value.
+:expect 7
+private class FunctionValueGetter() with
+  open fun get: ((Int) -> Int) = (value: Int) => value
+private class RenamedValueGetter() extends FunctionValueGetter() with
+  override fun get: ((Int) -> Int) = (renamed: Int) => renamed
+RenamedValueGetter().get(7)
 //│ = 7
 
 
@@ -289,9 +344,10 @@ private class DropBeforeOptional() with
   open fun pick(first: Any, drop ignored: Any, last?: Any): Any = last
 private class FilledAbsentOptional() extends DropBeforeOptional() with
   override fun pick(first: Any, last?: Any): Any = last
-//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the arguments bound to inherited parameter 'last'
+//│ ╔══[COMPILATION ERROR] Overriding member 'pick' must preserve the arguments bound to parameter 'last'
 //│ ║  l.+4: 	  override fun pick(first: Any, last?: Any): Any = last
 //│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── The overridden member 'pick' is defined here
 //│ ║  l.+2: 	  open fun pick(first: Any, drop ignored: Any, last?: Any): Any = last
 //│ ╙──      	           ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
