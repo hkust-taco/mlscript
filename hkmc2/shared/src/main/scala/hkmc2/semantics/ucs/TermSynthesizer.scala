@@ -4,7 +4,7 @@ package ucs
 
 import hkmc2.utils.*, shorthands.*
 import syntax.Tree, Tree.*, Elaborator.{Ctx, State, ctx}
-import hkmc2.codegen.{ErasedCallee, ErasedFuncSignature, ErasedParamList, ErasedResult, ErasedType, ErasedValueType,
+import hkmc2.codegen.{ErasedCallee, ErasedClosureType, ErasedFuncSignature, ErasedParamList, ErasedResult, ErasedType, ErasedValueType,
   LoweredParamList}
 
 /** Build matcher terms after resolution. Nominal references carry their known
@@ -60,6 +60,10 @@ trait TermSynthesizer(using State):
     val application = app(l, r, label)
     application.calleeSlot.callee = ErasedCallee.Known(signature)
     application
+  
+  /** Bind a generated closure with the same calling convention at every reference, including recursive calls. */
+  protected final def closureSymbol(name: Str, signature: ErasedFuncSignature): TempSymbol =
+    TempSymbol(N, initErasedType = S(ErasedClosureType(signature)), name)
   
   /** The signature of a function that these compilers generate with the parameter list `params` and a body
     * that returns values of `result`, as they tell `Term.erasedLambda`. `N` stands for a result without a known
@@ -171,8 +175,7 @@ trait TermSynthesizer(using State):
       localPatternSymbol: LocalVarSymbol,
       inner: => Split,
   )(fallback: Split): Split =
-    val result = call(localPatternSymbol.safeRef, tup(fld(scrut)), s"result of ${localPatternSymbol.nme}",
-      matcherSignature(S(ErasedType.MatchResult)))
+    val result = app(localPatternSymbol.safeRef, tup(fld(scrut)), s"result of ${localPatternSymbol.nme}")
     tempLet("matchSuccess", result): resultSymbol =>
       Branch(resultSymbol.safeRef, matchSuccessPattern(N), inner) ~: fallback
   

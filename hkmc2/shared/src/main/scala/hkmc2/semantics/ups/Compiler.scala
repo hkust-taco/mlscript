@@ -109,9 +109,6 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
   
   private val multiMatchers: MutMap[Set[Label], LocalVarSymbol] = MutMap.empty
   
-  // The representation of what each multi-matcher returns (see `matcherResultType`).
-  private val matcherResults: MutMap[LocalVarSymbol, ErasedValueType] = MutMap.empty
-  
   /** The representation of the match of one pattern: a Boolean in match-only mode, and a match result
     * otherwise (see `emptyMatchResult`). */
   private def matchType(using ResultMode): ErasedValueType =
@@ -122,14 +119,9 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
   private def matcherResultType(count: Int)(using ResultMode): ErasedValueType =
     if count == 1 then matchType else ErasedType.Unknown
   
-  /** The signature of the calls of `matcher`, a multi-matcher of this compiler. */
-  private def matcherSignature(matcher: LocalVarSymbol): codegen.ErasedFuncSignature =
-    matcherSignature(matcherResults.get(matcher))
-  
-  
   // Matcher identity is an unordered set of labels, but code emission follows
   // the first request's pattern order, including its fields and transformations.
-  private val buildQueue: Queue[(LocalVarSymbol, Ls[Pat])] = Queue.empty
+  private val buildQueue: Queue[(LocalVarSymbol, Ls[Pat], ErasedValueType)] = Queue.empty
   
   /** Build a matcher for one entry pattern, returning only newly generated
     * functions. Callers compiling several entry points with this compiler
@@ -140,9 +132,9 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     val entryPointSymbol = buildMultiMatcher(Iterator.single(pattern))
     val implementations = List.newBuilder[Implementation]
     while buildQueue.nonEmpty do
-      val (symbol, patterns) = buildQueue.dequeue()
+      val (symbol, patterns, result) = buildQueue.dequeue()
       val (paramList, term) = buildMultiMatcherBody(patterns)
-      implementations += ((symbol, paramList, term, matcherResults(symbol)))
+      implementations += ((symbol, paramList, term, result))
     entryPointSymbol -> implementations.result()
   
   /** Reuse or schedule a multi-matcher and return its callable symbol.
@@ -153,10 +145,10 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     val distinctPatterns = patterns.distinct.toList
     val labels = distinctPatterns.iterator.map(_.label).toSet
     multiMatchers.get(labels).getOrElse:
-      val f = TempSymbol(N, initErasedType = N, makeMultiMatcherName(distinctPatterns))
+      val result = matcherResultType(distinctPatterns.length)
+      val f = closureSymbol(makeMultiMatcherName(distinctPatterns), matcherSignature(S(result)))
       multiMatchers += (labels -> f)
-      matcherResults += (f -> matcherResultType(distinctPatterns.length))
-      buildQueue enqueue (f -> distinctPatterns)
+      buildQueue.enqueue((f, distinctPatterns, result))
       f // Return the symbol of the built function.
   
   /** Build the body of a multi-matcher function. The memoization is done by
@@ -227,7 +219,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       /** Shorthands for the result of the matcher branch. */
       def makeResult(fieldSymbol: LocalVarSymbol) = matcherResult(
           fieldSymbol.safeRef,
-          call(subMatcherSymbol.safeRef, tup(fld(fieldSymbol.safeRef)), "result", matcherSignature(subMatcherSymbol)))
+          app(subMatcherSymbol.safeRef, tup(fld(fieldSymbol.safeRef)), "result"))
       val result = knownFields.get(field) match
         case S(fieldSymbol) => makeResult(fieldSymbol)
         case N =>
@@ -302,8 +294,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     case S(transform) =>
       val resultSymbol = TempSymbol(N, initErasedType = N, "transformResult")
       val bindingsTerm = nullifyEmptyBindings(bindings)
-      val transformTerm = call(transform.safeRef, tup(fld(bindingsTerm)), "the transform's result",
-        matcherSignature(N))
+      val transformTerm = app(transform.safeRef, tup(fld(bindingsTerm)), "the transform's result")
       Split.Let(resultSymbol, transformTerm, Split.Else(
         makeMatchSuccess(resultSymbol.safeRef)))
   
@@ -538,15 +529,14 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       if isMatchOnly then
         completePattern(pattern, scrutinee, subScrutinees, Nil)
       else
-      // The symbol representing the transform function, which should be
-      // declared at the outermost level.
-        val transformSymbol = TempSymbol(N, initErasedType = N, "transform")
         // The transform function takes a single record as the argument.
         // The record of the values that the pattern binds.
         val bindingsSymbol = inputSymbol("args")
         val params = paramList(param(bindingsSymbol))
         // The transform function returns what the transformation term produces.
         val transformResult = summon[codegen.Erasure].transformResultType(term)
+        // Declare the transform at the outermost level so its branches share the function.
+        val transformSymbol = closureSymbol("transform", generatedSignature(params, transformResult))
         // Because we pass the extracted values using recoreds. We need to bind
         // each property to its corresponding variable which is accessible from
         // then `term`.
@@ -563,8 +553,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
             //                vvvvvvvvvvvv
             makeConsequent = (outputSymbol, bindings) =>
               // Apply the transform to the bindings.
-              val transformTerm = call(transformSymbol.safeRef,
-                tup(fld(bindings.use)), "the transform's result", generatedSignature(params, transformResult))
+              val transformTerm = app(transformSymbol.safeRef, tup(fld(bindings.use)), "the transform's result")
               // Bind the transformation result to a new output symbol.
               val resultSymbol = TempSymbol(N, initErasedType = N, "transformResult")
               // Don't forget that current pattern may also have aliases which are

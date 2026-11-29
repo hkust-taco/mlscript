@@ -11,7 +11,7 @@ import ucs.{FlatPattern, TermSynthesizer, warn, safeRef}
 import semantics.Pattern as SP
 import Pattern.*, Context.*
 import Compiler.ResultMode
-import codegen.{ErasedType, ErasedValueType, PrimitiveType}
+import codegen.{ErasedType, PrimitiveType}
 
 object FixedPointCompiler:
   /** One alternative of the context pattern that descends into the hole.
@@ -647,9 +647,9 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
   private def intPattern(value: Int): FlatPattern = FlatPattern.Lit(IntLit(BigInt(value)))
 
   // Every matcher function of a machine is the entry point of a `Compiler`: it takes the value to match and
-  // returns the match of its pattern, whose representation `result` depends on the result mode of the compiler.
-  private def callMatcher(matcher: LocalVarSymbol, argument: Term, label: Str, result: ErasedValueType): Term =
-    call(matcher.safeRef, tup(fld(argument)), label, matcherSignature(S(result)))
+  // returns the match of its pattern, whose representation depends on the result mode of the compiler.
+  private def callMatcher(matcher: LocalVarSymbol, argument: Term, label: Str): Term =
+    app(matcher.safeRef, tup(fld(argument)), label)
 
   private def refEq(left: Term, right: Term): Term =
     app(State.builtinOpsMap("===").safeRef, tup(fld(left), fld(right)), "reference equality")
@@ -739,7 +739,7 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
         val resultSym = TempSymbol(N, initErasedType = N, s"step$index$$Result")
         val outputSym = TempSymbol(N, initErasedType = N, "stepOutput")
         Branch(phaseSymbol.safeRef, intPattern(index),
-          Split.Let(resultSym, callMatcher(stepMatcher, focusSymbol.safeRef, "step result", ErasedType.MatchResult),
+          Split.Let(resultSym, callMatcher(stepMatcher, focusSymbol.safeRef, "step result"),
             Branch(resultSym.safeRef, matchSuccessPattern(S(outputSym :: Nil)),
               perform(
                 setStmt(focusSymbol, outputSym.safeRef),
@@ -756,7 +756,7 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
         case (((_, _, postMatcherOpt), index), rest) =>
           val success = postMatcherOpt match
             case S((postMatcher, _)) =>
-              callMatcher(postMatcher, focusSymbol.safeRef, "post-processed result", ErasedType.MatchResult)
+              callMatcher(postMatcher, focusSymbol.safeRef, "post-processed result")
             case N => makeMatchSuccess(focusSymbol.safeRef)
           Branch(failPhaseSymbol.safeRef, intPattern(index), Split.Else(success)) ~: rest)
 
@@ -849,14 +849,14 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
         case Nil => success
         case (index, side) :: rest =>
           val okSymbol = TempSymbol(N, initErasedType = N, "sideOk")
-          Split.Let(okSymbol, callMatcher(sideMatchers(side), child(index), "side condition", ErasedType.Bool),
+          Split.Let(okSymbol, callMatcher(sideMatchers(side), child(index), "side condition"),
             Branch(okSymbol.safeRef, sideChecks(rest, child, success, failure)) ~: failure())
 
     /** Call the redex matcher on `scrutinee` and branch on its result. */
     def matchRedex(scrutinee: Term, onSuccess: TempSymbol => Split, onFailure: Split): Split =
       val resultSym = TempSymbol(N, initErasedType = N, "redexResult")
       val outputSym = TempSymbol(N, initErasedType = N, "contractum")
-      Split.Let(resultSym, callMatcher(redexMatcher, scrutinee, "redex match", ErasedType.MatchResult),
+      Split.Let(resultSym, callMatcher(redexMatcher, scrutinee, "redex match"),
         Branch(resultSym.safeRef, matchSuccessPattern(S(outputSym :: Nil)),
           onSuccess(outputSym)) ~: onFailure)
 
@@ -988,7 +988,7 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
     // alternatives process the original scrutinee.
     val success = postMatcherOpt match
       case S((postMatcher, _)) =>
-        callMatcher(postMatcher, resultSymbol.safeRef, "post-processed result", ErasedType.MatchResult)
+        callMatcher(postMatcher, resultSymbol.safeRef, "post-processed result")
       case N => makeMatchSuccess(resultSymbol.safeRef)
     val result = Term.SynthIf(
       if requireProgress then

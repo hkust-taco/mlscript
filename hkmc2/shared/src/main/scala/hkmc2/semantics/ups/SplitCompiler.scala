@@ -845,9 +845,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           val params = parameters.map:
             case (_, parameterSymbol) =>
               Param.simple(parameterSymbol)
-          val lambdaSymbol = new TempSymbol(N, initErasedType = N, "transform")
           val lambdaParams = PlainParamList(params)(N)
           val lambdaResult = summon[codegen.Erasure].transformResultType(transform)
+          val lambdaSymbol = closureSymbol("transform", generatedSignature(lambdaParams, lambdaResult))
           // Next, we need to elaborate the pattern into a split. Note that
           // `makeMatchSplit` returns a function that takes a split as the
           // consequence. `makeMatchSplit` also takes a list of symbols so that
@@ -864,8 +864,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
               // term can only access the matched values by bindings.
               (_output, bindings) =>
                 val arguments = symbols.iterator.map(bindings).map(_() |> fld).toSeq
-                val resultTerm = call(lambdaSymbol.safeRef, tup(arguments*), "the transform's result",
-                  generatedSignature(lambdaParams, lambdaResult))
+                val resultTerm = app(lambdaSymbol.safeRef, tup(arguments*), "the transform's result")
                 val resultSymbol = TempSymbol(N, initErasedType = N, "transformResult")
                 Split.Let(resultSymbol, resultTerm, makeConsequent(resultSymbol.toScrut, SeqMap.empty)),
               alternative))
@@ -1136,9 +1135,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val params = parameters.map:
           case (_, parameterSymbol) =>
             Param.simple(parameterSymbol)
-        val lambdaSymbol = new TempSymbol(N, initErasedType = N, "transform")
         val lambdaParams = PlainParamList(params)(N)
         val lambdaResult = summon[codegen.Erasure].transformResultType(transform)
+        val lambdaSymbol = closureSymbol("transform", generatedSignature(lambdaParams, lambdaResult))
         (makeConsequent, alternative) => Split.Let(
           sym = lambdaSymbol,
           term = Term.erasedLambda(lambdaParams, transform, lambdaResult),
@@ -1147,8 +1146,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             // term can only access the matched values by bindings.
             (_output, remains, bindings) =>
               val arguments = symbols.iterator.map(bindings).map(_() |> fld).toSeq
-              val resultTerm = call(lambdaSymbol.safeRef, tup(arguments*), "the transform's result",
-                generatedSignature(lambdaParams, lambdaResult))
+              val resultTerm = app(lambdaSymbol.safeRef, tup(arguments*), "the transform's result")
               val resultSymbol = TempSymbol(N, initErasedType = N, "transformResult")
               Split.Let(resultSymbol, resultTerm, makeConsequent(resultSymbol.toScrut, remains, SeqMap.empty)),
             alternative))
@@ -1224,12 +1222,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       outputPattern: Opt[SP],
       outputNeeded: Bool
   ): MakeSplit = (makeConsequent, alternative) =>
-    val matcherSymbol = TempSymbol(N, initErasedType = N, "fixedPointMatcher")
     val matcherBody = Term.Blk(
       machine.prelude :+ Term.SynthWhile(machine.loop), machine.result)
     // Every exit of a machine returns a match result (see `FixedPointCompiler`).
-    val callTerm = call(matcherSymbol.safeRef, tup(fld(scrutinee())), "fixed-point match result",
-      generatedSignature(machine.params, S(ErasedType.MatchResult)))
+    val matcherSymbol = closureSymbol("fixedPointMatcher", generatedSignature(machine.params, S(ErasedType.MatchResult)))
+    val callTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "fixed-point match result")
     Split.Let(matcherSymbol, Term.erasedLambda(machine.params, matcherBody, S(ErasedType.MatchResult)),
       tempLet("fixedPointResult", callTerm): resultSymbol =>
         val outputSymbol = TempSymbol(N, initErasedType = N, "output").toScrut
@@ -1276,15 +1273,13 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     val innermostSplit = resultMode match
       case ResultMode.MatchOnly =>
         val resultSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "matchSuccess")
-        val resultTerm = call(matcherSymbol.safeRef, tup(fld(scrutinee())), "result of matcher function",
-          matcherSignature(S(ErasedType.Bool)))
+        val resultTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "result of matcher function")
         Split.Let(resultSymbol, resultTerm,
           Branch(resultSymbol.safeRef, makeConsequent(scrutinee, SeqMap.empty)) ~: alternative)
       case ResultMode.Full =>
         // 1. Bind the call result to a variable.
         val recordSymbol = TempSymbol(N, initErasedType = N, "matchRecord")
-        val recordTerm = call(matcherSymbol.safeRef, tup(fld(scrutinee())), "result of matcher function",
-          matcherSignature(S(ErasedType.MatchResult)))
+        val recordTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "result of matcher function")
         val f1 = Split.Let(recordSymbol, recordTerm, _)
         // 2. Check if the direct result is a `MatchSuccess` and bind the output.
         val outputSymbol = TempSymbol(N, initErasedType = N, "patternOutput")
@@ -1393,10 +1388,10 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       scrut: VarSymbol,
       topmost: Split
   ): Ls[Statement] =
-    val fieldSymbol = TempSymbol(N, initErasedType = N, name)
-    val decl = LetDecl(fieldSymbol, Nil)(N)
     val param = Param.simple(scrut)
     val paramList = PlainParamList(param :: Nil)(N)
+    val fieldSymbol = closureSymbol(name, generatedSignature(paramList, S(ErasedType.MatchResult)))
+    val decl = LetDecl(fieldSymbol, Nil)(N)
     val lambda = Term.erasedLambda(paramList, Term.SynthIf(topmost), S(ErasedType.MatchResult))
     val defineVar = DefineVar(fieldSymbol, lambda)(N)
     val field = RcdField(str(name), fieldSymbol.safeRef)

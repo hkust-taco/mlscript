@@ -5,8 +5,8 @@
 
 // The pattern compilers synthesize their calls after erasure has run. A call of a method of a pattern
 // definition selects the method by its symbol and takes the signature that erasure assigned to it. The
-// compilers supply the signatures of the other calls: each callee is a function that they generate, or a
-// method of a pattern object of unknown definition.
+// symbols of generated matchers and transforms carry their closure types. Calls on a pattern parameter
+// use the signature of the pattern protocol.
 
 data class Pair[A, B](first: A, second: B)
 
@@ -18,7 +18,7 @@ pattern SumPair = Pair(a, b) => a + b
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define SumPair⁰ as pattern SumPair¹ {
 //│   method unapply⁰ = fun unapply¹(input: Unknown): MatchResult⁰ {
-//│     let transform: ?, arg$Pair$0$: Unknown, arg$Pair$1$: Unknown, transformResult: ?, lambda;
+//│     let transform: ((Unknown, Unknown) => Unknown), arg$Pair$0$: Unknown, arg$Pair$1$: Unknown, transformResult: ?, lambda;
 //│     @private
 //│     define lambda as fun lambda⁰(a: Unknown, b: Unknown): Unknown {
 //│       return +⁰‹(?, ?) => ?›(a, b)
@@ -28,7 +28,7 @@ pattern SumPair = Pair(a, b) => a + b
 //│       Pair⁰ =>
 //│         set arg$Pair$0$ = input.first⁰;
 //│         set arg$Pair$1$ = input.second⁰;
-//│         set transformResult = (transform as! ((Unknown, Unknown) => Unknown))‹(Unknown, Unknown) => Unknown›(arg$Pair$0$, arg$Pair$1$);
+//│         set transformResult = transform‹(Unknown, Unknown) => Unknown›(arg$Pair$0$, arg$Pair$1$);
 //│         return new runtime⁰.MatchSuccess⁰(transformResult, null)
 //│       else
 //│         return new runtime⁰.MatchFailure⁰(null)
