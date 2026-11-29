@@ -177,9 +177,6 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
             blockCtor("ValueMemberRef", Ls(sym), "var")(k)
         case l: Value.Lit =>
           blockCtor("ValueLit", Ls(l), "lit")(k)
-        case FunctionObjectEntry(receiver) =>
-          // The reflected Block library represents a method invocation as a call of a named selection.
-          transformPath(receiver.selSN(FunctionObjectEntry.methodName))(k)
         case s @ Select(p, Tree.Ident(name)) =>
           transformPath(p): x =>
             val sym = s.symbol.map(transformSymbol(_, S(s)))

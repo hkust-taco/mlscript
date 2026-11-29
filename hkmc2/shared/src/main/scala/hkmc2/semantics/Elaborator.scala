@@ -320,6 +320,7 @@ object Elaborator:
       val Str = assumeBuiltinCls("Str")
       val BigInt = assumeBuiltinCls("BigInt")
       val Function = assumeBuiltinCls("Function")
+      lazy val functionObjectCall = new FunctionObjectCallSymbol(Function)(using Function.getState)
       lazy val Promise = assumeBuiltinCls("Promise")
       lazy val Iterator = assumeBuiltinAls("Iterator")
       lazy val Indexable = assumeBuiltinAls("Indexable")

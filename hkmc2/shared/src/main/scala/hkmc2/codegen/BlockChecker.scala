@@ -69,7 +69,7 @@ class BlockChecker()(using DebugPrinter, State, Raise, Ctx) extends BlockTravers
     case _ => super.applyResult(r)
 
   override def applyPath(p: Path): Unit =
-    assert(!p.isInstanceOf[FunctionObjectEntry], "A function-object entry must be called with its receiver")
+    assert(!p.targetSymbol.exists(_.isInstanceOf[FunctionObjectCallSymbol]), "A function-object entry must be called with its receiver")
     assert(!Call.publishedSignature(p).exists(_.isInstanceOf[ErasedGetterSignature]),
       "Reading a known getter requires a Call with no argument lists")
     super.applyPath(p)

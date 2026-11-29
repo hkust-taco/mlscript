@@ -30,10 +30,10 @@ fun throughEntry(g: Num -> Int): Num = invokeEntry(g)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ @inline @private
 //│ define invokeEntry⁰ as fun invokeEntry¹(f: ((Int⁰) => Num⁰)): Num⁰ {
-//│   return f.call‹(Int⁰) => Num⁰›(41)
+//│   return f.call⁰‹(Int⁰) => Num⁰›(41)
 //│ };
 //│ define throughEntry⁰ as fun throughEntry¹(g: ((Num⁰) => Int⁰)): Num⁰ {
-//│   return g.call‹(Num⁰) => Int⁰›(41)
+//│   return g.call⁰‹(Num⁰) => Int⁰›(41)
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -62,8 +62,8 @@ choose(new Choose)
 //│     set Function$⁰.this.c⁰ = c;
 //│     end
 //│   }
-//│   method call⁰ = fun call²(n: Int⁰, ...args: Array⁰): Int⁰ {
-//│     return Function$⁰.this.c⁰.call¹‹(Int⁰, Unknown) => Int⁰›(n, ...args)
+//│   method call¹ = fun call³(n: Int⁰, ...args: Array⁰): Int⁰ {
+//│     return Function$⁰.this.c⁰.call²‹(Int⁰, Unknown) => Int⁰›(n, ...args)
 //│   }
 //│ };
 //│ @private
@@ -71,13 +71,13 @@ choose(new Choose)
 //│   let f: ((Int⁰, Unknown) => Int⁰), tmp1: Int⁰, tmp2: Int⁰, tmp3: ((Int⁰, Unknown) => Int⁰);
 //│   set tmp3 = new Function$⁰(c);
 //│   set f = tmp3;
-//│   set tmp1 = f.call‹(Int⁰, Unknown) => Int⁰›(7);
-//│   set tmp2 = f.call‹(Int⁰, Unknown) => Int⁰›(0, 42);
+//│   set tmp1 = f.call⁰‹(Int⁰, Unknown) => Int⁰›(7);
+//│   set tmp2 = f.call⁰‹(Int⁰, Unknown) => Int⁰›(0, 42);
 //│   return [tmp1, tmp2]
 //│ };
 //│ @private
 //│ define Choose¹ as class Choose⁰ {
-//│   method call³ = fun call¹(n: Int⁰, extra?: Unknown): Int⁰ {
+//│   method call⁴ = fun call²(n: Int⁰, extra?: Unknown): Int⁰ {
 //│     match extra
 //│       null =>
 //│         return n

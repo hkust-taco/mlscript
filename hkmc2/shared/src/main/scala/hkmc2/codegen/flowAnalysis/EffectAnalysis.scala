@@ -31,7 +31,6 @@ object EffectAnalysis:
     def showPath(path: Path): Str = path match
       case Value.SimpleRef(sym) => symbolPrinter.printSymbol(sym)
       case Value.MemberRef(_, disamb) => symbolPrinter.printSymbol(disamb)
-      case _: FunctionObjectEntry => FunctionObjectEntry.methodName
       case Select(_, name) => name.name
       case _ => "<dynamic>"
     

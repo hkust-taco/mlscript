@@ -762,8 +762,8 @@ addThree(10)(12)(20)
 //│   return tmp
 //│ };
 //│ set callPrefix = addThree¹‹(Int⁰) => ((Int⁰) => ((Int⁰) => Int⁰))›(10);
-//│ set callPrefix1 = callPrefix.call‹(Int⁰) => ((Int⁰) => Int⁰)›(12);
-//│ return callPrefix1.call‹(Int⁰) => Int⁰›(20)
+//│ set callPrefix1 = callPrefix.call⁴‹(Int⁰) => ((Int⁰) => Int⁰)›(12);
+//│ return callPrefix1.call⁴‹(Int⁰) => Int⁰›(20)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
 
@@ -788,7 +788,7 @@ viaFunctionObjects()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let Function$;
 //│ define Function$ as class Function$² extends globalThis⁰.Function⁰ {
-//│   method call⁴ = fun call⁵(a: Int⁰): ((Int⁰) => ((Int⁰) => Int⁰)) {
+//│   method call⁵ = fun call⁶(a: Int⁰): ((Int⁰) => ((Int⁰) => Int⁰)) {
 //│     return addThree¹‹(Int⁰) => ((Int⁰) => ((Int⁰) => Int⁰))›(a)
 //│   }
 //│ };
@@ -796,9 +796,9 @@ viaFunctionObjects()
 //│   let add: ((Int⁰) => (Int⁰) => (Int⁰) => Int⁰), addTen: ((Int⁰) => (Int⁰) => Int⁰), callPrefix: ((Int⁰) => Int⁰), tmp: ((Int⁰) => ((Int⁰) => ((Int⁰) => Int⁰)));
 //│   set tmp = new Function$²();
 //│   set add = tmp;
-//│   set addTen = add.call‹(Int⁰) => ((Int⁰) => (Int⁰) => Int⁰)›(10);
-//│   set callPrefix = addTen.call‹(Int⁰) => ((Int⁰) => Int⁰)›(12);
-//│   return callPrefix.call‹(Int⁰) => Int⁰›(20)
+//│   set addTen = add.call⁴‹(Int⁰) => ((Int⁰) => (Int⁰) => Int⁰)›(10);
+//│   set callPrefix = addTen.call⁴‹(Int⁰) => ((Int⁰) => Int⁰)›(12);
+//│   return callPrefix.call⁴‹(Int⁰) => Int⁰›(20)
 //│ };
 //│ return viaFunctionObjects¹‹() => Int⁰›()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

@@ -242,8 +242,6 @@ class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
   def print(path: Path)(using Scope): Document = path match
     case sel @ SuperSelect(qual, base, key) =>
       doc"super[${print(base)}](${print(qual)}).[${print(key)}]"
-    case FunctionObjectEntry(receiver) =>
-      doc"${print(receiver)}.${FunctionObjectEntry.methodName}"
     case sel @ Select(qual, name) =>
       val docQual = print(qual)
       doc"${docQual}.${showRefSymbol(name.name, sel.symbol)}"

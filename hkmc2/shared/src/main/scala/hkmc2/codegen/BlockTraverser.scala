@@ -74,7 +74,6 @@ class BlockTraverser:
       applyPath(qual); applyPath(base); applyPath(key); p.symbol.traverse
     case DynSelect(qual, fld, kind) =>
       applyPath(qual); applyPath(fld); applyDynSelectKind(kind)
-    case FunctionObjectEntry(receiver) => applyPath(receiver)
     case p @ Select(qual, name) =>
       applyPath(qual); p.symbol.foreach(_.traverse)
     case CastPath(value, _, _) => applyPath(value)

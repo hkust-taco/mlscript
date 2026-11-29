@@ -55,7 +55,7 @@ class FirstClassFunctionTransformer
     val signature = ErasedFuncSignature.Signature(ErasedParamList.of(params) :: Nil, ErasedResult.Direct(resultType))
     val clsSym = new FunctionClassSymbol(ErasedClosureType(signature))
     val defSym = new BlockMemberSymbol(clsSym.nme, Nil, false)
-    val callSym = new BlockMemberSymbol(FunctionObjectEntry.methodName, Nil, true)
+    val callSym = new BlockMemberSymbol(ctx.builtins.functionObjectCall.nme, Nil, true)
     val callDef = FunDefn.withFreshSymbol(Some(clsSym), callSym, forwarding.params :: Nil, resultType,
       Return(forwarded))(N, annotations = Nil)
     ClsLikeDefn(None, clsSym, defSym, None, syntax.Cls, None, Nil,
@@ -222,7 +222,7 @@ object FirstClassFunctionTransformer:
     * that the previous call returned.
     */
   def bindObjectCall(c: Call, obj: Path, argss: Ls[Ls[Arg]])(k: Result => Block)(using State, Elaborator.Ctx): Block =
-    applyCurried(c, FunctionObjectEntry(obj)(c.toLoc), argss)(k)
+    applyCurried(c, obj.sel(ctx.builtins.functionObjectCall).withLoc(c.toLoc), argss)(k)
   
   /** Applies `argss` to `fun`, a definition converted to function objects, whose entry accepts a single
     * parameter list. Each application returns the closure whose signature types the following `call` method.
@@ -234,6 +234,5 @@ object FirstClassFunctionTransformer:
       case args :: rest =>
         val prefix = Call(fun, args :: Nil)(c.metadata.copy(annotations = Nil), c.toLoc)
         val tmp = TempSymbol(N, initErasedType = prefix.erasedType, "callPrefix")
-        val next = FunctionObjectEntry(tmp.asSimpleRef)(c.toLoc)
-        Scoped(Set.single(tmp), Assign(tmp, prefix, applyCurried(c, next, rest)(k)))
+        Scoped(Set.single(tmp), Assign(tmp, prefix, bindObjectCall(c, tmp.asSimpleRef, rest)(k)))
       case Nil => lastWords("A curried application needs an argument list")

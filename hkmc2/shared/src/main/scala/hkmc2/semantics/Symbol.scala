@@ -501,6 +501,10 @@ class TermSymbol(val k: TermDefKind, val owner: Opt[InnerSymbol], val id: Tree.I
   def irErasure: Opt[ErasedValueType | ErasedCallableSignature] = irFunDefn match
     case S(fun) => S(fun.signature.erasure)
     case N => assigned
+  /** The erasure of an IR path that refers to this member. Structural methods can specialize their calling
+    * convention to the erased type of the receiver at the point of selection. */
+  def irErasureAt(reference: codegen.Path)(using Elaborator.Ctx, State): Opt[ErasedValueType | ErasedCallableSignature] =
+    irErasure
   final def initializeErasure(value: Opt[ErasedValueType | ErasedCallableSignature]): Unit =
     assert(ownsErasureSlot, s"'$nme' does not own an erasure slot")
     assert(assignedErasure == null, "Erasure initialized more than once")
@@ -538,12 +542,6 @@ class TermSymbol(val k: TermDefKind, val owner: Opt[InnerSymbol], val id: Tree.I
   def erasedType: Opt[ErasedValueType] = TermSymbol.referenceType(irErasure)
   def sourceErasedType(using codegen.Erasure): Opt[ErasedValueType] = TermSymbol.referenceType(sourceErasure)
 
-  /** The erased type of a bare IR path referring to this term. A getter path only identifies the callee
-    * of a read, so its enclosing nullary `Call` supplies the value type.
-    */
-  def bareReferenceType: Opt[ErasedValueType] =
-    TermSymbol.referenceType(irErasure.filterNot(_.isInstanceOf[ErasedGetterSignature]))
-  
   /** The erased signature of a `fun` definition with parameter lists in the current IR, or `N` if it has none. */
   def erasedSignature: Opt[ErasedFuncSignature] = TermSymbol.funcSignature(irErasure)
   
@@ -565,6 +563,12 @@ object TermSymbol:
   def fromFunBms(b: BlockMemberSymbol, owner: Opt[InnerSymbol], erasedSignature: Opt[ErasedFuncSignature])(using State) =
     TermSymbol(syntax.Fun, owner, Tree.Ident(b.nme), erasedSignature)
   
+  /** The value type of a bare IR reference to a term with the given erasure. A getter path only identifies the callee
+    * of a read, so its enclosing nullary `Call` supplies the value type.
+    */
+  def bareReferenceType(erasure: Opt[ErasedValueType | ErasedCallableSignature]): Opt[ErasedValueType] =
+    referenceType(erasure.filterNot(_.isInstanceOf[ErasedGetterSignature]))
+
   private def referenceType(erasure: Opt[ErasedValueType | ErasedCallableSignature]): Opt[ErasedValueType] =
     erasure match
     case S(sig: ErasedFuncSignature) => S(ErasedClosureType(sig))
@@ -871,6 +875,16 @@ class ClassSymbol(val tree: Tree.TypeDef, val id: Tree.Ident)(using State)
   * including the optional slots that the forwarding method receives in its rest array. */
 final class FunctionClassSymbol(override val instanceType: ErasedClosureType)(using State)
     extends ClassSymbol(Tree.DummyTypeDef(syntax.Cls), Tree.Ident("Function$"))
+
+/** The method shared by converted function objects. A call through a parameter or a field can know
+  * the receiver's closure signature even when its concrete wrapper class is unknown. The method takes
+  * the first application of that signature, or the variadic reference convention for an untyped receiver. */
+final class FunctionObjectCallSymbol(functionClass: ClassSymbol)(using State)
+    extends TermSymbol(syntax.Fun, S(functionClass), Tree.Ident("call"), S(ErasedFuncSignature.dynamic(1))):
+  override def irErasureAt(reference: codegen.Path)(using Elaborator.Ctx, State): Opt[ErasedValueType | ErasedCallableSignature] =
+    reference match
+      case sel: codegen.Select => sel.qual.closureSignature.map(_.firstApplication).orElse(irErasure)
+      case _ => lastWords("A function object's call method requires a receiver")
 
 class ModuleOrObjectSymbol(val tree: Tree.TypeDef, val id: Tree.Ident)(using State)
     extends MemberSymbol

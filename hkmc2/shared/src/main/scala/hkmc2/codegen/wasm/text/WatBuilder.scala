@@ -2012,10 +2012,10 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
               )
       end match
 
-    case entry: FunctionObjectEntry =>
-      errExpr(Ls(msg"Calling a converted function object is not supported by the WebAssembly backend" -> entry.toLoc))
     case sel @ Select(qual, id) =>
       sel.symbol match
+        case S(_: FunctionObjectCallSymbol) =>
+          errExpr(Ls(msg"Calling a converted function object is not supported by the WebAssembly backend" -> sel.toLoc))
         case S(selObj: ModuleOrObjectSymbol) =>
           singletonInfoFor(selObj) match
             case S(info) => singletonGlobalGet(info)
