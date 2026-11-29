@@ -243,7 +243,7 @@ private fun read(d: Data) = d.value is null
 //│ deforest > >>> fusing >>>
 //│ deforest > Data⁰(null) ->
 //│ deforest > 	select: value
-//│ deforest > Data⁰(()) ->
+//│ deforest > Data⁰(optionalArg⁰) ->
 //│ deforest > 	select: value
 //│ deforest > () ->
 //│ deforest > 	match: scrut⁰

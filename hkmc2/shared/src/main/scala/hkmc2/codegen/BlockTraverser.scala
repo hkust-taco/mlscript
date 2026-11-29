@@ -85,7 +85,7 @@ class BlockTraverser:
       bms.traverse
       disamb.traverse
     case Value.This(sym) => sym.traverse
-    case _: Value.UnitVal | _: Value.Lit => ()
+    case Value.Lit(lit) => ()
   
   def applyDynSelectKind(kind: DynSelectKind): Unit = kind match
     case DynSelectKind.Member(sym) => sym.traverse

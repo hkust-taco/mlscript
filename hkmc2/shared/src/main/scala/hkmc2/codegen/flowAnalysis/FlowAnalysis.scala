@@ -207,11 +207,10 @@ object MemberRefTo:
 
 object CtorProducer:
   /** Extracts result forms that produce a concrete `Ctor` flow strategy. */
-  def unapply(r: Result): Opt[(ctorCls: CtorCls, args: Ls[Arg], selectedFrom: Opt[Path])] =
+  def unapply(r: Result)(using Elaborator.State): Opt[(ctorCls: CtorCls, args: Ls[Arg], selectedFrom: Opt[Path])] =
     r match
     case Instantiate(_, MemberRefTo(cls: ClassSymbol, qual), argss) => S(cls, argss.flatten, qual)
     case Call(MemberRefTo(cls: ClassCtorSymbol, qual), argss) => S(cls.associatedCls, argss.flatten, qual)
-    case Value.UnitVal(cls) => S(cls, Nil, N)
     case MemberRefTo(ctor: ModuleOrObjectSymbol, qual) => S(ctor, Nil, qual)
     case Tuple(_, args) => S(args.size, args, N)
     case _ => N
@@ -732,7 +731,7 @@ class FlowPreAnalyzer(val pgrm: Program)(using
     case v@Value.SimpleRef(l) => applyValueSimpleRef(v, recordAffinity = true)
     case v@Value.MemberRef(_, _) => applyValueMemberRef(v, recordAffinity = true)
     case Value.This(sym) => ()
-    case _: Value.UnitVal | _: Value.Lit => ()
+    case Value.Lit(lit) => ()
   
   override def applyFunDefn(fun: FunDefn): Unit =
     ctxTracker.inFun(fun):
@@ -1473,7 +1472,7 @@ class FlowConstraintsCollector(
         val argsStrat = args.map:
           case Arg(_, a) => processResult(a)
         ctor match
-        case cls: ClassSymbol if !c.isInstanceOf[Path] =>
+        case cls: ClassSymbol =>
           TrackableFieldSelect.constructorFields(cls) match
           // A zip on mismatched lengths can leave a live constructor argument unconstrained.
           // TODO: flag unexpected arity mismatches with softTODO, allowing for omitted optional arguments.
@@ -1486,8 +1485,7 @@ class FlowConstraintsCollector(
             // constrain all arguments with UnknownCons and give this CtorProducer UnknownProd.
             for a <- argsStrat do cc.constrain(a, UnknownCons)
             UnknownProd
-        // A singleton path supplies an existing instance. There are no constructor arguments to track.
-        case _: ClassLikeSymbol => registerCtor(new Ctor(c.uid, instId)(ctor, Nil))
+        case _: ModuleOrObjectSymbol => registerCtor(new Ctor(c.uid, instId)(ctor, Nil))
         case tupSize: Int =>
           registerCtor(new Ctor(c.uid, instId)(tupSize, (0 until tupSize).zip(argsStrat).toList))
       case c@CtorProducer(_, args, selectedFrom) =>
@@ -1575,8 +1573,7 @@ class FlowConstraintsCollector(
             constrainEffect(UnsafeEta)
         generatedVars(sym)
       case Value.This(_) => UnknownProd
-      case _: Value.UnitVal => lastWords("unit literals should be handled by CtorProducer")
-      case _: Value.Lit => UnknownProd
+      case Value.Lit(lit) => UnknownProd
 
   analyze()
   collect()

@@ -328,8 +328,7 @@ object Elaborator:
       val Error = assumeBuiltinCls("Error")
       val Bool = assumeBuiltinCls("Bool")
       val Object = assumeBuiltinCls("Object")
-      // Copies of the prelude context share the state that owns its declarations.
-      lazy val Unit: ClassSymbol = Object.getState.unitClass
+      lazy val Unit = assumeBuiltinObj("()")
       val Array = assumeBuiltinCls("Array")
       val TypedArray = assumeBuiltinCls("TypedArray")
       lazy val Symbol = assumeBuiltinCls("Symbol")
@@ -762,12 +761,6 @@ object Elaborator:
     /** Root worksheet states have no fixed compilation-unit configuration. */
     def compilationUnitConfig: Opt[Config] =
       _compilationUnit.map(_.config)
-    /** The nominal type of `()`, shared by every unit compiled against this prelude. Only the
-      * state that owns the prelude's Object declaration allocates it. The backend supplies its
-      * concrete representation, so the IR has no class definition or parent chain to inspect.
-      */
-    private[Elaborator] lazy val unitClass: ClassSymbol =
-      ClassSymbol(DummyTypeDef(Cls), Ident("()"))
     val globalThisSymbol = TopLevelSymbol("globalThis")
     private var cachedRuntimeSymbols: Opt[RuntimeSymbols] = N
     def initRuntimeSymbolsFromBlock(blk: Term.Blk): Unit =

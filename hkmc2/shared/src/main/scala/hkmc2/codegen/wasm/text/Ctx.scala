@@ -777,7 +777,7 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   private val cachedMemoryImport = MutMap.empty[(Str, Str), SymIdx]
   private val cachedFunctionImports = MutMap.empty[(Str, Str), FuncIdx]
 
-  private val singletons = MutMap.empty[BaseTypeSymbol, () => Ctx.SingletonInfo]
+  private val singletons = MutMap.empty[ModuleOrObjectSymbol, () => Ctx.SingletonInfo]
   private val virtualTables = MutMap.empty[BaseTypeSymbol, () => Ctx.VirtualTable]
   private def imports: Seq[Import[?]] =
     val importedFuncs = funcs.collect:
@@ -1030,19 +1030,18 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   /** Returns all globals in this context. */
   def getGlobals: Seq[ScopedSymbol] = namedGlobals.keys.toSeq
 
-  /** Whether this type already has singleton storage in the module. */
-  def containsSingleton(sym: BaseTypeSymbol): Bool = singletons.contains(sym)
+  /** Checks whether singleton metadata has been registered for object symbol `sym`. */
+  def containsSingleton(sym: ModuleOrObjectSymbol): Bool = singletons.contains(sym)
 
-  /** Returns the global holding this receiver's unique instance, if it has one. */
+  /** Returns singleton metadata for `sym` when it denotes a registered singleton object. */
   def getSingletonInfo(sym: InnerSymbol): Opt[Ctx.SingletonInfo] = sym match
-    case cls: BaseTypeSymbol => singletons.get(cls).map(_())
+    case obj: ModuleOrObjectSymbol => singletons.get(obj).map(_())
     case _ => N
 
-  /** Registers the singleton global of a source object or the builtin unit class.
+  /** Registers singleton metadata for object symbol `sym`.
     * Delay resolving imported storage and its types until the singleton is actually used.
     */
-  def registerSingleton(sym: BaseTypeSymbol, info: => Ctx.SingletonInfo): Unit =
-    assert(sym.isInstanceOf[ModuleOrObjectSymbol] || (sym is elabCtx.builtins.Unit))
+  def registerSingleton(sym: ModuleOrObjectSymbol, info: => Ctx.SingletonInfo): Unit =
     lazy val cached = info
     singletons(sym) = () => cached
 

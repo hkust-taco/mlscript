@@ -35,7 +35,7 @@ private fun consume(x) = x.Optional#value is null
 //│ deforest > >>> fusing >>>
 //│ deforest > Optional⁰(null) ->
 //│ deforest > 	select: value
-//│ deforest > Optional⁰(()) ->
+//│ deforest > Optional⁰(optionalArg⁰) ->
 //│ deforest > 	select: value
 //│ deforest > () ->
 //│ deforest > 	match: scrut⁰

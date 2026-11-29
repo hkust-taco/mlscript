@@ -69,7 +69,7 @@ export default undefined;
 
   /** The runtime module, which every Wasm module imports, or `None` if its source has errors or building it reports one.
     *
-    * The runtime exports one unit singleton under the prelude's synthetic class symbol. All linked files
+    * The runtime exports one unit singleton under the prelude object's symbol. All linked files
     * share that prelude and import the same global. Memoizing the module on the runtime artifact lets
     * concurrent importers reuse its interface and invalidates it when the runtime or its dependencies change.
     */

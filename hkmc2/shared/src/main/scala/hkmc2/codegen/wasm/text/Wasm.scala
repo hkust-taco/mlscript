@@ -56,7 +56,7 @@ extension (doc: Document)
     doc.optionUnless(_.isEmpty).fold(doc): doc =>
       doc"$prefix$doc$postfix"
 
-/** Base name for WAT identifiers and exports. The shared unit class is spelled `()` in source and `Unit` in Wasm. */
+/** Base name for WAT identifiers and exports. The prelude unit object is spelled `()` in source and `Unit` in Wasm. */
 private[text] def wasmName(sym: WasmSymbol, wrap: Opt[Str] -> Opt[Str])(using Elaborator.Ctx): Str =
   val name = if sym is Elaborator.ctx.builtins.Unit then "Unit" else sym.nme
   wrap._1.fold("")(_ + "_") + name + wrap._2.fold("")("_" + _)

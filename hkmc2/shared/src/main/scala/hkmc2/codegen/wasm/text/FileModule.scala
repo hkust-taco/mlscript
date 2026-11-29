@@ -21,7 +21,7 @@ final case class AbiType(
 final case class AbiFunction(sym: ExternSymbol, wrap: Opt[Str] -> Opt[Str], name: Str, ty: TypeIdx, optionalParams: Set[Int])
 final case class AbiGlobal(index: GlobalIdx, sym: ScopedSymbol, wrap: Opt[Str] -> Opt[Str], name: Str, ty: GlobalType)
 /** A class or object exported with its layout, RTTI, initializer, and virtual table.
-  * For a source object or the builtin unit class, `singleton` identifies the global holding its unique instance. */
+  * Only an object has a `singleton`: the global that holds its instance and that global's type. */
 final case class AbiClass(
     sym: BaseTypeSymbol,
     rttiType: TypeIdx,

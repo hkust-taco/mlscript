@@ -197,8 +197,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   lazy val unreachableFn =
     State.runtimeSymbol.asSimpleRef.sel(State.unreachableSymbol)
   
-  def unit: Path =
-    Value.UnitVal(ctx.builtins.Unit)(N)
+  def unit: Value.MemberRef =
+    val obj = ctx.builtins.Unit
+    obj.bms.get.asMemberRef(obj)
   
   /** MIR property names may differ from source aliases. Reuse an actual matching
     * token; a renamed property has no written identifier. The selection carries its use-site location. */
@@ -1161,7 +1162,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         Assign(l, r, k0(l.asSimpleRef))
     
     trm match
-    case st.UnitVal() => k(Value.UnitVal(ctx.builtins.Unit)(trm.toLoc))
+    case st.UnitVal() => k(unit.withLocOf(trm))
     case st.Lit(lit) =>
       if lit =/= Tree.UnitLit(false) then warnStmt
       k(Value.Lit(lit)(trm.toLoc))

@@ -227,7 +227,7 @@ class BlockTransformer(subst: SymbolSubst):
     case Value.This(sym) =>
       val sym2 = sym.subst
       k(if (sym2 is sym) then v else sym2.asThis.withLocOf(v))
-    case _: Value.UnitVal | _: Value.Lit => k(v)
+    case Value.Lit(lit) => k(v)
   
   /** Substitutes the resolved member of a keyed selection, as for the symbol of a [[Select]]. */
   def applyDynSelectKind(kind: DynSelectKind): DynSelectKind = kind match

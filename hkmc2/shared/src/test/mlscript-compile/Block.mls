@@ -66,7 +66,6 @@ class Path extends Result with
     DynSelect(val qual: Path, val fld: Path, val arrayIdx: Bool) // is arrayIdx used?
     ValueSimpleRef(val l: Symbol)
     ValueMemberRef(val l: Symbol)
-    UnitVal()
     ValueLit(val lit: Literal)
     Cast(val value: Result, val target: Symbol, val check: Bool)
 
@@ -108,7 +107,7 @@ fun showSymbol(s: Symbol) = s.name.replaceAll("$", "_")
 
 fun showPath(p: Path): Str =
   if p is
-    UnitVal() then "()"
+    ValueMemberRef(ModuleSymbol(_, value)) and value === () then "()"
     Select(qual, name) then showPath(qual) + "." + showSymbol(name)
     DynSelect(qual, fld, false) then showPath(qual) + ".(" + showPath(fld) + ")"
     DynSelect(qual, fld, true) then showPath(qual) + ".[" + showPath(fld) + "]"
