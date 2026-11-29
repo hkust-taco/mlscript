@@ -536,12 +536,12 @@ class TermSymbol(val k: TermDefKind, val owner: Opt[InnerSymbol], val id: Tree.I
   /** The erased type of what a reference to this term evaluates to in the current IR (see [[irErasure]]).
     * Reading a getter produces its call result.
     *
-    * A definition with an [[erasedSignature]] evaluates to a closure the compiler builds, i.e. a first-class
-    * `Function`. The signature describes calls to the definition.
+    * A reference to a function with parameter lists has an [[ErasedClosureType]] carrying the definition's
+    * current [[erasedSignature]].
     */
   def erasedType: Opt[ErasedValueType] = TermSymbol.referenceType(irErasure)
   def sourceErasedType(using codegen.Erasure): Opt[ErasedValueType] = TermSymbol.referenceType(sourceErasure)
-
+  
   /** The erased signature of a `fun` definition with parameter lists in the current IR, or `N` if it has none. */
   def erasedSignature: Opt[ErasedFuncSignature] = TermSymbol.funcSignature(irErasure)
   

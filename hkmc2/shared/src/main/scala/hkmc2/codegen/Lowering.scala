@@ -698,8 +698,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     * a function signature. When every value that the application can call has the same signature, the call
     * takes it: that of a declared function type, or that of a function definition or lambda. The signature of
     * a curried definition has several parameter lists, and the call, which supplies one, is then a partial
-    * application. Callees with different signatures can still agree on the application of their first
-    * parameter list, whose signature the call then takes. Any other call takes a dynamic signature.
+    * application. Callees with different signatures can agree on the application of their first parameter
+    * list. If they share no signature, lowering accepts a dynamic call only when every known alternative
+    * can pass and return references for that list.
     */
   private def lowerRemainingCalls(base: Path, first: ArgumentList, remainingArgss: Ls[ArgumentList],
         annotations: Ls[Annot], loc: Opt[Loc])(k: Result => Block)(using LoweringCtx): Block =
