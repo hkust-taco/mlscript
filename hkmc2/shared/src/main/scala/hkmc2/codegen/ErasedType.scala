@@ -292,8 +292,9 @@ object ErasedType:
       case (AnyRef(_, l), AnyRef(_, r)) => CanonicalErasedValueType(rsc = S(false), lubSym(l, r))
 
   /** A common calling convention accepts inputs that either function can receive and returns a common
-    * representation of their results. When the implementations group lists differently, only the first
-    * application is shared. An incompatible layout has only the nominal function type in common.
+    * representation of their results. Lists of reference parameters can share the variadic reference
+    * convention even when their positional types disagree. When the implementations group lists differently,
+    * only the first application is shared. An incompatible layout has only the nominal function type in common.
     */
   private def joinClosures(left: ErasedFuncSignature.CanonicalSignature, right: ErasedFuncSignature.CanonicalSignature)
       (using Ctx, State): Opt[CanonicalErasedValueType] =
@@ -304,7 +305,7 @@ object ErasedType:
       else if needsCast(l, r).contains(false) then S(a)
       else if needsCast(r, l).contains(false) then S(b)
       else N
-    def joinList(a: ErasedParamList[CanonicalErasedValueType], b: ErasedParamList[CanonicalErasedValueType]) =
+    def positionalInputs(a: ErasedParamList[CanonicalErasedValueType], b: ErasedParamList[CanonicalErasedValueType]) =
       if a.params.sizeCompare(b.params) != 0 || a.rest.isDefined != b.rest.isDefined then N
       else
         val inputs = a.params.lazyZip(b.params).map(commonInput)
@@ -314,7 +315,10 @@ object ErasedType:
     val grouped = left.paramListCount == right.paramListCount
     val l = if grouped then left else left.firstApplication.canonicalize
     val r = if grouped then right else right.firstApplication.canonicalize
-    val lists = l.paramLists.lazyZip(r.paramLists).map(joinList)
+    val lists = l.paramLists.lazyZip(r.paramLists).map: (a, b) =>
+      positionalInputs(a, b).orElse:
+        val refs = ErasedParamList.variadicRefs.map(_.canonicalize)
+        Option.when(needsParamListCast(a, refs).contains(false) && needsParamListCast(b, refs).contains(false))(refs)
     val result = lub(l.ret.getOrElse(Unknown), r.ret.getOrElse(Unknown))
     Option.when(lists.forall(_.isDefined) && !result.isInstanceOf[Incompatible]):
       ErasedClosureType.CanonicalClosure(ErasedFuncSignature.CanonicalSignature(lists.flatten,
@@ -417,19 +421,25 @@ object ErasedType:
     * Extra arguments and rest elements use the general reference convention when the layouts differ.
     */
   private[codegen] def needsClosureCast(actual: ErasedFuncSignature, expected: ErasedFuncSignature)(using Ctx, State): Opt[Bool] =
-    val a = actual.paramLists.head
-    val e = expected.paramLists.head
-    def compare(from: Opt[ErasedValueType], to: Opt[ErasedValueType]): Opt[Bool] =
-      needsCast(from.getOrElse(Unknown).canonicalize, to.getOrElse(Unknown).canonicalize)
+    for
+      params <- needsParamListCast(actual.paramLists.head, expected.paramLists.head)
+      result <- needsSlotCast(actual.resultAfter(1), expected.resultAfter(1))
+    yield params || result
+
+  private def needsSlotCast(from: Opt[ErasedValueType], to: Opt[ErasedValueType])(using Ctx, State): Opt[Bool] =
+    needsCast(from.getOrElse(Unknown).canonicalize, to.getOrElse(Unknown).canonicalize)
+
+  private def needsParamListCast(a: ErasedParamList[ErasedValueType], e: ErasedParamList[ErasedValueType])
+      (using Ctx, State): Opt[Bool] =
     // A rest-only array promises no positional types. Its elements can supply every fixed reference
     // parameter directly, but cannot supply an unboxed one. Explicit positional types remain contravariant.
     val variadicRefs = e.params.isEmpty && e.rest.flatten.exists(_.canonicalize == Array.canonicalize)
-    val params = if variadicRefs then a.params.iterator.map(compare(_, N))
-      else e.params.iterator.zipAll(a.params.iterator, N, N).map(compare)
+    val params = if variadicRefs then a.params.iterator.map(needsSlotCast(_, N))
+      else e.params.iterator.zipAll(a.params.iterator, N, N).map(needsSlotCast)
     val rest = (e.rest, a.rest) match
-      case (S(from), S(to)) => compare(from, to)
+      case (S(from), S(to)) => needsSlotCast(from, to)
       case _ => S(false)
-    val checks = params ++ Iterator(rest, compare(actual.resultAfter(1), expected.resultAfter(1)))
+    val checks = params ++ Iterator.single(rest)
     val layoutCast = !variadicRefs && (a.params.sizeCompare(e.params) != 0 || a.rest.isDefined != e.rest.isDefined)
     checks.foldLeft[Opt[Bool]](S(layoutCast)):
       (combined, check) => combined.flatMap(needed => check.map(needed || _))
@@ -619,6 +629,9 @@ final case class ErasedParamList[+T <: ErasedValueType](params: Ls[Opt[T]], rest
     ErasedParamList(params.map(_.map(f)), rest.map(_.map(f)))
 
 object ErasedParamList:
+  /** The erased entry that takes any number of reference arguments. */
+  def variadicRefs: ErasedParamList[ErasedValueType] = ErasedParamList(Nil, S(S(ErasedType.Array)))
+
   /** Physical slots of a written arrow. A spread followed by trailing parameters receives every
     * argument after the required prefix in its rest array, as in a function definition.
     */
@@ -671,7 +684,7 @@ object ErasedFuncSignature:
     * state that computed it.
     */
   def dynamic(listCount: Int): Signature =
-    Signature(List.fill(listCount)(ErasedParamList(Nil, S(S(ErasedType.Array)))), ErasedResult.Direct(N))
+    Signature(List.fill(listCount)(ErasedParamList.variadicRefs), ErasedResult.Direct(N))
 
 
 /** The erased signature of a definition with parameter lists.

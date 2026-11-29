@@ -564,7 +564,7 @@ fun curriedOrDeclared(c: Bool, f: Int -> Int -> Int) =
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// Callees that disagree share the dynamic signature when all their slots hold references.
+// The shared signature takes the narrower input and returns the wider result.
 :sir
 :siret
 fun eitherCallee(c: Bool, f: Int -> Int, g: Num -> Num) =
@@ -603,7 +603,7 @@ fun callEitherPrefix(c: Bool, value: Int32): Int32 =
 //│   return y
 //│ };
 //│ define callEitherPrefix⁰ as fun callEitherPrefix¹(c: Bool⁰, value: Int32): Int32 {
-//│   let f: Function⁰, tmp: Function⁰, callPrefix: ?;
+//│   let f: ((...Array⁰) => (Int32) => Int32), tmp: ((...Array⁰) => (Int32) => Int32), callPrefix: ((Int32) => Int32);
 //│   match c
 //│     true =>
 //│       set tmp = intFirst¹;
@@ -612,8 +612,8 @@ fun callEitherPrefix(c: Bool, value: Int32): Int32 =
 //│       set tmp = strFirst¹;
 //│       end
 //│   set f = tmp;
-//│   set callPrefix = f‹(...Array⁰) => ?›(undefined);
-//│   return (callPrefix as! ((Int32) => Int32))‹(Int32) => Int32›(value)
+//│   set callPrefix = f‹(...Array⁰) => (Int32) => Int32›(undefined);
+//│   return callPrefix‹(Int32) => Int32›(value)
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -626,6 +626,16 @@ fun unboxedOrBoxed(c: Bool, f: Int32 -> Int, x: Int32) =
 //│ ╔══[COMPILATION ERROR] Cannot determine a common calling convention for the possible function types at this call
 //│ ║  l.+3: 	  h(x)
 //│ ╙──      	   ^^^
+
+// Both functions accept reference arguments, but their results have incompatible representations.
+:ge
+fun mixedResults(c: Bool, f: Int -> Int32, g: Str -> Int): Int =
+  let h = if c then f else g
+  h(unsafe.undefined)
+  0
+//│ ╔══[COMPILATION ERROR] Cannot determine a common calling convention for the possible function types at this call
+//│ ║  l.+3: 	  h(unsafe.undefined)
+//│ ╙──      	   ^^^^^^^^^^^^^^^^^^
 
 // A declared member without a parameter list is a getter. Applying the function that it returns is a
 // separate call, which does not pass the object as the receiver. A declared method lists its parameters.
