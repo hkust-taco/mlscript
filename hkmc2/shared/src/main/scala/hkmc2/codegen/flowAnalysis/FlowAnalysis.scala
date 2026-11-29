@@ -207,10 +207,12 @@ object MemberRefTo:
 
 object CtorProducer:
   /** Extracts result forms that produce a concrete `Ctor` flow strategy. */
-  def unapply(r: Result)(using Elaborator.State): Opt[(ctorCls: CtorCls, args: Ls[Arg], selectedFrom: Opt[Path])] =
+  def unapply(r: Result)(using state: Elaborator.State): Opt[(ctorCls: CtorCls, args: Ls[Arg], selectedFrom: Opt[Path])] =
     r match
     case Instantiate(_, MemberRefTo(cls: ClassSymbol, qual), argss) => S(cls, argss.flatten, qual)
     case Call(MemberRefTo(cls: ClassCtorSymbol, qual), argss) => S(cls.associatedCls, argss.flatten, qual)
+    // A literal has no qualifier to evaluate and matches the same patterns as the Runtime.Unit object.
+    case Value.UnitVal() if state.runtimeSymbolsInitialized => S(state.unitSymbol, Nil, N)
     case MemberRefTo(ctor: ModuleOrObjectSymbol, qual) => S(ctor, Nil, qual)
     case Tuple(_, args) => S(args.size, args, N)
     case _ => N
