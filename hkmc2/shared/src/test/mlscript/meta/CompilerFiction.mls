@@ -37,7 +37,6 @@ js.try_catch
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
-:re
 js.try_catch()
 //│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	js.try_catch()
@@ -49,7 +48,6 @@ js.try_catch()
 //│ ═══[RUNTIME ERROR] TypeError: onError is not a function
 
 :e
-:re
 js.try_catch(0)
 //│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	js.try_catch(0)

@@ -347,42 +347,42 @@ declare module Math {
       SQRT1_2: Num
       SQRT2: Num
     fun
-      abs(_: Num): Num
-      acos(_: Num): Num
-      acosh(_: Num): Num
-      asin(_: Num): Num
-      asinh(_: Num): Num
-      atan(_: Num): Num
-      atan2(vertical: Num, horizontal: Num): Num
-      atanh(_: Num): Num
-      cbrt(_: Num): Num
-      ceil(_: Num): Num
-      clz32(_: Num): Int
-      cos(_: Num): Num
-      cosh(_: Num): Num
-      exp(_: Num): Num
-      expm1(_: Num): Num
-      floor(_: Num): Num
-      f16round(_: Num): Num
-      fround(_: Num): Num
+      abs: (Num) -> Num
+      acos: (Num) -> Num
+      acosh: (Num) -> Num
+      asin: (Num) -> Num
+      asinh: (Num) -> Num
+      atan: (Num) -> Num
+      atanh: (Num) -> Num
+      atan2: (vertical: Num, horizontal: Num) -> Num
+      cbrt: (Num) -> Num
+      ceil: (Num) -> Num
+      clz32: (Num) -> Int
+      cos: (Num) -> Num
+      cosh: (Num) -> Num
+      exp: (Num) -> Num
+      expm1: (Num) -> Num
+      floor: (Num) -> Num
+      f16round: (Num) -> Num
+      fround: (Num) -> Num
       hypot(...values): Num
-      imul(_: Num, _: Num): Int
-      log(_: Num): Num
-      log10(_: Num): Num
-      log1p(_: Num): Num
-      log2(_: Num): Num
+      imul: (Num, Num) -> Int
+      log: (Num) -> Num
+      log10: (Num) -> Num
+      log1p: (Num) -> Num
+      log2: (Num) -> Num
       max(...values): Num
       min(...values): Num
+      random: () -> Num
+      round: (Num) -> Num
+      sign: (Num) -> (-1 | 0 | 1)
+      sin: (Num) -> Num
+      sinh: (Num) -> Num
+      sqrt: (Num) -> Num
+      tan: (Num) -> Num
+      tanh: (Num) -> Num
+      trunc: (Num) -> Num
       pow(base: Num, exponent: Num): Num
-      random(): Num
-      round(_: Num): Num
-      sign(_: Num): (-1 | 0 | 1)
-      sin(_: Num): Num
-      sinh(_: Num): Num
-      sqrt(_: Num): Num
-      tan(_: Num): Num
-      tanh(_: Num): Num
-      trunc(_: Num): Num
 }
 
 declare module Reflect {
