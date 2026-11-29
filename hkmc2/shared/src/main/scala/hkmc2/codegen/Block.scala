@@ -1147,6 +1147,7 @@ sealed abstract class Result extends Located:
     case Value.SimpleRef(l) => l.showDbg
     case Value.MemberRef(l, disamb) => s"${l.showDbg}${s"‹${disamb.showDbg}›"}"
     case Value.This(sym) => s"this[${sym.showDbg}]"
+    case Value.UnitVal() => "()"
     case Value.Lit(lit) => lit.idStr
     case Select(q, n) => s"Select(${q.showDbg}, ${n.showDbg})"
     case SuperSelect(q, base, n) => s"SuperSelect(${q.showDbg}, ${base.showDbg}, ${n.showDbg})"
@@ -1216,7 +1217,7 @@ sealed abstract class Result extends Located:
     case Value.SimpleRef(l) => Set.single(l)
     case Value.MemberRef(bms, disamb) => Set.single(bms)
     case Value.This(sym) => Set.empty
-    case Value.Lit(lit) => Set.empty
+    case _: Value.UnitVal | _: Value.Lit => Set.empty
     case DynSelect(qual, fld, _) => qual.freeVars ++ fld.freeVars
   
   lazy val size: Int = this match
@@ -1230,7 +1231,7 @@ sealed abstract class Result extends Located:
     case Record(mut, args) => args.iterator.map(arg => arg.idx.fold(0)(_.size) + arg.value.size).sum
     case _: Value.RefLike => 0
     case Value.Lit(l: Tree.StrLit) => l.value.length / 4
-    case Value.Lit(lit) => 0
+    case _: Value.UnitVal | _: Value.Lit => 0
     case DynSelect(qual, fld, _) => qual.size + fld.size
 
   /** The erased type of the value produced by this result. */
@@ -1249,6 +1250,7 @@ sealed abstract class Result extends Located:
     case Value.MemberRef(_, disamb: TermSymbol) => disamb.erasedType
     case Value.This(cls: ClassSymbol) => S(ErasedType.ValueLike(rsc = S(false), cls))
     case Value.This(mod: ModuleOrObjectSymbol) => mod.erasedType
+    case Value.UnitVal() => S(ErasedType.Unit)
     case Value.Lit(_: Tree.IntLit) => S(ErasedType.Int)
     case Value.Lit(_: Tree.DecLit) => S(ErasedType.Num)
     case Value.Lit(_: Tree.StrLit) => S(ErasedType.Str)
@@ -1650,7 +1652,7 @@ sealed abstract class Path extends TrivialResult:
       case sym: TermSymbol => (sym.k is syntax.ImmutVal) || (sym.k is syntax.Ins)
       case _ => false
     this match
-    case _: Value.This | _: Value.Lit => true
+    case _: Value.This | _: Value.UnitVal | _: Value.Lit => true
     case Value.SimpleRef(_: BuiltinSymbol) => true
     case Value.SimpleRef(sym: LocalVarSymbol) => !sym.mut
     case Value.MemberRef(_, disamb) => stableMember(disamb)
@@ -1733,12 +1735,15 @@ enum Value extends Path with ProductWithExtraInfo:
     */
   case MemberRef(bms: BlockMemberSymbol, disamb: DefinitionSymbol[?])(val toLoc: Opt[Loc])
   case This(sym: ThisSymbol)(val toLoc: Opt[Loc])
+  /** The singleton value `()`. Each backend supplies its runtime representation. */
+  case UnitVal()(val toLoc: Opt[Loc])
   case Lit(lit: Literal)(val toLoc: Opt[Loc])
 
   override def withLoc(loc: Opt[Loc]): Value = if loc == toLoc then this else this match
     case v: SimpleRef => v.copy()(loc)
     case v: MemberRef => v.copy()(loc)
     case v: This => v.copy()(loc)
+    case _: UnitVal => UnitVal()(loc)
     case v: Lit => v.copy()(loc)
   override def withLocOf(source: Located): Value = withLoc(source.toLoc)
   

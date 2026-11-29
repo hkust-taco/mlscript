@@ -137,7 +137,7 @@ object ErasedType:
       extends ErasedValueType, CanonicalErasedValueType
 
   /** The builtin `Unit` reference type. */
-  def Unit: ErasedValueType = ErasedType.ValueLike(rsc = S(false), summon[State].unitSymbol)
+  def Unit: ErasedValueType = ErasedType.ValueLike(rsc = S(false), ctx.builtins.Unit)
 
   /** The builtin `Bool` reference type. */
   def Bool: ErasedValueType = ErasedType.ValueLike(rsc = S(false), ctx.builtins.Bool)
@@ -543,6 +543,9 @@ object CanonicalErasedValueType:
     def resolve(sym: TypeSymbol, seen: Set[TypeAliasSymbol]): Opt[ErasedValueType] = sym match
       case alias: TypeAliasSymbol =>
         if seen(alias) then N else alias.defn.flatMap(_.rhs).flatMap(underlying(_, seen + alias))
+      // An explicit reference to Runtime.Unit denotes the same singleton as the literal ().
+      case obj: ModuleOrObjectSymbol if obj.getState.runtimeSymbolsInitialized && (obj is obj.getState.unitSymbol) =>
+        S(ErasedType.AnyRef(rsc, ctx.builtins.Unit))
       case base => PrimitiveType.values.find(_.sym === base) match
         case S(primitive) => S(ErasedType.Primitive(primitive))
         case N => S(ErasedType.AnyRef(rsc, base))

@@ -21,7 +21,7 @@ fun absent(x?) = x is null
 //│ set tmp = absent¹();
 //│ set tmp1 = absent¹(undefined);
 //│ set tmp2 = absent¹(null);
-//│ set tmp3 = absent¹(runtime⁰.Unit⁰);
+//│ set tmp3 = absent¹(());
 //│ set tmp4 = absent¹(0);
 //│ set tmp5 = absent¹(false);
 //│ return [tmp, tmp1, tmp2, tmp3, tmp4, tmp5]
@@ -135,7 +135,7 @@ let supplied = new Box(...makeArgs(true))
 //│   set count⁰ = tmp4;
 //│   match present
 //│     true =>
-//│       return [1, runtime⁰.Unit⁰]
+//│       return [1, ()]
 //│     else
 //│       return [1]
 //│   end
@@ -243,10 +243,8 @@ private fun read(d: Data) = d.value is null
 //│ deforest > >>> fusing >>>
 //│ deforest > Data⁰(null) ->
 //│ deforest > 	select: value
-//│ deforest > Data⁰(optionalArg⁰) ->
+//│ deforest > Data⁰(()) ->
 //│ deforest > 	select: value
-//│ deforest > runtime⁰.Unit⁰ ->
-//│ deforest > 	match: scrut⁰
 //│ deforest > <<< fusing <<<
 //│ = [true, false]
 
@@ -399,7 +397,7 @@ fun optional(x?) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define optional⁰ as fun optional¹(x?) { return x }; end
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let optional; optional = function optional(x2) { x2 ??= null; return x2 };
+//│ let optional; optional = function optional(x) { x ??= null; return x };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 [optional(), optional(unsafe.undefined), optional(null), optional(0), optional(false), optional("")]
@@ -410,9 +408,9 @@ fun optional(x?) = x
 let optionalLambda = (x?) => x
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let optionalLambda, optionalLambda1;
-//│ optionalLambda1 = function optionalLambda(x2) {
-//│   x2 ??= null;
-//│   return x2
+//│ optionalLambda1 = function optionalLambda(x) {
+//│   x ??= null;
+//│   return x
 //│ };
 //│ optionalLambda = optionalLambda1;
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

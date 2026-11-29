@@ -173,14 +173,11 @@ fun putChild(r: ChildSlot | ParentSlot, x: Child) =
   open r.{ * }
   set item = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define putParent⁰ as fun putParent¹(r: Unknown, x: Parent⁰): Unit⁰ {
+//│ define putParent⁰ as fun putParent¹(r: Unknown, x: Parent⁰): () {
 //│   set r.item⁴ = (x as! Child⁰);
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
-//│ define putChild⁰ as fun putChild¹(r: Unknown, x: Child⁰): Unit⁰ {
-//│   set r.item⁴ = x;
-//│   return runtime⁰.Unit⁰
-//│ };
+//│ define putChild⁰ as fun putChild¹(r: Unknown, x: Child⁰): () { set r.item⁴ = x; return () };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 

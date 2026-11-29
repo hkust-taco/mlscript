@@ -205,7 +205,8 @@ class BlockSimplifier
           */
         def markCastTarget(target: ErasedValueType): Unit =
           target.canonicalize match
-            case ErasedType.AnyRef(_, tpeSym) =>
+            // The backend supplies () directly, so its synthetic class has no binding to preserve.
+            case ErasedType.AnyRef(_, tpeSym) if tpeSym isnt ctx.builtins.Unit =>
               usedVars += tpeSym.bms.getOrElse:
                 lastWords(s"Missing binding for cast target '${tpeSym.nme}'")
             case _ =>
@@ -688,13 +689,13 @@ class BlockSimplifier
           ValueAnalysis(true, Nil)
         case Assigned(lhs, rhs, opt, _) =>
           val litValue = rhs match
-            case v @ Value.Lit(_) => v
+            case v @ (_: Value.UnitVal | _: Value.Lit) => v
             // * A cast of a literal propagates as the whole `Cast`, not as the bare literal: dropping the node
             // * would lose its target in the one position a backend reads off the value rather than off the
             // * slot - a `return`, which Wasm validates against the declared result instead of coercing into it.
             // * Consumers wanting the literal look through the cast with `litThroughUncheckedCasts`.
             // * A *checked* cast is excluded: propagating it would duplicate a test that can throw.
-            case c @ CastPath(Value.Lit(_), _, false) => c
+            case c @ CastPath(_: Value.UnitVal | _: Value.Lit, _, false) => c
             case _ => false
           val refs = opt match
             case S((r @ Value.SimpleRef(lv: LocalVar)) -> rhs) =>

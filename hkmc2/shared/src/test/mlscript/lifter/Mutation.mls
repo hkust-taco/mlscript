@@ -34,7 +34,7 @@ fun foo() =
 //│   set bar$here = bar$⁰(scope0$cap);
 //│   do xs⁰.push⁰(bar$here);
 //│   set scope0$cap.x$0¹ = 2;
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

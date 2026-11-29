@@ -731,7 +731,7 @@ class FlowPreAnalyzer(val pgrm: Program)(using
     case v@Value.SimpleRef(l) => applyValueSimpleRef(v, recordAffinity = true)
     case v@Value.MemberRef(_, _) => applyValueMemberRef(v, recordAffinity = true)
     case Value.This(sym) => ()
-    case Value.Lit(lit) => ()
+    case _: Value.UnitVal | _: Value.Lit => ()
   
   override def applyFunDefn(fun: FunDefn): Unit =
     ctxTracker.inFun(fun):
@@ -1573,7 +1573,7 @@ class FlowConstraintsCollector(
             constrainEffect(UnsafeEta)
         generatedVars(sym)
       case Value.This(_) => UnknownProd
-      case Value.Lit(lit) => UnknownProd
+      case _: Value.UnitVal | _: Value.Lit => UnknownProd
 
   analyze()
   collect()

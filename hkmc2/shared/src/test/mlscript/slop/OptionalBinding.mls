@@ -99,7 +99,7 @@ let supplied = new Box(...makeArgs(true))
 //│   set count⁰ = tmp4;
 //│   match present
 //│     true =>
-//│       return [1, runtime⁰.Unit⁰]
+//│       return [1, ()]
 //│     else
 //│       return [1]
 //│   end
@@ -170,10 +170,8 @@ private fun read(d: Data) = d.value is null
 //│ deforest > 	select: value
 //│ deforest > Data⁰(undefined) ->
 //│ deforest > 	select: value
-//│ deforest > Data⁰(optionalArg⁰) ->
+//│ deforest > Data⁰(()) ->
 //│ deforest > 	select: value
-//│ deforest > runtime⁰.Unit⁰ ->
-//│ deforest > 	match: scrut⁰
 //│ deforest > <<< fusing <<<
 //│ = [true, false, false]
 

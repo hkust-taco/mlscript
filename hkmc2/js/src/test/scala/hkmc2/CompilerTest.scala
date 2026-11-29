@@ -493,7 +493,8 @@ class CompilerTest extends AnyFunSuite:
     // Diff tests cannot replace the shared runtime source between requests or observe cached failure results
     // and output replacement. The virtual filesystem also gives source edits deterministic cache versions.
     val (fs, compiler) = createCompiler()
-    val runtime = fs.read(paths.runtimeSourceFile)
+    // The shared prelude declares Map.clear with a Unit result. Rebuilding the runtime gives Unit a new symbol.
+    val runtime = fs.read(paths.runtimeSourceFile) + "\nfun clearEntries(entries: Map[Int, Int]): () = entries.clear()\n"
     val brokenRuntime = runtime + "\nfun brokenRuntime() = missing\n"
     val watOutputs = Vector(Path("/std/RuntimeWasm.wat"), Path("/Main.wat"))
     fs.write("/Main.mls", "#lang(0.3.x)\n#config(target: Wasm)\nfun Main() = ()")

@@ -32,7 +32,8 @@ class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
   
   /** A module may share its name with a class or type alias (`asTpe` resolves it last), so qualify it. */
   def printTpe(tpeSym: TypeSymbol)(using Scope): Document =
-    if tpeSym.asMod.isDefined then doc"module ${print(tpeSym)}" else print(tpeSym)
+    if tpeSym is summon[Ctx].builtins.Unit then doc"()"
+    else if tpeSym.asMod.isDefined then doc"module ${print(tpeSym)}" else print(tpeSym)
 
   def print(cet: CanonicalErasedValueType)(using Scope): Document = cet match
     case ErasedType.Unknown => doc"Unknown"
@@ -220,6 +221,7 @@ class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
     case Value.MemberRef(bms, disamb) => showRefSymbol(bms.nme, S(disamb))
     case Value.This(sym: TopLevelSymbol) => showRefSymbol(sym.nme, S(sym))
     case Value.This(sym) => doc"${print(sym)}.this"
+    case Value.UnitVal() => doc"()"
     case Value.Lit(lit) => doc"${lit.idStr}"
   
   /** Prints `q.i` for an array index, `q.[k]` for a key resolved to a member, and `q!k` otherwise. */

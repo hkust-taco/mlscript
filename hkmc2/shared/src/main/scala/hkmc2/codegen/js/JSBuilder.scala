@@ -273,6 +273,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
     case _ => Nil
   
   def runtimeVar(using Raise, Scope): Document = scope.lookup_!(State.runtimeSymbol, N)
+  private def unitValue(using Raise, Scope): Document = doc"$runtimeVar.Unit"
   
   def argument(a: Arg)(using Raise, Scope): Document =
     val spd = a.spread match
@@ -332,6 +333,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
       scope.lookup_!(ts, r.toLoc)
     case Value.This(sym) => scope.findThis_!(sym)
     case Value.Lit(Tree.StrLit(value)) => makeStringLiteral(value)
+    case Value.UnitVal() => unitValue
     case Value.Lit(lit) => lit.idStr
     case Value.MemberRef(bms, disamb) =>
       if disamb.shouldBeLifted then doc"${scope.lookup_!(bms, bms.toLoc)}.class"
@@ -841,7 +843,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
       
       doc" # $resJS"
       
-    case Return(Value.Lit(UnitLit(false))) => doc" # return $runtimeVar.Unit$mkSemi"
+    case Return(Value.Lit(UnitLit(false))) => doc" # return $unitValue$mkSemi"
     case Return(res) => doc" # return ${result(res)}${mkSemi}"
     
     case Match(scrut, Nil, els, rest) =>

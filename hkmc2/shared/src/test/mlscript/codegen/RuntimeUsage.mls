@@ -22,6 +22,13 @@ Runtime.printRaw(1)
 print(Runtime.Unit)
 //│ > ()
 
+// The explicit runtime object and the unit literal have the same type representation and JS identity.
+:expect true
+fun literalUnit(): Runtime.Unit = ()
+fun explicitUnit(): () = Runtime.Unit
+literalUnit() === explicitUnit()
+//│ = true
+
 open Runtime.{ * }
 
 print(Unit)
@@ -95,7 +102,7 @@ stackLimit
 :ssjs
 set stackLimit = 1
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
-//│ Runtime.stackLimit = 1; block$res29 = runtime.Unit;
+//│ Runtime.stackLimit = 1; block$res30 = runtime.Unit;
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 stackLimit

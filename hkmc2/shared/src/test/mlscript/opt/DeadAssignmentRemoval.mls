@@ -94,7 +94,7 @@ let x in
 //│       throw 42
 //│     else
 //│       set x = 2;
-//│       set tmp = runtime⁰.Unit⁰;
+//│       set tmp = ();
 //│       end
 //│   end
 //│ finally
@@ -120,7 +120,7 @@ let x in
 //│   set x = 1;
 //│   do Predef⁰.notImplementedError⁰;
 //│   set x = 2;
-//│   set tmp = runtime⁰.Unit⁰;
+//│   set tmp = ();
 //│   end
 //│ finally
 //│   set tmp1 = Predef⁰.print⁰(x);
@@ -132,7 +132,7 @@ let x in
 //│   set x = 1;
 //│   do Predef⁰.notImplementedError⁰;
 //│   set x = 2;
-//│   set tmp = runtime⁰.Unit⁰;
+//│   set tmp = ();
 //│   end
 //│ finally
 //│   do Predef⁰.print⁰(x);
