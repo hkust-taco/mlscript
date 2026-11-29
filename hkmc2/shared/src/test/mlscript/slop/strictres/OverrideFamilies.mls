@@ -19,7 +19,7 @@ private class Counter() extends Visitor() with
 //│ define Visitor¹ as class Visitor⁰ {
 //│   constructor Visitor²
 //│   method visit⁰ = fun visit¹(node: Unknown): Unknown {
-//│     return runtime⁰.Unit⁰
+//│     return ()
 //│   }
 //│ };
 //│ @private

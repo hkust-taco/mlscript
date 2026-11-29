@@ -105,7 +105,7 @@ let foo = new Foo(42) in foo.Foo#x
 :sjs
 fun inc(x) = x + 1
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let inc; inc = function inc(x) { return x + 1 };
+//│ let inc; inc = function inc(x) { return x /* as! Int */ + 1 };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
@@ -168,9 +168,9 @@ fun pow(x) = case
 //│       return 1
 //│     }
 //│     baseCall = pow(x);
-//│     tmp = caseScrut - 1;
+//│     tmp = caseScrut /* as! Int */ - 1;
 //│     tmp1 = runtime.safeCall(baseCall(tmp));
-//│     return x * tmp1;
+//│     return x /* as! Int */ * tmp1 /* as! Int */;
 //│   });
 //│   return lambda2
 //│ };
@@ -228,9 +228,9 @@ fun fact = case
 //│       return 1
 //│     }
 //│     tmp = fact();
-//│     tmp1 = caseScrut - 1;
+//│     tmp1 = caseScrut /* as! Int */ - 1;
 //│     tmp2 = runtime.safeCall(tmp(tmp1));
-//│     return caseScrut * tmp2;
+//│     return caseScrut /* as! Int */ * tmp2 /* as! Int */;
 //│   });
 //│   return lambda2
 //│ };

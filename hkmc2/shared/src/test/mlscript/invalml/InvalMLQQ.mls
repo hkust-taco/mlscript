@@ -88,6 +88,9 @@ run(`1)
 
 :e
 run(1)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'CodeBase'
+//│ ║  l.+1: 	run(1)
+//│ ╙──      	    ^
 //│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type CodeBase[out 'T, ⊥, ?]
 //│ ║  l.+1: 	run(1)
 //│ ║        	    ^

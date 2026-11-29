@@ -32,7 +32,7 @@ let lsit = [2, 1] in
 //│   set a = (element0$ as! Int⁰);
 //│   set tmp = 0;
 //│   set useless = tmp;
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ @private
 //│ define $lsit_rest as fun $lsit_rest⁰() {

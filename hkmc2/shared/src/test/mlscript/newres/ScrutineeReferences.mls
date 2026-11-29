@@ -87,7 +87,7 @@ fun drain(flag) =
 //│         else
 //│           end
 //│       end
-//│     return runtime⁰.Unit⁰
+//│     return ()
 //│   };
 //│   set flag1 = flag;
 //│   do run⁰();

@@ -180,15 +180,10 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     * before declarations are erased, so canonicalizing here sees complete parent chains.
     * Rejected types return a canonical `Incompatible` marker, including inherited, already-reported conflicts.
     * `inferredSource` identifies observations used to infer the type; declared types have no such source.
-    *
-    * The Prelude and Runtime are erased before the runtime's symbols exist, and
-    * canonicalizing a type such as `Unit` requires them. Those library declarations are not
-    * checked; every other compilation unit is erased after the runtime is loaded.
     */
   private def representable(tpe: ErasedValueType, loc: Opt[Loc],
       inferredSource: Opt[ResolvedValues.InputSlot]): ErasedValueType =
-    if !summon[State].runtimeSymbolsInitialized then tpe
-    else tpe.canonicalize match
+    tpe.canonicalize match
       case incompatible @ ErasedType.Incompatible(lhs, rhs) if !incompatible.reported =>
         val origin =
           if lhs == ErasedType.Unknown || rhs == ErasedType.Unknown then inferredSource.flatMap(externalInputOrigin)
