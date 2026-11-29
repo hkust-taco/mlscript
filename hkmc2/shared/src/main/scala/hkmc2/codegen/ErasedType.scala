@@ -364,21 +364,22 @@ object ErasedType:
 sealed trait Canonicalizable:
   type Canonical <: Canonicalizable
 
-  /** Memoized canonical form, written once by [[canonicalize]] and read only through it.
-    *
-    * Note that the canonical form is only meaningful within the `State` it was computed under.
-    */
-  private var _canonicalized: Opt[Canonical] = N
+  // Each state owns a fresh symbol ID allocator. Its identity distinguishes compilations without
+  // making shared types such as Unknown retain the entire state that last canonicalized them.
+  private var _canonicalized: Opt[(Uid.Symbol.State, Canonical)] = N
 
-  /** The canonical form, computed by [[computeCanonicalize]] on first use and memoized thereafter.
+  /** The canonical form in the given state, computed by [[computeCanonicalize]] on first use in that state and
+    * memoized until another state asks for it.
     *
+    * Shared prelude types can refer to runtime symbols such as Unit. Rebuilding the runtime gives
+    * those symbols new identities, so the consuming state must canonicalize the type again.
     * Callers are encouraged to always canonicalize types before using them.
     */
-  final def canonicalize(using Ctx, State): Canonical = _canonicalized match
-    case S(n) => n
-    case N =>
+  final def canonicalize(using Ctx)(using state: State): Canonical = _canonicalized match
+    case S((owner, n)) if owner is state.suid => n
+    case _ =>
       val n = computeCanonicalize
-      _canonicalized = S(n)
+      _canonicalized = S((state.suid, n))
       n
 
   /** Computes the canonical form, by resolving type aliases to their target type, reclassifying unboxed primitive
