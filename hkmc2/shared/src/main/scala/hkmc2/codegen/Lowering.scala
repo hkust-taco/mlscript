@@ -1295,8 +1295,17 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           case State.andSymbol => mkBooleanMatch(true)
           case State.orSymbol => mkBooleanMatch(false)
           case _ =>
-            subTerm_nonTail(arg2): ar2 =>
-              k(Call(sym.asSimpleRef.withLocOf(ref), (Arg(N, ar1) :: Arg(N, ar2) :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, trm.toLoc))
+            // * Like an argument that precedes others, the left operand is evaluated before the code of the
+            // * right operand runs (see `inOrder`).
+            val operands = collection.mutable.Buffer.empty[Arg]
+            val evaluation = inOrder(operands, ar1)(Arg(N, _)):
+              subTerm_nonTail(arg2): ar2 =>
+                operands += Arg(N, ar2)
+                End()
+            // * A right operand that aborts has no path, and the operation is never reached.
+            if operands.sizeIs < 2 then evaluation
+            else Begin(evaluation,
+              k(Call(sym.asSimpleRef.withLocOf(ref), operands.toList ne_:: Nil)(CallMetadata.defaultMlsFun, trm.toLoc)))
       case _ => fail:
         ErrorReport(
           msg"Unexpected arguments for builtin symbol '${sym.nme}'" -> arg.toLoc :: Nil, S(arg),
@@ -1887,11 +1896,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           rec(as, Arg(spd, ar) :: asr)
     rec(as, Nil)
     */
-    var asr: Ls[Arg] = Nil
-    var fsr: Ls[RcdArg] = Nil
+    val asr = collection.mutable.Buffer.empty[Arg]
+    val fsr = collection.mutable.Buffer.empty[RcdArg]
+    type Elems = Ls[(Term -> Term) \/ (Opt[SpreadKind] -> st)]
     // * `expected` tracks the erased types of the not-yet-consumed positional parameters.
     // * A spread or named argument breaks positional alignment, so remaining arguments pass through uncast.
-    def rec(as: Ls[(Term -> Term) \/ (Opt[SpreadKind] -> st)], expected: Ls[Opt[ErasedValueType]]): Block = as match
+    def rec(as: Elems, expected: Ls[Opt[ErasedValueType]]): Block = as match
       case Nil => End()
       case R((spd, a)) :: as =>
         subTerm_nonTail(a):
@@ -1902,29 +1912,64 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                   case e :: es => (e, es)
                   case Nil => (N, Nil)
                 castPathTo(ar, expTy, a.toLoc): value =>
-                  asr ::= Arg(N, value)
-                  rec(as, expRest)
+                  inOrder(asr, value)(Arg(N, _))(rec(as, expRest))
               case S(_) =>
-                asr ::= Arg(spd, ar)
-                rec(as, Nil)
+                inOrder(asr, ar)(Arg(spd, _))(rec(as, Nil))
       case L((idx, t)) :: as =>
         subTerm_nonTail(idx): ir =>
           subTerm_nonTail(t):
             ensureOnce: (tr: Path) =>
-              fsr ::= RcdArg(S(ir), tr)
-              rec(as, Nil)
+              inOrder(fsr, tr)(RcdArg(S(ir), _))(rec(as, Nil))
     val b = rec(as, expectedTypes)
     if fsr.isEmpty then
-      Begin(b, k(asr.reverse))
+      Begin(b, k(asr.toList))
     else
       val rcdSym = loweringCtx.registerTempSymbol(N, erasedType = N, "rcd")
       Begin(
         b,
         Assign(
           rcdSym,
-          Record(mut = false, fsr.reverse)(N),
-          k((Arg(N, rcdSym.asSimpleRef) :: asr).reverse)))
+          Record(mut = false, fsr.toList)(N),
+          k(asr.toList :+ Arg(N, rcdSym.asSimpleRef))))
       
+  
+  /** Whether evaluating `read` can fail on a checked cast. */
+  private def hasCheckedCast(read: Path): Bool = read match
+    case CastPath(operand, _, check) => check || hasCheckedCast(operand)
+    case _ => false
+  
+  /** Appends an operand to `operands` and returns the block that evaluates it and the operands that follow.
+    * A checked cast can fail. If the remaining operands run code, the cast is evaluated into a temporary
+    * before their effects, in source order. Otherwise the cast can be evaluated at the call or operator.
+    */
+  private def inOrder[A](operands: collection.mutable.Buffer[A], read: Path)(mk: Path => A)(rest: => Block)
+        (using LoweringCtx): Block =
+    if !hasCheckedCast(read) then
+      operands += mk(read)
+      rest
+    else
+      val tmp = new TempSymbol(N, read.erasedType, "arg")
+      val index = operands.length
+      operands += mk(tmp.asSimpleRef)
+      val restBlock = rest
+      if runsCode(restBlock) then
+        loweringCtx.collectScopedSym(tmp)
+        Assign(tmp, read, restBlock)
+      else
+        operands(index) = mk(read)
+        restBlock
+  
+  /** Whether running `b`, the statements lowered for some operands, can run code, whose effects the failure of
+    * an earlier operand must precede. Defining functions does not, nor does assigning a pure result to a
+    * temporary of the lowering, which is a fresh variable.
+    */
+  private def runsCode(b: Block): Bool = b match
+    case End(_) => false
+    case Define(_: FunDefn, rest) => runsCode(rest)
+    case Assign(_: TempSymbol, rhs, rest) if rhs.isPure => runsCode(rest)
+    case Scoped(_, body) => runsCode(body)
+    case Begin(sub, rest) => runsCode(sub) || runsCode(rest)
+    case _ => true
   
   inline def plainArgs(ts: Ls[st])(k: Ls[Arg] => Block)(using LoweringCtx): Block =
     subTerms(ts)(asr => k(asr.map(Arg(N, _))))

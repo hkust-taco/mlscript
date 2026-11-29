@@ -472,13 +472,14 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         res = [];
         i1 = 1;
         lbl1: while (true) {
-          let scrut, tmp, tmp1, tmp2, tmp3, tmp4;
+          let scrut, tmp, arg, tmp1, tmp2, tmp3, tmp4;
           scrut = i1 < debugInfo.length;
           if (scrut === true) {
             tmp = i1 + 1;
+            arg = debugInfo.at(tmp);
             tmp1 = cur + 1;
             tmp2 = tmp1 + debugInfo.at(i1);
-            tmp3 = globalThis.Object.freeze(new Runtime.LocalVarInfo.class(debugInfo.at(tmp), this.saved.at(tmp2)));
+            tmp3 = globalThis.Object.freeze(new Runtime.LocalVarInfo.class(arg, this.saved.at(tmp2)));
             runtime.safeCall(res.push(tmp3));
             tmp4 = i1 + 2;
             i1 = tmp4;

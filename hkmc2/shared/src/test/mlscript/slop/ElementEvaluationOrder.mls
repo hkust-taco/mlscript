@@ -53,3 +53,34 @@ fun inRecord() =
   {a: bump(), b: n, c: bump()}
 inRecord()
 //│ = {a: 1, b: 1, c: 2}
+
+
+// Coercing the first argument to its declared type precedes the call in the second argument.
+:sir
+:expect 42
+let counter = 0
+fun bumpNow() = set counter += 1
+fun chooseInt(n: Int, ignored) = n
+fun checkedFirst(value: Any) = chooseInt(value, bumpNow())
+checkedFirst(42)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define bumpNow⁰ as fun bumpNow¹() {
+//│   let tmp;
+//│   set tmp = +⁰(counter⁰, 1);
+//│   set counter⁰ = tmp;
+//│   return runtime⁰.Unit⁰
+//│ };
+//│ define chooseInt⁰ as fun chooseInt¹(n, ignored) {
+//│   return n
+//│ };
+//│ define checkedFirst⁰ as fun checkedFirst¹(value) {
+//│   let arg, tmp;
+//│   set arg = (value as! Int⁰);
+//│   set tmp = bumpNow¹();
+//│   return chooseInt¹(arg, tmp)
+//│ };
+//│ set counter⁰ = 0;
+//│ return checkedFirst¹(42)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
+//│ counter = 1
