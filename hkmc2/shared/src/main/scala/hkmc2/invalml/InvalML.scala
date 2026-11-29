@@ -223,8 +223,8 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
   private def typeType(ty: Term)(using ctx: InvalCtx, cctx: CCtx): GeneralType =
     typeAndSubstType(ty, pol = true)(using Map.empty)
   
-  /** Read foreign signatures on demand: the shared prelude also contains declarations
-    * for language features InvalML does not support, which need not be typed until used.
+  /** Computes the type of a declaration from its full signature or its parameter lists and result type.
+    * Foreign declarations from the shared prelude are typed on use because some use features outside InvalML.
     */
   private def declaredType(td: TermDefinition)(using ctx: InvalCtx, cctx: CCtx): GeneralType =
     given InvalCtx = ctx.nextLevel
@@ -686,8 +686,8 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
           case (td @ TermDefinition(k = Fun, params = Nil, body = S(body))) :: stats =>
             typeFunDef(td, body)  // * may be a case expressions
             goStats(stats)
-          case (td @ TermDefinition(k = Fun, writtenType = S(sig), body = None)) :: stats =>
-            ctx += td.sym -> typeType(sig)
+          case (td @ TermDefinition(k = Fun, writtenType = S(_), body = None)) :: stats =>
+            ctx += td.sym -> declaredType(td)
             goStats(stats)
           case (clsDef: ClassDef) :: stats =>
             typeNames.add(clsDef.sym.nme)
