@@ -325,7 +325,7 @@ module A with
 fun f() = if id(false) do f() + 1
 f()
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ define f²² as fun f²³() { return runtime⁰.Unit⁰ }; return runtime⁰.Unit⁰
+//│ define f²² as fun f²³() { return () }; return ()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // Inlining limits
@@ -340,9 +340,9 @@ f()
 //│   match scrut
 //│     true =>
 //│       do f²⁵();
-//│       return runtime⁰.Unit⁰
+//│       return ()
 //│     else
-//│       return runtime⁰.Unit⁰
+//│       return ()
 //│   end
 //│ };
 //│ return f²⁵()

@@ -28,7 +28,7 @@ fun f =
 //│       set scrut1 = false;
 //│       match scrut1
 //│         true =>
-//│           return runtime⁰.Unit⁰
+//│           return ()
 //│         else
 //│           throw new globalThis⁰.Error⁰("match error")
 //│       end
@@ -43,7 +43,7 @@ fun f =
 //│     true =>
 //│       match false
 //│         true =>
-//│           return runtime⁰.Unit⁰
+//│           return ()
 //│         else
 //│           throw new globalThis⁰.Error⁰("match error")
 //│       end

@@ -137,7 +137,7 @@ object ErasedType:
       extends ErasedValueType, CanonicalErasedValueType
 
   /** The builtin `Unit` reference type. */
-  def Unit: ErasedValueType = ErasedType.ValueLike(rsc = S(false), summon[State].unitSymbol)
+  def Unit: ErasedValueType = ErasedType.ValueLike(rsc = S(false), ctx.builtins.Unit)
 
   /** The builtin `Bool` reference type. */
   def Bool: ErasedValueType = ErasedType.ValueLike(rsc = S(false), ctx.builtins.Bool)

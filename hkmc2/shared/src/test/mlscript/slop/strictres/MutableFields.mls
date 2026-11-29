@@ -83,9 +83,9 @@ module Direct with
 //│     define state¹ as val state⁰: Unknown = 0;
 //│     end
 //│   }
-//│   method update⁰ = fun update¹(value: Unknown): Unit⁰ {
+//│   method update⁰ = fun update¹(value: Unknown): () {
 //│     set ViaSetter².this.state⁰ = value;
-//│     return runtime⁰.Unit⁰
+//│     return ()
 //│   }
 //│ };
 //│ define Direct⁰ as class Direct¹

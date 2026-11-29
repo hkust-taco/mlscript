@@ -45,9 +45,7 @@ fun g() =
 //│       case 3:
 //│         scrut = runtime.resumeValue /* as! Bool */;
 //│         if (scrut === true) {
-//│           let inlinedVal;
-//│           inlinedVal = runtime.Unit;
-//│           runtime.resumeValue = inlinedVal;
+//│           runtime.resumeValue = runtime.Unit;
 //│           if (runtime.curEffect === null) {
 //│             pc = 2;
 //│             continue main
@@ -59,7 +57,7 @@ fun g() =
 //│         pc = 1;
 //│         continue main;
 //│       case 2:
-//│         runtime.resumeValue /* as! Runtime.Unit */;
+//│         runtime.resumeValue /* as! () */;
 //│         tmp = 1;
 //│         pc = 1;
 //│         if (1 === 1) { return 1 }
