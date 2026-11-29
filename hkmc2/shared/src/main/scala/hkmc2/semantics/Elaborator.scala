@@ -628,7 +628,6 @@ object Elaborator:
   
   final case class RuntimeSymbols(
       module: BlockMemberSymbol,
-      unit: ModuleOrObjectSymbol,
       loopEnd: ModuleOrObjectSymbol,
       tuple: ModuleOrObjectSymbol,
       str: ModuleOrObjectSymbol,
@@ -682,7 +681,6 @@ object Elaborator:
       val str = modOrObj("StrOps")
       RuntimeSymbols(
         module = module,
-        unit = modOrObj("Unit"),
         loopEnd = modOrObj("LoopEnd"),
         tuple = tuple,
         str = str,
@@ -765,13 +763,11 @@ object Elaborator:
     def compilationUnitConfig: Opt[Config] =
       _compilationUnit.map(_.config)
     /** The nominal type of `()`, shared by every unit compiled against this prelude. Only the
-      * state that owns the prelude's Object declaration allocates it. Its runtime representation
-      * belongs to the backend, so it has no source binding or executable class definition.
+      * state that owns the prelude's Object declaration allocates it. The backend supplies its
+      * concrete representation, so the IR has no class definition or parent chain to inspect.
       */
     private[Elaborator] lazy val unitClass: ClassSymbol =
-      val cls = ClassSymbol(DummyTypeDef(Cls), Ident("()"))
-      cls.irClassHeader = S(codegen.ClassHeader(codegen.ClassHeader.Parent.Root, N, N))
-      cls
+      ClassSymbol(DummyTypeDef(Cls), Ident("()"))
     val globalThisSymbol = TopLevelSymbol("globalThis")
     private var cachedRuntimeSymbols: Opt[RuntimeSymbols] = N
     def initRuntimeSymbolsFromBlock(blk: Term.Blk): Unit =
@@ -786,7 +782,6 @@ object Elaborator:
       cachedRuntimeSymbols.getOrElse:
         lastWords("Runtime symbols have not been initialized from Runtime.mls.")
     def runtimeModuleSymbol: BlockMemberSymbol = runtimeSymbols.module
-    def unitSymbol: ModuleOrObjectSymbol = runtimeSymbols.unit
     def loopEndSymbol: ModuleOrObjectSymbol = runtimeSymbols.loopEnd
     def tupleSymbol: ModuleOrObjectSymbol = runtimeSymbols.tuple
     def strSymbol: ModuleOrObjectSymbol = runtimeSymbols.str

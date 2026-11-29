@@ -489,11 +489,20 @@ class CompilerTest extends AnyFunSuite:
     assert(fs.read(Path("/Broken.mjs")) == failureLoader, "A cached failure must replace an existing loader")
     assert(!fs.exists(Path("/Broken.wat")), "A WASM module with errors must not produce WAT")
 
+  test("compiling unit literals for JavaScript needs no source declaration for unit"):
+    // The in-memory filesystem lets this test change Runtime.mls without affecting other compilations.
+    val (fs, compiler) = createCompiler()
+    val runtime = fs.read(paths.runtimeSourceFile)
+    fs.write(paths.runtimeSourceFile, runtime.replace("object Unit with", "object Other with"))
+    fs.write("/Main.mls", "#lang(0.3.x)\nfun Main(): () = ()")
+    val result = compiler.compile("/Main.mls")
+    assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+
   test("WASM runtime errors replace existing loaders on fresh and cached requests"):
     // Diff tests cannot replace the shared runtime source between requests or observe cached failure results
     // and output replacement. The virtual filesystem also gives source edits deterministic cache versions.
     val (fs, compiler) = createCompiler()
-    // The shared prelude declares Map.clear with a Unit result. Rebuilding the runtime gives Unit a new symbol.
+    // Map.clear has a unit result in the shared prelude. Rebuilding the runtime must preserve that result type.
     val runtime = fs.read(paths.runtimeSourceFile) + "\nfun clearEntries(entries: Map[Int, Int]): () = entries.clear()\n"
     val brokenRuntime = runtime + "\nfun brokenRuntime() = missing\n"
     val watOutputs = Vector(Path("/std/RuntimeWasm.wat"), Path("/Main.wat"))

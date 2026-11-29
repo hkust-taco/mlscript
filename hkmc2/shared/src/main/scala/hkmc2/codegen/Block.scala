@@ -1147,7 +1147,7 @@ sealed abstract class Result extends Located:
     case Value.SimpleRef(l) => l.showDbg
     case Value.MemberRef(l, disamb) => s"${l.showDbg}${s"‹${disamb.showDbg}›"}"
     case Value.This(sym) => s"this[${sym.showDbg}]"
-    case Value.UnitVal() => "()"
+    case _: Value.UnitVal => "()"
     case Value.Lit(lit) => lit.idStr
     case Select(q, n) => s"Select(${q.showDbg}, ${n.showDbg})"
     case SuperSelect(q, base, n) => s"SuperSelect(${q.showDbg}, ${base.showDbg}, ${n.showDbg})"
@@ -1250,7 +1250,7 @@ sealed abstract class Result extends Located:
     case Value.MemberRef(_, disamb: TermSymbol) => disamb.erasedType
     case Value.This(cls: ClassSymbol) => S(ErasedType.ValueLike(rsc = S(false), cls))
     case Value.This(mod: ModuleOrObjectSymbol) => mod.erasedType
-    case Value.UnitVal() => S(ErasedType.Unit)
+    case Value.UnitVal(cls) => S(ErasedType.ValueLike(rsc = S(false), cls))
     case Value.Lit(_: Tree.IntLit) => S(ErasedType.Int)
     case Value.Lit(_: Tree.DecLit) => S(ErasedType.Num)
     case Value.Lit(_: Tree.StrLit) => S(ErasedType.Str)
@@ -1735,15 +1735,15 @@ enum Value extends Path with ProductWithExtraInfo:
     */
   case MemberRef(bms: BlockMemberSymbol, disamb: DefinitionSymbol[?])(val toLoc: Opt[Loc])
   case This(sym: ThisSymbol)(val toLoc: Opt[Loc])
-  /** The singleton value `()`. Each backend supplies its runtime representation. */
-  case UnitVal()(val toLoc: Opt[Loc])
+  /** The singleton value `()` carries its prelude's synthetic class. Each backend supplies its runtime representation. */
+  case UnitVal(cls: ClassSymbol)(val toLoc: Opt[Loc])
   case Lit(lit: Literal)(val toLoc: Opt[Loc])
 
   override def withLoc(loc: Opt[Loc]): Value = if loc == toLoc then this else this match
     case v: SimpleRef => v.copy()(loc)
     case v: MemberRef => v.copy()(loc)
     case v: This => v.copy()(loc)
-    case _: UnitVal => UnitVal()(loc)
+    case v: UnitVal => v.copy()(loc)
     case v: Lit => v.copy()(loc)
   override def withLocOf(source: Located): Value = withLoc(source.toLoc)
   

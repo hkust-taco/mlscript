@@ -1263,6 +1263,7 @@ class BlockSimplifier
     import ProducerPlan.*
     
     def getShape(result: Result): Opt[Shape] = result match
+      case Value.UnitVal(cls) => S(cls)
       case Value.MemberRef(_, sym: ModuleOrObjectSymbol) => S(sym)
       case Value.Lit(lit) => S(lit)
       case path: Path => path.targetSymbol.flatMap(_.asModOrObj)

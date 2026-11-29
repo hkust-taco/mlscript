@@ -173,7 +173,7 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
         case Value.MemberRef(bms, disamb) =>
           transformSymbol(disamb): sym =>
             blockCtor("ValueMemberRef", Ls(sym), "var")(k)
-        case Value.UnitVal() => blockCtor("UnitVal", Nil, "unit")(k)
+        case _: Value.UnitVal => blockCtor("UnitVal", Nil, "unit")(k)
         case l: Value.Lit =>
           blockCtor("ValueLit", Ls(l), "lit")(k)
         case s @ Select(p, Tree.Ident(name)) =>

@@ -333,7 +333,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
       scope.lookup_!(ts, r.toLoc)
     case Value.This(sym) => scope.findThis_!(sym)
     case Value.Lit(Tree.StrLit(value)) => makeStringLiteral(value)
-    case Value.UnitVal() => unitValue
+    case _: Value.UnitVal => unitValue
     case Value.Lit(lit) => lit.idStr
     case Value.MemberRef(bms, disamb) =>
       if disamb.shouldBeLifted then doc"${scope.lookup_!(bms, bms.toLoc)}.class"

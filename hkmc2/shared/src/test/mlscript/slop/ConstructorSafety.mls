@@ -42,25 +42,6 @@ private fun consume(x) = x.Optional#value is null
 //│ deforest > <<< fusing <<<
 //│ = [true, false]
 
-// A unit literal matches the runtime singleton even when a different object is named Unit.
-:expect [1, 1, 2]
-import "../../mlscript-compile/Runtime.mls"
-object Unit
-private fun classify(candidate) = if candidate is
-  Unit then 2
-  Runtime.Unit then 1
-  else 3
-[classify(()), classify(Runtime.Unit), classify(Unit)]
-//│ deforest > >>> fusing >>>
-//│ deforest > () ->
-//│ deforest > 	match: candidate⁰
-//│ deforest > Runtime⁰.Unit⁰ ->
-//│ deforest > 	match: candidate⁰
-//│ deforest > Unit¹ ->
-//│ deforest > 	match: candidate⁰
-//│ deforest > <<< fusing <<<
-//│ = [1, 1, 2]
-
 // A matching parent case wins over a later case for the exact subclass.
 :expect 1
 class Parent

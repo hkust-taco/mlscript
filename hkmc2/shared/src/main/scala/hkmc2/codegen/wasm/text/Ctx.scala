@@ -640,6 +640,11 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   /** The [[Elaborator.Ctx]] associated with this instance. */
   def elabCtx: Elaborator.Ctx = summon[Elaborator.Ctx]
 
+  /** The runtime object whose Wasm struct and singleton global implement the unit value. */
+  lazy val runtimeUnit: ModuleOrObjectSymbol = State.runtimeModuleSymbol.asMod.flatMap(_.defn)
+    .flatMap(_.body.members.get("Unit")).flatMap(_.asObj)
+    .getOrElse(lastWords("The Wasm backend requires object Unit in Runtime.mls."))
+
   private val fileNames = new FileExportNames
   private val importedTypes = MutMap.empty[(ValueSymbol, Opt[Str] -> Opt[Str]), TypeIdx]
   private val pendingTypes = MutMap.empty[BaseTypeSymbol, () => TypeInfo]

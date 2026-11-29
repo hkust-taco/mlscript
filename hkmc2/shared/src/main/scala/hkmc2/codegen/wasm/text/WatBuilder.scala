@@ -62,7 +62,7 @@ extension (et: ErasedValueType)
           if tpeSym eq elabCtx.builtins.Object then
             S(RefType.anyref)
           else if tpeSym is elabCtx.builtins.Unit then
-            S(RefType(ctx.getType_!(State.unitSymbol), nullable = true))
+            S(RefType(ctx.getType_!(ctx.runtimeUnit), nullable = true))
           else if isBoxedAsI31(tpeSym, ctx) then
             S(RefType.i31ref)
           else tpeSym match
@@ -333,7 +333,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     exnTag((ty, sym) => ctx.addTag(TagInfo(ty, sym)))
     initializeObjectTypes()
 
-    val unit = State.unitSymbol
+    val unit = ctx.runtimeUnit
     val binding = unit.bms.getOrElse(lastWords("Runtime Unit has no source binding"))
     val params = LoweredParamList.plain(Nil)(N)
     ctx.registerVirtualTable(unit, Ctx.VirtualTable(Nil, Map.empty))
@@ -1848,8 +1848,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         case N => getVar(sym, sel.toLoc)
     case Value.Lit(UnitLit(true)) => ref.`null`(HeapType.Any)
     // Without a destination representation, use the Unit singleton for an unspecified value as well.
-    case Value.UnitVal() | Value.Lit(UnitLit(false)) =>
-      singletonGlobalGet(ctx.getSingletonInfo(State.unitSymbol).getOrElse:
+    case _: Value.UnitVal | Value.Lit(UnitLit(false)) =>
+      singletonGlobalGet(ctx.getSingletonInfo(ctx.runtimeUnit).getOrElse:
         lastWords("Missing runtime Unit singleton"))
     case Value.SimpleRef(sym) if sym is State.runtimeSymbol =>
       errExpr(Ls(msg"This runtime operation is not supported by the WebAssembly backend" -> r.toLoc))
