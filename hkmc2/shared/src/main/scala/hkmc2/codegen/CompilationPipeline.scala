@@ -71,9 +71,7 @@ class CompilationPipeline(using Config, Raise, State, Ctx, SymbolPrinter):
       else prog
     runPass("ClassParamFlattener")(ClassParamFlattener.apply)
     runPass("ReflectionInstrumenter")(ReflectionInstrumenter(using summon).apply)
-    // Source lowering groups calls by the written parameter lists, which staged code also reflects.
-    // Optimizers and backends consume the conventions of the completed IR definitions, including imports.
-    runPass("BindCallSignatures")(_.mapMain(FirstClassFunctionTransformer.bindCalls))
+    runPass("SplitCurriedCalls")(_.mapMain(FirstClassFunctionTransformer.splitCurriedCalls))
     preOptimizeHook(result)
     
     // * We run this pass here first, before inlining so that the @tailrec/@tailcall annotations

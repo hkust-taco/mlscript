@@ -137,26 +137,28 @@ class FirstClassFunctionTransformer
     // * A member read applies nothing, so its selection is not a function object.
     case Call(_, Nil) => super.applyResult(r)(k)
     case c @ Call(fun, argss) => applyListOf(argss, (args, k2) => applyArgs(args)(k2)): argss2 =>
-      def call(f: Path): Block = FirstClassFunctionTransformer.bindCall(c, f, argss2)(k)
-      def callObject(obj: Path): Block = FirstClassFunctionTransformer.bindObjectCall(c, obj, argss2)(k)
+      def directCall: Block =
+        FirstClassFunctionTransformer.splitCurriedCall(if argss2 is argss then c else c.rebuilt(fun, argss2))(k)
+      def callObject(obj: Path): Block =
+        FirstClassFunctionTransformer.applyCurried(c, obj.sel(ctx.builtins.functionObjectCall).withLoc(c.toLoc), argss2)(k)
       fun match
         case ref @ Value.SimpleRef(sym) => sym match
           case _: VarSymbol |  _: TempSymbol => callObject(ref)
-          case _ => call(fun)
-        case ref @ Value.MemberRef(_, _) => call(fun)
+          case _ => directCall
+        case ref @ Value.MemberRef(_, _) => directCall
         case sel: Select => sel.symbol match
-          case Some(s: TermSymbol) => if holdsFunctionObject(s) then callObject(fun) else call(fun)
+          case Some(s: TermSymbol) => if holdsFunctionObject(s) then callObject(fun) else directCall
           case _ =>
             raise(ErrorReport(msg"Cannot determine if ${sel.name.name} is a function object." -> fun.toLoc :: Nil,
                 source = Diagnostic.Source.Compilation))
-            call(fun)
-        case DynSelect(_, _, DynSelectKind.Member(s)) => if holdsFunctionObject(s) then callObject(fun) else call(fun)
+            directCall
+        case DynSelect(_, _, DynSelectKind.Member(s)) => if holdsFunctionObject(s) then callObject(fun) else directCall
         case s: DynSelect =>
           raise(ErrorReport(msg"Cannot determine if the dynamic selection is a function object." -> s.toLoc :: Nil,
               source = Diagnostic.Source.Compilation))
-          call(fun)
+          directCall
         case _: CastPath => applyPath(fun)(callObject)
-        case _ => call(fun)
+        case _ => directCall
     case _: Lambda => lastWords("Lambda functions should be rewritten into function definitions first.")
     case _ => super.applyResult(r)(k)
   
@@ -182,47 +184,25 @@ class FirstClassFunctionTransformer
     if prepare(desugared) then applyBlock(desugared) else Lowering.compError
 
 object FirstClassFunctionTransformer:
-  /** Binds every call in `block` to the signature that its callee publishes (see [[bindCall]]).
-    *
-    * Lowering groups the argument lists of a call by the parameter lists written for its callee, which staged
-    * code also reflects. The pipeline runs this pass after staging, so that optimizers and backends see calls
-    * that follow the conventions of the completed IR definitions, including imported ones.
+  /** Splits grouped argument lists when their callee has been converted to return function objects.
+    * Staging reflects the lists written in the source, so splitting runs after staging. An imported
+    * definition can require splitting even when the current unit disables function-to-class conversion.
     */
-  def bindCalls(block: Block)(using State, Elaborator.Ctx): Block =
+  def splitCurriedCalls(block: Block)(using State, Elaborator.Ctx): Block =
     new BlockTransformer(SymbolSubst.Id):
       override def applyResult(r: Result)(k: Result => Block): Block = r match
-        case c: Call => bindCall(c, c.fun, c.argss)(k)
+        case c: Call => splitCurriedCall(c)(k)
         case _ => super.applyResult(r)(k)
     .applyBlock(block)
   
-  /** Passes to `k` the call `c`, with `fun` as its callee and `argss` as its argument lists, under the signature
-    * of `fun`.
-    *
-    * The function-object transform is the only pass that removes parameter lists from a definition that keeps its
-    * symbol: the definition retains its first list and returns a function object for the lists that follow. A
-    * callee that publishes fewer parameter lists than `argss` has was therefore transformed, in this compilation
-    * unit or in the one that defines it. The call then applies the first list, and each later list applies the
-    * `call` method of the object that the previous call returned (see [[applyCurried]]).
-    */
-  def bindCall(c: Call, fun: Path, argss: Ls[Ls[Arg]])(k: Result => Block)(using State, Elaborator.Ctx): Block =
-    Call.signatureOf(fun, argss.length) match
+  private def splitCurriedCall(r: Result)(k: Result => Block)(using State, Elaborator.Ctx): Block = r match
+    case c @ Call(fun, argss @ (_ :: _ :: _)) => c.signature match
+      // Only function-to-class conversion removes parameter lists from a definition that keeps its symbol.
       case entry: ErasedFuncSignature if argss.sizeCompare(entry.paramListCount) > 0 =>
         assert(entry.paramListCount == 1, "A converted function entry accepts one parameter list")
         applyCurried(c, fun, argss)(k)
-      case _ =>
-        k(if (fun is c.fun) && (argss is c.argss) then c else c.rebuilt(fun, argss))
-  
-  /** Passes to `k` the call `c` of a function value, as a call of the function object `obj` that stands for
-    * that value, applying `argss`.
-    *
-    * The `call` method of a function object takes one parameter list and returns the function object for the
-    * lists that follow (see `DesugarMultipleParamList`). The signature of `c` can have several lists, when `c`
-    * applies a curried definition through a function value. The call of the method then takes the signature of
-    * the application of its first list, and each later list of `argss` applies the `call` method of the object
-    * that the previous call returned.
-    */
-  def bindObjectCall(c: Call, obj: Path, argss: Ls[Ls[Arg]])(k: Result => Block)(using State, Elaborator.Ctx): Block =
-    applyCurried(c, obj.sel(ctx.builtins.functionObjectCall).withLoc(c.toLoc), argss)(k)
+      case _ => k(c)
+    case _ => k(r)
   
   /** Applies `argss` to `fun`, a definition converted to function objects, whose entry accepts a single
     * parameter list. Each application returns the closure whose signature types the following `call` method.
@@ -234,5 +214,6 @@ object FirstClassFunctionTransformer:
       case args :: rest =>
         val prefix = Call(fun, args :: Nil)(c.metadata.copy(annotations = Nil), c.toLoc)
         val tmp = TempSymbol(N, initErasedType = prefix.erasedType, "callPrefix")
-        Scoped(Set.single(tmp), Assign(tmp, prefix, bindObjectCall(c, tmp.asSimpleRef, rest)(k)))
+        val next = tmp.asSimpleRef.sel(ctx.builtins.functionObjectCall).withLoc(c.toLoc)
+        Scoped(Set.single(tmp), Assign(tmp, prefix, applyCurried(c, next, rest)(k)))
       case Nil => lastWords("A curried application needs an argument list")
