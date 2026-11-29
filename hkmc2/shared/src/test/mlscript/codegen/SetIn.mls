@@ -39,7 +39,7 @@ set x += 1 in print(x)
 //│ try {
 //│   tmp2 = x1 + 1;
 //│   x1 = tmp2;
-//│   tmp3 = Predef.print(tmp2);
+//│   tmp3 = Predef.print(x1);
 //│   tmp1 = tmp3;
 //│ } finally { x1 = old; }
 //│ return tmp1
