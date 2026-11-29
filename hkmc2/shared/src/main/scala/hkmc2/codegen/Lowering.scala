@@ -707,12 +707,15 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     val published = Call.publishedSignature(base).collect { case sig: ErasedFuncSignature => sig }
     val signature = published.orElse(first.operandType.flatMap(_.callSignature(1))).orElse(stored) match
       case S(signature) => signature
-      // A dynamic call passes and returns reference values. A callee whose signature has an unboxed slot
-      // cannot use that convention, even if the arguments at this call happen to be references.
-      case N if first.operandType.iterator.flatMap(_.closureSignatures).forall(allowsDynamicCall) => ErasedFuncSignature.dynamic(1)
-      case N => return fail(ErrorReport(
-        msg"Cannot determine a common calling convention for the possible function types at this call" ->
-          first.args.toLoc.orElse(loc) :: Nil, source = Diagnostic.Source.Compilation))
+      case N =>
+        // A dynamic call passes and returns references. A partial application returns a closure, so
+        // unboxed positions in its later parameter lists are checked when those lists are applied.
+        val dynamic = ErasedFuncSignature.dynamic(1)
+        if first.operandType.iterator.flatMap(_.closureSignatures).forall(sig =>
+            ErasedType.needsClosureCast(sig, dynamic).contains(false)) then dynamic
+        else return fail(ErrorReport(
+          msg"Cannot determine a common calling convention for the possible function types at this call" ->
+            first.args.toLoc.orElse(loc) :: Nil, source = Diagnostic.Source.Compilation))
     val callee =
       if published.nonEmpty || stored.getOrElse(ErasedFuncSignature.dynamic(1)).canonicalize == signature.canonicalize then base
       else
@@ -729,11 +732,6 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         Assign(tmp, call,
           lowerRemainingCalls(tmp.asSimpleRef, next, remainingArgss, annotations, loc)(k))
 
-  private def allowsDynamicCall(sig: ErasedFuncSignature): Bool =
-    def fitsReference(slot: Opt[ErasedValueType]): Bool =
-      slot.forall(tpe => ErasedType.needsCast(tpe.canonicalize, ErasedType.Unknown).contains(false))
-    fitsReference(sig.ret) && sig.paramLists.forall(ps => ps.params.forall(fitsReference) && ps.rest.forall(fitsReference))
-  
   /** Lower an instantiation with multiple argument lists into `Instantiate` and `Call` nodes,
     * trying to group as many as possible into a single `Instantiate`
     * when they correspond to constructor parameter lists of the same class.

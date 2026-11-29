@@ -586,6 +586,38 @@ fun eitherCallee(c: Bool, f: Int -> Int, g: Num -> Num) =
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
+// Both first calls pass references and return closures. The second call uses their shared unboxed entry.
+:sir
+:siret
+:checkIR
+fun intFirst(x: Int)(y: Int32): Int32 = y
+fun strFirst(x: Str)(y: Int32): Int32 = y
+fun callEitherPrefix(c: Bool, value: Int32): Int32 =
+  let f = if c then intFirst else strFirst
+  f(unsafe.undefined)(value)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define intFirst⁰ as fun intFirst¹(x: Int⁰)(y: Int32): Int32 {
+//│   return y
+//│ };
+//│ define strFirst⁰ as fun strFirst¹(x: Str⁰)(y: Int32): Int32 {
+//│   return y
+//│ };
+//│ define callEitherPrefix⁰ as fun callEitherPrefix¹(c: Bool⁰, value: Int32): Int32 {
+//│   let f: Function⁰, tmp: Function⁰, callPrefix: ?;
+//│   match c
+//│     true =>
+//│       set tmp = intFirst¹;
+//│       end
+//│     else
+//│       set tmp = strFirst¹;
+//│       end
+//│   set f = tmp;
+//│   set callPrefix = f‹(...Array⁰) => ?›(undefined);
+//│   return (callPrefix as! ((Int32) => Int32))‹(Int32) => Int32›(value)
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
 // A dynamic call cannot pass an unboxed value, so the possible callees of such a call must agree.
 :ge
 fun unboxedOrBoxed(c: Bool, f: Int32 -> Int, x: Int32) =
