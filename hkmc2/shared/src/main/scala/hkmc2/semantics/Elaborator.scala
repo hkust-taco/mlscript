@@ -117,6 +117,7 @@ object Elaborator:
       mode: Mode,
       labels: Map[LabelSymbol, LabelBinding],
       wildcardOpens: Ls[Ctx.OpenSource],
+      instances: Ls[Ctx.InstanceTier],
   ):
     
     override def toString: Str = s"${parent.fold("")(_.toString+"/")}${outer.showDbg}"
@@ -147,10 +148,11 @@ object Elaborator:
             case _ => Ctx.ImportedElem(elem)
           name -> imported)
     
-    def withMembers(members: Iterable[Str -> BlockMemberSymbol]): Ctx =
-      copy(env = env ++ members.map:
+    def withMembers(members: Iterable[Str -> BlockMemberSymbol])(using Config): Ctx =
+      copy(env = env ++ members.iterator.filter(_._2.nameIsMeaningful).map:
         case (nme, sym) =>
           val elem = outer.inner match
+            case S(_: ClassSymbol) if config.language.useNewResolution && sym.trees.exists(_.k is Ins) => Ctx.RefElem(sym)(N)
             case S(outer) => Ctx.SelElem(outer, Ident(sym.nme), S(sym))
             case N => Ctx.RefElem(sym)(N)
           nme -> elem
@@ -170,7 +172,7 @@ object Elaborator:
       )
     
     def nest(outerCtx: OuterCtx): Ctx =
-      Ctx(SrcScope(outerCtx, S(scope)), Some(this), Map.empty, mode, Map.empty, Nil)
+      Ctx(SrcScope(outerCtx, S(scope)), Some(this), Map.empty, mode, Map.empty, Nil, instances)
     def nestLocal(nameHint: Str, isTopLevel: Bool): Ctx = nest(OuterCtx.LocalScope(nameHint, isTopLevel))
     def nestInner(inner: InnerSymbol): Ctx = nest(OuterCtx.InnerScope(inner))
     
@@ -193,6 +195,17 @@ object Elaborator:
 
     private def capture(elem: Ctx.Elem): Ctx.Elem =
       outer.resolutionBoundary.fold(elem)(Ctx.CaptElem(elem, _))
+
+    def withInstances(bindings: Ls[Ctx.InstanceBinding]): Ctx =
+      if bindings.isEmpty then this else copy(instances = Ctx.InstanceTier(scope, bindings) :: instances)
+
+    /** Reconstruct the same boundary crossings as a written reference, without looking up a
+      * name that a later ordinary declaration might have shadowed. Tiers retain their binding
+      * scopes and share their tails with every nested context and contextual site.
+      */
+    def instanceElement(tier: Ctx.InstanceTier, binding: Ctx.InstanceBinding): Opt[Ctx.Elem] =
+      if scope eq tier.scope then S(binding.elem)
+      else parent.flatMap(_.instanceElement(tier, binding)).map(capture)
 
     /** Control handlers have no source name, but references to them cross the same
       * lexical boundaries as named bindings. In particular, a return inside a
@@ -466,8 +479,12 @@ object Elaborator:
   type RefSymbol = SimpleRefSymbol | TermSymbol | BlockMemberSymbol | ThisSymbol
   
   object Ctx:
+    final case class InstanceBinding(symbol: RefSymbol, annotation: Opt[Term], elem: Elem)
+    final case class InstanceTier(scope: SrcScope, bindings: Ls[InstanceBinding])
+
     /** A receiver whose members can supply otherwise unbound names, except those in `excluded`.
       * The opening site identifies the import in diagnostics and does not affect equality.
+      * Captures preserve this site independently of the receiver's definition.
       */
     final case class OpenSource(elem: Elem, excluded: Set[Str])(val id: Ident)
 
@@ -533,7 +550,10 @@ object Elaborator:
           val res = new Term.NewSel(prefix, name, N)(FlowSymbol.synthSel(nme.name)).withLocOf(name)
           rctx.recordLexicalBinders(res, ctx.typeBinders)
           rctx.recordAccessSite(res, ctx.scope)
-          summon[NewResolver].newSel(res, ctx.scope)
+          symOpt match
+            case S(member: BlockMemberSymbol) if !member.nameIsMeaningful =>
+              summon[NewResolver].selectedInstance(res, ctx.scope, member)
+            case _ => summon[NewResolver].newSel(res, ctx.scope)
           res
         else
           Term.SynthSel(prefix, name)(symOpt, FlowSymbol.synthSel(nme.name), N, S(summon)).withLocOf(name)
@@ -570,7 +590,7 @@ object Elaborator:
     given Conversion[RefSymbol, Elem] = RefElem(_)(N)
     val empty: Ctx =
       val outer = OuterCtx.LocalScope("top-level", isTopLevel = true)
-      Ctx(SrcScope(outer, N), N, Map.empty, Mode.Full, Map.empty, Nil)
+      Ctx(SrcScope(outer, N), N, Map.empty, Mode.Full, Map.empty, Nil, Nil)
     
   /** The interpretation required by the enclosing syntax. Class and pattern
     * targets are resolved by their enclosing construct; types must not request
@@ -578,6 +598,10 @@ object Elaborator:
     */
   enum Interpretation:
     case Trm, Ptrn, Tpe
+    /** An explicitly applied head. Its parent records any contextual supply after elaborating
+      * the written arguments; a type application or explicit using list suppresses that supply.
+      */
+    case AppHead
     /** The receiver of a selection. The root of a chain of selections of a value or a
       * pattern is `chained`: like the value or pattern head itself, it can name a member
       * of an implicit namespace (see NewResolver.unresolvedRef). The selections of types
@@ -596,7 +620,7 @@ object Elaborator:
     /** Whether a name without an explicit binding can name a member of an implicit namespace
       * (see NewResolver.unresolvedRef), rather than only consult the visible wildcard opens. */
     def implicitNamespacing: Bool = this match
-      case Trm | Ptrn => true
+      case Trm | Ptrn | AppHead => true
       case Rcvr(chained) => chained
       case Clss(instantiated) => instantiated
       case Tpe | Annt => false
@@ -607,7 +631,7 @@ object Elaborator:
     /** The interpretation of the head of an application with this interpretation. */
     def applicationHead: Interpretation = this match
       case Annt => Annt
-      case _ => Trm
+      case _ => AppHead
     
     /** The interpretation of the elements of a tuple or record with this interpretation.
       * Elements are values, even when their aggregate is a receiver or a class operand.
@@ -902,7 +926,7 @@ end Elaborator
 
 
 import Elaborator.*
-import Elaborator.Interpretation.{Trm, Rcvr, Clss, Ptrn, Tpe, Annt}
+import Elaborator.Interpretation.{Trm, Rcvr, Clss, Ptrn, Tpe, Annt, AppHead}
 
 
 class Elaborator(val tl: TraceLogger, val wd: io.Path, val prelude: Ctx)
@@ -1070,7 +1094,7 @@ extends Importer:
         N,
         N,
         S(spec.methodBody(valueSym)),
-        TermDefFlags.empty.copy(isMethod = true),
+        TermDefFlags.empty.copy(isMethod = true)(false),
         Modulefulness.none,
         Nil,
         N,
@@ -1527,11 +1551,12 @@ extends Importer:
         if selected is sym then ref else Term.SimpleRef(selected)(ref.tree).withLocOf(ref)
       case _ => lt
     val res = withTypeBinders(new Term.App(appliedFun, rt)(tree, typ, resSym))
-    if newResolution then appliedFun match
-      // Builtin operators have no shapes of their own; see NewResolver.builtinApplication.
-      case Term.SimpleRef(op: BuiltinSymbol) => builtinApplication(op, rt, res)
-      case Term.Ref(op: BuiltinSymbol) => builtinApplication(op, rt, res)
-      case _ => listenTerm(appliedFun)(shape => appShape(shape, rt, res))
+    if newResolution then rctx.withTrigger(S(res)):
+      appliedFun match
+        // Builtin operators have no shapes of their own; see NewResolver.builtinApplication.
+        case Term.SimpleRef(op: BuiltinSymbol) => builtinApplication(op, rt, res)
+        case Term.Ref(op: BuiltinSymbol) => builtinApplication(op, rt, res)
+        case _ => listenTerm(appliedFun)(shape => appShape(shape, rt, res))
     res
   
   /** With the new underscore syntax, some operator operands delimit their own implicit lambdas:
@@ -1600,7 +1625,8 @@ extends Importer:
     // Resolve the term interpretation of the l-value before lowering. The
     // selected definition is recorded even when its value publishes no shape.
     // Use this for synthesized assignments as well as source-level `set`.
-    if newResolution then
+    // The assigned value is what this subscription sends to the variable's readers.
+    if newResolution then rctx.withTrigger(S(rhs)):
       listenTerm(lhs)(_ => ())
       assignArrayElement(lhs, rhs)
       assignVariable(lhs, rhs)
@@ -1652,7 +1678,7 @@ extends Importer:
     */
   private def interpretRef(ref: Term, interp: Interpretation): Term =
     if newResolution then interp match
-      case Trm | Annt => requireTerm(ref)
+      case Trm | AppHead | Annt => requireTerm(ref)
       case Rcvr(_) => listenReceiver(ref)(_ => ())
       case Tpe => ref.typeInterpretation = S(typeResolution(ref))
       case _ => ()
@@ -1661,6 +1687,25 @@ extends Importer:
   // Most recursive operands are terms. Transparent wrappers must explicitly
   // forward their interpretation; class, pattern, and type operands specify theirs.
   def subterm(tree: Tree, interp: Interpretation = Trm): Ctxl[UnderCtx ?=> Term] =
+    val result = subtermImpl(tree, interp)
+    if newResolution then
+      def eligible(term: Term, head: Bool): Bool = term match
+        case Term.Capture(base, _) => eligible(base, head)
+        case _: (Term.MemberRef | Term.NewSel | Term.UnresolvedRef | Term.Super) => true
+        case Term.App(lhs = lhs) => eligible(lhs, true)
+        case Term.TyApp(lhs = lhs) => eligible(lhs, true)
+        case Term.New(cls = cls) => eligible(cls, true)
+        case Term.Lam(params, _) => head || params.flags.ctx
+        case _ => false
+      interp match
+        case Trm if eligible(result, false) =>
+          rctx.recordContextualSite(result, ContextualRole.Value, ctx)
+        case Rcvr(_) if eligible(result, false) =>
+          rctx.recordContextualSite(result, ContextualRole.Receiver, ctx)
+        case _ => ()
+    result
+
+  private def subtermImpl(tree: Tree, interp: Interpretation): Ctxl[UnderCtx ?=> Term] =
   trace[Term](dbg"Elab subterm ${tree.showDbg}", r => s"~> ${r.showDbg}"):
     
     def error = Term.Error().withLocOf(tree)
@@ -1739,8 +1784,9 @@ extends Importer:
     /** Fallback to a normal selection + application when label-specific handling does not apply. */
     def mkNonLabelSelectionApp(tree: App, sel: Sel, args: Ls[Tree]): Term =
       val sym = FlowSymbol.app()
-      val lt = subterm(sel)
+      val lt = subterm(sel, interp.applicationHead)
       val rt = subterm(Tup(args))
+      if newResolution && interp != Annt then rctx.recordContextualSite(lt, ContextualRole.ApplicationHead, ctx)
       app(lt, rt)(tree, N, sym)
     
     def elaborateSelection(tree: Sel): Term =
@@ -1927,13 +1973,13 @@ extends Importer:
       // The whole type application owns a by-name invocation's binder group.
       // Do not observe its underlying reference before its arguments are available.
       val baseInterp = interp match
-        case Trm | Rcvr(_) => Trm
+        case Trm | Rcvr(_) | AppHead => AppHead
         case _ => interp
       val result = withTypeBinders(Term.TyApp(subterm(lhs, baseInterp),
         targs.map(arg => wildcardType(arg).getOrElse(subterm(arg, Tpe))))(N).withLocOf(tree))
       // A term specialization must validate its arguments even when unused.
       // Type and constructor interpretations have their own argument checks.
-      if newResolution && interp == Trm then listenTerm(result)(_ => ())
+      if newResolution && (interp == Trm || interp == AppHead) then rctx.withTrigger(S(result))(listenTerm(result)(_ => ()))
       result
     case InfixApp(TyTup(tvs), Keywrd(Keyword.`->`), body) =>
       val boundVars = mutable.HashMap.empty[Str, VarSymbol]
@@ -2081,6 +2127,8 @@ extends Importer:
       val sym = FlowSymbol.app()
       val lt = subterm(lhs, interp.applicationHead)
       val rt = subterm(rhs)
+      if newResolution && interp != Annt && !rt.isInstanceOf[Term.CtxTup] then
+        rctx.recordContextualSite(lt, ContextualRole.ApplicationHead, ctx)
       app(lt, rt)(tree, N, sym)
     case tree: OpApp => subterm(operatorApp(tree), interp)
     // Under new resolution, a leading-dot selection only consults the implicit namespace
@@ -2351,14 +2399,17 @@ extends Importer:
           val res = go(acc, lhs :: Nil)
           val sym = FlowSymbol.app()
           val fl = Fld(FldFlags.empty, res, N)
-          val ap_ = app(subterm(f), withTypeBinders(Term.Tup(
-            fl :: args.map(fld(_, Trm)))(tup)))(ap, N, sym)
+          val head = subterm(f, interp.applicationHead)
+          val arguments = withTypeBinders(Term.Tup(fl :: args.map(fld(_, Trm)))(tup))
+          if newResolution && interp != Annt then rctx.recordContextualSite(head, ContextualRole.ApplicationHead, ctx)
+          val ap_ = app(head, arguments)(ap, N, sym)
           go(ap_, trees)
         case (ap @ App(f, tup @ Tup(args))) :: trees =>
           val sym = FlowSymbol.app()
-          go(app(subterm(f),
-              withTypeBinders(Term.Tup(Fld(FldFlags.empty, acc, N) :: args.map(fld(_, Trm)))(tup))
-            )(ap, N, sym), trees)
+          val head = subterm(f, interp.applicationHead)
+          val arguments = withTypeBinders(Term.Tup(Fld(FldFlags.empty, acc, N) :: args.map(fld(_, Trm)))(tup))
+          if newResolution && interp != Annt then rctx.recordContextualSite(head, ContextualRole.ApplicationHead, ctx)
+          go(app(head, arguments)(ap, N, sym), trees)
         case Block(sts) :: trees =>
           go(acc, sts ::: trees)
         case tree :: trees =>
@@ -2700,7 +2751,8 @@ extends Importer:
         pre = dbg"Elab block ${blk.desugStmts.showAsPlain.truncate(100, "[...]")} ${ctx.outer}", r => s"~> ${r._1.showDbg}"
       ):
     
-    val members = blk.definedSymbols.toMap
+    val symbols = blk.definedSymbolsFor(newResolution)
+    val members = symbols.toMap
     // A qualified annotation can need a preceding val's receiver before the
     // enclosing block finishes. Publish a member once all its overloads have
     // definitions; waiting for unrelated later statements needlessly hides that
@@ -2713,11 +2765,11 @@ extends Importer:
     val fieldInterpretation = resultInterp.elements
     
     // * Check for double/incompatible definitions and declarations
-    blk.definedSymbols.foreach: (name, sym) =>
+    symbols.foreach: (name, sym) =>
       if sym.nme === name then // * This is not true when `name` is the symbolic name of a member
         
         sym.trees.foreach: td =>
-          td.symbName match
+          (if sym.nameIsMeaningful then td.symbName else N) match
           case S(R(id)) =>
             val mem = members.getOrElse(id.name, die)
             if mem isnt sym then raise:
@@ -2730,7 +2782,7 @@ extends Importer:
           case _ => ()
         
         val defns = sym.trees.collect:
-          case td: TermDef if td.rhs.isDefined && td.name.exists(_.name === name) => td
+          case td: TermDef if td.rhs.isDefined && blk.definitionName(td, newResolution).exists(_.name === name) => td
           case td: TypeDef if td.name.exists(_.name === name) => td
         if defns.sizeCompare(1) > 0 then
           val groups = defns.groupMapReduce(_.k)(_ :: Nil)(_ ::: _)
@@ -2974,11 +3026,15 @@ extends Importer:
           raise(ErrorReport(msg"Unrecognized definitional assignment left-hand side: ${lhs.describe}"
             -> lhs.toLoc :: Nil)) // TODO BE
           go(sts, Nil, Term.Error().withLocOf(lhs) :: acc)(N)
+      case (td @ TermDef(Ins, _: TypeOrTermDef, _)) :: sts if newResolution =>
+        raise(ErrorReport(msg"Only 'fun' definitions can have a 'using' modifier." -> td.toLoc :: Nil))
+        go(sts, Nil, acc)(N)
       case (td @ TermDef(k, nme, rhs)) :: sts =>
+        val instanceFunction = newResolution && blk.isInstanceFunction(td)
         td.symbName match
         case S(L(d)) => raise(d)
         case _ => ()
-        td.name match
+        blk.definitionName(td, newResolution) match
           case R(id) =>
             val sym = members.getOrElse(id.name, die)
             val signatureFor = if rhs.nonEmpty then N else sym.trmImplTree match
@@ -2992,8 +3048,7 @@ extends Importer:
             signatureFor.foreach(checkSeparateSignature(id.name, td, _))
             val defnAnnotations = separate.fold(annotations)(mergeSignatureAnnotations(_, annotations, statementLoc))
             val definition = signatureFor.getOrElse(td)
-            // Instances are local even inside a class or module.
-            val owner = if definition.k is Ins then N else ctx.outer.inner
+            val owner = if !newResolution && (definition.k is Ins) then N else ctx.outer.inner
             if signatureFor.isEmpty && (k is MutVal) && owner.isEmpty then
               raise:
                 ErrorReport:
@@ -3017,7 +3072,7 @@ extends Importer:
             val isMethod = owner.exists(_.isInstanceOf[ClassSymbol])
             
             val tsym = separate.map(_.tsym).getOrElse:
-              val tsym = TermSymbol(definition.k, owner, definition.name.getOrElse(die))
+              val tsym = TermSymbol(definition.k, owner, signatureFor.fold(id)(_.name.getOrElse(die)))
               rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
               tsym
             val bindingScope = ctx.scope
@@ -3041,6 +3096,11 @@ extends Importer:
                 newCtx = newCtx2
                 res
               
+              if instanceFunction then
+                if td.annotatedResultType.isEmpty then
+                  raise(ErrorReport(msg"Instance functions require a named result type annotation." -> td.toLoc :: Nil))
+                pss.filterNot(_.flags.ctx).foreach: ps =>
+                  raise(ErrorReport(msg"Instance functions can only have 'using' parameter lists." -> ps.toLoc :: Nil))
               val resultTree = td.annotatedResultType
               val resultTypeTree = resultTree.map:
                 case TypeDef(Mod, tpe, N) => tpe
@@ -3054,7 +3114,8 @@ extends Importer:
                 case N if newResolution && (k is Fun) && pss.isEmpty =>
                   sign.toList.flatMap(signatureParamLists(resultTree.get, _))
                 case _ => Nil
-              if newResolution && k.isInstanceOf[Val] then resultTree.foreach(rejectParamLists(_, k.desc))
+              // Instance declarations already require a named type. Parenthesizing an arrow cannot make it one.
+              if newResolution && ((k is ImmutVal) || (k is MutVal)) then resultTree.foreach(rejectParamLists(_, k.desc))
               val missingLists = signatureParams.length - pss.length
               val literal = rhs.filter(_ => missingLists > 0).flatMap(literalParamLists(_, missingLists))
               val literalPss = literal.fold(Nil)(_.params).map: ps =>
@@ -3130,10 +3191,15 @@ extends Importer:
                 register(writtenBeforeBody ::: ps :: Nil)
                 seedRestParameter(ps)
               
+              // Class-body instances are lexical in source but need per-object storage:
+              // methods cannot capture a constructor's JavaScript local variables.
+              val instanceMember = newResolution && isMethod && ((k is Ins) || instanceFunction)
+              val definitionAnnotations = if instanceMember then Annot.Modifier(Keyword.`private`)(td.toLoc) :: defnAnnotations else defnAnnotations
+              val validInstanceFunction = instanceFunction && pss.forall(_.flags.ctx) && td.annotatedResultType.nonEmpty
               val tdf = TermDefinition(definition.k, sym, tsym, writtenBeforeBody ::: placeholderParams.toList,
                 if separate.isEmpty then signatureParams else Nil, tps, sign, body,
                 TermDefFlags.empty.copy(isMethod = isMethod, hasResultAnnotation = signatureFor.isEmpty &&
-                  sign.isDefined && (separate.nonEmpty || signatureParams.isEmpty)), mfn, defnAnnotations, N)(
+                  sign.isDefined && (separate.nonEmpty || signatureParams.isEmpty))(validInstanceFunction), mfn, definitionAnnotations, N)(
                 statementLoc, definitionHeaderLoc(td, annotations, statementLoc), S(bindingScope))
               
               sym.tsym = S(tsym)
@@ -3147,7 +3213,15 @@ extends Importer:
                 completeIfReady(sym)
                 tdf :: acc
             
-            go(sts, Nil, newAcc)(N)
+            val nextCtx = tsym.defn match
+              case S(tdf) if newResolution && ((k is Ins) || tdf.flags.isInstanceFunction) =>
+                rctx.state.instanceDeclarations += tdf
+                val elem = owner match
+                  case S(module: ModuleOrObjectSymbol) => Ctx.SelElem(Ctx.RefElem(module)(N), Ident(sym.nme), S(sym))
+                  case _ => Ctx.RefElem(sym)(N)
+                ctx.withInstances(Ctx.InstanceBinding(sym, tdf.sign, elem) :: Nil)
+              case _ => ctx
+            go(sts, Nil, newAcc)(N)(using nextCtx)
           case L(d) =>
             reportUnusedAnnotations
             raise(d)
@@ -3284,7 +3358,8 @@ extends Importer:
               s"mismatched param list lengths ${ps.params} vs ${cps}")
             ps.params.zip(cps).flatMap: (p, cp) =>
               val isPublicField = p.flags.isVal || isDataClass
-              if isPublicField
+              if newResolution && ps.flags.ctx && p.sym.nme.isEmpty then paramBinding(p)
+              else if isPublicField
                 || newResolution // TODO: rm `|| newResolution`
               then paramField(p, cp, isPublicField)
               else paramBinding(p)
@@ -3313,7 +3388,26 @@ extends Importer:
                 (f.sym.nme -> f.sym) :: aliases.map(_ -> f.sym)
               case _ =>
                 Nil
-            ctx.withMembers(valParams) ++ params
+            val withFields = ctx.withMembers(valParams) ++ params
+            if newResolution && (pss.exists(_.flags.ctx) || extraParams.exists(_.flags.ctx)) then
+              val replacements = (pss ::: extraParams).iterator.flatMap(_.params).flatMap: p =>
+                p.fldSym.map: field =>
+                  val binding = field match
+                    case member: BlockMemberSymbol =>
+                      Ctx.InstanceBinding(member, p.sign, Ctx.SelElem(Ctx.RefElem(owner.get)(N), Ident(member.nme), S(member)))
+                    case member: TermSymbol => Ctx.InstanceBinding(member, p.sign, Ctx.RefElem(member)(N))
+                    case _ =>
+                      softAssert(false, "Constructor parameters must have a field or lexical parameter binding")
+                      Ctx.InstanceBinding(p.sym, p.sign, Ctx.RefElem(p.sym)(N))
+                  p.sym -> binding
+              .toMap
+              withFields.copy(instances = ctx.instances.mapConserve: tier =>
+                val bindings = tier.bindings.mapConserve: binding =>
+                  binding.symbol match
+                    case parameter: VarSymbol => replacements.getOrElse(parameter, binding)
+                    case _ => binding
+                if bindings eq tier.bindings then tier else Ctx.InstanceTier(ctx.scope, bindings))
+            else withFields
           
           val (blk, c) = fn(using ctxWithFields)
           val blkWithFields: Blk = blk.copy(stats = allFields ::: blk.stats)
@@ -3533,8 +3627,15 @@ extends Importer:
         case _ => go(sts, Nil, res :: acc)(N)
     end go
     
-    val res = ctx.withMembers(members).givenIn:
-      go(blk.desugStmts, Nil, Nil)(N)
+    val memberCtx = ctx.withMembers(members)
+    // Instance functions in classes stay lexical, including recursive references
+    // made before their definitions have finished elaborating.
+    val blockCtx = if newResolution && ctx.outer.inner.exists(_.isInstanceOf[ClassSymbol]) then
+      memberCtx ++ members.iterator.collect:
+        case (name, symbol) if symbol.trmTree.exists(blk.isInstanceFunction) => name -> symbol
+    else memberCtx
+    val res = blockCtx.givenIn:
+      go(blk.statementsFor(newResolution), Nil, Nil)(N)
     
     members.valuesIterator.foreach(_.complete())
     members.valuesIterator.foreach: bms =>
@@ -3570,9 +3671,10 @@ extends Importer:
                       :: Nil
             d.ext match
             case S(ext) =>
-              listenTerm(ext): esh =>
-                val sh = BaseShape(d, S(esh)) // TODO actually use applied shape providing generics?
-                sym.notifyShapeListeners(sh)
+              rctx.withTrigger(S(ext)):
+                listenTerm(ext): esh =>
+                  val sh = BaseShape(d, S(esh)) // TODO actually use applied shape providing generics?
+                  sym.notifyShapeListeners(sh)
             case N =>
               val sh = BaseShape(d, N) // TODO actually use applied shape providing generics?
               sym.notifyShapeListeners(sh)
@@ -3783,6 +3885,10 @@ extends Importer:
   private def lambda(params: Tree, declaredResult: Opt[Tree])(body: Ctxl[Term]): Ctxl[Term] =
     ctx.nest(OuterCtx.LambdaOrHandlerBlock).givenIn:
       val (syms, nestCtx) = funParams(params)
+      if newResolution && syms.flags.ctx then raise:
+        WarningReport(
+          msg"This lambda's contextual parameters are supplied where it is written, so it never produces a contextual function." -> params.toLoc ::
+          msg"Use a 'fun' definition to define a contextual function." -> N :: Nil)
       seedRestParameter(syms)
       val result = declaredResult.map(term(_, Tpe)(using nestCtx))
       val bodyTerm = body(using nestCtx)
@@ -3850,7 +3956,11 @@ extends Importer:
           order: ParameterOrder): (ParamList, Ctx) =
         ps match
         case Nil =>
-          (ParamList(flags, acc.reverse, variadic.map((p, trailing) => Variadic(p, trailing.reverse)))(t.toLoc), ctx)
+          val list = ParamList(flags, acc.reverse, variadic.map((p, trailing) => Variadic(p, trailing.reverse)))(t.toLoc)
+          val nextCtx = if newResolution && flags.ctx then
+            ctx.withInstances(list.params.map(p => Ctx.InstanceBinding(p.sym, p.sign, Ctx.RefElem(p.sym)(N))))
+          else ctx
+          (list, nextCtx)
         case hd :: tl =>
           val isCtxParam = hd.isModified(Ins)
           val inUsing = flags.ctx || isCtxParam

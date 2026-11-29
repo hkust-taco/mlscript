@@ -18,6 +18,7 @@ import ResolvedValues.{InputSlot, InputSymbol}
 private[hkmc2] final class SourceDeclarations(root: Statement):
   val statements = mutable.ArrayBuffer.empty[Statement]
   val parameters = mutable.LinkedHashMap.empty[VarSymbol, Param]
+  val contextualWrappers = mutable.ArrayBuffer.empty[ContextualStep.Abstract]
   val variables = mutable.LinkedHashSet.empty[InputSymbol]
   val copiedFields = mutable.ArrayBuffer.empty[RecordFieldSymbol]
   private val visited = mutable.Set.empty[Identity[Statement]]
@@ -111,6 +112,14 @@ private[hkmc2] final class SourceDeclarations(root: Statement):
           case _ => field.defn.foreach(visit)
       case Rcd(_, stats) => stats.foreach(visit)
       case field: RcdField => field.tsym.defn.foreach(visit)
+      case _ => ()
+    statement match
+      case site: ContextualSite => site.contextualCompletion.foreach: completion =>
+        completion.steps.foreach:
+          case step: ContextualStep.Abstract =>
+            contextualWrappers += step
+            step.params.foreach(parameter)
+          case _: ContextualStep.Supply => ()
       case _ => ()
     statement.subStatements.foreach(visit)
     // Legacy expansion can insert executable terms while sharing their source children.

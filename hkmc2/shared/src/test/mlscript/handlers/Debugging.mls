@@ -174,8 +174,7 @@ res.raise()
 res.resumeWith(666)
 //│ = 0.33676533676533676
 
-// TODO: New resolution does not yet insert implicit arguments. Keep the
-// original implicit calls alongside the explicit calls above.
+// The handler supplies the same instance to both implicit calls.
 module Test with
   fun test(j)(using dbg: Debugger) =
     let i = 0
@@ -188,7 +187,6 @@ module Test with
 
 // :rt
 // :lot
-:todo
 :expect EffectHandle(_)
 let res =
   handle h = Debugger with
@@ -196,9 +194,8 @@ let res =
   using Debugger = h
   Runtime._try(() => Test.main())
 res
-//│ ═══[RUNTIME ERROR] Expected: 'EffectHandle(_)', got: 'fun'
-//│ = fun
-//│ res = fun
+//│ = EffectHandle(_)
+//│ res = EffectHandle(_)
 
 :todo
 :re
@@ -286,8 +283,8 @@ fun f() =
 
 f()
 //│ > Stack Trace:
-//│ > 	at f (Debugging.mls:280:3) with locals: j=200
+//│ > 	at f (Debugging.mls:277:3) with locals: j=200
 //│ > Stack Trace:
-//│ > 	at f (Debugging.mls:282:3)
+//│ > 	at f (Debugging.mls:279:3)
 //│ > Stack Trace:
 //│ > 	at tail position

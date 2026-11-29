@@ -1,8 +1,8 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../../Predef.mls"
 
-open Predef
+open Predef.{ * }
 
 import "../../Char.mls"
 import "../../Stack.mls"
@@ -12,7 +12,7 @@ import "../../Iter.mls"
 
 import "./Token.mls"
 
-open Stack
+open Stack.{ * }
 open StrOps.{ concat2, ~ }
 open Option.{ Some, None}
 open Token.{ LiteralKind, LineLookupTable }

@@ -309,12 +309,22 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       case cls: ClassLikeDef => cls.ext.foreach(parentHead)
       case _ => ()
 
+    val forwardedParameters = declarations.contextualWrappers.iterator.flatMap: step =>
+      // Generated parameters have no source annotations: copying them would change
+      // generic scopes and inference. Inherit erasures from every accepted callee.
+      val actual = step.params.allParams
+      step.application.calledParamLists.flatMap: source =>
+        val original = source.allParams
+        softAssert(actual.length == original.length, "A contextual wrapper must preserve its callees' parameter layout")
+        if actual.length == original.length then actual.lazyZip(original).iterator.map((p, q) => p.sym -> q)
+        else Nil
+    .toList.groupMap(_._1)(_._2)
     val restParameters = statements.iterator.flatMap:
       case td: TermDefinition => td.physicalParams.iterator
       case cls: ClassLikeDef => cls.paramsOpt.iterator ++ cls.auxParams.iterator
       case Lam(ps, _) => Iterator.single(ps)
       case _ => Iterator.empty
-    .flatMap(_.variadic.iterator.map(_.param.sym)).toSet
+    .concat(declarations.contextualWrappers.iterator.map(_.params)).flatMap(_.variadic.iterator.map(_.param.sym)).toSet
 
     def parentClasses(parent: New): Ls[ClassLikeDef] =
       (parent.cls.resolvedSym.flatMap(_.asClsOrMod).flatMap(_.defn).toList :::
@@ -409,10 +419,10 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     // counts alone do not suffice: optional and trailing parameters can redistribute the inputs.
     // Use the traversed definitions: handler declarations omit the resumption parameter list here.
     overrideChecks.checkExposedSignatures()
-    val inheritedParams = overrideChecks.inheritedParameters
+    val inheritedParams = overrideChecks.inheritedParameters ++ forwardedParameters
     val parameterSymbols = parameters.iterator.map(_.sym).toSet
     /** Initializes a parameter's representation from its annotation or the joined representations
-      * of its inherited counterparts. A rest parameter with neither gets `Array`; an ordinary
+      * of its inherited or forwarded counterparts. A rest parameter with neither gets `Array`; an ordinary
       * parameter with neither takes the observed inputs to its shared slot. Recursion initializes local inherited
       * parameters first, while `visiting` breaks inheritance cycles; pending inherited parameters
       * contribute `Unknown`. Making a required inherited parameter optional also admits its null default.

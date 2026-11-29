@@ -1,0 +1,24 @@
+:.
+
+// Completion does not need to expand a declared value's deferred type references.
+type Wrap[A] = [A]
+private fun nest[A](value: Wrap[Wrap[Wrap[Wrap[A]]]]): Wrap[Wrap[Wrap[Wrap[A]]]] = value
+fun read[A](value: Wrap[Wrap[Wrap[Wrap[A]]]]): A = nest[A](value).0.0.0.0
+
+:expect 1
+read([[[[1]]]])
+//│ = 1
+
+// Selecting a member of the opaque element reports its missing interface.
+:e
+private fun one[A](value: Wrap[A]): Wrap[A] = value
+fun opaque[A](value: Wrap[A]) = one[A](value).0.m
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	fun opaque[A](value: Wrap[A]) = one[A](value).0.m
+//│ ║        	                                ^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'm' of a value with unknown shape.
+//│ ║  l.+2: 	fun opaque[A](value: Wrap[A]) = one[A](value).0.m
+//│ ║        	                                    ^
+//│ ╟── Type parameter 'A' does not specify a member interface.
+//│ ║  l.+2: 	fun opaque[A](value: Wrap[A]) = one[A](value).0.m
+//│ ╙──      	           ^
