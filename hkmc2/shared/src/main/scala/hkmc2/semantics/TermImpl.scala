@@ -35,15 +35,23 @@ trait AnyRefImpl:
 trait NewRefImpl extends AnyRefImpl:
   self: Term.SimpleRef | Term.MemberRef | Term.SelfRef =>
 
+/** An operand observed during application resolution. Each value is one alternative. A value of an
+  * intersection type can supply a callable interface through any of its components.
+  */
+private[hkmc2] final case class ApplicationTarget(value: TermShape, callable: Bool)
+private[hkmc2] object ApplicationTarget:
+  given CandidateKey[ApplicationTarget] with
+    def apply(target: ApplicationTarget)(using ResolutionContext): Any = (ShapeIdentity.key(target.value), target.callable)
+
 trait AppImpl:
   self: Term.App =>
-  /** Callable candidates observed by applyShape, independently of the call's results:
-    * a throwing function is a target even when it produces no value. These are diagnostic
-    * witnesses, not fixed code-generation decisions. A Publisher retains them across blocks
-    * and lets later activations add targets in the consuming unit's private inference data.
-    * completeBlock seals this host along with the application; mkClone copies its snapshot.
-    */
-  private[semantics] val callableTargets: Publisher[TermShape] = new Publisher[TermShape] {}
+  /** Resolution checks callability independently of the result, including for functions that throw.
+    * Later activations can add witnesses in the consuming unit's private inference data. Erasure reads
+    * only the operand values observed in the original unit, and cloning copies the completed snapshot. */
+  private[hkmc2] val targets: Publisher[ApplicationTarget] = new Publisher[ApplicationTarget] {}
+  /** The value type of the resolved operand in the defining unit. A clone substitutes its local
+    * symbols in this type. A synthesized application has only its lowered operand to type the call. */
+  object operandType extends codegen.HasDelayedErasedType[codegen.ErasedValueType]
 
 trait NewSelImpl extends NewResolvableImpl:
   self: Term.NewSel =>

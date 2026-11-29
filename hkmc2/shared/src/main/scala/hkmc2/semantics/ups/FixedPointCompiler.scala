@@ -646,6 +646,8 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
 
   private def intPattern(value: Int): FlatPattern = FlatPattern.Lit(IntLit(BigInt(value)))
 
+  // Every matcher function of a machine is the entry point of a `Compiler`: it takes the value to match and
+  // returns the match of its pattern, whose representation depends on the result mode of the compiler.
   private def callMatcher(matcher: LocalVarSymbol, argument: Term, label: Str): Term =
     app(matcher.safeRef, tup(fld(argument)), label)
 
@@ -723,7 +725,7 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
         postCompiler.buildMatcher(postPattern, ResultMode.Full)
       (stepMatcher, stepImpls, postMatcherOpt)
 
-    val inputSymbol = VarSymbol(Ident("input"), erasedType = N, mut = false)
+    val inputSymbol = this.inputSymbol("input")
     val phaseSymbol = TempSymbol(N, initErasedType = N, "phase")
     val focusSymbol = TempSymbol(N, initErasedType = N, "focus")
     // The phase whose step failed, selecting the link whose alternatives
@@ -761,8 +763,8 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
     val matcherDefinitions =
       matchers.iterator.flatMap((_, stepImpls, postMatcherOpt) =>
         stepImpls.iterator ++ postMatcherOpt.iterator.flatMap(_._2)
-      ).flatMap: (symbol, params, body) =>
-        Iterator(LetDecl(symbol, Nil)(N), DefineVar(symbol, Term.erasedLambda(params, body, N))(N))
+      ).flatMap: (symbol, params, body, result) =>
+        Iterator(LetDecl(symbol, Nil)(N), DefineVar(symbol, Term.erasedLambda(params, body, S(result)))(N))
     val prelude =
       (matcherDefinitions ++ Iterator(
         LetDecl(phaseSymbol, Nil)(N), DefineVar(phaseSymbol, int(0))(N),
@@ -803,7 +805,7 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
     log(dbg"Classes: ${classes.map(cls => s"${cls.symbol.nme}(${cls.alts})").mkString(", ")}")
 
     // ---- Machine state ----
-    val inputSymbol = VarSymbol(Ident("input"), erasedType = N, mut = false)
+    val inputSymbol = this.inputSymbol("input")
     val modeSymbol = TempSymbol(N, initErasedType = N, "mode")
     val focusSymbol = TempSymbol(N, initErasedType = N, "focus")
     val stackSymbol = TempSymbol(N, initErasedType = N, "stack")
@@ -967,8 +969,8 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
 
     val matcherDefinitions =
       (redexImpls.iterator ++ compiledSides.iterator.flatMap(_._2._2) ++ postMatcherOpt.iterator.flatMap(_._2))
-        .flatMap: (symbol, params, body) =>
-          Iterator(LetDecl(symbol, Nil)(N), DefineVar(symbol, Term.erasedLambda(params, body, N))(N))
+        .flatMap: (symbol, params, body, result) =>
+          Iterator(LetDecl(symbol, Nil)(N), DefineVar(symbol, Term.erasedLambda(params, body, S(result)))(N))
     val prelude =
       (matcherDefinitions ++ Iterator(
         LetDecl(modeSymbol, Nil)(N), DefineVar(modeSymbol, int(ModeFind))(N),

@@ -116,25 +116,33 @@ import HandlerLowering.*
 class HandlerPaths(using Elaborator.State):
   val runtimePath: Path = State.runtimeSymbol.asSimpleRef
   val contClsPath: Path = runtimePath.selSN("FunctionContFrame").selSN("class")
-  val mkEffectPath: Path = runtimePath.selSN("mkEffect")
-  val handleBlockImplPath: Path = runtimePath.selSN("handleBlockImpl")
   val stackDelayClsPath: Path = runtimePath.selSN("StackDelay")
-  val topLevelEffectPath: Path = runtimePath.selSN("topLevelEffect")
-  val illegalEffectPath: Path = runtimePath.selSN("illegalEffect")
-  val enterHandleBlockPath: Path = runtimePath.selSN("enterHandleBlock")
-  val stackDepthIdent = new Tree.Ident("stackDepth")
-  val stackDepthPath: Path = runtimePath.selN(stackDepthIdent)
-  val checkDepthPath: Path = runtimePath.selN(Tree.Ident("checkDepth"))
-  val runStackSafePath: Path = runtimePath.selN(Tree.Ident("runStackSafe"))
   val fnLocalsPath: Path = runtimePath.selSN("FnLocalsInfo").selSN("class")
   val localVarInfoPath: Path = runtimePath.selSN("LocalVarInfo").selSN("class")
-  val curEffect: Path = runtimePath.selSN("curEffect")
-  val unwindPath: Path = runtimePath.selSN("unwind")
-  val resetEffects: Path = runtimePath.selSN("resetEffects")
-  val resumePc: Path = runtimePath.selSN("resumePc")
-  val resumeIdx: Path = runtimePath.selSN("resumeIdx")
-  val resumeValueIdent = new Tree.Ident("resumeValue")
-  val resumeValue: Path = runtimePath.selN(resumeValueIdent)
+  
+  // The functions and the state fields of the runtime are selected with their symbols: a call takes the
+  // signature of the function, and a read or a write of a field takes the type that the runtime declares for
+  // it. These paths are computed when handler lowering first uses them: the pipeline creates this object for
+  // every program, including the Prelude worksheet, which is compiled before the symbols of the runtime exist.
+  lazy val mkEffectPath: Path = RuntimePath.member("mkEffect")
+  lazy val handleBlockImplPath: Path = RuntimePath.member("handleBlockImpl")
+  lazy val topLevelEffectPath: Path = RuntimePath.member("topLevelEffect")
+  lazy val illegalEffectPath: Path = RuntimePath.member("illegalEffect")
+  lazy val enterHandleBlockPath: Path = RuntimePath.member("enterHandleBlock")
+  lazy val checkDepthPath: Path = RuntimePath.member("checkDepth")
+  lazy val runStackSafePath: Path = RuntimePath.member("runStackSafe")
+  lazy val unwindPath: Path = RuntimePath.member("unwind")
+  lazy val resetEffects: Path = RuntimePath.member("resetEffects")
+  lazy val stackDepth: Select = RuntimePath.member("stackDepth")
+  lazy val curEffect: Select = RuntimePath.member("curEffect")
+  lazy val resumePc: Select = RuntimePath.member("resumePc")
+  lazy val resumeIdx: Select = RuntimePath.member("resumeIdx")
+  lazy val resumeArr: Select = RuntimePath.member("resumeArr")
+  lazy val resumeValue: Select = RuntimePath.member("resumeValue")
+  
+  /** Assigns `value` to the state field of the runtime that `field` selects, one of the selections above. */
+  def assign(field: Select, value: Result, rest: Block): Block =
+    AssignField(field.qual, field.name, value, rest)(S(State.runtimeTermSymbol(field.name.name)))
 
 class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, Raise, Elaborator.State, Elaborator.Ctx, Config):
   
@@ -227,7 +235,7 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
       def doNewEffectPartition(res: Result, rst: Block) =
         val stateId = forceId(go(rst)(using partitioned = true), true)
         val newBlock = blockBuilder
-          .assignFieldN(paths.runtimePath, paths.resumeValueIdent, res)
+          .chain(paths.assign(paths.resumeValue, res, _))
           .ifthen(
             paths.curEffect,
             Case.Lit(Tree.UnitLit(true)),
@@ -242,17 +250,22 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
 
       val nonTrivialBlockChecker = new BlockDataTransformer(SymbolSubst.Id):
         override def applyBlock(b: Block) = b match
-          // Special handling for tail calls
-          case Return(c @ Call(fun, args)) =>
+          // Special handling for tail calls. A member read, which applies no argument list, is handled like other
+          // results: reading a getter cannot perform effects (see `inGetter`).
+          case Return(c @ Call(fun, _ :: _)) =>
             needsStackSafety = true
             b // Prevents the recursion into applyResult
           case _ => super.applyBlock(b)
         override def applyResult(r: Result)(k: Result => Block) = r match
           case r @ EffectfulResult() =>
             needsStackSafety = true
-            // The runtime slot erases the call result's type while the continuation
-            // still consumes that result at its original representation.
-            doNewEffectPartition(r, k(paths.resumeValue.coerceTo(r.erasedType_!, r.toLoc)))
+            // The runtime keeps the result of the call in its `resumeValue` field, which holds a reference, and
+            // the continuation reads it back at the representation of the call's result. A result without a
+            // reference representation cannot be stored: the error is reported once, here, and the code that
+            // would store the value throws, as the code of other erroneous terms does.
+            r.tryCoerceTo(paths.resumeValue.erasedType_!, r.toLoc) match
+              case S(stored) => doNewEffectPartition(stored, k(paths.resumeValue.coerceTo(r.erasedType_!, r.toLoc)))
+              case N => Lowering.compError
           case _ => super.applyResult(r)(k)
       
       // If current block contains direct effectful result the following call will early exit.
@@ -678,7 +691,7 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
         case _ => super.applyBlock(b)
       override def applyResult(r: Result)(k: Result => Block): Block = r match
         case EffectfulResult() if needsStackSafety =>
-          AssignField(paths.runtimePath, paths.stackDepthIdent, curDepth.asSimpleRef, super.applyResult(r)(k))(N)
+          paths.assign(paths.stackDepth, curDepth.asSimpleRef, super.applyResult(r)(k))
         case _ => super.applyResult(r)(k)
     // The fallback form which always works
     val fallbackPostTransform = postTransform(id => Assign(pcVar, intLit(id), Continue(mainLoopLbl)))
@@ -741,7 +754,7 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
     val getSavedTmp = freshTmp(erasedType = S(ErasedType.Int), "saveOffset")
     // Runtime fields and the saved-local array carry unknown references. Restore
     // their representations before assigning the control state and each local.
-    val resumeArrIndexed = DynSelect(paths.runtimePath.selSN("resumeArr"), getSavedTmp.asSimpleRef, DynSelectKind.ArrayIdx)(N)
+    val resumeArrIndexed = DynSelect(paths.resumeArr, getSavedTmp.asSimpleRef, DynSelectKind.ArrayIdx)(N)
     val plus = State.builtinOpsMap("+").asSimpleRef
     val preRestore = blockBuilder
         .assign(pcVar, paths.resumePc.coerceTo(ErasedType.Int, N))
@@ -757,7 +770,7 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
         .ifthen(paths.curEffect, Case.Lit(Tree.UnitLit(true)), End(), S(
           ctx.doUnwind(ctx.resumeInfo.currentStackSafetySym.fold(_.toLoc, _.toLoc).fold(unit)(locToStr(_)), 
           if oneState then intLit(-1) else pcVar.asSimpleRef, vars)(using paths)))
-        .assign(curDepth, Call(plus, (paths.stackDepthPath.coerceTo(ErasedType.Int, N).asArg :: intLit(1).asArg :: Nil) ne_:: Nil)(CallMetadata.defaultFun, N))
+        .assign(curDepth, Call(plus, (paths.stackDepth.coerceTo(ErasedType.Int, N).asArg :: intLit(1).asArg :: Nil) ne_:: Nil)(CallMetadata.defaultFun, N))
         .rest(mainBody)
     
     if !oneState then
@@ -765,7 +778,7 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
         paths.resumePc,
         Case.Lit(Tree.IntLit(-1)) ->
           Assign(pcVar, intLit(parts.entry), End()) :: Nil,
-        S(restoreVars.assignFieldN(paths.runtimePath, new Tree.Ident("resumePc"), intLit(-1)).end),
+        S(restoreVars.chain(paths.assign(paths.resumePc, intLit(-1), _)).end),
         mainBody
       )
     
@@ -784,10 +797,10 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
    */
 
   private def postTranslateTopLevelCtx(b: Block)(using HandlerCtx): Block =
-    postTranslateIllegalEffectCtx(b, Call.raw(paths.topLevelEffectPath, (Value.Lit(Tree.BoolLit(debugEnabled))(N).asArg :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, N), stackSafety.map(_.stackLimit))
+    postTranslateIllegalEffectCtx(b, new Call(paths.topLevelEffectPath, (Value.Lit(Tree.BoolLit(debugEnabled))(N).asArg :: Nil) :: Nil)(CallMetadata.defaultMlsFun, N), stackSafety.map(_.stackLimit))
 
   private def postTranslateIllegalEffectCtx(b: Block, reason: Str)(using HandlerCtx): Block =
-    postTranslateIllegalEffectCtx(b, Call.raw(paths.illegalEffectPath, (Value.Lit(Tree.StrLit(reason))(N).asArg :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, N), N)
+    postTranslateIllegalEffectCtx(b, new Call(paths.illegalEffectPath, (Value.Lit(Tree.StrLit(reason))(N).asArg :: Nil) :: Nil)(CallMetadata.defaultMlsFun, N), N)
 
   /**
     * Translate the block and apply stack safety wrapper if needed. If needsStackSafety is true,

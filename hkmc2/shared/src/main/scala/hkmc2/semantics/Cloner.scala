@@ -4,7 +4,7 @@ package semantics
 import scala.collection.mutable
 
 import hkmc2.utils.*, shorthands.*
-import syntax.*, Elaborator.State, codegen.{Erasure, ErasedType, ErasedValueType, ErasedCallableSignature, CanonicalErasedValueType}
+import syntax.*, Elaborator.State, codegen.{Erasure, ErasedType, ErasedClosureType, ErasedValueType, ErasedCallableSignature, CanonicalErasedValueType}
 import Term.*
 import ucs.FlatPattern
 
@@ -63,6 +63,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
     case s: TypeAliasSymbol => s.subst
 
   private def canonicalType(source: CanonicalErasedValueType): CanonicalErasedValueType = source match
+    case c: ErasedClosureType.CanonicalClosure => ErasedClosureType.CanonicalClosure(c.signature.mapCanonical(canonicalType))
     case ErasedType.AnyRef(rsc, symbol) => ErasedType.AnyRef(rsc, mapType(symbol))
     case source @ ErasedType.Incompatible(left, right) =>
       ErasedType.Incompatible(canonicalType(left), canonicalType(right))(source.reported)
@@ -70,6 +71,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
 
   private def valueType(source: ErasedValueType): ErasedValueType = source match
     case source: CanonicalErasedValueType => canonicalType(source)
+    case c: ErasedClosureType => ErasedClosureType(c.signature.mapTypes(valueType))
     case source: ErasedType.ValueLike =>
       val symbol = mapType(summon[Erasure].typeSymbol(source))
       new ErasedType.ValueLike(source.rsc, symbol)
@@ -380,6 +382,14 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
               patternParams = s.patternParams.map(scope.parameter), extractionParams = s.extractionParams.map(scope.parameter),
               pattern = scope.pattern(s.pattern), annotations = annotations)(s.toLoc, s.headerLoc)
             c.sym.defn = S(c)
+            // The copy of the pattern's symbol has its own method symbols, which take the signatures of the
+            // source's methods.
+            (s.sym.unapply -> c.sym.unapply :: s.sym.unapplyStringPrefix -> c.sym.unapplyStringPrefix :: Nil).foreach:
+              (source, copy) =>
+                if source.term.isErasureReady && copy.term.needsErasure then copy.term.initializeErasure:
+                  source.term.sourceErasure.map:
+                    case sig: ErasedCallableSignature => sig.mapTypes(valueType)
+                    case tpe: ErasedValueType => valueType(tpe)
             c
         (source.sym, copy.sym) match
           case (old: ClassLikeSymbol, fresh: ClassLikeSymbol) =>
@@ -423,12 +433,15 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
         val copy = Alias(pattern(inner), id)
         source.symbolOption.foreach(sym => copy.symbol = sym.subst)
         copy
-      case Transform(inner, parameters, transform) =>
+      case source @ Transform(inner, parameters, transform) =>
         val scope = nested
         scope.bindPattern(inner)
         parameters.foreach((_, param) => scope.bindLocal(param))
-        Transform(scope.pattern(inner), parameters.map((binding, param) =>
+        val copy = Transform(scope.pattern(inner), parameters.map((binding, param) =>
           scope.mapVarSym(binding) -> scope.mapVarSym(param)), scope.term(transform))
+        if source.resultSlot.isErasureReady then
+          copy.resultSlot.erasedType = source.resultSlot.erasedType.map(scope.valueType)
+        copy
       case Annotated(inner, annotations) => Pattern.Annotated(pattern(inner), annotations.map:
         case L(loc) => L(loc)
         case R(value) => R(term(value)))
@@ -560,7 +573,8 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       case term @ Ref(sym) => copyResolution(term, Ref(sym.subst)(term.tree, term.typ))
       case term @ App(lhs, rhs) =>
         val copy = App(lhs.cloned, rhs.cloned)(term.tree, term.typ, term.resSym)
-        copy.callableTargets.shapes.copyFrom(term.callableTargets.shapes)
+        copy.targets.shapes.copyFrom(term.targets.shapes)
+        if term.operandType.isErasureReady then copy.operandType.erasedType = term.operandType.erasedType.map(valueType)
         copyResolution(term, copy)
       case term @ TyApp(lhs, targs) => copyResolution(term, TyApp(lhs.cloned, targs.map(_.cloned))(term.typ))
       case term @ Sel(prefix, nme) => copySelection(term, Sel(prefix.cloned, nme)(term.sym.map(_.subst), term.resSym, term.typ, term.originalCtx))

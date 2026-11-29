@@ -1,10 +1,7 @@
 :.
 
-// The new resolver trusts written signatures. An override that writes its own signature is compiled against
-// that signature, while the clients that reach it through the overridden declaration rely on the inherited one.
-// Comparing the two signatures is the responsibility of the type checker, which is not reimplemented yet.
-// Until then, only their representations are compared (see slop/OverrideRepresentations.mls).
-// TODO: The type checker should reject each override below.
+// Erasure checks closure variance when comparing overrides, including callbacks stored in fields
+// and callbacks accepted by an overriding method.
 
 private class Narrow(val only: Int)
 
@@ -12,38 +9,41 @@ fun invoke(f: Any -> Int) = f(null)
 
 
 // The override's result accepts fewer arguments than the inherited result does.
-:breakme
-:e
+:ge
 private fun narrowCallback(x: Narrow) = x.only
 private class WideResult with
   open fun get(): Any -> Int = x => 0
 private class NarrowResult extends WideResult with
   override fun get(): Narrow -> Int = narrowCallback
 fun wideResult(): WideResult = new NarrowResult
-
-:fixme
-invoke(wideResult().get())
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of null (reading 'only')
+//│ ╔══[COMPILATION ERROR] Overriding member 'get' produces values represented as '(Narrow) -> Int', which the member it overrides cannot produce: its results are represented as '(Unknown) -> Int'
+//│ ║  l.+5: 	  override fun get(): Narrow -> Int = narrowCallback
+//│ ║        	               ^^^
+//│ ╟── The overridden member 'get' is defined here
+//│ ║  l.+3: 	  open fun get(): Any -> Int = x => 0
+//│ ╙──      	           ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // The same for the written type of a field.
-:breakme
-:e
+:ge
 private fun narrowField(x: Narrow) = x.only
 private class WideField with
   open val callback: (Any -> Int) = x => 0
 private class NarrowField extends WideField with
   override val callback: (Narrow -> Int) = narrowField
 fun wideField(): WideField = new NarrowField
-
-:fixme
-invoke(wideField().callback)
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of null (reading 'only')
+//│ ╔══[COMPILATION ERROR] Overriding member 'callback' produces values represented as '(Narrow) -> Int', which the member it overrides cannot produce: its results are represented as '(Unknown) -> Int'
+//│ ║  l.+5: 	  override val callback: (Narrow -> Int) = narrowField
+//│ ║        	               ^^^^^^^^
+//│ ╟── The overridden member 'callback' is defined here
+//│ ║  l.+3: 	  open val callback: (Any -> Int) = x => 0
+//│ ╙──      	           ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // The override passes its callback parameter arguments that the inherited parameter's callbacks reject.
-:breakme
-:e
+:ge
 private fun needsNarrow(x) = x.only
 private class NarrowCallbacks with
   open fun run(f: Narrow -> Int): Int = 0
@@ -51,7 +51,10 @@ private class AnyCallbacks extends NarrowCallbacks with
   override fun run(f: Any -> Int) = f(null)
 fun narrowCallbacks(): NarrowCallbacks = new AnyCallbacks
 fun runNarrow() = narrowCallbacks().run(needsNarrow)
-
-:fixme
-runNarrow()
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of null (reading 'only')
+//│ ╔══[COMPILATION ERROR] Parameter 'f' of overriding member 'run' is represented as '(Unknown) -> Int', which cannot hold the values represented as '(Narrow) -> Int' that the member it overrides accepts
+//│ ║  l.+5: 	  override fun run(f: Any -> Int) = f(null)
+//│ ║        	                   ^^^^^^^^^^^^^
+//│ ╟── The overridden member 'run' is defined here
+//│ ║  l.+3: 	  open fun run(f: Narrow -> Int): Int = 0
+//│ ╙──      	           ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

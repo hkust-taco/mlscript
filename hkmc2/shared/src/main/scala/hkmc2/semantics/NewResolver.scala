@@ -1654,6 +1654,9 @@ class NewResolver:
           signatureParameters(target.sym) = domain
           if target.sign.isEmpty then listenTypeInstances(domain.instantiate(checking))(publishParameter(target.sym, _))
         case Left(failure) =>
+          // Calls use the declared lists, but the implementation binds incompatible parameters.
+          // Mark the definition when elaboration publishes it so lowering skips it and its references.
+          symbol.whenDefined(_.isErroneous = true)
           val hint = Option.when(paramLists.lengthIs < declared.length)(
             msg"The body can write the missing lists as an immediate function literal. Parenthesize the result type to return a function value." -> N)
           rctx.report(ErrorReport(
@@ -3135,7 +3138,7 @@ class NewResolver:
           listenMemberValue(view.getMember(key).visibleFrom(_ => false, reportInaccessible = false),
             site, source, TypeSubstitution.empty, () => receive(UnknownValueShape.spread(source, view)))(receive)
       listenTerm(flow.iterator): iterator =>
-        select(iterator, "next", flow.nextMember)(applyShape(_, empty, flow.next, checked = false))
+        select(iterator, "next", flow.nextMember)(applyShape(_, empty, flow.next, checked = false, N))
       listenTerm(flow.next): step =>
         select(step, "done", flow.doneMember): done =>
           val completed = done match
@@ -3158,7 +3161,7 @@ class NewResolver:
       listenMemberValue(view.getMember(iteratorKey).visibleFrom(_ => false, reportInaccessible = false),
         flow.iteratorMember, flow.elements.source, TypeSubstitution.empty,
         () => flow.elements.publish(TypeShape.Inferred(UnknownValueShape.spread(flow.elements.source, view)))):
-          method => applyShape(method, flow.iterator.rhs, flow.iterator, checked = false)
+          method => applyShape(method, flow.iterator.rhs, flow.iterator, checked = false, N)
 
   private[semantics] def listenPromisePayload(shape: TermShape)(listener: Listener)(using ResolutionContext): Bool =
     listenClassArgument(shape, prelude.builtins.Promise.defn.get)(listener)
@@ -3909,13 +3912,17 @@ class NewResolver:
       case _ => unknown()
 
   def appShape(source: TermShape, args: Term, res: App)(using ResolutionContext): Unit =
-    applyShape(source, args, res, checked = true)
+    applyShape(source, args, res, checked = true, N)
 
-  private def applyShape(source: TermShape, args: Term, res: App, checked: Bool)(using ResolutionContext): Unit =
+  private def applyShape(source: TermShape, args: Term, res: App, checked: Bool, intersection: Opt[TermShape])
+      (using ResolutionContext): Unit =
     // A call passes on the probe of its callee, without recording it as a callable target.
-    ShapeObserver.dispatch(source)(applyValue(_, args, res, checked), probe => publishViewed(res, probe, rctx.instances))
+    ShapeObserver.dispatch(source)(applyValue(_, args, res, checked, intersection), probe => publishViewed(res, probe, rctx.instances))
 
-  private def applyValue(source: ShapeObserver.Value, args: Term, res: App, checked: Bool)(using ResolutionContext): Unit =
+  private def applyValue(source: ShapeObserver.Value, args: Term, res: App, checked: Bool, intersection: Opt[TermShape])
+      (using ResolutionContext): Unit =
+    def record(callable: Bool): Unit = if checked then
+      res.targets.currentShapes.add(ApplicationTarget(intersection.getOrElse(source), callable))
     val callerInstances = rctx.instances
     val ShapeParts(lhs, lexical, supplied) = shapeParts(source)
     val captured = callerInstances.withOverrides(lexical)
@@ -3929,13 +3936,16 @@ class NewResolver:
       publishViewed(res, value, instances)(using rctx.withInstances(callerInstances))
     lhs match
       case Marked(view: IntersectionView, marks) =>
+        // All components constrain the same operand. Keep the intersection as one alternative even
+        // when only some components provide a callable interface.
+        val whole = intersection.orElse(S(source))
         view.values.foreach: value =>
           transportShape(value, marks :: Nil) match
-            case value: TermShape => applyShape(value, args, res, checked)
+            case value: TermShape => applyShape(value, args, res, checked, whole)
             case NoShape => ()
         return
       case Marked(_: InstanceShape, _) =>
-        listenInstanceFlow(instantiateShape(lhs, instances), if checked then TypeView.Members else TypeView.Provided)(applyShape(_, args, res, checked))
+        listenInstanceFlow(instantiateShape(lhs, instances), if checked then TypeView.Members else TypeView.Provided)(applyShape(_, args, res, checked, intersection))
         return
       case _ => ()
     // Explicit calls require a known interface or an explicitly dynamic value.
@@ -3943,13 +3953,13 @@ class NewResolver:
     // leave protocol compatibility to type checking.
     lhs match
       case Marked(_: DynShape, _) =>
-        if checked then res.callableTargets.currentShapes.add(source)
+        record(callable = true)
         publish(lhs)
         return
       case _ => ()
     lhs match
       case Marked(nominal: NominalInstanceView, _) if nominal.isInstanceOfClass(prelude.builtins.Function.defn.get) =>
-        if checked then res.callableTargets.currentShapes.add(source)
+        record(callable = true)
         // The builtin Function class guarantees callability, including through
         // aliases and subclasses, but supplies neither an arity nor a result
         // interface. Check the argument tuple and leave arity checks to runtime;
@@ -3962,7 +3972,7 @@ class NewResolver:
         publish(UnknownValueShape(res, fromPublicInterface = false)(nominal.annotation.fold(provenance)(provenance.withTypeOrigin)))
         return
       case Marked(original: CallableTypeShape, context) =>
-        if checked then res.callableTargets.currentShapes.add(source)
+        record(callable = true)
         val viewed = instantiateShape(original, instances) match
           case callable: CallableTypeShape => callable
           case _ => lastWords("A callable view must remain callable")
@@ -4010,6 +4020,7 @@ class NewResolver:
     def register(using ResolutionContext) = publish(sh)
     log(dbg"lhs ${lhs.isSaturated} ${lhs.unappliedParams.map(_.mapFirst(_.showDbg).mapSecond(_.map(_.showDbg)))}")
     if lhs.isSaturated then
+      record(callable = false)
       // Marks transport a value across scopes; they do not apply arguments.
       // Inspect the value beneath them, retaining actual calls/instantiations
       // so an already constructed instance never gets the suggestion to use new.
@@ -4030,7 +4041,7 @@ class NewResolver:
         rctx.resolutionProblem(res, config.language.eagerResolution || exposed)(lhs.diagnostic(message))
       publish(UnknownValueShape.at(res))
       return
-    if checked then res.callableTargets.currentShapes.add(source)
+    record(callable = true)
     if sh.isSaturated then
       def returned(result: TermShape)(using ResolutionContext): Unit = transportShape(result, callPath) match
         case value: TermShape => publish(value)

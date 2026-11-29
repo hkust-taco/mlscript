@@ -36,7 +36,9 @@ class SymbolRefresherWalker(mapping: MutMap[Symbol, Symbol])(using State) extend
     assertUpdate(s, ns)
 
   private def refreshClassSymbol(s: ClassSymbol) =
-    val ns = new ClassSymbol(s.tree, s.id)
+    val ns = s match
+      case f: FunctionClassSymbol => new FunctionClassSymbol(f.instanceType)
+      case _ => new ClassSymbol(s.tree, s.id)
     assertUpdate(s, ns)
     // JSBuilder still reads the source parameter lists for curried constructor wrappers and rendering.
     s.defn match

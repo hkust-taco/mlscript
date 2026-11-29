@@ -444,7 +444,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
 
         override def applyResult(r: Result): Unit = 
           r match
-          case Call(Value.RefLike(sym), argss) if sym === State.superSymbol =>
+          case Call(Value.SimpleRef(_: BuiltinSymbol.SuperConstructor), argss) =>
             argss.foreach(_.foreach(super.applyArg(_)))
             superClass.foreach: d =>
               handleCalledScope(d)

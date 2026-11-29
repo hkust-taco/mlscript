@@ -1,7 +1,7 @@
 package hkmc2
 package codegen
 
-import scala.collection.mutable.{LinkedHashMap, Map as MutMap}
+import scala.collection.mutable.{LinkedHashMap, LinkedHashSet, Map as MutMap}
 
 import hkmc2.utils.*, shorthands.*
 import utils.*
@@ -42,12 +42,13 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
   // definitions this rewrite introduces besides the specialized copies
   def otherNewFunDefns: Iterable[FunDefn]
   
-  // Updated representations of value bindings, including parameters retyped by fusion.
-  def retypedVariables: LinkedHashMap[(InstantiationId, ValueSymbol), ErasedValueType]
-  
-  // Complete signatures after parameter removal, eta expansion, or representation changes. Copied and in-place definitions
-  // must use the same convention without mutating the source symbol's write-once signature.
-  def rewrittenSignatures: LinkedHashMap[(InstantiationId, TermSymbol), FunDefn.Signature]
+  protected def retypedValues: collection.Map[(InstantiationId, ValueSymbol), ErasedValueType]
+  protected def retypedReturns: collection.Map[(InstantiationId, TermSymbol), ErasedValueType]
+
+  /** Physical parameters and result before propagating rewritten function types through value flow. */
+  protected def functionLayout(inst: InstantiationId, fun: FunDefn): FunDefn.Signature = fun.signature
+  protected def lambdaLayout(inst: InstantiationId, lam: Lambda): FunDefn.Signature =
+    FunDefn.Signature(lam.params :: Nil, lam.signature)
   // ====== the abstract members ======
   
   
@@ -56,7 +57,174 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
   given tl: TraceLogger = constraintSolver.tl
   given fState: FlowAnalysis.State = constraintSolver.fState
   given eState: Elaborator.State = constraintSolver.eState
+  given eCtx: Elaborator.Ctx = constraintSolver.collector.eCtx
   given pre: FlowPreAnalyzer = constraintSolver.preAnalyzer
+  
+  protected type Slot = (InstantiationId, Symbol)
+
+  protected def changesClosureTypes: Bool = retypedValues.nonEmpty || retypedReturns.nonEmpty
+
+  private lazy val closureSlots =
+    if changesClosureTypes then propagateClosureTypes() else Map.empty[Slot, ErasedValueType]
+
+  /** Propagate the current representation changes through higher-order bindings and function results.
+    * A function flowing into a slot brings its own parameter and result types. Those slots can in turn
+    * receive functions whose layout changes. Resolve these dependencies before binding fresh symbols.
+    * Fusion can run this for the reference layout of its captures before publishing branch signatures.
+    */
+  protected def propagateClosureTypes(): collection.Map[Slot, ErasedValueType] =
+    val sources = LinkedHashMap.empty[Slot, Ls[ProdStrat]]
+    val declared = MutMap.empty[Slot, Opt[ErasedValueType]]
+    def register(id: Slot, producers: Ls[ProdStrat], tpe: Opt[ErasedValueType]): Unit =
+      if producers.exists(_.isInstanceOf[ProdFun]) then
+        sources(id) = producers
+        declared(id) = tpe
+    for (sym, inst, v) <- collector.symbolFlows do sym match
+      case f: TermSymbol if pre.res.funSymToFunDefn.contains(f) =>
+        val fun = pre.res.funSymToFunDefn(f)
+        val layout = functionLayout(inst, fun)
+        if layout.params.sizeCompare(fun.params) == 0 then
+          v.returnedProducers(fun).foreach(register(inst -> f, _, fun.signature.result.bodyType))
+      case s: LocalVarSymbol => register(inst -> s, v.lowerBounds.toList, s.erasedType)
+      case s: TermSymbol => register(inst -> s, v.lowerBounds.toList, s.erasedType)
+      case _ => ()
+    // Anonymous functions have no definition binding whose flow records their body result.
+    val seen = scala.collection.mutable.Set.empty[ProdFun]
+    def registerLambda(p: ProdFun): Unit = if seen.add(p) then p.exprId match
+      case id: ResultId if p.instantiationId.isDefined =>
+        val inst = p.concreteId.instId
+        val lam = id.result match
+          case lam: Lambda => lam
+          case _ => lastWords("Expected a lambda producer")
+        if lambdaLayout(inst, lam).result == lam.signature.result then
+          val returns = p.res.producers
+          register(inst -> id, returns, lam.bodyType)
+          returns.foreach:
+            case pf: ProdFun => registerLambda(pf)
+            case _ => ()
+      case _ => ()
+    for cons <- constraintSolver.consFunsWithSrcs; case p: ProdFun <- cons.srcs do registerLambda(p)
+
+    val updated = LinkedHashMap.empty[Slot, ErasedValueType]
+    updated ++= retypedValues
+    updated ++= retypedReturns
+    def slot(inst: InstantiationId, sym: Symbol): Slot =
+      val key = inst -> sym
+      if sources.contains(key) || updated.contains(key) then key else Nil -> sym
+    // A producer represents one physical list. Earlier lists have already been applied.
+    def layoutOf(p: ProdFun)(read: Slot => Opt[ErasedValueType]): Opt[ErasedValueType] = p.instantiationId.flatMap: inst =>
+      val (layout, applied, owner) = p.exprId match
+        case (f: TermSymbol, idx: Int) => (functionLayout(inst, pre.res.funSymToFunDefn(f)), idx, f)
+        case id: ResultId => id.result match
+          case lam: Lambda => (lambdaLayout(inst, lam), 0, id)
+          case _ => lastWords("Expected a lambda producer")
+      val lists = layout.params.drop(applied).map: ps =>
+        def tpe(p: Param) = read(slot(inst, p.sym)).orElse(p.sym.erasedType)
+        ErasedParamList(ps.params.map(tpe), ps.restParam.map(tpe))
+      val result = read(slot(inst, owner)).fold(layout.result)(t => layout.result.withBodyType(S(t)))
+      Option.when(lists.nonEmpty)(ErasedClosureType(ErasedFuncSignature.Signature(lists, result)))
+    def dependencies(id: Slot): Iterable[Slot] =
+      val deps = scala.collection.mutable.LinkedHashSet.empty[Slot]
+      sources(id).foreach:
+        case p: ProdFun => layoutOf(p): key =>
+          if sources.contains(key) then deps += key
+          N
+        case _ => ()
+      deps
+    def slotType(id: Slot)(functionType: ProdFun => Opt[ErasedValueType]): ErasedValueType =
+      val types = sources(id).map:
+        case p: ProdFun => functionType(p)
+        case c: Ctor => updated.get(id).orElse(S(c.allocatedType))
+        case _ => updated.get(id).orElse(declared(id))
+      ErasedType.Union.mk(types.map(_.getOrElse(ErasedType.Unknown))).canonicalize
+    for component <- SccAnalysis.sccsFrom(dependencies, sources.keysIterator) do
+      def changed(id: Slot): Bool = sources(id).exists:
+        case p: ProdFun =>
+          val before = p.erasedType.map(_.canonicalize)
+          layoutOf(p)(updated.get).exists(t => !before.contains(t.canonicalize))
+        case _ => false
+      if component.exists(changed) then
+        val members = component.toSet
+        // A recursive occurrence is a function reference. The callee at each application can recover
+        // its precise entry point from the same solved flow, without constructing an infinite type.
+        def read(key: Slot) = if members(key) then S(slotType(key)(_ => S(ErasedType.Function(S(false)))))
+          else updated.get(key)
+        val resolved = component.map(id => id -> slotType(id)(p => layoutOf(p)(read).orElse(p.erasedType)))
+        updated ++= resolved
+    updated
+
+  protected lazy val retypedVariables: LinkedHashMap[(InstantiationId, ValueSymbol), ErasedValueType] =
+    LinkedHashMap.from(closureSlots.iterator.collect:
+      case ((inst, s: (VarSymbol | TempSymbol)), tpe) => (inst -> s) -> tpe
+      case ((inst, s: TermSymbol), tpe) if !pre.res.funSymToFunDefn.contains(s) => (inst -> s) -> tpe)
+
+  private def signatureWithClosureSlots(inst: InstantiationId, owner: Symbol, layout: FunDefn.Signature): FunDefn.Signature =
+    val params = retypedParams(inst, layout.params)
+    val result = closureSlots.get(inst -> owner).fold(layout.result)(tpe => layout.result.withBodyType(S(tpe)))
+    if (params is layout.params) && result == layout.result then layout else FunDefn.Signature.fromParams(params, result)
+
+  // Every instance of a function has a definition variable, including uncalled functions and getters.
+  // Indexing their signatures by calls would miss changes to the values those functions return.
+  protected lazy val rewrittenSignatures: LinkedHashMap[(InstantiationId, TermSymbol), FunDefn.Signature] =
+    val res = LinkedHashMap.empty[(InstantiationId, TermSymbol), FunDefn.Signature]
+    for
+      case (fun: TermSymbol, inst, _) <- collector.symbolFlows
+      original <- pre.res.funSymToFunDefn.get(fun)
+      updated = signatureWithClosureSlots(inst, fun, functionLayout(inst, original))
+      if updated isnt original.signature
+    do res(inst -> fun) = updated
+    res
+
+  protected def lambdaSignatureAt(inst: InstantiationId, lam: Lambda): FunDefn.Signature =
+    signatureWithClosureSlots(inst, lam.uid, lambdaLayout(inst, lam))
+
+  /** What the function value `source` is called with once this rewrite has run. `signature` starts with the
+    * parameter list that `source` stands for: a function producer stands for one parameter list of a definition,
+    * whose earlier lists are already applied, or for the parameter list of a lambda. It is `N` when no function
+    * signature describes the value. `rewritten` tells whether this rewrite changes that signature.
+    */
+  private def calledSignature(source: ProdFun): (signature: Opt[ErasedFuncSignature], rewritten: Bool) =
+    val instance = source.concreteId.instId
+    source.exprId match
+      case (fun: TermSymbol, list: Int) =>
+        val current = signatureAt(instance, fun)
+        val signature = current.erasure match
+          case sig: ErasedFuncSignature => sig.afterLists(list)
+          case _: ErasedGetterSignature => N
+        (signature, current isnt pre.res.funSymToFunDefn(fun).signature)
+      case lambda: ResultId => lambda.getResult match
+        case lam: Lambda =>
+          val signature = lambdaSignatureAt(instance, lam).erasure
+          signature match
+            case sig: ErasedFuncSignature => (S(sig), sig.canonicalize != lam.signature.canonicalize)
+            case _: ErasedGetterSignature => lastWords("A lambda requires a parameter list")
+        case other => lastWords(s"expected lambda result, got $other")
+  
+  /** The possible callees of a call whose callee is one of `sources`, with the signatures that those functions
+    * have once this rewrite has run, and whether the rewrite changes one of them. A source
+    * that is not a known function is an unknown callee.
+    */
+  protected def calleeAfterRewrite(sources: Iterable[ProdFun | MarkerProdStrat]): (callee: ErasedValueType, rewritten: Bool) =
+    // The sources come from sets. Their order selects which of several equivalent signatures a call takes, so
+    // it has to be the same in every run.
+    val functions = sources.iterator.collect { case source: ProdFun => source }.toList.sortBy: source =>
+      source.exprId match
+        case (fun: TermSymbol, list: Int) => (fun.uid, list)
+        case lambda: ResultId => (lambda.uid, 0)
+    val called = functions.map(calledSignature)
+    val known = called.map(_.signature.fold(ErasedType.Unknown: ErasedValueType)(ErasedClosureType(_)))
+    val callees = if functions.sizeCompare(sources) == 0 then known else ErasedType.Unknown :: known
+    (if callees.isEmpty then ErasedType.Unknown else ErasedType.Union.mk(callees), called.exists(_.rewritten))
+  
+  /** The values that can reach the callee operand of each call in each optimizer instance.
+    * Only the first argument list consumes that operand. Later lists consume intermediate results.
+    */
+  private lazy val valueCallSources =
+    val res = LinkedHashMap.empty[ConcreteId[ResultId], LinkedHashSet[ProdFun | MarkerProdStrat]]
+    for cons <- constraintSolver.consFunsWithSrcs if cons.exprId.whichArgList == 0 do
+      val id = ConcreteId(cons.exprId.exprId, cons.concreteId.instId)
+      res.getOrElseUpdate(id, LinkedHashSet.empty) ++= cons.srcs
+    res
   
   // Rewriters look these up for every call they keep, so index the root functions once.
   private lazy val inPlaceInstIds: Map[TermSymbol, InstantiationId] =
@@ -94,7 +262,7 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
     val subst = SymbolRefresher.initSymbolSubst(Map.from[Symbol, Symbol](retypedSymbolsAt(instId)))
     def retype(p: Param): Param =
       val sym = subst.mapVarSym(p.sym)
-      if sym is p.sym then p else p.copy(sym = sym)(p.toLoc)
+      if sym is p.sym then p else p.copy(sym = sym)(p.toLoc).withSignTypeOf(p)
     params.mapConserve: pl =>
       val params2 = pl.params.mapConserve(retype)
       val rest2 = pl.restParam.mapConserve(retype)
@@ -107,10 +275,7 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
   
   final def apply(): Program =
     if !solvers.exists(_.hasWorkToDo) then pre.pgrm
-    else
-      val newBody = mkNewProgramBody
-      if newBody is pre.pgrm.main then pre.pgrm
-      else Program(pre.pgrm.imports, newBody)
+    else pre.pgrm.mapMain(mkNewProgramBody)
   
   lazy val newPolyFnSyms : LinkedHashMap[InstantiationId, Map[TermSymbol, (BlockMemberSymbol, TermSymbol)]] =
     val res = LinkedHashMap.empty[InstantiationId, Map[TermSymbol, (BlockMemberSymbol, TermSymbol)]]
@@ -137,7 +302,7 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
     res
   end newPolyFnSyms
   
-  private def mkNewProgramBody: Block =
+  private def mkNewProgramBody(main: Block): Block =
     
     val newPolyFuns =
       for
@@ -156,7 +321,7 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
     
     val newMainBody = Scoped(
       Set.from(newFuns.map(_.sym)),
-      mkRootRewriter(rewrittenInPlace).applyBlock(pre.pgrm.main))
+      mkRootRewriter(rewrittenInPlace).applyBlock(main))
     
     newFuns.foldRight(newMainBody): (fdef, rest) =>
       Define(fdef, rest)
@@ -175,7 +340,7 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
       val tpe = retypedVariables.get(instId -> sym).orElse(retypedVariables.get(Nil -> sym)).get
       sym match
         case sym: LocalVarSymbol if initMapping.contains(sym) =>
-          assert(initMapping(sym).erasedType.contains(tpe), s"$sym is mapped to ${initMapping(sym)}, which lacks its type $tpe")
+          assert(initMapping(sym).erasedType.exists(_.canonicalize == tpe.canonicalize), s"$sym is mapped to ${initMapping(sym)}, which lacks its type $tpe")
         case _ => mapping.get(retyped).orElse(mapping.get(sym).map(retypedSymbol(_, tpe))).foreach: copied =>
           // A planned signature already binds the retyped parameter. References in the original
           // body still name its predecessor, so both must resolve to the same fresh binding.
@@ -192,8 +357,39 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
       Map.from[Symbol, Symbol](retypedSymbolsAt(instId)) ++ refreshSymbolMappingForCopy.getOrElse(Map.empty)):
     
     def rewriteFunDefn(fun: FunDefn): RewrittenFunDefn
+
+    // The signature planned for the definition that a reference to `f` reaches when this rewrite keeps
+    // the reference, ie when the instance it denotes has no copy and remains the original definition.
+    protected def signatureInPlace(f: TermSymbol): FunDefn.Signature =
+      signatureAt(if pre.res.rootFunDefns.contains(f) then inPlaceInstId(f) else instId, f)
+
+    override def applyLam(lam: Lambda): Lambda =
+      val signature = lambdaSignatureAt(instId, lam)
+      val params = applyParamList(signature.params.head)
+      val body = applyFunBodyLikeBlock(lam.body)
+      if (params is lam.params) && (body is lam.body) && signature.result.bodyType == lam.bodyType then lam
+      else Lambda(params, body)(signature.result.bodyType, lam.annot, lam.toLoc)
     
     extension (resId: ResultId) def concreteId = ConcreteId(resId, instId)
+    
+    /** Refines an indirect callee when the optimizer changes the calling convention of a function that can
+      * reach it. A field can hold functions with different specializations at different calls, so its declared
+      * type alone cannot describe the rewritten arguments. Direct calls follow their rewritten definition.
+      */
+    protected def afterRewrite(original: Call, rewritten: Result): Result = rewritten match
+      case call: Call if changesClosureTypes && call.argss.nonEmpty && Call.publishedSignature(call.fun).isEmpty =>
+        val callee = valueCallSources.get(original.uid.concreteId).fold(call.fun): sources =>
+          val (tpe, changed) = calleeAfterRewrite(sources)
+          if changed then
+            val lists = call.argss.length
+            call.fun.asCallee(tpe.callSignature(lists).getOrElse(ErasedFuncSignature.dynamic(lists)), lists)
+          else call.fun
+        if callee is call.fun then call else call.copy(fun = callee)(call.metadata, call.toLoc)
+      case _ => rewritten
+    
+    override def applyResult(r: Result)(k: Result => Block): Block = r match
+      case call: Call => super.applyResult(call)(rewritten => k(afterRewrite(call, rewritten)))
+      case _ => super.applyResult(r)(k)
     
     private def newRefId(refId: ResultId, refSym: TermSymbol): InstantiationId =
       instId match

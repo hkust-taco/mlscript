@@ -4,6 +4,7 @@ package ups
 
 
 import hkmc2.utils.*, shorthands.*
+import hkmc2.codegen.{ErasedType, ErasedValueType}
 
 import syntax.{Keyword, LetBind, Tree}, Tree.{BoolLit, DecLit, Ident, IntLit, StrLit, UnitLit}
 import Term.{Blk, Rcd, SynthIf}
@@ -108,10 +109,19 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
   
   private val multiMatchers: MutMap[Set[Label], LocalVarSymbol] = MutMap.empty
   
+  /** The representation of the match of one pattern: a Boolean in match-only mode, and a match result
+    * otherwise (see `emptyMatchResult`). */
+  private def matchType(using ResultMode): ErasedValueType =
+    if isMatchOnly then ErasedType.Bool else ErasedType.MatchResult
+  
+  /** The representation of what the multi-matcher of `count` patterns returns (see `multiMatcherBranch`): the
+    * match of its only pattern, or a record with the match of each of its patterns. */
+  private def matcherResultType(count: Int)(using ResultMode): ErasedValueType =
+    if count == 1 then matchType else ErasedType.Unknown
   
   // Matcher identity is an unordered set of labels, but code emission follows
   // the first request's pattern order, including its fields and transformations.
-  private val buildQueue: Queue[(LocalVarSymbol, Ls[Pat])] = Queue.empty
+  private val buildQueue: Queue[(LocalVarSymbol, Ls[Pat], ErasedValueType)] = Queue.empty
   
   /** Build a matcher for one entry pattern, returning only newly generated
     * functions. Callers compiling several entry points with this compiler
@@ -122,9 +132,9 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     val entryPointSymbol = buildMultiMatcher(Iterator.single(pattern))
     val implementations = List.newBuilder[Implementation]
     while buildQueue.nonEmpty do
-      val (symbol, patterns) = buildQueue.dequeue()
+      val (symbol, patterns, result) = buildQueue.dequeue()
       val (paramList, term) = buildMultiMatcherBody(patterns)
-      implementations += ((symbol, paramList, term))
+      implementations += ((symbol, paramList, term, result))
     entryPointSymbol -> implementations.result()
   
   /** Reuse or schedule a multi-matcher and return its callable symbol.
@@ -135,9 +145,10 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     val distinctPatterns = patterns.distinct.toList
     val labels = distinctPatterns.iterator.map(_.label).toSet
     multiMatchers.get(labels).getOrElse:
-      val f = TempSymbol(N, initErasedType = N, makeMultiMatcherName(distinctPatterns))
+      val result = matcherResultType(distinctPatterns.length)
+      val f = closureSymbol(makeMultiMatcherName(distinctPatterns), matcherSignature(S(result)))
       multiMatchers += (labels -> f)
-      buildQueue enqueue (f -> distinctPatterns)
+      buildQueue.enqueue((f, distinctPatterns, result))
       f // Return the symbol of the built function.
   
   /** Build the body of a multi-matcher function. The memoization is done by
@@ -151,7 +162,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     val expandedPatterns = patterns.map(p => (p.label, p.expand(Set.empty)))
     val heads = expandedPatterns.iterator.flatMap((_, p) => p.heads).distinct
     // This is the parameter of the current multi-matcher.
-    val scrutinee = VarSymbol(Ident("input"), erasedType = N, mut = false)
+    val scrutinee = inputSymbol("input")
     // Allocate branches in source order before the default, but accumulate
     // them in reverse order so they can be prepended to the default below.
     val branches = heads.foldLeft(Ls.empty[Branch]): (branches, head) =>
@@ -225,7 +236,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     val z = (bindings, Nil: Ls[(Label, Term)])
     val (statements, resultTerms) = patterns.foldLeft(z):
       case ((stmts, results), (label, pattern)) =>
-        val symbol = TempSymbol(N, initErasedType = N, label.asFieldName + "$")
+        val symbol = TempSymbol(N, initErasedType = S(matchType), label.asFieldName + "$")
         val makeSplit = completePattern(pattern, scrutinee, subScrutinees, Nil)
         val split = makeSplit(
           // There is no topmost transform here, so we emit the direct success
@@ -518,12 +529,14 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       if isMatchOnly then
         completePattern(pattern, scrutinee, subScrutinees, Nil)
       else
-      // The symbol representing the transform function, which should be
-      // declared at the outermost level.
-        val transformSymbol = TempSymbol(N, initErasedType = N, "transform")
         // The transform function takes a single record as the argument.
-        val bindingsSymbol = VarSymbol(Ident("args"), erasedType = N, mut = false)
+        // The record of the values that the pattern binds.
+        val bindingsSymbol = inputSymbol("args")
         val params = paramList(param(bindingsSymbol))
+        // The transform function returns what the transformation term produces.
+        val transformResult = summon[codegen.Erasure].transformResultType(term)
+        // Declare the transform at the outermost level so its branches share the function.
+        val transformSymbol = closureSymbol("transform", generatedSignature(params, transformResult))
         // Because we pass the extracted values using recoreds. We need to bind
         // each property to its corresponding variable which is accessible from
         // then `term`.
@@ -534,14 +547,13 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
         val makeSplit = completePattern(pattern, scrutinee, subScrutinees, Nil)
         (makeConsequent, alternative) => Split.Let(
           sym = transformSymbol,
-          term = Term.erasedLambda(params, Blk(letBindings, term), N).mkClone,
+          term = Term.erasedLambda(params, Blk(letBindings, term), transformResult).mkClone,
           tail = makeSplit(
             // The `outputSymbol` is the output of `pattern`.
             //                vvvvvvvvvvvv
             makeConsequent = (outputSymbol, bindings) =>
               // Apply the transform to the bindings.
-              val transformTerm = app(transformSymbol.safeRef,
-                tup(fld(bindings.use)), "the transform's result")
+              val transformTerm = app(transformSymbol.safeRef, tup(fld(bindings.use)), "the transform's result")
               // Bind the transformation result to a new output symbol.
               val resultSymbol = TempSymbol(N, initErasedType = N, "transformResult")
               // Don't forget that current pattern may also have aliases which are
@@ -568,8 +580,9 @@ object Compiler:
   enum ResultMode:
     case Full, MatchOnly
   
-  /** A multi-matcher implementation. */
-  type Implementation = (LocalVarSymbol, ParamList, Term)
+  /** A multi-matcher implementation: the symbol that holds the function, its parameter list, its body, and the
+    * representation of what it returns. */
+  type Implementation = (LocalVarSymbol, ParamList, Term, ErasedValueType)
   
   /** Clone a source-level constructor reference for insertion into synthesized
     * matcher code, preserving the path chosen by source resolution.

@@ -120,58 +120,38 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
     case UnsafeEta => lastWords("effect producer in value flow")
     case _: StratVar => lastWords("unexpected strat var")
 
-  private def producersOf(values: ProdStrat): Ls[ProdStrat] = values match
-    case v: StratVar => v.lowerBounds.toList
-    case p => p :: Nil
-
   // The type of the values that `p` produces once the fused constructors are replaced, or `N` for unknown
   // values, which have the declared type of the slot they reach. `seen` holds the constructors whose
   // projected field is being typed: one that reaches its own field takes the field's declared type there.
-  private def producedType(p: ProdStrat, seen: Set[Ctor]): Opt[ErasedValueType] = p match
+  private type BranchTypes = CtorDtorId => ErasedValueType
+  private val opaqueBranch: BranchTypes = _ => ErasedType.Function(S(false))
+  private def producedType(p: ProdStrat, seen: Set[Ctor])(using branches: BranchTypes): Opt[ErasedValueType] = p match
     case c: Ctor => finalCtorDests.get(c.concreteId) match
-      case S(_: FinalDestMatch) => S(ErasedType.Function(S(false)))
+      case S(FinalDestMatch(dtor, _)) => S(branches(dtor))
       case S(FinalDestSel(_, field)) =>
         val fieldType =
           if seen(c) then field.erasedFieldType
-          else slotTypeFromFlow(producersOf(c.args.find(_._1 == field).get._2), field.erasedFieldType, seen + c)
+          else slotTypeFromFlow(c.args.find(_._1 == field).get._2.producers, field.erasedFieldType, seen + c)
         S(fieldType.getOrElse(ErasedType.Unknown))
       case N => S(c.allocatedType)
-    case _: ProdFun => S(ErasedType.Function(S(false)))
+    case fun: ProdFun => fun.erasedType
     case UnknownProd => N
     case UnsafeEta => lastWords("effect producer in value flow")
     case _: StratVar => lastWords("unexpected strat var")
 
   // compute the updated erased type of a local variable, a function param or a function return,
   // using all the concrete producers that flows into that slot
-  private def slotTypeFromFlow(producers: Ls[ProdStrat], declared: Opt[ErasedValueType], seen: Set[Ctor]): Opt[ErasedValueType] =
+  private def slotTypeFromFlow(producers: Ls[ProdStrat], declared: Opt[ErasedValueType], seen: Set[Ctor])(using BranchTypes): Opt[ErasedValueType] =
     val types = producers.map(producedType(_, seen))
     if types.forall(_.isEmpty) then declared
     else S(ErasedType.Union.mk(types.map(_.orElse(declared).getOrElse(ErasedType.Unknown))))
 
   // N when the existing slot keeps its declaration, as no fused value reaches it
-  private def retypedSlotType(producers: Iterable[ProdStrat], declared: Opt[ErasedValueType]): Opt[ErasedValueType] =
+  private def retypedSlotType(producers: Iterable[ProdStrat], declared: Opt[ErasedValueType])(using BranchTypes): Opt[ErasedValueType] =
     if producers.exists(isFused) then slotTypeFromFlow(producers.toList, declared, Set.empty) else N
 
-  /** The producers of the values that one instance of `fun` returns, where `v` is the variable of the
-    * definition symbol in that instance. A definition without parameter lists returns into `v` itself.
-    * Any other definition binds `v` to the closure of its first parameter list, whose last parameter list
-    * holds the result of the body. `N` when the analysis does not model the definition, as for class
-    * methods, whose variables are opaque.
-    */
-  private def returnedProducers(fun: FunDefn, v: StratVar): Opt[Ls[ProdStrat]] =
-    def isParamList(pf: ProdFun, idx: Int): Bool = pf.exprId match
-      case (sym: TermSymbol, `idx`) => sym is fun.dSym
-      case _ => false
-    def lastParamList(pf: ProdFun, idx: Int): ProdFun =
-      if idx == fun.params.size - 1 then pf else pf.res match
-        case next: ProdFun if isParamList(next, idx + 1) => lastParamList(next, idx + 1)
-        case res => lastWords(s"parameter list ${idx + 1} of ${fun.dSym.nme} has no closure in $res")
-    if fun.params.isEmpty then S(v.lowerBounds.toList)
-    else v.lowerBounds.iterator.collectFirst:
-      case pf: ProdFun if isParamList(pf, 0) => producersOf(lastParamList(pf, 0).res)
-
   // Whether fusion replaces `c` with a value that is not a reference: the value of an unboxed field.
-  private def projectsUnboxedValue(c: Ctor): Bool = finalCtorDests.get(c.concreteId) match
+  private def projectsUnboxedValue(c: Ctor)(using BranchTypes): Bool = finalCtorDests.get(c.concreteId) match
     case S(_: FinalDestSel) => producedType(c, Set.empty).exists: tpe =>
       tpe.canonicalize match
         case _: ErasedType.Primitive | _: ErasedType.Incompatible => true
@@ -187,7 +167,7 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
     * an object that stays allocated or a value of unknown origin, the projected constructor is returned:
     * it has to stay an object, which every reference slot can hold.
     */
-  private def typeSlots(): collection.Set[Ctor] =
+  private def typeSlots()(using BranchTypes): collection.Set[Ctor] =
     retypedVariables.clear()
     retypedResults.clear()
     fusedFieldTypes.clear()
@@ -203,7 +183,7 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
       // the result of a definition without parameter lists. That result belongs to the function's signature.
       case fun: TermSymbol if definitions.contains(fun) =>
         val definition = definitions(fun)
-        for returned <- returnedProducers(definition, v) do
+        for returned <- v.returnedProducers(definition) do
           val tpe = retypedSlotType(returned, definition.signature.result.bodyType)
           tpe.foreach(tpe => retypedResults(instId -> fun) = tpe)
           check(tpe, returned)
@@ -217,7 +197,7 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
       case _ => ()
     for (id, ctor) <- fusingCtorInfo do
       fusedFieldTypes(id) = ctor.args.map: (field, prod) =>
-        val producers = producersOf(prod)
+        val producers = prod.producers
         val tpe = slotTypeFromFlow(producers, field.erasedFieldType, Set.empty)
         check(tpe, producers)
         tpe
@@ -230,10 +210,53 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
         val types = ctors.map(ctor => fusedFieldTypes(ctor.concreteId)(index))
         val tpe = if types.forall(_.isEmpty) then N
           else S(ErasedType.Union.mk(types.map(_.getOrElse(ErasedType.Unknown))))
-        check(tpe, ctors.iterator.flatMap(ctor => producersOf(ctor.args(index)._2)))
+        check(tpe, ctors.iterator.flatMap(ctor => ctor.args(index)._2.producers))
         tpe
       .toList
     unrepresentable
+
+  /** Type the closures that replace fused matches, including closures captured or returned by another
+    * branch. Mutually recursive branch types use a function reference at their recursive boundaries.
+    */
+  def typeBranchClosures(captures: collection.Map[CtorDtorId, Ls[LocalVarSymbol]],
+      fields: collection.Map[(CtorDtorId, CtorCls), Ls[VarSymbol]],
+      closureSlots: collection.Map[(InstantiationId, Symbol), ErasedValueType]): Map[CtorDtorId, ErasedFuncSignature] =
+    if captures.isEmpty then return Map.empty
+    val flows = constraintSolver.collector.symbolFlows.iterator.map((sym, inst, v) => (inst, sym) -> v).toMap
+    val fieldSources = fields.iterator.flatMap: (branch, params) =>
+      val ctors = finalDtorSrcs(branch._1).iterator.map(fusingCtorInfo).filter(_.ctor == branch._2).toList
+      params.iterator.zipWithIndex.map: (sym, idx) =>
+        sym -> ctors.map(_.args(idx))
+    .toMap
+    def signature(id: CtorDtorId)(using BranchTypes): ErasedFuncSignature =
+      val params = captures(id).map: sym =>
+        sym match
+          case s: VarSymbol if fieldSources.contains(s) =>
+            val types = fieldSources(s).map: (field, prod) =>
+              slotTypeFromFlow(prod.producers, field.erasedFieldType, Set.empty)
+            if types.forall(_.isEmpty) then N else S(ErasedType.Union.mk(types.map(_.getOrElse(ErasedType.Unknown))))
+          case s =>
+            val declared = closureSlots.get(id.instId -> s).orElse(closureSlots.get(Nil -> s)).orElse(s.erasedType)
+            flows.get(id.instId -> s).orElse(flows.get(Nil -> s))
+              .flatMap(v => retypedSlotType(v.lowerBounds, declared)).orElse(declared)
+      val result = enclosingFun(id.exprId).flatMap: fun =>
+        val declared = closureSlots.get(id.instId -> fun.dSym).orElse(fun.signature.result.bodyType)
+        flows.get(id.instId -> fun.dSym).flatMap(_.returnedProducers(fun))
+          .flatMap(retypedSlotType(_, declared)).orElse(declared)
+      ErasedFuncSignature.Signature(ErasedParamList(params, N) :: Nil, ErasedResult.Direct(result))
+    def dependencies(id: CtorDtorId): Iterable[CtorDtorId] =
+      val deps = LinkedHashSet.empty[CtorDtorId]
+      signature(id)(using other =>
+        deps += other
+        opaqueBranch(other))
+      deps
+    val types = MutMap.empty[CtorDtorId, ErasedClosureType]
+    for component <- SccAnalysis.sccsFrom(dependencies, captures.keysIterator) do
+      val signatures = component.map(id => id -> signature(id)(using other => types.getOrElse(other, opaqueBranch(other))))
+      signatures.foreach((id, sig) => types(id) = ErasedClosureType(sig))
+    val incompatible = typeSlots()(using types.apply)
+    assert(incompatible.isEmpty, "Branch closure signatures must preserve the fusion plan")
+    types.iterator.map((id, closure) => id -> closure.signature).toMap
 
   locally {
     // TODO: improve this code – inefficient (useless intermediate sets) and nondeterministic (set `head` access)
@@ -344,12 +367,12 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
     // Each round keeps at least one more constructor, which bounds their number.
     val kept = MutSet.empty[Ctor]
     fuse(kept)
-    var unrepresentable: collection.Set[Ctor] = if finalCtorDests.isEmpty then Set.empty else typeSlots()
+    var unrepresentable: collection.Set[Ctor] = if finalCtorDests.isEmpty then Set.empty else typeSlots()(using opaqueBranch)
     while unrepresentable.nonEmpty do
       assert(unrepresentable.forall(isFused), "only a fused constructor can change the type of a slot")
       kept ++= unrepresentable
       fuse(kept)
-      unrepresentable = typeSlots()
+      unrepresentable = typeSlots()(using opaqueBranch)
   }
 
   tl.log(">>> fusing >>>")

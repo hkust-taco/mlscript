@@ -77,8 +77,7 @@ private[codegen] object ConstructorElision:
               restFields <- stores(rest, inBody)
             yield restFields + value.tsym
           case Assign(sym: VarSymbol, _, _) if params.contains(sym) => N
-          case Assign(NoSymbol, Call(Value.SimpleRef(parentCall), _), rest)
-              if parentCall is Elaborator.State.superSymbol =>
+          case Assign(NoSymbol, Call(Value.SimpleRef(_: BuiltinSymbol.SuperConstructor), _), rest) =>
             if inBody then N else stores(rest, inBody)
           case Assign(_, _: Path, rest) => stores(rest, inBody)
           case Scoped(_, body) => stores(body, inBody)
@@ -106,8 +105,8 @@ private[codegen] object ConstructorElision:
             case sym: LocalVarSymbol => locals(sym)
             case NoSymbol => true) =>
           harmlessBlock(rest, locals)
-        case Assign(NoSymbol, Call(Value.SimpleRef(parentCall), argss), rest)
-            if (parentCall is Elaborator.State.superSymbol) && argss.forall(_.forall(arg => arg.spread.isEmpty && arg.value.isPure)) =>
+        case Assign(NoSymbol, Call(Value.SimpleRef(_: BuiltinSymbol.SuperConstructor), argss), rest)
+            if argss.forall(_.forall(arg => arg.spread.isEmpty && arg.value.isPure)) =>
           cls.parentPath.flatMap(_.targetSymbol).collect { case parent: ClassSymbol => parent }
             .flatMap(_.irClsLikeDefn).exists(harmlessClass(_, next)) && harmlessBlock(rest, locals)
         case Scoped(symbols, body) => harmlessBlock(body, locals ++ symbols)

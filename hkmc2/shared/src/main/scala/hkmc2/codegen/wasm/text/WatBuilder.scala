@@ -58,6 +58,7 @@ extension (et: ErasedValueType)
     val elabCtx = ctx.elabCtx
     elabCtx.givenIn:
       et.canonicalize match
+        case _: ErasedClosureType => ctx.getType(elabCtx.builtins.Function).map(RefType(_, nullable = true))
         case ErasedType.AnyRef(_, tpeSym) =>
           if tpeSym eq elabCtx.builtins.Object then
             S(RefType.anyref)
@@ -1487,7 +1488,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
     def splitSuperTail(block: Block): Opt[Block -> Ls[Arg]] = block match
       case End(_) => N
-      case Assign(NoSymbol, Call(Value.SimpleRef(State.superSymbol), argss), _: End) =>
+      case Assign(NoSymbol, Call(Value.SimpleRef(_: BuiltinSymbol.SuperConstructor), argss), _: End) =>
         S(End("") -> argss.flatten)
       case b: NonBlockTail =>
         splitSuperTail(b.rest).map: (prefix, args) =>
@@ -1891,6 +1892,9 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
             r.toLoc,
           )
 
+    // * A member read evaluates its selection, which compiles reads of fields and getters alike.
+    case Call(fun, Nil) => result(fun)
+
     case Call(sel @ Select(qual, _), argss) if sel.symbol.flatMap(predeclaredClassMethodSym).nonEmpty =>
       if argss.length > 1 then
         return errExpr(
@@ -1922,20 +1926,17 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         case S(intrName) =>
           Ctx.wasmInstrIntrinsics.get(intrName) match
             case S(body) =>
-              val declaredParams = fun.targetSymbol match
-                case S(ts: TermSymbol) =>
-                  ts.erasedSignature.map(_.paramLists)
-                case _ => N
-              val ps = declaredParams match
-                case S(pl :: Nil) => pl
-                // * The prelude declares every `wasm.` intrinsic with exactly one parameter list; a curried (or
-                // * parameterless) one has no meaning as an instruction.
-                case S(_) =>
+              // * `Lowering` attaches the intrinsic's `TermSymbol` to the path it builds, so the call has the
+              // * intrinsic's declared signature.
+              val ps = c.signature match
+                case sig: ErasedFuncSignature => sig.paramLists match
+                  case pl :: Nil => pl.params
+                  // * The prelude declares every `wasm.` intrinsic with exactly one parameter list; a curried one
+                  // * has no meaning as an instruction.
+                  case _ =>
+                    lastWords(s"wasm intrinsic '$intrName' must be declared with exactly one parameter list")
+                case _: ErasedGetterSignature =>
                   lastWords(s"wasm intrinsic '$intrName' must be declared with exactly one parameter list")
-                // * `Lowering` attaches the intrinsic's `TermSymbol` to the path it builds, so an implemented
-                // * intrinsic always has a declared signature here.
-                case N =>
-                  lastWords(s"wasm intrinsic '$intrName' is implemented but has no declared signature")
               if ps.length =/= args.length then
                 return errExpr(
                   Ls(msg"Wasm intrinsic '$intrName' called with incorrect arity (${args.length})" -> c.toLoc),
@@ -2013,6 +2014,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
     case sel @ Select(qual, id) =>
       sel.symbol match
+        case S(_: FunctionObjectCallSymbol) =>
+          errExpr(Ls(msg"Calling a converted function object is not supported by the WebAssembly backend" -> sel.toLoc))
         case S(selObj: ModuleOrObjectSymbol) =>
           singletonInfoFor(selObj) match
             case S(info) => singletonGlobalGet(info)

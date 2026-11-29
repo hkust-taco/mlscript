@@ -160,7 +160,7 @@ staged module LiftedMultParams with
 //│ define Function$ as staged class Function$¹ extends globalThis⁰.Function⁰ {
 //│   private val x¹;
 //│   constructor(x) {
-//│     do super⁰();
+//│     do super¹();
 //│     end;
 //│     set Function$¹.this.x¹ = x;
 //│     end

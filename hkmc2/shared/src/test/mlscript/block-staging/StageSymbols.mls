@@ -83,6 +83,7 @@ staged module M with
 //│ >   tmp1
 
 // TODO: these need to be printed, somehow:
+// The allocation's class symbol holds the generated constructor.
 :noModuleCheck
 let x = M."f_instr"().body.rest.rhs.cls.l.value
 let y = M."g_instr"().body.rest.rhs.cls.l.value

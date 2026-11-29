@@ -18,7 +18,9 @@ class FlowAnalysisBasedRewrite(
   val deadConstructorElimSolver: DeadConstructorElimResult,
 )(using Raise) extends PolyInstantiationRewrite(constraintSolver):
 
-  private case class EtaParamList(params: LoweredParamList):
+  /** A parameter list that eta expansion appends to a function. Its arguments are applied to the function that
+    * the expanded function returned, which is one of `targets`. */
+  private case class EtaParamList(params: LoweredParamList, targets: EtaTargets):
     def args: Ls[Arg] = params.params.map(p => Arg(N, p.sym.asSimpleRef)) :::
       params.restParam.toList.map(p => Arg(S(SpreadKind.Eager), p.sym.asSimpleRef))
   
@@ -95,7 +97,7 @@ class FlowAnalysisBasedRewrite(
           else optionalEtaParam(i.toString, etaParamType(targets, i))
         .toList
         val restParam = Option.when(targets.hasRestParam)(etaParam("rest", N))
-        EtaParamList(LoweredParamList(ParamListFlags.empty, params, restParam)(N))
+        EtaParamList(LoweredParamList(ParamListFlags.empty, params, restParam)(N), targets)
   
   class Rewriter(instId: InstantiationId, refreshSymbolMappingForCopy: Opt[collection.Map[Symbol, Symbol]]) extends InstantiationRewriter(instId, refreshSymbolMappingForCopy):
     
@@ -110,29 +112,65 @@ class FlowAnalysisBasedRewrite(
         finally activeEliminatedParams --= removed
     
     // eta expansion states and helper functions
-    private var activeEtaArgss: Ls[Ls[Arg]] = Nil
+    private var activeEtaLists: Ls[EtaParamList] = Nil
     
-    private def withEtaArgss[A](etaArgss: Ls[Ls[Arg]])(thunk: => A): A =
-      val saved = activeEtaArgss
-      activeEtaArgss = etaArgss
+    private def withEtaLists[A](etaLists: Ls[EtaParamList])(thunk: => A): A =
+      val saved = activeEtaLists
+      activeEtaLists = etaLists
       try thunk
-      finally activeEtaArgss = saved
+      finally activeEtaLists = saved
     
-    private def etaCall(base: Path): Result =
-      Call(base, activeEtaArgss.ne_!)(CallMetadata.mlsFunWithEffect, N)
+    /** The signature of a call that applies eta-expanded argument lists to one of `targets`: the signature that
+      * those functions share once rewritten. When they share none, a dynamic call applies the `listCount` lists
+      * that remain.
+      */
+    private def etaSignature(targets: EtaTargets, listCount: Int): ErasedFuncSignature =
+      calleeAfterRewrite(targets.prodFuns).callee.callSignature(1).getOrElse(ErasedFuncSignature.dynamic(listCount))
+    
+    // A forward call can be rewritten before its target publishes the additional eta parameters.
+    private def plannedEntry(fun: Path): Opt[ErasedCallableSignature] = fun match
+      case FunRef(f, _) if pre.res.funSymToFunDefn.contains(f) => S(signatureInPlace(f).erasure)
+      case _ => Call.publishedSignature(fun)
+
+    /** Passes to `k` the result of applying to `fun` the argument lists `supplied`, followed by those of the
+      * eta-expanded `lists`. The first call has `signature` and applies as many lists as it has parameter lists.
+      * Each later call applies the function that the previous one returned, which is one of the eta targets of
+      * the first list that it applies.
+      */
+    private def applyEtaLists(fun: Path, signature: ErasedFuncSignature, supplied: Ls[Ls[Arg]], lists: Ls[EtaParamList],
+          metadata: CallMetadata, loc: Opt[Loc])(k: Result => Block): Block =
+      val (now, later) = lists.splitAt(signature.paramListCount - supplied.length)
+      val argss = supplied ::: now.map(_.args)
+      val callee = if Call.publishedSignature(fun).isDefined then fun else fun.asCallee(signature, argss.length)
+      val call = Call(callee, argss)(metadata, loc)
+      later match
+        case Nil => k(call)
+        case next :: _ =>
+          val prefix = TempSymbol(N, initErasedType = signature.resultAfter(supplied.length + now.length), "callPrefix")
+          Scoped(Set.single(prefix), Assign(prefix, call,
+            applyEtaLists(prefix.asSimpleRef, etaSignature(next.targets, later.length), Nil, later, metadata, loc)(k)))
+    
+    /** Returns the result of applying the eta-expanded argument lists to `base`. */
+    private def etaReturn(base: Path, loc: Opt[Loc]): Block =
+      val signature = plannedEntry(base) match
+        case S(sig: ErasedFuncSignature) => sig
+        case _ => etaSignature(activeEtaLists.head.targets, activeEtaLists.length)
+      applyEtaLists(base, signature, Nil, activeEtaLists, CallMetadata.mlsFunWithEffect, loc)(Return(_))
     
     
     override def rewriteFunDefn(fun: FunDefn): RewrittenFunDefn =
       val rewrite = functionRewrites.get(instId -> fun.dSym).orElse(functionRewrites.get(Nil -> fun.dSym))
-      val signature = rewrite.fold(fun.signature)(_.signature)
+      val signature = signatureAt(instId, fun.dSym)
       val params2 = signature.params.mapConserve(applyParamList)
       val signature2 = if params2 is signature.params then signature else signature.copy(params = params2)
-      val etaArgss = signature2.params.takeRight(rewrite.fold(0)(_.etaCount)).map(EtaParamList(_).args)
+      val etaTargets = rewrite.fold(Nil)(_.etaTargets)
+      // The signature ends with one parameter list for each of the eta targets.
+      val etaLists = signature2.params.takeRight(etaTargets.length).lazyZip(etaTargets).map(EtaParamList(_, _))
       val body2 = withEliminatedParams(rewrite.fold(Set.empty[VarSymbol])(_.removed)):
-        withEtaArgss(etaArgss):
+        withEtaLists(etaLists):
           applyFunBodyLikeBlock(fun.body)
       // Calls added for eta expansion may be effectful even when the original body was pure.
-      val annotations = if rewrite.exists(_.etaCount > 0) then fun.annotations.filterNot(_.isInstanceOf[Annot.Pure])
+      val annotations = if etaTargets.nonEmpty then fun.annotations.filterNot(_.isInstanceOf[Annot.Pure])
         else fun.annotations
       (signature2, body2, annotations)
     
@@ -155,22 +193,24 @@ class FlowAnalysisBasedRewrite(
       case Assign(lhs: VarSymbol, rhs, rst) if activeEliminatedParams(lhs) =>
         applyResult(rhs): rhs2 =>
           Assign.discard(rhs2, applySubBlock(rst))
-      case Return(res) if activeEtaArgss.nonEmpty =>
+      case Return(res) if activeEtaLists.nonEmpty =>
         applyResult(res): res2 =>
-          if activeEtaArgss.isEmpty then Return(res2)
+          if activeEtaLists.isEmpty then Return(res2)
           else res2 match
           case p: Path =>
-            Return(etaCall(p).withLocOf(res2))
-          case c @ Call(fun, argss) =>
-            Return(
-              Call(fun, (argss ++ activeEtaArgss).ne_!)(c.metadata.copy(
+            etaReturn(p, res2.toLoc)
+          // * A call with argument lists also applies the eta-expanded ones, as far as its signature allows.
+          case c @ Call(fun, argss) if argss.nonEmpty => plannedEntry(fun).getOrElse(c.signature) match
+            case sig: ErasedFuncSignature =>
+              applyEtaLists(fun, sig, argss, activeEtaLists, c.metadata.copy(
                 mayRaiseEffects = true,
-                annotations = c.metadata.annotations.filterNot(_.isInstanceOf[Annot.Pure])), c.toLoc))
+                annotations = c.metadata.annotations.filterNot(_.isInstanceOf[Annot.Pure])), c.toLoc)(Return(_))
+            case _: ErasedGetterSignature => lastWords("A call with argument lists has a function signature")
           case _ =>
             val tmp = TempSymbol(N, initErasedType = N, "eta$res")
             Scoped(
               Set.single(tmp),
-              Assign(tmp, res2, Return(etaCall(tmp.asPath).withLocOf(res2))))
+              Assign(tmp, res2, etaReturn(tmp.asPath, res2.toLoc)))
       case _ => super.applyBlock(b)
     
     override def applyResult(r: Result)(k: Result => Block): Block =
@@ -213,10 +253,10 @@ class FlowAnalysisBasedRewrite(
                 k(args2 :: rest2)
         applyPath(fun): fun2 =>
           rewriteArgss(argss.iterator.zipWithIndex): argss2 =>
-            k(
+            k(afterRewrite(c,
               if (fun2 is fun) && argss2.corresponds(argss)(_ is _) then c
-              else Call(fun2, argss2.ne_!)(c.metadata, c.toLoc)
-            )
+              else c.rebuilt(fun2, argss2)
+            ))
       case i@Instantiate(mut, cls, args :: restArgss) if args.forall(_.spread.isEmpty) =>
         val eliminable = deadParamElimSolver.eliminableCallSiteArgs(ConcreteId((i.uid, 0), instId))
         applyPath(cls): cls2 =>
@@ -236,13 +276,13 @@ class FlowAnalysisBasedRewrite(
         k(defn2)
       defn match
       case cls: ClsLikeDefn =>
-        withEtaArgss(Nil):
+        withEtaLists(Nil):
           super.applyDefn(cls)(checkedK)
       case _ =>
         super.applyDefn(defn)(checkedK)
     
     override def applyObjBody(defn: ClsLikeBody): ClsLikeBody =
-      withEtaArgss(Nil):
+      withEtaLists(Nil):
         super.applyObjBody(defn)
     
     override def applyFunDefn(fun: FunDefn): FunDefn =
@@ -256,15 +296,17 @@ class FlowAnalysisBasedRewrite(
     override def applyLam(lam: Lambda): Lambda =
       val lamId: ConcreteFunId = ConcreteId(lam.uid, instId)
       val etaParams = etaParamLists(etaTargetLists(lamId, lam.params :: Nil))
-      val (params2, removed) =
-        filterParamList(lam.params, deadParamElimSolver.eliminableParams(lamId))
+      val signature = lambdaSignatureAt(instId, lam)
+      val params2 = applyParamList(signature.params.head)
+      val removed = lam.params.paramSyms.toSet -- lambdaLayout(instId, lam).params.head.paramSyms
       val body2 = withEliminatedParams(removed):
-        withEtaArgss(etaParams.map(_.args)):
+        withEtaLists(etaParams):
           applyFunBodyLikeBlock(lam.body)
       val wrappedBody = etaParams.map(_.params).foldRight(body2): (params, body) =>
         Return(Lambda(params, body)(Block.returnType(body), Nil, N))
-      if (params2 is lam.params) && (wrappedBody is lam.body) then lam
-      else Lambda(params2, wrappedBody)(lam.bodyType, lam.annot, lam.toLoc)
+      if (params2 is lam.params) && (wrappedBody is lam.body) && signature.result.bodyType == lam.bodyType then lam
+      else Lambda(params2, wrappedBody)(
+        if etaParams.isEmpty then signature.result.bodyType else Block.returnType(wrappedBody), lam.annot, lam.toLoc)
     
   end Rewriter
   
@@ -287,9 +329,13 @@ class FlowAnalysisBasedRewrite(
   
   def otherNewFunDefns: Iterable[FunDefn] = Nil
   
-  def retypedVariables: LinkedHashMap[(InstantiationId, ValueSymbol), ErasedValueType] = LinkedHashMap.empty
+  override protected def changesClosureTypes = deadParamElimSolver.hasWorkToDo || etaExpansionSolver.hasWorkToDo
+  def retypedValues = Map.empty
+  def retypedReturns = Map.empty
   
-  private case class FunctionRewrite(signature: FunDefn.Signature, removed: Set[VarSymbol], etaCount: Int)
+  /** The planned rewrite of a function: its `signature`, which ends with one parameter list for each of
+    * `etaTargets`, and the parameters `removed` from its original lists. */
+  private case class FunctionRewrite(signature: FunDefn.Signature, removed: Set[VarSymbol], etaTargets: Ls[EtaTargets])
   
   // Compute the rewritten parameters and signatures before rewriting function bodies.
   // Reuse these signatures for recursive and forward calls and their target definitions.
@@ -317,11 +363,32 @@ class FlowAnalysisBasedRewrite(
             case _ => N
         val result = if results.forall(_.isDefined) then S(ErasedType.Union.mk(results.flatten)) else N
         FunDefn.Signature.fromParams(params, ErasedResult.Direct(result))
-      res(instId -> fun) = FunctionRewrite(signature, removed, etaParams.size)
+      res(instId -> fun) = FunctionRewrite(signature, removed, eta.map(_._1))
     res
   
-  lazy val rewrittenSignatures: LinkedHashMap[(InstantiationId, TermSymbol), FunDefn.Signature] =
-    functionRewrites.map((id, rewrite) => id -> rewrite.signature)
+  override protected def functionLayout(inst: InstantiationId, fun: FunDefn): FunDefn.Signature =
+    functionRewrites.get(inst -> fun.dSym).orElse(functionRewrites.get(Nil -> fun.dSym)).fold(fun.signature)(_.signature)
+  
+  /** A lambda keeps its single parameter list without the parameters that dead parameter elimination removes.
+    * Eta expansion makes it return the lambda that takes the next parameter list (see `Rewriter.applyLam`).
+    */
+  override protected def lambdaLayout(instId: InstantiationId, lam: Lambda): FunDefn.Signature =
+    val lamId: ConcreteFunId = ConcreteId(lam.uid, instId)
+    val eta = etaTargetLists(lamId, lam.params :: Nil)
+    val (kept, removed) = filterParamList(lam.params, deadParamElimSolver.eliminableParams(lamId))
+    if eta.isEmpty && removed.isEmpty then super.lambdaLayout(instId, lam)
+    else
+      val result = eta.lastOption.fold(lam.bodyType): (targets, _) =>
+        val results = targets.prodFuns.iterator.map(_.erasedType.collect:
+          case c: ErasedClosureType => c.signature.resultAfter(1)
+        .flatten).toList
+        if results.forall(_.isDefined) then S(ErasedType.Union.mk(results.flatten)) else N
+      val bodyType = eta.foldRight(result): (list, ret) =>
+        val (targets, eliminated) = list
+        val params = (0 until targets.paramCount).iterator.filterNot(eliminated).map(etaParamType(targets, _)).toList
+        val layout = ErasedParamList(params, Option.when(targets.hasRestParam)(N))
+        S(ErasedClosureType(ErasedFuncSignature.Signature(layout :: Nil, ErasedResult.Direct(ret))))
+      FunDefn.Signature.fromParams(kept :: Nil, ErasedResult.fromAnnotations(bodyType, lam.annot))
   // ====== end: implements the abstract members of `PolyInstantiationRewrite` ======
   
 end FlowAnalysisBasedRewrite

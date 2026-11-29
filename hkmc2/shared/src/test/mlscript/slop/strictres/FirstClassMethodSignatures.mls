@@ -17,3 +17,76 @@ private fun invoke(p: Parent) =
   [f(3, 4), g(2, 6)]
 [invoke(new Parent), invoke(new Child)]
 //│ = [[3, 2], [7, 8]]
+
+// Inlining replaces the receiver of the generated call method with a closure that accepts Num and returns Int.
+// The optimized call must take both slots from that receiver.
+:ftc
+:checkIR
+:soir
+:siret
+open annotations.{inline}
+@inline private fun invokeEntry(f: Int -> Num): Num = f(41)
+fun throughEntry(g: Num -> Int): Num = invokeEntry(g)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ @inline @private
+//│ define invokeEntry⁰ as fun invokeEntry¹(f: ((Int⁰) => Num⁰)): Num⁰ {
+//│   return f.call⁰‹(Int⁰) => Num⁰›(41)
+//│ };
+//│ define throughEntry⁰ as fun throughEntry¹(g: ((Num⁰) => Int⁰)): Num⁰ {
+//│   return g.call⁰‹(Num⁰) => Int⁰›(41)
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// A method named call can itself be wrapped. The closure exposes both positional slots, including the
+// optional one that the wrapper forwards through a rest parameter.
+:ftc
+:checkIR
+:sir
+:siret
+:noInline
+:expect [7, 42]
+private class Choose with
+  fun call(n: Int, extra?: Int): Int = if extra is null then n else extra
+private fun choose(c: Choose) =
+  let f = c.call
+  [f(7), f(0, 42)]
+choose(new Choose)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Choose⁰, Function$;
+//│ define Function$ as class Function$⁰ extends globalThis⁰.Function⁰ {
+//│   private val c⁰: Choose⁰;
+//│   constructor(c: Choose⁰) {
+//│     do super⁰‹() => Unit⁰›();
+//│     end;
+//│     set Function$⁰.this.c⁰ = c;
+//│     end
+//│   }
+//│   method call¹ = fun call³(n: Int⁰, ...args: Array⁰): Int⁰ {
+//│     return Function$⁰.this.c⁰.call²‹(Int⁰, Unknown) => Int⁰›(n, ...args)
+//│   }
+//│ };
+//│ @private
+//│ define choose⁰ as fun choose¹(c: Choose⁰): Array⁰ {
+//│   let f: ((Int⁰, Unknown) => Int⁰), tmp1: Int⁰, tmp2: Int⁰, tmp3: ((Int⁰, Unknown) => Int⁰);
+//│   set tmp3 = new Function$⁰(c);
+//│   set f = tmp3;
+//│   set tmp1 = f.call⁰‹(Int⁰, Unknown) => Int⁰›(7);
+//│   set tmp2 = f.call⁰‹(Int⁰, Unknown) => Int⁰›(0, 42);
+//│   return [tmp1, tmp2]
+//│ };
+//│ @private
+//│ define Choose¹ as class Choose⁰ {
+//│   method call⁴ = fun call²(n: Int⁰, extra?: Unknown): Int⁰ {
+//│     match extra
+//│       null =>
+//│         return n
+//│       else
+//│         return (extra as! Int⁰)
+//│     end
+//│   }
+//│ };
+//│ set tmp = new Choose⁰();
+//│ return choose¹‹(Choose⁰) => Array⁰›(tmp)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [7, 42]

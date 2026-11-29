@@ -61,8 +61,8 @@ object OptionalParams:
           S(bind(Value.Lit(Tree.UnitLit(true))(sym.toLoc), End())), rest)
   
   /** Evaluate a constructor slot once before optimizers can replace field reads with arguments. */
-  def argument(value: Path)(k: Path => Block)(using State): Block = value match
+  def argument(value: Path)(k: Path => Block)(using Ctx, State): Block = value match
     case _: Value.Lit => k(value)
     case _ =>
-      val slot = TempSymbol(N, initErasedType = value.erasedType, "optionalArg")
+      val slot = TempSymbol(N, initErasedType = value.valueType, "optionalArg")
       Scoped(Set(slot), Assign(slot, value, k(slot.asSimpleRef)))

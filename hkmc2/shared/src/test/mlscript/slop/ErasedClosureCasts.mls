@@ -1,0 +1,112 @@
+:.
+:noInline
+:flowBasedOpt off
+
+// A closure can accept a broader argument and return a narrower result than its slot promises.
+:sir
+:siret
+:checkIR
+:expect 42
+fun use(f: Int -> Num): Num = f(41)
+fun next(n: Num): Int = 42
+use(next)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define use⁰ as fun use¹(f: ((Int⁰) => Num⁰)): Num⁰ {
+//│   return f‹(Int⁰) => Num⁰›(41)
+//│ };
+//│ define next⁰ as fun next¹(n: Num⁰): Int⁰ {
+//│   return 42
+//│ };
+//│ return use¹‹(((Int⁰) => Num⁰)) => Num⁰›(next¹)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
+
+// Calling through a narrowed higher-order slot keeps the argument and result types of the cast.
+:sir
+:siret
+:checkIR
+:expect 42
+fun narrow(f: Int -> Num): Num -> Int = f as (Num -> Int)
+narrow(next)(41)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let baseCall: ((Num⁰) => Int⁰);
+//│ define narrow⁰ as fun narrow¹(f: ((Int⁰) => Num⁰)): ((Num⁰) => Int⁰) {
+//│   return (f as! ((Num⁰) => Int⁰))
+//│ };
+//│ set baseCall = narrow¹‹(((Int⁰) => Num⁰)) => ((Num⁰) => Int⁰)›(next¹);
+//│ return baseCall‹(Num⁰) => Int⁰›(41)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
+
+// These casts would require a conversion between unrelated representations at application.
+:ge
+fun badResult(f: () -> Int) = f as (() -> Str)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type '() -> Int' at an unrelated type '() -> Str'
+//│ ║  l.+1: 	fun badResult(f: () -> Int) = f as (() -> Str)
+//│ ╙──      	                              ^^^^^^^^^^^^^^^
+
+:ge
+fun badParameter(f: Str -> Int) = f as (Int -> Int)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type '(Str) -> Int' at an unrelated type '(Int) -> Int'
+//│ ║  l.+1: 	fun badParameter(f: Str -> Int) = f as (Int -> Int)
+//│ ╙──      	                                  ^^^^^^^^^^^^^^^^
+
+:ge
+fun badNested(f: () -> (Int -> Int)) = f as (() -> (Str -> Int))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type '() -> (Int) -> Int' at an unrelated type '() -> (Str) -> Int'
+//│ ║  l.+1: 	fun badNested(f: () -> (Int -> Int)) = f as (() -> (Str -> Int))
+//│ ╙──      	                                       ^^^^^^^^^^^^^^^^^^^^^^^
+
+// A rest-only reference convention can call a fixed-arity closure with boxed arguments and result.
+:sir
+:siret
+:checkIR
+:expect 42
+fun variadic(f: (Int?) -> Int) = f as ((drop ...Array[Int]) -> Any)
+variadic((x?) => 42)(41)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let lambda, baseCall: ((...Array⁰) => Unknown);
+//│ define variadic⁰ as fun variadic¹(f: ((Unknown) => Int⁰)): ((...Array⁰) => Unknown) {
+//│   return f
+//│ };
+//│ define lambda as fun lambda⁰(x?: Unknown): Int⁰ {
+//│   return 42
+//│ };
+//│ set baseCall = variadic¹‹(((Unknown) => Int⁰)) => ((...Array⁰) => Unknown)›(lambda⁰);
+//│ return baseCall‹(...Array⁰) => Unknown›(41)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
+
+// The first application returns a closure, even when calling that closure will return an unboxed value.
+:sir
+:siret
+:checkIR
+fun variadicOuter(f: (Int?) -> (Int32 -> Int32)) = f as ((drop ...Array[Int]) -> Any)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define variadicOuter⁰ as fun variadicOuter¹(f: ((Unknown) => ((Int32) => Int32))): ((...Array⁰) => Unknown) {
+//│   return f
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// The required unboxed input fails both the source arity check and the erased representation check.
+:ge
+fun variadicUnboxedParam(f: Int32 -> Int) = f as ((drop ...Array[Int]) -> Any)
+//│ ╔══[COMPILATION ERROR] Resolution error in reference
+//│ ║  l.+1: 	fun variadicUnboxedParam(f: Int32 -> Int) = f as ((drop ...Array[Int]) -> Any)
+//│ ║        	                                            ^
+//│ ╟── Parameter list does not match its declared function type.
+//│ ║  l.+1: 	fun variadicUnboxedParam(f: Int32 -> Int) = f as ((drop ...Array[Int]) -> Any)
+//│ ║        	                            ^^^^^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.+1: 	fun variadicUnboxedParam(f: Int32 -> Int) = f as ((drop ...Array[Int]) -> Any)
+//│ ╙──      	                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type '(Int32) -> Int' at an unrelated type '(...Array) -> Unknown'
+//│ ║  l.+1: 	fun variadicUnboxedParam(f: Int32 -> Int) = f as ((drop ...Array[Int]) -> Any)
+//│ ╙──      	                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:ge
+fun variadicUnboxedResult(f: (Int?) -> Int32) = f as ((drop ...Array[Int]) -> Any)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type '(Unknown) -> Int32' at an unrelated type '(...Array) -> Unknown'
+//│ ║  l.+1: 	fun variadicUnboxedResult(f: (Int?) -> Int32) = f as ((drop ...Array[Int]) -> Any)
+//│ ╙──      	                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -52,7 +52,7 @@ class ClassParamFlattener(using State) extends BlockTransformer(SymbolSubst.Id):
     case s @ Select(qual, name) => S(Select(qual, name)(S(cls), s.toLoc)(s.sanitize))
     case _ => N
 
-  private def saturatedCurriedClassCall(fun: Path, argss: NELs[Ls[Arg]]): Opt[Path] =
+  private def saturatedCurriedClassCall(fun: Path, argss: Ls[Ls[Arg]]): Opt[Path] =
     fun.targetSymbol.collect:
       case sym: TermSymbol => sym
     .flatMap: sym =>
@@ -72,14 +72,23 @@ class ClassParamFlattener(using State) extends BlockTransformer(SymbolSubst.Id):
       case defn => k(defn)
   
   override def applyResult(r: Result)(k: Result => Block): Block = r match
-    case c @ Call(r @ Value.RefLike(State.superSymbol), argss) =>
+    case c @ Call(Value.SimpleRef(parent: BuiltinSymbol.SuperConstructor), argss) =>
       applyArgss(argss): argss2 =>
         val flatArgss =
           if argss2.lengthCompare(1) > 0 then argss2.flatten ne_:: Nil
           else argss2
         k:
           if flatArgss is argss then c
-          else Call(r, flatArgss)(c.metadata, c.toLoc)
+          else
+            // * The call applies the constructor of the parent class, whose parameter lists this pass merges
+            // * into one, as it merges the argument lists. A list with a rest parameter cannot be followed by
+            // * another one, so such a call becomes dynamic.
+            val sig = parent.constructorSignature
+            val signature = if flatArgss.sizeCompare(argss2) == 0 then sig
+              else if sig.paramLists.forall(_.rest.isEmpty) then
+                ErasedFuncSignature.Signature(ErasedParamList(sig.paramLists.flatMap(_.params), N) :: Nil, sig.result)
+              else ErasedFuncSignature.Signature(ErasedFuncSignature.dynamic(1).paramLists, sig.result)
+            Call(BuiltinSymbol.SuperConstructor(signature).asSimpleRef, flatArgss)(c.metadata, c.toLoc)
     case call @ Call(fun, argss) =>
       saturatedCurriedClassCall(fun, argss) match
       case S(cls) =>

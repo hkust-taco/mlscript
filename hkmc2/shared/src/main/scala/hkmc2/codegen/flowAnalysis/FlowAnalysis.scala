@@ -312,9 +312,37 @@ class ProdFun(
   val effect: EffectVar,
 ) extends ProdStrat with StratWithOrigin[FunId]:
   def paramInfo: (Int, Int, Bool) = (params.size, requiredParamCount, restParam.isDefined)
+  /** The closure produced at this program point, including the unapplied lists of a named function. */
+  def erasedType(using Elaborator.Ctx, Elaborator.State): Opt[ErasedValueType] = exprId match
+    case (symbol: TermSymbol, applied: Int) => symbol.erasedSignature.flatMap(_.afterLists(applied)).map(ErasedClosureType(_))
+    case id: ResultId => id.result.erasedType
   val dests: mutable.Set[ConsFun | MarkerConsStrat] = MutSet.empty
   override def toString(): String =
     s"(${params.map(_.toString()).mkString(", ")}) -> ${res.toString()}"
+
+extension (value: ProdStrat)
+  def producers: Ls[ProdStrat] = value match
+    case v: StratVar => v.lowerBounds.toList
+    case p => p :: Nil
+
+extension (v: StratVar)
+  /** The producers of the values that one instance of `fun` returns, where `v` is the variable of the
+    * definition symbol in that instance. A definition without parameter lists returns into `v` itself.
+    * Any other definition binds `v` to the closure of its first parameter list, whose last parameter list
+    * holds the result of the body. `N` when the analysis does not model the definition, as for class
+    * methods, whose variables are opaque.
+    */
+  def returnedProducers(fun: FunDefn): Opt[Ls[ProdStrat]] =
+    def isParamList(pf: ProdFun, idx: Int): Bool = pf.exprId match
+      case (sym: TermSymbol, `idx`) => sym is fun.dSym
+      case _ => false
+    def lastParamList(pf: ProdFun, idx: Int): ProdFun =
+      if idx == fun.params.size - 1 then pf else pf.res match
+        case next: ProdFun if isParamList(next, idx + 1) => lastParamList(next, idx + 1)
+        case res => lastWords(s"parameter list ${idx + 1} of ${fun.dSym.nme} has no closure in $res")
+    if fun.params.isEmpty then S(v.lowerBounds.toList)
+    else v.lowerBounds.iterator.collectFirst:
+      case pf: ProdFun if isParamList(pf, 0) => lastParamList(pf, 0).res.producers
 
 case object UnknownProd extends MarkerProdStrat
 
@@ -330,7 +358,7 @@ class Ctor(
 ) extends ProdStrat with StratWithOrigin[ResultId]:
   val dests: mutable.Set[ConcreteCtorConsumer | MarkerConsStrat] = MutSet.empty
   def allocatedType: ErasedValueType = ctor match
-    case cls: (ClassSymbol | ModuleOrObjectSymbol) => ErasedType.ValueLike(S(false), cls)
+    case cls: ClassLikeSymbol => cls.instanceType
     case _: Int => ErasedType.Array
   override def toString(): String =
     s"$ctor(${args.map(_.toString()).mkString(", ")})"
@@ -1820,7 +1848,7 @@ class FlowConstraintSolver(
           register(c)
           val actual = p match
             case ctor: Ctor => S(ctor.allocatedType)
-            case _: ProdFun => S(ErasedType.Function(S(false)))
+            case fun: ProdFun => fun.erasedType
             case UnknownProd => N
             case UnsafeEta => lastWords("effect producer in cast value flow")
             case _: StratVar => lastWords("cast producer variable was not propagated")
