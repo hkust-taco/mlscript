@@ -1,7 +1,7 @@
 package hkmc2
 package codegen
 
-import scala.collection.mutable.{LinkedHashMap, Map as MutMap}
+import scala.collection.mutable.{LinkedHashMap, LinkedHashSet, Map as MutMap}
 
 import hkmc2.utils.*, shorthands.*
 import utils.*
@@ -183,7 +183,7 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
     * whose earlier lists are already applied, or for the parameter list of a lambda. It is `N` when no function
     * signature describes the value. `rewritten` tells whether this rewrite changes that signature.
     */
-  protected def calledSignature(source: ProdFun): (signature: Opt[ErasedFuncSignature], rewritten: Bool) =
+  private def calledSignature(source: ProdFun): (signature: Opt[ErasedFuncSignature], rewritten: Bool) =
     val instance = source.concreteId.instId
     source.exprId match
       case (fun: TermSymbol, list: Int) =>
@@ -216,26 +216,14 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
     val callees = if functions.sizeCompare(sources) == 0 then known else ErasedType.Unknown :: known
     (if callees.isEmpty then ErasedType.Unknown else ErasedType.Union.mk(callees), called.exists(_.rewritten))
   
-  /** The signature that a call of `listCount` argument lists has once this rewrite has run, when its callee is
-    * one of `sources`, and `N` when the rewrite changes none of them, so that the call keeps its signature.
-    *
-    * The signature of a call of a function value describes the functions that the call can reach, as lowering
-    * knew them. This rewrite changes the parameters and results of some functions together with the arguments
-    * that their callers pass, including through function values, and the flow analysis tells which functions
-    * each of those calls reaches. Their rewritten signatures describe the call like the callees that resolution
-    * found do in lowering: the call takes the signature that they share, and the dynamic signature when they
-    * share none or when one of the sources is not a known function.
+  /** The values that can reach the callee operand of each call in each optimizer instance.
+    * Only the first argument list consumes that operand. Later lists consume intermediate results.
     */
-  protected def rewrittenCallSignature(sources: Iterable[ProdFun | MarkerProdStrat], listCount: Int): Opt[ErasedFuncSignature] =
-    val (callee, rewritten) = calleeAfterRewrite(sources)
-    Option.when(rewritten)(callee.callSignature(listCount).getOrElse(ErasedFuncSignature.dynamic(listCount)))
-  
-  /** The function values that reach each application of a function value, which the call and the argument list
-    * that it supplies identify. */
-  private lazy val valueCallSources: collection.Map[ConcreteId[CallId], Ls[ProdFun | MarkerProdStrat]] =
-    val res = LinkedHashMap.empty[ConcreteId[CallId], Ls[ProdFun | MarkerProdStrat]]
-    for consFun <- constraintSolver.consFunsWithSrcs do
-      res(consFun.concreteId) = res.getOrElse(consFun.concreteId, Nil) ::: consFun.srcs.toList
+  private lazy val valueCallSources =
+    val res = LinkedHashMap.empty[ConcreteId[ResultId], LinkedHashSet[ProdFun | MarkerProdStrat]]
+    for cons <- constraintSolver.consFunsWithSrcs if cons.exprId.whichArgList == 0 do
+      val id = ConcreteId(cons.exprId.exprId, cons.concreteId.instId)
+      res.getOrElseUpdate(id, LinkedHashSet.empty) ++= cons.srcs
     res
   
   // Rewriters look these up for every call they keep, so index the root functions once.
@@ -384,18 +372,19 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
     
     extension (resId: ResultId) def concreteId = ConcreteId(resId, instId)
     
-    /** `rewritten`, the result of rewriting the call `original`, with a signature that holds after this rewrite
-      * (see `rewrittenCallSignature`). A call of a definition takes the signature that the definition publishes,
-      * once the rewritten definition has been attached. Only the callee of the first argument list has function values
-      * as its sources: the later lists of a call apply the functions that it returns.
+    /** Refines an indirect callee when the optimizer changes the calling convention of a function that can
+      * reach it. A field can hold functions with different specializations at different calls, so its declared
+      * type alone cannot describe the rewritten arguments. Direct calls follow their rewritten definition.
       */
     protected def afterRewrite(original: Call, rewritten: Result): Result = rewritten match
-      case call: Call if call.argss.nonEmpty && Call.publishedSignature(call.fun).isEmpty =>
-        valueCallSources.get(ConcreteId((original.uid, 0), instId))
-          .flatMap(rewrittenCallSignature(_, call.argss.length))
-          .fold(call): signature =>
-            val callee = call.fun.asCallee(signature, call.argss.length)
-            if callee is call.fun then call else call.copy(fun = callee)(call.metadata, call.toLoc)
+      case call: Call if changesClosureTypes && call.argss.nonEmpty && Call.publishedSignature(call.fun).isEmpty =>
+        val callee = valueCallSources.get(original.uid.concreteId).fold(call.fun): sources =>
+          val (tpe, changed) = calleeAfterRewrite(sources)
+          if changed then
+            val lists = call.argss.length
+            call.fun.asCallee(tpe.callSignature(lists).getOrElse(ErasedFuncSignature.dynamic(lists)), lists)
+          else call.fun
+        if callee is call.fun then call else call.copy(fun = callee)(call.metadata, call.toLoc)
       case _ => rewritten
     
     override def applyResult(r: Result)(k: Result => Block): Block = r match
