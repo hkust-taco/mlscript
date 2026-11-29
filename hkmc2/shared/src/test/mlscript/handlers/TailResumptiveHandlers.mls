@@ -17,7 +17,7 @@ handle h = Object with
 //│ };
 //│ set h = new mut Handler$h$⁰();
 //│ define handleBlock$ as fun handleBlock$⁰() {
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ set tmp = runtime⁰.enterHandleBlock﹖(h, handleBlock$⁰);
 //│ match runtime⁰.curEffect﹖
@@ -66,7 +66,7 @@ handle h = Object with
 //│ };
 //│ set h = new mut Handler$h$¹();
 //│ define handleBlock$ as fun handleBlock$¹() {
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ set tmp = runtime⁰.enterHandleBlock﹖(h, handleBlock$¹);
 //│ match runtime⁰.curEffect﹖
@@ -121,7 +121,7 @@ handle h = Object with
 //│ };
 //│ set h = new mut Handler$h$²();
 //│ define handleBlock$ as fun handleBlock$²() {
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ set tmp = runtime⁰.enterHandleBlock﹖(h, handleBlock$²);
 //│ match runtime⁰.curEffect﹖

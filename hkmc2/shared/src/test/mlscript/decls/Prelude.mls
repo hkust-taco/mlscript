@@ -218,6 +218,7 @@ declare module Promise {
 }
 
 // MLscript-specific types
+object id"()"
 declare class Bool
 declare class Num {
   fun toString(...radix): Str

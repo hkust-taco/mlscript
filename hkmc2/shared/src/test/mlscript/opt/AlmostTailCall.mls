@@ -80,7 +80,7 @@ fun main =
   let x
   x = const(x)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ define main⁰ as fun main¹() { return runtime⁰.Unit⁰ }; end
+//│ define main⁰ as fun main¹() { return () }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
