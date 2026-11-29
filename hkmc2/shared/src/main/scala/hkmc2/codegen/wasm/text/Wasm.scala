@@ -56,14 +56,19 @@ extension (doc: Document)
     doc.optionUnless(_.isEmpty).fold(doc): doc =>
       doc"$prefix$doc$postfix"
 
+/** Base name for WAT identifiers and exports. The shared unit class is spelled `()` in source and `Unit` in Wasm. */
+private[text] def wasmName(sym: WasmSymbol, wrap: Opt[Str] -> Opt[Str])(using Elaborator.Ctx): Str =
+  val name = if sym is Elaborator.ctx.builtins.Unit then "Unit" else sym.nme
+  wrap._1.fold("")(_ + "_") + name + wrap._2.fold("")("_" + _)
+
 /** Each WAT namespace owns bindings for (origin symbol, representation). Wrapped names must
   * use the same allocator as ordinary names: a suffix is not a reservation of that spelling. */
-private[text] final class WasmScope(using State):
+private[text] final class WasmScope(using State, Elaborator.Ctx):
   private val scope = Scope.empty(Scope.Cfg.default)
   private val bindings = scala.collection.mutable.Map.empty[(WasmSymbol, Opt[Str] -> Opt[Str]), Str]
   def allocateOrGetNameWrapped(sym: WasmSymbol, wrap: Opt[Str] -> Opt[Str])(using Raise): Str =
     bindings.getOrElseUpdate((sym, wrap), {
-      val hint = wrap._1.fold("")(_ + "_") + sym.nme + wrap._2.fold("")("_" + _)
+      val hint = wasmName(sym, wrap)
       val ascii = hint.flatMap(c => if c <= 127 then c.toString else f"_u${c.toInt}%04x")
       scope.allocateName(TempSymbol(N, initErasedType = N, ascii))
     })

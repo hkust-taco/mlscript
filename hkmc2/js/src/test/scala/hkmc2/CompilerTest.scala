@@ -489,14 +489,16 @@ class CompilerTest extends AnyFunSuite:
     assert(fs.read(Path("/Broken.mjs")) == failureLoader, "A cached failure must replace an existing loader")
     assert(!fs.exists(Path("/Broken.wat")), "A WASM module with errors must not produce WAT")
 
-  test("compiling unit literals for JavaScript needs no source declaration for unit"):
+  test("compiling unit literals for JavaScript and Wasm needs no source declaration for unit"):
     // The in-memory filesystem lets this test change Runtime.mls without affecting other compilations.
     val (fs, compiler) = createCompiler()
     val runtime = fs.read(paths.runtimeSourceFile)
     fs.write(paths.runtimeSourceFile, runtime.replace("object Unit with", "object Other with"))
-    fs.write("/Main.mls", "#lang(0.3.x)\nfun Main(): () = ()")
-    val result = compiler.compile("/Main.mls")
-    assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    for target <- List("JS", "Wasm") do
+      fs.write("/Main.mls", s"#lang(0.3.x)\n#config(target: $target)\nfun Main(): () = ()")
+      val result = compiler.compile("/Main.mls")
+      assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    assert(fs.exists(Path("/Main.wat")))
 
   test("WASM runtime errors replace existing loaders on fresh and cached requests"):
     // Diff tests cannot replace the shared runtime source between requests or observe cached failure results

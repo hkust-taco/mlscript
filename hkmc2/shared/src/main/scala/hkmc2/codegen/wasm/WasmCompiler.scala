@@ -69,13 +69,9 @@ export default undefined;
 
   /** The runtime module, which every Wasm module imports, or `None` if its source has errors or building it reports one.
     *
-    * The runtime module defines the `Unit` object of the runtime unit (`Runtime.mls`), identified by that object's
-    * symbol in that unit's artifact. The backend builds the runtime module with that artifact's elaboration
-    * state and memoizes it on the artifact.
-    * Rebuilding the runtime unit's artifact, when the runtime unit, a file it imports, or the Prelude changes, creates
-    * a new `Unit` symbol, and every artifact depends on the runtime unit, so all of them are rebuilt with a new runtime
-    * module. Otherwise, the runtime module is built once: the modules that are linked together refer to the bindings
-    * of the runtime by the symbols of its interface, so they must all be compiled against the same runtime module.
+    * The runtime exports one unit singleton under the prelude's synthetic class symbol. All linked files
+    * share that prelude and import the same global. Memoizing the module on the runtime artifact lets
+    * concurrent importers reuse its interface and invalidates it when the runtime or its dependencies change.
     */
   def runtime()(using Raise): Opt[WasmRuntime] =
     val source = cctx.paths.runtimeSourceFile

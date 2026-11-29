@@ -640,11 +640,6 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   /** The [[Elaborator.Ctx]] associated with this instance. */
   def elabCtx: Elaborator.Ctx = summon[Elaborator.Ctx]
 
-  /** The runtime object whose Wasm struct and singleton global implement the unit value. */
-  lazy val runtimeUnit: ModuleOrObjectSymbol = State.runtimeModuleSymbol.asMod.flatMap(_.defn)
-    .flatMap(_.body.members.get("Unit")).flatMap(_.asObj)
-    .getOrElse(lastWords("The Wasm backend requires object Unit in Runtime.mls."))
-
   private val fileNames = new FileExportNames
   private val importedTypes = MutMap.empty[(ValueSymbol, Opt[Str] -> Opt[Str]), TypeIdx]
   private val pendingTypes = MutMap.empty[BaseTypeSymbol, () => TypeInfo]
@@ -782,7 +777,7 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   private val cachedMemoryImport = MutMap.empty[(Str, Str), SymIdx]
   private val cachedFunctionImports = MutMap.empty[(Str, Str), FuncIdx]
 
-  private val singletons = MutMap.empty[ModuleOrObjectSymbol, () => Ctx.SingletonInfo]
+  private val singletons = MutMap.empty[BaseTypeSymbol, () => Ctx.SingletonInfo]
   private val virtualTables = MutMap.empty[BaseTypeSymbol, () => Ctx.VirtualTable]
   private def imports: Seq[Import[?]] =
     val importedFuncs = funcs.collect:
@@ -1035,18 +1030,19 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   /** Returns all globals in this context. */
   def getGlobals: Seq[ScopedSymbol] = namedGlobals.keys.toSeq
 
-  /** Checks whether singleton metadata has been registered for object symbol `sym`. */
-  def containsSingleton(sym: ModuleOrObjectSymbol): Bool = singletons.contains(sym)
+  /** Whether this type already has singleton storage in the module. */
+  def containsSingleton(sym: BaseTypeSymbol): Bool = singletons.contains(sym)
 
-  /** Returns singleton metadata for `sym` when it denotes a registered singleton object. */
+  /** Returns the global holding this receiver's unique instance, if it has one. */
   def getSingletonInfo(sym: InnerSymbol): Opt[Ctx.SingletonInfo] = sym match
-    case obj: ModuleOrObjectSymbol => singletons.get(obj).map(_())
+    case cls: BaseTypeSymbol => singletons.get(cls).map(_())
     case _ => N
 
-  /** Registers singleton metadata for object symbol `sym`.
+  /** Registers the singleton global of a source object or the builtin unit class.
     * Delay resolving imported storage and its types until the singleton is actually used.
     */
-  def registerSingleton(sym: ModuleOrObjectSymbol, info: => Ctx.SingletonInfo): Unit =
+  def registerSingleton(sym: BaseTypeSymbol, info: => Ctx.SingletonInfo): Unit =
+    assert(sym.isInstanceOf[ModuleOrObjectSymbol] || (sym is elabCtx.builtins.Unit))
     lazy val cached = info
     singletons(sym) = () => cached
 

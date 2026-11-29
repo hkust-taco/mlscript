@@ -61,8 +61,6 @@ extension (et: ErasedValueType)
         case ErasedType.AnyRef(_, tpeSym) =>
           if tpeSym eq elabCtx.builtins.Object then
             S(RefType.anyref)
-          else if tpeSym is elabCtx.builtins.Unit then
-            S(RefType(ctx.getType_!(ctx.runtimeUnit), nullable = true))
           else if isBoxedAsI31(tpeSym, ctx) then
             S(RefType.i31ref)
           else tpeSym match
@@ -307,7 +305,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   given elabCtx: Elaborator.Ctx = ctx.elabCtx
 
   // These tables carry per-file linkage metadata without adding it to cached MIR symbols.
-  private val fileSingletonActions = LinkedHashMap.empty[ModuleOrObjectSymbol, Expr]
+  private val fileSingletonActions = LinkedHashMap.empty[BaseTypeSymbol, Expr]
   private val namespaces = LinkedHashMap.empty[ModuleOrObjectSymbol, AbiNamespace]
   private val localNamespaces = scala.collection.mutable.Set.empty[ModuleOrObjectSymbol]
   private val staticBindings = LinkedHashMap.empty[TermSymbol, ScopedSymbol]
@@ -325,16 +323,16 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
   /** Compiles the module that defines the bindings every other module imports from [[ExternIntrinsics.SystemModule]]:
     * the intrinsics and the exception tag, which importers import by name, and the `Unit` object. The entry function
-    * initializes Unit before the loader instantiates any importer. Unit's source symbol identifies its Wasm layout
-    * and storage in backend tables; its MIR definition continues to belong to the cached JavaScript runtime.
+    * initializes the singleton before the loader instantiates any importer. The prelude's synthetic unit class
+    * identifies its layout and global in every importing module.
     */
   def runtimeModule()(using Raise): CompiledWasmFile =
     wasmIntrinsicNameSet.toVector.sorted.foreach(name => WatBuilder.createIntrinsic(name))
     exnTag((ty, sym) => ctx.addTag(TagInfo(ty, sym)))
     initializeObjectTypes()
 
-    val unit = ctx.runtimeUnit
-    val binding = unit.bms.getOrElse(lastWords("Runtime Unit has no source binding"))
+    val unit = elabCtx.builtins.Unit
+    val binding = BlockMemberSymbol(wasmName(unit, N -> N), Nil)
     val params = LoweredParamList.plain(Nil)(N)
     ctx.registerVirtualTable(unit, Ctx.VirtualTable(Nil, Map.empty))
     predeclareClassType(unit, N, Iterator.empty)
@@ -344,7 +342,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     predeclareClassTypeInfoGlobal(unit, binding, N)
     registerSingletonInit(unit, binding.nme, ctx.getType_!(unit))
 
-    // Unit has no Wasm fields to initialize. Building MIR here would republish class metadata on the shared symbol.
+    // Unit has no fields to initialize. Emit its initializer directly so the shared class needs no MIR definition.
     val unitType = RefType(ctx.getType_!(unit), nullable = false)
     val (initBody, initFrame) = genFuncBody(params :: Nil, thisSym = S(unit), resultType = S(unitType), loc = N,
       paramTypes = S(Vector(unitType))):
@@ -631,11 +629,11 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
   /** Registers eager singleton runtime state by creating its global and entry-function initialization action. */
   private def registerSingletonInit(
-      obj: ModuleOrObjectSymbol,
+      cls: BaseTypeSymbol,
       name: Str,
       typeref: TypeIdx,
   )(using Raise): Unit =
-    if ctx.containsSingleton(obj) then return
+    if ctx.containsSingleton(cls) then return
     
     val globalSym = BlockMemberSymbol(s"$name$$inst", Nil, nameIsMeaningful = false)
     val globalTy = RefType(typeref, nullable = true)
@@ -648,14 +646,14 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     val globalIdx = ctx.addGlobal(globalInfo)
 
     val info = SingletonInfo(globalInfo.id.id, globalTy)
-    ctx.registerSingleton(obj, info)
+    ctx.registerSingleton(cls, info)
 
     val ctorCall = call(
-      funcidx = ctx.getFunc_!(obj),
+      funcidx = ctx.getFunc_!(cls),
       operands = Seq.empty,
       returnTypes = Seq(Result(globalTy)),
     )
-    fileSingletonActions(obj) = global.set(globalIdx, ctorCall)
+    fileSingletonActions(cls) = global.set(globalIdx, ctorCall)
   end registerSingletonInit
 
   /** Whether `defn` is a top-level function that may be predeclared.
@@ -1849,7 +1847,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     case Value.Lit(UnitLit(true)) => ref.`null`(HeapType.Any)
     // Without a destination representation, use the Unit singleton for an unspecified value as well.
     case _: Value.UnitVal | Value.Lit(UnitLit(false)) =>
-      singletonGlobalGet(ctx.getSingletonInfo(ctx.runtimeUnit).getOrElse:
+      singletonGlobalGet(ctx.getSingletonInfo(elabCtx.builtins.Unit).getOrElse:
         lastWords("Missing runtime Unit singleton"))
     case Value.SimpleRef(sym) if sym is State.runtimeSymbol =>
       errExpr(Ls(msg"This runtime operation is not supported by the WebAssembly backend" -> r.toLoc))
@@ -2853,14 +2851,11 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         initFuncSyms(cls.sym) = cls.initializer
         ctx.registerVirtualTable(cls.sym, cls.virtualTable.copy(slots = cls.virtualTable.slots.map(slot =>
           slot.copy(paramTypes = slot.paramTypes.map(relocate.value), resultType = relocate.value(slot.resultType)))))
-        (cls.sym, cls.singleton) match
-          case (obj: ModuleOrObjectSymbol, S((index, ty))) =>
-            lazy val info =
-              val GlobalIdx(SymIdx(name)) = globals(index).runtimeChecked
-              SingletonInfo(name, relocate.reference(ty))
-            ctx.registerSingleton(obj, info)
-          case (_, S(_)) => lastWords(s"Imported singleton `${cls.sym.nme}` is not an object")
-          case (_, N) => ()
+        cls.singleton.foreach: (index, ty) =>
+          ctx.registerSingleton(cls.sym, {
+            val GlobalIdx(SymIdx(name)) = globals(index).runtimeChecked
+            SingletonInfo(name, relocate.reference(ty))
+          })
       dep.interface.namespaces.foreach(registerNamespace)
     predeclareFileMembers(p.main)
 
