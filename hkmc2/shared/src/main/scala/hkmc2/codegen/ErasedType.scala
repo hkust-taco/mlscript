@@ -834,9 +834,8 @@ enum ErasedCallee:
 
 
 /** Holds the possible callees of an application. Erasure of the program that contains the application assigns
-  * them once, and cloning the application copies them. A compiler that synthesizes an application after erasure
-  * has run assigns the callee itself (see `TermSynthesizer.call`). An application that neither assigns keeps an
-  * unknown callee.
+  * them once, and cloning the application copies them. A synthesized application without flow information
+  * keeps an unknown callee here. Lowering can read its calling convention from the function value itself.
   */
 final class ErasedCalleeSlot:
   private var assigned: Opt[ErasedCallee] = N

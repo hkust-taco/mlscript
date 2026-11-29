@@ -4,7 +4,7 @@ package ucs
 
 import hkmc2.utils.*, shorthands.*
 import syntax.Tree, Tree.*, Elaborator.{Ctx, State, ctx}
-import hkmc2.codegen.{ErasedCallee, ErasedClosureType, ErasedFuncSignature, ErasedParamList, ErasedResult, ErasedType, ErasedValueType,
+import hkmc2.codegen.{ErasedClosureType, ErasedFuncSignature, ErasedParamList, ErasedResult, ErasedType, ErasedValueType,
   LoweredParamList}
 
 /** Build matcher terms after resolution. Nominal references carry their known
@@ -17,8 +17,8 @@ trait TermSynthesizer(using State):
     ref.resolvedTargets = target :: Nil
     ref
   
-  /** These fields have runtime names but no nominal member declarations.
-    * Their receivers are generated records/pattern objects, or strings guarded
+  /** These fields have runtime names but no member declarations.
+    * Their receivers are generated records, or strings guarded
     * by prefix matching before their length is read. */
   protected final def sel(p: Term, k: Ident): Term.NewSel =
     val sel = new Term.NewSel(p, k, N)(FlowSymbol.synthSel(k.name))
@@ -49,18 +49,6 @@ trait TermSynthesizer(using State):
   protected final def app(l: Term, r: Term, s: FlowSymbol): Term.App =
     Term.App(l, r)(App(Dummy, Dummy), N, s)
   
-  /** An application of `l` to `r` like `app`, of a function whose calls follow `signature`.
-    *
-    * Erasure assigns the possible callees of the applications of the source program (see [[ErasedCallee]]). It
-    * does not visit the applications that these compilers synthesize after it has run. Such an application
-    * calls a function that its compiler generates, or a method of the pattern protocol, so the compiler
-    * supplies the signature itself. Lowering uses it when the callee publishes no signature of its own.
-    */
-  protected final def call(l: Term, r: Term, label: Str, signature: ErasedFuncSignature): Term.App =
-    val application = app(l, r, label)
-    application.calleeSlot.callee = ErasedCallee.Known(signature)
-    application
-  
   /** Bind a generated closure with the same calling convention at every reference, including recursive calls. */
   protected final def closureSymbol(name: Str, signature: ErasedFuncSignature): TempSymbol =
     TempSymbol(N, initErasedType = S(ErasedClosureType(signature)), name)
@@ -71,9 +59,7 @@ trait TermSynthesizer(using State):
   protected final def generatedSignature(params: ParamList, result: Opt[ErasedValueType]): ErasedFuncSignature =
     ErasedFuncSignature.Signature(LoweredParamList.erasedLayout(params) :: Nil, ErasedResult.Direct(result))
   
-  /** The signature of a function that takes the value to match and returns values of `result`: a matcher
-    * function that these compilers generate, or a method of the pattern protocol applied to a pattern object
-    * of unknown definition. */
+  /** The signature of a generated matcher that takes one scrutinee and returns values of `result`. */
   protected final def matcherSignature(result: Opt[ErasedValueType]): ErasedFuncSignature =
     ErasedFuncSignature.Signature(ErasedParamList(S(ErasedType.Unknown) :: Nil, N) :: Nil, ErasedResult.Direct(result))
   

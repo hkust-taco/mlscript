@@ -136,6 +136,19 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   private lazy val lt = State.builtinOpsMap("<")
   private lazy val add = State.builtinOpsMap("+")
 
+  /** The structural method that a pattern argument supplies for whole-value or string-prefix matching.
+    * Named patterns implement it with a method and anonymous patterns with a record field holding a closure.
+    * Both accept one scrutinee and return a match result. */
+  private def patternParameterMethod(name: Str): RecordFieldSymbol =
+    val params = paramList(param(inputSymbol("input")))
+    val arrow = Term.FunTy(tup(fld(Term.DynTy())), ref(State.matchResultClsSymbol), N)
+    val field = RcdField.signature(str(name), arrow, params :: Nil, mut = false, mutableRecord = false, symbol = N)
+    field.tsym.initializeErasure(S(generatedSignature(params, S(ErasedType.MatchResult))))
+    field.tsym
+
+  private lazy val parameterUnapply = patternParameterMethod("unapply")
+  private lazy val parameterUnapplyStringPrefix = patternParameterMethod("unapplyStringPrefix")
+
   private def carriesExtractionSlots(context: Context): Bool =
     context.definitions.keysIterator.exists:
       _.symbol.defn.exists(_.extractionParams.nonEmpty)
@@ -658,9 +671,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     validatePatternParameter[MakeSplit](
       parameterTerm, parameterSymbol, arguments, patternLoc, RejectSplit
     ): (makeConsequent, alternative) =>
-      val unapplyTerm = sel(parameterTerm, "unapply")
-      val unapplyCall = call(unapplyTerm, tup(fld(scrutinee())), s"result of unapply",
-        matcherSignature(S(ErasedType.MatchResult)))
+      val unapplyTerm = sel(parameterTerm, parameterUnapply)
+      val unapplyCall = app(unapplyTerm, tup(fld(scrutinee())), "result of unapply")
       tempLet(s"matchSuccess_${parameterSymbol.name}", unapplyCall): matchSuccessSymbol =>
         val outputSymbol = TempSymbol(N, initErasedType = N, "output").toScrut
         val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings").toScrut
@@ -945,9 +957,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     validatePatternParameter[MakePrefixSplit](
       parameterTerm, parameterSymbol, arguments, patternLoc, RejectPrefixSplit
     ): (makeConsequent, alternative) =>
-      val unapplyTerm = sel(parameterTerm, "unapplyStringPrefix")
-      val unapplyCall = call(unapplyTerm, tup(fld(scrutinee())), s"result of unapply",
-        matcherSignature(S(ErasedType.MatchResult)))
+      val unapplyTerm = sel(parameterTerm, parameterUnapplyStringPrefix)
+      val unapplyCall = app(unapplyTerm, tup(fld(scrutinee())), "result of unapply")
       tempLet(s"matchSuccess_${parameterSymbol.name}", unapplyCall): matchSuccessSymbol =>
         // Destruct the `MatchSuccess` produced by the `unapply` method.
         val outputPairSymbol = TempSymbol(N, initErasedType = N, "outputPair").toScrut

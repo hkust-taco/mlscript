@@ -69,24 +69,24 @@ sum(Pair(1, 2))
 //│ = 3
 
 // A pattern parameter is a pattern object of unknown definition, whose `unapply` method takes the scrutinee.
-// The call selects the method by name.
+// The structural method declaration supplies the signature for either a named or an anonymous pattern.
 :sir
 :siret
 pattern Twice(pattern P) = [P, P]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Twice⁰ as pattern Twice¹ {
-//│   method unapply² = fun unapply³(P: Unknown, input: Unknown): MatchResult⁰ {
+//│   method unapply² = fun unapply⁴(P: Unknown, input: Unknown): MatchResult⁰ {
 //│     let element1$: ?, element0$: ?, matchSuccess_P: ?, output: ?, bindings: ?, matchSuccess_P1: ?, output1: ?, bindings1: ?;
 //│     match input
 //│       Array(2) =>
 //│         set element0$ = runtime⁰.Tuple⁰.get⁰‹(Unknown, Int⁰) => Unknown›(input, 0);
 //│         set element1$ = runtime⁰.Tuple⁰.get⁰‹(Unknown, Int⁰) => Unknown›(input, 1);
-//│         set matchSuccess_P = (P.unapply﹖ as! ((Unknown) => MatchResult⁰))‹(Unknown) => MatchResult⁰›(element0$);
+//│         set matchSuccess_P = P.unapply³‹(Unknown) => MatchResult⁰›(element0$);
 //│         match matchSuccess_P
 //│           MatchSuccess⁰ =>
 //│             set output = matchSuccess_P.output⁰;
 //│             set bindings = matchSuccess_P.bindings⁰;
-//│             set matchSuccess_P1 = (P.unapply﹖ as! ((Unknown) => MatchResult⁰))‹(Unknown) => MatchResult⁰›(element1$);
+//│             set matchSuccess_P1 = P.unapply³‹(Unknown) => MatchResult⁰›(element1$);
 //│             match matchSuccess_P1
 //│               MatchSuccess⁰ =>
 //│                 set output1 = matchSuccess_P1.output⁰;
@@ -120,7 +120,7 @@ bothSums([Pair(1, 2), Pair(3, 4)])
 //│ define bothSums⁰ as fun bothSums¹(xs: Unknown): Bool⁰ {
 //│   let patternArgument0$: ?, unapplyResult: ?, output: ?, bindings: ?;
 //│   set patternArgument0$ = SumPair¹;
-//│   set unapplyResult = Twice¹.unapply³‹(Unknown, Unknown) => MatchResult⁰›(patternArgument0$, xs);
+//│   set unapplyResult = Twice¹.unapply⁴‹(Unknown, Unknown) => MatchResult⁰›(patternArgument0$, xs);
 //│   match unapplyResult
 //│     MatchSuccess⁰ =>
 //│       set output = unapplyResult.output⁰;
@@ -136,6 +136,14 @@ bothSums([Pair(1, 2), Pair(3, 4)])
 //│ return bothSums¹‹(Unknown) => Bool⁰›(tmp2)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = true
+
+// Prefix matching uses the same structural calling convention for a named method and a record of closures.
+pattern LetterX = "x"
+pattern BeforeBang(pattern P) = P ~ "!"
+
+:expect [true, true, false]
+["x!" is BeforeBang(LetterX), "y!" is BeforeBang("y"), "z!" is BeforeBang(LetterX)]
+//│ = [true, true, false]
 
 // The `unapply` method of a pattern takes any reference. An unboxed value has another representation, so it
 // cannot be matched against a pattern definition.
