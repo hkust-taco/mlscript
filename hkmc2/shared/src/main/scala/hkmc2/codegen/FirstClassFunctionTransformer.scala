@@ -236,7 +236,7 @@ object FirstClassFunctionTransformer:
         (k: Result => Block)(using State, Elaborator.Ctx): Block =
     assert(entry.paramListCount == 1, "A definition converted to function objects takes one parameter list")
     def applyLists(callee: Path, signature: ErasedFuncSignature, lists: Ls[Ls[Arg]]): Block =
-      val method = if Call.publishedSignature(callee).isDefined then callee else callee.withClosureType(signature)
+      val method = if Call.publishedSignature(callee).isDefined then callee else callee.asCallee(signature, 1)
       lists match
         case args :: Nil => k(Call(method, args :: Nil)(c.metadata, c.toLoc))
         case args :: rest =>

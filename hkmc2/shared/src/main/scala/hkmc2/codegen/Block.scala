@@ -1734,12 +1734,14 @@ sealed abstract class Path extends TrivialResult:
     case tpe => tpe.canonicalize match
       case c: ErasedClosureType => S(c.signature)
       case _ => N
-  /** Give a function value the calling convention established by resolution or flow analysis. A cast
-    * can refine an unknown field or a shared storage slot at the use where its targets are known.
-    */
-  def withClosureType(signature: ErasedFuncSignature)(using Ctx, State): Path = closureSignature match
-    case S(current) if current.canonicalize == signature.canonicalize => this
-    case _ => Cast.path(this, ErasedClosureType(signature), check = false)(toLoc)
+  /** Refine this callee to the convention established for a call applying `listCount` argument lists.
+    * A dynamic member already accepts a reference call of that many lists. A more precise convention
+    * can come from resolution or flow analysis of the values stored in the member. */
+  def asCallee(signature: ErasedFuncSignature, listCount: Int)(using Ctx, State): Path =
+    Call.signatureOf(this, listCount) match
+      case current: ErasedFuncSignature if current.paramListCount >= listCount
+          && ErasedType.needsClosureCast(current, signature).contains(false) => this
+      case _ => Cast.path(this, ErasedClosureType(signature), check = false)(toLoc)
   def asArg = Arg(spread = N, this)
   def targetSymbol: Opt[DefinitionSymbol[?]] = this match
     case ref: Value.MemberRef => S(ref.disamb)

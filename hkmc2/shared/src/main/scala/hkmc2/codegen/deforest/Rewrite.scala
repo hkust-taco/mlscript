@@ -412,7 +412,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
       val fvs = dtorBranchFnFvs(dtorId)
       val signature = branchSignatures(dtorId)
       applyArgs(fvs.map(s => Arg(N, s.asPath))): args =>
-        k(Call(closure.withClosureType(signature), args :: Nil)(CallMetadata.defaultMlsFun, N))
+        k(Call(closure.asCallee(signature, 1), args :: Nil)(CallMetadata.defaultMlsFun, N))
     
     override def applyResult(r: Result)(k: Result => Block): Block =
       r match

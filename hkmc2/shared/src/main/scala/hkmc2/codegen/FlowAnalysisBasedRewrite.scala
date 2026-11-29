@@ -140,8 +140,9 @@ class FlowAnalysisBasedRewrite(
     private def applyEtaLists(fun: Path, signature: ErasedFuncSignature, supplied: Ls[Ls[Arg]], lists: Ls[EtaParamList],
           metadata: CallMetadata, loc: Opt[Loc])(k: Result => Block): Block =
       val (now, later) = lists.splitAt(signature.paramListCount - supplied.length)
-      val callee = if Call.publishedSignature(fun).isDefined then fun else fun.withClosureType(signature)
-      val call = Call(callee, supplied ::: now.map(_.args))(metadata, loc)
+      val argss = supplied ::: now.map(_.args)
+      val callee = if Call.publishedSignature(fun).isDefined then fun else fun.asCallee(signature, argss.length)
+      val call = Call(callee, argss)(metadata, loc)
       later match
         case Nil => k(call)
         case next :: _ =>

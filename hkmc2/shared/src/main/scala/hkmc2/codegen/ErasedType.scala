@@ -396,7 +396,7 @@ object ErasedType:
       case (_, Unknown) => S(false)
       case (Unknown, _) => S(true)
       case (a: ErasedClosureType.CanonicalClosure, e: ErasedClosureType.CanonicalClosure) =>
-        closureCast(a.signature, e.signature)
+        needsClosureCast(a.signature, e.signature)
       case (_: ErasedClosureType, e) => needsCast(Function(S(false)).canonicalize, e)
       case (a, _: ErasedClosureType) => needsCast(a, Function(S(false)).canonicalize).map(_ => true)
       case (AnyRef(_, a), AnyRef(_, e)) =>
@@ -416,7 +416,7 @@ object ErasedType:
     * Compare one application at a time so a returned closure and a partially applied definition agree.
     * Extra arguments and rest elements use the general reference convention when the layouts differ.
     */
-  private def closureCast(actual: ErasedFuncSignature, expected: ErasedFuncSignature)(using Ctx, State): Opt[Bool] =
+  private[codegen] def needsClosureCast(actual: ErasedFuncSignature, expected: ErasedFuncSignature)(using Ctx, State): Opt[Bool] =
     val a = actual.paramLists.head
     val e = expected.paramLists.head
     def compare(from: Opt[ErasedValueType], to: Opt[ErasedValueType]): Opt[Bool] =

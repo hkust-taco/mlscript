@@ -719,7 +719,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       else
         val expected = ErasedClosureType(signature)
         base.tryCoerceTo(expected, loc) match
-          case S(path) => path.withClosureType(signature)
+          case S(path) => path.asCallee(signature, 1)
           case N => return compError
     lowerArgs(first.args, signature.paramLists.head.params, loc): as =>
       val call = Call(callee, as :: Nil)(CallMetadata(false, true, annotations), loc)

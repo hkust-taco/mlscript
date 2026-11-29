@@ -394,7 +394,7 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
         valueCallSources.get(ConcreteId((original.uid, 0), instId))
           .flatMap(rewrittenCallSignature(_, call.argss.length))
           .fold(call): signature =>
-            val callee = call.fun.withClosureType(signature)
+            val callee = call.fun.asCallee(signature, call.argss.length)
             if callee is call.fun then call else call.copy(fun = callee)(call.metadata, call.toLoc)
       case _ => rewritten
     

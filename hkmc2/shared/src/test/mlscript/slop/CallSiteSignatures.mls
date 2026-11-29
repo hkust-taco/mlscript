@@ -819,7 +819,7 @@ fun viaStoredDeclaration(value: Int32): Int32 =
 //│ define viaStoredDeclaration⁰ as fun viaStoredDeclaration¹(value: Int32): Int32 {
 //│   let combine: ((Int32) => ((Int32) => Int32)), finish: ((Int32) => Int32);
 //│   set combine = globalThis⁰.combine32⁰;
-//│   set finish = (combine as!! ((Int32) => (Int32) => Int32))‹(Int32) => (Int32) => Int32›(value);
+//│   set finish = combine‹(Int32) => ((Int32) => Int32)›(value);
 //│   return finish‹(Int32) => Int32›(value)
 //│ };
 //│ end
