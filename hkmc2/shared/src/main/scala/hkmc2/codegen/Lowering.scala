@@ -688,11 +688,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case _ => zipArgs(Nil, args, Nil, fs.mayRaiseEffects)
     case N => zipArgs(Nil, args, Nil, true)
   
-  /** An argument list of a source call, with the calling conventions of the values that it is applied to, as
-    * far as resolution knows them. Only the application of a function value reads `callee`: a definition
-    * with parameter lists publishes its own signature.
+  /** A source argument list and the resolved value type of its operand. A generic field can have a
+    * more precise type through its receiver than it has in storage. A synthetic list has no source view.
     */
-  case class ArgumentList(args: Term, callee: ErasedCallee)
+  case class ArgumentList(args: Term, operandType: Opt[ErasedValueType])
 
   /** Lower the application of each argument list in turn, starting with a call of `base` on `first`. Each
     * callee is a function value, unless `base` is a definition without source parameter lists that publishes
@@ -706,11 +705,11 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         annotations: Ls[Annot], loc: Opt[Loc])(k: Result => Block)(using LoweringCtx): Block =
     val stored = base.closureSignature
     val published = Call.publishedSignature(base).collect { case sig: ErasedFuncSignature => sig }
-    val signature = published.orElse(first.callee.callSignature(1)).orElse(stored) match
+    val signature = published.orElse(first.operandType.flatMap(_.callSignature(1))).orElse(stored) match
       case S(signature) => signature
       // A dynamic call passes and returns reference values. A callee whose signature has an unboxed slot
       // cannot use that convention, even if the arguments at this call happen to be references.
-      case N if first.callee.knownSignatures.forall(allowsDynamicCall) => ErasedFuncSignature.dynamic(1)
+      case N if first.operandType.iterator.flatMap(_.closureSignatures).forall(allowsDynamicCall) => ErasedFuncSignature.dynamic(1)
       case N => return fail(ErrorReport(
         msg"Cannot determine a common calling convention for the possible function types at this call" ->
           first.args.toLoc.orElse(loc) :: Nil, source = Diagnostic.Source.Compilation))
@@ -743,7 +742,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   def lowerMultiInstantiate(mut: Bool, cls: Path, ctorParamLists: ConstructorParams, args: Ls[Term], annotations: Ls[Annot], loc: Opt[Loc])(k: Result => Block)(using LoweringCtx): Block =
     // An argument list that follows those of the constructor is applied to the new object. No application
     // term describes that call, so resolution records no callee for it.
-    def extraArgumentList(args: Term): ArgumentList = ArgumentList(args, ErasedCallee.Unknown)
+    def extraArgumentList(args: Term): ArgumentList = ArgumentList(args, N)
     // Nullary instantiations are represented with one empty argument list, matching existing `Instantiate` usage.
     def buildInstantiate(argss: Ls[Ls[Arg]]): Instantiate =
       Instantiate(mut, cls, if argss.isEmpty then Nil :: Nil else argss)(InstantiateMetadata(annotations), loc)
@@ -766,7 +765,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         // * Eta-expand missing argument lists by creating lambdas for each remaining param list.
         // * This makes partial `new C(args...)` explicit instead of relying on the JS class curry.
         // * Each lambda takes the types of the constructor parameters that it stands for, and returns the
-        // * next lambda or the instance, as the signature of its calls says (see `Erasure.definedSignature`).
+        // * next lambda or the instance, so each application gets its result type from the closure.
         def etaExpand(remainingParamss: Ls[ParamList], accArgss: Ls[Ls[Arg]]): Result =
           remainingParamss match
           case Nil => buildInstantiate(accArgss)
@@ -1427,7 +1426,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       
       // Collect chains of App nodes: `f(a)(b)(c)` → (f, [a, b, c])
       // This allows lowering curried calls as a single `Call` with multiple arg lists.
-      def argumentList(app: st.App): ArgumentList = ArgumentList(app.rhs, app.calleeSlot.callee)
+      def argumentList(app: st.App): ArgumentList = ArgumentList(app.rhs, Option.when(app.operandType.isErasureReady)(app.operandType.erasedType).flatten)
       @tailrec
       def collectAppChain(expr: st, args: Ls[ArgumentList]): (st, Ls[ArgumentList]) =
         expr.instantiated match

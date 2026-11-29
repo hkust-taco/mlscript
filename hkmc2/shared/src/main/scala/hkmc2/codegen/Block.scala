@@ -1736,11 +1736,8 @@ sealed abstract class Path extends TrivialResult:
   def sel(sym: DefinitionSymbol[?]): Select = Select(this, Tree.Ident(sym.nme))(S(sym), N)(false)
   def selSN(id: Str): Path = selN(new Tree.Ident(id))
   /** The known entry points of a stored function, including the common signature of a union of closures. */
-  def closureSignature(using Ctx, State): Opt[ErasedFuncSignature] = valueType.flatMap:
-    case c: ErasedClosureType => S(c.signature)
-    case tpe => tpe.canonicalize match
-      case c: ErasedClosureType => S(c.signature)
-      case _ => N
+  def closureSignature(using Ctx, State): Opt[ErasedFuncSignature] =
+    valueType.flatMap(_.callSignature(1))
   /** Refine this callee to the convention established for a call applying `listCount` argument lists.
     * A dynamic member already accepts a reference call of that many lists. A more precise convention
     * can come from resolution or flow analysis of the values stored in the member. */

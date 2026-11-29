@@ -3912,72 +3912,17 @@ class NewResolver:
       case _ => unknown()
 
   def appShape(source: TermShape, args: Term, res: App)(using ResolutionContext): Unit =
-    applyShape(source, args, res, checked = true, rctx.state.resolvedValues.calleesOf(res))
+    applyShape(source, args, res, checked = true, N)
 
-  /** Observe the application `res` of `source` to `args`. `callees` receives the calling interface of
-    * `source`, from which erasure derives the calling convention of the application (see
-    * `ResolvedValues.Callees`). The observations of an iteration protocol pass `N`: no source application
-    * performs their calls.
-    */
-  private def applyShape(source: TermShape, args: Term, res: App, checked: Bool,
-      callees: Opt[ResolvedValues.Callees])(using ResolutionContext): Unit =
+  private def applyShape(source: TermShape, args: Term, res: App, checked: Bool, intersection: Opt[TermShape])
+      (using ResolutionContext): Unit =
     // A call passes on the probe of its callee, without recording it as a callable target.
-    ShapeObserver.dispatch(source)(applyValue(_, args, res, checked, callees), probe => publishViewed(res, probe, rctx.instances))
+    ShapeObserver.dispatch(source)(applyValue(_, args, res, checked, intersection), probe => publishViewed(res, probe, rctx.instances))
 
-  /** `callable` as the code of its values sees it, whichever activation observes it: the type parameters of
-    * the enclosing definitions stay abstract, as they are in the compiled code of those definitions.
-    */
-  private def withoutActivation(callable: CallableTypeShape)(using ResolutionContext): CallableTypeShape =
-    def declared(tpe: DeclaredType): DeclaredType = tpe.withInstances(TypeSubstitution.empty)
-    callable.copy(paramLists = callable.paramLists.ne_map(_.mapTypes(declared)), result = callable.result.map(declared),
-      declaration = callable.declaration.map(_.copy(instances = TypeSubstitution.empty)))
-
-  /** Record in `callees` the calling interface of `callee`, a value that an application calls, other than a
-    * value of an intersection or an instance of a type, which `applyValue` resolves to their components and
-    * views first.
-    *
-    * A function definition fixes its own calling convention, so `callee` is recorded as that definition
-    * whenever it is one: a function or a method with written parameter lists left to apply, including through a
-    * declared interface, whose annotations can leave parameters out, a lambda, and the constructor function of
-    * a class, which a class with parameters defines next to itself and which a reference to the class as a
-    * value denotes. An instantiation that lacks argument lists, as in `new C`, takes the parameter lists of that
-    * constructor function and returns an instance of the class.
-    */
-  private def recordCallee(callee: TermShape, callees: ResolvedValues.Callees)(using ResolutionContext): Unit =
-    // `remaining` is the number of parameter lists of `td` that are left to apply.
-    def function(td: TermDefinition, remaining: Int, instantiated: Opt[ClassLikeDef]): Unit =
-      val applied = td.physicalParams.length - remaining
-      if ((td.k is syntax.Fun) || td.signatureParams.nonEmpty) && remaining > 0 && applied >= 0 then
-        callees.define(td, applied, instantiated)
-      else callees.unknown = true
-    def constructor(cls: ClassLikeDef, instantiated: Bool): Unit = cls.ctorSym.flatMap(_.defn) match
-      case S(td) => function(td, callee.unappliedParams.length, Option.when(instantiated)(cls))
-      case N => callees.unknown = true
-    def instantiation(shape: TermShape): Opt[NewShape] = shape match
-      case MarkedShape(inner, _) => instantiation(inner)
-      case application: AppShape => instantiation(application.receiver)
-      case instance: NewShape => S(instance)
-      case _ => N
-    callee match
-      case Marked(callable: CallableTypeShape, _) => callable.declaration match
-        case S(method) if method.remaining.nonEmpty => function(method.definition, method.remaining.length, N)
-        case _ => rctx.state.resolvedValues.observeDeclaredCallee(callees, withoutActivation(callable), this)(
-          using rctx.withInstances(TypeSubstitution.empty))
-      case _ => instantiation(callee) match
-        case S(instance) => constructor(ClassValueShape.definitionOf(instance.classTarget), instantiated = true)
-        case N => callee.applicationHead._1 match
-          case definition: DefnShape => definition.defn match
-            case td: TermDefinition => function(td, callee.unappliedParams.length, N)
-            case cls: ClassDef => constructor(cls, instantiated = false)
-            case _ => callees.unknown = true
-          case intro: IntroShape => intro.trm match
-            case lam: Lam if callee.unappliedParams.nonEmpty => callees.define(lam, 0, N)
-            case _ => callees.unknown = true
-          case _ => callees.unknown = true
-
-  private def applyValue(source: ShapeObserver.Value, args: Term, res: App, checked: Bool,
-      recorded: Opt[ResolvedValues.Callees])(using ResolutionContext): Unit =
-    val callees = rctx.state.resolvedValues.collecting(res, recorded)
+  private def applyValue(source: ShapeObserver.Value, args: Term, res: App, checked: Bool, intersection: Opt[TermShape])
+      (using ResolutionContext): Unit =
+    def record(callable: Bool): Unit = if checked then
+      res.targets.currentShapes.add(ApplicationTarget(intersection.getOrElse(source), callable))
     val callerInstances = rctx.instances
     val ShapeParts(lhs, lexical, supplied) = shapeParts(source)
     val captured = callerInstances.withOverrides(lexical)
@@ -3991,31 +3936,30 @@ class NewResolver:
       publishViewed(res, value, instances)(using rctx.withInstances(callerInstances))
     lhs match
       case Marked(view: IntersectionView, marks) =>
-        // The callee satisfies every component, so each has its own record of calling interfaces.
-        val components = callees.map(_.intersection(ShapeIdentity.key(lhs), view.values.length))
-        view.values.iterator.zipWithIndex.foreach: (value, index) =>
+        // All components constrain the same operand. Keep the intersection as one alternative even
+        // when only some components provide a callable interface.
+        val whole = intersection.orElse(S(source))
+        view.values.foreach: value =>
           transportShape(value, marks :: Nil) match
-            case value: TermShape => applyShape(value, args, res, checked, components.map(_(index)))
+            case value: TermShape => applyShape(value, args, res, checked, whole)
             case NoShape => ()
         return
       case Marked(_: InstanceShape, _) =>
-        listenInstanceFlow(instantiateShape(lhs, instances), if checked then TypeView.Members else TypeView.Provided)(
-          applyShape(_, args, res, checked, callees))
+        listenInstanceFlow(instantiateShape(lhs, instances), if checked then TypeView.Members else TypeView.Provided)(applyShape(_, args, res, checked, intersection))
         return
       case _ => ()
-    callees.foreach(recordCallee(lhs, _))
     // Explicit calls require a known interface or an explicitly dynamic value.
     // Implicit protocol observations instead retain unknown results below and
     // leave protocol compatibility to type checking.
     lhs match
       case Marked(_: DynShape, _) =>
-        if checked then res.callableTargets.currentShapes.add(source)
+        record(callable = true)
         publish(lhs)
         return
       case _ => ()
     lhs match
       case Marked(nominal: NominalInstanceView, _) if nominal.isInstanceOfClass(prelude.builtins.Function.defn.get) =>
-        if checked then res.callableTargets.currentShapes.add(source)
+        record(callable = true)
         // The builtin Function class guarantees callability, including through
         // aliases and subclasses, but supplies neither an arity nor a result
         // interface. Check the argument tuple and leave arity checks to runtime;
@@ -4028,7 +3972,7 @@ class NewResolver:
         publish(UnknownValueShape(res, fromPublicInterface = false)(nominal.annotation.fold(provenance)(provenance.withTypeOrigin)))
         return
       case Marked(original: CallableTypeShape, context) =>
-        if checked then res.callableTargets.currentShapes.add(source)
+        record(callable = true)
         val viewed = instantiateShape(original, instances) match
           case callable: CallableTypeShape => callable
           case _ => lastWords("A callable view must remain callable")
@@ -4076,6 +4020,7 @@ class NewResolver:
     def register(using ResolutionContext) = publish(sh)
     log(dbg"lhs ${lhs.isSaturated} ${lhs.unappliedParams.map(_.mapFirst(_.showDbg).mapSecond(_.map(_.showDbg)))}")
     if lhs.isSaturated then
+      record(callable = false)
       // Marks transport a value across scopes; they do not apply arguments.
       // Inspect the value beneath them, retaining actual calls/instantiations
       // so an already constructed instance never gets the suggestion to use new.
@@ -4096,7 +4041,7 @@ class NewResolver:
         rctx.resolutionProblem(res, config.language.eagerResolution || exposed)(lhs.diagnostic(message))
       publish(UnknownValueShape.at(res))
       return
-    if checked then res.callableTargets.currentShapes.add(source)
+    record(callable = true)
     if sh.isSaturated then
       def returned(result: TermShape)(using ResolutionContext): Unit = transportShape(result, callPath) match
         case value: TermShape => publish(value)

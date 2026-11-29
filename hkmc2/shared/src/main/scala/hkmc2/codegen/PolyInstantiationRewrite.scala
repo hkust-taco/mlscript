@@ -201,10 +201,10 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
         case other => lastWords(s"expected lambda result, got $other")
   
   /** The possible callees of a call whose callee is one of `sources`, with the signatures that those functions
-    * have once this rewrite has run (see [[ErasedCallee]]), and whether the rewrite changes one of them. A source
+    * have once this rewrite has run, and whether the rewrite changes one of them. A source
     * that is not a known function is an unknown callee.
     */
-  protected def calleeAfterRewrite(sources: Iterable[ProdFun | MarkerProdStrat]): (callee: ErasedCallee, rewritten: Bool) =
+  protected def calleeAfterRewrite(sources: Iterable[ProdFun | MarkerProdStrat]): (callee: ErasedValueType, rewritten: Bool) =
     // The sources come from sets. Their order selects which of several equivalent signatures a call takes, so
     // it has to be the same in every run.
     val functions = sources.iterator.collect { case source: ProdFun => source }.toList.sortBy: source =>
@@ -212,9 +212,9 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
         case (fun: TermSymbol, list: Int) => (fun.uid, list)
         case lambda: ResultId => (lambda.uid, 0)
     val called = functions.map(calledSignature)
-    val known = called.map(_.signature.fold(ErasedCallee.Unknown)(ErasedCallee.Known(_)))
-    val callees = if functions.sizeCompare(sources) == 0 then known else known ::: ErasedCallee.Unknown :: Nil
-    (ErasedCallee.OneOf(callees), called.exists(_.rewritten))
+    val known = called.map(_.signature.fold(ErasedType.Unknown: ErasedValueType)(ErasedClosureType(_)))
+    val callees = if functions.sizeCompare(sources) == 0 then known else ErasedType.Unknown :: known
+    (if callees.isEmpty then ErasedType.Unknown else ErasedType.Union.mk(callees), called.exists(_.rewritten))
   
   /** The signature that a call of `listCount` argument lists has once this rewrite has run, when its callee is
     * one of `sources`, and `N` when the rewrite changes none of them, so that the call keeps its signature.

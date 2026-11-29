@@ -458,7 +458,7 @@ final class ResolutionContext private[semantics] (
         val unresolved = term match
           case selection: NewSel =>
             selection.resolvedTargets.isEmpty && !selection.hasDynamicTarget && selection.tupleIndex.isEmpty
-          case application: App => application.callableTargets.currentShapes(using this).isEmpty
+          case application: App => !application.targets.currentShapes(using this).exists(_.callable)
         if eager || unresolved then messages else Nil)
 
   /** A wildcard source can publish a matching alternative after its first miss.
@@ -503,7 +503,7 @@ final class ResolutionContext private[semantics] (
         case term: Term => data(term)
         case _ => ()
       statement match
-        case application: App => data(application.callableTargets)
+        case application: App => data(application.targets)
         case cls: ClassLikeDef =>
           cls.ext.foreach(visit)
           cls.auxParams.foreach(_.subTerms.foreach(visit))

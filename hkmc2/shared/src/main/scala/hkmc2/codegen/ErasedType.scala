@@ -477,6 +477,38 @@ sealed trait Canonicalizable:
 sealed abstract class ErasedValueType extends Canonicalizable:
   type Canonical <: CanonicalErasedValueType
 
+  /** A calling convention shared by all values of this type. Intersections offer every interface of
+    * their components. Union alternatives must agree on an interface or have a common erased entry.
+    * A single application can use the shared first entry of differently grouped curried functions.
+    */
+  def callSignature(listCount: Int)(using Ctx, State): Opt[ErasedFuncSignature] = this match
+    case c: ErasedClosureType => Option.when(c.signature.paramListCount >= listCount)(c.signature)
+    case _: (ErasedType.Union | ErasedType.Intersection) =>
+      def shared(tpe: ErasedValueType, view: ErasedFuncSignature => ErasedFuncSignature): Ls[ErasedFuncSignature] = tpe match
+        case c: ErasedClosureType => view(c.signature) :: Nil
+        case ErasedType.Intersection(parts) => parts.iterator.flatMap(shared(_, view)).distinctBy(_.canonicalize).toList
+        case ErasedType.Union(first :: others) => others.foldLeft(shared(first, view)): (common, alternative) =>
+          val offered = shared(alternative, view).iterator.map(_.canonicalize).toSet
+          common.filter(sig => offered(sig.canonicalize))
+        case _ => Nil
+      def unique(view: ErasedFuncSignature => ErasedFuncSignature) = shared(this, view) match
+        case sig :: Nil if sig.paramListCount >= listCount => S(sig)
+        case _ => N
+      unique(identity).orElse(if listCount == 1 then unique(_.firstApplication) else N).orElse:
+        canonicalize match
+          case c: ErasedClosureType if c.signature.paramListCount >= listCount => S(c.signature)
+          case _ => N
+    case _ => N
+
+  /** All known function interfaces in this value type, including alternatives whose join has lost
+    * their unboxed parameters or result. A dynamic call must be valid for each of those interfaces.
+    */
+  def closureSignatures: Iterator[ErasedFuncSignature] = this match
+    case c: ErasedClosureType => Iterator.single(c.signature)
+    case ErasedType.Union(parts) => parts.iterator.flatMap(_.closureSignatures)
+    case ErasedType.Intersection(parts) => parts.iterator.flatMap(_.closureSignatures)
+    case _ => Iterator.empty
+
   /** Renders this type for a user-facing diagnostic.
     *
     * Outputs the canonicalized name of the type symbol, qualified by its owner chain, or the node's own name when
@@ -759,93 +791,3 @@ trait HasDelayedErasedType[T <: ErasedValueType]:
     assert(!isErasureReady, "Erased type initialized more than once")
     assert(value != null, "An initialized erased type cannot be null")
     assignedErasedType = value
-
-
-/** The calling conventions of the function values that a source application can call, as far as resolution
-  * of its block knows them. Lowering reads them when the callee publishes no signature of its own: it is then
-  * a function value, such as a parameter, a field, a variable, or the result of another call.
-  */
-enum ErasedCallee:
-  /** A value whose applications follow `signature`: a value of a declared function type, or a function
-    * definition, including the constructor function of a class, or a lambda. `signature` has the parameter lists that the value expects, starting with the one
-    * that the application supplies. It has several lists for a curried definition, of which the application
-    * then supplies the first.
-    */
-  case Known(signature: ErasedFuncSignature)
-  /** A value of which resolution knows no calling convention, such as a dynamic value or a `Function`. It also
-    * describes the callee of an application that resolution did not reach.
-    */
-  case Unknown
-  /** A value that satisfies each of `components`, as a value of an intersection type does. */
-  case All(components: Ls[ErasedCallee])
-  /** A value that is one of `alternatives`. */
-  case OneOf(alternatives: Ls[ErasedCallee])
-
-  /** The signatures that every possible callee follows, one for each canonical form. A value follows the
-    * `view` of its known signature, a value that satisfies several components follows the signatures of them
-    * all, and alternatives only share the signatures that each of them follows.
-    *
-    * `view` selects what the callees must agree on: their whole signatures, or the application of their first
-    * parameter list (see `ErasedFuncSignature.firstApplication`).
-    */
-  def sharedSignatures(view: ErasedFuncSignature => ErasedFuncSignature)(using Ctx, State): Ls[ErasedFuncSignature] =
-    this match
-      case Known(signature) => view(signature) :: Nil
-      case Unknown => Nil
-      case All(components) =>
-        components.iterator.flatMap(_.sharedSignatures(view)).distinctBy(_.canonicalize).toList
-      case OneOf(Nil) => Nil
-      case OneOf(first :: others) => others.foldLeft(first.sharedSignatures(view)): (shared, alternative) =>
-        val followed = alternative.sharedSignatures(view).map(_.canonicalize)
-        shared.filter(signature => followed.contains(signature.canonicalize))
-
-  /** The signature of a call that applies `listCount` argument lists to this callee, when its possible values
-    * agree on one: the signature that they all have, or, for a call of one list, that of the application of
-    * their first parameter list.
-    */
-  def callSignature(listCount: Int)(using Ctx, State): Opt[ErasedFuncSignature] =
-    def unique(view: ErasedFuncSignature => ErasedFuncSignature): Opt[ErasedFuncSignature] =
-      sharedSignatures(view) match
-        case signature :: Nil => S(signature)
-        case _ => N
-    unique(identity).filter(_.paramListCount >= listCount).orElse:
-      if listCount == 1 then unique(_.firstApplication) else N
-    .orElse:
-      valueType.canonicalize match
-        case closure: ErasedClosureType if closure.signature.paramListCount >= listCount => S(closure.signature)
-        case _ => N
-
-  /** A representation shared by all the alternatives, including a shared entry point whose returned
-    * closures have different signatures. Unknown intersection components impose no representation constraint.
-    */
-  def valueType: ErasedValueType = this match
-    case Known(sig) => ErasedClosureType(sig)
-    case All(parts) if parts.nonEmpty => ErasedType.Intersection(parts.map(_.valueType))
-    case OneOf(parts) if parts.nonEmpty => ErasedType.Union.mk(parts.map(_.valueType))
-    case _ => ErasedType.Unknown
-
-  /** The signatures of all the possible callees that have a known one. */
-  def knownSignatures: Iterator[ErasedFuncSignature] = this match
-    case Known(signature) => Iterator.single(signature)
-    case Unknown => Iterator.empty
-    case All(components) => components.iterator.flatMap(_.knownSignatures)
-    case OneOf(alternatives) => alternatives.iterator.flatMap(_.knownSignatures)
-
-  def mapTypes(f: ErasedValueType => ErasedValueType): ErasedCallee = this match
-    case Known(signature) => Known(signature.mapTypes(f))
-    case Unknown => Unknown
-    case All(components) => All(components.map(_.mapTypes(f)))
-    case OneOf(alternatives) => OneOf(alternatives.map(_.mapTypes(f)))
-
-
-/** Holds the possible callees of an application. Erasure of the program that contains the application assigns
-  * them once, and cloning the application copies them. A synthesized application without flow information
-  * keeps an unknown callee here. Lowering can read its calling convention from the function value itself.
-  */
-final class ErasedCalleeSlot:
-  private var assigned: Opt[ErasedCallee] = N
-  def isErasureReady: Bool = assigned.isDefined
-  def callee: ErasedCallee = assigned.getOrElse(ErasedCallee.Unknown)
-  def callee_=(value: ErasedCallee): Unit =
-    assert(!isErasureReady, "The callees of an application are erased once")
-    assigned = S(value)

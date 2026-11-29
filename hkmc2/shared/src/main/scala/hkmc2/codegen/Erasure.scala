@@ -65,24 +65,36 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     case SpecializedShape(value, _, _) => valueType(value)
     case nominal: NominalInstanceView => S(nominalType(nominal.defn))
     case base: BaseShape => S(nominalType(base.defn))
-    case construction: NewShape =>
-      val result = ErasedType.ValueLike(S(false), construction.cls)
-      if construction.isSaturated then S(result)
-      else S(closureOf(construction, ErasedResult.Direct(S(result))))
-    case application: AppShape => application.applicationHead._1 match
-      case definition: DefnShape if !application.isSaturated =>
-        definition.defn match
-          case td: TermDefinition => S(functionValue(td, application.unappliedParams.length))
-          case cls: ClassLikeDef => S(closureOf(application, ErasedResult.Direct(constructorCallResult(cls))))
-          case _ => S(ErasedType.Function(S(false)))
-      case definition: DefnShape => S(definition.clsDef.flatMap(constructorCallResult).getOrElse(ErasedType.Unknown))
-      case _ => S(ErasedType.Unknown)
+    case construction: NewShape => S(constructedValue(construction, construction))
+    case application: AppShape =>
+      // Keep an explicit `new` at the head of the application. A foreign constructor called as a
+      // function can return any value, whereas completing an instantiation always yields its class.
+      @scala.annotation.tailrec
+      def head(shape: TermShape): TermShape = shape match
+        case MarkedShape(inner, _) => head(inner)
+        case applied: AppShape => head(applied.receiver)
+        case other => other
+      head(application.receiver) match
+        case construction: NewShape => S(constructedValue(application, construction))
+        case definition: DefnShape if !application.isSaturated =>
+          definition.defn match
+            case td: TermDefinition => S(functionValue(td, application.unappliedParams.length))
+            case cls: ClassLikeDef => S(closureOf(application, ErasedResult.Direct(constructorCallResult(cls))))
+            case _ => S(ErasedType.Function(S(false)))
+        case definition: DefnShape => S(definition.clsDef.flatMap(constructorCallResult).getOrElse(ErasedType.Unknown))
+        case _ => S(ErasedType.Unknown)
     case definition: DefnShape => S(definition.defn match
       case module: ModuleOrObjectDef => nominalType(module)
       case td: TermDefinition => functionValue(td, td.physicalParams.length)
+      case cls: ClassDef if definition.unappliedParams.nonEmpty =>
+        closureOf(definition, ErasedResult.Direct(constructorCallResult(cls)))
       // A class value denotes the constructor object, not an instance of that class.
       case _ => ErasedType.Unknown)
     case intro: IntroShape => intro.trm match
+      // Resolution models the generated static methods of bufferable classes with shape-only lambdas.
+      // Those have neither an executable body to erase nor a previously compiled signature.
+      case lam: Lam if !lam.resultSlot.isErasureReady && !summon[State].newResolverState.resolvedValues.isPrepared(lam.resultSlot) =>
+        S(ErasedType.Function(S(false)))
       case lam: Lam =>
         eraseLambda(lam)
         S(closureOf(intro, ErasedResult.Direct(Option.when(lam.resultSlot.isErasureReady)(lam.resultSlot.erasedType).flatten)))
@@ -91,6 +103,8 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       // slot still receives the ordinary default representation and keeps it across consumers.
       case Lit(syntax.Tree.UnitLit(false)) => N
       case Lit(lit) => S(ErasedType.ofLiteral(lit))
+    case CallableTypeShape(declaration = S(method)) if method.remaining.nonEmpty =>
+      S(functionValue(method.definition, method.remaining.length))
     case callable: CallableTypeShape =>
       def slot(tpe: DeclaredType) = eraseDeclared(tpe, Set.empty)
       val params = callable.paramLists.map: ps =>
@@ -103,11 +117,15 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       S(ErasedType.Intersection(view.values.map(value => valueType(value).getOrElse(ErasedType.Nothing))))
     case _: (RecordShape | RecordTypeShape | DynShape | UnknownValueShape | OpaqueTypeShape | RigidTypeShape | ErrShape) =>
       S(ErasedType.Unknown)
-    case _: InstanceShape =>
-      softAssert(false, "Erasure inputs must interpret contextual instance types before completion")
-      S(ErasedType.Unknown)
+    // An intersection retains its component types while resolution checks their calling interfaces.
+    // Only written bindings contribute to erasure. The observing activation's type arguments do not.
+    case instance: InstanceShape => S(eraseDeclared(instance.tpe, Set.empty))
     case _: NamespaceProbe =>
       lastWords("Erasure inputs must filter namespace probes before completion")
+
+  private def constructedValue(applied: TermShape, construction: NewShape): ErasedValueType =
+    val result = ErasedType.ValueLike(S(false), construction.cls)
+    if applied.isSaturated then result else closureOf(applied, ErasedResult.Direct(S(result)))
 
   /** The remaining entry points of an observed function or constructor. A recursive observation can reach
     * a parameter while its representation is being computed; its slot is then unknown at that edge.
@@ -261,56 +279,6 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       assert(sign.typeInterpretation.isDefined, "Signature was not registered during elaboration")
       S(erase(sign.typeInterpretation.get, Set.empty, Map.empty, Nil))
     else ErasedType.eraseSign(sign)
-
-  /** The signature of applying one argument list to a value of the declared function type that `callee`
-    * records. Each position takes the representation of the values of its declared type, as resolution
-    * interprets that type, and is unknown when resolution finds none.
-    *
-    * Following the calling convention of definitions (see `LoweredParamList.callingConvention`), the rest
-    * array receives the arguments of the parameters after a spread, as well as those of the optional
-    * parameters before a spread that other parameters follow.
-    */
-  private def declaredSignature(callee: ResolvedValues.DeclaredCallee): ErasedFuncSignature =
-    def slotType(slot: ResolvedValues.InterfaceSlot): ErasedValueType = inferredType(slot).getOrElse(ErasedType.Unknown)
-    val interface = callee.interface
-    val fixed = if interface.trailing.isEmpty then callee.leading else callee.leading.take(interface.leadingRequired)
-    ErasedFuncSignature.Signature(
-      ErasedParamList(fixed.map(_.map(slotType)), interface.variadic.map(_ => S(ErasedType.Array))) :: Nil,
-      ErasedResult.Direct(S(slotType(callee.result))))
-
-  /** The signature that a function definition or a lambda presents to an application of its value, which
-    * supplies the parameter list after the `applied` first ones: the signature of the whole function without
-    * those lists. An instantiation that lacks argument lists has the parameter lists of the constructor function
-    * and returns an instance of its class. Returns `N` for a function whose signature erasure has not assigned,
-    * as in a program that this process did not erase.
-    */
-  private def definedSignature(callee: ResolvedValues.DefinedCallee): Opt[ErasedFuncSignature] =
-    val whole: Opt[ErasedFuncSignature] = callee.function match
-      case td: TermDefinition =>
-        if td.tsym.isErasureReady then td.tsym.sourceErasure.collect { case sig: ErasedFuncSignature => sig } else N
-      case lam: Lam =>
-        Option.when(lam.resultSlot.isErasureReady && lam.params.allParams.forall(_.sym.isErasureReady)):
-          ErasedFuncSignature.Signature(LoweredParamList.erasedLayout(lam.params) :: Nil,
-            ErasedResult.Direct(lam.resultSlot.erasedType))
-    whole.flatMap(_.afterLists(callee.applied)).map: signature =>
-      callee.instantiated.fold(signature): cls =>
-        ErasedFuncSignature.Signature(signature.paramLists, ErasedResult.Direct(S(nominalType(cls))))
-
-  /** The alternatives of `callees`, with the signature of each declared function type and of each function
-    * definition among them. */
-  private def erasedCallees(callees: ResolvedValues.Callees): ErasedCallee =
-    val declared = callees.declaredCallees.map(callee => ErasedCallee.Known(declaredSignature(callee)))
-    val defined = callees.definedCallees.map(definedSignature(_).fold(ErasedCallee.Unknown)(ErasedCallee.Known(_)))
-    val unknown = Iterator.single(ErasedCallee.Unknown).filter(_ => callees.hasUnknownCallee)
-    val intersections = callees.intersectionCallees.map(components => ErasedCallee.All(components.map(erasedCallees)))
-    ErasedCallee.OneOf((declared ++ defined ++ unknown ++ intersections).toList)
-
-  /** The calling conventions of the values that `app` can call, from the callees that resolution of its block
-    * recorded. Only the new resolver records them.
-    */
-  private def erasedCallee(app: App): ErasedCallee =
-    if !config.language.useNewResolution then ErasedCallee.Unknown
-    else summon[State].newResolverState.resolvedValues.callees(app).fold(ErasedCallee.Unknown)(erasedCallees)
 
   /** An external input that contributed to this slot's inferred representation, if any.
     * Its provenance identifies the exposed interface even when the value flowed into a private helper.
@@ -672,7 +640,8 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     // The callees of an application include the definitions and lambdas of this program, whose signatures
     // the steps above assign.
     statements.foreach:
-      case app: App if !app.calleeSlot.isErasureReady => app.calleeSlot.callee = erasedCallee(app)
+      case app: App if !app.operandType.isErasureReady =>
+        app.operandType.erasedType = joined(app.targets.shapes.iterator.flatMap(target => valueType(target.value)).toList)
       case _ => ()
     // Compare signatures only after every definition has completed erasure.
     overrideChecks.checkSignatures()

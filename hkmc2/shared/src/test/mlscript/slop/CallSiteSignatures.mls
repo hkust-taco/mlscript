@@ -817,9 +817,9 @@ fun viaStoredDeclaration(value: Int32): Int32 =
   finish(value)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define viaStoredDeclaration⁰ as fun viaStoredDeclaration¹(value: Int32): Int32 {
-//│   let combine: ((Int32) => ((Int32) => Int32)), finish: ((Int32) => Int32);
+//│   let combine: ((Int32) => (Int32) => Int32), finish: ((Int32) => Int32);
 //│   set combine = globalThis⁰.combine32⁰;
-//│   set finish = combine‹(Int32) => ((Int32) => Int32)›(value);
+//│   set finish = combine‹(Int32) => (Int32) => Int32›(value);
 //│   return finish‹(Int32) => Int32›(value)
 //│ };
 //│ end
@@ -839,6 +839,42 @@ fun viaStoredMethod(ops: {combine: Int32 -> Int32 -> Int32}, value: Int32): Int3
 //│   set combine = ops.combine⁰;
 //│   set finish = combine‹(Int32) => ((Int32) => Int32)›(value);
 //│   return finish‹(Int32) => Int32›(value)
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// Each prefix of a foreign instantiation returns a closure that ultimately produces an instance.
+// The constructor used as an ordinary function can return a different value.
+:sir
+:siret
+:checkIR
+declare class ForeignCurried(x: Int)(y: Int)(z: Int)
+fun buildForeign() =
+  let make = new ForeignCurried
+  let next = make(1)
+  let last = next(2)
+  last(3)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define buildForeign⁰ as fun buildForeign¹(): ForeignCurried⁰ {
+//│   let make: ((Int⁰) => (Int⁰) => (Int⁰) => ForeignCurried⁰), next: ((Int⁰) => (Int⁰) => ForeignCurried⁰), last: ((Int⁰) => ForeignCurried⁰), make1;
+//│   @private
+//│   define make1 as fun make¹(x: Int⁰): ((Int⁰) => ((Int⁰) => ForeignCurried⁰)) {
+//│     let lambda;
+//│     @private
+//│     define lambda as fun lambda¹⁷(y: Int⁰): ((Int⁰) => ForeignCurried⁰) {
+//│       let lambda1;
+//│       @private
+//│       define lambda1 as fun lambda¹⁶(z: Int⁰): ForeignCurried⁰ {
+//│         return new globalThis⁰.ForeignCurried⁰(x, y, z)
+//│       };
+//│       return lambda¹⁶
+//│     };
+//│     return lambda¹⁷
+//│   };
+//│   set make = make¹;
+//│   set next = make‹(Int⁰) => (Int⁰) => (Int⁰) => ForeignCurried⁰›(1);
+//│   set last = next‹(Int⁰) => (Int⁰) => ForeignCurried⁰›(2);
+//│   return last‹(Int⁰) => ForeignCurried⁰›(3)
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
