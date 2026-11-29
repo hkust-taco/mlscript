@@ -56,10 +56,11 @@ fun sum2 = case
 //│     if (runtime.Tuple.isArrayLike(caseScrut) && caseScrut.length === 0) {
 //│       return 0
 //│     } else if (runtime.Tuple.isArrayLike(caseScrut) && caseScrut.length >= 2) {
-//│       let inlinedVal, tmp8;
+//│       let inlinedVal, tmp8, tmp9;
 //│       element0$ = runtime.Tuple.get(caseScrut, 0);
-//│       tmp8 = caseScrut.length - 1;
-//│       inlinedVal = runtime.safeCall(caseScrut.slice(1, tmp8));
+//│       tmp8 = caseScrut.length;
+//│       tmp9 = tmp8 - 1;
+//│       inlinedVal = runtime.safeCall(caseScrut.slice(1, tmp9));
 //│       lastElement1$3 = runtime.Tuple.get(caseScrut, -1);
 //│       tmp5 = element0$ + lastElement1$3;
 //│       tmp6 = sum2();
@@ -135,7 +136,7 @@ map2(x => x * 2)(arr)
 private fun rest(xs) = if xs is [_, ..ys] then ys
 [Array.isArray(rest([0, ..[1, 2]])), Array.isArray(rest([0, ...[1, 2]]))]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Array⁰, tmp1: Unknown, tmp2: Unknown, tmp3: ?, tmp4: Array⁰, tmp5: Array⁰, tmp6: Unknown, tmp7: ?;
+//│ let tmp: ?, tmp1: Array⁰, tmp2: Unknown, tmp3: Unknown, tmp4: ?, tmp5: ?, tmp6: Array⁰, tmp7: Array⁰, tmp8: Unknown, tmp9: ?;
 //│ @private
 //│ define rest⁰ as fun rest¹(xs: Unknown): Unknown {
 //│   let ys: Unknown, middleElements: ?, element0$: ?;
@@ -149,14 +150,16 @@ private fun rest(xs) = if xs is [_, ..ys] then ys
 //│       throw new globalThis⁰.Error⁰("match error")
 //│   end
 //│ };
-//│ set tmp = [1, 2];
-//│ set tmp1 = [0, ...tmp];
-//│ set tmp2 = rest¹(tmp1);
-//│ set tmp3 = globalThis⁰.Array¹.isArray⁰(tmp2);
-//│ set tmp4 = [1, 2];
-//│ set tmp5 = [0, ...tmp4];
-//│ set tmp6 = rest¹(tmp5);
-//│ set tmp7 = globalThis⁰.Array¹.isArray⁰(tmp6);
-//│ return [tmp3, tmp7]
+//│ set tmp = globalThis⁰.Array¹.isArray⁰;
+//│ set tmp1 = [1, 2];
+//│ set tmp2 = [0, ...tmp1];
+//│ set tmp3 = rest¹(tmp2);
+//│ set tmp4 = tmp(tmp3);
+//│ set tmp5 = globalThis⁰.Array¹.isArray⁰;
+//│ set tmp6 = [1, 2];
+//│ set tmp7 = [0, ...tmp6];
+//│ set tmp8 = rest¹(tmp7);
+//│ set tmp9 = tmp5(tmp8);
+//│ return [tmp4, tmp9]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [false, true]

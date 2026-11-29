@@ -201,7 +201,7 @@ f1(aa(BB(cc))) + f2(aa(BB(CC(0)))) + f3(cc)
 //│ deforest > AA⁰(x⁸) ->
 //│ deforest > 	match: x⁹
 //│ deforest > 	fields: x⁹.x²
-//│ deforest > BB⁰(cc⁰) ->
+//│ deforest > BB⁰(tmp⁸) ->
 //│ deforest > 	match: x1⁰
 //│ deforest > 	fields: x1⁰.x¹
 //│ deforest > AA⁰(x⁸) ->
@@ -286,25 +286,25 @@ fun f(x, y) =
 let aa = AA(3)
 f(aa, 3) + f(aa, 4)
 //│ deforest > >>> fusing >>>
-//│ deforest > BB⁰(tmp⁸) ->
-//│ deforest > 	match: tmp⁹
-//│ deforest > 	fields: tmp⁹.x¹
+//│ deforest > BB⁰(tmp⁹) ->
+//│ deforest > 	match: tmp¹⁰
+//│ deforest > 	fields: tmp¹⁰.x¹
 //│ deforest > AA⁰(2) ->
 //│ deforest > 	match: scrut⁰
 //│ deforest > 	fields: scrut⁰.x²
 //│ deforest > AA⁰(3) ->
 //│ deforest > 	match: scrut¹
-//│ deforest > BB⁰(tmp⁸) ->
-//│ deforest > 	match: tmp⁹
-//│ deforest > 	fields: tmp⁹.x¹
+//│ deforest > BB⁰(tmp⁹) ->
+//│ deforest > 	match: tmp¹⁰
+//│ deforest > 	fields: tmp¹⁰.x¹
 //│ deforest > AA⁰(2) ->
 //│ deforest > 	match: scrut⁰
 //│ deforest > 	fields: scrut⁰.x²
 //│ deforest > AA⁰(3) ->
 //│ deforest > 	match: scrut¹
-//│ deforest > BB⁰(tmp⁸) ->
-//│ deforest > 	match: tmp⁹
-//│ deforest > 	fields: tmp⁹.x¹
+//│ deforest > BB⁰(tmp⁹) ->
+//│ deforest > 	match: tmp¹⁰
+//│ deforest > 	fields: tmp¹⁰.x¹
 //│ deforest > AA⁰(2) ->
 //│ deforest > 	match: scrut⁰
 //│ deforest > 	fields: scrut⁰.x²
@@ -500,34 +500,34 @@ fun f(x, y, z, k) =
         AA then m + k
 f(AA(3), 3, true, 10) + f(AA(5), 4, false, 20)
 //│ deforest > >>> fusing >>>
-//│ deforest > BB⁰(tmp¹⁰) ->
-//│ deforest > 	match: tmp¹¹
-//│ deforest > 	fields: tmp¹¹.x¹
-//│ deforest > BB⁰(tmp¹²) ->
-//│ deforest > 	match: tmp¹¹
-//│ deforest > 	fields: tmp¹¹.x¹
+//│ deforest > BB⁰(tmp¹¹) ->
+//│ deforest > 	match: tmp¹²
+//│ deforest > 	fields: tmp¹².x¹
+//│ deforest > BB⁰(tmp¹³) ->
+//│ deforest > 	match: tmp¹²
+//│ deforest > 	fields: tmp¹².x¹
 //│ deforest > AA⁰(2) ->
 //│ deforest > 	match: scrut³
 //│ deforest > 	fields: scrut³.x²
 //│ deforest > AA⁰(3) ->
 //│ deforest > 	match: scrut⁴
-//│ deforest > BB⁰(tmp¹⁰) ->
-//│ deforest > 	match: tmp¹¹
-//│ deforest > 	fields: tmp¹¹.x¹
-//│ deforest > BB⁰(tmp¹²) ->
-//│ deforest > 	match: tmp¹¹
-//│ deforest > 	fields: tmp¹¹.x¹
+//│ deforest > BB⁰(tmp¹¹) ->
+//│ deforest > 	match: tmp¹²
+//│ deforest > 	fields: tmp¹².x¹
+//│ deforest > BB⁰(tmp¹³) ->
+//│ deforest > 	match: tmp¹²
+//│ deforest > 	fields: tmp¹².x¹
 //│ deforest > AA⁰(2) ->
 //│ deforest > 	match: scrut³
 //│ deforest > 	fields: scrut³.x²
 //│ deforest > AA⁰(3) ->
 //│ deforest > 	match: scrut⁴
-//│ deforest > BB⁰(tmp¹⁰) ->
-//│ deforest > 	match: tmp¹¹
-//│ deforest > 	fields: tmp¹¹.x¹
-//│ deforest > BB⁰(tmp¹²) ->
-//│ deforest > 	match: tmp¹¹
-//│ deforest > 	fields: tmp¹¹.x¹
+//│ deforest > BB⁰(tmp¹¹) ->
+//│ deforest > 	match: tmp¹²
+//│ deforest > 	fields: tmp¹².x¹
+//│ deforest > BB⁰(tmp¹³) ->
+//│ deforest > 	match: tmp¹²
+//│ deforest > 	fields: tmp¹².x¹
 //│ deforest > AA⁰(2) ->
 //│ deforest > 	match: scrut³
 //│ deforest > 	fields: scrut³.x²
@@ -599,11 +599,11 @@ sum(prodDouble(4))
 //│ deforest > >>> fusing >>>
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls⁰
-//│ deforest > Cons⁰(n⁰, tmp¹³) ->
+//│ deforest > Cons⁰(n⁰, tmp¹⁴) ->
 //│ deforest > 	match: ls⁰
 //│ deforest > 	fields: ls⁰.h⁰
 //│ deforest > 	fields: ls⁰.t⁰
-//│ deforest > Cons⁰(n⁰, tmp¹⁴) ->
+//│ deforest > Cons⁰(n⁰, tmp¹⁵) ->
 //│ deforest > 	match: ls⁰
 //│ deforest > 	fields: ls⁰.h⁰
 //│ deforest > 	fields: ls⁰.t⁰

@@ -76,12 +76,14 @@ let
   v = 4
 f(...us, v)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ let tmp;
 //│ define f⁸ as fun f⁹(x, ...ys) {
 //│   return [x, ys]
 //│ };
 //│ set us⁰ = [1, 2, 3];
 //│ set v⁰ = 4;
-//│ return f⁹(...us⁰, 4)
+//│ set tmp = us⁰;
+//│ return f⁹(...tmp, 4)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [1, [2, 3, 4]]
 //│ us = [1, 2, 3]
@@ -157,24 +159,24 @@ f(1, ...[2, 3])
 f(1, 2, ...[3])
 f(1, 2, 3, ...[4])
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let f7, tmp5, tmp6, tmp7;
+//│ let f7, tmp6, tmp7, tmp8;
 //│ f7 = function f(a, b, ...c3) {
-//│   let tmp8;
-//│   tmp8 = a + b;
-//│   Predef.print(tmp8);
+//│   let tmp9;
+//│   tmp9 = a + b;
+//│   Predef.print(tmp9);
 //│   return Predef.print(c3)
 //│ };
-//│ tmp5 = globalThis.Object.freeze([
+//│ tmp6 = globalThis.Object.freeze([
 //│   2,
 //│   3
 //│ ]);
-//│ f7(1, ...tmp5);
-//│ tmp6 = globalThis.Object.freeze([
+//│ f7(1, ...tmp6);
+//│ tmp7 = globalThis.Object.freeze([
 //│   3
 //│ ]);
-//│ f7(1, 2, ...tmp6);
-//│ tmp7 = globalThis.Object.freeze([ 4 ]);
-//│ return f7(1, 2, 3, ...tmp7)
+//│ f7(1, 2, ...tmp7);
+//│ tmp8 = globalThis.Object.freeze([ 4 ]);
+//│ return f7(1, 2, 3, ...tmp8)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > 3
 //│ > [3]
@@ -227,11 +229,11 @@ f(1)(2)(3)
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let f10, f11;
 //│ f11 = function f1(a, b, c3) {
-//│   let tmp8, tmp9, tmp10;
-//│   tmp8 = a + b;
-//│   tmp9 = tmp8 + c3;
-//│   tmp10 = tmp9 + 1;
-//│   return tmp10 * 2
+//│   let tmp9, tmp10, tmp11;
+//│   tmp9 = a + b;
+//│   tmp10 = tmp9 + c3;
+//│   tmp11 = tmp10 + 1;
+//│   return tmp11 * 2
 //│ };
 //│ f10 = function f(a) { return (b) => { return (c3) => { return f11(a, b, c3) } } };
 //│ return 14

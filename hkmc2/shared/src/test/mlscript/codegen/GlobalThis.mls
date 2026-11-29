@@ -9,12 +9,12 @@ let g = globalThis
 // FIXME prevent rebinding of this name
 :re
 let globalThis = "oops"
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'freeze')
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'freeze')
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'log')
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'log')
 
 :re
 globalThis
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'freeze')
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'log')
 
 
 // * This one uses `this.Error` so it's fine
@@ -28,7 +28,7 @@ if false then 0
 //│ throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'freeze')
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'freeze')
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'log')
 
 // * This one uses `globalThis.Error`
 // * Notice the failed exception throw
@@ -51,6 +51,6 @@ foo()
 //│ throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'freeze')
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'freeze')
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'log')
 
 

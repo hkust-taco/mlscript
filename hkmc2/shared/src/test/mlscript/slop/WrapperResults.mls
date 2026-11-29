@@ -146,10 +146,10 @@ class ResultGetters(value: Any) with
 let results = new ResultGetters(42)
 Promise.all([results.wrapped, results.direct, results.ordinary()])
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Promise⁰, tmp1: Array⁰;
-//│ define ResultGetters⁰ as class ResultGetters² {
+//│ let tmp: ResultGetters⁰, tmp1: Promise⁰, tmp2: ResultGetters⁰, tmp3: Promise⁰, tmp4: ResultGetters⁰, tmp5: Promise⁰, tmp6: Array⁰;
+//│ define ResultGetters¹ as class ResultGetters⁰ {
 //│   private val value⁰: Unknown;
-//│   constructor ResultGetters¹(value: Unknown) {
+//│   constructor ResultGetters²(value: Unknown) {
 //│     @private
 //│     define value¹ as val value⁰: Unknown = value;
 //│     end
@@ -157,7 +157,7 @@ Promise.all([results.wrapped, results.direct, results.ordinary()])
 //│   method wrapped⁰ = fun wrapped²: Promise⁰ {
 //│     let wrapped$async;
 //│     define wrapped$async as fun wrapped¹(): Int⁰ {
-//│       return (ResultGetters².this.value⁰ as! Int⁰)
+//│       return (ResultGetters⁰.this.value⁰ as! Int⁰)
 //│     };
 //│     return (runtime⁰.toJsAsync﹖(wrapped¹) as! Promise⁰)
 //│   }
@@ -168,10 +168,15 @@ Promise.all([results.wrapped, results.direct, results.ordinary()])
 //│     return globalThis⁰.Promise¹.resolve⁰(44)
 //│   }
 //│ };
-//│ set results⁰ = new ResultGetters²(42);
-//│ set tmp = results⁰.ordinary¹();
-//│ set tmp1 = [results⁰.wrapped², results⁰.direct¹, tmp];
-//│ return globalThis⁰.Promise¹.all⁰(tmp1)
+//│ set results⁰ = new ResultGetters⁰(42);
+//│ set tmp = results⁰;
+//│ set tmp1 = tmp.wrapped²;
+//│ set tmp2 = results⁰;
+//│ set tmp3 = tmp2.direct¹;
+//│ set tmp4 = results⁰;
+//│ set tmp5 = tmp4.ordinary¹();
+//│ set tmp6 = [tmp1, tmp3, tmp5];
+//│ return globalThis⁰.Promise¹.all⁰(tmp6)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [42, 43, 44]
 //│ results = ResultGetters(_)
@@ -189,7 +194,7 @@ Promise.all([results.wrapped, results.direct, results.ordinary()])
 let recursiveIterator = forward()
 [recursiveIterator.next(), recursiveIterator.next(), recursiveIterator.next()]
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let tmp: Unknown, tmp1: Unknown, tmp2: Unknown, recursive$worker;
+//│ let tmp: Unknown, tmp1: Unknown, tmp2: Unknown, tmp3: Unknown, tmp4: Unknown, tmp5: Unknown, recursive$worker;
 //│ @noInline
 //│ define forward⁰ as fun forward¹(): Unknown {
 //│   return recursive$worker⁰(1, 42)
@@ -200,14 +205,14 @@ let recursiveIterator = forward()
 //│ };
 //│ @generator
 //│ define recursive$worker as fun recursive$worker⁰(count: Int⁰, result: Int⁰): generator Int⁰ {
-//│   let scrut: Bool⁰, tmp3: Int⁰;
+//│   let scrut: Bool⁰, tmp6: Int⁰;
 //│   do yield⁰(count);
 //│   set scrut = >⁰(count, 0);
 //│   match scrut
 //│     true =>
 //│       let inlinedVal: Unknown;
-//│       set tmp3 = -⁰(count, 1);
-//│       set inlinedVal = recursive$worker⁰(tmp3, result);
+//│       set tmp6 = -⁰(count, 1);
+//│       set inlinedVal = recursive$worker⁰(tmp6, result);
 //│       do yield*⁰(inlinedVal);
 //│       return result
 //│     else
@@ -215,10 +220,13 @@ let recursiveIterator = forward()
 //│   end
 //│ };
 //│ set recursiveIterator⁰ = forward¹();
-//│ set tmp = recursiveIterator⁰.next⁰();
-//│ set tmp1 = recursiveIterator⁰.next⁰();
-//│ set tmp2 = recursiveIterator⁰.next⁰();
-//│ return [tmp, tmp1, tmp2]
+//│ set tmp = recursiveIterator⁰;
+//│ set tmp1 = tmp.next⁰();
+//│ set tmp2 = recursiveIterator⁰;
+//│ set tmp3 = tmp2.next⁰();
+//│ set tmp4 = recursiveIterator⁰;
+//│ set tmp5 = tmp4.next⁰();
+//│ return [tmp1, tmp3, tmp5]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [{value: 1, done: false}, {value: 0, done: false}, {value: 42, done: true}]
 //│ recursiveIterator =  {}

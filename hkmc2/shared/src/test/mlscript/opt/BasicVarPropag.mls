@@ -10,7 +10,7 @@ open scope.{ locally }
 let x = 1
 x + 2
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ set x⁰ = 1; return +⁰(x⁰, 2)
+//│ let tmp; set x⁰ = 1; set tmp = x⁰; return +⁰(tmp, 2)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ set x⁰ = 1; return 3
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -84,7 +84,7 @@ in y
 let x = if maybe then 1 else 1
 print(x)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let scrut, tmp;
+//│ let scrut, tmp, tmp1;
 //│ set scrut = Predef⁰.maybe⁰;
 //│ match scrut
 //│   true =>
@@ -94,7 +94,8 @@ print(x)
 //│     set tmp = 1;
 //│     end
 //│ set x¹ = tmp;
-//│ return Predef⁰.print⁰(x¹)
+//│ set tmp1 = x¹;
+//│ return Predef⁰.print⁰(tmp1)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ do Predef⁰.maybe⁰; set x¹ = 1; return Predef⁰.print⁰(1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -326,31 +327,33 @@ if maybe do
   else ???
 print(res)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let scrut;
+//│ let scrut, tmp;
 //│ set scrut = Predef⁰.maybe⁰;
 //│ match scrut
 //│   true =>
 //│     let y;
 //│     set y = (Predef⁰.hide⁰(1) as! Int⁰);
 //│     set res¹ = y;
-//│     return Predef⁰.print⁰(res¹)
+//│     end
 //│   else
 //│     do Predef⁰.notImplementedError⁰;
-//│     return Predef⁰.print⁰(res¹)
-//│ end
+//│     end
+//│ set tmp = res¹;
+//│ return Predef⁰.print⁰(tmp)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let scrut;
+//│ let scrut, tmp;
 //│ set scrut = Predef⁰.maybe⁰;
 //│ match scrut
 //│   true =>
 //│     let y;
 //│     set y = (Predef⁰.hide⁰(1) as! Int⁰);
 //│     set res¹ = y;
-//│     return Predef⁰.print⁰(y)
+//│     end
 //│   else
 //│     do Predef⁰.notImplementedError⁰;
-//│     return Predef⁰.print⁰(res¹)
-//│ end
+//│     end
+//│ set tmp = res¹;
+//│ return Predef⁰.print⁰(tmp)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > 1
 //│ res = 1
@@ -364,7 +367,7 @@ if maybe do
   else ???
 hide of print(res)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let scrut, tmp;
+//│ let scrut, tmp, tmp1;
 //│ set scrut = Predef⁰.maybe⁰;
 //│ match scrut
 //│   true =>
@@ -375,10 +378,11 @@ hide of print(res)
 //│   else
 //│     do Predef⁰.notImplementedError⁰;
 //│     end
-//│ set tmp = Predef⁰.print⁰(res²);
-//│ return Predef⁰.hide⁰(tmp)
+//│ set tmp = res²;
+//│ set tmp1 = Predef⁰.print⁰(tmp);
+//│ return Predef⁰.hide⁰(tmp1)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let scrut, tmp;
+//│ let scrut, tmp, tmp1;
 //│ set scrut = Predef⁰.maybe⁰;
 //│ match scrut
 //│   true =>
@@ -389,10 +393,11 @@ hide of print(res)
 //│   else
 //│     do Predef⁰.notImplementedError⁰;
 //│     end
-//│ set tmp = Predef⁰.print⁰(res²);
-//│ return Predef⁰.hide⁰(tmp)
+//│ set tmp = res²;
+//│ set tmp1 = Predef⁰.print⁰(tmp);
+//│ return Predef⁰.hide⁰(tmp1)
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
-//│ let res2, scrut5, tmp3;
+//│ let res2, scrut5, tmp4, tmp5;
 //│ scrut5 = Predef.maybe;
 //│ if (scrut5 === true) {
 //│   let y3;
@@ -401,8 +406,9 @@ hide of print(res)
 //│ } else {
 //│   Predef.notImplementedError;
 //│ }
-//│ tmp3 = runtime.checkCall(Predef.print(res2));
-//│ block$res23 = runtime.checkCall(Predef.hide(tmp3));
+//│ tmp4 = res2;
+//│ tmp5 = runtime.checkCall(Predef.print(tmp4));
+//│ block$res23 = runtime.checkCall(Predef.hide(tmp5));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > 1
 //│ res = 1

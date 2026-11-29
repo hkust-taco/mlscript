@@ -145,6 +145,7 @@ foo.bar(99)
 //│ dead-param-elim > >>> dead-param-elim results >>>
 //│ dead-param-elim > <<< dead-param-elim results <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ let tmp;
 //│ define Foo⁰ as class Foo² {
 //│   private val x⁰;
 //│   constructor Foo¹(x) {
@@ -152,10 +153,13 @@ foo.bar(99)
 //│     define x¹ as val x⁰ = x;
 //│     end
 //│   }
-//│   method bar⁰ = fun bar¹(a) { return Foo².this.x⁰ }
+//│   method bar⁰ = fun bar¹(a) {
+//│     return Foo².this.x⁰
+//│   }
 //│ };
 //│ set foo⁰ = Foo¹(1);
-//│ return foo⁰.bar¹(99)
+//│ set tmp = foo⁰;
+//│ return tmp.bar¹(99)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
 //│ foo = Foo(_)
@@ -302,7 +306,7 @@ fun f(c) = Runtime.Tuple.get(c, 1) + 1
 //│       set tmp = Runtime⁰.Tuple⁰.get⁰(c, 1);
 //│       return +⁰(tmp, 1)
 //│     else
-//│       do runtime⁰.unwind﹖(f²⁴, -1, "basic.mls:292:1", null, null, 1, 1, c, 0);
+//│       do runtime⁰.unwind﹖(f²⁴, -1, "basic.mls:296:1", null, null, 1, 1, c, 0);
 //│       return undefined
 //│   end
 //│ };

@@ -43,9 +43,10 @@ class LoweringCtx(
   private val definedSymsDuringLowering: collection.mutable.Set[ScopedSymbol], // used to create Scoped blocks
   val returnType: Opt[ErasedValueType], // the declared return type of the enclosing function, used to coerce `return`s
   val superBases: Map[InnerSymbol, Path], // evaluated parents of the enclosing class definitions
+  val unstableLocals: Set[LocalVarSymbol],
 ):
   def withLocalVals(syms: IterableOnce[TermSymbol -> VarSymbol]): LoweringCtx =
-    LoweringCtx(localVals ++ syms, symbolsToPreserve, mayRet, definedSymsDuringLowering, returnType, superBases)
+    LoweringCtx(localVals ++ syms, symbolsToPreserve, mayRet, definedSymsDuringLowering, returnType, superBases, unstableLocals)
   def collectScopedSym(s: ScopedSymbol) = definedSymsDuringLowering.add(s)
   def collectScopedSyms(s: ScopedSymbol*) = definedSymsDuringLowering.addAll(s)
   def registerTempSymbol(trm: Option[Term], erasedType: Opt[ErasedValueType], dbgNme: Str = "tmp")(using State) =
@@ -59,15 +60,18 @@ class LoweringCtx(
     case _ => v
 object LoweringCtx:
   def loweringCtx(using sub: LoweringCtx): LoweringCtx = sub
-  def empty(symbolsToPreserve: Set[ScopedSymbol]) =
+  def empty(symbolsToPreserve: Set[ScopedSymbol], unstableLocals: Set[LocalVarSymbol]) =
     LoweringCtx(Map.empty, symbolsToPreserve, mayRet = false, collection.mutable.Set.empty, returnType = N,
-      superBases = Map.empty)
+      superBases = Map.empty, unstableLocals)
   def nestFunc(returnType: Opt[ErasedValueType])(using sub: LoweringCtx): LoweringCtx =
-    LoweringCtx(sub.localVals, sub.symbolsToPreserve, mayRet = true, sub.definedSymsDuringLowering, returnType, sub.superBases)
+    LoweringCtx(sub.localVals, sub.symbolsToPreserve, mayRet = true, sub.definedSymsDuringLowering, returnType,
+      sub.superBases, sub.unstableLocals)
   def nestScoped(using sub: LoweringCtx): LoweringCtx =
-    LoweringCtx(sub.localVals, sub.symbolsToPreserve, sub.mayRet, collection.mutable.Set.empty, sub.returnType, sub.superBases)
+    LoweringCtx(sub.localVals, sub.symbolsToPreserve, sub.mayRet, collection.mutable.Set.empty, sub.returnType,
+      sub.superBases, sub.unstableLocals)
   def withSuperBase(owner: InnerSymbol, parent: Path)(using sub: LoweringCtx): LoweringCtx =
-    LoweringCtx(sub.localVals, sub.symbolsToPreserve, sub.mayRet, sub.definedSymsDuringLowering, sub.returnType, sub.superBases + (owner -> parent))
+    LoweringCtx(sub.localVals, sub.symbolsToPreserve, sub.mayRet, sub.definedSymsDuringLowering, sub.returnType,
+      sub.superBases + (owner -> parent), sub.unstableLocals)
 end LoweringCtx
 
 import LoweringCtx.loweringCtx
@@ -299,7 +303,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         case R(_) => wat("RcdField in non-Rcd context", res)
         case L((mut, flds, loc)) =>
           subTerm(lhs): l =>
-            subTerm_nonTail(rhs): r =>
+            def add(r: Path): Block =
               // JavaScript can only freeze an object as a whole, so one `mut` field makes the allocated
               // record mutable. Its other fields are then assignable at run time, while resolution reads
               // them as their initializers (see RecordMember). `assignNamedField` rejects the
@@ -307,6 +311,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
               // record type making the field mutable, or through a computed key, remain: see
               // slop/strictres/MixedRecords.mls.
               continueBlock(stats, L((mut || field.mut, RcdArg(S(l), r) :: flds, loc)))
+            term_nonTail(rhs):
+              // A field written with a name is a variable of the record's block. The record reads the variable
+              // once the block has run, so the statements that follow the field can still assign it
+              // (see codegen/InterleavedRecords.mls). The path stays as it is for that reason.
+              case variable @ Value.SimpleRef(_: VarSymbol) => add(variable)
+              case r => stablePath(r)(add)
       case (decl @ LetDecl(sym, annotations)) :: stats =>
         reportAnnotations(decl, annotations)
         if sym.asTrm.forall(_.owner.isEmpty) then
@@ -611,7 +621,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         k(Call(fr, acc.reverse.ne_!)(CallMetadata(isMlsFun, mayRaiseEffects, annotations), loc))
       case (Nil, args :: remainingArgss) =>
         acc.reverse match
-        case Nil => lowerRemainingCalls(fr, args, remainingArgss, annotations, loc)(k)
+        case Nil =>
+          // A mutable field or a getter can supply the function. Read it before evaluating the arguments.
+          def applied(callee: Path): Block = lowerRemainingCalls(callee, args, remainingArgss, annotations, loc)(k)
+          if requiresDirectSelection(fr) then applied(fr) else stablePath(fr)(applied)
         case acc: NELs[Ls[Arg]] =>
           val call = Call(fr, acc)(CallMetadata(isMlsFun, mayRaiseEffects, Nil), loc)
           val tmp = loweringCtx.registerTempSymbol(N, erasedType = call.erasedType, "baseCall")
@@ -1382,7 +1395,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           case S(SpecialBuiltin.ScopeLocally) => return
             // scope.locally only applies to the innermost call; extra args are applied on top
             if allArgs.length > 1 then
-              subTerm(baseF)(conclude)
+              calleeTerm(baseF)(conclude)
             else
               arg match
               case Tup(Fld(FldFlags.benign(), body, N) :: Nil) =>
@@ -1423,7 +1436,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case Resolved(sel @ SelProj(prefix, _, nme), sym) =>
         subTerm(prefix): p =>
           conclude(Select(p, definitionIdent(nme, sym))(S(sym), trm.toLoc)(false).withLocOf(sel))
-      case _ => subTerm(baseF)(conclude)
+      case _ => calleeTerm(baseF)(conclude)
     case h @ Handle(lhs, rhs, as, cls, defs, bod) =>
       if config.effectHandlers.isEmpty then
         return fail:
@@ -1987,17 +2000,102 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     subTerm(t, inStmtPos = inStmtPos)(k)
   
   inline def subTerm(t: st, inStmtPos: Bool = false)(k: Path => Block)(using LoweringCtx): Block =
-    term(t, inStmtPos = inStmtPos):
-      case v: Value => k(v)
-      case p: Path => k(p)
-      case lam @ Lambda(params, body) =>
-        val lamSym = BlockMemberSymbol("lambda", Nil, false)
-        loweringCtx.collectScopedSym(lamSym)
-        val lamDef = FunDefn.withFreshSymbol(N, lamSym, params :: Nil, lam.bodyType, body)(configOverride = N, annotations = lam.annot)
-        Define(lamDef, k(lamDef.asPath))
-      case r =>
-        val l = loweringCtx.registerTempSymbol(N, erasedType = r.erasedType)
-        Assign(l, r, k(l.asSimpleRef))
+    term(t, inStmtPos = inStmtPos)(stablePath(_)(k))
+  
+  /** Lowers the callee of an application, retaining a selected member's path. [[lowerMultiCall]] uses
+    * its target to tell a method call from the application of a function-valued field.
+    * The operands of the selection are stable, like those of every selection that lowering builds.
+    */
+  def calleeTerm(t: st)(k: Path => Block)(using LoweringCtx): Block =
+    term_nonTail(t):
+      case sel: (Select | SuperSelect | DynSelect) => k(sel)
+      case r => stablePath(r)(k)
+  
+  /** Whether the call needs its selection to identify an intrinsic or supply the receiver of a foreign method.
+    *
+    * An unresolved member or record field can be a foreign method: a record type describes
+    * any object that has its fields, including a foreign one whose fields are methods, as `Indexable` does for
+    * arrays and strings.
+    *
+    * Any other member that resolution identified is either a method, whose selection is a stable callee, or a
+    * value, which is read like any other operand: before the arguments when it can change.
+    */
+  private def requiresDirectSelection(callee: Path)(using LoweringCtx): Bool =
+    def structural(member: Opt[DefinitionSymbol[?]]): Bool = member match
+      case N | S(_: (RecordFieldSymbol | RecordFieldAlternativesSymbol)) => true
+      case S(_) => false
+    callee match
+      // These selections name instructions. Reading them into a temporary would look up a runtime
+      // property such as globalThis["=="], which the host does not define.
+      case Select(Value.This(_: TopLevelSymbol), ctx.builtins.BuiltInOpIdent(_)) => true
+      case sel: Select if sel.symbol.flatMap(_.asBlkMember).flatMap(specialBuiltinSymbols.get).contains(SpecialBuiltin.WasmIntrinsic) => true
+      case sel: Select if structural(sel.symbol) =>
+        softAssert(isStable(sel.qual), "The prefix of a selection in callee position must be stable")
+        true
+      case sel @ DynSelect(qual, key, DynSelectKind.Unknown | DynSelectKind.Member(_)) if structural(sel.targetSymbol) =>
+        softAssert(isStable(qual) && isStable(key), "The operands of a selection in callee position must be stable")
+        true
+      case _ => false
+  
+  /** Whether evaluating `p` yields the same value wherever the code that follows evaluates it. Lowering only
+    * puts such paths in the nested positions of the IR: the arguments and callees of calls, operands,
+    * the prefixes and keys of selections, the elements of tuples and records, and the scrutinees of matches
+    * (see [[stablePath]]). Evaluating a stable path can still fail, as when it selects a field of `null`.
+    *
+    * This differs from [[Path.isStable]], which the passes that follow lowering use: that property also
+    * requires repeated reads to yield the same object, which references to functions do not guarantee, and it
+    * has no access to the assignments of the source program.
+    */
+  private def isStable(p: Path)(using LoweringCtx): Bool = p match
+    case _: Value.Lit | _: Value.This => true
+    case Value.SimpleRef(_: BuiltinSymbol) => true
+    // Lowering assigns each of its temporaries before the code that reads it, and nothing assigns them again.
+    case Value.SimpleRef(_: TempSymbol) => true
+    case Value.SimpleRef(sym: VarSymbol) => !sym.mut || !loweringCtx.unstableLocals(sym)
+    case Value.MemberRef(_, disamb) => isStableMember(disamb)
+    case sel: Select => isStable(sel.qual) && sel.symbol.exists(isStableMember)
+    case sel: SuperSelect =>
+      isStable(sel.qual) && isStable(sel.base) && isStable(sel.key) && isStableMember(sel.symbol)
+    // An array or an object reached by a computed key can be mutated.
+    case _: DynSelect => false
+    case CastPath(value, _, _) => isStable(value)
+  
+  /** Whether a reference to `sym`, or its selection from a stable prefix, always yields the same value.
+    * Classes, modules, objects, patterns, functions with parameter lists, and immutable values do.
+    *
+    * An assignment can still reach an immutable value: `@unsafe set` skips the check, and so does a write
+    * through a receiver that also has a mutable candidate for the field (see `assignNamedField`). Such an
+    * assignment initializes the value, and reading the value before its last assignment is undefined behavior,
+    * like reading a variable before its initialization.
+    *
+    * `let` bindings and `mut val`s can be reassigned, a getter runs on each access, foreign code can modify the
+    * fields of foreign (`declare`d) definitions, and a read-only record field can alias a mutable one.
+    */
+  private def isStableMember(sym: DefinitionSymbol[?]): Bool = sym match
+    case _: (ClassLikeSymbol | PatternSymbol) => true
+    case sym: TermSymbol => sym.k match
+      case syntax.ImmutVal => sym.defn.forall(!Inheritance.isExternal(_))
+      case syntax.Ins | syntax.ParamBind => true
+      // Functions that lowering generates have no source definition, and they all take parameters.
+      case syntax.Fun => sym.defn.forall(_.physicalParams.nonEmpty)
+      case _ => false
+    case _: TypeAliasSymbol => false
+  
+  /** Makes the lowered result `r` available to `k` as a stable path (see [[isStable]]). A path whose value can
+    * change is read into a temporary here, which is where the source program evaluates it: the path that `k`
+    * receives can then be evaluated after the code of the operands that follow it. Lambdas are defined and other
+    * results are bound to temporaries.
+    */
+  private def stablePath(r: Result)(k: Path => Block)(using LoweringCtx): Block = r match
+    case p: Path if isStable(p) => k(p)
+    case lam @ Lambda(params, body) =>
+      val lamSym = BlockMemberSymbol("lambda", Nil, false)
+      loweringCtx.collectScopedSym(lamSym)
+      val lamDef = FunDefn.withFreshSymbol(N, lamSym, params :: Nil, lam.bodyType, body)(configOverride = N, annotations = lam.annot)
+      Define(lamDef, k(lamDef.asPath))
+    case r =>
+      val l = loweringCtx.registerTempSymbol(N, erasedType = r.erasedType)
+      Assign(l, r, k(l.asSimpleRef))
 
   /** Lowers the flow of the lowered result `r` into a slot of erased type `expected`, where `k` builds the code
     * that stores the value it receives into that slot.
@@ -2063,7 +2161,30 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         layout.expectedTypes(count)
 
 
-  def program(main: st.Blk, symbolsToPreserve: Set[ScopedSymbol]): Program =
+  /** The local variables that the program assigns with `set`, including from nested definitions.
+    * Reading the other local variables of the program is stable (see [[isStable]]).
+    */
+  private def reassignedLocals: Set[LocalVarSymbol] =
+    summon[Erasure].sourceStatements.collect:
+      case Assgn(lhs, _) =>
+        // This follows how the `Assgn` case of `term` finds the assigned symbol.
+        val target = lhs.withoutCaptures.instantiated match
+          case Resolved(inner, _) => inner
+          case target => target
+        target match
+          case SimpleRef(sym: LocalVarSymbol) => S(sym)
+          case Ref(sym: LocalVarSymbol) => S(sym)
+          case _ => N
+    .flatten.toSet
+  
+  /** Lowers the compilation unit `main`.
+    *
+    * @param symbolsToPreserve the symbols of the unit that the returned program leaves unscoped
+    * @param sharedLocals the local variables that other compilation units can access and assign. The blocks of
+    *   a worksheet or REPL session share their top-level variables, so each block passes those of all the
+    *   blocks so far, itself included. A unit that shares no variables passes the empty set.
+    */
+  def program(main: st.Blk, symbolsToPreserve: Set[ScopedSymbol], sharedLocals: Set[LocalVarSymbol]): Program =
     summon[Erasure].requireCompleted(main)
     
     val (imps, funs, rest) = splitBlock(main.stats, Nil, Nil, Nil)
@@ -2075,7 +2196,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         case td: TermDefinition if td.k.isInstanceOf[syntax.Val] => td.sym
     
     val blk =
-      inScopedBlockExcept(symbolsToPreserve)(using LoweringCtx.empty(symbolsToPreserve ++ topLevelVals)):
+      // Code outside this unit can assign a shared binding even when the unit contains no assignment to it.
+      val ctx = LoweringCtx.empty(symbolsToPreserve ++ topLevelVals, reassignedLocals ++ sharedLocals)
+      inScopedBlockExcept(symbolsToPreserve)(using ctx):
         block(funs ::: rest, R(main.res))(ImplctRet)
     
     Program(

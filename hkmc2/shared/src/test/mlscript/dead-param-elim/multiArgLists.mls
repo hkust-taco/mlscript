@@ -59,7 +59,12 @@ private fun m(a, b)(...rest) = b
 let xs = [3, 4]
 m(1, 2)(...xs)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ @private define m⁰ as fun m¹(b)(...rest) { return b }; set xs⁰ = [3, 4]; return m¹(2)(...xs⁰)
+//│ let tmp;
+//│ @private
+//│ define m⁰ as fun m¹(b)(...rest) { return b };
+//│ set xs⁰ = [3, 4];
+//│ set tmp = xs⁰;
+//│ return m¹(2)(...tmp)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 2
 //│ xs = [3, 4]
