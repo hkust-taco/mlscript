@@ -421,12 +421,17 @@ object ErasedType:
     val e = expected.paramLists.head
     def compare(from: Opt[ErasedValueType], to: Opt[ErasedValueType]): Opt[Bool] =
       needsCast(from.getOrElse(Unknown).canonicalize, to.getOrElse(Unknown).canonicalize)
-    val params = e.params.iterator.zipAll(a.params.iterator, N, N).map(compare)
+    // A rest-only array promises no positional types. Its elements can supply every fixed reference
+    // parameter directly, but cannot supply an unboxed one. Explicit positional types remain contravariant.
+    val variadicRefs = e.params.isEmpty && e.rest.flatten.exists(_.canonicalize == Array.canonicalize)
+    val params = if variadicRefs then a.params.iterator.map(compare(_, N))
+      else e.params.iterator.zipAll(a.params.iterator, N, N).map(compare)
     val rest = (e.rest, a.rest) match
       case (S(from), S(to)) => compare(from, to)
       case _ => S(false)
     val checks = params ++ Iterator(rest, compare(actual.resultAfter(1), expected.resultAfter(1)))
-    checks.foldLeft[Opt[Bool]](S(a.params.length != e.params.length || a.rest.isDefined != e.rest.isDefined)):
+    val layoutCast = !variadicRefs && (a.params.sizeCompare(e.params) != 0 || a.rest.isDefined != e.rest.isDefined)
+    checks.foldLeft[Opt[Bool]](S(layoutCast)):
       (combined, check) => combined.flatMap(needed => check.map(needed || _))
 
 /** An erased type or signature of the Block IR, which has a canonical form that is computed once and memoized. */

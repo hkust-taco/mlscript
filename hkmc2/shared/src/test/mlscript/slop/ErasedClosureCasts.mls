@@ -56,3 +56,57 @@ fun badNested(f: () -> (Int -> Int)) = f as (() -> (Str -> Int))
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type '() -> (Int) -> Int' at an unrelated type '() -> (Str) -> Int'
 //│ ║  l.+1: 	fun badNested(f: () -> (Int -> Int)) = f as (() -> (Str -> Int))
 //│ ╙──      	                                       ^^^^^^^^^^^^^^^^^^^^^^^
+
+// A rest-only reference convention can call a fixed-arity closure with boxed arguments and result.
+:sir
+:siret
+:checkIR
+:expect 42
+fun variadic(f: (Int?) -> Int) = f as ((drop ...Array[Int]) -> Any)
+variadic((x?) => 42)(41)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let lambda, baseCall: ((...Array⁰) => Unknown);
+//│ define variadic⁰ as fun variadic¹(f: ((Unknown) => Int⁰)): ((...Array⁰) => Unknown) {
+//│   return f
+//│ };
+//│ define lambda as fun lambda⁰(x?: Unknown): Int⁰ {
+//│   return 42
+//│ };
+//│ set baseCall = variadic¹‹(((Unknown) => Int⁰)) => ((...Array⁰) => Unknown)›(lambda⁰);
+//│ return baseCall‹(...Array⁰) => Unknown›(41)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
+
+// The first application returns a closure, even when calling that closure will return an unboxed value.
+:sir
+:siret
+:checkIR
+fun variadicOuter(f: (Int?) -> (Int32 -> Int32)) = f as ((drop ...Array[Int]) -> Any)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define variadicOuter⁰ as fun variadicOuter¹(f: ((Unknown) => ((Int32) => Int32))): ((...Array⁰) => Unknown) {
+//│   return f
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// The required unboxed input fails both the source arity check and the erased representation check.
+:ge
+fun variadicUnboxedParam(f: Int32 -> Int) = f as ((drop ...Array[Int]) -> Any)
+//│ ╔══[COMPILATION ERROR] Resolution error in reference
+//│ ║  l.+1: 	fun variadicUnboxedParam(f: Int32 -> Int) = f as ((drop ...Array[Int]) -> Any)
+//│ ║        	                                            ^
+//│ ╟── Parameter list does not match its declared function type.
+//│ ║  l.+1: 	fun variadicUnboxedParam(f: Int32 -> Int) = f as ((drop ...Array[Int]) -> Any)
+//│ ║        	                            ^^^^^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.+1: 	fun variadicUnboxedParam(f: Int32 -> Int) = f as ((drop ...Array[Int]) -> Any)
+//│ ╙──      	                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type '(Int32) -> Int' at an unrelated type '(...Array) -> Unknown'
+//│ ║  l.+1: 	fun variadicUnboxedParam(f: Int32 -> Int) = f as ((drop ...Array[Int]) -> Any)
+//│ ╙──      	                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:ge
+fun variadicUnboxedResult(f: (Int?) -> Int32) = f as ((drop ...Array[Int]) -> Any)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type '(Unknown) -> Int32' at an unrelated type '(...Array) -> Unknown'
+//│ ║  l.+1: 	fun variadicUnboxedResult(f: (Int?) -> Int32) = f as ((drop ...Array[Int]) -> Any)
+//│ ╙──      	                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
