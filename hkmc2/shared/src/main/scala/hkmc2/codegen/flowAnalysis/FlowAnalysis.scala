@@ -358,7 +358,7 @@ class Ctor(
 ) extends ProdStrat with StratWithOrigin[ResultId]:
   val dests: mutable.Set[ConcreteCtorConsumer | MarkerConsStrat] = MutSet.empty
   def allocatedType: ErasedValueType = ctor match
-    case cls: (ClassSymbol | ModuleOrObjectSymbol) => ErasedType.ValueLike(S(false), cls)
+    case cls: ClassLikeSymbol => cls.instanceType
     case _: Int => ErasedType.Array
   override def toString(): String =
     s"$ctor(${args.map(_.toString()).mkString(", ")})"

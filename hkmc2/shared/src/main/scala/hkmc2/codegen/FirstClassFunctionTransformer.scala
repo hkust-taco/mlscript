@@ -4,7 +4,6 @@ package codegen
 import hkmc2.utils.*, shorthands.*
 import utils.*
 import semantics.*
-import syntax.Tree
 import semantics.Elaborator.{ctx, State}
 import hkmc2.Message.MessageContext
 
@@ -44,11 +43,6 @@ class FirstClassFunctionTransformer
     valid
 
   private def generateFCFunctionClass(p: Path, params: LoweredParamList) =
-    val clsSym = ClassSymbol(
-      syntax.Tree.DummyTypeDef(syntax.Cls),
-      syntax.Tree.Ident("Function$")
-    )
-    val defSym = new BlockMemberSymbol("Function$", Nil, false)
     // The wrapper and the wrapped function each bind their own parameters. Refresh the symbols
     // before building forwarding arguments so each read refers to the wrapper's binding.
     val bindings = collection.mutable.Map.empty[Symbol, Symbol]
@@ -56,10 +50,15 @@ class FirstClassFunctionTransformer
     val wrapperParams = new SymbolMapTransformer(bindings).applyParamList(params)
     val forwarding = OptionalParams.forwarding(wrapperParams, fixedArity = false)
     val forwarded = Call(p, forwarding.args :: Nil)(CallMetadata.defaultMlsFun, N)
+    // Optional suffixes travel in a rest array inside the forwarder. Callers keep their typed slots.
+    val resultType = forwarded.erasedType
+    val signature = ErasedFuncSignature.Signature(ErasedParamList.of(params) :: Nil, ErasedResult.Direct(resultType))
+    val clsSym = new FunctionClassSymbol(ErasedClosureType(signature))
+    val defSym = new BlockMemberSymbol(clsSym.nme, Nil, false)
     val callSym = new BlockMemberSymbol(FunctionObjectEntry.methodName, Nil, true)
-    val callDef = FunDefn.withFreshSymbol(Some(clsSym), callSym, forwarding.params :: Nil, forwarded.erasedType,
+    val callDef = FunDefn.withFreshSymbol(Some(clsSym), callSym, forwarding.params :: Nil, resultType,
       Return(forwarded))(N, annotations = Nil)
-    val cls = ClsLikeDefn(None, clsSym, defSym, None, syntax.Cls, None, Nil,
+    ClsLikeDefn(None, clsSym, defSym, None, syntax.Cls, None, Nil,
       Some(State.globalThisSymbol.asThis.sel(ctx.builtins.Function)),
       callDef :: Nil, Nil, Nil, Assign.discard(
         // The parent is the JavaScript `Function` class, whose constructor is called without arguments.
@@ -67,8 +66,6 @@ class FirstClassFunctionTransformer
           ErasedParamList(Nil, N) :: Nil, ErasedResult.Direct(S(ErasedType.Unit)))).asSimpleRef,
           Nil :: Nil)(CallMetadata.defaultFun, N),
         End()), End(), None, None, None, methodKeys = Map.empty)(N, annotations = Nil)
-    val signature = ErasedFuncSignature.Signature(ErasedParamList.of(params) :: Nil, callDef.signature.result)
-    (cls, ErasedClosureType(signature))
 
   private def getParamList(l: BlockMemberSymbol): Option[LoweredParamList] = funDefns.get(l) match
     case Some(fd) => fd.params.headOption
@@ -93,13 +90,11 @@ class FirstClassFunctionTransformer
         case _ => false
   
   private def etaExpandPath(p: Path, params: LoweredParamList)(k: Path => Block): Block =
-    val (clsDef, closure) = generateFCFunctionClass(p, params)
-    val tmp = new TempSymbol(None, initErasedType = S(closure))
+    val clsDef = generateFCFunctionClass(p, params)
     val cls = clsDef.sym.asMemberRef(clsDef.isym)
     val instance = Instantiate(false, cls, Nil :: Nil)(InstantiateMetadata.empty, p.toLoc)
-    // The allocated class implements this closure's entry point through its generated `call` method.
-    val value = Cast(instance, closure, check = false)(p.toLoc)
-    Scoped(Set(clsDef.sym, tmp), Define(clsDef, Assign(tmp, value, k(tmp.asSimpleRef.withLoc(p.toLoc)))))
+    val tmp = new TempSymbol(None, initErasedType = instance.erasedType)
+    Scoped(Set(clsDef.sym, tmp), Define(clsDef, Assign(tmp, instance, k(tmp.asSimpleRef.withLoc(p.toLoc)))))
   
   override def applyPath(p: Path)(k: Path => Block): Block = p match
     case ref @ Value.MemberRef(l, disamb) => disamb match

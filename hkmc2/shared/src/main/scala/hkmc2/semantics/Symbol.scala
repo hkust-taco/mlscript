@@ -710,6 +710,8 @@ sealed trait ClassLikeSymbol extends IdentifiedSymbol:
   self: MemberSymbol & DefinitionSymbol[? <: ClassDef | ModuleOrObjectDef] =>
   def defn: Opt[ClassLikeDef]
   val tree: Tree.TypeDef
+  /** The erased representation of `this` and of values constructed by this class or singleton. */
+  def instanceType: ErasedValueType
   def subst(using sub: SymbolSubst): ClassLikeSymbol
 
   /** Published by erasure before class bodies are lowered, including for external declarations.
@@ -850,6 +852,7 @@ class ClassSymbol(val tree: Tree.TypeDef, val id: Tree.Ident)(using State)
   def nme = id.name
   def toLoc: Option[Loc] = id.toLoc // TODO track source tree of classe here
   override def prefix: Str = "class:"
+  def instanceType: ErasedValueType = ErasedType.ValueLike(rsc = S(false), this)
   /** Compute the arity. */
   def arity: Int = tree.paramLists.headOption.fold(0)(_.fields.length)
   
@@ -864,6 +867,11 @@ class ClassSymbol(val tree: Tree.TypeDef, val id: Tree.Ident)(using State)
   
   override def subst(using sub: SymbolSubst): ClassSymbol = sub.mapClsSym(this)
 
+/** A function-to-class wrapper. An instance implements the calling convention of the wrapped function,
+  * including the optional slots that the forwarding method receives in its rest array. */
+final class FunctionClassSymbol(override val instanceType: ErasedClosureType)(using State)
+    extends ClassSymbol(Tree.DummyTypeDef(syntax.Cls), Tree.Ident("Function$"))
+
 class ModuleOrObjectSymbol(val tree: Tree.TypeDef, val id: Tree.Ident)(using State)
     extends MemberSymbol
     with ClassLikeSymbol
@@ -873,7 +881,8 @@ class ModuleOrObjectSymbol(val tree: Tree.TypeDef, val id: Tree.Ident)(using Sta
     with NamedSymbol:
 
   /** The [[ErasedValueType]] of this module or object. */
-  val erasedType: Opt[ErasedValueType] = S(ErasedType.ValueLike(rsc = S(false), this))
+  val instanceType: ErasedValueType = ErasedType.ValueLike(rsc = S(false), this)
+  val erasedType: Opt[ErasedValueType] = S(instanceType)
   
   def name: Str = nme
   def nme = id.name

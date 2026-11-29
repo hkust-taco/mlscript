@@ -1288,7 +1288,7 @@ sealed abstract class Result extends Located:
       val clsSym = cls.targetSymbol.flatMap:
         case ctor: ClassCtorSymbol => S(ctor.associatedCls)
         case sym => sym.asCls
-      clsSym.map(sym => ErasedType.ValueLike(rsc = S(false), sym))
+      clsSym.map(_.instanceType)
     // A lazy spread calls Tuple.lazyConcat, which constructs a lazy collection.
     case tuple: Tuple => S(if tuple.hasLazySpread then ErasedType.Unknown else ErasedType.Array)
     // The whole record has the same reference representation regardless of its fields.
@@ -1698,8 +1698,7 @@ sealed abstract class Path extends TrivialResult:
       // Only an ill-formed program can refer to a type alias as a value. An unresolved
       // selection (dynamic field access) has no member declaration to supply a type.
       case S(_: TypeAliasSymbol) | N => N
-    case Value.This(cls: ClassSymbol) => S(ErasedType.ValueLike(rsc = S(false), cls))
-    case Value.This(mod: ModuleOrObjectSymbol) => mod.erasedType
+    case Value.This(cls: ClassLikeSymbol) => S(cls.instanceType)
     // A pattern receiver is its singleton. The host supplies the dynamic global receiver.
     case Value.This(_: PatternSymbol | _: TopLevelSymbol) => S(ErasedType.Unknown)
     case Value.Lit(lit) => S(ErasedType.ofLiteral(lit))

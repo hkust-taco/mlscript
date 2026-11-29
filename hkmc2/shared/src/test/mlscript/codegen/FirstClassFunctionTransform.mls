@@ -47,11 +47,9 @@ x => x
 //│   return x
 //│ };
 //│ define Function$ as class Function$⁰ extends globalThis⁰.Function⁰ {
-//│   method call⁰ = fun call¹(x) {
-//│     return lambda⁰(x)
-//│   }
+//│   method call⁰ = fun call¹(x) { return lambda⁰(x) }
 //│ };
-//│ set tmp = (new Function$⁰() as!! ((?) => ?));
+//│ set tmp = new Function$⁰();
 //│ return tmp
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = class anonymous
@@ -96,11 +94,9 @@ bar(foo)
 //│   return f.call(0)
 //│ };
 //│ define Function$ as class Function$¹ extends globalThis⁰.Function⁰ {
-//│   method call² = fun call³(x) {
-//│     return foo¹(x)
-//│   }
+//│   method call² = fun call³(x) { return foo¹(x) }
 //│ };
-//│ set tmp = (new Function$¹() as!! ((?) => ?));
+//│ set tmp = new Function$¹();
 //│ return bar¹(tmp)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
@@ -179,7 +175,7 @@ Foo(1).foo(x => x - 1)
 //│     return lambda²(x)
 //│   }
 //│ };
-//│ set tmp1 = (new Function$²() as!! ((?) => ?));
+//│ set tmp1 = new Function$²();
 //│ return tmp.foo²(tmp1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 0
@@ -202,7 +198,7 @@ foo()(1)
 //│ };
 //│ define foo³ as fun foo⁴() {
 //│   let tmp;
-//│   set tmp = (new Function$³() as!! ((?) => ?));
+//│   set tmp = new Function$³();
 //│   return tmp
 //│ };
 //│ set baseCall = foo⁴();
@@ -277,7 +273,7 @@ module Foo with
 //│       }
 //│       method bar² = fun bar³(z) {
 //│         let tmp;
-//│         set tmp = (new Function$⁴(Bar³.this, z) as!! ((?) => ?));
+//│         set tmp = new Function$⁴(Bar³.this, z);
 //│         return tmp
 //│       }
 //│     };
@@ -308,11 +304,9 @@ y => x + y
 //│   return +⁰(tmp1, y)
 //│ };
 //│ define Function$ as class Function$⁵ extends globalThis⁰.Function⁰ {
-//│   method call¹⁰ = fun call¹¹(y) {
-//│     return lambda⁵(y)
-//│   }
+//│   method call¹⁰ = fun call¹¹(y) { return lambda⁵(y) }
 //│ };
-//│ set tmp = (new Function$⁵() as!! ((?) => ?));
+//│ set tmp = new Function$⁵();
 //│ return tmp
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = class anonymous
@@ -506,11 +500,7 @@ fun foo(x)(y) = x + y
 //│     return lambda$⁰(Function$⁶.this.x¹, y)
 //│   }
 //│ };
-//│ define foo⁵ as fun foo⁶(x) {
-//│   let tmp;
-//│   set tmp = (new Function$⁶(x) as!! ((?) => Unknown));
-//│   return tmp
-//│ };
+//│ define foo⁵ as fun foo⁶(x) { let tmp; set tmp = new Function$⁶(x); return tmp };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
@@ -556,7 +546,7 @@ foo(tuple)
 //│     return Predef⁰.tuple⁰(...xs)
 //│   }
 //│ };
-//│ set tmp = (new Function$⁷() as!! ((...Array⁰) => Array⁰));
+//│ set tmp = new Function$⁷();
 //│ return foo⁷(tmp)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = ["abc"]

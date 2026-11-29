@@ -741,7 +741,7 @@ addThree(10)(12)(20)
 //│ };
 //│ define lambda$1 as fun lambda$¹(a: Int⁰, b: Int⁰): ((Int⁰) => Int⁰) {
 //│   let tmp: ((Int⁰) => Int⁰);
-//│   set tmp = (new Function$⁰(a, b) as!! ((Int⁰) => Int⁰));
+//│   set tmp = new Function$⁰(a, b);
 //│   return tmp
 //│ };
 //│ define Function$1 as class Function$¹ extends globalThis⁰.Function⁰ {
@@ -758,7 +758,7 @@ addThree(10)(12)(20)
 //│ };
 //│ define addThree⁰ as fun addThree¹(a: Int⁰): ((Int⁰) => ((Int⁰) => Int⁰)) {
 //│   let tmp: ((Int⁰) => ((Int⁰) => Int⁰));
-//│   set tmp = (new Function$¹(a) as!! ((Int⁰) => ((Int⁰) => Int⁰)));
+//│   set tmp = new Function$¹(a);
 //│   return tmp
 //│ };
 //│ set callPrefix = addThree¹‹(Int⁰) => ((Int⁰) => ((Int⁰) => Int⁰))›(10);
@@ -794,7 +794,7 @@ viaFunctionObjects()
 //│ };
 //│ define viaFunctionObjects⁰ as fun viaFunctionObjects¹(): Int⁰ {
 //│   let add: ((Int⁰) => (Int⁰) => (Int⁰) => Int⁰), addTen: ((Int⁰) => (Int⁰) => Int⁰), callPrefix: ((Int⁰) => Int⁰), tmp: ((Int⁰) => ((Int⁰) => ((Int⁰) => Int⁰)));
-//│   set tmp = (new Function$²() as!! ((Int⁰) => ((Int⁰) => ((Int⁰) => Int⁰))));
+//│   set tmp = new Function$²();
 //│   set add = tmp;
 //│   set addTen = add.call‹(Int⁰) => ((Int⁰) => (Int⁰) => Int⁰)›(10);
 //│   set callPrefix = addTen.call‹(Int⁰) => ((Int⁰) => Int⁰)›(12);

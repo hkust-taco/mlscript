@@ -163,7 +163,7 @@ staged module Arguments with
 //│ >   x
 //│ > fun g(x) =
 //│ >   let {tmp}
-//│ >   tmp = (new Function_ as!! (?, ?) -> () -> Unknown)
+//│ >   tmp = new Function_
 //│ >   tmp
 
 // Staging does not support calls with several argument lists yet.

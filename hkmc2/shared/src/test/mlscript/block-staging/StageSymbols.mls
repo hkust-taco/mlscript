@@ -75,18 +75,18 @@ staged module M with
 //│ > fun ctor_() = ()
 //│ > fun f() =
 //│ >   let {tmp}
-//│ >   tmp = (new Function_ as!! (?) -> ?)
+//│ >   tmp = new Function_
 //│ >   tmp
 //│ > fun g() =
 //│ >   let {tmp1}
-//│ >   tmp1 = (new Function_1 as!! () -> Int)
+//│ >   tmp1 = new Function_1
 //│ >   tmp1
 
 // TODO: these need to be printed, somehow:
-// The closure cast wraps the allocation whose class symbol holds the generated constructor.
+// The allocation's class symbol holds the generated constructor.
 :noModuleCheck
-let x = M."f_instr"().body.rest.rhs.value.cls.l.value
-let y = M."g_instr"().body.rest.rhs.value.cls.l.value
+let x = M."f_instr"().body.rest.rhs.cls.l.value
+let y = M."g_instr"().body.rest.rhs.cls.l.value
 //│ x = class Function$
 //│ y = class Function$
 new x().call(2)

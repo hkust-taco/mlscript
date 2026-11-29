@@ -37,3 +37,56 @@ fun throughEntry(g: Num -> Int): Num = invokeEntry(g)
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// A method named call can itself be wrapped. The closure exposes both positional slots, including the
+// optional one that the wrapper forwards through a rest parameter.
+:ftc
+:checkIR
+:sir
+:siret
+:noInline
+:expect [7, 42]
+private class Choose with
+  fun call(n: Int, extra?: Int): Int = if extra is null then n else extra
+private fun choose(c: Choose) =
+  let f = c.call
+  [f(7), f(0, 42)]
+choose(new Choose)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Choose⁰, Function$;
+//│ define Function$ as class Function$⁰ extends globalThis⁰.Function⁰ {
+//│   private val c⁰: Choose⁰;
+//│   constructor(c: Choose⁰) {
+//│     do super⁰‹() => Unit⁰›();
+//│     end;
+//│     set Function$⁰.this.c⁰ = c;
+//│     end
+//│   }
+//│   method call⁰ = fun call²(n: Int⁰, ...args: Array⁰): Int⁰ {
+//│     return Function$⁰.this.c⁰.call¹‹(Int⁰, Unknown) => Int⁰›(n, ...args)
+//│   }
+//│ };
+//│ @private
+//│ define choose⁰ as fun choose¹(c: Choose⁰): Array⁰ {
+//│   let f: ((Int⁰, Unknown) => Int⁰), tmp1: Int⁰, tmp2: Int⁰, tmp3: ((Int⁰, Unknown) => Int⁰);
+//│   set tmp3 = new Function$⁰(c);
+//│   set f = tmp3;
+//│   set tmp1 = f.call‹(Int⁰, Unknown) => Int⁰›(7);
+//│   set tmp2 = f.call‹(Int⁰, Unknown) => Int⁰›(0, 42);
+//│   return [tmp1, tmp2]
+//│ };
+//│ @private
+//│ define Choose¹ as class Choose⁰ {
+//│   method call³ = fun call¹(n: Int⁰, extra?: Unknown): Int⁰ {
+//│     match extra
+//│       null =>
+//│         return n
+//│       else
+//│         return (extra as! Int⁰)
+//│     end
+//│   }
+//│ };
+//│ set tmp = new Choose⁰();
+//│ return choose¹‹(Choose⁰) => Array⁰›(tmp)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [7, 42]
