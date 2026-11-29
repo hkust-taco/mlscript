@@ -576,7 +576,7 @@ let ftcNext = ftcKeyed.next
 //│ set tmp2 = (new Function$⁰() as!! ((Unknown) => Unknown));
 //│ set ftcNext⁰ = tmp2;
 //│ set tmp = ftcKeyed⁰.[Keys⁰.second⁰](73);
-//│ set tmp1 = (ftcNext⁰.call﹖ as!! ((Unknown) => Unknown))(74);
+//│ set tmp1 = ftcNext⁰.call(74);
 //│ return [tmp, tmp1]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [74, 75]

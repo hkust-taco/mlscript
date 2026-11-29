@@ -402,6 +402,8 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
       else doc"($params) => ${ braced(bodyDoc) }"
     case s @ SuperSelect(qual, base, key) =>
       doc"Reflect.get(${resultQual(base)}.prototype, ${result(key)}, ${result(qual)})"
+    case FunctionObjectEntry(receiver) =>
+      doc"${resultQual(receiver)}.${FunctionObjectEntry.methodName}"
     case s @ Select(qual, id) => 
       val checkCurrentSelection = checkSelections && s.sanitize
       val dotClass = s.symbol match

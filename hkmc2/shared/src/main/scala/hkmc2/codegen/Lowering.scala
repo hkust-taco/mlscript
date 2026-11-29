@@ -2157,7 +2157,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case sel: SuperSelect =>
       isStable(sel.qual) && isStable(sel.base) && isStable(sel.key) && isStableMember(sel.symbol)
     // An array or an object reached by a computed key can be mutated.
-    case _: DynSelect => false
+    case _: DynSelect | _: FunctionObjectEntry => false
     case CastPath(value, _, _) => isStable(value)
   
   /** Whether a reference to `sym`, or its selection from a stable prefix, always yields the same value.

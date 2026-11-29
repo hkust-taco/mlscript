@@ -18,6 +18,7 @@ import semantics.Elaborator.{Ctx, State}
   *    through its symbol (see `TermSymbol.irErasure`), and cross-unit inlining reads its body; a pass that builds a
   *    definition and then discards it leaves `irDefn` pointing at the discarded one;
   *  - the callee accepts the applied argument lists and its closure parameters agree with their arguments.
+  *  - a function-object entry occurs only as a callee, so the call supplies its receiver.
   *  - a path that reads a known getter occurs only as the callee of a call without argument lists.
   */
 class BlockChecker()(using DebugPrinter, State, Raise, Ctx) extends BlockTraverser:
@@ -68,6 +69,7 @@ class BlockChecker()(using DebugPrinter, State, Raise, Ctx) extends BlockTravers
     case _ => super.applyResult(r)
 
   override def applyPath(p: Path): Unit =
+    assert(!p.isInstanceOf[FunctionObjectEntry], "A function-object entry must be called with its receiver")
     assert(!Call.publishedSignature(p).exists(_.isInstanceOf[ErasedGetterSignature]),
       "Reading a known getter requires a Call with no argument lists")
     super.applyPath(p)

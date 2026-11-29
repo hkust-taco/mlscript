@@ -750,7 +750,7 @@ class FlowPreAnalyzer(val pgrm: Program)(using
         if ctxTracker.isEnclosingMatchScrutSym(disamb) =>
           applyValueMemberRef(v, recordAffinity = false)
       case _ => applyPath(qual)
-    case p: (Select | SuperSelect | DynSelect) =>
+    case p: (Select | SuperSelect | DynSelect | FunctionObjectEntry) =>
       super.applyPath(p)
     case c: Cast => applyResult(c.value)
     case v: Value => applyValue(v)
@@ -1564,6 +1564,10 @@ class FlowConstraintsCollector(
         cc.constrain(processResult(qual), UnknownCons)
         cc.constrain(processResult(base), UnknownCons)
         generatedVars(s.symbol)
+      case FunctionObjectEntry(receiver) =>
+        constrainEffect(UnsafeEta)
+        cc.constrain(processResult(receiver), UnknownCons)
+        UnknownProd
       case s @ Select(qual, name) =>
         constrainEffect(UnsafeEta)
         cc.constrain(processResult(qual), UnknownCons)

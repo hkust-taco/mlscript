@@ -38,6 +38,10 @@ signature. To apply the function it returns, bind the read before evaluating the
 the bound function with its own signature. A `Case.Cls` for a virtual class holds `runtime.unreachable`
 as its class path. Backends use the class symbol and never read that getter.
 
+A call through a converted function object selects its entry with `FunctionObjectEntry(receiver)`.
+The entry occurs only in callee position so that the invocation supplies its receiver. Its parameter list
+and result come from the first application of the receiver's closure type.
+
 Lowering only puts stable paths in the nested positions of the IR: the arguments and callees of calls, operands,
 the prefixes and keys of selections, the elements of tuples and records, and the scrutinees of matches.
 A stable path yields the same value wherever the code that follows evaluates it (see `Lowering.isStable`).
@@ -978,7 +982,7 @@ object ValDefn:
       rhs: Path,
       configOverride: Opt[Config],
       annotations: Ls[Annot],
-    )(using State)
+    )(using Ctx, State)
     : ValDefn =
       ValDefn(tsym = TermSymbol(k, owner, Tree.Ident(sym.nme), erasure = rhs.valueType), sym, rhs)(configOverride, annotations)
 
@@ -1174,6 +1178,7 @@ sealed abstract class Result extends Located:
     case Value.MemberRef(l, disamb) => s"${l.showDbg}${s"‹${disamb.showDbg}›"}"
     case Value.This(sym) => s"this[${sym.showDbg}]"
     case Value.Lit(lit) => lit.idStr
+    case FunctionObjectEntry(receiver) => s"FunctionObjectEntry(${receiver.showDbg})"
     case Select(q, n) => s"Select(${q.showDbg}, ${n.showDbg})"
     case SuperSelect(q, base, n) => s"SuperSelect(${q.showDbg}, ${base.showDbg}, ${n.showDbg})"
     case DynSelect(q, fld, kind) => s"DynSelect(${q.showDbg}, ${fld.showDbg}, ${kind.showDbg})"
@@ -1223,6 +1228,7 @@ sealed abstract class Result extends Located:
   def subBlocks: Ls[Block] = this match
     case Call(fun, argss) => fun.subBlocks ::: argss.flatten.flatMap(_.value.subBlocks)
     case Instantiate(mut, cls, argss) => argss.flatten.flatMap(_.value.subBlocks)
+    case FunctionObjectEntry(receiver) => receiver.subBlocks
     case Select(qual, name) => qual.subBlocks
     case DynSelect(qual, fld, _) => qual.subBlocks ::: fld.subBlocks
     case SuperSelect(qual, base, key) => qual.subBlocks ::: base.subBlocks ::: key.subBlocks
@@ -1235,6 +1241,7 @@ sealed abstract class Result extends Located:
     case Call(fun, argss) => fun.freeVars ++ argss.iterator.flatten.flatMap(_.value.freeVars).toSet
     case Instantiate(mut, cls, argss) => cls.freeVars ++ argss.iterator.flatten.flatMap(_.value.freeVars).toSet
     case Cast(value, _, _) => value.freeVars
+    case FunctionObjectEntry(receiver) => receiver.freeVars
     case Select(qual, name) => qual.freeVars
     case SuperSelect(qual, base, key) => qual.freeVars ++ base.freeVars ++ key.freeVars
     case Lambda(params, body) => body.freeVars -- params.paramSyms
@@ -1251,6 +1258,7 @@ sealed abstract class Result extends Located:
     case Call(fun, argss) => fun.size + argss.iterator.flatten.map(_.value.size).sum
     case Instantiate(mut, cls, argss) => cls.size + argss.iterator.flatten.map(_.value.size).sum
     case Cast(value, _, _) => value.size
+    case FunctionObjectEntry(receiver) => receiver.size
     case Select(qual, name) => qual.size
     case SuperSelect(qual, base, key) => qual.size + base.size + key.size
     case Lambda(params, body) => 1 + body.size
@@ -1475,11 +1483,12 @@ object Call:
     case _ =>
     new Call(fun, argss)(metadata, toLoc)
   
-  /** The signature published by the definition or builtin that `fun` refers to, if any.
+  /** The signature of a definition, builtin, or function-object entry selected by `fun`, if any.
     *
     * A forward call to a generated symbol can precede both its assigned erasure and its IR definition.
     */
-  def publishedSignature(fun: Path): Opt[ErasedCallableSignature] = fun match
+  def publishedSignature(fun: Path)(using Ctx, State): Opt[ErasedCallableSignature] = fun match
+    case entry: FunctionObjectEntry => S(entry.signature)
     case Value.SimpleRef(bs: BuiltinSymbol) => bs.erasedSignature
     case _ => fun.targetSymbol match
       case S(ts: TermSymbol) if ts.isErasureReady || ts.irFunDefn.isDefined => ts.irErasure.collect:
@@ -1609,7 +1618,7 @@ object Cast:
     */
   def path(value: Path, target: ErasedValueType, check: Bool)(toLoc: Opt[Loc]): Path =
     value match
-      case _ if value.valueType.contains(ErasedType.Nothing) => value
+      case _ if value.hasBottomType => value
       case CastPath(inner, _, false) => new CastPath(inner, target, check)(toLoc)
       case _ => new CastPath(value, target, check)(toLoc)
   
@@ -1640,7 +1649,7 @@ object Cast:
   /** Refines a cast as in [[refined]], preserving its use in a path position. */
   def refinedPath(value: Path, target: ErasedValueType, check: Bool)(toLoc: Opt[Loc])(using Ctx, State): Path =
     value match
-      case _ if value.valueType.contains(ErasedType.Nothing) => value
+      case _ if value.hasBottomType => value
       case inner: CastPath if canDropInner(inner, target, check) =>
         refinedPath(inner.value, target, check)(toLoc)
       case _ if fits(value.erasedType_!, target) => value
@@ -1665,7 +1674,15 @@ sealed abstract class Path extends TrivialResult:
   /** The erased representation of this value. A member reference observes its definition's current
     * signature, which can change when an IR pass rewrites the definition under the same symbol.
     */
-  def valueType: Opt[ErasedValueType] = this match
+  def valueType(using Ctx, State): Opt[ErasedValueType] = this match
+    case entry: FunctionObjectEntry => S(ErasedClosureType(entry.signature))
+    case _ => declaredValueType
+
+  // Context-free cast construction only needs to recognize explicit bottom. A function-object entry
+  // always denotes a closure, even when computing its signature requires canonicalizing the receiver.
+  private[codegen] def hasBottomType: Bool = declaredValueType.contains(ErasedType.Nothing)
+  private def declaredValueType: Opt[ErasedValueType] = this match
+    case _: FunctionObjectEntry => N
     case Value.SimpleRef(sym) => sym match
       case l: LocalVarSymbol => l.erasedType
       case sym: BuiltinSymbol => S(sym.erasedType)
@@ -1756,6 +1773,16 @@ sealed abstract class Path extends TrivialResult:
 case class Select(qual: Path, name: Tree.Ident)(val symbol: Opt[DefinitionSymbol[?]], val toLoc: Opt[Loc])(val sanitize: Boolean) extends Path with ProductWithExtraInfo:
   def withLoc(loc: Opt[Loc]): Select = if loc == toLoc then this else copy()(symbol, loc)(sanitize)
   def extraInfo(using DebugPrinter): Str = symbol.map(s => s"sym=${s.showAsPlain}").mkString
+
+/** Selects the generated `call` method for an invocation on `receiver`. The method applies one parameter
+  * list of the receiver's closure type, or uses the dynamic convention when the receiver's type is unknown. */
+final case class FunctionObjectEntry(receiver: Path)(val toLoc: Opt[Loc]) extends Path:
+  def signature(using Ctx, State): ErasedFuncSignature =
+    receiver.closureSignature.fold(ErasedFuncSignature.dynamic(1))(_.firstApplication)
+  def withLoc(loc: Opt[Loc]): FunctionObjectEntry = if loc == toLoc then this else copy()(loc)
+
+object FunctionObjectEntry:
+  val methodName: Str = "call"
 
 /** Direct lookup on the lexical parent's prototype, with the original receiver as `this`.
   * `base` is the same stable parent operand used by the class definition: a direct class

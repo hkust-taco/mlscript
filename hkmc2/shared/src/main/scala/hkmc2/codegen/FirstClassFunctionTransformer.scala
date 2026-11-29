@@ -56,8 +56,9 @@ class FirstClassFunctionTransformer
     val wrapperParams = new SymbolMapTransformer(bindings).applyParamList(params)
     val forwarding = OptionalParams.forwarding(wrapperParams, fixedArity = false)
     val forwarded = Call(p, forwarding.args :: Nil)(CallMetadata.defaultMlsFun, N)
-    val callDef = FunDefn.withFreshSymbol(Some(clsSym), new BlockMemberSymbol("call", Nil, true), forwarding.params :: Nil,
-      forwarded.erasedType, Return(forwarded))(N, annotations = Nil)
+    val callSym = new BlockMemberSymbol(FunctionObjectEntry.methodName, Nil, true)
+    val callDef = FunDefn.withFreshSymbol(Some(clsSym), callSym, forwarding.params :: Nil, forwarded.erasedType,
+      Return(forwarded))(N, annotations = Nil)
     val cls = ClsLikeDefn(None, clsSym, defSym, None, syntax.Cls, None, Nil,
       Some(State.globalThisSymbol.asThis.sel(ctx.builtins.Function)),
       callDef :: Nil, Nil, Nil, Assign.discard(
@@ -211,7 +212,8 @@ object FirstClassFunctionTransformer:
   def bindCall(c: Call, fun: Path, argss: Ls[Ls[Arg]])(k: Result => Block)(using State, Elaborator.Ctx): Block =
     Call.signatureOf(fun, argss.length) match
       case entry: ErasedFuncSignature if argss.sizeCompare(entry.paramListCount) > 0 =>
-        applyCurried(c, fun, argss, entry)(k)
+        assert(entry.paramListCount == 1, "A converted function entry accepts one parameter list")
+        applyCurried(c, fun, argss)(k)
       case _ =>
         k(if (fun is c.fun) && (argss is c.argss) then c else c.rebuilt(fun, argss))
   
@@ -225,26 +227,18 @@ object FirstClassFunctionTransformer:
     * that the previous call returned.
     */
   def bindObjectCall(c: Call, obj: Path, argss: Ls[Ls[Arg]])(k: Result => Block)(using State, Elaborator.Ctx): Block =
-    c.signature match
-      case source: ErasedFuncSignature => applyCurried(c, obj.selSN("call"), argss, source.firstApplication)(k)
-      case _: ErasedGetterSignature => lastWords("A call that applies argument lists has a function signature")
+    applyCurried(c, FunctionObjectEntry(obj)(c.toLoc), argss)(k)
   
-  /** Applies `argss` to `fun`, a definition converted to function objects, whose signature `entry` has a single
+  /** Applies `argss` to `fun`, a definition converted to function objects, whose entry accepts a single
     * parameter list. Each application returns the closure whose signature types the following `call` method.
     */
-  private def applyCurried(c: Call, fun: Path, argss: Ls[Ls[Arg]], entry: ErasedFuncSignature)
+  private def applyCurried(c: Call, fun: Path, argss: Ls[Ls[Arg]])
         (k: Result => Block)(using State, Elaborator.Ctx): Block =
-    assert(entry.paramListCount == 1, "A definition converted to function objects takes one parameter list")
-    def applyLists(callee: Path, signature: ErasedFuncSignature, lists: Ls[Ls[Arg]]): Block =
-      val method = if Call.publishedSignature(callee).isDefined then callee else callee.asCallee(signature, 1)
-      lists match
-        case args :: Nil => k(Call(method, args :: Nil)(c.metadata, c.toLoc))
-        case args :: rest =>
-          val prefix = Call(method, args :: Nil)(c.metadata.copy(annotations = Nil), c.toLoc)
-          val tmp = TempSymbol(N, initErasedType = prefix.erasedType, "callPrefix")
-          val next = prefix.erasedType_!.canonicalize match
-            case closure: ErasedClosureType => closure.signature.firstApplication
-            case _ => ErasedFuncSignature.dynamic(1)
-          Scoped(Set.single(tmp), Assign(tmp, prefix, applyLists(tmp.asSimpleRef.selSN("call"), next, rest)))
-        case Nil => lastWords("A curried application needs an argument list")
-    applyLists(fun, entry, argss)
+    argss match
+      case args :: Nil => k(Call(fun, args :: Nil)(c.metadata, c.toLoc))
+      case args :: rest =>
+        val prefix = Call(fun, args :: Nil)(c.metadata.copy(annotations = Nil), c.toLoc)
+        val tmp = TempSymbol(N, initErasedType = prefix.erasedType, "callPrefix")
+        val next = FunctionObjectEntry(tmp.asSimpleRef)(c.toLoc)
+        Scoped(Set.single(tmp), Assign(tmp, prefix, applyCurried(c, next, rest)(k)))
+      case Nil => lastWords("A curried application needs an argument list")

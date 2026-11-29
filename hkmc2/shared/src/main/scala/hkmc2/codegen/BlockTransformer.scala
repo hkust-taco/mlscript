@@ -196,6 +196,9 @@ class BlockTransformer(subst: SymbolSubst):
         applyPath(fld): fld2 =>
           val kind2 = applyDynSelectKind(kind)
           k(if (qual2 is qual) && (fld2 is fld) && (kind2 is kind) then p else DynSelect(qual2, fld2, kind2)(p.toLoc))
+    case entry @ FunctionObjectEntry(receiver) =>
+      applyPath(receiver): receiver2 =>
+        k(if receiver2 is receiver then entry else FunctionObjectEntry(receiver2)(entry.toLoc))
     case p @ Select(qual, name) =>
       applyPath(qual): qual2 =>
         val sym2 = p.symbol.mapConserve(_.subst)

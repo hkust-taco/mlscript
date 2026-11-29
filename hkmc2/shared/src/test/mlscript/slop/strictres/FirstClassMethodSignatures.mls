@@ -17,3 +17,23 @@ private fun invoke(p: Parent) =
   [f(3, 4), g(2, 6)]
 [invoke(new Parent), invoke(new Child)]
 //│ = [[3, 2], [7, 8]]
+
+// Inlining replaces the receiver of the generated call method with a closure that accepts Num and returns Int.
+// The optimized call must take both slots from that receiver.
+:ftc
+:checkIR
+:soir
+:siret
+open annotations.{inline}
+@inline private fun invokeEntry(f: Int -> Num): Num = f(41)
+fun throughEntry(g: Num -> Int): Num = invokeEntry(g)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ @inline @private
+//│ define invokeEntry⁰ as fun invokeEntry¹(f: ((Int⁰) => Num⁰)): Num⁰ {
+//│   return f.call‹(Int⁰) => Num⁰›(41)
+//│ };
+//│ define throughEntry⁰ as fun throughEntry¹(g: ((Num⁰) => Int⁰)): Num⁰ {
+//│   return g.call‹(Num⁰) => Int⁰›(41)
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

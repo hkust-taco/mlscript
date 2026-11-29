@@ -10,8 +10,8 @@ fun aux(f) = f(1) + f(10)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define aux⁰ as fun aux¹(f) {
 //│   let tmp, tmp1;
-//│   set tmp = f.call﹖(1);
-//│   set tmp1 = f.call﹖(10);
+//│   set tmp = f.call(1);
+//│   set tmp1 = f.call(10);
 //│   return +⁰(tmp, tmp1)
 //│ };
 //│ end
@@ -93,7 +93,7 @@ bar(foo)
 //│   return +⁰(x, 1)
 //│ };
 //│ define bar⁰ as fun bar¹(f) {
-//│   return f.call﹖(0)
+//│   return f.call(0)
 //│ };
 //│ define Function$ as class Function$¹ extends globalThis⁰.Function⁰ {
 //│   method call² = fun call³(x) {
@@ -206,7 +206,7 @@ foo()(1)
 //│   return tmp
 //│ };
 //│ set baseCall = foo⁴();
-//│ return baseCall.call﹖(1)
+//│ return baseCall.call(1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
 
