@@ -8,11 +8,9 @@ fun acrossGuard(start: Int) =
     true
   if x is Int and change() and x is 1 then "fresh" else "stale"
 
-:fixme
 :expect "fresh"
 acrossGuard(0)
-//│ ═══[RUNTIME ERROR] Expected: '"fresh"', got: '"stale"'
-//│ = "stale"
+//│ = "fresh"
 
 fun acrossAlternatives(start: Int) =
   let x = start
@@ -23,11 +21,9 @@ fun acrossAlternatives(start: Int) =
     x is 1 then "fresh"
     else "stale"
 
-:fixme
 :expect "fresh"
 acrossAlternatives(0)
-//│ ═══[RUNTIME ERROR] Expected: '"fresh"', got: '"stale"'
-//│ = "stale"
+//│ = "fresh"
 
 // A successful test of x cannot establish the result of the same test after a write.
 fun repeatTest(start: Int) =
@@ -37,11 +33,9 @@ fun repeatTest(start: Int) =
     true
   if x is 0 and change() and x is 0 then "zero" else "changed"
 
-:fixme
 :expect "changed"
 repeatTest(0)
-//│ ═══[RUNTIME ERROR] Expected: '"changed"', got: '"zero"'
-//│ = "zero"
+//│ = "changed"
 
 // One scrutinee supplies all the alternatives of a grouped pattern.
 fun grouped(start: Int) =
@@ -68,11 +62,9 @@ fun beforeFirstPattern(start: Int) =
     else "changed"
   [matched, x]
 
-:fixme
 :expect ["original", 1]
 beforeFirstPattern(0)
-//│ ═══[RUNTIME ERROR] Expected: '["original", 1]', got: '["changed", 1]'
-//│ = ["changed", 1]
+//│ = ["original", 1]
 
 // A nested conditional starts a new match after the assignment.
 fun nested(start: Int) =
@@ -85,3 +77,15 @@ fun nested(start: Int) =
 :expect "fresh"
 nested(0)
 //│ = "fresh"
+
+// The shared prefix of an operator split supplies an ordinary operand to each comparison.
+fun byOperators(n: Int) =
+  let x = n + 1
+  if x
+    > 2 then "large"
+    === 2 then "two"
+    else "small"
+
+:expect ["small", "two", "large"]
+[byOperators(0), byOperators(1), byOperators(2)]
+//│ = ["small", "two", "large"]

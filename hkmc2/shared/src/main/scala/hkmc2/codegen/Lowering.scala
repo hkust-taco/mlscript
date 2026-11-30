@@ -43,10 +43,9 @@ class LoweringCtx(
   private val definedSymsDuringLowering: collection.mutable.Set[ScopedSymbol], // used to create Scoped blocks
   val returnType: Opt[ErasedValueType], // the declared return type of the enclosing function, used to coerce `return`s
   val superBases: Map[InnerSymbol, Path], // evaluated parents of the enclosing class definitions
-  val unstableLocals: Set[LocalVarSymbol],
 ):
   def withLocalVals(syms: IterableOnce[TermSymbol -> VarSymbol]): LoweringCtx =
-    LoweringCtx(localVals ++ syms, symbolsToPreserve, mayRet, definedSymsDuringLowering, returnType, superBases, unstableLocals)
+    LoweringCtx(localVals ++ syms, symbolsToPreserve, mayRet, definedSymsDuringLowering, returnType, superBases)
   def collectScopedSym(s: ScopedSymbol) = definedSymsDuringLowering.add(s)
   def collectScopedSyms(s: ScopedSymbol*) = definedSymsDuringLowering.addAll(s)
   def registerTempSymbol(trm: Option[Term], erasedType: Opt[ErasedValueType], dbgNme: Str = "tmp")(using State) =
@@ -60,18 +59,18 @@ class LoweringCtx(
     case _ => v
 object LoweringCtx:
   def loweringCtx(using sub: LoweringCtx): LoweringCtx = sub
-  def empty(symbolsToPreserve: Set[ScopedSymbol], unstableLocals: Set[LocalVarSymbol]) =
+  def empty(symbolsToPreserve: Set[ScopedSymbol]) =
     LoweringCtx(Map.empty, symbolsToPreserve, mayRet = false, collection.mutable.Set.empty, returnType = N,
-      superBases = Map.empty, unstableLocals)
+      superBases = Map.empty)
   def nestFunc(returnType: Opt[ErasedValueType])(using sub: LoweringCtx): LoweringCtx =
     LoweringCtx(sub.localVals, sub.symbolsToPreserve, mayRet = true, sub.definedSymsDuringLowering, returnType,
-      sub.superBases, sub.unstableLocals)
+      sub.superBases)
   def nestScoped(using sub: LoweringCtx): LoweringCtx =
     LoweringCtx(sub.localVals, sub.symbolsToPreserve, sub.mayRet, collection.mutable.Set.empty, sub.returnType,
-      sub.superBases, sub.unstableLocals)
+      sub.superBases)
   def withSuperBase(owner: InnerSymbol, parent: Path)(using sub: LoweringCtx): LoweringCtx =
     LoweringCtx(sub.localVals, sub.symbolsToPreserve, sub.mayRet, sub.definedSymsDuringLowering, sub.returnType,
-      sub.superBases + (owner -> parent), sub.unstableLocals)
+      sub.superBases + (owner -> parent))
 end LoweringCtx
 
 import LoweringCtx.loweringCtx
@@ -2021,7 +2020,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     * Any other member that resolution identified is either a method, whose selection is a stable callee, or a
     * value, which is read like any other operand: before the arguments when it can change.
     */
-  private def requiresDirectSelection(callee: Path)(using LoweringCtx): Bool =
+  private def requiresDirectSelection(callee: Path): Bool =
     def structural(member: Opt[DefinitionSymbol[?]]): Bool = member match
       case N | S(_: (RecordFieldSymbol | RecordFieldAlternativesSymbol)) => true
       case S(_) => false
@@ -2047,12 +2046,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     * requires repeated reads to yield the same object, which references to functions do not guarantee, and it
     * has no access to the assignments of the source program.
     */
-  private def isStable(p: Path)(using LoweringCtx): Bool = p match
+  private def isStable(p: Path): Bool = p match
     case _: Value.Lit | _: Value.This => true
     case Value.SimpleRef(_: BuiltinSymbol) => true
     // Lowering assigns each of its temporaries before the code that reads it, and nothing assigns them again.
     case Value.SimpleRef(_: TempSymbol) => true
-    case Value.SimpleRef(sym: VarSymbol) => !sym.mut || !loweringCtx.unstableLocals(sym)
+    case Value.SimpleRef(sym: VarSymbol) => summon[Erasure].isStableLocal(sym)
     case Value.MemberRef(_, disamb) => isStableMember(disamb)
     case sel: Select => isStable(sel.qual) && sel.symbol.exists(isStableMember)
     case sel: SuperSelect =>
@@ -2162,30 +2161,11 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         layout.expectedTypes(count)
 
 
-  /** The local variables that the program assigns with `set`, including from nested definitions.
-    * Reading the other local variables of the program is stable (see [[isStable]]).
-    */
-  private def reassignedLocals: Set[LocalVarSymbol] =
-    summon[Erasure].sourceStatements.collect:
-      case Assgn(lhs, _) =>
-        // This follows how the `Assgn` case of `term` finds the assigned symbol.
-        val target = lhs.withoutCaptures.instantiated match
-          case Resolved(inner, _) => inner
-          case target => target
-        target match
-          case SimpleRef(sym: LocalVarSymbol) => S(sym)
-          case Ref(sym: LocalVarSymbol) => S(sym)
-          case _ => N
-    .flatten.toSet
-  
   /** Lowers the compilation unit `main`.
     *
     * @param symbolsToPreserve the symbols of the unit that the returned program leaves unscoped
-    * @param sharedLocals the local variables that other compilation units can access and assign. The blocks of
-    *   a worksheet or REPL session share their top-level variables, so each block passes those of all the
-    *   blocks so far, itself included. A unit that shares no variables passes the empty set.
     */
-  def program(main: st.Blk, symbolsToPreserve: Set[ScopedSymbol], sharedLocals: Set[LocalVarSymbol]): Program =
+  def program(main: st.Blk, symbolsToPreserve: Set[ScopedSymbol]): Program =
     summon[Erasure].requireCompleted(main)
     
     val (imps, funs, rest) = splitBlock(main.stats, Nil, Nil, Nil)
@@ -2197,8 +2177,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         case td: TermDefinition if td.k.isInstanceOf[syntax.Val] => td.sym
     
     val blk =
-      // Code outside this unit can assign a shared binding even when the unit contains no assignment to it.
-      val ctx = LoweringCtx.empty(symbolsToPreserve ++ topLevelVals, reassignedLocals ++ sharedLocals)
+      val ctx = LoweringCtx.empty(symbolsToPreserve ++ topLevelVals)
       inScopedBlockExcept(symbolsToPreserve)(using ctx):
         block(funs ::: rest, R(main.res))(ImplctRet)
     

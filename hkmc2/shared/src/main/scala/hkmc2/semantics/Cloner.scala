@@ -448,7 +448,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       case Cons(head @ Head.Let(binding, value), tail) =>
         val scope = nested
         scope.bindLocal(binding)
-        Cons(located(head, Head.Let(scope.mapLocal(binding), term(value))), scope.simpleSplit(tail))
+        Cons(located(head, Head.Let(scope.mapLocal(binding), term(value))(head.matchOnly)), scope.simpleSplit(tail))
       case Cons(head @ Head.Match(value, pat, consequent), tail) =>
         val scope = nested
         scope.bindPattern(pat)

@@ -80,9 +80,9 @@ fun drain(flag) =
 //│   let run, flag1;
 //│   define run as fun run⁰() {
 //│     loop lbl:
-//│       let tmp;
-//│       set tmp = flag1;
-//│       match tmp
+//│       let scrut;
+//│       set scrut = flag1;
+//│       match scrut
 //│         true =>
 //│           set flag1 = false;
 //│           continue lbl

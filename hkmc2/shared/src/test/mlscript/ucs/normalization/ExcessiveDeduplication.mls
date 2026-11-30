@@ -20,13 +20,15 @@ if
   x then 0
   y then 0
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let tmp, tmp1;
-//│ tmp = x;
-//│ if (tmp === true) {
+//│ let scrut, scrut1;
+//│ scrut = x;
+//│ if (scrut === true) {
 //│   return 0
 //│ }
-//│ tmp1 = y;
-//│ if (tmp1 === true) { return 0 }
+//│ scrut1 = y;
+//│ if (scrut1 === true) {
+//│   return 0
+//│ }
 //│ throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 0
@@ -37,13 +39,15 @@ if
   x then 0
   y then 1
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let tmp2, tmp3;
-//│ tmp2 = x;
-//│ if (tmp2 === true) {
+//│ let scrut2, scrut3;
+//│ scrut2 = x;
+//│ if (scrut2 === true) {
 //│   return 0
 //│ }
-//│ tmp3 = y;
-//│ if (tmp3 === true) { return 1 }
+//│ scrut3 = y;
+//│ if (scrut3 === true) {
+//│   return 1
+//│ }
 //│ throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 0
@@ -59,38 +63,39 @@ if
   y is [b] then let x = 1 in x + b
 //│ Normalized:
 //│ >  ‹if|while›
-//│ >    let-split σ = y is []=1 and
-//│ >      let tmp:element0$ = runtime⁰.Tuple‹module:Tuple⁰›.get‹term:Tuple⁰/get⁰›(y⁰, 0)
-//│ >      let b = tmp:element0$⁰
-//│ >      else
-//│ >        let x⁰
-//│ >        x⁰ = 1
-//│ >        builtin:+⁰(x⁰, b⁰)
-//│ >    x is true and
-//│ >      z is true then 1
+//│ >    let tmp:scrut = x⁰
+//│ >    let-split σ =
+//│ >      let tmp:scrut = y⁰
+//│ >      tmp:scrut is []=1 and
+//│ >        let tmp:element0$ = runtime⁰.Tuple‹module:Tuple⁰›.get‹term:Tuple⁰/get⁰›(tmp:scrut⁰, 0)
+//│ >        let b = tmp:element0$⁰
+//│ >        else
+//│ >          let x¹
+//│ >          x¹ = 1
+//│ >          builtin:+⁰(x¹, b⁰)
+//│ >    tmp:scrut is true and
+//│ >      let tmp:scrut = z⁰
+//│ >      tmp:scrut is true then 1
 //│ >      $σ
 //│ >    $σ
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
-//│ let element0$, tmp4, tmp5, tmp6, tmp7, tmp8;
+//│ let scrut4, scrut5, scrut6, element0$, tmp;
+//│ scrut4 = x;
 //│ σ$x: {
-//│   tmp7 = x;
-//│   if (tmp7 === true) {
-//│     tmp8 = z;
-//│     if (tmp8 === true) {
-//│       tmp4 = 1;
+//│   if (scrut4 === true) {
+//│     scrut5 = z;
+//│     if (scrut5 === true) {
+//│       tmp = 1;
 //│       break σ$x
 //│     }
 //│   }
-//│   tmp5 = y;
-//│   if (runtime.Tuple.isArrayLike(tmp5) && tmp5.length === 1) {
-//│     tmp6 = y;
-//│     element0$ = runtime.checkCall(runtime.Tuple.get(tmp6, 0));
-//│     tmp4 = 1 + element0$;
-//│   } else {
-//│     throw globalThis.Object.freeze(new globalThis.Error("match error"))
-//│   }
+//│   scrut6 = y;
+//│   if (runtime.Tuple.isArrayLike(scrut6) && scrut6.length === 1) {
+//│     element0$ = runtime.checkCall(runtime.Tuple.get(scrut6, 0));
+//│     tmp = 1 + element0$;
+//│   } else { throw globalThis.Object.freeze(new globalThis.Error("match error")) }
 //│ }
-//│ block$res4 = tmp4;
+//│ block$res4 = tmp;
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
 

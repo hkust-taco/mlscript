@@ -95,8 +95,8 @@ c.Parent#x + (c is Parent)
 //│     (return
 //│       (local.get $this)))
 //│   (func $entry (export "entry") (type $entry) (result (ref null any))
+//│     (local $scrut (ref null $Child))
 //│     (local $tmp (ref null $Child))
-//│     (local $tmp1 (ref null $Child))
 //│     (local $currentTypeInfo (ref null any))
 //│     (local $targetTypeInfo (ref null any))
 //│     (local $typeInfoMatch (ref null i31))
@@ -106,19 +106,19 @@ c.Parent#x + (c is Parent)
 //│           (i32.const 2))))
 //│     (local.set $tmp
 //│       (global.get $c))
-//│     (local.set $tmp1
+//│     (local.set $scrut
 //│       (global.get $c))
 //│     (block $match
 //│       (if
 //│         (ref.test (ref $Object)
-//│           (local.get $tmp1))
+//│           (local.get $scrut))
 //│         (then
 //│           (if
 //│             (block (result i32)
 //│               (local.set $currentTypeInfo
 //│                 (struct.get $Object $typeinfo@0
 //│                   (ref.cast (ref $Object)
-//│                     (local.get $tmp1))))
+//│                     (local.get $scrut))))
 //│               (local.set $targetTypeInfo
 //│                 (global.get $Parent_typeinfo))
 //│               (local.set $typeInfoMatch

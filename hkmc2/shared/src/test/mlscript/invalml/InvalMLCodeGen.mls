@@ -144,10 +144,10 @@ data class Foo()
 let foo = new Foo()
 if foo is Foo then 1 else 0
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let foo1, tmp;
+//│ let foo1, scrut1;
 //│ foo1 = globalThis.Object.freeze(new Foo3.class());
-//│ tmp = foo1;
-//│ if (tmp instanceof Foo3.class) { return 1 }
+//│ scrut1 = foo1;
+//│ if (scrut1 instanceof Foo3.class) { return 1 }
 //│ return 0;
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
@@ -164,15 +164,15 @@ fun pow(x) = case
 //│ pow = function pow(x) {
 //│   let lambda2;
 //│   lambda2 = (undefined, function (caseScrut) {
-//│     let arg, baseCall, tmp1, tmp2;
+//│     let arg, baseCall, tmp, tmp1;
 //│     if (caseScrut === 0) {
 //│       return 1
 //│     }
 //│     arg = x /* as! Int */;
 //│     baseCall = pow(x);
-//│     tmp1 = caseScrut /* as! Int */ - 1;
-//│     tmp2 = runtime.safeCall(baseCall(tmp1));
-//│     return arg * tmp2 /* as! Int */;
+//│     tmp = caseScrut /* as! Int */ - 1;
+//│     tmp1 = runtime.safeCall(baseCall(tmp));
+//│     return arg * tmp1 /* as! Int */;
 //│   });
 //│   return lambda2
 //│ };
@@ -225,15 +225,15 @@ fun fact = case
 //│ fact = function fact() {
 //│   let lambda2;
 //│   lambda2 = (undefined, function (caseScrut) {
-//│     let arg, tmp1, tmp2, tmp3;
+//│     let arg, tmp, tmp1, tmp2;
 //│     if (caseScrut === 0) {
 //│       return 1
 //│     }
 //│     arg = caseScrut /* as! Int */;
-//│     tmp1 = fact();
-//│     tmp2 = caseScrut /* as! Int */ - 1;
-//│     tmp3 = runtime.safeCall(tmp1(tmp2));
-//│     return arg * tmp3 /* as! Int */;
+//│     tmp = fact();
+//│     tmp1 = caseScrut /* as! Int */ - 1;
+//│     tmp2 = runtime.safeCall(tmp(tmp1));
+//│     return arg * tmp2 /* as! Int */;
 //│   });
 //│   return lambda2
 //│ };

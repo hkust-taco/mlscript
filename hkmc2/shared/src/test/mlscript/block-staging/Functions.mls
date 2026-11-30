@@ -65,15 +65,13 @@ staged module Expressions with
 //│ >     Int then 3
 //│ >     else 0
 //│ > fun match2() =
-//│ >   let {a, element1_, element0_, tmp2, tmp3, tmp4}
-//│ >   tmp2 = x1
-//│ >   if tmp2 is
+//│ >   let {scrut1, a, element1_, element0_}
+//│ >   scrut1 = x1
+//│ >   if scrut1 is
 //│ >     [] then 1
 //│ >     [_, _] then
-//│ >       tmp3 = x1
-//│ >       element0_ = tmp3.0
-//│ >       tmp4 = x1
-//│ >       element1_ = tmp4.1
+//│ >       element0_ = scrut1.0
+//│ >       element1_ = scrut1.1
 //│ >       if element0_ is
 //│ >         1 then
 //│ >           if element1_ is

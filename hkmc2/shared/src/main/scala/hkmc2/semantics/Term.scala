@@ -457,6 +457,12 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
     case Capture(base, _) => base.withoutCaptures
     case _ => this
 
+  /** The local binding read by a direct reference. */
+  def localReference: Opt[LocalVarSymbol] = this match
+    case SimpleRef(sym: LocalVarSymbol) => S(sym)
+    case Ref(sym: LocalVarSymbol) => S(sym)
+    case _ => N
+
   /** Class target validation looks through wrappers with no runtime representation.
     * Shape propagation still processes captures to retain their provenance.
     */

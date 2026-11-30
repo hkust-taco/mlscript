@@ -69,15 +69,15 @@ if x is
   1 then "1"
   else ""
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp, tmp1, tmp2;
-//│ set tmp = x⁰;
-//│ match tmp
+//│ let scrut, scrut1, scrut2;
+//│ set scrut = x⁰;
+//│ match scrut
 //│   0 =>
-//│     set tmp1 = y⁰;
-//│     match tmp1
+//│     set scrut1 = y⁰;
+//│     match scrut1
 //│       0 =>
-//│         set tmp2 = z⁰;
-//│         match tmp2
+//│         set scrut2 = z⁰;
+//│         match scrut2
 //│           0 =>
 //│             return "000"
 //│           1 =>
@@ -109,15 +109,15 @@ if x is
   1 then "1-------------------------------------------------------------------------"
   else "-------------------------------------------------------------------------"
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp, tmp1, tmp2;
-//│ set tmp = x⁰;
-//│ match tmp
+//│ let scrut, scrut1, scrut2;
+//│ set scrut = x⁰;
+//│ match scrut
 //│   0 =>
-//│     set tmp1 = y⁰;
-//│     match tmp1
+//│     set scrut1 = y⁰;
+//│     match scrut1
 //│       0 =>
-//│         set tmp2 = z⁰;
-//│         match tmp2
+//│         set scrut2 = z⁰;
+//│         match scrut2
 //│           0 =>
 //│             return "000-------------------------------------------------------------------------"
 //│           1 =>
@@ -148,39 +148,39 @@ let qqq = if x is
   1 then "1"
   else ""
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp, tmp1, tmp2, tmp3;
-//│ set tmp = x⁰;
-//│ match tmp
+//│ let scrut, scrut1, scrut2, tmp;
+//│ set scrut = x⁰;
+//│ match scrut
 //│   0 =>
-//│     set tmp1 = y⁰;
-//│     match tmp1
+//│     set scrut1 = y⁰;
+//│     match scrut1
 //│       0 =>
-//│         set tmp2 = z⁰;
-//│         match tmp2
+//│         set scrut2 = z⁰;
+//│         match scrut2
 //│           0 =>
-//│             set tmp3 = "000";
+//│             set tmp = "000";
 //│             end
 //│           1 =>
-//│             set tmp3 = "001";
+//│             set tmp = "001";
 //│             end
 //│           else
-//│             set tmp3 = "";
+//│             set tmp = "";
 //│             end
 //│         end
 //│       1 =>
-//│         set tmp3 = "01";
+//│         set tmp = "01";
 //│         end
 //│       else
-//│         set tmp3 = "";
+//│         set tmp = "";
 //│         end
 //│     end
 //│   1 =>
-//│     set tmp3 = "1";
+//│     set tmp = "1";
 //│     end
 //│   else
-//│     set tmp3 = "";
+//│     set tmp = "";
 //│     end
-//│ set qqq⁰ = tmp3;
+//│ set qqq⁰ = tmp;
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ qqq = "000"
@@ -195,38 +195,38 @@ print of if x is
   1 then "1"
   else ""
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp, tmp1, tmp2, tmp3;
-//│ set tmp = x⁰;
-//│ match tmp
+//│ let scrut, scrut1, scrut2, tmp;
+//│ set scrut = x⁰;
+//│ match scrut
 //│   0 =>
-//│     set tmp1 = y⁰;
-//│     match tmp1
+//│     set scrut1 = y⁰;
+//│     match scrut1
 //│       0 =>
-//│         set tmp2 = z⁰;
-//│         match tmp2
+//│         set scrut2 = z⁰;
+//│         match scrut2
 //│           0 =>
-//│             set tmp3 = "000";
-//│             return Predef⁰.print⁰(tmp3)
+//│             set tmp = "000";
+//│             return Predef⁰.print⁰(tmp)
 //│           1 =>
-//│             set tmp3 = "001";
-//│             return Predef⁰.print⁰(tmp3)
+//│             set tmp = "001";
+//│             return Predef⁰.print⁰(tmp)
 //│           else
-//│             set tmp3 = "";
-//│             return Predef⁰.print⁰(tmp3)
+//│             set tmp = "";
+//│             return Predef⁰.print⁰(tmp)
 //│         end
 //│       1 =>
-//│         set tmp3 = "01";
-//│         return Predef⁰.print⁰(tmp3)
+//│         set tmp = "01";
+//│         return Predef⁰.print⁰(tmp)
 //│       else
-//│         set tmp3 = "";
-//│         return Predef⁰.print⁰(tmp3)
+//│         set tmp = "";
+//│         return Predef⁰.print⁰(tmp)
 //│     end
 //│   1 =>
-//│     set tmp3 = "1";
-//│     return Predef⁰.print⁰(tmp3)
+//│     set tmp = "1";
+//│     return Predef⁰.print⁰(tmp)
 //│   else
-//│     set tmp3 = "";
-//│     return Predef⁰.print⁰(tmp3)
+//│     set tmp = "";
+//│     return Predef⁰.print⁰(tmp)
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > 000
@@ -283,59 +283,66 @@ print of if
   y is 2 then "_2_"
   else "___"
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp, tmp1, tmp2, tmp3, tmp4, tmp5;
-//│ set tmp = x⁰;
-//│ match tmp
-//│   0 =>
-//│     set tmp1 = y⁰;
-//│     match tmp1
+//│ let scrut, scrut1, scrut2, scrut3, scrut4, scrut5, scrut6, tmp, tmp1, tmp2;
+//│ set scrut = x⁰;
+//│ block σ$x:
+//│   block σ:
+//│     match scrut
 //│       0 =>
-//│         set tmp2 = z⁰;
-//│         match tmp2
-//│           0 =>
-//│             set tmp3 = "000";
-//│             return Predef⁰.print⁰(tmp3)
-//│           1 =>
-//│             set tmp3 = "0_1";
-//│             return Predef⁰.print⁰(tmp3)
-//│           else
-//│             set tmp3 = "___";
-//│             return Predef⁰.print⁰(tmp3)
-//│         end
-//│       1 =>
-//│         set tmp3 = "01_";
-//│         return Predef⁰.print⁰(tmp3)
-//│       else
-//│         set tmp4 = z⁰;
-//│         match tmp4
-//│           1 =>
-//│             set tmp3 = "0_1";
-//│             return Predef⁰.print⁰(tmp3)
-//│           else
-//│             match tmp1
-//│               2 =>
-//│                 set tmp3 = "_2_";
-//│                 return Predef⁰.print⁰(tmp3)
+//│         set scrut1 = y⁰;
+//│         block σ$x1:
+//│           block σ1:
+//│             match scrut1
+//│               0 =>
+//│                 set scrut2 = z⁰;
+//│                 match scrut2
+//│                   0 =>
+//│                     set tmp1 = "000";
+//│                     break σ$x1
+//│                   else
+//│                     break σ1
+//│                 end
 //│               else
-//│                 set tmp3 = "___";
-//│                 return Predef⁰.print⁰(tmp3)
+//│                 break σ1
 //│             end
-//│         end
-//│     end
-//│   1 =>
-//│     set tmp3 = "1__";
-//│     return Predef⁰.print⁰(tmp3)
-//│   else
-//│     set tmp5 = y⁰;
-//│     match tmp5
-//│       2 =>
-//│         set tmp3 = "_2_";
-//│         return Predef⁰.print⁰(tmp3)
+//│           set scrut3 = y⁰;
+//│           match scrut3
+//│             1 =>
+//│               set tmp1 = "01_";
+//│               break σ$x1
+//│             else
+//│               set scrut4 = z⁰;
+//│               match scrut4
+//│                 1 =>
+//│                   set tmp1 = "0_1";
+//│                   break σ$x1
+//│                 else
+//│                   break σ
+//│               end
+//│           end
+//│         set tmp = tmp1;
+//│         break σ$x
 //│       else
-//│         set tmp3 = "___";
-//│         return Predef⁰.print⁰(tmp3)
+//│         break σ
 //│     end
-//│ end
+//│   set scrut5 = x⁰;
+//│   match scrut5
+//│     1 =>
+//│       set tmp = "1__";
+//│       break σ$x
+//│     else
+//│       set scrut6 = y⁰;
+//│       match scrut6
+//│         2 =>
+//│           set tmp = "_2_";
+//│           break σ$x
+//│         else
+//│           set tmp = "___";
+//│           break σ$x
+//│       end
+//│   end
+//│ set tmp2 = tmp;
+//│ return Predef⁰.print⁰(tmp2)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > 000
 

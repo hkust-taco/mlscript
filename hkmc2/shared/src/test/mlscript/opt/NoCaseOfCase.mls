@@ -36,7 +36,7 @@ fun foo(x) =
     false
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ define foo⁰ as fun foo¹(x) {
-//│   let y, f, lambda, tmp;
+//│   let y, f, scrut, lambda;
 //│   define lambda as fun lambda⁰(w) {
 //│     set y = w;
 //│     return ()
@@ -50,8 +50,8 @@ fun foo(x) =
 //│     else
 //│       set y = "nope";
 //│       end
-//│   set tmp = y;
-//│   match tmp
+//│   set scrut = y;
+//│   match scrut
 //│     "ok" =>
 //│       return true
 //│     else

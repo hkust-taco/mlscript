@@ -218,11 +218,10 @@ class CompilerCtx(
       val ir =
         artifactConfig.givenIn:
           given Elaborator.State = state
-          given codegen.Erasure = codegen.Erasure(blk, summon[Raise])(using artifactConfig, prelude, state)
+          given codegen.Erasure = codegen.Erasure(blk, summon[Raise], sharedLocals = Set.empty)(using artifactConfig, prelude, state)
           val low = ltl.givenIn:
             new codegen.Lowering()(using artifactConfig, ltl, summon[Raise], state, prelude, summon[SymbolPrinter])
-          // Other files cannot access the local variables of a file.
-          optimize(low.program(blk, Set.empty, sharedLocals = Set.empty))
+          optimize(low.program(blk, Set.empty))
 
       state.publishCompilationUnitAbi:
         CompilationUnitAbi:
@@ -292,7 +291,7 @@ class CompilerCtx(
         // Prelude declarations have no executable program, but their signatures and nominal hierarchy
         // must be erased before any compilation unit can use them.
         given Ctx = ctx
-        elaborationConfig.givenIn(codegen.Erasure(blk, summon[Raise]))
+        elaborationConfig.givenIn(codegen.Erasure(blk, summon[Raise], sharedLocals = Set.empty))
         PreludeArtifact(parse.resultBlk, blk, ctx, state, rootConfig, lastMod),
     )
   

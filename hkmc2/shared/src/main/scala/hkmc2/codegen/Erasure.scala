@@ -16,8 +16,10 @@ import hkmc2.Message.MessageContext
   *
   * Inferred representations bind their slots as declared ones do: lowering rejects unrelated
   * values and slots whose observed values have no common representation.
+  *
+  * @param sharedLocals local bindings that code outside this compilation unit can assign
   */
-final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
+final class Erasure(root: Statement, report: Raise, sharedLocals: Set[LocalVarSymbol])(using Config, Ctx, State):
   private given Erasure = this
   private given reporter: Diagnostic.Reporter = new Diagnostic.Reporter(report)
 
@@ -34,10 +36,17 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     */
   def hasErrors: Bool = reporter.hasErrors
 
-  /** Every statement of the program, including the ones that `Statement.subStatements` does not reach
-    * (see SourceDeclarations).
-    */
-  def sourceStatements: Iterator[Statement] = declarations.statements.iterator
+  // Match the resolved l-values used by assignment lowering, including writes inside closures.
+  private lazy val unstableLocals = sharedLocals ++ declarations.statements.iterator.collect:
+    case Assgn(lhs, _) =>
+      val target = lhs.withoutCaptures.expanded match
+        case Resolved(inner, _) => inner
+        case target => target
+      target.localReference
+  .flatten
+
+  /** Whether successive reads of the local return its initialized value throughout this unit. */
+  def isStableLocal(sym: VarSymbol): Bool = !sym.mut || !unstableLocals(sym)
 
   /** Checks that lowering uses the same source root whose signatures this instance initialized. */
   def requireCompleted(statement: Statement): Unit =

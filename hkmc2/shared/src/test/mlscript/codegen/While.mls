@@ -52,9 +52,9 @@ f
 //│ let f;
 //│ f = function f() {
 //│   lbl4: while (true) {
-//│     let tmp;
-//│     tmp = x2;
-//│     if (tmp === true) {
+//│     let scrut;
+//│     scrut = x2;
+//│     if (scrut === true) {
 //│       Predef.print("Hello World");
 //│       x2 = false;
 //│       continue lbl4
@@ -156,8 +156,10 @@ if x
   else 42
 //│ Normalized:
 //│ >  ‹if|while›
-//│ >    x is true and
-//│ >      y is true then 0
+//│ >    let tmp:scrut = x⁰
+//│ >    tmp:scrut is true and
+//│ >      let tmp:scrut = y⁰
+//│ >      tmp:scrut is true then 0
 //│ >      else 1
 //│ >    else 42
 //│ = 42
@@ -170,8 +172,10 @@ if x
   else 42
 //│ Normalized:
 //│ >  ‹if|while›
-//│ >    x is true and
-//│ >      y is true then 0
+//│ >    let tmp:scrut = x⁰
+//│ >    tmp:scrut is true and
+//│ >      let tmp:scrut = y⁰
+//│ >      tmp:scrut is true then 0
 //│ >      else 1
 //│ >    else 42
 //│ = 42
@@ -248,9 +252,9 @@ let x = 1
 while x is {} do()
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ lbl9: while (true) {
-//│   let tmp11;
-//│   tmp11 = x3;
-//│   if (tmp11 instanceof globalThis.Object) { continue lbl9 }
+//│   let scrut4;
+//│   scrut4 = x3;
+//│   if (scrut4 instanceof globalThis.Object) { continue lbl9 }
 //│   break;
 //│ }
 //│ return runtime.Unit

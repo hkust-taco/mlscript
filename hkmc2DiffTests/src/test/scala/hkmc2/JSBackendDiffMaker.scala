@@ -55,8 +55,8 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
     protected def forceTrace(scope: Opt[Str]): Bool = debugOptimizations.isSet
   
   // The top-level local variables of the blocks processed so far, which every block can assign
-  // (see `Lowering.program`).
-  private var replTopLevelLocals: Set[LocalVarSymbol] = Set.empty
+  // (see `Erasure.isStableLocal`).
+  protected var replTopLevelLocals: Set[LocalVarSymbol] = Set.empty
   
   val replTL = commandLogger(showRepl)
   
@@ -115,9 +115,10 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
       loweringState.initRuntimeSymbolsFromFile(runtimeSourceFile, prelude)(
         using summon[TL], summon[Raise], cctx)
     
+    replTopLevelLocals ++= blk.stats.iterator.collect { case LetDecl(sym: LocalVarSymbol, _) => sym }
     if noCodeGen.isUnset then
       given Elaborator.Ctx = curCtx
-      given codegen.Erasure = codegen.Erasure(blk, summon[Raise])
+      given codegen.Erasure = codegen.Erasure(blk, summon[Raise], sharedLocals = replTopLevelLocals)
       lazy val blockPrinter =
         given ShowCfg = ShowCfg(
           showErasedTypes = showIRErasedTypes.isSet,
@@ -133,9 +134,8 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
         new codegen.Lowering()(using summon[Config], ltl, summon[Raise], loweringState, curCtx, summon[SymbolPrinter])
           with codegen.LoweringTraceLog(traceJS.isSet)
       
-      replTopLevelLocals ++= blk.stats.iterator.collect { case LetDecl(sym: LocalVarSymbol, _) => sym }
       val lowered = ltl.givenIn:
-        low.program(blk, symbolsToPreserve = symbolsToPreserve, sharedLocals = replTopLevelLocals)
+        low.program(blk, symbolsToPreserve = symbolsToPreserve)
       
       val optimized = ltl.givenIn:
         val customPipeline = new CompilationPipeline:
