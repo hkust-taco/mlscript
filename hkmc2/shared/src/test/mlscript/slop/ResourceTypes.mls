@@ -545,6 +545,69 @@ fun rscModOf = M
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
+// Like a module, a class object or a pattern singleton is never created by `new rsc`, so it is a
+// non-resource: it needs no cast into a non-resource slot and is rejected by a resource one.
+
+pattern P = 1
+fun takesAny(x: Anything) = x
+fun takesRsc(x: rsc Anything) = x
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define takesAny⁰ as fun takesAny¹(x: Unknown): rsc? Unknown {
+//│   return x
+//│ };
+//│ define takesRsc⁰ as fun takesRsc¹(x: rsc Unknown): rsc? Unknown {
+//│   return x
+//│ };
+//│ define P⁰ as pattern P¹ {
+//│   method unapply⁰ = fun unapply¹(input: ?): ? {
+//│     match input
+//│       1 =>
+//│         return new runtime⁰.MatchSuccess⁰(input, null)
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input: ?): ? {
+//│     return new runtime⁰.MatchFailure⁰(null)
+//│   }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+takesAny(Q)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ return takesAny¹(Q⁰)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = class Q
+
+fun anyPat() = takesAny(P)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define anyPat⁰ as fun anyPat¹(): rsc? Unknown { return takesAny¹(P¹) }; end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:e
+takesRsc(Q)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Unknown' at an unrelated type 'rsc Unknown'
+//│ ║  l.+1: 	takesRsc(Q)
+//│ ╙──      	         ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+fun rscPat() = takesRsc(P)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Unknown' at an unrelated type 'rsc Unknown'
+//│ ║  l.+1: 	fun rscPat() = takesRsc(P)
+//│ ╙──      	                        ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define rscPat⁰ as fun rscPat¹(): rsc? Unknown {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+
 // A modifier on a signature's function type ends its parameter lists, so the signature spells
 // none and the definition's parameter list belongs to the function value it returns. That value
 // is an unmarked lambda, i.e. a non-resource: `k` and `kForall` (a quantifier between the

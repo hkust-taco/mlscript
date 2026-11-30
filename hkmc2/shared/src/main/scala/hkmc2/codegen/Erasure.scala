@@ -65,6 +65,8 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       case module: ModuleOrObjectDef => nominalType(module)
       case _: TermDefinition => ErasedType.Function(S(false))
       // A class value denotes the constructor object, not an instance of that class.
+      // * Neither a class object nor a pattern singleton is created by `new rsc`, so neither is a resource.
+      case _: (ClassDef | PatternDef) => ErasedType.Unknown(S(false))
       case _ => ErasedType.Unknown(N))
     case intro: IntroShape => intro.trm match
       case _: Lam => S(ErasedType.Function(S(false)))

@@ -892,7 +892,8 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     protected def reqDefnErasedType(s: LiftedSym): Opt[ErasedValueType] = s match
       case t: TermSymbol => t.erasedType
       case m: ModuleOrObjectSymbol => m.erasedType
-      case _: (ClassSymbol | PatternSymbol) => S(ErasedType.Unknown(N))
+      // * Mirrors `Path.erasedType` on a reference to the class object or pattern singleton.
+      case _: (ClassSymbol | PatternSymbol) => S(ErasedType.Unknown(S(false)))
   
   /* MIXINS */
   

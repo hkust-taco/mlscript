@@ -1253,7 +1253,8 @@ sealed abstract class Result extends Located:
       case S(mod: ModuleOrObjectSymbol) => mod.erasedType
       // A reference to a class denotes the class object (a `Class`). Class objects and pattern
       // singletons have no nominal erased type of their own.
-      case S(_: ClassSymbol | _: PatternSymbol) => S(ErasedType.Unknown(N))
+      // * Neither is created by `new rsc`, so, like a module, neither is a resource.
+      case S(_: ClassSymbol | _: PatternSymbol) => S(ErasedType.Unknown(S(false)))
       // Only an ill-formed program can refer to a type alias as a value. An unresolved
       // selection (dynamic field access) has no member declaration to supply a type.
       case S(_: TypeAliasSymbol) | N => N
@@ -1261,7 +1262,8 @@ sealed abstract class Result extends Located:
     case Value.This(cls: ClassSymbol) => S(ErasedType.ValueLike(rsc = N, cls))
     case Value.This(mod: ModuleOrObjectSymbol) => mod.erasedType
     // A pattern receiver is its singleton. The host supplies the dynamic global receiver.
-    case Value.This(_: PatternSymbol | _: TopLevelSymbol) => S(ErasedType.Unknown(N))
+    // * Neither is a resource.
+    case Value.This(_: PatternSymbol | _: TopLevelSymbol) => S(ErasedType.Unknown(S(false)))
     case Value.Lit(lit) => S(ErasedType.ofLiteral(lit))
     // * WORKAROUND (see `semantics.BuiltinOperatorResults`): dynamic arithmetic signatures do not
     // * express operand-dependent results, which resolution approximates from their representations.
