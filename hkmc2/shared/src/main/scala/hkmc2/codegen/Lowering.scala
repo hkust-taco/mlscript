@@ -87,7 +87,7 @@ object Lowering:
   
 import Lowering.*
 
-class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasure):
+class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using erasure: Erasure):
   
   val newResolution: Bool = config.language.useNewResolution
   val strictResolution: Bool = config.language.strictResolution
@@ -2051,35 +2051,14 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case Value.SimpleRef(_: BuiltinSymbol) => true
     // Lowering assigns each of its temporaries before the code that reads it, and nothing assigns them again.
     case Value.SimpleRef(_: TempSymbol) => true
-    case Value.SimpleRef(sym: VarSymbol) => summon[Erasure].isStableLocal(sym)
-    case Value.MemberRef(_, disamb) => isStableMember(disamb)
-    case sel: Select => isStable(sel.qual) && sel.symbol.exists(isStableMember)
+    case Value.SimpleRef(sym: VarSymbol) => erasure.isStableLocal(sym)
+    case Value.MemberRef(_, disamb) => erasure.isStableMember(disamb)
+    case sel: Select => isStable(sel.qual) && sel.symbol.exists(erasure.isStableMember)
     case sel: SuperSelect =>
-      isStable(sel.qual) && isStable(sel.base) && isStable(sel.key) && isStableMember(sel.symbol)
+      isStable(sel.qual) && isStable(sel.base) && isStable(sel.key) && erasure.isStableMember(sel.symbol)
     // An array or an object reached by a computed key can be mutated.
     case _: DynSelect => false
     case CastPath(value, _, _) => isStable(value)
-  
-  /** Whether a reference to `sym`, or its selection from a stable prefix, always yields the same value.
-    * Classes, modules, objects, patterns, functions with parameter lists, and immutable values do.
-    *
-    * An assignment can still reach an immutable value: `@unsafe set` skips the check, and so does a write
-    * through a receiver that also has a mutable candidate for the field (see `assignNamedField`). Such an
-    * assignment initializes the value, and reading the value before its last assignment is undefined behavior,
-    * like reading a variable before its initialization.
-    *
-    * `let` bindings and `mut val`s can be reassigned, a getter runs on each access, foreign code can modify the
-    * fields of foreign (`declare`d) definitions, and a read-only record field can alias a mutable one.
-    */
-  private def isStableMember(sym: DefinitionSymbol[?]): Bool = sym match
-    case _: (ClassLikeSymbol | PatternSymbol) => true
-    case sym: TermSymbol => sym.k match
-      case syntax.ImmutVal => sym.defn.forall(!Inheritance.isExternal(_))
-      case syntax.Ins | syntax.ParamBind => true
-      // Functions that lowering generates have no source definition, and they all take parameters.
-      case syntax.Fun => sym.defn.forall(_.physicalParams.nonEmpty)
-      case _ => false
-    case _: TypeAliasSymbol => false
   
   /** Makes the lowered result `r` available to `k` as a stable path (see [[isStable]]). A path whose value can
     * change is read into a temporary here, which is where the source program evaluates it: the path that `k`

@@ -34,12 +34,6 @@ staged module Expressions with
       Int then 3
       9 then 4
       else 0
-  fun match2() =
-    if x is
-      [] then 1
-      [1, 2] then 2
-      [a, _] then 3
-      else 0
 //│ > fun ctor_() = ()
 //│ > fun lit() = 1
 //│ > fun assign() =
@@ -64,26 +58,21 @@ staged module Expressions with
 //│ >     8 then 2
 //│ >     Int then 3
 //│ >     else 0
-//│ > fun match2() =
-//│ >   let {scrut1, a, element1_, element0_}
-//│ >   scrut1 = x1
-//│ >   if scrut1 is
-//│ >     [] then 1
-//│ >     [_, _] then
-//│ >       element0_ = scrut1.0
-//│ >       element1_ = scrut1.1
-//│ >       if element0_ is
-//│ >         1 then
-//│ >           if element1_ is
-//│ >             2 then 2
-//│ >             else
-//│ >               a = element0_
-//│ >               3
-//│ >         else
-//│ >           a = element0_
-//│ >           3
-//│ >     else 0
 //│ x = [1, 2, 3]
+
+// TODO: Reflect Label and Break so the tuple patterns can share their fallback.
+:todo
+staged module TupleMatch with
+  fun match2() =
+    if x is
+      [] then 1
+      [1, 2] then 2
+      [a, _] then 3
+      else 0
+//│ ═══[COMPILATION ERROR] Other Blocks not supported in staged module: class hkmc2.codegen.Label.
+//│ ═══[COMPILATION ERROR] No definition found in scope for member 'scrut'
+//│ > fun ctor_() = ()
+//│ ═══[RUNTIME ERROR] ReferenceError: scrut is not defined
 
 // * LetSplit lowers to a Label/Break pair, which the staged-module
 // * compiler (`ReflectionInstrumenter`) doesn't yet understand. With

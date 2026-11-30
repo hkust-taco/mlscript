@@ -73,7 +73,9 @@ enum Split extends AutoLocated with ProductWithTail:
     case Split.Let(_, term, tail) => term.size + tail.size + 1
     case Split.Else(term) => term.size
     case Split.End => 0
-    case Split.LetSplit(_, tail) => tail.size
+    // Inlining a join declaration copies its body. Counting only the tail can make
+    // a growing chain of joins look small enough to duplicate at every other branch.
+    case Split.LetSplit(sym, tail) => sym.body.size + tail.size + 1
     case Split.UseSplit(_) => 0
   
   final override def children: Vector[Located] = this match
@@ -179,7 +181,7 @@ object Split:
   /** Desugar a `SimpleSplit` into a `Split`. */
   def from(rootSplit: SS)(using codegen.Erasure)(using tl: TL)(using Ctx, Raise, State, Config): Split =
     val compiler = new SplitCompiler()
-    // Each key names one evaluated value. Its patterns share field extractions, including
+    // Each key names one evaluated value. Its patterns share stable field extractions, including
     // those reached through separate reads of a local proven stable throughout the unit.
     val scrutCache = MutMap.empty[LocalVarSymbol, Scrut]
     def scrutinee(sym: LocalVarSymbol): Scrut = scrutCache.getOrElseUpdate(sym, SymbolScrut(sym))

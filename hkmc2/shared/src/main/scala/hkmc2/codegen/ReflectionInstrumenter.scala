@@ -359,6 +359,7 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
     case Define(_: FunDefn, _) =>
       raise(ErrorReport(msg"Nested function definitions are not supported in staged modules. Try enabling :ftc." -> N :: Nil))
       End()
+    // TODO: Represent Label and Break in staged blocks, including shared pattern-match fallbacks.
     case _: Label | _: Break =>
       raise(ErrorReport(msg"Other Blocks not supported in staged module: ${b.getClass.toString()}." -> N :: Nil))
       End()

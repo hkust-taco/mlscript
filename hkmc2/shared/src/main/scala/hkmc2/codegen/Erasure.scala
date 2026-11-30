@@ -48,6 +48,27 @@ final class Erasure(root: Statement, report: Raise, sharedLocals: Set[LocalVarSy
   /** Whether successive reads of the local return its initialized value throughout this unit. */
   def isStableLocal(sym: VarSymbol): Bool = !sym.mut || !unstableLocals(sym)
 
+  /** Whether a reference to `sym`, or its selection from a stable prefix, always yields the same value.
+    * Classes, modules, objects, patterns, functions with parameter lists, and immutable values do.
+    *
+    * An assignment can still reach an immutable value: `@unsafe set` skips the check, and so does a write
+    * through a receiver that also has a mutable candidate for the field. Such an
+    * assignment initializes the value, and reading the value before its last assignment is undefined behavior,
+    * like reading a variable before its initialization.
+    *
+    * `let` bindings and `mut val`s can be reassigned, a getter runs on each access, foreign code can modify the
+    * fields of foreign (`declare`d) definitions, and a read-only record field can alias a mutable one.
+    */
+  def isStableMember(sym: DefinitionSymbol[?]): Bool = sym match
+    case _: (ClassLikeSymbol | PatternSymbol) => true
+    case sym: TermSymbol => sym.k match
+      case syntax.ImmutVal => sym.defn.forall(!Inheritance.isExternal(_))
+      case syntax.Ins | syntax.ParamBind => true
+      // Functions that lowering generates have no source definition, and they all take parameters.
+      case syntax.Fun => sym.defn.forall(_.physicalParams.nonEmpty)
+      case _ => false
+    case _: TypeAliasSymbol => false
+
   /** Checks that lowering uses the same source root whose signatures this instance initialized. */
   def requireCompleted(statement: Statement): Unit =
     assert(root is statement, "Lowering requires completed erasure of this program")

@@ -6,7 +6,7 @@ import hkmc2.utils.*, shorthands.*
 import Message.MessageContext
 import ucs.{TermSynthesizer, FlatPattern, error, warn, safeRef}, ucs.extractors.*
 import syntax.{Fun, Keyword, Tree}, Tree.{Ident, StrLit}, Keyword.{`as`, `=>`}
-import collection.mutable.{Buffer, HashMap}, collection.immutable.SeqMap
+import collection.mutable.HashMap, collection.immutable.SeqMap
 import codegen.{ErasedType, PrimitiveType}
 import Elaborator.{Ctx, State, ctx}, utils.TL
 import semantics.Pattern as SP // "SP" is short for "semantic patterns"
@@ -14,43 +14,25 @@ import Term.SimpleRef
 import ups.Compiler.ResultMode
 
 object SplitCompiler:
-  /** A class that can generate `SimpleRef` to the scrutinee. It also comes with a few
-   *  mutable maps to reuse sub-scrutinees. Memoization of sub-scrutinees help
-   *  the normalization to merge let bindings from different branches.
-   */
+  /** A captured pattern input. Reads of an immutable nominal field on this value can share
+    * a binding across pattern occurrences, including tests of that field's own sub-patterns.
+    */
   sealed abstract class Scrut:
-    private val subScrutinees: HashMap[ClassSymbol | PatternSymbol, Buffer[SymbolScrut]] = HashMap.empty
-    private val fields: HashMap[Ident, SymbolScrut] = HashMap.empty
-    private val tupleLead: HashMap[Int, SymbolScrut] = HashMap.empty
-    private val tupleLast: HashMap[Int, SymbolScrut] = HashMap.empty
+    private lazy val stableFields = HashMap.empty[TermSymbol, SymbolScrut]
     
     def apply()(using State): SimpleRef
 
-    /** The temporary holding the `i`-th value that a pattern of `cs` extracts from this scrutinee.
-      * For a class, that value is read from the `i`-th destructured field (see `Normalization.lowerSplit`),
-      * so the temporary takes that field's representation. An untyped temporary would have the unknown
-      * representation: it could not store an unboxed field, and binding its value to a pattern variable
-      * would need a cast back to the field's representation.
+    /** The value of a positional field for this match. Its temporary takes the field's runtime
+      * representation so that an unboxed payload can be tested and bound without conversion.
       */
-    def getSubScrutinee(cs: ClassSymbol | PatternSymbol)(i: Int)(using State): SymbolScrut =
-      val scrutinees = subScrutinees.getOrElseUpdate(cs, Buffer.empty)
-      while scrutinees.size <= i do
-        val index = scrutinees.size
-        val representation = cs match
-          case cls: ClassSymbol =>
-            val fields = cls.destructuredFields.getOrElse:
-              lastWords(s"Positional sub-pattern of class ${cls.nme} without a primary parameter list")
-            fields(index).erasedType
-          // The values that a pattern definition extracts come from its untyped `unapply` result.
-          case _: PatternSymbol => N
-        scrutinees += TempSymbol(N, initErasedType = representation, s"arg$$${cs.nme}$$$index$$").toScrut
-      scrutinees(i)
-    def getTupleLeadSubScrutinee(index: Int)(using State): SymbolScrut =
-      tupleLead.getOrElseUpdate(index, TempSymbol(N, initErasedType = N, s"element$index$$").toScrut)
-    def getTupleLastSubScrutinee(index: Int)(using State): SymbolScrut =
-      tupleLast.getOrElseUpdate(index, TempSymbol(N, initErasedType = N, s"lastElement$index$$").toScrut)
-    def getFieldScrutinee(fieldName: Ident)(using State): SymbolScrut =
-      fields.getOrElseUpdate(fieldName, TempSymbol(N, initErasedType = N, s"field_${fieldName.name}$$").toScrut)
+    def fieldScrutinee(field: TermSymbol, name: Str)(using State, codegen.Erasure): SymbolScrut =
+      def fresh = TempSymbol(N, initErasedType = field.erasedType, name).toScrut
+      if summon[codegen.Erasure].isStableMember(field) then stableFields.getOrElseUpdate(field, fresh)
+      else fresh
+
+  /** Allocate a binding for one extractor output, structural field read, or array element. */
+  private def freshScrutinee(name: Str)(using State): SymbolScrut =
+    TempSymbol(N, initErasedType = N, name).toScrut
   
   class SymbolScrut(val symbol: LocalVarSymbol) extends Scrut:
     def apply()(using State): SimpleRef = SimpleRef(symbol)(N)
@@ -404,14 +386,15 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           false
         case N => true
     if successful then (makeConsequent, alternative) =>
-      val argumentInfos = allArguments.iterator.zipWithIndex.map:
-        case (argument, index) =>
-          val subScrutinee = scrutinee.getSubScrutinee(classSymbol)(index)
+      // Arity checking permits a short argument list for error recovery. Only its prefix needs bindings.
+      val fields = classSymbol.destructuredFields.getOrElse(Nil)
+      val argumentInfos = allArguments.iterator.zip(fields.iterator).zipWithIndex.map:
+        case ((argument, field), index) =>
+          val subScrutinee = scrutinee.fieldScrutinee(field, s"arg$$${classSymbol.nme}$$${index}$$")
           (argument, subScrutinee, preservesOriginalScrutinee(argument))
       .toList
-      val destructuringArguments = arguments.map(_.iterator.zipWithIndex.map:
-        case (argument, index) => (scrutinee.getSubScrutinee(classSymbol)(index).symbol, argument.toLoc)
-      .toList)
+      val destructuringArguments = arguments.map(_ => argumentInfos.map:
+        (argument, subScrutinee, _) => subScrutinee.symbol -> argument.toLoc)
       def buildConsequent(
           infos: Ls[(SP, SymbolScrut, Bool)],
           rebuiltArguments: Ls[Scrut],
@@ -580,7 +563,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       val (extractionArguments, makeConsequentForSubPatterns) =
         val z = (N: Opt[Ls[(LocalVarSymbol, Opt[Loc])]], makeConsequent)
         extractionMatches.fold(z):
-          _.folded(makeConsequent)(scrutinee.getSubScrutinee(patternSymbol)).mapFirst(S(_))
+          _.folded(makeConsequent)(index => freshScrutinee(s"arg$$${patternSymbol.nme}$$${index}$$")).mapFirst(S(_))
       // First, we need to prepare the objects that performs the naive matching
       // of pattern arguments which will be passed to the pattern.
       val patternBindings = patternArguments.makePatternBindings
@@ -773,13 +756,13 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case Tuple(elements, N) => (makeConsequent, alternative) =>
         // Fixed-length tuple patterns are similar to constructor patterns.
         val (subScrutinees, makeChainedConsequent) =
-          elements.folded(makeConsequent)(scrutinee.getTupleLeadSubScrutinee)
+          elements.folded(makeConsequent)(index => freshScrutinee(s"element$index$$"))
         val consequent = makeChainedConsequent(scrutinee, SeqMap.empty)
         makeTupleBranch(scrutinee(), subScrutinees.map(_._1), consequent, alternative)
       case Tuple(leading, S((_, spread, trailing))) => (makeConsequent, alternative) =>
         val trailingSize = trailing.size
         val (trailSubScrutinees, makeConsequent0) = trailing.folded(makeConsequent):
-          index => scrutinee.getTupleLastSubScrutinee(trailingSize - index)
+          index => freshScrutinee(s"lastElement${trailingSize - index}$$")
         // Tuple.slice delegates to the matched collection's slice method, which can return another collection.
         val spreadSubScrutinee = TempSymbol(N, initErasedType = N, "middleElements")
         val makeConsequent1: MakeConsequent = (outerOutput, outerBindings) =>
@@ -789,7 +772,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
               outerBindings ++ spreadBindings),
             Split.End)
         val (leadingSubScrutinees, makeConsequent2) = leading.folded(makeConsequent1):
-          index => scrutinee.getTupleLeadSubScrutinee(index)
+          index => freshScrutinee(s"element$index$$")
         makeTupleBranch(
           scrutinee(),
           leadingSubScrutinees.map(_._1),
@@ -801,16 +784,17 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         // This case is similar to the `Constructor` case.
         val z = (Nil: Ls[(Ident, LocalVarSymbol)], makeConsequent)
         // TODO: Deduplicate the code with the `Constructor` case.
-        val (entries, makeChainedConsequent) = fields.iterator.zipWithIndex.foldRight(z):
-          case (((key, pattern), index), (fields, makeInnerSplit)) =>
-            val subScrutinee = scrutinee.getFieldScrutinee(key)
+        val (entries, makeChainedConsequent) = fields.foldRight(z):
+          case ((key, pattern), (fields, makeInnerSplit)) =>
+            val subScrutinee = freshScrutinee(s"field_${key.name}$$")
             val makeThisSplit: MakeConsequent = (outerOutput, outerBindings) =>
               makeMatchSplit(subScrutinee, pattern, false)(
                 (fieldOutput, fieldBindings) => makeInnerSplit(
                   fieldOutput, // TODO: Combine `outerOutput` and `fieldOutput`
                   outerBindings ++ fieldBindings),
-                alternative) // We fill in the alternative here. This is
-                             // different from the `Constructor` case.
+                // A failed field pattern falls through to the record's alternative. Embedding the
+                // alternative here too would double the split at each successive record pattern.
+                Split.End)
             ((key, subScrutinee.symbol) :: fields, makeThisSplit)
         // END TODO
         val consequent = makeChainedConsequent(scrutinee, SeqMap.empty)
@@ -913,7 +897,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       val remainingSymbol = TempSymbol(N, initErasedType = N, "remaining").toScrut
       val (extractionArguments, makeConsequentForArguments) =
         extractionMatches.fold((N, makeConsequent)):
-          _.folded(makeConsequent)(scrutinee.getSubScrutinee(patternSymbol)).mapFirst(S(_))
+          _.folded(makeConsequent)(index => freshScrutinee(s"arg$$${patternSymbol.nme}$$${index}$$")).mapFirst(S(_))
       val consequent = makeConsequentForArguments(outputSymbol, remainingSymbol, SeqMap.empty)
       val patternBindings = patternArguments.makePatternBindings
       val unapplyCall =

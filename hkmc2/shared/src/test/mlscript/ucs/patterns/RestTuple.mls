@@ -14,6 +14,8 @@ fun nonsense(xs) = if xs is
 //│     tmp = xs.length;
 //│     tmp1 = tmp - 0;
 //│     return runtime.safeCall(xs.slice(0, tmp1))
+//│   } else if (runtime.Tuple.isArrayLike(xs) && xs.length === 0) {
+//│     return "empty"
 //│   }
 //│   throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ };
@@ -82,6 +84,9 @@ fun nested_tuple_patterns(xs) = if xs is
 //│       tmp6 = element0$ + element0$1;
 //│       tmp7 = tmp6 + element1$;
 //│       return tmp7 + lastElement1$
+//│     }
+//│     if (runtime.Tuple.isArrayLike(xs) && xs.length === 0) {
+//│       return 0
 //│     }
 //│     throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│   } else if (runtime.Tuple.isArrayLike(xs) && xs.length === 0) {
