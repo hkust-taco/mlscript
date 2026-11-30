@@ -84,9 +84,16 @@ rsc curried(1)(2)
 
 :e
 fun unknownCallee(h, a) = rsc h(a)
-//│ ╔══[COMPILATION ERROR] The parameter lists of this call's callee are not known, so its resource modifier has no effect.
+//│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	fun unknownCallee(h, a) = rsc h(a)
-//│ ╙──      	                              ^^^^
+//│ ║        	                              ^^^^
+//│ ╟── Value of unknown shape cannot be called like a function.
+//│ ╟── Parameter 'h' admits values of unknown shape.
+//│ ║  l.+1: 	fun unknownCallee(h, a) = rsc h(a)
+//│ ║        	                  ^
+//│ ╟── 'unknownCallee' is exposed by this compilation unit.
+//│ ║  l.+1: 	fun unknownCallee(h, a) = rsc h(a)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^
 
 :e
 rsc g(y => y)(1)

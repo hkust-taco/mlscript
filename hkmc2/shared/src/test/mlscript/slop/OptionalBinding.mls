@@ -1,5 +1,5 @@
 :.
-open annotations
+open annotations.{ * }
 
 // Missing optional arguments bind null. Unsafe calls below remain regression probes;
 // their observed outputs do not define semantics for unsafe.undefined.
@@ -92,24 +92,24 @@ let missing = new Box(...makeArgs(false))
 let supplied = new Box(...makeArgs(true))
 [missing.value is null, supplied.value is null, count]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let scrut: ?, scrut1: ?, tmp: ?, constructorArgs: Array⁰, constructorArg: Int⁰, constructorArg1: ?, tmp1: ?, constructorArgs1: Array⁰, constructorArg2: Int⁰, constructorArg3: ?, tmp2: Bool⁰, tmp3: Bool⁰;
-//│ define makeArgs⁰ as fun makeArgs¹(present: ?): ? {
-//│   let tmp4: Unknown;
+//│ let scrut: rsc? Unknown, scrut1: rsc? Unknown, tmp: Array⁰, constructorArgs: Array⁰, constructorArg: Int⁰, constructorArg1: rsc? Unknown, tmp1: Array⁰, constructorArgs1: Array⁰, constructorArg2: Int⁰, constructorArg3: rsc? Unknown, tmp2: Bool⁰, tmp3: Bool⁰;
+//│ define makeArgs⁰ as fun makeArgs¹(present: rsc? Unknown): Array⁰ {
+//│   let tmp4: Int⁰;
 //│   set tmp4 = +⁰(count⁰, 1);
 //│   set count⁰ = tmp4;
 //│   match present
 //│     true =>
-//│       return [1, runtime⁰.Unit⁰]
+//│       return [1, ()]
 //│     else
 //│       return [1]
 //│   end
 //│ };
 //│ define Box⁰ as class Box² {
 //│   val required⁰: Int⁰;
-//│   val value⁰: ?;
-//│   constructor Box¹(required: Int⁰, value?: ?) {
+//│   val value⁰: rsc? Unknown;
+//│   constructor Box¹(required: Int⁰, value?: rsc? Unknown) {
 //│     define required⁰ as val required¹: Int⁰ = required;
-//│     define value⁰ as val value¹: ? = value;
+//│     define value⁰ as val value¹: rsc? Unknown = value;
 //│     end
 //│   }
 //│ };
@@ -166,8 +166,16 @@ data class Data(value?)
 private fun read(d: Data) = d.value is null
 [read(Data()), read(Data(unsafe.undefined)), read(Data(()))]
 //│ deforest > >>> fusing >>>
+//│ deforest > Data⁰(null) ->
+//│ deforest > 	select: value
+//│ deforest > Data⁰(undefined) ->
+//│ deforest > 	select: value
+//│ deforest > Data⁰(optionalArg⁰) ->
+//│ deforest > 	select: value
+//│ deforest > () ->
+//│ deforest > 	match: scrut⁰
 //│ deforest > <<< fusing <<<
-//│ = [true, true, false]
+//│ = [true, false, false]
 
 // Defined values behave consistently across calls, inlining, spreads, and tail-call jumps.
 :expect [true, true, false, false, false, true, true, true, true]
@@ -226,7 +234,7 @@ fun argument(): Int =
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let tmp: Int⁰, optionalArg: Int⁰, tmp1: Box²;
 //│ define argument⁰ as fun argument¹(): Int⁰ {
-//│   let tmp2: Unknown;
+//│   let tmp2: Int⁰;
 //│   set tmp2 = +⁰(evaluated⁰, 1);
 //│   set evaluated⁰ = tmp2;
 //│   return 23

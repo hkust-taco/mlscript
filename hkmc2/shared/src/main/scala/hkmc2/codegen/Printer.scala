@@ -32,7 +32,8 @@ class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
   
   /** A module may share its name with a class or type alias (`asTpe` resolves it last), so qualify it. */
   def printTpe(tpeSym: TypeSymbol)(using Scope): Document =
-    if tpeSym.asMod.isDefined then doc"module ${print(tpeSym)}" else print(tpeSym)
+    if tpeSym is summon[Ctx].builtins.Unit then doc"()"
+    else if tpeSym.asMod.isDefined then doc"module ${print(tpeSym)}" else print(tpeSym)
 
   def print(cet: CanonicalErasedValueType)(using Scope): Document = cet match
     case ErasedType.Unknown(rsc) => doc"${ErasedType.rscPrefix(rsc)}Unknown"
@@ -217,6 +218,7 @@ class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
   
   def print(value: Value)(using Scope): Document = value match
     case Value.SimpleRef(l) => print(l)
+    case Value.MemberRef(_, Elaborator.ctx.builtins.Unit) => doc"()"
     case Value.MemberRef(bms, disamb) => showRefSymbol(bms.nme, S(disamb))
     case Value.This(sym: TopLevelSymbol) => showRefSymbol(sym.nme, S(sym))
     case Value.This(sym) => doc"${print(sym)}.this"
@@ -268,7 +270,9 @@ class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
   
   def print(imports: Ls[ImportSymbol -> Str])(using Scope): Document =
     imports.map: (local, path) =>
-        val docLocal = scope.allocateName(local)
+        // Source imports retain their definition's identity, including aliases and repeated worksheet imports,
+        // so `scope.allocateName` could crash, here.
+        val docLocal = scope.allocateOrGetName(local)
         doc"""import "..." as ${docLocal}; # """
       .mkDocument()
   

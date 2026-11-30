@@ -17,22 +17,31 @@ data class (::) Cons(h, t)
 let lsit = [2, 1] in
   let useless = if lsit is [a, b] then 0
 //│ deforest > >>> fusing >>>
+//│ deforest > [2, 1] ->
+//│ deforest > 	match: lsit⁰
+//│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(lsit⁰, 0)
+//│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(lsit⁰, 1)
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let lsit, useless, a, b, element1$, element0$, tmp;
-//│ set lsit = [2, 1];
-//│ match lsit
-//│   Array(2) =>
-//│     set element0$ = runtime⁰.Tuple⁰.get⁰((lsit as! Unknown), 0);
-//│     set element1$ = runtime⁰.Tuple⁰.get⁰((lsit as! Unknown), 1);
-//│     set b = element1$;
-//│     set a = element0$;
-//│     set tmp = 0;
-//│     set useless = tmp;
-//│     return runtime⁰.Unit⁰
-//│   else
-//│     throw new globalThis⁰.Error⁰("match error")
-//│ end
+//│ let useless, a, b, element1$, element0$, tmp, $lsit_tup2, $lsit_rest, lsit, tup2_0, tup2_1;
+//│ @affine(1) @private
+//│ define $lsit_tup2 as fun $lsit_tup2⁰(tup2_01, tup2_11)() {
+//│   set element0$ = tup2_01;
+//│   set element1$ = tup2_11;
+//│   set b = (element1$ as! Int⁰);
+//│   set a = (element0$ as! Int⁰);
+//│   set tmp = 0;
+//│   set useless = tmp;
+//│   return ()
+//│ };
+//│ @private
+//│ define $lsit_rest as fun $lsit_rest⁰() {
+//│   return null
+//│ };
+//│ set tup2_0 = 2;
+//│ set tup2_1 = 1;
+//│ set lsit = $lsit_tup2⁰(tup2_0, tup2_1);
+//│ return lsit()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :expect O
@@ -63,7 +72,7 @@ f(p())
 //│ deforest > 	fields: arg$X$0$⁰.b⁰
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp, f$x_X, f$x_rest, f$arg$X$0$_Y, f$arg$X$0$_rest, p$p, f$f;
+//│ let f$x_X, f$x_rest, f$arg$X$0$_Y, f$arg$X$0$_rest, p$p, tmp, f$f;
 //│ @private
 //│ define p$p as fun p$p⁰() {
 //│   let tmp1, Y_b, X_a;
@@ -74,7 +83,7 @@ f(p())
 //│ };
 //│ @private
 //│ define f$f as fun f$f⁰(x) {
-//│   let y, arg$X$0$, arg$Y$0$;
+//│   let y, arg$Y$0$, arg$X$0$;
 //│   return x(arg$X$0$, arg$Y$0$, y)
 //│ };
 //│ @affine(1) @private
@@ -166,9 +175,6 @@ fun c(x, d) = if x is
   X(a) then c(X(a), d)
 () => c(X(3), 2)
 //│ deforest > >>> fusing >>>
-//│ deforest > X⁰(a²) ->
-//│ deforest > 	match: x⁴
-//│ deforest > 	fields: x⁴.a⁰
 //│ deforest > X⁰(3) ->
 //│ deforest > 	match: x⁴
 //│ deforest > 	fields: x⁴.a⁰
@@ -176,6 +182,9 @@ fun c(x, d) = if x is
 //│ deforest > 	match: x⁴
 //│ deforest > 	fields: x⁴.a⁰
 //│ deforest > X⁰(3) ->
+//│ deforest > 	match: x⁴
+//│ deforest > 	fields: x⁴.a⁰
+//│ deforest > X⁰(a²) ->
 //│ deforest > 	match: x⁴
 //│ deforest > 	fields: x⁴.a⁰
 //│ deforest > <<< fusing <<<
@@ -201,20 +210,29 @@ p(c())
 if [1, 2] is
   [a, b] then a + b
 //│ deforest > >>> fusing >>>
+//│ deforest > [1, 2] ->
+//│ deforest > 	match: scrut⁰
+//│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(scrut⁰, 0)
+//│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(scrut⁰, 1)
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let scrut, a, b, element1$, element0$;
-//│ set scrut = [1, 2];
-//│ match scrut
-//│   Array(2) =>
-//│     set element0$ = runtime⁰.Tuple⁰.get⁰((scrut as! Unknown), 0);
-//│     set element1$ = runtime⁰.Tuple⁰.get⁰((scrut as! Unknown), 1);
-//│     set b = element1$;
-//│     set a = element0$;
-//│     return +⁰(a, b)
-//│   else
-//│     throw new globalThis⁰.Error⁰("match error")
-//│ end
+//│ let a, b, element1$, element0$, $scrut_tup2, $scrut_rest, scrut, tup2_0, tup2_1;
+//│ @affine(1) @private
+//│ define $scrut_tup2 as fun $scrut_tup2⁰(tup2_01, tup2_11)() {
+//│   set element0$ = tup2_01;
+//│   set element1$ = tup2_11;
+//│   set b = (element1$ as! Int⁰);
+//│   set a = (element0$ as! Int⁰);
+//│   return +⁰(a, b)
+//│ };
+//│ @private
+//│ define $scrut_rest as fun $scrut_rest⁰() {
+//│   return null
+//│ };
+//│ set tup2_0 = 1;
+//│ set tup2_1 = 2;
+//│ set scrut = $scrut_tup2⁰(tup2_0, tup2_1);
+//│ return scrut()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 3
 
@@ -279,10 +297,10 @@ fun f(x) = if x is
   A(x) then 2
 f(A(2)) + f(A(3))
 //│ deforest > >>> fusing >>>
-//│ deforest > A⁰(3) ->
+//│ deforest > A⁰(2) ->
 //│ deforest > 	match: x⁹
 //│ deforest > 	fields: x⁹.x⁷
-//│ deforest > A⁰(2) ->
+//│ deforest > A⁰(3) ->
 //│ deforest > 	match: x⁹
 //│ deforest > 	fields: x⁹.x⁷
 //│ deforest > <<< fusing <<<
@@ -297,17 +315,17 @@ if localFuse(3) is
 localFuse(4)
 //│ deforest > >>> fusing >>>
 //│ deforest > A⁰(x¹⁰) ->
-//│ deforest > 	match: scrut⁰
-//│ deforest > 	fields: scrut⁰.x⁷
-//│ deforest > A⁰(x¹⁰) ->
-//│ deforest > 	match: scrut⁰
-//│ deforest > 	fields: scrut⁰.x⁷
-//│ deforest > A⁰(x¹⁰) ->
-//│ deforest > 	match: scrut⁰
-//│ deforest > 	fields: scrut⁰.x⁷
-//│ deforest > B⁰(y⁰) ->
 //│ deforest > 	match: scrut¹
-//│ deforest > 	fields: scrut¹.x¹¹
+//│ deforest > 	fields: scrut¹.x⁷
+//│ deforest > A⁰(x¹⁰) ->
+//│ deforest > 	match: scrut¹
+//│ deforest > 	fields: scrut¹.x⁷
+//│ deforest > A⁰(x¹⁰) ->
+//│ deforest > 	match: scrut¹
+//│ deforest > 	fields: scrut¹.x⁷
+//│ deforest > B⁰(y⁰) ->
+//│ deforest > 	match: scrut²
+//│ deforest > 	fields: scrut².x¹¹
 //│ deforest > <<< fusing <<<
 //│ = B(4)
 
@@ -333,7 +351,7 @@ let f() = x
 f()
 //│ deforest > >>> fusing >>>
 //│ deforest > A⁰(0) ->
-//│ deforest > 	match: scrut²
+//│ deforest > 	match: scrut³
 //│ deforest > <<< fusing <<<
 //│ = 1
 //│ f = fun f
@@ -384,8 +402,8 @@ fun k(n) =
     A(a) then a + v
 //│ deforest > >>> fusing >>>
 //│ deforest > A⁰(1) ->
-//│ deforest > 	match: scrut³
-//│ deforest > 	fields: scrut³.x⁷
+//│ deforest > 	match: scrut⁴
+//│ deforest > 	fields: scrut⁴.x⁷
 //│ deforest > <<< fusing <<<
 
 :noInline
@@ -405,10 +423,10 @@ fun test() =
 test()
 //│ deforest > >>> fusing >>>
 //│ deforest > Global⁰(1) ->
-//│ deforest > 	match: scrut⁴
-//│ deforest > 	fields: scrut⁴.x¹³
+//│ deforest > 	match: scrut⁵
+//│ deforest > 	fields: scrut⁵.x¹³
 //│ deforest > Global⁰(1) ->
-//│ deforest > 	match: scrut⁴
-//│ deforest > 	fields: scrut⁴.x¹³
+//│ deforest > 	match: scrut⁵
+//│ deforest > 	fields: scrut⁵.x¹³
 //│ deforest > <<< fusing <<<
 //│ = Local(2)

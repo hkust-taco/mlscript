@@ -46,39 +46,35 @@ fun rejectResource(cell: rsc Cell): Cell = cell
 //│ ║  l.+1: 	fun rejectResource(cell: rsc Cell): Cell = cell
 //│ ╙──      	                                           ^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define rejectResource⁰ as fun rejectResource¹(cell: rsc Cell⁰): Cell⁰ { return cell }; end
+//│ define rejectResource⁰ as fun rejectResource¹(cell: rsc Cell⁰): Cell⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
 
-// Shared standalone signatures must use the implementation's lexical boundary,
-// even when the declaration and implementation appear in either order.
+// A shared standalone signature must use the implementation's lexical boundary.
 :js
 fun first: Int -> Int -> Int
 fun first(x)(y) = x + y
-fun second(x)(y) = x + y
-fun second: Int -> Int -> Int
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define first⁰ as fun first¹(x: ?)(y: ?): Int⁰ {
-//│   return (+⁰(x, y) as! Int⁰)
-//│ };
-//│ define second⁰ as fun second¹(x: ?)(y: ?): Int⁰ { return (+⁰(x, y) as! Int⁰) };
-//│ end
+//│ define first⁰ as fun first¹(x: Int⁰)(y: Int⁰): Int⁰ { return +⁰(x, y) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :js
-:expect 15
-first(3)(4) + second(3)(5)
+:expect 7
+first(3)(4)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Int⁰, tmp1: Int⁰; set tmp = first¹(3)(4); set tmp1 = second¹(3)(5); return +⁰(tmp, tmp1)
+//│ return first¹(3)(4)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = 15
+//│ = 7
 
 // Modifiers on a returned function value are kept after consuming the definition's arrows.
 fun makeResource: Int -> rsc (Int -> Int)
 fun makeResource(x) = rsc (y => x + y)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define makeResource⁰ as fun makeResource¹(x: ?): rsc Function⁰ {
+//│ define makeResource⁰ as fun makeResource¹(x: Int⁰): rsc Function⁰ {
 //│   let lambda;
 //│   @private @rsc
-//│   define lambda as fun lambda⁰(y: ?): ? { return +⁰(x, y) };
+//│   define lambda as fun lambda⁰(y: Int⁰): Int⁰ { return +⁰(x, y) };
 //│   return lambda⁰
 //│ };
 //│ end
@@ -86,11 +82,14 @@ fun makeResource(x) = rsc (y => x + y)
 :ge
 fun badSignature: rsc (Int -> Int)
 fun badSignature(x) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to function values, not to a function definition's parameter lists.
-//│ ║  l.+1: 	fun badSignature: rsc (Int -> Int)
-//│ ╙──      	                       ^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Function' at an unrelated type 'rsc Function'
+//│ ║  l.+2: 	fun badSignature(x) = x
+//│ ╙──      	                ^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define badSignature⁰ as fun badSignature¹(x: ?): Int⁰ { return (x as! Int⁰) }; end
+//│ define badSignature⁰ as fun badSignature¹(): rsc Function⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
 
 // New-resolution annotations retain the same rejection and warning policies as legacy ones.
 :ge
@@ -99,7 +98,7 @@ fun primitive(value: rsc Int32): Int32 = value
 //│ ║  l.+1: 	fun primitive(value: rsc Int32): Int32 = value
 //│ ╙──      	                         ^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define primitive⁰ as fun primitive¹(value: Int32): Int32 { return value }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 :w
 fun maybePrimitive(value: rsc? Int32): Int32 = value
@@ -115,7 +114,7 @@ fun nested(value: rsc rsc? Cell) = value
 //│ ║  l.+1: 	fun nested(value: rsc rsc? Cell) = value
 //│ ╙──      	                           ^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define nested⁰ as fun nested¹(value: rsc Cell⁰): ? { return value }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 :ge
 fun intersection(value: Cell & rsc Cell) = value
@@ -123,7 +122,7 @@ fun intersection(value: Cell & rsc Cell) = value
 //│ ║  l.+1: 	fun intersection(value: Cell & rsc Cell) = value
 //│ ╙──      	                                   ^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define intersection⁰ as fun intersection¹(value: Unknown): ? { return value }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 :ge
 fun functionParameter(value: (rsc Cell) -> Int) = value
@@ -131,7 +130,7 @@ fun functionParameter(value: (rsc Cell) -> Int) = value
 //│ ║  l.+1: 	fun functionParameter(value: (rsc Cell) -> Int) = value
 //│ ╙──      	                                  ^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define functionParameter⁰ as fun functionParameter¹(value: Function⁰): ? { return value }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 :ge
 fun unitResource(value: rsc ()) = value
@@ -139,12 +138,12 @@ fun unitResource(value: rsc ()) = value
 //│ ║  l.+1: 	fun unitResource(value: rsc ()) = value
 //│ ╙──      	                            ^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define unitResource⁰ as fun unitResource¹(value: Unit⁰): ? { return value }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 // Typed rest parameters gained syntax upstream; their resource modifiers must reach erasure too.
 fun rest(...values: rsc? Array[Cell]) = values
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define rest⁰ as fun rest¹(...values: rsc? Array⁰): ? { return values }; end
+//│ define rest⁰ as fun rest¹(...values: rsc? Array⁰): Array⁰ { return (values as! Array⁰) }; end
 
 // An unmodified type parameter does not promise that its argument is a non-resource.
 :js

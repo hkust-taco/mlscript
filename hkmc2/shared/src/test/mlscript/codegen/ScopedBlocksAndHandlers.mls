@@ -30,12 +30,12 @@ fun f(x) =
 //│     true =>
 //│       match x
 //│         true =>
-//│           return runtime⁰.Unit⁰
+//│           return ()
 //│         else
-//│           return runtime⁰.Unit⁰
+//│           return ()
 //│       end
 //│     else
-//│       return runtime⁰.Unit⁰
+//│       return ()
 //│   end
 //│ };
 //│ end

@@ -93,7 +93,10 @@ fun intoAny(x: rsc C) = m(x)
 //│ ║  l.+1: 	fun intoAny(x: rsc C) = m(x)
 //│ ╙──      	                          ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define intoAny⁰ as fun intoAny¹(x: rsc C²): ? { return m¹(x) }; end
+//│ define intoAny⁰ as fun intoAny¹(x: rsc C²): ? {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
 
 fun intoMaybeAny(x: rsc C) = n2(x)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -164,7 +167,7 @@ fun newIntoPlain() = h(new rsc C())
 //│ define newIntoPlain⁰ as fun newIntoPlain¹(): ? {
 //│   let tmp: rsc C²;
 //│   set tmp = new rsc C²();
-//│   return h¹(tmp)
+//│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
 
@@ -240,10 +243,9 @@ fun rscPartialWasm(a) = rsc curriedWasm(a)
 //│ };
 //│ define rscPartialWasm⁰ as fun rscPartialWasm¹(a: ?): ? { return rsc curriedWasm¹(a) };
 //│ end
-//│ ═══[COMPILATION ERROR] WatBackend::result for Lambda expression not implemented yet
-//│ ╔══[COMPILATION ERROR] WatBuilder::result for a resource Call(...) is not implemented yet
-//│ ║  l.+2: 	fun rscPartialWasm(a) = rsc curriedWasm(a)
-//│ ╙──      	                            ^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] WASM functions require exactly one parameter list
+//│ ║  l.+1: 	fun curriedWasm(x)(y) = y
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
 // An instance's resource modifier is written inside the instantiation. Written outside it,
@@ -311,7 +313,7 @@ fun newRefinedOutside() = rsc (new Q with {})
 //│ ║        	                          ^^^
 //│ ╟── This annotation is not supported on object instantiation terms.
 //│ ║  l.+1: 	fun newRefinedOutside() = rsc (new Q with {})
-//│ ╙──      	                               ^^^^^
+//│ ╙──      	                               ^^^^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define newRefinedOutside⁰ as fun newRefinedOutside¹(): ? {
 //│   let $anon;
@@ -388,7 +390,10 @@ fun q(x: C) = useRsc(x)
 //│ ║  l.+1: 	fun q(x: C) = useRsc(x)
 //│ ╙──      	                     ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define q⁰ as fun q¹(x: C²): ? { return useRsc¹(x) }; end
+//│ define q⁰ as fun q¹(x: C²): ? {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
 
 
 // In expression position the modifier is not a type annotation at all, and is
@@ -446,7 +451,7 @@ fun k(x) = x
 //│ ║  l.+1: 	fun k: rsc (C) -> C
 //│ ╙──      	           ^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define k⁰ as fun k¹(x: ?): C² { return (x as! C²) }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 fun kControl: (C) -> C
 fun kControl(x) = x
@@ -460,7 +465,7 @@ fun kForall(x) = x
 //│ ║  l.+1: 	fun kForall: rsc [A] -> (A) -> A
 //│ ╙──      	                        ^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define kForall⁰ as fun kForall¹(x: ?): ? { return x }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 :e
 fun kMaybe: rsc? (C) -> C
@@ -469,7 +474,7 @@ fun kMaybe(x) = x
 //│ ║  l.+1: 	fun kMaybe: rsc? (C) -> C
 //│ ╙──      	                 ^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define kMaybe⁰ as fun kMaybe¹(x: ?): C² { return (x as! C²) }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 // A `declare`d `fun` writing no parameter lists has no parameter lists of its own: the arrows of its type describe
 // the function value that a reference to it yields, so the modifier applies to that value.
@@ -487,7 +492,7 @@ val kNarrowed: Str = k
 //│ ║  l.+1: 	val kNarrowed: Str = k
 //│ ╙──      	                     ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define kNarrowed⁰ as val kNarrowed¹: Str⁰ = k¹; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 :ge
 val kControlNarrowed: Str = kControl
@@ -495,7 +500,7 @@ val kControlNarrowed: Str = kControl
 //│ ║  l.+1: 	val kControlNarrowed: Str = kControl
 //│ ╙──      	                            ^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define kControlNarrowed⁰ as val kControlNarrowed¹: Str⁰ = kControl¹; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 :ge
 val kForallNarrowed: Str = kForall
@@ -503,7 +508,7 @@ val kForallNarrowed: Str = kForall
 //│ ║  l.+1: 	val kForallNarrowed: Str = kForall
 //│ ╙──      	                           ^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define kForallNarrowed⁰ as val kForallNarrowed¹: Str⁰ = kForall¹; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 :ge
 val kMaybeNarrowed: Str = kMaybe
@@ -511,7 +516,7 @@ val kMaybeNarrowed: Str = kMaybe
 //│ ║  l.+1: 	val kMaybeNarrowed: Str = kMaybe
 //│ ╙──      	                          ^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define kMaybeNarrowed⁰ as val kMaybeNarrowed¹: Str⁰ = kMaybe¹; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 // A function type whose parameter list the definition does not consume is its result, so a
 // modifier on it describes the function the definition returns rather than the definition
@@ -528,7 +533,7 @@ val resultRscNarrowed: Str = resultRsc
 //│ ║  l.+1: 	val resultRscNarrowed: Str = resultRsc
 //│ ╙──      	                             ^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define resultRscNarrowed⁰ as val resultRscNarrowed¹: Str⁰ = resultRsc¹; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 fun paramlessRsc: rsc (C) -> C
 fun paramlessRsc = resultRsc(0)
@@ -546,7 +551,7 @@ fun curriedInner(x)(y) = y
 //│ ║  l.+1: 	fun curriedInner: (C) -> rsc (C) -> C
 //│ ╙──      	                             ^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define curriedInner⁰ as fun curriedInner¹(x: ?)(y: ?): C² { return (y as! C²) }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 :e
 fun curriedOuter: rsc (C) -> (C) -> C
@@ -555,7 +560,7 @@ fun curriedOuter(x)(y) = y
 //│ ║  l.+1: 	fun curriedOuter: rsc (C) -> (C) -> C
 //│ ╙──      	                      ^^^^^^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define curriedOuter⁰ as fun curriedOuter¹(x: ?)(y: ?): C² { return (y as! C²) }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 // A partial application returns a closure, which is `rsc?` like any other function
 // value, so it takes a checked cast into either kind of function slot.
@@ -581,7 +586,7 @@ fun partialIntoRsc(a) = useRscFn(curried(a))
 //│ define partialIntoRsc⁰ as fun partialIntoRsc¹(a: ?): ? {
 //│   let tmp: Function⁰;
 //│   set tmp = curried¹(a);
-//│   return useRscFn¹(tmp)
+//│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
 
@@ -627,8 +632,10 @@ fun plainLamIntoRsc() = useRscFn(x => x)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define plainLamIntoRsc⁰ as fun plainLamIntoRsc¹(): ? {
 //│   let lambda;
-//│   define lambda as fun lambda²(x: ?): ? { return x };
-//│   return useRscFn¹(lambda²)
+//│   define lambda as fun lambda²(x: ?): ? {
+//│     return x
+//│   };
+//│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
 
@@ -645,7 +652,7 @@ fun rscLamIntoPlain() = usePlainFn(rsc (x => x))
 //│     return x
 //│   };
 //│   set tmp = lambda³;
-//│   return usePlainFn¹(tmp)
+//│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
 
@@ -684,7 +691,7 @@ fun rscPartialIntoPlain(a) = usePlainFn(rsc curried(a))
 //│ define rscPartialIntoPlain⁰ as fun rscPartialIntoPlain¹(a: ?): ? {
 //│   let tmp: rsc Function⁰;
 //│   set tmp = rsc curried¹(a);
-//│   return usePlainFn¹(tmp)
+//│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
 
@@ -701,7 +708,7 @@ fun maybePartial(a) = useRscFn(rsc? curried(a))
 //│ define maybePartial⁰ as fun maybePartial¹(a: ?): ? {
 //│   let tmp: Function⁰;
 //│   set tmp = curried¹(a);
-//│   return useRscFn¹(tmp)
+//│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
 
@@ -784,24 +791,15 @@ fun handled() =
     fun op(x: rsc C)(k) = k(x)
   h.op(new rsc C())
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let handleBlock$, Handler$h$op, Handler$h$, handleBlock$$, Handler$h$op$;
+//│ let handleBlock$, Handler$h$, handleBlock$$;
 //│ do runtime⁰.resetEffects﹖();
-//│ @inline
-//│ define Handler$h$op$ as fun Handler$h$op$⁰(x: rsc C²)(k: ?): ? {
-//│   return Handler$h$op⁰(x, k)
-//│ };
-//│ define Handler$h$op as fun Handler$h$op⁰(x: rsc C², k: ?): ? {
-//│   return k(x)
-//│ };
 //│ @inline
 //│ define handleBlock$$ as fun handleBlock$$⁰(h: ?)(): ? {
 //│   return handleBlock$⁰(h)
 //│ };
 //│ define Handler$h$ as class Handler$h$⁰ extends RscEffect¹ {
 //│   method op⁰ = fun op¹(x: rsc C²): ? {
-//│     let suspendRes: ?, Handler$h$op$here: Function⁰;
-//│     set Handler$h$op$here = Handler$h$op$⁰(x);
-//│     return runtime⁰.mkEffect﹖(Handler$h$⁰.this, Handler$h$op$here)
+//│     return x
 //│   }
 //│ };
 //│ define handleBlock$ as fun handleBlock$⁰(h: ?): ? {
@@ -865,20 +863,11 @@ fun handledRsc() =
 //│ ║  l.+2: 	  handle h = rsc RscEffect with
 //│ ╙──      	                 ^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let handleBlock$, Handler$h$op, Handler$h$, Handler$h$op$;
+//│ let handleBlock$, Handler$h$;
 //│ do runtime⁰.resetEffects﹖();
-//│ @inline
-//│ define Handler$h$op$ as fun Handler$h$op$¹(x: ?)(k: ?): ? {
-//│   return Handler$h$op¹(x, k)
-//│ };
-//│ define Handler$h$op as fun Handler$h$op¹(x: ?, k: ?): ? {
-//│   return k(x)
-//│ };
 //│ define Handler$h$ as class Handler$h$¹ extends RscEffect¹ {
 //│   method op² = fun op³(x: ?): ? {
-//│     let suspendRes: ?, Handler$h$op$here: Function⁰;
-//│     set Handler$h$op$here = Handler$h$op$¹(x);
-//│     return runtime⁰.mkEffect﹖(Handler$h$¹.this, Handler$h$op$here)
+//│     return x
 //│   }
 //│ };
 //│ define handleBlock$ as fun handleBlock$¹(): ? {

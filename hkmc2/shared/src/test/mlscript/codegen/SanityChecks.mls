@@ -120,7 +120,7 @@ data class Cls(x, y) with
   fun f(z, p)(q, s) = x + y + z + p + q + s
 unchecked(Cls(1, 2)).f(3, 4)(5)
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
-//│ let Cls5, tmp2, callPrefix, inlinedVal2;
+//│ let Cls5, tmp2, callPrefix;
 //│ Cls5 = function Cls(x3, y) {
 //│   return globalThis.Object.freeze(new Cls.class(x3, y));
 //│ };
@@ -148,8 +148,7 @@ unchecked(Cls(1, 2)).f(3, 4)(5)
 //│   static [definitionMetadata] = ["class", "Cls", ["x", "y"]];
 //│ });
 //│ tmp2 = runtime.checkCall(Cls5(1, 2));
-//│ inlinedVal2 = tmp2 /* as! Unknown */;
-//│ callPrefix = runtime.safeCall(inlinedVal2.f(3, 4));
+//│ callPrefix = runtime.safeCall(tmp2.f(3, 4));
 //│ block$res13 = runtime.safeCall(callPrefix(5));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = NaN
@@ -184,10 +183,9 @@ if unchecked(M.A(1)).y is
   x and x == 1 then x
   else 0
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
-//│ let scrut, scrut1, tmp3, inlinedVal3;
+//│ let scrut, scrut1, tmp3;
 //│ tmp3 = runtime.checkCall(M1.A(1));
-//│ inlinedVal3 = tmp3 /* as! Unknown */;
-//│ scrut = runtime.checkSelect(inlinedVal3.y, "y", inlinedVal3);
+//│ scrut = runtime.checkSelect(tmp3.y, "y", tmp3);
 //│ scrut1 = runtime.checkCall(Predef.equals(scrut /* as! Unknown */, 1));
 //│ if (scrut1 === true) { block$res18 = scrut; } else { block$res18 = 0; }
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -221,7 +219,7 @@ unchecked(M.A(2)).y > 1
 // :ssjs
 :re
 unchecked(M.A(1)).g(0)
-//│ ═══[RUNTIME ERROR] TypeError: inlinedVal8.g is not a function
+//│ ═══[RUNTIME ERROR] TypeError: tmp8.g is not a function
 
 
 

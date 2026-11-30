@@ -3,21 +3,21 @@
 
 
 // In this example, the function call is equivalent to `useBox((id(new Box(42) as!! Box)))`.
-// The `:wat` output below shows this as a `ref.cast` to `(ref $Box)` applied to the result of `id`,
-// which is what the round-trip through an unannotated `id` makes necessary.
+// The `:wat` output below shows this as a `ref.cast` to `(ref null $Box)` applied to the result of `id`,
+// which is what the round-trip through an `Any`-typed `id` makes necessary.
 // Note that `:noInline` is needed here (and below) to prevent `id` from being inlined and the coercion elided.
 :noInline
 :wat
 class Box(val v: Int)
-fun id(a) = a
+fun id(a: Any): Any = a
 fun useBox(b: Box): Int = b.v
 useBox(id(new Box(42)))
 //│ Wat:
 //│ (module
-//│   (type $TypeInfoBase (sub (struct (field $$tag i32) (field $$parent (ref null $TypeInfoBase)))))
-//│   (type $Object (sub (struct (field $$typeinfo (mut (ref $TypeInfoBase))))))
-//│   (type $Box (sub $Object (struct (field $$typeinfo (mut (ref $TypeInfoBase))) (field $v (mut (ref null i31))))))
-//│   (type $Box_typeinfo (sub $TypeInfoBase (struct (field $$tag i32) (field $$parent (ref null $TypeInfoBase)))))
+//│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
+//│   (type $Box (sub $Object (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))) (field $v@1 (mut (ref null i31))))))
+//│   (type $Box_typeinfo (sub $TypeInfoBase (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
 //│   (type $Box_init (func (param $this (ref $Box)) (param $v (ref null i31)) (result (ref $Box))))
 //│   (type $Box_ctor (func (param $v (ref null i31)) (result (ref $Box))))
 //│   (type $id (func (param $a (ref null any)) (result (ref null any))))
@@ -26,14 +26,14 @@ useBox(id(new Box(42)))
 //│   (global $Box_typeinfo (export "Box_typeinfo") (ref $Box_typeinfo) (struct.new $Box_typeinfo
 //│     (i32.const 1)
 //│     (ref.null $TypeInfoBase)))
-//│   (func $Box_init (type $Box_init) (param $this (ref $Box)) (param $v (ref null i31)) (result (ref $Box))
-//│     (struct.set $Box $v
+//│   (func $Box_init (export "Box_init") (type $Box_init) (param $this (ref $Box)) (param $v (ref null i31)) (result (ref $Box))
+//│     (struct.set $Box $v@1
 //│       (local.get $this)
 //│       (local.get $v))
 //│     (return
 //│       (ref.cast (ref $Box)
 //│         (local.get $this))))
-//│   (func $Box_ctor (export "Box") (type $Box_ctor) (param $v (ref null i31)) (result (ref $Box))
+//│   (func $Box_ctor (export "Box_ctor") (type $Box_ctor) (param $v (ref null i31)) (result (ref $Box))
 //│     (local $this (ref $Box))
 //│     (local.set $this
 //│       (struct.new $Box
@@ -50,7 +50,7 @@ useBox(id(new Box(42)))
 //│       (local.get $a)))
 //│   (func $useBox (export "useBox") (type $useBox) (param $b (ref null $Box)) (result (ref null i31))
 //│     (return
-//│       (struct.get $Box $v
+//│       (struct.get $Box $v@1
 //│         (local.get $b))))
 //│   (func $entry (export "entry") (type $entry) (result (ref null i31))
 //│     (local $tmp (ref null $Box))
@@ -146,16 +146,14 @@ wasm.ref.i31(wasm.i32.const(7))
 :ge
 :noInline
 wasm.ref.i31(id(wasm.i32.const(7)))
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
 //│ ║  l.+1: 	wasm.ref.i31(id(wasm.i32.const(7)))
 //│ ╙──      	                ^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc? Unknown' at an unrelated type 'Int32'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Unknown' at an unrelated type 'Int32'
 //│ ║  l.+1: 	wasm.ref.i31(id(wasm.i32.const(7)))
 //│ ╙──      	             ^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot cast a Wasm value of type `i32` to `(ref null any)` in a different type hierarchy
-//│ ║  l.+1: 	wasm.ref.i31(id(wasm.i32.const(7)))
-//│ ╙──      	             ^^^^^^^^^^^^^^^^^^^^^
-//│ ═══[COMPILATION ERROR] Operand #1 of wasm intrinsic 'ref.i31' must be of type 'Int32'
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // A narrowing *to* `Object`, which `anyBox` above does not exercise: widening into an `Object` slot is
@@ -182,7 +180,9 @@ fun test: Function = id
 
 :fixme
 fun test: Function = new Object()
-//│ /!!!\ Uncaught error: java.lang.Exception: Internal Error: Missing constructor definition for class member:Object
+//│ ╔══[COMPILATION ERROR] Instantiating class `Object` is not supported by the WebAssembly backend
+//│ ║  l.+1: 	fun test: Function = new Object()
+//│ ╙──      	                     ^^^^^^^^^^^^
 
 class C
 //│ Wasm result:
@@ -226,31 +226,30 @@ castToA(wasm.i32.const(123))
 //│ ║  l.+1: 	castToA(wasm.i32.const(123))
 //│ ╙──      	        ^^^^^^^^^^^^^^^^^^^
 //│ Wasm result:
-//│ = 123
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// A cast targeting `()` must find the Wasm Unit singleton's struct type. That struct is registered under a
-// synthetic BMS, so resolving it the ordinary way will find nothing and will be reported as missing a Wasm
-// type. `:sir` shows the cast is really emitted.
+// A cast targeting the synthetic class of `()` checks the struct type of the runtime singleton.
+// The lowered IR retains the unit value and the cast target until Wasm emission.
 :sir
 fun narrowUnitFromObject(x: Object): () = x
 narrowUnitFromObject(())
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define narrowUnitFromObject⁰ as fun narrowUnitFromObject¹(x) {
-//│   return (x as! Unit⁰)
+//│   return (x as! ())
 //│ };
-//│ return narrowUnitFromObject¹(runtime⁰.Unit⁰)
+//│ return narrowUnitFromObject¹(())
 //│ Wasm result:
 //│ = {}
 
 :sir
-fun narrowUnitFromUntyped(x): () = x
-narrowUnitFromUntyped(())
+fun narrowUnitFromAny(x: Any): () = x
+narrowUnitFromAny(())
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define narrowUnitFromUntyped⁰ as fun narrowUnitFromUntyped¹(x) {
-//│   return (x as! Unit⁰)
+//│ define narrowUnitFromAny⁰ as fun narrowUnitFromAny¹(x) {
+//│   return (x as! ())
 //│ };
-//│ return narrowUnitFromUntyped¹(runtime⁰.Unit⁰)
+//│ return narrowUnitFromAny¹(())
 //│ Wasm result:
 //│ = {}
 
@@ -262,12 +261,24 @@ narrowUnitInVal(())
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define narrowUnitInVal⁰ as fun narrowUnitInVal¹(x) {
 //│   let y;
-//│   set y = (x as! Unit⁰);
+//│   set y = (x as! ());
 //│   return y
 //│ };
-//│ return narrowUnitInVal¹(runtime⁰.Unit⁰)
+//│ return narrowUnitInVal¹(())
 //│ Wasm result:
 //│ = {}
+
+
+// A user-defined singleton named Unit has its own type. Give it a field so Wasm's structural
+// ref.cast distinguishes its layout from the fieldless runtime singleton.
+:noInline
+:re
+object Unit with
+  val field: Int = 1
+fun narrowOtherUnit(x: Object): () = x
+narrowOtherUnit(Unit)
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
 
 
 // A class used only by a runtime cast must remain reachable after lifting. The cast records class Local as a
@@ -277,7 +288,7 @@ narrowUnitInVal(())
 :sir
 :soir
 :re
-fun narrowLocal(x): Object =
+fun narrowLocal(x: Any): Object =
   class Local()
   val y: Local = x
   y
@@ -310,7 +321,7 @@ narrowLocal(42)
 :lift
 :soir
 :re
-fun liftedNarrow(x): Object =
+fun liftedNarrow(x: Any): Object =
   class Lifted()
   fun narrow(y): Lifted = y
   narrow(x)
@@ -327,3 +338,23 @@ liftedNarrow(42)
 //│ return liftedNarrow¹(42)
 //│ Wasm result:
 //│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+
+// Discarding a partial application must still execute its checked argument.
+:noInline
+:re
+fun opaquePartialArg(x: Any): Any = x
+fun discardPartial() =
+  fun checkedPartialArg(x: Box)(y: Int): Int = y
+  let unusedPartial = checkedPartialArg(opaquePartialArg("not a box"))
+  42
+discardPartial()
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+
+// An ascription narrows the dynamically typed result of an operator with a checked cast.
+:expect 43
+42 + 1 as Int
+//│ Wasm result:
+//│ = 43

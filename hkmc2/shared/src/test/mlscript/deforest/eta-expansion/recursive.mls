@@ -112,8 +112,8 @@ len(flatten(id((1 :: 2 :: Nil) :: (3 :: Nil) :: Nil)))
 //│ deforest > 	fields: ls¹.t⁰
 //│ deforest > <<< fusing <<<
 //│ eta-expansion > >>> eta-expansion targets shapes >>>
-//│ eta-expansion > flatten_append$append⁰#0 @ <root>: [2, 5]
 //│ eta-expansion > flatten$flatten⁰#0 @ <root>: [1, 5]
+//│ eta-expansion > flatten_append$append⁰#0 @ <root>: [2, 5]
 //│ eta-expansion > <<< eta-expansion targets shapes <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let tmp, tmp1, tmp2, tmp3, tmp4, flatten$flatten, flatten_append$append$worker, flatten$flatten$worker;
@@ -142,7 +142,7 @@ len(flatten(id((1 :: 2 :: Nil) :: (3 :: Nil) :: Nil)))
 //│   let arg$Cons$1$;
 //│   match xs
 //│     Nil⁰ =>
-//│       return ys(eta$0$1, eta$0$2, eta$0$4)
+//│       return (ys(eta$0$1, eta$0$2, eta$0$4) as! Int⁰)
 //│     Cons¹ =>
 //│       let inlinedVal;
 //│       set arg$Cons$1$ = xs.t⁰;
@@ -177,7 +177,7 @@ len(flatten(id((1 :: 2 :: Nil) :: (3 :: Nil) :: Nil)))
 //│       set arg$Cons$0$ = xss.h⁰;
 //│       set arg$Cons$1$ = xss.t⁰;
 //│       set tmp5 = flatten¹(arg$Cons$1$);
-//│       return append¹(arg$Cons$0$, tmp5)
+//│       return (append¹(arg$Cons$0$, tmp5) as! Object⁰)
 //│     else
 //│       @pure throw new globalThis⁰.Error⁰("match error")
 //│   end

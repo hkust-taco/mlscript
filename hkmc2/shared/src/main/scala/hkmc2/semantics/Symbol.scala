@@ -246,11 +246,14 @@ sealed abstract class LocalVarSymbol(name: Str)(using State) extends FlowSymbol(
   def mut: Bool
   def subst(using s: SymbolSubst): LocalVarSymbol
 
-/** A temporary variable introduced by lowering.
+/** A temporary variable introduced by elaboration or lowering.
   *
-  * An initially unknown `erasedType` may be refined once: a temp holding a branching term's result is named before
-  * those branches are lowered, so `Normalization` populates it with the join of their representations once they have
-  * all been seen. `Normalization.joinTempType` is its only write site.
+  * An initially unknown `erasedType` may be refined once, in two places:
+  * - A temp holding a branching term's result is named before those branches are lowered, so
+  *   `Normalization.joinTempType` populates it with the join of their representations once they have all
+  *   been seen.
+  * - For a temp bound by `LetDecl` or `SimpleSplit.Head.Let`, erasure infers the representation
+  *   from the values flowing into the binding (see `SourceDeclarations`).
   */
 class TempSymbol(val trm: Opt[Term], initErasedType: Opt[ErasedValueType], dbgNme: Str = "tmp")(using State)
     extends LocalVarSymbol(dbgNme):
@@ -447,18 +450,24 @@ class TermSymbol(val k: TermDefKind, val owner: Opt[InnerSymbol], val id: Tree.I
     with DefinitionSymbol[TermDefinition]
     with NamedSymbol
 :
-  // `null` marks source declarations not yet visited by Erasure; `N` is an initialized, unknown erasure.
-  // Generated MIR symbols initialize the same slot directly, retaining signatures separately from value types.
+  // `null` means uninitialized. `N` is an initialized, unknown erasure.
+  // Generated functions need this slot only for signature reads before `Define` or `ClsLikeDefn` sets `irDefn`.
   private var assignedErasure: Opt[ErasedValueType | ErasedCallableSignature] = null
   def this(k: TermDefKind, owner: Opt[InnerSymbol], id: Tree.Ident,
       erasure: Opt[ErasedValueType | ErasedCallableSignature])(using State) =
     this(k, owner, id)
     initializeErasure(erasure)
   
-  def isErased: Bool = assignedErasure != null
+  /** Whether the source representation can be read, including an initialized unknown representation. */
+  def isErasureReady: Bool = assignedErasure != null
+  /** Derived fields compute their representation from their declarations. Only a symbol that owns
+    * its representation can receive a value from the erasure pass. */
+  protected def ownsErasureSlot: Bool = true
+  /** Whether erasure must initialize a representation on this symbol. */
+  final def needsErasure: Bool = ownsErasureSlot && assignedErasure == null
   
   private def assigned: Opt[ErasedValueType | ErasedCallableSignature] =
-    assert(isErased, s"Erasure of '$nme' read before initialization")
+    assert(assignedErasure != null, s"Erasure of '$nme' read before initialization")
     assignedErasure
   
   /** The erased signature that `Erasure` assigned to this source definition, or that its creator assigned to a
@@ -487,8 +496,9 @@ class TermSymbol(val k: TermDefKind, val owner: Opt[InnerSymbol], val id: Tree.I
   def irErasure: Opt[ErasedValueType | ErasedCallableSignature] = irFunDefn match
     case S(fun) => S(fun.signature.erasure)
     case N => assigned
-  def initializeErasure(value: Opt[ErasedValueType | ErasedCallableSignature]): Unit =
-    assert(!isErased, "Erasure initialized more than once")
+  final def initializeErasure(value: Opt[ErasedValueType | ErasedCallableSignature]): Unit =
+    assert(ownsErasureSlot, s"'$nme' does not own an erasure slot")
+    assert(assignedErasure == null, "Erasure initialized more than once")
     assert(value != null, "An initialized erasure cannot be null")
     assignedErasure = value
   
@@ -500,6 +510,8 @@ class TermSymbol(val k: TermDefKind, val owner: Opt[InnerSymbol], val id: Tree.I
   override def prefix: Str = s"term:${owner.map(o => s"${o.nme}/").getOrElse("")}"
   override def showPrefix(using Scope, ShowCfg, Raise): Str =
     "term:" + owner.map(_.showName + "/").getOrElse("")
+  /** The separately written signature of this member, elaborated in its declaration scope. */
+  def termDeclaration: Opt[TermDefinition] = decl.collect { case td: TermDefinition => td }
   def isExplicitlyPrivate: Bool = defn.exists(_.visibility is Visibility.Private)
   def isLetOrParamBinding: Bool = (k is LetBind) || (k is ParamBind)
   def isPrivate: Bool =
@@ -567,7 +579,7 @@ class ClassCtorSymbol(
   override val k: syntax.Fun.type,
   override val owner: Opt[InnerSymbol],
   val associatedCls: ClassSymbol,
-)(using State) extends TermSymbol(k, owner, associatedCls.id, N):
+)(using State) extends TermSymbol(k, owner, associatedCls.id):
   // Constructor functions occupy the class binding, not a private method slot.
   // MemberStorage determines that binding's runtime privacy from the class and module.
   // Their source accessibility is checked through the class and its constructor modifiers.
@@ -575,6 +587,78 @@ class ClassCtorSymbol(
   override def subst(using sub: SymbolSubst): ClassCtorSymbol = sub.mapClassCtorSym(this)
   override def mayRaiseEffects(using Config) =
     super.mayRaiseEffects || config.checkInstantiateEffect
+
+/** The definition symbol of a record field: a property of the records that a record literal creates, or of the
+  * records that a record type describes. `mutable` tells whether the field can be assigned through such a record,
+  * and `origin` how the record or the record type comes to have the field.
+  *
+  * A spread copies a field without converting its value. The copy shares the original field's representation,
+  * which erasure infers from the values of the field and from those assigned to its copies (see
+  * codegen.Erasure.observations). A field shared by intersected record types must satisfy every declaration,
+  * so its erasure is the intersection of their erasures. A selection that reads one of several fields has
+  * the join of their erasures, through a target that is no field itself (see RecordFieldAlternativesSymbol).
+  */
+final class RecordFieldSymbol(id: Tree.Ident, val mutable: Bool, val origin: RecordFieldSymbol.Origin)(using State)
+    extends TermSymbol(syntax.RecordField, N, id):
+  import RecordFieldSymbol.Origin
+  def member: BlockMemberSymbol = defn.get.bsym
+  /** The fields that this one derives from, if resolution created it. */
+  def origins: Ls[RecordFieldSymbol] = origin match
+    case Origin.Declared => Nil
+    case Origin.Copied(field) => field :: Nil
+    case Origin.Merged(fields) => fields
+  /** The declared field whose values a copy holds, and the field itself if it is no copy. */
+  def root: RecordFieldSymbol = origin match
+    case Origin.Copied(field) => field.root
+    case Origin.Declared | _: Origin.Merged => this
+  override protected def ownsErasureSlot: Bool = origin == Origin.Declared
+  override def isErasureReady: Bool = origin match
+    case Origin.Declared => super.isErasureReady
+    case Origin.Copied(field) => field.isErasureReady
+    case Origin.Merged(fields) => fields.forall(_.isErasureReady)
+  private def fieldErasure(declared: => Opt[ErasedValueType | ErasedCallableSignature])
+      (read: RecordFieldSymbol => Opt[ErasedValueType]): Opt[ErasedValueType | ErasedCallableSignature] = origin match
+    case Origin.Declared => declared
+    case Origin.Copied(field) => read(field)
+    case Origin.Merged(fields) => S(ErasedType.Intersection(fields.map(read(_).getOrElse(ErasedType.Unknown(N)))))
+  override def sourceErasure(using codegen.Erasure): Opt[ErasedValueType | ErasedCallableSignature] =
+    fieldErasure(super.sourceErasure)(_.sourceErasedType)
+  override def irErasure: Opt[ErasedValueType | ErasedCallableSignature] =
+    fieldErasure(super.irErasure)(_.erasedType)
+
+object RecordFieldSymbol:
+  /** How a record or a record type comes to have a field. */
+  enum Origin:
+    /** A record literal or a record type declares the field. */
+    case Declared
+    /** A record that spreads another one has the field as its own copy of `field`, which the other record has.
+      * `mut {...r}` can thus assign a field that `r` has immutable, and `{...r}` cannot assign a field that `r`
+      * has mutable. */
+    case Copied(field: RecordFieldSymbol)(val spreadLoc: Opt[Loc])
+    /** The declarations of this key in the intersected record types, in source traversal order for diagnostics.
+      * Each distinct declaration contributes its erasure and any of them can make the field mutable. */
+    case Merged(fields: Ls[RecordFieldSymbol])
+
+/** The target of a selection that reads the field of a record that has one of several `fields`, which are the
+  * same member (see Inheritance.commonMember). Resolution follows such records separately, and lowering
+  * creates this symbol to give the selection one target. The selection reads the value of whichever of
+  * these fields the record has, so its erasure is the join of theirs.
+  *
+  * This is the field of no record and of no record type, hence no RecordFieldSymbol: no member lookup
+  * finds it. No field is thus a copy of it or derives from it, and no selection has it among the targets
+  * that resolution records, from which lowering computes it.
+  */
+final class RecordFieldAlternativesSymbol(val fields: Ls[RecordFieldSymbol])(using State)
+    extends TermSymbol(syntax.RecordField, N, new Tree.Ident(fields.head.nme)):
+  require(fields.sizeIs >= 2, "Alternatives stand for several fields")
+  override protected def ownsErasureSlot: Bool = false
+  override def isErasureReady: Bool = fields.forall(_.isErasureReady)
+  // Unknown is one of the joined representations: it has no common representation with an unboxed primitive.
+  private def joined(read: RecordFieldSymbol => Opt[ErasedValueType]): Opt[ErasedValueType] =
+    S(ErasedType.Union.mk(fields.map(read(_).getOrElse(ErasedType.Unknown(N)))))
+  override def sourceErasure(using codegen.Erasure): Opt[ErasedValueType | ErasedCallableSignature] =
+    joined(_.sourceErasedType)
+  override def irErasure: Opt[ErasedValueType | ErasedCallableSignature] = joined(_.erasedType)
 
 
 sealed trait CtorSymbol extends Symbol:
@@ -649,13 +733,19 @@ sealed trait DefinitionSymbol[Defn <: Definition] extends MemberSymbol:
   
   private var _defn: Opt[Defn] = N
   def defn: Opt[Defn] = _defn
+  /** Deliver the definition once its body has been elaborated, including to an observer of a forward reference. */
+  private[semantics] def whenDefined(f: Defn => Unit): Unit = _defn match
+    case S(defn) => f(defn)
+    case N => defnListeners += f
   def defn_=(d: S[Defn]): Unit =
     require(_defn.isEmpty, s"Cannot reassign defn of ${this} from ${_defn} to ${d}")
     _defn = d
     defnListeners.foreach(_(d.value))
     defnListeners = null // free memory and prevent further listening
   
-  var decl: Opt[Declaration] = N // NOTE: currently only assigned for class params and only used by deforestation; may want to just remove it once deforestation is improved
+  // A term member can have a separate signature, or originate from a constructor parameter.
+  // Publishing its declaration does not complete the member or notify definition listeners.
+  var decl: Opt[Declaration] = N
   
   // * The following accessors read the current IR definition, which owns this symbol once lowering
   // * or a later rewrite has produced it (see `irDefn`), and otherwise the source definition: before
@@ -670,8 +760,7 @@ sealed trait DefinitionSymbol[Defn <: Definition] extends MemberSymbol:
   
   def visibility: Opt[Visibility] = irDefn.fold(defn.map(_.visibility))(_.visibility |> some)
   
-  // TODO: rm
-  private[semantics] var defnListeners: Buffer[Defn => Unit] = Buffer.empty
+  private var defnListeners: Buffer[Defn => Unit] = Buffer.empty
   
   // * Although the IR is immutable,
   // * we consider that a given symbol is *owned* by the IR Defn node that defines it.
@@ -690,9 +779,8 @@ sealed trait DefinitionSymbol[Defn <: Definition] extends MemberSymbol:
         case d: ClassDef => true
         case TermDefinition(k = syntax.MutVal) => false
         case TermDefinition(k = _: syntax.ValLike) => true
-        case d @ TermDefinition(k = syntax.Fun, params = Nil) => !d.mayRaiseEffects
-        case TermDefinition(k = syntax.Fun, params = _ :: _) =>
-          true // References to functions are only guaranteed to be pure when the functions have parameter lists
+        // References to functions are only guaranteed to be pure when the functions have parameter lists
+        case d @ TermDefinition(k = syntax.Fun) => d.physicalParams.nonEmpty || !d.mayRaiseEffects
         case _ => false
   
   def subst(using sub: SymbolSubst): DefinitionSymbol[Defn]
@@ -752,6 +840,15 @@ class ClassSymbol(val tree: Tree.TypeDef, val id: Tree.Ident)(using State)
   override def prefix: Str = "class:"
   /** Compute the arity. */
   def arity: Int = tree.paramLists.headOption.fold(0)(_.fields.length)
+  
+  /** The fields of the first parameter list in the class header, in positional pattern order.
+    * `class C` has no primary list (`N`), even with auxiliary constructor parameters.
+    * `class C()` has an empty primary list (`S(Nil)`).
+    */
+  lazy val destructuredFields: Opt[Ls[TermSymbol]] =
+    defn.getOrElse(lastWords(s"Pattern matching requires the elaborated definition of $nme")) match
+      case cls: ClassDef.Parameterized => S(cls.primaryFields)
+      case _: ClassDef.Plain => N
   
   override def subst(using sub: SymbolSubst): ClassSymbol = sub.mapClsSym(this)
 

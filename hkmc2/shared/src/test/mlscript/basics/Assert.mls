@@ -13,7 +13,7 @@ assert true
 //│ set scrut = true;
 //│ match scrut
 //│   true =>
-//│     return runtime⁰.Unit⁰
+//│     return ()
 //│   else
 //│     return runtime⁰.assertFail⁰("Assert.mls", "11")
 //│ end
@@ -105,7 +105,7 @@ test([1])
 
 
 import "../../mlscript-compile/Option.mls"
-open Option
+open Option.{ * }
 
 
 fun sumOpts(arg1, arg2) =

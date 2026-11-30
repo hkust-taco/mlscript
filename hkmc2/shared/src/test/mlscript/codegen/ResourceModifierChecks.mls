@@ -48,7 +48,7 @@ fun p4(x: rsc U) = x
 //│ ║  l.+1: 	fun p4(x: rsc U) = x
 //│ ╙──      	              ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define p4⁰ as fun p4¹(x: ‹incompatible(Int32, rsc C²)›): ? { return x }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 :ge
 fun p5(x: rsc (C | Int32)) = x
@@ -59,7 +59,7 @@ fun p5(x: rsc (C | Int32)) = x
 //│ ║  l.+1: 	fun p5(x: rsc (C | Int32)) = x
 //│ ╙──      	               ^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define p5⁰ as fun p5¹(x: ‹incompatible(rsc C², Int32)›): ? { return x }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 // `Int` is a class, not a primitive.
 
@@ -119,7 +119,7 @@ fun r1(x: (rsc C) & D) = x
 //│ ║  l.+1: 	fun r1(x: (rsc C) & D) = x
 //│ ╙──      	               ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define r1⁰ as fun r1¹(x: Unknown): ? { return x }; end
+//│ define r1⁰ as fun r1¹(x: Nothing): ? { return x }; end
 
 :ge
 fun r2(x: ((rsc C) | D) & D) = x
@@ -127,7 +127,7 @@ fun r2(x: ((rsc C) | D) & D) = x
 //│ ║  l.+1: 	fun r2(x: ((rsc C) | D) & D) = x
 //│ ╙──      	                ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define r2⁰ as fun r2¹(x: Unknown): ? { return x }; end
+//│ define r2⁰ as fun r2¹(x: D²): ? { return x }; end
 
 :ge
 fun r3(x: ((rsc C) & D) & D) = x
@@ -135,11 +135,11 @@ fun r3(x: ((rsc C) & D) & D) = x
 //│ ║  l.+1: 	fun r3(x: ((rsc C) & D) & D) = x
 //│ ╙──      	                ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define r3⁰ as fun r3¹(x: Unknown): ? { return x }; end
+//│ define r3⁰ as fun r3¹(x: Nothing): ? { return x }; end
 
 fun r4(x: rsc (C & D)) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define r4⁰ as fun r4¹(x: rsc Unknown): ? { return x }; end
+//│ define r4⁰ as fun r4¹(x: Nothing): ? { return x }; end
 
 
 // Resource modifiers on a type that erases without them are not supported yet: a type with no
@@ -184,7 +184,7 @@ fun nt5(x: rsc ()) = x
 //│ ║  l.+1: 	fun nt5(x: rsc ()) = x
 //│ ╙──      	               ^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define nt5⁰ as fun nt5¹(x: Unit⁰): ? { return x }; end
+//│ define nt5⁰ as fun nt5¹(x: ()): ? { return x }; end
 
 :ge
 fun nt6(x: rsc (~C | D)) = x
@@ -498,7 +498,7 @@ rscIdentity[Int32](1)
 //│ ║  l.+1: 	rscIdentity[Int32](1)
 //│ ╙──      	                   ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ return rscIdentity¹(1)
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 fun rscMaybeIdentity[A](x: rsc? A) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -521,7 +521,7 @@ new RscHolder[Int32](1)
 //│ ║  l.+1: 	new RscHolder[Int32](1)
 //│ ╙──      	                     ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ return new RscHolder²(1)
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 fun holderValue(h: RscHolder[Int32]) = h.value
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————

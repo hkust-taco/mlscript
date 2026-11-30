@@ -55,14 +55,14 @@ read(wrap({different: 10})).different
 // Both selective and wildcard opens can expose record properties.
 :expect 11
 let record = {answer: 11}
-open record {answer}
+open record.{answer}
 answer
 //│ = 11
 //│ record = {answer: 11}
 
 :expect 12
 let record2 = {answer2: 12}
-open record2
+open record2.{ * }
 answer2
 //│ = 12
 //│ record2 = {answer2: 12}
@@ -144,19 +144,26 @@ mutableRecord.answer
 //│ = 20
 //│ mutableRecord = {answer: 20}
 
-// TODO: Track writes to mutable fields. Their initializer must not determine
-// static targets after an assignment (even if another receiver has that member).
-:fixme
+// Reading a mutable field returns the values assigned to it, but also its initializer, as resolution is not
+// flow-sensitive (by design, see doc/new-resolution-design.md). The selection is thus rightly rejected for
+// the initializer. Since `changing` is exposed, other compilation units can also assign values of unknown shape.
+:e
 let changing = mut {value: {before: 0}}
 set changing.value = {after: 21}
 changing.value.after
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+3: 	changing.value.after
 //│ ║        	^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'after' of a value with unknown shape.
-//│ ╟── The shape of this value is unknown.
+//│ ╟── Record literal does not contain member 'after'
 //│ ║  l.+1: 	let changing = mut {value: {before: 0}}
-//│ ╙──      	                    ^^^^^
+//│ ║        	                            ^^^^^^^^^
+//│ ╟── Cannot resolve member 'after' of a value with unknown shape.
+//│ ╟── Field 'value' admits assigned values of unknown shape.
+//│ ║  l.+1: 	let changing = mut {value: {before: 0}}
+//│ ║        	                    ^^^^^
+//│ ╟── This value is exposed by this compilation unit.
+//│ ║  l.+1: 	let changing = mut {value: {before: 0}}
+//│ ╙──      	                    ^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ changing = {value: {after: 21}}
 
@@ -201,9 +208,9 @@ nestedWrap({second: 23}).value.second
 :fixme
 let unknownKeys = {(key): 0}
 fun unknownOpen() =
-  open unknownKeys
+  open unknownKeys.{ * }
   let knownKeys = {a: 24}
-  open knownKeys
+  open knownKeys.{ * }
   a
 unknownOpen()
 //│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
@@ -244,6 +251,20 @@ choose(true).answer
 //│ ╙──      	                                 ^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+// One spread can copy either declaration. The error identifies both original fields.
+:e
+{...choose(true)}.answer
+//│ ╔══[COMPILATION ERROR] This selection of member 'answer' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+1: 	{...choose(true)}.answer
+//│ ║        	 ^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── target: record field 'answer'
+//│ ║  l.XX: 	fun choose(flag) = if flag then {answer: 1} else {answer: 2}
+//│ ║        	                                                  ^^^^^^
+//│ ╟── target: record field 'answer'
+//│ ║  l.XX: 	fun choose(flag) = if flag then {answer: 1} else {answer: 2}
+//│ ╙──      	                                 ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 // Recursive spreads must converge even as their candidate graph grows.
 // TODO: Resolve fields through widened recursive spreads.
 :fixme
@@ -262,22 +283,26 @@ recursiveRecord(2).answer
 
 
 // Unknown mutable values in an open must not disappear in favor of another source.
-:fixme
-fun unknownValueOpen() =
+:e
+fun unknownValueOpen(input) =
   let unknownValue = mut {value: {answer3: 0}}
+  set unknownValue.value = input
   let fallbackValue = {answer3: 1}
   let openedValue = unknownValue.value
-  open openedValue
-  open fallbackValue
+  open openedValue.{ * }
+  open fallbackValue.{ * }
   answer3
-unknownValueOpen()
+unknownValueOpen({answer3: 2})
 //│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
-//│ ║  l.+7: 	  answer3
+//│ ║  l.+8: 	  answer3
 //│ ║        	  ^^^^^^^
 //│ ╟── Cannot resolve member 'answer3' of a value with unknown shape.
-//│ ╟── The shape of this value is unknown.
-//│ ║  l.+2: 	  let unknownValue = mut {value: {answer3: 0}}
-//│ ╙──      	                          ^^^^^
+//│ ╟── Parameter 'input' admits values of unknown shape.
+//│ ║  l.+1: 	fun unknownValueOpen(input) =
+//│ ║        	                     ^^^^^
+//│ ╟── 'unknownValueOpen' is exposed by this compilation unit.
+//│ ║  l.+1: 	fun unknownValueOpen(input) =
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
@@ -286,8 +311,8 @@ unknownValueOpen()
 fun knownMissingOpen() =
   let unrelated = {...{other: 0}}
   let fallback = {wanted: 28}
-  open unrelated
-  open fallback
+  open unrelated.{ * }
+  open fallback.{ * }
   wanted
 knownMissingOpen()
 //│ = 28
@@ -296,10 +321,10 @@ knownMissingOpen()
 :e
 fun allMissingOpen() =
   let unrelated = {other: 0}
-  open unrelated
+  open unrelated.{ * }
   nonexistent
 allMissingOpen()
-//│ ╔══[COMPILATION ERROR] Name not found in wildcard opens: nonexistent
+//│ ╔══[COMPILATION ERROR] Name not found: nonexistent
 //│ ║  l.+4: 	  nonexistent
 //│ ╙──      	  ^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
@@ -337,10 +362,10 @@ set mutableCopy.value = 32
 //│ mutableCopy = {value: 32}
 //│ stableRecord = {value: 31}
 
-// TODO: Infer the new value of mutableNested.value after the assignment. Until then,
-// report its unknown value shape rather than assuming it still contains `before`.
-// The unchanged stableNested.value.before must remain resolvable.
-:fixme
+// The unchanged stableNested.value.before must remain resolvable. Reading mutableNested.value returns the value
+// assigned to it, but also the initializer of the field it copies, as resolution is not flow-sensitive
+// (by design, see doc/new-resolution-design.md). The selection of `after` is thus rightly rejected.
+:e
 let stableNested = {value: {before: 33}}
 let mutableNested = mut {...stableNested}
 set mutableNested.value = {after: 34}
@@ -348,37 +373,47 @@ set mutableNested.value = {after: 34}
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+4: 	[stableNested.value.before, mutableNested.value.after]
 //│ ║        	                            ^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'after' of a value with unknown shape.
-//│ ╟── The shape of this value is unknown.
+//│ ╟── Record literal does not contain member 'after'
 //│ ║  l.+1: 	let stableNested = {value: {before: 33}}
-//│ ╙──      	                    ^^^^^
+//│ ║        	                            ^^^^^^^^^^
+//│ ╟── Cannot resolve member 'after' of a value with unknown shape.
+//│ ╟── Field 'value' admits assigned values of unknown shape.
+//│ ║  l.+1: 	let stableNested = {value: {before: 33}}
+//│ ║        	                    ^^^^^
+//│ ╟── This spread creates a writable copy of the field.
+//│ ║  l.+2: 	let mutableNested = mut {...stableNested}
+//│ ║        	                         ^^^^^^^^^^^^^^^
+//│ ╟── This value is exposed by this compilation unit.
+//│ ║  l.+2: 	let mutableNested = mut {...stableNested}
+//│ ╙──      	                            ^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ mutableNested = {value: {after: 34}}
 //│ stableNested = {value: {before: 33}}
 
-// Both opened records define `shared`, so the reference is ambiguous. The error
-// must point to each field definition and the corresponding open statement.
+// Both opened records have a `shared` field. Locate each declaration and the corresponding open,
+// including when an opened record copies its field from another record.
 :e
 fun ambiguousRecordOpen() =
-  let firstRecord = {shared: 1}
+  let original = {shared: 1}
+  let firstRecord = {...original}
   let secondRecord = {shared: 2}
-  open firstRecord
-  open secondRecord
+  open firstRecord.{ * }
+  open secondRecord.{ * }
   shared
 ambiguousRecordOpen()
 //│ ╔══[COMPILATION ERROR] Wildcard-open reference 'shared' is ambiguous
-//│ ║  l.+6: 	  shared
+//│ ║  l.+7: 	  shared
 //│ ║        	  ^^^^^^
 //│ ╟── candidate: record field 'shared' defined here
-//│ ║  l.+2: 	  let firstRecord = {shared: 1}
-//│ ║        	                     ^^^^^^
+//│ ║  l.+2: 	  let original = {shared: 1}
+//│ ║        	                  ^^^^^^
 //│ ╟── Opened here
-//│ ║  l.+4: 	  open firstRecord
+//│ ║  l.+5: 	  open firstRecord.{ * }
 //│ ║        	       ^^^^^^^^^^^
 //│ ╟── candidate: record field 'shared' defined here
-//│ ║  l.+3: 	  let secondRecord = {shared: 2}
+//│ ║  l.+4: 	  let secondRecord = {shared: 2}
 //│ ║        	                      ^^^^^^
 //│ ╟── Opened here
-//│ ║  l.+5: 	  open secondRecord
+//│ ║  l.+6: 	  open secondRecord.{ * }
 //│ ╙──      	       ^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

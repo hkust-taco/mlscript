@@ -39,6 +39,10 @@ that coverage or merely pin internal representation or assertion details. Reserv
 unit tests for properties diff tests cannot reliably observe, such as concurrency,
 cache isolation, bounded graph growth, or algebraic laws; state the extra coverage.
 
+Worksheets are diff-test infrastructure. Keep compiler behavior and complexity driven by ordinary
+compilation units. When a limitation only affects a later worksheet block, adjust the test or
+document the limitation in the fixture. Avoid adding compiler state or recovery logic solely for diff-tests.
+
 Before adding new diff tests, make sure they are not already covered by existing tests.
 All new diff-test files you create should go into `hkmc2/shared/src/test/mlscript/slop/`
 unless there is a good reason to put them elsewhere.
@@ -47,6 +51,11 @@ The legacy resolver (the `0.2.x` language, used whenever new resolution is disab
 including diff tests that do not import their directory's `.mls` configuration with `:.`)
 will be sunset soon. Do not spend effort fixing, extending, or adding tests for behavior
 specific to it; keep its existing tests passing and focus on new-resolution behavior.
+
+Always commit the changes for each completed self-contained task after its required
+validation passes, without waiting for a separate commit request. Include all code,
+documentation, and golden-output changes belonging to the task, and leave unrelated
+changes out of the commit.
 
 When you create a commit, author it under your (the agent's) own identity,
 not under the user's identity.
@@ -104,19 +113,36 @@ Long positional patterns containing `_, _, _, ...` are a code smell.
 Use named field patterns when matching a few fields of a case class or extractor,
 and preserve named patterns when refactoring the representation they match.
 
+
+## Comments and Documentation
+
 **Document your code**:
-Use comments to explain the intent behind complex logic,
+Doc comments (`/** ... */`) explain a definition's purpose and contract to its users.
+Start with a high-level, self-contained account of what the definition does and why it is needed.
+Describe relevant inputs, results, and limitations without requiring readers to inspect the
+implementation or know its callers. A description of shared implementation machinery or
+interactions between callers does not substitute for explaining the definition itself.
+
+Implementation comments (`// ...` or ordinary `/* ... */`) explain non-obvious choices,
+invariants, and failure modes next to the code they concern. Put implementation details and
+design rationale there, rather than turning a doc comment into a design note.
+
+Use implementation comments to explain the intent behind complex logic,
 especially if it is not immediately clear from the code itself.
-When appropriate, explain the history of what led to the current implementation,
+When appropriate, explain **in a self-contained way** the history
+of what led to the current implementation,
 especially if it involves non-obvious decisions/trade-offs
 or if alternative approaches were considered and rejected.
 
-Comments must be understandable from the current code alone, without the conversation,
-commit history, or an earlier version of the implementation. Explain the concrete
-invariant, behavior, or failure being prevented. Name the relevant data and operations;
-avoid vague claims about where a "lifecycle" or "responsibility" belongs. If history
-or a rejected alternative matters, include enough context to explain the tradeoff
-after commits are squashed.
+Comments must be understandable from the current code and behavior alone.
+Assume no access to the discussions, commit history, or earlier versions of the implementation.
+Telltale sign to watch out for: words such as “still” and “now” when they (wrongly) assume
+the reader will know a previous state of the codebase.
+Consider that the commits of a given branch will likely be squashed and the detailed history lost.
+If history or a rejected alternative matters, include enough context to explain the tradeoff.
+
+Explain the concrete invariant, behavior, and failures being prevented.
+Name the relevant data and operations; avoid vague claims about where a "lifecycle" or "responsibility" belongs.
 
 Do NOT include comments that simply describe what the code is doing
 without adding any additional insight, or comments that talk about
