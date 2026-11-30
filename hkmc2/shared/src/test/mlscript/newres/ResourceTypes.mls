@@ -181,3 +181,33 @@ readGeneric(identity[GenericCell](new rsc GenericCell(7))) +
 //│ return +⁰(tmp2, tmp5)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 14
+
+// A lifted capturing resource lambda is referenced through a partial application of its lifted definition,
+// which must stay a resource.
+:lift
+:js
+:expect 3
+fun takesResource(f: rsc (Int -> Int)): Int = f(1)
+fun capturing(y: Int): Int = takesResource(rsc (x => x + y))
+capturing(2)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let lambda, lambda$;
+//│ @inline @rsc
+//│ define lambda$ as fun lambda$⁰(y: Int⁰)(x: Int⁰): Int⁰ {
+//│   return lambda¹(y, x)
+//│ };
+//│ @rsc
+//│ define lambda as fun lambda¹(y: Int⁰, x: Int⁰): Int⁰ {
+//│   return +⁰(x, y)
+//│ };
+//│ define takesResource⁰ as fun takesResource¹(f: rsc Function⁰): Int⁰ {
+//│   return (f(1) as! Int⁰)
+//│ };
+//│ define capturing⁰ as fun capturing¹(y: Int⁰): Int⁰ {
+//│   let lambda$here: rsc Function⁰;
+//│   set lambda$here = rsc lambda$⁰(y);
+//│   return takesResource¹(lambda$here)
+//│ };
+//│ return capturing¹(2)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 3

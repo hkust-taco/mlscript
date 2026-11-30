@@ -1161,7 +1161,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       Call.raw(
         auxSym.asMemberRef(auxDsym),
         formatArgs ne_:: Nil
-      )(CallMetadata.defaultMlsFun, rsc = false, N)
+      )(CallMetadata.defaultMlsFun, rsc = fun.rsc, N)
     
     def rewriteImpl: LifterResult[FunDefn] =
       val LifterResult(lifted, extra) = mkFlattenedDefn
