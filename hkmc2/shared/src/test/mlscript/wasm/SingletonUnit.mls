@@ -20,6 +20,13 @@
 //│ = {}
 
 
+object Other
+fun isUnit(value: Any) = if value is id"()" then 1 else 0
+isUnit(()) + isUnit(id"()") + 10 * isUnit(Other)
+//│ Wasm result:
+//│ = 2
+
+
 if true then () else 0
 //│ Wasm result:
 //│ = {}

@@ -92,7 +92,7 @@ partial()
 //│   let update, y, p, tmp;
 //│   define update as fun update⁰() {
 //│     set y = 2;
-//│     return runtime⁰.Unit⁰
+//│     return ()
 //│   };
 //│   set y = 1;
 //│   set tmp = y;

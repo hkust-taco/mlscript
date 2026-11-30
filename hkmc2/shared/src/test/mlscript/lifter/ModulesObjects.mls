@@ -45,7 +45,7 @@ foo(10)
 //│   }
 //│   method foo⁰ = fun foo¹() {
 //│     set M⁰.this.y⁰ = 2;
-//│     return runtime⁰.Unit⁰
+//│     return ()
 //│   }
 //│ };
 //│ define foo² as fun foo³(y) {

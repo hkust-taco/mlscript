@@ -8,14 +8,12 @@
 fun f() =
   console.log("ok"), 42
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let f;
-//│ f = function f() { let tmp; tmp = globalThis.console.log; runtime.safeCall(tmp("ok")); return 42 };
+//│ let f; f = function f() { runtime.safeCall(globalThis.console.log("ok")); return 42 };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 fun f() = { console.log("ok"), 42 }
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let f1;
-//│ f1 = function f() { let tmp; tmp = globalThis.console.log; runtime.safeCall(tmp("ok")); return 42 };
+//│ let f1; f1 = function f() { runtime.safeCall(globalThis.console.log("ok")); return 42 };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 fun f() = console.log("ok"), 42

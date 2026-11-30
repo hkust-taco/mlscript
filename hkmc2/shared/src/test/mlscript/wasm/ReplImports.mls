@@ -49,6 +49,12 @@ counter
 //│ Wasm result:
 //│ = 3
 
+// A later Wasm module must see the value stored by the preceding block.
+:expect 3
+counter
+//│ Wasm result:
+//│ = 3
+
 unit
 //│ Wasm result:
 //│ = {}
@@ -87,7 +93,7 @@ val copied: Int32 = idI32(typed)
 //│   (type $Object1 (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase1))))))
 //│   (type $Unit (sub $Object1 (struct (field $typeinfo@0 (mut (ref $TypeInfoBase1))))))
 //│   (type $entry (func (result (ref null any))))
-//│   (import "repl6" "typed" (global $typed (mut i32)))
+//│   (import "repl7" "typed" (global $typed (mut i32)))
 //│   (import "system" "Unit$inst" (global $Unit$inst (mut (ref null $Unit))))
 //│   (global $copied (export "copied") (mut i32) (i32.const 0))
 //│   (func $entry (export "entry") (type $entry) (result (ref null any))
@@ -106,7 +112,7 @@ idI32(typed)
 //│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
 //│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
 //│   (type $entry (func (result i32)))
-//│   (import "repl6" "typed" (global $typed (mut i32)))
+//│   (import "repl7" "typed" (global $typed (mut i32)))
 //│   (func $entry (export "entry") (type $entry) (result i32)
 //│     (return
 //│       (global.get $typed)))

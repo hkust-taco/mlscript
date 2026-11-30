@@ -99,9 +99,9 @@ fun test2() =
 //│     lambda1 = (undefined, function (caseScrut) {
 //│       let tmp3, tmp4, tmp5;
 //│       tmp3 = funny();
-//│       tmp4 = caseScrut - 1;
+//│       tmp4 = caseScrut /* as! Int */ - 1;
 //│       tmp5 = runtime.safeCall(tmp3(tmp4));
-//│       return tmp5 + 1
+//│       return tmp5 /* as! Int */ + 1
 //│     });
 //│     return lambda1
 //│   };

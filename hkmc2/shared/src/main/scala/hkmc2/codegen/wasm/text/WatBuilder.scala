@@ -323,16 +323,16 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
   /** Compiles the module that defines the bindings every other module imports from [[ExternIntrinsics.SystemModule]]:
     * the intrinsics and the exception tag, which importers import by name, and the `Unit` object. The entry function
-    * initializes Unit before the loader instantiates any importer. Unit's source symbol identifies its Wasm layout
-    * and storage in backend tables; its MIR definition continues to belong to the cached JavaScript runtime.
+    * initializes Unit before the loader instantiates any importer. The prelude object's symbol identifies its
+    * layout and singleton global across modules.
     */
   def runtimeModule()(using Raise): CompiledWasmFile =
     wasmIntrinsicNameSet.toVector.sorted.foreach(name => WatBuilder.createIntrinsic(name))
     exnTag((ty, sym) => ctx.addTag(TagInfo(ty, sym)))
     initializeObjectTypes()
 
-    val unit = State.unitSymbol
-    val binding = unit.bms.getOrElse(lastWords("Runtime Unit has no source binding"))
+    val unit = elabCtx.builtins.Unit
+    val binding = BlockMemberSymbol(wasmName(unit, N -> N), Nil)
     val params = LoweredParamList.plain(Nil)(N)
     ctx.registerVirtualTable(unit, Ctx.VirtualTable(Nil, Map.empty))
     predeclareClassType(unit, N, Iterator.empty)
@@ -1847,7 +1847,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     case Value.Lit(UnitLit(true)) => ref.`null`(HeapType.Any)
     case Value.Lit(UnitLit(false)) =>
       // Without a destination representation, use the Unit singleton for an unspecified value.
-      singletonGlobalGet(ctx.getSingletonInfo(State.unitSymbol).getOrElse:
+      singletonGlobalGet(ctx.getSingletonInfo(elabCtx.builtins.Unit).getOrElse:
         lastWords("Missing runtime Unit singleton"))
     case Value.SimpleRef(sym) if sym is State.runtimeSymbol =>
       errExpr(Ls(msg"This runtime operation is not supported by the WebAssembly backend" -> r.toLoc))

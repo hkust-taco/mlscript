@@ -16,8 +16,8 @@ if 0 is A then 1
 // * TODO: prevent rebinding of `globalThis`
 :re
 val globalThis = "oops"
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'log')
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'log')
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'freeze')
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'freeze')
 
 :e
 :re
@@ -29,11 +29,11 @@ globalThis.clearInterval
 //│ ║  l.XX: 	val globalThis = "oops"
 //│ ╙──      	                 ^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'log')
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'freeze')
 
 :re
 if 0 is A then 1
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'freeze')
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'log')
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'freeze')
 
 

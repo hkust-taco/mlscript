@@ -63,7 +63,7 @@ checkedFirst(42)
 //│   set tmp = counter⁰;
 //│   set tmp1 = +⁰(tmp, 1);
 //│   set counter⁰ = tmp1;
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ define chooseInt⁰ as fun chooseInt¹(n, ignored) {
 //│   return n

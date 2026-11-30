@@ -280,12 +280,11 @@ lambda = (undefined, function (Predef2, a, b, field) {
     return Rendering.render;
   }
   static print(...xs) {
-    let tmp, tmp1, callPrefix, tmp2;
-    tmp = globalThis.console.log;
-    tmp1 = Predef.map;
-    callPrefix = runtime.safeCall(tmp1(Predef.renderAsStr));
-    tmp2 = runtime.safeCall(callPrefix(...xs));
-    return runtime.safeCall(tmp(...tmp2))
+    let tmp, callPrefix, tmp1;
+    tmp = Predef.map;
+    callPrefix = runtime.safeCall(tmp(Predef.renderAsStr));
+    tmp1 = runtime.safeCall(callPrefix(...xs));
+    return runtime.safeCall(globalThis.console.log(...tmp1))
   }
   static renderAsStr(arg) {
     if (typeof arg === 'string') {

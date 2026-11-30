@@ -396,8 +396,8 @@ object CompilerCache:
 
     /** The Wasm module of this artifact, built by `build` on the first request that builds it. A
       * failed build returns `None`, which is not memoized, so that the next request reports its
-      * errors again. The artifact of the runtime unit holds the Wasm runtime module, which defines
-      * the `Unit` object of that unit (see `WasmCompiler.runtime`). The runtime unit compiles to
+      * errors again. The artifact of the runtime unit holds the Wasm system module, which provides
+      * the singleton for the prelude's `()` object (see `WasmCompiler.runtime`). The runtime unit compiles to
       * JavaScript, and no Wasm file can import it, so it has no Wasm module of its own. */
     def compiledWasm(build: => Opt[codegen.wasm.text.CompiledWasmFile]): Opt[codegen.wasm.text.CompiledWasmFile] =
       synchronized:

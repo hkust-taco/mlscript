@@ -39,7 +39,7 @@ fun foo(x) =
 //│   let y, f, lambda, tmp;
 //│   define lambda as fun lambda⁰(w) {
 //│     set y = w;
-//│     return runtime⁰.Unit⁰
+//│     return ()
 //│   };
 //│   set f = (Predef⁰.hide⁰(lambda⁰) as! Function⁰);
 //│   match x

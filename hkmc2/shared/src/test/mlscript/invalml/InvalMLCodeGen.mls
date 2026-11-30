@@ -105,7 +105,7 @@ let foo = new Foo(42) in foo.Foo#x
 :sjs
 fun inc(x) = x + 1
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let inc; inc = function inc(x) { return x + 1 };
+//│ let inc; inc = function inc(x) { return x /* as! Int */ + 1 };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
@@ -164,14 +164,15 @@ fun pow(x) = case
 //│ pow = function pow(x) {
 //│   let lambda2;
 //│   lambda2 = (undefined, function (caseScrut) {
-//│     let baseCall, tmp1, tmp2;
+//│     let arg, baseCall, tmp1, tmp2;
 //│     if (caseScrut === 0) {
 //│       return 1
 //│     }
+//│     arg = x /* as! Int */;
 //│     baseCall = pow(x);
-//│     tmp1 = caseScrut - 1;
+//│     tmp1 = caseScrut /* as! Int */ - 1;
 //│     tmp2 = runtime.safeCall(baseCall(tmp1));
-//│     return x * tmp2;
+//│     return arg * tmp2 /* as! Int */;
 //│   });
 //│   return lambda2
 //│ };
@@ -224,14 +225,15 @@ fun fact = case
 //│ fact = function fact() {
 //│   let lambda2;
 //│   lambda2 = (undefined, function (caseScrut) {
-//│     let tmp1, tmp2, tmp3;
+//│     let arg, tmp1, tmp2, tmp3;
 //│     if (caseScrut === 0) {
 //│       return 1
 //│     }
+//│     arg = caseScrut /* as! Int */;
 //│     tmp1 = fact();
-//│     tmp2 = caseScrut - 1;
+//│     tmp2 = caseScrut /* as! Int */ - 1;
 //│     tmp3 = runtime.safeCall(tmp1(tmp2));
-//│     return caseScrut * tmp3;
+//│     return arg * tmp3 /* as! Int */;
 //│   });
 //│   return lambda2
 //│ };

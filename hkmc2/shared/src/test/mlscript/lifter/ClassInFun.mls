@@ -151,7 +151,7 @@ f().foo()
 //│   }
 //│   method foo² = fun foo³() {
 //│     set Bad¹.this.scope0$cap¹.w$1¹ = 10000;
-//│     return runtime⁰.Unit⁰
+//│     return ()
 //│   }
 //│ };
 //│ define f² as fun f³() {
@@ -481,7 +481,7 @@ fun f(x, y, z) =
 //│     set tmp = C⁶.this.scope0$cap².y$0¹;
 //│     set tmp1 = +⁰(tmp, 1);
 //│     set C⁶.this.scope0$cap².y$0¹ = tmp1;
-//│     return runtime⁰.Unit⁰
+//│     return ()
 //│   }
 //│ };
 //│ define D as class D⁰ extends C⁶ {
@@ -573,7 +573,7 @@ fun f(x, y, z) =
 //│     set tmp = C⁸.this.scope0$cap⁴.y$0³;
 //│     set tmp1 = +⁰(tmp, 1);
 //│     set C⁸.this.scope0$cap⁴.y$0³ = tmp1;
-//│     return runtime⁰.Unit⁰
+//│     return ()
 //│   }
 //│ };
 //│ define f⁶ as fun f⁷(x, y, z) {

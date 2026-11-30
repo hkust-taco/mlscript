@@ -229,17 +229,16 @@ castToA(wasm.i32.const(123))
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// A cast targeting `()` must find the Wasm Unit singleton's struct type. That struct is registered under a
-// synthetic BMS, so resolving it the ordinary way will find nothing and will be reported as missing a Wasm
-// type. `:sir` shows the cast is really emitted.
+// A cast targeting the synthetic class of `()` checks the struct type of the runtime singleton.
+// The lowered IR retains the unit value and the cast target until Wasm emission.
 :sir
 fun narrowUnitFromObject(x: Object): () = x
 narrowUnitFromObject(())
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define narrowUnitFromObject⁰ as fun narrowUnitFromObject¹(x) {
-//│   return (x as! Unit⁰)
+//│   return (x as! ())
 //│ };
-//│ return narrowUnitFromObject¹(runtime⁰.Unit⁰)
+//│ return narrowUnitFromObject¹(())
 //│ Wasm result:
 //│ = {}
 
@@ -248,9 +247,9 @@ fun narrowUnitFromAny(x: Any): () = x
 narrowUnitFromAny(())
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define narrowUnitFromAny⁰ as fun narrowUnitFromAny¹(x) {
-//│   return (x as! Unit⁰)
+//│   return (x as! ())
 //│ };
-//│ return narrowUnitFromAny¹(runtime⁰.Unit⁰)
+//│ return narrowUnitFromAny¹(())
 //│ Wasm result:
 //│ = {}
 
@@ -262,12 +261,24 @@ narrowUnitInVal(())
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define narrowUnitInVal⁰ as fun narrowUnitInVal¹(x) {
 //│   let y;
-//│   set y = (x as! Unit⁰);
+//│   set y = (x as! ());
 //│   return y
 //│ };
-//│ return narrowUnitInVal¹(runtime⁰.Unit⁰)
+//│ return narrowUnitInVal¹(())
 //│ Wasm result:
 //│ = {}
+
+
+// A user-defined singleton named Unit has its own type. Give it a field so Wasm's structural
+// ref.cast distinguishes its layout from the fieldless runtime singleton.
+:noInline
+:re
+object Unit with
+  val field: Int = 1
+fun narrowOtherUnit(x: Object): () = x
+narrowOtherUnit(Unit)
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
 
 
 // A class used only by a runtime cast must remain reachable after lifting. The cast records class Local as a
