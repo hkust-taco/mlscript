@@ -1,0 +1,87 @@
+:.
+
+// Each explicit occurrence of x reads the local when control reaches it.
+fun acrossGuard(start: Int) =
+  let x = start
+  fun change() =
+    set x = 1
+    true
+  if x is Int and change() and x is 1 then "fresh" else "stale"
+
+:fixme
+:expect "fresh"
+acrossGuard(0)
+//│ ═══[RUNTIME ERROR] Expected: '"fresh"', got: '"stale"'
+//│ = "stale"
+
+fun acrossAlternatives(start: Int) =
+  let x = start
+  fun change() = set x = 1
+  if
+    x is 42 then "skipped"
+    do change()
+    x is 1 then "fresh"
+    else "stale"
+
+:fixme
+:expect "fresh"
+acrossAlternatives(0)
+//│ ═══[RUNTIME ERROR] Expected: '"fresh"', got: '"stale"'
+//│ = "stale"
+
+// A successful test of x cannot establish the result of the same test after a write.
+fun repeatTest(start: Int) =
+  let x = start
+  fun change() =
+    set x = 1
+    true
+  if x is 0 and change() and x is 0 then "zero" else "changed"
+
+:fixme
+:expect "changed"
+repeatTest(0)
+//│ ═══[RUNTIME ERROR] Expected: '"changed"', got: '"zero"'
+//│ = "zero"
+
+// One scrutinee supplies all the alternatives of a grouped pattern.
+fun grouped(start: Int) =
+  let x = start
+  fun change() = set x = 1
+  let matched = if x is
+    42 then "skipped"
+    do change()
+    1 then "changed"
+    else "original"
+  [matched, x]
+
+:expect ["original", 1]
+grouped(0)
+//│ = ["original", 1]
+
+// The grouped scrutinee is evaluated on entry, even when a statement precedes its first test.
+fun beforeFirstPattern(start: Int) =
+  let x = start
+  fun change() = set x = 1
+  let matched = if x is
+    do change()
+    0 then "original"
+    else "changed"
+  [matched, x]
+
+:fixme
+:expect ["original", 1]
+beforeFirstPattern(0)
+//│ ═══[RUNTIME ERROR] Expected: '["original", 1]', got: '["changed", 1]'
+//│ = ["changed", 1]
+
+// A nested conditional starts a new match after the assignment.
+fun nested(start: Int) =
+  let x = start
+  if x is 0 then
+    set x = 1
+    if x is 1 then "fresh" else "stale"
+  else "skipped"
+
+:expect "fresh"
+nested(0)
+//│ = "fresh"
