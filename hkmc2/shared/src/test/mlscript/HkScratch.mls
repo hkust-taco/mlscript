@@ -10,4 +10,83 @@
 // :todo
 
 
+:breakme // FIXME: like for Int, report: Symbol 'Int32' is virtual (i.e., "compiler fiction"); cannot be used as a term
+print(Int32)
+//│ > undefined
+
+:todo // TODO: should return normal 0 in JS and i32's 0 in Wasm
+Int32.0
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Int32.0
+//│ ║        	^^^^^^^
+//│ ╟── Class value does not contain member '0'
+//│ ║  in decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int32
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:todo
+Int32.42
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Int32.42
+//│ ║        	^^^^^^^^
+//│ ╟── Class value does not contain member '42'
+//│ ║  in decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int32
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:todo
+Int32.2147483647
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Int32.2147483647
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Class value does not contain member '2147483647'
+//│ ║  in decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int32
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:breakme
+:e
+Int32.2147483648
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Int32.2147483648
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Class value does not contain member '2147483648'
+//│ ║  in decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int32
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:re
+Int32.(-1)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading '-1')
+
+:todo
+Int32."-1"
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading '-1')
+
+:todo
+:fixme // id"-1" should be usable in field selections
+Int32.id"-1"
+//│ ╔══[PARSE ERROR] Expected end of input; found literal instead
+//│ ║  l.+1: 	Int32.id"-1"
+//│ ╙──      	        ^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Int32.id"-1"
+//│ ║        	^^^^^^^^
+//│ ╟── Class value does not contain member 'id'
+//│ ║  in decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int32
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int32.(id"-1")
+//│ ╔══[COMPILATION ERROR] Name not found: -1
+//│ ║  l.+1: 	Int32.(id"-1")
+//│ ╙──      	       ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 
