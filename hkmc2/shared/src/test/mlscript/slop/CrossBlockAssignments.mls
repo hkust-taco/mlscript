@@ -12,7 +12,7 @@ fun bump() =
 // Each test reads the shared local at its own occurrence, even when all its writes are in another block.
 :noInline
 :expect true
-if counter is 0 and bump() is 1 and counter is 1 then true else false
+counter is 0 and bump() is 1 and counter is 1
 //│ = true
 
 
