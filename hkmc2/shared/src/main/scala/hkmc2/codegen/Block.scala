@@ -1237,29 +1237,32 @@ sealed abstract class Result extends Located:
     case Value.Lit(lit) => 0
     case DynSelect(qual, fld, _) => qual.size + fld.size
 
-  /** The erased type of the value produced by this result. */
+  /** The erased type of the value produced by this node, when the IR can supply one.
+    * A node known to use the general reference representation supplies an `ErasedType.Unknown`.
+    * An unresolved property read has no recorded value type and supplies `N`.
+    */
   lazy val erasedType: Opt[ErasedValueType] = this match
     case Value.SimpleRef(sym) => sym match
       case l: LocalVarSymbol => l.erasedType
       case sym: BuiltinSymbol => S(sym.erasedType)
-    // * A reference to a class is the class *object* (a `Class`).
-    case Value.MemberRef(_, _: ClassSymbol) => N
-    case Value.MemberRef(_, disamb: ModuleOrObjectSymbol) => disamb.erasedType
-    case Value.MemberRef(bms, disamb: TypeAliasSymbol) =>
-      // * This is not supposed to happen, but could still be reached in ill-formed programs
-      N
-    // * A `val` or `fun` is a block *member*, so its references are `MemberRef`s rather than `SimpleRef`s, and
-    // * its declared type lives on the associated `TermSymbol` - the same shape `Select` reads below.
-    case Value.MemberRef(_, disamb: TermSymbol) => disamb.erasedType
+    // `SimpleRef` covers locals and builtins. A `val` or `fun` is a block member, so its unqualified
+    // references use `MemberRef`. Its declared type lives on the associated `TermSymbol`. A resolved
+    // selection such as `this.field` uses the same symbol to find the field's type.
+    case path @ (_: Value.MemberRef | _: Select | _: SuperSelect | _: DynSelect) => path.targetSymbol match
+      case S(term: TermSymbol) => term.erasedType
+      case S(mod: ModuleOrObjectSymbol) => mod.erasedType
+      // A reference to a class denotes the class object (a `Class`). Class objects and pattern
+      // singletons have no nominal erased type of their own.
+      case S(_: ClassSymbol | _: PatternSymbol) => S(ErasedType.Unknown(N))
+      // Only an ill-formed program can refer to a type alias as a value. An unresolved
+      // selection (dynamic field access) has no member declaration to supply a type.
+      case S(_: TypeAliasSymbol) | N => N
     // * Any class can be instantiated with `new rsc`, so its `this` is `rsc?`; a module or object is never a resource.
     case Value.This(cls: ClassSymbol) => S(ErasedType.ValueLike(rsc = N, cls))
     case Value.This(mod: ModuleOrObjectSymbol) => mod.erasedType
-    case Value.Lit(_: Tree.IntLit) => S(ErasedType.Int)
-    case Value.Lit(_: Tree.DecLit) => S(ErasedType.Num)
-    case Value.Lit(_: Tree.StrLit) => S(ErasedType.Str)
-    case Value.Lit(_: Tree.BoolLit) => S(ErasedType.Bool)
-    case Value.Lit(Tree.UnitLit(false)) => S(ErasedType.Nothing)
-    // * `null` stays untyped; it does not denote a `Unit` value.
+    // A pattern receiver is its singleton. The host supplies the dynamic global receiver.
+    case Value.This(_: PatternSymbol | _: TopLevelSymbol) => S(ErasedType.Unknown(N))
+    case Value.Lit(lit) => S(ErasedType.ofLiteral(lit))
     // * WORKAROUND (see `semantics.BuiltinOperatorResults`): dynamic arithmetic signatures do not
     // * express operand-dependent results, which resolution approximates from their representations.
     case Call(Value.SimpleRef(op: BuiltinSymbol), args :: Nil) if args.forall(_.spread.isEmpty) =>
@@ -1287,18 +1290,6 @@ sealed abstract class Result extends Located:
           // * signature is oblivious about.
           case _ => N
         case N => N
-    // * A resolved selection has the type of the member it refers to (e.g. `this.field`); an
-    // * unresolved selection (dynamic field access) stays unknown.
-    case sel: SuperSelect => sel.symbol.erasedType
-    case DynSelect(_, _, DynSelectKind.Member(sym)) => sym.erasedType
-    case sel @ Select(_, _) => sel.symbol match
-      case S(ts: TermSymbol) => ts.erasedType
-      // * A class reference is the class object, so it stays unknown.
-      case S(_: ClassSymbol) => N
-      case S(d: ModuleOrObjectSymbol) => d.erasedType
-      // * A type alias is not a value; this can only occur in ill-formed programs.
-      case S(_: TypeAliasSymbol) => N
-      case _ => N
     case Cast(_, target, _) => S(target)
     // * `Instantiate` always yields an instance of the class, since the constructor is guaranteed to be fully-applied
     // * after lowering.
@@ -1309,9 +1300,10 @@ sealed abstract class Result extends Located:
       clsSym.map(sym => ErasedType.ValueLike(S(inst.rsc), sym))
     // A lazy spread calls Tuple.lazyConcat, which constructs a lazy collection.
     case tuple: Tuple => S(if tuple.hasLazySpread then ErasedType.Unknown(N) else ErasedType.Array)
+    // The whole record has the same reference representation regardless of its fields.
+    case _: Record => S(ErasedType.Unknown(N))
     // * A lambda is a function value. It is a resource if the lambda is marked `rsc`.
     case lam: Lambda => S(ErasedType.Function(rsc = S(lam.rsc)))
-    case _ => N
 
   /** `undefined` is an unspecified value of any representation, including unboxed primitives.
     * The Cast smart constructor preserves the literal, whose Nothing type leaves the representation unconstrained.
