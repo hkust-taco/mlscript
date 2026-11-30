@@ -4095,9 +4095,9 @@ extends Importer:
         go(target).annotate(term(annotation, Trm), t.toLoc)
       // Brackets.
       case Bra(BracketKind.Round | BracketKind.Curly, t) => go(t)
-      // Tuple patterns like `[p1, p2, ...ps, pn]`.
-      case TyTup(ps) => tuple(ps)
-      case Tup(ps) => tuple(ps)
+      // Tuple patterns like `[p1, p2, ...ps, pn]`. Their location spans the brackets, which no sub-pattern covers.
+      case TyTup(ps) => tuple(ps).withLocOf(t)
+      case Tup(ps) => tuple(ps).withLocOf(t)
       case t: syntax.Literal => Literal(t)
       case Keywrd(Keyword.`undefined`) => Literal(bareUndefined(t))
       // Negation patterns: `~p`

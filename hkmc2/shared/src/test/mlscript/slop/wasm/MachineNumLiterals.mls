@@ -216,7 +216,7 @@ fun isSingleton(x: Int32) = if x is [a] then 1 else 0
 isSingleton(Int32.1)
 //│ ╔══[WARNING] This pattern never matches, as its scrutinee has type 'Int32', whose values only match patterns of that type
 //│ ║  l.+1: 	fun isSingleton(x: Int32) = if x is [a] then 1 else 0
-//│ ╙──      	                                     ^
+//│ ╙──      	                                    ^^^
 //│ Wasm result:
 //│ = 0
 
