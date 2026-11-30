@@ -212,8 +212,8 @@ type NT = rsc ~C
 //│ end
 
 
-// A separately written signature is elaborated twice (see the FIXME in `Elaborator`),
-// so each error is reported twice.
+// An error in a separately written signature is reported once, though both the declaration
+// and the definition use the signature.
 
 :ge
 fun sig: rsc rsc? C
@@ -739,8 +739,7 @@ declare fun pf9: (rsc C) -> C
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ end
 
-// A separately written signature is elaborated twice (see above), so the error is reported
-// twice.
+// As above, the error in a separately written signature is reported once.
 :ge
 fun pf10: (rsc C) -> C
 fun pf10(x) = x

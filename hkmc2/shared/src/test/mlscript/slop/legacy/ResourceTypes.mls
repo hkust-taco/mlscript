@@ -133,8 +133,7 @@ fun s(x: rsc? C) = useRsc(x)
 //│ define s⁰ as fun s¹(x: rsc? C²): ? { return useRsc¹((x as! rsc C²)) }; end
 
 
-// `new rsc` creates a resource instance. Written with `mut`, the two modifiers can come in
-// either order, as both are properties of the instance.
+// `new rsc` creates a resource instance, also when written with `mut`.
 
 fun mkNew() = new rsc C()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
