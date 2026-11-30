@@ -49,7 +49,7 @@ class LoweringCtx(
   def collectScopedSym(s: ScopedSymbol) = definedSymsDuringLowering.add(s)
   def collectScopedSyms(s: ScopedSymbol*) = definedSymsDuringLowering.addAll(s)
   def registerTempSymbol(trm: Option[Term], erasedType: Opt[ErasedValueType], dbgNme: Str = "tmp")(using State) =
-    val tmp = TempSymbol(trm, erasedType, dbgNme)
+    val tmp = new TempSymbol(trm, erasedType, dbgNme)
     definedSymsDuringLowering.add(tmp)
     tmp
   def getCollectedSym: collection.Set[ScopedSymbol] = definedSymsDuringLowering
@@ -832,7 +832,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     defnSym.defn.exists:
       case td: TermDefinition => (td.k is syntax.Fun) && td.physicalParams.isEmpty
       case _ => false
-
+  
   /** The definition of `defnSym` if a `rsc` annotation can create a function value. */
   private def rscExpandable(defnSym: DefinitionSymbol[?]): Opt[TermDefinition] =
     defnSym.defn.collect:
@@ -1042,7 +1042,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
               msg"target: ${t.describe}" -> t.loc
             , S(sel), source = Diagnostic.Source.Compilation)
       N
-
+  
   /** Creates a resource lambda accepting the same arguments as the callee's first parameter list, and calls `callee`.
     *
     * The lambda's parameters are all untyped, but each non-rest argument is cast to the corresponding erased type of
@@ -1069,7 +1069,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     val forwarding = OptionalParams.forwarding(freshParams, fixedArity = false)
     val (fixedArgs, spreadArgs) = forwarding.args.span(_.spread.isEmpty)
     // * `lazyZip` used here since `fixedArgs` may be shorter than `physical.params`,
-    // e.g. when optional params are not provided and are therefore passed via `spreadArgs`
+    // * e.g. when optional params are not provided and are therefore passed via `spreadArgs`
     def castAll(args: Ls[(Arg, Param)])(k: Ls[Arg] => Block): Block = args match
       case Nil => k(Nil)
       case (arg, p) :: rest =>
@@ -2144,7 +2144,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         // * ^ We assume that resolved selections are well-behaved (will not yield undefined or debind a method)
         // || disamb.exists(_.defn.exists(_.hasDeclareModifier.isEmpty)) // * This checks `declare` members, which is normally unwanted
       )(k)
-
+  
   /** Lowers a possibly-`rsc`-annotated named selection of `target`. */
   private def setupRscSelection(
     receiver: Term,
@@ -2152,7 +2152,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     prefix: Term,
     nme: Tree.Ident,
     target: Opt[DefinitionSymbol[?]],
-    keyAccess: Opt[Term], 
+    keyAccess: Opt[Term],
     loc: Opt[Loc],
   )(k: Result => Block)(using LoweringCtx): Block =
     target.filter(_ => functionValueRsc(annots)).flatMap(rscExpandable) match
@@ -2165,7 +2165,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           raise(Annot.Resource.noEffect(annot.toLoc, receiver, N))
         case _ => ()
       setupNamedSelection(prefix, nme, target, keyAccess, loc)(k)
-
+  
   final def setupFunctionOrByNameDef(paramLists: List[ParamList], bodyTerm: Term, name: Option[Str], returnType: Opt[ErasedValueType])
       (using LoweringCtx): (List[LoweredParamList], Block) =
     val physicalParams = paramLists match

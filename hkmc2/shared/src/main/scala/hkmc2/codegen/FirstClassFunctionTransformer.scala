@@ -87,13 +87,10 @@ class FirstClassFunctionTransformer
   /** Wraps the function `p` refers to into a function object, which is a resource iff `rsc`. */
   private def etaExpandPath(p: Path, params: LoweredParamList, rsc: Bool)(k: Path => Block): Block =
     val clsDef = generateFCFunctionClass(p, params)
-    // * The wrapper captures what `p` does, so it is a resource iff `p` is. Only a lifted resource lambda is known to
-    // * be one; the resource-ness of any other function value is undetermined.
-    val tmpRsc = if rsc then S(true) else N
-    val tmp = TempSymbol(None, initErasedType = S(ErasedType.ValueLike(rsc = tmpRsc, clsDef.isym.asClsOrMod.get)))
+    // * The wrapper captures what `p` does, so it is a resource iff `p` is. Only a lifted resource lambda carries
+    // * `rsc`; every other function value is a non-resource.
+    val tmp = TempSymbol(None, initErasedType = S(ErasedType.ValueLike(rsc = S(rsc), clsDef.isym.asClsOrMod.get)))
     val cls = clsDef.sym.asMemberRef(clsDef.isym)
-    // TODO: Instantiate the wrapper as a resource iff `p` is one, once the resource-ness of other function values is
-    //       resolved.
     Scoped(Set(clsDef.sym, tmp), Define(clsDef, Assign(tmp, Instantiate(cls, Nil :: Nil)(InstantiateMetadata.empty, mut = false, rsc, p.toLoc), k(tmp.asSimpleRef.withLoc(p.toLoc)))))
   
   override def applyPath(p: Path)(k: Path => Block): Block = p match

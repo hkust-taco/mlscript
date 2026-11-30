@@ -110,8 +110,9 @@ fun q7(x: rsc? ((rsc C) | (rsc D))) = x
 //│ define q7⁰ as fun q7¹(x: rsc Object⁰): ? { return x }; end
 
 
-// Resource modifiers inside an intersection are not supported yet, as an intersection
-// erases to `Unknown`; a modifier on the whole intersection is supported.
+// Resource modifiers inside an intersection are not supported yet, as the other operands
+// keep their default non-resource-ness (e.g. `(rsc C) & D` erases to `Nothing`); a
+// modifier on the whole intersection is supported.
 
 :ge
 fun r1(x: (rsc C) & D) = x

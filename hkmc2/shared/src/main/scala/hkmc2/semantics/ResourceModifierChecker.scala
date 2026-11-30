@@ -90,8 +90,9 @@ final class ResourceModifierChecker(symbolOf: Term => Opt[Symbol])(using Ctx, St
           msg"Every member of this type is a resource, so 'rsc?' has no effect." -> target.toLoc :: Nil))
   
   /**
-   * Checks the operands of an intersection type: a resource modifier inside one is not supported yet, as
-   * `ErasedType.eraseSign` never decomposes an intersection, so the modifier would be silently lost.
+   * Checks the operands of an intersection type: a resource modifier inside one is not supported yet. A modifier on
+   * one operand leaves the others at their default non-resource-ness, so the operands disagree on their resource-ness
+   * and the intersection erases to an unexpected type (e.g. `(rsc C) & D` erases to `Nothing`).
    */
   def checkRscInIntersection(lhs: Term, rhs: Term): Unit =
     rejectRscModifiersIn(lhs :: rhs :: Nil, "an intersection type")

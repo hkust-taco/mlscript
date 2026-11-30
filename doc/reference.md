@@ -2084,6 +2084,15 @@ fun f(x: rsc [Foo, Bar]): Int = 0   // error: not supported yet
 fun g(x: rsc (~Foo | Bar)): Int = 0 // error: not supported yet
 ```
 
+A modifier is also rejected inside an intersection or inside the parameters of a function type, and on a parameter
+or a definition:
+```mlscript
+fun f(x: (rsc Foo) & Bar): Int = 0  // error: write `rsc (Foo & Bar)` instead
+fun g(h: (rsc Foo) -> Bar): Int = 0 // error: not supported yet
+fun h(rsc x: Foo): Int = 0          // error: the modifier goes on the type, `x: rsc Foo`
+rsc class Baz                       // error: use `new rsc Baz` to create a resource instance
+```
+
 A modifier may be written on a use of a type parameter, but not on its declaration:
 ```mlscript
 fun f[A](x: rsc A): Int = 0    // OK
@@ -2904,7 +2913,7 @@ decl      ::= 'declare' def
 
 expr      ::= literal | name | app | lambda | if | case | while
             | let | set | 'return' | 'throw' | 'drop' | 'do'
-            | 'new' ['mut'] ['rsc' | 'rsc?'] class args | 'handle' | 'using'
+            | 'new' ['mut'] ['rsc'] class args | 'handle' | 'using'
             | annotation expr | prefix | infix | block
 
 if        ::= 'if' scrutinee? branches

@@ -111,8 +111,7 @@ object Annot:
     def noEffect(annotLoc: Opt[Loc], receiver: Term, reason: Opt[Message]): ErrorReport =
       ErrorReport(noEffectMessages(annotLoc, receiver, reason))
     
-    /** Rejects a resource modifier on the call at `loc`, which is not known to be a partial application.
-      */
+    /** Rejects a resource modifier on the call at `loc`, which is not known to be a partial application. */
     def notPartial(loc: Opt[Loc], calleeKnown: Bool): ErrorReport =
       val message =
         if calleeKnown then
