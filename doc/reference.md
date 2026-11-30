@@ -2054,6 +2054,9 @@ fun g(x: rsc? Foo): Int = 0
 type Handle = rsc Foo
 ```
 
+Converting a `rsc?` value to `rsc` or to a non-resource type is a checked cast, but no backend checks it yet: the
+JavaScript backend does not check casts at runtime, and the WebAssembly backend does not support resource values.
+
 `rsc` binds tighter than `|` and `&`, and covers a whole function type:
 ```mlscript
 type A = rsc Foo | Bar     // only `Foo`; the union becomes `rsc?`
