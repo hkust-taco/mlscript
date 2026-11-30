@@ -118,6 +118,21 @@ null        // Null
 undefined   // Undefined: an unspecified value (see Runtime Representations)
 ```
 
+**Fixed-size number literals** select a numeral on the class of a fixed-size number type
+(see Runtime Representations):
+```mlscript
+Int32.42           // an `Int32`; `Int31`, `Int64`, `Float32`, and `Float64` work the same way
+Int32.id"-1"       // other numerals are written with an escaped identifier,
+Int32."-1"         // a string,
+Int32.(-1)         // or a parenthesized numeric literal
+Float64.id"1.5e3"  // `Float64.1.5` would select the field `5` of `Float64.1`
+```
+A numeral is an optional minus sign followed by decimal digits, and, for `Float32` and `Float64`,
+an optional fraction and exponent. An integer literal must be within the range of its type.
+A float literal is rounded to the precision of its type and must not round to an infinity.
+On the JavaScript backend, `Int64` literals are `BigInt`s and the others are numbers;
+on the Wasm backend, `Int31` literals are `i31ref`s and the others are unboxed constants.
+
 **String escape sequences:**
 ```mlscript
 "\n"             // newline

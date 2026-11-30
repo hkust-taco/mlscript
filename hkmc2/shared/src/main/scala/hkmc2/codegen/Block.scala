@@ -1253,6 +1253,7 @@ sealed abstract class Result extends Located:
     case Value.Lit(_: Tree.DecLit) => S(ErasedType.Num)
     case Value.Lit(_: Tree.StrLit) => S(ErasedType.Str)
     case Value.Lit(_: Tree.BoolLit) => S(ErasedType.Bool)
+    case Value.Lit(Tree.MachineNumLit(num)) => S(ErasedType.machineNum(num.tpe))
     case Value.Lit(Tree.UnitLit(false)) => S(ErasedType.Nothing)
     // * `null` stays untyped; it does not denote a `Unit` value.
     // * WORKAROUND (see `semantics.BuiltinOperatorResults`): dynamic arithmetic signatures do not

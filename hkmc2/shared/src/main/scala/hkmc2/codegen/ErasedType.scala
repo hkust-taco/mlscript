@@ -157,6 +157,10 @@ object ErasedType:
   /** The builtin `Int31` reference type. */
   def Int31: ErasedValueType = ErasedType.ValueLike(rsc = S(false), ctx.builtins.Int31)
 
+  /** The type of the values of the fixed-size number type `tpe`: an unboxed primitive, or the `Int31` reference type. */
+  def machineNum(tpe: syntax.MachineNumType): ErasedValueType =
+    ErasedType.ValueLike(rsc = S(false), ctx.builtins.machineNumClass(tpe))
+
   /** The builtin `Function` reference type, used as the value type of a first-class function.
     *
     * - `rsc` is true if this reference is a resource function.

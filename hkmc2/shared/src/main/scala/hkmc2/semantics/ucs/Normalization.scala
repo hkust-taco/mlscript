@@ -334,8 +334,9 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
                 // (e.g., `JSBuilder`) will not be able to handle the corresponding selections.
                 // In this case the second parameter of `Case.Cls` will not be used.
                 // So we do not elaborate `ctor` when the `cls` is virtual
-                // and use it `Predef.unreachable` here.
-                k(cls, N)(unreachableFn)
+                // and use it `Predef.unreachable` here,
+                // located at `ctor` for the diagnostics of backends that cannot test `cls`.
+                k(cls, N)(unreachableFn.withLoc(ctor.toLoc))
               case cls: ClassSymbol =>
                 subTerm_nonTail(ctor)(k(cls, cls.destructuredFields))
               case mod: ModuleOrObjectSymbol =>

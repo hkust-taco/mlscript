@@ -1,0 +1,316 @@
+:.
+
+// Literals of the fixed-size number types `Int31`, `Int32`, `Int64`, `Float32` and `Float64`
+// are written as selections on the types' classes.
+// When targeting JS, `Int64` literals are `BigInt`s, and the literals of the other types are numbers.
+// See `wasm/MachineNumLiterals.mls` for the values these literals denote on Wasm.
+
+
+
+:sjs
+Int32.42
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return 42
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
+
+Int32.0
+//│ = 0
+
+Int32.2147483647
+//│ = 2147483647
+
+Int31.1073741823
+//│ = 1073741823
+
+:sjs
+Int64.9223372036854775807
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return 9223372036854775807n
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 9223372036854775807n
+
+Float32.3
+//│ = 3
+
+Float64.3
+//│ = 3
+
+
+// A numeral that is not a plain sequence of digits is selected with an escaped identifier, a string,
+// or a parenthesized numeric literal.
+
+Int32.id"-1"
+//│ = -1
+
+Int32."-1"
+//│ = -1
+
+Int32.(-1)
+//│ = -1
+
+Int32.id"-2147483648"
+//│ = -2147483648
+
+Int64.(0x7fffffff)
+//│ = 2147483647n
+
+Float64.id"-1.5e3"
+//│ = -1500
+
+Float64.(1e3)
+//│ = 1000
+
+
+// Float literals are rounded to the precision of their type when they are compiled.
+:sjs
+Float32.id"0.1"
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return 0.10000000149011612
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 0.10000000149011612
+
+Float64.id"0.1"
+//│ = 0.1
+
+// A magnitude too small for the type rounds to zero.
+Float32.id"1e-50"
+//│ = 0
+
+// Zero keeps its sign.
+1 / Float64.id"-0"
+//│ = -Infinity
+
+
+// The literals are checked to be within the range of their type.
+
+:e
+Int31.1073741824
+//│ ╔══[COMPILATION ERROR] Int31 literal is out of range: Int31 values range from -1073741824 to 1073741823
+//│ ║  l.+1: 	Int31.1073741824
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int31.id"-1073741825"
+//│ ╔══[COMPILATION ERROR] Int31 literal is out of range: Int31 values range from -1073741824 to 1073741823
+//│ ║  l.+1: 	Int31.id"-1073741825"
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int32.2147483648
+//│ ╔══[COMPILATION ERROR] Int32 literal is out of range: Int32 values range from -2147483648 to 2147483647
+//│ ║  l.+1: 	Int32.2147483648
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int32."-2147483649"
+//│ ╔══[COMPILATION ERROR] Int32 literal is out of range: Int32 values range from -2147483648 to 2147483647
+//│ ║  l.+1: 	Int32."-2147483649"
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int64.9223372036854775808
+//│ ╔══[COMPILATION ERROR] Int64 literal is out of range: Int64 values range from -9223372036854775808 to 9223372036854775807
+//│ ║  l.+1: 	Int64.9223372036854775808
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int64.(-9223372036854775809)
+//│ ╔══[COMPILATION ERROR] Int64 literal is out of range: Int64 values range from -9223372036854775808 to 9223372036854775807
+//│ ║  l.+1: 	Int64.(-9223372036854775809)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A float literal is out of range when it rounds to an infinity.
+Float32.id"3.4028235e38"
+//│ = 3.4028234663852886e+38
+
+:e
+Float32.id"3.5e38"
+//│ ╔══[COMPILATION ERROR] Float32 literal is out of range: finite Float32 values have a magnitude of at most 3.4028235E38
+//│ ║  l.+1: 	Float32.id"3.5e38"
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Float64.id"-1e309"
+//│ ╔══[COMPILATION ERROR] Float64 literal is out of range: finite Float64 values have a magnitude of at most 1.7976931348623157E308
+//│ ║  l.+1: 	Float64.id"-1e309"
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// The selected name must be a numeral of the type.
+
+:e
+Int32.id"1.5"
+//│ ╔══[COMPILATION ERROR] Invalid Int32 literal: expected an integer
+//│ ║  l.+1: 	Int32.id"1.5"
+//│ ╙──      	^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int32.(1.5)
+//│ ╔══[COMPILATION ERROR] Invalid Int32 literal: expected an integer
+//│ ║  l.+1: 	Int32.(1.5)
+//│ ╙──      	^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int64.id"1e3"
+//│ ╔══[COMPILATION ERROR] Invalid Int64 literal: expected an integer
+//│ ║  l.+1: 	Int64.id"1e3"
+//│ ╙──      	^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Float64.id"1."
+//│ ╔══[COMPILATION ERROR] Invalid Float64 literal: expected a decimal number
+//│ ║  l.+1: 	Float64.id"1."
+//│ ╙──      	^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// `x.0.1` selects the field `1` of `x.0`, so a fraction must be quoted.
+:e
+Float64.1.5
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Float64.1.5
+//│ ║        	^^^^^^^^^^^
+//│ ╟── Float64 literal does not contain member '5'
+//│ ║  l.+1: 	Float64.1.5
+//│ ╙──      	^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Names that do not start with a digit, possibly after a minus sign, select members, which these classes lack.
+:e
+Int32.id"-"
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Int32.id"-"
+//│ ║        	^^^^^^^^^^^
+//│ ╟── Class value does not contain member '-'
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int32
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// Like `Int`, the classes of these types have no runtime value.
+
+:e
+print(Int32)
+//│ ╔══[COMPILATION ERROR] Symbol 'Int32' is virtual (i.e., "compiler fiction"); cannot be used as a term
+//│ ║  l.+1: 	print(Int32)
+//│ ╙──      	      ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int32."foo"
+//│ ╔══[COMPILATION ERROR] Symbol 'Int32' is virtual (i.e., "compiler fiction"); cannot be used as a term
+//│ ║  l.+1: 	Int32."foo"
+//│ ╙──      	^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int32.(1 + 1)
+//│ ╔══[COMPILATION ERROR] Symbol 'Int32' is virtual (i.e., "compiler fiction"); cannot be used as a term
+//│ ║  l.+1: 	Int32.(1 + 1)
+//│ ╙──      	^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int32.(id"-1")
+//│ ╔══[COMPILATION ERROR] Name not found: -1
+//│ ║  l.+1: 	Int32.(id"-1")
+//│ ╙──      	       ^^^^^^
+//│ ╔══[COMPILATION ERROR] Symbol 'Int32' is virtual (i.e., "compiler fiction"); cannot be used as a term
+//│ ║  l.+1: 	Int32.(id"-1")
+//│ ╙──      	^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Pattern matching cannot tell the values of these types apart from other numbers in JS.
+:e
+fun isInt32(x) = if x is Int32 then 1 else 0
+//│ ╔══[COMPILATION ERROR] Pattern matching against class 'Int32' is not supported when targeting JavaScript
+//│ ║  l.+1: 	fun isInt32(x) = if x is Int32 then 1 else 0
+//│ ╙──      	                         ^^^^^
+
+
+// Values of the unboxed types flow into slots that have their representation.
+
+val i: Int32 = Int32.(-1)
+val l: Int64 = Int64.1
+val f: Float64 = Float64.id"0.5"
+//│ f = 0.5
+//│ i = -1
+//│ l = 1n
+
+fun id32(x: Int32): Int32 = x
+id32(Int32.7)
+//│ = 7
+
+// A slot of unknown representation cannot hold them.
+:e
+[Int32.1]
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	[Int32.1]
+//│ ╙──      	 ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Singleton literal types have the representation of their number type.
+fun bit(x: Int32.0 | Int32.1): Int32 = x
+bit(Int32.1)
+//│ = 1
+
+// The literals can be matched as patterns.
+fun isAnswer(x: Int32) = if x is Int32.42 then 1 else 0
+[isAnswer(Int32.42), isAnswer(Int32.0)]
+//│ = [1, 0]
+
+:sir
+Int64.id"-1"
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ return Int64.id"-1"
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = -1n
+
+
+// Whether these literals match literal patterns depends on the backend,
+// so the optimizer does not decide it by comparing literals.
+
+#config(deadBranchRemoval: true)
+
+:soir
+let w = Int32.42
+if w is 42 then 1 else 0
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ set w⁰ = Int32.42; match Int32.42 42 => return 1 else return 0 end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 1
+//│ w = 42
+
+:soir
+fun isAnswerInt(x: Int) = if x is Int32.42 then 1 else 0
+isAnswerInt(42)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ define isAnswerInt⁰ as fun isAnswerInt¹(x) {
+//│   match x
+//│     Int32.42 =>
+//│       return 1
+//│     else
+//│       return 0
+//│   end
+//│ };
+//│ match 42
+//│   Int32.42 =>
+//│     return 1
+//│   else
+//│     return 0
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 1
+
