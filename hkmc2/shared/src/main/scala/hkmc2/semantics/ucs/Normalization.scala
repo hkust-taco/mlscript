@@ -427,7 +427,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
       case _ => N
     val patPrim = pat match
       case FlatPattern.ClassLike(symbol = cls: ClassSymbol) => unboxed(CanonicalErasedValueType(rsc = S(false), cls))
-      case FlatPattern.Lit(Tree.MachineNumLit(num)) => unboxed(ErasedType.machineNum(num.tpe).canonicalize)
+      case FlatPattern.Lit(lit) => unboxed(ErasedType.ofLiteral(lit).canonicalize)
       case _ => N
     val scrutType = scrut.erasedType_!.canonicalize
     // * The scrutinees of the lowered splits are synthesized references, which have no location of their own,
