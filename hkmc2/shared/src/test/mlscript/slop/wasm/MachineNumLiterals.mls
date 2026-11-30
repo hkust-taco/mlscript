@@ -161,56 +161,81 @@ isNotInt31("a")
 //│ Wasm result:
 //│ = 0
 
-// The unboxed types have no runtime type information, but a pattern test against their classes
-// can be decided from the representation of the scrutinee, as no other representation holds their values.
-:fixme
+// The unboxed types have no runtime type information, but their values are only held by slots of their own type,
+// so pattern matching decides statically whether such a value, or a pattern of such a type, matches.
+:w
 fun isInt32(x: Int32) = if x is Int32 then 1 else 0
 fun isInt64(x: Int64) = if x is Int64 then 1 else 0
 fun isFloat32(x: Float32) = if x is Float32 then 1 else 0
 fun isFloat64(x: Float64) = if x is Float64 then 1 else 0
-[isInt32(Int32.1), isInt64(Int64.1), isFloat32(Float32.1), isFloat64(Float64.1)]
-//│ ═══[COMPILATION ERROR] Pattern matching against class `Int32`, which has no Wasm runtime type information, is not implemented yet
-//│ ═══[COMPILATION ERROR] Pattern matching against class `Int64`, which has no Wasm runtime type information, is not implemented yet
-//│ ═══[COMPILATION ERROR] Pattern matching against class `Float32`, which has no Wasm runtime type information, is not implemented yet
-//│ ═══[COMPILATION ERROR] Pattern matching against class `Float64`, which has no Wasm runtime type information, is not implemented yet
-//│ ╔══[COMPILATION ERROR] Pattern matching against class `Int32`, which has no Wasm runtime type information, is not implemented yet
-//│ ║  l.+5: 	[isInt32(Int32.1), isInt64(Int64.1), isFloat32(Float32.1), isFloat64(Float64.1)]
-//│ ╙──      	         ^^^^^^^
-//│ ╔══[COMPILATION ERROR] Pattern matching against class `Int64`, which has no Wasm runtime type information, is not implemented yet
-//│ ║  l.+5: 	[isInt32(Int32.1), isInt64(Int64.1), isFloat32(Float32.1), isFloat64(Float64.1)]
-//│ ╙──      	                           ^^^^^^^
-//│ ╔══[COMPILATION ERROR] Pattern matching against class `Float32`, which has no Wasm runtime type information, is not implemented yet
-//│ ║  l.+5: 	[isInt32(Int32.1), isInt64(Int64.1), isFloat32(Float32.1), isFloat64(Float64.1)]
-//│ ╙──      	                                               ^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Pattern matching against class `Float64`, which has no Wasm runtime type information, is not implemented yet
-//│ ║  l.+5: 	[isInt32(Int32.1), isInt64(Int64.1), isFloat32(Float32.1), isFloat64(Float64.1)]
-//│ ╙──      	                                                                     ^^^^^^^^^
+isInt32(Int32.1) + isInt64(Int64.1) + isFloat32(Float32.1) + isFloat64(Float64.1)
+//│ ╔══[WARNING] This pattern always matches, as its scrutinee has type 'Int32'
+//│ ║  l.+1: 	fun isInt32(x: Int32) = if x is Int32 then 1 else 0
+//│ ╙──      	                                ^^^^^
+//│ ╔══[WARNING] This pattern always matches, as its scrutinee has type 'Int64'
+//│ ║  l.+2: 	fun isInt64(x: Int64) = if x is Int64 then 1 else 0
+//│ ╙──      	                                ^^^^^
+//│ ╔══[WARNING] This pattern always matches, as its scrutinee has type 'Float32'
+//│ ║  l.+3: 	fun isFloat32(x: Float32) = if x is Float32 then 1 else 0
+//│ ╙──      	                                    ^^^^^^^
+//│ ╔══[WARNING] This pattern always matches, as its scrutinee has type 'Float64'
+//│ ║  l.+4: 	fun isFloat64(x: Float64) = if x is Float64 then 1 else 0
+//│ ╙──      	                                    ^^^^^^^
+//│ Wasm result:
+//│ = 4
 
-:fixme
+:w
 fun isInt32(x) = if x is Int32 then 1 else 0
 isInt32("a")
-//│ ═══[COMPILATION ERROR] Pattern matching against class `Int32`, which has no Wasm runtime type information, is not implemented yet
-//│ ╔══[COMPILATION ERROR] Pattern matching against class `Int32`, which has no Wasm runtime type information, is not implemented yet
-//│ ║  l.+2: 	isInt32("a")
-//│ ╙──      	        ^^^
-
-// The generic operators take boxed operands, as with `wasm.i32.const(1) + wasm.i32.const(2)`.
-:fixme
-Int32.1 + Int32.2
+//│ ╔══[WARNING] This pattern never matches, as values of type 'Int32' cannot be used at the type 'Unknown' of its scrutinee
+//│ ║  l.+1: 	fun isInt32(x) = if x is Int32 then 1 else 0
+//│ ╙──      	                         ^^^^^
 //│ Wasm result:
-//│ ═══[RUNTIME ERROR] Error: Invalid generated WASM module: worksheet
-//│ // Standard Error:
-//│ [wasm-validator error in function entry] call param types must match, on 
-//│ (call $plus_impl
-//│  (i32.const 1)
-//│  (i32.const 2)
-//│ )
-//│ (on argument 0)
-//│ [wasm-validator error in function entry] call param types must match, on 
-//│ (call $plus_impl
-//│  (i32.const 1)
-//│  (i32.const 2)
-//│ )
-//│ (on argument 1)
-//│ 
+//│ = 0
+
+:w
+fun isInt(x: Int32) = if x is Int then 1 else 0
+isInt(Int32.1)
+//│ ╔══[WARNING] This pattern never matches, as its scrutinee has type 'Int32', whose values only match patterns of that type
+//│ ║  l.+1: 	fun isInt(x: Int32) = if x is Int then 1 else 0
+//│ ╙──      	                              ^^^
+//│ Wasm result:
+//│ = 0
+
+:w
+fun is42(x: Int32) = if x is 42 then 1 else 0
+is42(Int32.42)
+//│ ╔══[WARNING] This pattern never matches, as its scrutinee has type 'Int32', whose values only match patterns of that type
+//│ ║  l.+1: 	fun is42(x: Int32) = if x is 42 then 1 else 0
+//│ ╙──      	                             ^^
+//│ Wasm result:
+//│ = 0
+
+:w
+fun isSingleton(x: Int32) = if x is [a] then 1 else 0
+isSingleton(Int32.1)
+//│ ╔══[WARNING] This pattern never matches, as its scrutinee has type 'Int32', whose values only match patterns of that type
+//│ ║  l.+1: 	fun isSingleton(x: Int32) = if x is [a] then 1 else 0
+//│ ╙──      	                                     ^
+//│ Wasm result:
+//│ = 0
+
+// Builtin operators take boxed operands. The operations of the unboxed types are the `wasm` instructions.
+
+:e
+Int32.1 + Int32.2
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	Int32.1 + Int32.2
+//│ ╙──      	^^^^^^^
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+- Int32.1
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	- Int32.1
+//│ ╙──      	  ^^^^^^^
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 

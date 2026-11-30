@@ -1265,14 +1265,14 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           ErrorReport(
             msg"Builtin '${sym.nme}' is not a unary operator" -> t.toLoc :: Nil, S(arg),
             source = Diagnostic.Source.Compilation)
-        subTerm(arg): ar =>
+        builtinOperand(arg): ar =>
           k(Call(sym.asSimpleRef.withLocOf(ref), (Arg(N, ar) :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, trm.toLoc))
       case st.Tup(Fld(FldFlags.benign(), arg1, N) :: Fld(FldFlags.benign(), arg2, N) :: Nil) =>
         if !sym.binary then raise:
           ErrorReport(
             msg"Builtin '${sym.nme}' is not a binary operator" -> t.toLoc :: Nil, S(arg),
             source = Diagnostic.Source.Compilation)
-        subTerm(arg1): ar1 =>
+        builtinOperand(arg1): ar1 =>
           def mkBooleanMatch(isAnd: Bool): Block =
             val posLit = Tree.BoolLit(isAnd)
             val negLit = Tree.BoolLit(!isAnd)
@@ -1288,7 +1288,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
               val ts = loweringCtx.registerTempSymbol(N, erasedType = S(ErasedType.Bool))
               Match(
                 ar1,
-                (Case.Lit(posLit) -> term_nonTail(arg2)(Assign(ts, _, End()))) :: Nil,
+                // * As with the other operands of builtin operators (see `builtinOperand`), the right operand,
+                // * which becomes the result, must have a reference representation.
+                (Case.Lit(posLit) -> term_nonTail(arg2)(castTo(_, N, arg2.toLoc)(Assign(ts, _, End())))) :: Nil,
                 S(Assign(ts, Value.Lit(negLit)(trm.toLoc), End())),
                 k(ts.asSimpleRef),
               )
@@ -1296,7 +1298,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           case State.andSymbol => mkBooleanMatch(true)
           case State.orSymbol => mkBooleanMatch(false)
           case _ =>
-            subTerm_nonTail(arg2): ar2 =>
+            builtinOperand(arg2): ar2 =>
               k(Call(sym.asSimpleRef.withLocOf(ref), (Arg(N, ar1) :: Arg(N, ar2) :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, trm.toLoc))
       case _ => fail:
         ErrorReport(
@@ -1978,6 +1980,15 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   def castPathTo(p: Path, expected: Opt[ErasedValueType], loc: Opt[Loc])(k: Path => Block): Block =
     p.tryCoerceTo(expected.getOrElse(ErasedType.Unknown), loc.orElse(p.toLoc)).fold(compError)(k)
 
+  /** Lowers an operand of a builtin operator, such as `+` or `!`.
+    *
+    * The backends implement these operators on values of any reference representation, so an operand flows into a
+    * slot of unknown representation, as an argument to an unannotated parameter does. An operand of an unboxed type,
+    * such as `Int32`, is therefore reported as a compile-time error.
+    */
+  private def builtinOperand(operand: st)(k: Path => Block)(using LoweringCtx): Block =
+    subTerm_nonTail(operand)(castPathTo(_, N, operand.toLoc)(k))
+  
   /** Coerce a value for a single store that can reach any of the resolved fields. A dynamic selection
     * can have no known fields, in which case there is no destination representation to check. */
   private def castForFieldWrite(value: Path, fields: Ls[TermSymbol], loc: Opt[Loc])(store: Path => Block): Block =

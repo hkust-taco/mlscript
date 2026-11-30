@@ -138,26 +138,35 @@ trait TermSynthesizer(using State):
     tempLet("matchSuccess", call): resultSymbol =>
       Branch(resultSymbol.safeRef, matchSuccessPattern(N), inner) ~: fallback
   
+  /** Makes a branch matching `scrut` against a tuple of the size of `subScrutinees`, which it binds to the elements.
+    * The tuple pattern is located at `loc`, which is the location of the source pattern it is compiled from, if any.
+    */
   protected final def makeTupleBranch(
     scrut: => Term.SimpleRef,
     subScrutinees: Ls[LocalVarSymbol],
     consequent: => Split,
-    alternative: Split
+    alternative: Split,
+    loc: Opt[Loc],
   ): Split =
-    Branch(scrut, FlatPattern.Tuple(subScrutinees.size, false),
+    Branch(scrut, FlatPattern.Tuple(subScrutinees.size, false).withLoc(loc),
       subScrutinees.iterator.zipWithIndex.foldRight(consequent):
         case ((arg, index), innerSplit) =>
           val label = s"the $index-th element of the match result"
           Split.Let(arg, callTupleGet(scrut, index, label), innerSplit)
     ) ~: alternative
   
+  /** Makes a branch matching `scrut` against a tuple with at least as many elements as `leading` and `trailing`
+    * together, which it binds to the leading and trailing elements, and `spread` to the elements in between.
+    * The tuple pattern is located at `loc`, which is the location of the source pattern it is compiled from, if any.
+    */
   protected final def makeTupleBranch(
     scrut: => Term.SimpleRef,
     leading: Ls[LocalVarSymbol],
     spread: LocalVarSymbol,
     trailing: Ls[LocalVarSymbol],
     consequent: => Split,
-    alternative: Split
+    alternative: Split,
+    loc: Opt[Loc],
   ): Split =
     val split0 = trailing.iterator.zipWithIndex.foldRight(consequent):
       case ((arg, index), innerSplit) =>
@@ -170,4 +179,4 @@ trait TermSynthesizer(using State):
       case ((arg, index), innerSplit) =>
         val label = s"the first ${index + 1}-th element of the tuple"
         Split.Let(arg, callTupleGet(scrut, index, label), innerSplit)
-    Branch(scrut, FlatPattern.Tuple(leading.size + trailing.size, true), split2) ~: alternative
+    Branch(scrut, FlatPattern.Tuple(leading.size + trailing.size, true).withLoc(loc), split2) ~: alternative

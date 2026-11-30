@@ -255,6 +255,15 @@ fun foo() =
 Type annotations can require a particular runtime representation, including the unboxed
 Wasm types `Int32`, `Int64`, `Float32`, and `Float64`.
 
+A value of an unboxed type can only be used at its own type (see Inferred Runtime Representations).
+In particular, the builtin operators, such as `+`, take boxed operands, so `Int32.1 + Int32.2` is a
+compilation error; use the `wasm` instructions of the type instead, as in `wasm.i32.add(Int32.1, Int32.2)`.
+Pattern matching uses this to decide statically whether a value of an unboxed type, or a pattern of an
+unboxed type, matches, and warns about such redundant matches: `x is Int32` holds exactly when `x` has
+type `Int32`, and a value of an unboxed type matches no pattern of another type.
+Only a literal pattern of the scrutinee's own unboxed type, as in `x is Int32.42` where `x` has type `Int32`,
+is tested at runtime.
+
 `undefined` denotes an unspecified value of any representation. It can be stored in or passed
 to any slot, but reading it back is undefined behavior: the JavaScript backend produces JS
 `undefined` (or `()` for a function returning it), while the Wasm backend may produce any value
