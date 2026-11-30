@@ -136,10 +136,7 @@ class DeadConstructorElimSolver(val constraintSolver: FlowConstraintSolver, trac
     
     val liveCtorConcreteIds = allCtorStrats.iterator
       .filter: c =>
-        c.dests.exists:
-          case NonAffine | Accumulator => false
-          case UnknownCons => true
-          case _: FieldSel | _: Dtor => true
+        c.dsts.exists(_.isConcreteConsumer)
       .map(_.concreteId)
       .toSet
     

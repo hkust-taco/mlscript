@@ -75,7 +75,7 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
   val finalCtorDests = LinkedHashMap.empty[CtorDtorId, FinalDest]
   val finalDtorSrcs = LinkedHashMap.empty[CtorDtorId, Set[CtorDtorId]]
   val fusingCtorInfo = MutMap.empty[CtorDtorId, Ctor]
-  val fusingDtorInfo = MutMap.empty[CtorDtorId, ConcreteCtorConsumer]
+  val fusingDtorInfo = MutMap.empty[CtorDtorId, CtorCons]
 
   def hasWorkToDo: Bool = finalCtorDests.nonEmpty || finalDtorSrcs.nonEmpty
 
@@ -87,7 +87,7 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
 
   locally {
     // TODO: improve this code – inefficient (useless intermediate sets) and nondeterministic (set `head` access)
-    def mergeDests(ctor: Ctor, dests: Set[ConcreteCtorConsumer | MarkerConsStrat]): Opt[FinalDest] =
+    def mergeDests(ctor: Ctor, dests: Set[CtorCons | MarkerConsStrat]): Opt[FinalDest] =
       def selsSelectingTheSameSymbol(sels: Set[FieldSel]) =
         sels.map(s => s.field).size == 1
       val canSkipConstruction = ctor.exprId.getResult match
@@ -125,17 +125,17 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
 
     val prodRoots =
       for
-        ctor <- constraintSolver.ctorsWithDests
-        if mergeDests(ctor, ctor.dests.toSet).isEmpty
+        ctor <- constraintSolver.ctorProdsWithDsts
+        if mergeDests(ctor, ctor.dsts.toSet).isEmpty
       yield ctor
     val consRoots =
       for
-        dtor <- constraintSolver.consumersWithSrcs
+        dtor <- constraintSolver.ctorConssWithSrcs
         if dtor.srcs.contains(UnknownProd)
       yield dtor
 
     val unconsumed = constraintSolver.collector.allRealCtors.iterator.filter: ctor =>
-      ctor.instantiationId.isDefined && ctor.dests.isEmpty
+      ctor.instantiationId.isDefined && ctor.dsts.isEmpty
 
     // constructors stored in `c`'s field that must stay unfused when `c` is unfused,
     // as `c`'s fields keep their declared types
@@ -144,20 +144,20 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
         (field, arg) <- c.args.iterator
         stored <- arg match
           case stored: Ctor => Iterator.single(stored)
-          case v: StratVar => v.lowerBounds.iterator.collect:
+          case v: ValVar => v.lowerBounds.iterator.collect:
             case stored: Ctor => stored
           case _ => Iterator.empty
         // Only match fusion replaces a producer with a closure. Unmergeable producers
         // are already roots; field-projection fusion stays conservative at storage boundaries.
-        if !stored.dests.exists(_.isInstanceOf[Dtor]) || field.erasedFieldType.exists: tpe =>
+        if !stored.dsts.exists(_.isInstanceOf[Dtor]) || field.erasedFieldType.exists: tpe =>
           !ErasedType.needsCast(
             ErasedType.Function(S(false)).canonicalize,
             tpe.canonicalize).contains(false)
       yield stored
 
-    val result = FlowWebComputation[Ctor, ConcreteCtorConsumer](
-      p => p.dests.collect:
-        case c: ConcreteCtorConsumer => c,
+    val result = FlowWebComputation[Ctor, CtorCons](
+      p => p.dsts.collect:
+        case c: CtorCons => c,
       c => c.srcs.collect:
         case p: Ctor => p,
       storedCtorsKeptUnfused,
@@ -168,13 +168,13 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
     val toRemoveDtor = result.markedConsumers
 
     for
-      ctor <- constraintSolver.ctorsWithDests
+      ctor <- constraintSolver.ctorProdsWithDsts
       if !toRemoveCtor(ctor)
     do
-      finalCtorDests(ctor.concreteId) = mergeDests(ctor, ctor.dests.toSet).get
+      finalCtorDests(ctor.concreteId) = mergeDests(ctor, ctor.dsts.toSet).get
       fusingCtorInfo(ctor.concreteId) = ctor
     for
-      dtor <- constraintSolver.consumersWithSrcs
+      dtor <- constraintSolver.ctorConssWithSrcs
       if !toRemoveDtor(dtor)
     do
       finalDtorSrcs(dtor.concreteId) =

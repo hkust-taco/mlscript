@@ -25,10 +25,10 @@ class FlowAnalysisBasedRewrite(
   // the targets of each param list that eta expansion appends to `id`, with the target params dpe eliminates
   private def etaTargetLists(id: ConcreteFunId, existingParams: Ls[LoweredParamList]): Ls[(EtaTargets, Set[Int])] =
     def eliminableParamsOf(targets: EtaTargets): Set[Int] =
-      val paramInfos = targets.prodFuns.map(_.paramInfo)
+      val paramInfos = targets.funProds.map(_.paramInfo)
       assert(paramInfos.forall(_ === targets.paramInfo),
         s"eta expansion level disagrees with its targets on arity: ${targets.pp} -> $paramInfos")
-      val eliminable = targets.prodFuns.map: target =>
+      val eliminable = targets.funProds.map: target =>
         deadParamElimSolver.eliminableParams(target.concreteId)
       assert(eliminable.size <= 1,
         s"eta expansion targets disagree on eliminable parameters: " +
@@ -48,12 +48,12 @@ class FlowAnalysisBasedRewrite(
   // an eta param stands for the `i`-th param of every target, so it takes all their types
   private def etaParamType(targets: EtaTargets, i: Int): Opt[ErasedValueType] =
     // the params of the targets' param lists, read from their definitions, which keep up with lifting
-    def targetParams(target: ProdFun): Ls[Param] = target.exprId match
+    def targetParams(target: FunProd): Ls[Param] = target.exprId match
       case (fun: TermSymbol, idx: Int) => pre.res.funSymToFunDefn(fun).params(idx).params
       case lamId: ResultId => lamId.getResult match
         case lam: Lambda => lam.params.params
         case other => lastWords(s"expected lambda result, got $other")
-    val types = targets.prodFuns.toList.map(targetParams(_)(i).sym.erasedType)
+    val types = targets.funProds.toList.map(targetParams(_)(i).sym.erasedType)
     if types.forall(_.isDefined) then S(ErasedType.Union.mk(types.flatten)) else N
   
   private def filterParamList(pl: LoweredParamList, eliminable: Set[Int]): (LoweredParamList, Set[VarSymbol]) =
@@ -305,7 +305,7 @@ class FlowAnalysisBasedRewrite(
         if kept is original.params then original.signature else FunDefn.Signature.fromParams(kept, original.signature.result)
       else
         assert(!original.async && !original.generator, "Cannot eta-expand a wrapped result")
-        val results = eta.last._1.prodFuns.toList.map: target =>
+        val results = eta.last._1.funProds.toList.map: target =>
           target.exprId match
             case (targetFun: TermSymbol, idx: Int)
               if idx == pre.res.funSymToFunDefn(targetFun).params.size - 1

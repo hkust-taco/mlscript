@@ -45,51 +45,46 @@ class DeadParamElimSolver(val constraintSolver: FlowConstraintSolver, traceLogge
   given symbolPrinter: SymbolPrinter = constraintSolver.preAnalyzer.traceSymbolPrinter
 
   val collector: FlowConstraintsCollector = constraintSolver.collector
-  val prodFuns: collection.Seq[ProdFun] = constraintSolver.prodFunsWithDests
-  val consFuns: collection.Seq[ConsFun] = constraintSolver.consFunsWithSrcs
+  val funProds: collection.Seq[FunProd] = constraintSolver.funProdsWithDsts
+  val funConss: collection.Seq[FunCons] = constraintSolver.funConssWithSrcs
   
   // handle clashes for dead param elim
   val (liveParams, liveCallSiteParams) =
-    val prodRoots = Buffer.empty[(ProdFun, Int)]
-    val consRoots = Buffer.empty[(ConsFun, Int)]
-    for prodFun <- prodFuns do
-      if prodFun.dests.contains(UnknownCons) then
-        prodFun.params.indices.foreach: i =>
-          prodRoots += prodFun -> i
+    val prodRoots = Buffer.empty[(FunProd, Int)]
+    val consRoots = Buffer.empty[(FunCons, Int)]
+    for funProd <- funProds do
+      if funProd.dsts.contains(UnknownCons) then
+        funProd.params.indices.foreach: i =>
+          prodRoots += funProd -> i
       else
-        prodFun.params.zipWithIndex.foreach:
-          case (v: StratVar, i) =>
+        funProd.params.zipWithIndex.foreach:
+          case (v: ValVar, i) =>
             val ubs = constraintSolver.AllUpperBounds(v)
-            if ubs.exists:
-              case _: StratVar => false
-              case _: IntoParam => false
-              case NonAffine | Accumulator => false
-              case _ => true
-            then prodRoots += prodFun -> i
+            if ubs.exists(_.isConcreteConsumer) then prodRoots += funProd -> i
           case (_, i) =>
-            prodRoots += prodFun -> i
+            prodRoots += funProd -> i
 
-    for consFun <- consFuns do
-      if consFun.srcs.contains(UnknownProd) then
-        consFun.params.indices.foreach: i =>
-          consRoots += consFun -> i
+    for funCons <- funConss do
+      if funCons.srcs.contains(UnknownProd) then
+        funCons.params.indices.foreach: i =>
+          consRoots += funCons -> i
       else
-        val minSize = consFun.srcs
+        val minSize = funCons.srcs
           .collect:
-            case p: ProdFun if p.restParam.isDefined => p.params.size
+            case p: FunProd if p.restParam.isDefined => p.params.size
           .minOption
         minSize match
         case None => ()
         case Some(s) =>
-          (s until consFun.params.size).foreach: i =>
-            consRoots += consFun -> i
+          (s until funCons.params.size).foreach: i =>
+            consRoots += funCons -> i
         
 
-    val result = FlowWebComputation[(ProdFun, Int), (ConsFun, Int)](
-      (prodFun, idx) => prodFun.dests.collect:
-        case c: ConsFun => (c, idx),
-      (consFun, idx) => consFun.srcs.collect:
-        case p: ProdFun => (p, idx),
+    val result = FlowWebComputation[(FunProd, Int), (FunCons, Int)](
+      (funProd, idx) => funProd.dsts.collect:
+        case c: FunCons => (c, idx),
+      (funCons, idx) => funCons.srcs.collect:
+        case p: FunProd => (p, idx),
       _ => Nil,
       prodRoots,
       consRoots,
@@ -100,20 +95,20 @@ class DeadParamElimSolver(val constraintSolver: FlowConstraintSolver, traceLogge
   val eliminableParamsById: LinkedHashMap[ConcreteFunId, Set[Int]] = LinkedHashMap.empty
   val eliminableCallSiteArgsById: LinkedHashMap[ConcreteCallSiteId, Set[Int]] = LinkedHashMap.empty
   
-  for prodFun <- prodFuns do
-    val eliminable = prodFun.params.indices.filterNot: i =>
-      liveParams.contains(prodFun -> i)
+  for funProd <- funProds do
+    val eliminable = funProd.params.indices.filterNot: i =>
+      liveParams.contains(funProd -> i)
     if eliminable.nonEmpty then
-      eliminableParamsById.get(prodFun.concreteId) match
-      case None => eliminableParamsById(prodFun.concreteId) = eliminable.toSet
+      eliminableParamsById.get(funProd.concreteId) match
+      case None => eliminableParamsById(funProd.concreteId) = eliminable.toSet
       case S(existing) => assert(existing.toList.sorted === eliminable)
   
-  for consFun <- consFuns do
-    val eliminable = consFun.params.indices.filterNot: i =>
-      liveCallSiteParams.contains(consFun -> i)
+  for funCons <- funConss do
+    val eliminable = funCons.params.indices.filterNot: i =>
+      liveCallSiteParams.contains(funCons -> i)
     if eliminable.nonEmpty then
-      eliminableCallSiteArgsById.get(consFun.concreteId) match
-      case None => eliminableCallSiteArgsById(consFun.concreteId) = eliminable.toSet
+      eliminableCallSiteArgsById.get(funCons.concreteId) match
+      case None => eliminableCallSiteArgsById(funCons.concreteId) = eliminable.toSet
       case S(existing) => assert(existing.toList.sorted === eliminable)
   
   if tl.isTracing then

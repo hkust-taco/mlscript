@@ -9,7 +9,7 @@ object FlowWebComputation:
 
   def apply[P, C](
     // marking a producer marks the consumers it flows to
-    dests: P => IterableOnce[C],
+    dsts: P => IterableOnce[C],
     // marking a consumer marks the producers flowing into it
     srcs: C => IterableOnce[P],
     // marking a producer also marks these, which no consumer links to it
@@ -21,7 +21,7 @@ object FlowWebComputation:
     val markedConsumers = MutSet.empty[C]
     def markProducer(p: P): Unit =
       if markedProducers.add(p) then
-        dests(p).iterator.foreach(markConsumer)
+        dsts(p).iterator.foreach(markConsumer)
         impliedProducers(p).iterator.foreach(markProducer)
     def markConsumer(c: C): Unit =
       if markedConsumers.add(c) then srcs(c).iterator.foreach(markProducer)

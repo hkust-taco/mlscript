@@ -13,8 +13,8 @@ enum EffectSummary:
 
 object EffectAnalysis:
   
-  def summarize(effectVar: EffectVar): EffectSummary =
-    effectVar.fold(EffectSummary.Pure): v =>
+  def summarize(effect: OptEffVar): EffectSummary =
+    effect.fold(EffectSummary.Pure): v =>
       if v.lowerBounds.isEmpty
       then EffectSummary.Pure
       else EffectSummary.UnsafeEta

@@ -11,12 +11,12 @@ import hkmc2.codegen.flowAnalysis.*
 import semantics.*
 
 /** `requiredParamCount` is the number of leading parameters that are not optional. */
-case class EtaTargets(paramCount: Int, requiredParamCount: Int, hasRestParam: Bool, prodFuns: Set[ProdFun]):
+case class EtaTargets(paramCount: Int, requiredParamCount: Int, hasRestParam: Bool, funProds: Set[FunProd]):
   def paramInfo: (Int, Int, Bool) = (paramCount, requiredParamCount, hasRestParam)
   def ppParamInfo: Str =
     val opt = if requiredParamCount < paramCount then s"(${paramCount - requiredParamCount} optional)" else ""
     if hasRestParam then s"$paramCount$opt+rest" else s"$paramCount$opt"
-  def pp: Str = s"$ppParamInfo${prodFuns.map(_.exprId).mkString("<", ", ", ">")}"
+  def pp: Str = s"$ppParamInfo${funProds.map(_.exprId).mkString("<", ", ", ">")}"
 
 abstract class EtaExpansionResult extends FlowAnalysisSolverResult:
   def etaExpandedFunShape: collection.Map[ConcreteFunId, Ls[EtaTargets]]
@@ -39,24 +39,24 @@ class EtaExpansionSolver(val constraintSolver: FlowConstraintSolver, tl: TraceLo
   given raise: Raise = constraintSolver.preAnalyzer.raise
   given symbolPrinter: SymbolPrinter = constraintSolver.preAnalyzer.traceSymbolPrinter
   
-  private val cache = MutMap.empty[ProdFun, Ls[EtaTargets]]
+  private val cache = MutMap.empty[FunProd, Ls[EtaTargets]]
   
   // the result is a list describing the target shape
   // e.g., entries with arities of 1, 0, 2, 3 means
   // fun f(x) = x
   // will be expanded to
   // fun f(x)()(p1, p2)(p3, p4, p5) = x()(p1, p2)(p3, p4, p5)
-  private def etaExpansionTargetShapes(pf: ProdFun)(using processing: Set[ProdFun]): Ls[EtaTargets] =
-    given newProcessing: Set[ProdFun] = processing + pf
-    def funResShape(res: ProdStrat) =
-      def isDeclaredNextParamList(resPf: ProdFun): Bool =
+  private def etaExpansionTargetShapes(pf: FunProd)(using processing: Set[FunProd]): Ls[EtaTargets] =
+    given newProcessing: Set[FunProd] = processing + pf
+    def funResShape(res: ValProd) =
+      def isDeclaredNextParamList(resPf: FunProd): Bool =
         (pf.exprId, resPf.exprId) match
         case ((funSym1: TermSymbol, idx1: Int), (funSym2: TermSymbol, idx2: Int)) =>
           (funSym1 is funSym2) && idx2 === (idx1 + 1)
         case _ => false
       end isDeclaredNextParamList
       
-      def prodFunIsAffine(pf: ProdFun) =
+      def funProdIsAffine(pf: FunProd) =
         pf.exprId match
         case lamId: ResultId =>
           lamId.getResult match
@@ -65,26 +65,26 @@ class EtaExpansionSolver(val constraintSolver: FlowConstraintSolver, tl: TraceLo
         case (fSym: TermSymbol, whichPl: Int) =>
           val fnDefn = constraintSolver.collector.preAnalyzer.res.funSymToFunDefn(fSym)
           fnDefn.affineInfo.contains(whichPl)
-        case (sym, _) => lastWords(s"prodFunIsAffine: expected TermSymbol funId, got $sym")
-      end prodFunIsAffine
+        case (sym, _) => lastWords(s"funProdIsAffine: expected TermSymbol funId, got $sym")
+      end funProdIsAffine
       
       res match
-      case resPf: ProdFun =>
-        if isDeclaredNextParamList(resPf) || prodFunIsAffine(resPf) then
+      case resPf: FunProd =>
+        if isDeclaredNextParamList(resPf) || funProdIsAffine(resPf) then
           etaExpansionTargetShapes(resPf)
         else Nil
-      case v: StratVar =>
+      case v: ValVar =>
         // iterate through all the lower bounds of prodvar
         val lbs = v.lowerBounds.iterator
         @tailrec
         def go(res: Opt[Ls[EtaTargets]]): Ls[EtaTargets] =
           if !lbs.hasNext then res.getOrElse(Nil)
           else lbs.next() match
-            case pv: StratVar => go(res)
-            case pf: ProdFun =>
+            case pv: ValVar => go(res)
+            case pf: FunProd =>
               if isDeclaredNextParamList(pf) then
                 etaExpansionTargetShapes(pf)
-              else if prodFunIsAffine(pf) then
+              else if funProdIsAffine(pf) then
                 val curRes = etaExpansionTargetShapes(pf)
                 val mergedRes = res match
                   case N => curRes
@@ -94,20 +94,20 @@ class EtaExpansionSolver(val constraintSolver: FlowConstraintSolver, tl: TraceLo
                     // Expand only their common prefix: forwarding a later list needs
                     // one convention shared by every possible target at that level.
                     prevRes.zip(curRes).takeWhile((a, b) => a.paramInfo === b.paramInfo).map: (a, b) =>
-                      EtaTargets(a.paramCount, a.requiredParamCount, a.hasRestParam, a.prodFuns ++ b.prodFuns)
+                      EtaTargets(a.paramCount, a.requiredParamCount, a.hasRestParam, a.funProds ++ b.funProds)
                 go(S(mergedRes))
               else Nil
-            case UnknownProd | UnsafeEta => Nil
+            case UnknownProd => Nil
             case _: Ctor => Nil
         end go
         
         val ubs = constraintSolver.AllUpperBounds(v)
         if ubs.exists:
-          case _: ConsFun | UnknownCons => true
+          case _: FunCons | UnknownCons => true
           case _ => false
         then go(N)
         else Nil
-      case UnknownProd | UnsafeEta => Nil
+      case UnknownProd => Nil
       case _: Ctor => Nil
     end funResShape
 
@@ -130,7 +130,7 @@ class EtaExpansionSolver(val constraintSolver: FlowConstraintSolver, tl: TraceLo
   val etaExpandedFunShape: LinkedHashMap[ConcreteFunId, Ls[EtaTargets]] = LinkedHashMap.empty
 
 
-  for pf <- constraintSolver.prodFunsWithDests do
+  for pf <- constraintSolver.funProdsWithDsts do
     def addFunShapeIfChanged(): Unit =
       def isEtaExpanded(funId: FunId, shape: Ls[EtaTargets]): Bool = funId match
         case (funSym: TermSymbol, _) =>
