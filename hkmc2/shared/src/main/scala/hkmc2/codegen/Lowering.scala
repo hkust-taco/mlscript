@@ -2038,8 +2038,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     term(t, inStmtPos = inStmtPos):
       case v: Value => k(v)
       case p: Path => k(p)
-      // * A resource lambda is left as a lambda.
-      case lam @ Lambda(params, body) if !lam.rsc =>
+      case lam @ Lambda(params, body) =>
         val lamSym = BlockMemberSymbol("lambda", Nil, false)
         loweringCtx.collectScopedSym(lamSym)
         val lamDef = FunDefn.withFreshSymbol(N, lamSym, params :: Nil, lam.bodyType, body)(configOverride = N, annotations = lam.liftedAnnotations)

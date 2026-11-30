@@ -186,11 +186,7 @@ open M2.{ * }
 :sir
 useRsc(rsc m2)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp, lambda;
-//│ @private @rsc
-//│ define lambda as fun lambda⁴(x) { return M2⁰.m2⁰(x) };
-//│ set tmp = lambda⁴;
-//│ return useRsc⁰(tmp)
+//│ let lambda; @rsc define lambda as fun lambda⁴(x) { return M2⁰.m2⁰(x) }; return useRsc⁰(lambda⁴)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 

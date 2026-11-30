@@ -604,13 +604,10 @@ fun partialIntoPlain(a) = usePlainFn(curried(a))
 fun rscLam() = useRscFn(rsc (x => x))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define rscLam⁰ as fun rscLam¹(): ? {
-//│   let tmp: rsc Function⁰, lambda;
-//│   @private @rsc
-//│   define lambda as fun lambda⁰(x: ?): ? {
-//│     return x
-//│   };
-//│   set tmp = lambda⁰;
-//│   return useRscFn¹(tmp)
+//│   let lambda;
+//│   @rsc
+//│   define lambda as fun lambda⁰(x: ?): ? { return x };
+//│   return useRscFn¹(lambda⁰)
 //│ };
 //│ end
 
@@ -646,12 +643,11 @@ fun rscLamIntoPlain() = usePlainFn(rsc (x => x))
 //│ ╙──      	                                        ^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define rscLamIntoPlain⁰ as fun rscLamIntoPlain¹(): ? {
-//│   let tmp: rsc Function⁰, lambda;
-//│   @private @rsc
+//│   let lambda;
+//│   @rsc
 //│   define lambda as fun lambda³(x: ?): ? {
 //│     return x
 //│   };
-//│   set tmp = lambda³;
 //│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
