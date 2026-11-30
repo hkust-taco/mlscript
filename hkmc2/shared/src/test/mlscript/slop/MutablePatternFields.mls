@@ -1,0 +1,143 @@
+:.
+
+data class Full(value: Int)
+data class Slot(mut val item: Full | null)
+fun clear(other: Slot) =
+  set other.item = null
+  false
+
+// The guard clears the slot and fails. Both the earlier rejection of null
+// and the successful Full test describe the old field value.
+fun retry(slot: Slot) = if slot is
+  Slot(null) then "initially empty"
+  Slot(Full(_)) and clear(slot) then "guard passed"
+  Slot(null) then "cleared"
+  Slot(Full(n)) then n
+  else "unmatched"
+
+:fixme
+:expect ["cleared", null]
+let slot = Slot(Full(7))
+[retry(slot), slot.item]
+//│ ═══[RUNTIME ERROR] Expected: '["cleared", null]', got: '[7, null]'
+//│ = [7, null]
+//│ slot = Slot(null)
+
+// A match on the field itself captures its value on entry. A separate
+// selection in the successful branch observes the write.
+fun grouped(slot: Slot) = if slot.item is
+  do clear(slot)
+  Full(n) then [n, slot.item]
+  else "unmatched"
+
+:expect [7, null]
+grouped(Slot(Full(7)))
+//│ = [7, null]
+
+// A nested match after the same write sees the new constructor. The pattern
+// variable from the outer match continues to hold the original payload.
+fun nested(slot: Slot) = if slot is Slot(Full(n)) then
+  do clear(slot)
+  if slot is Slot(null) then [n, "cleared"] else "stale"
+else "unmatched"
+
+:expect [7, "cleared"]
+nested(Slot(Full(7)))
+//│ = [7, "cleared"]
+
+// Each record pattern reads item. The binding from the first pattern must
+// keep its value when the second pattern observes the replacement.
+fun replace(other: Slot) =
+  set other.item = Full(2)
+  true
+
+fun record(slot: Slot) = if
+  slot is {item: Full(before)} and replace(slot) and slot is {item: Full(after)} then [before, after]
+  else "unmatched"
+
+:fixme
+:expect [1, 2]
+record(Slot(Full(1)))
+//│ ═══[RUNTIME ERROR] Expected: '[1, 2]', got: '[1, 1]'
+//│ = [1, 1]
+
+// A named pattern reads the field inside its extractor. Each successful
+// call supplies its own output binding.
+pattern Item(n) = Slot(Full(n))
+fun extracted(slot: Slot) = if
+  slot is Item(before) and replace(slot) and slot is Item(after) then [before, after]
+  else "unmatched"
+
+:fixme
+:expect [1, 2]
+extracted(Slot(Full(1)))
+//│ ═══[RUNTIME ERROR] Expected: '[1, 2]', got: '[1, 1]'
+//│ = [1, 1]
+
+// Even adjacent structural patterns can observe two different getter results.
+class Counter(mut val reads: Int) with
+  fun item =
+    set this.reads += 1
+    this.reads
+fun getter(counter: Counter) = if
+  counter is {item: before} and counter is {item: after} then [before, after, counter.reads]
+  else "unmatched"
+
+:fixme
+:expect [1, 2, 2]
+getter(Counter(0))
+//│ ═══[RUNTIME ERROR] Expected: '[1, 2, 2]', got: '[1, 1, 1]'
+//│ = [1, 1, 1]
+
+// Overwriting an element preserves the length and changes the next binding.
+fun overwrite(other: Array[Int]) =
+  set other.[0] = 2
+  true
+fun element(xs: Array[Int]) = if
+  xs is [before] and overwrite(xs) and xs is [after] then [before, after]
+  else "unmatched"
+
+:fixme
+:expect [1, 2]
+element(mut [1])
+//│ ═══[RUNTIME ERROR] Expected: '[1, 2]', got: '[1, 1]'
+//│ = [1, 1]
+
+// Appending invalidates a failed length test even when xs keeps its identity.
+fun append(other: Array[Int]) =
+  do other.push(2)
+  true
+
+fun length(xs: Array[Int]) = if
+  xs is [_, _] then "initially two"
+  do append(xs)
+  xs is [a, b] then [a, b]
+  else "unmatched"
+
+:fixme
+:expect [1, 2]
+length(mut [1])
+//│ ═══[RUNTIME ERROR] Expected: '[1, 2]', got: '"unmatched"'
+//│ = "unmatched"
+
+// A successful length test also expires. No element binding is involved.
+fun singleton(xs: Array[Int]) = if
+  xs is [_] and append(xs) and xs is [_] then true
+  else false
+
+:fixme
+:expect false
+singleton(mut [1])
+//│ ═══[RUNTIME ERROR] Expected: 'false', got: 'true'
+//│ = true
+
+// A trailing position counts from the current end, which moves on append.
+fun last(xs: Array[Int]) = if
+  xs is [..._, before] and append(xs) and xs is [..._, after] then [before, after]
+  else "unmatched"
+
+:fixme
+:expect [1, 2]
+last(mut [1])
+//│ ═══[RUNTIME ERROR] Expected: '[1, 2]', got: '[1, 1]'
+//│ = [1, 1]
