@@ -115,6 +115,7 @@ rsc g
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
+// FIXME: `useRsc` above does not compile, so this call cannot run.
 :fixme
 useRsc(rsc g)
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
@@ -143,6 +144,7 @@ rsc g2
 
 // * Selections of module members and of instance methods. The expansion calls the method on its receiver.
 
+// FIXME: `useRsc` above does not compile, so this call cannot run.
 :fixme
 useRsc(rsc M.m)
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
@@ -182,6 +184,7 @@ module M2 with
 
 open M2.{ * }
 
+// FIXME: `useRsc` above does not compile, so this call cannot run.
 :fixme
 :sir
 useRsc(rsc m2)

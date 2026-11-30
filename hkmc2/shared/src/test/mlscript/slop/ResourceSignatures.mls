@@ -1,4 +1,4 @@
-#lang(0.3.x, strictResolution: true)
+:.
 
 :global
 :sir
@@ -34,11 +34,13 @@ fun allocate(): ResourceCell = new rsc Cell(7)
 //│   constructor Cell²(value: Int⁰) { define value¹ as val value⁰: Int⁰ = value; end }
 //│ };
 //│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // An outer resource modifier overrides the non-resource branch of an alias.
 fun allResources(cell: rsc MixedCell): Int = read(cell)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define allResources⁰ as fun allResources¹(cell: rsc Cell⁰): Int⁰ { return read¹(cell) }; end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :ge
 fun rejectResource(cell: rsc Cell): Cell = cell
@@ -50,6 +52,7 @@ fun rejectResource(cell: rsc Cell): Cell = cell
 //│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // A shared standalone signature must use the implementation's lexical boundary.
 :js
@@ -78,6 +81,7 @@ fun makeResource(x) = rsc (y => x + y)
 //│   return lambda⁰
 //│ };
 //│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :ge
 fun badSignature: rsc (Int -> Int)
@@ -90,6 +94,7 @@ fun badSignature(x) = x
 //│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // New-resolution annotations retain the same rejection and warning policies as legacy ones.
 :ge
@@ -99,6 +104,8 @@ fun primitive(value: rsc Int32): Int32 = value
 //│ ╙──      	                         ^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :w
 fun maybePrimitive(value: rsc? Int32): Int32 = value
@@ -107,6 +114,7 @@ fun maybePrimitive(value: rsc? Int32): Int32 = value
 //│ ╙──      	                               ^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define maybePrimitive⁰ as fun maybePrimitive¹(value: Int32): Int32 { return value }; end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :ge
 fun nested(value: rsc rsc? Cell) = value
@@ -115,6 +123,8 @@ fun nested(value: rsc rsc? Cell) = value
 //│ ╙──      	                           ^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :ge
 fun intersection(value: Cell & rsc Cell) = value
@@ -123,6 +133,8 @@ fun intersection(value: Cell & rsc Cell) = value
 //│ ╙──      	                                   ^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :ge
 fun functionParameter(value: (rsc Cell) -> Int) = value
@@ -131,6 +143,8 @@ fun functionParameter(value: (rsc Cell) -> Int) = value
 //│ ╙──      	                                  ^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :ge
 fun unitResource(value: rsc ()) = value
@@ -139,11 +153,14 @@ fun unitResource(value: rsc ()) = value
 //│ ╙──      	                            ^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Typed rest parameters gained syntax upstream; their resource modifiers must reach erasure too.
 fun rest(...values: rsc? Array[Cell]) = values
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define rest⁰ as fun rest¹(...values: rsc? Array⁰): Array⁰ { return (values as! Array⁰) }; end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // An unmodified type parameter does not promise that its argument is a non-resource.
 :js
