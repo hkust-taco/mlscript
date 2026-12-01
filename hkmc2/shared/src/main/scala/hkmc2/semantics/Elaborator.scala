@@ -1554,7 +1554,7 @@ extends Importer:
   
   /** Preserve operator-specific placeholder boundaries before exposing the argument list to `\`.
     * Infix operands also inherit an enclosing underscore lambda when their operator does not delimit one;
-    * embedding their elaborated terms keeps ordinary call-argument elaboration from resetting that scope.
+    * embedding their elaborated terms preserves that scope even with legacy call-argument delimiters.
     * Non-delimiting prefix operands stay as syntax for the unary type and dereference interpretations. */
   private def operatorApp(tree: PrefixOpApp | OpApp)(using Ctx, UnderCtx): Tree.App =
     def operand(arg: Tree, delimits: Bool): Tree = mapArgumentValue(arg): value =>
@@ -2425,9 +2425,11 @@ extends Importer:
       raise(ErrorReport(msg"Unsupported term in this position (${tree.describe})." -> tree.toLoc :: Nil))
       error
   
-  def arg(tree: Tree, interp: Interpretation)(using UnderCtx): Ctxl[Term] = tree match
-    case u: Under => subterm(tree, interp) // Note: currently `f(a, _, c)` is treated the same as `f of a, _, c`
-    case _ => term(tree, interp)
+  def arg(tree: Tree, interp: Interpretation)(using UnderCtx): Ctxl[Term] =
+    // In the legacy syntax only a bare `_` argument, as in `f(a, _, c)` or `f of a, _, c`,
+    // inherits the enclosing placeholder scope. In the new syntax every argument inherits it.
+    if lang.newUnderscoreAndApplicationSyntax || tree.isInstanceOf[Under] then subterm(tree, interp)
+    else term(tree, interp)
   def fld(tree: Tree, interp: Interpretation)(using UnderCtx): Ctxl[Elem] = tree match
     case InfixApp(id: Ident, Keywrd(Keyword.`:`), rhs) =>
       Fld(FldFlags.empty, Term.Lit(StrLit(id.name).withLocOf(id)), S(arg(rhs, interp)))
