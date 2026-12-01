@@ -2610,7 +2610,9 @@ extends Importer:
   private def patternFunction(name: Ident): TermDef =
     def located[T <: Tree](tree: T): T = tree.withLocOf(name)
     def pattern = located(Ident(name.name))
-    def input = located(Ident("input"))
+    // The only free name in the generated body is the pattern itself.
+    val inputName = if name.name == "input" then "input'" else "input"
+    def input = located(Ident(inputName))
     def output = located(Ident("output"))
     val test = located(InfixApp(input, located(Keywrd(Keyword.is)), located(App(pattern, located(Tup(output :: Nil))))))
     val body = located(IfLike(located(Keywrd(Keyword.`if`)),

@@ -260,3 +260,12 @@ fun Dup(x) = x
 //│ ╟── with pattern of the same name
 //│ ║  l.+1: 	pattern Dup = 0
 //│ ╙──      	^^^^^^^^^^^^^^^
+
+
+// A generated parameter cannot hide the pattern used in the function body.
+
+pattern input = ((Int as n) => n + 1)
+
+:expect 5
+input(4)
+//│ = 5
