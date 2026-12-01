@@ -98,7 +98,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       copy
     })
     case s: TempSymbol => temporaries.getOrElseUpdate(s, {
-      val copy = new TempSymbol(s.trm, s.erasedType.map(valueType), s.nme)
+      val copy = new TempSymbol(s.trm, s.erasedType.map(valueType), s.mut, s.nme)
       copy.shapes.copyFrom(s.shapes)
       copy
     })

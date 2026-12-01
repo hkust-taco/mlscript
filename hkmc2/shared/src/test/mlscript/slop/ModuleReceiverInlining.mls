@@ -256,11 +256,10 @@ fun switchBox() = set currentBox = secondBox
 :expect 41
 currentBox.owner.Middle.Inner.after(switchBox)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let tmp, receiver;
+//│ let tmp;
 //│ set tmp = currentBox⁰;
-//│ set receiver = tmp.owner⁰;
 //│ set currentBox⁰ = secondBox⁰;
-//│ return +⁰(receiver.value⁰, receiver.Middle⁰.extra⁰)
+//│ return +⁰(tmp.owner⁰.value⁰, tmp.owner⁰.Middle⁰.extra⁰)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 41
 

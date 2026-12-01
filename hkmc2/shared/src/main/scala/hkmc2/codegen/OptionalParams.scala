@@ -64,5 +64,5 @@ object OptionalParams:
   def argument(value: Path)(k: Path => Block)(using State): Block = value match
     case _: Value.Lit => k(value)
     case _ =>
-      val slot = TempSymbol(N, initErasedType = value.erasedType, "optionalArg")
+      val slot = TempSymbol(N, initErasedType = value.erasedType, mut = false, "optionalArg")
       Scoped(Set(slot), Assign(slot, value, k(slot.asSimpleRef)))

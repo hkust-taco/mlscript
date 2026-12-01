@@ -72,7 +72,7 @@ final class FileExportNames(using State, Elaborator.Ctx):
   private val names = mutable.Map.empty[(ValueSymbol, Str, Opt[Str] -> Opt[Str]), Str]
   def apply(sym: WasmSymbol, kind: Str, wrap: Opt[Str] -> Opt[Str])(using Raise): Str =
     names.getOrElseUpdate((sym, kind, wrap),
-      scope.allocateName(TempSymbol(N, initErasedType = N, wasmName(sym, wrap))))
+      scope.allocateName(TempSymbol(N, initErasedType = N, mut = false, wasmName(sym, wrap))))
 
 /** Relocation is deliberately exhaustive over the WASM type algebra. New ABI-bearing type
   * forms must extend this traversal rather than accidentally retaining an exporting index. */

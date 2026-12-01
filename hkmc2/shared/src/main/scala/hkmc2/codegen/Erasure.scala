@@ -46,7 +46,10 @@ final class Erasure(root: Statement, report: Raise, sharedLocals: Set[LocalVarSy
   .flatten
 
   /** Whether successive reads of the local return its initialized value throughout this unit. */
-  def isStableLocal(sym: VarSymbol): Bool = !sym.mut || !unstableLocals(sym)
+  def isStableLocal(sym: LocalVarSymbol): Bool = sym match
+    // Pattern compilation creates assignments to its state variables after source erasure.
+    case tmp: TempSymbol => !tmp.mut
+    case sym: VarSymbol => !sym.mut || !unstableLocals(sym)
 
   /** Whether a reference to `sym`, or its selection from a stable prefix, always yields the same value.
     * Classes, modules, objects, patterns, functions with parameter lists, and immutable values do.

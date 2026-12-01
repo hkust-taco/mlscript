@@ -49,7 +49,7 @@ class LoweringCtx(
   def collectScopedSym(s: ScopedSymbol) = definedSymsDuringLowering.add(s)
   def collectScopedSyms(s: ScopedSymbol*) = definedSymsDuringLowering.addAll(s)
   def registerTempSymbol(trm: Option[Term], erasedType: Opt[ErasedValueType], dbgNme: Str = "tmp")(using State) =
-    val tmp = new TempSymbol(trm, erasedType, dbgNme)
+    val tmp = new TempSymbol(trm, erasedType, mut = false, dbgNme)
     definedSymsDuringLowering.add(tmp)
     tmp
   def getCollectedSym: collection.Set[ScopedSymbol] = definedSymsDuringLowering
@@ -120,13 +120,14 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using erasu
       val saved = loweringCtx.registerTempSymbol(N, erasedType = N, "superBase")
       Assign(saved, path, k(saved.asSimpleRef))
     parent match
-    case Value.MemberRef(_, _: ClassSymbol) | Value.SimpleRef(_: TempSymbol) => k(parent)
+    case Value.MemberRef(_, _: ClassSymbol) => k(parent)
+    case Value.SimpleRef(sym: TempSymbol) if !sym.mut => k(parent)
     case sel: Select if sel.symbol.exists(_.isInstanceOf[ClassSymbol]) =>
       // The selected class declaration is immutable, but its receiver might be a variable.
       // Save that receiver while retaining the class symbol for nominal IR analyses.
       sel.qual match
-      case _: Value.This | Value.MemberRef(_, _: ClassSymbol | _: ModuleOrObjectSymbol)
-        | Value.SimpleRef(_: TempSymbol) => k(sel)
+      case _: Value.This | Value.MemberRef(_, _: ClassSymbol | _: ModuleOrObjectSymbol) => k(sel)
+      case Value.SimpleRef(sym: TempSymbol) if !sym.mut => k(sel)
       case qual => save(qual)(p => k(sel.copy(qual = p)(sel.symbol, sel.toLoc)(sel.sanitize)))
     case _ => save(parent)(k)
   
@@ -1958,7 +1959,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using erasu
       operands += mk(read)
       rest
     else
-      val tmp = new TempSymbol(N, read.erasedType, "arg")
+      val tmp = new TempSymbol(N, read.erasedType, mut = false, "arg")
       val index = operands.length
       operands += mk(tmp.asSimpleRef)
       val restBlock = rest
@@ -1971,12 +1972,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using erasu
   
   /** Whether running `b`, the statements lowered for some operands, can run code, whose effects the failure of
     * an earlier operand must precede. Defining functions does not, nor does assigning a pure result to a
-    * temporary of the lowering, which is a fresh variable.
+    * fresh immutable temporary.
     */
   private def runsCode(b: Block): Bool = b match
     case End(_) => false
     case Define(_: FunDefn, rest) => runsCode(rest)
-    case Assign(_: TempSymbol, rhs, rest) if rhs.isPure => runsCode(rest)
+    case Assign(tmp: TempSymbol, rhs, rest) if !tmp.mut && rhs.isPure => runsCode(rest)
     case Scoped(_, body) => runsCode(body)
     case Begin(sub, rest) => runsCode(sub) || runsCode(rest)
     case _ => true
@@ -2046,9 +2047,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using erasu
   private def isStable(p: Path): Bool = p match
     case _: Value.Lit | _: Value.This => true
     case Value.SimpleRef(_: BuiltinSymbol) => true
-    // Lowering assigns each of its temporaries before the code that reads it, and nothing assigns them again.
-    case Value.SimpleRef(_: TempSymbol) => true
-    case Value.SimpleRef(sym: VarSymbol) => erasure.isStableLocal(sym)
+    case Value.SimpleRef(sym: LocalVarSymbol) => erasure.isStableLocal(sym)
     case Value.MemberRef(_, disamb) => erasure.isStableMember(disamb)
     case sel: Select => isStable(sel.qual) && sel.symbol.exists(erasure.isStableMember)
     case sel: SuperSelect =>

@@ -902,7 +902,7 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
             Import(
               module,
               name,
-              ExternType.Mem(MemType(Limits(minPages)), sym = TempSymbol(N, initErasedType = N, name)),
+              ExternType.Mem(MemType(Limits(minPages)), sym = TempSymbol(N, initErasedType = N, mut = false, name)),
             ))
         cachedMemoryImport(key) = SymIdx(name)
     end match

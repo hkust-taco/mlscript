@@ -633,7 +633,7 @@ object HandleBlock:
           N, sym, LoweredParamList.plain(Param.simple(handler.resumeSym) :: Nil)(N) :: Nil,
           N, handler.body
           )(N, annotations = Nil)
-        val rSym = TempSymbol(N, initErasedType = N, "suspendRes")
+        val rSym = TempSymbol(N, initErasedType = N, mut = false, "suspendRes")
         Scoped(Set(sym, rSym), Define(
           fDef,
           Return(suspend(cls.asThis, sym.asMemberRef(fDef.dSym)))))

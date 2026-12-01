@@ -783,12 +783,12 @@ object Elaborator:
     @deprecated("Use the `NoSymbol` singleton instead.")
     val noSymbol = NoSymbol
     val runtimeSymbol = VarSymbol(Ident("runtime"), erasedType = N, mut = false)
-    val definitionMetadataSymbol = TempSymbol(N, initErasedType = N, "definitionMetadata")
-    val prettyPrintSymbol = TempSymbol(N, initErasedType = N, "prettyPrint")
+    val definitionMetadataSymbol = TempSymbol(N, initErasedType = N, mut = false, "definitionMetadata")
+    val prettyPrintSymbol = TempSymbol(N, initErasedType = N, mut = false, "prettyPrint")
     val termSymbol = VarSymbol(Ident("Term"), erasedType = N, mut = false)
     val blockSymbol = VarSymbol(Ident("Block"), erasedType = N, mut = false)
     val optionSymbol = VarSymbol(Ident("option"), erasedType = N, mut = false)
-    val wasmSymbol = TempSymbol(N, initErasedType = N, "wasm")
+    val wasmSymbol = TempSymbol(N, initErasedType = N, mut = false, "wasm")
     lazy val nonLocalRetHandlerTrm =
       val id = new Ident("NonLocalReturn")
       val sym = ClassSymbol(DummyTypeDef(syntax.Cls), id)
@@ -1282,7 +1282,7 @@ extends Importer:
       ((ctx + (ident.name -> symbol)), head ~: End)
     // Interleaved-`do` statements like `{ x is A then 0; do log(1); ... }`.
     case PrefixApp(Keywrd(`do`), rhsTree) =>
-      (ctx, mkSplitLet(TempSymbol(N, initErasedType = N, "unused"), term(rhsTree, Trm), matchOnly = false) ~: End)
+      (ctx, mkSplitLet(TempSymbol(N, initErasedType = N, mut = false, "unused"), term(rhsTree, Trm), matchOnly = false) ~: End)
     // Although the `else`-clause marks the end of the split, we cannot
     // stop and still have to elaborate the remaining trees.
     case PrefixApp(kwTree @ Keywrd(`else`), elseTree) =>
@@ -1380,13 +1380,13 @@ extends Importer:
       // All patterns of this occurrence test the value at entry to the split, even when
       // a guard or an interleaved statement assigns the original variable before a test.
       term.withoutCaptures.localReference match
-        case S(sym) if !sym.mut || sym.isInstanceOf[TempSymbol] => term match
+        case S(sym) if !sym.mut => term match
           // Each legacy occurrence has its own resolution state. New references retain the
           // original term so that pattern resolution sees any enclosing captures.
           case _: Term.Ref => continuation(() => sym.ref().withLocOf(term))
           case _ => continuation(() => term)
         case _ =>
-          val symbol = TempSymbol(N, initErasedType = N, "scrut")
+          val symbol = TempSymbol(N, initErasedType = N, mut = false, "scrut")
           mkSplitLet(symbol, term, matchOnly) ~: continuation(() => syntheticLocalRef(symbol))
   
   private type TT = (Tree, Tree)
@@ -1829,7 +1829,7 @@ extends Importer:
         error
       else
         val lt = subterm(lhs)
-        val sym = TempSymbol(S(lt), initErasedType = N, "old")
+        val sym = TempSymbol(S(lt), initErasedType = N, mut = false, "old")
         Blk(
           LetDecl(sym, Nil)(tree.toLoc) :: defineVar(sym, lt)(tree.toLoc) :: Nil, Term.Try(Blk(
             assignment(lt, subterm(rhs)) :: Nil,
@@ -2271,10 +2271,10 @@ extends Importer:
         subterm(body)
     case PrefixApp(kw @ Keywrd(Keyword.`do`), InfixApp(labelId: Ident, Keywrd(Keyword.`:`), body)) =>
       val labelSym = new LabelSymbol(N, labelId.name)
-      val resultSym = new TempSymbol(N, initErasedType = N, s"${labelId.name}$$result")
-      val nonLocalHandlerSym = TempSymbol(N, initErasedType = N, s"nonLocalHandler$$${labelId.name}")
-      val nonLocalBreakMethodMarker = TempSymbol(N, initErasedType = N, s"nonLocalBreakMethod$$${labelId.name}")
-      val nonLocalContinueMethodMarker = TempSymbol(N, initErasedType = N, s"nonLocalContinueMethod$$${labelId.name}")
+      val resultSym = new TempSymbol(N, initErasedType = N, mut = false, s"${labelId.name}$$result")
+      val nonLocalHandlerSym = TempSymbol(N, initErasedType = N, mut = false, s"nonLocalHandler$$${labelId.name}")
+      val nonLocalBreakMethodMarker = TempSymbol(N, initErasedType = N, mut = false, s"nonLocalBreakMethod$$${labelId.name}")
+      val nonLocalContinueMethodMarker = TempSymbol(N, initErasedType = N, mut = false, s"nonLocalContinueMethod$$${labelId.name}")
       val bodyTerm = ctx.withLabel(
         labelSym, resultSym, nonLocalHandlerSym, nonLocalBreakMethodMarker, nonLocalContinueMethodMarker).givenIn:
         subterm(body)
@@ -3089,7 +3089,7 @@ extends Importer:
                   // * that function. A `return` in a lambda nested in the body reaches the function through the
                   // * handler that the body then installs.
                   def functionBody(isGenerator: Bool, isAsync: Bool)(elaborate: Ctxl[Term])(using Ctx): Term =
-                    val nonLocalRetHandler = TempSymbol(N, initErasedType = N, s"nonLocalRetHandler$$${id.name}")
+                    val nonLocalRetHandler = TempSymbol(N, initErasedType = N, mut = false, s"nonLocalRetHandler$$${id.name}")
                     ctx.nest(OuterCtx.Function(nonLocalRetHandler, S(tsym))(isGenerator, isAsync)).givenIn:
                       val b = elaborate
                       if nonLocalRetHandler.directRefs.isEmpty then b else

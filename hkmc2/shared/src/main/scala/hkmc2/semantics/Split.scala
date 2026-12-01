@@ -189,10 +189,9 @@ object Split:
       case SS.Cons(branch, tail) => branch match
         case SS.Head.Match(ref, pattern, consequent) =>
           val symbol = ref.sym match
-            case sym: VarSymbol =>
+            case sym: LocalVarSymbol =>
               softAssert(summon[codegen.Erasure].isStableLocal(sym), "A match must bind a mutable scrutinee before testing it")
               sym
-            case sym: TempSymbol => sym
             case _ => lastWords("A simple split scrutinee must refer to a local binding")
           lazy val alternative = go(tail)
           val makeConsequent: MakeConsequent = (output, bindings) =>
@@ -205,7 +204,7 @@ object Split:
           // Only match heads consult scrutCache. An operator split may also use its bound
           // prefix as a value in an ordinary term, which needs the runtime binding.
           term.withoutCaptures.expanded.localReference match
-            case S(sym: VarSymbol) if head.matchOnly && summon[codegen.Erasure].isStableLocal(sym) =>
+            case S(sym) if head.matchOnly && summon[codegen.Erasure].isStableLocal(sym) =>
               scrutCache(binding) = scrutinee(sym)
               go(tail)
             case _ => Let(binding, term, go(tail))
