@@ -1488,7 +1488,7 @@ extends Importer:
         case Term.WildcardTy(input, _) => input.foreach(registerSignature)
         case _ => ()
     val key = field.key.orElse(symbolKey(field.field, required = false))
-    field.copy()(field.mut, key)
+    field.copy()(field.mut, key, field.declaresVariable)
 
   /** Elaborate explicit input and output bounds on a type argument or mutable record field. */
   private def wildcardType(tree: Tree)(using Ctx, UnderCtx): Opt[Term.WildcardTy] = tree.deparenthesized match
@@ -2891,7 +2891,7 @@ extends Importer:
             val sym = new VarSymbol(id, mut = true)
             newCtx += id.name -> sym
             recordFieldScope(RcdField.source(Term.Lit(StrLit(id.name)).withLocOf(id), Ctx.RefElem(sym)(N).ref(S(id)),
-                fieldMut, mutableRecord))
+                fieldMut, mutableRecord, declaresVariable = true))
               :: defineVar(sym, rhs_t)(Loc(rlhs, rhs))
               :: LetDecl(sym, annotations)(id.toLoc)
               :: acc
@@ -2900,16 +2900,17 @@ extends Importer:
             val field = Term.Lit(lit).withLocOf(lit)
             recordFieldScope(if fieldInterpretation == Tpe
               then RcdField.signature(field, rhs_t, fieldParams, fieldMut, mutableRecord, N)
-              else RcdField.source(field, rhs_t, fieldMut, mutableRecord)
+              else RcdField.source(field, rhs_t, fieldMut, mutableRecord, declaresVariable = false)
             ) :: acc
           case Bra(Round, inner) =>
             reportUnusedAnnotations
             val key = term(inner, Trm)
             recordFieldScope(if fieldInterpretation == Tpe then RcdField.signature(key, rhs_t, fieldParams, fieldMut, mutableRecord, N)
-              else RcdField.source(key, rhs_t, fieldMut, mutableRecord)) :: acc
+              else RcdField.source(key, rhs_t, fieldMut, mutableRecord, declaresVariable = false)) :: acc
           case _ =>
             raise(ErrorReport(msg"Unexpected record key shape." -> rlhs.toLoc :: Nil))
-            recordFieldScope(RcdField.source(Term.Error().withLocOf(rlhs), rhs_t, fieldMut, mutableRecord)) :: acc
+            recordFieldScope(RcdField.source(Term.Error().withLocOf(rlhs), rhs_t, fieldMut, mutableRecord,
+              declaresVariable = false)) :: acc
         newCtx.givenIn:
           go(sts, Nil, newAcc)(N)
       case (hd @ LetLike(kw @ Keywrd(`let`), Apps(id: Ident, tups), rhso, N)) :: sts

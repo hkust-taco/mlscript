@@ -48,6 +48,34 @@ fun inRecord() =
 inRecord()
 //│ = {a: 1, b: 1, c: 2}
 
+// A field written with a string or a computed key takes the value of its expression where the field is written.
+:expect {a: 0, b: 1, c: 1}
+fun keyedFields(key) =
+  let n = 0
+  fun bump() =
+    set n = n + 1
+    n
+  let record =
+    "a": n
+    "b": bump()
+    (key): n
+  record
+keyedFields("c")
+//│ = {a: 0, b: 1, c: 1}
+
+// A field written with an identifier declares a variable of the record's block, which the statements that
+// follow can assign. The other fields keep the values that they read from such variables.
+:expect {total: 3, before: 1, after: 2}
+fun declaredFields() =
+  total: 1
+  let step = 1
+  "before": step
+  set step = 2
+  set total = total + step
+  after: step
+declaredFields()
+//│ = {total: 3, before: 1, after: 2}
+
 
 // Coercing the first argument to its declared type precedes the call in the second argument.
 :sir

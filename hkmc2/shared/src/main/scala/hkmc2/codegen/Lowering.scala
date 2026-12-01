@@ -309,10 +309,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using erasu
               // slop/strictres/MixedRecords.mls.
               continueBlock(stats, L((mut || field.mut, RcdArg(S(l), r) :: flds, loc)))
             term_nonTail(rhs):
-              // A field written with a name is a variable of the record's block. The record reads the variable
-              // once the block has run, so the statements that follow the field can still assign it
-              // (see codegen/InterleavedRecords.mls). The path stays as it is for that reason.
-              case variable @ Value.SimpleRef(_: VarSymbol) => add(variable)
+              // A field written with an identifier declares a variable of the record's block, which `rhs`
+              // refers to (see RcdField). The record reads the variable once the block has run, so the
+              // statements that follow the field can still assign it (see codegen/InterleavedRecords.mls).
+              // The path stays as it is for that reason. Any other field takes its value here: a variable
+              // that it reads can be assigned before the record is built.
+              case variable @ Value.SimpleRef(_: VarSymbol) if field.declaresVariable => add(variable)
               case r => stablePath(r)(add)
       case (decl @ LetDecl(sym, annotations)) :: stats =>
         reportAnnotations(decl, annotations)

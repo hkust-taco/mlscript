@@ -40,10 +40,10 @@ Lowering reads the other paths, such as the variables that the program assigns w
 into temporaries where the source program evaluates them, so the IR evaluates subexpressions in source order.
 There are two exceptions. A selection `p.m` in callee position stays on the call when `m` can be a method of a
 foreign object, which needs its receiver: a member that resolution did not identify, or a record field. The
-call reads `m` when it applies it, and only `p` is stable. The named fields of a record written as a block are
-variables of that block, which the record reads once the block has run. A pass that moves or duplicates a
-nested path must preserve the value that it yields. Intrinsic selections name instructions and must stay
-on their calls so the backend can recognize them.
+call reads `m` when it applies it, and only `p` is stable. A record field written with an identifier, as in
+`x: e`, declares a variable of the record's block, which the record reads once the block has run
+(see `RcdField`). A pass that moves or duplicates a nested path must preserve the value that it yields.
+Intrinsic selections name instructions and must stay on their calls so the backend can recognize them.
 
 While the IR is mostly immutable, for easier manipulation and to enable some optimizations,
 we do assume that each DefinitionSymbol coming from the source program is "owned" by at most one IR definition;
