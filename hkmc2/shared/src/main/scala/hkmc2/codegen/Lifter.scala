@@ -170,14 +170,10 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
   object LifterMetadata:
     def empty = LifterMetadata(Set.empty)
   
-  // s is a top-level definition
-  // returns (ignored classes, modules)
+  /** Finds classes and modules that must stay in their enclosing scope within the top-level definition `s`. */
   private def createMetadata(s: ScopeNode): LifterMetadata =
     var ignored: Set[ClsSym | ModuleOrObjSym] = Set.empty
     val nestedScopes: Set[ScopedInfo] = s.allChildNodes.map(_.obj.toInfo).toSet - s.obj.toInfo
-    
-    // hack: ClassLikeSymbol does not extend DefinitionSymbol directly, so we must
-    // use a map to convert
     
     val moduleObjs: List[ScopedObject.Companion | ScopedObject.Class] = s.allChildNodes.collect:
       case s @ ScopeNode(obj = o: ScopedObject.Companion) if !s.inModOrTopLevel => o
@@ -281,7 +277,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       
       override def applyValue(v: Value): Unit = v match
         case RefOfDefn(S(l), _) if nestedScopes.contains(l) => data.getNode(l).obj match
-          case c: ScopedObject.Class if c.isObj => ()
+          case c: ScopedObject.Class if c.isObj || localPatternBindings.contains(c.cls.isym) => ()
           // Parameterized class constructors used as naked references are constructor function
           // references, not first-class class uses. They can be lifted using a curried wrapper.
           case c: ScopedObject.ClassCtor => ()
@@ -1450,10 +1446,18 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
   // entry point
   given ignoredScopes: IgnoredScopes = IgnoredScopes(N)
   val data = ScopeData(topLevelBlk)
+
+  // Each invocation creates a pattern singleton and stores it on its function. Hoisting the function
+  // alone lets a recursive invocation overwrite its caller's pattern. Keep the two definitions
+  // together even when the only reference to the pattern comes from the synthesized function.
+  private val localPatternBindings: Set[ScopedInfo] = data.root.allChildNodes.iterator.flatMap:
+    case node @ ScopeNode(obj = ScopedObject.Class(cls = ClsLikeDefn(isym = pat: PatternSymbol, termCompanion = S(fun))))
+        if !node.inModOrTopLevel => Iterator[ScopedInfo](pat, fun)
+    case _ => Iterator.empty
+  .toSet
   val metadata = data.root.children.foldLeft(LifterMetadata.empty)(_ ++ createMetadata(_))
   
-  def asDSym(s: ClsSym | ModuleOrObjSym): DefinitionSymbol[?] = s
-  val ignored: Set[ScopedInfo] = metadata.unliftable.map(asDSym)
+  val ignored: Set[ScopedInfo] = localPatternBindings ++ metadata.unliftable
   ignoredScopes.ignored = S(ignored)
     
   val usedVars = UsedVarAnalyzer(topLevelBlk, data)

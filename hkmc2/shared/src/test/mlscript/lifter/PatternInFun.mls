@@ -2,13 +2,44 @@
 :.
 
 
-// TODO: Improve warning messages
-:w
 fun foo() =
   pattern P = Int
   x => x is P
-//│ ═══[WARNING] Cannot yet lift class `P` as it is used as a first-class class.
-//│ ═══[WARNING] Cannot yet lift class `P` as it is used as a first-class class.
+
+
+// The generated function alone must not turn an unused pattern into a lifting warning.
+fun unused() =
+  pattern Local = 1
+  42
+
+:expect 42
+unused()
+//│ = 42
+
+fun make(addend) =
+  pattern Add = (Int as n) => addend + n
+  Add
+
+:silent
+let addTen = make(10)
+let addTwenty = make(20)
+
+:expect [11, 21]
+[addTen(1), addTwenty(1)]
+//│ = [11, 21]
+
+
+// Re-entering the same definition allocates another pattern for the inner call.
+fun reenter(level) =
+  pattern Current = _ => level
+  if level == 0 then Current(0)
+  else
+    let inner = reenter(0)
+    [inner, Current(0)]
+
+:expect [0, 1]
+reenter(1)
+//│ = [0, 1]
 
 
 module ScratchPrelude with ...
