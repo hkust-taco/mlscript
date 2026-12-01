@@ -119,13 +119,12 @@ abstract class Symbol(using ownerState: State) extends MaybeSymbol with Located:
   
   def asClsLike: Opt[ClassSymbol | ModuleOrObjectSymbol | PatternSymbol] =
     (asCls: Opt[ClassSymbol | ModuleOrObjectSymbol | PatternSymbol]) orElse asModOrObj orElse asPat
-  def asTpe: Opt[TypeSymbol] = asCls
-    .orElse[TypeSymbol](asObj)
-    .orElse[TypeSymbol](asAls)
-    .orElse[TypeSymbol](asMod)
+  private[semantics] def asPatternType: Opt[TypeAliasSymbol] = asPat.flatMap(_.defn).flatMap(_.typeCompanion).map(_.sym)
+  def asTpe: Opt[TypeSymbol] = asNonModTpe.orElse(asMod)
   def asNonModTpe: Opt[TypeSymbol] = asCls
     .orElse[TypeSymbol](asObj)
     .orElse[TypeSymbol](asAls)
+    .orElse[TypeSymbol](asPatternType)
   
   def asBlkMember: Opt[BlockMemberSymbol] = this match
     case mem: BlockMemberSymbol => S(mem)
@@ -388,8 +387,9 @@ class BlockMemberSymbol(val nme: Str, val trees: Ls[TypeOrTermDef], val nameIsMe
   // synthesized. Use the source location of its TermSymbol to locate diagnostics.
   def toLoc: Option[Loc] = Loc(trees).orElse(tsym.flatMap(_.toLoc))
   
-  def symbols = tsym.toList ::: trees.collect:
-    case t: Tree.TypeDef => t.symbol
+  def symbols = tsym.toList ::: trees.flatMap:
+    case t: Tree.TypeDef => t.symbol :: t.symbol.asPatternType.toList
+    case _ => Nil
   
   /** The headers of this symbol's definitions (see `Definition.headerLoc`), spanning from the
     * first to the last when the symbol is overloaded. Diagnostics citing a member as a witness

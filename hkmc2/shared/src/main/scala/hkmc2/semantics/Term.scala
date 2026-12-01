@@ -1136,6 +1136,8 @@ case class PatternDef(
     /** The extraction parameters, for example, `x` in
      *  `pattern PairLike(x, y) = [x, y] | Pair(x, y)`. */
     extractionParams: Ls[Param],
+    /** The abstract type declared by the pattern's name in new-resolution programs. */
+    typeCompanion: Opt[TypeDef],
     /** The elaborated pattern on the right-hand side, for example,
      *  `[x, y] | Pair(x, y)` in `pattern PairLike(x, y) = [x, y] | Pair(x, y)`.
      */

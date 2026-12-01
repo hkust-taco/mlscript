@@ -375,10 +375,14 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
           case s: PatternDef =>
             s.parameters.foreach(p => scope.bindLocal(p.sym))
             scope.bindPattern(s.pattern)
+            val typeCompanion = s.typeCompanion.map: alias =>
+              definition(alias) match
+                case copy: TypeDef => copy
+                case _ => lastWords("A pattern's type companion must remain a type declaration")
             val c = s.copy(owner = s.owner.map(_.subst), sym = s.sym.subst, bsym = s.bsym.subst,
               tparams = tparams, parameters = s.parameters.map(scope.parameter),
               patternParams = s.patternParams.map(scope.parameter), extractionParams = s.extractionParams.map(scope.parameter),
-              pattern = scope.pattern(s.pattern), annotations = annotations)(s.toLoc, s.headerLoc)
+              typeCompanion = typeCompanion, pattern = scope.pattern(s.pattern), annotations = annotations)(s.toLoc, s.headerLoc)
             c.sym.defn = S(c)
             c
         (source.sym, copy.sym) match

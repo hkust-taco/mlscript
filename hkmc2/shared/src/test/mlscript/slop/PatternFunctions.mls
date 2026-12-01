@@ -233,6 +233,7 @@ Nullable(1)
 class C with
   pattern P = 0 | 1
   fun test(x) = x is P
+  fun keep(x: P): P = x
 
 :expect true
 (new C).test(0)
@@ -279,3 +280,99 @@ let twice = id"~"
 :expect 6
 twice(3)
 //│ = 6
+
+
+// One name can denote the annotation, the partial function, and the matcher.
+
+fun f(x: P): P = x
+pattern P = 0 | 1
+
+:expect [0, 1, true, false]
+[f(0), P(f(1)), f(0) is P, 2 is P]
+//│ = [0, 1, true, false]
+
+// The annotation leaves the value untouched, including values outside P.
+
+:expect "other"
+f("other")
+//│ = "other"
+
+type ThirdType = M.Third
+fun pass(x: ThirdType): M.Third = x
+
+:expect [9, 3]
+[pass(9), M.Third(9)]
+//│ = [9, 3]
+
+import "../../mlscript-compile/ups/EvaluationContext.mls"
+fun imported(x: EvaluationContext.Value): EvaluationContext.Value = x
+
+:expect [1, false]
+[imported(1), imported(1) is EvaluationContext.Value]
+//│ = [1, false]
+
+fun localIdentity() =
+  fun keep(x: Local): Local = x
+  pattern Local = 1
+  [Local(keep(1)), keep(1) is Local]
+
+:expect [1, true]
+localIdentity()
+//│ = [1, true]
+
+// Class-owned and parameterized patterns have a type even without a function companion.
+
+fun keepPair(x: Pair): Pair = x
+
+:expect ["outside", [1, 2]]
+[(new C).keep("outside"), keepPair([1, 2])]
+//│ = ["outside", [1, 2]]
+
+// The type exposes no matcher methods and declares no type parameters.
+
+:ge
+fun matcherOf(x: P) = x.unapply(0)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun matcherOf(x: P) = x.unapply(0)
+//│ ║        	                      ^^^^^^^^^
+//│ ╟── Value with an empty interface does not contain member 'unapply'
+//│ ║  l.+1: 	fun matcherOf(x: P) = x.unapply(0)
+//│ ║        	                 ^
+//│ ╟── Type 'P' is declared without a member interface.
+//│ ║  l.XX: 	pattern P = 0 | 1
+//│ ╙──      	        ^
+
+:ge
+fun excess(x: Pair[Int]) = x
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	fun excess(x: Pair[Int]) = x
+//│ ║        	              ^^^^^^^^^
+//│ ╟── Type 'Pair' accepts at most 0 type arguments, but got 1.
+//│ ║  l.+1: 	fun excess(x: Pair[Int]) = x
+//│ ║        	              ^^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.XX: 	pattern Pair(a, b) = [a, b]
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+
+// Distinct declarations stay distinct even when their patterns are identical.
+
+:ge
+open LeftPatterns.{ * }
+open RightPatterns.{ * }
+module LeftPatterns with
+  pattern Coin = 0 | 1
+module RightPatterns with
+  pattern Coin = 0 | 1
+fun ambiguous(x: Coin) = x
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ║  l.+7: 	fun ambiguous(x: Coin) = x
+//│ ║        	                 ^^^^
+//│ ╟── This type is ambiguous, as it has multiple resolved targets
+//│ ║  l.+7: 	fun ambiguous(x: Coin) = x
+//│ ║        	                 ^^^^
+//│ ╟── candidate: overloaded function, pattern, and type alias
+//│ ║  l.+4: 	  pattern Coin = 0 | 1
+//│ ║        	  ^^^^^^^^^^^^
+//│ ╟── candidate: overloaded function, pattern, and type alias
+//│ ║  l.+6: 	  pattern Coin = 0 | 1
+//│ ╙──      	  ^^^^^^^^^^^^

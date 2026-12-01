@@ -3374,6 +3374,8 @@ extends Importer:
               msg"Illegal body of ${k.desc} definition (should be a block; found ${t.describe})." -> t.toLoc :: Nil))
             (new Blk(Nil, Term.Lit(UnitLit(false))), ctx)
         
+        def patternVisibility = annotations.collect:
+          case a @ Annot.Modifier(Keyword.`private` | Keyword.`public`) => a
         val defn = debugElaboration(annotations)(k match
         case Als =>
           val alsSym = td.symbol.asInstanceOf[TypeAliasSymbol] // TODO improve `asInstanceOf`
@@ -3437,10 +3439,18 @@ extends Importer:
                 case _ => ()
             scoped("ucs:ups")(log(dbg"elaborated pattern body: ${pat.showDbg}"))
             scoped("ucs:ups:tree")(log(dbg"elaborated pattern body: ${pat.showAsTree}"))
+            // The matched inputs have their own type. An abstract declaration gives it the
+            // usual type-name lookup and unknown erasure until pattern domains are checked.
+            val typeCompanion = Option.when(newResolution):
+              val alias = TypeAliasSymbol(nme)
+              recordDefinitionScope(alias)(using outerCtx)
+              val d = semantics.TypeDef(owner, alias, sym, tps, N, N, patternVisibility)(statementLoc, headerLoc)
+              alias.defn = S(d)
+              d
             // `paramsOpt` is set to `N` because we don't want parameters to
             // appear in the generated class's constructor.
             val pd = PatternDef(owner, patSym, sym, tps, allParams,
-              patternParams, extractionParams, pat, annotations)(statementLoc, headerLoc)
+              patternParams, extractionParams, typeCompanion, pat, annotations)(statementLoc, headerLoc)
             patSym.defn = S(pd)
             if newResolution then checkPatternDefinition(pd)
             pd
@@ -3526,12 +3536,13 @@ extends Importer:
         case Trt | Mxn => lastWords(s"Unexpected type definition kind here: $k")
         )
         completeIfReady(sym)
+        val newAcc = defn match
+          case PatternDef(typeCompanion = S(alias)) => defn :: alias :: acc
+          case _ => defn :: acc
         if definesFunction(sym, td) then
           // * The function shares the runtime binding of the pattern, so it has the visibility of the pattern.
-          val visibility = annotations.collect:
-            case a @ Annot.Modifier(Keyword.`private` | Keyword.`public`) => a
-          go(patternFunction(nme) :: sts, visibility, defn :: acc)(N)
-        else go(sts, Nil, defn :: acc)(N)
+          go(patternFunction(nme) :: sts, patternVisibility, newAcc)(N)
+        else go(sts, Nil, newAcc)(N)
       case Annotated(annotation, target) :: sts =>
         go(target :: sts, annotations ++ annot(annotation), acc)(statementLoc)
       // * With tight right precedence, `#config(args)` is parsed as `App(Directive(config, Tup()), Tup(args))`.
