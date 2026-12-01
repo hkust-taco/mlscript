@@ -17,31 +17,29 @@ while true and true and false do print(1) else print(2)
 //│ @private
 //│ define lambda as fun lambda⁰() {
 //│   loop lbl:
-//│     let scrut, scrut1, scrut2, tmp;
+//│     let scrut, scrut1, scrut2;
 //│     set scrut = true;
-//│     block σ$x:
-//│       block σ:
-//│         match scrut
-//│           true =>
-//│             set scrut2 = true;
-//│             match scrut2
-//│               true =>
-//│                 set scrut1 = false;
-//│                 match scrut1
-//│                   true =>
-//│                     set tmp = Predef⁰.print⁰(1);
-//│                     break σ$x
-//│                   else
-//│                     break σ
-//│                 end
-//│               else
-//│                 break σ
-//│             end
-//│           else
-//│             break σ
-//│         end
-//│       set tmp = Predef⁰.print⁰(2);
-//│       break σ$x
+//│     block σ:
+//│       match scrut
+//│         true =>
+//│           set scrut2 = true;
+//│           match scrut2
+//│             true =>
+//│               set scrut1 = false;
+//│               match scrut1
+//│                 true =>
+//│                   do Predef⁰.print⁰(1);
+//│                   continue lbl
+//│                 else
+//│                   break σ
+//│               end
+//│             else
+//│               break σ
+//│           end
+//│         else
+//│           break σ
+//│       end
+//│     do Predef⁰.print⁰(2);
 //│     continue lbl
 //│   end
 //│ };
@@ -123,47 +121,45 @@ while x > 0 and x ===
 //│ @private
 //│ define lambda as fun lambda²(x) {
 //│   loop lbl:
-//│     let scrut, scrut1, scrut2, scrut3, scrut4, scrut5, tmp;
+//│     let scrut, scrut1, scrut2, scrut3, scrut4, scrut5;
 //│     set scrut = >⁰(x, 0);
 //│     match scrut
 //│       true =>
 //│         set scrut1 = ===⁰(x, 1);
-//│         block σ$x:
-//│           block σ:
-//│             match scrut1
-//│               true =>
-//│                 set scrut3 = false;
-//│                 match scrut3
-//│                   true =>
-//│                     set scrut2 = false;
-//│                     match scrut2
-//│                       true =>
-//│                         set tmp = Predef⁰.print⁰("A");
-//│                         break σ$x
-//│                       else
-//│                         break σ
-//│                     end
-//│                   else
-//│                     break σ
-//│                 end
-//│               else
-//│                 break σ
-//│             end
-//│           set scrut4 = ===⁰(x, 2);
-//│           match scrut4
+//│         block σ:
+//│           match scrut1
 //│             true =>
-//│               set scrut5 = false;
-//│               match scrut5
+//│               set scrut3 = false;
+//│               match scrut3
 //│                 true =>
-//│                   set tmp = Predef⁰.print⁰("B");
-//│                   break σ$x
-//│                 else
+//│                   set scrut2 = false;
+//│                   match scrut2
+//│                     true =>
+//│                       do Predef⁰.print⁰("A");
+//│                       continue lbl
+//│                     else
+//│                       break σ
 //│                   end
+//│                 else
+//│                   break σ
 //│               end
 //│             else
-//│               end
+//│               break σ
 //│           end
-//│         continue lbl
+//│         set scrut4 = ===⁰(x, 2);
+//│         match scrut4
+//│           true =>
+//│             set scrut5 = false;
+//│             match scrut5
+//│               true =>
+//│                 do Predef⁰.print⁰("B");
+//│                 continue lbl
+//│               else
+//│                 end
+//│             end
+//│           else
+//│             end
+//│         end
 //│       else
 //│         end
 //│     end

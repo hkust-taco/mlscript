@@ -372,6 +372,18 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
         // unconditionally; passing them through preserves tail-call position.
         val bodyBlock = lowerSplit(sym.body, cont)
         Label(joinLabel, false, lowerSplit(tail, cont), bodyBlock)
+      else if form is IfLikeForm.While then
+        // The continuation of a loop starts the next iteration, so no result has to reach the code after the
+        // split. A path that matches nothing falls through instead (see `Split.End`), and falling out of the
+        // lowered split is what leaves the loop. In the tail, such a path would fall into the join's body and
+        // run an alternative that the path did not select, so it jumps past the body. Running `cont` after
+        // the join, as the next case does, would start another iteration on these paths and never leave the loop.
+        val bodyBlock = lowerSplit(sym.body, cont)
+        val tailBlock = lowerSplit(tail, cont)
+        if tailBlock.isAbortive then Label(joinLabel, false, tailBlock, bodyBlock)
+        else
+          val exitLabel = new LabelSymbol(N, sym.nme + "$x")
+          Label(exitLabel, false, Label(joinLabel, false, Begin(tailBlock, Break(exitLabel)), bodyBlock), End())
       else
         // Other continuations (including ImplctRet, which generates `expr;` without `return`) can fall through
         // the Label body into the rest. Wrap with an exit label and temp variable so every path stores its
