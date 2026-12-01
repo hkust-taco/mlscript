@@ -346,15 +346,15 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
           takeWhile(j)(c => c =/= '\n')
         go(k, COMMENT(txt))
       case '/' if bytes.lift(i + 1).contains('*') => // multiple-line comment
-        val j = i + 2
-        var prev1 = '/'; var prev2 = '*'
-        val (txt, k) =
-          takeWhile(j)(c => {
-            val res = prev1 =/= '*' || prev2 =/= '/'
-            prev1 = prev2; prev2 = c
-            res
-          })
-        go(k, COMMENT(txt.dropRight(2)))
+        val src = origin.fph.blockStr
+        val bodyStart = i + 2
+        // The two delimiters cannot share a character, even when the body starts with a slash.
+        val close = src.indexOf("*/", bodyStart)
+        if close >= 0 then go(close + 2, COMMENT(src.substring(bodyStart, close)))
+        else
+          raise(ErrorReport(msg"This comment is never closed: `*/` is missing." -> S(loc(i, bodyStart)) :: Nil,
+            source = Lexing))
+          go(length, COMMENT(src.substring(bodyStart)))
       case BracketKind(Left(k)) => go(i + 1, OPEN_BRACKET(k))
       case BracketKind(Right(k)) => go(i + 1, CLOSE_BRACKET(k))
       case '\n' =>

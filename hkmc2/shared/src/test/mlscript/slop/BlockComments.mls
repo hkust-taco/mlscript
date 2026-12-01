@@ -1,0 +1,30 @@
+:.
+
+// A comment may end at the end of input, including when its body is empty.
+:expect 1
+1 /**/
+//│ = 1
+
+// The slash after the opening delimiter belongs to the comment body.
+:expect 3
+1 /*/ + 100
+*/ + 2
+//│ = 3
+
+:pe
+:parseOnly
+1 /*
+//│ ╔══[LEXICAL ERROR] This comment is never closed: `*/` is missing.
+//│ ║  l.+1: 	1 /*
+//│ ╙──      	  ^^
+//│ Parsed:
+//│ 	IntLit(1)
+
+:pe
+:parseOnly
+1 /*/ + 100
+//│ ╔══[LEXICAL ERROR] This comment is never closed: `*/` is missing.
+//│ ║  l.+1: 	1 /*/ + 100
+//│ ╙──      	  ^^
+//│ Parsed:
+//│ 	IntLit(1)
