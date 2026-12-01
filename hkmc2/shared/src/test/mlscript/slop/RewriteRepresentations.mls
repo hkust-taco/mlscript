@@ -104,14 +104,13 @@ pattern Lower = "a"..="z"
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let scrut: Str⁰, scrut1: Str⁰, unapplyResult: ?, output: ?, bindings: ?, tmp: Bool⁰, unapplyResult1: ?, output1: ?, bindings1: ?, tmp1: Bool⁰;
 //│ define Lower⁰ as fun Lower²(input: Unknown): ? {
-//│   let output2: ?, arg$Lower$0$: ?, unapplyResult2: ?, output3: ?, bindings2: ?;
+//│   let output2: ?, unapplyResult2: ?, output3: ?, bindings2: ?;
 //│   set unapplyResult2 = Lower¹.unapply﹖(input);
 //│   match unapplyResult2
 //│     MatchSuccess⁰ =>
 //│       set output3 = unapplyResult2.output⁰;
 //│       set bindings2 = unapplyResult2.bindings⁰;
-//│       set arg$Lower$0$ = output3;
-//│       set output2 = arg$Lower$0$;
+//│       set output2 = output3;
 //│       return output2
 //│     else
 //│       throw new globalThis⁰.Error⁰("match error")

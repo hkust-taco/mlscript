@@ -269,3 +269,13 @@ pattern input = ((Int as n) => n + 1)
 :expect 5
 input(4)
 //│ = 5
+
+// A pattern named `~` can also be passed as a function.
+
+pattern id"~" = ((Int as n) => n * 2)
+let twice = id"~"
+//│ twice = fun { class: pattern ~ }
+
+:expect 6
+twice(3)
+//│ = 6

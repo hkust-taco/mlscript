@@ -2614,7 +2614,10 @@ extends Importer:
     val inputName = if name.name == "input" then "input'" else "input"
     def input = located(Ident(inputName))
     def output = located(Ident("output"))
-    val test = located(InfixApp(input, located(Keywrd(Keyword.is)), located(App(pattern, located(Tup(output :: Nil))))))
+    // `P() as output` selects a constructor even for a lowercase name, and avoids
+    // the special meaning of `~(output)` when the pattern's name is `~`.
+    val matchOutput = located(InfixApp(located(App(pattern, located(Tup(Nil)))), located(Keywrd(Keyword.`as`)), output))
+    val test = located(InfixApp(input, located(Keywrd(Keyword.is)), matchOutput))
     val body = located(IfLike(located(Keywrd(Keyword.`if`)),
       located(InfixApp(test, located(Keywrd(Keyword.`then`)), output))))
     located(TermDef(Fun, located(App(pattern, located(Tup(input :: Nil)))), S(body)))
