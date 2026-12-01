@@ -726,7 +726,9 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
               if isSingleton
               then
                 val fz = doc" # $freeze(this);"
-                (doc" # $binding = this;", fz)
+                // The binding of a pattern that defines a function holds this function (see `shouldBeLifted`).
+                val storage = if (kind is syntax.Pat) && isym.shouldBeLifted then doc"$binding.class" else binding
+                (doc" # $storage = this;", fz)
               else (doc"", doc"")
             
             val ctorCode = scope.nest.givenIn:
@@ -1231,8 +1233,10 @@ object JSBuilder:
       * symbol are not affected. Elaboration rejects arbitrary values and parameterless
       * functions as companions: the class property belongs to a compiler-created function,
       * never to an existing value. Foreign declarations use their native binding instead. */
-    def shouldBeLifted: Bool =
-      dsym.asClsOrMod.exists(_.irTermCompanion.isDefined)
+    def shouldBeLifted: Bool = dsym match
+      // A pattern that defines a function is stored like a class that has a function companion.
+      case pat: PatternSymbol => pat.irTermCompanion.isDefined
+      case _ => dsym.asClsOrMod.exists(_.irTermCompanion.isDefined)
   
 end JSBuilder
 

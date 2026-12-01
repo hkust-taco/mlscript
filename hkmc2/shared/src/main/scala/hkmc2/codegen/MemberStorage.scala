@@ -7,6 +7,7 @@ import semantics.*
 
 /** The runtime binding shared by the interpretations of a member name in JavaScript-like backends.
   * Explicit function companions carry the class value as a field of the function.
+  * The function that a pattern definition also defines carries the pattern in the same way.
   * Otherwise, the IR class owns its binding, including its generated constructor and companion module.
   * Private bindings need distinct storage so they cannot replace inherited public properties with the same name.
   */
@@ -17,6 +18,8 @@ object MemberStorage:
     case cls: BaseTypeSymbol => cls.irTermCompanion match
       case S(_: ClassCtorSymbol) | N => cls.irClassContainer.asDefnSym
       case S(term) => term
+    // The function that a pattern definition also defines owns the binding of the pattern's name.
+    case pat: PatternSymbol => pat.irTermCompanion.getOrElse(pat)
     case _ => sym
   
   /** An absent owner denotes ordinary public/local storage. Read current IR definitions so

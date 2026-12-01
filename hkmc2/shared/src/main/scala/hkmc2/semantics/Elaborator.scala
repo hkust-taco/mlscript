@@ -2596,6 +2596,22 @@ extends Importer:
     MutVal -> Mod,
   )
   
+  /** The function that a pattern definition named `name` also defines, which makes the pattern usable
+    * as a partial function in terms: `fun P(input) = if input is P(output) then output`.
+    * It returns the output of the pattern for an input that matches, and fails with a match error otherwise.
+    * The function shares the name of the pattern, as a function companion shares the name of a class:
+    * term references such as `P(x)` and `x |> P` select the function, and patterns such as
+    * `x is P` select the pattern, including the one in the body of the function. */
+  private def patternFunction(name: Ident): TermDef =
+    def located[T <: Tree](tree: T): T = tree.withLocOf(name)
+    def pattern = located(Ident(name.name))
+    def input = located(Ident("input"))
+    def output = located(Ident("output"))
+    val test = located(InfixApp(input, located(Keywrd(Keyword.is)), located(App(pattern, located(Tup(output :: Nil))))))
+    val body = located(IfLike(located(Keywrd(Keyword.`if`)),
+      located(InfixApp(test, located(Keywrd(Keyword.`then`)), output))))
+    located(TermDef(Fun, located(App(pattern, located(Tup(input :: Nil)))), S(body)))
+  
   private def reportLateDeclaration(name: Str, decl: TermDef, impl: TermDef): Unit =
     raise:
       ErrorReport:
@@ -2703,13 +2719,26 @@ extends Importer:
       ):
     
     val members = blk.definedSymbols.toMap
+    val definedInClass = ctx.outer.inner.exists(_.isInstanceOf[ClassSymbol])
+    /** Whether the type definition `td` of `member` is a pattern that also defines the function
+      * of `patternFunction`. Three kinds of patterns do not:
+      *  - a pattern with parameters, as its pattern arguments have no counterpart in an application to a value;
+      *  - a pattern of a class body, as a function companion cannot be an instance method (each instance
+      *    creates its own pattern, while all instances share the method);
+      *  - a pattern whose name the program also defines as a term, which is an illegal overloading. */
+    def definesFunction(member: BlockMemberSymbol, td: Tree.TypeDef): Bool =
+      newResolution && (td.k is Pat) && td.paramLists.isEmpty && !definedInClass
+      && !member.trees.exists(_.isInstanceOf[Tree.TermDef])
     // A qualified annotation can need a preceding val's receiver before the
     // enclosing block finishes. Publish a member once all its overloads have
     // definitions; waiting for unrelated later statements needlessly hides that
     // receiver. The final completion pass still releases malformed definitions.
     def completeIfReady(member: BlockMemberSymbol): Unit =
       if member.trees.forall:
-          case td: Tree.TypeDef => td.symbol.defn.nonEmpty
+          // * The function of a pattern definition (see `patternFunction`) is elaborated after the pattern.
+          // * Completing the member before would let term references to it select the pattern.
+          case td: Tree.TypeDef => td.symbol.defn.nonEmpty &&
+            (!definesFunction(member, td) || member.asTrm.exists(_.defn.nonEmpty))
           case td: Tree.TermDef => member.asTrm.flatMap(_.defn).exists(defn => td.rhs.isEmpty || defn.body.nonEmpty)
       then member.complete()
     val fieldInterpretation = resultInterp.elements
@@ -3487,7 +3516,12 @@ extends Importer:
         case Trt | Mxn => lastWords(s"Unexpected type definition kind here: $k")
         )
         completeIfReady(sym)
-        go(sts, Nil, defn :: acc)(N)
+        if definesFunction(sym, td) then
+          // * The function shares the runtime binding of the pattern, so it has the visibility of the pattern.
+          val visibility = annotations.collect:
+            case a @ Annot.Modifier(Keyword.`private` | Keyword.`public`) => a
+          go(patternFunction(nme) :: sts, visibility, defn :: acc)(N)
+        else go(sts, Nil, defn :: acc)(N)
       case Annotated(annotation, target) :: sts =>
         go(target :: sts, annotations ++ annot(annotation), acc)(statementLoc)
       // * With tight right precedence, `#config(args)` is parsed as `App(Directive(config, Tup()), Tup(args))`.

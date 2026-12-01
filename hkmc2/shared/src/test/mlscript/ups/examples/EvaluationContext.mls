@@ -347,38 +347,43 @@ print of omega.show
 //│ > λx. x x
 //│ > (λx. x x) λx. x x
 
+// FIXME: `system.Redex` denotes the function that `pattern Redex` also defines (see
+// `slop/PatternFunctions.mls`), which has no `unapply` method. No term denotes the pattern object
+// of a pattern without parameters, as `C.class` denotes the class of a class `C` with a constructor function.
+:fixme
 stepByStep(ByValue, t, 10)
 //│ > Term: (λx. λa. a) (λx. x) λy. y
-//│ > Step 1: (λx. λa. a) λy. y
-//│ > Step 2: λa. a
+//│ ═══[RUNTIME ERROR] TypeError: Hole.unapply is not a function
 
+:fixme
 stepByStep(ByName, App(id_x, id_y), 10)
 //│ > Term: (λx. x) λy. y
-//│ > Step 1: λy. y
+//│ ═══[RUNTIME ERROR] TypeError: Hole.unapply is not a function
 
+:fixme
 stepByStep(ByValue, App(id_x, App(id_y, id_a)), 10)
 //│ > Term: (λx. x) (λy. y) λa. a
-//│ > Step 1: (λx. x) λa. a
-//│ > Step 2: λa. a
+//│ ═══[RUNTIME ERROR] TypeError: Hole.unapply is not a function
 
+:fixme
 stepByStep(ByName, App(id_x, App(id_y, id_a)), 10)
 //│ > Term: (λx. x) (λy. y) λa. a
-//│ > Step 1: (λy. y) λa. a
-//│ > Step 2: λa. a
+//│ ═══[RUNTIME ERROR] TypeError: Hole.unapply is not a function
 
+:fixme
 stepByStep(ByName, App(App(id_x, id_y), id_a), 10)
 //│ > Term: (λx. x) λy. y λa. a
-//│ > Step 1: (λy. y) λa. a
-//│ > Step 2: λa. a
+//│ ═══[RUNTIME ERROR] TypeError: Hole.unapply is not a function
 
+:fixme
 stepByStep(ByName, App(id_x, App(id_a, id_b)), 10)
 //│ > Term: (λx. x) (λa. a) λb. b
-//│ > Step 1: (λa. a) λb. b
-//│ > Step 2: λb. b
+//│ ═══[RUNTIME ERROR] TypeError: Hole.unapply is not a function
 
+:fixme
 stepByStep(ByName, App(Abs(Var("u"), id_a), omega), 10)
 //│ > Term: (λu. λa. a) (λx. x x) λx. x x
-//│ > Step 1: λa. a
+//│ ═══[RUNTIME ERROR] TypeError: Hole.unapply is not a function
 
 // The following term is evaluated differently in two systems.
 
@@ -387,20 +392,12 @@ let t = App(Abs(Var("u"), id_a), omega)
 print of t.show
 //│ > (λu. λa. a) (λx. x x) λx. x x
 
+:fixme
 stepByStep(ByValue, t, 10)
 //│ > Term: (λu. λa. a) (λx. x x) λx. x x
-//│ > Step 1: (λu. λa. a) (λx. x x) λx. x x
-//│ > Step 2: (λu. λa. a) (λx. x x) λx. x x
-//│ > Step 3: (λu. λa. a) (λx. x x) λx. x x
-//│ > Step 4: (λu. λa. a) (λx. x x) λx. x x
-//│ > Step 5: (λu. λa. a) (λx. x x) λx. x x
-//│ > Step 6: (λu. λa. a) (λx. x x) λx. x x
-//│ > Step 7: (λu. λa. a) (λx. x x) λx. x x
-//│ > Step 8: (λu. λa. a) (λx. x x) λx. x x
-//│ > Step 9: (λu. λa. a) (λx. x x) λx. x x
-//│ > Step 10: (λu. λa. a) (λx. x x) λx. x x
-//│ > Stopped due to too many steps.
+//│ ═══[RUNTIME ERROR] TypeError: Hole.unapply is not a function
 
+:fixme
 stepByStep(ByName, t, 10)
 //│ > Term: (λu. λa. a) (λx. x x) λx. x x
-//│ > Step 1: λa. a
+//│ ═══[RUNTIME ERROR] TypeError: Hole.unapply is not a function

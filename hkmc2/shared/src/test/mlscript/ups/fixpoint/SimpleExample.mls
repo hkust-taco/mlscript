@@ -18,6 +18,16 @@ pattern Step =
 :soir
 pattern Steps = @compile (Step as Steps | _)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ define Steps⁰ as fun Steps²(input) {
+//│   let unapplyResult;
+//│   set unapplyResult = Steps¹.unapply﹖(input);
+//│   match unapplyResult
+//│     MatchSuccess⁰ =>
+//│       return unapplyResult.output⁰
+//│     else
+//│       throw new globalThis⁰.Error⁰("match error")
+//│   end
+//│ };
 //│ define Steps⁰ as pattern Steps¹ {
 //│   method unapply⁰ = fun unapply¹(input) {
 //│     let output, inlinedVal, matcher0$, matcher1$, matcher2$, matcher3$, matcher4$, matcher__Lit$, mode, focus, stack, finalResult, lambda, lambda1, lambda2, lambda3, lambda4, lambda5;

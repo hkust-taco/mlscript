@@ -895,6 +895,13 @@ class PatternSymbol(val id: Tree.Ident, val params: Opt[Tree.Tup], val body: Tre
     * `@compile` match sites (see `ups.FixedPointCompiler`). */
   var fixedPointMachine: Opt[ups.FixedPointCompiler.Machine] = N
 
+  /** The function that the definition of this pattern also defines (see `Elaborator.patternFunction`),
+    * if it does. The runtime binding of the pattern's name then holds this function, which carries
+    * the pattern in its `class` property, as the function companion of a class carries the class.
+    * A pattern of another compilation unit has no IR definition; its source definition tells
+    * whether it has this function. */
+  def irTermCompanion: Opt[TermSymbol] = irClsLikeDefn.fold(defn.flatMap(_.bsym.asTrm))(_.termCompanion)
+
   override def subst(using sub: SymbolSubst): PatternSymbol = sub.mapPatSym(this)
 
 class TopLevelSymbol(blockNme: Str)(using State)
