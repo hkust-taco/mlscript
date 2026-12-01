@@ -644,6 +644,7 @@ object Elaborator:
       strGet: TermSymbol,
       strTake: TermSymbol,
       strLeaveOut: TermSymbol,
+      patternMatcherField: RcdField,
       matchSuccessCls: ClassSymbol,
       matchSuccessTrm: TermSymbol,
       matchFailureCls: ClassSymbol,
@@ -697,6 +698,9 @@ object Elaborator:
         strGet = moduleMember(str, "get"),
         strTake = moduleMember(str, "take"),
         strLeaveOut = moduleMember(str, "leaveOut"),
+        patternMatcherField = member("CallablePattern").asAls.flatMap(_.defn).flatMap(_.rhs) match
+          case S(Term.Rcd(stats = (field: RcdField) :: Nil)) if field.key.contains("class") => field
+          case _ => lastWords("Runtime.CallablePattern must declare the 'class' field of a pattern function."),
         matchSuccessCls = cls("MatchSuccess"),
         matchSuccessTrm = term("MatchSuccess"),
         matchFailureCls = cls("MatchFailure"),
@@ -814,6 +818,7 @@ object Elaborator:
     def strGetSymbol: TermSymbol = runtimeSymbols.strGet
     def strTakeSymbol: TermSymbol = runtimeSymbols.strTake
     def strLeaveOutSymbol: TermSymbol = runtimeSymbols.strLeaveOut
+    def patternMatcherField: RcdField = runtimeSymbols.patternMatcherField
     def matchSuccessClsSymbol: ClassSymbol = runtimeSymbols.matchSuccessCls
     def matchSuccessTrmSymbol: TermSymbol = runtimeSymbols.matchSuccessTrm
     def matchFailureClsSymbol: ClassSymbol = runtimeSymbols.matchFailureCls

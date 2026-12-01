@@ -398,15 +398,9 @@ pattern Null = null
 renderAsStr of Null
 //│ = "fun Null { class: pattern Null }"
 
-:e
+:expect "pattern Null"
 renderAsStr of Null.class
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	renderAsStr of Null.class
-//│ ║        	               ^^^^^^^^^^
-//│ ╟── Function 'Null' does not contain member 'class'
-//│ ║  l.XX: 	pattern Null = null
-//│ ╙──      	        ^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ = "pattern Null"
 
 declare class Iterator
 

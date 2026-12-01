@@ -34,3 +34,8 @@ foo of null
 
 foo of "A"
 //│ = true
+
+// A separately compiled pattern also exports the function and its matcher under one name.
+:expect ["A", MatchFailure(null)]
+[Char.Letter("A"), Char.Letter.class.unapply("0")]
+//│ = ["A", MatchFailure(null)]

@@ -147,6 +147,28 @@ if 8 is Nullable(Half) as r then r else -1
 //│ = 4
 
 
+// The class field of a pattern function exposes the matcher, including through aliases
+// and module members. A rejected input returns an ordinary match failure.
+
+:expect MatchSuccess(5, null)
+half.class.unapply(10)
+//│ = MatchSuccess(5, null)
+
+:expect MatchFailure(null)
+M.Third.class.unapply("x")
+//│ = MatchFailure(null)
+
+:e
+set Half.class = M.Third.class
+//│ ╔══[COMPILATION ERROR] Cannot assign to immutable field 'class'
+//│ ║  l.+1: 	set Half.class = M.Third.class
+//│ ║        	        ^^^^^^
+//│ ╟── Defined here:
+//│ ║  in ../../mlscript-compile/Runtime.mls
+//│ ║  l.XX: 	  class: Pattern[Any, Any] & { unapplyStringPrefix: Str -> MatchResult[[Any, Str]] }
+//│ ╙──      	  ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 // String patterns and fixed points are functions in the same way.
 
 pattern Ident = ("a" ..= "z") ~ (Ident | "")
@@ -154,6 +176,10 @@ pattern Ident = ("a" ..= "z") ~ (Ident | "")
 :expect "abc"
 Ident("abc")
 //│ = "abc"
+
+:expect MatchSuccess(["abc", "1"], null)
+Ident.class.unapplyStringPrefix("abc1")
+//│ = MatchSuccess(["abc", "1"], null)
 
 :re
 Ident("a1")

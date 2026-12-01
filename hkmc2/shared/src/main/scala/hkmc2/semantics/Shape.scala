@@ -1015,7 +1015,11 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
       name match
         case name: Str => bufferedMembers.get(name).fold[MemberLookup](MemberLookup.Missing)(MemberLookup.Found(_, Nil))
         case _: SymbolKey => MemberLookup.Missing
-    case _: TermDefinition => MemberLookup.Missing
+    // A pattern function carries its matcher on the function object itself, including
+    // when the function reaches this lookup through an alias. The runtime declaration
+    // supplies the read-only field and the signatures of the generated matcher methods.
+    case td: TermDefinition if name == "class" && td.bsym.asPat.nonEmpty && td.bsym.trmTree.isEmpty =>
+      MemberLookup.Found(RecordMember(td.tsym.getState.patternMatcherField, N), Nil)
     case _ => MemberLookup.Missing
   /** A definition is identified by its header; a class constructor, by its class's.
     * The definition's `bsym` would instead span all of its trees: whole definitions,

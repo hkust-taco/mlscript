@@ -897,7 +897,8 @@ class PatternSymbol(val id: Tree.Ident, val params: Opt[Tree.Tup], val body: Tre
 
   /** The function that the definition of this pattern also defines (see `Elaborator.patternFunction`),
     * if it does. The runtime binding of the pattern's name then holds this function, which carries
-    * the pattern in its `class` property, as the function companion of a class carries the class.
+    * the matcher in its read-only `class` property, as the function companion of a class carries the class.
+    * Programs can pass `P.class` as a pattern object or call its matcher methods directly.
     * A pattern of another compilation unit has no IR definition; its source definition tells
     * whether it has this function. */
   def irTermCompanion: Opt[TermSymbol] = irClsLikeDefn.fold(defn.flatMap(_.bsym.asTrm))(_.termCompanion)
