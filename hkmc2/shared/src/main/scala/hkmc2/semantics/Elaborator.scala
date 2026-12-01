@@ -2032,7 +2032,9 @@ extends Importer:
           rhs.splitOn(acc)
       subterm(tree, interp)
     case tree @ App(sel @ Sel(labelId @ Ident(labelName), nme @ Ident("break")), Tup(args)) =>
-      val value = args match
+      // Only a label break needs this value. An ordinary method call elaborates its own
+      // arguments, so visiting them here as well would bind each placeholder twice.
+      def breakValue: Opt[Term] = args match
         case Nil => N
         case arg :: Nil => S(subterm(arg))
         case _ =>
@@ -2040,7 +2042,7 @@ extends Importer:
           N
       ctx.lookupLabel(labelName) match
       case LabelLookup.Found(binding) =>
-        Term.Break(binding.labelSymbol, binding.resultSymbol, value)
+        Term.Break(binding.labelSymbol, binding.resultSymbol, breakValue)
       case LabelLookup.AcrossBoundary(binding) =>
         if !ctx.potentiallyInstrumented then
           mkNonLabelSelectionApp(tree, sel, args)
@@ -2052,7 +2054,7 @@ extends Importer:
             "break",
             nme,
             args,
-            value.getOrElse(unit) :: Nil,
+            breakValue.getOrElse(unit) :: Nil,
           )
       case LabelLookup.NotFound =>
         mkNonLabelSelectionApp(tree, sel, args)
