@@ -289,3 +289,20 @@ fun firstOfTwo(a, b) = a
 set counter = 0
 firstOfTwo(counter, reader.next)
 //│ = 0
+
+
+// A partially applied constructor retains the argument evaluated in that iteration of a labelled loop.
+class PerIteration(val index: Int)()
+
+:expect [0, 1]
+fun captureIterations() =
+  let i = 0
+  let first = () => new PerIteration(-1)()
+  do loop:
+    let make = new PerIteration(i)
+    if i === 1 do loop.break([first().index, make().index])
+    set first = make
+    set i += 1
+    loop.continue
+captureIterations()
+//│ = [0, 1]

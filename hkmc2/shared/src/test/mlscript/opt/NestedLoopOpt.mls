@@ -200,10 +200,11 @@ fun labelContinueFiltersPath(limit) =
     loop.continue
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ define labelContinueFiltersPath⁰ as fun labelContinueFiltersPath¹(limit) {
-//│   let i, acc, scrut, scrut1, tmp, tmp1, tmp2, tmp3;
+//│   let i, acc;
 //│   set i = 0;
 //│   set acc = 0;
 //│   loop loop:
+//│     let scrut, scrut1, tmp, tmp1, tmp2, tmp3;
 //│     set scrut = >=⁰(i, limit);
 //│     match scrut
 //│       true =>

@@ -1186,7 +1186,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using erasu
         case st.Continue(`label`) => true
         case _ => term.subTerms.iterator.exists(hasLocalContinue)
       loweringCtx.collectScopedSym(result)
-      val bodyBlock =
+      def lowerBody(using LoweringCtx): Block =
         if !hasNonLocalContinueDispatch then
           term_nonTail(body)(r => Assign(result, r, Break(label)))
         else
@@ -1210,12 +1210,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using erasu
                 )
               )
             )
-      Label(
-        label,
-        loop = hasLocalContinue(body),
-        bodyBlock,
-        k(result.asSimpleRef)
-      )
+      // A closure can retain an immutable temporary from an earlier iteration of this label.
+      // Give each iteration its own bindings, as for a source `while`.
+      val loop = hasLocalContinue(body)
+      Label(label, loop, if loop then inScopedBlock(lowerBody) else lowerBody, k(result.asSimpleRef))
     case st.Break(label, result, value) =>
       value match
         case S(v) => term(v)(r => Assign(result, r, Break(label)))
