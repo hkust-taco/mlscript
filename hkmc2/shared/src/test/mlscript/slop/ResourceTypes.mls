@@ -40,8 +40,8 @@ fun h(x: C) = x
 
 
 // Inside the parameter list the modifier marks the parameter, which is not supported yet: a
-// function type erases without its parameter types, and a separately written signature's
-// parameter types are not yet carried over to the definition's own parameters.
+// function type erases without its parameter types. The check also covers a separately written
+// signature, whose parameter types the definition's own parameters take.
 
 :ge
 fun l: (rsc C) -> C

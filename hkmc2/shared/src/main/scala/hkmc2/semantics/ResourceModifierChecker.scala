@@ -106,13 +106,16 @@ final class ResourceModifierChecker(symbolOf: Term => Opt[Symbol])(using Ctx, St
     case param => rejectRscModifiersIn(param :: Nil, "the parameters of a function type")
   
   /**
-   * Reports each resource modifier on a term in `ts` or reached through it by `rscReach` (a union's members, a
-   * `forall`'s body), as not supported inside the type that `ts` belongs to (e.g. "an intersection type").
+   * Reports each resource modifier on a term in `ts`, reached through it by `rscReach` (a union's members, a
+   * `forall`'s body) or written on a member of an alias that such a term refers to, as not supported inside the type
+   * that `ts` belongs to (e.g. "an intersection type").
    */
   private def rejectRscModifiersIn(ts: Ls[Term], what: Str): Unit =
     ts.flatMap(rscReach).foreach:
       case mod @ Term.Annotated(Annot.Resource(_), _) =>
         raise(ErrorReport(msg"Resource modifiers inside ${what} are not supported yet." -> mod.toLoc :: Nil))
+      case t if aliasMembers(t).exists(_.ownRsc.isDefined) =>
+        raise(ErrorReport(msg"Resource modifiers inside ${what} are not supported yet." -> t.toLoc :: Nil))
       case _ => ()
   
   /** Checks one type node; the caller controls traversal and avoids revisiting shared signatures. */
