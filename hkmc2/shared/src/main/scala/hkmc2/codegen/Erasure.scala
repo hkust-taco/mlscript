@@ -453,6 +453,9 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
                 if param.sym.isErasureReady then param.sym.erasedType.getOrElse(ErasedType.Unknown(N)) else ErasedType.Unknown(N)
               // Making a required slot optional additionally admits null on direct subclass calls.
               // Its inherited argument channel is unchanged for calls through the base interface.
+              // Unlike a `null` literal, this null only joins into the parameter's type, so it is non-resource:
+              // an override of a non-resource parameter stays non-resource, and one of an `rsc` parameter becomes
+              // `rsc?`.
               val defaults = if p.flags.opt && inherited.exists(!_.flags.opt) then ErasedType.Unknown(S(false)) :: Nil else Nil
               S(ErasedType.Union.mk(types ::: defaults))
             // Rest binding constructs an Array, including when lowering slices off trailing

@@ -180,6 +180,8 @@ object ErasedType:
     case _: syntax.Tree.DecLit => Num
     case _: syntax.Tree.StrLit => Str
     case _: syntax.Tree.BoolLit => Bool
+    // `null` is never a resource, but it is `rsc?` so that passing it to an `rsc C` slot inserts a cast to `rsc C`.
+    // A non-resource `null` would make that an "unrelated type" error.
     case syntax.Tree.UnitLit(true) => Unknown(N)
     case syntax.Tree.UnitLit(false) => Nothing
 
