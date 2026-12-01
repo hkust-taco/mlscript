@@ -475,7 +475,7 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
               go(rest, false, stack, swallowedInd, oldAcc)
             case ((k0, l0), oldAcc) :: stack =>
               if k0 =/= k1 && !(k0 === Unquote && k1 === Curly) then
-                raise(ErrorReport(msg"Mistmatched closing ${k1.name}" -> S(l1) ::
+                raise(ErrorReport(msg"Mismatched closing ${k1.name}" -> S(l1) ::
                   msg"does not correspond to opening ${k0.name}" -> S(l0) :: Nil,
                   source = Parsing))
               val contents = acc.reverse.dropWhile(_._1 === SPACE)
