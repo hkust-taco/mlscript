@@ -39,7 +39,7 @@ count(0)(1, 2, 3)
 //│         let inlinedVal, tmp1;
 //│         do runtime⁰.Tuple⁰.get⁰(rest1, 0);
 //│         set tmp1 = -⁰(rest1.length⁰, 0);
-//│         set inlinedVal = (rest1.slice⁰(1, tmp1) as! Unknown);
+//│         set inlinedVal = rest1.slice⁰(1, tmp1);
 //│         set more = (inlinedVal as! Array⁰);
 //│         set tmp = +⁰(n, 1);
 //│         set n = tmp;
@@ -190,7 +190,7 @@ fun curriedAdd(x)(a) = x + a
 //│   return +⁰(x, a)
 //│ };
 //│ set tmp = curriedAdd¹(123);
-//│ return (tmp as! Function⁰)(1)
+//│ return (tmp as! rsc? Function⁰)(1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 124
 

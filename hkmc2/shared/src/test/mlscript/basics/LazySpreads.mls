@@ -56,12 +56,11 @@ fun sum2 = case
 //│     if (runtime.Tuple.isArrayLike(caseScrut) && caseScrut.length === 0) {
 //│       return 0
 //│     } else if (runtime.Tuple.isArrayLike(caseScrut) && caseScrut.length >= 2) {
-//│       let xs, inlinedVal, tmp8;
-//│       element0$ = runtime.Tuple.get(caseScrut /* as! Unknown */, 0);
-//│       xs = caseScrut /* as! Unknown */;
-//│       tmp8 = xs.length - 1;
-//│       inlinedVal = runtime.safeCall(xs.slice(1, tmp8)) /* as! Unknown */;
-//│       lastElement1$3 = runtime.Tuple.get(caseScrut /* as! Unknown */, -1);
+//│       let inlinedVal, tmp8;
+//│       element0$ = runtime.Tuple.get(caseScrut, 0);
+//│       tmp8 = caseScrut.length - 1;
+//│       inlinedVal = runtime.safeCall(caseScrut.slice(1, tmp8));
+//│       lastElement1$3 = runtime.Tuple.get(caseScrut, -1);
 //│       tmp5 = element0$ + lastElement1$3;
 //│       tmp6 = sum2();
 //│       tmp7 = runtime.safeCall(tmp6(inlinedVal));
@@ -142,8 +141,8 @@ private fun rest(xs) = if xs is [_, ..ys] then ys
 //│   let ys: rsc? Unknown, middleElements: ?, element0$: ?;
 //│   match xs
 //│     Array(1+) =>
-//│       set element0$ = runtime⁰.Tuple⁰.get⁰((xs as! Unknown), 0);
-//│       set middleElements = runtime⁰.Tuple⁰.slice⁰((xs as! Unknown), 1, 0);
+//│       set element0$ = runtime⁰.Tuple⁰.get⁰(xs, 0);
+//│       set middleElements = runtime⁰.Tuple⁰.slice⁰(xs, 1, 0);
 //│       set ys = middleElements;
 //│       return ys
 //│     else

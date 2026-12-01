@@ -242,6 +242,10 @@ fun f(x) = if x is
   [a,b] then a + b
 f([1,2])
 //│ deforest > >>> fusing >>>
+//│ deforest > [1, 2] ->
+//│ deforest > 	match: x⁶
+//│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(x⁶, 0)
+//│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(x⁶, 1)
 //│ deforest > <<< fusing <<<
 //│ = 3
 
@@ -273,8 +277,8 @@ fun f(x) = if x is
 f(A(1))
 //│ deforest > >>> fusing >>>
 //│ deforest > A⁰(1) ->
-//│ deforest > 	match: x⁶
-//│ deforest > 	fields: x⁶.x⁷
+//│ deforest > 	match: x⁷
+//│ deforest > 	fields: x⁷.x⁸
 //│ deforest > <<< fusing <<<
 //│ = 1
 
@@ -285,9 +289,9 @@ fun f(x) = if x is
 f(A(1))
 //│ deforest > >>> fusing >>>
 //│ deforest > A⁰(1) ->
-//│ deforest > 	match: x⁸
-//│ deforest > 	fields: x⁸.x⁷
-//│ deforest > 	fields: x⁸.x⁷
+//│ deforest > 	match: x⁹
+//│ deforest > 	fields: x⁹.x⁸
+//│ deforest > 	fields: x⁹.x⁸
 //│ deforest > <<< fusing <<<
 //│ = 2
 
@@ -298,11 +302,11 @@ fun f(x) = if x is
 f(A(2)) + f(A(3))
 //│ deforest > >>> fusing >>>
 //│ deforest > A⁰(2) ->
-//│ deforest > 	match: x⁹
-//│ deforest > 	fields: x⁹.x⁷
+//│ deforest > 	match: x¹⁰
+//│ deforest > 	fields: x¹⁰.x⁸
 //│ deforest > A⁰(3) ->
-//│ deforest > 	match: x⁹
-//│ deforest > 	fields: x⁹.x⁷
+//│ deforest > 	match: x¹⁰
+//│ deforest > 	fields: x¹⁰.x⁸
 //│ deforest > <<< fusing <<<
 //│ = 4
 
@@ -314,18 +318,18 @@ if localFuse(3) is
   B(a) then a
 localFuse(4)
 //│ deforest > >>> fusing >>>
-//│ deforest > A⁰(x¹⁰) ->
+//│ deforest > A⁰(x¹¹) ->
 //│ deforest > 	match: scrut¹
-//│ deforest > 	fields: scrut¹.x⁷
-//│ deforest > A⁰(x¹⁰) ->
+//│ deforest > 	fields: scrut¹.x⁸
+//│ deforest > A⁰(x¹¹) ->
 //│ deforest > 	match: scrut¹
-//│ deforest > 	fields: scrut¹.x⁷
-//│ deforest > A⁰(x¹⁰) ->
+//│ deforest > 	fields: scrut¹.x⁸
+//│ deforest > A⁰(x¹¹) ->
 //│ deforest > 	match: scrut¹
-//│ deforest > 	fields: scrut¹.x⁷
+//│ deforest > 	fields: scrut¹.x⁸
 //│ deforest > B⁰(y⁰) ->
 //│ deforest > 	match: scrut²
-//│ deforest > 	fields: scrut².x¹¹
+//│ deforest > 	fields: scrut².x¹²
 //│ deforest > <<< fusing <<<
 //│ = B(4)
 
@@ -375,8 +379,8 @@ dtor(A(B(0)))
 //│ deforest > B⁰(4) ->
 //│ deforest > 	match: y¹
 //│ deforest > A⁰(tmp²) ->
-//│ deforest > 	match: x¹²
-//│ deforest > 	fields: x¹².x⁷
+//│ deforest > 	match: x¹³
+//│ deforest > 	fields: x¹³.x⁸
 //│ deforest > <<< fusing <<<
 //│ = B(0)
 
@@ -391,7 +395,7 @@ f(A(1))
 //│ deforest > >>> fusing >>>
 //│ deforest > A⁰(1) ->
 //│ deforest > 	match: d⁰
-//│ deforest > 	fields: d⁰.x⁷
+//│ deforest > 	fields: d⁰.x⁸
 //│ deforest > <<< fusing <<<
 //│ > 1
 
@@ -403,7 +407,7 @@ fun k(n) =
 //│ deforest > >>> fusing >>>
 //│ deforest > A⁰(1) ->
 //│ deforest > 	match: scrut⁴
-//│ deforest > 	fields: scrut⁴.x⁷
+//│ deforest > 	fields: scrut⁴.x⁸
 //│ deforest > <<< fusing <<<
 
 :noInline
@@ -424,9 +428,9 @@ test()
 //│ deforest > >>> fusing >>>
 //│ deforest > Global⁰(1) ->
 //│ deforest > 	match: scrut⁵
-//│ deforest > 	fields: scrut⁵.x¹³
+//│ deforest > 	fields: scrut⁵.x¹⁴
 //│ deforest > Global⁰(1) ->
 //│ deforest > 	match: scrut⁵
-//│ deforest > 	fields: scrut⁵.x¹³
+//│ deforest > 	fields: scrut⁵.x¹⁴
 //│ deforest > <<< fusing <<<
 //│ = Local(2)

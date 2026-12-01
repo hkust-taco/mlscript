@@ -121,7 +121,7 @@ ping(5, 99)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ define ping² as fun ping³(n, unused) {
 //│   let scrut, tmp;
-//│   set scrut = Predef⁰.equals⁰((n as! Unknown), 0);
+//│   set scrut = Predef⁰.equals⁰(n, 0);
 //│   match scrut
 //│     true =>
 //│       return 0
@@ -132,7 +132,7 @@ ping(5, 99)
 //│ };
 //│ define pong³ as fun pong²(n, unused) {
 //│   let scrut, tmp;
-//│   set scrut = Predef⁰.equals⁰((n as! Unknown), 0);
+//│   set scrut = Predef⁰.equals⁰(n, 0);
 //│   match scrut
 //│     true =>
 //│       return 0
@@ -249,7 +249,7 @@ class Test(a) with
 //│ @private
 //│ define pong⁶ as fun pong⁷(n) {
 //│   let scrut, tmp;
-//│   set scrut = Predef⁰.equals⁰((n as! Unknown), 0);
+//│   set scrut = Predef⁰.equals⁰(n, 0);
 //│   match scrut
 //│     true =>
 //│       return 0
@@ -262,7 +262,7 @@ class Test(a) with
 //│ module M⁰ {
 //│   method ping⁷ = fun ping⁶(n, unused) {
 //│     let scrut, tmp;
-//│     set scrut = Predef⁰.equals⁰((n as! Unknown), 0);
+//│     set scrut = Predef⁰.equals⁰(n, 0);
 //│     match scrut
 //│       true =>
 //│         return 0
