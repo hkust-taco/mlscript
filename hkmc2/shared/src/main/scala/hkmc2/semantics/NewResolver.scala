@@ -4650,7 +4650,10 @@ class NewResolver:
             transportShape(specialized, ref.marks) match
               case value: TermShape => publishViewed(sel, value, ref.instances)
               case NoShape => ())
-        , shape => member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty))
+        // A receiver with a declared interface can have an ordinary field named `class`.
+        // As for any field selection, resolve the field on the interface's value views.
+        , shape => listenInstanceViews(shape)(view =>
+          member(visible(view.getMember(sel.id.name)), msg"${view.describe.capitalize}", view.diagnostic, TypeSubstitution.empty)))
       case N =>
         def select(shape: TermShape)(using ResolutionContext): Unit =
           log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
@@ -4844,7 +4847,8 @@ class NewResolver:
           def selected(info: MemberLookup)(using ResolutionContext): Unit = lookup(visible(info, reportInaccessible = true))
           sel.cls match
             case N if sel.id.name == "class" =>
-              listenClass(sel.prefix, recordTargets = false)(_ => (), shape => selected(shape.getMember(sel.id.name)), _ => ())
+              listenClass(sel.prefix, recordTargets = false)(_ => (),
+                shape => listenInstanceViews(shape)(view => selected(view.getMember(sel.id.name))), _ => ())
             case N => listenReceiver(sel.prefix)(shape => selected(shape.getMember(sel.id.name)))
             case S(cls) =>
               classSelection(cls)(ref =>
