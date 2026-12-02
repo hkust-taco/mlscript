@@ -4722,13 +4722,23 @@ class NewResolver:
       val opaque = abstractType(new TypeResolution(sel, msgs => resolError(sel, msgs)))
       MemberLookup.Declared(bms, cd.tparams.map(_.sym -> TypeArgument.invariant(opaque)).toMap,
         declarationMarks ::: cls.marks, annotation)
-    receiver match
+    def located(receiver: TermShape): Opt[MemberLookup] = receiver match
       case Marked(nominal: NominalInstanceView, context) =>
-        nominal.ancestor(cd).fold(signature(nominal.annotation)): view =>
+        nominal.ancestor(cd).map: view =>
           visible(view.getMember(sel.id.name)).withAnnotation(nominal.annotation).withMarks(context :: Nil)
-      case _ =>
-        // A constructed receiver locates the implementation in its own class ancestry.
-        projectedMember(receiver, cd, sel.id.name).map(visible).getOrElse(signature(N))
+      // As in ordinary member lookup on an intersection, each component whose
+      // ancestry contains the class supplies a candidate (see IntersectionView).
+      case Marked(intersection: IntersectionView, context) =>
+        val members = intersection.values.flatMap: value =>
+          transportShape(value, context :: Nil) match
+            case component: TermShape => located(component)
+            case NoShape => N
+        Option.when(members.nonEmpty)(MemberLookup.all(members))
+      // A constructed receiver locates the implementation in its own class ancestry.
+      case _ => projectedMember(receiver, cd, sel.id.name).map(visible)
+    located(receiver).getOrElse(signature(receiver match
+      case Marked(nominal: NominalInstanceView, _) => nominal.annotation
+      case _ => N))
   
   /** Both constructor references and explicit `new` use the same definition and
     * parameter lists, including auxiliary constructor(...) lists. A partial `new`

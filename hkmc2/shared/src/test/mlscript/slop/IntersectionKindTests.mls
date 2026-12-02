@@ -68,3 +68,24 @@ set box.xs.[0] = Item(1)
 box.xs.[0].value
 //│ = 1
 //│ box = Box([Item(1)])
+
+
+// —— Projection ——
+
+class Cell[T](val x: T)
+
+// The projection locates the class in the component's ancestry.
+fun proj(c: Cell[P] & Object) = c.Cell#x.v
+
+// Several components supply candidates, as for the plain selection `c.x`.
+:sir
+:siret
+fun projBoth(c: Cell[P] & Cell[Holder]) = c.Cell#x
+fun plainBoth(c: Cell[P] & Cell[Holder]) = c.x
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define projBoth⁰ as fun projBoth¹(c: Cell⁰): Object⁰ {
+//│   return (c.x⁰ as! Object⁰)
+//│ };
+//│ define plainBoth⁰ as fun plainBoth¹(c: Cell⁰): Object⁰ { return (c.x⁰ as! Object⁰) };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
