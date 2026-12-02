@@ -3112,6 +3112,15 @@ class NewResolver:
           transportShape(element, shape.applicationHead._2) match
             case value: TermShape => listener(value)
             case NoShape => ())
+      case intersection: IntersectionView =>
+        // As in member lookup on an intersection, each array component supplies
+        // its own element candidates (see `IntersectionView`). Observe every
+        // component before testing for support: each call subscribes `listener`.
+        val supplied = intersection.values.map: value =>
+          transportShape(value, shape.applicationHead._2) match
+            case component: TermShape => listenArrayElements(component)(listener)
+            case NoShape => false
+        supplied.exists(identity)
       case _ => listenClassArgument(shape, prelude.builtins.Array.defn.get)(listener)
 
   /** Follow the actual iteration protocol. Each spread owns stable selection and

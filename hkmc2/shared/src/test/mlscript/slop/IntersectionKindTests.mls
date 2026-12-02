@@ -1,0 +1,36 @@
+:.
+
+
+class P(val v: Int)
+class Holder(val h: Int)
+
+
+// —— Checked indexing ——
+
+// The array component supplies the element type.
+fun idx(a: Array[P] & Object) = a.[0].v
+
+// Several array components supply separate element candidates, as spreads do.
+// Lenient lookup accepts a member supplied by either candidate.
+fun both(a: Array[{x: Int}] & Array[{y: Int}]) = a.[0].x + a.[0].y
+
+:sir
+:siret
+fun clash(a: Array[P] & Array[Holder]) = a.[0]
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define clash⁰ as fun clash¹(a: Array⁰): Object⁰ { return (a.0 as! Object⁰) }; end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// A tuple component indexes through its Array parent.
+fun tup(a: [P] & Object) = a.[0].v
+
+// Without an array component, indexing stays rejected.
+:e
+fun none(a: P & Object) = a.[0]
+//│ ╔══[COMPILATION ERROR] Resolution error in array index
+//│ ║  l.+1: 	fun none(a: P & Object) = a.[0]
+//│ ║        	                          ^^^^
+//│ ╟── Intersection type does not support checked array indexing.
+//│ ║  l.XX: 	class P(val v: Int)
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╙── Use '![...]' for a dynamic access.
