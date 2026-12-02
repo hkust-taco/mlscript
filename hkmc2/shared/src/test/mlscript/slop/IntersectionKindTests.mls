@@ -56,3 +56,15 @@ fun aw2(p: Awaited[Promise[{x: Int}] & Promise[{y: Int}]]) = p.x + p.y
 // An async body returning such a promise fulfills with its payload.
 @annotations.async fun adopt(p: Promise[P] & Object) = p
 fun useAdopt(p: Promise[P] & Object) = adopt(p).then(x => x.v)
+
+
+// —— Element writes ——
+
+// A write constrains the element of every array component.
+class Item(val value: Int)
+class Box[T](val xs: Array[T] & Object)
+let box = Box(mut [])
+set box.xs.[0] = Item(1)
+box.xs.[0].value
+//│ = 1
+//│ box = Box([Item(1)])

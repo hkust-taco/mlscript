@@ -3053,16 +3053,22 @@ class NewResolver:
       // Dynamic writes also reach the elements that checked indexing reads.
       case DynSel(prefix, _, true, _) => S(prefix)
       case _ => N
+    def write(array: TermShape): Unit =
+      val (head, context) = array.applicationHead
+      head match
+        case nominal: NominalInstanceView => arrayElementType(nominal).foreach: element =>
+          listenTerm(rhs): value =>
+            value.enter(context) match
+              case value: TermShape => inferTypeArguments(element.input, value, context, S(rhs))
+              case NoShape => ()
+        // The written value is an element of every array component.
+        case intersection: IntersectionView => intersection.values.foreach: component =>
+          transportShape(component, context) match
+            case component: TermShape => write(component)
+            case NoShape => ()
+        case _ => ()
     receiver.foreach: prefix =>
-      listenTermViews(prefix): array =>
-        val (head, context) = array.applicationHead
-        head match
-          case nominal: NominalInstanceView => arrayElementType(nominal).foreach: element =>
-            listenTerm(rhs): value =>
-              value.enter(context) match
-                case value: TermShape => inferTypeArguments(element.input, value, context, S(rhs))
-                case NoShape => ()
-          case _ => ()
+      listenTermViews(prefix)(write)
 
   private[semantics] def listenTupleField(field: TupleShape.Fixed)(listener: Listener)(using ResolutionContext): Unit =
     listenTupleFieldContents(field)(listener, argument => listener(instanceShape(argument.output)))
