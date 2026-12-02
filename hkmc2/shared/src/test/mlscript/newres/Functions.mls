@@ -65,9 +65,7 @@ callid1(Predef)
 //│ | | | | listen: trm = p⁰.id
 //│ | | | ~> p⁰.id
 //│ | | | Elab subterm Tup(List(IntLit(1)))
-//│ | | | | Elab term IntLit(1)
-//│ | | | | | Elab subterm IntLit(1)
-//│ | | | | | ~> 1
+//│ | | | | Elab subterm IntLit(1)
 //│ | | | | ~> 1
 //│ | | | ~> [1]
 //│ | | | listenTerm: trm = p⁰.id
@@ -86,15 +84,13 @@ callid1(Predef)
 //│ | | | PUSH MarkedShape(member:callid1⁰, ↗⟨term:callid1²⟩%⟨callid1¹⟩ϵ)
 //│ | | ~> member:callid1⁰
 //│ | | Elab subterm Tup(List(Ident(Predef)))
-//│ | | | Elab term Ident(Predef)
-//│ | | | | Elab subterm Ident(Predef)
-//│ | | | | | listenTerm: trm = member:Predef⁰
-//│ | | | | | listen: trm = member:Predef⁰
-//│ | | | | | listenBMS: bms = module
-//│ | | | | | listenedBMS: bms = module
-//│ | | | | | fromBMS: bms = member:Predef⁰, sh = module:Predef¹, flow = Predef², markss = List()
-//│ | | | | | PUSH module:Predef¹
-//│ | | | | ~> member:Predef⁰
+//│ | | | Elab subterm Ident(Predef)
+//│ | | | | listenTerm: trm = member:Predef⁰
+//│ | | | | listen: trm = member:Predef⁰
+//│ | | | | listenBMS: bms = module
+//│ | | | | listenedBMS: bms = module
+//│ | | | | fromBMS: bms = member:Predef⁰, sh = module:Predef¹, flow = Predef², markss = List()
+//│ | | | | PUSH module:Predef¹
 //│ | | | ~> member:Predef⁰
 //│ | | ~> [member:Predef⁰]
 //│ | | listenTerm: trm = member:callid1⁰
