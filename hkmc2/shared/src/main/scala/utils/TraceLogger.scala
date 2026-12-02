@@ -39,7 +39,6 @@ abstract class TraceLogger(
     if enabled then log(pre)
     val indentTrace = enabled || indentWhenDisabled
     if indentTrace then enter()
-    // Some traced bodies contain entire compiler passes. Expand the body once for both modes.
     val res = try thunk finally if indentTrace then exit()
     if finish ne noPostTrace then log(finish(res))
     res
