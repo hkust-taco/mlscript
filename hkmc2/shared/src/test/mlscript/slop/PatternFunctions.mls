@@ -165,7 +165,7 @@ set Half.class = M.Third.class
 //│ ║        	        ^^^^^^
 //│ ╟── Defined here:
 //│ ║  in ../../mlscript-compile/Runtime.mls
-//│ ║  l.XX: 	  class: Pattern[Any, Any] & { unapplyStringPrefix: Str -> MatchResult[[Any, Str]] }
+//│ ║  l.XX: 	  class: {
 //│ ╙──      	  ^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
@@ -205,31 +205,67 @@ let sum = Add(Add(Lit(1), Lit(2)), Add(Lit(3), Lit(4)))
 //│ = [Lit(10), Lit(10)]
 
 
-// Patterns with parameters define no function, nor do patterns of classes,
-// as a function companion cannot be an instance method.
+// Pattern parameters supply the leading matcher arguments. Extraction bindings
+// supply the result in declaration order, even when interleaved with matchers.
 
 pattern Pair(a, b) = [a, b]
 
-:e
+:expect [1, 2]
 Pair([1, 2])
+//│ = [1, 2]
+
+:expect [4, null]
+[Nullable(Half.class, 8), Nullable(Half.class, null)]
+//│ = [4, null]
+
+:re
+Nullable(Half.class, "a")
+//│ ═══[RUNTIME ERROR] Error: match error
+
+pattern Pick(right, pattern Left, left, pattern Right) = [Left as left, Right as right]
+let pick = Pick
+//│ pick = fun Pick { class: pattern Pick }
+
+:expect [3, 5]
+pick(Half.class, M.Third.class, [10, 9])
+//│ = [3, 5]
+
+:expect MatchSuccess([3, 5], null)
+pick.class.unapply(Half.class, M.Third.class, [10, 9])
+//│ = MatchSuccess([3, 5], null)
+
+pattern Letter = "a"
+pattern FollowedByB(pattern First) = First ~ "b"
+
+:expect "ab"
+FollowedByB(Letter.class, "ab")
+//│ = "ab"
+
+:expect MatchSuccess(["ab", "c"], null)
+FollowedByB.class.unapplyStringPrefix(Letter.class, "abc")
+//│ = MatchSuccess(["ab", "c"], null)
+
+:e
+pick.class.unapply(Half.class, [10, 9])
 //│ ╔══[COMPILATION ERROR] Resolution error in application
-//│ ║  l.+1: 	Pair([1, 2])
-//│ ║        	^^^^^^^^^^^^
-//│ ╟── Pattern 'Pair' cannot be called like a function.
-//│ ║  l.XX: 	pattern Pair(a, b) = [a, b]
-//│ ╙──      	^^^^^^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ║  l.+1: 	pick.class.unapply(Half.class, [10, 9])
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function with a declared signature expected 3 arguments, but got 2
+//│ ║  l.XX: 	pattern Pick(right, pattern Left, left, pattern Right) = [Left as left, Right as right]
+//│ ╙──      	        ^^^^
+//│ ═══[RUNTIME ERROR] Error: Function 'unapply' expected at least 3 arguments but got 2
 
 :e
 Nullable(1)
 //│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	Nullable(1)
 //│ ║        	^^^^^^^^^^^
-//│ ╟── Pattern 'Nullable' cannot be called like a function.
+//│ ╟── Function 'Nullable' expected 2 arguments, but got 1
 //│ ║  l.XX: 	pattern Nullable(pattern T) = null | T
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Error: Function 'Nullable' expected at least 2 arguments but got 1
 
+// A class owns a distinct matcher per instance, whereas its methods are shared.
 class C with
   pattern P = 0 | 1
   fun test(x) = x is P
@@ -281,6 +317,21 @@ let twice = id"~"
 twice(3)
 //│ = 6
 
+fun operatorPattern(x) =
+  pattern id"~"(pattern T) = T
+  let apply = id"~"
+  apply(Half.class, x)
+
+:expect 4
+operatorPattern(8)
+//│ = 4
+
+pattern Shadow(pattern Shadow) = Shadow
+
+:expect 4
+Shadow(Half.class, 8)
+//│ = 4
+
 
 // One name can denote the annotation, the partial function, and the matcher.
 
@@ -307,6 +358,10 @@ fun pass(x: ThirdType): M.Third = x
 import "../../mlscript-compile/ups/EvaluationContext.mls"
 fun imported(x: EvaluationContext.Value): EvaluationContext.Value = x
 
+:expect [4, MatchSuccess(4, null)]
+[EvaluationContext.Ctx(Half.class, 8), EvaluationContext.Ctx.class.unapply(Half.class, 8)]
+//│ = [4, MatchSuccess(4, null)]
+
 :expect [1, false]
 [imported(1), imported(1) is EvaluationContext.Value]
 //│ = [1, false]
@@ -320,7 +375,7 @@ fun localIdentity() =
 localIdentity()
 //│ = [1, true]
 
-// Class-owned and parameterized patterns have a type even without a function companion.
+// Class-owned and parameterized patterns also have a type.
 
 fun keepPair(x: Pair): Pair = x
 

@@ -1397,10 +1397,13 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     pre = s"compileAnonymousPattern <<< $pattern", 
     post = (blk: Term) => s"compileAnonymousPattern >>> $blk"
   ):
-    // If the `target` refers to a pattern symbol, we can reference the pattern.
+    // A named pattern and a matcher received as an argument already implement both
+    // matcher methods. Forward the object so prefix matching also uses its own method.
     val term = pattern match
       case Constructor(target, N) =>
-        target.resolvedSym.flatMap(_.asPat).map(_ => Compiler.preservedReference(target))
+        target.resolvedSym.collect:
+          case sym if sym.asPat.isDefined => Compiler.preservedReference(target)
+          case sym: VarSymbol if sym.decl.exists(_.isPatternConstructor) => Compiler.preservedReference(target)
       case _ => N
     term.getOrElse:
       val unapply = scoped("ucs:translation"):

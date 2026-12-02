@@ -320,18 +320,18 @@ print of t.show
 
 import "../../../mlscript-compile/Runtime.mls"
 
-// An evaluation system supplies a callable redex pattern and a context matcher. Its
+// An evaluation system supplies callable redex and context patterns. The context's
 // successful output is a reduced subterm together with a reconstruction function.
 type EvaluationSystem = {
   Redex: {class: Runtime.Pattern[Term, Term]},
-  Context: { unapply: (Runtime.Pattern[Term, Term], Term) -> Runtime.MatchResult[[Term, Term -> Term]] }
+  Context: {class: { unapply: (Runtime.Pattern[Term, Term], Term) -> Runtime.MatchResult[[Term, Term -> Term]] }}
 }
 
 fun stepByStep(system: EvaluationSystem, term: Term, maxSteps: Int) =
   let =term
   let numSteps = 0
   print of "Term: " + term.show
-  while numSteps < maxSteps and system.Context.unapply(system.Redex.class, term) is
+  while numSteps < maxSteps and system.Context.class.unapply(system.Redex.class, term) is
     Runtime.MatchSuccess([subterm, remake], _) do
       set numSteps += 1
       set term = remake(subterm)

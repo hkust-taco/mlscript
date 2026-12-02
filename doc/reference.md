@@ -1413,6 +1413,20 @@ Patterns with combined constructors:
 pattern OrderedPairLike = (Pair(a, b) | [a, b] where a < b) => b - a
 ```
 
+With the new resolver, a pattern declared at the top level, in a module, or inside a function can also be called as a partial function. Pass a matcher for each `pattern` parameter, in order, then the value to match. A call returns the pattern's output on success and raises a match error on failure. Use `P.class` to pass the matcher of a callable pattern.
+
+```mlscript
+pattern Half = ((Int as n) => n / 2)
+pattern Nullable(pattern T) = null | T
+Nullable(Half.class, 8)          // 4
+8 is Nullable(Half)              // true
+
+pattern Swap(second, first) = [first, second]
+Swap([1, 2])                     // [2, 1]
+```
+
+The parameters `second` and `first` are extraction bindings. They determine the result of `Swap`, so its only argument is the value to match.
+
 ### Coverage Checking
 
 MLscript checks for exhaustiveness of abstract class hierarchies:

@@ -1138,6 +1138,10 @@ case class PatternDef(
     extractionParams: Ls[Param],
     /** The abstract type declared by the pattern's name in new-resolution programs. */
     typeCompanion: Opt[TypeDef],
+    /** The function's matcher field when its methods need leading matcher arguments.
+      * Functions taking only the scrutinee share Runtime.CallablePattern's field.
+      * Clones share this field because its signatures refer only to runtime types. */
+    parameterizedMatcherField: Opt[RcdField],
     /** The elaborated pattern on the right-hand side, for example,
      *  `[x, y] | Pair(x, y)` in `pattern PairLike(x, y) = [x, y] | Pair(x, y)`.
      */
