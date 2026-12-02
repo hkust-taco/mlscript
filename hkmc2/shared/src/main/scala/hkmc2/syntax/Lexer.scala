@@ -62,6 +62,25 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
     if i < length && pred(bytes(i)) then takeWhile(i + 1, bytes(i) :: cur)(pred)
     else (cur.reverseIterator.mkString, i)
 
+  /** Reads a nested block comment and returns its contents and the offset after its closing delimiter.
+    * At end of input, reports the innermost unclosed comment and returns the remaining contents. */
+  private def blockComment(start: Int): (Str, Int) =
+    val src = origin.fph.blockStr
+    val bodyStart = start + 2
+    // Consume both characters of each delimiter so the opening and closing delimiters cannot overlap in `/*/`.
+    @tailrec def scan(pos: Int, opening: Int, parents: Ls[Int]): (Str, Int) =
+      if pos >= length - 1 then
+        raise(ErrorReport(msg"This comment is never closed: `*/` is missing." -> S(loc(opening, opening + 2)) :: Nil,
+          source = Lexing))
+        (src.substring(bodyStart), length)
+      else bytes(pos) match
+        case '/' if bytes(pos + 1) === '*' => scan(pos + 2, pos, opening :: parents)
+        case '*' if bytes(pos + 1) === '/' => parents match
+          case parent :: rest => scan(pos + 2, parent, rest)
+          case Nil => (src.substring(bodyStart, pos), pos + 2)
+        case _ => scan(pos + 1, opening, parents)
+    scan(bodyStart, start, Nil)
+
   /** Take an alphanumeric identifier, including a Scala-style symbolic suffix after `_`.
     * Dots are excluded from suffixes so that, for example, `foo_.bar` remains a selection.
     */
@@ -346,15 +365,8 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
           takeWhile(j)(c => c =/= '\n')
         go(k, COMMENT(txt))
       case '/' if bytes.lift(i + 1).contains('*') => // multiple-line comment
-        val src = origin.fph.blockStr
-        val bodyStart = i + 2
-        // The two delimiters cannot share a character, even when the body starts with a slash.
-        val close = src.indexOf("*/", bodyStart)
-        if close >= 0 then go(close + 2, COMMENT(src.substring(bodyStart, close)))
-        else
-          raise(ErrorReport(msg"This comment is never closed: `*/` is missing." -> S(loc(i, bodyStart)) :: Nil,
-            source = Lexing))
-          go(length, COMMENT(src.substring(bodyStart)))
+        val (txt, k) = blockComment(i)
+        go(k, COMMENT(txt))
       case BracketKind(Left(k)) => go(i + 1, OPEN_BRACKET(k))
       case BracketKind(Right(k)) => go(i + 1, CLOSE_BRACKET(k))
       case '\n' =>
