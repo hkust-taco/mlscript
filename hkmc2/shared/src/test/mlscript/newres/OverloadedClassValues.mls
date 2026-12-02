@@ -151,6 +151,26 @@ container.fresh().answer()
 //│ = 50
 
 
+// An escaping local function and its class belong to the same invocation after lifting.
+:lift
+:noInline
+:expect [11, 21, 10, 20, true, true]
+fun localFactory(base: Int) = {
+  class Local { fun answer() = base }
+  fun Local(delta: Int) = new Local().answer() + delta
+  Local
+}
+let first = localFactory(10)
+let cls = first.class
+let second = localFactory(20)
+[first(1), second(1), new cls().answer(), new second.class().answer(),
+ cls === first.class, cls !== second.class]
+//│ = [11, 21, 10, 20, true, true]
+//│ cls = class Local
+//│ first = fun Local { class: class Local }
+//│ second = fun Local { class: class Local }
+
+
 module MutableMembers {
   class Item {
     fun answer() = 53
