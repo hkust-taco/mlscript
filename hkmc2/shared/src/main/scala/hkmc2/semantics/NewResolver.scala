@@ -3173,7 +3173,17 @@ class NewResolver:
           method => applyShape(method, flow.iterator.rhs, flow.iterator, checked = false)
 
   private[semantics] def listenPromisePayload(shape: TermShape)(listener: Listener)(using ResolutionContext): Bool =
-    listenClassArgument(shape, prelude.builtins.Promise.defn.get)(listener)
+    shape.applicationHead._1 match
+      case intersection: IntersectionView =>
+        // As in member lookup on an intersection, each promise component supplies
+        // its own payload candidates (see `IntersectionView`). Observe every
+        // component before testing for support: each call subscribes `listener`.
+        val supplied = intersection.values.map: value =>
+          transportShape(value, shape.applicationHead._2) match
+            case component: TermShape => listenPromisePayload(component)(listener)
+            case NoShape => false
+        supplied.exists(identity)
+      case _ => listenClassArgument(shape, prelude.builtins.Promise.defn.get)(listener)
 
   /** Read the sole type argument of a nominal instance or an inferred construction.
     * Marks leave the allocation and enclosing scopes before the payload is observed.

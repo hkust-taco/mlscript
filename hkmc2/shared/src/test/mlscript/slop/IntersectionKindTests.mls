@@ -34,3 +34,25 @@ fun none(a: P & Object) = a.[0]
 //│ ║  l.XX: 	class P(val v: Int)
 //│ ║        	^^^^^^^^^^^^^^^^^^^
 //│ ╙── Use '![...]' for a dynamic access.
+
+
+// —— Awaited and async results ——
+
+// Awaiting reads the payload of the promise component.
+fun aw(p: Awaited[Promise[P] & Object]) = p.v
+
+:e
+fun awMissing(p: Awaited[Promise[P] & Object]) = p.nope
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun awMissing(p: Awaited[Promise[P] & Object]) = p.nope
+//│ ║        	                                                 ^^^^^^
+//│ ╟── Value of type 'P' does not contain member 'nope'
+//│ ║  l.XX: 	fun aw(p: Awaited[Promise[P] & Object]) = p.v
+//│ ╙──      	                          ^
+
+// Several promise components supply separate payload candidates.
+fun aw2(p: Awaited[Promise[{x: Int}] & Promise[{y: Int}]]) = p.x + p.y
+
+// An async body returning such a promise fulfills with its payload.
+@annotations.async fun adopt(p: Promise[P] & Object) = p
+fun useAdopt(p: Promise[P] & Object) = adopt(p).then(x => x.v)
