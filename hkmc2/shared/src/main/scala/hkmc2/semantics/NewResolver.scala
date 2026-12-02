@@ -3731,6 +3731,15 @@ class NewResolver:
                 subclass(nominal.defn)
               case Marked(base: BaseShape, _) if !base.isInstanceOfClass(cls) =>
                 subclass(base.defn)
+              // An intersection with an instance component keeps all its members
+              // (see `check`). Otherwise, each component narrows on its own, and,
+              // as for a single supertype or record input, the result exposes the
+              // tested class's interface without the other components' members.
+              case Marked(intersection: IntersectionView, marks) if !intersection.isInstanceOfClass(cls) =>
+                intersection.values.foreach: value =>
+                  transportShape(value, marks :: Nil) match
+                    case value: TermShape => narrow(value)
+                    case NoShape => ()
               case _ => check(sh, N)
             shape match
               case sh: TermShape => narrow(sh)

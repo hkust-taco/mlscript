@@ -89,3 +89,27 @@ fun plainBoth(c: Cell[P] & Cell[Holder]) = c.x
 //│ define plainBoth⁰ as fun plainBoth¹(c: Cell⁰): Object⁰ { return (c.x⁰ as! Object⁰) };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+
+// —— Class patterns ——
+
+class Base(val n: Int)
+class Derived(val d: P) extends Base(0)
+
+// A supertype component narrows to the tested subclass.
+fun pat(x: Base & Object) = if x is Derived(d) then d.v else 0
+
+// A component that is already an instance keeps the whole intersection.
+fun patInstance(x: Derived & Object) = if x is Derived(d) then d.v else 0
+
+// As for a single supertype or record input, an alias observes the tested class.
+fun patAlias(x: Base & Object) = if x is (Derived(d) as y) then y.d.v else 0
+
+:e
+fun patAliasExtra(x: Base & {extra: Int}) = if x is (Derived(d) as y) then y.extra else 0
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun patAliasExtra(x: Base & {extra: Int}) = if x is (Derived(d) as y) then y.extra else 0
+//│ ║        	                                                                           ^^^^^^^
+//│ ╟── Value of type 'Derived' does not contain member 'extra'
+//│ ║  l.+1: 	fun patAliasExtra(x: Base & {extra: Int}) = if x is (Derived(d) as y) then y.extra else 0
+//│ ╙──      	                                                     ^^^^^^^
