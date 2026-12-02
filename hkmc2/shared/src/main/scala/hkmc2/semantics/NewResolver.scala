@@ -1032,10 +1032,7 @@ class NewResolver:
 
   private def listenInstanceFlow(value: TermShape, view: TypeView)(listener: Listener)(using ResolutionContext): Unit = value match
     case Marked(intersection: IntersectionView, marks) if view != TypeView.Members =>
-      intersection.values.foreach: value =>
-        transportShape(value, marks :: Nil) match
-          case value: TermShape => listenInstanceFlow(value, view)(listener)
-          case NoShape => ()
+      intersectionComponents(intersection, marks :: Nil).foreach(listenInstanceFlow(_, view)(listener))
     case Marked(instance: InstanceShape, marks) =>
       listenTypeViews(transportType(instance.tpe, marks :: Nil), view)(listener)
     case _ => listener(value)
@@ -1390,9 +1387,7 @@ class NewResolver:
     */
   private def intersectViews(values: Ls[TermShape], source: Term)(publish: Listener)(using ResolutionContext): Unit =
     val flattened = values.flatMap:
-      case Marked(view: IntersectionView, marks) => view.values.flatMap(value => transportShape(value, marks :: Nil) match
-        case value: TermShape => S(value)
-        case NoShape => N)
+      case Marked(view: IntersectionView, marks) => intersectionComponents(view, marks :: Nil)
       case value => value :: Nil
     val records = flattened.collect:
       case Marked(record: RecordTypeShape, marks) =>
@@ -1909,6 +1904,12 @@ class NewResolver:
     case Marked(instance: InstanceShape, inner) =>
       instanceShape(transportType(instance.tpe, inner :: marks))
     case _ => value.exit(marks)
+
+  /** The components of an intersection, transported along the scope path `marks`
+    * of the intersection itself. A component that the path rejects is dropped.
+    */
+  private def intersectionComponents(intersection: IntersectionView, marks: Ls[Marks])(using ResolutionContext): Ls[TermShape] =
+    intersection.values.iterator.map(transportShape(_, marks)).collect { case value: TermShape => value }.toList
 
   private def isStoredValue(sym: AnyDefinitionSymbol): Bool = sym match
     case sym: TermSymbol => sym.k.isInstanceOf[ValLike]
@@ -3062,10 +3063,7 @@ class NewResolver:
               case value: TermShape => inferTypeArguments(element.input, value, context, S(rhs))
               case NoShape => ()
         // The written value is an element of every array component.
-        case intersection: IntersectionView => intersection.values.foreach: component =>
-          transportShape(component, context) match
-            case component: TermShape => write(component)
-            case NoShape => ()
+        case intersection: IntersectionView => intersectionComponents(intersection, context).foreach(write)
         case _ => ()
     receiver.foreach: prefix =>
       listenTermViews(prefix)(write)
@@ -3122,10 +3120,7 @@ class NewResolver:
         // As in member lookup on an intersection, each array component supplies
         // its own element candidates (see `IntersectionView`). Observe every
         // component before testing for support: each call subscribes `listener`.
-        val supplied = intersection.values.map: value =>
-          transportShape(value, shape.applicationHead._2) match
-            case component: TermShape => listenArrayElements(component)(listener)
-            case NoShape => false
+        val supplied = intersectionComponents(intersection, shape.applicationHead._2).map(listenArrayElements(_)(listener))
         supplied.exists(identity)
       case _ => listenClassArgument(shape, prelude.builtins.Array.defn.get)(listener)
 
@@ -3184,10 +3179,7 @@ class NewResolver:
         // As in member lookup on an intersection, each promise component supplies
         // its own payload candidates (see `IntersectionView`). Observe every
         // component before testing for support: each call subscribes `listener`.
-        val supplied = intersection.values.map: value =>
-          transportShape(value, shape.applicationHead._2) match
-            case component: TermShape => listenPromisePayload(component)(listener)
-            case NoShape => false
+        val supplied = intersectionComponents(intersection, shape.applicationHead._2).map(listenPromisePayload(_)(listener))
         supplied.exists(identity)
       case _ => listenClassArgument(shape, prelude.builtins.Promise.defn.get)(listener)
 
@@ -3736,10 +3728,7 @@ class NewResolver:
               // as for a single supertype or record input, the result exposes the
               // tested class's interface without the other components' members.
               case Marked(intersection: IntersectionView, marks) if !intersection.isInstanceOfClass(cls) =>
-                intersection.values.foreach: value =>
-                  transportShape(value, marks :: Nil) match
-                    case value: TermShape => narrow(value)
-                    case NoShape => ()
+                intersectionComponents(intersection, marks :: Nil).foreach(narrow)
               case _ => check(sh, N)
             shape match
               case sh: TermShape => narrow(sh)
@@ -3966,10 +3955,7 @@ class NewResolver:
       publishViewed(res, value, instances)(using rctx.withInstances(callerInstances))
     lhs match
       case Marked(view: IntersectionView, marks) =>
-        view.values.foreach: value =>
-          transportShape(value, marks :: Nil) match
-            case value: TermShape => applyShape(value, args, res, checked)
-            case NoShape => ()
+        intersectionComponents(view, marks :: Nil).foreach(applyShape(_, args, res, checked))
         return
       case Marked(_: InstanceShape, _) =>
         listenInstanceFlow(instantiateShape(lhs, instances), if checked then TypeView.Members else TypeView.Provided)(applyShape(_, args, res, checked))
@@ -4736,12 +4722,9 @@ class NewResolver:
         nominal.ancestor(cd).map: view =>
           visible(view.getMember(sel.id.name)).withAnnotation(nominal.annotation).withMarks(context :: Nil)
       // As in ordinary member lookup on an intersection, each component whose
-      // ancestry contains the class supplies a candidate (see IntersectionView).
+      // ancestry contains the class supplies a candidate (see `IntersectionView`).
       case Marked(intersection: IntersectionView, context) =>
-        val members = intersection.values.flatMap: value =>
-          transportShape(value, context :: Nil) match
-            case component: TermShape => located(component)
-            case NoShape => N
+        val members = intersectionComponents(intersection, context :: Nil).flatMap(located)
         Option.when(members.nonEmpty)(MemberLookup.all(members))
       // A constructed receiver locates the implementation in its own class ancestry.
       case _ => projectedMember(receiver, cd, sel.id.name).map(visible)
@@ -5654,10 +5637,7 @@ class NewResolver:
                 case NoShape => ()
           // As in a call (see `applyValue`), each component receives the type arguments.
           case (intersection: IntersectionView, marks) =>
-            intersection.values.foreach: component =>
-              transportShape(component, marks) match
-                case component: TermShape => instantiate(component)(receive)
-                case NoShape => ()
+            intersectionComponents(intersection, marks).foreach(instantiate(_)(receive))
           case _ => receive(value)
       , receive)
       // A value specialization binds its arguments in the type application's
