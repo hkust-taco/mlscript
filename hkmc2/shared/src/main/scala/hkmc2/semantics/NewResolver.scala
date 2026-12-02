@@ -5652,6 +5652,12 @@ class NewResolver:
               SpecializedShape(callee, supplied, instances).exit(marks) match
                 case specialized: TermShape => receive(specialized)
                 case NoShape => ()
+          // As in a call (see `applyValue`), each component receives the type arguments.
+          case (intersection: IntersectionView, marks) =>
+            intersection.values.foreach: component =>
+              transportShape(component, marks) match
+                case component: TermShape => instantiate(component)(receive)
+                case NoShape => ()
           case _ => receive(value)
       , receive)
       // A value specialization binds its arguments in the type application's

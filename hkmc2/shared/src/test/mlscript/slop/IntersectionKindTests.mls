@@ -113,3 +113,16 @@ fun patAliasExtra(x: Base & {extra: Int}) = if x is (Derived(d) as y) then y.ext
 //│ ╟── Value of type 'Derived' does not contain member 'extra'
 //│ ║  l.+1: 	fun patAliasExtra(x: Base & {extra: Int}) = if x is (Derived(d) as y) then y.extra else 0
 //│ ╙──      	                                                     ^^^^^^^
+
+
+// —— Explicit type application ——
+
+// Each callable component checks the type arguments, as each one receives a call.
+:e
+fun tyApp(cb: (Int -> Int) & Object) = cb[Int](0)
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	fun tyApp(cb: (Int -> Int) & Object) = cb[Int](0)
+//│ ║        	                                       ^^^^^^^
+//│ ╟── Function with a declared signature expected 0 type arguments, but got 1
+//│ ║  l.+1: 	fun tyApp(cb: (Int -> Int) & Object) = cb[Int](0)
+//│ ╙──      	               ^^^^^^^^^^
