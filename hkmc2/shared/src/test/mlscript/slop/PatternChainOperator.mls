@@ -1,0 +1,123 @@
+:.
+:js
+
+open annotations.{ compile }
+
+
+// `p >> q` matches the output of `p` against `q`.
+
+pattern Half = ((Int as n) => n / 2)
+
+:expect [true, false, false]
+[8 is Half >> 4, 8 is Half >> 5, "8" is Half >> 4]
+//│ = [true, false, false]
+
+// The chain outputs what its right-hand side outputs.
+:expect 3
+if 12 is Half >> Half(n) then n else -1
+//│ = 3
+
+// The right-hand side can transform, and can bind variables.
+:expect 7
+if 12 is Half >> ((Int as n) => n + 1) as m then m else -1
+//│ = 7
+
+:expect 6
+if 12 is Half >> n then n else -1
+//│ = 6
+
+
+// `>>` is an operator, so it binds tighter than `|`, `&` and `as`, and looser than `~` and ranges.
+
+:ucs ups
+pattern Test = Half >> 1 | 2
+//│ elaborated pattern body: member:Half⁰ >> 1 ∨ 2
+
+:ucs ups
+pattern Test = 1 | Half >> 2
+//│ elaborated pattern body: 1 ∨ member:Half⁰ >> 2
+
+:ucs ups
+pattern Test = Half >> Int & 2
+//│ elaborated pattern body: member:Half⁰ >> member:Int⁰ ∧ 2
+
+:ucs ups
+pattern Test = Half >> Half >> 1
+//│ elaborated pattern body: (member:Half⁰ >> member:Half⁰) >> 1
+
+:ucs ups
+pattern Test = Half >> 0 ..= 9
+//│ elaborated pattern body: member:Half⁰ >> (0 to 9)
+
+:ucs ups
+pattern Test = "a" ~ "b" >> "ab"
+//│ elaborated pattern body: ("a" ~ "b") >> "ab"
+
+:expect [true, true, false, true]
+pattern Small = Half >> 0 ..= 9 | 100
+[4 is Small, 100 is Small, 40 is Small, 18 is Small]
+//│ = [true, true, false, true]
+
+// A name on the right of `as` extends as far as `>>` allows: the output of `Half` is bound to `n`
+// and matched against `Half`. The definition does not use `n`, hence the warning.
+:w
+:ucs ups
+pattern Test = Half as n >> Half
+//│ ╔══[WARNING] Unused pattern binding: n.
+//│ ║  l.+1: 	pattern Test = Half as n >> Half
+//│ ╙──      	                       ^
+//│ elaborated pattern body: member:Half⁰ >> (n‹?› >> member:Half⁰)
+
+:expect [6, 3]
+if 12 is Half as n >> Half(m) then [n, m] else []
+//│ = [6, 3]
+
+
+// `p >> q` and `p as q` denote the same chain when `q` is not a variable.
+
+:ucs ups
+pattern Test = Half >> Half
+//│ elaborated pattern body: member:Half⁰ >> member:Half⁰
+
+:ucs ups
+pattern Test = Half as Half
+//│ elaborated pattern body: member:Half⁰ >> member:Half⁰
+
+
+// A pattern chained to itself iterates to a fixed point.
+
+data class Lit(val value: Int)
+data class Add(val lhs, val rhs)
+
+pattern Step =
+  | Add(Lit(a), Lit(b)) => Lit(a + b)
+  | Add(Step, _)
+  | Add(Lit, Step)
+
+pattern Steps = Step >> Steps | _
+
+let sum = Add(Add(Lit(1), Lit(2)), Add(Lit(3), Lit(4)))
+//│ sum = Add(Add(Lit(1), Lit(2)), Add(Lit(3), Lit(4)))
+
+:expect Lit(10)
+if sum is Steps(result) then result
+//│ = Lit(10)
+
+// The fixed-point compiler recognizes the chain in either spelling.
+pattern FastSteps = @compile (Step >> FastSteps | _)
+
+:expect Lit(10)
+if sum is FastSteps(result) then result
+//│ = Lit(10)
+
+:expect Add(Lit(3), "x")
+if Add(Add(Lit(1), Lit(2)), "x") is FastSteps(result) then result
+//│ = Add(Lit(3), "x")
+
+
+// A binary chain and a multi-argument infix constructor can use the same spelling.
+class (>>) Triple(val x, val y, val z)
+
+:expect [1, 2, 3, true]
+if (1 >> (2, 3)) is x >> (y, z) then [x, y, z, 8 is Half >> 4] else []
+//│ = [1, 2, 3, true]

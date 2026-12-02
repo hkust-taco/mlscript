@@ -4174,6 +4174,10 @@ extends Importer:
       // pattern compilation. We elaborate them to keep the consistency with the
       // pattern translation.
       case OpApp(lhs, Ident("~"), rhs :: Nil) => Pattern.Concatenation(go(lhs), go(rhs))
+      // Chain patterns: `p >> q` matches the output of `p` against `q`. As an operator, `>>` binds
+      // tighter than `|`, `&` and `as`, so `Step >> Steps | _` chains before it offers the alternative.
+      // `p as q` denotes the same chain when `q` is not a variable to bind.
+      case OpApp(lhs, Ident(">>"), rhs :: Nil) => Chain(go(lhs), go(rhs))
       // Constructor patterns can be written in the infix form.
       case OpApp(lhs, op, rhss) => constructor(term(op, Ptrn), S(go(lhs) :: rhss.map(go)), t)
       // Constructor patterns without arguments
