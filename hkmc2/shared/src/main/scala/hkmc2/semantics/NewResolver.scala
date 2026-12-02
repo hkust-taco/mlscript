@@ -4564,16 +4564,43 @@ class NewResolver:
       case _ => N
     member.map(_.withMarks(marks).instantiate(instances))
 
+  /** Find a function's class or module overload, with the location of the receiver that owns
+    * both definitions. Only the original function value exposes that overload through `.class`.
+    * A partial application creates a different function, and an arrow type alone promises no companion. */
+  private def functionCompanion[D <: ClassLikeDef](value: TermShape)(overload: BlockMemberSymbol => Opt[D])
+      (using ResolutionContext): Opt[(TermDefinition, D, Marks, TypeSubstitution)] =
+    val ShapeParts(Marked(source, path), instances, _) = shapeParts(value)
+    val function = source match
+      case shape: DefnShape => shape.defn match
+        case td: TermDefinition => S(td)
+        case _ => N
+      case shape: CallableTypeShape => shape.declaration.collect:
+        case d if d.remaining is d.definition.publicParams => d.definition
+      case _ => N
+    function.flatMap: td =>
+      // Foreign declarations identify an existing binding. No generated definition installs
+      // a `.class` property on that function.
+      overload(td.bsym).filterNot(Inheritance.isExternal).map: companion =>
+        // The function's body and its companion are siblings. A selected function
+        // carries its own scope exit along with its receiver's captures. Only
+        // the path from the enclosing scope reaches the companion.
+        val (location, _) = splitReceiverPath(companion, path)
+        (td, companion, location, instances)
+
   /** Class selections own their resolved class targets, including for aliases.
     * Projection qualifiers use this same representation without evaluating it.
     * The caller decides whether non-class values permit ordinary field selection.
     */
   private def classSelection(sel: NewSel)(selected: ShapeListener[ClassReference], reject: ValueListener)(using ResolutionContext): Unit =
-    listenClass(sel.prefix, recordTargets = true)(ref =>
+    def select(ref: ClassReference)(using ResolutionContext): Unit =
       val cls = ref.definition.sym
       rctx.recordResolution(sel, sel.resolvedTargets.contains(cls))(sel.resolvedTargets ::= cls)
       selected(ref)
-    , reject, _ => ())
+    listenClass(sel.prefix, recordTargets = true)(select, shape => functionCompanion(shape)(_.asCls.flatMap(_.defn)) match
+      case S((fun, cls, location, instances)) =>
+        select(ClassReference(fun.tsym, ExitMark(ResolutionBoundary(cls.sym), S(sel.resSym), NoMarks) :: location :: Nil, instances, N))
+      case _ => reject(shape)
+    , _ => ())
 
   /** Super references expose every inherited candidate to inference, but never dispatch
     * through the overriding member. The parent shape retains generic arguments and scope marks.
@@ -4650,10 +4677,16 @@ class NewResolver:
             transportShape(specialized, ref.marks) match
               case value: TermShape => publishViewed(sel, value, ref.instances)
               case NoShape => ())
-        // A receiver with a declared interface can have an ordinary field named `class`.
-        // As for any field selection, resolve the field on the interface's value views.
-        , shape => listenInstanceViews(shape)(view =>
-          member(visible(view.getMember(sel.id.name)), msg"${view.describe.capitalize}", view.diagnostic, TypeSubstitution.empty)))
+        , shape => functionCompanion(shape)(_.asMod.flatMap(_.defn)) match
+          case S((_, mod, location, instances)) =>
+            rctx.recordResolution(sel, sel.resolvedTargets.contains(mod.sym))(sel.resolvedTargets ::= mod.sym)
+            listenExt(mod, ext =>
+              val value = defnShapes.getOrElseUpdate(mod.sym, DefnShape(mod, ext))
+              publishViewed(sel, Marked(value, location), instances))
+          // A receiver with a declared interface can have an ordinary field named `class`.
+          // As for any field selection, resolve the field on the interface's value views.
+          case _ => listenInstanceViews(shape)(view =>
+            member(visible(view.getMember(sel.id.name)), msg"${view.describe.capitalize}", view.diagnostic, TypeSubstitution.empty)))
       case N =>
         def select(shape: TermShape)(using ResolutionContext): Unit =
           log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")

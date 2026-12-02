@@ -7,6 +7,9 @@ module Factory with
   private class Item with
     fun value = 7
   fun Item() = new Item
+  private module Convert with
+    val offset = 2
+  fun Convert(x: Int) = x + Convert.offset
 
 :expect 7
 Factory.Item().value
@@ -16,6 +19,35 @@ Factory.Item().value
 :expect 7
 Factory.Item().value
 //│ = 7
+
+// Saving the public functions grants access to their calls while preserving companion visibility.
+:expect [7, 5]
+let savedItem = Factory.Item
+let savedConvert = Factory.Convert
+[savedItem().value, savedConvert(3)]
+//│ = [7, 5]
+//│ savedConvert = fun Convert { class: class Convert { offset: 2 } }
+//│ savedItem = fun Item { class: class Item }
+
+:e
+savedItem.class
+//│ ╔══[COMPILATION ERROR] Cannot access private class 'Item' outside its declaring owner
+//│ ║  l.+1: 	savedItem.class
+//│ ║        	         ^^^^^^
+//│ ╟── private class declared here
+//│ ║  l.XX: 	  private class Item with
+//│ ╙──      	                ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+savedConvert.class
+//│ ╔══[COMPILATION ERROR] Cannot access private module 'Convert' outside its declaring owner
+//│ ║  l.+1: 	savedConvert.class
+//│ ║        	            ^^^^^^
+//│ ╟── private module declared here
+//│ ║  l.XX: 	  private module Convert with
+//│ ╙──      	                 ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 new Factory.Item

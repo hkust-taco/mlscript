@@ -607,10 +607,10 @@ class NewShape(val receiver: DefnShape, val classTarget: ClassValueTarget, val c
   def toLoc: Opt[Loc] = src.toLoc
 
 /** A class expression can denote a class directly or recover it from its
-  * generated constructor function. Keep the source definition in the inference
+  * constructor or companion function. Keep the source definition in the inference
   * shape so lowering does not need a separate mutable access-mode annotation.
   */
-type ClassValueTarget = ClassSymbol | ClassCtorSymbol
+type ClassValueTarget = ClassSymbol | TermSymbol
 
 final class ClassValueShape(val target: ClassValueTarget, val parent: Opt[TermShape])
     extends DefnShape(ClassValueShape.definitionOf(target), parent):
@@ -620,6 +620,8 @@ object ClassValueShape:
   def definitionOf(target: ClassValueTarget): ClassDef = target match
     case cls: ClassSymbol => cls.defn.get
     case ctor: ClassCtorSymbol => ctor.associatedCls.defn.get
+    case fun: TermSymbol => fun.defn.flatMap(_.bsym.asCls).flatMap(_.defn).getOrElse:
+      lastWords(s"A function used as a class value must carry its class overload: ${fun.nme}")
 
   /** Read the originating unit's completed interpretation. Later inference must
     * preserve both the class identity and whether its operand needs unwrapping.
