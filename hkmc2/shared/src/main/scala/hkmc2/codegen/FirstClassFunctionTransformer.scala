@@ -89,8 +89,24 @@ class FirstClassFunctionTransformer
     val tmp = new TempSymbol(None, initErasedType = S(ErasedType.ValueLike(rsc = S(false), clsDef.isym.asClsOrMod.get)))
     val cls = clsDef.sym.asMemberRef(clsDef.isym)
     Scoped(Set(clsDef.sym, tmp), Define(clsDef, Assign(tmp, Instantiate(false, cls, Nil :: Nil)(InstantiateMetadata.empty, p.toLoc), k(tmp.asSimpleRef.withLoc(p.toLoc)))))
+
+  /** Whether repeated reads of this instance method must retain the same callable and its companion. */
+  private def isReceiverCompanion(sym: TermSymbol): Bool = sym match
+    case _: ClassCtorSymbol => false
+    case _ => sym.owner.exists: owner =>
+      owner.asMod.isEmpty && owner.asDefnSym.irClsLikeDefn.fold(
+        // An imported class may have only its erased header in this compilation unit.
+        sym.bms.flatMap(_.asClsLike).flatMap(_.irTermCompanion).contains(sym)
+      )(_.instanceCompanions(sym))
   
   override def applyPath(p: Path)(k: Path => Block): Block = p match
+    case TermSymbolPath(sym) if isReceiverCompanion(sym) =>
+      // Eta-expansion allocates a new wrapper on each read and discards the receiver's `.class`.
+      raise(ErrorReport(
+        msg"Function-to-class conversion cannot take companion method '${sym.nme}' as a value." -> p.toLoc ::
+          msg"The callable and its '.class' property belong to the instance." -> sym.toLoc :: Nil,
+        source = Diagnostic.Source.Compilation))
+      Lowering.compError
     case ref @ Value.MemberRef(l, disamb) => disamb match
       case s: TermSymbol if s.k is syntax.Fun =>
         if isGetter(l) then k(p)
@@ -105,7 +121,7 @@ class FirstClassFunctionTransformer
         k(p)
     // * A member selected through its runtime key, such as an `@jsSymbol` method, is a method
     // * reference just like a resolved `Select`.
-    case DynSelect(_, _, DynSelectKind.Member(s)) if s.k is syntax.Fun => etaExpandMethod(p, s)(k)
+    case DynSelect(_, _, DynSelectKind.Member(s: TermSymbol)) if s.k is syntax.Fun => etaExpandMethod(p, s)(k)
     case _ => k(p)
   
   private def etaExpandMethod(p: Path, s: TermSymbol)(k: Path => Block): Block =
@@ -143,7 +159,7 @@ class FirstClassFunctionTransformer
             raise(ErrorReport(msg"Cannot determine if ${sel.name.name} is a function object." -> fun.toLoc :: Nil,
                 source = Diagnostic.Source.Compilation))
             k(call(fun))
-        case DynSelect(_, _, DynSelectKind.Member(s)) => k(call(resolvedCallee(fun, s)))
+        case DynSelect(_, _, DynSelectKind.Member(s: TermSymbol)) => k(call(resolvedCallee(fun, s)))
         case s: DynSelect =>
           raise(ErrorReport(msg"Cannot determine if the dynamic selection is a function object." -> s.toLoc :: Nil,
               source = Diagnostic.Source.Compilation))

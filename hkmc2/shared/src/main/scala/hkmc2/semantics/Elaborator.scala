@@ -2759,11 +2759,9 @@ extends Importer:
       ):
     
     val members = blk.definedSymbols.toMap
-    val definedInClass = ctx.outer.inner.exists(_.isInstanceOf[ClassSymbol])
-    // Each instance owns its matcher, whereas all instances share the method.
     // An explicit term of the same name is an illegal overload.
     def definesPatternFunction(member: BlockMemberSymbol): Bool =
-      newResolution && !definedInClass && member.trmTree.isEmpty
+      newResolution && member.trmTree.isEmpty
     // A qualified annotation can need a preceding val's receiver before the
     // enclosing block finishes. Publish a member once all its overloads have
     // definitions; waiting for unrelated later statements needlessly hides that
@@ -2810,18 +2808,13 @@ extends Importer:
                 // A val initializer or parameterless function can yield an existing value;
                 // attaching a class to that value would mutate it (and may fail if frozen).
                 val functionCompanion = (k is Fun) && mainDefn.paramLists.nonEmpty
-                val instanceMethodCompanion = functionCompanion && ctx.outer.inner.exists(_.isInstanceOf[ClassSymbol])
-                val bareClassOverload = newResolution && functionCompanion && !instanceMethodCompanion && (defn match
+                val bareClassOverload = newResolution && functionCompanion && (defn match
                   case td: TypeDef => (td.k is Cls) && td.paramLists.isEmpty
                   case _ => false)
-                val functionModuleOverload = newResolution && functionCompanion && !instanceMethodCompanion && (defn.k is Mod)
+                val functionModuleOverload = newResolution && functionCompanion && (defn.k is Mod)
                 if !supportedOverloadings(k -> defn.k) && !bareClassOverload && !functionModuleOverload then raise:
                   ErrorReport:
-                    if ((defn.k is Cls) || (defn.k is Mod)) && instanceMethodCompanion then
-                      msg"Not yet supported: ${defn.k.desc} companion '$name' defined as an instance method" -> mainDefn.toLoc
-                        :: msg"An instance method is shared by all instances, but its companion is created per instance" -> defn.toLoc
-                        :: Nil
-                    else if ((defn.k is Cls) || (defn.k is Mod)) && ((k is Fun) || k.isInstanceOf[Val]) && !functionCompanion then
+                    if ((defn.k is Cls) || (defn.k is Mod)) && ((k is Fun) || k.isInstanceOf[Val]) && !functionCompanion then
                       msg"A ${defn.k.desc} companion must be a function with a parameter list" -> mainDefn.toLoc
                         :: msg"Arbitrary values cannot be overloaded with ${defn.k.desc} '$name'" -> defn.toLoc
                         :: Nil
@@ -3633,6 +3626,18 @@ extends Importer:
                 msg"Private companion declared here" -> companion.toLoc :: Nil,
               source = Diagnostic.Source.Compilation)
           bms.symbols.foreach(_.defn.foreach(_.isErroneous = true))
+      // A subclass cannot override only the callable half of a receiver-owned binding.
+      for
+        fun <- bms.asTrm if !fun.isInstanceOf[ClassCtorSymbol] && fun.owner.exists(_.isInstanceOf[ClassSymbol])
+        term <- fun.defn
+        companion <- bms.asClsLike.flatMap(_.defn)
+        declaration = if companion.isInstanceOf[PatternDef] then companion else term
+        modifier <- declaration.annotations.collectFirst { case m @ Annot.Modifier(Keyword.`open`) => m }
+      do
+        val message = msg"Instance member '${bms.nme}' with a ${companion.sym.describeKind} companion cannot be 'open'"
+        val note = Option.unless(declaration is companion)(msg"Companion declared here" -> companion.headerLoc)
+        raise(ErrorReport((message -> modifier.toLoc) :: note.toList, source = Diagnostic.Source.Compilation))
+        bms.symbols.foreach(_.defn.foreach(_.isErroneous = true))
       bms.asCls.flatMap(_.defn).foreach: cls =>
         bms.asMod.flatMap(_.defn).foreach(checkCompanion(cls, _))
       bms.symbols.foreach:

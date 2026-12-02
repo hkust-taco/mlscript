@@ -151,6 +151,67 @@ container.fresh().answer()
 //│ = 50
 
 
+// Each owner keeps its own callable and nested class when the companion escapes.
+:lift
+class FactoryOwner(val base: Int) {
+  class Item { fun answer() = base }
+  fun Item(delta: Int): Int = new Item().answer() + delta
+}
+
+:silent
+let firstOwner = FactoryOwner(10)
+let makeFirst = firstOwner.Item
+let firstClass = makeFirst.class
+let secondOwner = FactoryOwner(20)
+
+:expect [11, 21, 10, 20]
+[makeFirst(1), secondOwner.Item(1), new firstClass().answer(), new secondOwner.Item().answer()]
+//│ = [11, 21, 10, 20]
+
+:expect [true, true, true, true]
+[makeFirst === firstOwner.Item, makeFirst !== secondOwner.Item,
+ firstClass === firstOwner.Item.class, firstClass !== secondOwner.Item.class]
+//│ = [true, true, true, true]
+
+:expect [true, false]
+let item = new firstOwner.Item
+[item is firstOwner.Item, item is secondOwner.Item]
+//│ = [true, false]
+//│ item = Item
+
+
+// A final companion may implement an inherited open method.
+class BaseFactory {
+  val initial: Int = Item(2)
+  open fun Item(delta: Int): Int = delta + 1
+}
+class FactoryChild(val base: Int) extends BaseFactory {
+  class Item { fun answer() = base }
+  override fun Item(delta: Int): Int = super.Item(delta) * 2
+}
+
+:expect [6, 6, 10, true]
+let child = FactoryChild(10)
+let saved = child.Item
+[child.initial, saved(2), new saved.class().answer(), saved === child.Item]
+//│ = [6, 6, 10, true]
+//│ child = FactoryChild(10)
+//│ saved = fun bound  { class: class Item }
+
+
+// A singleton initializes its nested class during its own construction.
+object SingleFactory {
+  class Item { fun value() = 8 }
+  fun Item() = new Item
+}
+
+:expect [8, true]
+let single = SingleFactory.Item
+[single().value(), single.class === SingleFactory.Item.class]
+//│ = [8, true]
+//│ single = fun bound  { class: class Item }
+
+
 // An escaping local function and its class belong to the same invocation after lifting.
 :lift
 :noInline
@@ -169,6 +230,28 @@ let second = localFactory(20)
 //│ cls = class Local
 //│ first = fun Local { class: class Local }
 //│ second = fun Local { class: class Local }
+
+
+// A method overloaded with a module also retains its declaring receiver.
+class ModuleOwner(val base: Int) {
+  fun Entry() = base
+  module Entry { val answer = base }
+}
+
+:silent
+let firstModuleOwner = ModuleOwner(30)
+let entry = firstModuleOwner.Entry
+let savedModule = entry.class
+let secondModuleOwner = ModuleOwner(40)
+
+:expect [30, 40, 30, 40]
+[entry(), secondModuleOwner.Entry(), firstModuleOwner.Entry.answer, secondModuleOwner.Entry.answer]
+//│ = [30, 40, 30, 40]
+
+:expect [30, 30, true, true]
+[savedModule.answer, entry.class.answer, savedModule === firstModuleOwner.Entry.class,
+ savedModule !== secondModuleOwner.Entry.class]
+//│ = [30, 30, true, true]
 
 
 module MutableMembers {

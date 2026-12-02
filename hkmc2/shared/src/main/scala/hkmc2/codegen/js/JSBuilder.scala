@@ -336,7 +336,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
     case Value.MemberRef(_, Elaborator.ctx.builtins.Unit) => unitValue
     case Value.Lit(lit) => lit.idStr
     case Value.MemberRef(bms, disamb) =>
-      if disamb.shouldBeLifted then doc"${scope.lookup_!(bms, bms.toLoc)}.class"
+      if disamb.isStoredOnTermCompanion then doc"${scope.lookup_!(bms, bms.toLoc)}.class"
       else scope.lookup_!(bms, r.toLoc)
     case Value.SimpleRef(l: BuiltinSymbol) =>
       errExpr(msg"Illegal reference to builtin symbol '${l.nme}'")
@@ -404,7 +404,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
     case s @ Select(qual, id) => 
       val checkCurrentSelection = checkSelections && s.sanitize
       val dotClass = s.symbol match
-        case S(ds) if ds.shouldBeLifted => doc".class"
+        case S(ds) if ds.isStoredOnTermCompanion => doc".class"
         case _ => doc""
       val field = s.symbol.flatMap(selectPrivateField(_, s.toLoc))
       val name = symbolicSuffixBase(id.name).getOrElse(id.name)
@@ -423,6 +423,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
       else sel
     case DynSelect(qual, fld, kind) => kind match
       case DynSelectKind.ArrayIdx => doc"${resultQual(qual)}.at(${result(fld)})"
+      case DynSelectKind.Member(sym) if sym.isStoredOnTermCompanion => doc"${resultQual(qual)}[${result(fld)}].class"
       // * `resultQual` parenthesizes a literal receiver, notably a negative number such as `-1`,
       // * which would otherwise bind more loosely than the following bracket.
       case DynSelectKind.Member(_) | DynSelectKind.Unknown => doc"${resultQual(qual)}[${result(fld)}]"
@@ -606,7 +607,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
               // * which is not meaningful, here.
               doc"${scope.lookup_!(sym, dSym.toLoc)} = (undefined, $functionKeyword ($params) ${ braced(bodyDoc) });"
             
-          case ClsLikeDefn(ownr, isym, sym, ctorSym, kind, paramsOpt, auxParams, par, mtds,
+          case cls @ ClsLikeDefn(ownr, isym, sym, ctorSym, kind, paramsOpt, auxParams, par, mtds,
               privFlds, pubFlds, preCtor, ctor, modo, bufferable, termCompanion, clsMethodKeys)
           =>
             // After ClassParamFlattener, all classes have paramsOpt = N and exactly one auxParams entry.
@@ -621,14 +622,19 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
             // Parameterized classes have a generated constructor function; bare classes can
             // instead have an explicit function companion. Both own their `.class` property.
             // Invalid parameterized objects can still reach this point without a constructor.
-            softTODO(sourceParamsOpt.isEmpty || isym.shouldBeLifted,
+            softTODO(sourceParamsOpt.isEmpty || isym.isStoredOnTermCompanion,
               s"Missing constructor function for parameterized class ${isym.nme}")
 
-            // A private nested class is a field of its enclosing receiver, just like a private val.
-            // Its generated constructor and module companion must initialize the same binding.
-            def binding(using Scope): Document = ownr match
-              case S(owner) => doc"${result(owner.asThis)}${selectPrivateField(isym, isym.toLoc).getOrElse(fieldSelect(sym.nme))}"
-              case N => scope.lookup_!(sym, sym.toLoc)
+            def definitionPath(target: DefinitionSymbol[?]): Path = ownr match
+              case S(owner) =>
+                val key = for
+                  fun <- termCompanion
+                  outer <- owner.irClassContainer.asDefnSym.irClsLikeDefn
+                  key <- outer.methodKeys.get(fun).orElse(outer.companion.flatMap(_.methodKeys.get(fun)))
+                yield key
+                key.fold[Path](owner.asThis.sel(target).withLoc(isym.toLoc)): field =>
+                  DynSelect(owner.asThis, field, DynSelectKind.Member(target))(isym.toLoc)
+              case N => sym.asMemberRef(target)
             
             def mkMethodName(td: FunDefn, keys: Map[TermSymbol, Path]): Document =
               if td.dSym.isPrivate
@@ -643,28 +649,32 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
                   val (params, bodyDoc) = scope.nest.givenIn:
                     setupFunction(S(td.sym.nme), ps, result, isLambda = false)
                   val generatorPrefix = if td.generator && pss.isEmpty then "*" else ""
-                  doc" # $mtdPrefix$generatorPrefix${mkMethodName(td, keys)}($params) ${ braced(bodyDoc) }"
+                  if cls.instanceCompanions(td.dSym) then
+                    val field = isym.privatesScope.allocateOrGetName(td.dSym)
+                    // A method's arity checks use its own `arguments`; an arrow would capture the enclosing arguments.
+                    val bound = doc"(function$generatorPrefix ($params) ${ braced(bodyDoc) }).bind(this)"
+                    if td.dSym.isPrivate then doc" # #$field = $bound;"
+                    else
+                      // A base constructor may call the public getter before JavaScript installs this class's
+                      // instance fields. Cache on the declaring class so that early reads return the same function.
+                      val cache = doc"${scope.lookup_!(isym, isym.toLoc)}.#$field"
+                      doc" # get ${mkMethodName(td, keys)}() " :: braced:
+                        doc" # return $cache.get(this) ?? $cache.set(this, $bound).get(this);"
+                  else
+                    doc" # $mtdPrefix$generatorPrefix${mkMethodName(td, keys)}($params) ${ braced(bodyDoc) }"
                 case td @ FunDefn(params = Nil, body = bod) =>
                   doc" # ${mtdPrefix}get ${mkMethodName(td, keys)}() ${ braced(body(bod, endSemi = true)) }"
               .mkDocument(doc"")
             
             def mkPrivs(pubFlds: Ls[BlockMemberSymbol -> TermSymbol], privFlds: Ls[TermSymbol],
-                  methods: Ls[FunDefn], ctor: Block,
+                  methods: Ls[FunDefn], nestedClasses: Ls[ClsLikeDefn],
                   mtdPrefix: Str, owner: InnerSymbol)(using Scope): Document =
               // * Note: the other parts of `pubFlds` are not used because in JS, fields are not declared
               val accessorFields = pubFlds.collect { case (_, sym) if hasBackingField(sym) => sym }
               // Explicit function companions already declare their private method slots.
               // Other nested class bindings need fields declared in this receiver's class.
-              val classFields = collection.mutable.ListBuffer.empty[DefinitionSymbol[?]]
-              new BlockTraverserShallow:
-                applyBlock(ctor)
-                override def applyDefn(defn: Defn): Unit = defn match
-                  case cls: ClsLikeDefn =>
-                    val stored = MemberStorage.symbol(cls.isym)
-                    if (stored is cls.isym) && MemberStorage.privateOwner(stored).contains(owner) then
-                      // softAssert(!classFields.contains(stored), s"Duplicate private class field '${stored.nme}'")
-                      classFields += stored
-                  case _ => super.applyDefn(defn)
+              val classFields = nestedClasses.iterator.map(_.isym).filter: inner =>
+                (MemberStorage.symbol(inner) is inner) && MemberStorage.privateOwner(inner).contains(owner)
               val allPrivFlds = privFlds.iterator.++(accessorFields).++(classFields).toArray
               val privDecls = allPrivFlds.iterator.map: fld =>
                 doc" # $mtdPrefix#${isym.privatesScope.allocateOrGetName(fld)};"
@@ -704,7 +714,8 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
               case S(mod) =>
                 val (thisProxy, res) = outerScope.nestRebindThis(S(mod.isym)):
                   val mtdPrefix = "static "
-                  val privs = mkPrivs(mod.publicFields, mod.privateFields, mod.methods, mod.ctor, mtdPrefix, mod.isym)
+                  val privs = mkPrivs(mod.publicFields, mod.privateFields, mod.methods,
+                    mod.ctor.nestedClassMembers(mod.isym), mtdPrefix, mod.isym)
                   val ctorCode = if mod.ctor.isEmpty then doc"" else doc" # static " :: braced:
                     body(mod.ctor, endSemi = true)
                   privs :: ctorCode :: {
@@ -718,7 +729,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
             
             val mtdPrefix = ""
             
-            val privs = mkPrivs(pubFlds, privFlds, mtds, preCtor ~ ctor, mtdPrefix, isym)
+            val privs = mkPrivs(pubFlds, privFlds, mtds, cls.nestedClassMembers, mtdPrefix, isym)
             
             val isSingleton = (kind is syntax.Obj) || (kind is syntax.Pat)
             
@@ -726,9 +737,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
               if isSingleton
               then
                 val fz = doc" # $freeze(this);"
-                // The binding of a pattern that defines a function holds this function (see `shouldBeLifted`).
-                val storage = if (kind is syntax.Pat) && isym.shouldBeLifted then doc"$binding.class" else binding
-                (doc" # $storage = this;", fz)
+                (doc" # ${result(definitionPath(isym))} = this;", fz)
               else (doc"", doc"")
             
             val ctorCode = scope.nest.givenIn:
@@ -746,13 +755,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
                   val v = result(isym.asThis)
                   if isSingleton
                   then doc" # new $v"
-                  else
-                    ownr match
-                    case S(owner) =>
-                      val target = owner.asThis.sel(isym).withLoc(isym.toLoc)
-                      doc" # ${result(target)} = $v"
-                    case N =>
-                      doc" # ${result(sym.asMemberRef(isym))} = $v"
+                  else doc" # ${result(definitionPath(isym))} = $v"
               }} :: (
                 if ctorCode.isEmpty then doc""
                 else doc" # constructor(${ctorParams.unzip._2.mkDocument(", ")}) " :: braced(ctorCode)
@@ -764,7 +767,11 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
                 }").getOrElse("")
               } " :: braced:
                 
-                ctorBod :: modDoc :: privs :: {
+                // Singleton classes construct their instance in the first static block.
+                // Its constructor may request a companion, so the caches must exist before that block.
+                mtds.iterator.filter(td => !td.dSym.isPrivate && cls.instanceCompanions(td.dSym)).map: td =>
+                  doc" # static #${isym.privatesScope.allocateOrGetName(td.dSym)} = new globalThis.WeakMap();"
+                .mkDocument(doc"") :: ctorBod :: modDoc :: privs :: {
                   // * Create "debound method" checkers as accessors
                   if checkSelections
                   then mtds
@@ -772,7 +779,11 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
                       case td @ FunDefn(params = ps :: pss, body = bod) =>
                         softAssert(td.dSym.isPrivate === (td.visibility is Visibility.Private),
                           s"Mismatched visibility for ${td.sym.nme}: ${td.dSym.isPrivate} vs ${td.visibility}")
-                        if td.dSym.isPrivate then N else S:
+                        if td.dSym.isPrivate then N
+                        else if cls.instanceCompanions(td.dSym) then
+                          // Shadow an inherited method checker when the override is a callable value.
+                          par.map(_ => doc" # get ${td.sym.nme}$$__checkNotMethod() {}")
+                        else S:
                           doc" # get ${td.sym.nme}$$__checkNotMethod() { ${
                             runtimeVar
                           }.deboundMethod(${makeStringLiteral(td.sym.nme)}, ${
@@ -833,7 +844,8 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
               
               fun match
               case S(f) =>
-                doc"$binding = ${f}; # $freezeDefns($clsJS);"
+                val ctor = ctorSym.getOrElse(lastWords(s"Missing constructor symbol for ${sym.nme}"))
+                doc"${result(definitionPath(ctor))} = ${f}; # $freezeDefns($clsJS);"
               case N =>
                 doc"$freezeDefns(${clsJS});"
         
@@ -1224,19 +1236,9 @@ object JSBuilder:
     }.mkString
   
   extension (dsym: DefinitionSymbol[?])
-    /** In JS, when a class is overloaded with a term (either explicitly, or because it has a primary parameter list),
-      * then its class value is stored in a `.class` property of the term.
-      * 
-      * This helper is used at reference sites (MemberRef, Select) to decide whether to append `.class`
-      * when accessing a class value. It returns true only for class/module/object symbols,
-      * not for term symbols — so constructor calls like `Foo(args)` which resolve to the term
-      * symbol are not affected. Elaboration rejects arbitrary values and parameterless
-      * functions as companions: the class property belongs to a compiler-created function,
-      * never to an existing value. Foreign declarations use their native binding instead. */
-    def shouldBeLifted: Bool = dsym match
-      // A pattern that defines a function is stored like a class that has a function companion.
-      case pat: PatternSymbol => pat.irTermCompanion.isDefined
-      case _ => dsym.asClsOrMod.exists(_.irTermCompanion.isDefined)
+    /** References to the class, module, or matcher carried by a callable read its `.class` property.
+      * References to the callable itself use the same binding directly. */
+    def isStoredOnTermCompanion: Bool = dsym.asClsLike.exists(_.irTermCompanion.isDefined)
   
 end JSBuilder
 

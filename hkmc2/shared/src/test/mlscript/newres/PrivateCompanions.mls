@@ -474,6 +474,30 @@ let derived = new DerivedTypes
 //│ derived = DerivedTypes { Entry: class Entry }
 
 
+// A base class and its subclass can each keep a private companion with the same name.
+class SecretBase with
+  private class Entry with
+    fun result() = 31
+  private fun Entry() = new Entry().result()
+  fun baseFactory() = Entry
+class SecretOwner(val value: Int) extends SecretBase with
+  private class Entry with
+    fun result() = value
+  private fun Entry() = new Entry().result()
+  fun factory() = Entry
+
+:expect [43, 47, 31, true, true, true]
+let a = SecretOwner(43)
+let get = a.factory()
+let b = SecretOwner(47)
+[get(), b.factory()(), a.baseFactory()(), get === a.factory(), get !== b.factory(),
+ get !== a.baseFactory()]
+//│ = [43, 47, 31, true, true, true]
+//│ a = SecretOwner(43)
+//│ b = SecretOwner(47)
+//│ get = fun bound  { class: class Entry }
+
+
 // Imported factory calls keep private companion references in their defining compilation unit.
 import "../../mlscript-compile/PrivateLibrary.mls"
 

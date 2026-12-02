@@ -1092,6 +1092,11 @@ sealed abstract class ClassLikeDef extends TypeLikeDef:
   val body: ObjBody
   val companion: Opt[CompanionSymbol]
   val annotations: Ls[Annot]
+  /** The function on which lowering installs this definition's runtime value.
+    * A singleton object owns its binding directly, and a foreign declaration emits no initializer.
+    */
+  def runtimeTermCompanion: Opt[TermSymbol] =
+    if (kind is Obj) || hasDeclareModifier.isDefined then N else bsym.asTrm
   def classCompanion = companion match
     case S(sym: ClassSymbol) => S(sym)
     case _ => N

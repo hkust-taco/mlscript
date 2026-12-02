@@ -17,3 +17,26 @@ private fun invoke(p: Parent) =
   [f(3, 4), g(2, 6)]
 [invoke(new Parent), invoke(new Child)]
 //│ = [[3, 2], [7, 8]]
+
+// A direct call needs no wrapper. Wrapping a saved companion method would lose its class and identity.
+:ftc
+:noInline
+:expect 17
+class Factory {
+  class Item
+  fun Item(x: Int) = x + 1
+}
+(new Factory).Item(16)
+//│ = 17
+
+:ftc
+:ge
+let saved = (new Factory).Item
+//│ ╔══[COMPILATION ERROR] Function-to-class conversion cannot take companion method 'Item' as a value.
+//│ ║  l.+1: 	let saved = (new Factory).Item
+//│ ║        	            ^^^^^^^^^^^^^^^^^^
+//│ ╟── The callable and its '.class' property belong to the instance.
+//│ ║  l.XX: 	  fun Item(x: Int) = x + 1
+//│ ╙──      	      ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ saved = undefined

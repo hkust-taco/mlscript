@@ -291,6 +291,18 @@ sealed abstract class Block extends Product:
       ignore: Defn => Bool = _ => false, 
       preserve: Defn => Bool = _ => false
     ): List[Defn] = extractDefns(ignore, preserve)._2 // TODO: fix this very inefficient implementation
+
+  /** Class-like members initialized on `owner` by this constructor block, in definition order. */
+  def nestedClassMembers(owner: InnerSymbol): Ls[ClsLikeDefn] =
+    val classes = List.newBuilder[ClsLikeDefn]
+    val collector = new BlockTraverserShallow:
+      override def applyPath(p: Path): Unit = ()
+      override def applyResult(r: Result): Unit = ()
+      override def applyDefn(defn: Defn): Unit = defn match
+        case cls: ClsLikeDefn if cls.owner.contains(owner) => classes += cls
+        case _ => ()
+    collector.applyBlock(this)
+    classes.result()
   
   
   lazy val flattened: Block = this.flatten(identity)
@@ -962,7 +974,7 @@ object ValDefn:
   * as unknown, absent (a root), or known, independently of the remaining metadata.
   * `companionClass` is installed by `ClsLikeDefn` for modules attached to a class, including
   * standalone modules with synthetic classes. Other inner symbols are their own member containers.
-  * `termCompanion` identifies the function carrying this class/module's runtime value. Accessing
+  * `termCompanion` identifies the function carrying the class, module, or pattern's runtime value. Accessing
   * that value must use the function's storage, including its private name, before selecting `.class`.
   */
 final case class ClassHeader(parent: ClassHeader.Parent, companionClass: Opt[InnerSymbol], termCompanion: Opt[TermSymbol])
@@ -1037,14 +1049,20 @@ final case class ClsLikeDefn(
     val annotations: Ls[Annot],
 ) extends Defn:
   require(k isnt syntax.Mod)
-  isym match
-    case sym: ClassLikeSymbol =>
-      val parent = parentPath match
-        case N => ClassHeader.Parent.Root
-        case S(parent) => parent.targetSymbol.flatMap(_.asTpe)
-          .fold(ClassHeader.Parent.Unknown)(ClassHeader.Parent.Known(_))
-      sym.irClassHeader = S(ClassHeader(parent, N, termCompanion))
-    case _ => ()
+  lazy val nestedClassMembers: Ls[ClsLikeDefn] = (preCtor ~ ctor).nestedClassMembers(isym)
+  /** Instance methods whose function values carry a class, module, or matcher
+    * initialized by this receiver's constructor. Each receiver needs its own
+    * function, including when a base and a derived class use the same name.
+    */
+  lazy val instanceCompanions: Set[TermSymbol] =
+    nestedClassMembers.iterator.flatMap(_.termCompanion)
+      .filterNot(_.isInstanceOf[ClassCtorSymbol]).toSet
+  locally:
+    val parent = parentPath match
+      case N => ClassHeader.Parent.Root
+      case S(parent) => parent.targetSymbol.flatMap(_.asTpe)
+        .fold(ClassHeader.Parent.Unknown)(ClassHeader.Parent.Known(_))
+    isym.irClassHeader = S(ClassHeader(parent, N, termCompanion))
   methods.foreach: m =>
     m.dSym.irDefn = S(m)
   companion.foreach: c =>
@@ -1706,7 +1724,7 @@ enum DynSelectKind:
     * `@jsSymbol(key)`. The key is an ordinary operand rather than a name, so that captures, imports,
     * substitution and lifting see its dependencies. Passes that reason about resolved members
     * (purity, erased types, call targets, flow analysis) treat it like a resolved [[Select]]. */
-  case Member(symbol: TermSymbol)
+  case Member(symbol: DefinitionSymbol[?])
   /** A property key not resolved to any known member. */
   case Unknown
   
@@ -1787,7 +1805,7 @@ object TermSymbolPath:
       case S(sym: TermSymbol) => S(sym)
       case _ => N
     case selection: SuperSelect => S(selection.symbol)
-    case DynSelect(_, _, DynSelectKind.Member(sym)) => S(sym)
+    case DynSelect(_, _, DynSelectKind.Member(sym: TermSymbol)) => S(sym)
     case _ => N
 
 case class Arg(spread: Opt[SpreadKind], value: Path)

@@ -324,15 +324,12 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       case cls: ClassLikeDef =>
         cls.ext.foreach: extension =>
           parentClasses(extension).foreach(Inheritance.validateParent(cls, _, extension))
-        cls.sym match
-          case sym: ClassLikeSymbol if sym.irClassHeader.isEmpty =>
-            val parent = cls.ext match
-              case N => ClassHeader.Parent.Root
-              case S(parent) => parentClass(parent).flatMap(_.sym.asClsOrMod)
-                .fold(ClassHeader.Parent.Unknown)(ClassHeader.Parent.Known(_))
-            val termCompanion = if cls.hasDeclareModifier.isDefined then N else cls.bsym.asTrm
-            sym.irClassHeader = S(ClassHeader(parent, N, termCompanion))
-          case _ => ()
+        if cls.sym.irClassHeader.isEmpty then
+          val parent = cls.ext match
+            case N => ClassHeader.Parent.Root
+            case S(parent) => parentClass(parent).flatMap(_.sym.asClsOrMod)
+              .fold(ClassHeader.Parent.Unknown)(ClassHeader.Parent.Known(_))
+          cls.sym.irClassHeader = S(ClassHeader(parent, N, cls.runtimeTermCompanion))
       case _ => ()
 
     // Public members replace inherited runtime keys; private members retain their declaration identity.

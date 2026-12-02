@@ -405,7 +405,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                 )(mod.toLoc, mod.headerLoc, N)
                 // Link the class to the module's member symbol. A module overloaded with a
                 // function is stored in the function's `.class` property, as references to the
-                // module expect (see `JSBuilder.shouldBeLifted`), so the class must know it too.
+                // module expect (see `JSBuilder.isStoredOnTermCompanion`), so the class must know it too.
                 clsSym.defn = S(clsDef)
                 clsDef
             case _ => _defn
@@ -480,7 +480,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                   val cfgOverride = definitionConfigOverride(defn.extraAnnotations)
                   ClsLikeDefn(defn.owner, defn.sym, defn.bsym, defn.ctorSym, defn.kind,
                     defn.paramsOpt.map(LoweredParamList.fixed), defn.auxParams.map(LoweredParamList.fixed), parent,
-                    mtds, privateFlds, publicFlds, pctor, ctor, mod, bufferable, defn.bsym.asTrm, classKeys)(cfgOverride, defn.annotations)
+                    mtds, privateFlds, publicFlds, pctor, ctor, mod, bufferable, defn.runtimeTermCompanion, classKeys)(cfgOverride, defn.annotations)
                 })
                 define(clsDef)
           defn.ext match
@@ -912,7 +912,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   private def namedSelection(prefix: Path, name: Tree.Ident, target: Opt[DefinitionSymbol[?]],
       keyAccess: Opt[Term], loc: Opt[Loc], sanitize: Bool)(k: Path => Block)(using LoweringCtx): Block =
     (keyAccess, target) match
-      case (S(key), S(sym: TermSymbol)) =>
+      case (S(key), S(sym)) =>
         subTerm_nonTail(key)(key => k(DynSelect(prefix, key, DynSelectKind.Member(sym))(loc)))
       case (S(key), N) => subTerm_nonTail(key)(key => k(DynSelect(prefix, key, DynSelectKind.Unknown)(loc)))
       case _ =>

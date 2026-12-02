@@ -15,11 +15,9 @@ object MemberStorage:
   
   def symbol(sym: AnyDefinitionSymbol): AnyDefinitionSymbol = sym match
     case ctor: ClassCtorSymbol => symbol(ctor.associatedCls)
-    case cls: BaseTypeSymbol => cls.irTermCompanion match
+    case cls: InnerSymbol => cls.irTermCompanion match
       case S(_: ClassCtorSymbol) | N => cls.irClassContainer.asDefnSym
       case S(term) => term
-    // The function that a pattern definition also defines owns the binding of the pattern's name.
-    case pat: PatternSymbol => pat.irTermCompanion.getOrElse(pat)
     case _ => sym
   
   /** An absent owner denotes ordinary public/local storage. Read current IR definitions so

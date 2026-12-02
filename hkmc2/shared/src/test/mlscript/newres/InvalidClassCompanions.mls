@@ -117,20 +117,6 @@ fun local() = {
 //│ ╙──      	  ^^^^^^^^^^
 
 
-// A prototype method cannot hold a class that differs between instances.
-:e
-class Container(val value: Int) {
-  class Item { fun answer() = value }
-  fun Item() = new Item
-}
-//│ ╔══[COMPILATION ERROR] Not yet supported: class companion 'Item' defined as an instance method
-//│ ║  l.+3: 	  fun Item() = new Item
-//│ ║        	  ^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── An instance method is shared by all instances, but its companion is created per instance
-//│ ║  l.+2: 	  class Item { fun answer() = value }
-//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-
 // Parameterless functions cannot own a module companion either.
 :e
 fun GetterModule = existing
@@ -164,19 +150,6 @@ declare fun ForeignFunction(): Int
 //│ ║  l.+1: 	class ForeignFunction
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
 
-:e
-class ModuleContainer(val value: Int) {
-  module Item { val answer = value }
-  fun Item() = value
-}
-//│ ╔══[COMPILATION ERROR] Not yet supported: module companion 'Item' defined as an instance method
-//│ ║  l.+3: 	  fun Item() = value
-//│ ║        	  ^^^^^^^^^^^^^^^^^^
-//│ ╟── An instance method is shared by all instances, but its companion is created per instance
-//│ ║  l.+2: 	  module Item { val answer = value }
-//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-
 // A bare declaration is rejected even when it precedes its companion.
 :e
 fun Bare
@@ -187,3 +160,36 @@ class Bare
 //│ ╟── Companion 'Bare' is defined here
 //│ ║  l.+2: 	class Bare
 //│ ╙──      	^^^^^^^^^^
+
+
+:e
+class OpenFactory {
+  class Item
+  open fun Item(x) = x
+}
+//│ ╔══[COMPILATION ERROR] Instance member 'Item' with a class companion cannot be 'open'
+//│ ║  l.+3: 	  open fun Item(x) = x
+//│ ║        	  ^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Companion declared here
+//│ ║  l.+2: 	  class Item
+//│ ╙──      	  ^^^^^^^^^^
+
+:e
+class OpenModuleFactory {
+  open fun Entry() = 1
+  module Entry { val unit = 1 }
+}
+//│ ╔══[COMPILATION ERROR] Instance member 'Entry' with a module companion cannot be 'open'
+//│ ║  l.+2: 	  open fun Entry() = 1
+//│ ║        	  ^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Companion declared here
+//│ ║  l.+3: 	  module Entry { val unit = 1 }
+//│ ╙──      	  ^^^^^^^^^^^^
+
+:e
+class OpenPatternOwner {
+  open pattern P = 1
+}
+//│ ╔══[COMPILATION ERROR] Instance member 'P' with a pattern companion cannot be 'open'
+//│ ║  l.+2: 	  open pattern P = 1
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^

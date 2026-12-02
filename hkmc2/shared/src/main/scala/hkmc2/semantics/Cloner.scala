@@ -385,14 +385,11 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
               typeCompanion = typeCompanion, pattern = scope.pattern(s.pattern), annotations = annotations)(s.toLoc, s.headerLoc)
             c.sym.defn = S(c)
             c
-        (source.sym, copy.sym) match
-          case (old: ClassLikeSymbol, fresh: ClassLikeSymbol) =>
-            fresh.irClassHeader = old.irClassHeader.map: header =>
-              header.copy(parent = header.parent match
-                case codegen.ClassHeader.Parent.Known(sym) => codegen.ClassHeader.Parent.Known(mapType(sym))
-                case parent => parent,
-                companionClass = header.companionClass.map(_.subst), termCompanion = header.termCompanion.map(_.subst))
-          case _ => ()
+        copy.sym.irClassHeader = source.sym.irClassHeader.map: header =>
+          header.copy(parent = header.parent match
+            case codegen.ClassHeader.Parent.Known(sym) => codegen.ClassHeader.Parent.Known(mapType(sym))
+            case parent => parent,
+            companionClass = header.companionClass.map(_.subst), termCompanion = header.termCompanion.map(_.subst))
         copy
     copy.isErroneous = source.isErroneous
     copy.bsym.complete()

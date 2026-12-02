@@ -265,25 +265,29 @@ Nullable(1)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] Error: Function 'Nullable' expected at least 2 arguments but got 1
 
-// A class owns a distinct matcher per instance, whereas its methods are shared.
-class C with
-  pattern P = 0 | 1
+// A saved pattern function and its matcher belong to the receiver from which they were selected.
+class C(val limit: Int) with
+  pattern P = (((Int as n) where n >= limit) => n - limit)
   fun test(x) = x is P
   fun keep(x: P): P = x
 
-:expect true
-(new C).test(0)
-//│ = true
+:silent
+let low = C(2)
+let savedP = low.P
+let savedMatcher = savedP.class
+let high = C(5)
 
-:e
-(new C).P(0)
-//│ ╔══[COMPILATION ERROR] Resolution error in application
-//│ ║  l.+1: 	(new C).P(0)
-//│ ║        	^^^^^^^^^^^^
-//│ ╟── Pattern 'P' cannot be called like a function.
-//│ ║  l.XX: 	  pattern P = 0 | 1
-//│ ╙──      	  ^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+:expect [5, 2, MatchSuccess(5, null)]
+[savedP(7), high.P(7), savedMatcher.unapply(7)]
+//│ = [5, 2, MatchSuccess(5, null)]
+
+:expect [true, false, true, false]
+[low.test(3), high.test(3), 3 is low.P, 3 is high.P]
+//│ = [true, false, true, false]
+
+:expect [true, true, true, true]
+[savedP === low.P, savedP !== high.P, savedMatcher === low.P.class, savedMatcher !== high.P.class]
+//│ = [true, true, true, true]
 
 
 // A term definition cannot share the name of a pattern.
@@ -380,7 +384,7 @@ localIdentity()
 fun keepPair(x: Pair): Pair = x
 
 :expect ["outside", [1, 2]]
-[(new C).keep("outside"), keepPair([1, 2])]
+[low.keep("outside"), keepPair([1, 2])]
 //│ = ["outside", [1, 2]]
 
 // The type exposes no matcher methods and declares no type parameters.

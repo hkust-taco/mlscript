@@ -904,6 +904,10 @@ Stack.empty()
 Stack.Cons(1, Stack.Nil)
 ```
 
+A class with no primary parameter list can share its name with a function that has a parameter list. When both are members of an enclosing class, each instance has its own callable and nested class. For an instance `c` with members `class Item` and `fun Item(x) = ...`, `c.Item(1)` calls the function and `new c.Item()` constructs the nested class. After `let f = c.Item`, `f(1)` uses the same receiver and `f.class` is `c.Item.class`.
+
+A nested module can likewise share a method’s name. If the module defines `answer`, both `c.Item.answer` and `f.class.answer` select it. A function that shares its name with a class or module on the same instance cannot be declared `open`. With `#config(funcToCls: true)`, you can call a receiver-owned companion directly. Taking it as a function value produces a compilation error because the conversion cannot preserve the callable’s identity and its `.class` property.
+
 ### Module-Typed Parameters and Values
 
 ```mlscript
@@ -1413,7 +1417,7 @@ Patterns with combined constructors:
 pattern OrderedPairLike = (Pair(a, b) | [a, b] where a < b) => b - a
 ```
 
-With the new resolver, a pattern declared at the top level, in a module, or inside a function can also be called as a partial function. Pass a matcher for each `pattern` parameter, in order, then the value to match. A call returns the pattern's output on success and raises a match error on failure. Use `P.class` to pass the matcher of a callable pattern.
+With the new resolver, a named pattern can also be called as a partial function. For a pattern declared inside a class, each instance has its own callable and matcher. Selecting `c.P` as a value retains `c`’s matcher. Pass a matcher for each `pattern` parameter, in order, then the value to match. A call returns the pattern's output on success and raises a match error on failure. Use `P.class` to pass the matcher of a callable pattern.
 
 ```mlscript
 pattern Half = ((Int as n) => n / 2)
