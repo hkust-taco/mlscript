@@ -5752,6 +5752,7 @@ class NewResolver:
         case Lit(_: Tree.IntLit) => S(prelude.builtins.Int)
         case Lit(_: Tree.DecLit) => S(prelude.builtins.Num)
         case Lit(_: Tree.BoolLit) => S(prelude.builtins.Bool)
+        case Lit(Tree.MachineNumLit(num)) => S(prelude.builtins.machineNumClass(num.tpe))
         case _: Lam => S(prelude.builtins.Function)
         case _ => N
       def publish(parent: Opt[NominalInstanceView])(using ResolutionContext): Unit =

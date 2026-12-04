@@ -30,6 +30,7 @@ sealed trait Literal extends AutoLocated:
       .mkString("\"", "", "\"")
     case UnitLit(value) => if value then "null" else "undefined"
     case BoolLit(value) => value.toString
+    case MachineNumLit(num) => num.show
   
   def describeLit: Str =
     this.match
@@ -38,6 +39,7 @@ sealed trait Literal extends AutoLocated:
       case _: StrLit => "string"
       case UnitLit(isNull) => if isNull then "null" else "undefined"
       case _: BoolLit => "boolean"
+      case MachineNumLit(num) => num.tpe.name
     + " literal"
   
   // def children: List[Located] = Nil
@@ -69,6 +71,10 @@ enum Tree extends AutoLocated:
   case StrLit(value: Str)                extends Tree with Literal
   case UnitLit(isNullNotUndefined: Bool) extends Tree with Literal
   case BoolLit(value: Bool)              extends Tree with Literal
+  /** A literal of a fixed-size number type, written as a selection on the type's class, as in `Int32.42`.
+    * The parser never produces this tree: the elaborator creates it for a selection whose prefix refers to the
+    * builtin class, once the selected name has been read as a numeral of the type (see [[MachineNumType.parse]]). */
+  case MachineNumLit(num: MachineNum)    extends Tree with Literal
   case Bra(k: BracketKind, inner: Tree)
   case Block(stmts: Ls[Tree])(using State) extends Tree with semantics.BlockImpl
   case LetLike(kw: Keywrd[Keyword.LetLike], lhs: Tree, rhs: Opt[Tree], body: Opt[Tree])
@@ -200,6 +206,7 @@ enum Tree extends AutoLocated:
     case StrLit(value) => "string literal"
     case BoolLit(value) => s"$value literal"
     case UnitLit(value) => if value then "null" else "undefined"
+    case MachineNumLit(num) => s"${num.tpe.name} literal"
     case Unt() => "unit"
     case Bra(k, _) => k.name + " section"
     case Block(stmts) => "block"

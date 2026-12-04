@@ -151,6 +151,12 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         case Polymorphic(_, _, body) :: Nil => erase(body, next)
         case Unit :: Nil => ErasedType.Unit
         case Bottom :: Nil => ErasedType.Nothing
+        // A singleton literal type has the representation of the top type, which holds the values of all literals
+        // but those of the unboxed fixed-size number types. The type of a fixed-size number literal therefore has
+        // the representation of the literal's number type.
+        case Inferred(intro: IntroShape) :: Nil => intro.trm match
+          case Lit(syntax.Tree.MachineNumLit(num)) => ErasedType.machineNum(num.tpe)
+          case _ => ErasedType.Unknown
         case _ => ErasedType.Unknown
 
   /** Computes the runtime value representation denoted by a source type signature. With the new

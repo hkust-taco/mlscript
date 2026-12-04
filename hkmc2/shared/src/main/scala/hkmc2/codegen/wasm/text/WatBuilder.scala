@@ -10,7 +10,8 @@ import document.*
 import document.Document
 import js.CodeBuilder
 import semantics.*, Elaborator.State
-import syntax.Tree.{BoolLit, DecLit, IntLit, StrLit, UnitLit, Ident}
+import syntax.MachineNum
+import syntax.Tree.{BoolLit, DecLit, IntLit, MachineNumLit, StrLit, UnitLit, Ident}
 import text.{Import as WasmImport, SlotSymbol as WasmSlotSymbol, Param as WasmParam}
 import Message.MessageContext
 
@@ -1831,6 +1832,12 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       ref.i31(i32.const(if value then 1 else 0))
     case Value.Lit(IntLit(value)) =>
       withValidIntLit(value, r.toLoc)(intVal => ref.i31(i32.const(intVal)))
+    case Value.Lit(MachineNumLit(num)) => num match
+      case MachineNum.Int31(value) => ref.i31(i32.const(value))
+      case MachineNum.Int32(value) => i32.const(value)
+      case MachineNum.Int64(value) => i64.const(value)
+      case MachineNum.Float32(value) => f32.const(value)
+      case MachineNum.Float64(value) => f64.const(value)
     case Value.Lit(StrLit(value)) =>
       val lit = internStringLiteral(value)
       val stringCtor = getOrLoadStrCtorFunction
@@ -2643,6 +2650,9 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                         val scrutValue = i31.get(scrutAsI31, signed = true)
                         i32.eq(scrutValue, withValidIntLit(value, lit.toLoc)(i32.const))
                       case UnitLit(true) => ref.is_null(getScrutExpr)
+                      case MachineNumLit(num) =>
+                        break(errExpr(Ls(
+                          msg"Pattern matching against ${num.tpe.name} literals is not implemented yet" -> lit.toLoc)))
                       case _ =>
                         break(errExpr(Ls(msg"Pattern matching for unit literals not implemented yet" -> lit.toLoc)))
 

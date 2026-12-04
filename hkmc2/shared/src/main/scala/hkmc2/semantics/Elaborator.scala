@@ -317,6 +317,16 @@ object Elaborator:
       val Num = assumeBuiltinCls("Num")
       val Float32 = assumeBuiltinCls("Float32")
       val Float64 = assumeBuiltinCls("Float64")
+      /** The class declaring the fixed-size number type `tpe`, whose selections denote the type's literals. */
+      def machineNumClass(tpe: MachineNumType): ClassSymbol = tpe match
+        case MachineNumType.Int31 => Int31
+        case MachineNumType.Int32 => Int32
+        case MachineNumType.Int64 => Int64
+        case MachineNumType.Float32 => Float32
+        case MachineNumType.Float64 => Float64
+      /** The fixed-size number type that `cls` declares, if any. */
+      def machineNumType(cls: ClassSymbol): Opt[MachineNumType] =
+        MachineNumType.values.find(machineNumClass(_) is cls)
       val Str = assumeBuiltinCls("Str")
       val BigInt = assumeBuiltinCls("BigInt")
       val Function = assumeBuiltinCls("Function")
@@ -450,8 +460,10 @@ object Elaborator:
       object BuiltInOpIdent:
         def unapply(id: Ident): Opt[Str] =
           getBuiltinOp(id.name)
-      /** Classes that do not use `instanceof` in pattern matching. */
-      val virtualClasses = Set(Int, Num, Str, Bool, TypedArray)
+      /** Classes that have no runtime class value: they cannot be used as terms,
+        * and pattern matching does not test their instances with `instanceof`. */
+      val virtualClasses: Set[ClassSymbol] =
+        Set(Int, Num, Str, Bool, TypedArray) ++ MachineNumType.values.iterator.map(machineNumClass)
       /** Classes whose values are represented as host primitives, and which are therefore siblings of
         * `Object` rather than its descendants.
         *
@@ -942,6 +954,28 @@ extends Importer:
       case N =>
         N
     case _ => N
+  
+  /** The numeral of the integer or decimal literal that `tree` writes, possibly negated, as in `-1.5`. */
+  def numericLiteralNumeral(tree: Tree): Opt[Str] = tree match
+    case IntLit(value) => S(value.toString)
+    case DecLit(value) => S(value.toString)
+    case PrefixOpApp(Ident("-"), lit @ (_: IntLit | _: DecLit)) => numericLiteralNumeral(lit).map("-" + _)
+    case _ => N
+  
+  /** The fixed-size number type whose builtin class `prefix` refers to, if any.
+    * Selecting a numeral on such a prefix denotes a literal of the type, as in `Int32.42`. */
+  def machineNumPrefix(prefix: Term): Ctxl[Opt[MachineNumType]] = prefix.withoutCaptures match
+    case Term.MemberRef(bms) => bms.asCls.flatMap(ctx.builtins.machineNumType)
+    case _ => N
+  
+  /** The literal of type `tpe` that `numeral` spells, as selected at `loc`,
+    * or an error if `numeral` does not denote a value of the type (see [[MachineNumType.parse]]). */
+  def machineNumLit(tpe: MachineNumType, numeral: Str, loc: Opt[Loc]): Term =
+    tpe.parse(numeral) match
+    case Right(num) => Term.Lit(MachineNumLit(num).withLoc(loc))
+    case Left(message) =>
+      raise(ErrorReport(message -> loc :: Nil))
+      Term.Error().withLoc(loc)
   
   def annot(tree: Tree): Ctxl[Opt[Annot]] = tree match
     case Keywrd(kw @ (
@@ -1746,6 +1780,13 @@ extends Importer:
       // Interpreting C as a receiver first would also select its companion.
       val preTrm = subterm(tree.prefix,
         if newResolution && tree.name.name == "class" then Clss(instantiated = false) else interp.selectionReceiver)
+      val machineNumType =
+        if newResolution && MachineNum.isLiteralName(tree.name.name) then machineNumPrefix(preTrm) else N
+      machineNumType match
+      case S(tpe) => machineNumLit(tpe, tree.name.name, tree.toLoc)
+      case N => elaborateMemberSelection(tree, preTrm)
+    
+    def elaborateMemberSelection(tree: Sel, preTrm: Term): Term =
       // Virtual modules have no runtime object. Recognize their literal members
       // before constructing a runtime selection, in either resolution mode.
       // Compare symbols so user-defined bindings named `source` or `unsafe` stay ordinary.
@@ -2376,14 +2417,22 @@ extends Importer:
         wildcardOpen(op).givenIn:
           subterm(body, interp)
     case DynAccess(obj, rhs, dynamic) =>
-      rhs match
-      case Bra(bk @ (Round | Square), fld) => Term.DynSel(subterm(obj), subterm(fld), bk is Square, !dynamic)
-      case fld: Literal => Term.DynSel(subterm(obj), subterm(fld), false, false)
-      case id: Ident =>
-        Term.DynSel(subterm(obj), Term.Lit(StrLit(id.name)).withLocOf(id), false, false)
-      case _ =>
-        raise(ErrorReport(msg"Illegal dynamic field access selector (${rhs.describe})." -> tree.toLoc :: Nil))
-        error
+      lazy val objTrm = subterm(obj)
+      // Like `Int32.42`, the selections `Int32."-1"` and `Int32.(-1)` denote literals of a fixed-size number type.
+      val numeral = if !newResolution then N else rhs match
+        case StrLit(name) if MachineNum.isLiteralName(name) => S(name)
+        case Bra(Round, fld) => numericLiteralNumeral(fld)
+        case _ => N
+      // The location of these selections excludes their prefix.
+      numeral.flatMap(numeral => machineNumPrefix(objTrm).map(machineNumLit(_, numeral, Loc(obj, tree)))).getOrElse:
+        rhs match
+        case Bra(bk @ (Round | Square), fld) => Term.DynSel(objTrm, subterm(fld), bk is Square, !dynamic)
+        case fld: Literal => Term.DynSel(objTrm, subterm(fld), false, false)
+        case id: Ident =>
+          Term.DynSel(objTrm, Term.Lit(StrLit(id.name)).withLocOf(id), false, false)
+        case _ =>
+          raise(ErrorReport(msg"Illegal dynamic field access selector (${rhs.describe})." -> tree.toLoc :: Nil))
+          error
     case Spread(kw, body) =>
       raise(ErrorReport(msg"Illegal position for '${kw.name}' spread operator." -> kw.toLoc :: Nil))
       error
@@ -4050,9 +4099,9 @@ extends Importer:
         go(target).annotate(term(annotation, Trm), t.toLoc)
       // Brackets.
       case Bra(BracketKind.Round | BracketKind.Curly, t) => go(t)
-      // Tuple patterns like `[p1, p2, ...ps, pn]`.
-      case TyTup(ps) => tuple(ps)
-      case Tup(ps) => tuple(ps)
+      // Tuple patterns like `[p1, p2, ...ps, pn]`. Their location spans the brackets, which no sub-pattern covers.
+      case TyTup(ps) => tuple(ps).withLocOf(t)
+      case Tup(ps) => tuple(ps).withLocOf(t)
       case t: syntax.Literal => Literal(t)
       case Keywrd(Keyword.`undefined`) => Literal(bareUndefined(t))
       // Negation patterns: `~p`

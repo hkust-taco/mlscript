@@ -314,7 +314,9 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
             S(lowerSplit(restSplit, cont)),
             End()
           )
-        pat match
+        decideByRepresentation(sr, pat) match
+        case S(matches) => lowerSplit(if matches then tail else restSplit, cont)
+        case N => pat match
           case FlatPattern.Lit(lit) => mkMatch(Case.Lit(lit) -> lowerSplit(tail, cont))
           case FlatPattern.ClassLike(ctor, symbol, argsOpt, _refined) =>
             for args <- argsOpt; (arg, _) <- args do LoweringCtx.loweringCtx.collectScopedSym(arg)
@@ -334,8 +336,9 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
                 // (e.g., `JSBuilder`) will not be able to handle the corresponding selections.
                 // In this case the second parameter of `Case.Cls` will not be used.
                 // So we do not elaborate `ctor` when the `cls` is virtual
-                // and use it `Predef.unreachable` here.
-                k(cls, N)(unreachableFn)
+                // and use it `Predef.unreachable` here,
+                // located at `ctor` for the diagnostics of backends that cannot test `cls`.
+                k(cls, N)(unreachableFn.withLoc(ctor.toLoc))
               case cls: ClassSymbol =>
                 subTerm_nonTail(ctor)(k(cls, cls.destructuredFields))
               case mod: ModuleOrObjectSymbol =>
@@ -394,6 +397,57 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
       sym.label match
         case S(label) => Break(label)
         case N => lowerSplit(sym.body, cont) // fallback: inline if no label
+  
+  /** The patterns for which [[decideByRepresentation]] has reported a warning.
+    *
+    * Normalization can duplicate a split, and the copies share the patterns of their branches, so a pattern can be
+    * lowered several times. Recording the patterns by identity keeps the warning about a pattern from being repeated
+    * for each copy. As each `if`-like term is lowered by its own `Normalization` instance, this only holds the
+    * patterns of that term.
+    */
+  private val reportedDecisions =
+    java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[FlatPattern, java.lang.Boolean])
+  
+  /** Decides whether `pat` matches the value of the scrutinee `scrut` when their representations settle it, which is
+    * the case when the values of either of them are unboxed.
+    *
+    * The values of the unboxed types (`Int32`, `Int64`, `Float32` and `Float64`) carry no runtime type information,
+    * and lowering only lets them flow into slots of their own type, which hold no other values. So, a scrutinee of an
+    * unboxed type matches the class pattern of that type and the patterns of no other type, and a pattern of an
+    * unboxed type matches no scrutinee of another type. Only the literal patterns of the scrutinee's own unboxed type
+    * need to test the scrutinee's value at runtime.
+    *
+    * As a match decided this way is redundant, this reports a warning located at the pattern.
+    *
+    * @return whether `pat` matches, or `N` if this must be tested at runtime.
+    */
+  private def decideByRepresentation(scrut: Path, pat: FlatPattern): Opt[Bool] =
+    def unboxed(tpe: CanonicalErasedValueType): Opt[PrimitiveType] = tpe match
+      case ErasedType.Primitive(prim) => S(prim)
+      case _ => N
+    val patPrim = pat match
+      case FlatPattern.ClassLike(symbol = cls: ClassSymbol) => unboxed(CanonicalErasedValueType(rsc = S(false), cls))
+      case FlatPattern.Lit(lit) => unboxed(ErasedType.ofLiteral(lit).canonicalize)
+      case _ => N
+    val scrutType = scrut.erasedType_!.canonicalize
+    // * The scrutinees of the lowered splits are synthesized references, which have no location of their own,
+    // * so the message names the type of the scrutinee rather than pointing at it.
+    def decided(matches: Bool, message: Message): Opt[Bool] =
+      if reportedDecisions.add(pat) then
+        raise(WarningReport(message -> pat.toLoc :: Nil, source = Diagnostic.Source.Compilation))
+      S(matches)
+    (patPrim, unboxed(scrutType)) match
+    case (S(p), S(s)) if p == s => pat match
+      case _: FlatPattern.Lit => N
+      case _ => decided(true, msg"This pattern always matches, as its scrutinee has type '${scrutType.describe}'")
+    case (S(p), _) => decided(false, scrutType match
+      case ErasedType.Nothing => msg"This pattern never matches, as its scrutinee has type 'Nothing'"
+      case _ => msg"This pattern never matches, as values of type '${ErasedType.Primitive(p).describe
+        }' cannot be used at the type '${scrutType.describe}' of its scrutinee")
+    case (N, S(_)) =>
+      decided(false, msg"This pattern never matches, as its scrutinee has type '${scrutType.describe
+        }', whose values only match patterns of that type")
+    case (N, N) => N
   
   /**
     * Make a block that throws the match error. We might add the information of
@@ -578,6 +632,7 @@ object Normalization:
     case (Lit(Tree.StrLit(_)), ClassLike(symbol = blt.`Str`)) => true
     case (Lit(Tree.DecLit(_)), ClassLike(symbol = blt.`Num`)) => true
     case (Lit(Tree.BoolLit(_)), ClassLike(symbol = blt.`Bool`)) => true
+    case (Lit(Tree.MachineNumLit(num)), ClassLike(symbol = cls)) => isSubclassOf(blt.machineNumClass(num.tpe), cls)
     case (Record(entries1), Record(entries2)) =>
       entries2.forall { (required, _) => entries1.exists { (field, _) => field === required } }
     // Check the class hierarchy via extends clauses. This includes virtual
@@ -597,6 +652,10 @@ object Normalization:
   def areProvablyDisjoint(lhs: FlatPattern, rhs: FlatPattern)(using ctx: Elaborator.Ctx)(using State): Bool =
     import FlatPattern.*
     (lhs, rhs) match
+    // * A literal of a fixed-size number type can denote the same value as a literal of another kind, as `Int31.5`
+    // * and `5` do, since both are represented as the same `i31ref` in Wasm and as the same number in JS.
+    case (Lit(Tree.MachineNumLit(_)), Lit(Tree.MachineNumLit(_))) => !(lhs === rhs)
+    case (Lit(Tree.MachineNumLit(_)), Lit(_)) | (Lit(_), Lit(Tree.MachineNumLit(_))) => false
     case (Lit(l1), Lit(l2)) => !(l1 === l2)
     case (Tuple(n1, false), Tuple(n2, false)) => n1 =/= n2
     case (Tuple(n1, true), Tuple(n2, false)) => n2 < n1

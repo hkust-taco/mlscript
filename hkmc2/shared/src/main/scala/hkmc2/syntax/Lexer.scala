@@ -305,6 +305,22 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
     
     inline def go(j: Int, tok: Token)(using qqList: Ls[BracketKind]) = lex(j, ind, (tok, loc(i, j)) :: acc)
     
+    def isEscapedIdentStart(j: Int): Bool =
+      j + 2 < length && bytes(j) === 'i' && bytes(j + 1) === 'd' && bytes(j + 2) === '"'
+    
+    /** Scans the escaped identifier `id"..."` that starts at `j`, returning the token that `mk` makes of its name,
+      * along with the index after the identifier. */
+    def escapedIdent(j: Int)(mk: Str => Token): (Token, Int) =
+      // Escaped identifiers accept string contents, including spaces and escape sequences.
+      // Reuse string scanning so unterminated names stop safely at a newline or end of input.
+      val (n, k) = str(j + 3, false)(using false)
+      val l = closeStr(k, false)
+      val tok =
+        if l === k then ERROR
+        else if n.nonEmpty then mk(n)
+        else { pe(msg"unexpected identifier escape"); ERROR }
+      (tok, l)
+    
     c match
       case ' ' =>
         val (_, j) = takeWhile(i)(_ === ' ')
@@ -330,16 +346,9 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
             IDENT(n, false),
             loc(i + 1, j)
           ) :: Nil)(loc(i, j)))
-      case 'i' if i + 2 < length && bytes(i + 1) === 'd' && bytes(i + 2) === '"' =>
-        // Escaped identifiers accept string contents, including spaces and escape sequences.
-        // Reuse string scanning so unterminated names stop safely at a newline or end of input.
-        val (n, j) = str(i + 3, false)(using false)
-        val k = closeStr(j, false)
-        go(k,
-          if k === j then ERROR
-          else if n.nonEmpty then ESC_IDENT(n)
-          else { pe(msg"unexpected identifier escape"); ERROR }
-        )
+      case 'i' if isEscapedIdentStart(i) =>
+        val (tok, j) = escapedIdent(i)(ESC_IDENT(_))
+        go(j, tok)
       case ';' =>
         val j = i + 1
         // lex(j, ind, next(j, SEMI))
@@ -401,7 +410,11 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
         then
           inline def mkSelect(str: Str) = SELECT(str, n === "!")
           val nc = bytes(j)
-          if isIdentFirstChar(nc) then
+          // An escaped name can be selected, as in `Int32.id"-1"`.
+          if isEscapedIdentStart(j) then
+            val (tok, k) = escapedIdent(j)(mkSelect(_))
+            go(k, tok)
+          else if isIdentFirstChar(nc) then
             val (name, k) = takeIdent(j)
             go(k, mkSelect(name))
           else if
