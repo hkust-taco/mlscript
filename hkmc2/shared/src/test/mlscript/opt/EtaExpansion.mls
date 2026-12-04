@@ -509,14 +509,14 @@ g(1)(2)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let g$g;
 //│ @private
-//│ define g$g as fun g$g¹(x: Unknown)(eta$0$0: Int⁰): Int⁰ {
+//│ define g$g as fun g$g¹(x: rsc? Unknown)(eta$0$0: Int⁰): Int⁰ {
 //│   return f¹⁴((x as!! Int⁰))(eta$0$0)
 //│ };
 //│ @affine(1)
 //│ define f¹⁵ as fun f¹⁴(a: Int⁰)(b: Int⁰): Int⁰ {
 //│   return +⁰(a, b)
 //│ };
-//│ define g¹⁰ as fun g¹¹(x: Unknown)(eta$0$0: Int⁰): Int⁰ {
+//│ define g¹⁰ as fun g¹¹(x: rsc? Unknown)(eta$0$0: Int⁰): Int⁰ {
 //│   return f¹⁴((x as!! Int⁰))(eta$0$0)
 //│ };
 //│ return g$g¹(1)(2)

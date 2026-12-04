@@ -165,9 +165,11 @@ fun f(x) = if x is
 //│     if (scrut1 === true) {
 //│       return 42
 //│     }
-//│     return Predef.print("oops");
-//│   } else if (x2 instanceof None1.class) { return "ok" }
-//│   return Predef.print("oops");
+//│     return Predef.print("oops") /* as! Unknown */;
+//│   } else if (x2 instanceof None1.class) {
+//│     return "ok"
+//│   }
+//│   return Predef.print("oops") /* as! Unknown */;
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 

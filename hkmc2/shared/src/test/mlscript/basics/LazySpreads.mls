@@ -135,10 +135,10 @@ map2(x => x * 2)(arr)
 private fun rest(xs) = if xs is [_, ..ys] then ys
 [Array.isArray(rest([0, ..[1, 2]])), Array.isArray(rest([0, ...[1, 2]]))]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Array⁰, tmp1: Unknown, tmp2: Unknown, tmp3: ?, tmp4: Array⁰, tmp5: Array⁰, tmp6: Unknown, tmp7: ?;
+//│ let tmp: Array⁰, tmp1: rsc? Unknown, tmp2: rsc? Unknown, tmp3: ?, tmp4: Array⁰, tmp5: Array⁰, tmp6: rsc? Unknown, tmp7: ?;
 //│ @private
-//│ define rest⁰ as fun rest¹(xs: Unknown): Unknown {
-//│   let ys: Unknown, middleElements: ?, element0$: ?;
+//│ define rest⁰ as fun rest¹(xs: rsc? Unknown): rsc? Unknown {
+//│   let ys: rsc? Unknown, middleElements: ?, element0$: ?;
 //│   match xs
 //│     Array(1+) =>
 //│       set element0$ = runtime⁰.Tuple⁰.get⁰(xs, 0);

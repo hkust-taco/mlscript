@@ -66,7 +66,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
     case ErasedType.AnyRef(rsc, symbol) => ErasedType.AnyRef(rsc, mapType(symbol))
     case source @ ErasedType.Incompatible(left, right) =>
       ErasedType.Incompatible(canonicalType(left), canonicalType(right))(source.reported)
-    case source @ (_: ErasedType.Primitive | ErasedType.Unknown | ErasedType.Nothing) => source
+    case source @ (_: ErasedType.Primitive | _: ErasedType.Unknown | ErasedType.Nothing) => source
 
   private def valueType(source: ErasedValueType): ErasedValueType = source match
     case source: CanonicalErasedValueType => canonicalType(source)

@@ -50,7 +50,7 @@ fun f2(x, y) = x + y
 unchecked(f2)(2)
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
 //│ let f21;
-//│ f21 = function f2(x, y) { return x + y }; block$res6 = runtime.safeCall(f21(2));
+//│ f21 = function f2(x2, y) { return x2 + y }; block$res6 = runtime.safeCall(f21(2));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = NaN
 
@@ -58,7 +58,8 @@ unchecked(f2)(2)
 :re
 unchecked(f)(2)
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
-//│ block$res7 = runtime.safeCall(f1(2));
+//│ let x2;
+//│ x2 = f1; block$res7 = runtime.safeCall(x2 /* as! Unknown */(2));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] Error: Function 'f' expected at least 2 arguments but got 1
 
@@ -69,11 +70,11 @@ fun f(x)(y, z) = x + y + z
 unchecked(f)(3)(4)
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
 //│ let f3;
-//│ f3 = function f(x) {
+//│ f3 = function f(x3) {
 //│   runtime.checkArgs("f", 1, arguments.length);
 //│   return (y, z) => {
 //│     let tmp;
-//│     tmp = x + y;
+//│     tmp = x3 + y;
 //│     return tmp + z
 //│   }
 //│ };
@@ -120,15 +121,15 @@ data class Cls(x, y) with
 unchecked(Cls(1, 2)).f(3, 4)(5)
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
 //│ let Cls5, tmp2, callPrefix;
-//│ Cls5 = function Cls(x, y) {
-//│   return globalThis.Object.freeze(new Cls.class(x, y));
+//│ Cls5 = function Cls(x3, y) {
+//│   return globalThis.Object.freeze(new Cls.class(x3, y));
 //│ };
 //│ globalThis.Object.freeze(class Cls4 {
 //│   static {
 //│     Cls5.class = this
 //│   }
-//│   constructor(x, y) {
-//│     this.x = x;
+//│   constructor(x3, y) {
+//│     this.x = x3;
 //│     this.y = y;
 //│   }
 //│   get f$__checkNotMethod() { runtime.deboundMethod("f", "Cls"); }

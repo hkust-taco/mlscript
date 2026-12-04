@@ -178,7 +178,7 @@ fun render(target, ...args): Str =
     renderSequence of
       done, next, level, keyLength, startPos, symbolsForSet(theSet.size)
   // Render instances of MLscript classes.
-  fun renderClassInstance(constructorName: Str, fieldNames: Array[Str | null], instance: Any, level, keyLength, startPos) =
+  fun renderClassInstance(constructorName: Str, fieldNames: Array[Str | null], instance: rsc? Any, level, keyLength, startPos) =
     let
       length = fieldNames.length
       i = 0
@@ -349,7 +349,7 @@ fun render(target, ...args): Str =
       let lengthIfBreakParent = parentIndent.length + (singleLineLength - startPos + keyLength)
       lengthIfBreakParent <= breakLength then layoutSingleLine()
       else layoutMultiLine()
-  fun renderValue(arg: Any, level: Int, keyLength: Int, startPos: Int): Str = if
+  fun renderValue(arg: rsc? Any, level: Int, keyLength: Int, startPos: Int): Str = if
     arg is // Primitive values
       unsafe.undefined then "undefined"
       null      then "null"

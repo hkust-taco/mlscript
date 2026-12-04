@@ -529,8 +529,8 @@ class TermSymbol(val k: TermDefKind, val owner: Opt[InnerSymbol], val id: Tree.I
     * A definition with an [[erasedSignature]] evaluates to a closure the compiler builds, i.e. a first-class
     * `Function`. The signature describes calls to the definition, not the type of that closure.
     */
-  def erasedType: Opt[ErasedValueType] = TermSymbol.referenceType(irErasure)
-  def sourceErasedType(using codegen.Erasure): Opt[ErasedValueType] = TermSymbol.referenceType(sourceErasure)
+  def erasedType: Opt[ErasedValueType] = TermSymbol.referenceType(irErasure, irFunDefn.exists(_.rsc))
+  def sourceErasedType(using codegen.Erasure): Opt[ErasedValueType] = TermSymbol.referenceType(sourceErasure, irFunDefn.exists(_.rsc))
   
   /** The erased signature of a `fun` definition with parameter lists in the current IR, or `N` if it has none. */
   def erasedSignature: Opt[ErasedFuncSignature] = TermSymbol.funcSignature(irErasure)
@@ -553,9 +553,9 @@ object TermSymbol:
   def fromFunBms(b: BlockMemberSymbol, owner: Opt[InnerSymbol], erasedSignature: Opt[ErasedFuncSignature])(using State) =
     TermSymbol(syntax.Fun, owner, Tree.Ident(b.nme), erasedSignature)
   
-  private def referenceType(erasure: Opt[ErasedValueType | ErasedCallableSignature]): Opt[ErasedValueType] =
+  private def referenceType(erasure: Opt[ErasedValueType | ErasedCallableSignature], rsc: Bool): Opt[ErasedValueType] =
     erasure match
-    case S(_: ErasedFuncSignature) => S(ErasedType.Function(rsc = S(false)))
+    case S(_: ErasedFuncSignature) => S(ErasedType.Function(rsc = S(rsc)))
     case S(sig: ErasedGetterSignature) => sig.ret
     case S(tpe: ErasedValueType) => S(tpe)
     case N => N
@@ -620,7 +620,7 @@ final class RecordFieldSymbol(id: Tree.Ident, val mutable: Bool, val origin: Rec
       (read: RecordFieldSymbol => Opt[ErasedValueType]): Opt[ErasedValueType | ErasedCallableSignature] = origin match
     case Origin.Declared => declared
     case Origin.Copied(field) => read(field)
-    case Origin.Merged(fields) => S(ErasedType.Intersection(fields.map(read(_).getOrElse(ErasedType.Unknown))))
+    case Origin.Merged(fields) => S(ErasedType.Intersection(fields.map(read(_).getOrElse(ErasedType.Unknown(N)))))
   override def sourceErasure(using codegen.Erasure): Opt[ErasedValueType | ErasedCallableSignature] =
     fieldErasure(super.sourceErasure)(_.sourceErasedType)
   override def irErasure: Opt[ErasedValueType | ErasedCallableSignature] =
@@ -655,7 +655,7 @@ final class RecordFieldAlternativesSymbol(val fields: Ls[RecordFieldSymbol])(usi
   override def isErasureReady: Bool = fields.forall(_.isErasureReady)
   // Unknown is one of the joined representations: it has no common representation with an unboxed primitive.
   private def joined(read: RecordFieldSymbol => Opt[ErasedValueType]): Opt[ErasedValueType] =
-    S(ErasedType.Union.mk(fields.map(read(_).getOrElse(ErasedType.Unknown))))
+    S(ErasedType.Union.mk(fields.map(read(_).getOrElse(ErasedType.Unknown(N)))))
   override def sourceErasure(using codegen.Erasure): Opt[ErasedValueType | ErasedCallableSignature] =
     joined(_.sourceErasedType)
   override def irErasure: Opt[ErasedValueType | ErasedCallableSignature] = joined(_.erasedType)

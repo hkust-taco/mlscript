@@ -184,11 +184,11 @@ mutate()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ @private
 //│ define headOfAssigned⁰ as fun headOfAssigned¹(xs: Array⁰): Unknown {
-//│   return xs.0
+//│   return (xs.0 as! Unknown)
 //│ };
 //│ @private
 //│ define headOfShifted⁰ as fun headOfShifted¹(xs: Array⁰): Unknown {
-//│   return xs.0
+//│   return (xs.0 as! Unknown)
 //│ };
 //│ @private
 //│ define mutate⁰ as fun mutate¹(): Array⁰ {
@@ -313,7 +313,7 @@ val table = [stored]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let tmp: Array⁰;
 //│ @private
-//│ define stored⁰ as fun stored¹(x: Unknown): Unknown {
+//│ define stored⁰ as fun stored¹(x: rsc? Unknown): rsc? Unknown {
 //│   return x
 //│ };
 //│ do stored¹(1);

@@ -128,8 +128,8 @@ let missing = new Box(...makeArgs(false))
 let supplied = new Box(...makeArgs(true))
 [missing.value is null, supplied.value is null, count]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let scrut: Unknown, scrut1: Unknown, tmp: Array⁰, constructorArgs: Array⁰, constructorArg: Int⁰, constructorArg1: Unknown, tmp1: Array⁰, constructorArgs1: Array⁰, constructorArg2: Int⁰, constructorArg3: Unknown, tmp2: Bool⁰, tmp3: Bool⁰;
-//│ define makeArgs⁰ as fun makeArgs¹(present: Unknown): Array⁰ {
+//│ let scrut: rsc? Unknown, scrut1: rsc? Unknown, tmp: Array⁰, constructorArgs: Array⁰, constructorArg: Int⁰, constructorArg1: rsc? Unknown, tmp1: Array⁰, constructorArgs1: Array⁰, constructorArg2: Int⁰, constructorArg3: rsc? Unknown, tmp2: Bool⁰, tmp3: Bool⁰;
+//│ define makeArgs⁰ as fun makeArgs¹(present: rsc? Unknown): Array⁰ {
 //│   let tmp4: Int⁰;
 //│   set tmp4 = +⁰(count⁰, 1);
 //│   set count⁰ = tmp4;
@@ -142,10 +142,10 @@ let supplied = new Box(...makeArgs(true))
 //│ };
 //│ define Box⁰ as class Box² {
 //│   val required⁰: Int⁰;
-//│   val value⁰: Unknown;
-//│   constructor Box¹(required: Int⁰, value?: Unknown) {
+//│   val value⁰: rsc? Unknown;
+//│   constructor Box¹(required: Int⁰, value?: rsc? Unknown) {
 //│     define required⁰ as val required¹: Int⁰ = required;
-//│     define value⁰ as val value¹: Unknown = value;
+//│     define value⁰ as val value¹: rsc? Unknown = value;
 //│     end
 //│   }
 //│ };

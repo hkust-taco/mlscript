@@ -190,7 +190,7 @@ fun curriedAdd(x)(a) = x + a
 //│   return +⁰(x, a)
 //│ };
 //│ set tmp = curriedAdd¹(123);
-//│ return (tmp as! Function⁰)(1)
+//│ return (tmp as! rsc? Function⁰)(1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 124
 

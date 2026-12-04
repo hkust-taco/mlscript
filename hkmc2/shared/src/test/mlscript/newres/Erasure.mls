@@ -194,7 +194,7 @@ increment(41)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let increment;
 //│ @private
-//│ define increment as fun increment⁰(_0: Unknown): Unknown {
+//│ define increment as fun increment⁰(_0: rsc? Unknown): rsc? Unknown {
 //│   return +⁰(_0, 1)
 //│ };
 //│ set increment¹ = increment⁰;

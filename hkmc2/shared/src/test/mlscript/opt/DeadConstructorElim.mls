@@ -302,10 +302,16 @@ fun r() =
   2
 r()
 //│ dead-constructor-elim > >>> dead-constructor-elim results >>>
-//│ dead-constructor-elim > eliminable: Call(member:A²‹term:A⁰›, [[tmp:tmp⁰]])
+//│ dead-constructor-elim > eliminable: Call(member:A²‹term:A⁰›, [[Cast(tmp:tmp⁰, Unknown(Some(false)), checked)]])
 //│ dead-constructor-elim > <<< dead-constructor-elim results <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ define r⁰ as fun r¹() { do Predef⁰.print⁰(1); return 2 }; return r¹()
+//│ define r⁰ as fun r¹() {
+//│   let tmp;
+//│   set tmp = Predef⁰.print⁰(1);
+//│   do (tmp as! Unknown);
+//│   return 2
+//│ };
+//│ return r¹()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > 1
 //│ = 2
@@ -319,10 +325,14 @@ private fun s(y) =
   2
 s(new O)
 //│ dead-constructor-elim > >>> dead-constructor-elim results >>>
-//│ dead-constructor-elim > eliminable: Call(member:A²‹term:A⁰›, [[Select(y⁰, Ident(x))]])
+//│ dead-constructor-elim > eliminable: Call(member:A²‹term:A⁰›, [[Cast(Select(y⁰, Ident(x)), Unknown(Some(false)), checked)]])
 //│ dead-constructor-elim > <<< dead-constructor-elim results <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let tmp; @private define s⁰ as fun s¹(y) { do y.x¹; return 2 }; set tmp = new O⁰(); return s¹(tmp)
+//│ let tmp;
+//│ @private
+//│ define s⁰ as fun s¹(y) { do (y.x¹ as! Unknown); return 2 };
+//│ set tmp = new O⁰();
+//│ return s¹(tmp)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > get x
 //│ = 2

@@ -55,11 +55,11 @@ class FirstClassFunctionTransformer
     val wrapperParams = params.copy(params = params.params.map(fresh), restParam = params.restParam.map(fresh))(params.toLoc)
     val forwarding = OptionalParams.forwarding(wrapperParams, fixedArity = false)
     val callDef = FunDefn.withFreshSymbol(Some(clsSym), new BlockMemberSymbol("call", Nil, true), forwarding.params :: Nil, N,
-      Return(Call(p, forwarding.args ne_:: Nil)(CallMetadata.defaultMlsFun, N)))(N, annotations = Nil)
+      Return(Call(p, forwarding.args ne_:: Nil)(CallMetadata.defaultMlsFun, rsc = false, N)))(N, annotations = Nil)
     ClsLikeDefn(None, clsSym, defSym, None, syntax.Cls, None, Nil,
       Some(State.globalThisSymbol.asThis.sel(ctx.builtins.Function)),
       callDef :: Nil, Nil, Nil, Assign.discard(
-        Call(State.builtinOpsMap("super").asSimpleRef, Nil ne_:: Nil)(CallMetadata.defaultFun, N),
+        Call(State.builtinOpsMap("super").asSimpleRef, Nil ne_:: Nil)(CallMetadata.defaultFun, rsc = false, N),
         End()), End(), None, None, None, methodKeys = Map.empty)(N, annotations = Nil)
 
   private def getParamList(l: BlockMemberSymbol): Option[LoweredParamList] = funDefns.get(l) match
@@ -84,17 +84,21 @@ class FirstClassFunctionTransformer
         case td @ TermDefinition(k = syntax.Fun) => td.physicalParams.isEmpty
         case _ => false
   
-  private def etaExpandPath(p: Path, params: LoweredParamList)(k: Path => Block): Block =
+  /** Wraps the function `p` refers to into a function object, which is a resource iff `rsc`. */
+  private def etaExpandPath(p: Path, params: LoweredParamList, rsc: Bool)(k: Path => Block): Block =
     val clsDef = generateFCFunctionClass(p, params)
-    val tmp = new TempSymbol(None, initErasedType = S(ErasedType.ValueLike(rsc = S(false), clsDef.isym.asClsOrMod.get)))
+    // * The wrapper captures what `p` does, so it is a resource iff `p` is. Only a lifted resource lambda carries
+    // * `rsc`; every other function value is a non-resource.
+    val tmp = TempSymbol(None, initErasedType = S(ErasedType.ValueLike(rsc = S(rsc), clsDef.isym.asClsOrMod.get)))
     val cls = clsDef.sym.asMemberRef(clsDef.isym)
-    Scoped(Set(clsDef.sym, tmp), Define(clsDef, Assign(tmp, Instantiate(false, cls, Nil :: Nil)(InstantiateMetadata.empty, p.toLoc), k(tmp.asSimpleRef.withLoc(p.toLoc)))))
+    Scoped(Set(clsDef.sym, tmp), Define(clsDef, Assign(tmp, Instantiate(cls, Nil :: Nil)(InstantiateMetadata.empty, mut = false, rsc, p.toLoc), k(tmp.asSimpleRef.withLoc(p.toLoc)))))
   
   override def applyPath(p: Path)(k: Path => Block): Block = p match
     case ref @ Value.MemberRef(l, disamb) => disamb match
       case s: TermSymbol if s.k is syntax.Fun =>
         if isGetter(l) then k(p)
-        else etaExpandPath(ref, getParamList(l).getOrElse(lastWords(s"Cannot get ${l.nme}'s parameter list.")))(k)
+        else etaExpandPath(ref, getParamList(l).getOrElse(lastWords(s"Cannot get ${l.nme}'s parameter list.")),
+          funDefns.get(l).exists(_.rsc))(k)
       case _ => k(p)
     case sel: Select => sel.symbol match
       case Some(s: TermSymbol) if (s.k is syntax.Fun) => etaExpandMethod(sel, s)(k)
@@ -120,7 +124,7 @@ class FirstClassFunctionTransformer
             -> p.toLoc :: Nil,
             source = Diagnostic.Source.Compilation)
         LoweredParamList.plain(Nil)(N)
-      etaExpandPath(p, params)(k)
+      etaExpandPath(p, params, s.irFunDefn.exists(_.rsc))(k)
   
   /** A resolved function member is called directly; any other term member holds a function object. */
   private def resolvedCallee(fun: Path, s: TermSymbol): Path =
@@ -131,7 +135,7 @@ class FirstClassFunctionTransformer
       def call(f: Path) =
         if (f is fun) && (argss is argss2)
         then c
-        else Call(f, argss2.ne_!)(c.metadata, c.toLoc)
+        else Call(f, argss2.ne_!)(c.metadata, c.rsc, c.toLoc)
       fun match
         case ref @ Value.SimpleRef(sym) => sym match
           case _: VarSymbol |  _: TempSymbol => k(call(ref.selSN("call")))

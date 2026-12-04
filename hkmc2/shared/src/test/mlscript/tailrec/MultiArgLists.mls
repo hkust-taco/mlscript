@@ -352,9 +352,9 @@ fun f(a)(b) = f(a)(b)
 //│           erasure = Signature:
 //│             paramLists = Ls of
 //│               Ls of
-//│                 S of Unknown
+//│                 S of Unknown of N
 //│               Ls of
-//│                 S of Unknown
+//│                 S of Unknown of N
 //│             result = Direct of N
 //│         body = Return of Call:
 //│           fun = MemberRef{disamb=term:f$tailrec²}:

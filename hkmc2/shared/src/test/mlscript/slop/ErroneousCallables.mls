@@ -84,7 +84,7 @@ referenceFactory(42)(1)
 :siret
 private val factory = (value: Int32) => (ignored: Int) => value
 factory(input32)(1)
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
 //│ ║  l.+2: 	factory(input32)(1)
 //│ ╙──      	        ^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————

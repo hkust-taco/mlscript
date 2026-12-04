@@ -134,7 +134,7 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
         val fieldType =
           if seen(c) then field.erasedFieldType
           else slotTypeFromFlow(producersOf(c.args.find(_._1 == field).get._2), field.erasedFieldType, seen + c)
-        S(fieldType.getOrElse(ErasedType.Unknown))
+        S(fieldType.getOrElse(ErasedType.Unknown(N)))
       case N => S(c.allocatedType)
     case _: ProdFun => S(ErasedType.Function(S(false)))
     case UnknownProd => N
@@ -146,7 +146,7 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
   private def slotTypeFromFlow(producers: Ls[ProdStrat], declared: Opt[ErasedValueType], seen: Set[Ctor]): Opt[ErasedValueType] =
     val types = producers.map(producedType(_, seen))
     if types.forall(_.isEmpty) then declared
-    else S(ErasedType.Union.mk(types.map(_.orElse(declared).getOrElse(ErasedType.Unknown))))
+    else S(ErasedType.Union.mk(types.map(_.orElse(declared).getOrElse(ErasedType.Unknown(N)))))
 
   // N when the existing slot keeps its declaration, as no fused value reaches it
   private def retypedSlotType(producers: Iterable[ProdStrat], declared: Opt[ErasedValueType]): Opt[ErasedValueType] =
@@ -229,7 +229,7 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
       branchParamTypes(branch) = ctors.head.args.indices.iterator.map: index =>
         val types = ctors.map(ctor => fusedFieldTypes(ctor.concreteId)(index))
         val tpe = if types.forall(_.isEmpty) then N
-          else S(ErasedType.Union.mk(types.map(_.getOrElse(ErasedType.Unknown))))
+          else S(ErasedType.Union.mk(types.map(_.getOrElse(ErasedType.Unknown(N)))))
         check(tpe, ctors.iterator.flatMap(ctor => producersOf(ctor.args(index)._2)))
         tpe
       .toList

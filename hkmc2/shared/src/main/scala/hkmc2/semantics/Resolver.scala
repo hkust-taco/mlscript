@@ -455,6 +455,13 @@ class Resolver(tl: TraceLogger)
       traverseClassLikeDef(defn)
       ictx
     
+    // Case: Type alias definition. Its right-hand side is not traversed as a signature, so the resource modifiers in
+    // it are checked separately.
+    case defn: TypeDef =>
+      defn.rhs.foreach(resourceModifiers.checkAllRscModifiers)
+      defn.subTerms.foreach(traverse(_, expect = NonModule(N)))
+      ictx
+    
     // Case: other definition forms. Just traverse through the sub-terms.
     case t =>
       t.subTerms.foreach(traverse(_, expect = NonModule(N)))
@@ -1040,6 +1047,8 @@ class Resolver(tl: TraceLogger)
           else NonModule(S(msg"Non-module parameter must have a non-module type.")),
       )
   
+  private lazy val resourceModifiers = new ResourceModifierChecker(_.symbol)
+  
   /**
    * Traverse through a term that is expected to be a type. In this
    * process, it reports any non-type terms, checks if the term
@@ -1063,7 +1072,6 @@ class Resolver(tl: TraceLogger)
         break()
       case Term.Ref(_) =>
       case Term.Lit(_) =>
-      case Term.Tup(_) => t.subTerms.foreach(traverse(_, expect = NonModule(N)))
       case Term.Rcd(_, stats) => stats.foreach:
         case field: RcdField => traverseSign(field.rhs, expect = NonModule(N))
         case stat => raise(ErrorReport(msg"Expected a field declaration in record type." -> stat.toLoc :: Nil))
@@ -1082,10 +1090,28 @@ class Resolver(tl: TraceLogger)
         traverseSign(con, expect = expect, inAppPrefix = true)
         targs.foreach(traverseSign(_, expect = Expect.NonModule(S("Type arguments should be non-moduleful types."))))
       
-      // Complex type: Function type, Wildcard type, Composed type,
-      // Negation type, Forall type, 
-      case t: (Term.DynTy | Term.FunTy | Term.WildcardTy | Term.CompType | Term.Neg | Term.Forall | Term.Constrained | Term.Tup) =>
+      // Intersection type, which may not contain resource modifiers yet.
+      case Term.CompType(lhs, rhs, false) =>
+        resourceModifiers.checkRscInIntersection(lhs, rhs)
         t.subTerms.foreach(traverseSign(_, expect = Expect.NonModule(N)))
+      
+      // Function type, whose parameters may not contain resource modifiers yet.
+      case Term.FunTy(lhs, _, _) =>
+        resourceModifiers.checkRscInFunParams(lhs)
+        t.subTerms.foreach(traverseSign(_, expect = Expect.NonModule(N)))
+      
+      // Complex type: Wildcard type, Composed type, Negation type,
+      // Forall type, Tuple type (including a function type's parameter
+      // list, whose resource modifiers are checked here)
+      case t: (Term.DynTy | Term.WildcardTy | Term.CompType | Term.Neg | Term.Forall | Term.Constrained | Term.Tup) =>
+        t.subTerms.foreach(traverseSign(_, expect = Expect.NonModule(N)))
+      
+      // A resource modifier does not affect resolution: traverse its target type, then check the types that the
+      // modifier applies to.
+      case Term.Annotated(Annot.Resource(rsc), target) =>
+        traverseSign(target, expect = expect, inAppPrefix = inAppPrefix)
+        resourceModifiers.checkRscModifier(rsc, target)
+        break()
       
       // t is not a type.
       case _ => 
@@ -1175,6 +1201,8 @@ class Resolver(tl: TraceLogger)
         if expect.module
         then raiseError()
         else Type.NotImplemented // TODO: Support complex types
+      
+      case Term.Annotated(Annot.Resource(_), target) => resolveSign(target, expect = expect)
       
       // Otherwise, resolve the term directly.
       case _ => t.legacyResolvedSym match

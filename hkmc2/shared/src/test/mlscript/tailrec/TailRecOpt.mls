@@ -478,10 +478,10 @@ typedSpread(0, 1, 2, 3, 4)
 //│         set argList = [...tmp1];
 //│         match argList
 //│           Array(2+) =>
-//│             set optionalArg = argList.1;
+//│             set optionalArg = (argList.1 as! Unknown);
 //│             end
 //│           else
-//│             set optionalArg = null;
+//│             set optionalArg = (null as! Unknown);
 //│             end
 //│         set sliceRes = runtime⁰.Tuple⁰.sliceArray⁰(argList, 2, 0);
 //│         set a = (argList.0 as! Int⁰);
