@@ -106,7 +106,7 @@ class InstanceModules with
 let instanceModules = new InstanceModules
 instanceModules.Nested.read()
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let receiver;
+//│ let tmp;
 //│ define InstanceModules⁰ as class InstanceModules¹ {
 //│   val value⁰;
 //│   constructor() {
@@ -121,8 +121,8 @@ instanceModules.Nested.read()
 //│   }
 //│ };
 //│ set instanceModules⁰ = new InstanceModules¹();
-//│ set receiver = instanceModules⁰;
-//│ return receiver.value¹
+//│ set tmp = instanceModules⁰;
+//│ return tmp.value¹
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 107
 //│ instanceModules = InstanceModules { value: 107, Nested: class Nested }

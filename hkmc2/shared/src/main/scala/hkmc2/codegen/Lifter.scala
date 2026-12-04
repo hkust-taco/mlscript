@@ -323,7 +323,8 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
   class BlockRewriter(superClass: Opt[LiftedClass])(using ctx: LifterCtxNew) extends ScopeRewriter:
     // Closure symbols that point to an initialized closure in this scope
     var activeClosures: Set[TempSymbol] = Set.empty
-    // Map from block member symbols to initialized closures
+    // Map from block member symbols to initialized closures. Branches and loop iterations can
+    // initialize the same function-scope closure slot repeatedly.
     val closureMap: MutMap[DefinitionSymbol[?], TempSymbol] = MutMap.empty
     val extraLocals: MutSet[ScopedSymbol] = MutSet.empty
     
@@ -411,7 +412,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
                 val newSym = closureMap.get(d) match
                   case None =>
                     // The closure replaces the reference, so it keeps the reference's representation.
-                    val newSym = TempSymbol(N, initErasedType = r.erasedType, d.nme + "$here")
+                    val newSym = TempSymbol(N, initErasedType = r.erasedType, mut = true, d.nme + "$here")
                     extraLocals.add(newSym)
                     syms.addOne(d -> newSym) // add to `syms`: this closure will be initialized in `applyBlock`
                     closureMap.addOne(d -> newSym) // add to `closureMap`: `newSym` refers to the closure and can be used later
@@ -431,7 +432,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
               case cls: LiftedClass if !cls.isTrivial =>
                 val newSym = closureMap.get(d) match
                   case None =>
-                    val newSym = TempSymbol(N, initErasedType = r.erasedType, d.nme + "$here")
+                    val newSym = TempSymbol(N, initErasedType = r.erasedType, mut = true, d.nme + "$here")
                     extraLocals.add(newSym)
                     syms.addOne(d -> newSym)
                     closureMap.addOne(d -> newSym)

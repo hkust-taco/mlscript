@@ -36,10 +36,11 @@ count(0)(1, 2, 3)
 //│       Array(0) =>
 //│         return n
 //│       Array(1+) =>
-//│         let inlinedVal, tmp1;
+//│         let inlinedVal, tmp1, tmp2;
 //│         do runtime⁰.Tuple⁰.get⁰(rest1, 0);
-//│         set tmp1 = -⁰(rest1.length⁰, 0);
-//│         set inlinedVal = rest1.slice⁰(1, tmp1);
+//│         set tmp1 = rest1.length⁰;
+//│         set tmp2 = -⁰(tmp1, 0);
+//│         set inlinedVal = rest1.slice⁰(1, tmp2);
 //│         set more = (inlinedVal as! Array⁰);
 //│         set tmp = +⁰(n, 1);
 //│         set n = tmp;
@@ -121,10 +122,11 @@ pattern Lower = "a"..="z"
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input: ?): ? {
-//│     let stringHead: Str⁰, stringTail: Str⁰, nonEmpty: Bool⁰, isGreaterThanLower: Bool⁰, isLessThanUpper: Bool⁰, tmp2: Array⁰;
+//│     let stringHead: Str⁰, stringTail: Str⁰, nonEmpty: Bool⁰, isGreaterThanLower: Bool⁰, isLessThanUpper: Bool⁰, tmp2: ?, tmp3: Array⁰;
 //│     match input
 //│       Str⁰ =>
-//│         set nonEmpty = <⁰(0, input.length﹖);
+//│         set tmp2 = input.length﹖;
+//│         set nonEmpty = <⁰(0, tmp2);
 //│         match nonEmpty
 //│           true =>
 //│             set stringHead = (runtime⁰.StrOps⁰.get¹((input as! Str⁰), 0) as!! Str⁰);
@@ -135,8 +137,8 @@ pattern Lower = "a"..="z"
 //│                 set isLessThanUpper = <=⁰(stringHead, "z");
 //│                 match isLessThanUpper
 //│                   true =>
-//│                     set tmp2 = [stringHead, stringTail];
-//│                     return new runtime⁰.MatchSuccess⁰(tmp2, null)
+//│                     set tmp3 = [stringHead, stringTail];
+//│                     return new runtime⁰.MatchSuccess⁰(tmp3, null)
 //│                   else
 //│                     return new runtime⁰.MatchFailure⁰(null)
 //│                 end

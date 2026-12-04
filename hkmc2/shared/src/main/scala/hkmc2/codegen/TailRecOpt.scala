@@ -287,7 +287,7 @@ class TailRecOpt(checkAnnotations: Bool)(using Config, State, TL, Raise, Ctx):
     val paramList = plist.params
     val restParam = plist.restParam
     
-    val tupleSym = TempSymbol(N, initErasedType = S(ErasedType.Array), "argList")
+    val tupleSym = TempSymbol(N, initErasedType = S(ErasedType.Array), mut = false, "argList")
   
     val tupleRes = Tuple(false, args)(N)
     
@@ -298,7 +298,7 @@ class TailRecOpt(checkAnnotations: Bool)(using Config, State, TL, Raise, Ctx):
     // representations, as `OptionalParams.bindFromTuple` does for the optional ones.
     val mainArgs = paramList.zipWithIndex.map: (param, index) =>
       if param.flags.opt then
-        val slot = TempSymbol(N, initErasedType = param.sym.erasedType, "optionalArg")
+        val slot = TempSymbol(N, initErasedType = param.sym.erasedType, mut = false, "optionalArg")
         prefix = prefix.scopedVars(Set(slot)).chain(rest =>
           OptionalParams.bindFromTuple(tupleSym.asSimpleRef, index, slot, S(index + 1), rest))
         slot.asSimpleRef
@@ -308,7 +308,7 @@ class TailRecOpt(checkAnnotations: Bool)(using Config, State, TL, Raise, Ctx):
     // If the rest param exists, append a slice
     val (initialBlk: (Block => Block), pathList: List[Path]) =
       if restParam.isDefined then
-        val sliceResSym = TempSymbol(N, initErasedType = S(ErasedType.Array), "sliceRes")
+        val sliceResSym = TempSymbol(N, initErasedType = S(ErasedType.Array), mut = false, "sliceRes")
         // runtime.Tuple.sliceArray(tupleSym, paramList.length, 0)
         val sliceRes = Call(
           State.runtimeSymbol.asSimpleRef.sel(State.tupleSymbol).sel(State.tupleSliceArraySymbol),
@@ -490,7 +490,7 @@ class TailRecOpt(checkAnnotations: Bool)(using Config, State, TL, Raise, Ctx):
             case _ => super.applyBlock(b)
         collector.applyBlock(f.body)
         deferred.map: t =>
-          f.dSym -> DeferredCast(TempSymbol(N, S(ErasedType.Bool), s"${f.dSym.nme}$$deferred"), t)
+          f.dSym -> DeferredCast(TempSymbol(N, S(ErasedType.Bool), mut = true, s"${f.dSym.nme}$$deferred"), t)
 
     val loopSym = LabelSymbol(N, "loopLabel")
     
@@ -569,7 +569,7 @@ class TailRecOpt(checkAnnotations: Bool)(using Config, State, TL, Raise, Ctx):
             // Instead, we coerce the exit value to the dispatcher's declared return type (which is the LUB over all
             // members' returns and thus a supertype of all deferred targets), and then emit a cast to the target type
             // so that an invalid cast is trapped at runtime.
-            val slot = TempSymbol(N, initErasedType = dSym.declaredResultType, "exitResult")
+            val slot = TempSymbol(N, initErasedType = dSym.declaredResultType, mut = true, "exitResult")
             val ref = slot.asSimpleRef
             Scoped(Set(slot),
               Assign(slot, coerceToDeclaredReturn(res2, dSym),
@@ -620,7 +620,7 @@ class TailRecOpt(checkAnnotations: Bool)(using Config, State, TL, Raise, Ctx):
               // We should thus assign the params to temporary symbols
               // if they are needed for a subsequent assignment.
               var assignedSyms: Map[VarSymbol, Lazy[TempSymbol]] = paramSyms.map: sym =>
-                  sym -> Lazy(TempSymbol(N, initErasedType = sym.erasedType, sym.nme + "_tmp")) // Use `Lazy` to avoid generating useless symbols
+                  sym -> Lazy(TempSymbol(N, initErasedType = sym.erasedType, mut = false, sym.nme + "_tmp")) // Use `Lazy` to avoid generating useless symbols
                 .toMap
               var requiredTmps: Set[(VarSymbol, TempSymbol)] = Set.empty
               
@@ -722,7 +722,7 @@ class TailRecOpt(checkAnnotations: Bool)(using Config, State, TL, Raise, Ctx):
                 case CallArgsResult.Success(res) => res.map:
                   case r: Path => r
                   case r: Result =>
-                    val newSym = TempSymbol(N, initErasedType = r.erasedType)
+                    val newSym = TempSymbol(N, initErasedType = r.erasedType, mut = false)
                     pre = pre.assignScoped(newSym, r)
                     newSym.asPath
                 case CallArgsResult.ForceSpread =>

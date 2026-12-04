@@ -20,13 +20,15 @@ fun counted() =
 let iterator = counted()
 iterator.next()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Unknown;
 //│ @generator
 //│ define counted⁰ as fun counted¹(): generator Int⁰ {
 //│   do yield⁰(0);
 //│   return 1
 //│ };
 //│ set iterator⁰ = counted¹();
-//│ return iterator⁰.next⁰()
+//│ set tmp = iterator⁰;
+//│ return tmp.next⁰()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = {value: 0, done: false}
 //│ iterator =  {}

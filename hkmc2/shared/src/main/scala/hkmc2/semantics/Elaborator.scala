@@ -783,12 +783,12 @@ object Elaborator:
     @deprecated("Use the `NoSymbol` singleton instead.")
     val noSymbol = NoSymbol
     val runtimeSymbol = VarSymbol(Ident("runtime"), erasedType = N, mut = false)
-    val definitionMetadataSymbol = TempSymbol(N, initErasedType = N, "definitionMetadata")
-    val prettyPrintSymbol = TempSymbol(N, initErasedType = N, "prettyPrint")
+    val definitionMetadataSymbol = TempSymbol(N, initErasedType = N, mut = false, "definitionMetadata")
+    val prettyPrintSymbol = TempSymbol(N, initErasedType = N, mut = false, "prettyPrint")
     val termSymbol = VarSymbol(Ident("Term"), erasedType = N, mut = false)
     val blockSymbol = VarSymbol(Ident("Block"), erasedType = N, mut = false)
     val optionSymbol = VarSymbol(Ident("option"), erasedType = N, mut = false)
-    val wasmSymbol = TempSymbol(N, initErasedType = N, "wasm")
+    val wasmSymbol = TempSymbol(N, initErasedType = N, mut = false, "wasm")
     lazy val nonLocalRetHandlerTrm =
       val id = new Ident("NonLocalReturn")
       val sym = ClassSymbol(DummyTypeDef(syntax.Cls), id)
@@ -1194,9 +1194,9 @@ extends Importer:
       patternBranch(() => syntheticLocalRef(scrut), tree.branches, identity)
     ifLike(tree.kw.kw, form, split, tree.toLoc)
   
-  protected def mkSplitLet(binding: LocalVarSymbol, term: Term): Head.Let =
+  protected def mkSplitLet(binding: LocalVarSymbol, term: Term, matchOnly: Bool): Head.Let =
     if newResolution then pipeTerm(term, binding)
-    Head.Let(binding, term)
+    Head.Let(binding, term)(matchOnly)
   
   protected def mkMatch(scrutinee: Term, pattern: Pattern, consequent: SimpleSplit)(using SrcScope) =
     log(dbg"mkMatch: scrutinee = ${scrutinee.showDbg}, pattern = ${pattern.showDbg}, consequent = ${consequent.showDbg}")
@@ -1213,7 +1213,7 @@ extends Importer:
     val affirmative = Else(Term.Lit(BoolLit(true)))(N)
     val negative = Else(Term.Lit(BoolLit(false)))(N)
     val (scrutinee, pattern) :: matches = disaggregate(tree)
-    subterm(scrutinee).reference: scrutinee =>
+    subterm(scrutinee).reference(matchOnly = true): scrutinee =>
       lazy val innerSplit: Ctxl[SimpleSplit] = expandMatches(matches)(affirmative)
       pattern match
         case Block(Nil) =>
@@ -1278,11 +1278,11 @@ extends Importer:
     // Interleaved-`let` bindings like `{ x is A then 0; let x = 1; ... }`.
     case LetLike(Keywrd(`let`), ident: Ident, S(rhsTree), N) =>
       val symbol = VarSymbol(ident, mut = true)
-      val head = mkSplitLet(symbol, term(rhsTree, Trm))
+      val head = mkSplitLet(symbol, term(rhsTree, Trm), matchOnly = false)
       ((ctx + (ident.name -> symbol)), head ~: End)
     // Interleaved-`do` statements like `{ x is A then 0; do log(1); ... }`.
     case PrefixApp(Keywrd(`do`), rhsTree) =>
-      (ctx, mkSplitLet(TempSymbol(N, initErasedType = N, "unused"), term(rhsTree, Trm)) ~: End)
+      (ctx, mkSplitLet(TempSymbol(N, initErasedType = N, mut = false, "unused"), term(rhsTree, Trm), matchOnly = false) ~: End)
     // Although the `else`-clause marks the end of the split, we cannot
     // stop and still have to elaborate the remaining trees.
     case PrefixApp(kwTree @ Keywrd(`else`), elseTree) =>
@@ -1301,13 +1301,13 @@ extends Importer:
     // As `matches` is reversed, we should process it from the left.
     val split = matches.foldLeft(consequent(using innerCtx)):
       case (innerSplit, (scrutinee, pattern)) =>
-        scrutinee.reference: scrutineeRef =>
+        scrutinee.reference(matchOnly = true): scrutineeRef =>
           mkMatch(scrutineeRef(), pattern, innerSplit) ~: End
     split
   
   private def termBranch(t: Tree, mk: Tree => Tree): Ctxl[(Ctx, SimpleSplit)] = branch.appOrElse(t):
     case block: Block => (ctx, termSplit(block.desugStmts, mk))
-    case lhs is rhs => (ctx, term(mk(lhs), Trm).reference(patternBranch(_, rhs, identity)))
+    case lhs is rhs => (ctx, term(mk(lhs), Trm).reference(matchOnly = true)(patternBranch(_, rhs, identity)))
     // Several matches followed by `and`, `do`, or `then`.
     case matchesTree ~> consequent =>
       val (coda, patternTree) :: matches = disaggregate(matchesTree)
@@ -1317,7 +1317,7 @@ extends Importer:
           case R((kw, tree)) => Else(term(tree, Trm))(S(kw))
       val split = coda match
         case Under() => innerSplit
-        case coda => term(mk(coda), Trm).reference: scrutinee =>
+        case coda => term(mk(coda), Trm).reference(matchOnly = true): scrutinee =>
           val pattern = this.pattern(patternTree)
           val innerCtx = ctx ++ pattern.variables.allocate
           mkMatch(scrutinee(), pattern, innerSplit(using innerCtx)) ~: End
@@ -1327,11 +1327,11 @@ extends Importer:
     // * so that, eg, the RHS of `|>` delimits underscore lambdas (see `underscoreDelimitingSides`).
     case OpApp(lhs, ident: Ident, rhs :: Nil) =>
       val lhsTerm = if underscoreDelimitingSides(ident)._1 then delimitedTerm(lhs, Trm, alwaysLambda = false) else term(lhs, Trm)
-      val split = lhsTerm.reference: lhs =>
+      val split = lhsTerm.reference(matchOnly = false): lhs =>
         termSplit(rhs :: Nil, ((rhs: Tree) => OpApp(Tree.Trm(lhs()), ident, rhs :: Nil)) andThen mk)
       (ctx, split)
     case OpSplit(lhs, rhss) =>
-      val split = term(mk(lhs), Trm).reference: lhs =>
+      val split = term(mk(lhs), Trm).reference(matchOnly = false): lhs =>
         val (_, splits) = rhss.foldLeft((ctx, Ls[SimpleSplit]())):
           case ((curCtx, splits), t) =>
             operatorBranch(lhs, t)(using curCtx).mapSecond(_ :: splits)
@@ -1376,19 +1376,18 @@ extends Importer:
       Else(Term.Error().withLocOf(t))(N).withLocOf(t) // To inspect the source of errors.
   
   extension (term: Term)
-    private inline def reference(continuation: Reference => SimpleSplit): SimpleSplit =
-      term match
-        // Local bindings already name the scrutinee; other legacy references can
-        // expand during resolution and must be evaluated once before sharing.
-        case Term.Ref(symbol: LocalVarSymbol) => continuation(() => symbol.ref().withLocOf(term))
-        // Captured local references still name a local binding. Other references,
-        // including `this`, need one for the simple split's scrutinee cache.
-        case _ => term.withoutCaptures match
-          case Term.SimpleRef(_: LocalVarSymbol) => continuation(() => term)
-          // Member references can invoke getters; evaluate those only once.
-          case _ =>
-            val symbol = TempSymbol(N, initErasedType = N, "scrut")
-            mkSplitLet(symbol, term) ~: continuation(() => syntheticLocalRef(symbol))
+    private inline def reference(matchOnly: Bool)(continuation: Reference => SimpleSplit): SimpleSplit =
+      // All patterns of this occurrence test the value at entry to the split, even when
+      // a guard or an interleaved statement assigns the original variable before a test.
+      term.withoutCaptures.localReference match
+        case S(sym) if !sym.mut => term match
+          // Each legacy occurrence has its own resolution state. New references retain the
+          // original term so that pattern resolution sees any enclosing captures.
+          case _: Term.Ref => continuation(() => sym.ref().withLocOf(term))
+          case _ => continuation(() => term)
+        case _ =>
+          val symbol = TempSymbol(N, initErasedType = N, mut = false, "scrut")
+          mkSplitLet(symbol, term, matchOnly) ~: continuation(() => syntheticLocalRef(symbol))
   
   private type TT = (Tree, Tree)
   
@@ -1489,7 +1488,7 @@ extends Importer:
         case Term.WildcardTy(input, _) => input.foreach(registerSignature)
         case _ => ()
     val key = field.key.orElse(symbolKey(field.field, required = false))
-    field.copy()(field.mut, key)
+    field.copy()(field.mut, key, field.declaresVariable)
 
   /** Elaborate explicit input and output bounds on a type argument or mutable record field. */
   private def wildcardType(tree: Tree)(using Ctx, UnderCtx): Opt[Term.WildcardTy] = tree.deparenthesized match
@@ -1830,7 +1829,7 @@ extends Importer:
         error
       else
         val lt = subterm(lhs)
-        val sym = TempSymbol(S(lt), initErasedType = N, "old")
+        val sym = TempSymbol(S(lt), initErasedType = N, mut = false, "old")
         Blk(
           LetDecl(sym, Nil)(tree.toLoc) :: defineVar(sym, lt)(tree.toLoc) :: Nil, Term.Try(Blk(
             assignment(lt, subterm(rhs)) :: Nil,
@@ -2274,10 +2273,10 @@ extends Importer:
         subterm(body)
     case PrefixApp(kw @ Keywrd(Keyword.`do`), InfixApp(labelId: Ident, Keywrd(Keyword.`:`), body)) =>
       val labelSym = new LabelSymbol(N, labelId.name)
-      val resultSym = new TempSymbol(N, initErasedType = N, s"${labelId.name}$$result")
-      val nonLocalHandlerSym = TempSymbol(N, initErasedType = N, s"nonLocalHandler$$${labelId.name}")
-      val nonLocalBreakMethodMarker = TempSymbol(N, initErasedType = N, s"nonLocalBreakMethod$$${labelId.name}")
-      val nonLocalContinueMethodMarker = TempSymbol(N, initErasedType = N, s"nonLocalContinueMethod$$${labelId.name}")
+      val resultSym = new TempSymbol(N, initErasedType = N, mut = false, s"${labelId.name}$$result")
+      val nonLocalHandlerSym = TempSymbol(N, initErasedType = N, mut = false, s"nonLocalHandler$$${labelId.name}")
+      val nonLocalBreakMethodMarker = TempSymbol(N, initErasedType = N, mut = false, s"nonLocalBreakMethod$$${labelId.name}")
+      val nonLocalContinueMethodMarker = TempSymbol(N, initErasedType = N, mut = false, s"nonLocalContinueMethod$$${labelId.name}")
       val bodyTerm = ctx.withLabel(
         labelSym, resultSym, nonLocalHandlerSym, nonLocalBreakMethodMarker, nonLocalContinueMethodMarker).givenIn:
         subterm(body)
@@ -2896,7 +2895,7 @@ extends Importer:
             val sym = new VarSymbol(id, mut = true)
             newCtx += id.name -> sym
             recordFieldScope(RcdField.source(Term.Lit(StrLit(id.name)).withLocOf(id), Ctx.RefElem(sym)(N).ref(S(id)),
-                fieldMut, mutableRecord))
+                fieldMut, mutableRecord, declaresVariable = true))
               :: defineVar(sym, rhs_t)(Loc(rlhs, rhs))
               :: LetDecl(sym, annotations)(id.toLoc)
               :: acc
@@ -2905,16 +2904,17 @@ extends Importer:
             val field = Term.Lit(lit).withLocOf(lit)
             recordFieldScope(if fieldInterpretation == Tpe
               then RcdField.signature(field, rhs_t, fieldParams, fieldMut, mutableRecord, N)
-              else RcdField.source(field, rhs_t, fieldMut, mutableRecord)
+              else RcdField.source(field, rhs_t, fieldMut, mutableRecord, declaresVariable = false)
             ) :: acc
           case Bra(Round, inner) =>
             reportUnusedAnnotations
             val key = term(inner, Trm)
             recordFieldScope(if fieldInterpretation == Tpe then RcdField.signature(key, rhs_t, fieldParams, fieldMut, mutableRecord, N)
-              else RcdField.source(key, rhs_t, fieldMut, mutableRecord)) :: acc
+              else RcdField.source(key, rhs_t, fieldMut, mutableRecord, declaresVariable = false)) :: acc
           case _ =>
             raise(ErrorReport(msg"Unexpected record key shape." -> rlhs.toLoc :: Nil))
-            recordFieldScope(RcdField.source(Term.Error().withLocOf(rlhs), rhs_t, fieldMut, mutableRecord)) :: acc
+            recordFieldScope(RcdField.source(Term.Error().withLocOf(rlhs), rhs_t, fieldMut, mutableRecord,
+              declaresVariable = false)) :: acc
         newCtx.givenIn:
           go(sts, Nil, newAcc)(N)
       case (hd @ LetLike(kw @ Keywrd(`let`), Apps(id: Ident, tups), rhso, N)) :: sts
@@ -3093,7 +3093,7 @@ extends Importer:
                   // * that function. A `return` in a lambda nested in the body reaches the function through the
                   // * handler that the body then installs.
                   def functionBody(isGenerator: Bool, isAsync: Bool)(elaborate: Ctxl[Term])(using Ctx): Term =
-                    val nonLocalRetHandler = TempSymbol(N, initErasedType = N, s"nonLocalRetHandler$$${id.name}")
+                    val nonLocalRetHandler = TempSymbol(N, initErasedType = N, mut = false, s"nonLocalRetHandler$$${id.name}")
                     ctx.nest(OuterCtx.Function(nonLocalRetHandler, S(tsym))(isGenerator, isAsync)).givenIn:
                       val b = elaborate
                       if nonLocalRetHandler.directRefs.isEmpty then b else

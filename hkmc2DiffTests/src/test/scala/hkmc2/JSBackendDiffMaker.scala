@@ -54,6 +54,10 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
     protected def phaseEnabled(config: Config.Debug): Bool = config.optimizations
     protected def forceTrace(scope: Opt[Str]): Bool = debugOptimizations.isSet
   
+  // The top-level local variables of the blocks processed so far, which every block can assign
+  // (see `Erasure.isStableLocal`).
+  protected var replTopLevelLocals: Set[LocalVarSymbol] = Set.empty
+  
   val replTL = commandLogger(showRepl)
   
   lazy val host =
@@ -111,9 +115,10 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
       loweringState.initRuntimeSymbolsFromFile(runtimeSourceFile, prelude)(
         using summon[TL], summon[Raise], cctx)
     
+    replTopLevelLocals ++= blk.stats.iterator.collect { case LetDecl(sym: LocalVarSymbol, _) => sym }
     if noCodeGen.isUnset then
       given Elaborator.Ctx = curCtx
-      given codegen.Erasure = codegen.Erasure(blk, summon[Raise])
+      given codegen.Erasure = codegen.Erasure(blk, summon[Raise], sharedLocals = replTopLevelLocals)
       lazy val blockPrinter =
         given ShowCfg = ShowCfg(
           showErasedTypes = showIRErasedTypes.isSet,
@@ -218,7 +223,7 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
       val importedSymbols: Set[ScopedSymbol] = pgrm.imports.iterator.map(_._1).toSet
       val exportedScoped = symbolsToPreserve -- importedSymbols
       
-      val resSym = new TempSymbol(N, initErasedType = N, "block$res")
+      val resSym = new TempSymbol(N, initErasedType = N, mut = false, "block$res")
       
       val resNme = nestedScp.allocateName(resSym)
       

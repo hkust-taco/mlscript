@@ -22,8 +22,8 @@ fun classify(x) = if
 [classify(Box(0)), classify(Box(1)), classify(Box(2)), classify(0)]
 //│ = ["zero", "one", "other", "unboxed"]
 
-// Tuple positions and record fields are also shared between references to
-// the same scrutinee, including in a consequent after a successful match.
+// Each tuple or record pattern observes its own positions or fields, including
+// in a consequent after a successful match on the same receiver.
 :ucs normalized
 fun tuple(x) = if
   x is [0, y] and x is [0, 1] then y
@@ -31,16 +31,30 @@ fun tuple(x) = if
   else -1
 //│ Normalized:
 //│ >  ‹if|while›
+//│ >    let-split σ =
+//│ >      x is []=2 and
+//│ >        let tmp:element0$ = runtime⁰.Tuple‹module:Tuple⁰›.get‹term:Tuple⁰/get⁰›(x⁰, 0)
+//│ >        let tmp:element1$ = runtime⁰.Tuple‹module:Tuple⁰›.get‹term:Tuple⁰/get⁰›(x⁰, 1)
+//│ >        tmp:element0$ is 0 and
+//│ >          let z = tmp:element1$⁰
+//│ >          else builtin:+⁰(z⁰, 10)
+//│ >        else builtin:-⁰(1)
+//│ >      else builtin:-⁰(1)
 //│ >    x is []=2 and
 //│ >      let tmp:element0$ = runtime⁰.Tuple‹module:Tuple⁰›.get‹term:Tuple⁰/get⁰›(x⁰, 0)
 //│ >      let tmp:element1$ = runtime⁰.Tuple‹module:Tuple⁰›.get‹term:Tuple⁰/get⁰›(x⁰, 1)
 //│ >      tmp:element0$ is 0 and
-//│ >        let y = tmp:element1$⁰
-//│ >        tmp:element1$ is 1 then y⁰
-//│ >        let z = tmp:element1$⁰
-//│ >        else builtin:+⁰(z⁰, 10)
-//│ >      else builtin:-⁰(1)
-//│ >    else builtin:-⁰(1)
+//│ >        let y = tmp:element1$¹
+//│ >        x is []=2 and
+//│ >          let tmp:element0$ = runtime⁰.Tuple‹module:Tuple⁰›.get‹term:Tuple⁰/get⁰›(x⁰, 0)
+//│ >          let tmp:element1$ = runtime⁰.Tuple‹module:Tuple⁰›.get‹term:Tuple⁰/get⁰›(x⁰, 1)
+//│ >          tmp:element0$ is 0 and
+//│ >            tmp:element1$ is 1 then y⁰
+//│ >            $σ
+//│ >          $σ
+//│ >        $σ
+//│ >      $σ
+//│ >    $σ
 
 :expect [1, 12, -1]
 [tuple([0, 1]), tuple([0, 2]), tuple([1, 2])]
@@ -53,11 +67,15 @@ fun record(x) = if
   else "other"
 //│ Normalized:
 //│ >  ‹if|while›
+//│ >    let-split σ =
+//│ >      x is { value: tmp:field_value$ } and
+//│ >        tmp:field_value$ is 1 then "one"
+//│ >        else "other"
+//│ >      else "other"
 //│ >    x is { value: tmp:field_value$ } and
 //│ >      tmp:field_value$ is 0 then "zero"
-//│ >      tmp:field_value$ is 1 then "one"
-//│ >      else "other"
-//│ >    else "other"
+//│ >      $σ
+//│ >    $σ
 
 :expect ["zero", "one", "other"]
 [record({value: 0}), record({value: 1}), record({value: 2})]

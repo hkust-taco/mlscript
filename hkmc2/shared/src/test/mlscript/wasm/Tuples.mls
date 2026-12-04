@@ -57,6 +57,7 @@ c.[3]
 //│   (type $entry (func (result (ref null any))))
 //│   (global $c (export "c") (mut (ref null any)) (ref.null any))
 //│   (func $entry (export "entry") (type $entry) (result (ref null any))
+//│     (local $tmp (ref null any))
 //│     (local $tuple (ref null any))
 //│     (global.set $c
 //│       (array.new_fixed $TupleArray 4
@@ -68,11 +69,13 @@ c.[3]
 //│           (i32.const 30))
 //│         (ref.i31
 //│           (i32.const 40))))
+//│     (local.set $tmp
+//│       (global.get $c))
 //│     (return
 //│       (if (result (ref null any))
 //│         (ref.test (ref null $TupleArrayMut)
 //│           (local.tee $tuple
-//│             (global.get $c)))
+//│             (local.get $tmp)))
 //│         (then
 //│           (array.get $TupleArrayMut
 //│             (ref.cast (ref $TupleArrayMut)

@@ -5651,7 +5651,7 @@ class NewResolver:
           val record = defining.state.namedTupleRecords.getOrElseUpdate(tuple, {
             val record: Rcd = Rcd(false, fields.map((key, value) =>
               // Like the record they are packed into at run time, named tuple fields are immutable.
-              val field = RcdField.source(key, value, mut = false, mutableRecord = false)(using rctx.owner)
+              val field = RcdField.source(key, value, mut = false, mutableRecord = false, declaresVariable = false)(using rctx.owner)
               lexicalBinders(tuple).foreach(binders => rctx.state.lexicalTypeBinders(field.tsym) = binders)
               rctx.state.discoveredFields.add(field.tsym)
               field))

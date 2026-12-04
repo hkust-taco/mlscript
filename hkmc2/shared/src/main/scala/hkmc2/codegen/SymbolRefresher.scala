@@ -143,7 +143,7 @@ object SymbolRefresher:
     ns
   
   def copyTempSymbol(s: TempSymbol, erasedType: Opt[ErasedValueType])(using State): TempSymbol =
-    new TempSymbol(s.trm, erasedType, s.nme)
+    new TempSymbol(s.trm, erasedType, mut = s.mut, s.nme)
   
   def copyTermSymbol(s: TermSymbol, owner: Opt[InnerSymbol], erasure: Opt[ErasedValueType | ErasedCallableSignature])(using State): TermSymbol =
     val ns = new TermSymbol(s.k, owner, s.id, erasure)

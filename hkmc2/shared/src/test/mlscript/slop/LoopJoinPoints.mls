@@ -1,0 +1,145 @@
+:.
+
+// The alternatives of a split can share the code of the alternatives that follow them through a join point.
+// In a loop, an iteration that matches no alternative leaves the loop from every part of the split.
+
+
+// A record alternative shares the alternatives that follow it.
+fun total(list) =
+  let cur = list
+  let acc = 0
+  while cur is
+    {head: h, tail: t} then
+      set acc += h
+      set cur = t
+    {skip: t} then
+      set cur = t
+  acc
+
+:expect 3
+total({head: 1, tail: {skip: {head: 2, tail: null}}})
+//│ = 3
+
+// A small alternative is also copied where the guard of the record alternative fails. An iteration that
+// reaches the end of this copy has tested the alternative, and leaves the loop without testing it again.
+// The getter counts the tests.
+class Probe(val weight: Int, val next, mut val reads: Int) with
+  fun stop =
+    set this.reads += 1
+    false
+
+:sir
+fun probing(start) =
+  let cur = start
+  let acc = 0
+  while cur is
+    {next: n, weight: w} and w > 0 then
+      set acc += w
+      set cur = n
+    {stop: true} then set cur = null
+  acc
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define probing⁰ as fun probing¹(start) {
+//│   let cur, acc;
+//│   set cur = start;
+//│   set acc = 0;
+//│   loop lbl:
+//│     let scrut, n, w, scrut1, field_stop$, field_weight$, field_next$, tmp, tmp1;
+//│     set scrut = cur;
+//│     block σ$x:
+//│       block σ:
+//│         match scrut
+//│           Object⁰ =>
+//│             match scrut
+//│               { next } =>
+//│                 set field_next$ = scrut.next﹖;
+//│                 match scrut
+//│                   { weight } =>
+//│                     set field_weight$ = scrut.weight﹖;
+//│                     set w = field_weight$;
+//│                     set n = field_next$;
+//│                     set scrut1 = >⁰(w, 0);
+//│                     match scrut1
+//│                       true =>
+//│                         set tmp = acc;
+//│                         set tmp1 = +⁰(tmp, w);
+//│                         set acc = tmp1;
+//│                         set cur = n;
+//│                         continue lbl
+//│                       else
+//│                         match scrut
+//│                           Object⁰ =>
+//│                             match scrut
+//│                               { stop } =>
+//│                                 set field_stop$ = scrut.stop﹖;
+//│                                 match field_stop$
+//│                                   true =>
+//│                                     set cur = null;
+//│                                     continue lbl
+//│                                   else
+//│                                     break σ$x
+//│                                 end
+//│                               else
+//│                                 break σ$x
+//│                             end
+//│                           else
+//│                             break σ$x
+//│                         end
+//│                     end
+//│                   else
+//│                     break σ
+//│                 end
+//│               else
+//│                 break σ
+//│             end
+//│           else
+//│             break σ
+//│         end
+//│       match scrut
+//│         Object⁰ =>
+//│           match scrut
+//│             { stop } =>
+//│               set field_stop$ = scrut.stop﹖;
+//│               match field_stop$
+//│                 true =>
+//│                   set cur = null;
+//│                   continue lbl
+//│                 else
+//│                   end
+//│               end
+//│             else
+//│               end
+//│           end
+//│         else
+//│           end
+//│       end
+//│     end
+//│   return acc
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [1, 1]
+let last = new mut Probe(-1, null, 0)
+[probing(new mut Probe(1, last, 0)), last.reads]
+//│ = [1, 1]
+//│ last = Probe(-1, null, 1)
+
+
+// Alternatives of any kind share a fallback that is large enough.
+:patMatConsequentSharingThreshold 1
+fun countdown(start) =
+  let x = start
+  let steps = 0
+  while x > 0 and x ===
+    1 and steps < 10 and steps >= 0 do
+      set steps += 1
+      set x = 0
+    2 and steps < 10 do
+      set steps += 1
+      set x = 1
+  [x, steps]
+
+:expect [[0, 2], [3, 0], [0, 0]]
+[countdown(2), countdown(3), countdown(0)]
+//│ = [[0, 2], [3, 0], [0, 0]]

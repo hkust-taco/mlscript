@@ -8,7 +8,7 @@ handle h = Object with
   fun perform(x)(k) =
     k(x)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let h, tmp, handleBlock$, Handler$h$;
+//│ let h, tmp, handleBlock$, Handler$h$, tmp1;
 //│ do runtime⁰.resetEffects﹖();
 //│ define Handler$h$ as class Handler$h$⁰ extends globalThis⁰.Object⁰ {
 //│   method perform⁰ = fun perform¹(x) {
@@ -19,14 +19,15 @@ handle h = Object with
 //│ define handleBlock$ as fun handleBlock$⁰() {
 //│   return ()
 //│ };
-//│ set tmp = runtime⁰.enterHandleBlock﹖(h, handleBlock$⁰);
+//│ set tmp1 = runtime⁰.enterHandleBlock﹖(h, handleBlock$⁰);
 //│ match runtime⁰.curEffect﹖
 //│   null =>
-//│     return tmp
+//│     end
 //│   else
-//│     set tmp = runtime⁰.topLevelEffect﹖(false);
-//│     return tmp
-//│ end
+//│     set tmp1 = runtime⁰.topLevelEffect﹖(false);
+//│     end
+//│ set tmp = tmp1;
+//│ return tmp
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // Tail-resumptive
@@ -38,7 +39,7 @@ handle h = Object with
       1 then k(1)
       2 then k(3)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let h, tmp, handleBlock$, Handler$h$;
+//│ let h, tmp, handleBlock$, Handler$h$, tmp1;
 //│ do runtime⁰.resetEffects﹖();
 //│ define Handler$h$ as class Handler$h$¹ extends globalThis⁰.Object⁰ {
 //│   method perform² = fun perform³(x) {
@@ -68,14 +69,15 @@ handle h = Object with
 //│ define handleBlock$ as fun handleBlock$¹() {
 //│   return ()
 //│ };
-//│ set tmp = runtime⁰.enterHandleBlock﹖(h, handleBlock$¹);
+//│ set tmp1 = runtime⁰.enterHandleBlock﹖(h, handleBlock$¹);
 //│ match runtime⁰.curEffect﹖
 //│   null =>
-//│     return tmp
+//│     end
 //│   else
-//│     set tmp = runtime⁰.topLevelEffect﹖(false);
-//│     return tmp
-//│ end
+//│     set tmp1 = runtime⁰.topLevelEffect﹖(false);
+//│     end
+//│ set tmp = tmp1;
+//│ return tmp
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // Tail-resumptive
@@ -85,7 +87,7 @@ handle h = Object with
     fun f = x + x
     k(f)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let h, tmp, handleBlock$, Handler$h$;
+//│ let h, handleBlock$, Handler$h$, tmp;
 //│ do runtime⁰.resetEffects﹖();
 //│ define Handler$h$ as class Handler$h$² extends globalThis⁰.Object⁰ {
 //│   method perform⁴ = fun perform⁵(x) {
@@ -108,7 +110,7 @@ handle h = Object with
 //│             set pc = 1;
 //│             end
 //│           else
-//│             do runtime⁰.unwind﹖(Handler$h$².this.perform⁵, 1, "TailResumptiveHandlers.mls:86:7", null, Handler$h$².this, 1, 1, x, 0);
+//│             do runtime⁰.unwind﹖(Handler$h$².this.perform⁵, 1, "TailResumptiveHandlers.mls:88:7", null, Handler$h$².this, 1, 1, x, 0);
 //│             return undefined
 //│         end
 //│     match pc

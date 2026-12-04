@@ -117,7 +117,11 @@ object SimpleSplit:
     // Elaboration binds scrutinee expressions first: this reference must name
     // a LocalVarSymbol, allowing its sub-scrutinees to be shared by binding.
     case Match(scrutinee: Term.Ref | Term.SimpleRef, pattern: Pattern, consequent: SimpleSplit)
-    case Let(binding: LocalVarSymbol, term: Term)
+    /** A binding evaluated on entry to its tail. When `matchOnly` holds, every reference to the
+      * binding is the scrutinee of a match head. Expansion can then substitute a stable local
+      * through its scrutinee table without rewriting any ordinary term.
+      */
+    case Let(binding: LocalVarSymbol, term: Term)(val matchOnly: Bool)
     
     def show(using Scope, ShowCfg, Raise, IfLikeForm): Document = this match
       case Match(scrutinee, pattern, consequent) =>

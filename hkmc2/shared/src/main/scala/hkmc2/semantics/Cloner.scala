@@ -98,7 +98,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       copy
     })
     case s: TempSymbol => temporaries.getOrElseUpdate(s, {
-      val copy = new TempSymbol(s.trm, s.erasedType.map(valueType), s.nme)
+      val copy = new TempSymbol(s.trm, s.erasedType.map(valueType), s.mut, s.nme)
       copy.shapes.copyFrom(s.shapes)
       copy
     })
@@ -229,7 +229,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       LetDecl(copy, annotations.map(annotation))(source.toLoc)
     // A record property's identity is not a lexical binding. Its value may bind
     // locals, but selecting this property must still use the resolved field key.
-    case f @ RcdField(field, rhs, sym) => located(f, RcdField(term(field), term(rhs), sym)(f.mut, f.key))
+    case f @ RcdField(field, rhs, sym) => located(f, RcdField(term(field), term(rhs), sym)(f.mut, f.key, f.declaresVariable))
     case s @ RcdSpread(rcd) => located(s, RcdSpread(term(rcd)))
     case DefineVar(sym, rhs) =>
       val copy: LocalSymbol | TermSymbol = sym match
@@ -448,7 +448,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       case Cons(head @ Head.Let(binding, value), tail) =>
         val scope = nested
         scope.bindLocal(binding)
-        Cons(located(head, Head.Let(scope.mapLocal(binding), term(value))), scope.simpleSplit(tail))
+        Cons(located(head, Head.Let(scope.mapLocal(binding), term(value))(head.matchOnly)), scope.simpleSplit(tail))
       case Cons(head @ Head.Match(value, pat, consequent), tail) =>
         val scope = nested
         scope.bindPattern(pat)

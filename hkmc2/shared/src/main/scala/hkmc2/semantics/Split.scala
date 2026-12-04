@@ -73,7 +73,9 @@ enum Split extends AutoLocated with ProductWithTail:
     case Split.Let(_, term, tail) => term.size + tail.size + 1
     case Split.Else(term) => term.size
     case Split.End => 0
-    case Split.LetSplit(_, tail) => tail.size
+    // Inlining a join declaration copies its body. Counting only the tail can make
+    // a growing chain of joins look small enough to duplicate at every other branch.
+    case Split.LetSplit(sym, tail) => sym.body.size + tail.size + 1
     case Split.UseSplit(_) => 0
   
   final override def children: Vector[Located] = this match
@@ -179,23 +181,33 @@ object Split:
   /** Desugar a `SimpleSplit` into a `Split`. */
   def from(rootSplit: SS)(using codegen.Erasure)(using tl: TL)(using Ctx, Raise, State, Config): Split =
     val compiler = new SplitCompiler()
-    // Separate references to the same local binding must reuse its sub-scrutinees,
-    // so normalization can merge repeated tests and field extractions.
+    // Each key names one evaluated value. Its patterns share stable field extractions, including
+    // those reached through separate reads of a local proven stable throughout the unit.
     val scrutCache = MutMap.empty[LocalVarSymbol, Scrut]
+    def scrutinee(sym: LocalVarSymbol): Scrut = scrutCache.getOrElseUpdate(sym, SymbolScrut(sym))
     def go(split: SS): Split = split match
       case SS.Cons(branch, tail) => branch match
         case SS.Head.Match(ref, pattern, consequent) =>
           val symbol = ref.sym match
-            case symbol: LocalVarSymbol => symbol
+            case sym: LocalVarSymbol =>
+              softAssert(summon[codegen.Erasure].isStableLocal(sym), "A match must bind a mutable scrutinee before testing it")
+              sym
             case _ => lastWords("A simple split scrutinee must refer to a local binding")
           lazy val alternative = go(tail)
           val makeConsequent: MakeConsequent = (output, bindings) =>
             bindings.iterator.foldLeft(go(consequent)):
               case (innerSplit, (symbol, mkTerm)) => Let(symbol, mkTerm(), innerSplit)
           compiler.makeMatchSplit
-            (scrutCache.getOrElseUpdate(symbol, SymbolScrut(symbol)), pattern, false)
+            (scrutinee(symbol), pattern, false)
             (makeConsequent, alternative)
-        case SS.Head.Let(binding, term) => Let(binding, term, go(tail))
+        case head @ SS.Head.Let(binding, term) =>
+          // Only match heads consult scrutCache. An operator split may also use its bound
+          // prefix as a value in an ordinary term, which needs the runtime binding.
+          term.withoutCaptures.expanded.localReference match
+            case S(sym) if head.matchOnly && summon[codegen.Erasure].isStableLocal(sym) =>
+              scrutCache(binding) = scrutinee(sym)
+              go(tail)
+            case _ => Let(binding, term, go(tail))
       case SS.Else(default) => Else(default)
       case SS.End => End
     go(rootSplit)

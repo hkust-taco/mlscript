@@ -3,8 +3,7 @@
 // Elements and arguments must be evaluated from left to right, including reads of a mutable variable
 // that a later element assigns.
 
-// FIXME: the calls are evaluated into temporaries first, and `n` is only read when building the array.
-:fixme
+// Capture each read of `n` between the calls that update it.
 :expect [1, 1, 2, 2]
 fun inArray() =
   let n = 0
@@ -13,11 +12,9 @@ fun inArray() =
     n
   [bump(), n, bump(), n]
 inArray()
-//│ ═══[RUNTIME ERROR] Expected: '[1, 1, 2, 2]', got: '[1, 2, 2, 2]'
-//│ = [1, 2, 2, 2]
+//│ = [1, 1, 2, 2]
 
-// FIXME: a read that precedes the call is affected too.
-:fixme
+// The first element captures the value before the call.
 :expect [0, 1]
 fun readFirst() =
   let n = 0
@@ -26,11 +23,9 @@ fun readFirst() =
     n
   [n, bump()]
 readFirst()
-//│ ═══[RUNTIME ERROR] Expected: '[0, 1]', got: '[1, 1]'
-//│ = [1, 1]
+//│ = [0, 1]
 
-// FIXME: the same happens to call arguments.
-:fixme
+// Call arguments preserve the same order.
 :expect [1, 1, 2]
 fun inCall() =
   let n = 0
@@ -40,8 +35,7 @@ fun inCall() =
   fun triple(a, b, c) = [a, b, c]
   triple(bump(), n, bump())
 inCall()
-//│ ═══[RUNTIME ERROR] Expected: '[1, 1, 2]', got: '[1, 2, 2]'
-//│ = [1, 2, 2]
+//│ = [1, 1, 2]
 
 // Record literals bind their fields in order.
 :expect {a: 1, b: 1, c: 2}
@@ -53,3 +47,63 @@ fun inRecord() =
   {a: bump(), b: n, c: bump()}
 inRecord()
 //│ = {a: 1, b: 1, c: 2}
+
+// A field written with a string or a computed key takes the value of its expression where the field is written.
+:expect {a: 0, b: 1, c: 1}
+fun keyedFields(key) =
+  let n = 0
+  fun bump() =
+    set n = n + 1
+    n
+  let record =
+    "a": n
+    "b": bump()
+    (key): n
+  record
+keyedFields("c")
+//│ = {a: 0, b: 1, c: 1}
+
+// A field written with an identifier declares a variable of the record's block, which the statements that
+// follow can assign. The other fields keep the values that they read from such variables.
+:expect {total: 3, before: 1, after: 2}
+fun declaredFields() =
+  total: 1
+  let step = 1
+  "before": step
+  set step = 2
+  set total = total + step
+  after: step
+declaredFields()
+//│ = {total: 3, before: 1, after: 2}
+
+
+// Coercing the first argument to its declared type precedes the call in the second argument.
+:sir
+:expect 42
+let counter = 0
+fun bumpNow() = set counter += 1
+fun chooseInt(n: Int, ignored) = n
+fun checkedFirst(value: Any) = chooseInt(value, bumpNow())
+checkedFirst(42)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define bumpNow⁰ as fun bumpNow¹() {
+//│   let tmp, tmp1;
+//│   set tmp = counter⁰;
+//│   set tmp1 = +⁰(tmp, 1);
+//│   set counter⁰ = tmp1;
+//│   return ()
+//│ };
+//│ define chooseInt⁰ as fun chooseInt¹(n, ignored) {
+//│   return n
+//│ };
+//│ define checkedFirst⁰ as fun checkedFirst¹(value) {
+//│   let arg, tmp;
+//│   set arg = (value as! Int⁰);
+//│   set tmp = bumpNow¹();
+//│   return chooseInt¹(arg, tmp)
+//│ };
+//│ set counter⁰ = 0;
+//│ return checkedFirst¹(42)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
+//│ counter = 1

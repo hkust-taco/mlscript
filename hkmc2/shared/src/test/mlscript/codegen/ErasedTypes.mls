@@ -291,9 +291,10 @@ fun counter(x: Int) =
 //│   }
 //│ };
 //│ define bump as fun bump⁰(scope0$cap: Capture$scope0¹, x: Int⁰): () {
-//│   let tmp: Int⁰;
-//│   set tmp = +⁰(scope0$cap.n$0¹, x);
-//│   set scope0$cap.n$0¹ = tmp;
+//│   let tmp: Int⁰, tmp1: Int⁰;
+//│   set tmp = scope0$cap.n$0¹;
+//│   set tmp1 = +⁰(tmp, x);
+//│   set scope0$cap.n$0¹ = tmp1;
 //│   return ()
 //│ };
 //│ define counter⁰ as fun counter¹(x: Int⁰): Int⁰ {
@@ -325,9 +326,10 @@ resetCounter(41)
 //│   }
 //│ };
 //│ define reset as fun reset⁰(scope0$cap: Capture$scope0³): () {
-//│   let tmp: Int⁰;
-//│   set tmp = +⁰(scope0$cap.x$0¹, 1);
-//│   set scope0$cap.x$0¹ = tmp;
+//│   let tmp: Int⁰, tmp1: Int⁰;
+//│   set tmp = scope0$cap.x$0¹;
+//│   set tmp1 = +⁰(tmp, 1);
+//│   set scope0$cap.x$0¹ = tmp1;
 //│   return ()
 //│ };
 //│ define resetCounter⁰ as fun resetCounter¹(x: Int⁰): Int⁰ {
@@ -895,7 +897,9 @@ fun useMember: Int = M.memberGetter
 fun callMember: Int = M.memberGetter{as Function}()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define callMember⁰ as fun callMember¹(): Int⁰ {
-//│   return ((M².memberGetter¹ as! Function⁰)() as! Int⁰)
+//│   let tmp: Function⁰;
+//│   set tmp = (M².memberGetter¹ as! Function⁰);
+//│   return (tmp() as! Int⁰)
 //│ };
 //│ end
 
@@ -1000,9 +1004,10 @@ declare fun addFn: ((Int, Int) -> Int)
 fun useAddFn() = useInt(addFn(1, 2))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define useAddFn⁰ as fun useAddFn¹(): Int⁰ {
-//│   let tmp: ?;
-//│   set tmp = globalThis⁰.addFn⁰(1, 2);
-//│   return useInt¹((tmp as! Int⁰))
+//│   let tmp: Function⁰, tmp1: ?;
+//│   set tmp = globalThis⁰.addFn⁰;
+//│   set tmp1 = tmp(1, 2);
+//│   return useInt¹((tmp1 as! Int⁰))
 //│ };
 //│ end
 
@@ -1121,11 +1126,21 @@ declare module Ext with
 // Selecting the member yields the function value the signature describes.
 fun useExt() = useFn(Ext.member)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define useExt⁰ as fun useExt¹(): Unknown { return useFn¹(globalThis⁰.Ext⁰.member⁰) }; end
+//│ define useExt⁰ as fun useExt¹(): Unknown {
+//│   let tmp: Function⁰;
+//│   set tmp = globalThis⁰.Ext⁰.member⁰;
+//│   return useFn¹(tmp)
+//│ };
+//│ end
 
 fun usePlain() = useFn(Plain.f)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define usePlain⁰ as fun usePlain¹(): Unknown { return useFn¹(Plain².f⁷) }; end
+//│ define usePlain⁰ as fun usePlain¹(): Unknown {
+//│   let tmp: Function⁰;
+//│   set tmp = Plain².f⁷;
+//│   return useFn¹(tmp)
+//│ };
+//│ end
 
 
 // *Applying* the selected member is a call on that function value, and since `Function` does not store its
@@ -1133,18 +1148,20 @@ fun usePlain() = useFn(Plain.f)
 fun applyExt() = useInt(Ext.member(1))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define applyExt⁰ as fun applyExt¹(): Int⁰ {
-//│   let tmp: ?;
-//│   set tmp = globalThis⁰.Ext⁰.member⁰(1);
-//│   return useInt¹((tmp as! Int⁰))
+//│   let tmp: Function⁰, tmp1: ?;
+//│   set tmp = globalThis⁰.Ext⁰.member⁰;
+//│   set tmp1 = tmp(1);
+//│   return useInt¹((tmp1 as! Int⁰))
 //│ };
 //│ end
 
 fun applyPlain() = useInt(Plain.f(1))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define applyPlain⁰ as fun applyPlain¹(): Int⁰ {
-//│   let tmp: ?;
-//│   set tmp = Plain².f⁷(1);
-//│   return useInt¹((tmp as! Int⁰))
+//│   let tmp: Function⁰, tmp1: ?;
+//│   set tmp = Plain².f⁷;
+//│   set tmp1 = tmp(1);
+//│   return useInt¹((tmp1 as! Int⁰))
 //│ };
 //│ end
 

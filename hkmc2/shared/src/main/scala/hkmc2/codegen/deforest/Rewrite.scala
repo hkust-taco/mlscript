@@ -415,7 +415,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
           // the solver types every argument of a fused constructor
           assert(ctorInfo.args.sizeCompare(types) == 0, s"${ctorInfo.args.size} arguments for the types $types")
           ctorInfo.args.lazyZip(types).map: (arg, tpe) =>
-            new TempSymbol(N, initErasedType = tpe, s"${clsNme}_${arg._1.fieldName}")
+            new TempSymbol(N, initErasedType = tpe, mut = false, s"${clsNme}_${arg._1.fieldName}")
         end mkCtorFieldSyms
         
         def fillFieldSyms(fieldSyms: Ls[TempSymbol], after: Block): Block =
@@ -467,7 +467,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
                 case (a, S(slot)) => intoRetypedSlot(a.value, slot):
                   case value: Path => k2(Arg(N, value) -> N)
                   case value =>
-                    val tmp = TempSymbol(N, value.erasedType, "arg")
+                    val tmp = TempSymbol(N, value.erasedType, mut = false, "arg")
                     Scoped(Set.single(tmp), Assign(tmp, value, k2(Arg(N, tmp.asPath) -> N)))
                 case _ => k2(arg)
               )(_)): argss4 =>
@@ -490,7 +490,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
         assert(args.isEmpty)
         val (branchFunBms, branchFunTSym) = branchFunSyms(ctorWhichBranch(ctor.uid.concreteId))
         mkCall(branchFunBms.asMemberRef(branchFunTSym), Nil): callBranchFun =>
-          val lambdaSym = new TempSymbol(N, initErasedType = callBranchFun.erasedType, "deforest$lam")
+          val lambdaSym = new TempSymbol(N, initErasedType = callBranchFun.erasedType, mut = false, "deforest$lam")
           Scoped(
             Set.single(lambdaSym),
             Assign(

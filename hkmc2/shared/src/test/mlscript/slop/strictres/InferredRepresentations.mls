@@ -277,17 +277,19 @@ deeper(Config(0))
 //│ let tmp: Config⁰;
 //│ @private
 //│ define deeper⁰ as fun deeper¹(c: Config⁰): Array⁰ {
-//│   let inner: Unknown, old: Unknown, tmp1: Unknown;
+//│   let inner: Unknown, old: Unknown, tmp1: Unknown, tmp2: Unknown, tmp3: Unknown;
 //│   set old = c.depth⁰;
 //│   try
 //│     set c.depth⁰ = "deep";
-//│     set tmp1 = c.depth⁰;
+//│     set tmp2 = c.depth⁰;
+//│     set tmp1 = tmp2;
 //│     end
 //│   finally
 //│     set c.depth⁰ = old;
 //│     end;
 //│     set inner = tmp1;
-//│   return [inner, c.depth⁰]
+//│   set tmp3 = c.depth⁰;
+//│   return [inner, tmp3]
 //│ };
 //│ @private
 //│ define Config¹ as class Config⁰ {
@@ -336,6 +338,7 @@ callback(1)
 let dynamic = globalThis.eval("(f => f('str'))")
 dynamic(callback)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Unknown;
 //│ @private
 //│ define callback⁰ as fun callback¹(x: Int⁰): Str⁰ {
 //│   match x
@@ -347,7 +350,8 @@ dynamic(callback)
 //│ };
 //│ do callback¹(1);
 //│ set dynamic⁰ = globalThis⁰.eval﹖("(f => f('str'))");
-//│ return dynamic⁰(callback¹)
+//│ set tmp = dynamic⁰;
+//│ return tmp(callback¹)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = "other"
 //│ dynamic = fun

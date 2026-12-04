@@ -70,7 +70,7 @@ private[text] final class WasmScope(using State, Elaborator.Ctx):
     bindings.getOrElseUpdate((sym, wrap), {
       val hint = wasmName(sym, wrap)
       val ascii = hint.flatMap(c => if c <= 127 then c.toString else f"_u${c.toInt}%04x")
-      scope.allocateName(TempSymbol(N, initErasedType = N, ascii))
+      scope.allocateName(TempSymbol(N, initErasedType = N, mut = false, ascii))
     })
 
 /** Trait indicating a WAT representation is available. */

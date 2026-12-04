@@ -192,13 +192,14 @@ PrivateBox.make(42).value
 let increment = => _ + 1
 increment(41)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let increment;
+//│ let tmp: Function⁰, increment;
 //│ @private
 //│ define increment as fun increment⁰(_0: Unknown): Unknown {
 //│   return +⁰(_0, 1)
 //│ };
 //│ set increment¹ = increment⁰;
-//│ return increment¹(41)
+//│ set tmp = increment¹;
+//│ return tmp(41)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
 //│ increment = fun increment
