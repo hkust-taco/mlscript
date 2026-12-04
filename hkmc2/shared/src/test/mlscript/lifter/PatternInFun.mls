@@ -2,13 +2,16 @@
 :.
 
 
-// TODO: Improve warning messages
-:w
+// Definition lifting keeps the object of a pattern where it is defined and rejects the patterns
+// defined in a function.
+:e // TODO: allow?
 fun foo() =
   pattern P = Int
   x => x is P
-//│ ═══[WARNING] Cannot yet lift class `P` as it is used as a first-class class.
-//│ ═══[WARNING] Cannot yet lift class `P` as it is used as a first-class class.
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `P`.
+//│ ║  l.+2: 	  pattern P = Int
+//│ ║        	          ^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
 
 
 module ScratchPrelude with ...

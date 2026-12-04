@@ -74,7 +74,9 @@ assert arr is MultiSet(1, rest), rest
 
 :e
 assert arr is MultiSet as res, res
-//│ ═══[COMPILATION ERROR] Expected two pattern arguments, but found only zero pattern arguments.
+//│ ╔══[COMPILATION ERROR] Expected two pattern arguments, but found only zero pattern arguments.
+//│ ║  l.+1: 	assert arr is MultiSet as res, res
+//│ ╙──      	              ^^^^^^^^
 //│ ═══[RUNTIME ERROR] Error: Assertion failed (RecursiveTransformations.mls:77)
 
 

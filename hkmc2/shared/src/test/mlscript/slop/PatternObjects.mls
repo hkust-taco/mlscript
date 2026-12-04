@@ -1,0 +1,494 @@
+:.
+:js
+:noInline
+
+import "../../mlscript-compile/Runtime.mls"
+
+// The values that stand for patterns where a match passes a pattern as an argument are pattern objects:
+// instances of the `Pattern` class of the runtime, whose `unapply` method matches a value and whose
+// `unapplyStringPrefix` method matches a prefix of a string.
+
+
+// The object of a pattern definition without pattern parameters is a pattern object: its class extends
+// `Pattern`, and its generated methods implement those of the interface.
+:sir
+:checkIR
+pattern Zero = 0
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define Zero⁰ as pattern Zero¹ extends runtime⁰.Pattern⁰ {
+//│   method unapply⁰ = fun unapply¹(input) {
+//│     match input
+//│       0 =>
+//│         return new runtime⁰.MatchSuccess⁰(input, null)
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
+//│     return new runtime⁰.MatchFailure⁰(null)
+//│   }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect true
+Zero is Runtime.Pattern
+//│ = true
+
+// The methods of the interface are members of the object.
+
+Zero.unapply(0)
+//│ = MatchSuccess(0, null)
+
+Zero.unapply(1)
+//│ = MatchFailure(null)
+
+Zero.unapply(0) is Runtime.MatchSuccess
+//│ = true
+
+pattern Digit = "0" ..= "9"
+
+Digit.unapplyStringPrefix("42")
+//│ = MatchSuccess(["4", "2"], null)
+
+Digit.unapplyStringPrefix("x")
+//│ = MatchFailure(null)
+
+// The method `apply` of the interface returns the output of a successful match.
+
+pattern Halved = ((Int as x) where x % 2 == 0) => x / 2
+
+Halved.apply(8)
+//│ = 4
+
+:re
+Halved.apply(7)
+//│ ═══[RUNTIME ERROR] Error: match error
+
+
+// A pattern parameter holds a pattern object. A match against it calls the method of the interface.
+:sir
+:checkIR
+pattern Twice(pattern P) = [P, P]
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define Twice⁰ as pattern Twice¹ {
+//│   method unapply² = fun unapply⁴(P, input) {
+//│     let element1$, element0$, matchSuccess_P, output, bindings, matchSuccess_P1, output1, bindings1;
+//│     match input
+//│       Array(2) =>
+//│         set element0$ = runtime⁰.Tuple⁰.get⁰(input, 0);
+//│         set element1$ = runtime⁰.Tuple⁰.get⁰(input, 1);
+//│         set matchSuccess_P = P.unapply³(element0$);
+//│         match matchSuccess_P
+//│           MatchSuccess⁰ =>
+//│             set output = matchSuccess_P.output⁰;
+//│             set bindings = matchSuccess_P.bindings⁰;
+//│             set matchSuccess_P1 = P.unapply³(element1$);
+//│             match matchSuccess_P1
+//│               MatchSuccess⁰ =>
+//│                 set output1 = matchSuccess_P1.output⁰;
+//│                 set bindings1 = matchSuccess_P1.bindings⁰;
+//│                 return new runtime⁰.MatchSuccess⁰(input, null)
+//│               else
+//│                 return new runtime⁰.MatchFailure⁰(null)
+//│             end
+//│           else
+//│             return new runtime⁰.MatchFailure⁰(null)
+//│         end
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method unapplyStringPrefix² = fun unapplyStringPrefix³(P, input) {
+//│     return new runtime⁰.MatchFailure⁰(null)
+//│   }
+//│   method apply⁰ = fun apply¹(P, input) {
+//│     let output, patternArgument0$, unapplyResult, output1, bindings;
+//│     set patternArgument0$ = P;
+//│     set unapplyResult = Twice¹.unapply⁴(patternArgument0$, input);
+//│     match unapplyResult
+//│       MatchSuccess⁰ =>
+//│         set output1 = unapplyResult.output⁰;
+//│         set bindings = unapplyResult.bindings⁰;
+//│         set output = output1;
+//│         return output
+//│       else
+//│         throw new globalThis⁰.Error⁰("match error")
+//│     end
+//│   }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// A reference to a pattern definition without pattern parameters is passed as it is.
+:sir
+:checkIR
+:expect [true, false]
+fun zeros(xs) = xs is Twice(Zero)
+[zeros([0, 0]), zeros([0, 1])]
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp, tmp1, tmp2, tmp3;
+//│ define zeros⁰ as fun zeros¹(xs) {
+//│   let patternArgument0$, unapplyResult, output, bindings;
+//│   set patternArgument0$ = Zero¹;
+//│   set unapplyResult = Twice¹.unapply⁴(patternArgument0$, xs);
+//│   match unapplyResult
+//│     MatchSuccess⁰ =>
+//│       set output = unapplyResult.output⁰;
+//│       set bindings = unapplyResult.bindings⁰;
+//│       return true
+//│     else
+//│       return false
+//│   end
+//│ };
+//│ set tmp = [0, 0];
+//│ set tmp1 = zeros¹(tmp);
+//│ set tmp2 = [0, 1];
+//│ set tmp3 = zeros¹(tmp2);
+//│ return [tmp1, tmp3]
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [true, false]
+
+// For a pattern argument that is no such reference, the compiler builds a pattern object from two functions.
+:sir
+:checkIR
+:expect [true, true, false]
+fun bits(xs) = xs is Twice(0 | 1)
+[bits([0, 1]), bits([1, 1]), bits([1, 2])]
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp, tmp1, tmp2, tmp3, tmp4, tmp5;
+//│ define bits⁰ as fun bits¹(xs) {
+//│   let patternArgument0$, unapplyResult, output, bindings, lambda, lambda1;
+//│   define lambda as fun lambda⁰(input) {
+//│     match input
+//│       0 =>
+//│         return new runtime⁰.MatchSuccess⁰(input, null)
+//│       1 =>
+//│         return new runtime⁰.MatchSuccess⁰(input, null)
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   };
+//│   define lambda1 as fun lambda¹(input) {
+//│     match input
+//│       Str⁰ =>
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   };
+//│   set patternArgument0$ = new runtime⁰.FunctionPattern⁰(lambda⁰, lambda¹);
+//│   set unapplyResult = Twice¹.unapply⁴(patternArgument0$, xs);
+//│   match unapplyResult
+//│     MatchSuccess⁰ =>
+//│       set output = unapplyResult.output⁰;
+//│       set bindings = unapplyResult.bindings⁰;
+//│       return true
+//│     else
+//│       return false
+//│   end
+//│ };
+//│ set tmp = [0, 1];
+//│ set tmp1 = bits¹(tmp);
+//│ set tmp2 = [1, 1];
+//│ set tmp3 = bits¹(tmp2);
+//│ set tmp4 = [1, 2];
+//│ set tmp5 = bits¹(tmp4);
+//│ return [tmp1, tmp3, tmp5]
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [true, true, false]
+
+// The object of a pattern definition with pattern parameters is no pattern object: its methods take the
+// pattern objects of these parameters first.
+:expect false
+Twice is Runtime.Pattern
+//│ = false
+
+// The methods that match against such a pattern are not members that source code can select.
+:e // TODO: allow?
+Twice.unapply(Zero, [0, 0])
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Twice.unapply(Zero, [0, 0])
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Pattern 'Twice' does not contain member 'unapply'
+//│ ║  l.XX: 	pattern Twice(pattern P) = [P, P]
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Such a pattern needs its pattern arguments wherever it is used.
+:e
+fun nested(xs) = xs is Twice(Twice)
+//│ ╔══[COMPILATION ERROR] Expected one pattern argument, but found only zero pattern arguments.
+//│ ║  l.+1: 	fun nested(xs) = xs is Twice(Twice)
+//│ ╙──      	                             ^^^^^
+
+:expect [true, false]
+fun nestedZeros(xs) = xs is Twice(Twice(Zero))
+[nestedZeros([[0, 0], [0, 0]]), nestedZeros([[0, 0], [0, 1]])]
+//│ = [true, false]
+
+// A pattern parameter holds a pattern object, so a reference to it is passed as it is too.
+:sir
+:checkIR
+pattern Pair'(pattern Q) = Twice(Q)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define Pair'⁰ as pattern Pair'¹ {
+//│   method unapply⁵ = fun unapply⁶(Q, input) {
+//│     let patternArgument0$, unapplyResult, output, bindings;
+//│     set patternArgument0$ = Q;
+//│     set unapplyResult = Twice¹.unapply⁴(patternArgument0$, input);
+//│     match unapplyResult
+//│       MatchSuccess⁰ =>
+//│         set output = unapplyResult.output⁰;
+//│         set bindings = unapplyResult.bindings⁰;
+//│         return new runtime⁰.MatchSuccess⁰(output, null)
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method unapplyStringPrefix⁴ = fun unapplyStringPrefix⁵(Q, input) {
+//│     let output, remaining, patternArgument0$, unapplyResult, outputPair, bindings, tmp;
+//│     match input
+//│       Str⁰ =>
+//│         set patternArgument0$ = Q;
+//│         set unapplyResult = Twice¹.unapplyStringPrefix³(patternArgument0$, input);
+//│         match unapplyResult
+//│           MatchSuccess⁰ =>
+//│             set outputPair = unapplyResult.output⁰;
+//│             set bindings = unapplyResult.bindings⁰;
+//│             set output = runtime⁰.Tuple⁰.get⁰(outputPair, 0);
+//│             set remaining = runtime⁰.Tuple⁰.get⁰(outputPair, 1);
+//│             set tmp = [output, remaining];
+//│             return new runtime⁰.MatchSuccess⁰(tmp, null)
+//│           else
+//│             return new runtime⁰.MatchFailure⁰(null)
+//│         end
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method apply² = fun apply³(Q, input) {
+//│     let output, patternArgument0$, unapplyResult, output1, bindings;
+//│     set patternArgument0$ = Q;
+//│     set unapplyResult = Pair'¹.unapply⁶(patternArgument0$, input);
+//│     match unapplyResult
+//│       MatchSuccess⁰ =>
+//│         set output1 = unapplyResult.output⁰;
+//│         set bindings = unapplyResult.bindings⁰;
+//│         set output = output1;
+//│         return output
+//│       else
+//│         throw new globalThis⁰.Error⁰("match error")
+//│     end
+//│   }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [true, false]
+fun pairs(xs) = xs is Pair'(Zero)
+[pairs([0, 0]), pairs([1, 0])]
+//│ = [true, false]
+
+// A prefix of a string is matched through the `unapplyStringPrefix` method of the interface.
+:sir
+:checkIR
+pattern Doubled(pattern R) = R ~ R
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define Doubled⁰ as pattern Doubled¹ {
+//│   method unapply⁷ = fun unapply⁸(R, input) {
+//│     let matchSuccess_R, outputPair, bindings, output, remaining, matchSuccess_R1, output1, bindings1, concatenatedOutput;
+//│     match input
+//│       Str⁰ =>
+//│         set matchSuccess_R = R.unapplyStringPrefix⁶(input);
+//│         match matchSuccess_R
+//│           MatchSuccess⁰ =>
+//│             set outputPair = matchSuccess_R.output⁰;
+//│             set bindings = matchSuccess_R.bindings⁰;
+//│             match outputPair
+//│               Array(2) =>
+//│                 set output = runtime⁰.Tuple⁰.get⁰(outputPair, 0);
+//│                 set remaining = runtime⁰.Tuple⁰.get⁰(outputPair, 1);
+//│                 set matchSuccess_R1 = R.unapply³(remaining);
+//│                 match matchSuccess_R1
+//│                   MatchSuccess⁰ =>
+//│                     set output1 = matchSuccess_R1.output⁰;
+//│                     set bindings1 = matchSuccess_R1.bindings⁰;
+//│                     set concatenatedOutput = +⁰(output, output1);
+//│                     return new runtime⁰.MatchSuccess⁰(concatenatedOutput, null)
+//│                   else
+//│                     return new runtime⁰.MatchFailure⁰(null)
+//│                 end
+//│               else
+//│                 return new runtime⁰.MatchFailure⁰(null)
+//│             end
+//│           else
+//│             return new runtime⁰.MatchFailure⁰(null)
+//│         end
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method unapplyStringPrefix⁷ = fun unapplyStringPrefix⁸(R, input) {
+//│     let matchSuccess_R, outputPair, bindings, output, remaining, matchSuccess_R1, outputPair1, bindings1, output1, remaining1, combinedOutput, tmp;
+//│     match input
+//│       Str⁰ =>
+//│         set matchSuccess_R = R.unapplyStringPrefix⁶(input);
+//│         match matchSuccess_R
+//│           MatchSuccess⁰ =>
+//│             set outputPair = matchSuccess_R.output⁰;
+//│             set bindings = matchSuccess_R.bindings⁰;
+//│             match outputPair
+//│               Array(2) =>
+//│                 set output = runtime⁰.Tuple⁰.get⁰(outputPair, 0);
+//│                 set remaining = runtime⁰.Tuple⁰.get⁰(outputPair, 1);
+//│                 match remaining
+//│                   Str⁰ =>
+//│                     set matchSuccess_R1 = R.unapplyStringPrefix⁶(remaining);
+//│                     match matchSuccess_R1
+//│                       MatchSuccess⁰ =>
+//│                         set outputPair1 = matchSuccess_R1.output⁰;
+//│                         set bindings1 = matchSuccess_R1.bindings⁰;
+//│                         match outputPair1
+//│                           Array(2) =>
+//│                             set output1 = runtime⁰.Tuple⁰.get⁰(outputPair1, 0);
+//│                             set remaining1 = runtime⁰.Tuple⁰.get⁰(outputPair1, 1);
+//│                             set combinedOutput = +⁰(output, output1);
+//│                             set tmp = [combinedOutput, remaining1];
+//│                             return new runtime⁰.MatchSuccess⁰(tmp, null)
+//│                           else
+//│                             return new runtime⁰.MatchFailure⁰(null)
+//│                         end
+//│                       else
+//│                         return new runtime⁰.MatchFailure⁰(null)
+//│                     end
+//│                   else
+//│                     return new runtime⁰.MatchFailure⁰(null)
+//│                 end
+//│               else
+//│                 return new runtime⁰.MatchFailure⁰(null)
+//│             end
+//│           else
+//│             return new runtime⁰.MatchFailure⁰(null)
+//│         end
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method apply⁴ = fun apply⁵(R, input) {
+//│     let output, patternArgument0$, unapplyResult, output1, bindings;
+//│     set patternArgument0$ = R;
+//│     set unapplyResult = Doubled¹.unapply⁸(patternArgument0$, input);
+//│     match unapplyResult
+//│       MatchSuccess⁰ =>
+//│         set output1 = unapplyResult.output⁰;
+//│         set bindings = unapplyResult.bindings⁰;
+//│         set output = output1;
+//│         return output
+//│       else
+//│         throw new globalThis⁰.Error⁰("match error")
+//│     end
+//│   }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [true, false]
+fun doubled(s) = s is Doubled("ab")
+[doubled("abab"), doubled("abba")]
+//│ = [true, false]
+
+:expect [true, false]
+fun doubledDigits(s) = s is Doubled(Digit)
+[doubledDigits("42"), doubledDigits("4")]
+//│ = [true, false]
+
+
+// A pattern object is a value like any other: it has the type of the interface.
+:expect [true, false]
+fun matches(p: Runtime.Pattern[Int, Int], x: Int) = p.unapply(x) is Runtime.MatchSuccess
+[matches(Zero, 0), matches(Zero, 1)]
+//│ = [true, false]
+
+fun applied(p: Runtime.Pattern[Int, Int], x: Int) = p.apply(x)
+[applied(Zero, 0), applied(Halved, 8)]
+//│ = [0, 4]
+
+let patterns = [Zero, Halved]
+patterns.map(p => p.unapply(0) is Runtime.MatchSuccess)
+//│ = [true, true]
+//│ patterns = [pattern Zero, pattern Halved]
+
+// A class or an object that extends `Pattern` defines pattern objects. They are accepted where the
+// method `apply` of a pattern takes the pattern object of a pattern parameter.
+
+class Below(limit: Int) extends Runtime.Pattern[Int, Int] with
+  fun unapply(input: Any): Runtime.MatchResult[Int] =
+    if input is Int and input < limit then Runtime.MatchSuccess(input, null) else Runtime.MatchFailure(null)
+  fun unapplyStringPrefix(input: Any): Runtime.MatchResult[Any] = Runtime.MatchFailure(null)
+
+pattern Nullable(pattern T) = null | T
+
+let below5 = new Below(5)
+[below5.apply(3), Nullable.apply(below5, 3), Nullable.apply(below5, null)]
+//│ = [3, 3, null]
+//│ below5 = Below(_)
+
+:re
+Nullable.apply(below5, 7)
+//│ ═══[RUNTIME ERROR] Error: match error
+
+:re
+below5.apply(7)
+//│ ═══[RUNTIME ERROR] Error: match error
+
+object Anything extends Runtime.Pattern[Any, Any] with
+  fun unapply(input: Any): Runtime.MatchResult[Any] = Runtime.MatchSuccess(input, null)
+  fun unapplyStringPrefix(input: Any): Runtime.MatchResult[Any] = Runtime.MatchFailure(null)
+
+:expect [1, null]
+[Nullable.apply(Anything, 1), Nullable.apply(Anything, null)]
+//│ = [1, null]
+
+// In pattern syntax, the name of an object is the pattern that matches that object, whatever its class.
+:expect [false, true]
+fun anything(x) = x is Nullable(Anything)
+[anything(1), anything(Anything)]
+//│ = [false, true]
+
+
+// The function-to-class conversion supports the pattern arguments that name a pattern object.
+
+:ftc
+:expect [true, false]
+fun ftcZeros(xs) = xs is Twice(Zero)
+[ftcZeros([0, 0]), ftcZeros([0, 1])]
+//│ = [true, false]
+
+:ftc
+:expect [true, false]
+pattern FtcPair(pattern Q) = Twice(Q)
+fun ftcPairs(xs) = xs is FtcPair(Zero)
+[ftcPairs([0, 0]), ftcPairs([1, 0])]
+//│ = [true, false]
+
+// The conversion rejects the other pattern arguments: the `FunctionPattern` class of the runtime calls
+// its two functions as JavaScript functions, which the converted function objects are not.
+
+:ftc
+:e // TODO: allow?
+fun ftcBits(xs) = xs is Twice(0 | 1)
+//│ ╔══[COMPILATION ERROR] Function-to-class conversion does not support this pattern argument.
+//│ ║  l.+1: 	fun ftcBits(xs) = xs is Twice(0 | 1)
+//│ ║        	                              ^^^^^
+//│ ╙── It supports the pattern arguments that name a pattern parameter or a pattern defined without pattern parameters.
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ftc
+:e // TODO: allow?
+fun ftcNested(xs) = xs is Twice(Twice(Zero))
+//│ ╔══[COMPILATION ERROR] Function-to-class conversion does not support this pattern argument.
+//│ ║  l.+1: 	fun ftcNested(xs) = xs is Twice(Twice(Zero))
+//│ ║        	                                ^^^^^^^^^^^
+//│ ╙── It supports the pattern arguments that name a pattern parameter or a pattern defined without pattern parameters.
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

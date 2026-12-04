@@ -41,6 +41,20 @@ class FirstClassFunctionTransformer
             msg"This signature can be implemented by a method or by a field holding a function." -> field.toLoc :: Nil,
             source = Diagnostic.Source.Compilation))
         super.applyPath(p)
+      override def applyResult(r: Result): Unit =
+        r match
+          // The `FunctionPattern` class of the runtime calls the two functions that it holds as JavaScript
+          // functions. The conversion turns each function into an object with a `call` method, which such a
+          // call does not reach: every match against the pattern object would fail.
+          case instantiation @ Instantiate(cls = cls) if State.runtimeSymbolsInitialized
+              && cls.targetSymbol.contains(State.functionPatternClsSymbol) =>
+            valid = false
+            raise(ErrorReport(
+              msg"Function-to-class conversion does not support this pattern argument." -> instantiation.toLoc ::
+              msg"It supports the pattern arguments that name a pattern parameter or a pattern defined without pattern parameters." -> N :: Nil,
+              source = Diagnostic.Source.Compilation))
+          case _ => ()
+        super.applyResult(r)
     valid
 
   private def generateFCFunctionClass(p: Path, params: LoweredParamList) =

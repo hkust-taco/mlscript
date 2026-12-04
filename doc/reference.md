@@ -1434,9 +1434,9 @@ pattern PairLike(x, y) = [x, y] | Pair(x, y)
 PairLike.apply(Pair(1, 2))      // [1, 2]
 ```
 
-For a pattern with pattern parameters, `apply` takes one matcher per parameter, in declaration
-order, before the value. A matcher is the object of a pattern; a class is only a matcher in
-pattern syntax, as in `x is Nullable(Int)`.
+For a pattern with pattern parameters, `apply` takes one pattern object per parameter, in
+declaration order, before the value. A class is only a pattern in pattern syntax, as in
+`x is Nullable(Int)`.
 
 ```mlscript
 pattern Nullable(pattern T) = null | T
@@ -1448,6 +1448,68 @@ A pattern cannot be called directly: `Positive(3)` is an error.
 
 The name of a pattern cannot be shared with another definition or declaration of the same
 scope, such as a companion module or a function signature.
+
+#### Pattern Objects
+
+A *pattern object* is an instance of the abstract class `Pattern[A, B]` of the `Runtime`
+module, which matches values of type `A` and outputs values of type `B`:
+
+```mlscript
+abstract class Pattern[A, B] with
+  fun unapply(input: A): MatchResult[B]               // matches a whole value
+  fun unapplyStringPrefix(input: A): MatchResult[Any] // matches a prefix of a string
+  fun apply(input: A): B                              // the output of `unapply`, or a match error
+```
+
+A match result is either `MatchSuccess(output, bindings)` or `MatchFailure(errors)`. The
+output of a successful `unapplyStringPrefix` is the pair of the matched prefix's output and
+the rest of the string.
+
+The object of a pattern definition **without pattern parameters** is a pattern object. Its
+class extends `Pattern`, so the three methods are members of the object, and the object is
+accepted where a `Pattern` is expected:
+
+```mlscript
+Positive is Runtime.Pattern          // true
+Positive.unapply(3)                  // MatchSuccess(3, null)
+fun matches(p: Runtime.Pattern[Int, Int], x: Int) = p.unapply(x) is Runtime.MatchSuccess
+matches(Positive, 3)                 // true
+```
+
+`apply` is inherited from `Pattern` and reaches `unapply` through its receiver. Like any
+method of an object, it loses that receiver when it is taken as a value and passed to other
+code: write `xs.map(x => Positive.apply(x))`, not `xs.map(Positive.apply)`.
+
+The object of a pattern definition **with pattern parameters** is not a pattern object, and
+has no `unapply` member: its methods take the pattern objects of its pattern parameters
+first, and `apply` is the one that source code can call. Such a pattern needs its pattern
+arguments wherever it is used as a pattern, so `xs is Twice(Twice)` is an error while
+`xs is Twice(Twice(Zero))` is accepted.
+
+A pattern parameter holds a pattern object. In `xs is Nullable(P)`, a pattern argument that
+names a pattern parameter or a pattern definition without pattern parameters is passed as
+that object; for any other pattern argument, such as `0 | 1` or `Twice(Zero)`, the compiler
+builds a pattern object.
+
+A class or an object that extends `Pattern` defines pattern objects too. They can be passed
+to the method `apply` of a pattern with pattern parameters. In pattern syntax, the name of
+such an object keeps its usual meaning (a pattern that matches that object).
+
+```mlscript
+object Anything extends Runtime.Pattern[Any, Any] with
+  fun unapply(input: Any): Runtime.MatchResult[Any] = Runtime.MatchSuccess(input, null)
+  fun unapplyStringPrefix(input: Any): Runtime.MatchResult[Any] = Runtime.MatchFailure(null)
+Nullable.apply(Anything, 1)          // 1
+```
+
+Limitations:
+
+* Definition lifting does not support a pattern defined in a function, a class or an
+  object: such a definition is a compilation error where lifting is enabled. Patterns
+  defined at the top level or in a module are not affected.
+* Under function-to-class conversion, a pattern argument must name a pattern parameter or a
+  pattern definition without pattern parameters; the other pattern arguments are
+  compilation errors.
 
 ### Coverage Checking
 

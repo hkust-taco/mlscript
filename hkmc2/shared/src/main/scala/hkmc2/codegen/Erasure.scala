@@ -284,6 +284,15 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         else S(ErasedFuncSignature.Signature(td.signatureParams.map(LoweredParamList.fixedPrefix(_).map(_.sym.erasedType)), result))
       case _ => N
 
+  /** The signature of the methods that lowering generates for the pattern definition `pattern` (see
+    * `PatternSymbol.Method`): the pattern objects that its pattern parameters stand for, followed by the value
+    * to match, and a match result. The value to match and the result are references of unknown class. The
+    * parameters of `pattern` must be erased.
+    */
+  private def patternMethodSignature(pattern: PatternDef): ErasedFuncSignature =
+    val inputs = pattern.patternParams.map(_.sym.erasedType) :+ N
+    ErasedFuncSignature.Signature(inputs :: Nil, ErasedResult.Direct(N))
+
   locally:
     val statements = declarations.statements
     val parameters = declarations.parameters.values.toList
@@ -356,7 +365,15 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         else
           val inherited = cls.ext.flatMap(parentClass)
             .fold(Map.empty[ImplementationKey, TermSymbol])(members(_, visiting + Identity(cls)))
-          inherited ++ cls.body.members.toList.flatMap: (name, member) =>
+          // The body of a pattern definition does not declare the methods that lowering generates for it
+          // (see `PatternSymbol.Method`). They implement the methods that the `Pattern` class of the runtime
+          // declares for pattern objects (see `PatternDef.isPatternObject`).
+          val generated = cls match
+            case pattern: PatternDef =>
+              (pattern.sym.unapply :: pattern.sym.unapplyStringPrefix :: Nil).map: method =>
+                (Right(method.member.nme): ImplementationKey) -> method.term
+            case _ => Nil
+          inherited ++ generated ++ cls.body.members.toList.flatMap: (name, member) =>
             member.asTrm.map: symbol =>
               val key: ImplementationKey = if symbol.isPrivate then Left(symbol) else Right(MemberKey.symbol(member).getOrElse(name))
               key -> symbol
@@ -457,6 +474,11 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
             case N => inferredType(slot).map(representable(_, lam.body.toLoc, S(slot)))
       case asc: Asc if !asc.isErasureReady =>
         asc.erasedType = eraseSignature(asc.ty).map(representable(_, asc.ty.toLoc, N))
+      case pattern: PatternDef =>
+        // Both methods take the same inputs, so their symbols share one signature.
+        val signature = patternMethodSignature(pattern)
+        (pattern.sym.unapply :: pattern.sym.unapplyStringPrefix :: Nil).foreach: method =>
+          if method.term.needsErasure then method.term.initializeErasure(S(signature))
       case cls: ClassLikeDef => cls.ctorSym.foreach: symbol =>
         if symbol.needsErasure then symbol.initializeErasure:
           if config.language.useNewResolution then S(ErasedFuncSignature.Signature(

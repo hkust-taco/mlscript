@@ -11,7 +11,7 @@ data class Pair[A, B](first: A, second: B)
 :sir
 pattern SumPair = Pair(a, b) => a + b
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define SumPair⁰ as pattern SumPair¹ {
+//│ define SumPair⁰ as pattern SumPair¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply⁰ = fun unapply¹(input) {
 //│     let transform, arg$Pair$0$, arg$Pair$1$, transformResult, lambda;
 //│     @private
@@ -31,19 +31,6 @@ pattern SumPair = Pair(a, b) => a + b
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
 //│     return new runtime⁰.MatchFailure⁰(null)
-//│   }
-//│   method apply⁰ = fun apply¹(input) {
-//│     let output, unapplyResult, output1, bindings;
-//│     set unapplyResult = SumPair¹.unapply﹖(input);
-//│     match unapplyResult
-//│       MatchSuccess⁰ =>
-//│         set output1 = unapplyResult.output⁰;
-//│         set bindings = unapplyResult.bindings⁰;
-//│         set output = output1;
-//│         return output
-//│       else
-//│         throw new globalThis⁰.Error⁰("match error")
-//│     end
 //│   }
 //│ };
 //│ end
@@ -166,7 +153,7 @@ pattern EvaluatedTerm =
   | Infix("/", EvaluatedTerm as left, EvaluatedTerm as right) => left / right
   | Prefix("-", EvaluatedTerm as operand) => -operand
   | Prefix("+", EvaluatedTerm as operand) => +operand
-//│ Lines of IR: 315
+//│ Lines of IR: 302
 
 // Some helper functions to create `Term`s.
 fun wrapLiteral(value) = if value is Int then Literal(value) else value

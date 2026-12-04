@@ -74,7 +74,7 @@ object Lifter:
       case _ => N
   
   def modOrObj(d: Defn) = d match
-    case c: ClsLikeDefn => (c.companion.isDefined) || (c.k is syntax.Obj)
+    case c: ClsLikeDefn => (c.companion.isDefined) || c.isSingleton
     case _ => false
 
 /**
@@ -187,7 +187,16 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       m match
         case c: ScopedObject.Class =>
           ignored += c.cls.isym
-          raise(WarningReport(
+          // Neither an object nor a pattern is lifted: its definition creates the object in its scope, and
+          // lifting it as a class would leave that scope without the object. An unlifted object gets a
+          // warning. An unlifted pattern is rejected, so that no code that relies on lifted definitions
+          // contains one.
+          if c.cls.k is syntax.Pat then raise(ErrorReport(
+            msg"Cannot yet lift pattern `${c.cls.isym.nme}`." -> c.cls.isym.toLoc ::
+              msg"Definition lifting only supports the patterns defined at the top level or in a module." -> N :: Nil,
+            N, Diagnostic.Source.Compilation
+          ))
+          else raise(WarningReport(
             msg"Objects are not yet lifted." -> c.cls.isym.toLoc :: Nil,
             N, Diagnostic.Source.Compilation
           ))

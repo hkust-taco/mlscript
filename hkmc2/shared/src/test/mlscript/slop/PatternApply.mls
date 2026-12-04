@@ -3,6 +3,8 @@
 
 // The object of a pattern has a method `apply`, which uses the pattern as a partial function.
 // It returns the output of the pattern and raises a match error when the value does not match.
+// The object of a pattern without pattern parameters inherits the method from the `Pattern` class of
+// the runtime; `slop/PatternObjects.mls` covers that interface.
 
 
 pattern Bin = 0 | 1
@@ -18,11 +20,12 @@ Bin.apply(2)
 pattern Positive = ((Int as x) where x > 0) => x * 10
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let Positive1;
-//│ (class Positive {
+//│ (class Positive extends runtime.Pattern {
 //│   static {
 //│     new this
 //│   }
 //│   constructor() {
+//│     super();
 //│     Positive1 = this;
 //│     globalThis.Object.freeze(this);
 //│   }
@@ -42,14 +45,6 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│   }
 //│   unapplyStringPrefix(input) {
 //│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
-//│   }
-//│   apply(input) {
-//│     let unapplyResult;
-//│     unapplyResult = runtime.safeCall(Positive1.unapply(input));
-//│     if (unapplyResult instanceof runtime.MatchSuccess.class) {
-//│       return unapplyResult.output
-//│     }
-//│     throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["pattern", "Positive"];
@@ -160,17 +155,30 @@ Nullable.apply(Box, Box(1))
 
 // The method is an ordinary member of the object.
 
+fun firstOf(p) = First.apply(p)
+firstOf(Pair("a", "b"))
+//│ = "a"
+
+[1, 2, 3].map(x => Positive.apply(x))
+//│ = [10, 20, 30]
+
+// The inherited method reaches `unapply` through its receiver. Like the methods of every object, it is
+// subject to method debinding (see `codegen/ObjectMethodDebinding.mls`): the method taken as a value and
+// passed to other code has no receiver.
+
+:re
+[1, 2, 3].map(Positive.apply)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'unapply')
+
+// A call that resolves to the method is a method call, including through a variable.
 let positive = Positive.apply
 positive(2)
 //│ = 20
 //│ positive = fun apply
 
-[1, 2, 3].map(Positive.apply)
-//│ = [10, 20, 30]
-
-fun firstOf(p) = First.apply(p)
-firstOf(Pair("a", "b"))
-//│ = "a"
+// The method of a pattern with pattern parameters is generated for that pattern and uses no receiver.
+[[1], [0]].map(x => Wrapped.apply(Bin, x))
+//│ = [1, 0]
 
 
 // Recursive patterns.
@@ -195,19 +203,21 @@ Bin.apply()
 //│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	Bin.apply()
 //│ ║        	^^^^^^^^^^^
-//│ ╟── Method 'apply' of pattern 'Bin' expected 1 argument, but got 0
-//│ ║  l.XX: 	pattern Bin = 0 | 1
-//│ ╙──      	^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] Error: Function 'apply' expected at least 1 argument but got 0
+//│ ╟── Function 'apply' expected 1 argument, but got 0
+//│ ║  in ../../mlscript-compile/Runtime.mls
+//│ ║  l.XX: 	  fun apply(input: A): B = if unapply(input) is MatchSuccess(output, _) then output
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] Error: match error
 
 :e
 Bin.apply(0, 1)
 //│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	Bin.apply(0, 1)
 //│ ║        	^^^^^^^^^^^^^^^
-//│ ╟── Method 'apply' of pattern 'Bin' expected 1 argument, but got 2
-//│ ║  l.XX: 	pattern Bin = 0 | 1
-//│ ╙──      	^^^^^^^^^^^
+//│ ╟── Function 'apply' expected 1 argument, but got 2
+//│ ║  in ../../mlscript-compile/Runtime.mls
+//│ ║  l.XX: 	  fun apply(input: A): B = if unapply(input) is MatchSuccess(output, _) then output
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^
 //│ = 0
 
 :e
@@ -290,36 +300,78 @@ between(1, 5, 3)
 between(1, 5, 7)
 //│ ═══[RUNTIME ERROR] Error: match error
 
-// The lifter does not support patterns that capture variables, whichever of their methods is used.
-// The object of a local pattern is not lifted, and that of a pattern in a class is lost.
+// Definition lifting keeps the object of a pattern where it is defined, as it does for other objects.
+// It rejects the patterns defined in a function, a class or an object. Those of a module need no lifting.
 
 :lift
-:w
+:e // TODO: allow?
 fun liftedBetween(lo, hi, x) =
   pattern Within = (Int as n) where lo <= n and n <= hi
   Within.apply(x)
 [liftedBetween(1, 5, 3), liftedBetween(6, 9, 7)]
-//│ ═══[WARNING] Cannot yet lift class `Within` as it is used as a first-class class.
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `Within`.
+//│ ║  l.+2: 	  pattern Within = (Int as n) where lo <= n and n <= hi
+//│ ║        	          ^^^^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
 //│ = [3, 7]
 
 :lift
-:fixme
+:e // TODO: allow?
 class LiftedRange(lo, hi) with
   pattern Within = (Int as x) where lo <= x and x <= hi
 LiftedRange(1, 5).Within.apply(3)
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'apply')
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `Within`.
+//│ ║  l.+2: 	  pattern Within = (Int as x) where lo <= x and x <= hi
+//│ ║        	          ^^^^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ = 3
 
-// The first-class function transformation does not support named patterns: matching selects their
-// method `unapply` by name, so the transformation cannot tell that it is a method.
+:lift
+:e // TODO: allow?
+object LiftedHolder with
+  pattern Small = 0 | 1
+LiftedHolder.Small.apply(1)
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `Small`.
+//│ ║  l.+2: 	  pattern Small = 0 | 1
+//│ ║        	          ^^^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ = 1
+
+:lift
+module LiftedShapes with
+  pattern Small = 0 | 1 | 2
+  pattern Sized(pattern S) = [S as a, S as b] => a + b
+[LiftedShapes.Small.apply(2), LiftedShapes.Sized.apply(LiftedShapes.Small, [1, 2])]
+//│ = [2, 3]
+
+:lift
+fun liftedUser(x) =
+  fun check(y) = Positive.apply(y) + x
+  check(1)
+liftedUser(2)
+//│ = 12
+
+:lift
+module LiftedMatcher with
+  pattern Small = 0 | 1 | 2
+  pattern Opt(pattern T) = null | T
+  fun both(x) =
+    fun check(y) = [y is Small, y is Opt(Small), Small.apply(y), Opt.apply(Small, y)]
+    check(x)
+LiftedMatcher.both(1)
+//│ = [true, true, 1, 1]
+
+// The function-to-class conversion supports patterns and their methods.
 
 :ftc
-:fixme
 pattern Even = ((Int as x) where x % 2 == 0) => x / 2
 Even.apply(4)
-//│ ╔══[COMPILATION ERROR] Cannot determine if unapply is a function object.
-//│ ║  l.+1: 	pattern Even = ((Int as x) where x % 2 == 0) => x / 2
-//│ ╙──      	        ^^^^
 //│ = 2
+
+:ftc
+pattern Opt(pattern T) = null | T
+[Opt.apply(Positive, 2), Opt.apply(Positive, null)]
+//│ = [20, null]
 
 
 // The name of a pattern cannot be overloaded.

@@ -29,6 +29,13 @@ trait TermSynthesizer(using State):
     sel.resolvedTargets = target :: Nil
     sel.resolvedMembers = member :: Nil
     sel
+  /** The selection of the generated method `method` of a pattern definition on `p`, a reference to that
+    * pattern. A call of the selection takes the signature that erasure assigned to the method. */
+  protected final def sel(p: Term, method: PatternSymbol#Method): Term.NewSel =
+    val sel = new Term.NewSel(p, Ident(method.member.nme), N)(FlowSymbol.synthSel(method.member.nme))
+    sel.resolvedTargets = method.term :: Nil
+    sel.resolvedMembers = method.member :: Nil
+    sel
   protected final def int(i: Int) = Term.Lit(IntLit(BigInt(i)))
   protected final def str(s: Str) = Term.Lit(StrLit(s))
   protected final def `null` = Term.Lit(UnitLit(true))
@@ -68,6 +75,15 @@ trait TermSynthesizer(using State):
   protected def matchFailurePattern(parametersOpt: Opt[Ls[LocalVarSymbol]]): FlatPattern.ClassLike =
     val parameters = parametersOpt.map(_.map(_ -> N))
     FlatPattern.ClassLike(matchFailureClass, State.matchFailureClsSymbol, parameters, false)(Tree.Dummy)
+
+  /** Make a term that looks like `runtime.FunctionPattern` with its symbol. */
+  protected lazy val functionPatternClass =
+    sel(runtimeRef, State.functionPatternClsSymbol)
+
+  /** The pattern object that matches a whole value with the function `matchWhole` and a prefix of a string
+    * with the function `matchPrefix`. Both take the value to match and return a match result. */
+  protected final def makePatternObject(matchWhole: Term, matchPrefix: Term) =
+    `new`(functionPatternClass, tup(fld(matchWhole), fld(matchPrefix)) :: Nil, "pattern object")
 
   protected lazy val tupleSlice = sel(sel(runtimeRef, State.tupleSymbol), State.tupleSliceSymbol)
   protected lazy val tupleLazySlice = sel(sel(runtimeRef, State.tupleSymbol), State.tupleLazySliceSymbol)

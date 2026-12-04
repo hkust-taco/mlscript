@@ -93,7 +93,25 @@ data class MatchFailure(errors)
 
 // Runtime pattern objects expose their transformed output through MatchSuccess.
 type MatchResult[A] = MatchSuccess[A, Any] | MatchFailure
-type Pattern[A, B] = { unapply: A -> MatchResult[B] }
+
+// The interface of pattern objects, the values that stand for patterns where a pattern is passed as an
+// argument. `unapply` matches a value of type `A` against the pattern, and `unapplyStringPrefix` matches a
+// prefix of a string against it. A successful match carries the output of the pattern, of type `B`; that of
+// a prefix match carries the output paired with the rest of the string. `apply` uses the pattern as a
+// partial function: it returns the output of the pattern for a value that matches, and raises a match
+// error for any other value.
+// The object of a pattern definition without pattern parameters implements this interface, and a pattern
+// parameter holds such an object. For a pattern argument that names neither, the compiler builds one from
+// two functions (`FunctionPattern`).
+abstract class Pattern[A, B] with
+  fun unapply(input: A): MatchResult[B]
+  fun unapplyStringPrefix(input: A): MatchResult[Any]
+  fun apply(input: A): B = if unapply(input) is MatchSuccess(output, _) then output
+
+// The pattern object that matches with the two given functions.
+class FunctionPattern[A, B](matchWhole: A -> MatchResult[B], matchPrefix: A -> MatchResult[Any]) extends Pattern[A, B] with
+  fun unapply(input: A): MatchResult[B] = matchWhole(input)
+  fun unapplyStringPrefix(input: A): MatchResult[Any] = matchPrefix(input)
 
 // For pattern matching on tuples
 module Tuple with

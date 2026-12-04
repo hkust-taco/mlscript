@@ -127,6 +127,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       sel.qual match
       case _: Value.This | Value.MemberRef(_, _: ClassSymbol | _: ModuleOrObjectSymbol)
         | Value.SimpleRef(_: TempSymbol) => k(sel)
+      // The runtime module is bound once, before the code of the compilation unit runs. Its classes
+      // are the parents of compiler-generated classes, such as those of pattern objects.
+      case Value.SimpleRef(sym) if sym is State.runtimeSymbol => k(sel)
       case qual => save(qual)(p => k(sel.copy(qual = p)(sel.symbol, sel.toLoc)(sel.sanitize)))
     case _ => save(parent)(k)
   
@@ -449,14 +452,25 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                       // UCS splits that backtrack without any optimizations.
                       val compiler = new ups.SplitCompiler
                       val methods = compiler.compilePattern(pd)
-                      // We only need `owner`, `sym`, `params` and `body`
+                      // Each method is defined under the symbols that the matches against the pattern select
+                      // (see `PatternSymbol.Method`), with the signature that erasure assigned to them. Each
+                      // leaf of its split returns a `MatchSuccess` or a `MatchFailure` (see `compilePattern`).
                       val mtds = methods.map:
-                        case (sym, params, split) =>
-                          val paramLists = LoweredParamList.fixed(params) :: Nil
-                          val bodyBlock = inScopedBlock(ucs.Normalization(this)(split)(Ret))
-                          FunDefn.withFreshSymbol(N, sym, paramLists, N, bodyBlock)(configOverride = N, annotations = Nil)
-                      // The body of a pattern declares its `apply` method, which is lowered
-                      // like the method of an object.
+                        case (method, params, split) =>
+                          val sourceParams = LoweredParamList.fixed(params)
+                          val sourceBody = inScopedBlock(ucs.Normalization(this)(split)(Ret))
+                          // The methods of the definition all take its pattern parameters, and the code of each
+                          // refers to the symbols of these parameters. A symbol is bound by one definition, so
+                          // each method binds its own copies of them.
+                          val bindings = collection.mutable.Map.empty[Symbol, Symbol]
+                          new SymbolRefresherWalker(bindings).refreshParamList(sourceParams)
+                          val rebinding = new SymbolMapTransformer(bindings)
+                          val paramLists = rebinding.applyParamList(sourceParams) :: Nil
+                          FunDefn(S(pd.sym), method.member, method.term,
+                            FunDefn.Signature.fromLowering(paramLists, method.term),
+                            rebinding.applyBlock(sourceBody))(configOverride = N, annotations = Nil)
+                      // The body of a definition with pattern parameters declares its `apply` method,
+                      // which is lowered like the method of an object.
                       val (declaredMtds, publicFlds, privateFlds, ctor) = gatherMembers(pd.body)
                       (mtds ::: declaredMtds, publicFlds, privateFlds, ctor)
                     case _ => gatherMembers(defn.body)

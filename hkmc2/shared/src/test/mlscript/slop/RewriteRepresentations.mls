@@ -103,7 +103,7 @@ pattern Lower = "a"..="z"
 ["q" is Lower, "Q" is Lower]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let scrut: Str⁰, scrut1: Str⁰, unapplyResult: ?, output: ?, bindings: ?, tmp: Bool⁰, unapplyResult1: ?, output1: ?, bindings1: ?, tmp1: Bool⁰;
-//│ define Lower⁰ as pattern Lower¹ {
+//│ define Lower⁰ as pattern Lower¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply⁰ = fun unapply¹(input: ?): ? {
 //│     let isGreaterThanLower: Bool⁰, isLessThanUpper: Bool⁰;
 //│     set isGreaterThanLower = <=⁰("a", input);
@@ -150,22 +150,9 @@ pattern Lower = "a"..="z"
 //│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
-//│   method apply⁰ = fun apply¹(input: ?): ? {
-//│     let output2: ?, unapplyResult2: ?, output3: ?, bindings2: ?;
-//│     set unapplyResult2 = Lower¹.unapply﹖(input);
-//│     match unapplyResult2
-//│       MatchSuccess⁰ =>
-//│         set output3 = unapplyResult2.output⁰;
-//│         set bindings2 = unapplyResult2.bindings⁰;
-//│         set output2 = output3;
-//│         return output2
-//│       else
-//│         throw new globalThis⁰.Error⁰("match error")
-//│     end
-//│   }
 //│ };
 //│ set scrut = "q";
-//│ set unapplyResult = Lower¹.unapply﹖(scrut);
+//│ set unapplyResult = Lower¹.unapply¹(scrut);
 //│ match unapplyResult
 //│   MatchSuccess⁰ =>
 //│     set output = unapplyResult.output⁰;
@@ -176,7 +163,7 @@ pattern Lower = "a"..="z"
 //│     set tmp = false;
 //│     end
 //│ set scrut1 = "Q";
-//│ set unapplyResult1 = Lower¹.unapply﹖(scrut1);
+//│ set unapplyResult1 = Lower¹.unapply¹(scrut1);
 //│ match unapplyResult1
 //│   MatchSuccess⁰ =>
 //│     set output1 = unapplyResult1.output⁰;

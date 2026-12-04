@@ -648,6 +648,12 @@ object Elaborator:
       matchSuccessTrm: TermSymbol,
       matchFailureCls: ClassSymbol,
       matchFailureTrm: TermSymbol,
+      /** The interface of pattern objects (see `Pattern` in Runtime.mls), with its two matching methods. */
+      patternCls: ClassSymbol,
+      patternUnapply: TermSymbol,
+      patternUnapplyStringPrefix: TermSymbol,
+      /** The class of the pattern objects that the pattern compiler builds from two matcher functions. */
+      functionPatternCls: ClassSymbol,
   )
 
   object RuntimeSymbols:
@@ -676,8 +682,15 @@ object Elaborator:
           .flatMap(_.asTrm)
           .getOrElse(lastWords(s"Runtime.mls module '${module.nme}' does not define term '$memberName'."))
 
+      def classMember(cls: ClassSymbol, memberName: Str): TermSymbol =
+        cls.defn
+          .flatMap(_.body.members.get(memberName))
+          .flatMap(_.asTrm)
+          .getOrElse(lastWords(s"Runtime.mls class '${cls.nme}' does not define term '$memberName'."))
+
       val tuple = modOrObj("Tuple")
       val str = modOrObj("StrOps")
+      val pattern = cls("Pattern")
       RuntimeSymbols(
         module = module,
         loopEnd = modOrObj("LoopEnd"),
@@ -701,6 +714,10 @@ object Elaborator:
         matchSuccessTrm = term("MatchSuccess"),
         matchFailureCls = cls("MatchFailure"),
         matchFailureTrm = term("MatchFailure"),
+        patternCls = pattern,
+        patternUnapply = classMember(pattern, "unapply"),
+        patternUnapplyStringPrefix = classMember(pattern, "unapplyStringPrefix"),
+        functionPatternCls = cls("FunctionPattern"),
       )
 
   /** Immutable semantic metadata published before a compilation unit is optimized. */
@@ -818,6 +835,10 @@ object Elaborator:
     def matchSuccessTrmSymbol: TermSymbol = runtimeSymbols.matchSuccessTrm
     def matchFailureClsSymbol: ClassSymbol = runtimeSymbols.matchFailureCls
     def matchFailureTrmSymbol: TermSymbol = runtimeSymbols.matchFailureTrm
+    def patternClsSymbol: ClassSymbol = runtimeSymbols.patternCls
+    def patternUnapplySymbol: TermSymbol = runtimeSymbols.patternUnapply
+    def patternUnapplyStringPrefixSymbol: TermSymbol = runtimeSymbols.patternUnapplyStringPrefix
+    def functionPatternClsSymbol: ClassSymbol = runtimeSymbols.functionPatternCls
     val builtinOpsByArity: Map[(Str, BuiltinSymbol.Arity), BuiltinSymbol] =
       import BuiltinSymbol.Arity.*
       List(Unary -> unaryOps, Binary -> binaryOps, Variadic -> anyOps).flatMap: (arity, ops) =>
@@ -1039,9 +1060,14 @@ extends Importer:
   /** Give the synthetic import the same module shape as an ordinary import alias,
     * so compiler-inserted selections use normal member resolution and lowering. */
   private def runtimeMember(symbol: DefinitionSymbol[?])(using Ctx): Term =
+    interpretRef(runtimeMemberRef(symbol), Trm)
+  
+  /** The selection of the member `symbol` of the runtime module, which its user interprets: as a term
+    * (see `runtimeMember`), or as the class that a definition extends (see `parentOf`). */
+  private def runtimeMemberRef(symbol: DefinitionSymbol[?])(using Ctx): Term =
     if newResolution then
       pipeTerm(Ctx.RefElem(State.runtimeModuleSymbol)(N).ref(N), State.runtimeSymbol)
-      interpretRef(Ctx.SelElem(State.runtimeSymbol, Ident(symbol.nme), symbol.bms).ref(N), Trm)
+      Ctx.SelElem(State.runtimeSymbol, Ident(symbol.nme), symbol.bms).ref(N)
     else State.runtimeSymbol.ref().synthSel(symbol)
   
   /** Build an effect handler around `body` for non-local control flow. */
@@ -2595,9 +2621,9 @@ extends Importer:
     MutVal -> Mod,
   )
   
-  /** The method `apply` of the object of pattern `patSym`, which uses the pattern as a partial
-    * function (see `PatternDef.applyMethod`). Its parameters are a matcher for each parameter in
-    * `patternParams`, followed by the value to match.
+  /** The method `apply` of the object of pattern `patSym`, a definition with pattern parameters,
+    * which uses the pattern as a partial function (see `PatternDef.applyMethod`). Its parameters
+    * are a pattern object for each parameter in `patternParams`, followed by the value to match.
     *
     * The context must be the pattern's own scope without the pattern's parameters: the method
     * declares its own matcher parameters, and its body refers to the pattern by name. */
@@ -3453,12 +3479,18 @@ extends Importer:
                 case _ => ()
             scoped("ucs:ups")(log(dbg"elaborated pattern body: ${pat.showDbg}"))
             scoped("ucs:ups:tree")(log(dbg"elaborated pattern body: ${pat.showAsTree}"))
-            val applyMethod =
-              patternApplyMethod(patSym, patternParams, statementLoc, headerLoc)(using unparameterizedCtx)
+            // A definition without pattern parameters defines a pattern object (see `PatternDef.isPatternObject`):
+            // its class extends the `Pattern` class of the runtime, from which it inherits the method `apply`.
+            // The methods of any other definition also take pattern objects, so it has its own `apply`.
+            val (ext, applyMethod) =
+              if patternParams.isEmpty then
+                (parentOf(S(Tree.Trm(runtimeMemberRef(State.patternClsSymbol)))), N)
+              else (N, S:
+                patternApplyMethod(patSym, patternParams, statementLoc, headerLoc)(using unparameterizedCtx))
             // `paramsOpt` is set to `N` because we don't want parameters to
             // appear in the generated class's constructor.
             val pd = PatternDef(owner, patSym, sym, tps, allParams,
-              patternParams, extractionParams, pat, applyMethod, annotations)(statementLoc, headerLoc)
+              patternParams, extractionParams, pat, ext, applyMethod, annotations)(statementLoc, headerLoc)
             patSym.defn = S(pd)
             if newResolution then checkPatternDefinition(pd)
             pd
@@ -3654,8 +3686,12 @@ extends Importer:
         else Term.Lit(UnitLit(false))
     )
   
-  def newOf(td: TypeDef): Ctxl[Opt[Term.New]] =
-    td.extension
+  def newOf(td: TypeDef): Ctxl[Opt[Term.New]] = parentOf(td.extension)
+  
+  /** The instantiation of its parent class that a definition performs, where `extension` is the class of
+    * its extension clause with the arguments of that class, if any. */
+  private def parentOf(extension: Opt[Tree]): Ctxl[Opt[Term.New]] =
+    extension
     match
     // Inheritance checks need the parent class while this class is elaborated, so the
     // instantiation of the parent is a class operand rather than a value.

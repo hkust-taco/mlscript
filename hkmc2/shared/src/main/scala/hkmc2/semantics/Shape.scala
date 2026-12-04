@@ -954,7 +954,7 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
   def classExtends(cls: ClassLikeDef)(using ResolutionContext): Bool =
     clsDef.contains(cls) || ext.exists(_.isInstanceOfClass(cls))
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool = defn match
-    case _: ModuleOrObjectDef => classExtends(cls)
+    case _: (ModuleOrObjectDef | PatternDef) => classExtends(cls)
     case _ => false
   lazy val clsDef = defn match
     case defn: ClassLikeDef => S(defn)
@@ -1013,11 +1013,10 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
 
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     defn match
-    case defn: ModuleOrObjectDef =>
+    // The value of a pattern is an object too: one that declares its own `apply` method, or a pattern
+    // object, whose parent declares its methods (see `PatternDef.isPatternObject`).
+    case defn: (ModuleOrObjectDef | PatternDef) =>
       MemberLookup.inClass(defn, ext, name)
-    // The value of a pattern is an object whose body declares its `apply` method.
-    case defn: PatternDef =>
-      MemberLookup.inClass(defn, N, name)
     case cls: ClassDef if cls.annotations.exists(_.isInstanceOf[Annot.Bufferable]) =>
       name match
         case name: Str => bufferedMembers.get(name).fold[MemberLookup](MemberLookup.Missing)(MemberLookup.Found(_, Nil))
