@@ -1,0 +1,128 @@
+:.
+
+
+class P(val v: Int)
+class Holder(val h: Int)
+
+
+// —— Checked indexing ——
+
+// The array component supplies the element type.
+fun idx(a: Array[P] & Object) = a.[0].v
+
+// Several array components supply separate element candidates, as spreads do.
+// Lenient lookup accepts a member supplied by either candidate.
+fun both(a: Array[{x: Int}] & Array[{y: Int}]) = a.[0].x + a.[0].y
+
+:sir
+:siret
+fun clash(a: Array[P] & Array[Holder]) = a.[0]
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define clash⁰ as fun clash¹(a: Array⁰): Object⁰ { return (a.0 as! Object⁰) }; end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// A tuple component indexes through its Array parent.
+fun tup(a: [P] & Object) = a.[0].v
+
+// Without an array component, indexing stays rejected.
+:e
+fun none(a: P & Object) = a.[0]
+//│ ╔══[COMPILATION ERROR] Resolution error in array index
+//│ ║  l.+1: 	fun none(a: P & Object) = a.[0]
+//│ ║        	                          ^^^^
+//│ ╟── Intersection type does not support checked array indexing.
+//│ ║  l.XX: 	class P(val v: Int)
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╙── Use '![...]' for a dynamic access.
+
+
+// —— Awaited and async results ——
+
+// Awaiting reads the payload of the promise component.
+fun aw(p: Awaited[Promise[P] & Object]) = p.v
+
+:e
+fun awMissing(p: Awaited[Promise[P] & Object]) = p.nope
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun awMissing(p: Awaited[Promise[P] & Object]) = p.nope
+//│ ║        	                                                 ^^^^^^
+//│ ╟── Value of type 'P' does not contain member 'nope'
+//│ ║  l.XX: 	fun aw(p: Awaited[Promise[P] & Object]) = p.v
+//│ ╙──      	                          ^
+
+// Several promise components supply separate payload candidates.
+fun aw2(p: Awaited[Promise[{x: Int}] & Promise[{y: Int}]]) = p.x + p.y
+
+// An async body returning such a promise fulfills with its payload.
+@annotations.async fun adopt(p: Promise[P] & Object) = p
+fun useAdopt(p: Promise[P] & Object) = adopt(p).then(x => x.v)
+
+
+// —— Element writes ——
+
+// A write constrains the element of every array component.
+class Item(val value: Int)
+class Box[T](val xs: Array[T] & Object)
+let box = Box(mut [])
+set box.xs.[0] = Item(1)
+box.xs.[0].value
+//│ = 1
+//│ box = Box([Item(1)])
+
+
+// —— Projection ——
+
+class Cell[T](val x: T)
+
+// The projection locates the class in the component's ancestry.
+fun proj(c: Cell[P] & Object) = c.Cell#x.v
+
+// Several components supply candidates, as for the plain selection `c.x`.
+:sir
+:siret
+fun projBoth(c: Cell[P] & Cell[Holder]) = c.Cell#x
+fun plainBoth(c: Cell[P] & Cell[Holder]) = c.x
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define projBoth⁰ as fun projBoth¹(c: Cell⁰): Object⁰ {
+//│   return (c.x⁰ as! Object⁰)
+//│ };
+//│ define plainBoth⁰ as fun plainBoth¹(c: Cell⁰): Object⁰ { return (c.x⁰ as! Object⁰) };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+
+// —— Class patterns ——
+
+class Base(val n: Int)
+class Derived(val d: P) extends Base(0)
+
+// A supertype component narrows to the tested subclass.
+fun pat(x: Base & Object) = if x is Derived(d) then d.v else 0
+
+// A component that is already an instance keeps the whole intersection.
+fun patInstance(x: Derived & Object) = if x is Derived(d) then d.v else 0
+
+// As for a single supertype or record input, an alias observes the tested class.
+fun patAlias(x: Base & Object) = if x is (Derived(d) as y) then y.d.v else 0
+
+:e
+fun patAliasExtra(x: Base & {extra: Int}) = if x is (Derived(d) as y) then y.extra else 0
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun patAliasExtra(x: Base & {extra: Int}) = if x is (Derived(d) as y) then y.extra else 0
+//│ ║        	                                                                           ^^^^^^^
+//│ ╟── Value of type 'Derived' does not contain member 'extra'
+//│ ║  l.+1: 	fun patAliasExtra(x: Base & {extra: Int}) = if x is (Derived(d) as y) then y.extra else 0
+//│ ╙──      	                                                     ^^^^^^^
+
+
+// —— Explicit type application ——
+
+// Each callable component checks the type arguments, as each one receives a call.
+:e
+fun tyApp(cb: (Int -> Int) & Object) = cb[Int](0)
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	fun tyApp(cb: (Int -> Int) & Object) = cb[Int](0)
+//│ ║        	                                       ^^^^^^^
+//│ ╟── Function with a declared signature expected 0 type arguments, but got 1
+//│ ║  l.+1: 	fun tyApp(cb: (Int -> Int) & Object) = cb[Int](0)
+//│ ╙──      	               ^^^^^^^^^^
