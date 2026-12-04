@@ -90,6 +90,7 @@ private[hkmc2] final class SourceDeclarations(root: Statement):
         cls match
           case pat: PatternDef =>
             pat.parameters.foreach(parameter)
+            pat.parameterizedMatcherField.foreach(visit)
             pattern(pat.pattern)
           case _ => ()
       case Lam(ps, _) => ps.foreach(parameter)

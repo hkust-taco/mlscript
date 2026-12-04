@@ -179,5 +179,5 @@ module InlinedPattern with
 :fixme
 :expect true
 InlinedPattern.isSmall(0)
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'unapply')
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'class')
 //│ ═══[RUNTIME ERROR] Expected: 'true', got: 'undefined'

@@ -194,14 +194,14 @@ fun excess(value: Alias[Int, Str]) = ()
 
 :e
 pattern Small(n) = n & (0 | 1 | 2)
-Small(1)
+Small(1, 2)
 //│ ╔══[COMPILATION ERROR] Resolution error in application
-//│ ║  l.+2: 	Small(1)
-//│ ║        	^^^^^^^^
-//│ ╟── Pattern 'Small' cannot be called like a function.
+//│ ║  l.+2: 	Small(1, 2)
+//│ ║        	^^^^^^^^^^^
+//│ ╟── Function 'Small' expected 1 argument, but got 2
 //│ ║  l.+1: 	pattern Small(n) = n & (0 | 1 | 2)
 //│ ╙──      	^^^^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ = 1
 
 :e
 Constructed.missing

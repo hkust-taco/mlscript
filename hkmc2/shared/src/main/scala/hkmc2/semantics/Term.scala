@@ -1092,6 +1092,11 @@ sealed abstract class ClassLikeDef extends TypeLikeDef:
   val body: ObjBody
   val companion: Opt[CompanionSymbol]
   val annotations: Ls[Annot]
+  /** The function on which lowering installs this definition's runtime value.
+    * A singleton object owns its binding directly, and a foreign declaration emits no initializer.
+    */
+  def runtimeTermCompanion: Opt[TermSymbol] =
+    if (kind is Obj) || hasDeclareModifier.isDefined then N else bsym.asTrm
   def classCompanion = companion match
     case S(sym: ClassSymbol) => S(sym)
     case _ => N
@@ -1136,6 +1141,12 @@ case class PatternDef(
     /** The extraction parameters, for example, `x` in
      *  `pattern PairLike(x, y) = [x, y] | Pair(x, y)`. */
     extractionParams: Ls[Param],
+    /** The abstract type declared by the pattern's name in new-resolution programs. */
+    typeCompanion: Opt[TypeDef],
+    /** The function's matcher field when its methods need leading matcher arguments.
+      * Functions taking only the scrutinee share Runtime.CallablePattern's field.
+      * Clones share this field because its signatures refer only to runtime types. */
+    parameterizedMatcherField: Opt[RcdField],
     /** The elaborated pattern on the right-hand side, for example,
      *  `[x, y] | Pair(x, y)` in `pattern PairLike(x, y) = [x, y] | Pair(x, y)`.
      */

@@ -41,7 +41,9 @@ fun node_value() = leaf_pure
 pattern Leaf = 42
 fun node_pattern() = Leaf
 //│ flow-analysis > >>> effect-analysis results >>>
+//│ flow-analysis > function Leaf⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function node_pattern⁰#0 @ <root> -> Pure
+//│ flow-analysis > call unapply@result⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<
 
 

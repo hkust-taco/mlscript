@@ -60,6 +60,55 @@ Companion.class
 new Overloaded.class().answer()
 //│ = 42
 
+// The saved function carries the same class, without invoking its implementation.
+:expect [true, 42]
+let factory = Overloaded
+let implementation = factory.class
+[implementation === Overloaded.class, new implementation().answer()]
+//│ = [true, 42]
+//│ factory = fun Overloaded { class: class Overloaded }
+//│ implementation = class Overloaded
+
+// A curried function carries its companion module on the original function.
+module Scale { val unit = 7 }
+fun Scale: Int -> Int -> Int
+fun Scale(x)(y) = x * y
+
+:expect [7, 12]
+let scale = Scale
+let timesThree = scale(3)
+[scale.class.unit, timesThree(4)]
+//│ = [7, 12]
+//│ scale = fun Scale { class: class Scale { unit: 7 } }
+//│ timesThree = fun
+
+:e
+timesThree.class
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	timesThree.class
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Function 'Scale' does not contain member 'class'
+//│ ║  l.XX: 	fun Scale: Int -> Int -> Int
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A class is already its own class value; a module carried by a function needs a field read.
+:e
+let mixed = Overloaded.class
+set mixed = Scale
+mixed.class
+//│ ╔══[COMPILATION ERROR] The class interpretation here is ambiguous
+//│ ║  l.+3: 	mixed.class
+//│ ║        	^^^^^
+//│ ╟── module 'Scale' defined here
+//│ ║  l.XX: 	module Scale { val unit = 7 }
+//│ ║        	       ^^^^^
+//│ ╟── class 'Overloaded' defined here
+//│ ║  l.XX: 	class Overloaded {
+//│ ╙──      	      ^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ mixed = fun Scale { class: class Scale { unit: 7 } }
+
 :expect 12
 new Primary.class(12).x
 //│ = 12
@@ -257,6 +306,18 @@ declare fun String(value: Str): Str
 :expect 5
 new String.class("hello").length
 //│ = 5
+
+:e
+let nativeString = String
+nativeString.class
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	nativeString.class
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── Function 'String' does not contain member 'class'
+//│ ║  l.XX: 	declare fun String(value: Str): Str
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ nativeString = class String
 
 // Class values retain constructor arity and captured receivers through bindings.
 :expect 16

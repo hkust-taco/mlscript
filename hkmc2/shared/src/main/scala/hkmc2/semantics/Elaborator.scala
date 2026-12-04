@@ -644,6 +644,7 @@ object Elaborator:
       strGet: TermSymbol,
       strTake: TermSymbol,
       strLeaveOut: TermSymbol,
+      patternMatcherField: RcdField,
       matchSuccessCls: ClassSymbol,
       matchSuccessTrm: TermSymbol,
       matchFailureCls: ClassSymbol,
@@ -697,6 +698,9 @@ object Elaborator:
         strGet = moduleMember(str, "get"),
         strTake = moduleMember(str, "take"),
         strLeaveOut = moduleMember(str, "leaveOut"),
+        patternMatcherField = member("CallablePattern").asAls.flatMap(_.defn).flatMap(_.rhs) match
+          case S(Term.Rcd(stats = (field: RcdField) :: Nil)) if field.key.contains("class") => field
+          case _ => lastWords("Runtime.CallablePattern must declare the 'class' field of a pattern function."),
         matchSuccessCls = cls("MatchSuccess"),
         matchSuccessTrm = term("MatchSuccess"),
         matchFailureCls = cls("MatchFailure"),
@@ -814,6 +818,7 @@ object Elaborator:
     def strGetSymbol: TermSymbol = runtimeSymbols.strGet
     def strTakeSymbol: TermSymbol = runtimeSymbols.strTake
     def strLeaveOutSymbol: TermSymbol = runtimeSymbols.strLeaveOut
+    def patternMatcherField: RcdField = runtimeSymbols.patternMatcherField
     def matchSuccessClsSymbol: ClassSymbol = runtimeSymbols.matchSuccessCls
     def matchSuccessTrmSymbol: TermSymbol = runtimeSymbols.matchSuccessTrm
     def matchFailureClsSymbol: ClassSymbol = runtimeSymbols.matchFailureCls
@@ -2596,6 +2601,57 @@ extends Importer:
     MutVal -> Mod,
   )
   
+  /** The read-only `class` field of a function with pattern parameters. Both matcher methods
+    * take each parameter's matcher before their usual scrutinee and retain their declared result. */
+  private def parameterizedMatcherField(name: Ident, params: Ls[Param])(using Ctx): RcdField =
+    val unary = state.patternMatcherField.rhs match
+      case record: Term.Rcd => record
+      case _ => lastWords("Runtime.CallablePattern.class must be a record type.")
+    def field(key: Term, sign: Term, lists: Ls[ParamList]): RcdField =
+      recordFieldScope(RcdField.signature(key, sign, lists, mut = false, mutableRecord = false, symbol = N))
+    val methods = unary.stats.map:
+      case RcdField(key, Term.FunTy(input, result, effect), _) =>
+        val domainTree = new Tup(params.map(_.sym.id) :+ name).withLocOf(name)
+        val arguments = params.map(_ => PlainFld(unary)) :+ PlainFld(input)
+        val domain = withTypeBinders(Term.Tup(arguments)(domainTree))
+        val sign = Term.FunTy(domain, result, effect).withLocOf(name)
+        field(key, sign, signatureParamList(domainTree, domain) :: Nil)
+      case _ => lastWords("A Runtime.CallablePattern.class method must declare a unary function type.")
+    val matcher = withTypeBinders(Term.Rcd(false, methods).withLocOf(name))
+    field(Term.Lit(StrLit("class")).withLocOf(name), matcher, Nil)
+
+  /** The partial function defined by a pattern. It takes the pattern's matcher arguments
+    * in declaration order, followed by the scrutinee. A successful call returns the
+    * pattern's output, including any extraction bindings. A failed call raises a match error. */
+  private def patternFunction(pd: PatternDef, visibility: Ls[Annot])(using Ctx): TermDefinition =
+    val name = pd.sym.id
+    val fun = TermSymbol(Fun, pd.owner, name)
+    rctx.state.lexicalTypeBinders(fun) = ctx.typeBinders
+    val matchers = pd.patternParams.map: p =>
+      val sym = VarSymbol(p.sym.id, mut = false)
+      sym.sourceAliases = p.sym.sourceAliases
+      val param = p.copy(sym = sym)(p.toLoc)
+      sym.decl = S(param)
+      param
+    val input = VarSymbol(new Ident("input").withLocOf(name), mut = false)
+    val params = PlainParamList(matchers :+ Param.simple(input))(pd.headerLoc)
+    val body = if ctx.mode is Mode.Light then Term.Missing else
+      ctx.nest(OuterCtx.NonReturnContext(S(fun))).givenIn:
+        // Build constructor patterns from their symbols. A matcher parameter can share
+        // the pattern's name, and a pattern named `~` would parse as unary negation.
+        val args = matchers.map(p => constructor(syntheticLocalRef(p.sym), N, p.sym.id))
+        val head = constructor(term(name, Ptrn), S(args), name)
+        val output = VarSymbol(new Ident("output").withLocOf(name), mut = false)
+        val matched = head binds output.id
+        matched.symbol = output
+        val branch = mkMatch(syntheticLocalRef(input), matched, Else(syntheticLocalRef(output))(N))
+        ifLike(Keyword.`if`, IfLikeForm.ReturningIf, branch ~: End, name.toLoc)
+    val defn = TermDefinition(Fun, pd.bsym, fun, params :: Nil, Nil, N, N, S(body),
+      TermDefFlags.empty, Modulefulness.none, visibility, N)(pd.toLoc, pd.headerLoc, S(ctx.scope))
+    pd.bsym.tsym = S(fun)
+    fun.defn = S(defn)
+    defn
+  
   private def reportLateDeclaration(name: Str, decl: TermDef, impl: TermDef): Unit =
     raise:
       ErrorReport:
@@ -2703,6 +2759,9 @@ extends Importer:
       ):
     
     val members = blk.definedSymbols.toMap
+    // An explicit term of the same name is an illegal overload.
+    def definesPatternFunction(member: BlockMemberSymbol): Bool =
+      newResolution && member.trmTree.isEmpty
     // A qualified annotation can need a preceding val's receiver before the
     // enclosing block finishes. Publish a member once all its overloads have
     // definitions; waiting for unrelated later statements needlessly hides that
@@ -2749,18 +2808,13 @@ extends Importer:
                 // A val initializer or parameterless function can yield an existing value;
                 // attaching a class to that value would mutate it (and may fail if frozen).
                 val functionCompanion = (k is Fun) && mainDefn.paramLists.nonEmpty
-                val instanceMethodCompanion = functionCompanion && ctx.outer.inner.exists(_.isInstanceOf[ClassSymbol])
-                val bareClassOverload = newResolution && functionCompanion && !instanceMethodCompanion && (defn match
+                val bareClassOverload = newResolution && functionCompanion && (defn match
                   case td: TypeDef => (td.k is Cls) && td.paramLists.isEmpty
                   case _ => false)
-                val functionModuleOverload = newResolution && functionCompanion && !instanceMethodCompanion && (defn.k is Mod)
+                val functionModuleOverload = newResolution && functionCompanion && (defn.k is Mod)
                 if !supportedOverloadings(k -> defn.k) && !bareClassOverload && !functionModuleOverload then raise:
                   ErrorReport:
-                    if ((defn.k is Cls) || (defn.k is Mod)) && instanceMethodCompanion then
-                      msg"Not yet supported: ${defn.k.desc} companion '$name' defined as an instance method" -> mainDefn.toLoc
-                        :: msg"An instance method is shared by all instances, but its companion is created per instance" -> defn.toLoc
-                        :: Nil
-                    else if ((defn.k is Cls) || (defn.k is Mod)) && ((k is Fun) || k.isInstanceOf[Val]) && !functionCompanion then
+                    if ((defn.k is Cls) || (defn.k is Mod)) && ((k is Fun) || k.isInstanceOf[Val]) && !functionCompanion then
                       msg"A ${defn.k.desc} companion must be a function with a parameter list" -> mainDefn.toLoc
                         :: msg"Arbitrary values cannot be overloaded with ${defn.k.desc} '$name'" -> defn.toLoc
                         :: Nil
@@ -3335,6 +3389,8 @@ extends Importer:
               msg"Illegal body of ${k.desc} definition (should be a block; found ${t.describe})." -> t.toLoc :: Nil))
             (new Blk(Nil, Term.Lit(UnitLit(false))), ctx)
         
+        def patternVisibility = annotations.collect:
+          case a @ Annot.Modifier(Keyword.`private` | Keyword.`public`) => a
         val defn = debugElaboration(annotations)(k match
         case Als =>
           val alsSym = td.symbol.asInstanceOf[TypeAliasSymbol] // TODO improve `asInstanceOf`
@@ -3398,10 +3454,20 @@ extends Importer:
                 case _ => ()
             scoped("ucs:ups")(log(dbg"elaborated pattern body: ${pat.showDbg}"))
             scoped("ucs:ups:tree")(log(dbg"elaborated pattern body: ${pat.showAsTree}"))
+            // The matched inputs have their own type. An abstract declaration gives it the
+            // usual type-name lookup and unknown erasure until pattern domains are checked.
+            val typeCompanion = Option.when(newResolution):
+              val alias = TypeAliasSymbol(nme)
+              recordDefinitionScope(alias)(using outerCtx)
+              val d = semantics.TypeDef(owner, alias, sym, tps, N, N, patternVisibility)(statementLoc, headerLoc)
+              alias.defn = S(d)
+              d
             // `paramsOpt` is set to `N` because we don't want parameters to
             // appear in the generated class's constructor.
+            val matcherField = Option.when(definesPatternFunction(sym) && patternParams.nonEmpty):
+              parameterizedMatcherField(nme, patternParams)
             val pd = PatternDef(owner, patSym, sym, tps, allParams,
-              patternParams, extractionParams, pat, annotations)(statementLoc, headerLoc)
+              patternParams, extractionParams, typeCompanion, matcherField, pat, annotations)(statementLoc, headerLoc)
             patSym.defn = S(pd)
             if newResolution then checkPatternDefinition(pd)
             pd
@@ -3486,8 +3552,15 @@ extends Importer:
               cd
         case Trt | Mxn => lastWords(s"Unexpected type definition kind here: $k")
         )
+        val newAcc = defn match
+          case pd @ PatternDef(typeCompanion = S(alias)) =>
+            val defs = pd :: alias :: acc
+            // The function and matcher share a runtime binding and its visibility.
+            if definesPatternFunction(sym) then patternFunction(pd, patternVisibility) :: defs else defs
+          case _ => defn :: acc
+        // Term lookup can select the companion as soon as the member is complete.
         completeIfReady(sym)
-        go(sts, Nil, defn :: acc)(N)
+        go(sts, Nil, newAcc)(N)
       case Annotated(annotation, target) :: sts =>
         go(target :: sts, annotations ++ annot(annotation), acc)(statementLoc)
       // * With tight right precedence, `#config(args)` is parsed as `App(Directive(config, Tup()), Tup(args))`.
@@ -3553,6 +3626,18 @@ extends Importer:
                 msg"Private companion declared here" -> companion.toLoc :: Nil,
               source = Diagnostic.Source.Compilation)
           bms.symbols.foreach(_.defn.foreach(_.isErroneous = true))
+      // A subclass cannot override only the callable half of a receiver-owned binding.
+      for
+        fun <- bms.asTrm if !fun.isInstanceOf[ClassCtorSymbol] && fun.owner.exists(_.isInstanceOf[ClassSymbol])
+        term <- fun.defn
+        companion <- bms.asClsLike.flatMap(_.defn)
+        declaration = if companion.isInstanceOf[PatternDef] then companion else term
+        modifier <- declaration.annotations.collectFirst { case m @ Annot.Modifier(Keyword.`open`) => m }
+      do
+        val message = msg"Instance member '${bms.nme}' with a ${companion.sym.describeKind} companion cannot be 'open'"
+        val note = Option.unless(declaration is companion)(msg"Companion declared here" -> companion.headerLoc)
+        raise(ErrorReport((message -> modifier.toLoc) :: note.toList, source = Diagnostic.Source.Compilation))
+        bms.symbols.foreach(_.defn.foreach(_.isErroneous = true))
       bms.asCls.flatMap(_.defn).foreach: cls =>
         bms.asMod.flatMap(_.defn).foreach(checkCompanion(cls, _))
       bms.symbols.foreach:
@@ -3924,13 +4009,22 @@ extends Importer:
   
   def pattern(t: Tree): Ctxl[Pattern] = pattern(t, Map.empty)
 
+  private def constructor(target: Term, arguments: Opt[Ls[Pattern]], source: Tree)(using Ctx): Pattern.Constructor =
+    // Constructor tests synthesize nominal interfaces with omitted type
+    // arguments. Record the lexical scope of their bounds before
+    // constructorPattern registers resolution listeners.
+    val res = new Pattern.Constructor(withTypeBinders(target), arguments)
+    if newResolution then res.withLocOf(source)
+    constructorPattern(res)
+    res
+
   private def bareUndefined(tree: Tree): Literal =
     raise(WarningReport(msg"Direct use of 'undefined' is discouraged; use 'unsafe.undefined' for JavaScript interoperation."
       -> tree.toLoc :: Nil))
     UnitLit(false).withLocOf(tree)
 
   private def pattern(t: Tree, extractionBindings: Map[Str, VarSymbol]): Ctxl[Pattern] =
-    import ucs.{Ctor, unapply, error}, ucs.extractors.*, Keyword.*, Pattern.*, InvalidReason.*
+    import ucs.{Ctor, unapply, error}, ucs.extractors.*, Keyword.{constructor as _, *}, Pattern.*, InvalidReason.*
     /** String range bounds must be single characters. */
     def isInvalidStringBounds(lo: StrLit, hi: StrLit)(using Raise): Bool =
       val ds = collection.mutable.Buffer.empty[(Message, Option[Loc])]
@@ -3962,14 +4056,6 @@ extends Importer:
         state.builtinOpsMap.get(id.name) match
         case S(bi) => S(bi.ref(id))
         case N => N
-    def constructor(target: Term, arguments: Opt[Ls[Pattern]], source: Tree): Pattern.Constructor =
-      // Constructor tests synthesize nominal interfaces with omitted type
-      // arguments. Record the lexical scope of their bounds before
-      // constructorPattern registers resolution listeners.
-      val res = new Constructor(withTypeBinders(target), arguments)
-      if newResolution then res.withLocOf(source)
-      constructorPattern(res)
-      res
     /** Elaborate arrow patterns like `p => t`. Meanwhile, report all invalid
      *  variables we found in `p`. */
     def arrow(lhs: Tree, rhs: Tree): Ctxl[Pattern] =

@@ -170,14 +170,10 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
   object LifterMetadata:
     def empty = LifterMetadata(Set.empty)
   
-  // s is a top-level definition
-  // returns (ignored classes, modules)
+  /** Finds classes and modules that must stay in their enclosing scope within the top-level definition `s`. */
   private def createMetadata(s: ScopeNode): LifterMetadata =
     var ignored: Set[ClsSym | ModuleOrObjSym] = Set.empty
     val nestedScopes: Set[ScopedInfo] = s.allChildNodes.map(_.obj.toInfo).toSet - s.obj.toInfo
-    
-    // hack: ClassLikeSymbol does not extend DefinitionSymbol directly, so we must
-    // use a map to convert
     
     val moduleObjs: List[ScopedObject.Companion | ScopedObject.Class] = s.allChildNodes.collect:
       case s @ ScopeNode(obj = o: ScopedObject.Companion) if !s.inModOrTopLevel => o
@@ -212,6 +208,9 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           applyPath(qual)
           cls.traverse
           sel.symbol.traverse
+        case RefOfDefn(S(fun: TermSymbol), _) =>
+          localCompanionClasses.get(fun).foreach(cls => ignored += cls)
+          super.applyPath(p)
         case _ => super.applyPath(p)
       override def applyCase(cse: Case): Unit =
         cse match
@@ -224,13 +223,18 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
               ignored += cls
           case _ => ()
       
+      // A statically targeted call or construction can be rewritten to use a lifted definition.
+      // Its receiver is an ordinary value: in particular P.unapply uses the local matcher P.
+      def visitDirectTarget(target: Path): Unit = target match
+        case Select(qual, _) => applyPath(qual)
+        case _ => ()
       override def applyResult(r: Result): Unit = r match
-        // do not search the ref to the class
-        case Instantiate(mut, RefOfDefn(S(d), _), argss) =>
-          argss.flatten.foreach(applyArg)
-        // for class constructors
-        case Call(RefOfDefn(S(d), _), argss) =>
-          argss.flatten.foreach(applyArg)
+        case Instantiate(_, target @ RefOfDefn(S(_), _), argss) =>
+          visitDirectTarget(target)
+          argss.foreach(_.foreach(applyArg))
+        case Call(target @ RefOfDefn(S(_), _), argss) =>
+          visitDirectTarget(target)
+          argss.foreach(_.foreach(applyArg))
         case _ => super.applyResult(r)
       
       override def applyDefn(defn: Defn): Unit = defn match
@@ -246,6 +250,8 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           isym.traverse
           sym.traverse
           termCompanion.foreach(_.traverse)
+          // A member can be selected from an instance outside the scope being analyzed.
+          if own.nonEmpty && termCompanion.exists(localCompanionClasses.contains) then ignored += isym
           // Computed names are evaluated when this class is defined. Moving the
           // class out of its enclosing invocation could read a key before its
           // initialization or share the first invocation's key with later calls.
@@ -286,7 +292,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           // references, not first-class class uses. They can be lifted using a curried wrapper.
           case c: ScopedObject.ClassCtor => ()
           case c: ScopedObject.Class =>
-            if !c.node.get.inModOrTopLevel then
+            if !c.node.get.inModOrTopLevel && !c.cls.termCompanion.exists(localCompanionClasses.contains) then
               raise(WarningReport(
                 msg"Cannot yet lift class `${l.nme}` as it is used as a first-class class." -> N :: Nil,
                 N, Diagnostic.Source.Compilation
@@ -1450,10 +1456,18 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
   // entry point
   given ignoredScopes: IgnoredScopes = IgnoredScopes(N)
   val data = ScopeData(topLevelBlk)
+
+  // An escaping companion function exposes the class allocated alongside it through .class.
+  // Generated primary constructors have their own lifting and closure conversion.
+  private val localCompanionClasses: Map[TermSymbol, ClassLikeDefSymbol] = data.root.allChildNodes.iterator.collect:
+    case node @ ScopeNode(obj = ScopedObject.Class(cls = ClsLikeDefn(isym = cls, termCompanion = S(fun))))
+        if !node.inModOrTopLevel && !fun.isInstanceOf[ClassCtorSymbol] => fun -> cls
+  .toMap
   val metadata = data.root.children.foldLeft(LifterMetadata.empty)(_ ++ createMetadata(_))
   
-  def asDSym(s: ClsSym | ModuleOrObjSym): DefinitionSymbol[?] = s
-  val ignored: Set[ScopedInfo] = metadata.unliftable.map(asDSym)
+  // Keeping only the class local would overwrite the lifted function's .class on every invocation.
+  val ignored: Set[ScopedInfo] = metadata.unliftable ++ localCompanionClasses.iterator.collect:
+    case (fun, cls) if metadata.unliftable.contains(cls) => fun
   ignoredScopes.ignored = S(ignored)
     
   val usedVars = UsedVarAnalyzer(topLevelBlk, data)

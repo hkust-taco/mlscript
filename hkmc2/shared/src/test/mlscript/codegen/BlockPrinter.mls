@@ -222,6 +222,19 @@ class B(x) extends A with
 
 pattern P = B
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define P⁰ as fun P²(input) {
+//│   let output, unapplyResult, output1, bindings;
+//│   set unapplyResult = P¹.unapply﹖(input);
+//│   match unapplyResult
+//│     MatchSuccess⁰ =>
+//│       set output1 = unapplyResult.output⁰;
+//│       set bindings = unapplyResult.bindings⁰;
+//│       set output = output1;
+//│       return output
+//│     else
+//│       throw new globalThis⁰.Error⁰("match error")
+//│   end
+//│ };
 //│ define P⁰ as pattern P¹ {
 //│   method unapply⁰ = fun unapply¹(input) {
 //│     match input

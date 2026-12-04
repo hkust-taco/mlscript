@@ -405,7 +405,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                 )(mod.toLoc, mod.headerLoc, N)
                 // Link the class to the module's member symbol. A module overloaded with a
                 // function is stored in the function's `.class` property, as references to the
-                // module expect (see `JSBuilder.shouldBeLifted`), so the class must know it too.
+                // module expect (see `JSBuilder.isStoredOnTermCompanion`), so the class must know it too.
                 clsSym.defn = S(clsDef)
                 clsDef
             case _ => _defn
@@ -480,7 +480,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                   val cfgOverride = definitionConfigOverride(defn.extraAnnotations)
                   ClsLikeDefn(defn.owner, defn.sym, defn.bsym, defn.ctorSym, defn.kind,
                     defn.paramsOpt.map(LoweredParamList.fixed), defn.auxParams.map(LoweredParamList.fixed), parent,
-                    mtds, privateFlds, publicFlds, pctor, ctor, mod, bufferable, defn.bsym.asTrm, classKeys)(cfgOverride, defn.annotations)
+                    mtds, privateFlds, publicFlds, pctor, ctor, mod, bufferable, defn.runtimeTermCompanion, classKeys)(cfgOverride, defn.annotations)
                 })
                 define(clsDef)
           defn.ext match
@@ -507,6 +507,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case Nil => lastWords("Block lowering produced no statements")
   
   def classOf(trm: Term, nw: PossiblyErroneous)(k: (Path, ConstructorParams) => Block)(using LoweringCtx): Block =
+    def ambiguous(targets: Ls[DefinitionSymbol[?]]): Block = fail:
+      ErrorReport(msg"The class interpretation here is ambiguous" -> trm.toLoc ::
+        targets.map(target => msg"${target.describeKind} '${target.nme}' defined here" -> target.toLoc),
+        source = Diagnostic.Source.Compilation)
     def classValue: Block = nw match
       case term: Term if !nw.isErroneous =>
         ClassValueShape.targetsOf(term) match
@@ -514,7 +518,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
             val cls = ClassValueShape.definitionOf(target)
             subTerm(trm): value =>
               val classPath = target match
-                case _: ClassCtorSymbol => value.selSN("class")
+                case _: TermSymbol => value.selSN("class")
                 case _ => value
               // Read a stored class before evaluating arguments or building a
               // partial constructor, even if its binding is assigned later.
@@ -523,13 +527,14 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           case Nil => fail:
             ErrorReport(msg"Cannot resolve the class referenced here" -> trm.toLoc :: Nil,
               source = Diagnostic.Source.Compilation)
-          case targets => fail:
-            ErrorReport(msg"The class interpretation here is ambiguous" -> trm.toLoc ::
-              targets.map(target => msg"${target.describeKind} '${target.nme}' defined here" -> target.toLoc),
-              source = Diagnostic.Source.Compilation)
+          case targets => ambiguous(targets)
       case _ => compError
     if newResolution && nw.isErroneous then compError
     else if newResolution then
+      nw match
+        case sel: NewSel if sel.isClassValue && sel.resolvedTargets.exists(_.asMod.isDefined) =>
+          return ambiguous(sel.resolvedTargets.distinct)
+        case _ => ()
       trm.classHead match
       case _: SimpleRef => classValue
       case resl: NewResolvable =>
@@ -857,6 +862,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           source = Diagnostic.Source.Compilation)
       // A common symbol key identifies the runtime property even when its declarations have different names.
       case target :: Nil if sel.keyAccess.nonEmpty => k(prefix, id, S(target))
+      case (mod: ModuleOrObjectSymbol) :: Nil if mod.asMod.isDefined && id.name == "class"
+          && sel.cls.isEmpty && sel.resolvedMembers.isEmpty =>
+        // A stored function carries its companion module on its own `.class` property.
+        k(prefix, id, N)
       case target :: Nil =>
         // For `r = {make: C}`, the pattern head `r.make` resolves to class C,
         // but the generated property read must use `make`. resolvedMembers holds
@@ -903,7 +912,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   private def namedSelection(prefix: Path, name: Tree.Ident, target: Opt[DefinitionSymbol[?]],
       keyAccess: Opt[Term], loc: Opt[Loc], sanitize: Bool)(k: Path => Block)(using LoweringCtx): Block =
     (keyAccess, target) match
-      case (S(key), S(sym: TermSymbol)) =>
+      case (S(key), S(sym)) =>
         subTerm_nonTail(key)(key => k(DynSelect(prefix, key, DynSelectKind.Member(sym))(loc)))
       case (S(key), N) => subTerm_nonTail(key)(key => k(DynSelect(prefix, key, DynSelectKind.Unknown)(loc)))
       case _ =>

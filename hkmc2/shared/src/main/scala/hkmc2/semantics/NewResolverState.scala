@@ -668,7 +668,13 @@ final class ResolutionContext private[semantics] (
       case ref: NewResolvable =>
         // Overrides can have several targets but still share one property key.
         // Keep those targets and their flows; recover only their common operand.
-        ref.resolvedTargets.map(_.asTrm.flatMap(_.defn).flatMap(MemberKey.symbol)).distinct match
+        // A property can be selected as its nested class, or hold a class from elsewhere.
+        // The key belongs to the property on this receiver, independently of that interpretation.
+        val keys = ref match
+          case sel: NewSel if sel.resolvedMembers.nonEmpty => sel.resolvedMembers.map(MemberKey.symbol)
+          case open: UnresolvedRef if open.resolvedMembers.nonEmpty => open.resolvedMembers.map(entry => MemberKey.symbol(entry._2))
+          case _ => ref.resolvedTargets.map(_.asTrm.flatMap(_.defn).flatMap(MemberKey.symbol))
+        keys.distinct match
           case S(key) :: Nil =>
             AccessPath.symbolKey(scope, key)(using state.owner) match
               case R(path) => ref.keyAccess = S(path)

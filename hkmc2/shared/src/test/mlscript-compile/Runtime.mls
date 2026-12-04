@@ -95,6 +95,16 @@ data class MatchFailure(errors)
 type MatchResult[A] = MatchSuccess[A, Any] | MatchFailure
 type Pattern[A, B] = { unapply: A -> MatchResult[B] }
 
+// The compiler gives a callable pattern this read-only field. A pattern with matcher
+// arguments takes them before the scrutinee on both methods. Prefix matching returns
+// the transformed prefix and the suffix that remains to be matched.
+private type CallablePattern = {
+  class: {
+    unapply: Any -> MatchResult[Any]
+    unapplyStringPrefix: Str -> MatchResult[[Any, Str]]
+  }
+}
+
 // For pattern matching on tuples
 module Tuple with
   

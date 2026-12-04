@@ -593,3 +593,16 @@ private fun readEntry(r: KeyedEntry | (KeyedEntry & TaggedEntry)) =
   [r.entry, entry]
 readEntry({(Keys.second): 73, tag: 0})
 //│ = [73, 73]
+
+// The computed property holds the callable and its nested class.
+:expect [4, 5, 3, true]
+class KeyedFactory(val base: Int) {
+  class Item { fun value() = base }
+  @jsSymbol(Keys.second) fun Item(n: Int) = base + n
+}
+let owner = KeyedFactory(3)
+let saved = owner.Item
+[owner.Item(1), saved(2), new owner.Item().value(), saved === owner.(Keys.second)]
+//│ = [4, 5, 3, true]
+//│ owner = KeyedFactory(3)
+//│ saved = fun bound  { class: class Item }

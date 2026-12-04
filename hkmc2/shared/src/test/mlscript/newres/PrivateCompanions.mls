@@ -7,6 +7,9 @@ module Factory with
   private class Item with
     fun value = 7
   fun Item() = new Item
+  private module Convert with
+    val offset = 2
+  fun Convert(x: Int) = x + Convert.offset
 
 :expect 7
 Factory.Item().value
@@ -16,6 +19,35 @@ Factory.Item().value
 :expect 7
 Factory.Item().value
 //│ = 7
+
+// Saving the public functions grants access to their calls while preserving companion visibility.
+:expect [7, 5]
+let savedItem = Factory.Item
+let savedConvert = Factory.Convert
+[savedItem().value, savedConvert(3)]
+//│ = [7, 5]
+//│ savedConvert = fun Convert { class: class Convert { offset: 2 } }
+//│ savedItem = fun Item { class: class Item }
+
+:e
+savedItem.class
+//│ ╔══[COMPILATION ERROR] Cannot access private class 'Item' outside its declaring owner
+//│ ║  l.+1: 	savedItem.class
+//│ ║        	         ^^^^^^
+//│ ╟── private class declared here
+//│ ║  l.XX: 	  private class Item with
+//│ ╙──      	                ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+savedConvert.class
+//│ ╔══[COMPILATION ERROR] Cannot access private module 'Convert' outside its declaring owner
+//│ ║  l.+1: 	savedConvert.class
+//│ ║        	            ^^^^^^
+//│ ╟── private module declared here
+//│ ║  l.XX: 	  private module Convert with
+//│ ╙──      	                 ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 new Factory.Item
@@ -440,6 +472,30 @@ let derived = new DerivedTypes
 [new derived.Entry().value, derived.own().value]
 //│ = [43, 47]
 //│ derived = DerivedTypes { Entry: class Entry }
+
+
+// A base class and its subclass can each keep a private companion with the same name.
+class SecretBase with
+  private class Entry with
+    fun result() = 31
+  private fun Entry() = new Entry().result()
+  fun baseFactory() = Entry
+class SecretOwner(val value: Int) extends SecretBase with
+  private class Entry with
+    fun result() = value
+  private fun Entry() = new Entry().result()
+  fun factory() = Entry
+
+:expect [43, 47, 31, true, true, true]
+let a = SecretOwner(43)
+let get = a.factory()
+let b = SecretOwner(47)
+[get(), b.factory()(), a.baseFactory()(), get === a.factory(), get !== b.factory(),
+ get !== a.baseFactory()]
+//│ = [43, 47, 31, true, true, true]
+//│ a = SecretOwner(43)
+//│ b = SecretOwner(47)
+//│ get = fun bound  { class: class Entry }
 
 
 // Imported factory calls keep private companion references in their defining compilation unit.

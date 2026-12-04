@@ -607,10 +607,10 @@ class NewShape(val receiver: DefnShape, val classTarget: ClassValueTarget, val c
   def toLoc: Opt[Loc] = src.toLoc
 
 /** A class expression can denote a class directly or recover it from its
-  * generated constructor function. Keep the source definition in the inference
+  * constructor or companion function. Keep the source definition in the inference
   * shape so lowering does not need a separate mutable access-mode annotation.
   */
-type ClassValueTarget = ClassSymbol | ClassCtorSymbol
+type ClassValueTarget = ClassSymbol | TermSymbol
 
 final class ClassValueShape(val target: ClassValueTarget, val parent: Opt[TermShape])
     extends DefnShape(ClassValueShape.definitionOf(target), parent):
@@ -620,6 +620,8 @@ object ClassValueShape:
   def definitionOf(target: ClassValueTarget): ClassDef = target match
     case cls: ClassSymbol => cls.defn.get
     case ctor: ClassCtorSymbol => ctor.associatedCls.defn.get
+    case fun: TermSymbol => fun.defn.flatMap(_.bsym.asCls).flatMap(_.defn).getOrElse:
+      lastWords(s"A function used as a class value must carry its class overload: ${fun.nme}")
 
   /** Read the originating unit's completed interpretation. Later inference must
     * preserve both the class identity and whether its operand needs unwrapping.
@@ -1015,7 +1017,13 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
       name match
         case name: Str => bufferedMembers.get(name).fold[MemberLookup](MemberLookup.Missing)(MemberLookup.Found(_, Nil))
         case _: SymbolKey => MemberLookup.Missing
-    case _: TermDefinition => MemberLookup.Missing
+    // A pattern function carries its matcher on the function object itself, including
+    // when the function reaches this lookup through an alias. A parameterized
+    // matcher has a field whose methods take its pattern arguments before the scrutinee.
+    case td: TermDefinition if name == "class" && td.bsym.trmTree.isEmpty =>
+      td.bsym.asPat.flatMap(_.defn).fold[MemberLookup](MemberLookup.Missing): pattern =>
+        val field = pattern.parameterizedMatcherField.getOrElse(td.tsym.getState.patternMatcherField)
+        MemberLookup.Found(RecordMember(field, N), Nil)
     case _ => MemberLookup.Missing
   /** A definition is identified by its header; a class constructor, by its class's.
     * The definition's `bsym` would instead span all of its trees: whole definitions,

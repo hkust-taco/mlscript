@@ -1,0 +1,139 @@
+:.
+:js
+
+
+// A function that shares its name with a nested class, module, or pattern of the same instance
+// is stored behind a getter of the class's prototype. A nested definition of that name in a
+// related class assigns the property instead, which the getter does not allow.
+
+class CompanionBase {
+  class Item { fun v() = 1 }
+  fun Item(x) = x
+}
+class NestedClassChild extends CompanionBase {
+  class Item { fun v() = 2 }
+}
+class NestedModuleChild extends CompanionBase {
+  module Item { val u = 1 }
+}
+
+:fixme
+new NestedClassChild().Item
+//│ ═══[RUNTIME ERROR] TypeError: Cannot set property Item of [object Object] which has only a getter
+
+:fixme
+new NestedModuleChild().Item
+//│ ═══[RUNTIME ERROR] TypeError: Cannot set property Item of [object Object] which has only a getter
+
+class NestedClassBase {
+  class Item { fun v() = 1 }
+}
+class CompanionChild extends NestedClassBase {
+  class Item { fun v() = 2 }
+  fun Item(x) = x
+}
+
+:fixme
+new CompanionChild().Item(1)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot set property Item of [object Object] which has only a getter
+
+// A subclass cannot declare a pattern named like an inherited one: the function that each
+// pattern defines makes the second declaration an override, and a pattern cannot be `open`.
+class PatternBase {
+  pattern P = 0
+}
+
+:e // TODO: allow?
+class PatternChild extends PatternBase {
+  pattern P = 1
+}
+//│ ╔══[COMPILATION ERROR] Cannot override non-open member 'P'
+//│ ║  l.+2: 	  pattern P = 1
+//│ ║        	  ^^^^^^^^^^^^^
+//│ ╟── Inherited member 'P' is defined here
+//│ ║  l.XX: 	  pattern P = 0
+//│ ╙──      	          ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// A signature of the pattern's name replaces the function that the pattern would define,
+// and no definition implements it. The matcher is then stored on a function that does not exist.
+:fixme
+fun Signed: Int -> Int
+pattern Signed = ((Int as n) => n + 1)
+[1 is Signed, Signed(1)]
+//│ ═══[RUNTIME ERROR] TypeError: Cannot set properties of undefined (setting 'class')
+
+
+// Lifting a local class keeps a receiver-bound companion pair inside its constructor.
+
+:lift
+:expect 4
+fun usesOwnerField(base) =
+  class Owner(val b: Int) {
+    class Item { fun answer() = b }
+    fun Item(d) = new Item().answer() + d
+  }
+  new Owner(base).Item(1)
+usesOwnerField(3)
+//│ = 4
+
+// The nested class reads a variable of the function enclosing its owner.
+:lift
+:fixme
+fun usesEnclosingVariable(base) =
+  class Owner {
+    class Item { fun answer() = base }
+    fun Item(d) = new Item().answer() + d
+  }
+  new Owner().Item(1)
+usesEnclosingVariable(3)
+//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'base'
+//│ ║  l.+3: 	    class Item { fun answer() = base }
+//│ ║        	                                ^^^^
+//│ ╟── which references the symbol introduced here
+//│ ║  l.+1: 	fun usesEnclosingVariable(base) =
+//│ ╙──      	                          ^^^^
+//│ ═══[RUNTIME ERROR] ReferenceError: base is not defined
+
+:lift
+:fixme
+fun patternUsesEnclosingVariable(limit) =
+  class Owner {
+    pattern Big = ((Int as n) where n > limit) => n - limit
+    fun test(x) = x is Big
+  }
+  new Owner().test(5)
+patternUsesEnclosingVariable(3)
+//│ /!!!\ Uncaught error: java.util.NoSuchElementException: key not found: limit
+
+// A local function and a local pattern stay in their invocation when lifted siblings use them.
+
+:lift
+:expect [12, 11]
+fun siblingCall(base) =
+  class Local { fun answer() = base }
+  fun Local(d) = new Local().answer() + d
+  fun helper(x) = Local(x) + 1
+  [helper(1), Local(1)]
+siblingCall(10)
+//│ = [12, 11]
+
+:lift
+:expect [true, 7, false]
+fun siblingMatch(limit) =
+  pattern Big = ((Int as n) where n > limit) => n
+  fun check(x) = x is Big
+  fun convert(x) = Big(x)
+  [check(5), convert(7), check(1)]
+siblingMatch(3)
+//│ = [true, 7, false]
+
+:lift
+:expect [true, false, true]
+fun matcherArgument(limit) =
+  pattern Opt(pattern T) = null | T
+  pattern Big = ((Int as n) where n > limit) => n
+  x => x is Opt(Big)
+[matcherArgument(1)(2), matcherArgument(5)(2), matcherArgument(5)(null)]
+//│ = [true, false, true]

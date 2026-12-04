@@ -145,10 +145,10 @@ let m0 = {get: => _ + 1}
 class C1(m) with
   pattern P = Pair(k, v) where m.Map#get(k) is w and v === w
 
-C1(m0).P.'unapply(Pair(3, 4))
+C1(m0).P.class.unapply(Pair(3, 4))
 //│ = MatchSuccess(Pair(3, 4), null)
 
-C1(m0).P.'unapply(Pair(3, 5))
+C1(m0).P.class.unapply(Pair(3, 5))
 //│ = MatchFailure(null)
 
 
@@ -160,21 +160,21 @@ class C2(m) with
 //│ ╙──      	                                                             ^
 
 :re
-C2(m0).P.'unapply(Pair(3, 4))
+C2(m0).P.class.unapply(Pair(3, 4))
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :re
-C2(m0).P.'unapply(Pair(3, 5))
+C2(m0).P.class.unapply(Pair(3, 5))
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 class C3(m) with
   pattern P = Pair(k, v) where m.Map#get(k) is (w where v === w)
 
-C3(m0).P.'unapply(Pair(3, 4))
+C3(m0).P.class.unapply(Pair(3, 4))
 //│ = MatchSuccess(Pair(3, 4), null)
 
-C3(m0).P.'unapply(Pair(3, 5))
+C3(m0).P.class.unapply(Pair(3, 5))
 //│ = MatchFailure(null)
 
 

@@ -1,0 +1,17 @@
+:.
+:js
+
+// `class` can name an ordinary record field on a receiver with a structural interface.
+fun read(box: {class: Int}) = box.class
+
+:expect 3
+read({class: 3})
+//│ = 3
+
+fun increment(box: {mut class: Int}) =
+  set box.class = box.class + 1
+  box.class
+
+:expect 4
+increment({mut class: 3})
+//│ = 4

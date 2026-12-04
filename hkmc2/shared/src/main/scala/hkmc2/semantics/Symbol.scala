@@ -119,13 +119,12 @@ abstract class Symbol(using ownerState: State) extends MaybeSymbol with Located:
   
   def asClsLike: Opt[ClassSymbol | ModuleOrObjectSymbol | PatternSymbol] =
     (asCls: Opt[ClassSymbol | ModuleOrObjectSymbol | PatternSymbol]) orElse asModOrObj orElse asPat
-  def asTpe: Opt[TypeSymbol] = asCls
-    .orElse[TypeSymbol](asObj)
-    .orElse[TypeSymbol](asAls)
-    .orElse[TypeSymbol](asMod)
+  private[semantics] def asPatternType: Opt[TypeAliasSymbol] = asPat.flatMap(_.defn).flatMap(_.typeCompanion).map(_.sym)
+  def asTpe: Opt[TypeSymbol] = asNonModTpe.orElse(asMod)
   def asNonModTpe: Opt[TypeSymbol] = asCls
     .orElse[TypeSymbol](asObj)
     .orElse[TypeSymbol](asAls)
+    .orElse[TypeSymbol](asPatternType)
   
   def asBlkMember: Opt[BlockMemberSymbol] = this match
     case mem: BlockMemberSymbol => S(mem)
@@ -388,8 +387,9 @@ class BlockMemberSymbol(val nme: Str, val trees: Ls[TypeOrTermDef], val nameIsMe
   // synthesized. Use the source location of its TermSymbol to locate diagnostics.
   def toLoc: Option[Loc] = Loc(trees).orElse(tsym.flatMap(_.toLoc))
   
-  def symbols = tsym.toList ::: trees.collect:
-    case t: Tree.TypeDef => t.symbol
+  def symbols = tsym.toList ::: trees.flatMap:
+    case t: Tree.TypeDef => t.symbol :: t.symbol.asPatternType.toList
+    case _ => Nil
   
   /** The headers of this symbol's definitions (see `Definition.headerLoc`), spanning from the
     * first to the last when the symbol is overloaded. Diagnostics citing a member as a witness
@@ -694,23 +694,12 @@ case class ErrorSymbol(val nme: Str, tree: Tree)(using State) extends MemberSymb
   override def subst(using sub: SymbolSubst): ErrorSymbol = sub.mapErrorSym(this)
   override def prefix: Str = "error:"
 
-sealed trait ClassLikeSymbol extends IdentifiedSymbol:
+sealed trait ClassLikeSymbol extends IdentifiedSymbol, InnerSymbol:
   self: MemberSymbol & DefinitionSymbol[? <: ClassDef | ModuleOrObjectDef] =>
   def defn: Opt[ClassLikeDef]
   val tree: Tree.TypeDef
   def subst(using sub: SymbolSubst): ClassLikeSymbol
 
-  /** Published by erasure before class bodies are lowered, including for external declarations.
-    * Full IR class definitions attach companion modules to their containing class and refresh
-    * these headers when rewritten, just as they own `irDefn`.
-    * Keeping the header separately is necessary for forward parents and declarations without
-    * executable bodies; consumers must not reconstruct it from semantic terms.
-    */
-  var irClassHeader: Opt[codegen.ClassHeader] = N
-  def irTermCompanion: Opt[TermSymbol] = irClassHeader.flatMap(_.termCompanion)
-
-  /** Provided by [[DefinitionSymbol.bms]], which the self type does not expose to clients. */
-  def bms: Opt[BlockMemberSymbol]
   /** The innermost class-like definition containing this one, read like [[DefinitionSymbol.bms]]:
     * lifting can move a class to another owner. */
   def owner: Opt[InnerSymbol] = irClsLikeDefn.fold(this.defn.flatMap(_.owner))(_.owner)
@@ -810,11 +799,22 @@ sealed trait InnerSymbol(using State) extends ThisSymbol, ShapePublisher:
   // ensure that any implementation of InnerSymbol is also a DefinitionSymbol.
   self: DefinitionSymbol[? <: ClassLikeDef] =>
   val privatesScope: Scope = Scope.empty(Scope.Cfg.default) // * Scope for private members of this symbol
+  /** Published by erasure before class bodies are lowered, including for external declarations.
+    * Full IR class definitions attach companion modules to their containing class and refresh
+    * these headers when rewritten, just as they own `irDefn`.
+    * Keeping the header separately is necessary for forward parents and declarations without
+    * executable bodies; consumers must not reconstruct it from semantic terms.
+    */
+  var irClassHeader: Opt[codegen.ClassHeader] = N
+  /** The callable that carries this class, module, or pattern in its `.class` property.
+    * This header is also available for references to definitions in another compilation unit. */
+  def irTermCompanion: Opt[TermSymbol] = irClassHeader.flatMap(_.termCompanion)
+
   /** The IR class containing this owner's members, shared by instance and static receivers.
     * This is needed because in the IR,
     * a module actually stores its members as static members of its companion class. */
   def irClassContainer: InnerSymbol =
-    asClsOrMod.flatMap(_.irClassHeader.flatMap(_.companionClass)).getOrElse(this)
+    irClassHeader.flatMap(_.companionClass).getOrElse(this)
   // TODO(Derppening): Can we meaningfully infer the erased type of `this` from the definition?
   val thisProxy: TempSymbol = TempSymbol(N, initErasedType = N, s"this$$$nme")
   def subst(using SymbolSubst): InnerSymbol
@@ -831,7 +831,6 @@ class ClassSymbol(val tree: Tree.TypeDef, val id: Tree.Ident)(using State)
     with ClassLikeSymbol
     with CtorSymbol
     with DefinitionSymbol[ClassDef]
-    with InnerSymbol
     with NamedSymbol:
 
   def name: Str = nme
@@ -857,7 +856,6 @@ class ModuleOrObjectSymbol(val tree: Tree.TypeDef, val id: Tree.Ident)(using Sta
     with ClassLikeSymbol
     with CtorSymbol
     with DefinitionSymbol[ModuleOrObjectDef]
-    with InnerSymbol
     with NamedSymbol:
 
   /** The [[ErasedValueType]] of this module or object. */
