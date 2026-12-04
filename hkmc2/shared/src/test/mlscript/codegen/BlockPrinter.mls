@@ -234,6 +234,19 @@ pattern P = B
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
 //│     return new runtime⁰.MatchFailure⁰(null)
 //│   }
+//│   method apply⁰ = fun apply¹(input) {
+//│     let output, unapplyResult, output1, bindings;
+//│     set unapplyResult = P¹.unapply﹖(input);
+//│     match unapplyResult
+//│       MatchSuccess⁰ =>
+//│         set output1 = unapplyResult.output⁰;
+//│         set bindings = unapplyResult.bindings⁰;
+//│         set output = output1;
+//│         return output
+//│       else
+//│         throw new globalThis⁰.Error⁰("match error")
+//│     end
+//│   }
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

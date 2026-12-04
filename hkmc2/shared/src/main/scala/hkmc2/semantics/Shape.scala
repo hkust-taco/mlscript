@@ -970,7 +970,11 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
       case defn: TermDefinition =>
         defn.tsym match
         case _: ClassCtorSymbol => "constructor of class "
-        case s => s.k.desc + " "
+        case s => s.owner match
+          // A method of a pattern object is synthesized. Diagnostics locate it at the header
+          // of its pattern, so its description names that pattern.
+          case S(pattern: PatternSymbol) => return s"method '${defn.bsym.nme}' of pattern '${pattern.nme}'"
+          case _ => s.k.desc + " "
     }'${defn.bsym.nme}'"
   // override def toString: String = s"DefnShape(${defn.describe} ${defn.bsym.nme})"
   override def toString: String = s"DefnShape(${defn.describe})"
@@ -1011,6 +1015,9 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
     defn match
     case defn: ModuleOrObjectDef =>
       MemberLookup.inClass(defn, ext, name)
+    // The value of a pattern is an object whose body declares its `apply` method.
+    case defn: PatternDef =>
+      MemberLookup.inClass(defn, N, name)
     case cls: ClassDef if cls.annotations.exists(_.isInstanceOf[Annot.Bufferable]) =>
       name match
         case name: Str => bufferedMembers.get(name).fold[MemberLookup](MemberLookup.Missing)(MemberLookup.Found(_, Nil))

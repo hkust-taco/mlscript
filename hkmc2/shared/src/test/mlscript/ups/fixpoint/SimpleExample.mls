@@ -285,6 +285,16 @@ pattern Steps = @compile (Step as Steps | _)
 //│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
+//│   method apply⁰ = fun apply¹(input) {
+//│     let unapplyResult;
+//│     set unapplyResult = Steps¹.unapply﹖(input);
+//│     match unapplyResult
+//│       MatchSuccess⁰ =>
+//│         return unapplyResult.output⁰
+//│       else
+//│         throw new globalThis⁰.Error⁰("match error")
+//│     end
+//│   }
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

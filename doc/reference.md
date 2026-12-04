@@ -1413,6 +1413,42 @@ Patterns with combined constructors:
 pattern OrderedPairLike = (Pair(a, b) | [a, b] where a < b) => b - a
 ```
 
+#### Applying a Pattern
+
+A pattern definition creates an object. The object's method `apply` uses the pattern as a
+partial function: it returns the output of the pattern for a value that matches, and raises
+a match error for any other value.
+
+```mlscript
+Positive.apply(3)       // 3
+Positive.apply(-3)      // match error
+OrderedPair.apply(Pair(1, 3))   // 2
+```
+
+The result is what `value is P as output` binds to `output`: the transformed value, or the
+extraction parameters of the pattern when it declares some (a single one as such, several
+ones as a tuple).
+
+```mlscript
+pattern PairLike(x, y) = [x, y] | Pair(x, y)
+PairLike.apply(Pair(1, 2))      // [1, 2]
+```
+
+For a pattern with pattern parameters, `apply` takes one matcher per parameter, in declaration
+order, before the value. A matcher is the object of a pattern; a class is only a matcher in
+pattern syntax, as in `x is Nullable(Int)`.
+
+```mlscript
+pattern Nullable(pattern T) = null | T
+Nullable.apply(Positive, null)  // null
+Nullable.apply(Positive, 3)     // 3
+```
+
+A pattern cannot be called directly: `Positive(3)` is an error.
+
+The name of a pattern cannot be shared with another definition or declaration of the same
+scope, such as a companion module or a function signature.
+
 ### Coverage Checking
 
 MLscript checks for exhaustiveness of abstract class hierarchies:

@@ -1140,15 +1140,20 @@ case class PatternDef(
      *  `[x, y] | Pair(x, y)` in `pattern PairLike(x, y) = [x, y] | Pair(x, y)`.
      */
     pattern: Pattern,
+    /** The method `apply` of the pattern object, which uses the pattern as a partial function.
+     *  It takes one matcher per pattern parameter, in declaration order, followed by the value
+     *  to match, and returns the output of the pattern. It raises a match error when the value
+     *  does not match. For example, `Positive.apply(1)` and `Nullable.apply(Positive, null)`. */
+    applyMethod: TermDefinition,
     annotations: Ls[Annot],
 )(val toLoc: Opt[Loc], val headerLoc: Opt[Loc]) extends ClassLikeDef:
   self =>
   val kind: ClsLikeKind = Pat
   val ext: Opt[New] = N
-  /** Each pattern definition should contain two methods: `unapply` and
-   *  `unapplyStringPrefix`, which are generated in `Lowering`. Hence, there
-   *  is no need to make `body` a parameter. */
-  val body: ObjBody = ObjBody(Blk(Nil, Term.Lit(syntax.Tree.UnitLit(false))))
+  /** A pattern object has three methods. Its body only declares `apply`, which the elaborator
+   *  synthesizes. `Lowering` generates the matchers `unapply` and `unapplyStringPrefix` from
+   *  `pattern`, so they are not members that source code can select by name. */
+  val body: ObjBody = ObjBody(Blk(applyMethod :: Nil, Term.Lit(syntax.Tree.UnitLit(false))))
   /** Pattern definitions do not need parameter lists. */
   val paramsOpt: Opt[ParamList] = N
   val auxParams: Ls[ParamList] = Nil

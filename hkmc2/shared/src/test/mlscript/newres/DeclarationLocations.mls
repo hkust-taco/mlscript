@@ -200,7 +200,8 @@ Small(1)
 //│ ║        	^^^^^^^^
 //│ ╟── Pattern 'Small' cannot be called like a function.
 //│ ║  l.+1: 	pattern Small(n) = n & (0 | 1 | 2)
-//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╙── A pattern is applied to a value through its method 'apply', as in `Small.apply(...)`.
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e

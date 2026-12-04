@@ -455,8 +455,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                           val paramLists = LoweredParamList.fixed(params) :: Nil
                           val bodyBlock = inScopedBlock(ucs.Normalization(this)(split)(Ret))
                           FunDefn.withFreshSymbol(N, sym, paramLists, N, bodyBlock)(configOverride = N, annotations = Nil)
-                      // The return type is intended to be consistent with `gatherMembers`
-                      (mtds, Nil, Nil, End())
+                      // The body of a pattern declares its `apply` method, which is lowered
+                      // like the method of an object.
+                      val (declaredMtds, publicFlds, privateFlds, ctor) = gatherMembers(pd.body)
+                      (mtds ::: declaredMtds, publicFlds, privateFlds, ctor)
                     case _ => gatherMembers(defn.body)
                   val mod = defn.companion match
                     case S(sym) =>

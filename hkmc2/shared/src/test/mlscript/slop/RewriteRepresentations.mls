@@ -150,6 +150,19 @@ pattern Lower = "a"..="z"
 //│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
+//│   method apply⁰ = fun apply¹(input: ?): ? {
+//│     let output2: ?, unapplyResult2: ?, output3: ?, bindings2: ?;
+//│     set unapplyResult2 = Lower¹.unapply﹖(input);
+//│     match unapplyResult2
+//│       MatchSuccess⁰ =>
+//│         set output3 = unapplyResult2.output⁰;
+//│         set bindings2 = unapplyResult2.bindings⁰;
+//│         set output2 = output3;
+//│         return output2
+//│       else
+//│         throw new globalThis⁰.Error⁰("match error")
+//│     end
+//│   }
 //│ };
 //│ set scrut = "q";
 //│ set unapplyResult = Lower¹.unapply﹖(scrut);

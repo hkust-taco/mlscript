@@ -375,10 +375,14 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
           case s: PatternDef =>
             s.parameters.foreach(p => scope.bindLocal(p.sym))
             scope.bindPattern(s.pattern)
+            // A pattern's body is derived from its `apply` method, which `body` holds the copy of.
+            val applyMethod = body.blk.stats match
+              case (method: TermDefinition) :: Nil => method
+              case _ => lastWords("The body of a pattern must only define its `apply` method")
             val c = s.copy(owner = s.owner.map(_.subst), sym = s.sym.subst, bsym = s.bsym.subst,
               tparams = tparams, parameters = s.parameters.map(scope.parameter),
               patternParams = s.patternParams.map(scope.parameter), extractionParams = s.extractionParams.map(scope.parameter),
-              pattern = scope.pattern(s.pattern), annotations = annotations)(s.toLoc, s.headerLoc)
+              pattern = scope.pattern(s.pattern), applyMethod = applyMethod, annotations = annotations)(s.toLoc, s.headerLoc)
             c.sym.defn = S(c)
             c
         (source.sym, copy.sym) match
