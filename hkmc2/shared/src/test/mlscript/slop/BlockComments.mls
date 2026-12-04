@@ -1,0 +1,66 @@
+:.
+
+// A comment may end at the end of input, including when its body is empty.
+:expect 1
+1 /**/
+//│ = 1
+
+// The slash after the opening delimiter belongs to the comment body.
+:expect 3
+1 /*/ + 100
+*/ + 2
+//│ = 3
+
+:pe
+:parseOnly
+1 /*
+//│ ╔══[LEXICAL ERROR] This comment is never closed: `*/` is missing.
+//│ ║  l.+1: 	1 /*
+//│ ╙──      	  ^^
+//│ Parsed:
+//│ 	IntLit(1)
+
+:pe
+:parseOnly
+1 /*/ + 100
+//│ ╔══[LEXICAL ERROR] This comment is never closed: `*/` is missing.
+//│ ║  l.+1: 	1 /*/ + 100
+//│ ╙──      	  ^^
+//│ Parsed:
+//│ 	IntLit(1)
+
+// Closing a nested comment resumes its enclosing comment.
+:expect 3
+1 /* outer
+     /* middle /* inner */ + 40 */
+     /**/ + 100
+  */ + 2
+//│ = 3
+
+// The inner comment is complete. The outer opener needs another closing delimiter.
+:pe
+:parseOnly
+1 /* outer
+  /* inner */
+//│ ╔══[LEXICAL ERROR] This comment is never closed: `*/` is missing.
+//│ ║  l.+1: 	1 /* outer
+//│ ╙──      	  ^^
+//│ Parsed:
+//│ 	IntLit(1)
+
+// At EOF, point to the innermost opener that still needs a closing delimiter.
+:pe
+:parseOnly
+1 /* outer
+  /* middle /* inner */
+//│ ╔══[LEXICAL ERROR] This comment is never closed: `*/` is missing.
+//│ ║  l.+2: 	  /* middle /* inner */
+//│ ╙──      	  ^^
+//│ Parsed:
+//│ 	IntLit(1)
+
+// An extra closing delimiter after a balanced comment is an operator in the expression.
+:parseOnly
+1 /* outer /* inner */ */ */ 2
+//│ Parsed:
+//│ 	OpApp(IntLit(1),Ident(*/),List(IntLit(2)))

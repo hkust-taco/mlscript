@@ -36,6 +36,19 @@ f(3)
 3 |> _ + 1
 //│ = 4
 
+1 |> print("", id(_))
+//│ >  1
+
+// * Nested call arguments contribute parameters to the enclosing lambda in source order.
+:expect 7
+(=> id(id(_) - id(_)))(10, 3)
+//│ = 7
+
+// * A pipe inside an argument binds its own placeholder.
+:expect 12
+2 |> id(id(_) + (5 |> id(_ * 2)))
+//│ = 12
+
 // * The builtin comparison '>' does not delimit placeholders.
 :expect true
 3 |> (100 > _)

@@ -79,7 +79,8 @@ Some of the other available commands are documented in
 // This is a regular comment (source code)
 ```
 
-Multi-line comments are not supported; use consecutive `//` lines.
+Block comments begin with `/*` and end with `*/`. They can span lines and nest.
+Each `*/` closes the most recent open block comment.
 
 MLscript is **indentation-sensitive**. An indented block creates a continuation of the enclosing expression. Explicit blocks use `{}`. Semicolons `;` sequence *expressions* (not statements) on one line:
 
