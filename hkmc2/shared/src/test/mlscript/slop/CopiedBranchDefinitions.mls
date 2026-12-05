@@ -3,7 +3,8 @@
 
 // The normalization of a match can place the code of one branch under several tests. In the functions
 // below, it compiles the default branch once for the values of `x` that are instances of `Left`, and
-// once for the other values. This file tests the definitions that such a branch contains.
+// once for the other values. Each copy of the branch has definitions of its own: this file tests the
+// classes, functions and variables that such a branch defines.
 
 class Left
 class Right
@@ -13,7 +14,7 @@ abstract class Base with
   fun get: Int
 
 
-// Each copy of the branch defines a class of its own for the anonymous subclass.
+// An anonymous subclass.
 
 :sjs
 fun refined(x, y) = if
@@ -26,7 +27,7 @@ fun refined(x, y) = if
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let refined;
 //│ refined = function refined(x, y) {
-//│   let instance, $anon2, $anon3;
+//│   let instance, $anon2, instance1, $anon3;
 //│   if (x instanceof Left1) {
 //│     if (y instanceof Right1) {
 //│       return 1
@@ -62,8 +63,8 @@ fun refined(x, y) = if
 //│     toString() { return runtime.render(this); }
 //│     static [definitionMetadata] = ["class", "$anon"];
 //│   });
-//│   instance = globalThis.Object.freeze(new $anon3());
-//│   return instance.get;
+//│   instance1 = globalThis.Object.freeze(new $anon3());
+//│   return instance1.get;
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
@@ -113,14 +114,9 @@ fun mutable(x, y) = if
 //│ = [1, 4, 2, 4]
 
 
-// A class that the branch declares is defined once per copy too, under one symbol, which code generation
-// rejects. The first three directives leave out the passes whose checks report the same problem at
-// greater length.
+// A class that the branch declares.
 
-:noOpt
-:noInline
-:noTailRec
-:fixme
+:sjs
 fun named(x, y) = if
   x is Left and y is Right then 1
   x is Other then 2
@@ -128,14 +124,235 @@ fun named(x, y) = if
     class Local with
       fun get = 3
     new Local().get
-//│ ╔══[INTERNAL ERROR] `class:Local` is already in scope
-//│ ║  l.+5: 	    class Local with
-//│ ╙──      	          ^^^^^
-//│ > let named;try { named = function named(x, y) {   runtime.checkArgs("named", 2, arguments.length);   let Local1, tmp28, tmp29;   if (x instanceof Left1) {     if (y instanceof Right1) {       return 1     }     globalThis.Object.freeze(class Local1‹BAD_SHADOW› {       static {         Local1 = this       }       get get() {         return 3;       }       toString() { return runtime.render(this); }       static [definitionMetadata] = ["class", "Local"];     });     tmp28 = globalThis.Object.freeze(new Local1());     return tmp28.get;   } else if (x instanceof Other1) {     return 2   }   globalThis.Object.freeze(class Local1‹BAD_SHADOW› {     static {       Local1 = this     }     get get() {       return 3;     }     toString() { return runtime.render(this); }     static [definitionMetadata] = ["class", "Local"];   });   tmp29 = globalThis.Object.freeze(new Local1());   return tmp29.get; };; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
-//│ ═══[COMPILATION ERROR] [Uncaught SyntaxError] Invalid or unexpected token
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let named;
+//│ named = function named(x, y) {
+//│   let Local2, tmp28, Local3, tmp29;
+//│   if (x instanceof Left1) {
+//│     if (y instanceof Right1) {
+//│       return 1
+//│     }
+//│     (class Local {
+//│       static {
+//│         Local2 = this
+//│       }
+//│       get get() {
+//│         return 3;
+//│       }
+//│       toString() { return runtime.render(this); }
+//│       static [definitionMetadata] = ["class", "Local"];
+//│     });
+//│     tmp28 = globalThis.Object.freeze(new Local2());
+//│     return tmp28.get;
+//│   } else if (x instanceof Other1) {
+//│     return 2
+//│   }
+//│   (class Local1 {
+//│     static {
+//│       Local3 = this
+//│     }
+//│     get get() {
+//│       return 3;
+//│     }
+//│     toString() { return runtime.render(this); }
+//│     static [definitionMetadata] = ["class", "Local"];
+//│   });
+//│   tmp29 = globalThis.Object.freeze(new Local3());
+//│   return tmp29.get;
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-:fixme
 :expect [1, 3, 2, 3]
 [named(new Left, new Right), named(new Left, 0), named(new Other, 0), named(0, 0)]
-//│ ═══[RUNTIME ERROR] ReferenceError: named is not defined
-//│ ═══[RUNTIME ERROR] Expected: '[1, 3, 2, 3]', got: 'undefined'
+//│ = [1, 3, 2, 3]
+
+:lift
+fun liftedNamed(x, y, k) = if
+  x is Left and y is Right then 1
+  x is Other then 2
+  else
+    class Local with
+      fun get = 3 + k
+    new Local().get
+
+:lift
+:expect [1, 13, 2, 13]
+[liftedNamed(new Left, new Right, 10), liftedNamed(new Left, 0, 10), liftedNamed(new Other, 0, 10), liftedNamed(0, 0, 10)]
+//│ = [1, 13, 2, 13]
+
+fun parameterized(x, y) = if
+  x is Left and y is Right then 1
+  x is Other then 2
+  else
+    class Box(val content: Int) with
+      fun twice = content * 2
+    if new Box(4) is Box(content) and new Box(content).twice is doubled then doubled
+
+:expect [1, 8, 2, 8]
+[parameterized(new Left, new Right), parameterized(new Left, 0), parameterized(new Other, 0), parameterized(0, 0)]
+//│ = [1, 8, 2, 8]
+
+
+// An object and a pattern that the branch declares.
+
+fun withObject(x, y) = if
+  x is Left and y is Right then 1
+  x is Other then 2
+  else
+    object Counter with
+      mut val count = 0
+      fun increment() =
+        set count += 1
+        count
+    Counter.increment()
+    Counter.increment()
+
+:expect [1, 2, 2, 2]
+[withObject(new Left, new Right), withObject(new Left, 0), withObject(new Other, 0), withObject(0, 0)]
+//│ = [1, 2, 2, 2]
+
+fun withPattern(x, y) = if
+  x is Left and y is Right then 1
+  x is Other then 2
+  else
+    pattern Small = 0 | 1
+    if y is Small then 3 else 4
+
+:expect [1, 3, 2, 4]
+[withPattern(new Left, new Right), withPattern(new Left, 0), withPattern(new Other, 0), withPattern(0, 5)]
+//│ = [1, 3, 2, 4]
+
+
+// Functions that the branch declares, including recursive ones, and function values.
+
+:sjs
+fun withFunctions(x, y) = if
+  x is Left and y is Right then 1
+  x is Other then 2
+  else
+    fun even(n) = if n == 0 then true else odd(n - 1)
+    fun odd(n) = if n == 0 then false else even(n - 1)
+    let increment = n => n + y
+    if even(increment(1)) then 3 else 4
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let withFunctions;
+//│ withFunctions = function withFunctions(x, y) {
+//│   let even, scrut, even1, scrut1;
+//│   if (x instanceof Left1) {
+//│     if (y instanceof Right1) {
+//│       return 1
+//│     }
+//│     {
+//│       let inlinedVal8;
+//│       even = function even(n) {
+//│         let scrut2, tmp72;
+//│         scrut2 = Predef.equals(n, 0);
+//│         if (scrut2 === true) {
+//│           return true
+//│         }
+//│         {
+//│           let scrut3, tmp73;
+//│           tmp72 = n - 1;
+//│           scrut3 = Predef.equals(tmp72, 0);
+//│           if (scrut3 === true) {
+//│             return false
+//│           }
+//│           tmp73 = tmp72 - 1;
+//│           return even(tmp73);
+//│         }
+//│       };
+//│       inlinedVal8 = 1 + y;
+//│       scrut = even(inlinedVal8);
+//│       if (scrut === true) {
+//│         return 3
+//│       }
+//│       return 4;
+//│     }
+//│   } else if (x instanceof Other1) {
+//│     return 2
+//│   }
+//│   {
+//│     let inlinedVal8;
+//│     even1 = function even(n) {
+//│       let scrut2, tmp72;
+//│       scrut2 = Predef.equals(n, 0);
+//│       if (scrut2 === true) {
+//│         return true
+//│       }
+//│       {
+//│         let scrut3, tmp73;
+//│         tmp72 = n - 1;
+//│         scrut3 = Predef.equals(tmp72, 0);
+//│         if (scrut3 === true) {
+//│           return false
+//│         }
+//│         tmp73 = tmp72 - 1;
+//│         return even1(tmp73);
+//│       }
+//│     };
+//│     inlinedVal8 = 1 + y;
+//│     scrut1 = even1(inlinedVal8);
+//│     if (scrut1 === true) { return 3 }
+//│     return 4;
+//│   }
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [1, 4, 2, 4, 3]
+[withFunctions(new Left, new Right), withFunctions(new Left, 0), withFunctions(new Other, 0), withFunctions(0, 0), withFunctions(0, 1)]
+//│ = [1, 4, 2, 4, 3]
+
+:lift
+fun liftedFunctions(x, y) = if
+  x is Left and y is Right then 1
+  x is Other then 2
+  else
+    fun even(n) = if n == 0 then true else odd(n - 1)
+    fun odd(n) = if n == 0 then false else even(n - 1)
+    let increment = n => n + y
+    if even(increment(1)) then 3 else 4
+
+:lift
+:expect [1, 4, 2, 4, 3]
+[liftedFunctions(new Left, new Right), liftedFunctions(new Left, 0), liftedFunctions(new Other, 0), liftedFunctions(0, 0), liftedFunctions(0, 1)]
+//│ = [1, 4, 2, 4, 3]
+
+
+// A copy refers to the bindings in scope around the branch, which it shares with the other copies:
+// the variable that a previous test binds, and a variable that the branch assigns.
+
+fun shared(x, y) =
+  let total = 0
+  let result = if
+    x is Left and y is Right then 1
+    x is Other then 2
+    y is [first, second] and
+      let sum = first + second
+      sum > 10 then
+        set total += sum
+        let describe = () => "large " + sum
+        describe()
+    else "small"
+  [result, total]
+
+:expect [[1, 0], ["large 12", 12], [2, 0], ["large 30", 30], ["small", 0]]
+[shared(new Left, new Right), shared(new Left, [5, 7]), shared(new Other, [5, 7]), shared(0, [10, 20]), shared(0, [1, 2])]
+//│ = [[1, 0], ["large 12", 12], [2, 0], ["large 30", 30], ["small", 0]]
+
+
+// A copied branch that contains a match with copied branches of its own.
+
+fun nested(x, y, z) = if
+  x is Left and y is Right then 1
+  x is Other then 2
+  else if
+    y is Left and z is Right then 3
+    y is Other then 4
+    else
+      class Inner with
+        fun get = 5
+      new Inner().get
+
+:expect [1, 5, 3, 2, 4, 5]
+[nested(new Left, new Right, 0), nested(new Left, 0, 0), nested(new Left, new Left, new Right), nested(new Other, 0, 0), nested(0, new Other, 0), nested(0, new Left, 0)]
+//│ = [1, 5, 3, 2, 4, 5]
