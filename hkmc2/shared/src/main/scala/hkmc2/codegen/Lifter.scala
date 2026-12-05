@@ -542,7 +542,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
             path.assign(rhs2, applySubBlock(rest))
           case _ => super.applyBlock(rewritten)
         // rewrite object definitions, assigning to the saved symbol
-        case Define(d @ ClsLikeDefn(k = syntax.Obj), rest: Block) => ctx.liftedScopes.get(d.isym) match
+        case Define(d: ClsLikeDefn, rest: Block) if d.isSingleton => ctx.liftedScopes.get(d.isym) match
           case Some(l: LiftedClass) if l.obj.isObj =>
             ctx.symbolsMap(l.cls.isym).assign(l.instObject, applySubBlock(rest))
           case _ => super.applyBlock(rewritten)
