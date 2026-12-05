@@ -125,6 +125,30 @@ fun escapingClosure(y) = if y is Nullable(Int as v) then () => v else 0
 //│ ╙──      	                                          ^^^^^^^^
 
 :e
+fun escapingNestedPattern(y) = if y is Nullable(Int as x) then
+  pattern Local = _ where x > 0
+  1 is Local
+else false
+//│ ╔══[COMPILATION ERROR] Pattern variable 'x' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+2: 	  pattern Local = _ where x > 0
+//│ ║        	                          ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun escapingNestedPattern(y) = if y is Nullable(Int as x) then
+//│ ╙──      	                                                ^^^^^^^^
+
+:e
+fun escapingParentArgument(y) = if y is Nullable(Int as x) then
+  class Local extends Box(x)
+  (new Local).value
+else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'x' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+2: 	  class Local extends Box(x)
+//│ ║        	                          ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun escapingParentArgument(y) = if y is Nullable(Int as x) then
+//│ ╙──      	                                                 ^^^^^^^^
+
+:e
 fun escapingClass(y) = if y is Nullable(Box(v)) then v else 0
 //│ ╔══[COMPILATION ERROR] Pattern variable 'v' cannot be used outside of the pattern argument that binds it.
 //│ ║  l.+1: 	fun escapingClass(y) = if y is Nullable(Box(v)) then v else 0
