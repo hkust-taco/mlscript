@@ -666,17 +666,3 @@ fun ftcCopy(x, y, k) = if
 :expect [-1, 11, -2, 12, -3]
 [ftcCopy(new Left, new Right, 0), ftcCopy(new Left, 1, 10), ftcCopy(new Other, 1, 10), ftcCopy(0, 2, 10), ftcCopy(0, "two", 10)]
 //│ = [-1, 11, -2, 12, -3]
-
-
-// The object of a pattern argument matches on its own, so a variable that the argument binds is not
-// bound in the branch of the match. Resolution accepts a use of the variable there, and code generation
-// then finds no definition for it: the use should be rejected where it is written, or the variable bound.
-
-:fixme
-fun escaping(y) = if y is Nullable(Int as inner) then inner else 0
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'inner'
-//│ ║  l.+1: 	fun escaping(y) = if y is Nullable(Int as inner) then inner else 0
-//│ ║        	                                                      ^^^^^
-//│ ╟── which references the symbol introduced here
-//│ ║  l.+1: 	fun escaping(y) = if y is Nullable(Int as inner) then inner else 0
-//│ ╙──      	                                          ^^^^^

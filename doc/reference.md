@@ -1540,6 +1540,20 @@ defines an anonymous subclass of `Pattern` that implements `unapply` and
 is evaluated, like a written `new Pattern with ...`, so the argument can refer to the
 variables in scope there.
 
+The pattern that takes a pattern argument matches it as many times as it needs to, possibly
+never: `Nullable(Int as n)` does not match `Int as n` against `null`. A variable that a
+pattern argument binds is therefore local to the argument, where its guards can use it. Using
+it anywhere else is an error: in the branch of the match, in the conditions that follow the
+pattern, in a guard or a transformation around the constructor pattern, or as an extraction
+parameter of a pattern definition. A transformation in the argument passes a value out
+instead.
+
+```mlscript
+x is Nullable((Int as n) where n > 0)                // accepted: the guard is in the argument
+if x is Nullable(Int as n) then n else 0             // error: `n` is used outside of the argument
+if x is Nullable((Int as n) => n + 1) as m then m    // accepted: `m` is the output of the match
+```
+
 The members that a pattern object gets from the compiler, such as `unapply`, `apply` and
 `lift`, are methods, which cannot be assigned (see Instantiation).
 
