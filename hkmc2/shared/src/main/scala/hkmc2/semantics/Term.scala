@@ -1150,6 +1150,12 @@ case class PatternDef(
      *  does not match. For example, `Nullable.apply(Positive, null)`. It is `N` for a pattern object, which
      *  inherits `apply` from the `Pattern` class of the runtime, as in `Positive.apply(1)`. */
     applyMethod: Opt[TermDefinition],
+    /** The type that the name of the pattern denotes where a type is expected, as in `fun f(x: P): P`: the
+     *  type of the values that the pattern matches. It is an abstract type declaration, so resolution knows
+     *  neither the members nor the representation of these values, and accepts any value where the type is
+     *  written. The declaration is a statement of the block that defines the pattern, where it shares the
+     *  pattern's `bsym`. It is `N` under legacy resolution, where a pattern's name is not a type. */
+    matchedType: Opt[TypeDef],
     annotations: Ls[Annot],
 )(val toLoc: Opt[Loc], val headerLoc: Opt[Loc]) extends ClassLikeDef:
   self =>

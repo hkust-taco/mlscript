@@ -819,7 +819,7 @@ parameters, rejecting the additional optional parameters that JavaScript permits
 A representation mismatch is a compilation error.
 
 Because overrides inherit these representations, an overridable member (one marked `open`, or an
-abstract member) of an `open` or `abstract` class, or of an `open` object, must specify the types
+abstract member) of an `open` or `abstract` class must specify the types
 of all its parameters and its result when its compilation unit exposes it, that is, when it can be
 reached from the unit's exported definitions. Each type can come from an annotation, a separate
 full signature such as `fun f: (Int) -> Int`, or the corresponding part of an overridden member's
@@ -827,6 +827,25 @@ signature, which an override inherits unchanged without refining it. Other membe
 annotations. This exemption includes members of private and local classes that remain unexposed;
 an exported function can expose such a class by returning its constructor.
 Private members cannot be overridden at all, so marking one `open` causes a warning.
+
+Only functions and values can be overridden. A class, an object or a pattern that a class defines
+for its instances cannot be redefined by a subclass, and cannot be given the name of an inherited
+function, value or parameter, since the code of the parent class would then run with a definition
+that it was not compiled against. A subclass cannot define a function, a value or a parameter
+under the name of an inherited class, object or pattern either. Private members and type aliases
+are not concerned: a private member is distinct from the members of the same name in other
+classes, and a type alias does not exist at run time.
+
+```mlscript
+class Base with
+  pattern Small = 0 | 1
+  fun test(x) = x is Small
+class Child extends Base with
+  pattern Small = 2             // error: cannot override non-open member 'Small'
+```
+
+An object or a pattern cannot be extended, and its definition cannot be replaced, so the `open`
+modifier is an error on `object` and `pattern` definitions.
 
 ### Covariant/Contravariant Type Parameters
 
@@ -859,6 +878,19 @@ let box = new mut Box(1)
 It is an unsafe escape hatch: optimizations may still assume that non-`mut` `val` fields are
 immutable, so an update through `@unsafe set` could be missed if the program optimizes away a `val` read.
 Use `mut val` for fields whose updates must be observed by ordinary code.
+
+A method (a `fun` member of a class, an object, a module or a pattern) cannot be assigned either:
+the compiler binds each use of the method to its definition, so it would not see the assigned
+value, and the assignment would fail at run time on a frozen object. `@unsafe set` permits such an
+assignment under the same caveats, for example to replace a method of a JavaScript prototype.
+
+```mlscript
+class Counter with
+  fun next = 1
+let counter = new mut Counter
+set counter.next = 2            // error: cannot assign to method 'next'
+@unsafe set Array.prototype.toString = () => "array"
+```
 
 ---
 
@@ -1449,6 +1481,18 @@ A pattern cannot be called directly: `Positive(3)` is an error.
 The name of a pattern cannot be shared with another definition or declaration of the same
 scope, such as a companion module or a function signature.
 
+#### Pattern Types
+
+The name of a pattern is also a type: the type of the values that the pattern matches. The
+compiler does not check that a value of this type matches the pattern, and knows nothing about
+such a value: the type has no members and takes no type arguments.
+
+```mlscript
+fun keep(x: Positive): Positive = x
+keep(3)                         // 3
+fun bad(x: Positive) = x.sign   // error: the type has no member interface
+```
+
 #### Pattern Objects
 
 A *pattern object* is an instance of the abstract class `Pattern[A, B]` of the `Runtime`
@@ -1490,8 +1534,14 @@ error while `xs is Twice(Twice(Zero))` is accepted.
 
 A pattern parameter holds a pattern object. In `xs is Nullable(P)`, a pattern argument that
 names a pattern parameter or a pattern definition without pattern parameters is passed as
-that object; for any other pattern argument, such as `0 | 1` or `Twice(Zero)`, the compiler
-builds a pattern object.
+that object. For any other pattern argument, such as `0 | 1` or `Twice(Zero)`, the compiler
+defines an anonymous subclass of `Pattern` that implements `unapply` and
+`unapplyStringPrefix`, and passes an instance of it. The class is defined where the argument
+is evaluated, like a written `new Pattern with ...`, so the argument can refer to the
+variables in scope there.
+
+The members that a pattern object gets from the compiler, such as `unapply`, `apply` and
+`lift`, are methods, which cannot be assigned (see Instantiation).
 
 A class or an object that extends `Pattern` defines pattern objects too. They can be passed
 to the method `apply` of a pattern with pattern parameters. In pattern syntax, the name of
@@ -1509,9 +1559,9 @@ Limitations:
 * Definition lifting does not support a pattern defined in a function, a class or an
   object: such a definition is a compilation error where lifting is enabled. Patterns
   defined at the top level or in a module are not affected.
-* Under function-to-class conversion, a pattern argument must name a pattern parameter or a
-  pattern definition without pattern parameters; the other pattern arguments are
-  compilation errors.
+* Function-to-class conversion does not apply to the `Runtime` module, where `lift` creates
+  its function: converted code cannot call that function, while unconverted code, such as
+  `map`, can.
 
 ### Coverage Checking
 

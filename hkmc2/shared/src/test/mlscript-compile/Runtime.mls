@@ -102,8 +102,8 @@ type MatchResult[A] = MatchSuccess[A, Any] | MatchFailure
 // error for any other value. `lift` is that partial function as a function value, which can be stored
 // and passed to other code.
 // The object of a pattern definition without pattern parameters implements this interface, and a pattern
-// parameter holds such an object. For a pattern argument that names neither, the compiler builds one from
-// two functions (`FunctionPattern`).
+// parameter holds such an object. For a pattern argument that names neither, the compiler defines an
+// anonymous subclass that implements the two matching methods, and passes an instance of it.
 abstract class Pattern[A, B] with
   fun unapply(input: A): MatchResult[B]
   fun unapplyStringPrefix(input: A): MatchResult[Any]
@@ -112,11 +112,6 @@ abstract class Pattern[A, B] with
   // that holds this object. Without them, `lift` is a method with one parameter list, like `apply`, and
   // `xs.map(P.lift)` passes that method without the object it needs.
   fun lift: (A -> B) = => apply(_) // TODO: remove once the resolver automatically eta-expands things like `P.apply`
-
-// The pattern object that matches with the two given functions.
-class FunctionPattern[A, B](matchWhole: A -> MatchResult[B], matchPrefix: A -> MatchResult[Any]) extends Pattern[A, B] with
-  fun unapply(input: A): MatchResult[B] = matchWhole(input)
-  fun unapplyStringPrefix(input: A): MatchResult[Any] = matchPrefix(input)
 
 // For pattern matching on tuples
 module Tuple with

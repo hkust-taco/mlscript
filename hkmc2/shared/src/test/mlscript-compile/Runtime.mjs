@@ -270,29 +270,6 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["class", "Pattern"];
     });
-    Runtime.FunctionPattern = function FunctionPattern(matchWhole, matchPrefix) {
-      return globalThis.Object.freeze(new FunctionPattern.class(matchWhole, matchPrefix));
-    };
-    (class FunctionPattern extends Runtime.Pattern {
-      static {
-        Runtime.FunctionPattern.class = this
-      }
-      constructor(matchWhole, matchPrefix) {
-        super();
-        this.#matchWhole = matchWhole;
-        this.#matchPrefix = matchPrefix;
-      }
-      #matchWhole;
-      #matchPrefix;
-      unapply(input) {
-        return runtime.safeCall(this.#matchWhole(input))
-      }
-      unapplyStringPrefix(input) {
-        return runtime.safeCall(this.#matchPrefix(input))
-      }
-      toString() { return runtime.render(this); }
-      static [definitionMetadata] = ["class", "FunctionPattern", [null, null]];
-    });
     (class Tuple {
       static {
         Runtime.Tuple = this

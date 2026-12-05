@@ -791,6 +791,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
               case sym: LocalVarSymbol if sym.decl.exists(_.isInstanceOf[Param]) => "immutable parameter"
               // Constructor fields retain their Param declaration, but writes target the field.
               case sym: TermSymbol if (sym.k is syntax.ImmutVal) || (sym.k is syntax.RecordField) => "immutable field"
+              case sym: TermSymbol if (sym.k is syntax.Fun) && sym.owner.isDefined => "method"
               case sym: TermSymbol if (sym.k is syntax.ParamBind) || sym.decl.exists(_.isInstanceOf[Param]) => "immutable parameter"
               case sym => "symbol"
             } '${diagnostic.nme}'") -> loco
@@ -942,9 +943,11 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     def mutable(sym: TermSymbol): Bool = sym match
       case field: RecordFieldSymbol => field.mutable
       case _ => sym.k is syntax.MutVal
+    // A method is no field: resolution gives the assigned value to no selection of the method, and whether the
+    // write succeeds at run time depends on whether the receiver is frozen.
     def immutable(sym: TermSymbol): Bool = sym match
       case field: RecordFieldSymbol => !field.mutable
-      case _ => sym.k is syntax.ImmutVal
+      case _ => (sym.k is syntax.ImmutVal) || (sym.k is syntax.Fun)
     // Eager resolution requires every candidate to permit the write. Otherwise one that does
     // suffices, as does a `dynamic` receiver, like a selection that only some receivers resolve.
     def permitted = dynamic || reached.exists(mutable)
@@ -1625,7 +1628,15 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         case nwtrm @ New(c, a, r) => (false, c, a, r, nwtrm)
         case Mut(nwtrm @ New(c, a, r)) => (true, c, a, r, nwtrm)
         case _ => spuriousWarning
-      classOf(cls, nwtrm): (sr, params) =>
+      // Lowering a refinement defines its class, and a symbol has one IR definition (see the design notes in
+      // `Block.scala`). The normalization of a match can place one term under several branches (see
+      // `ucs.Normalization`), which lowers the term once per branch: each lowering after the first defines a
+      // copy of the class under symbols of its own. Its members have the names of the members of the first
+      // class, so the selections that the rest of the branch makes on its instances, which resolution bound
+      // to the members of the first class, reach them. The check comes before the class reference is
+      // lowered, as lowering the copy evaluates that reference.
+      if rft.exists((isym, _) => isym.irDefn.isDefined) then term_nonTail(nw.mkClone)(k)
+      else classOf(cls, nwtrm): (sr, params) =>
         rft match
         case N => lowerMultiInstantiate(mut, sr, params, as, annots, trm.toLoc)(k)
         case S((isym, rft)) =>

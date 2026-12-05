@@ -380,10 +380,17 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
               case Nil => N
               case (method: TermDefinition) :: Nil => S(method)
               case _ => lastWords("The body of a pattern can only define its `apply` method")
+            // The type declaration is also a statement of the block that defines the pattern: `definition`
+            // returns one copy for both.
+            val matchedType = s.matchedType.map: declaration =>
+              definition(declaration) match
+                case copy: TypeDef => copy
+                case _ => lastWords("The copy of a pattern's type declaration must be a type declaration")
             val c = s.copy(owner = s.owner.map(_.subst), sym = s.sym.subst, bsym = s.bsym.subst,
               tparams = tparams, parameters = s.parameters.map(scope.parameter),
               patternParams = s.patternParams.map(scope.parameter), extractionParams = s.extractionParams.map(scope.parameter),
-              pattern = scope.pattern(s.pattern), ext = ext, applyMethod = applyMethod, annotations = annotations)(s.toLoc, s.headerLoc)
+              pattern = scope.pattern(s.pattern), ext = ext, applyMethod = applyMethod, matchedType = matchedType,
+              annotations = annotations)(s.toLoc, s.headerLoc)
             c.sym.defn = S(c)
             // The copy of the pattern's symbol has its own method symbols, which take the signatures of the
             // source's methods.

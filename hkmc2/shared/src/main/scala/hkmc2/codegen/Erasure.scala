@@ -285,13 +285,11 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       case _ => N
 
   /** The signature of the methods that lowering generates for the pattern definition `pattern` (see
-    * `PatternSymbol.Method`): the pattern objects that its pattern parameters stand for, followed by the value
-    * to match, and a match result. The value to match and the result are references of unknown class. The
-    * parameters of `pattern` must be erased.
+    * `PatternSymbol.Method` and `ErasedFuncSignature.patternMatcher`). The parameters of `pattern` must be
+    * erased.
     */
   private def patternMethodSignature(pattern: PatternDef): ErasedFuncSignature =
-    val inputs = pattern.patternParams.map(_.sym.erasedType) :+ N
-    ErasedFuncSignature.Signature(inputs :: Nil, ErasedResult.Direct(N))
+    ErasedFuncSignature.patternMatcher(pattern.patternParams.map(_.sym.erasedType))
 
   locally:
     val statements = declarations.statements
@@ -378,6 +376,11 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
               val key: ImplementationKey = if symbol.isPrivate then Left(symbol) else Right(MemberKey.symbol(member).getOrElse(name))
               key -> symbol
       )
+    statements.foreach:
+      // A foreign declaration describes existing code, for which no class is generated.
+      case cls: ClassLikeDef if !Inheritance.isExternal(cls) =>
+        Inheritance.validateNestedDefinitions(cls, _.ext.flatMap(parentClass))
+      case _ => ()
     statements.foreach:
       case td: TermDefinition => Inheritance.validateMember(td)
       case cls: ClassLikeDef if !Inheritance.isExternal(cls) &&

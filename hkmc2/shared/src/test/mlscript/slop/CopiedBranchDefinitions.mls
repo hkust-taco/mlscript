@@ -1,0 +1,141 @@
+:.
+:js
+
+// The normalization of a match can place the code of one branch under several tests. In the functions
+// below, it compiles the default branch once for the values of `x` that are instances of `Left`, and
+// once for the other values. This file tests the definitions that such a branch contains.
+
+class Left
+class Right
+class Other
+
+abstract class Base with
+  fun get: Int
+
+
+// Each copy of the branch defines a class of its own for the anonymous subclass.
+
+:sjs
+fun refined(x, y) = if
+  x is Left and y is Right then 1
+  x is Other then 2
+  else
+    let instance = new Base with
+      fun get = 3
+    instance.get
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let refined;
+//│ refined = function refined(x, y) {
+//│   let instance, $anon2, $anon3;
+//│   if (x instanceof Left1) {
+//│     if (y instanceof Right1) {
+//│       return 1
+//│     }
+//│     (class $anon extends Base1 {
+//│       static {
+//│         $anon2 = this
+//│       }
+//│       constructor() {
+//│         super();
+//│       }
+//│       get get() {
+//│         return 3;
+//│       }
+//│       toString() { return runtime.render(this); }
+//│       static [definitionMetadata] = ["class", "$anon"];
+//│     });
+//│     instance = globalThis.Object.freeze(new $anon2());
+//│     return instance.get;
+//│   } else if (x instanceof Other1) {
+//│     return 2
+//│   }
+//│   (class $anon1 extends Base1 {
+//│     static {
+//│       $anon3 = this
+//│     }
+//│     constructor() {
+//│       super();
+//│     }
+//│     get get() {
+//│       return 3;
+//│     }
+//│     toString() { return runtime.render(this); }
+//│     static [definitionMetadata] = ["class", "$anon"];
+//│   });
+//│   instance = globalThis.Object.freeze(new $anon3());
+//│   return instance.get;
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [1, 3, 2, 3]
+[refined(new Left, new Right), refined(new Left, 0), refined(new Other, 0), refined(0, 0)]
+//│ = [1, 3, 2, 3]
+
+fun capturing(x, y, k) = if
+  x is Left and y is Right then 1
+  x is Other then 2
+  else
+    let offset = k + 1
+    let instance = new Base with
+      fun get = offset + k
+    instance.get
+
+:expect [1, 21, 2, 21]
+[capturing(new Left, new Right, 10), capturing(new Left, 0, 10), capturing(new Other, 0, 10), capturing(0, 0, 10)]
+//│ = [1, 21, 2, 21]
+
+:lift
+fun liftedRefined(x, y, k) = if
+  x is Left and y is Right then 1
+  x is Other then 2
+  else
+    let instance = new Base with
+      fun get = 3 + k
+    instance.get
+
+:lift
+:expect [1, 13, 2, 13]
+[liftedRefined(new Left, new Right, 10), liftedRefined(new Left, 0, 10), liftedRefined(new Other, 0, 10), liftedRefined(0, 0, 10)]
+//│ = [1, 13, 2, 13]
+
+fun mutable(x, y) = if
+  x is Left and y is Right then 1
+  x is Other then 2
+  else
+    let instance = new mut Base with
+      mut val count = 0
+      fun get = count
+    set instance.count = 4
+    instance.get
+
+:expect [1, 4, 2, 4]
+[mutable(new Left, new Right), mutable(new Left, 0), mutable(new Other, 0), mutable(0, 0)]
+//│ = [1, 4, 2, 4]
+
+
+// A class that the branch declares is defined once per copy too, under one symbol, which code generation
+// rejects. The first three directives leave out the passes whose checks report the same problem at
+// greater length.
+
+:noOpt
+:noInline
+:noTailRec
+:fixme
+fun named(x, y) = if
+  x is Left and y is Right then 1
+  x is Other then 2
+  else
+    class Local with
+      fun get = 3
+    new Local().get
+//│ ╔══[INTERNAL ERROR] `class:Local` is already in scope
+//│ ║  l.+5: 	    class Local with
+//│ ╙──      	          ^^^^^
+//│ > let named;try { named = function named(x, y) {   runtime.checkArgs("named", 2, arguments.length);   let Local1, tmp28, tmp29;   if (x instanceof Left1) {     if (y instanceof Right1) {       return 1     }     globalThis.Object.freeze(class Local1‹BAD_SHADOW› {       static {         Local1 = this       }       get get() {         return 3;       }       toString() { return runtime.render(this); }       static [definitionMetadata] = ["class", "Local"];     });     tmp28 = globalThis.Object.freeze(new Local1());     return tmp28.get;   } else if (x instanceof Other1) {     return 2   }   globalThis.Object.freeze(class Local1‹BAD_SHADOW› {     static {       Local1 = this     }     get get() {       return 3;     }     toString() { return runtime.render(this); }     static [definitionMetadata] = ["class", "Local"];   });   tmp29 = globalThis.Object.freeze(new Local1());   return tmp29.get; };; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
+//│ ═══[COMPILATION ERROR] [Uncaught SyntaxError] Invalid or unexpected token
+
+:fixme
+:expect [1, 3, 2, 3]
+[named(new Left, new Right), named(new Left, 0), named(new Other, 0), named(0, 0)]
+//│ ═══[RUNTIME ERROR] ReferenceError: named is not defined
+//│ ═══[RUNTIME ERROR] Expected: '[1, 3, 2, 3]', got: 'undefined'

@@ -1378,12 +1378,6 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       makeMethod(pd.sym.unapplyStringPrefix, pd.patternParams, inputSymbol, topmost)
     unapply :: unapplyStringPrefix :: Nil
   
-  /** The function that matches its argument `scrut` with the split `topmost`, for the pattern object of
-    * an anonymous pattern (see `makePatternObject`). */
-  private def makeMatcherFunction(scrut: VarSymbol, topmost: Split): Term =
-    val paramList = PlainParamList(Param.simple(scrut) :: Nil)(N)
-    Term.erasedLambda(paramList, Term.SynthIf(topmost), N)
-  
   /** Translate an anonymous pattern into a pattern object. They are usually pattern arguments. */
   private def compileAnonymousPattern(patternParams: Ls[Param], params: Ls[Param], pattern: SP): Term = trace(
     pre = s"compileAnonymousPattern <<< $pattern", 
@@ -1403,21 +1397,20 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         if denotesPatternObject then S(Compiler.preservedReference(target)) else N
       case _ => N
     term.getOrElse:
-      val unapply = scoped("ucs:translation"):
-        val inputSymbol = VarSymbol(Ident("input"), erasedType = N, mut = false)
-        val topmost = makeMatchSplit(inputSymbol.toScrut, pattern, true)
+      val wholeInput = VarSymbol(Ident("input"), erasedType = N, mut = false)
+      val matchWhole = scoped("ucs:translation"):
+        val topmost = makeMatchSplit(wholeInput.toScrut, pattern, true)
           ((output, bindings) => Split.Else(makeMatchSuccess(output())), failure)
         log(dbg"Translated `unapply`: ${topmost.prettyPrint}")
-        makeMatcherFunction(inputSymbol, topmost)
-      val unapplyStringPrefix = scoped("ucs:cp"):
+        topmost
+      val prefixInput = VarSymbol(Ident("input"), erasedType = N, mut = false)
+      val matchPrefix = scoped("ucs:cp"):
         // We don't report errors here because they have been already reported in
         // the translation of `unapply` function.
         given Raise = Function.const(())
-        val inputSymbol = VarSymbol(Ident("input"), erasedType = N, mut = false)
-        val topmost = makeStringPrefixMatchSplit(inputSymbol.toScrut, pattern)
+        val topmost = makeStringPrefixMatchSplit(prefixInput.toScrut, pattern)
           ((consumedOutput, remainingOutput, bindings) => Split.Else:
             makeMatchSuccess(tup(fld(consumedOutput()), fld(remainingOutput()))), failure)
         log(dbg"Translated `unapplyStringPrefix`: ${topmost.prettyPrint}")
-        makeMatcherFunction(inputSymbol, topmost)
-      // The location of the pattern locates the errors about its object, which has no syntax of its own.
-      makePatternObject(unapply, unapplyStringPrefix).withLoc(pattern.toLoc)
+        topmost
+      makePatternObject(wholeInput, matchWhole, prefixInput, matchPrefix, pattern.toLoc)

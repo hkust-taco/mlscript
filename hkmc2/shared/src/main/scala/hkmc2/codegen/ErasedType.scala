@@ -502,6 +502,15 @@ object ErasedFuncSignature:
   def assertHasParamLists(paramLists: Ls[Ls[?]]): Unit =
     assert(paramLists.nonEmpty, "a signature must describe at least one parameter list")
 
+  /** The signature of the methods that match a value against a pattern, `unapply` and `unapplyStringPrefix`:
+    * the pattern objects that the pattern parameters of a pattern definition stand for, whose
+    * representations `patternArguments` gives, followed by the value to match, and a match result. The
+    * value to match and the result are references of unknown class. `patternArguments` is empty for the
+    * methods of a pattern object, which take the value to match alone.
+    */
+  def patternMatcher(patternArguments: Ls[Opt[ErasedValueType]]): Signature =
+    Signature((patternArguments :+ N) :: Nil, ErasedResult.Direct(N))
+
 
 /** The erased signature of a definition with parameter lists.
   *

@@ -31,10 +31,10 @@ object Inheritance:
   def isOpen(d: TermDefinition): Bool = d.body.isEmpty || hasModifier(d, Keyword.`open`)
 
   /** Whether other compilation units may extend `cls`: only `open` and `abstract` classes allow it.
-    * Objects cannot be extended yet, but an `open` object marks the same intent for its members.
+    * Objects and patterns cannot be extended, and the elaborator rejects `open` on them.
     */
   def isExtensible(cls: ClassLikeDef): Bool =
-    hasModifier(cls, Keyword.`open`) || hasModifier(cls, Keyword.`abstract`)
+    cls.isInstanceOf[ClassDef] && (hasModifier(cls, Keyword.`open`) || hasModifier(cls, Keyword.`abstract`))
   
   /** Symbol states identify compilation units, including all blocks of a worksheet. Source
     * locations cannot establish this boundary: generated classes may have no source location,
@@ -87,6 +87,43 @@ object Inheritance:
         else common.filterNot(base => common.exists(other => (other isnt base) && ancestors(other)(base))).toList match
           case target :: Nil => S(target)
           case _ => N
+
+  /** Report the members of `cls` that conflict with a class, an object or a pattern that an ancestor of `cls`
+    * defines for its instances, and the classes, objects and patterns of `cls` that conflict with any member
+    * of an ancestor.
+    *
+    * An instance stores each such nested definition in a property that is named like the definition, and
+    * the code of the ancestor reads that property to use the definition. Resolution binds these uses to the
+    * definition of the ancestor. A member of the same name in `cls` would replace the property, so the code
+    * of the ancestor would run with a definition that resolution did not consider: for example, a method of
+    * the ancestor that matches against its pattern `P` would match against the `P` of the subclass. Nested
+    * definitions therefore cannot be overridden, and they cannot override the functions and values of an
+    * ancestor either, which `validateMember` does not see. Only the members that an instance stores in a
+    * public property conflict: a private member has a property of its own, and a type alias has none.
+    *
+    * `parentOf` gives the class-like definition that a definition extends, when resolution found one.
+    */
+  def validateNestedDefinitions(cls: ClassLikeDef, parentOf: ClassLikeDef => Opt[ClassLikeDef])(using Raise): Unit =
+    def nested(member: BlockMemberSymbol): Opt[ClassLikeDef] = member.asClsLike.flatMap(_.defn)
+    def storedPublicly(member: BlockMemberSymbol): Bool =
+      codegen.MemberStorage.sourceStorage(member).contains(Visibility.Public)
+    def inherited(name: Str): Opt[BlockMemberSymbol] =
+      // `seen` stops the search in an inheritance cycle, which erasure reports.
+      def search(current: ClassLikeDef, seen: Set[Identity[ClassLikeDef]]): Opt[BlockMemberSymbol] =
+        parentOf(current).filterNot(parent => seen(Identity(parent))).flatMap: parent =>
+          parent.body.members.get(name).filter(storedPublicly).orElse(search(parent, seen + Identity(parent)))
+      search(cls, Set.single(Identity(cls)))
+    cls.body.members.foreach: (name, member) =>
+      if storedPublicly(member) then inherited(name).foreach: base =>
+        val baseLoc = nested(base).map(_.sym.toLoc).orElse(base.asTrm.map(_.toLoc)).getOrElse(base.toLoc)
+        def fail(message: Message): Unit = raise(ErrorReport(
+          (message -> member.toLoc) :: (msg"Inherited member '${name}' is defined here" -> baseLoc) :: Nil,
+          source = Diagnostic.Source.Compilation))
+        (nested(base), nested(member)) match
+          case (S(_), _) => fail(msg"Cannot override non-open member '${name}'")
+          case (N, S(own)) => fail(msg"${own.sym.describeKind.capitalize} '${name}' cannot override an inherited member")
+          // `validateMember` checks the functions and values that override functions and values.
+          case (N, N) => ()
 
   /** Whether an override of `inherited` uses a different kind of definition, such as a `fun` overriding
     * a `val`, or a `mut val` overriding a `val`. A value is computed once when its object is constructed,

@@ -132,17 +132,15 @@ fun localClasses() =
 localClasses()
 //│ = 2
 
-// An `open` object may become extensible, so its open members are checked as well.
+// An object cannot be extended, so it cannot be `open`, and no other compilation unit overrides its members.
 :e
 open object OpenConstant with
   open fun get() = 1
-//│ ╔══[COMPILATION ERROR] Open member 'get' is exposed by this compilation unit, so its result type must be annotated or inherited from an overridden member
-//│ ║  l.+2: 	  open fun get() = 1
-//│ ║        	  ^^^^^^^^^^^^^^
-//│ ╟── 'OpenConstant' is exposed by this compilation unit.
+//│ ╔══[COMPILATION ERROR] Object 'OpenConstant' cannot be 'open', as it can be neither extended nor overridden
 //│ ║  l.+1: 	open object OpenConstant with
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+2: 	  open fun get() = 1
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^
 
 object Constant with
   open fun get() = 1

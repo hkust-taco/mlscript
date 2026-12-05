@@ -4,6 +4,7 @@ package ucs
 
 import hkmc2.utils.*, shorthands.*
 import syntax.Tree, Tree.*, Elaborator.{Ctx, State, ctx}
+import codegen.ErasedFuncSignature
 
 /** Build matcher terms after resolution. Nominal references carry their known
   * targets; accesses to generated records and pattern protocols use structural
@@ -76,14 +77,59 @@ trait TermSynthesizer(using State):
     val parameters = parametersOpt.map(_.map(_ -> N))
     FlatPattern.ClassLike(matchFailureClass, State.matchFailureClsSymbol, parameters, false)(Tree.Dummy)
 
-  /** Make a term that looks like `runtime.FunctionPattern` with its symbol. */
-  protected lazy val functionPatternClass =
-    sel(runtimeRef, State.functionPatternClsSymbol)
+  /** The definition of a method of the class `owner`, for a class that is built along with its methods
+    * (see `newSubclass`): `fun name(params) = body`. `signature` is the erased signature of the method,
+    * which `Erasure` computes for the methods of the source: the representations of the parameters and of
+    * the result of `body`. As in any term that this trait builds, the references of `body` carry their
+    * targets and its binders their representations. `loc` locates the definition in diagnostics. */
+  protected final def methodDefinition(owner: ClassSymbol, name: Str, params: ParamList, body: Term,
+      signature: ErasedFuncSignature, loc: Opt[Loc]): TermDefinition =
+    val member = BlockMemberSymbol(name, Nil)
+    val symbol = new TermSymbol(syntax.Fun, S(owner), Ident(name), S(signature))
+    val definition = TermDefinition(syntax.Fun, member, symbol, params :: Nil, Nil, N, N, S(body),
+      TermDefFlags.empty.copy(isMethod = true), Modulefulness.none, Nil, N)(loc, loc, N)
+    member.tsym = S(symbol)
+    symbol.defn = S(definition)
+    member.complete()
+    definition
 
-  /** The pattern object that matches a whole value with the function `matchWhole` and a prefix of a string
-    * with the function `matchPrefix`. Both take the value to match and return a match result. */
-  protected final def makePatternObject(matchWhole: Term, matchPrefix: Term) =
-    `new`(functionPatternClass, tup(fld(matchWhole), fld(matchPrefix)) :: Nil, "pattern object")
+  /** An instance of an anonymous class that extends `parent` with methods, as the source term
+    * `new parent { methods }` denotes one. `parent` is a reference to a class whose constructor takes no
+    * arguments, with its target. `methods` builds the definitions of the methods from the symbol of the
+    * anonymous class, which owns them (see `methodDefinition`). The term defines the class where it is
+    * evaluated, so the methods can refer to the bindings in scope there. `loc` locates the term and the
+    * class in diagnostics. */
+  protected final def newSubclass(parent: Term, methods: ClassSymbol => Ls[TermDefinition], loc: Opt[Loc]): Term.New =
+    val symbol = new ClassSymbol(Tree.DummyTypeDef(syntax.Cls), Ident("$anon"))
+    val body = ObjBody(Term.Blk(methods(symbol), Term.Lit(UnitLit(false))))
+    // The declaration of the class is the one that the elaborator builds for a written refinement, which
+    // lowering reads to define the class and the cloner reads to copy the term (see `Elaborator.mkNew`).
+    val extension = new Term.New(parent, Nil, N)(FlowSymbol.neww(), N)
+    val definition = ClassDef.Plain(N, syntax.Cls, symbol, BlockMemberSymbol(symbol.nme, Nil), Nil,
+      S(extension), body, N, Nil, Nil, N, ctorAnnotations = Nil)(loc, loc, N)
+    symbol.defn = S(definition)
+    definition.bsym.complete()
+    new Term.New(parent, Nil, S(symbol -> body))(FlowSymbol.neww(), N).withLoc(loc)
+
+  /** Make a term that looks like `runtime.Pattern` with its symbol. */
+  private def patternClass = sel(runtimeRef, State.patternClsSymbol)
+
+  /** The pattern object that matches a whole value with the split `matchWhole` and a prefix of a string
+    * with the split `matchPrefix`: an instance of an anonymous subclass of the `Pattern` class of the
+    * runtime, which implements `unapply` with the former and `unapplyStringPrefix` with the latter. Each
+    * split matches the value that its parameter, `wholeInput` or `prefixInput`, is bound to, and every
+    * leaf of a split is a match result. The object inherits `apply` and `lift` from `Pattern`. `loc` is the
+    * location of the pattern, which locates the diagnostics about its object. */
+  protected final def makePatternObject(wholeInput: VarSymbol, matchWhole: Split,
+      prefixInput: VarSymbol, matchPrefix: Split, loc: Opt[Loc]): Term.New =
+    // A pattern object takes the value to match alone (see `PatternDef.isPatternObject`).
+    val signature = ErasedFuncSignature.patternMatcher(Nil)
+    def matcher(owner: ClassSymbol, name: Str, input: VarSymbol, split: Split): TermDefinition =
+      methodDefinition(owner, name, PlainParamList(Param.simple(input) :: Nil)(N), Term.SynthIf(split), signature, loc)
+    newSubclass(patternClass, owner =>
+      matcher(owner, State.patternUnapplySymbol.nme, wholeInput, matchWhole) ::
+        matcher(owner, State.patternUnapplyStringPrefixSymbol.nme, prefixInput, matchPrefix) :: Nil,
+      loc)
 
   protected lazy val tupleSlice = sel(sel(runtimeRef, State.tupleSymbol), State.tupleSliceSymbol)
   protected lazy val tupleLazySlice = sel(sel(runtimeRef, State.tupleSymbol), State.tupleLazySliceSymbol)

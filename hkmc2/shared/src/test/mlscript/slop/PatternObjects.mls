@@ -156,7 +156,8 @@ fun zeros(xs) = xs is Twice(Zero)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [true, false]
 
-// For a pattern argument that is no such reference, the compiler builds a pattern object from two functions.
+// For a pattern argument that is no such reference, the compiler defines a subclass of the `Pattern` class of
+// the runtime that implements `unapply` and `unapplyStringPrefix`, and passes an instance of it.
 :sir
 :checkIR
 :expect [true, true, false]
@@ -165,26 +166,28 @@ fun bits(xs) = xs is Twice(0 | 1)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let tmp, tmp1, tmp2, tmp3, tmp4, tmp5;
 //│ define bits⁰ as fun bits¹(xs) {
-//│   let patternArgument0$, unapplyResult, output, bindings, lambda, lambda1;
-//│   define lambda as fun lambda⁰(input) {
-//│     match input
-//│       0 =>
-//│         return new runtime⁰.MatchSuccess⁰(input, null)
-//│       1 =>
-//│         return new runtime⁰.MatchSuccess⁰(input, null)
-//│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
-//│     end
+//│   let patternArgument0$, unapplyResult, output, bindings, $anon;
+//│   define $anon as class $anon⁰ extends runtime⁰.Pattern⁰ {
+//│     method unapply⁵ = fun unapply⁶(input) {
+//│       match input
+//│         0 =>
+//│           return new runtime⁰.MatchSuccess⁰(input, null)
+//│         1 =>
+//│           return new runtime⁰.MatchSuccess⁰(input, null)
+//│         else
+//│           return new runtime⁰.MatchFailure⁰(null)
+//│       end
+//│     }
+//│     method unapplyStringPrefix⁴ = fun unapplyStringPrefix⁵(input) {
+//│       match input
+//│         Str⁰ =>
+//│           return new runtime⁰.MatchFailure⁰(null)
+//│         else
+//│           return new runtime⁰.MatchFailure⁰(null)
+//│       end
+//│     }
 //│   };
-//│   define lambda1 as fun lambda¹(input) {
-//│     match input
-//│       Str⁰ =>
-//│         return new runtime⁰.MatchFailure⁰(null)
-//│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
-//│     end
-//│   };
-//│   set patternArgument0$ = new runtime⁰.FunctionPattern⁰(lambda⁰, lambda¹);
+//│   set patternArgument0$ = new $anon⁰();
 //│   set unapplyResult = Twice¹.unapply⁴(patternArgument0$, xs);
 //│   match unapplyResult
 //│     MatchSuccess⁰ =>
@@ -240,7 +243,7 @@ fun nestedZeros(xs) = xs is Twice(Twice(Zero))
 pattern Pair'(pattern Q) = Twice(Q)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Pair'⁰ as pattern Pair'¹ {
-//│   method unapply⁵ = fun unapply⁶(Q, input) {
+//│   method unapply⁷ = fun unapply⁸(Q, input) {
 //│     let patternArgument0$, unapplyResult, output, bindings;
 //│     set patternArgument0$ = Q;
 //│     set unapplyResult = Twice¹.unapply⁴(patternArgument0$, input);
@@ -253,7 +256,7 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
-//│   method unapplyStringPrefix⁴ = fun unapplyStringPrefix⁵(Q, input) {
+//│   method unapplyStringPrefix⁶ = fun unapplyStringPrefix⁷(Q, input) {
 //│     let output, remaining, patternArgument0$, unapplyResult, outputPair, bindings, tmp;
 //│     match input
 //│       Str⁰ =>
@@ -277,7 +280,7 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│   method apply² = fun apply³(Q, input) {
 //│     let output, patternArgument0$, unapplyResult, output1, bindings;
 //│     set patternArgument0$ = Q;
-//│     set unapplyResult = Pair'¹.unapply⁶(patternArgument0$, input);
+//│     set unapplyResult = Pair'¹.unapply⁸(patternArgument0$, input);
 //│     match unapplyResult
 //│       MatchSuccess⁰ =>
 //│         set output1 = unapplyResult.output⁰;
@@ -303,11 +306,11 @@ fun pairs(xs) = xs is Pair'(Zero)
 pattern Doubled(pattern R) = R ~ R
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Doubled⁰ as pattern Doubled¹ {
-//│   method unapply⁷ = fun unapply⁸(R, input) {
+//│   method unapply⁹ = fun unapply¹⁰(R, input) {
 //│     let matchSuccess_R, outputPair, bindings, output, remaining, matchSuccess_R1, output1, bindings1, concatenatedOutput;
 //│     match input
 //│       Str⁰ =>
-//│         set matchSuccess_R = R.unapplyStringPrefix⁶(input);
+//│         set matchSuccess_R = R.unapplyStringPrefix⁸(input);
 //│         match matchSuccess_R
 //│           MatchSuccess⁰ =>
 //│             set outputPair = matchSuccess_R.output⁰;
@@ -336,11 +339,11 @@ pattern Doubled(pattern R) = R ~ R
 //│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
-//│   method unapplyStringPrefix⁷ = fun unapplyStringPrefix⁸(R, input) {
+//│   method unapplyStringPrefix⁹ = fun unapplyStringPrefix¹⁰(R, input) {
 //│     let matchSuccess_R, outputPair, bindings, output, remaining, matchSuccess_R1, outputPair1, bindings1, output1, remaining1, combinedOutput, tmp;
 //│     match input
 //│       Str⁰ =>
-//│         set matchSuccess_R = R.unapplyStringPrefix⁶(input);
+//│         set matchSuccess_R = R.unapplyStringPrefix⁸(input);
 //│         match matchSuccess_R
 //│           MatchSuccess⁰ =>
 //│             set outputPair = matchSuccess_R.output⁰;
@@ -351,7 +354,7 @@ pattern Doubled(pattern R) = R ~ R
 //│                 set remaining = runtime⁰.Tuple⁰.get⁰(outputPair, 1);
 //│                 match remaining
 //│                   Str⁰ =>
-//│                     set matchSuccess_R1 = R.unapplyStringPrefix⁶(remaining);
+//│                     set matchSuccess_R1 = R.unapplyStringPrefix⁸(remaining);
 //│                     match matchSuccess_R1
 //│                       MatchSuccess⁰ =>
 //│                         set outputPair1 = matchSuccess_R1.output⁰;
@@ -385,7 +388,7 @@ pattern Doubled(pattern R) = R ~ R
 //│   method apply⁴ = fun apply⁵(R, input) {
 //│     let output, patternArgument0$, unapplyResult, output1, bindings;
 //│     set patternArgument0$ = R;
-//│     set unapplyResult = Doubled¹.unapply⁸(patternArgument0$, input);
+//│     set unapplyResult = Doubled¹.unapply¹⁰(patternArgument0$, input);
 //│     match unapplyResult
 //│       MatchSuccess⁰ =>
 //│         set output1 = unapplyResult.output⁰;
@@ -468,7 +471,8 @@ fun anything(x) = x is Nullable(Anything)
 //│ = [false, true]
 
 
-// The function-to-class conversion supports the pattern arguments that name a pattern object.
+// The function-to-class conversion supports every pattern argument: a pattern object has methods, which
+// the conversion leaves as they are, where it turns a function value into an object with a `call` method.
 
 :ftc
 :expect [true, false]
@@ -483,23 +487,196 @@ fun ftcPairs(xs) = xs is FtcPair(Zero)
 [ftcPairs([0, 0]), ftcPairs([1, 0])]
 //│ = [true, false]
 
-// The conversion rejects the other pattern arguments: the `FunctionPattern` class of the runtime calls
-// its two functions as JavaScript functions, which the converted function objects are not.
-
 :ftc
-:e // TODO: allow?
+:expect [true, true, false]
 fun ftcBits(xs) = xs is Twice(0 | 1)
-//│ ╔══[COMPILATION ERROR] Function-to-class conversion does not support this pattern argument.
-//│ ║  l.+1: 	fun ftcBits(xs) = xs is Twice(0 | 1)
-//│ ║        	                              ^^^^^
-//│ ╙── It supports the pattern arguments that name a pattern parameter or a pattern defined without pattern parameters.
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+[ftcBits([0, 1]), ftcBits([1, 1]), ftcBits([1, 2])]
+//│ = [true, true, false]
 
 :ftc
-:e // TODO: allow?
+:expect [true, false]
 fun ftcNested(xs) = xs is Twice(Twice(Zero))
-//│ ╔══[COMPILATION ERROR] Function-to-class conversion does not support this pattern argument.
-//│ ║  l.+1: 	fun ftcNested(xs) = xs is Twice(Twice(Zero))
-//│ ║        	                                ^^^^^^^^^^^
-//│ ╙── It supports the pattern arguments that name a pattern parameter or a pattern defined without pattern parameters.
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+[ftcNested([[0, 0], [0, 0]]), ftcNested([[0, 0], [0, 1]])]
+//│ = [true, false]
+
+// A transformation in a pattern argument is a function value, which the conversion turns into an object.
+:ftc
+:expect [12, null, -1]
+fun ftcShift(x, k) = if x is Nullable((Int as n) => n + k) as shifted then shifted else -1
+[ftcShift(2, 10), ftcShift(null, 10), ftcShift("two", 10)]
+//│ = [12, null, -1]
+
+
+// The object of a pattern argument is an instance of a class that is defined where the argument is
+// evaluated, so its methods refer to the variables in scope there, including `this`.
+
+:expect [12, null, -1]
+fun shift(x, k) = if x is Nullable((Int as n) => n + k) as shifted then shifted else -1
+[shift(2, 10), shift(null, 10), shift("two", 10)]
+//│ = [12, null, -1]
+
+:lift
+:expect [12, null, -1]
+fun liftedShift(x, k) = if x is Nullable((Int as n) => n + k) as shifted then shifted else -1
+[liftedShift(2, 10), liftedShift(null, 10), liftedShift("two", 10)]
+//│ = [12, null, -1]
+
+class Shifter(val offset: Int) with
+  fun shift(x) = if x is Nullable((Int as n) => n + offset) as shifted then shifted else -1
+  fun shiftThis(x) = if x is Nullable((Int as n) => n + this.offset) as shifted then shifted else -1
+
+:expect [6, -1, 7, null]
+[new Shifter(5).shift(1), new Shifter(5).shift("a"), new Shifter(5).shiftThis(2), new Shifter(5).shift(null)]
+//│ = [6, -1, 7, null]
+
+:lift
+class LiftedShifter(val offset: Int) with
+  fun shift(x) = if x is Nullable((Int as n) => n + offset) as shifted then shifted else -1
+  fun shiftThis(x) = if x is Nullable((Int as n) => n + this.offset) as shifted then shifted else -1
+
+:lift
+:expect [6, -1, 7, null]
+[new LiftedShifter(5).shift(1), new LiftedShifter(5).shift("a"), new LiftedShifter(5).shiftThis(2), new LiftedShifter(5).shift(null)]
+//│ = [6, -1, 7, null]
+
+// The object is a pattern object like any other, which outlives the call that created it.
+fun shifting(k) =
+  pattern Shifted = Nullable((Int as n) => n + k)
+  Shifted
+
+:expect [7, 101, null]
+let shiftBy100 = shifting(100).lift
+[shifting(3).apply(4), shiftBy100(1), shiftBy100(null)]
+//│ = [7, 101, null]
+//│ shiftBy100 = fun
+
+
+// The normalization of a match can place the code of one branch under several tests. Each copy of a
+// pattern argument defines a class of its own: here, the last two branches are compiled once for the
+// values of `x` that are instances of `Left`, and once for the other values.
+
+class Left
+class Right
+class Other
+
+:sjs
+fun copied(x, y) = if
+  x is Left and y is Right then "left and right"
+  x is Other then "other"
+  y is Nullable(0 | 1) then "bit"
+  else "none"
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let copied;
+//│ copied = function copied(x, y) {
+//│   let patternArgument0$, unapplyResult, $anon24, $anon25;
+//│   if (x instanceof Left1) {
+//│     if (y instanceof Right1) {
+//│       return "left and right"
+//│     }
+//│     (class $anon22 extends runtime.Pattern {
+//│       static {
+//│         $anon24 = this
+//│       }
+//│       constructor() {
+//│         super();
+//│       }
+//│       unapply(input) {
+//│         switch (input) {
+//│           case 0:
+//│             return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│           case 1:
+//│             return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│         }
+//│         return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│       }
+//│       unapplyStringPrefix(input) {
+//│         if (typeof input === 'string') {
+//│           return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│         }
+//│         return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│       }
+//│       toString() { return runtime.render(this); }
+//│       static [definitionMetadata] = ["class", "$anon"];
+//│     });
+//│     patternArgument0$ = globalThis.Object.freeze(new $anon24());
+//│     unapplyResult = runtime.safeCall(Nullable1.unapply(patternArgument0$, y));
+//│     if (unapplyResult instanceof runtime.MatchSuccess.class) {
+//│       return "bit"
+//│     }
+//│     return "none";
+//│   } else if (x instanceof Other1) {
+//│     return "other"
+//│   }
+//│   (class $anon23 extends runtime.Pattern {
+//│     static {
+//│       $anon25 = this
+//│     }
+//│     constructor() {
+//│       super();
+//│     }
+//│     unapply(input) {
+//│       switch (input) {
+//│         case 0:
+//│           return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│         case 1:
+//│           return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│       }
+//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│     }
+//│     unapplyStringPrefix(input) {
+//│       if (typeof input === 'string') {
+//│         return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│       }
+//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│     }
+//│     toString() { return runtime.render(this); }
+//│     static [definitionMetadata] = ["class", "$anon"];
+//│   });
+//│   patternArgument0$ = globalThis.Object.freeze(new $anon25());
+//│   unapplyResult = runtime.safeCall(Nullable1.unapply(patternArgument0$, y));
+//│   if (unapplyResult instanceof runtime.MatchSuccess.class) { return "bit" }
+//│   return "none";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect ["left and right", "bit", "other", "bit", "bit", "none"]
+[copied(new Left, new Right), copied(new Left, 0), copied(new Other, 0), copied(0, 1), copied(0, null), copied(0, 2)]
+//│ = ["left and right", "bit", "other", "bit", "bit", "none"]
+
+:lift
+fun liftedCopy(x, y, k) = if
+  x is Left and y is Right then -1
+  x is Other then -2
+  y is Nullable((Int as n) => n + k) as shifted then shifted
+  else -3
+
+:lift
+:expect [-1, 11, -2, 12, -3]
+[liftedCopy(new Left, new Right, 0), liftedCopy(new Left, 1, 10), liftedCopy(new Other, 1, 10), liftedCopy(0, 2, 10), liftedCopy(0, "two", 10)]
+//│ = [-1, 11, -2, 12, -3]
+
+:ftc
+fun ftcCopy(x, y, k) = if
+  x is Left and y is Right then -1
+  x is Other then -2
+  y is Nullable((Int as n) => n + k) as shifted then shifted
+  else -3
+
+:ftc
+:expect [-1, 11, -2, 12, -3]
+[ftcCopy(new Left, new Right, 0), ftcCopy(new Left, 1, 10), ftcCopy(new Other, 1, 10), ftcCopy(0, 2, 10), ftcCopy(0, "two", 10)]
+//│ = [-1, 11, -2, 12, -3]
+
+
+// The object of a pattern argument matches on its own, so a variable that the argument binds is not
+// bound in the branch of the match. Resolution accepts a use of the variable there, and code generation
+// then finds no definition for it: the use should be rejected where it is written, or the variable bound.
+
+:fixme
+fun escaping(y) = if y is Nullable(Int as inner) then inner else 0
+//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'inner'
+//│ ║  l.+1: 	fun escaping(y) = if y is Nullable(Int as inner) then inner else 0
+//│ ║        	                                                      ^^^^^
+//│ ╟── which references the symbol introduced here
+//│ ║  l.+1: 	fun escaping(y) = if y is Nullable(Int as inner) then inner else 0
+//│ ╙──      	                                          ^^^^^

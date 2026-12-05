@@ -652,8 +652,6 @@ object Elaborator:
       patternCls: ClassSymbol,
       patternUnapply: TermSymbol,
       patternUnapplyStringPrefix: TermSymbol,
-      /** The class of the pattern objects that the pattern compiler builds from two matcher functions. */
-      functionPatternCls: ClassSymbol,
   )
 
   object RuntimeSymbols:
@@ -717,7 +715,6 @@ object Elaborator:
         patternCls = pattern,
         patternUnapply = classMember(pattern, "unapply"),
         patternUnapplyStringPrefix = classMember(pattern, "unapplyStringPrefix"),
-        functionPatternCls = cls("FunctionPattern"),
       )
 
   /** Immutable semantic metadata published before a compilation unit is optimized. */
@@ -838,7 +835,6 @@ object Elaborator:
     def patternClsSymbol: ClassSymbol = runtimeSymbols.patternCls
     def patternUnapplySymbol: TermSymbol = runtimeSymbols.patternUnapply
     def patternUnapplyStringPrefixSymbol: TermSymbol = runtimeSymbols.patternUnapplyStringPrefix
-    def functionPatternClsSymbol: ClassSymbol = runtimeSymbols.functionPatternCls
     val builtinOpsByArity: Map[(Str, BuiltinSymbol.Arity), BuiltinSymbol] =
       import BuiltinSymbol.Arity.*
       List(Unary -> unaryOps, Binary -> binaryOps, Variadic -> anyOps).flatMap: (arity, ops) =>
@@ -3416,6 +3412,15 @@ extends Importer:
               msg"Illegal body of ${k.desc} definition (should be a block; found ${t.describe})." -> t.toLoc :: Nil))
             (new Blk(Nil, Term.Lit(UnitLit(false))), ctx)
         
+        // `open` permits extending a class and overriding a function or a value. An object or a pattern can
+        // be neither extended nor overridden (see `Inheritance.validateNestedDefinitions`).
+        if (k is Obj) || (k is Pat) then annotations.foreach:
+          case modifier @ Annot.Modifier(Keyword.`open`) => raise(ErrorReport(
+            msg"${k.desc.capitalize} '${nme.name}' cannot be 'open', as it can be neither extended nor overridden" ->
+              modifier.toLoc :: Nil,
+            source = Diagnostic.Source.Compilation))
+          case _ => ()
+        
         val defn = debugElaboration(annotations)(k match
         case Als =>
           val alsSym = td.symbol.asInstanceOf[TypeAliasSymbol] // TODO improve `asInstanceOf`
@@ -3487,10 +3492,22 @@ extends Importer:
                 (parentOf(S(Tree.Trm(runtimeMemberRef(State.patternClsSymbol)))), N)
               else (N, S:
                 patternApplyMethod(patSym, patternParams, statementLoc, headerLoc)(using unparameterizedCtx))
+            // The name of the pattern is also the type of the values that it matches (see
+            // `PatternDef.matchedType`). An abstract type declaration gives the name the lookup of a type
+            // name and an unknown representation. It takes the visibility of the pattern, since the two are
+            // one member for users.
+            val matchedType = Option.when(newResolution):
+              val typeSym = TypeAliasSymbol(nme)
+              recordDefinitionScope(typeSym)(using outerCtx)
+              val visibility = annotations.collect:
+                case modifier @ Annot.Modifier(Keyword.`private` | Keyword.`public`) => modifier
+              val declaration = semantics.TypeDef(owner, typeSym, sym, tps, N, N, visibility)(statementLoc, headerLoc)
+              typeSym.defn = S(declaration)
+              declaration
             // `paramsOpt` is set to `N` because we don't want parameters to
             // appear in the generated class's constructor.
             val pd = PatternDef(owner, patSym, sym, tps, allParams,
-              patternParams, extractionParams, pat, ext, applyMethod, annotations)(statementLoc, headerLoc)
+              patternParams, extractionParams, pat, ext, applyMethod, matchedType, annotations)(statementLoc, headerLoc)
             patSym.defn = S(pd)
             if newResolution then checkPatternDefinition(pd)
             pd
@@ -3576,7 +3593,11 @@ extends Importer:
         case Trt | Mxn => lastWords(s"Unexpected type definition kind here: $k")
         )
         completeIfReady(sym)
-        go(sts, Nil, defn :: acc)(N)
+        // The type that a pattern declares is a definition of the same block (see `PatternDef.matchedType`).
+        val defns = defn match
+          case PatternDef(matchedType = S(declaration)) => defn :: declaration :: acc
+          case _ => defn :: acc
+        go(sts, Nil, defns)(N)
       case Annotated(annotation, target) :: sts =>
         go(target :: sts, annotations ++ annot(annotation), acc)(statementLoc)
       // * With tight right precedence, `#config(args)` is parsed as `App(Directive(config, Tup()), Tup(args))`.

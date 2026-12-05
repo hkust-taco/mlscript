@@ -36,12 +36,12 @@ half(10)
 Half.lift("a")
 //│ ═══[RUNTIME ERROR] Error: match error
 
-// FIXME: the function-to-class conversion does not convert the runtime library, where `lift` creates
-// its function, so converted code cannot call that function. A function passed to unconverted code,
-// such as `map`, is called there. The conversion does bind a method selected as a value.
+// The function-to-class conversion does not convert the runtime library, where `lift` creates its
+// function, so converted code cannot call that function. A function passed to unconverted code, such
+// as `map`, is called there. The conversion does bind a method selected as a value.
 
 :ftc
-:fixme
+:todo // recompile dependencies with :ftc uniformly
 let converted = Half.lift
 converted(8)
 //│ ═══[RUNTIME ERROR] Error: match error
@@ -172,11 +172,41 @@ halfPattern.unapply(10)
 M.Third.unapply("x")
 //│ = MatchFailure(null)
 
-// FIXME: an assignment to a method is accepted and has no effect, for a pattern as for any object.
-:breakme
+// An assignment cannot replace a method of a pattern, as for the methods of any object.
+
 :e
-:expect [4, MatchSuccess(4, null)]
 set Half.unapply = M.Third.unapply
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'unapply'
+//│ ║  l.+1: 	set Half.unapply = M.Third.unapply
+//│ ║        	        ^^^^^^^^
+//│ ╟── Defined here:
+//│ ║  in ../../mlscript-compile/Runtime.mls
+//│ ║  l.XX: 	  fun unapply(input: A): MatchResult[B]
+//│ ╙──      	      ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+set Half.lift = M.Third.lift
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'lift'
+//│ ║  l.+1: 	set Half.lift = M.Third.lift
+//│ ║        	        ^^^^^
+//│ ╟── Defined here:
+//│ ║  in ../../mlscript-compile/Runtime.mls
+//│ ║  l.XX: 	  fun lift: (A -> B) = => apply(_) // TODO: remove once the resolver automatically eta-expands things like `P.apply`
+//│ ╙──      	      ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+set Nullable.apply = (matcher, input) => input
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'apply'
+//│ ║  l.+1: 	set Nullable.apply = (matcher, input) => input
+//│ ║        	            ^^^^^^
+//│ ╟── Defined here:
+//│ ║  l.XX: 	pattern Nullable(pattern T) = null | T
+//│ ╙──      	        ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect [4, MatchSuccess(4, null)]
 [Half.lift(8), Half.unapply(8)]
 //│ = [4, MatchSuccess(4, null)]
 
@@ -304,6 +334,7 @@ Nullable.apply(1)
 class C(val limit: Int) with
   pattern P = (((Int as n) where n >= limit) => n - limit)
   fun test(x) = x is P
+  fun keep(x: P): P = x
 
 :silent
 let low = C(2)
@@ -371,59 +402,26 @@ Shadow.apply(Half, 8)
 //│ = 4
 
 
-// A pattern is not a type: its name cannot annotate a parameter or a result.
+// The name of a pattern is also a type: the type of the values that the pattern matches.
 
-:e // TODO: allow?
 fun f(x: P): P = x
 pattern P = 0 | 1
+
+:expect [0, 1, true, false]
 [f(0), P.lift(f(1)), f(0) is P, 2 is P]
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
-//│ ║  l.+1: 	fun f(x: P): P = x
-//│ ║        	         ^
-//│ ╟── Pattern symbol 'P' cannot be used as a type
-//│ ║  l.+2: 	pattern P = 0 | 1
-//│ ╙──      	^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
-//│ ║  l.+1: 	fun f(x: P): P = x
-//│ ║        	             ^
-//│ ╟── Pattern symbol 'P' cannot be used as a type
-//│ ║  l.+2: 	pattern P = 0 | 1
-//│ ╙──      	^^^^^^^^^^^^^^^^^
 //│ = [0, 1, true, false]
 
-:e // TODO: allow?
-fun annotated(x: P): P = x
-annotated("other")
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
-//│ ║  l.+1: 	fun annotated(x: P): P = x
-//│ ║        	                 ^
-//│ ╟── Pattern symbol 'P' cannot be used as a type
-//│ ║  l.XX: 	pattern P = 0 | 1
-//│ ╙──      	^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
-//│ ║  l.+1: 	fun annotated(x: P): P = x
-//│ ║        	                     ^
-//│ ╟── Pattern symbol 'P' cannot be used as a type
-//│ ║  l.XX: 	pattern P = 0 | 1
-//│ ╙──      	^^^^^^^^^^^^^^^^^
+// The annotation leaves the value untouched, including values outside P.
+
+:expect "other"
+f("other")
 //│ = "other"
 
-:e // TODO: allow?
 type ThirdType = M.Third
 fun pass(x: ThirdType): M.Third = x
+
+:expect [9, 3]
 [pass(9), M.Third.lift(9)]
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	type ThirdType = M.Third
-//│ ║        	                 ^^^^^^^
-//│ ╟── Pattern symbol 'Third' cannot be used as a type
-//│ ║  l.XX: 	  pattern Third = ((Int as n) => n / 3)
-//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+2: 	fun pass(x: ThirdType): M.Third = x
-//│ ║        	                        ^^^^^^^
-//│ ╟── Pattern symbol 'Third' cannot be used as a type
-//│ ║  l.XX: 	  pattern Third = ((Int as n) => n / 3)
-//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ = [9, 3]
 
 import "../../mlscript-compile/ups/EvaluationContext.mls"
@@ -447,109 +445,54 @@ EvaluationContext.Ctx.unapply(Half, 8)
 [1 is EvaluationContext.Value, EvaluationContext.Value.unapply(1)]
 //│ = [false, MatchFailure(null)]
 
-:e // TODO: allow?
 fun imported(x: EvaluationContext.Value): EvaluationContext.Value = x
+
+:expect [1, false]
 [imported(1), imported(1) is EvaluationContext.Value]
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	fun imported(x: EvaluationContext.Value): EvaluationContext.Value = x
-//│ ║        	                ^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Pattern symbol 'Value' cannot be used as a type
-//│ ║  in ../../mlscript-compile/ups/EvaluationContext.mls
-//│ ║  l.XX: 	pattern Value = Abs
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	fun imported(x: EvaluationContext.Value): EvaluationContext.Value = x
-//│ ║        	                                          ^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Pattern symbol 'Value' cannot be used as a type
-//│ ║  in ../../mlscript-compile/ups/EvaluationContext.mls
-//│ ║  l.XX: 	pattern Value = Abs
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^
 //│ = [1, false]
 
-:e // TODO: allow?
 fun localIdentity() =
   fun keep(x: Local): Local = x
   pattern Local = 1
   [Local.lift(keep(1)), keep(1) is Local]
+
+:expect [1, true]
 localIdentity()
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
-//│ ║  l.+2: 	  fun keep(x: Local): Local = x
-//│ ║        	              ^^^^^
-//│ ╟── Pattern symbol 'Local' cannot be used as a type
-//│ ║  l.+3: 	  pattern Local = 1
-//│ ╙──      	  ^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
-//│ ║  l.+2: 	  fun keep(x: Local): Local = x
-//│ ║        	                      ^^^^^
-//│ ╟── Pattern symbol 'Local' cannot be used as a type
-//│ ║  l.+3: 	  pattern Local = 1
-//│ ╙──      	  ^^^^^^^^^^^^^^^^^
 //│ = [1, true]
 
-// Neither are class-owned and parameterized patterns.
+// Class-owned and parameterized patterns also have a type.
 
-:e // TODO: allow?
-class Typed(val limit: Int) with
-  pattern P = (((Int as n) where n >= limit) => n - limit)
-  fun keep(x: P): P = x
-Typed(2).keep("outside")
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+3: 	  fun keep(x: P): P = x
-//│ ║        	              ^
-//│ ╟── Pattern symbol 'P' cannot be used as a type
-//│ ║  l.+2: 	  pattern P = (((Int as n) where n >= limit) => n - limit)
-//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+3: 	  fun keep(x: P): P = x
-//│ ║        	                  ^
-//│ ╟── Pattern symbol 'P' cannot be used as a type
-//│ ║  l.+2: 	  pattern P = (((Int as n) where n >= limit) => n - limit)
-//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ = "outside"
-
-:e // TODO: allow?
 fun keepPair(x: Pair): Pair = x
-keepPair([1, 2])
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
-//│ ║  l.+1: 	fun keepPair(x: Pair): Pair = x
-//│ ║        	                ^^^^
-//│ ╟── Pattern symbol 'Pair' cannot be used as a type
-//│ ║  l.XX: 	pattern Pair(a, b) = [a, b]
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
-//│ ║  l.+1: 	fun keepPair(x: Pair): Pair = x
-//│ ║        	                       ^^^^
-//│ ╟── Pattern symbol 'Pair' cannot be used as a type
-//│ ║  l.XX: 	pattern Pair(a, b) = [a, b]
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ = [1, 2]
+
+:expect ["outside", [1, 2]]
+[low.keep("outside"), keepPair([1, 2])]
+//│ = ["outside", [1, 2]]
+
+// The type exposes no matcher methods and declares no type parameters.
 
 :e
 fun matcherOf(x: P) = x.unapply(0)
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
-//│ ║  l.+1: 	fun matcherOf(x: P) = x.unapply(0)
-//│ ║        	                 ^
-//│ ╟── Pattern symbol 'P' cannot be used as a type
-//│ ║  l.XX: 	pattern P = 0 | 1
-//│ ╙──      	^^^^^^^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	fun matcherOf(x: P) = x.unapply(0)
 //│ ║        	                      ^^^^^^^^^
 //│ ╟── Value with an empty interface does not contain member 'unapply'
 //│ ║  l.+1: 	fun matcherOf(x: P) = x.unapply(0)
 //│ ║        	                 ^
-//│ ╟── No member interface is known for this type.
-//│ ║  l.+1: 	fun matcherOf(x: P) = x.unapply(0)
-//│ ╙──      	                 ^
+//│ ╟── Type 'P' is declared without a member interface.
+//│ ║  l.XX: 	pattern P = 0 | 1
+//│ ╙──      	        ^
 
 :e
 fun excess(x: Pair[Int]) = x
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
 //│ ║  l.+1: 	fun excess(x: Pair[Int]) = x
-//│ ║        	              ^^^^
-//│ ╟── Pattern symbol 'Pair' cannot be used as a type
+//│ ║        	              ^^^^^^^^^
+//│ ╟── Type 'Pair' accepts at most 0 type arguments, but got 1.
+//│ ║  l.+1: 	fun excess(x: Pair[Int]) = x
+//│ ║        	              ^^^^^^^^^
+//│ ╟── The type parameters are declared here.
 //│ ║  l.XX: 	pattern Pair(a, b) = [a, b]
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
 
 // Distinct declarations stay distinct even when their patterns are identical.
 
@@ -564,42 +507,104 @@ fun ambiguous(x: Coin) = x
 //│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
 //│ ║  l.+7: 	fun ambiguous(x: Coin) = x
 //│ ║        	                 ^^^^
-//│ ╟── Pattern symbol 'Coin' cannot be used as a type
+//│ ╟── This type is ambiguous, as it has multiple resolved targets
+//│ ║  l.+7: 	fun ambiguous(x: Coin) = x
+//│ ║        	                 ^^^^
+//│ ╟── candidate: pattern
+//│ ║  l.+4: 	  pattern Coin = 0 | 1
+//│ ║        	  ^^^^^^^^^^^^
+//│ ╟── candidate: pattern
 //│ ║  l.+6: 	  pattern Coin = 0 | 1
-//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^
+//│ ╙──      	  ^^^^^^^^^^^^
 
 
-// FIXME: a subclass can declare a pattern named like an inherited one without `open` or `override`, as it
-// can for an object: the check of overriding members only covers functions and values. The pattern of
-// the subclass replaces the inherited one in the code of the base class too.
+// A subclass cannot declare a member named like a pattern that it inherits. The code of the base class
+// reads the pattern from the instance, where the member of the subclass would replace it.
 class PatternBase {
   pattern P = 0
   fun inBase(x) = x is P
 }
 
-:breakme
 :e
 class PatternChild extends PatternBase {
   pattern P = 1
+}
+//│ ╔══[COMPILATION ERROR] Cannot override non-open member 'P'
+//│ ║  l.+2: 	  pattern P = 1
+//│ ║        	  ^^^^^^^^^^^^^
+//│ ╟── Inherited member 'P' is defined here
+//│ ║  l.XX: 	  pattern P = 0
+//│ ╙──      	          ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+class ValueChild extends PatternBase {
+  val P = 1
+}
+//│ ╔══[COMPILATION ERROR] Cannot override non-open member 'P'
+//│ ║  l.+2: 	  val P = 1
+//│ ║        	  ^^^^^^^^^
+//│ ╟── Inherited member 'P' is defined here
+//│ ║  l.XX: 	  pattern P = 0
+//│ ╙──      	          ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+class GrandChild extends PatternBase
+
+:e
+class PatternGrandChild extends GrandChild {
+  pattern P = 2
+}
+//│ ╔══[COMPILATION ERROR] Cannot override non-open member 'P'
+//│ ║  l.+2: 	  pattern P = 2
+//│ ║        	  ^^^^^^^^^^^^^
+//│ ╟── Inherited member 'P' is defined here
+//│ ║  l.XX: 	  pattern P = 0
+//│ ╙──      	          ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A private pattern is a different member, which the base class does not use.
+
+class PrivatePatternChild extends PatternBase {
+  private pattern P = 1
   fun inChild(x) = x is P
 }
 
-:expect [true, false, false, true, true, true, 1]
-let child = new PatternChild
-let base = new PatternBase
-[0 is base.P, 1 is base.P, 0 is child.P, 1 is child.P, child.inBase(1), child.inChild(1), child.P.lift(1)]
-//│ = [true, false, false, true, true, true, 1]
-//│ base = PatternBase { P: pattern P }
-//│ child = PatternChild { P: pattern P }
+:expect [true, false, false, true]
+let child = new PrivatePatternChild
+[child.inBase(0), child.inBase(1), child.inChild(0), child.inChild(1)]
+//│ = [true, false, false, true]
+//│ child = PrivatePatternChild { P: pattern P }
 
-// FIXME: `open` is accepted on a pattern and has no effect, as on an object.
-:breakme
+// Neither can a pattern replace a function or a value that the subclass inherits.
+
+:e
+class PatternOverValue extends PatternBase {
+  pattern inBase = 0
+}
+//│ ╔══[COMPILATION ERROR] Pattern 'inBase' cannot override an inherited member
+//│ ║  l.+2: 	  pattern inBase = 0
+//│ ║        	  ^^^^^^^^^^^^^^^^^^
+//│ ╟── Inherited member 'inBase' is defined here
+//│ ║  l.XX: 	  fun inBase(x) = x is P
+//│ ╙──      	      ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A pattern cannot be extended either, so it cannot be `open`.
+
 :e
 class OpenPatternOwner {
   open pattern P = 1
 }
-new OpenPatternOwner().P.lift(1)
-//│ = 1
+//│ ╔══[COMPILATION ERROR] Pattern 'P' cannot be 'open', as it can be neither extended nor overridden
+//│ ║  l.+2: 	  open pattern P = 1
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^
+
+:e
+open pattern OpenPattern = 1
+//│ ╔══[COMPILATION ERROR] Pattern 'OpenPattern' cannot be 'open', as it can be neither extended nor overridden
+//│ ║  l.+1: 	open pattern OpenPattern = 1
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
 // Definition lifting rejects the patterns defined in a function or in a class (see `slop/PatternApply.mls`).
