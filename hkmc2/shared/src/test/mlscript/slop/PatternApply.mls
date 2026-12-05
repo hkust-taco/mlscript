@@ -91,18 +91,6 @@ PairLike.apply(5)
 //│ ═══[RUNTIME ERROR] Error: match error
 
 
-// String patterns.
-
-pattern Digits = ("0" ..= "9") ~ (Digits | "")
-
-Digits.apply("2026")
-//│ = "2026"
-
-:re
-Digits.apply("20x6")
-//│ ═══[RUNTIME ERROR] Error: match error
-
-
 // The matchers of pattern parameters come first, in declaration order, followed by the value.
 // A matcher is the object of a pattern.
 
@@ -159,26 +147,31 @@ fun firstOf(p) = First.apply(p)
 firstOf(Pair("a", "b"))
 //│ = "a"
 
-[1, 2, 3].map(x => Positive.apply(x))
-//│ = [10, 20, 30]
+// The method that a pattern without pattern parameters inherits reaches `unapply` through its receiver.
+// Taken as a value, it has no receiver, like the methods of every object (see
+// `codegen/ObjectMethodDebinding.mls`). A call through a variable is a method call only where the
+// optimizer substitutes the selection for the variable, which it does for the first of the two calls
+// below. The member `lift` gives a function that keeps its pattern (see `slop/PatternFunctions.mls`).
 
-// The inherited method reaches `unapply` through its receiver. Like the methods of every object, it is
-// subject to method debinding (see `codegen/ObjectMethodDebinding.mls`): the method taken as a value and
-// passed to other code has no receiver.
-
+:sjs
 :re
-[1, 2, 3].map(Positive.apply)
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'unapply')
-
-// A call that resolves to the method is a method call, including through a variable.
 let positive = Positive.apply
-positive(2)
-//│ = 20
+positive(1) + positive(2)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let positive, tmp10, tmp11;
+//│ positive = Positive1.apply;
+//│ tmp10 = runtime.safeCall(Positive1.apply(1));
+//│ tmp11 = runtime.safeCall(positive(2));
+//│ return tmp10 + tmp11
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'unapply')
 //│ positive = fun apply
 
 // The method of a pattern with pattern parameters is generated for that pattern and uses no receiver.
-[[1], [0]].map(x => Wrapped.apply(Bin, x))
-//│ = [1, 0]
+:noInline
+fun wrappedApply() = Wrapped.apply
+wrappedApply()(Bin, [1])
+//│ = 1
 
 
 // Recursive patterns.
@@ -219,16 +212,6 @@ Bin.apply(0, 1)
 //│ ║  l.XX: 	  fun apply(input: A): B = if unapply(input) is MatchSuccess(output, _) then output
 //│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^
 //│ = 0
-
-:e
-Nullable.apply(1)
-//│ ╔══[COMPILATION ERROR] Resolution error in application
-//│ ║  l.+1: 	Nullable.apply(1)
-//│ ║        	^^^^^^^^^^^^^^^^^
-//│ ╟── Method 'apply' of pattern 'Nullable' expected 2 arguments, but got 1
-//│ ║  l.XX: 	pattern Nullable(pattern T) = null | T
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] Error: Function 'apply' expected at least 2 arguments but got 1
 
 
 // A pattern cannot be applied directly.

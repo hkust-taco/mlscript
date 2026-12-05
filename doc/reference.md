@@ -1459,6 +1459,7 @@ abstract class Pattern[A, B] with
   fun unapply(input: A): MatchResult[B]               // matches a whole value
   fun unapplyStringPrefix(input: A): MatchResult[Any] // matches a prefix of a string
   fun apply(input: A): B                              // the output of `unapply`, or a match error
+  fun lift: (A -> B)                                  // `apply` as a function value
 ```
 
 A match result is either `MatchSuccess(output, bindings)` or `MatchFailure(errors)`. The
@@ -1466,7 +1467,7 @@ output of a successful `unapplyStringPrefix` is the pair of the matched prefix's
 the rest of the string.
 
 The object of a pattern definition **without pattern parameters** is a pattern object. Its
-class extends `Pattern`, so the three methods are members of the object, and the object is
+class extends `Pattern`, so these members are members of the object, and the object is
 accepted where a `Pattern` is expected:
 
 ```mlscript
@@ -1478,13 +1479,14 @@ matches(Positive, 3)                 // true
 
 `apply` is inherited from `Pattern` and reaches `unapply` through its receiver. Like any
 method of an object, it loses that receiver when it is taken as a value and passed to other
-code: write `xs.map(x => Positive.apply(x))`, not `xs.map(Positive.apply)`.
+code. The member `lift` returns a function that keeps the object: write
+`xs.map(Positive.lift)`, not `xs.map(Positive.apply)`.
 
 The object of a pattern definition **with pattern parameters** is not a pattern object, and
-has no `unapply` member: its methods take the pattern objects of its pattern parameters
-first, and `apply` is the one that source code can call. Such a pattern needs its pattern
-arguments wherever it is used as a pattern, so `xs is Twice(Twice)` is an error while
-`xs is Twice(Twice(Zero))` is accepted.
+has neither an `unapply` nor a `lift` member: its methods take the pattern objects of its
+pattern parameters first, and `apply` is the one that source code can call. Such a pattern
+needs its pattern arguments wherever it is used as a pattern, so `xs is Twice(Twice)` is an
+error while `xs is Twice(Twice(Zero))` is accepted.
 
 A pattern parameter holds a pattern object. In `xs is Nullable(P)`, a pattern argument that
 names a pattern parameter or a pattern definition without pattern parameters is passed as

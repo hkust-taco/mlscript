@@ -54,9 +54,16 @@ Digit.unapplyStringPrefix("42")
 Digit.unapplyStringPrefix("x")
 //│ = MatchFailure(null)
 
-// The method `apply` of the interface returns the output of a successful match.
+// The method `apply` of the interface returns the output of a successful match, and the member `lift`
+// is a function that does the same.
 
 pattern Halved = ((Int as x) where x % 2 == 0) => x / 2
+
+fun twice(f: Int -> Int, x) = f(f(x))
+
+:expect 2
+twice(Halved.lift, 8)
+//│ = 2
 
 Halved.apply(8)
 //│ = 4
@@ -433,6 +440,10 @@ let below5 = new Below(5)
 [below5.apply(3), Nullable.apply(below5, 3), Nullable.apply(below5, null)]
 //│ = [3, 3, null]
 //│ below5 = Below(_)
+
+:expect [1, 4]
+[1, 4].map(below5.lift)
+//│ = [1, 4]
 
 :re
 Nullable.apply(below5, 7)

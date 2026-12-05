@@ -1,0 +1,667 @@
+:.
+:js
+
+open annotations.{ compile }
+
+
+// The member `lift` of a pattern definition without pattern parameters is the pattern as a partial
+// function: `P.lift(x)` is the output of `P` for the input `x`. `slop/PatternApply.mls` covers the
+// method `apply`, which every pattern definition has.
+
+pattern Half = ((Int as n) => n / 2)
+
+:expect 4
+Half.lift(8)
+//│ = 4
+
+// The function is a value like any other function.
+
+:expect 4
+8 |> Half.lift
+//│ = 4
+
+:expect [1, 2, 3]
+[2, 4, 6].map(Half.lift)
+//│ = [1, 2, 3]
+
+let half = Half.lift
+//│ half = fun
+
+:expect 5
+half(10)
+//│ = 5
+
+// It fails with a match error for an input that the pattern rejects.
+:re
+Half.lift("a")
+//│ ═══[RUNTIME ERROR] Error: match error
+
+// FIXME: the function-to-class conversion does not convert the runtime library, where `lift` creates
+// its function, so converted code cannot call that function. A function passed to unconverted code,
+// such as `map`, is called there. The conversion does bind a method selected as a value.
+
+:ftc
+:fixme
+let converted = Half.lift
+converted(8)
+//│ ═══[RUNTIME ERROR] Error: match error
+//│ converted = fun
+
+:ftc
+:expect [[1, 2, 3], 4]
+let method = Half.apply
+[[2, 4, 6].map(Half.lift), method(8)]
+//│ = [[1, 2, 3], 4]
+//│ method = class anonymous
+
+// In patterns, the name denotes the pattern.
+
+:expect [true, false]
+[8 is Half, "a" is Half]
+//│ = [true, false]
+
+:expect 3
+if 12 is Half as Half(n) then n else -1
+//│ = 3
+
+pattern Quarter = Half as Half
+
+:expect 4
+Quarter.lift(16)
+//│ = 4
+
+// A function can use the function of a pattern that a later statement defines.
+
+fun early(x) = Late.lift(x) + 1
+pattern Late = ((Int as n) => n * 10)
+
+:expect 21
+early(2)
+//│ = 21
+
+
+// The binding of the name holds the pattern object, whose class extends the `Pattern` class of the runtime.
+
+:sjs
+pattern Small = 0 | 1
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let Small1;
+//│ (class Small extends runtime.Pattern {
+//│   static {
+//│     new this
+//│   }
+//│   constructor() {
+//│     super();
+//│     Small1 = this;
+//│     globalThis.Object.freeze(this);
+//│   }
+//│   unapply(input) {
+//│     switch (input) {
+//│       case 0:
+//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│       case 1:
+//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│     }
+//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│   }
+//│   unapplyStringPrefix(input) {
+//│     if (typeof input === 'string') {
+//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│     }
+//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["pattern", "Small"];
+//│ });
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:sjs
+1 is Small
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let unapplyResult4;
+//│ unapplyResult4 = runtime.safeCall(Small1.unapply(1));
+//│ if (unapplyResult4 instanceof runtime.MatchSuccess.class) { return true }
+//│ return false;
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = true
+
+
+// Patterns of modules and local patterns have their function too.
+
+module M with
+  pattern Third = ((Int as n) => n / 3)
+  fun ninth(x) = Third.lift(Third.lift(x))
+
+:expect [3, true, 3, 2]
+[M.Third.lift(9), 9 is M.Third, 9 |> M.Third.lift, M.ninth(18)]
+//│ = [3, true, 3, 2]
+
+fun local(x) =
+  pattern Double = ((Int as n) => n * 2)
+  [Double.lift(x), x is Double, x |> Double.lift]
+
+:expect [4, true, 4]
+local(2)
+//│ = [4, true, 4]
+
+
+// A pattern passed as a pattern argument is the pattern object, not its function.
+
+pattern Nullable(pattern T) = null | T
+
+:expect [true, true, false, true]
+[null is Nullable(Half), 2 is Nullable(Half), "a" is Nullable(Half), 9 is Nullable(M.Third)]
+//│ = [true, true, false, true]
+
+:expect 4
+if 8 is Nullable(Half) as r then r else -1
+//│ = 4
+
+
+// A pattern object exposes its matching methods, including through aliases
+// and module members. A rejected input returns an ordinary match failure.
+
+let halfPattern = Half
+//│ halfPattern = pattern Half
+
+:expect MatchSuccess(5, null)
+halfPattern.unapply(10)
+//│ = MatchSuccess(5, null)
+
+:expect MatchFailure(null)
+M.Third.unapply("x")
+//│ = MatchFailure(null)
+
+// FIXME: an assignment to a method is accepted and has no effect, for a pattern as for any object.
+:breakme
+:e
+:expect [4, MatchSuccess(4, null)]
+set Half.unapply = M.Third.unapply
+[Half.lift(8), Half.unapply(8)]
+//│ = [4, MatchSuccess(4, null)]
+
+// String patterns and fixed points have functions in the same way.
+
+pattern Ident = ("a" ..= "z") ~ (Ident | "")
+
+:expect "abc"
+Ident.lift("abc")
+//│ = "abc"
+
+:expect MatchSuccess(["abc", "1"], null)
+Ident.unapplyStringPrefix("abc1")
+//│ = MatchSuccess(["abc", "1"], null)
+
+:re
+Ident.lift("a1")
+//│ ═══[RUNTIME ERROR] Error: match error
+
+data class Lit(val value: Int)
+data class Add(val lhs, val rhs)
+
+pattern Step =
+  | Add(Lit(a), Lit(b)) => Lit(a + b)
+  | Add(Step, _)
+  | Add(Lit, Step)
+
+pattern Steps = Step as Steps | _
+
+pattern FastSteps = @compile (Step as FastSteps | _)
+
+let sum = Add(Add(Lit(1), Lit(2)), Add(Lit(3), Lit(4)))
+//│ sum = Add(Add(Lit(1), Lit(2)), Add(Lit(3), Lit(4)))
+
+:expect [Lit(10), Lit(10)]
+[Steps.lift(sum), sum |> FastSteps.lift]
+//│ = [Lit(10), Lit(10)]
+
+
+// Extraction parameters supply the result in declaration order, even when interleaved with pattern
+// parameters. A pattern definition with pattern parameters has no `lift` member: its method `apply`
+// takes the pattern objects of its pattern parameters, followed by the input.
+
+pattern Pair(a, b) = [a, b]
+
+:expect [1, 2]
+Pair.lift([1, 2])
+//│ = [1, 2]
+
+:e
+Nullable.lift
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Nullable.lift
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Pattern 'Nullable' does not contain member 'lift'
+//│ ║  l.XX: 	pattern Nullable(pattern T) = null | T
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect [4, null]
+[Nullable.apply(Half, 8), Nullable.apply(Half, null)]
+//│ = [4, null]
+
+:re
+Nullable.apply(Half, "a")
+//│ ═══[RUNTIME ERROR] Error: match error
+
+pattern Pick(right, pattern Left, left, pattern Right) = [Left as left, Right as right]
+let pick = Pick
+//│ pick = pattern Pick
+
+:expect [3, 5]
+pick.apply(Half, M.Third, [10, 9])
+//│ = [3, 5]
+
+// The matching methods of a pattern with pattern parameters are not members that source code can select.
+:e // TODO: allow?
+pick.unapply(Half, M.Third, [10, 9])
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	pick.unapply(Half, M.Third, [10, 9])
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── Pattern 'Pick' does not contain member 'unapply'
+//│ ║  l.XX: 	pattern Pick(right, pattern Left, left, pattern Right) = [Left as left, Right as right]
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+pattern Letter = "a"
+pattern FollowedByB(pattern First) = First ~ "b"
+
+:expect "ab"
+FollowedByB.apply(Letter, "ab")
+//│ = "ab"
+
+:e // TODO: allow?
+FollowedByB.unapplyStringPrefix(Letter, "abc")
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	FollowedByB.unapplyStringPrefix(Letter, "abc")
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Pattern 'FollowedByB' does not contain member 'unapplyStringPrefix'
+//│ ║  l.XX: 	pattern FollowedByB(pattern First) = First ~ "b"
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+pick.apply(Half, [10, 9])
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	pick.apply(Half, [10, 9])
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Method 'apply' of pattern 'Pick' expected 3 arguments, but got 2
+//│ ║  l.XX: 	pattern Pick(right, pattern Left, left, pattern Right) = [Left as left, Right as right]
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] Error: Function 'apply' expected at least 3 arguments but got 2
+
+:e
+Nullable.apply(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	Nullable.apply(1)
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── Method 'apply' of pattern 'Nullable' expected 2 arguments, but got 1
+//│ ║  l.XX: 	pattern Nullable(pattern T) = null | T
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] Error: Function 'apply' expected at least 2 arguments but got 1
+
+// A saved pattern object and its function belong to the receiver from which they were selected.
+class C(val limit: Int) with
+  pattern P = (((Int as n) where n >= limit) => n - limit)
+  fun test(x) = x is P
+
+:silent
+let low = C(2)
+let savedP = low.P
+let savedFunction = savedP.lift
+let high = C(5)
+
+:expect [5, 2, MatchSuccess(5, null)]
+[savedFunction(7), high.P.lift(7), savedP.unapply(7)]
+//│ = [5, 2, MatchSuccess(5, null)]
+
+:expect [true, false, true, false]
+[low.test(3), high.test(3), 3 is low.P, 3 is high.P]
+//│ = [true, false, true, false]
+
+:expect [true, true]
+[savedP === low.P, savedP !== high.P]
+//│ = [true, true]
+
+
+// A term definition cannot share the name of a pattern.
+
+:e
+pattern Dup = 0
+fun Dup(x) = x
+//│ ╔══[COMPILATION ERROR] Illegal overloading of function 'Dup'
+//│ ║  l.+2: 	fun Dup(x) = x
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── with pattern of the same name
+//│ ║  l.+1: 	pattern Dup = 0
+//│ ╙──      	^^^^^^^^^^^^^^^
+
+
+// A pattern can be named like the parameter of its matching methods.
+
+pattern input = ((Int as n) => n + 1)
+
+:expect 5
+input.lift(4)
+//│ = 5
+
+// A pattern named `~` has a function too.
+
+pattern id"~" = ((Int as n) => n * 2)
+let twice = id"~".lift
+//│ twice = fun
+
+:expect 6
+twice(3)
+//│ = 6
+
+fun operatorPattern(x) =
+  pattern id"~"(pattern T) = T
+  let tilde = id"~"
+  tilde.apply(Half, x)
+
+:expect 4
+operatorPattern(8)
+//│ = 4
+
+pattern Shadow(pattern Shadow) = Shadow
+
+:expect 4
+Shadow.apply(Half, 8)
+//│ = 4
+
+
+// A pattern is not a type: its name cannot annotate a parameter or a result.
+
+:e // TODO: allow?
+fun f(x: P): P = x
+pattern P = 0 | 1
+[f(0), P.lift(f(1)), f(0) is P, 2 is P]
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	fun f(x: P): P = x
+//│ ║        	         ^
+//│ ╟── Pattern symbol 'P' cannot be used as a type
+//│ ║  l.+2: 	pattern P = 0 | 1
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	fun f(x: P): P = x
+//│ ║        	             ^
+//│ ╟── Pattern symbol 'P' cannot be used as a type
+//│ ║  l.+2: 	pattern P = 0 | 1
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ = [0, 1, true, false]
+
+:e // TODO: allow?
+fun annotated(x: P): P = x
+annotated("other")
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	fun annotated(x: P): P = x
+//│ ║        	                 ^
+//│ ╟── Pattern symbol 'P' cannot be used as a type
+//│ ║  l.XX: 	pattern P = 0 | 1
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	fun annotated(x: P): P = x
+//│ ║        	                     ^
+//│ ╟── Pattern symbol 'P' cannot be used as a type
+//│ ║  l.XX: 	pattern P = 0 | 1
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ = "other"
+
+:e // TODO: allow?
+type ThirdType = M.Third
+fun pass(x: ThirdType): M.Third = x
+[pass(9), M.Third.lift(9)]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	type ThirdType = M.Third
+//│ ║        	                 ^^^^^^^
+//│ ╟── Pattern symbol 'Third' cannot be used as a type
+//│ ║  l.XX: 	  pattern Third = ((Int as n) => n / 3)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	fun pass(x: ThirdType): M.Third = x
+//│ ║        	                        ^^^^^^^
+//│ ╟── Pattern symbol 'Third' cannot be used as a type
+//│ ║  l.XX: 	  pattern Third = ((Int as n) => n / 3)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ = [9, 3]
+
+import "../../mlscript-compile/ups/EvaluationContext.mls"
+
+:expect 4
+EvaluationContext.Ctx.apply(Half, 8)
+//│ = 4
+
+:e // TODO: allow?
+EvaluationContext.Ctx.unapply(Half, 8)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	EvaluationContext.Ctx.unapply(Half, 8)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Pattern 'Ctx' does not contain member 'unapply'
+//│ ║  in ../../mlscript-compile/ups/EvaluationContext.mls
+//│ ║  l.XX: 	pattern Ctx(pattern Hole) =
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect [false, MatchFailure(null)]
+[1 is EvaluationContext.Value, EvaluationContext.Value.unapply(1)]
+//│ = [false, MatchFailure(null)]
+
+:e // TODO: allow?
+fun imported(x: EvaluationContext.Value): EvaluationContext.Value = x
+[imported(1), imported(1) is EvaluationContext.Value]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun imported(x: EvaluationContext.Value): EvaluationContext.Value = x
+//│ ║        	                ^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Pattern symbol 'Value' cannot be used as a type
+//│ ║  in ../../mlscript-compile/ups/EvaluationContext.mls
+//│ ║  l.XX: 	pattern Value = Abs
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun imported(x: EvaluationContext.Value): EvaluationContext.Value = x
+//│ ║        	                                          ^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Pattern symbol 'Value' cannot be used as a type
+//│ ║  in ../../mlscript-compile/ups/EvaluationContext.mls
+//│ ║  l.XX: 	pattern Value = Abs
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ = [1, false]
+
+:e // TODO: allow?
+fun localIdentity() =
+  fun keep(x: Local): Local = x
+  pattern Local = 1
+  [Local.lift(keep(1)), keep(1) is Local]
+localIdentity()
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+2: 	  fun keep(x: Local): Local = x
+//│ ║        	              ^^^^^
+//│ ╟── Pattern symbol 'Local' cannot be used as a type
+//│ ║  l.+3: 	  pattern Local = 1
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+2: 	  fun keep(x: Local): Local = x
+//│ ║        	                      ^^^^^
+//│ ╟── Pattern symbol 'Local' cannot be used as a type
+//│ ║  l.+3: 	  pattern Local = 1
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^
+//│ = [1, true]
+
+// Neither are class-owned and parameterized patterns.
+
+:e // TODO: allow?
+class Typed(val limit: Int) with
+  pattern P = (((Int as n) where n >= limit) => n - limit)
+  fun keep(x: P): P = x
+Typed(2).keep("outside")
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+3: 	  fun keep(x: P): P = x
+//│ ║        	              ^
+//│ ╟── Pattern symbol 'P' cannot be used as a type
+//│ ║  l.+2: 	  pattern P = (((Int as n) where n >= limit) => n - limit)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+3: 	  fun keep(x: P): P = x
+//│ ║        	                  ^
+//│ ╟── Pattern symbol 'P' cannot be used as a type
+//│ ║  l.+2: 	  pattern P = (((Int as n) where n >= limit) => n - limit)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ = "outside"
+
+:e // TODO: allow?
+fun keepPair(x: Pair): Pair = x
+keepPair([1, 2])
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	fun keepPair(x: Pair): Pair = x
+//│ ║        	                ^^^^
+//│ ╟── Pattern symbol 'Pair' cannot be used as a type
+//│ ║  l.XX: 	pattern Pair(a, b) = [a, b]
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	fun keepPair(x: Pair): Pair = x
+//│ ║        	                       ^^^^
+//│ ╟── Pattern symbol 'Pair' cannot be used as a type
+//│ ║  l.XX: 	pattern Pair(a, b) = [a, b]
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ = [1, 2]
+
+:e
+fun matcherOf(x: P) = x.unapply(0)
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	fun matcherOf(x: P) = x.unapply(0)
+//│ ║        	                 ^
+//│ ╟── Pattern symbol 'P' cannot be used as a type
+//│ ║  l.XX: 	pattern P = 0 | 1
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun matcherOf(x: P) = x.unapply(0)
+//│ ║        	                      ^^^^^^^^^
+//│ ╟── Value with an empty interface does not contain member 'unapply'
+//│ ║  l.+1: 	fun matcherOf(x: P) = x.unapply(0)
+//│ ║        	                 ^
+//│ ╟── No member interface is known for this type.
+//│ ║  l.+1: 	fun matcherOf(x: P) = x.unapply(0)
+//│ ╙──      	                 ^
+
+:e
+fun excess(x: Pair[Int]) = x
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	fun excess(x: Pair[Int]) = x
+//│ ║        	              ^^^^
+//│ ╟── Pattern symbol 'Pair' cannot be used as a type
+//│ ║  l.XX: 	pattern Pair(a, b) = [a, b]
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+// Distinct declarations stay distinct even when their patterns are identical.
+
+:e
+open LeftPatterns.{ * }
+open RightPatterns.{ * }
+module LeftPatterns with
+  pattern Coin = 0 | 1
+module RightPatterns with
+  pattern Coin = 0 | 1
+fun ambiguous(x: Coin) = x
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ║  l.+7: 	fun ambiguous(x: Coin) = x
+//│ ║        	                 ^^^^
+//│ ╟── Pattern symbol 'Coin' cannot be used as a type
+//│ ║  l.+6: 	  pattern Coin = 0 | 1
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^
+
+
+// FIXME: a subclass can declare a pattern named like an inherited one without `open` or `override`, as it
+// can for an object: the check of overriding members only covers functions and values. The pattern of
+// the subclass replaces the inherited one in the code of the base class too.
+class PatternBase {
+  pattern P = 0
+  fun inBase(x) = x is P
+}
+
+:breakme
+:e
+class PatternChild extends PatternBase {
+  pattern P = 1
+  fun inChild(x) = x is P
+}
+
+:expect [true, false, false, true, true, true, 1]
+let child = new PatternChild
+let base = new PatternBase
+[0 is base.P, 1 is base.P, 0 is child.P, 1 is child.P, child.inBase(1), child.inChild(1), child.P.lift(1)]
+//│ = [true, false, false, true, true, true, 1]
+//│ base = PatternBase { P: pattern P }
+//│ child = PatternChild { P: pattern P }
+
+// FIXME: `open` is accepted on a pattern and has no effect, as on an object.
+:breakme
+:e
+class OpenPatternOwner {
+  open pattern P = 1
+}
+new OpenPatternOwner().P.lift(1)
+//│ = 1
+
+
+// Definition lifting rejects the patterns defined in a function or in a class (see `slop/PatternApply.mls`).
+// Their objects stay in the invocation or in the instance that defines them, so the code runs.
+
+:lift
+:e // TODO: allow?
+:expect 2
+fun patternUsesEnclosingVariable(limit) =
+  class Owner {
+    pattern Big = ((Int as n) where n > limit) => n - limit
+    fun test(x) = if x is Big as r then r else -1
+  }
+  new Owner().test(5)
+patternUsesEnclosingVariable(3)
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `Big`.
+//│ ║  l.+3: 	    pattern Big = ((Int as n) where n > limit) => n - limit
+//│ ║        	            ^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ = 2
+
+// A local function and a local pattern stay in their invocation when lifted siblings use them.
+
+:lift
+:expect [12, 11]
+fun siblingCall(base) =
+  class Local { fun answer() = base }
+  fun Local(d) = new Local().answer() + d
+  fun helper(x) = Local(x) + 1
+  [helper(1), Local(1)]
+siblingCall(10)
+//│ = [12, 11]
+
+:lift
+:e // TODO: allow?
+:expect [true, 7, false]
+fun siblingMatch(limit) =
+  pattern Big = ((Int as n) where n > limit) => n
+  fun check(x) = x is Big
+  fun convert(x) = Big.lift(x)
+  [check(5), convert(7), check(1)]
+siblingMatch(3)
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `Big`.
+//│ ║  l.+2: 	  pattern Big = ((Int as n) where n > limit) => n
+//│ ║        	          ^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ = [true, 7, false]
+
+:lift
+:e // TODO: allow?
+:expect [true, false, true]
+fun matcherArgument(limit) =
+  pattern Opt(pattern T) = null | T
+  pattern Big = ((Int as n) where n > limit) => n
+  x => x is Opt(Big)
+[matcherArgument(1)(2), matcherArgument(5)(2), matcherArgument(5)(null)]
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `Big`.
+//│ ║  l.+3: 	  pattern Big = ((Int as n) where n > limit) => n
+//│ ║        	          ^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `Opt`.
+//│ ║  l.+2: 	  pattern Opt(pattern T) = null | T
+//│ ║        	          ^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ = [true, false, true]
