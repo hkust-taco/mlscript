@@ -111,7 +111,7 @@ abstract class Pattern[A, B] with
   // The parentheses of the type make `lift` a member without parameter lists, whose body creates a function
   // that holds this object. Without them, `lift` is a method with one parameter list, like `apply`, and
   // `xs.map(P.lift)` passes that method without the object it needs.
-  fun lift: (A -> B) = x => apply(x) // TODO: remove once the resolver automatically eta-expands things like `P.apply`
+  fun lift: (A -> B) = => apply(_) // TODO: remove once the resolver automatically eta-expands things like `P.apply`
 
 // The pattern object that matches with the two given functions.
 class FunctionPattern[A, B](matchWhole: A -> MatchResult[B], matchPrefix: A -> MatchResult[Any]) extends Pattern[A, B] with

@@ -102,12 +102,12 @@ lambda5 = (undefined, function (Runtime2, k) {
   return runtime.Unit
 });
 lambda$1 = (undefined, function (Pattern1) {
-  return (x) => {
-    return Pattern1.apply(x)
+  return (_0) => {
+    return Pattern1.apply(_0)
   }
 });
-lambda6 = (undefined, function (Pattern1, x) {
-  return Pattern1.apply(x)
+lambda6 = (undefined, function (Pattern1, _0) {
+  return Pattern1.apply(_0)
 });
 lambda$ = (undefined, function (Runtime2, EffectHandle1, value) {
   return () => {
