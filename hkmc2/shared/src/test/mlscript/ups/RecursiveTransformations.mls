@@ -62,7 +62,7 @@ arr is MultiSet(3, MultiSet(1, MultiSet(2, Nil)))
 arr is MultiSet(3, MultiSet(0, _))
 //│ = false
 
-:fixme
+:e
 assert arr is MultiSet(1, rest), rest
 //│ ╔══[COMPILATION ERROR] Pattern variable 'rest' cannot be used outside of the pattern argument that binds it.
 //│ ║  l.+1: 	assert arr is MultiSet(1, rest), rest

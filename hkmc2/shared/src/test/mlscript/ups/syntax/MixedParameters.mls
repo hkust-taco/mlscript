@@ -38,9 +38,7 @@ if [0, 0] is P'(Bit, a, b) then "values: " + a + ", " + b
 //│ ╙──      	                ^^^^^^^^^
 //│ ═══[RUNTIME ERROR] Error: match error
 
-:fixme
-// Order actually matters. But it seems that I didn't implement the error
-// reporting correctly.
+:e
 if [0, 0] is P(a, Bit, b) then "values: " + a + ", " + b
 //│ ╔══[COMPILATION ERROR] Pattern variable 'a' cannot be used outside of the pattern argument that binds it.
 //│ ║  l.+1: 	if [0, 0] is P(a, Bit, b) then "values: " + a + ", " + b
@@ -57,8 +55,7 @@ fun f(x) = if x is S(a, 0, b) then [a, b]
 f([0, 0])
 //│ = [0, 0]
 
-:fixme
-// Order actually matters.
+:e
 fun f(x) = if x is S(Bit, a, b) then [a, b]
 //│ ╔══[COMPILATION ERROR] Pattern variable 'a' cannot be used outside of the pattern argument that binds it.
 //│ ║  l.+1: 	fun f(x) = if x is S(Bit, a, b) then [a, b]
