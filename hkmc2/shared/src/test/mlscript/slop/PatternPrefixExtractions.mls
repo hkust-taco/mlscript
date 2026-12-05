@@ -1,0 +1,15 @@
+:.
+:js
+
+pattern FirstLetter(first) = (Str as first) ~ "!"
+
+:expect MatchSuccess(["a", "rest"], null)
+FirstLetter.unapplyStringPrefix("a!rest")
+//│ = MatchSuccess(["a", "rest"], null)
+
+// The declaration orders the extracted values and the prefix matcher preserves the suffix.
+pattern Reversed(last, first) = (Str as first) ~ ":" ~ (Str as last)
+
+:expect MatchSuccess([["b", "a"], "rest"], null)
+Reversed.unapplyStringPrefix("a:brest")
+//│ = MatchSuccess([["b", "a"], "rest"], null)

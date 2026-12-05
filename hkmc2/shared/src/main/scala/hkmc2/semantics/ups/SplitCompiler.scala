@@ -1477,30 +1477,22 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // pattern. The methods of a definition that misuses a variable of a pattern argument reject every value:
     // their translation would refer to variables that have no binding.
     val confined = confinesArgumentVariables(pd.pattern, Nil, pd.extractionParams)
+    def extractedOutput(output: Scrut, bindings: BindingMap): Term =
+      def getBinding(p: Param) = bindings.get(p.sym).fold(Term.Error().withLocOf(p))(_())
+      pd.extractionParams match
+        // A pattern without extraction parameters returns its whole output. A single parameter
+        // supplies the output directly, and several form a tuple in declaration order.
+        case Nil => output()
+        case sole :: Nil => getBinding(sole)
+        case ps => tup(ps.map(getBinding))
     val unapply = scoped("ucs:translation"):
       val inputSymbol = VarSymbol(Ident("input"), erasedType = N, mut = false)
       val topmost = if !confined then failure else makeMatchSplit(inputSymbol.toScrut, pd.pattern, true)(
-        makeConsequent = (output, bindings) =>
-          def getBinding(p: Param) = bindings.get(p.sym).fold(Term.Error().withLocOf(p))(_())
-          pd.extractionParams match
-            case Nil =>
-              // If the pattern doesn't have any extraction parameters, we take
-              // the entire output as the match result.
-              Split.Else(makeMatchSuccess(output()))
-            case sole :: Nil =>
-              // If there is only one extraction parameter, we don't make a tuple.
-              Split.Else(makeMatchSuccess(getBinding(sole)))
-            case ps =>
-              // Otherwise, `bindings` records which symbol each extraction
-              // parameter is actually represented by. Here, we extract them and
-              // put them into a tuple, then return it.
-              Split.Else(makeMatchSuccess(tup(ps.map(getBinding)))),
+        makeConsequent = (output, bindings) => Split.Else(makeMatchSuccess(extractedOutput(output, bindings))),
         alternative = failure
       )
-      pd.extractionParams.map(_.sym)
       log(dbg"Translated `unapply`: ${topmost.prettyPrint}")
       makeMethod(pd.sym.unapply, pd.patternParams, inputSymbol, topmost)
-    // TODO: Use `pd.extractionParams`.
     val unapplyStringPrefix = scoped("ucs:cp"):
       // We don't report errors here because they have been already reported in
       // the translation of `unapply` function.
@@ -1508,7 +1500,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       val inputSymbol = VarSymbol(Ident("input"), erasedType = N, mut = false)
       val topmost = if !confined then failure else makeStringPrefixMatchSplit(inputSymbol.toScrut, pd.pattern)
         ((consumedOutput, remainingOutput, bindings) => Split.Else:
-          makeMatchSuccess(tup(fld(consumedOutput()), fld(remainingOutput()))), failure)
+          makeMatchSuccess(tup(fld(extractedOutput(consumedOutput, bindings)), fld(remainingOutput()))), failure)
       log(dbg"Translated `unapplyStringPrefix`: ${topmost.prettyPrint}")
       makeMethod(pd.sym.unapplyStringPrefix, pd.patternParams, inputSymbol, topmost)
     unapply :: unapplyStringPrefix :: Nil
