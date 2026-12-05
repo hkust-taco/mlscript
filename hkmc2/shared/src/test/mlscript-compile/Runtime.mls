@@ -107,6 +107,7 @@ abstract class Pattern[A, B] with
   fun unapply(input: A): MatchResult[B]
   fun unapplyStringPrefix(input: A): MatchResult[Any]
   fun apply(input: A): B = if unapply(input) is MatchSuccess(output, _) then output
+  fun lift: A -> B = x => apply(x) // TODO: remove once the resolver automatically eta-expands things like `P.apply`
 
 // The pattern object that matches with the two given functions.
 class FunctionPattern[A, B](matchWhole: A -> MatchResult[B], matchPrefix: A -> MatchResult[Any]) extends Pattern[A, B] with

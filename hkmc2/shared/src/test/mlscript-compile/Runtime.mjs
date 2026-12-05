@@ -256,6 +256,9 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         }
         throw globalThis.Object.freeze(new globalThis.Error("match error"));
       }
+      lift(x) {
+        return this.apply(x)
+      }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["class", "Pattern"];
     });
