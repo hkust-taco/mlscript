@@ -1459,7 +1459,8 @@ OrderedPair.apply(Pair(1, 3))   // 2
 
 The result is what `value is P as output` binds to `output`: the transformed value, or the
 extraction parameters of the pattern when it declares some (a single one as such, several
-ones as a tuple).
+ones as a tuple). Every successful alternative must bind each declared extraction parameter.
+For example, `pattern Unbound(x) = Int` is an error because the body never binds `x`.
 
 ```mlscript
 pattern PairLike(x, y) = [x, y] | Pair(x, y)

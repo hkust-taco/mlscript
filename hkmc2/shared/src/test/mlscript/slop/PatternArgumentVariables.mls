@@ -273,13 +273,25 @@ pattern Unused = Nullable(Int as x)
 //│ = [true, true, false]
 
 
-// An extraction parameter that the pattern of its definition does not bind is accepted, and a match that
-// extracts it fails at run time: the definition should be rejected.
-
+:e
 pattern Unbound(x) = Int
+//│ ╔══[COMPILATION ERROR] Pattern 'Unbound' does not bind extraction parameter 'x'.
+//│ ║  l.+1: 	pattern Unbound(x) = Int
+//│ ╙──      	                ^
 
-fun unbound(y) = if y is Unbound(v) then [v] else 0
+// The transformation consumes its own binding of x. Only y is available for extraction.
+:e
+pattern PartlyBound(x, y) = [(Int as x) => x + 1, y]
+//│ ╔══[COMPILATION ERROR] Pattern 'PartlyBound' does not bind extraction parameter 'x'.
+//│ ║  l.+1: 	pattern PartlyBound(x, y) = [(Int as x) => x + 1, y]
+//│ ╙──      	                    ^
 
-:fixme
-unbound(3)
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+// One binding of x cannot supply two distinct extraction parameters.
+:e
+pattern Repeated(x, x) = Int as x
+//│ ╔══[COMPILATION ERROR] Extraction parameter 'x' has no binding because a later parameter shadows it.
+//│ ║  l.+1: 	pattern Repeated(x, x) = Int as x
+//│ ║        	                 ^
+//│ ╟── The later parameter is declared here.
+//│ ║  l.+1: 	pattern Repeated(x, x) = Int as x
+//│ ╙──      	                    ^

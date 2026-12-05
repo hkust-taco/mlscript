@@ -3466,19 +3466,29 @@ extends Importer:
               raise(ErrorReport(msg"Pattern definitions must have a body." -> statementLoc :: Nil))
               Tree.Under()
             // Elaborate the pattern body with the pattern parameters.
-            val pat = pattern(rhs, extractionParams.map(p => p.sym.name -> p.sym).toMap)(
+            val extractionBindings = extractionParams.iterator.map(p => p.sym.name -> p.sym).toMap
+            val pat = pattern(rhs, extractionBindings)(
               using ctx ++ patternParams.iterator.map(p => p.sym.name -> p.sym))
             // Report all invalid variables we found in the top-level pattern.
             pat.variables.report
+            extractionParams.foreach: param =>
+              val name = param.sym.name
+              val visible = extractionBindings(name)
+              if visible isnt param.sym then
+                raise(ErrorReport(msg"Extraction parameter '$name' has no binding because a later parameter shadows it." ->
+                  param.sym.toLoc :: msg"The later parameter is declared here." -> visible.toLoc :: Nil))
+              // An inconsistent or negated binding already has a diagnostic at the offending sub-pattern.
+              else if !pat.variables.varMap.contains(name) && !pat.variables.invalidVars.exists(_._1.id.name == name) then
+                raise(ErrorReport(msg"Pattern '${patSym.nme}' does not bind extraction parameter '$name'." ->
+                  param.sym.toLoc :: Nil))
             // Pair the remaining variables with the extraction parameters.
             // Guarded aliases already use these symbols so their elaborated
-            // references remain valid. We only report warnings for unbound variables
-            // because they are harmless. Variables used in guard conditions
-            // (from `where` clauses) are not considered useless.
+            // references remain valid. Extra bindings are harmless and only warrant a warning
+            // when no guard (`where` clause) uses them.
             val guardedNames = pat.varNamesUsedInGuards
             pat.variables.varMap.foreach: (name, aliases) =>
-              extractionParams.find(_.sym.name == name) match
-                case S(param) => aliases.foreach(_.symbol = param.sym)
+              extractionBindings.get(name) match
+                case S(symbol) => aliases.foreach(_.symbol = symbol)
                 case N if !guardedNames.contains(name) =>
                   raise(WarningReport(msg"Unused pattern binding: $name." -> aliases.head.toLoc :: Nil))
                 case _ => ()
