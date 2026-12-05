@@ -303,24 +303,6 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
               Split.End)
           ((subScrutinee.symbol -> subPattern.toLoc) :: accSubScrutinees, makeThisSplit)
     
-    /** Same as the other overload, but for `MakePrefixConsequent`. */
-    def folded(z: MakePrefixConsequent)(getSubScrutinee: Int => SymbolScrut)
-    : (Ls[(LocalVarSymbol, Opt[Loc])], MakePrefixConsequent) =
-      patterns.iterator.zipWithIndex.foldRight((Nil, z)):
-        case ((subPattern, index), (accSubScrutinees, makeInnerSplit)) =>
-          val subScrutinee = getSubScrutinee(index)
-          val makeThisSplit: MakePrefixConsequent = (outerOutput, outerRemaining, outerBindings) =>
-            makeStringPrefixMatchSplit(subScrutinee, subPattern)(
-              // Note that the individual pattern's output is ignored because
-              // in real world it's hard to synthesized a valid object if the
-              // pattern carries some transformation.
-              (_elementOutput, _elementRemaining, elementBindings) => makeInnerSplit(
-                outerOutput, // TODO: Combine `outerOutput` and `elementOutput`
-                outerRemaining, // TODO: Combine `outerRemaining` and `elementRemaining`
-                outerBindings ++ elementBindings),
-              Split.End)
-          ((subScrutinee.symbol -> subPattern.toLoc) :: accSubScrutinees, makeThisSplit)
-  
     def makePatternBindings(using State): Ls[(TempSymbol, SP)] =
       patterns.iterator.zipWithIndex.map:
         case (pattern, index) => new TempSymbol(N, initErasedType = N, s"patternArgument${index}$$") -> pattern
@@ -688,6 +670,20 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       fld(bindings.get(symbol).fold(`null`)(_()))
     .toSeq
   
+  /** Match the extraction arguments of a named pattern against its returned value. A single argument
+    * matches the entire output, and multiple arguments match the components of its output tuple.
+    * Even in a prefix match these arguments operate on whole values. The caller holds the remaining string.
+    */
+  private def matchExtractions(scrutinee: Scrut, pattern: PatternSymbol, arguments: Opt[Ls[SP]], output: Scrut)
+      (makeConsequent: MakeConsequent): Split =
+    arguments.fold(makeConsequent(output, SeqMap.empty)): patterns =>
+      val (slots, matchArguments) = patterns.folded(makeConsequent)(scrutinee.getSubScrutinee(pattern))
+      val consequent = matchArguments(output, SeqMap.empty)
+      slots match
+        case Nil => consequent
+        case (single, _) :: Nil => Split.Let(single, output(), consequent)
+        case _ => makeTupleBranch(output(), slots.map(_._1), consequent, Split.End)
+  
   /**
     * Make a split that matches the given pattern in the naive way. Note that
     * the efficient pattern compilation without backtracking is handled in the
@@ -710,10 +706,6 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       matchParametersWithArguments(defn, arguments, patternTerm.toLoc)
     warnOnDiscardedExtractionOutputs(patternSymbol, extractionMatches)
     if shouldReject then RejectSplit else (makeConsequent, alternative) =>
-      val (extractionArguments, makeConsequentForSubPatterns) =
-        val z = (N: Opt[Ls[(LocalVarSymbol, Opt[Loc])]], makeConsequent)
-        extractionMatches.fold(z):
-          _.folded(makeConsequent)(scrutinee.getSubScrutinee(patternSymbol)).mapFirst(S(_))
       // First, we need to prepare the objects that performs the naive matching
       // of pattern arguments which will be passed to the pattern.
       val patternBindings = patternArguments.makePatternBindings
@@ -729,16 +721,10 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       val wrapDestruction = (consequent: Split) =>
         val pattern = matchSuccessPattern(S(outputSymbol.symbol :: bindingsSymbol :: Nil))
         Branch(unapplyResult.safeRef, pattern, consequent) ~: alternative
-      // Check the number of extraction arguments.
-      val wrapExtractionArguments = extractionArguments match
-        case N | S(Nil) => identity[Split]
-        case S((single, _) :: Nil) => Split.Let(single, outputSymbol(), _)
-        case S(extractionArguments) => (split: Split) =>
-          makeTupleBranch(outputSymbol(), extractionArguments.map(_._1), split, Split.End)
       // Finally, the inner split that does the work.
-      val consequent = makeConsequentForSubPatterns(outputSymbol, SeqMap.empty)
+      val consequent = matchExtractions(scrutinee, patternSymbol, extractionMatches, outputSymbol)(makeConsequent)
       // Here we go!
-      wrapPatternArgumentDefinitions(wrapUnapply(wrapDestruction(wrapExtractionArguments(consequent))))
+      wrapPatternArgumentDefinitions(wrapUnapply(wrapDestruction(consequent)))
   
   /** Validate recorded constructor candidates for both full and prefix matching. */
   private def resolvedConstructor(ctor: Constructor): Opt[Symbol] =
@@ -1046,10 +1032,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     if shouldReject then RejectPrefixSplit else (makeConsequent, alternative) =>
       val outputSymbol = TempSymbol(N, initErasedType = N, "output").toScrut
       val remainingSymbol = TempSymbol(N, initErasedType = N, "remaining").toScrut
-      val (extractionArguments, makeConsequentForArguments) =
-        extractionMatches.fold((N, makeConsequent)):
-          _.folded(makeConsequent)(scrutinee.getSubScrutinee(patternSymbol)).mapFirst(S(_))
-      val consequent = makeConsequentForArguments(outputSymbol, remainingSymbol, SeqMap.empty)
+      val consequent = matchExtractions(scrutinee, patternSymbol, extractionMatches, outputSymbol):
+        (output, bindings) => makeConsequent(output, remainingSymbol, bindings)
       val patternBindings = patternArguments.makePatternBindings
       val unapplyCall =
         val args = tup(patternBindings.map(_._1.safeRef) :+ scrutinee())
