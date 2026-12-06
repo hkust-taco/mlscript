@@ -4555,12 +4555,20 @@ class NewResolver:
           ref.marks ::: EntryMark(ResolutionBoundary(thru), N, NoMarks) :: Nil)), reject, probe)
       case _ => listen(trm, discardMarks = false):
         case sh: SymShape =>
-          completedClass(sh, use)(cls => select(ClassReference(cls,
-            ExitMark(ResolutionBoundary(cls), S(sh.resSym), NoMarks) :: sh.markss,
-            sh match
-              case contextual: ContextualSymShape => contextual.instances
-              case _ => TypeSubstitution.empty
-            , N)),
+          completedClass(sh, use)(cls =>
+            // The values that a class body captures enter it at their captures and leave it through
+            // its instances. The body of an object is no resolution boundary (see
+            // OuterCtx.resolutionBoundary): its members read enclosing bindings without a capture.
+            // An exit of the object would have no entry to cancel, and a member of an instance
+            // that returns such a binding would cross mismatched scopes.
+            val marks = cls match
+              case _: ClassSymbol => ExitMark(ResolutionBoundary(cls), S(sh.resSym), NoMarks) :: sh.markss
+              case _: ModuleOrObjectSymbol => sh.markss
+            select(ClassReference(cls, marks,
+              sh match
+                case contextual: ContextualSymShape => contextual.instances
+                case _ => TypeSubstitution.empty
+              , N)),
             () => fromSymbol(sh, ShapeObserver(value, probe), trm, sym => if recordTargets then recordValueTarget(trm, sym), false))
         case sh: TermShape => ShapeObserver.dispatch(sh)(value, probe)
 

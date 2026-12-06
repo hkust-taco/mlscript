@@ -1,0 +1,282 @@
+:.
+:js
+
+
+// The body of an object reads the bindings of the enclosing class or function directly. The instances
+// and subclasses of an open object's class read the same bindings as the object itself.
+
+class Owner(val n: Int) {
+  open object Unit with
+    val seen = Unit
+    open fun size: Int = n
+}
+
+:expect [1, 2, true, 1, true]
+let o1 = Owner(1)
+let o2 = Owner(2)
+[o1.Unit.size, o2.Unit.size, o1.Unit.seen === o1.Unit, new o1.Unit().size, new o2.Unit().seen === o2.Unit]
+//│ = [1, 2, true, 1, true]
+//│ o1 = Owner(1)
+//│ o2 = Owner(2)
+
+:expect 12
+class OwnerChild extends o2.Unit with
+  override fun size = super.size + 10
+new OwnerChild().size
+//│ = 12
+
+class Box(val v: Int)
+
+:expect [[1, 1, 2, false], [10, 10, 11, false]]
+fun local(x) =
+  open object L with
+    open fun get: Int = x
+  class C extends L with
+    override fun get = super.get + 1
+  [L.get, new L().get, new C().get, new L() === L]
+[local(1), local(10)]
+//│ = [[1, 1, 2, false], [10, 10, 11, false]]
+
+// An instance that leaves the function keeps the argument of the call that created it.
+:expect [1, 2]
+fun escaping(x) =
+  open object L with
+    fun get = x
+  new L
+[escaping(new Box(1)).get.v, escaping(new Box(2)).get.v]
+//│ = [1, 2]
+
+// The private members of a class include the class of its private open object.
+
+class PrivateOwner {
+  private open object Hidden with
+    val seen = Hidden
+    open fun size: Int = 1
+  class Sub extends Hidden with
+    override fun size = super.size + 1
+  fun sizes = [Hidden.size, new Hidden().size, new Sub().size, new Hidden().seen === Hidden]
+}
+
+:expect [1, 1, 2, true]
+let privateOwner = new PrivateOwner
+privateOwner.sizes
+//│ = [1, 1, 2, true]
+//│ privateOwner = PrivateOwner { Sub: class Sub }
+
+:e
+new privateOwner.Hidden
+//│ ╔══[COMPILATION ERROR] Cannot access private object 'Hidden' outside its declaring owner
+//│ ║  l.+1: 	new privateOwner.Hidden
+//│ ║        	                ^^^^^^^
+//│ ╟── private object declared here
+//│ ║  l.XX: 	  private open object Hidden with
+//│ ╙──      	                      ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+class HiddenChild extends privateOwner.Hidden
+//│ ╔══[COMPILATION ERROR] Cannot access private object 'Hidden' outside its declaring owner
+//│ ║  l.+1: 	class HiddenChild extends privateOwner.Hidden
+//│ ║        	                                      ^^^^^^^
+//│ ╟── private object declared here
+//│ ║  l.XX: 	  private open object Hidden with
+//│ ╙──      	                      ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+module Namespace with
+  open object Inner with
+    val seen = Inner
+    open fun size: Int = 1
+
+:expect [1, 1, 11, true]
+class NamespaceChild extends Namespace.Inner with
+  override fun size = super.size + 10
+[Namespace.Inner.size, new Namespace.Inner().size, new NamespaceChild().size, new Namespace.Inner().seen === Namespace.Inner]
+//│ = [1, 1, 11, true]
+
+
+// An open object can itself have a parent. Its subclasses pass no argument to that parent.
+
+class Param(val p: Int) with
+  open fun size: Int = p
+open object WithParent extends Param(3) with
+  val seen = WithParent
+  override open fun size: Int = super.size + 1
+class Grandchild extends WithParent with
+  override fun size = super.size + 1
+
+:expect [4, 4, 5, 3, true]
+[WithParent.size, new WithParent().size, new Grandchild().size, new Grandchild().p, new Grandchild().seen === WithParent]
+//│ = [4, 4, 5, 3, true]
+
+open object First with
+  open fun rank: Int = 1
+open object Second extends First with
+  override open fun rank: Int = super.rank + 1
+object Third extends Second with
+  override fun rank = super.rank + 1
+
+:expect [1, 2, 3, true, true, true, false, true, false]
+[First.rank, Second.rank, Third.rank, Third is First, Third is Second, Second is First, First is Second, new Second() is First, new First() is Second]
+//│ = [1, 2, 3, true, true, true, false, true, false]
+
+:e
+open object Unimplemented with
+  fun required: Int
+//│ ╔══[COMPILATION ERROR] Object 'Unimplemented' has unimplemented members
+//│ ║  l.+1: 	open object Unimplemented with
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+2: 	  fun required: Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── Member 'required' requires an implementation
+//│ ║  l.+2: 	  fun required: Int
+//│ ╙──      	      ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// Each instance has its own fields. Only the object is frozen, and its mutable fields remain assignable.
+
+open object Counter with
+  mut val n = 0
+  fun bump() =
+    set n += 1
+    n
+  fun later = () => bump()
+  class Reader with
+    fun read = n
+  object Nested with
+    fun read = n
+
+:expect [1, 2, 1, 1, 3, 1, 3, 1, 3, 3]
+let c1 = new Counter
+let c2 = new Counter
+[c1.bump(), c1.bump(), c2.bump(), Counter.bump(), c1.later(), Counter.n, c1.n, c2.n, new c1.Reader().read, c1.Nested.read]
+//│ = [1, 2, 1, 1, 3, 1, 3, 1, 3, 3]
+//│ c1 = Counter { Reader: class Reader, Nested: Nested }
+//│ c2 = Counter { Reader: class Reader, Nested: Nested }
+
+// Inside the object, `this` is the receiver and the object's name is the object.
+open object Named with
+  fun receiver = this
+  fun viaThis = this.tag
+  fun direct = tag
+  open fun tag: Str = "base"
+class NamedChild extends Named with
+  override fun tag = "child"
+
+:expect ["child", "child", true, true, "base"]
+let namedChild = new NamedChild
+[namedChild.viaThis, namedChild.direct, namedChild.receiver === namedChild, Named.receiver === Named, Named.viaThis]
+//│ = ["child", "child", true, true, "base"]
+//│ namedChild = NamedChild
+
+:expect ["base", "base", "base", "child", "other"]
+fun describe(x) = if x is
+  NamedChild then "child"
+  Named then "base"
+  else "other"
+fun asNamed(x: Named) = x.tag
+[describe(Named), describe(new Named), asNamed(Named), asNamed(namedChild), describe(Counter)]
+//│ = ["base", "base", "base", "child", "other"]
+
+:expect 5
+(new Named with
+  override fun tag = "anonymous").tag.length - 4
+//│ = 5
+
+:expect [false, false, true]
+[new Named == Named, new Named == new Named, Named == Named]
+//│ = [false, false, true]
+
+
+// A reference to the declaration of an open object denotes its class. A value does not.
+
+:e
+let alias = Named
+new alias
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+2: 	new alias
+//│ ║        	^^^^^^^^^
+//│ ╟── Object 'Named' cannot be instantiated with keyword 'new'.
+//│ ║  l.XX: 	open object Named with
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ alias = Named
+
+:e
+fun copy(x: Named) = new x
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	fun copy(x: Named) = new x
+//│ ║        	                     ^^^^^
+//│ ╟── Value with a declared type cannot be instantiated with keyword 'new'.
+//│ ║  l.+1: 	fun copy(x: Named) = new x
+//│ ╙──      	            ^^^^^
+
+:e
+new Named(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new Named(1)
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── Object 'Named' expected 0 arguments, but got 1
+//│ ║  l.XX: 	open object Named with
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] TypeError: publish is not a function
+
+:e
+class WithArgument extends Named(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	class WithArgument extends Named(1)
+//│ ║        	                           ^^^^^^^^
+//│ ╟── Object 'Named' expected 0 arguments, but got 1
+//│ ║  l.XX: 	open object Named with
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+
+:expect "base"
+new Named().tag
+//│ = "base"
+
+
+// The lifter does not yet recognize the class of an object as a parent that is a definition.
+// It leaves the subclass in place, which remains correct.
+
+:lift
+:w
+:expect 6
+fun liftedChild(x) =
+  class C extends First with
+    override fun rank = super.rank + x
+  new C().rank
+liftedChild(5)
+//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an expression.
+//│ = 6
+
+:lift
+:w
+:expect [[1, 1, 2], [10, 10, 11]]
+fun liftedLocal(x) =
+  open object L with
+    open fun get: Int = x
+  class C extends L with
+    override fun get = super.get + 1
+  [L.get, new L().get, new C().get]
+[liftedLocal(1), liftedLocal(10)]
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  open object L with
+//│ ╙──      	              ^
+//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an expression.
+//│ = [[1, 1, 2], [10, 10, 11]]
+
+// A function lifted out of a method receives the receiver, which need not be the object.
+:lift
+:expect [3, 12, 1, 10]
+open object Lifted with
+  mut val n = 1
+  fun adder(k) =
+    fun go(j) = n + j + k
+    go
+  fun thunk = () => n
+let lifted = new Lifted
+set lifted.n = 10
+[Lifted.adder(1)(1), lifted.adder(1)(1), Lifted.thunk(), lifted.thunk()]
+//│ = [3, 12, 1, 10]
+//│ lifted = Lifted
