@@ -610,8 +610,6 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   private def isSupportedTopLevelClass(defn: ClsLikeDefn): Bool =
     hasStaticOwner(defn)
       && ((defn.k is syntax.Cls) || (defn.k is syntax.Obj))
-      && (!(defn.k is syntax.Obj) || defn.parentPath.isEmpty)
-      && (!(defn.k is syntax.Obj) || defn.methods.isEmpty)
       && defn.companion.isEmpty
 
   /** Returns singleton metadata when `sym` denotes a registered singleton object. */
@@ -692,8 +690,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     (clsAcc.toList, funAcc.toList)
 
   /** Resolves the parent class of a top-level class definition, if present. */
-  private def resolveParentSym(defn: ClsLikeDefn)(using Raise): Opt[ClassSymbol] =
-    def unsupportedParent(): Opt[ClassSymbol] =
+  private def resolveParentSym(defn: ClsLikeDefn)(using Raise): Opt[BaseTypeSymbol] =
+    def unsupportedParent(): Opt[BaseTypeSymbol] =
       raise(ErrorReport(
         msg"Wasm inheritance ordering only supports direct resolved parent class references." ->
           defn.parentPath.flatMap(_.toLoc) :: Nil,
@@ -705,12 +703,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     defn.parentPath match
       case N => N
       // Lowering keeps a parent path only when it denotes a class (see `Lowering.withClassParent`).
-      case S(Value.MemberRef(disamb = cls: ClassSymbol)) => S(cls)
-      case S(sel: Select) => sel.symbol match
-        case S(cls: ClassSymbol) => S(cls)
-        case _ => unsupportedParent()
-      case S(_) =>
-        unsupportedParent()
+      case S(parent) => parent.classSymbol.orElse(unsupportedParent())
 
   /** Orders top-level classes using a Kahn topological sort. */
   private def sortTopLevelClasses(defns: List[ClsLikeDefn])(using Ctx, Raise): List[ClsLikeDefn] =
@@ -882,7 +875,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   /** Declares an instance layout from its source identity and fields, without constructing a MIR definition. */
   private def predeclareClassType(
       sym: BaseTypeSymbol,
-      parent: Opt[ClassSymbol],
+      parent: Opt[BaseTypeSymbol],
       fields: Iterator[TermSymbol],
   )(using Raise): Unit =
     val parentTypeIdx = parent.fold(baseObjectTypeIdx)(ctx.getType_!(_))
@@ -1209,7 +1202,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   end registerGlobal
 
   /** Predeclares the per-class `typeinfo` struct type for one supported top-level class. */
-  private def predeclareClassTypeInfoType(sym: BaseTypeSymbol, name: Str, parent: Opt[ClassSymbol])(using Raise): Unit =
+  private def predeclareClassTypeInfoType(sym: BaseTypeSymbol, name: Str, parent: Opt[BaseTypeSymbol])(using Raise): Unit =
     val parentTypeInfoIdx = parent.fold(typeInfoBaseTypeIdx)(typeInfoTypeIdxs(_)())
 
     val inheritedFields = ctx.getTypeInfo_!(parentTypeInfoIdx).compType match
@@ -1244,7 +1237,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   private def predeclareClassTypeInfoGlobal(
       sym: BaseTypeSymbol,
       binding: BlockMemberSymbol,
-      parent: Opt[ClassSymbol],
+      parent: Opt[BaseTypeSymbol],
   )(using Ctx, Raise): Unit =
     val typeInfoTypeIdx = typeInfoTypeIdxs(sym)()
     val tagValue = ctx.getTypeInfo_!(sym).objectTag.get
@@ -1770,7 +1763,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   /** Returns `sym` when it denotes a class method with a predeclared function or a virtual slot. */
   private def predeclaredClassMethodSym(sym: DefinitionSymbol[?]): Opt[TermSymbol] = sym match
     case methodSym: TermSymbol => methodSym.owner match
-      case S(_: ClassSymbol) => methodSym.optionIf: methodSym =>
+      case S(owner: BaseTypeSymbol) if owner.asMod.isEmpty => methodSym.optionIf: methodSym =>
         ctx.getFunc(methodSym).nonEmpty ||
           fieldOwner(methodSym).flatMap(ctx.getVirtualTable).exists(_.slotOf.contains(methodSym))
       case _ => N
@@ -2132,13 +2125,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         case _ => ()
       end match
       // The constructed class, which identifies both its constructor function and its struct type.
-      def instantiated(sym: Symbol): Opt[ClassSymbol] = sym match
-        case cls: ClassSymbol => S(cls)
-        case ctor: ClassCtorSymbol => S(ctor.associatedCls)
-        case _ => N
       val ctorClsSymOpt = cls match
-        case ref: Value.MemberRef => instantiated(ref.disamb)
-        case sel: Select => sel.symbol.flatMap(instantiated)
+        case _: (Value.MemberRef | Select) => cls.classSymbol
         case cls => return errExpr(
             Ls(
               msg"WatBuilder::result for Instantiate(...) where `cls` is not a Ref(...) or Select(...) path not implemented yet " ->
@@ -2471,10 +2459,6 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                   val ctorParamList = classCtorParamList(clsLikeDefn)
                   if isSingletonObj && ctorParamList.params.nonEmpty then
                     break(errUnimplExpr("constructor parameters for object"))
-                  if isSingletonObj && clsLikeDefn.parentPath.nonEmpty then
-                    break(errUnimplExpr("parentPath.nonEmpty for object"))
-                  if isSingletonObj && clsLikeDefn.methods.nonEmpty then
-                    break(errUnimplExpr("methods.nonEmpty for object"))
                   if clsLikeDefn.companion.isDefined then
                     break(errUnimplExpr("companion.isDefined"))
 

@@ -594,7 +594,7 @@ class AppShape(val receiver: CoreTermShape, val args: Term, val src: Term.App)(u
 
 class NewShape(val receiver: DefnShape, val classTarget: ClassValueTarget, val clsMarks: Ls[Marks], val argss: Ls[Term], val src: Term.New,
     val supplied: Opt[Ls[TypeArgument]])(using DebugPrinter) extends CoreShape:
-  def cls: ClassSymbol = ClassValueShape.definitionOf(classTarget).sym
+  def cls: BaseTypeSymbol = ClassValueShape.classSymbol(classTarget)
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     if isSaturated then receiver.getInstanceMember(name).withMarks(clsMarks)
     else MemberLookup.Missing
@@ -606,20 +606,22 @@ class NewShape(val receiver: DefnShape, val classTarget: ClassValueTarget, val c
   override def toString: String = s"NewNewShape(${cls.showDbg}, $argss)"
   def toLoc: Opt[Loc] = src.toLoc
 
-/** A class expression can denote a class directly or recover it from its
-  * generated constructor function. Keep the source definition in the inference
+/** A class expression can denote a class directly, its generated constructor
+  * function, or the declaration of an open object. Keep the source definition in the inference
   * shape so lowering does not need a separate mutable access-mode annotation.
   */
-type ClassValueTarget = ClassSymbol | ClassCtorSymbol
+type ClassValueTarget = BaseTypeSymbol | ClassCtorSymbol
 
 final class ClassValueShape(val target: ClassValueTarget, val parent: Opt[TermShape])
     extends DefnShape(ClassValueShape.definitionOf(target), parent):
   override def toString: Str = s"ClassValueShape($target, $parent)"
 
 object ClassValueShape:
-  def definitionOf(target: ClassValueTarget): ClassDef = target match
-    case cls: ClassSymbol => cls.defn.get
-    case ctor: ClassCtorSymbol => ctor.associatedCls.defn.get
+  def classSymbol(target: ClassValueTarget): BaseTypeSymbol = target match
+    case cls: BaseTypeSymbol => cls
+    case ctor: ClassCtorSymbol => ctor.associatedCls
+
+  def definitionOf(target: ClassValueTarget): ClassDef | ModuleOrObjectDef = classSymbol(target).defn.get
 
   /** Read the originating unit's completed interpretation. Later inference must
     * preserve both the class identity and whether its operand needs unwrapping.
@@ -947,7 +949,7 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
   /** Instance lookup is shared by constructor calls and explicit `new`.
     * Inherited members retain their marks before the caller adds its captures. */
   def getInstanceMember(name: MemberKey)(using ResolutionContext): MemberLookup = defn match
-    case cd: ClassDef => MemberLookup.inClass(cd, ext, name)
+    case cd: (ClassDef | ModuleOrObjectDef) => MemberLookup.inClass(cd, ext, name)
     case _: TermDefinition => ext.fold[MemberLookup](MemberLookup.Missing)(_.getMember(name))
     case _ => MemberLookup.Missing
   /** Nominal ancestry of this definition, independent of whether its value is an instance. */

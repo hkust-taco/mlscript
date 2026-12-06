@@ -30,8 +30,8 @@ object Inheritance:
 
   def isOpen(d: TermDefinition): Bool = d.body.isEmpty || hasModifier(d, Keyword.`open`)
 
-  /** Whether `cls` allows extension across compilation units. An `open` object reserves this
-    * capability for its class, so its exposed open members need complete signatures too.
+  /** Whether other compilation units can extend this class or the class of this object.
+    * Exposed open members of extensible definitions need complete signatures.
     */
   def isExtensible(cls: ClassLikeDef): Bool = cls match
     case _: ClassDef => hasModifier(cls, Keyword.`open`) || hasModifier(cls, Keyword.`abstract`)

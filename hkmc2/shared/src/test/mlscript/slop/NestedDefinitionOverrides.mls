@@ -238,6 +238,7 @@ new Other().Unit.size
 // `open` applies to the object's class, including when the object belongs to an instance.
 
 open object OpenObject with
+  val isOriginal = this === OpenObject
   open fun size: Int = 1
 
 class OpenOwner {
@@ -249,19 +250,59 @@ class OpenOwner {
 [OpenObject.size, new OpenOwner().Unit.size]
 //│ = [1, 2]
 
-// FIXME: The resolver rejects `extends OpenObject` as if it were `new OpenObject`.
-:fixme
 :expect 1
 class ObjectSubclass extends OpenObject
 new ObjectSubclass().size
+//│ = 1
+
+// Publish the singleton before its own initializers run. Fresh instances and subclasses
+// initialize their fields independently and leave the original binding intact.
+:expect [true, false, false, false, true, 3]
+class Bigger extends OpenObject with
+  val extra = 2
+  override fun size = super.size + extra
+let original = OpenObject
+let fresh = new OpenObject
+let bigger = new Bigger
+[original.isOriginal, fresh === original, fresh === new OpenObject(),
+ fresh.isOriginal, OpenObject === original, bigger.size]
+//│ = [true, false, false, false, true, 3]
+//│ bigger = Bigger { isOriginal: false, extra: 2 }
+//│ fresh = OpenObject { isOriginal: false }
+//│ original = OpenObject { isOriginal: true }
+
+:expect [true, true, false]
+[fresh is OpenObject, bigger is OpenObject, fresh == OpenObject]
+//│ = [true, true, false]
+
+:expect [2, 2, false]
+let owner = new OpenOwner
+class NestedChild extends owner.Unit
+[new NestedChild().size, new owner.Unit().size, new owner.Unit() === owner.Unit]
+//│ = [2, 2, false]
+//│ owner = OpenOwner { Unit: Unit }
+
+object ClosedObject
+
+:e
+new ClosedObject
 //│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
-//│ ║  l.+1: 	class ObjectSubclass extends OpenObject
-//│ ║        	                             ^^^^^^^^^^
-//│ ╟── Object 'OpenObject' cannot be instantiated with keyword 'new'.
-//│ ║  l.XX: 	open object OpenObject with
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	new ClosedObject
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Object 'ClosedObject' cannot be instantiated with keyword 'new'.
+//│ ║  l.XX: 	object ClosedObject
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '1', got: 'undefined'
+
+:e
+class ClosedChild extends ClosedObject
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	class ClosedChild extends ClosedObject
+//│ ║        	                          ^^^^^^^^^^^^
+//│ ╟── Object 'ClosedObject' cannot be instantiated with keyword 'new'.
+//│ ║  l.XX: 	object ClosedObject
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 class OpenClassOwner {
   open class Item

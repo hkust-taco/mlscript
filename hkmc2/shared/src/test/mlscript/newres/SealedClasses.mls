@@ -25,6 +25,13 @@ class IndirectChild extends SealedClasses.OpenChild
 [new OpenChild().value(), new AbstractChild().value(), new IndirectChild().value()]
 //│ = [2, 4, 1]
 
+// An imported open object supplies a class while keeping its own singleton binding.
+:expect [5, 5, 6]
+object Custom extends SealedClasses.Default with
+  override fun value() = super.value() + 1
+[SealedClasses.Default.value(), new SealedClasses.Default().value(), Custom.value()]
+//│ = [5, 5, 6]
+
 :e
 class Invalid extends SealedClasses.Closed
 //│ ╔══[COMPILATION ERROR] Cannot extend sealed class 'Closed' outside its compilation unit

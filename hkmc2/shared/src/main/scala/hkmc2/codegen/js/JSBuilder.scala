@@ -606,7 +606,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
               // * which is not meaningful, here.
               doc"${scope.lookup_!(sym, dSym.toLoc)} = (undefined, $functionKeyword ($params) ${ braced(bodyDoc) });"
             
-          case ClsLikeDefn(ownr, isym, sym, ctorSym, kind, paramsOpt, auxParams, par, mtds,
+          case clsDef @ ClsLikeDefn(ownr, isym, sym, ctorSym, kind, paramsOpt, auxParams, par, mtds,
               privFlds, pubFlds, preCtor, ctor, modo, bufferable, termCompanion, clsMethodKeys)
           =>
             // After ClassParamFlattener, all classes have paramsOpt = N and exactly one auxParams entry.
@@ -615,7 +615,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
             assert(auxParams.sizeCompare(1) == 0,
               s"JSBuilder: expected exactly one auxParams entry after flattening for class ${sym.nme}")
             val backendParamList = auxParams.head
-            val ctorParams = backendParamList.paramSyms.map(p => p -> scope.allocateName(p))
+            val ctorParams = backendParamList.paramSyms.map(p => scope.allocateName(p))
             val sourceParamsOpt = isym.defn.flatMap(_.paramsOpt)
             
             // Parameterized classes have a generated constructor function; bare classes can
@@ -720,21 +720,27 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
             
             val privs = mkPrivs(pubFlds, privFlds, mtds, preCtor ~ ctor, mtdPrefix, isym)
             
-            val isSingleton = (kind is syntax.Obj) || (kind is syntax.Pat)
+            val isSingleton = clsDef.isSingleton
+            val openObject = (kind is syntax.Obj) && clsDef.annotations.exists:
+              case Annot.Modifier(syntax.Keyword.`open`) => true
+              case _ => false
+            // The static block publishes the singleton before its fields run, so initializers
+            // can refer to it by name. Only that construction supplies the callback. A fresh
+            // instance or a subclass runs the same field initializers with its own receiver.
+            val publish = Option.when(openObject):
+              scope.allocateName(TempSymbol(N, initErasedType = N, "publish"))
             
-            val (singletonInit, singletonFreeze) =
-              if isSingleton
-              then
-                val fz = doc" # $freeze(this);"
-                (doc" # $binding = this;", fz)
-              else (doc"", doc"")
+            val (singletonInit, singletonFreeze) = publish match
+              case S(init) => (doc" # $init?.(this);", doc"")
+              case N if isSingleton => (doc" # $binding = this;", doc" # $freeze(this);")
+              case N => (doc"", doc"")
             
             val ctorCode = scope.nest.givenIn:
               val preCtorCode = nonNestedScoped(preCtor)(bd => block(bd, true))
               val defaultSuperCall = if par.isDefined && preCtor.isEmpty then doc" # super();" else doc""
               doc"${normalizeOptionalParams(backendParamList)}$defaultSuperCall$preCtorCode$singletonInit${nonNestedScoped(ctor)(bd => block(bd, endSemi = true))}${
                   kind match
-                  case syntax.Obj =>
+                  case syntax.Obj if !openObject =>
                     doc" # ${defineProperty(doc"this", "class", doc"${scope.lookup_!(isym, isym.toLoc)}")};"
                   case _ => ""
                 }$singletonFreeze"
@@ -742,7 +748,11 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
             val ctorBod = {{
                 doc" # static " :: braced:
                   val v = result(isym.asThis)
-                  if isSingleton
+                  if openObject then scope.nest.givenIn:
+                    val obj = scope.allocateName(TempSymbol(N, initErasedType = N, "instance"))
+                    val init = braced(doc" # $binding = $obj; # ${defineProperty(doc"$obj", "class", v)};")
+                    doc" # $freeze(new $v($obj => $init));"
+                  else if isSingleton
                   then doc" # new $v"
                   else
                     ownr match
@@ -753,7 +763,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
                       doc" # ${result(sym.asMemberRef(isym))} = $v"
               }} :: (
                 if ctorCode.isEmpty then doc""
-                else doc" # constructor(${ctorParams.unzip._2.mkDocument(", ")}) " :: braced(ctorCode)
+                else doc" # constructor(${(publish.iterator ++ ctorParams).mkDocument(", ")}) " :: braced(ctorCode)
               )
             
             val clsJS = doc"class ${scope.lookup_!(isym, isym.toLoc)}${

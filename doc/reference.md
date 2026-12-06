@@ -844,8 +844,9 @@ class Child extends Base with
   pattern Small = 2             // error: cannot override non-open member 'Small'
 ```
 
-The `open` modifier on an object marks its class for future extension. A subclass of the
-enclosing class cannot replace the object itself. The compiler rejects `open` on patterns.
+The `open` modifier on an object allows other definitions to extend its class or create new
+instances of it. A subclass of the enclosing class cannot replace the object itself.
+The compiler rejects `open` on patterns.
 
 ### Covariant/Contravariant Type Parameters
 
@@ -904,6 +905,22 @@ object Foo extends Bar
 object Foo with
   val x = 42
   fun greet() = "Hello!"
+```
+
+An `open object` defines both a singleton and a class. As a value, its name denotes the
+singleton. Each `new` runs the object's initializers on a fresh instance, and `extends`
+inherits its fields and methods. The pattern `x is Default` matches all instances of
+`Default`, including instances of subclasses.
+
+```mlscript
+open object Default with
+  open fun size: Int = 1
+class Larger extends Default with
+  override fun size = super.size + 1
+
+new Default === Default     // false
+new Larger().size           // 2
+Default.size                // 1
 ```
 
 ### Module

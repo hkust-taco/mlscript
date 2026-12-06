@@ -647,7 +647,9 @@ final class ResolutionContext private[semantics] (
       case _ => Nil
     val accessViolations = term match
       case nw: New =>
-        ClassValueShape.targetsOf(nw).map(ClassValueShape.definitionOf).distinct.flatMap(checkConstructor)
+        ClassValueShape.targetsOf(nw).map(ClassValueShape.definitionOf).distinct.flatMap:
+          case cls: ClassDef => checkConstructor(cls)
+          case _: ModuleOrObjectDef => Nil
       case ref: NewResolvable => ref.resolvedTargets.distinct.flatMap:
         case ctor: ClassCtorSymbol => ctor.associatedCls.defn.toList.flatMap: cls =>
           checkPrivate("class", cls, cls.owner) ::: checkConstructor(cls)
