@@ -64,9 +64,7 @@ handle h = Identity[Str] { fun perform(arg)(k) = k(arg) }
 h.perform("generic").toUpperCase()
 //│ = "GENERIC"
 
-// FIXME: Lifting moves the handler subclass before its parent's initialization
-// when both classes are declared in the same block.
-:fixme
+// Lifting defines the handler subclass after its parent, which the same block declares.
 :expect 42
 private abstract class PrivateAnswer {
   fun answer(): Int
@@ -76,8 +74,7 @@ fun privateHandled() =
   h.answer()
   0
 privateHandled()
-//│ ═══[RUNTIME ERROR] TypeError: Class extends value undefined is not a constructor or null
-//│ ═══[RUNTIME ERROR] Expected: '42', got: 'undefined'
+//│ = 42
 
 // Omitted optional arguments keep the ordinary constructor's null default.
 data abstract class OptionalEffect(value?: Int) {

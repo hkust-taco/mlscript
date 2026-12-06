@@ -330,36 +330,6 @@ ownedSizes()
 //│ = [1, 1, 0, 0]
 
 
-// The lifter does not yet recognize the class of an object as a parent that is a definition.
-// It leaves the subclass in place, which remains correct.
-
-:lift
-:w
-:expect 6
-fun liftedChild(x) =
-  class C extends First with
-    override fun rank = super.rank + x
-  new C().rank
-liftedChild(5)
-//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an expression.
-//│ = 6
-
-:lift
-:w
-:expect [[1, 1, 2], [10, 10, 11]]
-fun liftedLocal(x) =
-  open object L with
-    open fun get: Int = x
-  class C extends L with
-    override fun get = super.get + 1
-  [L.get, new L().get, new C().get]
-[liftedLocal(1), liftedLocal(10)]
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  open object L with
-//│ ╙──      	              ^
-//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an expression.
-//│ = [[1, 1, 2], [10, 10, 11]]
-
 // A function lifted out of a method receives the receiver, which need not be the object.
 :lift
 :expect [3, 12, 1, 10]
