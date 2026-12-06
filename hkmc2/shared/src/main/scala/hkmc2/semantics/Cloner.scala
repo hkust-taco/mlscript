@@ -119,7 +119,16 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
     val copy = s match
       case s: ClassSymbol => classes.getOrElseUpdate(s, new ClassSymbol(s.tree, s.id))
       case s: ModuleOrObjectSymbol => modules.getOrElseUpdate(s, new ModuleOrObjectSymbol(s.tree, s.id))
-      case s: PatternSymbol => patterns.getOrElseUpdate(s, new PatternSymbol(s.id, s.params, s.body))
+      case s: PatternSymbol =>
+        val fresh = patterns.getOrElseUpdate(s, new PatternSymbol(s.id, s.params, s.body))
+        // The pattern symbol owns its generated methods outside the declaration body. Register both
+        // targets of a selection here so forward references and erased signatures follow the copy.
+        def bindMethod(source: PatternSymbol#Method, target: PatternSymbol#Method): Unit =
+          members(source.member) = target.member
+          terms(source.term) = target.term
+        bindMethod(s.unapply, fresh.unapply)
+        bindMethod(s.unapplyStringPrefix, fresh.unapplyStringPrefix)
+        fresh
     temporaries.getOrElseUpdate(s.thisProxy, copy.thisProxy)
 
   /** A source type tree owns its definition symbol. Copy its outer node as well as
@@ -375,10 +384,22 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
           case s: PatternDef =>
             s.parameters.foreach(p => scope.bindLocal(p.sym))
             scope.bindPattern(s.pattern)
+            // The body of a pattern is derived from its `apply` method, which `body` holds the copy of.
+            val applyMethod = body.blk.stats match
+              case Nil => N
+              case (method: TermDefinition) :: Nil => S(method)
+              case _ => lastWords("The body of a pattern can only define its `apply` method")
+            // The type declaration is also a statement of the block that defines the pattern: `definition`
+            // returns one copy for both.
+            val matchedType = s.matchedType.map: declaration =>
+              definition(declaration) match
+                case copy: TypeDef => copy
+                case _ => lastWords("The copy of a pattern's type declaration must be a type declaration")
             val c = s.copy(owner = s.owner.map(_.subst), sym = s.sym.subst, bsym = s.bsym.subst,
               tparams = tparams, parameters = s.parameters.map(scope.parameter),
               patternParams = s.patternParams.map(scope.parameter), extractionParams = s.extractionParams.map(scope.parameter),
-              pattern = scope.pattern(s.pattern), annotations = annotations)(s.toLoc, s.headerLoc)
+              pattern = scope.pattern(s.pattern), ext = ext, applyMethod = applyMethod, matchedType = matchedType,
+              annotations = annotations)(s.toLoc, s.headerLoc)
             c.sym.defn = S(c)
             c
         (source.sym, copy.sym) match

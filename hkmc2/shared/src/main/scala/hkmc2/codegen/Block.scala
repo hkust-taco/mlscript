@@ -1052,6 +1052,10 @@ final case class ClsLikeDefn(
     c.methods.foreach: m =>
       m.dSym.irDefn = S(m)
   val defnSym = S(isym)
+  /** Whether this defines one object, as opposed to a class that other code instantiates: the definition
+    * of an object or of a pattern creates the only instance of its class, which is the value that
+    * references to the definition denote. */
+  def isSingleton: Bool = (k is syntax.Obj) || (k is syntax.Pat)
   override def equals(obj: Any): Bool = obj match
     case that: ClsLikeDefn => productIterator.sameElements(that.productIterator) &&
       configOverride == that.configOverride && annotations == that.annotations

@@ -828,6 +828,25 @@ annotations. This exemption includes members of private and local classes that r
 an exported function can expose such a class by returning its constructor.
 Private members cannot be overridden at all, so marking one `open` causes a warning.
 
+Only functions and values can be overridden. A class, an object or a pattern that a class defines
+for its instances cannot be redefined by a subclass, and cannot be given the name of an inherited
+function, value or parameter, since the code of the parent class would then run with a definition
+that it was not compiled against. A subclass cannot define a function, a value or a parameter
+under the name of an inherited class, object or pattern either. Private members and type aliases
+are not concerned: a private member is distinct from the members of the same name in other
+classes, and a type alias does not exist at run time.
+
+```mlscript
+class Base with
+  pattern Small = 0 | 1
+  fun test(x) = x is Small
+class Child extends Base with
+  pattern Small = 2             // error: cannot override non-open member 'Small'
+```
+
+The `open` modifier on an object marks its class for future extension. A subclass of the
+enclosing class cannot replace the object itself. The compiler rejects `open` on patterns.
+
 ### Covariant/Contravariant Type Parameters
 
 ```mlscript
@@ -859,6 +878,19 @@ let box = new mut Box(1)
 It is an unsafe escape hatch: optimizations may still assume that non-`mut` `val` fields are
 immutable, so an update through `@unsafe set` could be missed if the program optimizes away a `val` read.
 Use `mut val` for fields whose updates must be observed by ordinary code.
+
+A method (a `fun` member of a class, an object, a module or a pattern) cannot be assigned either:
+the compiler binds each use of the method to its definition, so it would not see the assigned
+value, and the assignment would fail at run time on a frozen object. `@unsafe set` permits such an
+assignment under the same caveats, for example to replace a method of a JavaScript prototype.
+
+```mlscript
+class Counter with
+  fun next = 1
+let counter = new mut Counter
+set counter.next = 2            // error: cannot assign to method 'next'
+@unsafe set Array.prototype.toString = () => "array"
+```
 
 ---
 
@@ -1412,6 +1444,138 @@ Patterns with combined constructors:
 ```mlscript
 pattern OrderedPairLike = (Pair(a, b) | [a, b] where a < b) => b - a
 ```
+
+#### Applying a Pattern
+
+A pattern definition creates an object. The object's method `apply` uses the pattern as a
+partial function: it returns the output of the pattern for a value that matches, and raises
+a match error for any other value.
+
+```mlscript
+Positive.apply(3)       // 3
+Positive.apply(-3)      // match error
+OrderedPair.apply(Pair(1, 3))   // 2
+```
+
+The result is what `value is P as output` binds to `output`: the transformed value, or the
+extraction parameters of the pattern when it declares some (a single one as such, several
+ones as a tuple). Every successful alternative must bind each declared extraction parameter.
+For example, `pattern Unbound(x) = Int` is an error because the body never binds `x`.
+
+```mlscript
+pattern PairLike(x, y) = [x, y] | Pair(x, y)
+PairLike.apply(Pair(1, 2))      // [1, 2]
+```
+
+For a pattern with pattern parameters, `apply` takes one pattern object per parameter, in
+declaration order, before the value. A class is only a pattern in pattern syntax, as in
+`x is Nullable(Int)`.
+
+```mlscript
+pattern Nullable(pattern T) = null | T
+Nullable.apply(Positive, null)  // null
+Nullable.apply(Positive, 3)     // 3
+```
+
+A pattern cannot be called directly: `Positive(3)` is an error.
+
+The name of a pattern cannot be shared with another definition or declaration of the same
+scope, such as a companion module or a function signature.
+
+#### Pattern Types
+
+The name of a pattern is also a type: the type of the values that the pattern matches.
+Type checking patterns is not yet implemented, so this is not yet checked or used for resolution.
+
+```mlscript
+fun keep(x: Positive): Positive = x
+keep(3)                         // 3
+fun bad(x: Positive) = x.sign   // error: the type has no member interface
+```
+
+#### Pattern Objects
+
+A *pattern object* is an instance of the abstract class `Pattern[A, B]` of the `Runtime`
+module, which matches values of type `A` and outputs values of type `B`:
+
+```mlscript
+abstract class Pattern[A, B] with
+  fun unapply(input: A): MatchResult[B]                 // matches a whole value
+  fun unapplyStringPrefix(input: Str): MatchResult[Any] // matches a prefix of a string
+  fun apply(input: A): B                                // the output of `unapply`, or a match error
+  fun lift: (A -> B)                                    // `apply` as a function value
+```
+
+A match result is either `MatchSuccess(output, bindings)` or `MatchFailure(errors)`.
+`unapplyStringPrefix` always takes a string, regardless of the whole-value input type `A`.
+On success, its output pairs the matched prefix's output with the rest of the string.
+
+The object of a pattern definition **without pattern parameters** is a pattern object. Its
+class extends `Pattern`, so these members are members of the object, and the object is
+accepted where a `Pattern` is expected:
+
+```mlscript
+Positive is Runtime.Pattern          // true
+Positive.unapply(3)                  // MatchSuccess(3, null)
+fun matches(p: Runtime.Pattern[Int, Int], x: Int) = p.unapply(x) is Runtime.MatchSuccess
+matches(Positive, 3)                 // true
+```
+
+`apply` is inherited from `Pattern` and reaches `unapply` through its receiver. Like any
+method of an object, it loses that receiver when it is taken as a value and passed to other
+code. The member `lift` returns a function that keeps the object: write
+`xs.map(Positive.lift)`, not `xs.map(Positive.apply)`.
+
+The object of a pattern definition **with pattern parameters** is not a pattern object, and
+has neither an `unapply` nor a `lift` member: its methods take the pattern objects of its
+pattern parameters first, and `apply` is the one that source code can call. Such a pattern
+needs its pattern arguments wherever it is used as a pattern, so `xs is Twice(Twice)` is an
+error while `xs is Twice(Twice(Zero))` is accepted.
+
+A pattern parameter holds a pattern object. In `xs is Nullable(P)`, a pattern argument that
+names a pattern parameter or a pattern definition without pattern parameters is passed as
+that object. For any other pattern argument, such as `0 | 1` or `Twice(Zero)`, the compiler
+defines an anonymous subclass of `Pattern` that implements `unapply` and
+`unapplyStringPrefix`, and passes an instance of it. The class is defined where the argument
+is evaluated, like a written `new Pattern with ...`, so the argument can refer to the
+variables in scope there.
+
+The pattern that takes a pattern argument matches it as many times as it needs to, possibly
+never: `Nullable(Int as n)` does not match `Int as n` against `null`. A variable that a
+pattern argument binds is therefore local to the argument, where its guards can use it. Using
+it anywhere else is an error: in the branch of the match, in the conditions that follow the
+pattern, in a guard or a transformation around the constructor pattern, or as an extraction
+parameter of a pattern definition. A transformation in the argument passes a value out
+instead.
+
+```mlscript
+x is Nullable((Int as n) where n > 0)                // accepted: the guard is in the argument
+if x is Nullable(Int as n) then n else 0             // error: `n` is used outside of the argument
+if x is Nullable((Int as n) => n + 1) as m then m    // accepted: `m` is the output of the match
+```
+
+The members that a pattern object gets from the compiler, such as `unapply`, `apply` and
+`lift`, are methods, which cannot be assigned (see Instantiation).
+
+A class or an object that extends `Pattern` defines pattern objects too. They can be passed
+to the method `apply` of a pattern with pattern parameters. In pattern syntax, the name of
+such an object keeps its usual meaning (a pattern that matches that object).
+
+```mlscript
+object Anything extends Runtime.Pattern[Any, Any] with
+  fun unapply(input: Any): Runtime.MatchResult[Any] = Runtime.MatchSuccess(input, null)
+  fun unapplyStringPrefix(input: Str): Runtime.MatchResult[Any] = Runtime.MatchFailure(null)
+Nullable.apply(Anything, 1)          // 1
+```
+
+Limitations:
+
+* Definition lifting does not yet support a pattern defined in a function, a class or an
+  object: such a definition is a compilation error where lifting is enabled. Patterns
+  defined at the top level or in a module are not affected.
+* Function-to-class conversion does not apply to the `Runtime` module, where `lift` creates
+  its function: converted code cannot call that function, while unconverted code, such as
+  `map`, can.
 
 ### Coverage Checking
 

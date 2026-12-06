@@ -1,0 +1,17 @@
+:.
+:js
+
+// `class` can name an ordinary record field on a receiver with a structural interface.
+
+// FIXME: the selection of a field named `class` is taken for a class value, which crashes the resolver.
+:fixme
+fun read(box: {class: Int}) = box.class
+read({class: 3})
+//│ /!!!\ Uncaught error: java.lang.Exception: Internal Error: Instance member lookup requires interpreting its type first
+
+:fixme
+fun increment(box: {mut class: Int}) =
+  set box.class = box.class + 1
+  box.class
+increment({mut class: 3})
+//│ /!!!\ Uncaught error: java.lang.Exception: Internal Error: Instance member lookup requires interpreting its type first
