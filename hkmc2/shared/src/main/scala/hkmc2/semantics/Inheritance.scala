@@ -30,11 +30,13 @@ object Inheritance:
 
   def isOpen(d: TermDefinition): Bool = d.body.isEmpty || hasModifier(d, Keyword.`open`)
 
-  /** Whether other compilation units may extend `cls`: only `open` and `abstract` classes allow it.
-    * Objects and patterns cannot be extended, and the elaborator rejects `open` on them.
+  /** Whether `cls` allows extension across compilation units. An `open` object reserves this
+    * capability for its class, so its exposed open members need complete signatures too.
     */
-  def isExtensible(cls: ClassLikeDef): Bool =
-    cls.isInstanceOf[ClassDef] && (hasModifier(cls, Keyword.`open`) || hasModifier(cls, Keyword.`abstract`))
+  def isExtensible(cls: ClassLikeDef): Bool = cls match
+    case _: ClassDef => hasModifier(cls, Keyword.`open`) || hasModifier(cls, Keyword.`abstract`)
+    case _: ModuleOrObjectDef => (cls.kind is syntax.Obj) && hasModifier(cls, Keyword.`open`)
+    case _: PatternDef => false
   
   /** Symbol states identify compilation units, including all blocks of a worksheet. Source
     * locations cannot establish this boundary: generated classes may have no source location,

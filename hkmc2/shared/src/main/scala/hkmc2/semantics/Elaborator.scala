@@ -3412,11 +3412,11 @@ extends Importer:
               msg"Illegal body of ${k.desc} definition (should be a block; found ${t.describe})." -> t.toLoc :: Nil))
             (new Blk(Nil, Term.Lit(UnitLit(false))), ctx)
         
-        // `open` permits extending a class and overriding a function or a value. An object or a pattern can
+        // `open` permits extending a class and overriding a function or a value. A pattern can
         // be neither extended nor overridden (see `Inheritance.validateNestedDefinitions`).
-        if (k is Obj) || (k is Pat) then annotations.foreach:
+        if k is Pat then annotations.foreach:
           case modifier @ Annot.Modifier(Keyword.`open`) => raise(ErrorReport(
-            msg"${k.desc.capitalize} '${nme.name}' cannot be 'open', as it can be neither extended nor overridden" ->
+            msg"Pattern '${nme.name}' cannot be 'open', as it can be neither extended nor overridden" ->
               modifier.toLoc :: Nil,
             source = Diagnostic.Source.Compilation))
           case _ => ()

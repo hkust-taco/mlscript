@@ -235,24 +235,19 @@ new Other().Unit.size
 //│ = 7
 
 
-// An object cannot be extended or overridden, so it cannot be `open`. A class can.
+// `open` applies to the object's class, including when the object belongs to an instance.
 
-:e
 open object OpenObject with
-  fun size = 1
-//│ ╔══[COMPILATION ERROR] Object 'OpenObject' cannot be 'open', as it can be neither extended nor overridden
-//│ ║  l.+1: 	open object OpenObject with
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ║  l.+2: 	  fun size = 1
-//│ ╙──      	^^^^^^^^^^^^^^
+  open fun size: Int = 1
 
-:e
 class OpenOwner {
-  open object Unit
+  open object Unit with
+    fun size = 2
 }
-//│ ╔══[COMPILATION ERROR] Object 'Unit' cannot be 'open', as it can be neither extended nor overridden
-//│ ║  l.+2: 	  open object Unit
-//│ ╙──      	  ^^^^^^^^^^^^^^^^
+
+:expect [1, 2]
+[OpenObject.size, new OpenOwner().Unit.size]
+//│ = [1, 2]
 
 class OpenClassOwner {
   open class Item

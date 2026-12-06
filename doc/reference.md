@@ -819,7 +819,7 @@ parameters, rejecting the additional optional parameters that JavaScript permits
 A representation mismatch is a compilation error.
 
 Because overrides inherit these representations, an overridable member (one marked `open`, or an
-abstract member) of an `open` or `abstract` class must specify the types
+abstract member) of an `open` or `abstract` class, or of an `open` object, must specify the types
 of all its parameters and its result when its compilation unit exposes it, that is, when it can be
 reached from the unit's exported definitions. Each type can come from an annotation, a separate
 full signature such as `fun f: (Int) -> Int`, or the corresponding part of an overridden member's
@@ -844,8 +844,8 @@ class Child extends Base with
   pattern Small = 2             // error: cannot override non-open member 'Small'
 ```
 
-An object or a pattern cannot be extended, and its definition cannot be replaced, so the `open`
-modifier is an error on `object` and `pattern` definitions.
+The `open` modifier on an object marks its class for future extension. A subclass of the
+enclosing class cannot replace the object itself. The compiler rejects `open` on patterns.
 
 ### Covariant/Contravariant Type Parameters
 
