@@ -1500,15 +1500,15 @@ module, which matches values of type `A` and outputs values of type `B`:
 
 ```mlscript
 abstract class Pattern[A, B] with
-  fun unapply(input: A): MatchResult[B]               // matches a whole value
-  fun unapplyStringPrefix(input: A): MatchResult[Any] // matches a prefix of a string
-  fun apply(input: A): B                              // the output of `unapply`, or a match error
-  fun lift: (A -> B)                                  // `apply` as a function value
+  fun unapply(input: A): MatchResult[B]                 // matches a whole value
+  fun unapplyStringPrefix(input: Str): MatchResult[Any] // matches a prefix of a string
+  fun apply(input: A): B                                // the output of `unapply`, or a match error
+  fun lift: (A -> B)                                    // `apply` as a function value
 ```
 
-A match result is either `MatchSuccess(output, bindings)` or `MatchFailure(errors)`. The
-output of a successful `unapplyStringPrefix` is the pair of the matched prefix's output and
-the rest of the string.
+A match result is either `MatchSuccess(output, bindings)` or `MatchFailure(errors)`.
+`unapplyStringPrefix` always takes a string, regardless of the whole-value input type `A`.
+On success, its output pairs the matched prefix's output with the rest of the string.
 
 The object of a pattern definition **without pattern parameters** is a pattern object. Its
 class extends `Pattern`, so these members are members of the object, and the object is
@@ -1564,7 +1564,7 @@ such an object keeps its usual meaning (a pattern that matches that object).
 ```mlscript
 object Anything extends Runtime.Pattern[Any, Any] with
   fun unapply(input: Any): Runtime.MatchResult[Any] = Runtime.MatchSuccess(input, null)
-  fun unapplyStringPrefix(input: Any): Runtime.MatchResult[Any] = Runtime.MatchFailure(null)
+  fun unapplyStringPrefix(input: Str): Runtime.MatchResult[Any] = Runtime.MatchFailure(null)
 Nullable.apply(Anything, 1)          // 1
 ```
 

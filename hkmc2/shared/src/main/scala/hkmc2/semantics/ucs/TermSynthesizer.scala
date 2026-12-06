@@ -122,9 +122,9 @@ trait TermSynthesizer(using State):
     * location of the pattern, which locates the diagnostics about its object. */
   protected final def makePatternObject(wholeInput: VarSymbol, matchWhole: Split,
       prefixInput: VarSymbol, matchPrefix: Split, loc: Opt[Loc]): Term.New =
-    // A pattern object takes the value to match alone (see `PatternDef.isPatternObject`).
-    val signature = ErasedFuncSignature.patternMatcher(Nil)
     def matcher(owner: ClassSymbol, name: Str, input: VarSymbol, split: Split): TermDefinition =
+      // A pattern object takes the value to match alone (see `PatternDef.isPatternObject`).
+      val signature = ErasedFuncSignature.patternMatcher(Nil, input.erasedType)
       methodDefinition(owner, name, PlainParamList(Param.simple(input) :: Nil)(N), Term.SynthIf(split), signature, loc)
     newSubclass(patternClass, owner =>
       matcher(owner, State.patternUnapplySymbol.nme, wholeInput, matchWhole) ::

@@ -284,12 +284,17 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         else S(ErasedFuncSignature.Signature(td.signatureParams.map(LoweredParamList.fixedPrefix(_).map(_.sym.erasedType)), result))
       case _ => N
 
-  /** The signature of the methods that lowering generates for the pattern definition `pattern` (see
-    * `PatternSymbol.Method` and `ErasedFuncSignature.patternMatcher`). The parameters of `pattern` must be
-    * erased.
+  /** Assign signatures to the methods that lowering generates for a pattern definition.
+    * Both take the pattern parameters, whose representations must already be available, followed by
+    * the value to match. Only the prefix matcher requires a string.
     */
-  private def patternMethodSignature(pattern: PatternDef): ErasedFuncSignature =
-    ErasedFuncSignature.patternMatcher(pattern.patternParams.map(_.sym.erasedType))
+  private def erasePatternMethods(pattern: PatternDef): Unit =
+    val arguments = pattern.patternParams.map(_.sym.erasedType)
+    def initialize(method: PatternSymbol#Method, input: Opt[ErasedValueType]): Unit =
+      if method.term.needsErasure then
+        method.term.initializeErasure(S(ErasedFuncSignature.patternMatcher(arguments, input)))
+    initialize(pattern.sym.unapply, N)
+    initialize(pattern.sym.unapplyStringPrefix, S(ErasedType.Str))
 
   locally:
     val statements = declarations.statements
@@ -477,11 +482,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
             case N => inferredType(slot).map(representable(_, lam.body.toLoc, S(slot)))
       case asc: Asc if !asc.isErasureReady =>
         asc.erasedType = eraseSignature(asc.ty).map(representable(_, asc.ty.toLoc, N))
-      case pattern: PatternDef =>
-        // Both methods take the same inputs, so their symbols share one signature.
-        val signature = patternMethodSignature(pattern)
-        (pattern.sym.unapply :: pattern.sym.unapplyStringPrefix :: Nil).foreach: method =>
-          if method.term.needsErasure then method.term.initializeErasure(S(signature))
+      case pattern: PatternDef => erasePatternMethods(pattern)
       case cls: ClassLikeDef => cls.ctorSym.foreach: symbol =>
         if symbol.needsErasure then symbol.initializeErasure:
           if config.language.useNewResolution then S(ErasedFuncSignature.Signature(

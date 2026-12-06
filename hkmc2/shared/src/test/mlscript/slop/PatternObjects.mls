@@ -54,6 +54,13 @@ Digit.unapplyStringPrefix("42")
 Digit.unapplyStringPrefix("x")
 //│ = MatchFailure(null)
 
+:e
+Digit.unapplyStringPrefix(42)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Str'
+//│ ║  l.+1: 	Digit.unapplyStringPrefix(42)
+//│ ╙──      	                          ^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 // The method `apply` of the interface returns the output of a successful match, and the member `lift`
 // is a function that does the same.
 
@@ -310,7 +317,7 @@ pattern Doubled(pattern R) = R ~ R
 //│     let matchSuccess_R, outputPair, bindings, output, remaining, matchSuccess_R1, output1, bindings1, concatenatedOutput;
 //│     match input
 //│       Str⁰ =>
-//│         set matchSuccess_R = R.unapplyStringPrefix⁸(input);
+//│         set matchSuccess_R = R.unapplyStringPrefix⁸((input as! Str⁰));
 //│         match matchSuccess_R
 //│           MatchSuccess⁰ =>
 //│             set outputPair = matchSuccess_R.output⁰;
@@ -354,7 +361,7 @@ pattern Doubled(pattern R) = R ~ R
 //│                 set remaining = runtime⁰.Tuple⁰.get⁰(outputPair, 1);
 //│                 match remaining
 //│                   Str⁰ =>
-//│                     set matchSuccess_R1 = R.unapplyStringPrefix⁸(remaining);
+//│                     set matchSuccess_R1 = R.unapplyStringPrefix⁸((remaining as! Str⁰));
 //│                     match matchSuccess_R1
 //│                       MatchSuccess⁰ =>
 //│                         set outputPair1 = matchSuccess_R1.output⁰;
@@ -408,10 +415,10 @@ fun doubled(s) = s is Doubled("ab")
 [doubled("abab"), doubled("abba")]
 //│ = [true, false]
 
-:expect [true, false]
+:expect [true, false, false]
 fun doubledDigits(s) = s is Doubled(Digit)
-[doubledDigits("42"), doubledDigits("4")]
-//│ = [true, false]
+[doubledDigits("42"), doubledDigits("4"), doubledDigits(42)]
+//│ = [true, false, false]
 
 
 // A pattern object is a value like any other: it has the type of the interface.
@@ -435,7 +442,7 @@ patterns.map(p => p.unapply(0) is Runtime.MatchSuccess)
 class Below(limit: Int) extends Runtime.Pattern[Int, Int] with
   fun unapply(input: Any): Runtime.MatchResult[Int] =
     if input is Int and input < limit then Runtime.MatchSuccess(input, null) else Runtime.MatchFailure(null)
-  fun unapplyStringPrefix(input: Any): Runtime.MatchResult[Any] = Runtime.MatchFailure(null)
+  fun unapplyStringPrefix(input: Str): Runtime.MatchResult[Any] = Runtime.MatchFailure(null)
 
 pattern Nullable(pattern T) = null | T
 

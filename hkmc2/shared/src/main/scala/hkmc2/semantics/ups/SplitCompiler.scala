@@ -1481,7 +1481,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       // We don't report errors here because they have been already reported in
       // the translation of `unapply` function.
       given Raise = Function.const(())
-      val inputSymbol = VarSymbol(Ident("input"), erasedType = N, mut = false)
+      val inputSymbol = VarSymbol(Ident("input"), erasedType = S(ErasedType.Str), mut = false)
       val topmost = if !confined then failure else makeStringPrefixMatchSplit(inputSymbol.toScrut, pd.pattern)
         ((consumedOutput, remainingOutput, bindings) => Split.Else:
           makeMatchSuccess(tup(fld(extractedOutput(consumedOutput, bindings)), fld(remainingOutput()))), failure)
@@ -1514,7 +1514,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           ((output, bindings) => Split.Else(makeMatchSuccess(output())), failure)
         log(dbg"Translated `unapply`: ${topmost.prettyPrint}")
         topmost
-      val prefixInput = VarSymbol(Ident("input"), erasedType = N, mut = false)
+      val prefixInput = VarSymbol(Ident("input"), erasedType = S(ErasedType.Str), mut = false)
       val matchPrefix = scoped("ucs:cp"):
         // We don't report errors here because they have been already reported in
         // the translation of `unapply` function.

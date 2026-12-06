@@ -120,15 +120,15 @@ pattern Lower = "a"..="z"
 //│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
-//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input: ?): ? {
+//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input: Str⁰): ? {
 //│     let stringHead: Str⁰, stringTail: Str⁰, nonEmpty: Bool⁰, isGreaterThanLower: Bool⁰, isLessThanUpper: Bool⁰, tmp2: Array⁰;
 //│     match input
 //│       Str⁰ =>
 //│         set nonEmpty = <⁰(0, input.length﹖);
 //│         match nonEmpty
 //│           true =>
-//│             set stringHead = (runtime⁰.StrOps⁰.get¹((input as! Str⁰), 0) as!! Str⁰);
-//│             set stringTail = runtime⁰.StrOps⁰.leaveOut⁰((input as! Str⁰), 1);
+//│             set stringHead = (runtime⁰.StrOps⁰.get¹(input, 0) as!! Str⁰);
+//│             set stringTail = runtime⁰.StrOps⁰.leaveOut⁰(input, 1);
 //│             set isGreaterThanLower = <=⁰("a", stringHead);
 //│             match isGreaterThanLower
 //│               true =>
