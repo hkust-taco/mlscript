@@ -47,22 +47,26 @@ object Elaborator:
   // TODO: rename to ScopeKind?
   enum OuterCtx:
     case Function(returnHandlerSymbol: TempSymbol, sym: Opt[DefinitionSymbol[?]])(val isGenerator: Bool, val isAsync: Bool)
-    case InnerScope(innerSymbol: InnerSymbol)
+    /** The body of the class, module, object, or pattern `innerSymbol`. `instantiated` tells whether
+      * this body runs once for each instance of a class (see `Inheritance.hasInstanceScope`). */
+    case InnerScope(innerSymbol: InnerSymbol, instantiated: Bool)
     case LocalScope(nameHint: Str, isTopLevel: Bool)
     case LambdaOrHandlerBlock
     case NonReturnContext(sym: Opt[DefinitionSymbol[?]])
     
     def showDbg: Str = this match
       case Function(retSym, sym) => s"fun:${retSym.nme}${sym.fold("")(s => s"‹${s}›")}"
-      case InnerScope(inner) => inner.toString
+      case InnerScope(innerSymbol = inner) => inner.toString
       case LocalScope(nameHint = hint) => hint
       case LambdaOrHandlerBlock => "LambdaOrHandlerBlock"
       case NonReturnContext(sym) => s"NonReturnContext(${sym})"
     
     /** Functions and instantiated class bodies cross lexical resolution boundaries.
       * Function's NonReturnContext already supplies its boundary, so Function must
-      * not introduce it again. Modules/objects have no per-instance boundary;
-      * type aliases substitute types without entering any value activation.
+      * not introduce it again. Modules and objects that are not open have no per-instance
+      * boundary; type aliases substitute types without entering any value activation.
+      * The body of an open object is the body of a class, of which the object is one instance
+      * among those that `new` and subclasses create, so it is a boundary like a class body.
       * In C's method, referring to the outer C constructor crosses the old instance
       * boundary too. That capture cancels the old instance exit when the method's
       * result is consumed; the fresh constructor exit belongs to the new instance.
@@ -70,11 +74,11 @@ object Elaborator:
     def resolutionBoundary: Opt[AnyDefinitionSymbol] = this match
       case NonReturnContext(S(_: TypeAliasSymbol)) => N
       case NonReturnContext(sym) => sym
-      case InnerScope(sym: ClassSymbol) => S(sym)
+      case InnerScope(sym: (ClassSymbol | ModuleOrObjectSymbol), true) => S(sym)
       case _ => N
     
     def inner: Opt[InnerSymbol] = this match
-      case InnerScope(inner) => S(inner)
+      case InnerScope(innerSymbol = inner) => S(inner)
       case _ => N
   
   /** Label metadata threaded through elaboration. */
@@ -172,7 +176,7 @@ object Elaborator:
     def nest(outerCtx: OuterCtx): Ctx =
       Ctx(SrcScope(outerCtx, S(scope)), Some(this), Map.empty, mode, Map.empty, Nil)
     def nestLocal(nameHint: Str, isTopLevel: Bool): Ctx = nest(OuterCtx.LocalScope(nameHint, isTopLevel))
-    def nestInner(inner: InnerSymbol): Ctx = nest(OuterCtx.InnerScope(inner))
+    def nestInner(inner: InnerSymbol, instantiated: Bool): Ctx = nest(OuterCtx.InnerScope(inner, instantiated))
     
     /** Explicit bindings in any enclosing scope take precedence over every wildcard open. */
     def get(name: Str)(using config: Config): Opt[Ctx.Elem] =
@@ -1897,7 +1901,7 @@ extends Importer:
           // The header of the handler class is `handle id = c`, without the handler definitions and body.
           hd.toLoc, hd.toLoc.map(_.left ++ Loc(id, c)), N))
       
-      val elabed = ctx.nestInner(derivedClsSym).givenIn:
+      val elabed = ctx.nestInner(derivedClsSym, instantiated = true).givenIn:
         block(sts_, hasResult = false)._1
       
       elabed.res match
@@ -2214,7 +2218,7 @@ extends Importer:
       lazy val bodo = rfto.map: rft =>
         val clsSym = new ClassSymbol(DummyTypeDef(syntax.Cls), Ident("$anon"))
         recordDefinitionScope(clsSym)
-        ctx.nestInner(clsSym).givenIn:
+        ctx.nestInner(clsSym, instantiated = true).givenIn:
           clsSym ->
             // TODO integrate context inherited from cls
             // TODO make context with var symbols for class parameters
@@ -3265,7 +3269,10 @@ extends Importer:
         
         var newCtx = S(td.symbol).collectFirst:
             case s: InnerSymbol => s
-          .fold(ctx.nest(OuterCtx.NonReturnContext(S(td.symbol))))(ctx.nestInner(_))
+          .fold(ctx.nest(OuterCtx.NonReturnContext(S(td.symbol)))): inner =>
+            ctx.nestInner(inner, instantiated = k match
+              case kind: ClsLikeKind => Inheritance.hasInstanceScope(kind, annotations)
+              case _ => false)
         
         val tps = td.typeParams match
           case S(ts) =>

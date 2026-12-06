@@ -246,7 +246,8 @@ let f = new Foo()
 //│ ╟── Constructor of class 'Foo' expected 1 argument, but got 0
 //│ ║  l.XX: 	class Foo(val a) {
 //│ ╙──      	^^^^^^^^^^^^^^^^
-//│ f = Foo(undefined)
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ f = undefined
 
 
 :e

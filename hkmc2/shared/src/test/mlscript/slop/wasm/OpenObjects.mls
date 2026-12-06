@@ -1,0 +1,38 @@
+:.
+:noInline
+
+// The singleton, a fresh instance and a subclass share the object's field layout and virtual slots.
+:expect 123
+open object Base with
+  mut val n = 1
+  val initial = Base.n
+  open fun size(): Int = n
+class Child extends Base with
+  val extra = 2
+  override fun size() = super.size() + extra
+fun read(b: Base) = b.size()
+let fresh = new Base
+set fresh.n = 2
+Base.initial * 100 + read(fresh) * 10 + read(new Child)
+//│ Wasm result:
+//│ = 123
+
+// The class pattern accepts fresh instances and subclasses. Identity singles out Base.
+:expect 1
+fun matches(x: Any) = x is Base
+fun isOriginal(x: Any) = x === Base
+let child = new Child
+if matches(fresh) and matches(child) and isOriginal(Base) and not isOriginal(fresh) and child !== Base then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+// An object can extend the class of an open object and override its methods.
+:expect 21
+open object Unit with
+  open fun size(): Int = 1
+object Pair extends Unit with
+  override fun size() = super.size() + 1
+fun sizeOf(u: Unit) = u.size()
+sizeOf(Pair) * 10 + sizeOf(Unit)
+//│ Wasm result:
+//│ = 21

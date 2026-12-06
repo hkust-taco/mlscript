@@ -1041,7 +1041,7 @@ final case class ClsLikeDefn(
     case sym: ClassLikeSymbol =>
       val parent = parentPath match
         case N => ClassHeader.Parent.Root
-        case S(parent) => parent.targetSymbol.flatMap(_.asTpe)
+        case S(parent) => parent.targetSymbol.flatMap(_.asTpe).orElse(parent.classSymbol)
           .fold(ClassHeader.Parent.Unknown)(ClassHeader.Parent.Known(_))
       sym.irClassHeader = S(ClassHeader(parent, N, termCompanion))
     case _ => ()
@@ -1052,9 +1052,8 @@ final case class ClsLikeDefn(
     c.methods.foreach: m =>
       m.dSym.irDefn = S(m)
   val defnSym = S(isym)
-  /** Whether this defines one object, as opposed to a class that other code instantiates: the definition
-    * of an object or of a pattern creates the only instance of its class, which is the value that
-    * references to the definition denote. */
+  /** Whether the definition creates an instance and binds its name to that instance. An open
+    * object's class can also have other instances, which do not replace this binding. */
   def isSingleton: Bool = (k is syntax.Obj) || (k is syntax.Pat)
   override def equals(obj: Any): Bool = obj match
     case that: ClsLikeDefn => productIterator.sameElements(that.productIterator) &&
@@ -1286,10 +1285,7 @@ sealed abstract class Result extends Located:
     // * `Instantiate` always yields an instance of the class, since the constructor is guaranteed to be fully-applied
     // * after lowering.
     case Instantiate(_, cls, _) =>
-      val clsSym = cls.targetSymbol.flatMap:
-        case ctor: ClassCtorSymbol => S(ctor.associatedCls)
-        case sym => sym.asCls
-      clsSym.map(sym => ErasedType.ValueLike(rsc = S(false), sym))
+      cls.classSymbol.map(sym => ErasedType.ValueLike(rsc = S(false), sym))
     // A lazy spread calls Tuple.lazyConcat, which constructs a lazy collection.
     case tuple: Tuple => S(if tuple.hasLazySpread then ErasedType.Unknown else ErasedType.Array)
     // The whole record has the same reference representation regardless of its fields.
@@ -1673,6 +1669,12 @@ sealed abstract class Path extends TrivialResult:
   def sel(sym: DefinitionSymbol[?]): Select = Select(this, Tree.Ident(sym.nme))(S(sym), N)(false)
   def selSN(id: Str): Path = selN(new Tree.Ident(id))
   def asArg = Arg(spread = N, this)
+  /** The nominal class of a constructor or parent operand, when statically known. */
+  def classSymbol: Opt[BaseTypeSymbol] = this match
+    case ObjectClass(obj) => obj.targetSymbol.flatMap(_.asObj)
+    case _ => targetSymbol.flatMap:
+      case ctor: ClassCtorSymbol => S(ctor.associatedCls)
+      case sym => sym.asCls
   def targetSymbol: Opt[DefinitionSymbol[?]] = this match
     case ref: Value.MemberRef => S(ref.disamb)
     case sel: Select => sel.symbol
@@ -1686,6 +1688,16 @@ sealed abstract class Path extends TrivialResult:
 case class Select(qual: Path, name: Tree.Ident)(val symbol: Opt[DefinitionSymbol[?]], val toLoc: Opt[Loc])(val sanitize: Boolean) extends Path with ProductWithExtraInfo:
   def withLoc(loc: Opt[Loc]): Select = if loc == toLoc then this else copy()(symbol, loc)(sanitize)
   def extraInfo(using DebugPrinter): Str = symbol.map(s => s"sym=${s.showAsPlain}").mkString
+
+/** The class stored on an object's instance. Keep the selection explicit so that saving or
+  * substituting the object path preserves the distinction between the instance and its class.
+  * The object declaration belongs to the qualifier, including for a private nested object.
+  */
+object ObjectClass:
+  def apply(obj: Path): Path = obj.selSN("class")
+  def unapply(path: Path): Opt[Path] = path match
+    case sel @ Select(obj, id) if id.name == "class" && sel.symbol.isEmpty && obj.targetSymbol.exists(_.asObj.isDefined) => S(obj)
+    case _ => N
 
 /** Direct lookup on the lexical parent's prototype, with the original receiver as `this`.
   * `base` is the same stable parent operand used by the class definition: a direct class

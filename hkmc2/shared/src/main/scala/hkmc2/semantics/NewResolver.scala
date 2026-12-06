@@ -2907,6 +2907,19 @@ class NewResolver:
             publishParameter(param, element.enter(context :: Nil))
         shape
 
+  /** Whether the body of `defn` runs in the scope that encloses its definition: the body of a module, or
+    * of an object that is not open. Its members and its parent cross no boundary of their own, unlike those
+    * of a class or of an open object (see `Inheritance.hasInstanceScope`). */
+  private def sharesEnclosingScope(defn: ClassLikeDef): Bool = defn match
+    case singleton: ModuleOrObjectDef => !Inheritance.hasInstanceScope(singleton)
+    case _ => false
+
+  /** The site at which every read of the open object `obj` leaves the body of its class. The object is one
+    * stored instance of that class: its reads share this site, as the reads of a variable that holds an
+    * instance share the site of the `new` expression that created it. */
+  private def singletonSite(obj: ModuleOrObjectSymbol)(using ResolutionContext): FlowSymbol =
+    rctx.state.singletonSites.getOrElseUpdate(obj, FlowSymbol(s"object ${obj.nme}")(using rctx.owner))
+
   /** Member lookup on a declared nominal interface reached through `receiver`.
     *
     * A member's signature is interpreted at its class's definition: its Capture
@@ -2927,10 +2940,8 @@ class NewResolver:
     */
   private[semantics] def nominalMember(view: NominalInstanceView, name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
     val defn = view.defn
-    // Module/object references introduce no value invocation boundary.
-    val scope = defn.sym match
-      case _: ModuleOrObjectSymbol => N
-      case symbol => S(ResolutionBoundary(symbol))
+    // References to modules and to objects that are not open introduce no value invocation boundary.
+    val scope = if sharesEnclosingScope(defn) then N else S(ResolutionBoundary(defn.sym))
     def inherited: MemberLookup =
       (MemberKey.index(name), arrayElementType(view)) match
         // An element's value keeps its whole path, including its provenance.
@@ -2977,7 +2988,7 @@ class NewResolver:
       (using ResolutionContext): Map[VarSymbol, TypeArgument] =
     val parameters = defn.tparams.map(_.sym).toSet
     bindings.map: (symbol, bound) =>
-      symbol -> (if parameters(symbol) && !defn.sym.isInstanceOf[ModuleOrObjectSymbol]
+      symbol -> (if parameters(symbol) && !sharesEnclosingScope(defn)
         then bound.map(captureType(_, defn.sym)) else bound)
 
   /** A nominal value lives outside its class's instance scope, but its parent
@@ -2988,9 +2999,8 @@ class NewResolver:
     */
   private[semantics] def nominalParent(view: NominalInstanceView)(using ResolutionContext): Opt[TermShape] =
     view.parent.flatMap: parent =>
-      val exited = view.defn.sym match
-        case _: ModuleOrObjectSymbol => parent
-        case symbol => transportShape(parent, ExitMark(ResolutionBoundary(symbol), N, NoMarks) :: Nil)
+      val exited = if sharesEnclosingScope(view.defn) then parent
+        else transportShape(parent, ExitMark(ResolutionBoundary(view.defn.sym), N, NoMarks) :: Nil)
       exited match
         case parent: TermShape => S(parent)
         case NoShape => N
@@ -3342,6 +3352,15 @@ class NewResolver:
         val unknown = known != tuple.segments.length
         val mismatch = (!unknown && known < arity.required) || (!arity.hasRest && known > arity.leading)
         if mismatch then
+          // The arguments of a function application go to the declared parameters of the callee, so the
+          // application remains meaningful code: it runs as in JavaScript, or fails a runtime arity check.
+          // The arguments of a `new` expression go to the constructor of a class, which can take other
+          // parameters besides the declared ones: the constructor of an open object's class starts with a
+          // hidden one, which a surplus argument would occupy (see JSBuilder). Lowering thus replaces an
+          // erroneous `new` expression with a runtime error.
+          src match
+            case nw: Term.New => rctx.markError(nw)
+            case _ => ()
           if rctx.state.reportedArities.getOrElseUpdate(reportKey, mutable.Set.empty).add(known) then
             val count = if unknown then msg"at least ${known}" else msg"${known}"
             resolError(src, callable.arityDiagnostic(msg"${callable.describe.capitalize} expected ${arity.describe}, but got ${count}"))
@@ -3415,7 +3434,7 @@ class NewResolver:
           // competing candidates independently of this shape subscription.
           // The pattern already selected its class target above; this subscription
           // recovers capture marks without adding the operand's term target.
-          case _: ClassDef => listenClass(lhs, recordTargets = false)(ref =>
+          case _: ClassDef => listenClass(lhs, ClassUse.Inspect)(ref =>
             if ref.definition eq cls then publish(ref.marks)
           , _ => (), _ => ())
           case _: ModuleOrObjectDef => publish(Nil)
@@ -4486,11 +4505,20 @@ class NewResolver:
                   msg"This ${witnessKind(namespace.witness)} selects '${module.nme}.${name}'." -> namespace.witness.toLoc,
               source = Diagnostic.Source.Compilation))
 
+  private enum ClassUse:
+    case Construct, Select, Inspect
+
   /** Inspect an overload set only once its definitions have all been published. */
-  private def completedClass(shape: SymShape)(selected: ShapeListener[ClassDef], absent: () => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
+  private def completedClass(shape: SymShape, use: ClassUse)(selected: ShapeListener[BaseTypeSymbol],
+      absent: () => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
     shape.sym.onComplete: () =>
-      shape.sym.asCls match
-        case S(cls) => selected(cls.defn.get)
+      // Only a declaration in a `new` or `extends` clause denotes the object's class.
+      // The singleton is an ordinary instance, so storing it does not produce a class value.
+      shape.sym.asCls.orElse[BaseTypeSymbol]:
+        if use is ClassUse.Construct then shape.sym.asObj.filter(_.defn.exists(Inheritance.isExtensible))
+        else N
+      match
+        case S(cls) => selected(cls)
         case N => absent()
 
   /** Class interpretations wait for completed overload sets, independently of term
@@ -4498,13 +4526,14 @@ class NewResolver:
     * Capture marks are retained for subsequent instance-member lookup. */
   private case class ClassReference(target: ClassValueTarget, marks: Ls[Marks],
       instances: TypeSubstitution, supplied: Opt[Ls[TypeArgument]]):
-    def definition: ClassDef = ClassValueShape.definitionOf(target)
+    def definition: ClassDef | ModuleOrObjectDef = ClassValueShape.definitionOf(target)
 
   // Declaration references choose their class overload. Stored values instead
   // retain their runtime representation, whether a class or its constructor.
   // A namespace probe (see NamespaceProbe) is no class: it goes to `probe`, not `reject`.
-  private def listenClass(trm: Term, recordTargets: Bool)(selected: ShapeListener[ClassReference], reject: ValueListener,
+  private def listenClass(trm: Term, use: ClassUse)(selected: ShapeListener[ClassReference], reject: ValueListener,
       probe: ProbeListener)(using ResolutionContext): Unit =
+    val recordTargets = use isnt ClassUse.Inspect
     def select(ref: ClassReference)(using ResolutionContext): Unit =
       if recordTargets then recordValueTarget(trm.classHead, ref.definition.sym)
       selected(ref)
@@ -4527,7 +4556,7 @@ class NewResolver:
       // Local variables store the term interpretation of their initializer, even
       // when their flow still contains its unconverted overload-set shape.
       case _: SimpleRef => listenTerm(trm)(ShapeObserver(value, probe))
-      case application @ TyApp(base, args) => listenClass(base, recordTargets)(ref =>
+      case application @ TyApp(base, args) => listenClass(base, use)(ref =>
         val count = if ref.supplied.nonEmpty then 0 else ref.definition.tparams.length
         if count != args.length && rctx.state.typeArgumentArityErrors.add((application, count)) then
           resolError(trm, msg"Class '${ref.definition.sym.nme}' expected ${count} type ${
@@ -4541,16 +4570,20 @@ class NewResolver:
           selected(ref.copy(instances = instances, supplied = S(supplied)))
       , reject, probe)
       case Capture(base, thru) =>
-        listenClass(base, recordTargets)(ref => selected(ref.copy(marks =
+        listenClass(base, use)(ref => selected(ref.copy(marks =
           ref.marks ::: EntryMark(ResolutionBoundary(thru), N, NoMarks) :: Nil)), reject, probe)
       case _ => listen(trm, discardMarks = false):
         case sh: SymShape =>
-          completedClass(sh)(cls => select(ClassReference(cls.sym,
-            ExitMark(ResolutionBoundary(cls.sym), S(sh.resSym), NoMarks) :: sh.markss,
-            sh match
-              case contextual: ContextualSymShape => contextual.instances
-              case _ => TypeSubstitution.empty
-            , N)),
+          completedClass(sh, use)(cls =>
+            // The values that a class body captures enter it at their captures and leave it through
+            // its instances. The body of an open object is such a class body too (see
+            // OuterCtx.resolutionBoundary), which an instance created here leaves at this site.
+            softAssert(cls.defn.forall(Inheritance.hasInstanceScope), "A class reference names a definition with instances")
+            select(ClassReference(cls, ExitMark(ResolutionBoundary(cls), S(sh.resSym), NoMarks) :: sh.markss,
+              sh match
+                case contextual: ContextualSymShape => contextual.instances
+                case _ => TypeSubstitution.empty
+              , N)),
             () => fromSymbol(sh, ShapeObserver(value, probe), trm, sym => if recordTargets then recordValueTarget(trm, sym), false))
         case sh: TermShape => ShapeObserver.dispatch(sh)(value, probe)
 
@@ -4558,7 +4591,7 @@ class NewResolver:
     * Each parent shape carries the crossing from its class into the child, so
     * keep those crossings before adding the receiver's outer captures.
     */
-  private def projectedMember(receiver: TermShape, cls: ClassDef, name: Str)(using ResolutionContext): Opt[MemberLookup] =
+  private def projectedMember(receiver: TermShape, cls: ClassLikeDef, name: Str)(using ResolutionContext): Opt[MemberLookup] =
     val ShapeParts(source, instances, _) = shapeParts(receiver)
     val (head, marks) = source.applicationHead
     val member = head match
@@ -4576,7 +4609,7 @@ class NewResolver:
     * The caller decides whether non-class values permit ordinary field selection.
     */
   private def classSelection(sel: NewSel)(selected: ShapeListener[ClassReference], reject: ValueListener)(using ResolutionContext): Unit =
-    listenClass(sel.prefix, recordTargets = true)(ref =>
+    listenClass(sel.prefix, ClassUse.Select)(ref =>
       val cls = ref.definition.sym
       rctx.recordResolution(sel, sel.resolvedTargets.contains(cls))(sel.resolvedTargets ::= cls)
       selected(ref)
@@ -4716,10 +4749,10 @@ class NewResolver:
     * parameter lists, including auxiliary constructor(...) lists. A partial `new`
     * therefore retains the same callable head and contexts as a partial C(...).
     */
-  private def constructorShape(cls: ClassDef, ext: Opt[TermShape])(using ResolutionContext): DefnShape =
+  private def constructorShape(cls: ClassLikeDef, ext: Opt[TermShape])(using ResolutionContext): DefnShape =
     // The shared cache distinguishes the constructor's TermDefinition from its
     // ClassDef, even though both definitions cross the same resolution boundary.
-    val symbol: ClassCtorSymbol | ClassSymbol = cls.ctorSym.getOrElse(cls.sym)
+    val symbol: DefinitionSymbol[?] = cls.ctorSym.getOrElse(cls.sym)
     val definition = symbol.defn.get
     val shape = defnShapes.getOrElseUpdate(symbol, {
       val base = if cls.ctorSym.isDefined then S(BaseShape(cls, ext)) else ext
@@ -4746,7 +4779,7 @@ class NewResolver:
     // listenClass preserves captures and supplies the same class-body exit as a
     // constructor value. In particular, a captured constructor already carries
     // that exit; adding a second one here would duplicate its instance boundary.
-    listenClass(nw.cls, recordTargets = true)(ref =>
+    listenClass(nw.cls, ClassUse.Construct)(ref =>
       val cd = nw.rft.flatMap(_._1.defn).getOrElse(ref.definition)
       // Constructor arity is compiled from these shapes even when the runtime
       // operand is a variable with no resolved class symbol of its own.
@@ -4773,8 +4806,10 @@ class NewResolver:
             val paramCount = dsh.unappliedParams.length
             val maxLists = paramCount.max(1)
             if nw.args.length > maxLists then
+              // Like a surplus argument (see `checkArgumentArity`), a surplus list makes the expression erroneous.
+              rctx.markError(nw)
               resolError(nw, dsh.arityDiagnostic(
-                msg"Class '${cd.sym.nme}' expected at most ${maxLists} ${"argument list".pluralized(maxLists)}, but got ${nw.args.length}"))
+                msg"${cd.kind.desc.capitalize} '${cd.sym.nme}' expected at most ${maxLists} ${"argument list".pluralized(maxLists)}, but got ${nw.args.length}"))
             if paramCount == 0 then
               nw.args.headOption.foreach: args =>
                 checkArgumentArity(args, Arity(0, 0, false, 0), nw, dsh)(_ => ())
@@ -4785,7 +4820,19 @@ class NewResolver:
     , shape =>
         if !rctx.hasError(nw) then
           rctx.markError(nw)
-          resolError(nw, shape.diagnostic(msg"${shape.describe.capitalize} cannot be instantiated with keyword 'new'."))
+          // A reference to an object's declaration denotes its class if the object is open (see
+          // `completedClass`), which the declaration of a rejected object can thus state. A variable
+          // holds the object itself, whose declaration does not decide whether it is a class.
+          val closedObject = nw.cls.classHead match
+            case _: NewResolvable => shapeParts(shape).value match
+              case Marked(definition: DefnShape, _) => definition.defn match
+                case obj: ModuleOrObjectDef if (obj.kind is syntax.Obj) && !Inheritance.isExtensible(obj) => S(obj)
+                case _ => N
+              case _ => N
+            case _ => N
+          resolError(nw, shape.diagnostic(closedObject match
+            case S(obj) => msg"Object '${obj.sym.nme}' is not declared 'open', so it cannot be instantiated or extended."
+            case N => msg"${shape.describe.capitalize} cannot be instantiated with keyword 'new'."))
     // As for applications (see applyShape), `new Some(1)` passes on the probe of `Some`.
     , probe => publishActivated(nw, probe))
   
@@ -4851,7 +4898,7 @@ class NewResolver:
           def selected(info: MemberLookup)(using ResolutionContext): Unit = lookup(visible(info, reportInaccessible = true))
           sel.cls match
             case N if sel.id.name == "class" =>
-              listenClass(sel.prefix, recordTargets = false)(_ => (), shape => selected(shape.getMember(sel.id.name)), _ => ())
+              listenClass(sel.prefix, ClassUse.Inspect)(_ => (), shape => selected(shape.getMember(sel.id.name)), _ => ())
             case N => listenReceiver(sel.prefix)(shape => selected(shape.getMember(sel.id.name)))
             case S(cls) =>
               classSelection(cls)(ref =>
@@ -5163,10 +5210,14 @@ class NewResolver:
         val wrappedListener: Listener = sh =>
           log(dbg"fromBMS: bms = ${bms.showDbg}, sh = ${sh.shwDbg}, flow = ${resSym.showDbg}, markss = ${markss.map(_.showDbg)}")
           val sh0 = sh
-          // Modules, objects, and runtime pattern objects introduce no value
-          // boundary. Pattern bodies have separate matching scopes; passing the
+          // Modules, objects that are not open, and runtime pattern objects introduce no
+          // value boundary. Pattern bodies have separate matching scopes; passing the
           // generated matcher object does not enter or leave those scopes.
           val exited = sym match
+            // An open object is an instance of its class, stored under its name. Its members
+            // leave the class body like those of the instances that `new` creates.
+            case obj: ModuleOrObjectSymbol if obj.defn.exists(Inheritance.hasInstanceScope) =>
+              MarkedShape.exit(sh, ResolutionBoundary(obj), S(singletonSite(obj)))
             case _: ModuleOrObjectSymbol | _: PatternSymbol => sh
             case sym: TermSymbol if sym.isLetOrParamBinding => sh
             // A stored object keeps its identity across reads. A stored function uses its

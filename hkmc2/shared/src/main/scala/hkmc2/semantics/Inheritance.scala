@@ -15,7 +15,11 @@ private[semantics] final class OverrideLinks extends Host[TermSymbol]:
   def members(using Erasure): Ls[TermSymbol] = shapes.toList
 
 object Inheritance:
-  def hasModifier(d: Definition, keyword: Keyword.Modifier): Bool = d.annotations.exists:
+  def hasModifier(d: Definition, keyword: Keyword.Modifier): Bool = hasModifier(d.annotations, keyword)
+
+  /** Whether `annotations`, the annotations of a definition, include the modifier `keyword`. Elaboration
+    * reads them before it builds the definition. */
+  def hasModifier(annotations: Ls[Annot], keyword: Keyword.Modifier): Bool = annotations.exists:
     case Annot.Modifier(kw) => kw == keyword
     case _ => false
 
@@ -30,13 +34,26 @@ object Inheritance:
 
   def isOpen(d: TermDefinition): Bool = d.body.isEmpty || hasModifier(d, Keyword.`open`)
 
-  /** Whether `cls` allows extension across compilation units. An `open` object reserves this
-    * capability for its class, so its exposed open members need complete signatures too.
+  /** Whether other compilation units can extend this class or the class of this object.
+    * Exposed open members of extensible definitions need complete signatures.
     */
   def isExtensible(cls: ClassLikeDef): Bool = cls match
     case _: ClassDef => hasModifier(cls, Keyword.`open`) || hasModifier(cls, Keyword.`abstract`)
     case _: ModuleOrObjectDef => (cls.kind is syntax.Obj) && hasModifier(cls, Keyword.`open`)
     case _: PatternDef => false
+
+  /** Whether the body of a definition of kind `kind` with `annotations` runs once for each instance of
+    * a class. This holds for a class, and for an open object: the object is the first instance of a
+    * class that `new` and `extends` clauses name through the object. Such a body is a resolution boundary
+    * (see `Elaborator.OuterCtx.resolutionBoundary`), which values enter through captures and leave
+    * through instances. The body of a module, of a pattern, or of another object runs once, in the
+    * scope that encloses its definition. */
+  def hasInstanceScope(kind: syntax.ClsLikeKind, annotations: Ls[Annot]): Bool = kind match
+    case syntax.Cls => true
+    case syntax.Obj => hasModifier(annotations, Keyword.`open`)
+    case syntax.Mod | syntax.Pat => false
+
+  def hasInstanceScope(defn: ClassLikeDef): Bool = hasInstanceScope(defn.kind, defn.annotations)
   
   /** Symbol states identify compilation units, including all blocks of a worksheet. Source
     * locations cannot establish this boundary: generated classes may have no source location,

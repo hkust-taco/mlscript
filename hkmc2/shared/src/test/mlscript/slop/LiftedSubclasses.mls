@@ -1,0 +1,166 @@
+:.
+:js
+:lift
+
+
+// A class reads its parent when its definition runs. The lifter moves a class out of a function, and
+// defines it after the top-level statement that defines its parent.
+
+:expect 3
+class Plain with
+  open fun rank: Int = 1
+fun plainChild(x) =
+  class C extends Plain with
+    override fun rank = super.rank + x
+  new C().rank
+plainChild(2)
+//│ = 3
+
+// The function that contains the class can come before the parent.
+:expect 3
+fun earlyChild(x) =
+  class C extends LateParent with
+    override fun rank = super.rank + x
+  new C().rank
+class LateParent with
+  open fun rank: Int = 1
+earlyChild(2)
+//│ = 3
+
+// A lifted class whose parent is a lifted class follows that parent.
+:expect [11, 111]
+fun chain(x) =
+  class C extends ChainRoot with
+    override open fun rank: Int = super.rank + x
+  class D extends C with
+    override fun rank = super.rank + 100
+  [new C().rank, new D().rank]
+class ChainRoot with
+  open fun rank: Int = 1
+chain(10)
+//│ = [11, 111]
+
+
+// The class of an open object is the parent of a class that extends the object.
+
+open object Base with
+  open fun rank: Int = 1
+
+:expect 6
+fun objectChild(x) =
+  class C extends Base with
+    override fun rank = super.rank + x
+  new C().rank
+objectChild(5)
+//│ = 6
+
+:expect [3, 103, 1]
+fun earlyObjectChild(x) =
+  class C extends LateObject with
+    override open fun rank: Int = super.rank + x
+  class D extends C with
+    override fun rank = super.rank + 100
+  [new C().rank, new D().rank, LateObject.rank]
+open object LateObject with
+  open fun rank: Int = 1
+earlyObjectChild(2)
+//│ = [3, 103, 1]
+
+// FIXME: The body of the object uses the lifted class, which the lifter defines after the object.
+:fixme
+:expect 2
+open object UsedInBody with
+  open fun rank: Int = 1
+  fun make(x) =
+    class C extends UsedInBody with
+      override fun rank = super.rank + x
+    new C
+  val first = make(1).rank
+UsedInBody.first
+//│ ═══[RUNTIME ERROR] TypeError: C11 is not a constructor
+//│ ═══[RUNTIME ERROR] Expected: '2', got: 'undefined'
+
+
+// The lifter leaves in place a class whose parent is the class of an object that a selection reaches,
+// or of an object that the lifter leaves in a function.
+
+module Space with
+  open object Member with
+    open fun rank: Int = 1
+
+:w
+:expect 3
+fun memberChild(x) =
+  class C extends Space.Member with
+    override fun rank = super.rank + x
+  new C().rank
+memberChild(2)
+//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an expression.
+//│ = 3
+
+:w
+class Owner(val n: Int) {
+  open object Unit with
+    open fun size: Int = n
+  fun child(x) =
+    class C extends Unit with
+      override fun size = super.size + x
+    new C().size
+}
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  open object Unit with
+//│ ╙──      	              ^^^^
+//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an expression.
+
+:expect 3
+Owner(1).child(2)
+//│ = 3
+
+:w
+:expect [[1, 1, 2], [10, 10, 11]]
+fun localParent(x) =
+  open object L with
+    open fun get: Int = x
+  class C extends L with
+    override fun get = super.get + 1
+  [L.get, new L().get, new C().get]
+[localParent(1), localParent(10)]
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  open object L with
+//│ ╙──      	              ^
+//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an unliftable class.
+//│ = [[1, 1, 2], [10, 10, 11]]
+
+
+// FIXME: The lifter moves a class whose parent is a member of a module before that module.
+:fixme
+:expect 3
+module Classes with
+  class Member with
+    open fun rank: Int = 1
+fun moduleClassChild(x) =
+  class C extends Classes.Member with
+    override fun rank = super.rank + x
+  new C().rank
+moduleClassChild(2)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'Member')
+//│ ═══[RUNTIME ERROR] Expected: '3', got: 'undefined'
+
+// FIXME: The lifter moves a class whose parent is a member of an instance away from that instance.
+:fixme
+:expect 3
+class ClassOwner(val n: Int) {
+  class Member with
+    open fun size: Int = n
+  fun child(x) =
+    class C extends Member with
+      override fun size = super.size + x
+    new C().size
+}
+ClassOwner(1).child(2)
+//│ ╔══[INTERNAL ERROR] Receiver for 'ClassOwner' is not in scope
+//│ ║  l.+1: 	class ClassOwner(val n: Int) {
+//│ ╙──      	      ^^^^^^^^^^
+//│ > let C20, ClassOwner1, tmp12;try { globalThis.Object.freeze(class C19 extends ‹MISSING_THIS›.Member {   static {     C20 = this   }   constructor(ClassOwner2, x1) {     super(ClassOwner2);     this.#ClassOwner = ClassOwner2;     this.#x = x1;   }   #ClassOwner;   #x;   get size() {     return Reflect.get(this.#ClassOwner.Member.prototype, "size", this) + this.#x /* as! Int */;   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["class", "C"]; }); ClassOwner1 = function ClassOwner(n) {   return globalThis.Object.freeze(new ClassOwner.class(n)); }; globalThis.Object.freeze(class ClassOwner {   static {     ClassOwner1.class = this   }   constructor(n) {     this.n = n;   }   get child$__checkNotMethod() { runtime.deboundMethod("child", "ClassOwner"); }   child(x1) {     runtime.checkArgs("child", 1, arguments.length);     let tmp13;     tmp13 = globalThis.Object.freeze(new C20(this, x1));     return tmp13.size   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["class", "ClassOwner", ["n"]]; }); tmp12 = runtime.checkCall(ClassOwner1(1)); block$res15 = runtime.checkCall(tmp12.child(2));; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
+//│ ═══[COMPILATION ERROR] [Uncaught SyntaxError] Invalid or unexpected token
+//│ ═══[RUNTIME ERROR] Expected: '3', got: 'undefined'

@@ -3,6 +3,7 @@
 module SealedClasses with
   class Closed { fun value() = 1 }
   open class Open { fun value() = 2 }
+  open object Default { open fun value(): Int = 5 }
   abstract class Abstract { fun value(): Int }
   // Sealing restricts direct subclasses; a local subclass may itself be open.
   open class OpenChild extends Closed
