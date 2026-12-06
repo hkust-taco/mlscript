@@ -25,3 +25,14 @@ let child = new Child
 if matches(fresh) and matches(child) and isOriginal(Base) and not isOriginal(fresh) and child !== Base then 1 else 0
 //│ Wasm result:
 //│ = 1
+
+// An object can extend the class of an open object and override its methods.
+:expect 21
+open object Unit with
+  open fun size(): Int = 1
+object Pair extends Unit with
+  override fun size() = super.size() + 1
+fun sizeOf(u: Unit) = u.size()
+sizeOf(Pair) * 10 + sizeOf(Unit)
+//│ Wasm result:
+//│ = 21
