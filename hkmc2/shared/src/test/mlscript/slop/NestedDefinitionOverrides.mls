@@ -289,7 +289,7 @@ new ClosedObject
 //│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
 //│ ║  l.+1: 	new ClosedObject
 //│ ║        	^^^^^^^^^^^^^^^^
-//│ ╟── Object 'ClosedObject' cannot be instantiated with keyword 'new'.
+//│ ╟── Object 'ClosedObject' is not declared 'open', so it cannot be instantiated or extended.
 //│ ║  l.XX: 	object ClosedObject
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
@@ -299,7 +299,7 @@ class ClosedChild extends ClosedObject
 //│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
 //│ ║  l.+1: 	class ClosedChild extends ClosedObject
 //│ ║        	                          ^^^^^^^^^^^^
-//│ ╟── Object 'ClosedObject' cannot be instantiated with keyword 'new'.
+//│ ╟── Object 'ClosedObject' is not declared 'open', so it cannot be instantiated or extended.
 //│ ║  l.XX: 	object ClosedObject
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

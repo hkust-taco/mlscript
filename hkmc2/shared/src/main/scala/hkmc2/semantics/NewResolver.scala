@@ -4803,7 +4803,19 @@ class NewResolver:
     , shape =>
         if !rctx.hasError(nw) then
           rctx.markError(nw)
-          resolError(nw, shape.diagnostic(msg"${shape.describe.capitalize} cannot be instantiated with keyword 'new'."))
+          // A reference to an object's declaration denotes its class if the object is open (see
+          // `completedClass`), which the declaration of a rejected object can thus state. A variable
+          // holds the object itself, whose declaration does not decide whether it is a class.
+          val closedObject = nw.cls.classHead match
+            case _: NewResolvable => shapeParts(shape).value match
+              case Marked(definition: DefnShape, _) => definition.defn match
+                case obj: ModuleOrObjectDef if (obj.kind is syntax.Obj) && !Inheritance.isExtensible(obj) => S(obj)
+                case _ => N
+              case _ => N
+            case _ => N
+          resolError(nw, shape.diagnostic(closedObject match
+            case S(obj) => msg"Object '${obj.sym.nme}' is not declared 'open', so it cannot be instantiated or extended."
+            case N => msg"${shape.describe.capitalize} cannot be instantiated with keyword 'new'."))
     // As for applications (see applyShape), `new Some(1)` passes on the probe of `Some`.
     , probe => publishActivated(nw, probe))
   
