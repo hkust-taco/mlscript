@@ -119,7 +119,16 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
     val copy = s match
       case s: ClassSymbol => classes.getOrElseUpdate(s, new ClassSymbol(s.tree, s.id))
       case s: ModuleOrObjectSymbol => modules.getOrElseUpdate(s, new ModuleOrObjectSymbol(s.tree, s.id))
-      case s: PatternSymbol => patterns.getOrElseUpdate(s, new PatternSymbol(s.id, s.params, s.body))
+      case s: PatternSymbol =>
+        val fresh = patterns.getOrElseUpdate(s, new PatternSymbol(s.id, s.params, s.body))
+        // The pattern symbol owns its generated methods outside the declaration body. Register both
+        // targets of a selection here so forward references and erased signatures follow the copy.
+        def bindMethod(source: PatternSymbol#Method, target: PatternSymbol#Method): Unit =
+          members(source.member) = target.member
+          terms(source.term) = target.term
+        bindMethod(s.unapply, fresh.unapply)
+        bindMethod(s.unapplyStringPrefix, fresh.unapplyStringPrefix)
+        fresh
     temporaries.getOrElseUpdate(s.thisProxy, copy.thisProxy)
 
   /** A source type tree owns its definition symbol. Copy its outer node as well as
@@ -392,14 +401,6 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
               pattern = scope.pattern(s.pattern), ext = ext, applyMethod = applyMethod, matchedType = matchedType,
               annotations = annotations)(s.toLoc, s.headerLoc)
             c.sym.defn = S(c)
-            // The copy of the pattern's symbol has its own method symbols, which take the signatures of the
-            // source's methods.
-            (s.sym.unapply -> c.sym.unapply :: s.sym.unapplyStringPrefix -> c.sym.unapplyStringPrefix :: Nil).foreach:
-              (source, copy) =>
-                if source.term.isErasureReady && copy.term.needsErasure then copy.term.initializeErasure:
-                  source.term.sourceErasure.map:
-                    case sig: ErasedCallableSignature => sig.mapTypes(valueType)
-                    case tpe: ErasedValueType => valueType(tpe)
             c
         (source.sym, copy.sym) match
           case (old: ClassLikeSymbol, fresh: ClassLikeSymbol) =>

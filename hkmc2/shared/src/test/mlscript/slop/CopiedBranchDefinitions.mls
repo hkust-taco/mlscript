@@ -356,3 +356,18 @@ fun nested(x, y, z) = if
 :expect [1, 5, 3, 2, 4, 5]
 [nested(new Left, new Right, 0), nested(new Left, 0, 0), nested(new Left, new Left, new Right), nested(new Other, 0, 0), nested(0, new Other, 0), nested(0, new Left, 0)]
 //│ = [1, 5, 3, 2, 4, 5]
+
+
+// Each copy of Token calls the prefix matcher of the Letter declared later in the same branch.
+:checkIR
+fun withPrefix(x, y) = if
+  x is Left and y is Right then 1
+  x is Other then 2
+  else
+    pattern Token = Letter ~ "!"
+    pattern Letter = "a" ..= "z"
+    if y is Token then 3 else 4
+
+:expect [3, 4, 3, 4]
+[withPrefix(new Left, "a!"), withPrefix(new Left, "0!"), withPrefix(0, "a!"), withPrefix(0, "0!")]
+//│ = [3, 4, 3, 4]
