@@ -136,7 +136,7 @@ new Array[Int](1, 2)
 //│ ║  in ../decls/Prelude.mls
 //│ ║  l.XX: 	declare class Array[T](val length: Int) {
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ = [1, 2]
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :ge
 new Array[Int]()
@@ -147,7 +147,7 @@ new Array[Int]()
 //│ ║  in ../decls/Prelude.mls
 //│ ║  l.XX: 	declare class Array[T](val length: Int) {
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ = []
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Calls select the callable overload even when the class has a companion module.
 :expect 3

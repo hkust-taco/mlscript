@@ -3352,6 +3352,15 @@ class NewResolver:
         val unknown = known != tuple.segments.length
         val mismatch = (!unknown && known < arity.required) || (!arity.hasRest && known > arity.leading)
         if mismatch then
+          // The arguments of a function application go to the declared parameters of the callee, so the
+          // application remains meaningful code: it runs as in JavaScript, or fails a runtime arity check.
+          // The arguments of a `new` expression go to the constructor of a class, which can take other
+          // parameters besides the declared ones: the constructor of an open object's class starts with a
+          // hidden one, which a surplus argument would occupy (see JSBuilder). Lowering thus replaces an
+          // erroneous `new` expression with a runtime error.
+          src match
+            case nw: Term.New => rctx.markError(nw)
+            case _ => ()
           if rctx.state.reportedArities.getOrElseUpdate(reportKey, mutable.Set.empty).add(known) then
             val count = if unknown then msg"at least ${known}" else msg"${known}"
             resolError(src, callable.arityDiagnostic(msg"${callable.describe.capitalize} expected ${arity.describe}, but got ${count}"))
@@ -4797,8 +4806,10 @@ class NewResolver:
             val paramCount = dsh.unappliedParams.length
             val maxLists = paramCount.max(1)
             if nw.args.length > maxLists then
+              // Like a surplus argument (see `checkArgumentArity`), a surplus list makes the expression erroneous.
+              rctx.markError(nw)
               resolError(nw, dsh.arityDiagnostic(
-                msg"Class '${cd.sym.nme}' expected at most ${maxLists} ${"argument list".pluralized(maxLists)}, but got ${nw.args.length}"))
+                msg"${cd.kind.desc.capitalize} '${cd.sym.nme}' expected at most ${maxLists} ${"argument list".pluralized(maxLists)}, but got ${nw.args.length}"))
             if paramCount == 0 then
               nw.args.headOption.foreach: args =>
                 checkArgumentArity(args, Arity(0, 0, false, 0), nw, dsh)(_ => ())

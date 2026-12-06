@@ -220,7 +220,7 @@ new Named(1)
 //│ ╟── Object 'Named' expected 0 arguments, but got 1
 //│ ║  l.XX: 	open object Named with
 //│ ╙──      	^^^^^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] TypeError: publish is not a function
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 class WithArgument extends Named(1)
@@ -230,6 +230,17 @@ class WithArgument extends Named(1)
 //│ ╟── Object 'Named' expected 0 arguments, but got 1
 //│ ║  l.XX: 	open object Named with
 //│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+new Named()()
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new Named()()
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Object 'Named' expected at most 1 argument list, but got 2
+//│ ║  l.XX: 	open object Named with
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :expect "base"
 new Named().tag
