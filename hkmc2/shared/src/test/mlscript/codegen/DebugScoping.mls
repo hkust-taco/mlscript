@@ -119,7 +119,7 @@ module DebugCompanion with
 //│ Processing class definition Ident(DebugCompanion)
 //│ | Companion: Some(module:DebugCompanion¹)
 //│ | listen: trm = member:DebugCompanion²
-//│ | Elab block List(TermDef(Fun,App(Ident(answer),Tup(List())),Some(IntLit(1101)))) InnerScope(class:DebugCompanion⁰)
+//│ | Elab block List(TermDef(Fun,App(Ident(answer),Tup(List())),Some(IntLit(1101)))) InnerScope(class:DebugCompanion⁰,true)
 //│ | | Processing term definition App(Ident(answer),Tup(List()))
 //│ | | Elab term IntLit(1101)
 //│ | | | Elab subterm IntLit(1101)
@@ -128,7 +128,7 @@ module DebugCompanion with
 //│ | ~> { method fun member:answer⁰() = 1101; }
 //│ Processing module/object definition Ident(DebugCompanion)
 //│ | Companion: Some(class:DebugCompanion⁰)
-//│ | Elab block List(TermDef(Fun,App(Ident(answer),Tup(List())),Some(IntLit(1102)))) InnerScope(module:DebugCompanion¹)
+//│ | Elab block List(TermDef(Fun,App(Ident(answer),Tup(List())),Some(IntLit(1102)))) InnerScope(module:DebugCompanion¹,false)
 //│ | | Processing term definition App(Ident(answer),Tup(List()))
 //│ | | Elab term IntLit(1102)
 //│ | | | Elab subterm IntLit(1102)

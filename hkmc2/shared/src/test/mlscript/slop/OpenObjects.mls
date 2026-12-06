@@ -236,6 +236,89 @@ new Named().tag
 //│ = "base"
 
 
+// The body of an open object is the body of a class. Resolution tells the state of each instance apart
+// from the state of the object and of the other instances, as it does for the instances of a class.
+
+class Left(val left: Int)
+class Right(val right: Int)
+open object Holder with
+  val items = mut []
+class HolderChild extends Holder
+
+:expect [1, 2, 3, 4]
+let h1 = new Holder
+let h2 = new Holder
+let h3 = new HolderChild
+h1.items.push(Left(1))
+h2.items.push(Right(2))
+h3.items.push(Left(3))
+Holder.items.push(Right(4))
+[h1.items.[0].left, h2.items.[0].right, h3.items.[0].left, Holder.items.[0].right]
+//│ = [1, 2, 3, 4]
+//│ h1 = Holder { items: [Left(1)] }
+//│ h2 = Holder { items: [Right(2)] }
+//│ h3 = HolderChild { items: [Left(3)] }
+
+:e
+h1.items.[0].right
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	h1.items.[0].right
+//│ ║        	        ^^^^^^^^^^
+//│ ╟── Instance of class 'Left' does not contain member 'right'
+//│ ║  l.XX: 	h1.items.push(Left(1))
+//│ ╙──      	              ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+h2.items.[0].left
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	h2.items.[0].left
+//│ ║        	        ^^^^^^^^^
+//│ ╟── Instance of class 'Right' does not contain member 'left'
+//│ ║  l.XX: 	h2.items.push(Right(2))
+//│ ╙──      	              ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+h3.items.[0].right
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	h3.items.[0].right
+//│ ║        	        ^^^^^^^^^^
+//│ ╟── Instance of class 'Left' does not contain member 'right'
+//│ ║  l.XX: 	h3.items.push(Left(3))
+//│ ╙──      	              ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Holder.items.[0].left
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Holder.items.[0].left
+//│ ║        	            ^^^^^^^^^
+//│ ╟── Instance of class 'Right' does not contain member 'left'
+//│ ║  l.XX: 	Holder.items.push(Right(4))
+//│ ╙──      	                  ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A pattern that names an open object matches the object and the instances of its class.
+// The members of a matched value read the bindings of the object's own scope.
+
+:expect [[1, 1, 0], [2, 2, 0]]
+fun matched(x: Box) =
+  open object L with
+    fun get = x
+  fun read(v) = if v is L then v.get.v else 0
+  [read(L), read(new L), read(0)]
+[matched(new Box(1)), matched(new Box(2))]
+//│ = [[1, 1, 0], [2, 2, 0]]
+
+:expect [1, 1, 0, 0]
+fun ownedSizes() =
+  fun sizeOf(v) = if v is o1.Unit then v.size else 0
+  [sizeOf(o1.Unit), sizeOf(new o1.Unit), sizeOf(new o2.Unit), sizeOf(o2.Unit)]
+ownedSizes()
+//│ = [1, 1, 0, 0]
+
+
 // The lifter does not yet recognize the class of an object as a parent that is a definition.
 // It leaves the subclass in place, which remains correct.
 

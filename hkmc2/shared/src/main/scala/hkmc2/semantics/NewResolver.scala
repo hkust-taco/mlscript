@@ -2907,6 +2907,19 @@ class NewResolver:
             publishParameter(param, element.enter(context :: Nil))
         shape
 
+  /** Whether the body of `defn` runs in the scope that encloses its definition: the body of a module, or
+    * of an object that is not open. Its members and its parent cross no boundary of their own, unlike those
+    * of a class or of an open object (see `Inheritance.hasInstanceScope`). */
+  private def sharesEnclosingScope(defn: ClassLikeDef): Bool = defn match
+    case singleton: ModuleOrObjectDef => !Inheritance.hasInstanceScope(singleton)
+    case _ => false
+
+  /** The site at which every read of the open object `obj` leaves the body of its class. The object is one
+    * stored instance of that class: its reads share this site, as the reads of a variable that holds an
+    * instance share the site of the `new` expression that created it. */
+  private def singletonSite(obj: ModuleOrObjectSymbol)(using ResolutionContext): FlowSymbol =
+    rctx.state.singletonSites.getOrElseUpdate(obj, FlowSymbol(s"object ${obj.nme}")(using rctx.owner))
+
   /** Member lookup on a declared nominal interface reached through `receiver`.
     *
     * A member's signature is interpreted at its class's definition: its Capture
@@ -2927,10 +2940,8 @@ class NewResolver:
     */
   private[semantics] def nominalMember(view: NominalInstanceView, name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
     val defn = view.defn
-    // Module/object references introduce no value invocation boundary.
-    val scope = defn.sym match
-      case _: ModuleOrObjectSymbol => N
-      case symbol => S(ResolutionBoundary(symbol))
+    // References to modules and to objects that are not open introduce no value invocation boundary.
+    val scope = if sharesEnclosingScope(defn) then N else S(ResolutionBoundary(defn.sym))
     def inherited: MemberLookup =
       (MemberKey.index(name), arrayElementType(view)) match
         // An element's value keeps its whole path, including its provenance.
@@ -2977,7 +2988,7 @@ class NewResolver:
       (using ResolutionContext): Map[VarSymbol, TypeArgument] =
     val parameters = defn.tparams.map(_.sym).toSet
     bindings.map: (symbol, bound) =>
-      symbol -> (if parameters(symbol) && !defn.sym.isInstanceOf[ModuleOrObjectSymbol]
+      symbol -> (if parameters(symbol) && !sharesEnclosingScope(defn)
         then bound.map(captureType(_, defn.sym)) else bound)
 
   /** A nominal value lives outside its class's instance scope, but its parent
@@ -2988,9 +2999,8 @@ class NewResolver:
     */
   private[semantics] def nominalParent(view: NominalInstanceView)(using ResolutionContext): Opt[TermShape] =
     view.parent.flatMap: parent =>
-      val exited = view.defn.sym match
-        case _: ModuleOrObjectSymbol => parent
-        case symbol => transportShape(parent, ExitMark(ResolutionBoundary(symbol), N, NoMarks) :: Nil)
+      val exited = if sharesEnclosingScope(view.defn) then parent
+        else transportShape(parent, ExitMark(ResolutionBoundary(view.defn.sym), N, NoMarks) :: Nil)
       exited match
         case parent: TermShape => S(parent)
         case NoShape => N
@@ -4557,14 +4567,10 @@ class NewResolver:
         case sh: SymShape =>
           completedClass(sh, use)(cls =>
             // The values that a class body captures enter it at their captures and leave it through
-            // its instances. The body of an object is no resolution boundary (see
-            // OuterCtx.resolutionBoundary): its members read enclosing bindings without a capture.
-            // An exit of the object would have no entry to cancel, and a member of an instance
-            // that returns such a binding would cross mismatched scopes.
-            val marks = cls match
-              case _: ClassSymbol => ExitMark(ResolutionBoundary(cls), S(sh.resSym), NoMarks) :: sh.markss
-              case _: ModuleOrObjectSymbol => sh.markss
-            select(ClassReference(cls, marks,
+            // its instances. The body of an open object is such a class body too (see
+            // OuterCtx.resolutionBoundary), which an instance created here leaves at this site.
+            softAssert(cls.defn.forall(Inheritance.hasInstanceScope), "A class reference names a definition with instances")
+            select(ClassReference(cls, ExitMark(ResolutionBoundary(cls), S(sh.resSym), NoMarks) :: sh.markss,
               sh match
                 case contextual: ContextualSymShape => contextual.instances
                 case _ => TypeSubstitution.empty
@@ -5193,10 +5199,14 @@ class NewResolver:
         val wrappedListener: Listener = sh =>
           log(dbg"fromBMS: bms = ${bms.showDbg}, sh = ${sh.shwDbg}, flow = ${resSym.showDbg}, markss = ${markss.map(_.showDbg)}")
           val sh0 = sh
-          // Modules, objects, and runtime pattern objects introduce no value
-          // boundary. Pattern bodies have separate matching scopes; passing the
+          // Modules, objects that are not open, and runtime pattern objects introduce no
+          // value boundary. Pattern bodies have separate matching scopes; passing the
           // generated matcher object does not enter or leave those scopes.
           val exited = sym match
+            // An open object is an instance of its class, stored under its name. Its members
+            // leave the class body like those of the instances that `new` creates.
+            case obj: ModuleOrObjectSymbol if obj.defn.exists(Inheritance.hasInstanceScope) =>
+              MarkedShape.exit(sh, ResolutionBoundary(obj), S(singletonSite(obj)))
             case _: ModuleOrObjectSymbol | _: PatternSymbol => sh
             case sym: TermSymbol if sym.isLetOrParamBinding => sh
             // A stored object keeps its identity across reads. A stored function uses its
