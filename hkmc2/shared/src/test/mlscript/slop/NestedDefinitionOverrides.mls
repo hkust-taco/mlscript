@@ -249,6 +249,20 @@ class OpenOwner {
 [OpenObject.size, new OpenOwner().Unit.size]
 //│ = [1, 2]
 
+// FIXME: The resolver rejects `extends OpenObject` as if it were `new OpenObject`.
+:fixme
+:expect 1
+class ObjectSubclass extends OpenObject
+new ObjectSubclass().size
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	class ObjectSubclass extends OpenObject
+//│ ║        	                             ^^^^^^^^^^
+//│ ╟── Object 'OpenObject' cannot be instantiated with keyword 'new'.
+//│ ║  l.XX: 	open object OpenObject with
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '1', got: 'undefined'
+
 class OpenClassOwner {
   open class Item
   class SubItem extends Item
