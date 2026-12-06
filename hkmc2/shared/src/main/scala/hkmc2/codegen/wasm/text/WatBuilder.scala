@@ -180,12 +180,12 @@ object WatBuilder:
   /** Creates the intrinsic definition for `name`.
     */
   private def createIntrinsic(name: Str)(using Ctx, Raise, State): FuncIdx =
-    if Ctx.binaryOps.contains(name) then createBinaryInt31Func(name, Ctx.binaryOps(name))
+    if Ctx.wasmIntrinsicArities.get(name).contains(2) then createBinaryFunc(name)
     else if Ctx.unaryOps.contains(name) then createUnaryInt31Func(name, Ctx.unaryOps(name))
     else lastWords(s"Unsupported wasm intrinsic '$name'")
 
   private def intrinsicParamSuffixes(name: Str): Ls[Str] =
-    if Ctx.binaryOps.contains(name) then Ls("lhs", "rhs") else Ls("arg")
+    if Ctx.wasmIntrinsicArities(name) == 2 then Ls("lhs", "rhs") else Ls("arg")
 
   private def declareIntrinsicType(name: Str)(using Ctx, Raise, State): TypeIdx =
     summon[Ctx].addType(TypeInfo(
@@ -250,16 +250,19 @@ object WatBuilder:
     )
   end binaryInt31Body
 
-  /** Creates a binary Int31 intrinsic with two parameters and body built from `op`.
-    */
-  private def createBinaryInt31Func(
-      name: Str,
-      op: (Expr, Expr) => Expr,
-  )(using Ctx, Raise, State): FuncIdx =
-    val params = mkIntrinsicParams(Ls("lhs", "rhs"))
-    val lhsName = params.head._2
-    val rhsName = params(1)._2
-    val body = binaryInt31Body(LocalIdx(lhsName), LocalIdx(rhsName), op)
+  /** Creates a binary intrinsic over the runtime's boxed operands. */
+  private def createBinaryFunc(name: Str)(using Ctx, Raise, State): FuncIdx =
+    import Instructions.*
+    val params = mkIntrinsicParams(intrinsicParamSuffixes(name))
+    val lhs = LocalIdx(params.head._2)
+    val rhs = LocalIdx(params(1)._2)
+    val body = Ctx.binaryRefOps.get(name) match
+      case S(op) =>
+        // ref.eq compares i31 values by value and structs and arrays by identity. Unboxing
+        // both operands as integers would trap on the first object comparison.
+        def operand(idx: LocalIdx) = ref.cast(local.get(idx, RefType.anyref), RefType(HeapType.Eq, nullable = true))
+        ref.i31(op(operand(lhs), operand(rhs)))
+      case N => binaryInt31Body(lhs, rhs, Ctx.binaryInt31Ops(name))
     createIntrinsicFunc(name, params, body)
 
   /** Builds the body for an Int31 unary operator.

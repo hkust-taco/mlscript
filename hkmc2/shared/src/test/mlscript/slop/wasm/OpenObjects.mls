@@ -16,3 +16,12 @@ set fresh.n = 2
 Base.initial * 100 + read(fresh) * 10 + read(new Child)
 //│ Wasm result:
 //│ = 123
+
+// The class pattern accepts fresh instances and subclasses. Identity singles out Base.
+:expect 1
+fun matches(x: Any) = x is Base
+fun isOriginal(x: Any) = x === Base
+let child = new Child
+if matches(fresh) and matches(child) and isOriginal(Base) and not isOriginal(fresh) and child !== Base then 1 else 0
+//│ Wasm result:
+//│ = 1
