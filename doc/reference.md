@@ -1484,9 +1484,8 @@ scope, such as a companion module or a function signature.
 
 #### Pattern Types
 
-The name of a pattern is also a type: the type of the values that the pattern matches. The
-compiler does not check that a value of this type matches the pattern, and knows nothing about
-such a value: the type has no members and takes no type arguments.
+The name of a pattern is also a type: the type of the values that the pattern matches.
+Type checking patterns is not yet implemented, so this is not yet checked or used for resolution.
 
 ```mlscript
 fun keep(x: Positive): Positive = x
@@ -1571,7 +1570,7 @@ Nullable.apply(Anything, 1)          // 1
 
 Limitations:
 
-* Definition lifting does not support a pattern defined in a function, a class or an
+* Definition lifting does not yet support a pattern defined in a function, a class or an
   object: such a definition is a compilation error where lifting is enabled. Patterns
   defined at the top level or in a module are not affected.
 * Function-to-class conversion does not apply to the `Runtime` module, where `lift` creates

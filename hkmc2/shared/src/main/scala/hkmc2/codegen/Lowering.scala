@@ -125,8 +125,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       // The selected class declaration is immutable, but its receiver might be a variable.
       // Save that receiver while retaining the class symbol for nominal IR analyses.
       sel.qual match
+      case Value.SimpleRef(sym: LocalVarSymbol) if !sym.mut => k(sel)
       case _: Value.This | Value.MemberRef(_, _: ClassSymbol | _: ModuleOrObjectSymbol)
-        | Value.SimpleRef(_: TempSymbol) => k(sel)
+        | Value.SimpleRef(_: TempSymbol) // FIXME: remove special-case when we properly track the mutability of temporaries
+        => k(sel)
       // The runtime module is bound once, before the code of the compilation unit runs. Its classes
       // are the parents of compiler-generated classes, such as those of pattern objects.
       case Value.SimpleRef(sym) if sym is State.runtimeSymbol => k(sel)

@@ -94,24 +94,13 @@ data class MatchFailure(errors)
 // Runtime pattern objects expose their transformed output through MatchSuccess.
 type MatchResult[A] = MatchSuccess[A, Any] | MatchFailure
 
-// The interface of pattern objects, the values that stand for patterns where a pattern is passed as an
-// argument. `unapply` matches a value of type `A` against the pattern, and `unapplyStringPrefix` matches a
-// prefix of a string against it. A successful match carries the output of the pattern, of type `B`; that of
-// a prefix match carries the output paired with the rest of the string. `apply` uses the pattern as a
-// partial function: it returns the output of the pattern for a value that matches, and raises a match
-// error for any other value. `lift` is that partial function as a function value, which can be stored
-// and passed to other code.
-// The object of a pattern definition without pattern parameters implements this interface, and a pattern
-// parameter holds such an object. For a pattern argument that names neither, the compiler defines an
-// anonymous subclass that implements the two matching methods, and passes an instance of it.
-abstract class Pattern[A, B] with
+// The interface of pattern objects, the values that stand for patterns
+abstract class Pattern[A, B] {
   fun unapply(input: A): MatchResult[B]
   fun unapplyStringPrefix(input: A): MatchResult[Any]
   fun apply(input: A): B = if unapply(input) is MatchSuccess(output, _) then output
-  // The parentheses of the type make `lift` a member without parameter lists, whose body creates a function
-  // that holds this object. Without them, `lift` is a method with one parameter list, like `apply`, and
-  // `xs.map(P.lift)` passes that method without the object it needs.
   fun lift: (A -> B) = => apply(_) // TODO: remove once the resolver automatically eta-expands things like `P.apply`
+}
 
 // For pattern matching on tuples
 module Tuple with

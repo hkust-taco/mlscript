@@ -74,7 +74,7 @@ object Lifter:
       case _ => N
   
   def modOrObj(d: Defn) = d match
-    case c: ClsLikeDefn => (c.companion.isDefined) || c.isSingleton
+    case c: ClsLikeDefn => c.companion.isDefined || c.isSingleton
     case _ => false
 
 /**
