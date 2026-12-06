@@ -393,8 +393,16 @@ O.y
 //│     (return
 //│       (local.get $this)))
 //│   (func $entry (export "entry") (type $entry) (result (ref null i31))
-//│     (global.set $O$inst
-//│       (call $O_ctor))
+//│     (block
+//│       (global.set $O$inst
+//│         (struct.new $O
+//│           (global.get $O_typeinfo)
+//│           (ref.null i31)
+//│           (ref.null i31)))
+//│       (drop
+//│         (call $O_init
+//│           (ref.cast (ref $O)
+//│             (global.get $O$inst)))))
 //│     (return
 //│       (struct.get $O $y@2
 //│         (global.get $O$inst))))

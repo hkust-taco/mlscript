@@ -648,12 +648,15 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     val info = SingletonInfo(globalInfo.id.id, globalTy)
     ctx.registerSingleton(obj, info)
 
-    val ctorCall = call(
-      funcidx = ctx.getFunc_!(obj),
-      operands = Seq.empty,
-      returnTypes = Seq(Result(globalTy)),
+    // An initializer can refer to the singleton by name, even through a call. Publish the
+    // receiver before running it. Ordinary allocations must never write the singleton global.
+    val instanceTy = RefType(typeref, nullable = false)
+    val init = call(
+      funcidx = ctx.getFunc_!(initFuncSym(obj)),
+      operands = Vector(ref.cast(singletonGlobalGet(info), instanceTy)),
+      returnTypes = Vector(Result(instanceTy)),
     )
-    fileSingletonActions(obj) = global.set(globalIdx, ctorCall)
+    fileSingletonActions(obj) = Vector(global.set(globalIdx, allocateInstance(obj)), drop(init)).mergeAsBlock_!
   end registerSingletonInit
 
   /** Whether `defn` is a top-level function that may be predeclared.
@@ -1421,9 +1424,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     ctx.addFunc(compiled)
     ()
 
-  /** Allocates the registered instance layout, calls its initializer, and returns the new instance.
-    * Source classes and the intrinsic Unit object share this allocation convention. */
-  private def defineClassConstructor(sym: BaseTypeSymbol, params: LoweredParamList, loc: Opt[Loc])(using Raise): Unit =
+  /** Allocate an uninitialized instance with its runtime type information and default field values. */
+  private def allocateInstance(sym: BaseTypeSymbol)(using Raise): Expr =
     val typeref = ctx.getType_!(sym)
     val typeinfo = ctx.getTypeInfo_!(typeref)
     assert(typeinfo.objectTag.nonEmpty, s"Expected class $sym to have an object tag")
@@ -1434,6 +1436,12 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
             getClassTypeInfoGlobal(sym).get +: rest.map((_, field) => defaultStructFieldValue(field))
           case Nil => lastWords(s"Expected instance struct for $sym to include $$typeinfo header")
       case other => lastWords(s"Expected struct type for $sym, found ${other.toWat.mkString()}")
+    struct.`new`(typeref, instanceFields)
+
+  /** Allocates the registered instance layout, calls its initializer, and returns the new instance.
+    * Source classes and the intrinsic Unit object share this allocation convention. */
+  private def defineClassConstructor(sym: BaseTypeSymbol, params: LoweredParamList, loc: Opt[Loc])(using Raise): Unit =
+    val typeref = ctx.getType_!(sym)
     val (body, frame) = genFuncBody(params :: Nil, thisSym = N, resultType = N, loc = loc):
       val thisVar = bindCtorThis(sym)
       val initCall = call(
@@ -1443,7 +1451,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         returnTypes = Vector(Result(RefType(typeref, nullable = false))),
       )
       Vector(
-        local.set(thisVar, struct.`new`(typeref, instanceFields)),
+        local.set(thisVar, allocateInstance(sym)),
         drop(initCall),
         `return`(S(local.get(thisVar, RefType(typeref, nullable = false)))),
       )
@@ -1877,8 +1885,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       errExpr:
         Ls(msg"The global object is not supported in Wasm." -> r.toLoc)
     case Value.This(sym: InnerSymbol) =>
-      // In a singleton constructor, `this` is the new instance, not the backing global
-      // (which is still null until construction finishes).
+      // In an object initializer or method, `this` denotes its receiver. Only references
+      // outside that scope can use the singleton global.
       singletonInfoFor(sym).filter(_ => funcCtx.lookupLocal(sym).isEmpty) match
         case S(info) => singletonGlobalGet(info)
         case N =>
