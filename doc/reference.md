@@ -912,6 +912,11 @@ singleton. Each `new` runs the object's initializers on a fresh instance, and `e
 inherits its fields and methods. The pattern `x is Default` matches all instances of
 `Default`, including instances of subclasses.
 
+The object definition binds its name to the singleton after the parent initializer returns
+and before the object's own field initializers run. A method called by the parent can
+already use `this`, but the object's name does not yet refer to that receiver. Creating
+another instance or a subclass instance leaves the singleton binding unchanged.
+
 ```mlscript
 open object Default with
   open fun size: Int = 1

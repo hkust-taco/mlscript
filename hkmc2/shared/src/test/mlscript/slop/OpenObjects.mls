@@ -109,6 +109,17 @@ class Grandchild extends WithParent with
 [WithParent.size, new WithParent().size, new Grandchild().size, new Grandchild().p, new Grandchild().seen === WithParent]
 //│ = [4, 4, 5, 3, true]
 
+// A parent can call an override before the singleton is bound. The object's own fields see the binding.
+:expect 1
+class Observer with
+  open fun bound(): Bool = false
+  val seenByParent = bound()
+open object Observed extends Observer with
+  override fun bound() = this === Observed
+  val seenByChild = bound()
+if not Observed.seenByParent and Observed.seenByChild then 1 else 0
+//│ = 1
+
 open object First with
   open fun rank: Int = 1
 open object Second extends First with
