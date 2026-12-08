@@ -113,6 +113,8 @@ Long positional patterns containing `_, _, _, ...` are a code smell.
 Use named field patterns when matching a few fields of a case class or extractor,
 and preserve named patterns when refactoring the representation they match.
 
+When writing MLscript code, including diff tests, follow the style guide in `doc/mlscript-style-guide.md`.
+
 
 ## Comments and Documentation
 
