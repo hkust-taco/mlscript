@@ -267,3 +267,12 @@ let marked = Marked
 tagged.class * 10 + marked.class
 //│ Wasm result:
 //│ = 12
+
+// Reading the class as a value preserves its identity.
+:fixme
+:expect 1
+open object WithClassValue
+let stored = WithClassValue.class
+if stored === WithClassValue.class then 1 else 0
+//│ ═══[COMPILATION ERROR] WatBuilder::result for field selection without a resolved symbol is not implemented (field `class`). Use `_.[_]` for index-based accesses.
+//│ ═══[COMPILATION ERROR] WatBuilder::result for field selection without a resolved symbol is not implemented (field `class`). Use `_.[_]` for index-based accesses.
