@@ -460,6 +460,18 @@ Int64(-1)
 //│ = -1n
 
 
+// Inlining joins two branch results. Division observes the sign even though both zeros match the same patterns.
+:expect [Infinity, -Infinity]
+fun signedZero(b: Bool): Float64 = if b then Float64(0) else Float64(-0)
+[1 / signedZero(true).value, 1 / signedZero(false).value]
+//│ = [Infinity, -Infinity]
+
+:expect [true, true]
+fun bothZeros(x: Float64) = x is Float64(0) and x is Float64(-0)
+[bothZeros(Float64(0)), bothZeros(Float64(-0))]
+//│ = [true, true]
+
+
 // A literal of a fixed-size number type can denote the same value as a literal of another kind,
 // so the optimizer does not decide whether one matches the other by comparing them.
 

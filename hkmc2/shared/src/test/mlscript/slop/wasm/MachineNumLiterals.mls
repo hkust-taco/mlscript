@@ -95,6 +95,12 @@ wasm.f64.div(Float64(1), Float64(-0))
 //│ Wasm result:
 //│ = -Infinity
 
+// Constant propagation across branches must preserve the sign of a Float32 zero.
+fun signedZero(b: Bool): Float32 = if b then Float32(0) else Float32(-0)
+wasm.f32.div(Float32(1), signedZero(true))
+//│ Wasm result:
+//│ = Infinity
+
 wasm.ref.i31(Int32(-5))
 //│ Wasm result:
 //│ = -5

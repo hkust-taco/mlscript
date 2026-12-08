@@ -59,15 +59,11 @@ enum MachineNumType:
 
 /** A value of one of the [[MachineNumType]]s, as denoted by a [[Tree.MachineNumLit]].
   *
-  * A float keeps its sign when it is zero, so `Float64(-0)` is `-0.0`. Note that the structural equality of these
-  * values compares floats numerically, so it equates `-0.0` with `0.0`.
+  * Structural equality distinguishes the two signs of zero. Optimizers use it to substitute one value for another,
+  * and division can observe the sign. Literal patterns compare numerically (see [[Literal.sameValue]]).
   */
-enum MachineNum:
-  case Int31(value: Int)
-  case Int32(value: Int)
-  case Int64(value: Long)
-  case Float32(value: Float)
-  case Float64(value: Double)
+sealed trait MachineNum:
+  import MachineNum.*
   
   def tpe: MachineNumType = this match
     case _: Int31 => MachineNumType.Int31
@@ -88,6 +84,19 @@ enum MachineNum:
   def show: Str = s"${tpe.name}($numeral)"
 
 object MachineNum:
+  final case class Int31(value: Int) extends MachineNum
+  final case class Int32(value: Int) extends MachineNum
+  final case class Int64(value: Long) extends MachineNum
+  final case class Float32(value: Float) extends MachineNum:
+    override def equals(other: Any): Bool = other match
+      case that: Float32 => java.lang.Float.compare(value, that.value) == 0
+      case _ => false
+    override def hashCode: Int = java.lang.Float.hashCode(value)
+  final case class Float64(value: Double) extends MachineNum:
+    override def equals(other: Any): Bool = other match
+      case that: Float64 => java.lang.Double.compare(value, that.value) == 0
+      case _ => false
+    override def hashCode: Int = java.lang.Double.hashCode(value)
   
   private[syntax] val integerNumeral = "-?[0-9]+".r
   private[syntax] val decimalNumeral = "-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?".r

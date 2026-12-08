@@ -58,6 +58,9 @@ object Literal:
     * (see [[Literal.comparesStructurally]]).
     */
   def sameValue(l1: Literal, l2: Literal): Opt[Bool] = (l1, l2) match
+    // Numeric comparisons equate the two signs of zero, even though substitution must preserve the sign.
+    case (Tree.MachineNumLit(MachineNum.Float32(x)), Tree.MachineNumLit(MachineNum.Float32(y))) => S(x == y)
+    case (Tree.MachineNumLit(MachineNum.Float64(x)), Tree.MachineNumLit(MachineNum.Float64(y))) => S(x == y)
     case (Tree.MachineNumLit(n1), Tree.MachineNumLit(n2)) => Option.when(n1.tpe == n2.tpe)(n1 == n2)
     case _ => Option.when(l1.comparesStructurally && l2.comparesStructurally)(l1 == l2)
 

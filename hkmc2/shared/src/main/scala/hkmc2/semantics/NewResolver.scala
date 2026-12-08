@@ -3509,7 +3509,7 @@ class NewResolver:
           case Pattern.Wildcard() => ()
           case Pattern.Literal(literal) => shapeParts(value).value match
             case Marked(intro: IntroShape, _) => intro.trm match
-              case Lit(actual) if actual === literal => ()
+              case Lit(actual) if Literal.sameValue(actual, literal).contains(true) => ()
               case _ => receive(value)
             case _ => receive(value)
           case Pattern.Alias(inner, _) => exclude(value, inner)(receive)
