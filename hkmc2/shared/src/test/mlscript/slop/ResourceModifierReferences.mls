@@ -142,6 +142,46 @@ rsc g2
 (rsc g2)(1)(2)
 //│ = 1
 
+// * A reference inside a definition body is captured, possibly through several definitions, and expands the same way.
+// * The function values are applied in the body: returning one fails against the inferred result, as for `useRsc`.
+
+:sir
+fun p(x) = (rsc g)(x)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define p⁰ as fun p¹(x) {
+//│   let lambda;
+//│   @rsc
+//│   define lambda as fun lambda²(x1) { return g⁰(x1) };
+//│   return lambda²(x)
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+p(1)
+//│ = 1
+
+fun nest(x) =
+  fun inner(y) = (rsc g)(y)
+  inner(x)
+
+nest(1)
+//│ = 1
+
+:sir
+fun pm(x) = (rsc M.m)(x)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define pm⁰ as fun pm¹(x) {
+//│   let lambda;
+//│   @rsc
+//│   define lambda as fun lambda³(x1) { return M⁰.m⁰(x1) };
+//│   return lambda³(x)
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+pm(1)
+//│ = 1
+
 // * Selections of module members and of instance methods. The expansion calls the method on its receiver.
 
 // FIXME: `useRsc` above does not compile, so this call cannot run.
@@ -157,7 +197,7 @@ let e = E(1)
 :sir
 rsc e.get
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let lambda; @private @rsc define lambda as fun lambda²(x) { return e⁰.get⁰(x) }; return lambda²
+//│ let lambda; @private @rsc define lambda as fun lambda⁴(x) { return e⁰.get⁰(x) }; return lambda⁴
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -171,8 +211,8 @@ rsc mkE().get
 //│ let tmp, lambda;
 //│ set tmp = mkE⁰();
 //│ @private @rsc
-//│ define lambda as fun lambda³(x) { return tmp.get⁰(x) };
-//│ return lambda³
+//│ define lambda as fun lambda⁵(x) { return tmp.get⁰(x) };
+//│ return lambda⁵
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -189,7 +229,7 @@ open M2.{ * }
 :sir
 useRsc(rsc m2)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let lambda; @rsc define lambda as fun lambda⁴(x) { return M2⁰.m2⁰(x) }; return useRsc⁰(lambda⁴)
+//│ let lambda; @rsc define lambda as fun lambda⁶(x) { return M2⁰.m2⁰(x) }; return useRsc⁰(lambda⁶)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
@@ -241,8 +281,8 @@ rsc (x => gi(x))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda;
 //│ @private @rsc
-//│ define lambda as fun lambda⁵(x) { return gi⁰((x as! Int⁰)) };
-//│ return lambda⁵
+//│ define lambda as fun lambda⁷(x) { return gi⁰((x as! Int⁰)) };
+//│ return lambda⁷
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -251,8 +291,8 @@ rsc gi
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda;
 //│ @private @rsc
-//│ define lambda as fun lambda⁶(x) { return gi⁰((x as! Int⁰)) };
-//│ return lambda⁶
+//│ define lambda as fun lambda⁸(x) { return gi⁰((x as! Int⁰)) };
+//│ return lambda⁸
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -269,8 +309,8 @@ rsc opti
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda;
 //│ @private @rsc
-//│ define lambda as fun lambda⁷(x, ...args) { return opti⁰((x as! Int⁰), ...args) };
-//│ return lambda⁷
+//│ define lambda as fun lambda⁹(x, ...args) { return opti⁰((x as! Int⁰), ...args) };
+//│ return lambda⁹
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -279,8 +319,8 @@ rsc trail
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda;
 //│ @private @rsc
-//│ define lambda as fun lambda⁸(x, ...args) { return trail⁰((x as! Int⁰), ...args) };
-//│ return lambda⁸
+//│ define lambda as fun lambda¹⁰(x, ...args) { return trail⁰((x as! Int⁰), ...args) };
+//│ return lambda¹⁰
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -308,6 +348,15 @@ rsc h
 //│ ║  l.+1: 	rsc h
 //│ ╙──      	    ^
 //│ = fun h
+
+:e
+fun ph() = rsc h
+//│ ╔══[COMPILATION ERROR] This annotation has no effect.
+//│ ║  l.+1: 	fun ph() = rsc h
+//│ ║        	           ^^^
+//│ ╟── This annotation is not supported on reference terms.
+//│ ║  l.+1: 	fun ph() = rsc h
+//│ ╙──      	               ^
 
 :e
 rsc N.n

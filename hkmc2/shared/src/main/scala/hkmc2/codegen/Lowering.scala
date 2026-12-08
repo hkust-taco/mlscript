@@ -1219,7 +1219,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           st.Tup(PlainFld(st.Blk(td :: Nil, resolvedMemberRef(bms, dsym))) :: Nil)(Tree.DummyTup)
         )(Tree.DummyApp, N, FlowSymbol.app())
         extractAnnots(rewritten, acc)
-      case st.Annotated(annot, trm) => extractAnnots(trm.instantiated, annot :: acc)
+      // * The Elaborator annotates a captured reference outside its `Capture`. A capture has no runtime meaning, so
+      // * the annotations apply to the term it wraps, which is what `reportAnnotations` and `ref` need to inspect.
+      case st.Annotated(annot, trm) => extractAnnots(trm.withoutCaptures.instantiated, annot :: acc)
       case _ => (acc, t)
     
     val insted = t.instantiated
