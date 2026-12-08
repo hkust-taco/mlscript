@@ -981,13 +981,6 @@ extends Importer:
         N
     case _ => N
   
-  /** The numeral of the integer or decimal literal that `tree` writes, possibly negated, as in `-1.5`. */
-  def numericLiteralNumeral(tree: Tree): Opt[Str] = tree match
-    case IntLit(value) => S(value.toString)
-    case DecLit(value) => S(value.toString)
-    case PrefixOpApp(Ident("-"), lit @ (_: IntLit | _: DecLit)) => numericLiteralNumeral(lit).map("-" + _)
-    case _ => N
-  
   /** Recognizes the application of the class of a fixed-size number type to a single numeric literal, possibly
     * negated, as in `Int32(42)` or `Float64(-1.5)`. Such an application denotes a literal of the type, both as a
     * term and as a pattern, as the values of these types are not instances that the class could construct or
@@ -996,22 +989,23 @@ extends Importer:
     * The callee is recognized by looking its name up, without elaborating it: in a term, a reference to the class
     * would access its private constructor.
     *
-    * @return the type of the literal and its numeral, if `callee` names the class of a fixed-size number type
-    *         and `args` is a numeric literal.
+    * @return the value or a diagnostic for an invalid literal, or `N` for an ordinary application.
     */
-  def machineNumLiteralApp(callee: Tree, args: Ls[Tree]): Ctxl[Opt[(MachineNumType, Str)]] =
+  private def machineNumLiteralApp(callee: Tree, args: Ls[Tree]): Ctxl[Opt[Either[Message, MachineNum]]] =
     if !newResolution then N else (callee, args) match
       case (id: Ident, arg :: Nil) =>
-        for
-          tpe <- ctx.get(id.name).flatMap(_.symbol).flatMap(_.asCls).flatMap(ctx.builtins.machineNumType)
-          numeral <- numericLiteralNumeral(arg)
-        yield tpe -> numeral
+        def read(lit: IntLit | DecLit, negative: Bool): Opt[Either[Message, MachineNum]] =
+          ctx.get(id.name).flatMap(_.symbol).flatMap(_.asCls).flatMap(ctx.builtins.machineNumType)
+            .map(_.fromLiteral(lit, negative))
+        arg match
+          case lit @ (_: IntLit | _: DecLit) => read(lit, negative = false)
+          case PrefixOpApp(Ident("-"), lit @ (_: IntLit | _: DecLit)) => read(lit, negative = true)
+          case _ => N
       case _ => N
   
-  /** The literal of type `tpe` that `numeral` spells, located at `loc`,
-    * or `N` after reporting an error if `numeral` does not denote a value of the type (see [[MachineNumType.parse]]). */
-  def machineNumLit(tpe: MachineNumType, numeral: Str, loc: Opt[Loc]): Opt[syntax.Literal] =
-    tpe.parse(numeral) match
+  /** Locates a fixed-size number literal at its application, reporting any conversion error there. */
+  private def machineNumLit(number: Either[Message, MachineNum], loc: Opt[Loc]): Opt[syntax.Literal] =
+    number match
     case Right(num) => S(MachineNumLit(num).withLoc(loc))
     case Left(message) =>
       raise(ErrorReport(message -> loc :: Nil))
@@ -2161,8 +2155,8 @@ extends Importer:
         case Tup(args) => machineNumLiteralApp(lhs, args)
         case _ => N
       literal match
-      case S((tpe, numeral)) =>
-        machineNumLit(tpe, numeral, tree.toLoc).fold(Term.Error().withLocOf(tree))(Term.Lit(_))
+      case S(number) =>
+        machineNumLit(number, tree.toLoc).fold(Term.Error().withLocOf(tree))(Term.Lit(_))
       case N =>
         val sym = FlowSymbol.app()
         val lt = subterm(lhs, interp.applicationHead)
@@ -4263,8 +4257,8 @@ extends Importer:
       case App(ctor: Ctor, Tup(argTrees)) => // TODO: rm this weird `: Ctor` guard
         // A literal of a fixed-size number type, as in `Int32(42)`, matches the value it denotes.
         machineNumLiteralApp(ctor, argTrees) match
-        case S((tpe, numeral)) =>
-          machineNumLit(tpe, numeral, t.toLoc).fold(Pattern.Wildcard())(Literal(_))
+        case S(number) =>
+          machineNumLit(number, t.toLoc).fold(Pattern.Wildcard())(Literal(_))
         case N => constructor(term(ctor, Ptrn), S(argTrees.map(go(_))), t)
       // `[p1, p2, ...ps, pn] => term`: All patterns are in the `TyTup`.
       case (lhs: TyTup) `=>` rhs => arrow(lhs, rhs)

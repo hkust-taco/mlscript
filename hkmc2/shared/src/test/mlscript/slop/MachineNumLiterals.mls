@@ -158,6 +158,21 @@ Int64(1e3)
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
+// A decimal literal can have an integral value whose printed form contains no decimal point or exponent.
+:e
+Int32(1.2e1)
+//│ ╔══[COMPILATION ERROR] Invalid Int32 literal: expected an integer
+//│ ║  l.+1: 	Int32(1.2e1)
+//│ ╙──      	^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+fun decimalPattern(x: Int64) = x is Int64(-1e0)
+//│ ╔══[COMPILATION ERROR] Invalid Int64 literal: expected an integer
+//│ ║  l.+1: 	fun decimalPattern(x: Int64) = x is Int64(-1e0)
+//│ ╙──      	                                    ^^^^^^^^^^^
+
+
 // The classes of these types have private constructors, which only literals bypass.
 
 :e

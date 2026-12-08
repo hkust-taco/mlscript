@@ -93,7 +93,7 @@ enum Tree extends AutoLocated:
   case BoolLit(value: Bool)              extends Tree with Literal
   /** A literal of a fixed-size number type, written as an application of the type's class, as in `Int32(42)`.
     * The parser never produces this tree: the elaborator creates it for an application of the builtin class to
-    * a numeric literal, once the literal has been read as a numeral of the type (see [[MachineNumType.parse]]). */
+    * a numeric literal after checking its kind and range (see [[MachineNumType.fromLiteral]]). */
   case MachineNumLit(num: MachineNum)    extends Tree with Literal
   case Bra(k: BracketKind, inner: Tree)
   case Block(stmts: Ls[Tree])(using State) extends Tree with semantics.BlockImpl
