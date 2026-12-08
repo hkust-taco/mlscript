@@ -317,14 +317,22 @@ private fun unwrap(x) = if x is Int32(v) then v + 1 else 0
 unwrap(Int32(41))
 //│ = 42
 
-// Function values take arguments of unknown representation, so a `case` function cannot take unboxed values.
-:e
+// Function values take arguments of unknown representation, so a `case` function cannot take unboxed values,
+// and neither can a function value whose parameter is annotated with an unboxed type.
+:e // TODO: allow?
 fun unwrapCase(x: Int32) =
   let f = case Int32(v) then v + 1
   f(x)
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
 //│ ║  l.+3: 	  f(x)
 //│ ╙──      	    ^
+
+:e // TODO: allow?
+((x: Int32) => x.value)(Int32(5))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	((x: Int32) => x.value)(Int32(5))
+//│ ╙──      	                        ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // The literals can be matched as patterns, which compare the numbers rather than their converted `value`.
