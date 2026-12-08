@@ -3049,7 +3049,7 @@ class NewResolver:
     */
   private[semantics] def assignArrayElement(lhs: Term, rhs: Term)(using ResolutionContext): Unit =
     val receiver = lhs match
-      case NewSel(prefix, id, N) if id.name.toIntOption.exists(_ >= 0) => S(prefix)
+      case NewSel(prefix, id, N) if MemberKey.index(id.name).exists(_ >= 0) => S(prefix)
       // Dynamic writes also reach the elements that checked indexing reads.
       case DynSel(prefix, _, true, _) => S(prefix)
       case _ => N
@@ -4625,8 +4625,8 @@ class NewResolver:
       if rctx.canResolve(sel) || sel.resolvedMembers.contains(field.member) =>
         rctx.recordResolution(sel, sel.resolvedMembers.contains(field.member))(sel.resolvedMembers ::= field.member)
         publishTyped(sel, field, tpe.output, marks, instances)
-      case MemberLookup.Indexed(fields, marks) if rctx.canResolve(sel) || sel.tupleIndex == sel.id.name.toIntOption =>
-        val index = sel.id.name.toIntOption
+      case MemberLookup.Indexed(fields, marks) if rctx.canResolve(sel) || sel.tupleIndex == MemberKey.index(sel.id.name) =>
+        val index = MemberKey.index(sel.id.name)
         softAssert(index.exists(_ >= 0), "Tuple lookup must identify a nonnegative index")
         rctx.recordResolution(sel, sel.tupleIndex == index)(sel.tupleIndex = index)
         fields.foreach: field =>

@@ -311,7 +311,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
   def fieldSelect(s: Str): Document = escapeField(s, ".")
   def escapeField(s: Str, defaultPrefix: Str): Document =
     if JSBuilder.isValidFieldName(s) then doc"$defaultPrefix$s"
-    else s.toIntOption match
+    else MemberKey.index(s) match
       case S(index) => doc"[$index]"
       case N => doc"[${JSBuilder.makeStringLiteral(s)}]"
   
@@ -422,12 +422,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
         case _ => doc""
       val field = s.symbol.flatMap(selectPrivateField(_, s.toLoc))
       val name = symbolicSuffixBase(id.name).getOrElse(id.name)
-      val fieldDoc = field.getOrElse:
-        if isValidFieldName(name)
-        then doc".$name"
-        else name.toIntOption match
-          case S(index) => doc"[$index]"
-          case N => doc"[${makeStringLiteral(name)}]"
+      val fieldDoc = field.getOrElse(fieldSelect(name))
       val qualJS = resultQual(qual)
       val sel = doc"${qualJS}${fieldDoc}${dotClass}"
       if checkCurrentSelection then
