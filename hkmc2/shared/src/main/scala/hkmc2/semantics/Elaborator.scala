@@ -327,15 +327,17 @@ object Elaborator:
       private val machineNumTypes = MachineNumType.values.iterator.map(tpe => machineNumClass(tpe) -> tpe).toMap
       /** The fixed-size number type that `cls` declares, if any. */
       def machineNumType(cls: ClassSymbol): Opt[MachineNumType] = machineNumTypes.get(cls)
-      /** Returns the fixed-size number type when `field` denotes its `value` field.
-        * Reading this field converts the number to the declared `Int` or `Num` without loading a stored value. */
-      def machineNumValueField(field: TermSymbol): Opt[MachineNumType] = field.owner match
-        case S(cls: ClassSymbol) => machineNumType(cls) match
-          case tpe @ S(_) => cls.destructuredFields match
-            case S(`field` :: Nil) => tpe
-            case _ => N
-          case N => N
-        case _ => N
+      /** The `value` field of the class of each fixed-size number type, mapped to the type. The values of these
+        * types are not objects, so these fields store nothing: reading one converts the number to the `Int` or `Num`
+        * that the field declares. The fields are only known once the classes are elaborated, hence the laziness. */
+      private lazy val machineNumValueFields: Map[TermSymbol, MachineNumType] =
+        machineNumTypes.iterator.map: (cls, tpe) =>
+          cls.destructuredFields match
+            case S(field :: Nil) => field -> tpe
+            case fields => lastWords(s"The class of ${tpe.name} must declare a single `value` field, not $fields")
+        .toMap
+      /** The fixed-size number type whose `value` field `field` is, if any (see `machineNumValueFields`). */
+      def machineNumValueField(field: TermSymbol): Opt[MachineNumType] = machineNumValueFields.get(field)
       val Str = assumeBuiltinCls("Str")
       val BigInt = assumeBuiltinCls("BigInt")
       val Function = assumeBuiltinCls("Function")
