@@ -1645,7 +1645,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case whltrm: st.SynthWhile => ucs.Normalization(this)(whltrm)(k)
       
     case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => k(p))
-    case sup: st.Super => superReference(sup)(k)
+    case sup: st.Super => superReference(sup): callee =>
+      callee.targetSymbol.filter(_ => functionValueRsc(annots)).flatMap(rscExpandable) match
+      case S(td) => k(rscFunctionValue(callee, td, sup.toLoc))
+      case N => k(callee)
     case sel: NewSel => newSelection(sel): (prefix, name, target) =>
       if sel.tupleIndex.nonEmpty then subTerm_nonTail(prefix)(p => selectionPath(sel, p, name, target)(k))
       else setupRscSelection(sel, annots, prefix, name, target, sel.keyAccess, sel.toLoc)(k)
@@ -2158,7 +2161,14 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   )(k: Result => Block)(using LoweringCtx): Block =
     target.filter(_ => functionValueRsc(annots)).flatMap(rscExpandable) match
     case S(td) =>
-      setupNamedSelection(prefix, nme, target, keyAccess, loc)(callee => k(rscFunctionValue(callee, td, loc)))
+      def bind(qual: Path): Block =
+        namedSelection(qual, nme, target, keyAccess, loc, sanitize = false)(callee => k(rscFunctionValue(callee, td, loc)))
+      // The forwarding lambda may run after a variable or field in its receiver has been reassigned.
+      term(prefix):
+        case p: Path if p.isStable => bind(p)
+        case value =>
+          val saved = loweringCtx.registerTempSymbol(S(prefix), value.erasedType)
+          Assign(saved, value, bind(saved.asSimpleRef))
     case N =>
       annots.foreach:
         case annot @ Annot.Resource(_) =>
@@ -2291,8 +2301,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         case st.App(BuiltinRef(_), _) => raise(Annot.Resource.notPartial(receiver.toLoc, calleeKnown = true))
         // * Whether a call is a partial application is only known once its callee is lowered (see `lowerMultiCall`).
         case New(_, _, N) | Mut(New(_, _, N)) | st.Lam(_, _) | st.App(_, _) => ()
-        case memberRef: st.MemberRef
-        if memberRef.resolvedTargets.distinct.foldSingleton(_ => false)(rscExpandable(_).isDefined) => ()
+        case ref: (st.MemberRef | st.Super)
+        if ref.resolvedTargets.distinct.foldSingleton(_ => false)(rscExpandable(_).isDefined) => ()
         // * Only references: `ref` does not receive the annotations of a resolved selection.
         case st.Resolved(st.Ref(_: BlockMemberSymbol), defnSym) if rscExpandable(defnSym).isDefined => ()
         // * A selection's target is only known once it is lowered: `setupRscSelection` reports a modifier without effect.

@@ -197,7 +197,11 @@ let e = E(1)
 :sir
 rsc e.get
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let lambda; @private @rsc define lambda as fun lambda⁴(x) { return e⁰.get⁰(x) }; return lambda⁴
+//│ let tmp, lambda;
+//│ set tmp = e⁰;
+//│ @private @rsc
+//│ define lambda as fun lambda⁴(x) { return tmp.get⁰(x) };
+//│ return lambda⁴
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -376,3 +380,25 @@ fun wrap3(y) = rsc y
 //│ ╟── This annotation is not supported on reference terms.
 //│ ║  l.+1: 	fun wrap3(y) = rsc y
 //│ ╙──      	                   ^
+
+// The bound method keeps its original receiver when the field it came from changes.
+
+:expect 1
+class Holder(mut val current: E)
+fun readOriginal(holder: Holder) =
+  val read: rsc (Int) -> Int = rsc holder.current.get
+  set holder.current = E(2)
+  read(0)
+readOriginal(new mut Holder(E(1)))
+//│ = 1
+
+// A resource reference to a superclass method retains its dispatch target and receiver.
+
+:expect 7
+class ParentReader(val n: Int) with
+  open fun get(): Int = n
+class ChildReader(n: Int) extends ParentReader(n) with
+  override fun get(): Int = 0
+  fun parentGetter(): rsc (() -> Int) = rsc super.get
+ChildReader(7).parentGetter()()
+//│ = 7
