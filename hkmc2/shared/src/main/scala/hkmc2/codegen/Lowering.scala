@@ -828,6 +828,24 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case td: TermDefinition => (td.k is syntax.Fun) && td.physicalParams.isEmpty
       case _ => false
   
+  /** Rejects a runtime property lookup when a known target requires a fixed-size number conversion.
+    * A fixed-size number has no stored `value` property. Its field symbol tells the backend which conversion
+    * to emit, and falling back to a selection without a target would lose that information.
+    */
+  private def dynamicSelection(ref: NewSel | UnresolvedRef)(fallback: => Block): Block =
+    val conversion = ref.resolvedTargets.find:
+      case field: TermSymbol => ctx.builtins.machineNumValueField(field).isDefined
+      case _ => false
+    conversion match
+      case N => fallback
+      case S(field) => fail:
+        ErrorReport(
+          msg"Cannot select '${field.nme}' dynamically because it may require a fixed-size number conversion" -> ref.toLoc ::
+          (msg"This field converts a fixed-size number" -> field.toLoc) ::
+          ref.resolvedTargets.iterator.filterNot(_ is field).distinct.map(target =>
+            msg"Other candidate '${target.nme}' declared here" -> target.toLoc).toList,
+          source = Diagnostic.Source.Compilation)
+
   /** Consume wildcard lookup results, retaining the receiver selected by resolution. */
   private def openSelection(ref: UnresolvedRef)(k: (Term, Opt[BlockMemberSymbol], Opt[DefinitionSymbol[?]]) => Block)(using LoweringCtx): Block =
     // A dynamic candidate also covers known fields on the same receiver. Keep
@@ -836,7 +854,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     val candidates = ref.resolvedMembers.distinct.filterNot((prefix, _) => dynamic.contains(prefix))
       .map((prefix, member) => prefix -> S(member)) ::: dynamic.map(_ -> N)
     if erroneousRef(ref) then compError else candidates match
-      case (prefix, N) :: Nil => k(prefix, N, N)
+      case (prefix, N) :: Nil => dynamicSelection(ref)(k(prefix, N, N))
       // The name must identify one receiver. The members that it finds there under one name are then the
       // targets of a selection of that name on the receiver (see `newSelection`): the receiver can have a
       // record field or a copy of it, or the fields of several intersections of record types.
@@ -845,7 +863,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         val targets = ref.resolvedTargets.distinct
         Inheritance.commonMember(targets) match
           case S(target) => k(prefix, member, S(target))
-          case N if targets.nonEmpty && !strictResolution => k(prefix, member, N)
+          case N if targets.nonEmpty && !strictResolution => dynamicSelection(ref)(k(prefix, member, N))
           case N => fail:
             ErrorReport(msg"Wildcard-open reference '${ref.id.name}' requires one resolved definition" -> ref.toLoc ::
               targets.map(target => msg"target: ${target.describeKind}" -> target.toLoc),
@@ -869,7 +887,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     else if sel.tupleIndex.nonEmpty && sel.resolvedTargets.nonEmpty then fail:
       ErrorReport(msg"This selection has both tuple and nominal member targets" -> sel.toLoc :: Nil,
         source = Diagnostic.Source.Compilation)
-    else if sel.hasDynamicTarget || sel.tupleIndex.nonEmpty then k(prefix, memberIdent(id, N), N)
+    else if sel.hasDynamicTarget || sel.tupleIndex.nonEmpty then dynamicSelection(sel)(k(prefix, memberIdent(id, N), N))
     else Inheritance.commonMember(sel.resolvedTargets).fold(sel.resolvedTargets.distinct)(_ :: Nil) match
       case Nil => fail:
         ErrorReport(msg"This selection of member '${id.name}' has no resolved target" -> sel.toLoc :: Nil,
@@ -905,7 +923,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                 case _ => (label -> target.toLoc) :: Nil
             ,
             source = Diagnostic.Source.Compilation)
-        else k(prefix, memberIdent(id, N), N)
+        else dynamicSelection(sel)(k(prefix, memberIdent(id, N), N))
 
   /** Computed method names are evaluated where the class is defined, so the
     * annotation's ordinary resolved expression already has the right scope.

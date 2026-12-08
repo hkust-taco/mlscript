@@ -269,6 +269,10 @@ On the Wasm backend, `Int` values are 31-bit, so converting an `Int32` or `Int64
 and converting a `Float32` or `Float64` is not implemented yet.
 On the JavaScript backend, converting an `Int64` is inexact beyond 2^53.
 
+The compiler must know when a `value` selection requires this conversion. For example, if `Box` stores
+a field named `value`, then `x.value` is a compilation error for `x: Int31 | Box` or `x: Int31 | dyn`,
+even with lenient resolution. The same restriction applies to `value` accessed through a wildcard open.
+
 `undefined` denotes an unspecified value of any representation. It can be stored in or passed
 to any slot, but reading it back is undefined behavior: the JavaScript backend produces JS
 `undefined` (or `()` for a function returning it), while the Wasm backend may produce any value

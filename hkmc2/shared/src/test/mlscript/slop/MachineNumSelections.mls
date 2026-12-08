@@ -1,0 +1,89 @@
+:.
+
+// Lenient selection can use a common property name for unrelated fields.
+// A fixed-size number's `value` requires a conversion even when the name is the same.
+class Box(val value: Int)
+class Other(val value: Int)
+
+:e
+fun mixed(x: Int31 | Box) = x.value
+//│ ╔══[COMPILATION ERROR] Cannot select 'value' dynamically because it may require a fixed-size number conversion
+//│ ║  l.+1: 	fun mixed(x: Int31 | Box) = x.value
+//│ ║        	                            ^^^^^^^
+//│ ╟── This field converts a fixed-size number
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int31(val value: Int) extends Int { private constructor }  // `i31ref`
+//│ ║        	                        ^^^^^
+//│ ╟── Other candidate 'value' declared here
+//│ ║  in MachineNumSelections.mls:XX
+//│ ║  l.XX: 	class Box(val value: Int)
+//│ ╙──      	              ^^^^^
+
+:e
+fun mixedOpen(x: Box | Int31) =
+  open x.{ * }
+  value
+//│ ╔══[COMPILATION ERROR] Cannot select 'value' dynamically because it may require a fixed-size number conversion
+//│ ║  l.+3: 	  value
+//│ ║        	  ^^^^^
+//│ ╟── This field converts a fixed-size number
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int31(val value: Int) extends Int { private constructor }  // `i31ref`
+//│ ║        	                        ^^^^^
+//│ ╟── Other candidate 'value' declared here
+//│ ║  in MachineNumSelections.mls:XX
+//│ ║  l.XX: 	class Box(val value: Int)
+//│ ╙──      	              ^^^^^
+
+// A dynamic alternative also makes the selection lose its static target.
+:e
+fun mixedDynamic(x: Int31 | dyn) = x.value
+//│ ╔══[COMPILATION ERROR] Cannot select 'value' dynamically because it may require a fixed-size number conversion
+//│ ║  l.+1: 	fun mixedDynamic(x: Int31 | dyn) = x.value
+//│ ║        	                                   ^^^^^^^
+//│ ╟── This field converts a fixed-size number
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int31(val value: Int) extends Int { private constructor }  // `i31ref`
+//│ ╙──      	                        ^^^^^
+
+:e
+fun mixedDynamicOpen(x: dyn | Int31) =
+  open x.{ * }
+  value
+//│ ╔══[COMPILATION ERROR] Cannot select 'value' dynamically because it may require a fixed-size number conversion
+//│ ║  l.+3: 	  value
+//│ ║        	  ^^^^^
+//│ ╟── This field converts a fixed-size number
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int31(val value: Int) extends Int { private constructor }  // `i31ref`
+//│ ╙──      	                        ^^^^^
+
+:expect [5, 7, 9, 11]
+fun stored(x: Box | Other) = x.value
+fun dynamic(x: dyn) = x.value
+fun converted(x: Int31) =
+  open x.{ * }
+  value
+[stored(Box(5)), stored(Other(7)), dynamic(Box(9)), converted(Int31(11))]
+//│ = [5, 7, 9, 11]
+
+// Calls and assignments also need a valid property access.
+:e
+fun callMixed(x: Int31 | dyn) = x.value()
+//│ ╔══[COMPILATION ERROR] Cannot select 'value' dynamically because it may require a fixed-size number conversion
+//│ ║  l.+1: 	fun callMixed(x: Int31 | dyn) = x.value()
+//│ ║        	                                ^^^^^^^
+//│ ╟── This field converts a fixed-size number
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int31(val value: Int) extends Int { private constructor }  // `i31ref`
+//│ ╙──      	                        ^^^^^
+
+:e
+fun writeMixed(x: Int31 | dyn) = set x.value = 1
+//│ ╔══[COMPILATION ERROR] Cannot select 'value' dynamically because it may require a fixed-size number conversion
+//│ ║  l.+1: 	fun writeMixed(x: Int31 | dyn) = set x.value = 1
+//│ ║        	                                     ^^^^^^^
+//│ ╟── This field converts a fixed-size number
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int31(val value: Int) extends Int { private constructor }  // `i31ref`
+//│ ╙──      	                        ^^^^^
