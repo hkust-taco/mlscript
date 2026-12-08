@@ -32,6 +32,19 @@ object Custom extends SealedClasses.Default with
 [SealedClasses.Default.value(), new SealedClasses.Default().value(), Custom.value()]
 //│ = [5, 5, 6]
 
+// Using the imported class for unchecked construction must leave the defining unit's singleton intact.
+:fixme
+:expect true
+let original = SealedClasses.LocalOnly
+let foreignClass = SealedClasses.LocalOnly.class
+let copy = new! foreignClass
+original === SealedClasses.LocalOnly
+//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
+//│ = false
+//│ copy = LocalOnly
+//│ foreignClass = object LocalOnly
+//│ original = LocalOnly
+
 :e
 class InvalidObject extends SealedClasses.LocalOnly
 //│ ╔══[COMPILATION ERROR] Cannot extend sealed object 'LocalOnly' outside its compilation unit
