@@ -4646,6 +4646,9 @@ class NewResolver:
       // Later activations still transport field values through the compiled
       // selection, but cannot choose a different member for that old syntax.
       case _ => ()
+    def select(shape: TermShape)(using ResolutionContext): Unit =
+      log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
+      member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
     sel.cls match
       case N if sel.id.name == "class" =>
         classSelection(sel)(ref =>
@@ -4657,11 +4660,10 @@ class NewResolver:
             transportShape(specialized, ref.marks) match
               case value: TermShape => publishViewed(sel, value, ref.instances)
               case NoShape => ())
-        , shape => member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty))
+        // A receiver that does not denote a class can have an ordinary field named `class`.
+        // Interpret its declared type before looking up the field, as for other selections.
+        , shape => listenInstanceViews(shape)(select))
       case N =>
-        def select(shape: TermShape)(using ResolutionContext): Unit =
-          log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
-          member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
         // A selection passes on the probe of its receiver, as an application does (see
         // applyShape): in `paint(Red.lighter)`, the namespace of the root `Red` of the chain
         // is the one that `paint` requires of the result of the chain.
@@ -4849,10 +4851,11 @@ class NewResolver:
         // Mirror the lookups of `newSel`, which select the same members.
         case sel: NewSel =>
           def selected(info: MemberLookup)(using ResolutionContext): Unit = lookup(visible(info, reportInaccessible = true))
+          def select(shape: TermShape)(using ResolutionContext): Unit = selected(shape.getMember(sel.id.name))
           sel.cls match
             case N if sel.id.name == "class" =>
-              listenClass(sel.prefix, recordTargets = false)(_ => (), shape => selected(shape.getMember(sel.id.name)), _ => ())
-            case N => listenReceiver(sel.prefix)(shape => selected(shape.getMember(sel.id.name)))
+              listenClass(sel.prefix, recordTargets = false)(_ => (), shape => listenInstanceViews(shape)(select), _ => ())
+            case N => listenReceiver(sel.prefix)(select)
             case S(cls) =>
               classSelection(cls)(ref =>
                 val cd = ref.definition

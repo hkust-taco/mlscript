@@ -3,15 +3,22 @@
 
 // `class` can name an ordinary record field on a receiver with a structural interface.
 
-// FIXME: the selection of a field named `class` is taken for a class value, which crashes the resolver.
-:fixme
+:expect 3
 fun read(box: {class: Int}) = box.class
 read({class: 3})
-//│ /!!!\ Uncaught error: java.lang.Exception: Internal Error: Instance member lookup requires interpreting its type first
+//│ = 3
 
-:fixme
+:expect 4
 fun increment(box: {mut class: Int}) =
   set box.class = box.class + 1
   box.class
 increment({mut class: 3})
-//│ /!!!\ Uncaught error: java.lang.Exception: Internal Error: Instance member lookup requires interpreting its type first
+//│ = 4
+
+// Escaped selections on a dynamic receiver use the same field lookup.
+:expect 5
+fun update(box: dyn) =
+  set box.id"class" = box.id"cl\u0061ss" + 1
+  box.id"class"
+update({mut class: 4})
+//│ = 5
