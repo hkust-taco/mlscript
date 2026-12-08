@@ -3431,7 +3431,7 @@ class NewResolver:
           // competing candidates independently of this shape subscription.
           // The pattern already selected its class target above; this subscription
           // recovers capture marks without adding the operand's term target.
-          case _: ClassDef => listenClass(lhs, ClassUse.Inspect)(ref =>
+          case _: ClassDef => listenClass(lhs, recordTargets = false, objectAsClass = false)(ref =>
             if ref.definition eq cls then publish(ref.marks)
           , _ => (), _ => ())
           case _: ModuleOrObjectDef => publish(Nil)
@@ -4502,22 +4502,12 @@ class NewResolver:
                   msg"This ${witnessKind(namespace.witness)} selects '${module.nme}.${name}'." -> namespace.witness.toLoc,
               source = Diagnostic.Source.Compilation))
 
-  private enum ClassUse:
-    case Construct, Extend, Select, Inspect
-
-  /** Inspect an overload set only once its definitions have all been published. */
-  private def completedClass(shape: SymShape, use: ClassUse)(selected: ShapeListener[BaseTypeSymbol],
+  /** Inspect an overload set only once its definitions have all been published.
+    * A set without a class denotes the class of its object if `objectAsClass` holds. */
+  private def completedClass(shape: SymShape, objectAsClass: Bool)(selected: ShapeListener[BaseTypeSymbol],
       absent: () => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
     shape.sym.onComplete: () =>
-      // Only a declaration in a `new` or `extends` clause denotes the object's class.
-      // The singleton is an ordinary instance, so storing it does not produce a class value.
-      shape.sym.asCls.orElse[BaseTypeSymbol]:
-        use match
-          // Inheritance.validateParent checks the defining unit for sealed parents.
-          case ClassUse.Extend => shape.sym.asObj
-          case ClassUse.Construct => shape.sym.asObj.filter(_.defn.exists(Inheritance.isExtensible))
-          case ClassUse.Select | ClassUse.Inspect => N
-      match
+      shape.sym.asCls.orElse[BaseTypeSymbol](if objectAsClass then shape.sym.asObj else N) match
         case S(cls) => selected(cls)
         case N => absent()
 
@@ -4531,9 +4521,11 @@ class NewResolver:
   // Declaration references choose their class overload. Stored values instead
   // retain their runtime representation, whether a class or its constructor.
   // A namespace probe (see NamespaceProbe) is no class: it goes to `probe`, not `reject`.
-  private def listenClass(trm: Term, use: ClassUse)(selected: ShapeListener[ClassReference], reject: ValueListener,
-      probe: ProbeListener)(using ResolutionContext): Unit =
-    val recordTargets = use isnt ClassUse.Inspect
+  // The name of an object denotes the object, which is an ordinary instance and goes to `reject`.
+  // Only the class of a `new` expression or of an `extends` clause sets `objectAsClass`,
+  // which makes a reference to the declaration of an object denote the object's class.
+  private def listenClass(trm: Term, recordTargets: Bool, objectAsClass: Bool)(selected: ShapeListener[ClassReference],
+      reject: ValueListener, probe: ProbeListener)(using ResolutionContext): Unit =
     def select(ref: ClassReference)(using ResolutionContext): Unit =
       if recordTargets then recordValueTarget(trm.classHead, ref.definition.sym)
       selected(ref)
@@ -4556,7 +4548,7 @@ class NewResolver:
       // Local variables store the term interpretation of their initializer, even
       // when their flow still contains its unconverted overload-set shape.
       case _: SimpleRef => listenTerm(trm)(ShapeObserver(value, probe))
-      case application @ TyApp(base, args) => listenClass(base, use)(ref =>
+      case application @ TyApp(base, args) => listenClass(base, recordTargets, objectAsClass)(ref =>
         val count = if ref.supplied.nonEmpty then 0 else ref.definition.tparams.length
         if count != args.length && rctx.state.typeArgumentArityErrors.add((application, count)) then
           resolError(trm, msg"Class '${ref.definition.sym.nme}' expected ${count} type ${
@@ -4570,11 +4562,11 @@ class NewResolver:
           selected(ref.copy(instances = instances, supplied = S(supplied)))
       , reject, probe)
       case Capture(base, thru) =>
-        listenClass(base, use)(ref => selected(ref.copy(marks =
+        listenClass(base, recordTargets, objectAsClass)(ref => selected(ref.copy(marks =
           ref.marks ::: EntryMark(ResolutionBoundary(thru), N, NoMarks) :: Nil)), reject, probe)
       case _ => listen(trm, discardMarks = false):
         case sh: SymShape =>
-          completedClass(sh, use)(cls => select(ClassReference(cls,
+          completedClass(sh, objectAsClass)(cls => select(ClassReference(cls,
             ExitMark(ResolutionBoundary(cls), S(sh.resSym), NoMarks) :: sh.markss,
             sh match
               case contextual: ContextualSymShape => contextual.instances
@@ -4605,7 +4597,7 @@ class NewResolver:
     * The caller decides whether non-class values permit ordinary field selection.
     */
   private def classSelection(sel: NewSel)(selected: ShapeListener[ClassReference], reject: ValueListener)(using ResolutionContext): Unit =
-    listenClass(sel.prefix, ClassUse.Select)(ref =>
+    listenClass(sel.prefix, recordTargets = true, objectAsClass = false)(ref =>
       val cls = ref.definition.sym
       rctx.recordResolution(sel, sel.resolvedTargets.contains(cls))(sel.resolvedTargets ::= cls)
       selected(ref)
@@ -4768,16 +4760,24 @@ class NewResolver:
     // Class references resolve symbolically; variables must carry a class value.
     // Other expression forms require dynamic construction, even if they publish
     // no shapes (for example an unsupported reference in an extends clause).
-    case _: NewResolvable | _: SimpleRef => resolveNewClass(nw, if asParent then ClassUse.Extend else ClassUse.Construct)
+    case _: NewResolvable | _: SimpleRef => resolveNewClass(nw, asParent)
     case _ =>
       rctx.markError(nw)
       resolError(nw, msg"Invalid class expression: ${nw.cls.describe}" -> nw.cls.toLoc :: Nil)
   
-  private def resolveNewClass(nw: Term.New, use: ClassUse)(using ResolutionContext): Unit =
+  private def resolveNewClass(nw: Term.New, asParent: Bool)(using ResolutionContext): Unit =
     // listenClass preserves captures and supplies the same class-body exit as a
     // constructor value. In particular, a captured constructor already carries
     // that exit; adding a second one here would duplicate its instance boundary.
-    listenClass(nw.cls, use)(ref =>
+    listenClass(nw.cls, recordTargets = true, objectAsClass = true)(ref =>
+      // A subclass can extend any object: Inheritance.validateParent checks the compilation unit
+      // of the subclass. Direct construction requires the object to be open. The erroneous
+      // expression keeps the shape of an instance, so its uses report no further error.
+      ref.definition match
+        case obj: ModuleOrObjectDef if !asParent && !Inheritance.isExtensible(obj) && !rctx.hasError(nw) =>
+          rctx.markError(nw)
+          resolError(nw, msg"Object '${obj.sym.nme}' is not declared 'open', so it cannot be instantiated." -> obj.headerLoc :: Nil)
+        case _ => ()
       val cd = nw.rft.flatMap(_._1.defn).getOrElse(ref.definition)
       // Constructor arity is compiled from these shapes even when the runtime
       // operand is a variable with no resolved class symbol of its own.
@@ -4818,19 +4818,7 @@ class NewResolver:
     , shape =>
         if !rctx.hasError(nw) then
           rctx.markError(nw)
-          // Direct construction can name an object's class only if the object is open (see
-          // `completedClass`), which the declaration of a rejected object can thus state. A variable
-          // holds the object itself, whose declaration does not decide whether it is a class.
-          val closedObject = nw.cls.classHead match
-            case _: NewResolvable => shapeParts(shape).value match
-              case Marked(definition: DefnShape, _) => definition.defn match
-                case obj: ModuleOrObjectDef if (obj.kind is syntax.Obj) && !Inheritance.isExtensible(obj) => S(obj)
-                case _ => N
-              case _ => N
-            case _ => N
-          resolError(nw, shape.diagnostic(closedObject match
-            case S(obj) => msg"Object '${obj.sym.nme}' is not declared 'open', so it cannot be instantiated."
-            case N => msg"${shape.describe.capitalize} cannot be instantiated with keyword 'new'."))
+          resolError(nw, shape.diagnostic(msg"${shape.describe.capitalize} cannot be instantiated with keyword 'new'."))
     // As for applications (see applyShape), `new Some(1)` passes on the probe of `Some`.
     , probe => publishActivated(nw, probe))
   
@@ -4897,7 +4885,7 @@ class NewResolver:
           def select(shape: TermShape)(using ResolutionContext): Unit = selected(shape.getMember(sel.id.name))
           sel.cls match
             case N if sel.id.name == "class" =>
-              listenClass(sel.prefix, ClassUse.Inspect)(_ => (), shape => listenInstanceViews(shape)(select), _ => ())
+              listenClass(sel.prefix, recordTargets = false, objectAsClass = false)(_ => (), shape => listenInstanceViews(shape)(select), _ => ())
             case N => listenReceiver(sel.prefix)(select)
             case S(cls) =>
               classSelection(cls)(ref =>

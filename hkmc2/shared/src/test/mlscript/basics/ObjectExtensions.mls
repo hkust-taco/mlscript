@@ -71,6 +71,51 @@ new Foo
 //│ ╙──      	^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+// A `new` expression is no class operand, so none of these positions instantiates a sealed object.
+
+:e
+new Foo().class
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	new Foo().class
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── Instance of object 'Foo' does not contain member 'class'
+//│ ║  l.+1: 	new Foo().class
+//│ ╙──      	^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+new (new Foo)
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new (new Foo)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Invalid class expression: object instantiation
+//│ ║  l.+1: 	new (new Foo)
+//│ ╙──      	     ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+new Foo()::toString
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	new Foo()::toString
+//│ ║        	         ^^^^^^^^^^
+//│ ╟── Instance of object 'Foo' cannot be used as a projection class.
+//│ ║  l.+1: 	new Foo()::toString
+//│ ╙──      	^^^^^^^^^
+//│ = fun
+
+// A variable holds the object, whose declaration does not decide whether the variable is a class.
+:e
+let alias = Foo
+new alias
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+2: 	new alias
+//│ ║        	^^^^^^^^^
+//│ ╟── Object 'Foo' cannot be instantiated with keyword 'new'.
+//│ ║  l.XX: 	object Foo
+//│ ╙──      	^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ alias = Foo
+
 :re
 new! Foo
 //│ ═══[RUNTIME ERROR] TypeError: Foo1 is not a constructor
