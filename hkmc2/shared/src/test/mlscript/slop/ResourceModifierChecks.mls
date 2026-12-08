@@ -762,14 +762,15 @@ fun pg6[A](x: A) = x
 //│ define pg6⁰ as fun pg6¹(x: rsc? Unknown): rsc? Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: New resolution does not check resource modifiers in the type arguments of a call.
-:breakme
 :ge
 pg6[rsc Int32](1)
+//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
+//│ ║  l.+1: 	pg6[rsc Int32](1)
+//│ ╙──      	        ^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ return pg6¹(1)
+//│ throw "This code cannot be run as its compilation yielded an error."
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = 1
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 fun pg7(x: Wrap[rsc Int]) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -1052,4 +1053,12 @@ fun ad8(x: AD6) = x
 //│ ╙──      	                ^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define ad8⁰ as fun ad8¹(x: Unknown): rsc? Unknown { return x }; end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// FIXME: An intersection of Int32 with itself has the same primitive representation as Int32.
+:breakme
+:ge
+fun primitiveIntersection(x: rsc (Int32 & Int32)): Int32 = x
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define primitiveIntersection⁰ as fun primitiveIntersection¹(x: Int32): Int32 { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

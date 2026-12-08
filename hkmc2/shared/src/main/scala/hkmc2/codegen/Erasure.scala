@@ -424,6 +424,8 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         case td: TermDefinition => td.sign.foreach(checkType)
         case td: TypeDef => td.rhs.foreach(checkType)
         case term: Term if term.typeInterpretation.nonEmpty => checkType(term)
+        // A specialization in an expression also has written types for its arguments.
+        case TyApp(_, args) => args.foreach(checkType)
         case _ => ()
       parameters.foreach(_.sign.foreach(checkType))
 

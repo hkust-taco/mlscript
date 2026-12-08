@@ -667,3 +667,12 @@ takeC(M.R)
 //│ throw "This code cannot be run as its compilation yielded an error."
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// FIXME: A reference to an alias of () must reject the same resource modifier as () itself.
+:breakme
+:ge
+type UnitAlias = ()
+fun resourceUnit(x: rsc UnitAlias) = x
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define resourceUnit⁰ as fun resourceUnit¹(x: ()): () { return x }; end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
