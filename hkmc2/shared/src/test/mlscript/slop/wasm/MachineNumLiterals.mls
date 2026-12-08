@@ -6,7 +6,7 @@
 
 
 :wat
-Int32.42
+Int32(42)
 //│ Wat:
 //│ (module
 //│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
@@ -19,12 +19,12 @@ Int32.42
 //│ Wasm result:
 //│ = 42
 
-Int32.id"-2147483648"
+Int32(-2147483648)
 //│ Wasm result:
 //│ = -2147483648
 
 :wat
-Int64.9223372036854775807
+Int64(9223372036854775807)
 //│ Wat:
 //│ (module
 //│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
@@ -37,12 +37,12 @@ Int64.9223372036854775807
 //│ Wasm result:
 //│ = 9223372036854775807n
 
-Int64.id"-1"
+Int64(-1)
 //│ Wasm result:
 //│ = -1n
 
 :wat
-Float32.id"0.1"
+Float32(0.1)
 //│ Wat:
 //│ (module
 //│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
@@ -55,13 +55,13 @@ Float32.id"0.1"
 //│ Wasm result:
 //│ = 0.10000000149011612
 
-Float64.id"-1.5e3"
+Float64(-1.5e3)
 //│ Wasm result:
 //│ = -1500
 
 // `Int31` values are `i31ref`s.
 :wat
-Int31.id"-1073741824"
+Int31(-1073741824)
 //│ Wat:
 //│ (module
 //│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
@@ -78,81 +78,175 @@ Int31.id"-1073741824"
 
 // The literals are operands of the Wasm instructions of their type.
 
-wasm.i32.add(Int32.40, Int32.(2))
+wasm.i32.add(Int32(40), Int32(2))
 //│ Wasm result:
 //│ = 42
 
-wasm.i64.mul(Int64.(-6), Int64.7)
+wasm.i64.mul(Int64(-6), Int64(7))
 //│ Wasm result:
 //│ = -42n
 
-wasm.f32.add(Float32.id"0.5", Float32.id"0.25")
+wasm.f32.add(Float32(0.5), Float32(0.25))
 //│ Wasm result:
 //│ = 0.75
 
 // Zero keeps its sign.
-wasm.f64.div(Float64.1, Float64.id"-0")
+wasm.f64.div(Float64(1), Float64(-0))
 //│ Wasm result:
 //│ = -Infinity
 
-wasm.ref.i31(Int32.(-5))
+wasm.ref.i31(Int32(-5))
 //│ Wasm result:
 //│ = -5
 
-wasm.i31.get_s(Int31.(-7))
+wasm.i31.get_s(Int31(-7))
 //│ Wasm result:
 //│ = -7
 
 :ge
-wasm.i64.add(Int32.1, Int64.2)
+wasm.i64.add(Int32(1), Int64(2))
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Int64'
-//│ ║  l.+1: 	wasm.i64.add(Int32.1, Int64.2)
-//│ ╙──      	             ^^^^^^^
+//│ ║  l.+1: 	wasm.i64.add(Int32(1), Int64(2))
+//│ ╙──      	             ^^^^^^^^
 //│ Wasm result:
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-val n: Int64 = Int64.1
-wasm.i64.add(n, Int64.2)
+val n: Int64 = Int64(1)
+wasm.i64.add(n, Int64(2))
 //│ Wasm result:
 //│ = 3n
 
 // Singleton literal types have the representation of their number type.
-fun bit(x: Int32.0 | Int32.1): Int32 = x
-bit(Int32.1)
+fun bit(x: Int32(0) | Int32(1)): Int32 = x
+bit(Int32(1))
 //│ Wasm result:
 //│ = 1
 
 :e
 print(Int31)
-//│ ╔══[COMPILATION ERROR] Symbol 'Int31' is virtual (i.e., "compiler fiction"); cannot be used as a term
+//│ ╔══[COMPILATION ERROR] Cannot access the private constructor of class 'Int31' outside the class
 //│ ║  l.+1: 	print(Int31)
-//│ ╙──      	      ^^^^^
+//│ ║        	      ^^^^^
+//│ ╟── private constructor declared here
+//│ ║  in ../../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int31(val value: Int) extends Int { private constructor }  // `i31ref`
+//│ ╙──      	                                                  ^^^^^^^
 //│ Wasm result:
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // A slot of unknown representation cannot hold an unboxed value.
 :ge
-[Int32.1]
+[Int32(1)]
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
-//│ ║  l.+1: 	[Int32.1]
-//│ ╙──      	 ^^^^^^^
+//│ ║  l.+1: 	[Int32(1)]
+//│ ╙──      	 ^^^^^^^^
 //│ Wasm result:
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-:ge
-fun isAnswer(x: Int32) = if x is Int32.42 then 1 else 0
-isAnswer(Int32.42)
-//│ ╔══[COMPILATION ERROR] Pattern matching against Int32 literals is not implemented yet
-//│ ║  l.+1: 	fun isAnswer(x: Int32) = if x is Int32.42 then 1 else 0
-//│ ╙──      	                                 ^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Pattern matching against Int32 literals is not implemented yet
-//│ ║  l.+1: 	fun isAnswer(x: Int32) = if x is Int32.42 then 1 else 0
-//│ ╙──      	                                 ^^^^^^^^
+
+// Builtin operators take boxed operands. The operations of the unboxed types are the `wasm` instructions.
+
+:e
+Int32(1) + Int32(2)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	Int32(1) + Int32(2)
+//│ ╙──      	^^^^^^^^
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+- Int32(1)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	- Int32(1)
+//│ ╙──      	  ^^^^^^^^
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// The `value` field converts a number to an `Int`, whose values are `i31ref`s on Wasm.
+
+fun toInt(x: Int32) = x.value
+toInt(Int32(-1073741824)) + toInt(Int32(1073741823))
+//│ Wasm result:
+//│ = -1
+
+// The conversion traps when the number is outside the range of `Int`.
+:re
+fun toIntBig(x: Int32) = x.value
+toIntBig(Int32(1073741824))
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: unreachable
+
+fun toInt64(x: Int64) = x.value
+toInt64(Int64(-1073741824))
+//│ Wasm result:
+//│ = -1073741824
+
+:re
+fun toInt64Big(x: Int64) = x.value
+toInt64Big(Int64(4294967296))
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: unreachable
+
+fun toInt31(x: Int31) = x.value
+toInt31(Int31(-3))
+//│ Wasm result:
+//│ = -3
+
+:e
+fun toNum(x: Float64) = x.value
+//│ ╔══[COMPILATION ERROR] Converting a Float64 value to `Num` is not implemented yet
+//│ ║  l.+1: 	fun toNum(x: Float64) = x.value
+//│ ╙──      	                        ^^^^^^^
+
+// Field reads are pure, so the compiler removes a conversion whose result is unused, along with its trap.
+fun unused(x: Int32) =
+  let y = x.value
+  0
+unused(Int32(1073741824))
+//│ Wasm result:
+//│ = 0
+
+// Destructuring the values binds their converted `value`.
+fun destruct(x: Int32) = if x is Int32(v) then v + 1 else 0
+destruct(Int32(7))
+//│ Wasm result:
+//│ = 8
+
+
+// The literals can be matched as patterns, which compare the numbers.
+
+fun isAnswer(x: Int32) = if x is Int32(42) then 1 else 0
+isAnswer(Int32(42)) * 10 + isAnswer(Int32(0))
+//│ Wasm result:
+//│ = 10
+
+fun isBig(x: Int64) = if x is Int64(9223372036854775807) then 1 else 0
+isBig(Int64(9223372036854775807)) * 10 + isBig(Int64(-1))
+//│ Wasm result:
+//│ = 10
+
+fun isHalf(x: Float32) = if x is Float32(0.5) then 1 else 0
+isHalf(Float32(0.5)) * 10 + isHalf(Float32(0.25))
+//│ Wasm result:
+//│ = 10
+
+fun isZero(x: Float64) = if x is Float64(0) then 1 else 0
+isZero(Float64(-0)) * 10 + isZero(Float64(1))
+//│ Wasm result:
+//│ = 10
+
+// `Int31(5)` and `5` are the same `i31ref`.
+fun isFive(x: Int) = if x is Int31(5) then 1 else 0
+isFive(5) * 10 + isFive(6)
+//│ Wasm result:
+//│ = 10
+
 
 // Class patterns of the fixed-size number types.
 // `Int31` values are `i31ref`s, which pattern matching tests with `ref.test`.
 fun isInt31(x) = if x is Int31 then 1 else 0
-isInt31(Int31.3)
+isInt31(Int31(3))
 //│ Wasm result:
 //│ = 1
 
@@ -168,7 +262,7 @@ fun isInt32(x: Int32) = if x is Int32 then 1 else 0
 fun isInt64(x: Int64) = if x is Int64 then 1 else 0
 fun isFloat32(x: Float32) = if x is Float32 then 1 else 0
 fun isFloat64(x: Float64) = if x is Float64 then 1 else 0
-isInt32(Int32.1) + isInt64(Int64.1) + isFloat32(Float32.1) + isFloat64(Float64.1)
+isInt32(Int32(1)) + isInt64(Int64(1)) + isFloat32(Float32(1)) + isFloat64(Float64(1))
 //│ ╔══[WARNING] This pattern always matches, as its scrutinee has type 'Int32'
 //│ ║  l.+1: 	fun isInt32(x: Int32) = if x is Int32 then 1 else 0
 //│ ╙──      	                                ^^^^^
@@ -195,7 +289,7 @@ isInt32("a")
 
 :w
 fun isInt(x: Int32) = if x is Int then 1 else 0
-isInt(Int32.1)
+isInt(Int32(1))
 //│ ╔══[WARNING] This pattern never matches, as its scrutinee has type 'Int32', whose values only match patterns of that type
 //│ ║  l.+1: 	fun isInt(x: Int32) = if x is Int then 1 else 0
 //│ ╙──      	                              ^^^
@@ -204,7 +298,7 @@ isInt(Int32.1)
 
 :w
 fun is42(x: Int32) = if x is 42 then 1 else 0
-is42(Int32.42)
+is42(Int32(42))
 //│ ╔══[WARNING] This pattern never matches, as its scrutinee has type 'Int32', whose values only match patterns of that type
 //│ ║  l.+1: 	fun is42(x: Int32) = if x is 42 then 1 else 0
 //│ ╙──      	                             ^^
@@ -213,29 +307,11 @@ is42(Int32.42)
 
 :w
 fun isSingleton(x: Int32) = if x is [a] then 1 else 0
-isSingleton(Int32.1)
+isSingleton(Int32(1))
 //│ ╔══[WARNING] This pattern never matches, as its scrutinee has type 'Int32', whose values only match patterns of that type
 //│ ║  l.+1: 	fun isSingleton(x: Int32) = if x is [a] then 1 else 0
 //│ ╙──      	                                    ^^^
 //│ Wasm result:
 //│ = 0
-
-// Builtin operators take boxed operands. The operations of the unboxed types are the `wasm` instructions.
-
-:e
-Int32.1 + Int32.2
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
-//│ ║  l.+1: 	Int32.1 + Int32.2
-//│ ╙──      	^^^^^^^
-//│ Wasm result:
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-
-:e
-- Int32.1
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
-//│ ║  l.+1: 	- Int32.1
-//│ ╙──      	  ^^^^^^^
-//│ Wasm result:
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 

@@ -409,6 +409,10 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
       else doc"($params) => ${ braced(bodyDoc) }"
     case s @ SuperSelect(qual, base, key) =>
       doc"Reflect.get(${resultQual(base)}.prototype, ${result(key)}, ${result(qual)})"
+    // * JS represents the `Int64` values as `BigInt`s, and the values of the other fixed-size number types as numbers.
+    case MachineNumValueRead(tpe, qual) => tpe match
+      case syntax.MachineNumType.Int64 => doc"globalThis.Number(${result(qual)})"
+      case _ => result(qual)
     case s @ Select(qual, id) => 
       val checkCurrentSelection = checkSelections && s.sanitize
       val dotClass = s.symbol match

@@ -10,7 +10,7 @@ import document.*
 import document.Document
 import js.CodeBuilder
 import semantics.*, Elaborator.State
-import syntax.MachineNum
+import syntax.{MachineNum, MachineNumType}
 import syntax.Tree.{BoolLit, DecLit, IntLit, MachineNumLit, StrLit, UnitLit, Ident}
 import text.{Import as WasmImport, SlotSymbol as WasmSlotSymbol, Param as WasmParam}
 import Message.MessageContext
@@ -1554,6 +1554,40 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
   /** Validates an IntLit value fits signed 32-bit and delegates codegen to `onValid`.
     */
+  /** Converts the number that `qual` denotes, of the fixed-size number type `tpe`, to the `Int` or `Num` of the type's
+    * `value` field (see [[MachineNumValueRead]]). `Int` values are `i31ref`s, so the conversion traps when the number
+    * is outside their range.
+    */
+  private def machineNumValue(tpe: MachineNumType, qual: Path, loc: Opt[Loc])(using FunctionCtx, Raise): Expr =
+    // * A number fits in an `i31ref` when shifting out its bits beyond the low 31 ones, and shifting the sign bit
+    // * back in, leaves it unchanged.
+    def checkedI31(valueType: NumType, fits: (Expr, Expr) => Expr, low31: Expr => Expr): Expr =
+      val tmp = mkTempLocal("value", erasedType = S(ErasedType.machineNum(tpe)))
+      `if`(
+        condition = fits(local.tee(tmp, result(qual)), local.get(tmp, valueType)),
+        ifTrue = ref.i31(low31(local.get(tmp, valueType))),
+        ifFalse = S(unreachable),
+        resultTypes = Seq(Result(RefType.i31ref)),
+      )
+    tpe match
+    case MachineNumType.Int31 => result(qual)
+    case MachineNumType.Int32 =>
+      checkedI31(I32Type, (value, same) => i32.eq(i32.shr_s(i32.shl(value, i32.const(1)), i32.const(1)), same),
+        identity)
+    case MachineNumType.Int64 =>
+      checkedI31(I64Type, (value, same) => i64.eq(i64.shr_s(i64.shl(value, i64.const(33)), i64.const(33)), same),
+        i32.wrap_i64)
+    case MachineNumType.Float32 | MachineNumType.Float64 =>
+      errExpr(Ls(msg"Converting a ${tpe.name} value to `Num` is not implemented yet" -> loc))
+
+  /** Tests whether `scrut`, a value of the type of the literal `num`, is the number `num` denotes. */
+  private def machineNumEquals(scrut: Expr, num: MachineNum): FoldedInstr = num match
+    case MachineNum.Int31(value) => i32.eq(i31.get(ref.cast(scrut, RefType.i31ref), signed = true), i32.const(value))
+    case MachineNum.Int32(value) => i32.eq(scrut, i32.const(value))
+    case MachineNum.Int64(value) => i64.eq(scrut, i64.const(value))
+    case MachineNum.Float32(value) => f32.eq(scrut, f32.const(value))
+    case MachineNum.Float64(value) => f64.eq(scrut, f64.const(value))
+
   private def withValidIntLit(
       value: BigInt,
       loc: Opt[Loc],
@@ -2017,6 +2051,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                 funcType = baseTypeInfo.asFunctionType_!,
               )
       end match
+
+    case MachineNumValueRead(tpe, qual) => machineNumValue(tpe, qual, r.toLoc)
 
     case sel @ Select(qual, id) =>
       sel.symbol match
@@ -2650,9 +2686,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                         val scrutValue = i31.get(scrutAsI31, signed = true)
                         i32.eq(scrutValue, withValidIntLit(value, lit.toLoc)(i32.const))
                       case UnitLit(true) => ref.is_null(getScrutExpr)
-                      case MachineNumLit(num) =>
-                        break(errExpr(Ls(
-                          msg"Pattern matching against ${num.tpe.name} literals is not implemented yet" -> lit.toLoc)))
+                      case MachineNumLit(num) => machineNumEquals(getScrutExpr, num)
                       case _ =>
                         break(errExpr(Ls(msg"Pattern matching for unit literals not implemented yet" -> lit.toLoc)))
 

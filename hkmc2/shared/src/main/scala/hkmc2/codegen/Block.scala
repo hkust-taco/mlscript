@@ -1687,6 +1687,19 @@ case class Select(qual: Path, name: Tree.Ident)(val symbol: Opt[DefinitionSymbol
   def withLoc(loc: Opt[Loc]): Select = if loc == toLoc then this else copy()(symbol, loc)(sanitize)
   def extraInfo(using DebugPrinter): Str = symbol.map(s => s"sym=${s.showAsPlain}").mkString
 
+/** A read of the `value` field of the class of a fixed-size number type, as in `x.value` where `x` has type `Int32`.
+  *
+  * The values of these types are not objects, so this selection does not load a stored field: it converts the number
+  * to the `Int` or `Num` that the field declares (see [[sem.Elaborator.Ctx.builtins]]'s `machineNumValueField`).
+  * The backends implement the conversion; on Wasm, it traps when the number is outside the range of `Int`.
+  * Like other field reads, this read counts as pure (see `Path.isPure`), so the compiler can remove it when its
+  * result is unused, along with its trap.
+  */
+object MachineNumValueRead:
+  def unapply(res: Result)(using Ctx): Opt[(syntax.MachineNumType, Path)] = res match
+    case sel: Select => sel.symbol.flatMap(sem.Elaborator.ctx.builtins.machineNumValueField).map(_ -> sel.qual)
+    case _ => N
+
 /** Direct lookup on the lexical parent's prototype, with the original receiver as `this`.
   * `base` is the same stable parent operand used by the class definition: a direct class
   * reference or a previously evaluated value. No extends expression is re-evaluated at a

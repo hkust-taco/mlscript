@@ -27,7 +27,7 @@ class BlockSimplifier
   
   /** Whether comparing `lit` structurally with another literal decides if a value matches a literal pattern.
     * This is not the case for a literal of a fixed-size number type, which can denote the same value as a literal
-    * of another kind: `Int31.5 is 5` holds, as both literals denote the same `i31ref` in Wasm and the same number
+    * of another kind: `Int31(5) is 5` holds, as both literals denote the same `i31ref` in Wasm and the same number
     * in JS. */
   private def comparesStructurally(lit: Literal): Bool = lit match
     case _: syntax.Tree.MachineNumLit => false

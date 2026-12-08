@@ -327,6 +327,14 @@ object Elaborator:
       /** The fixed-size number type that `cls` declares, if any. */
       def machineNumType(cls: ClassSymbol): Opt[MachineNumType] =
         MachineNumType.values.find(machineNumClass(_) is cls)
+      /** The fixed-size number type whose `value` field `sym` is, if any. The values of these types are not objects,
+        * so this field stores nothing: reading it converts the number to the `Int` or `Num` that it declares. */
+      def machineNumValueField(sym: Symbol): Opt[MachineNumType] = sym match
+        case field: TermSymbol => field.owner match
+          case S(cls: ClassSymbol) =>
+            machineNumType(cls).filter(_ => cls.destructuredFields.exists(_.contains(field)))
+          case _ => N
+        case _ => N
       val Str = assumeBuiltinCls("Str")
       val BigInt = assumeBuiltinCls("BigInt")
       val Function = assumeBuiltinCls("Function")
@@ -979,20 +987,34 @@ extends Importer:
     case PrefixOpApp(Ident("-"), lit @ (_: IntLit | _: DecLit)) => numericLiteralNumeral(lit).map("-" + _)
     case _ => N
   
-  /** The fixed-size number type whose builtin class `prefix` refers to, if any.
-    * Selecting a numeral on such a prefix denotes a literal of the type, as in `Int32.42`. */
-  def machineNumPrefix(prefix: Term): Ctxl[Opt[MachineNumType]] = prefix.withoutCaptures match
-    case Term.MemberRef(bms) => bms.asCls.flatMap(ctx.builtins.machineNumType)
-    case _ => N
+  /** Recognizes the application of the class of a fixed-size number type to a single numeric literal, possibly
+    * negated, as in `Int32(42)` or `Float64(-1.5)`. Such an application denotes a literal of the type, both as a
+    * term and as a pattern, as the values of these types are not instances that the class could construct or
+    * destructure. The classes keep their constructors private, so that no other application of them is valid.
+    *
+    * The callee is recognized by looking its name up, without elaborating it: in a term, a reference to the class
+    * would access its private constructor.
+    *
+    * @return the type of the literal and its numeral, if `callee` names the class of a fixed-size number type
+    *         and `args` is a numeric literal.
+    */
+  def machineNumLiteralApp(callee: Tree, args: Ls[Tree]): Ctxl[Opt[(MachineNumType, Str)]] =
+    if !newResolution then N else (callee, args) match
+      case (id: Ident, arg :: Nil) =>
+        for
+          tpe <- ctx.get(id.name).flatMap(_.symbol).flatMap(_.asCls).flatMap(ctx.builtins.machineNumType)
+          numeral <- numericLiteralNumeral(arg)
+        yield tpe -> numeral
+      case _ => N
   
-  /** The literal of type `tpe` that `numeral` spells, as selected at `loc`,
-    * or an error if `numeral` does not denote a value of the type (see [[MachineNumType.parse]]). */
-  def machineNumLit(tpe: MachineNumType, numeral: Str, loc: Opt[Loc]): Term =
+  /** The literal of type `tpe` that `numeral` spells, located at `loc`,
+    * or `N` after reporting an error if `numeral` does not denote a value of the type (see [[MachineNumType.parse]]). */
+  def machineNumLit(tpe: MachineNumType, numeral: Str, loc: Opt[Loc]): Opt[syntax.Literal] =
     tpe.parse(numeral) match
-    case Right(num) => Term.Lit(MachineNumLit(num).withLoc(loc))
+    case Right(num) => S(MachineNumLit(num).withLoc(loc))
     case Left(message) =>
       raise(ErrorReport(message -> loc :: Nil))
-      Term.Error().withLoc(loc)
+      N
   
   def annot(tree: Tree): Ctxl[Opt[Annot]] = tree match
     case Keywrd(kw @ (
@@ -1802,13 +1824,6 @@ extends Importer:
       // Interpreting C as a receiver first would also select its companion.
       val preTrm = subterm(tree.prefix,
         if newResolution && tree.name.name == "class" then Clss(instantiated = false) else interp.selectionReceiver)
-      val machineNumType =
-        if newResolution && MachineNum.isLiteralName(tree.name.name) then machineNumPrefix(preTrm) else N
-      machineNumType match
-      case S(tpe) => machineNumLit(tpe, tree.name.name, tree.toLoc)
-      case N => elaborateMemberSelection(tree, preTrm)
-    
-    def elaborateMemberSelection(tree: Sel, preTrm: Term): Term =
       // Virtual modules have no runtime object. Recognize their literal members
       // before constructing a runtime selection, in either resolution mode.
       // Compare symbols so user-defined bindings named `source` or `unsafe` stay ordinary.
@@ -2141,10 +2156,17 @@ extends Importer:
         mkNonLabelSelectionApp(tree, sel, args)
     case prefix: PrefixOpApp => subterm(operatorApp(prefix), interp)
     case tree @ App(lhs, rhs) =>
-      val sym = FlowSymbol.app()
-      val lt = subterm(lhs, interp.applicationHead)
-      val rt = subterm(rhs)
-      app(lt, rt)(tree, N, sym)
+      val literal = rhs match
+        case Tup(args) => machineNumLiteralApp(lhs, args)
+        case _ => N
+      literal match
+      case S((tpe, numeral)) =>
+        machineNumLit(tpe, numeral, tree.toLoc).fold(Term.Error().withLocOf(tree))(Term.Lit(_))
+      case N =>
+        val sym = FlowSymbol.app()
+        val lt = subterm(lhs, interp.applicationHead)
+        val rt = subterm(rhs)
+        app(lt, rt)(tree, N, sym)
     case tree: OpApp => subterm(operatorApp(tree), interp)
     // Under new resolution, a leading-dot selection only consults the implicit namespace
     // that flow requires of its value, or that of its scrutinee's type in a pattern, as a
@@ -2439,22 +2461,14 @@ extends Importer:
         wildcardOpen(op).givenIn:
           subterm(body, interp)
     case DynAccess(obj, rhs, dynamic) =>
-      lazy val objTrm = subterm(obj)
-      // Like `Int32.42`, the selections `Int32."-1"` and `Int32.(-1)` denote literals of a fixed-size number type.
-      val numeral = if !newResolution then N else rhs match
-        case StrLit(name) if MachineNum.isLiteralName(name) => S(name)
-        case Bra(Round, fld) => numericLiteralNumeral(fld)
-        case _ => N
-      // The location of these selections excludes their prefix.
-      numeral.flatMap(numeral => machineNumPrefix(objTrm).map(machineNumLit(_, numeral, Loc(obj, tree)))).getOrElse:
-        rhs match
-        case Bra(bk @ (Round | Square), fld) => Term.DynSel(objTrm, subterm(fld), bk is Square, !dynamic)
-        case fld: Literal => Term.DynSel(objTrm, subterm(fld), false, false)
-        case id: Ident =>
-          Term.DynSel(objTrm, Term.Lit(StrLit(id.name)).withLocOf(id), false, false)
-        case _ =>
-          raise(ErrorReport(msg"Illegal dynamic field access selector (${rhs.describe})." -> tree.toLoc :: Nil))
-          error
+      rhs match
+      case Bra(bk @ (Round | Square), fld) => Term.DynSel(subterm(obj), subterm(fld), bk is Square, !dynamic)
+      case fld: Literal => Term.DynSel(subterm(obj), subterm(fld), false, false)
+      case id: Ident =>
+        Term.DynSel(subterm(obj), Term.Lit(StrLit(id.name)).withLocOf(id), false, false)
+      case _ =>
+        raise(ErrorReport(msg"Illegal dynamic field access selector (${rhs.describe})." -> tree.toLoc :: Nil))
+        error
     case Spread(kw, body) =>
       raise(ErrorReport(msg"Illegal position for '${kw.name}' spread operator." -> kw.toLoc :: Nil))
       error
@@ -4246,7 +4260,11 @@ extends Importer:
         Composition(op is Keyword.`|`, go(lhs), go(rhs))
       // Constructor patterns with pattern arguments and arguments.
       case App(ctor: Ctor, Tup(argTrees)) => // TODO: rm this weird `: Ctor` guard
-        constructor(term(ctor, Ptrn), S(argTrees.map(go(_))), t)
+        // A literal of a fixed-size number type, as in `Int32(42)`, matches the value it denotes.
+        machineNumLiteralApp(ctor, argTrees) match
+        case S((tpe, numeral)) =>
+          machineNumLit(tpe, numeral, t.toLoc).fold(Pattern.Wildcard())(Literal(_))
+        case N => constructor(term(ctor, Ptrn), S(argTrees.map(go(_))), t)
       // `[p1, p2, ...ps, pn] => term`: All patterns are in the `TyTup`.
       case (lhs: TyTup) `=>` rhs => arrow(lhs, rhs)
       // `pattern => term`: Note that `pattern` is wrapped in a `Tup`.

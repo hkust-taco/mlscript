@@ -336,21 +336,29 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
             S(lowerSplit(restSplit, cont)),
             End()
           )
+        /** Binds the arguments of a class pattern of `ctorSym` to the `fields` they destructure, then lowers `tail`. */
+        def bindArgs(ctorSym: ClassLikeSymbol, fields: Ls[TermSymbol], args: Ls[LocalVarSymbol -> Opt[Loc]]): Block =
+          (fields, args) match
+          case (_, Nil) => lowerSplit(tail, cont)
+          case (param :: ps, (arg, loc) :: rest) =>
+            // Positional patterns do not spell the field name. Locate the extraction at the sub-pattern.
+            Assign(arg, Select(sr, Tree.Ident(param.id.name))(S(param), loc)(false), bindArgs(ctorSym, ps, rest))
+          case (Nil, _ :: _) => lastWords(s"Missing positional field for pattern of ${ctorSym.nme}")
         decideByRepresentation(sr, pat) match
-        case S(matches) => lowerSplit(if matches then tail else restSplit, cont)
+        case S(true) => pat match
+          // A class pattern that always matches still binds the fields it destructures.
+          case FlatPattern.ClassLike(symbol = cls: ClassSymbol, arguments = S(args)) =>
+            for (arg, _) <- args do LoweringCtx.loweringCtx.collectScopedSym(arg)
+            bindArgs(cls, cls.destructuredFields.getOrElse(Nil), args)
+          case _ => lowerSplit(tail, cont)
+        case S(false) => lowerSplit(restSplit, cont)
         case N => pat match
           case FlatPattern.Lit(lit) => mkMatch(Case.Lit(lit) -> lowerSplit(tail, cont))
           case FlatPattern.ClassLike(ctor, symbol, argsOpt, _refined) =>
             for args <- argsOpt; (arg, _) <- args do LoweringCtx.loweringCtx.collectScopedSym(arg)
             /** Make a continuation that creates the match. */
             def k(ctorSym: ClassLikeSymbol, clsParams: Opt[Ls[TermSymbol]])(st: Path): Block =
-              def mkArgs(fields: Ls[TermSymbol], args: Ls[LocalVarSymbol -> Opt[Loc]]): Block = (fields, args) match
-                case (_, Nil) => lowerSplit(tail, cont)
-                case (param :: ps, (arg, loc) :: rest) =>
-                  // Positional patterns do not spell the field name. Locate the extraction at the sub-pattern.
-                  Assign(arg, Select(sr, Tree.Ident(param.id.name))(S(param), loc)(false), mkArgs(ps, rest))
-                case (Nil, _ :: _) => lastWords(s"Missing positional field for pattern of ${ctorSym.nme}")
-              mkMatch(Case.Cls(ctorSym, st) -> mkArgs(clsParams.getOrElse(Nil), argsOpt.getOrElse(Nil)))
+              mkMatch(Case.Cls(ctorSym, st) -> bindArgs(ctorSym, clsParams.getOrElse(Nil), argsOpt.getOrElse(Nil)))
             symbol match
               case cls: ClassSymbol if ctx.builtins.virtualClasses contains cls =>
                 // [invariant:0] Some classes (e.g., `Int`) from `Prelude` do
@@ -360,7 +368,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
                 // So we do not elaborate `ctor` when the `cls` is virtual
                 // and use it `Predef.unreachable` here,
                 // located at `ctor` for the diagnostics of backends that cannot test `cls`.
-                k(cls, N)(unreachableFn.withLoc(ctor.toLoc))
+                k(cls, cls.destructuredFields)(unreachableFn.withLoc(ctor.toLoc))
               case cls: ClassSymbol =>
                 subTerm_nonTail(ctor)(k(cls, cls.destructuredFields))
               case mod: ModuleOrObjectSymbol =>
@@ -439,7 +447,8 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
     * unboxed type matches no scrutinee of another type. Only the literal patterns of the scrutinee's own unboxed type
     * need to test the scrutinee's value at runtime.
     *
-    * As a match decided this way is redundant, this reports a warning located at the pattern.
+    * As a match decided this way is redundant, this reports a warning located at the pattern. A class pattern that
+    * always matches is not redundant when it destructures the scrutinee, which is then the purpose of the pattern.
     *
     * @return whether `pat` matches, or `N` if this must be tested at runtime.
     */
@@ -461,6 +470,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
     (patPrim, unboxed(scrutType)) match
     case (S(p), S(s)) if p == s => pat match
       case _: FlatPattern.Lit => N
+      case FlatPattern.ClassLike(arguments = S(_)) => S(true)
       case _ => decided(true, msg"This pattern always matches, as its scrutinee has type '${scrutType.describe}'")
     case (S(p), _) => decided(false, scrutType match
       case ErasedType.Nothing => msg"This pattern never matches, as its scrutinee has type 'Nothing'"
@@ -675,7 +685,7 @@ object Normalization:
   def areProvablyDisjoint(lhs: FlatPattern, rhs: FlatPattern)(using ctx: Elaborator.Ctx)(using State): Bool =
     import FlatPattern.*
     (lhs, rhs) match
-    // * A literal of a fixed-size number type can denote the same value as a literal of another kind, as `Int31.5`
+    // * A literal of a fixed-size number type can denote the same value as a literal of another kind, as `Int31(5)`
     // * and `5` do, since both are represented as the same `i31ref` in Wasm and as the same number in JS.
     case (Lit(Tree.MachineNumLit(_)), Lit(Tree.MachineNumLit(_))) => !(lhs === rhs)
     case (Lit(Tree.MachineNumLit(_)), Lit(_)) | (Lit(_), Lit(Tree.MachineNumLit(_))) => false
