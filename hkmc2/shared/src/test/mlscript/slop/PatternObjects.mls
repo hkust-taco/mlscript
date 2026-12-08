@@ -119,7 +119,7 @@ pattern Twice(pattern P) = [P, P]
 //│   method apply⁰ = fun apply¹(P, input) {
 //│     let output, patternArgument0$, unapplyResult, output1, bindings;
 //│     set patternArgument0$ = P;
-//│     set unapplyResult = Twice¹.unapply⁴(patternArgument0$, input);
+//│     set unapplyResult = Twice¹.unapply⁴((patternArgument0$ as! Unknown), input);
 //│     match unapplyResult
 //│       MatchSuccess⁰ =>
 //│         set output1 = unapplyResult.output⁰;
@@ -145,7 +145,7 @@ fun zeros(xs) = xs is Twice(Zero)
 //│ define zeros⁰ as fun zeros¹(xs) {
 //│   let patternArgument0$, unapplyResult, output, bindings;
 //│   set patternArgument0$ = Zero¹;
-//│   set unapplyResult = Twice¹.unapply⁴(patternArgument0$, xs);
+//│   set unapplyResult = Twice¹.unapply⁴((patternArgument0$ as! Unknown), xs);
 //│   match unapplyResult
 //│     MatchSuccess⁰ =>
 //│       set output = unapplyResult.output⁰;
@@ -195,7 +195,7 @@ fun bits(xs) = xs is Twice(0 | 1)
 //│     }
 //│   };
 //│   set patternArgument0$ = new $anon⁰();
-//│   set unapplyResult = Twice¹.unapply⁴(patternArgument0$, xs);
+//│   set unapplyResult = Twice¹.unapply⁴((patternArgument0$ as! Unknown), xs);
 //│   match unapplyResult
 //│     MatchSuccess⁰ =>
 //│       set output = unapplyResult.output⁰;
@@ -253,7 +253,7 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│   method unapply⁷ = fun unapply⁸(Q, input) {
 //│     let patternArgument0$, unapplyResult, output, bindings;
 //│     set patternArgument0$ = Q;
-//│     set unapplyResult = Twice¹.unapply⁴(patternArgument0$, input);
+//│     set unapplyResult = Twice¹.unapply⁴((patternArgument0$ as! Unknown), input);
 //│     match unapplyResult
 //│       MatchSuccess⁰ =>
 //│         set output = unapplyResult.output⁰;
@@ -268,7 +268,7 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│     match input
 //│       Str⁰ =>
 //│         set patternArgument0$ = Q;
-//│         set unapplyResult = Twice¹.unapplyStringPrefix³(patternArgument0$, input);
+//│         set unapplyResult = Twice¹.unapplyStringPrefix³((patternArgument0$ as! Unknown), input);
 //│         match unapplyResult
 //│           MatchSuccess⁰ =>
 //│             set outputPair = unapplyResult.output⁰;
@@ -287,7 +287,7 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│   method apply² = fun apply³(Q, input) {
 //│     let output, patternArgument0$, unapplyResult, output1, bindings;
 //│     set patternArgument0$ = Q;
-//│     set unapplyResult = Pair'¹.unapply⁸(patternArgument0$, input);
+//│     set unapplyResult = Pair'¹.unapply⁸((patternArgument0$ as! Unknown), input);
 //│     match unapplyResult
 //│       MatchSuccess⁰ =>
 //│         set output1 = unapplyResult.output⁰;
@@ -395,7 +395,7 @@ pattern Doubled(pattern R) = R ~ R
 //│   method apply⁴ = fun apply⁵(R, input) {
 //│     let output, patternArgument0$, unapplyResult, output1, bindings;
 //│     set patternArgument0$ = R;
-//│     set unapplyResult = Doubled¹.unapply¹⁰(patternArgument0$, input);
+//│     set unapplyResult = Doubled¹.unapply¹⁰((patternArgument0$ as! Unknown), input);
 //│     match unapplyResult
 //│       MatchSuccess⁰ =>
 //│         set output1 = unapplyResult.output⁰;
@@ -606,7 +606,7 @@ fun copied(x, y) = if
 //│       static [definitionMetadata] = ["class", "$anon"];
 //│     });
 //│     patternArgument0$ = globalThis.Object.freeze(new $anon24());
-//│     unapplyResult = runtime.safeCall(Nullable1.unapply(patternArgument0$, y));
+//│     unapplyResult = runtime.safeCall(Nullable1.unapply(patternArgument0$ /* as! Unknown */, y));
 //│     if (unapplyResult instanceof runtime.MatchSuccess.class) {
 //│       return "bit"
 //│     }
@@ -640,7 +640,7 @@ fun copied(x, y) = if
 //│     static [definitionMetadata] = ["class", "$anon"];
 //│   });
 //│   patternArgument0$ = globalThis.Object.freeze(new $anon25());
-//│   unapplyResult = runtime.safeCall(Nullable1.unapply(patternArgument0$, y));
+//│   unapplyResult = runtime.safeCall(Nullable1.unapply(patternArgument0$ /* as! Unknown */, y));
 //│   if (unapplyResult instanceof runtime.MatchSuccess.class) { return "bit" }
 //│   return "none";
 //│ };
@@ -675,10 +675,11 @@ fun ftcCopy(x, y, k) = if
 //│ = [-1, 11, -2, 12, -3]
 
 // Both a hand-written matcher and a generated matcher can inspect a resource input.
-:expect [true, true]
+:expect [true, true, false]
 fun matchResource(x: rsc Below) = [
   Anything.unapply(x) is Runtime.MatchSuccess
   Zero.unapply(x) is Runtime.MatchFailure
+  x is Twice(Zero)
 ]
 matchResource(new rsc Below(5))
-//│ = [true, true]
+//│ = [true, true, false]

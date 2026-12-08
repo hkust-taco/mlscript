@@ -338,13 +338,13 @@ unwrap(Int32(41))
 fun unwrapCase(x: Int32) =
   let f = case Int32(v) then v + 1
   f(x)
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
 //│ ║  l.+3: 	  f(x)
 //│ ╙──      	    ^
 
 :e // TODO: allow?
 ((x: Int32) => x.value)(Int32(5))
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
 //│ ║  l.+1: 	((x: Int32) => x.value)(Int32(5))
 //│ ╙──      	                        ^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

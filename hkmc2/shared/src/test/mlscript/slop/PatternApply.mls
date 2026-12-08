@@ -35,8 +35,9 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│       x = input /* as! Int */;
 //│       guardResult = x > 0;
 //│       if (guardResult === true) {
-//│         let inlinedVal;
-//│         inlinedVal = input * 10;
+//│         let x1, inlinedVal;
+//│         x1 = input /* as! Unknown */;
+//│         inlinedVal = x1 * 10;
 //│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(inlinedVal, null /* as! Unknown */))
 //│       }
 //│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */));

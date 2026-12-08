@@ -600,7 +600,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         if remainingArgs.isEmpty then
           raise(ErrorReport(msg"Too many parameter lists for parent class" -> loc :: Nil,
             source = Diagnostic.Source.Compilation))
-        lowerArgs(arg, Nil)(as => zipArgs(Nil, remainingArgs, as :: acc))
+        lowerArgs(arg, N)(as => zipArgs(Nil, remainingArgs, as :: acc))
       case (remainingParamss, Nil) =>
         if remainingParamss.nonEmpty then
           raise(ErrorReport(msg"Extending a partially applied class is not supported" -> loc :: Nil,
@@ -610,7 +610,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     // A class without parameter lists accepts one empty argument tuple, as with `new C()`.
     // Resolution checks the tuple's arity; lowering also accepts the implicit `extends C` form.
     case (Nil, Nil) => call(Nil)
-    case (Nil, arg :: Nil) => lowerArgs(arg, Nil)(as => call(as :: Nil))
+    case (Nil, arg :: Nil) => lowerArgs(arg, N)(as => call(as :: Nil))
     case _ => zipArgs(ctorParamLists.lists, args, Nil)
   
   /** Whether the resource modifiers in `annots` make a function value (a lambda or a partial application) a resource.
@@ -647,7 +647,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case (ps :: remainingParams, args :: remainingArgs) =>
         def next(as: Ls[Arg]): Block = zipArgs(remainingParams, remainingArgs, as :: acc, mayRaiseEffects)
         if isConstructor then lowerConstructorArgs(args, ps, isMlsFun)(next)
-        else lowerArgs(args, expectedParamTypes(ps, args))(next)
+        else lowerArgs(args, S(expectedParamTypes(ps, args)))(next)
       case (Nil, Nil) =>
         rejectNotPartial
         k(Call(fr, acc.reverse.ne_!)(CallMetadata(isMlsFun, mayRaiseEffects, callAnnots), rsc = false, loc))
@@ -671,7 +671,13 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   
   def lowerRemainingCalls(base: Path, args: Term, remainingArgss: Ls[Term], annotations: Ls[Annot], loc: Opt[Loc])
         (k: Result => Block)(using LoweringCtx): Block =
-    lowerArgs(args, Nil): as =>
+    // Generated methods such as pattern matchers publish a signature without a source parameter list.
+    // A local function created to hold a lambda has no owner. Its signature describes its body,
+    // while calls through the function value use the unknown-signature convention.
+    val expected = base.targetSymbol.collect:
+      case sym: TermSymbol if newResolution && sym.owner.nonEmpty && sym.defn.isEmpty => sym
+    .flatMap(_.sourceErasure.collect { case sig: ErasedFuncSignature => sig.paramLists.head })
+    lowerArgs(args, expected): as =>
       val call = Call(base, as ne_:: Nil)(CallMetadata(false, true, annotations), rsc = false, loc)
       remainingArgss match
       case Nil => k(call)
@@ -729,7 +735,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case Nil =>
         k(buildInstantiate(Nil))
       case args :: remainingArgss =>
-        lowerArgs(args, Nil): as =>
+        lowerArgs(args, N): as =>
           remainingArgss match
           case Nil =>
             k(buildInstantiate(as :: Nil))
@@ -755,7 +761,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         case (arg :: rest, _ :: params) => loop(rest, params, arg :: acc)
         case _ => k(acc.reverse ::: args)
       loop(args, ps.params, Nil)
-    lowerArgs(arg, expectedParamTypes(ps, arg)): args =>
+    lowerArgs(arg, S(expectedParamTypes(ps, arg))): args =>
       if !ps.params.exists(_.flags.opt) then k(args)
       else if args.forall(_.spread.isEmpty) then
         val padded = if isMls then OptionalParams.pad(ps.params, args).getOrElse(args)
@@ -772,7 +778,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           case Nil => k(acc.reverse)
         Assign(tuple, Tuple(false, args)(arg.toLoc), bind(ps.params.zipWithIndex, Nil))
   
-  def lowerArgs(arg: Term, expectedTypes: Ls[Opt[ErasedValueType]])(k: Ls[Arg] => Block)(using LoweringCtx): Block =
+  /** Coerces positional arguments to their parameter types. With new resolution, a call
+    * without a known signature requires a non-resource reference for each explicit argument.
+    */
+  def lowerArgs(arg: Term, expectedTypes: Opt[Ls[Opt[ErasedValueType]]])(k: Ls[Arg] => Block)(using LoweringCtx): Block =
     arg match
     case Tup(fs) =>
       if fs.exists(e => e match
@@ -782,7 +791,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         raise(ErrorReport(
           msg"Lazy spreads are not supported in call arguments" -> arg.toLoc :: Nil, S(arg),
           source = Diagnostic.Source.Compilation))
-      args(fs, expectedTypes)(as => k(as))
+      val fallback = Option.when(newResolution && expectedTypes.isEmpty)(ErasedType.Unknown(S(false)))
+      args(fs, expectedTypes.getOrElse(Nil), fallback)(k)
     case _ =>
       // Application arguments that are not tuples represent spreads, as in `f(...arg)`
       subTerm_nonTail(arg): ar =>
@@ -1092,8 +1102,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     def fresh(p: Param, isRest: Bool): Param =
       Param(
         p.flags,
-        // TODO(Derppening): `erasedType = N` for non-rest parameters matches the semantics of lambdas with untyped parameters.
-        // We can change this when erased signatures for lambdas (and function values in general) is implemented.
+        // The forwarding closure has no erased callable signature. Its body coerces
+        // each fixed argument to the representation required by the underlying callee.
         VarSymbol(p.sym.id, erasedType = if isRest then p.sym.erasedType else N, mut = false),
         N,
         p.modulefulness,
@@ -1334,12 +1344,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       term(asc.term, inStmtPos = inStmtPos): r =>
         r.ascribeTo(asc.erasedType.getOrElse(ErasedType.Unknown(N)), asc.toLoc).fold(compError)(k)
     case st.Tup(fs) =>
-      args(fs, Nil)(args => k(Tuple(mut = false, args)(trm.toLoc)))
+      args(fs, Nil, N)(args => k(Tuple(mut = false, args)(trm.toLoc)))
     case Mut(st.Tup(fs)) =>
-      args(fs, Nil)(args => k(Tuple(mut = true, args)(trm.toLoc)))
+      args(fs, Nil, N)(args => k(Tuple(mut = true, args)(trm.toLoc)))
     case st.CtxTup(fs) =>
       // * This case is currently triggered for code such as `f(using 42)`
-      args(fs, Nil)(args => k(Tuple(mut = false, args)(trm.toLoc)))
+      args(fs, Nil, N)(args => k(Tuple(mut = false, args)(trm.toLoc)))
     case t @ st.SimpleRef(sym) =>
       ref(t, annots, N, inStmtPos = inStmtPos)(k)
     case t @ st.SelfRef(sym) =>
@@ -2010,7 +2020,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     
     (mtds, publicFlds, privateFlds, ctor)
   
-  def args(elems: Ls[Elem], expectedTypes: Ls[Opt[ErasedValueType]])(k: Ls[Arg] => Block)(using LoweringCtx): Block =
+  def args(elems: Ls[Elem], expectedTypes: Ls[Opt[ErasedValueType]], fallback: Opt[ErasedValueType])(k: Ls[Arg] => Block)(using LoweringCtx): Block =
     val as = elems.map:
       case sem.Fld(sem.FldFlags.benign(), value, N) => R(N -> value)
       case sem.Fld(sem.FldFlags.benign(), idx, S(rhs)) => L(idx -> rhs)
@@ -2029,7 +2039,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     var asr: Ls[Arg] = Nil
     var fsr: Ls[RcdArg] = Nil
     // * `expected` tracks the erased types of the not-yet-consumed positional parameters.
-    // * A spread or named argument breaks positional alignment, so remaining arguments pass through uncast.
+    // A spread or named argument breaks positional alignment. The fallback also applies
+    // to explicit arguments after a spread when the call has no parameter signature.
     def rec(as: Ls[(Term -> Term) \/ (Opt[SpreadKind] -> st)], expected: Ls[Opt[ErasedValueType]]): Block = as match
       case Nil => End()
       case R((spd, a)) :: as =>
@@ -2039,7 +2050,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
               case N =>
                 val (expTy, expRest) = expected match
                   case e :: es => (e, es)
-                  case Nil => (N, Nil)
+                  case Nil => (fallback, Nil)
                 castPathTo(ar, expTy, a.toLoc): value =>
                   asr ::= Arg(N, value)
                   rec(as, expRest)
@@ -2101,7 +2112,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     *    without calling `k`.
     *  - Otherwise, `k` receives `r` unchanged.
     *
-    * An absent `expected` is an unannotated slot, which holds the top reference type rather than no type at all.
+    * An absent `expected` denotes a reference of unknown class and resource qualifier.
     * When the caller has no better location for the coercion (e.g., an implicit return), diagnostics point at
     * the coerced value itself.
     */
@@ -2119,8 +2130,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   /** Lowers an operand of a builtin operator, such as `+` or `!`.
     *
     * The backends implement these operators on values of any reference representation, so an operand flows into a
-    * slot of unknown representation, as an argument to an unannotated parameter does. An operand of an unboxed type,
-    * such as `Int32`, is therefore reported as a compile-time error.
+    * slot that accepts either resource qualifier. An unboxed operand such as `Int32` is a compile-time error.
     */
   private def builtinOperand(operand: st)(k: Path => Block)(using LoweringCtx): Block =
     subTerm_nonTail(operand)(castPathTo(_, N, operand.toLoc)(k))

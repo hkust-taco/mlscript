@@ -2293,6 +2293,11 @@ With new resolution, an unannotated slot accepts non-resources. A parameter can 
 `fun f(rsc x)` or `fun f(rsc? x)`. Both forms leave the class of `x` available for inference.
 When the type is written, `fun f(rsc x: Foo)` and `fun f(x: rsc Foo)` are equivalent.
 A generic parameter `x: A` also requires an explicit modifier to accept resources.
+When a call has no known parameter signature, its positional arguments must be non-resources.
+For example, a direct call can pass a resource to `fun read(rsc x)`. Calling a `dyn` value
+that refers to `read` cannot make use of that declaration. In `f(...xs, x)`, the compiler checks
+`x`. It does not check the individual elements supplied by `...xs` because their resource qualifiers
+are unavailable after erasure.
 
 A modifier is rejected inside an intersection, inside the parameters of a function type, and on a definition.
 ```mlscript

@@ -1053,61 +1053,28 @@ abstract class RscEffect with
 //│ @abstract define RscEffect⁰ as class RscEffect¹; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
+// The operation declares the value accepted by its continuation. Until the compiler
+// gives `k` that signature, the indirect-call check rejects a resource at `k(x)`.
+:fixme
 :effectHandlers
 :lift
 fun handled() =
   handle h = RscEffect with
     fun op(x: rsc C)(k) = k(x)
   h.op(new rsc C())
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'Unknown'
+//│ ║  l.+3: 	    fun op(x: rsc C)(k) = k(x)
+//│ ╙──      	                            ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let handleBlock$, Handler$h$op, Handler$h$, handleBlock$$, Handler$h$op$;
+//│ let handleBlock$, Handler$h$, handleBlock$$;
 //│ do runtime⁰.resetEffects﹖();
-//│ @inline
-//│ define Handler$h$op$ as fun Handler$h$op$⁰(x: rsc C²)(k: Unknown): ? {
-//│   return Handler$h$op⁰(x, k)
-//│ };
-//│ define Handler$h$op as fun Handler$h$op⁰(x: rsc C², k: Unknown): ? {
-//│   let pc: Int⁰;
-//│   match runtime⁰.resumePc﹖
-//│     -1 =>
-//│       set pc = 0;
-//│       end
-//│     else
-//│       let saveOffset: Int⁰;
-//│       set pc = (runtime⁰.resumePc﹖ as! Int⁰);
-//│       set runtime⁰.resumePc﹖ = -1;
-//│       end
-//│   loop main:
-//│     match pc
-//│       0 =>
-//│         block brk0:
-//│           set runtime⁰.resumeValue﹖ = k(x);
-//│           match runtime⁰.curEffect﹖
-//│             null =>
-//│               break brk0
-//│             else
-//│               do runtime⁰.unwind﹖(Handler$h$op⁰, 1, "ResourceTypes.mls:1060:27", null, null, 1, 2, x, k, 0);
-//│               return undefined
-//│           end
-//│         set pc = 1;
-//│         end
-//│     match pc
-//│       1 =>
-//│         return (runtime⁰.resumeValue﹖ as! Unknown)
-//│       else
-//│         end
-//│     end
-//│   end
-//│ };
 //│ @inline
 //│ define handleBlock$$ as fun handleBlock$$⁰(h: ?)(): ? {
 //│   return handleBlock$⁰(h)
 //│ };
 //│ define Handler$h$ as class Handler$h$⁰ extends RscEffect¹ {
 //│   method op⁰ = fun op¹(x: rsc C²): ? {
-//│     let suspendRes: ?, Handler$h$op$here: Function⁰;
-//│     set Handler$h$op$here = Handler$h$op$⁰(x);
-//│     return runtime⁰.mkEffect﹖(Handler$h$⁰.this, Handler$h$op$here)
+//│     throw "This code cannot be run as its compilation yielded an error."
 //│   }
 //│ };
 //│ define handleBlock$ as fun handleBlock$⁰(h: ?): ? {
@@ -1153,6 +1120,93 @@ fun handled() =
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// A handler that finishes the computation receives its declared resource argument.
+:effectHandlers
+:lift
+:expect true
+fun handlesResource() =
+  handle h = RscEffect with
+    fun op(x: rsc C)(k) = x is C
+  h.op(new rsc C())
+handlesResource()
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let handleBlock$, Handler$h$op, Handler$h$, handleBlock$$, Handler$h$op$, tmp: Unknown;
+//│ do runtime⁰.resetEffects﹖();
+//│ @inline
+//│ define Handler$h$op$ as fun Handler$h$op$⁰(x: rsc C²)(k: Unknown): ? {
+//│   return Handler$h$op⁰(x, k)
+//│ };
+//│ define Handler$h$op as fun Handler$h$op⁰(x: rsc C², k: Unknown): ? {
+//│   match x
+//│     C² =>
+//│       return true
+//│     else
+//│       return false
+//│   end
+//│ };
+//│ @inline
+//│ define handleBlock$$ as fun handleBlock$$¹(h: ?)(): ? {
+//│   return handleBlock$¹(h)
+//│ };
+//│ define Handler$h$ as class Handler$h$¹ extends RscEffect¹ {
+//│   method op³ = fun op⁴(x: rsc C²): ? {
+//│     let suspendRes: ?, Handler$h$op$here: Function⁰;
+//│     set Handler$h$op$here = Handler$h$op$⁰(x);
+//│     return runtime⁰.mkEffect﹖(Handler$h$¹.this, Handler$h$op$here)
+//│   }
+//│ };
+//│ define handleBlock$ as fun handleBlock$¹(h: ?): ? {
+//│   let tmp1: rsc C²;
+//│   set tmp1 = new rsc C²();
+//│   return h.op²(tmp1)
+//│ };
+//│ define handlesResource⁰ as fun handlesResource¹(): Unknown {
+//│   let h: ?, tmp1: ?, handleBlock$$here: Function⁰, pc: Int⁰;
+//│   match runtime⁰.resumePc﹖
+//│     -1 =>
+//│       set pc = 0;
+//│       end
+//│     else
+//│       let saveOffset: Int⁰;
+//│       set pc = (runtime⁰.resumePc﹖ as! Int⁰);
+//│       set runtime⁰.resumePc﹖ = -1;
+//│       end
+//│   loop main:
+//│     match pc
+//│       0 =>
+//│         block brk0:
+//│           set h = new mut Handler$h$¹();
+//│           set handleBlock$$here = handleBlock$$¹(h);
+//│           set runtime⁰.resumeValue﹖ = runtime⁰.enterHandleBlock﹖(h, handleBlock$$here);
+//│           match runtime⁰.curEffect﹖
+//│             null =>
+//│               break brk0
+//│             else
+//│               do runtime⁰.unwind﹖(handlesResource¹, 1, null, null, null, 1, 0, 0);
+//│               return undefined
+//│           end
+//│         set pc = 1;
+//│         end
+//│     match pc
+//│       1 =>
+//│         set tmp1 = runtime⁰.resumeValue﹖;
+//│         return (tmp1 as! Unknown)
+//│       else
+//│         end
+//│     end
+//│   end
+//│ };
+//│ set tmp = handlesResource¹();
+//│ match runtime⁰.curEffect﹖
+//│   null =>
+//│     return tmp
+//│   else
+//│     set tmp = (runtime⁰.topLevelEffect﹖(false) as! Unknown);
+//│     return tmp
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = true
 
 :effectHandlers
 :lift

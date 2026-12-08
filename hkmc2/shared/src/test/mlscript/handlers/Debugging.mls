@@ -65,7 +65,7 @@ fun f() =
 //│       scrut = runtime.resumeValue /* as! Bool */;
 //│       if (scrut === true) {
 //│         let inlinedVal1;
-//│         inlinedVal1 = runtime.safeCall(Runtime.mkEffect(Runtime.FatalEffect, null)) /* as! Unknown */;
+//│         inlinedVal1 = runtime.safeCall(Runtime.mkEffect(Runtime.FatalEffect /* as! Unknown */, null /* as! Unknown */)) /* as! Unknown */;
 //│         runtime.resumeValue = inlinedVal1;
 //│         if (runtime.curEffect === null) {
 //│           pc = 2;

@@ -284,3 +284,63 @@ fun splitTypedConflict(x: rsc Cell) = 0
 //│ throw "This code cannot be run as its compilation yielded an error."
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A first-class call has no resource parameter contract, even when the value came from a named function.
+:expect 7
+fun inspectDirect(rsc x: Cell): Int = x.value
+inspectDirect(new rsc Cell(7))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: rsc Cell⁰;
+//│ define inspectDirect⁰ as fun inspectDirect¹(x: rsc Cell⁰): Int⁰ {
+//│   return x.value⁰
+//│ };
+//│ set tmp = new rsc Cell⁰(7);
+//│ return inspectDirect¹(tmp)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 7
+
+:ge
+fun passIndirect(f: dyn, rsc x: Cell): Int = f(x)
+passIndirect(inspectDirect, new rsc Cell(7))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Cell' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	fun passIndirect(f: dyn, rsc x: Cell): Int = f(x)
+//│ ╙──      	                                               ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: rsc Cell⁰;
+//│ define passIndirect⁰ as fun passIndirect¹(f: Unknown, x: rsc Cell⁰): Int⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ set tmp = new rsc Cell⁰(7);
+//│ return passIndirect¹(inspectDirect¹, tmp)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A preceding spread does not hide a later explicit resource argument.
+:ge
+fun passAfterSpread(f: dyn, xs: Array, rsc x: Cell): Int = f(...xs, x)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Cell' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	fun passAfterSpread(f: dyn, xs: Array, rsc x: Cell): Int = f(...xs, x)
+//│ ╙──      	                                                                    ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define passAfterSpread⁰ as fun passAfterSpread¹(f: Unknown, xs: Array⁰, x: rsc Cell⁰): Int⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// A possibly-resource argument is narrowed at an indirect call.
+:expect 8
+fun narrowIndirect(f: dyn, rsc? x: Cell): Int = f(x)
+narrowIndirect((x: Cell) => x.value, new Cell(8))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let lambda, tmp: Cell⁰;
+//│ define narrowIndirect⁰ as fun narrowIndirect¹(f: Unknown, x: rsc? Cell⁰): Int⁰ {
+//│   return (f((x as! Unknown)) as! Int⁰)
+//│ };
+//│ define lambda as fun lambda²(x: Cell⁰): Int⁰ {
+//│   return x.value⁰
+//│ };
+//│ set tmp = new Cell⁰(8);
+//│ return narrowIndirect¹(lambda², tmp)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 8
