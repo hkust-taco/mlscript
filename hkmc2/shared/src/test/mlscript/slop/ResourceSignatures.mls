@@ -1,0 +1,346 @@
+:.
+
+:global
+:sir
+:siret
+
+// Resource modifiers affect erasure while preserving the nominal interface used by resolution.
+class Cell(val value: Int)
+type ResourceCell = rsc Cell
+type MixedCell = ResourceCell | Cell
+fun read(cell: rsc Cell): Int = cell.value
+fun maybeRead(cell: rsc? Cell): Int = cell.value
+fun throughAlias(cell: ResourceCell): Int = read(cell)
+fun throughUnion(cell: rsc? MixedCell): Int = maybeRead(cell)
+fun allocate(): ResourceCell = new rsc Cell(7)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define read⁰ as fun read¹(cell: rsc Cell⁰): Int⁰ {
+//│   return cell.value⁰
+//│ };
+//│ define maybeRead⁰ as fun maybeRead¹(cell: rsc? Cell⁰): Int⁰ {
+//│   return cell.value⁰
+//│ };
+//│ define throughAlias⁰ as fun throughAlias¹(cell: rsc Cell⁰): Int⁰ {
+//│   return read¹(cell)
+//│ };
+//│ define throughUnion⁰ as fun throughUnion¹(cell: rsc? Cell⁰): Int⁰ {
+//│   return maybeRead¹(cell)
+//│ };
+//│ define allocate⁰ as fun allocate¹(): rsc Cell⁰ {
+//│   return new rsc Cell⁰(7)
+//│ };
+//│ define Cell¹ as class Cell⁰ {
+//│   val value¹: Int⁰;
+//│   constructor Cell²(value: Int⁰) { define value¹ as val value⁰: Int⁰ = value; end }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// An outer resource modifier overrides the non-resource branch of an alias.
+fun allResources(cell: rsc MixedCell): Int = read(cell)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define allResources⁰ as fun allResources¹(cell: rsc Cell⁰): Int⁰ { return read¹(cell) }; end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:ge
+fun rejectResource(cell: rsc Cell): Cell = cell
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Cell' at an unrelated type 'Cell'
+//│ ║  l.+1: 	fun rejectResource(cell: rsc Cell): Cell = cell
+//│ ╙──      	                                           ^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define rejectResource⁰ as fun rejectResource¹(cell: rsc Cell⁰): Cell⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// A shared standalone signature must use the implementation's lexical boundary.
+:js
+fun first: Int -> Int -> Int
+fun first(x)(y) = x + y
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define first⁰ as fun first¹(x: Int⁰)(y: Int⁰): Int⁰ { return +⁰(x, y) }; end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:js
+:expect 7
+first(3)(4)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ return first¹(3)(4)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 7
+
+// Modifiers on a returned function value are kept after consuming the definition's arrows.
+fun makeResource: Int -> rsc (Int -> Int)
+fun makeResource(x) = rsc (y => x + y)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define makeResource⁰ as fun makeResource¹(x: Int⁰): rsc Function⁰ {
+//│   let lambda;
+//│   @private @rsc
+//│   define lambda as fun lambda⁰(y: Int⁰): Int⁰ { return +⁰(x, y) };
+//│   return lambda⁰
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:ge
+fun badSignature: rsc (Int -> Int)
+fun badSignature(x) = x
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Function' at an unrelated type 'rsc Function'
+//│ ║  l.+2: 	fun badSignature(x) = x
+//│ ╙──      	                ^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define badSignature⁰ as fun badSignature¹(): rsc Function⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// Invalid resource modifiers are diagnosed on the written types.
+:ge
+fun primitive(value: rsc Int32): Int32 = value
+//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
+//│ ║  l.+1: 	fun primitive(value: rsc Int32): Int32 = value
+//│ ╙──      	                         ^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:w
+fun maybePrimitive(value: rsc? Int32): Int32 = value
+//│ ╔══[WARNING] Primitive type 'Int32' is never a resource, so 'rsc?' has no effect.
+//│ ║  l.+1: 	fun maybePrimitive(value: rsc? Int32): Int32 = value
+//│ ╙──      	                               ^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define maybePrimitive⁰ as fun maybePrimitive¹(value: Int32): Int32 { return value }; end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:ge
+fun nested(value: rsc rsc? Cell) = value
+//│ ╔══[COMPILATION ERROR] A type takes at most one resource modifier.
+//│ ║  l.+1: 	fun nested(value: rsc rsc? Cell) = value
+//│ ╙──      	                           ^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+fun intersection(value: Cell & rsc Cell) = value
+//│ ╔══[COMPILATION ERROR] Resource modifiers inside an intersection type are not supported yet.
+//│ ║  l.+1: 	fun intersection(value: Cell & rsc Cell) = value
+//│ ╙──      	                                   ^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+fun functionParameter(value: (rsc Cell) -> Int) = value
+//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
+//│ ║  l.+1: 	fun functionParameter(value: (rsc Cell) -> Int) = value
+//│ ╙──      	                                  ^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+fun unitResource(value: rsc ()) = value
+//│ ╔══[COMPILATION ERROR] Resource modifiers on this type are not supported yet.
+//│ ║  l.+1: 	fun unitResource(value: rsc ()) = value
+//│ ╙──      	                            ^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Typed rest parameters gained syntax upstream; their resource modifiers must reach erasure too.
+fun rest(...values: rsc? Array[Cell]) = values
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define rest⁰ as fun rest¹(...values: rsc? Array⁰): Array⁰ { return (values as! Array⁰) }; end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// A generic identity must opt in to pass a resource through both its argument and its result.
+:js
+:expect 14
+class GenericCell(val value: Int)
+fun identity[A](value: rsc? A): rsc? A = value
+fun resourceIdentity[A](value: rsc A): rsc A = value
+fun readGeneric(cell: rsc GenericCell): Int = cell.value
+readGeneric(identity[GenericCell](new rsc GenericCell(7))) +
+  readGeneric(resourceIdentity[GenericCell](new rsc GenericCell(7)))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: rsc GenericCell⁰, tmp1: rsc? Unknown, tmp2: Int⁰, tmp3: rsc GenericCell⁰, tmp4: rsc Unknown, tmp5: Int⁰;
+//│ define identity⁰ as fun identity¹(value: rsc? Unknown): rsc? Unknown {
+//│   return value
+//│ };
+//│ define resourceIdentity⁰ as fun resourceIdentity¹(value: rsc Unknown): rsc Unknown {
+//│   return value
+//│ };
+//│ define readGeneric⁰ as fun readGeneric¹(cell: rsc GenericCell⁰): Int⁰ {
+//│   return cell.value²
+//│ };
+//│ define GenericCell¹ as class GenericCell⁰ {
+//│   val value³: Int⁰;
+//│   constructor GenericCell²(value: Int⁰) {
+//│     define value³ as val value²: Int⁰ = value;
+//│     end
+//│   }
+//│ };
+//│ set tmp = new rsc GenericCell⁰(7);
+//│ set tmp1 = identity¹(tmp);
+//│ set tmp2 = readGeneric¹((tmp1 as! rsc GenericCell⁰));
+//│ set tmp3 = new rsc GenericCell⁰(7);
+//│ set tmp4 = resourceIdentity¹(tmp3);
+//│ set tmp5 = readGeneric¹((tmp4 as! rsc GenericCell⁰));
+//│ return +⁰(tmp2, tmp5)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 14
+
+:ge
+fun plainIdentity[A](value: A): A = value
+plainIdentity[GenericCell](new rsc GenericCell(7))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc GenericCell' at an unrelated type 'Unknown'
+//│ ║  l.+2: 	plainIdentity[GenericCell](new rsc GenericCell(7))
+//│ ╙──      	                           ^^^^^^^^^^^^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: rsc GenericCell⁰;
+//│ define plainIdentity⁰ as fun plainIdentity¹(value: Unknown): Unknown {
+//│   return value
+//│ };
+//│ set tmp = new rsc GenericCell⁰(7);
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A lifted capturing resource lambda is referenced through a partial application of its lifted definition,
+// which must stay a resource.
+:lift
+:js
+:expect 3
+fun takesResource(f: rsc (Int -> Int)): Int = f(1)
+fun capturing(y: Int): Int = takesResource(rsc (x => x + y))
+capturing(2)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let lambda, lambda$;
+//│ @inline @rsc
+//│ define lambda$ as fun lambda$⁰(y: Int⁰)(x: Int⁰): Int⁰ {
+//│   return lambda¹(y, x)
+//│ };
+//│ @rsc
+//│ define lambda as fun lambda¹(y: Int⁰, x: Int⁰): Int⁰ {
+//│   return +⁰(x, y)
+//│ };
+//│ define takesResource⁰ as fun takesResource¹(f: rsc Function⁰): Int⁰ {
+//│   return (f(1) as! Int⁰)
+//│ };
+//│ define capturing⁰ as fun capturing¹(y: Int⁰): Int⁰ {
+//│   let lambda$here: rsc Function⁰;
+//│   set lambda$here = rsc lambda$⁰(y);
+//│   return takesResource¹(lambda$here)
+//│ };
+//│ return capturing¹(2)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 3
+
+// The separate signature determines the incoming representation of an implementation parameter.
+:ge
+fun split[A]: A -> Int
+fun split[A](x) = 0
+split[Cell](new rsc Cell(7))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Cell' at an unrelated type 'Unknown'
+//│ ║  l.+3: 	split[Cell](new rsc Cell(7))
+//│ ╙──      	            ^^^^^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: rsc Cell⁰;
+//│ define split⁰ as fun split¹(x: Unknown): Int⁰ {
+//│   return 0
+//│ };
+//│ set tmp = new rsc Cell⁰(7);
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+fun splitConflict: Cell -> Int
+fun splitConflict(rsc x) = 0
+//│ ╔══[COMPILATION ERROR] Parameter 'x' requires a resource, but its separate signature accepts non-resources.
+//│ ║  l.+2: 	fun splitConflict(rsc x) = 0
+//│ ╙──      	                      ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+fun splitTypedConflict: Cell -> Int
+fun splitTypedConflict(x: rsc Cell) = 0
+//│ ╔══[COMPILATION ERROR] Parameter 'x' requires a resource, but its separate signature accepts non-resources.
+//│ ║  l.+2: 	fun splitTypedConflict(x: rsc Cell) = 0
+//│ ╙──      	                       ^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A first-class call has no resource parameter contract, even when the value came from a named function.
+:expect 7
+fun inspectDirect(rsc x: Cell): Int = x.value
+inspectDirect(new rsc Cell(7))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: rsc Cell⁰;
+//│ define inspectDirect⁰ as fun inspectDirect¹(x: rsc Cell⁰): Int⁰ {
+//│   return x.value⁰
+//│ };
+//│ set tmp = new rsc Cell⁰(7);
+//│ return inspectDirect¹(tmp)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 7
+
+:ge
+fun passIndirect(f: dyn, rsc x: Cell): Int = f(x)
+passIndirect(inspectDirect, new rsc Cell(7))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Cell' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	fun passIndirect(f: dyn, rsc x: Cell): Int = f(x)
+//│ ╙──      	                                               ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: rsc Cell⁰;
+//│ define passIndirect⁰ as fun passIndirect¹(f: Unknown, x: rsc Cell⁰): Int⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ set tmp = new rsc Cell⁰(7);
+//│ return passIndirect¹(inspectDirect¹, tmp)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A preceding spread does not hide a later explicit resource argument.
+:ge
+fun passAfterSpread(f: dyn, xs: Array, rsc x: Cell): Int = f(...xs, x)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Cell' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	fun passAfterSpread(f: dyn, xs: Array, rsc x: Cell): Int = f(...xs, x)
+//│ ╙──      	                                                                    ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define passAfterSpread⁰ as fun passAfterSpread¹(f: Unknown, xs: Array⁰, x: rsc Cell⁰): Int⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// A possibly-resource argument is narrowed at an indirect call.
+:expect 8
+fun narrowIndirect(f: dyn, rsc? x: Cell): Int = f(x)
+narrowIndirect((x: Cell) => x.value, new Cell(8))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let lambda, tmp: Cell⁰;
+//│ define narrowIndirect⁰ as fun narrowIndirect¹(f: Unknown, x: rsc? Cell⁰): Int⁰ {
+//│   return (f((x as! Unknown)) as! Int⁰)
+//│ };
+//│ define lambda as fun lambda²(x: Cell⁰): Int⁰ {
+//│   return x.value⁰
+//│ };
+//│ set tmp = new Cell⁰(8);
+//│ return narrowIndirect¹(lambda², tmp)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 8

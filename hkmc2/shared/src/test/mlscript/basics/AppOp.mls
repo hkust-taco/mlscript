@@ -44,7 +44,10 @@ add@1@2
 :expect 123
 @(id, 123)
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let f2, args13; f2 = Predef.id; args13 = [ 123 ]; return runtime.safeCall(f2(...args13))
+//│ let f2, args13;
+//│ f2 = Predef.id;
+//│ args13 = [ 123 ];
+//│ return runtime.safeCall(f2(...args13)) /* as! Unknown */
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 123
 

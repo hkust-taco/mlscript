@@ -86,8 +86,8 @@ case
 //│     Array(1+) =>
 //│       set element0$ = runtime⁰.Tuple⁰.get⁰(caseScrut, 0);
 //│       set middleElements = runtime⁰.Tuple⁰.slice⁰(caseScrut, 1, 0);
-//│       set xs = middleElements;
-//│       set x = element0$;
+//│       set xs = (middleElements as! Unknown);
+//│       set x = (element0$ as! Unknown);
 //│       return Predef⁰.print⁰("non-empty", x)
 //│     else
 //│       throw new globalThis⁰.Error⁰("match error")
@@ -118,7 +118,7 @@ private fun (|>) pipe(x, f) = f(x)
 //│   return +⁰(n, 1)
 //│ };
 //│ @private
-//│ define pipe⁰ as fun pipe¹(x, f) { return f(x) };
+//│ define pipe⁰ as fun pipe¹(x, f) { return (f(x) as! Unknown) };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
@@ -226,13 +226,13 @@ pattern P = B
 //│   method unapply⁰ = fun unapply¹(input) {
 //│     match input
 //│       B² =>
-//│         return new runtime⁰.MatchSuccess⁰(input, null)
+//│         return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
-//│     return new runtime⁰.MatchFailure⁰(null)
+//│     return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│   }
 //│ };
 //│ end

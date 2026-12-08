@@ -52,7 +52,7 @@ open Example.{ funnySlash, / }
 :sjs
 inc / 2
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ return 3
+//│ let f1; f1 = Example.inc; return runtime.safeCall(f1(2)) /* as! Unknown */
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 3
 
@@ -84,11 +84,11 @@ test / (inc / 123)
 // which errors because `funnySlash(test, inc)` does not return a valid function.
 :re
 test / inc / 123
-//│ ═══[RUNTIME ERROR] TypeError: inlinedVal is not a function
+//│ ═══[RUNTIME ERROR] TypeError: f7 is not a function
 
 :re
 test / inc / 123 * 0.5
-//│ ═══[RUNTIME ERROR] TypeError: f2 is not a function
+//│ ═══[RUNTIME ERROR] TypeError: f9 is not a function
 
 
 let c = Curried(1)

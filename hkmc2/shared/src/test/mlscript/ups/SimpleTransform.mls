@@ -24,13 +24,13 @@ pattern SumPair = Pair(a, b) => a + b
 //│         set arg$Pair$0$ = input.first⁰;
 //│         set arg$Pair$1$ = input.second⁰;
 //│         set transformResult = transform(arg$Pair$0$, arg$Pair$1$);
-//│         return new runtime⁰.MatchSuccess⁰(transformResult, null)
+//│         return new runtime⁰.MatchSuccess⁰(transformResult, (null as! Unknown))
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
-//│     return new runtime⁰.MatchFailure⁰(null)
+//│     return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│   }
 //│ };
 //│ end

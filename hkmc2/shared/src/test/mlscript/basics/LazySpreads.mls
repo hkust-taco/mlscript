@@ -52,7 +52,7 @@ fun sum2 = case
 //│ sum2 = function sum2() {
 //│   let lambda;
 //│   lambda = (undefined, function (caseScrut) {
-//│     let lastElement1$3, element0$, tmp5, tmp6, tmp7;
+//│     let x, xs, y, lastElement1$3, element0$, tmp5, tmp6, tmp7;
 //│     if (runtime.Tuple.isArrayLike(caseScrut) && caseScrut.length === 0) {
 //│       return 0
 //│     } else if (runtime.Tuple.isArrayLike(caseScrut) && caseScrut.length >= 2) {
@@ -61,9 +61,12 @@ fun sum2 = case
 //│       tmp8 = caseScrut.length - 1;
 //│       inlinedVal = runtime.safeCall(caseScrut.slice(1, tmp8));
 //│       lastElement1$3 = runtime.Tuple.get(caseScrut, -1);
-//│       tmp5 = element0$ + lastElement1$3;
+//│       y = lastElement1$3 /* as! Unknown */;
+//│       xs = inlinedVal /* as! Unknown */;
+//│       x = element0$ /* as! Unknown */;
+//│       tmp5 = x + y;
 //│       tmp6 = sum2();
-//│       tmp7 = runtime.safeCall(tmp6(inlinedVal));
+//│       tmp7 = runtime.safeCall(tmp6(xs));
 //│       return tmp5 + tmp7
 //│     }
 //│     throw globalThis.Object.freeze(new globalThis.Error("match error"));
@@ -135,7 +138,7 @@ map2(x => x * 2)(arr)
 private fun rest(xs) = if xs is [_, ..ys] then ys
 [Array.isArray(rest([0, ..[1, 2]])), Array.isArray(rest([0, ...[1, 2]]))]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Array⁰, tmp1: Unknown, tmp2: Unknown, tmp3: ?, tmp4: Array⁰, tmp5: Array⁰, tmp6: Unknown, tmp7: ?;
+//│ let tmp: Array⁰, tmp1: Unknown, tmp2: Unknown, tmp3: Unknown, tmp4: Array⁰, tmp5: Array⁰, tmp6: Unknown, tmp7: Unknown;
 //│ @private
 //│ define rest⁰ as fun rest¹(xs: Unknown): Unknown {
 //│   let ys: Unknown, middleElements: ?, element0$: ?;
@@ -143,7 +146,7 @@ private fun rest(xs) = if xs is [_, ..ys] then ys
 //│     Array(1+) =>
 //│       set element0$ = runtime⁰.Tuple⁰.get⁰(xs, 0);
 //│       set middleElements = runtime⁰.Tuple⁰.slice⁰(xs, 1, 0);
-//│       set ys = middleElements;
+//│       set ys = (middleElements as! Unknown);
 //│       return ys
 //│     else
 //│       throw new globalThis⁰.Error⁰("match error")

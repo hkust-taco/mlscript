@@ -174,7 +174,7 @@ value
 :ge
 fun exported(value) = value
 exported(const(42))
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	fun exported(value) = value
 //│ ║        	             ^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.

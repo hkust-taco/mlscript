@@ -34,7 +34,7 @@ class Exposed(mut val param) with
 :ge
 class ExposedUnboxed with
   mut val member = input
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+2: 	  mut val member = input
 //│ ║        	          ^^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.
@@ -53,7 +53,7 @@ class Declared(mut val param: Int) with
 :ge
 module Settings with
   mut val level = input
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+2: 	  mut val level = input
 //│ ║        	          ^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.
@@ -151,7 +151,7 @@ new Counter().increment()
 :ge
 private class Hidden(mut val value)
 fun makeHidden() = Hidden(input)
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	private class Hidden(mut val value)
 //│ ║        	                         ^^^^^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.
@@ -169,7 +169,7 @@ fun makeHidden() = Hidden(input)
 :ge
 private class Parent(mut val value)
 class Child extends Parent(input)
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	private class Parent(mut val value)
 //│ ║        	                         ^^^^^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.
@@ -299,7 +299,7 @@ structural()
 :ge
 private class InitialCell(mut val value)
 fun exportInitialCell() = mut {item: InitialCell(input)}
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	private class InitialCell(mut val value)
 //│ ║        	                              ^^^^^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.
@@ -325,7 +325,7 @@ fun exportAssignedCell() =
   let record = mut {item: 0}
   set record.item = AssignedCell(input)
   record
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	private class AssignedCell(mut val value)
 //│ ║        	                               ^^^^^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.
@@ -356,7 +356,7 @@ fun exportCopiedCell() =
   let copy = mut {...source}
   set copy.item = CopiedCell(input)
   copy
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	private class CopiedCell(mut val value)
 //│ ║        	                             ^^^^^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.
@@ -446,7 +446,7 @@ fun exportNestedCopy() =
   let copy = mut {...intermediate()}
   set copy.item = NestedCell(input)
   copy
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	private class NestedCell(mut val value)
 //│ ║        	                             ^^^^^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.
@@ -503,7 +503,7 @@ fun exportWriter() =
   let record = mut {item: 0}
   fun write() = set record.item = LateCell(input)
   [record, write]
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	private class LateCell(mut val value)
 //│ ║        	                           ^^^^^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.
@@ -595,7 +595,7 @@ exportAssignedReplacement().item
 :ge
 private class PossiblyRetainedCell(mut val value)
 fun exportPossibleReplacement(key: Str) = {item: PossiblyRetainedCell(input), (key): 0}
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	private class PossiblyRetainedCell(mut val value)
 //│ ║        	                                       ^^^^^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.
@@ -642,7 +642,7 @@ fun exportFrozenCopy() =
   let record = {mut item: 0}
   set record.item = FrozenCopiedCell(input)
   {...record}
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	private class FrozenCopiedCell(mut val value)
 //│ ║        	                                   ^^^^^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.
@@ -671,7 +671,7 @@ fun exportFrozenCopyOfWhole() =
   let record = mut {item: 0}
   set record.item = FrozenCopiedWholeCell(input)
   {...record}
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	private class FrozenCopiedWholeCell(mut val value)
 //│ ║        	                                        ^^^^^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.

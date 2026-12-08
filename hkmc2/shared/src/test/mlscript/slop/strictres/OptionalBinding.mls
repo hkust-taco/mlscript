@@ -20,7 +20,7 @@ fun absent(x?) = x is null
 //│ };
 //│ set tmp = absent¹();
 //│ set tmp1 = absent¹(undefined);
-//│ set tmp2 = absent¹(null);
+//│ set tmp2 = absent¹((null as! Unknown));
 //│ set tmp3 = absent¹(());
 //│ set tmp4 = absent¹(0);
 //│ set tmp5 = absent¹(false);
@@ -36,7 +36,7 @@ fun absent(x?) = x is null
 //│ };
 //│ tmp = absent();
 //│ tmp1 = absent(undefined);
-//│ tmp2 = absent(null);
+//│ tmp2 = absent(null /* as! Unknown */);
 //│ tmp3 = absent(runtime.Unit);
 //│ tmp4 = absent(0);
 //│ tmp5 = absent(false);
@@ -128,7 +128,7 @@ let missing = new Box(...makeArgs(false))
 let supplied = new Box(...makeArgs(true))
 [missing.value is null, supplied.value is null, count]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let scrut: Unknown, scrut1: Unknown, tmp: Array⁰, constructorArgs: Array⁰, constructorArg: Int⁰, constructorArg1: Unknown, tmp1: Array⁰, constructorArgs1: Array⁰, constructorArg2: Int⁰, constructorArg3: Unknown, tmp2: Bool⁰, tmp3: Bool⁰;
+//│ let scrut: rsc? Unknown, scrut1: rsc? Unknown, tmp: Array⁰, constructorArgs: Array⁰, constructorArg: Int⁰, constructorArg1: Unknown, tmp1: Array⁰, constructorArgs1: Array⁰, constructorArg2: Int⁰, constructorArg3: Unknown, tmp2: Bool⁰, tmp3: Bool⁰;
 //│ define makeArgs⁰ as fun makeArgs¹(present: Unknown): Array⁰ {
 //│   let tmp4: Int⁰;
 //│   set tmp4 = +⁰(count⁰, 1);
@@ -155,10 +155,10 @@ let supplied = new Box(...makeArgs(true))
 //│ set constructorArg = (constructorArgs.0 as! Int⁰);
 //│ match constructorArgs
 //│   Array(2+) =>
-//│     set constructorArg1 = constructorArgs.1;
+//│     set constructorArg1 = (constructorArgs.1 as! Unknown);
 //│     end
 //│   else
-//│     set constructorArg1 = null;
+//│     set constructorArg1 = (null as! Unknown);
 //│     end
 //│ set missing⁰ = new Box²(constructorArg, constructorArg1);
 //│ set tmp1 = makeArgs¹(true);
@@ -166,10 +166,10 @@ let supplied = new Box(...makeArgs(true))
 //│ set constructorArg2 = (constructorArgs1.0 as! Int⁰);
 //│ match constructorArgs1
 //│   Array(2+) =>
-//│     set constructorArg3 = constructorArgs1.1;
+//│     set constructorArg3 = (constructorArgs1.1 as! Unknown);
 //│     end
 //│   else
-//│     set constructorArg3 = null;
+//│     set constructorArg3 = (null as! Unknown);
 //│     end
 //│ set supplied⁰ = new Box²(constructorArg2, constructorArg3);
 //│ set scrut = missing⁰.value¹;
@@ -399,7 +399,7 @@ fun optional(x?) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define optional⁰ as fun optional¹(x?) { return x }; end
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let optional; optional = function optional(x) { x ??= null; return x };
+//│ let optional; optional = function optional(x2) { x2 ??= null; return x2 };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 [optional(), optional(unsafe.undefined), optional(null), optional(0), optional(false), optional("")]
@@ -410,9 +410,9 @@ fun optional(x?) = x
 let optionalLambda = (x?) => x
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let optionalLambda, optionalLambda1;
-//│ optionalLambda1 = function optionalLambda(x) {
-//│   x ??= null;
-//│   return x
+//│ optionalLambda1 = function optionalLambda(x3) {
+//│   x3 ??= null;
+//│   return x3
 //│ };
 //│ optionalLambda = optionalLambda1;
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

@@ -48,8 +48,8 @@ case @compile Add(0, 0) then 1
 //│       Add⁰ =>
 //│         set lhs = input.lhs⁰;
 //│         set rhs = input.rhs⁰;
-//│         set lhs1 = matcher__0$(lhs);
-//│         set rhs1 = matcher__0$(rhs);
+//│         set lhs1 = matcher__0$((lhs as! Unknown));
+//│         set rhs1 = matcher__0$((rhs as! Unknown));
 //│         set result1$1 = lhs1;
 //│         match result1$1
 //│           true =>
@@ -114,9 +114,10 @@ case @compile (Box(0) | Box(1)) then 1
 //│   let matchSuccess, inlinedVal, value, result1$, result2$;
 //│   match caseScrut
 //│     Box⁰ =>
-//│       let inlinedVal1;
+//│       let input, inlinedVal1;
 //│       set value = caseScrut.value⁰;
-//│       match value
+//│       set input = (value as! Unknown);
+//│       match input
 //│         0 =>
 //│           set inlinedVal1 = { "p_1": true, "p_2": false };
 //│           end
@@ -188,7 +189,7 @@ fun compiledInner(module Inner: Outer.Inner, x) =
 //│     match input
 //│       Wrapped⁰ =>
 //│         set value = input.value¹;
-//│         set value1 = matcher__3$(value);
+//│         set value1 = matcher__3$((value as! Unknown));
 //│         set result1$ = value1;
 //│         match result1$
 //│           true =>

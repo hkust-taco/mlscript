@@ -62,7 +62,7 @@ fun selected(n: Int, k: Str) =
 //│   return [fv_x, fv_k]
 //│ };
 //│ @private
-//│ define selected$b_rest as fun selected$b_rest⁰(): Unknown {
+//│ define selected$b_rest as fun selected$b_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ define selected⁰ as fun selected¹(n: Int⁰, k: Str⁰): Array⁰ {
@@ -130,7 +130,7 @@ fun noFields(n: Int, s: Str) =
 //│   return 1
 //│ };
 //│ @private
-//│ define noFields$p_rest as fun noFields$p_rest⁰(): Unknown {
+//│ define noFields$p_rest as fun noFields$p_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ define noFields⁰ as fun noFields¹(n: Int⁰, s: Str⁰): Int⁰ {
@@ -164,7 +164,7 @@ consume(produce(2))
 //│   return fv_value
 //│ };
 //│ @private
-//│ define $box_rest as fun $box_rest⁰(): Unknown {
+//│ define $box_rest as fun $box_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
@@ -291,7 +291,7 @@ isO(O)
 //│   return 1
 //│ };
 //│ @private
-//│ define $x_rest as fun $x_rest⁰(): Unknown {
+//│ define $x_rest as fun $x_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
@@ -372,11 +372,11 @@ get(H(Box(42), 1), true)
 //│   return fv_v
 //│ };
 //│ @private
-//│ define $scrut_rest as fun $scrut_rest⁰(): Unknown {
+//│ define $scrut_rest as fun $scrut_rest⁰(): rsc? Unknown {
 //│   return $c_rest⁰()
 //│ };
 //│ @private
-//│ define $c_rest as fun $c_rest⁰(): Unknown {
+//│ define $c_rest as fun $c_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
@@ -440,7 +440,7 @@ get(idpoly(Box(42)))
 //│   return fv_v
 //│ };
 //│ @private
-//│ define get$b_rest as fun get$b_rest⁰(): Unknown {
+//│ define get$b_rest as fun get$b_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
@@ -501,7 +501,7 @@ get(idpoly(Box(42))) + idpoly(Box(1)).v
 //│   return fv_v
 //│ };
 //│ @private
-//│ define get$b_rest as fun get$b_rest¹(): Unknown {
+//│ define get$b_rest as fun get$b_rest¹(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
@@ -573,7 +573,7 @@ get(idTwice(Box(42)))
 //│   return fv_v
 //│ };
 //│ @private
-//│ define get$b_rest as fun get$b_rest²(): Unknown {
+//│ define get$b_rest as fun get$b_rest²(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
@@ -721,11 +721,11 @@ test(false, true)
 //│   return fv_v
 //│ };
 //│ @private
-//│ define test_cons$x_rest as fun test_cons$x_rest⁰(): Unknown {
+//│ define test_cons$x_rest as fun test_cons$x_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
-//│ define test_cons$x_rest1 as fun test_cons$x_rest¹(): Unknown {
+//│ define test_cons$x_rest1 as fun test_cons$x_rest¹(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
@@ -916,11 +916,11 @@ f(A, A)
 //│   return 0
 //│ };
 //│ @private
-//│ define f$b_rest as fun f$b_rest⁰(): Unknown {
+//│ define f$b_rest as fun f$b_rest⁰(): rsc? Unknown {
 //│   return f$a_rest⁰()
 //│ };
 //│ @private
-//│ define f$a_rest as fun f$a_rest⁰(): Unknown {
+//│ define f$a_rest as fun f$a_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
@@ -1007,11 +1007,11 @@ private fun f(a) = if a is A then 0 else 1
 //│   return 0
 //│ };
 //│ @private
-//│ define f$a_rest as fun f$a_rest¹(): Unknown {
+//│ define f$a_rest as fun f$a_rest¹(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
-//│ define f$a_rest1 as fun f$a_rest²(): Unknown {
+//│ define f$a_rest1 as fun f$a_rest²(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private

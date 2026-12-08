@@ -1082,10 +1082,13 @@ class Resolver(tl: TraceLogger)
         traverseSign(con, expect = expect, inAppPrefix = true)
         targs.foreach(traverseSign(_, expect = Expect.NonModule(S("Type arguments should be non-moduleful types."))))
       
-      // Complex type: Function type, Wildcard type, Composed type,
-      // Negation type, Forall type, 
+      // Complex types have type-valued operands.
       case t: (Term.DynTy | Term.FunTy | Term.WildcardTy | Term.CompType | Term.Neg | Term.Forall | Term.Constrained | Term.Tup) =>
         t.subTerms.foreach(traverseSign(_, expect = Expect.NonModule(N)))
+      
+      case Term.Annotated(Annot.Resource(_), target) =>
+        traverseSign(target, expect = expect, inAppPrefix = inAppPrefix)
+        break()
       
       // t is not a type.
       case _ => 
@@ -1175,6 +1178,8 @@ class Resolver(tl: TraceLogger)
         if expect.module
         then raiseError()
         else Type.NotImplemented // TODO: Support complex types
+      
+      case Term.Annotated(Annot.Resource(_), target) => resolveSign(target, expect = expect)
       
       // Otherwise, resolve the term directly.
       case _ => t.legacyResolvedSym match

@@ -148,7 +148,7 @@ fun test(x) = if x map(=> _ + 1) is
 //│           return [arg$Some$0$]
 //│       end
 //│     None⁰ =>
-//│       return null
+//│       return (null as! Unknown)
 //│     else
 //│       throw new globalThis⁰.Error⁰("match error")
 //│   end

@@ -88,7 +88,7 @@ fun _try(f: () -> Any) =
 
 
 // For `pattern` definitions
-data class MatchSuccess[out A, out B](output: A, bindings: B)
+data class MatchSuccess[out A, out B](output: rsc? A, bindings: B)
 data class MatchFailure(errors)
 
 // Runtime pattern objects expose their transformed output through MatchSuccess.
@@ -96,7 +96,7 @@ type MatchResult[A] = MatchSuccess[A, Any] | MatchFailure
 
 // The interface of pattern objects, the values that stand for patterns
 abstract class Pattern[A, B] {
-  fun unapply(input: A): MatchResult[B]
+  fun unapply(input: rsc? A): MatchResult[B]
   fun unapplyStringPrefix(input: Str): MatchResult[Any]
   fun apply(input: A): B = if unapply(input) is MatchSuccess(output, _) then output
   fun lift: (A -> B) = => apply(_) // TODO: remove once the resolver automatically eta-expands things like `P.apply`
@@ -106,7 +106,7 @@ abstract class Pattern[A, B] {
 module Tuple with
   
   @pure
-  fun slice[A](xs: Indexable[A], i: Int, j: Int): Indexable[A] = xs.slice(i, xs.length - j)
+  fun slice[A](xs: rsc? Indexable[A], i: Int, j: Int): rsc? Indexable[A] = xs.slice(i, xs.length - j)
   @pure
   fun sliceArray[A](xs: Array[A], i: Int, j: Int): Array[A] = xs.slice(i, xs.length - j)
   
@@ -116,7 +116,7 @@ module Tuple with
   fun lazyConcat(...args) = LazyArray.__concat(...args)
   
   @pure
-  fun get(xs: Indexable, i: Int) =
+  fun get(xs: rsc? Indexable, i: Int) =
     if i >= xs.length do
       throw RangeError("Tuple.get: index out of bounds")
     if i < -xs.length do

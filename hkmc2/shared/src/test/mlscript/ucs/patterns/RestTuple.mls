@@ -10,9 +10,10 @@ fun nonsense(xs) = if xs is
 //│ let nonsense;
 //│ nonsense = function nonsense(xs) {
 //│   if (runtime.Tuple.isArrayLike(xs) && xs.length >= 0) {
-//│     let tmp;
+//│     let inlinedVal, tmp;
 //│     tmp = xs.length - 0;
-//│     return runtime.safeCall(xs.slice(0, tmp))
+//│     inlinedVal = runtime.safeCall(xs.slice(0, tmp));
+//│     return inlinedVal /* as! Unknown */
 //│   }
 //│   throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ };
@@ -31,14 +32,17 @@ fun lead_and_last(xs) = if xs is
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let lead_and_last;
 //│ lead_and_last = function lead_and_last(xs) {
-//│   let lastElement1$, element0$;
+//│   let x, y, lastElement1$, element0$;
 //│   if (runtime.Tuple.isArrayLike(xs) && xs.length >= 2) {
-//│     let tmp2;
+//│     let inlinedVal, tmp2;
 //│     element0$ = runtime.Tuple.get(xs, 0);
 //│     tmp2 = xs.length - 1;
-//│     runtime.safeCall(xs.slice(1, tmp2));
+//│     inlinedVal = runtime.safeCall(xs.slice(1, tmp2));
 //│     lastElement1$ = runtime.Tuple.get(xs, -1);
-//│     return element0$ + lastElement1$
+//│     y = lastElement1$ /* as! Unknown */;
+//│     inlinedVal /* as! Unknown */;
+//│     x = element0$ /* as! Unknown */;
+//│     return x + y
 //│   } else if (runtime.Tuple.isArrayLike(xs) && xs.length === 0) {
 //│     return 0
 //│   }
@@ -66,7 +70,7 @@ fun nested_tuple_patterns(xs) = if xs is
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let nested_tuple_patterns;
 //│ nested_tuple_patterns = function nested_tuple_patterns(xs) {
-//│   let lastElement1$, element0$, element1$, element0$1, tmp6, tmp7;
+//│   let x, y, w, z, lastElement1$, element0$, element1$, element0$1, tmp6, tmp7;
 //│   if (runtime.Tuple.isArrayLike(xs) && xs.length >= 2) {
 //│     let inlinedVal, tmp8;
 //│     element0$ = runtime.Tuple.get(xs, 0);
@@ -76,9 +80,13 @@ fun nested_tuple_patterns(xs) = if xs is
 //│     if (runtime.Tuple.isArrayLike(inlinedVal) && inlinedVal.length === 2) {
 //│       element0$1 = runtime.Tuple.get(inlinedVal, 0);
 //│       element1$ = runtime.Tuple.get(inlinedVal, 1);
-//│       tmp6 = element0$ + element0$1;
-//│       tmp7 = tmp6 + element1$;
-//│       return tmp7 + lastElement1$
+//│       w = lastElement1$ /* as! Unknown */;
+//│       z = element1$ /* as! Unknown */;
+//│       y = element0$1 /* as! Unknown */;
+//│       x = element0$ /* as! Unknown */;
+//│       tmp6 = x + y;
+//│       tmp7 = tmp6 + z;
+//│       return tmp7 + w
 //│     }
 //│     throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│   } else if (runtime.Tuple.isArrayLike(xs) && xs.length === 0) {

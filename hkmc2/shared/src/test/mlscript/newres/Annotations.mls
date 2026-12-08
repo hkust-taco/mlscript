@@ -5,7 +5,7 @@
 @annotations.generator
 fun generated() = yield 1
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let generated; generated = function* generated() { return yield 1 };
+//│ let generated; generated = function* generated() { return yield 1 /* as! Unknown */ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :sjs

@@ -30,7 +30,7 @@ fun construct(x: Any): Int = read(new Box(x))
 @annotations.noInline fun opaque(value: Any): Any = value
 invoke(opaque(construct), opaque(42))
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let read, asFunction, Box1, invoke, opaque, construct, tmp, tmp1;
+//│ let read, asFunction, Box1, invoke, opaque, construct, tmp, tmp1, inlinedVal;
 //│ asFunction = function asFunction(value) {
 //│   return value /* as! Function */
 //│ };
@@ -38,7 +38,9 @@ invoke(opaque(construct), opaque(42))
 //│   return box.value
 //│ };
 //│ invoke = function invoke(f, x) {
-//│   return runtime.safeCall(f /* as! Function */(x))
+//│   let inlinedVal1;
+//│   inlinedVal1 = f /* as! Function */;
+//│   return runtime.safeCall(inlinedVal1(x)) /* as! Unknown */
 //│ };
 //│ construct = function construct(x) {
 //│   let tmp2;
@@ -63,7 +65,8 @@ invoke(opaque(construct), opaque(42))
 //│ });
 //│ tmp = opaque(construct);
 //│ tmp1 = opaque(42);
-//│ return runtime.safeCall(tmp /* as! Function */(tmp1))
+//│ inlinedVal = tmp /* as! Function */;
+//│ return runtime.safeCall(inlinedVal(tmp1)) /* as! Unknown */
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
 
@@ -100,5 +103,26 @@ castOdd(42)
 //│   return value /* as! Odd* /\n\u2028Type */
 //│ };
 //│ return 42 /* as! Odd* /\n\u2028Type */
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
+
+// A discarded checked cast must leave a mutable record in expression position.
+:sjs
+:expect 42
+fun discardRecord() =
+  {mut first: 1, second: 2} as Box
+  42
+discardRecord()
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let discardRecord;
+//│ discardRecord = function discardRecord() {
+//│   ({
+//│     first: 1,
+//│     second: 2
+//│   } /* as! Box */);
+//│   return 42
+//│ };
+//│ ({ first: 1, second: 2 } /* as! Box */);
+//│ return 42
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42

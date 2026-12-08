@@ -84,11 +84,11 @@ read(Holder(Box(42), 1), true)
 //│   return fv_value
 //│ };
 //│ @private
-//│ define $scrut_rest as fun $scrut_rest⁰(): Unknown {
+//│ define $scrut_rest as fun $scrut_rest⁰(): rsc? Unknown {
 //│   return $choose_rest⁰()
 //│ };
 //│ @private
-//│ define $choose_rest as fun $choose_rest⁰(): Unknown {
+//│ define $choose_rest as fun $choose_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private

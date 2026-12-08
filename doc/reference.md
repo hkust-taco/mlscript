@@ -514,6 +514,23 @@ getValue(...)
   |> _.someOtherField
 ```
 
+**Resource function values** — a function value is not a resource unless marked as one:
+```mlscript
+rsc (x => x)     // a resource function value
+fun add(x)(y) = x + y
+rsc add(1)       // a resource partial application
+rsc add          // a resource function value, as `rsc (x => add(x))`
+```
+These are the only expressions a modifier applies to: written on any other one, it has no effect and is an error.
+This includes a call that is not known to leave some of its callee's parameter lists unapplied (such as `add(1)(2)`,
+or `f(1)` where `f` is a parameter), an instantiation (whose modifier goes inside the `new`, see *Instantiation*) and
+a reference or selection (such as `M.add` or `obj.method`) that does not resolve to a non-`declare` `fun` with
+parameter lists. Staged modules and function-to-class conversion currently reject resource partial applications.
+
+Note that marking lambdas, calls or references as `rsc?` is a compilation error -
+lambdas, partially applied calls and references to `fun`s with parameter lists create function values and therefore
+must decide their resource-ness, while all other calls and references already have their resource-ness determined.
+
 ### Function Declarations (without definition)
 
 ```mlscript
@@ -893,6 +910,8 @@ new Foo          // create (static class required)
 new Foo()        // with empty args
 new Foo(1, 2)    // with args
 new mut Foo      // mutable instance (not frozen)
+new rsc Foo      // resource instance
+new mut rsc Foo  // modifiers come right after `new`, `mut` first
 new! c           // dynamic instantiation (class value at runtime)
 new Foo(...xs)   // spread args
 ```
@@ -1532,7 +1551,7 @@ module, which matches values of type `A` and outputs values of type `B`:
 
 ```mlscript
 abstract class Pattern[A, B] with
-  fun unapply(input: A): MatchResult[B]                 // matches a whole value
+  fun unapply(input: rsc? A): MatchResult[B]            // matches a whole value
   fun unapplyStringPrefix(input: Str): MatchResult[Any] // matches a prefix of a string
   fun apply(input: A): B                                // the output of `unapply`, or a match error
   fun lift: (A -> B)                                    // `apply` as a function value
@@ -2003,7 +2022,8 @@ results, fields, and variables. On the JavaScript backend, all values share one 
 so representations mostly matter on the Wasm backend, where an `Int32` is an unboxed `i32` and
 a class instance is a reference to the class's struct. A type annotation determines the
 representation of its slot. With new resolution (`#lang(0.3.x)`), an unannotated slot takes the
-representation of the values that resolution observes flowing into it:
+representation of the values that resolution observes flowing into it, with a non-resource qualifier
+unless the slot declares or inherits a resource modifier.
 
 ```mlscript
 private fun roundtrip(value) = value  // `value` and the result are represented as `Int32`
@@ -2222,6 +2242,75 @@ app(x => x)              // error: the optional parameter is not droppable
 A separate signature, as in `fun f: (Int, Int?) -> Int` followed by `fun f(x, y?) = x`,
 spells out the method parameter lists (see Function Signatures). The implementation must bind
 arguments compatibly with those lists under the same positional rules as a method override.
+
+### Resource Types
+
+`rsc` marks a type as a resource; `rsc?` leaves it to a runtime check:
+```mlscript
+fun f(x: rsc Foo): Int = 0
+fun g(x: rsc? Foo): Int = 0
+type Handle = rsc Foo
+```
+
+Converting a `rsc?` value to `rsc` or to a non-resource type is a checked cast, but no backend checks it yet: the
+JavaScript backend does not check casts at runtime, and the WebAssembly backend does not support resource values.
+
+`rsc` binds tighter than `|` and `&`, and covers a whole function type:
+```mlscript
+type A = rsc Foo | Bar     // only `Foo`; the union becomes `rsc?`
+type B = rsc (Foo | Bar)   // both
+type F = rsc Foo -> Bar    // the whole function type, not just `Foo`
+```
+
+A modifier on a reference to an alias combines with the modifiers written inside the alias: `rsc` overrides them,
+while `rsc?` keeps them:
+```mlscript
+type List = Cons | Nil
+type U = rsc Foo | Bar
+fun f(x: rsc List): Int = 0    // both members
+fun g(x: rsc? U): Int = 0      // `rsc Foo | rsc? Bar`, so the union becomes `rsc?`
+fun h(x: rsc U): Int = 0       // both members
+```
+
+The same holds for a union written in place, whose members combine with a modifier written on it:
+```mlscript
+fun f(x: rsc ((rsc? Foo) | Bar)): Int = 0     // both members
+fun g(x: rsc? ((rsc Foo) | Bar)): Int = 0     // `rsc Foo | rsc? Bar`, so the union becomes `rsc?`
+```
+
+A modifier is only supported on a type that keeps it once erased, so it is rejected on a negation, a tuple, a
+literal type and `()`, whether written on them directly or on a union reaching them:
+```mlscript
+fun f(x: rsc [Foo, Bar]): Int = 0   // error: not supported yet
+fun g(x: rsc (~Foo | Bar)): Int = 0 // error: not supported yet
+```
+
+With new resolution, a structural record retains its resource modifier in its erased representation.
+For example, given `type Fields = {x: Int}`, both `rsc Fields` and `rsc {x: Int}` erase to `rsc Unknown`.
+The same applies to `rsc?`.
+
+With new resolution, an unannotated slot accepts non-resources. A parameter can opt in with
+`fun f(rsc x)` or `fun f(rsc? x)`. Both forms leave the class of `x` available for inference.
+When the type is written, `fun f(rsc x: Foo)` and `fun f(x: rsc Foo)` are equivalent.
+A generic parameter `x: A` also requires an explicit modifier to accept resources.
+When a call has no known parameter signature, its positional arguments must be non-resources.
+For example, a direct call can pass a resource to `fun read(rsc x)`. Calling a `dyn` value
+that refers to `read` cannot make use of that declaration. In `f(...xs, x)`, the compiler checks
+`x`. It does not check the individual elements supplied by `...xs` because their resource qualifiers
+are unavailable after erasure.
+
+A modifier is rejected inside an intersection, inside the parameters of a function type, and on a definition.
+```mlscript
+fun f(x: (rsc Foo) & Bar): Int = 0  // error: write `rsc (Foo & Bar)` instead
+fun g(h: (rsc Foo) -> Bar): Int = 0 // error: not supported yet
+rsc class Baz                       // error: use `new rsc Baz` to create a resource instance
+```
+
+A modifier may be written on a use of a type parameter, but not on its declaration:
+```mlscript
+fun f[A](x: rsc A): Int = 0    // OK
+class Box[rsc A]               // error: not supported yet
+```
 
 ### `forall` (Universal Quantification)
 
@@ -3037,7 +3126,7 @@ decl      ::= 'declare' def
 
 expr      ::= literal | name | app | lambda | if | case | while
             | let | set | 'return' | 'throw' | 'drop' | 'do'
-            | 'new' [mut] class args | 'handle' | 'using'
+            | 'new' ['mut'] ['rsc'] class args | 'handle' | 'using'
             | annotation expr | prefix | infix | block
 
 if        ::= 'if' scrutinee? branches

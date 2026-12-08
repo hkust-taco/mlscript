@@ -40,7 +40,10 @@ fun main =
 :expect null
 {value: null}.value
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let value: Unknown, tmp: Unknown; set value = null; set tmp = { "value": value }; return tmp.value⁰
+//│ let value: Unknown, tmp: Unknown;
+//│ set value = (null as! Unknown);
+//│ set tmp = { "value": value };
+//│ return tmp.value⁰
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = null
 
@@ -811,7 +814,7 @@ useFn(curried(1))
 //│   return +⁰(a, b)
 //│ };
 //│ define useFn⁰ as fun useFn¹(g: Function⁰): Unknown {
-//│   return g(1)
+//│   return (g(1) as! Unknown)
 //│ };
 //│ set tmp = curried¹(1);
 //│ return useFn¹(tmp)
@@ -1076,7 +1079,7 @@ fun useGetFn() = useFn(getFn)
 fun viaUntyped(s, radix): Str = @untyped parseIt(s, radix)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define viaUntyped⁰ as fun viaUntyped¹(s: Unknown, radix: Unknown): Str⁰ {
-//│   let tmp: Unknown;
+//│   let tmp: rsc? Unknown;
 //│   set tmp = globalThis⁰.parseIt⁰((s as! Str⁰), (radix as! Int⁰));
 //│   return (tmp as! Str⁰)
 //│ };
@@ -1167,7 +1170,7 @@ fun applyGetFn() = useInt(getFn(1))
 fun refUntyped(x: Int): Str = @untyped x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define refUntyped⁰ as fun refUntyped¹(x: Int⁰): Str⁰ {
-//│   let tmp: Unknown;
+//│   let tmp: rsc? Unknown;
 //│   set tmp = x;
 //│   return (tmp as! Str⁰)
 //│ };
@@ -1190,7 +1193,7 @@ fun refTyped(x: Int): Str = x
 fun selUntyped(): Int = @untyped Plain.f
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define selUntyped⁰ as fun selUntyped¹(): Int⁰ {
-//│   let tmp: Unknown;
+//│   let tmp: rsc? Unknown;
 //│   set tmp = Plain².f⁷;
 //│   return (tmp as! Int⁰)
 //│ };
@@ -1213,7 +1216,7 @@ fun selTyped(): Int = Plain.f
 fun lamUntyped(): Int = @untyped ((x: Int) => x)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define lamUntyped⁰ as fun lamUntyped¹(): Int⁰ {
-//│   let tmp: Unknown, lambda;
+//│   let tmp: rsc? Unknown, lambda;
 //│   @private
 //│   define lambda as fun lambda⁵(x: Int⁰): Int⁰ {
 //│     return x
@@ -1278,8 +1281,8 @@ if asWrapper(fortyTwo) is
 //│   Array(2) =>
 //│     set element0$ = runtime⁰.Tuple⁰.get²(scrut, 0);
 //│     set element1$ = runtime⁰.Tuple⁰.get²(scrut, 1);
-//│     set b = element1$;
-//│     set a = element0$;
+//│     set b = (element1$ as!! Unknown);
+//│     set a = (element0$ as!! Unknown);
 //│     return "pair"
 //│   else
 //│     return "other"
@@ -1304,8 +1307,8 @@ class Box(content: Int) with
     peek()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let peek;
-//│ define peek as fun peek⁰(Box: Box⁰): Box⁰ {
-//│   return Box
+//│ define peek as fun peek⁰(Box: rsc? Box⁰): Box⁰ {
+//│   return (Box as! Box⁰)
 //│ };
 //│ define Box¹ as class Box⁰ {
 //│   private val content⁰: Int⁰;

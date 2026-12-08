@@ -257,10 +257,11 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         Runtime.Pattern = this
       }
       apply(input) {
-        let scrut;
+        let scrut, arg$MatchSuccess$0$;
         scrut = runtime.safeCall(this.unapply(input));
         if (scrut instanceof Runtime.MatchSuccess.class) {
-          return scrut.output
+          arg$MatchSuccess$0$ = scrut.output;
+          return arg$MatchSuccess$0$
         }
         throw globalThis.Object.freeze(new globalThis.Error("match error"));
       }
@@ -1081,7 +1082,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     }
   }
   static handleEffect(cur) {
-    let cur1, prevHandlerFrame, scrut, handlerFrame, saved, scrut1, scrut2, old, scrut3, scrut4, scrut5, scrut6, tmp, tmp1, tmp2, tmp3;
+    let cur1, prevHandlerFrame, scrut, handlerFrame, saved, scrut1, scrut2, tmp, old, scrut3, scrut4, scrut5, scrut6, tmp1, tmp2, tmp3, tmp4;
     cur1 = cur;
     prevHandlerFrame = cur.contTrace;
     lbl: while (true) {
@@ -1117,14 +1118,15 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     Runtime.curEffect = null;
     old = Runtime.stackDepth;
     try {
-      tmp1 = Runtime.stackDepth + 2;
-      Runtime.stackDepth = tmp1;
-      tmp2 = Runtime.resume(cur.contTrace);
-      tmp3 = runtime.safeCall(cur.handlerFun(tmp2));
-      tmp = tmp3;
+      tmp2 = Runtime.stackDepth + 2;
+      Runtime.stackDepth = tmp2;
+      tmp3 = Runtime.resume(cur.contTrace);
+      tmp4 = runtime.safeCall(cur.handlerFun(tmp3));
+      tmp1 = tmp4;
     } finally {
       Runtime.stackDepth = old;
     }
+    tmp = tmp1;
     scrut3 = Runtime.curEffect !== null;
     if (scrut3 === true) {
       cur1 = Runtime.curEffect;

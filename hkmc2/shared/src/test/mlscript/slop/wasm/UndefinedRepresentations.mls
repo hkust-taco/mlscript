@@ -180,7 +180,7 @@ dispatch(Child())
 :ge
 private fun badNull(): Int32 = null
 42
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Unknown' at an unrelated type 'Int32'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc? Unknown' at an unrelated type 'Int32'
 //│ ║  l.+1: 	private fun badNull(): Int32 = null
 //│ ╙──      	                               ^^^^
 //│ Wasm result:

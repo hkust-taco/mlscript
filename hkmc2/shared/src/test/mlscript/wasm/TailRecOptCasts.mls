@@ -138,7 +138,7 @@ wideOf(2)
 //│         set id = 2;
 //│         continue loopLabel
 //│       2 =>
-//│         let scrut: Unknown, w: Wide⁰, tmp: Int⁰;
+//│         let scrut: rsc? Unknown, w: Wide⁰, tmp: Int⁰;
 //│         set scrut = <=⁰(param0, 0);
 //│         match scrut
 //│           true =>
@@ -269,7 +269,7 @@ broadExit(1)
 :ge
 fun sccF(): Int31 = wasm.ref.i31(sccG())
 fun sccG(): Int32 = wasm.i31.get_s(sccF()) + wasm.i32.const(1)
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
 //│ ║  l.+2: 	fun sccG(): Int32 = wasm.i31.get_s(sccF()) + wasm.i32.const(1)
 //│ ╙──      	                    ^^^^^^^^^^^^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Types 'Int31' and 'Int32' have no common representation

@@ -36,11 +36,11 @@ private fun uncalled(n: Int, c: Bool): Box =
 //│   return Box⁰(fv_tmp)
 //│ };
 //│ @private
-//│ define $x_rest as fun $x_rest⁰(): Unknown {
+//│ define $x_rest as fun $x_rest⁰(): rsc? Unknown {
 //│   return $c_rest⁰()
 //│ };
 //│ @private
-//│ define $c_rest as fun $c_rest⁰(): Unknown {
+//│ define $c_rest as fun $c_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
@@ -84,7 +84,7 @@ Mono.read
 //│   return fv_v
 //│ };
 //│ @private
-//│ define $scrut_rest as fun $scrut_rest⁰(): Unknown {
+//│ define $scrut_rest as fun $scrut_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ define Mono⁰ as class Mono¹
@@ -159,11 +159,11 @@ Poly.read()
 //│   return fv_v
 //│ };
 //│ @private
-//│ define read$scrut_rest as fun read$scrut_rest⁰(): Unknown {
+//│ define read$scrut_rest as fun read$scrut_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
-//│ define read$scrut_rest1 as fun read$scrut_rest¹(): Unknown {
+//│ define read$scrut_rest1 as fun read$scrut_rest¹(): rsc? Unknown {
 //│   return null
 //│ };
 //│ define Poly⁰ as class Poly¹
@@ -382,11 +382,11 @@ arrived(route(true, true, 1))
 //│   return undefined
 //│ };
 //│ @private
-//│ define $d_rest as fun $d_rest⁰(): Unknown {
+//│ define $d_rest as fun $d_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
-//│ define $a_rest as fun $a_rest⁰(): Unknown {
+//│ define $a_rest as fun $a_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
@@ -509,11 +509,11 @@ nested(1)
 //│   return fv_y
 //│ };
 //│ @private
-//│ define $a_rest as fun $a_rest¹(): Unknown {
+//│ define $a_rest as fun $a_rest¹(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
-//│ define $b_rest as fun $b_rest⁰(): Unknown {
+//│ define $b_rest as fun $b_rest⁰(): rsc? Unknown {
 //│   return $a_rest¹()
 //│ };
 //│ @private

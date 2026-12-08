@@ -112,12 +112,12 @@ pattern Lower = "a"..="z"
 //│         set isLessThanUpper = <=⁰(input, "z");
 //│         match isLessThanUpper
 //│           true =>
-//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│             return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
+//│             return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input: Str⁰): ? {
@@ -136,18 +136,18 @@ pattern Lower = "a"..="z"
 //│                 match isLessThanUpper
 //│                   true =>
 //│                     set tmp2 = [stringHead, stringTail];
-//│                     return new runtime⁰.MatchSuccess⁰(tmp2, null)
+//│                     return new runtime⁰.MatchSuccess⁰(tmp2, (null as! Unknown))
 //│                   else
-//│                     return new runtime⁰.MatchFailure⁰(null)
+//│                     return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│                 end
 //│               else
-//│                 return new runtime⁰.MatchFailure⁰(null)
+//│                 return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│             end
 //│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
+//│             return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│ };
@@ -184,13 +184,14 @@ pattern Lower = "a"..="z"
 fun curriedAdd(x)(a) = x + a
 123 |> curriedAdd <| 1
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let tmp;
+//│ let tmp, f;
 //│ @inline
 //│ define curriedAdd⁰ as fun curriedAdd¹(x)(a) {
 //│   return +⁰(x, a)
 //│ };
 //│ set tmp = curriedAdd¹(123);
-//│ return (tmp as! Function⁰)(1)
+//│ set f = (tmp as! rsc? Function⁰);
+//│ return (f(1) as! Unknown)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 124
 

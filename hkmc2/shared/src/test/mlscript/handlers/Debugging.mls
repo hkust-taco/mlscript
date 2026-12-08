@@ -46,7 +46,7 @@ fun f() =
 //│     saveOffset = saveOffset + 1;
 //│     scrut = runtime.resumeArr.at(saveOffset) /* as! Bool */;
 //│     saveOffset = saveOffset + 1;
-//│     tmp = runtime.resumeArr.at(saveOffset);
+//│     tmp = runtime.resumeArr.at(saveOffset) /* as! Unknown */;
 //│     runtime.resumePc = -1;
 //│   }
 //│   switch (pc) {
@@ -65,7 +65,7 @@ fun f() =
 //│       scrut = runtime.resumeValue /* as! Bool */;
 //│       if (scrut === true) {
 //│         let inlinedVal1;
-//│         inlinedVal1 = runtime.safeCall(Runtime.mkEffect(Runtime.FatalEffect, null));
+//│         inlinedVal1 = runtime.safeCall(Runtime.mkEffect(Runtime.FatalEffect /* as! Unknown */, null /* as! Unknown */)) /* as! Unknown */;
 //│         runtime.resumeValue = inlinedVal1;
 //│         if (runtime.curEffect === null) {
 //│           pc = 2;
@@ -77,7 +77,7 @@ fun f() =
 //│         return j / i
 //│       }
 //│     case 2:
-//│       tmp = runtime.resumeValue;
+//│       tmp = runtime.resumeValue /* as! Unknown */;
 //│       runtime.resumeValue = Predef.print(tmp);
 //│       if (runtime.curEffect === null) {
 //│         pc = 1;
@@ -86,7 +86,7 @@ fun f() =
 //│         return runtime.Unit
 //│       }
 //│     case 1:
-//│       runtime.resumeValue;
+//│       runtime.resumeValue /* as! Unknown */;
 //│       return j / i;
 //│   }
 //│ };
@@ -290,4 +290,4 @@ f()
 //│ > Stack Trace:
 //│ > 	at f (Debugging.mls:282:3)
 //│ > Stack Trace:
-//│ > 	at tail position
+//│ > 	at f (Debugging.mls:283:3) with locals: j=300

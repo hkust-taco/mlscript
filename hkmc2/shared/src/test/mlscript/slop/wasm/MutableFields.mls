@@ -30,10 +30,10 @@ private fun increment() =
   set counter.count += 1
   counter.count
 increment()
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	private class Counter(mut val count)
 //│ ╙──      	                          ^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+2: 	private fun increment() =
 //│ ╙──      	            ^^^^^^^^^
 //│ Wasm result:
@@ -270,7 +270,7 @@ private class Described(mut val value)
 private fun describe(described: mut {value: Any}) = ()
 private fun mutableView() = describe(Described(const(1)))
 mutableView()
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	private class Described(mut val value)
 //│ ╙──      	                            ^^^^^^^^^
 //│ Wasm result:

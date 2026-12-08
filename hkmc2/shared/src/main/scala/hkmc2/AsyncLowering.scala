@@ -51,11 +51,11 @@ class AsyncLowering(using TL, Raise, Elaborator.State, Elaborator.Ctx, Config):
       val wrapperSignature = FunDefn.Signature.fromParams(fun.params,
         ErasedResult.fromAnnotations(fun.signature.erasure.ret, noAsync))
       val wrapped = Call(Value.SimpleRef(State.runtimeSymbol)(N).selSN("toJsAsync"),
-        (body.asPath.asArg :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, N)
+        (body.asPath.asArg :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, rsc = false, N)
       // The dynamic runtime helper has no result annotation. Reestablish the wrapper's
       // return representation here so it survives both ordinary returns and inlining.
       val wrapperBody = Scoped(Set.single(bodySym), Define(body,
-        Return(wrapped.coerceTo(wrapperSignature.result.bodyType.getOrElse(ErasedType.Unknown), fun.dSym.toLoc))))
+        Return(wrapped.coerceTo(wrapperSignature.result.bodyType.getOrElse(ErasedType.Unknown(N)), fun.dSym.toLoc))))
       FunDefn(fun.owner, fun.sym, fun.dSym, wrapperSignature, wrapperBody)(fun.configOverride, noAsync)
     
     override def applyPath(p: Path)(k: Path => Block): Block =

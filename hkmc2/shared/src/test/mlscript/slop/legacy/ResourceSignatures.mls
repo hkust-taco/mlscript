@@ -1,0 +1,160 @@
+:sir
+:siret
+
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ import "..." as Predef; end
+// Resource modifiers affect erasure while preserving the nominal interface used by resolution.
+class Cell(val value: Int)
+type ResourceCell = rsc Cell
+type MixedCell = ResourceCell | Cell
+fun read(cell: rsc Cell): Int = cell.value
+fun maybeRead(cell: rsc? Cell): Int = cell.value
+fun throughAlias(cell: ResourceCell): Int = read(cell)
+fun throughUnion(cell: rsc? MixedCell): Int = maybeRead(cell)
+fun allocate(): ResourceCell = new rsc Cell(7)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define read⁰ as fun read¹(cell: rsc Cell⁰): Int⁰ {
+//│   return cell.value⁰
+//│ };
+//│ define maybeRead⁰ as fun maybeRead¹(cell: rsc? Cell⁰): Int⁰ {
+//│   return cell.value⁰
+//│ };
+//│ define throughAlias⁰ as fun throughAlias¹(cell: rsc Cell⁰): Int⁰ {
+//│   return read¹(cell)
+//│ };
+//│ define throughUnion⁰ as fun throughUnion¹(cell: rsc? Cell⁰): Int⁰ {
+//│   return maybeRead¹(cell)
+//│ };
+//│ define allocate⁰ as fun allocate¹(): rsc Cell⁰ {
+//│   return new rsc Cell⁰(7)
+//│ };
+//│ define Cell¹ as class Cell⁰ {
+//│   val value¹: Int⁰;
+//│   constructor Cell²(value: Int⁰) { define value¹ as val value⁰: Int⁰ = value; end }
+//│ };
+//│ end
+
+// An outer resource modifier overrides the non-resource branch of an alias.
+fun allResources(cell: rsc MixedCell): Int = read(cell)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define allResources⁰ as fun allResources¹(cell: rsc Cell⁰): Int⁰ { return read¹(cell) }; end
+
+:ge
+fun rejectResource(cell: rsc Cell): Cell = cell
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Cell' at an unrelated type 'Cell'
+//│ ║  l.+1: 	fun rejectResource(cell: rsc Cell): Cell = cell
+//│ ╙──      	                                           ^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define rejectResource⁰ as fun rejectResource¹(cell: rsc Cell⁰): Cell⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+
+// A shared standalone signature must use the implementation's lexical boundary.
+:js
+fun first: Int -> Int -> Int
+fun first(x)(y) = x + y
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define first⁰ as fun first¹(x: ?)(y: ?): Int⁰ { return (+⁰(x, y) as! Int⁰) }; end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:js
+:expect 7
+first(3)(4)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ return first¹(3)(4)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 7
+
+// Modifiers on a returned function value are kept after consuming the definition's arrows.
+fun makeResource: Int -> rsc (Int -> Int)
+fun makeResource(x) = rsc (y => x + y)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define makeResource⁰ as fun makeResource¹(x: ?): rsc Function⁰ {
+//│   let lambda;
+//│   @private @rsc
+//│   define lambda as fun lambda⁰(y: ?): ? { return +⁰(x, y) };
+//│   return lambda⁰
+//│ };
+//│ end
+
+:ge
+fun badSignature: rsc (Int -> Int)
+fun badSignature(x) = x
+//│ ╔══[COMPILATION ERROR] Resource modifiers apply to function values, not to a function definition's parameter lists.
+//│ ║  l.+1: 	fun badSignature: rsc (Int -> Int)
+//│ ╙──      	                       ^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+
+// Typed rest parameters gained syntax upstream; their resource modifiers must reach erasure too.
+fun rest(...values: rsc? Array[Cell]) = values
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define rest⁰ as fun rest¹(...values: rsc? Array⁰): ? { return values }; end
+
+// An unmodified type parameter does not promise that its argument is a non-resource.
+:js
+:expect 14
+class GenericCell(val value: Int)
+fun identity[A](value: A): A = value
+fun resourceIdentity[A](value: rsc A): rsc A = value
+fun readGeneric(cell: rsc GenericCell): Int = cell.value
+readGeneric(identity[GenericCell](new rsc GenericCell(7))) +
+  readGeneric(resourceIdentity[GenericCell](new rsc GenericCell(7)))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: rsc GenericCell⁰, tmp1: ?, tmp2: Int⁰, tmp3: rsc GenericCell⁰, tmp4: rsc Unknown, tmp5: Int⁰;
+//│ define identity⁰ as fun identity¹(value: ?): ? {
+//│   return value
+//│ };
+//│ define resourceIdentity⁰ as fun resourceIdentity¹(value: rsc Unknown): rsc Unknown {
+//│   return value
+//│ };
+//│ define readGeneric⁰ as fun readGeneric¹(cell: rsc GenericCell⁰): Int⁰ {
+//│   return cell.value²
+//│ };
+//│ define GenericCell¹ as class GenericCell⁰ {
+//│   val value³: Int⁰;
+//│   constructor GenericCell²(value: Int⁰) {
+//│     define value³ as val value²: Int⁰ = value;
+//│     end
+//│   }
+//│ };
+//│ set tmp = new rsc GenericCell⁰(7);
+//│ set tmp1 = identity¹(tmp);
+//│ set tmp2 = readGeneric¹((tmp1 as! rsc GenericCell⁰));
+//│ set tmp3 = new rsc GenericCell⁰(7);
+//│ set tmp4 = resourceIdentity¹(tmp3);
+//│ set tmp5 = readGeneric¹((tmp4 as! rsc GenericCell⁰));
+//│ return +⁰(tmp2, tmp5)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 14
+
+// A lifted capturing resource lambda is referenced through a partial application of its lifted definition,
+// which must stay a resource.
+:lift
+:js
+:expect 3
+fun takesResource(f: rsc (Int -> Int)): Int = f(1)
+fun capturing(y: Int): Int = takesResource(rsc (x => x + y))
+capturing(2)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let lambda, lambda$;
+//│ @inline @rsc
+//│ define lambda$ as fun lambda$⁰(y: Int⁰)(x: ?): ? {
+//│   return lambda¹(y, x)
+//│ };
+//│ @rsc
+//│ define lambda as fun lambda¹(y: Int⁰, x: ?): ? {
+//│   return +⁰(x, y)
+//│ };
+//│ define takesResource⁰ as fun takesResource¹(f: rsc Function⁰): Int⁰ {
+//│   return (f(1) as! Int⁰)
+//│ };
+//│ define capturing⁰ as fun capturing¹(y: Int⁰): Int⁰ {
+//│   let lambda$here: rsc Function⁰;
+//│   set lambda$here = rsc lambda$⁰(y);
+//│   return takesResource¹(lambda$here)
+//│ };
+//│ return capturing¹(2)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 3
