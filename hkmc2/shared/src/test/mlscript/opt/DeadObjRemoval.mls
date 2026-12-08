@@ -48,10 +48,10 @@ f()
 //│     }
 //│     constructor() {
 //│       A3 = this;
-//│       Predef.print("Hello");
 //│       Object.defineProperty(this, "class", {
 //│         value: A
 //│       });
+//│       Predef.print("Hello");
 //│       globalThis.Object.freeze(this);
 //│     }
 //│     toString() { return runtime.render(this); }
@@ -65,10 +65,10 @@ f()
 //│   }
 //│   constructor() {
 //│     A2 = this;
-//│     Predef.print("Hello");
 //│     Object.defineProperty(this, "class", {
 //│       value: A1
 //│     });
+//│     Predef.print("Hello");
 //│     globalThis.Object.freeze(this);
 //│   }
 //│   toString() { return runtime.render(this); }

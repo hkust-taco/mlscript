@@ -752,8 +752,12 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
                     doc" # ${result(target)} = $v"
                   case N =>
                     doc" # ${result(sym.asMemberRef(isym))} = $v"
-              val bind = if isSingleton then doc" # $binding = this;" else doc""
-              val cls = if kind is syntax.Obj then doc" # ${defineProperty(doc"this", "class", doc"$className")};" else doc""
+              // The `class` property follows the binding directly, as the object's fields can already
+              // use it: a pattern that names the object tests `instanceof` against that property,
+              // and a subclass declared in the object's body extends it.
+              val bind =
+                (if isSingleton then doc" # $binding = this;" else doc"") ::
+                (if kind is syntax.Obj then doc" # ${defineProperty(doc"this", "class", doc"$className")};" else doc"")
               val finish = if isSingleton then doc" # $freeze(this);" else doc""
               val (flag, ctorCode) =
                 if reusable then
@@ -764,8 +768,8 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
                   val singleton = scope.allocateName(TempSymbol(N, initErasedType = N, "singleton"))
                   val enter = doc" # const $singleton = $className.#$pending; # if ($singleton) $className.#$pending = false;"
                   (doc" # static #$pending = true;",
-                    doc"$enter$beforeFields # if ($singleton) ${braced(bind :: cls)}$fields # if ($singleton) ${braced(finish)}")
-                else (doc"", doc"$beforeFields$bind$fields$cls$finish")
+                    doc"$enter$beforeFields # if ($singleton) ${braced(bind)}$fields # if ($singleton) ${braced(finish)}")
+                else (doc"", doc"$beforeFields$bind$fields$finish")
               val constructor =
                 if ctorCode.isEmpty then doc""
                 else doc" # constructor(${ctorParams.mkDocument(", ")}) " :: braced(ctorCode)

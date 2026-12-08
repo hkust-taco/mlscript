@@ -135,10 +135,10 @@ object PlainObject with
 //│   }
 //│   constructor() {
 //│     PlainObject1 = this;
-//│     this.value = 1;
 //│     Object.defineProperty(this, "class", {
 //│       value: PlainObject
 //│     });
+//│     this.value = 1;
 //│     globalThis.Object.freeze(this);
 //│   }
 //│   toString() { return runtime.render(this); }

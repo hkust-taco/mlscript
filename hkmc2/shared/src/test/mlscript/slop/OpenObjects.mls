@@ -421,6 +421,18 @@ fun ownedSizes() =
 ownedSizes()
 //│ = [1, 1, 0, 0]
 
+// The pattern of an object matches the object while the object's own fields are initialized.
+
+:expect [1, 1, 1]
+object Early {
+  val matched = if this is Early then 1 else 0
+}
+open object EarlyOpen {
+  val matched = if this is EarlyOpen then 1 else 0
+}
+[Early.matched, EarlyOpen.matched, new EarlyOpen().matched]
+//│ = [1, 1, 1]
+
 
 // A function lifted out of a method receives the receiver, which need not be the object.
 :lift

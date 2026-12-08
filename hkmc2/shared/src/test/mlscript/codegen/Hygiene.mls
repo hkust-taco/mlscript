@@ -19,10 +19,10 @@ object Test with
 //│   }
 //│   constructor() {
 //│     Test1 = this;
-//│     this.x = 12;
 //│     Object.defineProperty(this, "class", {
 //│       value: Test
 //│     });
+//│     this.x = 12;
 //│     globalThis.Object.freeze(this);
 //│   }
 //│   foo() {
@@ -35,17 +35,17 @@ object Test with
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 Test
-//│ = Test { x: 12, class: object Test }
+//│ = Test { x: 12 }
 
 print(Test)
-//│ > Test { x: 12, class: object Test }
+//│ > Test { x: 12 }
 
 :sjs
 Test.foo()
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ return Test1.foo()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ > Test { x: 12, class: object Test }
+//│ > Test { x: 12 }
 //│ = 12
 
 :sjs

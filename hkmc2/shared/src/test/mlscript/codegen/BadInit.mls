@@ -21,6 +21,9 @@ object Bar with
 //│   }
 //│   constructor() {
 //│     Bar1 = this;
+//│     Object.defineProperty(this, "class", {
+//│       value: Bar
+//│     });
 //│     this.x = 1;
 //│     const this$Bar = this;
 //│     (class Baz {
@@ -32,9 +35,6 @@ object Bar with
 //│       }
 //│       toString() { return runtime.render(this); }
 //│       static [definitionMetadata] = ["class", "Baz"];
-//│     });
-//│     Object.defineProperty(this, "class", {
-//│       value: Bar
 //│     });
 //│     globalThis.Object.freeze(this);
 //│   }

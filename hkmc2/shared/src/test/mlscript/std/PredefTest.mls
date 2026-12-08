@@ -134,8 +134,7 @@ null ?? Number.MIN_VALUE
 Symbols
 //│ = Symbols {
 //│   prettyPrint: Symbol("mlscript.prettyPrint"),
-//│   definitionMetadata: Symbol("mlscript.definitionMetadata"),
-//│   class: object Symbols
+//│   definitionMetadata: Symbol("mlscript.definitionMetadata")
 //│ }
 
 

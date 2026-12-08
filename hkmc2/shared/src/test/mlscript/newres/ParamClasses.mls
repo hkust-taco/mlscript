@@ -28,8 +28,7 @@ let tmp = f.a
 //│ tmp = class Predef {
 //│   Symbols: Symbols {
 //│     prettyPrint: Symbol("mlscript.prettyPrint"),
-//│     definitionMetadata: Symbol("mlscript.definitionMetadata"),
-//│     class: object Symbols
+//│     definitionMetadata: Symbol("mlscript.definitionMetadata")
 //│   },
 //│   Sub: class Sub,
 //│   Eq: class Eq,

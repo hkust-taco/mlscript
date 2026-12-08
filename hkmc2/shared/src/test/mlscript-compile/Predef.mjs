@@ -61,11 +61,11 @@ lambda = (undefined, function (Predef2, a, b, field) {
       }
       constructor() {
         Predef.Symbols = this;
-        this.prettyPrint = RuntimeJS.symbols.prettyPrint;
-        this.definitionMetadata = RuntimeJS.symbols.definitionMetadata;
         Object.defineProperty(this, "class", {
           value: Symbols
         });
+        this.prettyPrint = RuntimeJS.symbols.prettyPrint;
+        this.definitionMetadata = RuntimeJS.symbols.definitionMetadata;
         globalThis.Object.freeze(this);
       }
       toString() { return runtime.render(this); }

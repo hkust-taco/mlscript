@@ -45,7 +45,7 @@ object Foo with
   val self = this
 
 Foo.self
-//│ = Foo { self: ref'1, class: object Foo } as ref'1
+//│ = Foo { self: ref'1 } as ref'1
 
 
 module Foo with
@@ -65,10 +65,10 @@ object Foo with
 //│   }
 //│   constructor() {
 //│     Foo11 = this;
-//│     this.self = Foo11;
 //│     Object.defineProperty(this, "class", {
 //│       value: Foo10
 //│     });
+//│     this.self = Foo11;
 //│     globalThis.Object.freeze(this);
 //│   }
 //│   toString() { return runtime.render(this); }

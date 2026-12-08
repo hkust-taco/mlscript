@@ -93,10 +93,10 @@ object Cls(val x) with
 //│   }
 //│   constructor(x1) {
 //│     Cls1 = this;
-//│     this.x = x1;
 //│     Object.defineProperty(this, "class", {
 //│       value: Cls
 //│     });
+//│     this.x = x1;
 //│     globalThis.Object.freeze(this);
 //│   }
 //│   get huh() {

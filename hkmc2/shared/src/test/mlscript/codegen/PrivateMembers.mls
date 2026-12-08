@@ -173,10 +173,10 @@ object Example {
 //│   }
 //│   constructor() {
 //│     Example1 = this;
-//│     this.#x = 1;
 //│     Object.defineProperty(this, "class", {
 //│       value: Example
 //│     });
+//│     this.#x = 1;
 //│     globalThis.Object.freeze(this);
 //│   }
 //│   #x;
