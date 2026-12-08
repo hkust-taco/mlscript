@@ -38,17 +38,15 @@ if [0, 0] is P'(Bit, a, b) then "values: " + a + ", " + b
 //│ ╙──      	                ^^^^^^^^^
 //│ ═══[RUNTIME ERROR] Error: match error
 
-:fixme
-// Order actually matters. But it seems that I didn't implement the error
-// reporting correctly.
+:e
 if [0, 0] is P(a, Bit, b) then "values: " + a + ", " + b
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'a'
+//│ ╔══[COMPILATION ERROR] Pattern variable 'a' cannot be used outside of the pattern argument that binds it.
 //│ ║  l.+1: 	if [0, 0] is P(a, Bit, b) then "values: " + a + ", " + b
 //│ ║        	                                            ^
-//│ ╟── which references the symbol introduced here
+//│ ╟── This argument of pattern 'P' binds it; the pattern may match the argument several times, or never.
 //│ ║  l.+1: 	if [0, 0] is P(a, Bit, b) then "values: " + a + ", " + b
 //│ ╙──      	               ^
-//│ ═══[RUNTIME ERROR] ReferenceError: a is not defined
+//│ ═══[RUNTIME ERROR] Error: match error
 
 pattern S(a, pattern Q, b) = [Q as a, Q as b]
 
@@ -57,19 +55,18 @@ fun f(x) = if x is S(a, 0, b) then [a, b]
 f([0, 0])
 //│ = [0, 0]
 
-:fixme
-// Order actually matters.
+:e
 fun f(x) = if x is S(Bit, a, b) then [a, b]
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'a'
+//│ ╔══[COMPILATION ERROR] Pattern variable 'a' cannot be used outside of the pattern argument that binds it.
 //│ ║  l.+1: 	fun f(x) = if x is S(Bit, a, b) then [a, b]
 //│ ║        	                                      ^
-//│ ╟── which references the symbol introduced here
+//│ ╟── This argument of pattern 'S' binds it; the pattern may match the argument several times, or never.
 //│ ║  l.+1: 	fun f(x) = if x is S(Bit, a, b) then [a, b]
 //│ ╙──      	                          ^
 
 :re
 f([0, 0])
-//│ ═══[RUNTIME ERROR] ReferenceError: a is not defined
+//│ ═══[RUNTIME ERROR] Error: match error
 
 // The last thing to note is that if there is only one pattern parameter, it
 // will not be put into a tuple.

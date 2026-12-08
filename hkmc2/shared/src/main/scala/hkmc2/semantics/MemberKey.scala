@@ -17,8 +17,11 @@ final case class SymbolKey(path: Ls[Symbol])(val term: Term):
   override def toString: Str = name
 
 object MemberKey:
+  /** Returns an integer index only when using it preserves the exact property name.
+    * Escaped identifiers such as '01' and '-0' denote distinct string keys in JavaScript.
+    */
   def index(key: MemberKey): Opt[Int] = key match
-    case name: Str => name.toIntOption
+    case name: Str => name.toIntOption.filter(_.toString == name)
     case _: SymbolKey => N
 
   def symbol(annotations: Ls[Annot]): Opt[SymbolKey] = annotations.collectFirst:

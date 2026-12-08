@@ -328,12 +328,13 @@ declare module Symbol {
   @annotations.fresh val iterator: Symbol
 }
 
-// MLwasm-specific types
-declare class Int32
-declare class Int64
-declare class Float32
-declare class Float64
-declare class Int31 extends Int  // `i31ref`
+// MLwasm-specific types.
+// Their literals are written as in `Int32(42)`, and their `value` field converts their values to `Int` or `Num`.
+declare class Int32(val value: Int) { private constructor }
+declare class Int64(val value: Int) { private constructor }
+declare class Float32(val value: Num) { private constructor }
+declare class Float64(val value: Num) { private constructor }
+declare class Int31(val value: Int) extends Int { private constructor }  // `i31ref`
 
 // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Math
 declare module Math {

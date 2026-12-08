@@ -172,6 +172,10 @@ object ErasedType:
   /** The builtin `Int31` reference type. */
   def Int31: ErasedValueType = ErasedType.ValueLike(rsc = S(false), ctx.builtins.Int31)
 
+  /** The type of the values of the fixed-size number type `tpe`: an unboxed primitive, or the `Int31` reference type. */
+  def machineNum(tpe: syntax.MachineNumType): ErasedValueType =
+    ErasedType.ValueLike(rsc = S(false), ctx.builtins.machineNumClass(tpe))
+
   /** The runtime representation of a literal. `null` is a reference value. The unspecified value
     * `undefined` can inhabit any destination representation, including an unboxed primitive.
     */
@@ -184,6 +188,7 @@ object ErasedType:
     // A non-resource `null` would make that an "unrelated type" error.
     case syntax.Tree.UnitLit(true) => Unknown(N)
     case syntax.Tree.UnitLit(false) => Nothing
+    case syntax.Tree.MachineNumLit(num) => machineNum(num.tpe)
 
   /** The builtin `Function` reference type, used as the value type of a first-class function. */
   def Function(rsc: Opt[Bool]): ErasedValueType = ErasedType.ValueLike(rsc, ctx.builtins.Function)
@@ -582,6 +587,15 @@ object ErasedFuncSignature:
     */
   def assertHasParamLists(paramLists: Ls[Ls[?]]): Unit =
     assert(paramLists.nonEmpty, "a signature must describe at least one parameter list")
+
+  /** The signature of the methods that match a value against a pattern, `unapply` and `unapplyStringPrefix`:
+    * the pattern objects that the pattern parameters of a pattern definition stand for, whose
+    * representations `patternArguments` gives, followed by the value to match, and a match result.
+    * `input` represents an arbitrary value for a whole match and a string for a prefix match.
+    * `patternArguments` is empty for the methods of a pattern object, which take the value to match alone.
+    */
+  def patternMatcher(patternArguments: Ls[Opt[ErasedValueType]], input: Opt[ErasedValueType]): Signature =
+    Signature((patternArguments :+ input) :: Nil, ErasedResult.Direct(N))
 
 
 /** The erased signature of a definition with parameter lists.

@@ -218,7 +218,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       target.resolvedSym.flatMap(_.asPat).foreach: patternSymbol =>
         patternSymbol.defn.foreach: defn =>
           val (_, extractionMatches, _) =
-            matchParametersWithArguments(defn, arguments, reportErrors = false)
+            matchParametersWithArguments(defn, arguments, target.toLoc, reportErrors = false)
           warnOnDiscardedExtractionOutputs(patternSymbol, extractionMatches)
       arguments.foreach(_.foreach(warnOnDiscardedExtractionOutputs))
     case Composition(_, left, right) =>
@@ -254,7 +254,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       val defn = patternSymbol.defn.getOrElse:
         lastWords(s"Pattern `${patternSymbol.nme}` has not been elaborated.")
       val (_, extractionMatches, _) =
-        matchParametersWithArguments(defn, arguments, reportErrors = false)
+        matchParametersWithArguments(defn, arguments, target.toLoc, reportErrors = false)
       extractionMatches.exists(_.nonEmpty)
     case _ => false
   
@@ -303,24 +303,6 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
               Split.End)
           ((subScrutinee.symbol -> subPattern.toLoc) :: accSubScrutinees, makeThisSplit)
     
-    /** Same as the other overload, but for `MakePrefixConsequent`. */
-    def folded(z: MakePrefixConsequent)(getSubScrutinee: Int => SymbolScrut)
-    : (Ls[(LocalVarSymbol, Opt[Loc])], MakePrefixConsequent) =
-      patterns.iterator.zipWithIndex.foldRight((Nil, z)):
-        case ((subPattern, index), (accSubScrutinees, makeInnerSplit)) =>
-          val subScrutinee = getSubScrutinee(index)
-          val makeThisSplit: MakePrefixConsequent = (outerOutput, outerRemaining, outerBindings) =>
-            makeStringPrefixMatchSplit(subScrutinee, subPattern)(
-              // Note that the individual pattern's output is ignored because
-              // in real world it's hard to synthesized a valid object if the
-              // pattern carries some transformation.
-              (_elementOutput, _elementRemaining, elementBindings) => makeInnerSplit(
-                outerOutput, // TODO: Combine `outerOutput` and `elementOutput`
-                outerRemaining, // TODO: Combine `outerRemaining` and `elementRemaining`
-                outerBindings ++ elementBindings),
-              Split.End)
-          ((subScrutinee.symbol -> subPattern.toLoc) :: accSubScrutinees, makeThisSplit)
-  
     def makePatternBindings(using State): Ls[(TempSymbol, SP)] =
       patterns.iterator.zipWithIndex.map:
         case (pattern, index) => new TempSymbol(N, initErasedType = N, s"patternArgument${index}$$") -> pattern
@@ -488,6 +470,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     *
    * @param defn the pattern's definition
     * @param arguments all arguments provided by the user
+    * @param patternLoc the location of the reference to the pattern, which
+    *                   locates the errors about a pattern used without arguments
     * @return Return a triple. The first element is the pattern arguments
     *         received when `P` is parameterized. The second element is the
     *         sub-patterns used to match the value returned after `P` is applied.
@@ -497,11 +481,12 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   private def matchParametersWithArguments(
       defn: PatternDef,
       arguments: Opt[Ls[SP]],
+      patternLoc: Opt[Loc],
       reportErrors: Bool = true
   )(using Raise): (Ls[SP], Opt[Ls[SP]], Bool) =
     val argumentCount = arguments.fold(0)(_.length)
     val patternParameterCount = defn.patternParams.length
-    val loc = Loc(arguments.getOrElse(Nil))
+    val loc = Loc(arguments.getOrElse(Nil)).orElse(patternLoc)
     if argumentCount < patternParameterCount then
       // Since pattern parameters are required, if the total number of arguments
       // is less than this number, the pattern matching is definitely incorrect.
@@ -555,6 +540,150 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     case ((symbol, pattern), innerSplit) =>
       Split.Let(symbol, compileAnonymousPattern(Nil, Nil, pattern), innerSplit)
   
+  /** The pattern definition that the head of `ctor` denotes with the pattern arguments of `ctor`: the arguments
+    * that `ctor` supplies for the `pattern` parameters of the definition. The result is empty for a constructor
+    * pattern with another head, and for one whose head is ambiguous or erroneous.
+    */
+  private def patternArgumentsOf(ctor: Constructor): Opt[(PatternSymbol, Ls[SP])] =
+    val head =
+      if newResolution then ctor.resolvedTargets.distinct match
+        case (symbol: PatternSymbol) :: Nil if !ctor.isErroneous => S(symbol)
+        case _ => N
+      else ctor.target.resolvedSym.flatMap(_.asClsLike).collect { case symbol: PatternSymbol => symbol }
+    for symbol <- head; defn <- symbol.defn yield
+      // The split of the constructor pattern reports the arguments that do not fit the definition.
+      symbol -> matchParametersWithArguments(defn, ctor.arguments, ctor.target.toLoc, reportErrors = false)._1
+  
+  /** A variable that a pattern argument binds: `alias` introduces it in `argument`, which a constructor pattern
+    * passes to the pattern definition of `head`.
+    */
+  private final case class ArgumentVariable(alias: Alias, argument: SP, head: PatternSymbol):
+    def note: (Message, Opt[Loc]) =
+      msg"This argument of pattern '${head.nme}' binds it; the pattern may match the argument several times, or never." ->
+        argument.toLoc
+  
+  /** The variables that the pattern arguments in `pattern` bind and that elaboration places in the scope of the
+    * terms that follow `pattern`. Each reference that a guard or a transformation in `pattern` makes to such a
+    * variable outside of the argument that binds it is passed to `misuse`, with the variable.
+    *
+    * A constructor pattern whose head is a pattern definition passes each pattern argument to the definition as
+    * a pattern object. The definition matches that object as many times as it needs to, possibly never:
+    * `Nullable(Int as n)` does not match `Int as n` against `null`. A variable of a pattern argument therefore
+    * has a value during one match of the argument only, where the guards of the argument can use it.
+    * Elaboration runs before the heads of constructor patterns are resolved, so it does not tell pattern
+    * arguments from the sub-patterns of a class pattern: it places the variables of both in the scope of the
+    * terms that follow the constructor pattern, which this method and its callers check.
+    */
+  private def argumentVariables(pattern: SP, misuse: (ArgumentVariable, Term) => Unit): Ls[ArgumentVariable] =
+    def go(pattern: SP): Ls[ArgumentVariable] = pattern match
+      case ctor @ Constructor(_, arguments) =>
+        val (head, patternArguments) = patternArgumentsOf(ctor).unzip
+        arguments.getOrElse(Nil).flatMap: argument =>
+          val nested = go(argument)
+          head.filter(_ => patternArguments.exists(_.exists(_ is argument))).fold(nested): head =>
+            // `nested` attributes the variables of the pattern arguments inside `argument` to these arguments.
+            val own = argument.variables.varMap.valuesIterator.flatten
+              .filterNot(alias => nested.exists(_.alias is alias)).map(ArgumentVariable(_, argument, head))
+            nested ++ own
+      case Guarded(inner, guard) =>
+        val variables = go(inner)
+        reportReferences(guard :: Nil, variables.iterator.flatMap(v => v.alias.symbolOption.map(_ -> v)), misuse)
+        variables
+      case Transform(inner, parameters, transform) =>
+        val variables = go(inner)
+        // The transformation refers to its own parameter for each variable of `inner`.
+        reportReferences(transform :: Nil, parameters.iterator.flatMap: (variable, parameter) =>
+          variables.find(_.alias.symbolOption.exists(_ is variable)).map(parameter -> _), misuse)
+        // A transformation consumes the variables of its pattern.
+        Nil
+      case Negation(inner) =>
+        go(inner)
+        // Elaboration rejects the variables of a negated pattern.
+        Nil
+      case Alias(inner, _) => go(inner)
+      case Annotated(inner, _) => go(inner)
+      case Composition(_, left, right) => go(left) ::: go(right)
+      case Chain(first, second) => go(first) ::: go(second)
+      case Concatenation(left, right) => go(left) ::: go(right)
+      case Tuple(leading, spread) => leading.flatMap(go) ::: spread.fold(Nil):
+        case (_, middle, trailing) => go(middle) ::: trailing.flatMap(go)
+      case Record(fields) => fields.flatMap((_, field) => go(field))
+      case _: (Wildcard | Literal | Range) => Nil
+    go(pattern)
+  
+  /** Pass to `misuse` each reference in `terms` to a symbol of `variables`, with the variable of the symbol. */
+  private def reportReferences(
+      terms: IterableOnce[Term],
+      variables: Iterator[(VarSymbol, ArgumentVariable)],
+      misuse: (ArgumentVariable, Term) => Unit
+  ): Unit = if variables.hasNext then
+    val variableOf = variables.toMap[Symbol, ArgumentVariable]
+    def go(statement: Statement): Unit = statement match
+      case reference @ Term.SimpleRef(symbol) => variableOf.get(symbol).foreach(misuse(_, reference))
+      case reference @ Term.Ref(symbol) => variableOf.get(symbol).foreach(misuse(_, reference))
+      case _ => statement.subStatements.foreach(go)
+    terms.iterator.foreach(go)
+  
+  /** Whether no term uses a variable of a pattern argument in `pattern` outside of that argument (see
+    * `argumentVariables` for why such a variable is not bound there). Each such use is reported as an error.
+    *
+    * @param scope the terms that elaboration placed in the scope of the variables of `pattern`
+    * @param outputs the extraction parameters that the variables of `pattern` bind, for the pattern of a
+    *                pattern definition
+    */
+  def confinesArgumentVariables(pattern: SP, scope: => IterableOnce[Term], outputs: Ls[Param]): Bool =
+    var confined = true
+    def misuse(variable: ArgumentVariable, use: Term): Unit =
+      confined = false
+      error(
+        msg"Pattern variable '${variable.alias.id.name}' cannot be used outside of the pattern argument that binds it." ->
+          use.toLoc,
+        variable.note)
+    val variables = argumentVariables(pattern, misuse)
+    // Most patterns have no such variable: `scope` is only computed for the others.
+    if variables.nonEmpty then
+      reportReferences(scope, variables.iterator.flatMap(v => v.alias.symbolOption.map(_ -> v)), misuse)
+    // Elaboration gives the symbol of an extraction parameter to the variables that are named like it.
+    variables.foreach: variable =>
+      if outputs.exists(output => variable.alias.symbolOption.exists(_ is output.sym)) then
+        confined = false
+        error(
+          msg"Extraction parameter '${variable.alias.id.name}' cannot be bound in a pattern argument." ->
+            variable.alias.id.toLoc,
+          variable.note)
+    confined
+  
+  /** The symbols of the variables of `pattern` that a match against `pattern` binds: those that elaboration
+    * allocated, except the variables of pattern arguments (see `argumentVariables`).
+    */
+  private def boundVariables(pattern: SP): Ls[VarSymbol] =
+    val local = argumentVariables(pattern, (_, _) => ()).iterator.flatMap(_.alias.symbolOption).toSet
+    pattern.variables.symbols.filterNot(local)
+  
+  /** The arguments that a match passes to a transformation for `symbols`, the variables of the pattern of the
+    * transformation, given the `bindings` of the match.
+    */
+  private def transformArguments(symbols: Ls[VarSymbol], bindings: BindingMap): Seq[Fld] =
+    symbols.iterator.map: symbol =>
+      // A match does not bind the variables of pattern arguments, and `confinesArgumentVariables` rejects the
+      // transformations that use them: the value passed for such a variable is never read.
+      fld(bindings.get(symbol).fold(`null`)(_()))
+    .toSeq
+  
+  /** Match the extraction arguments of a named pattern against its returned value. A single argument
+    * matches the entire output, and multiple arguments match the components of its output tuple.
+    * Even in a prefix match these arguments operate on whole values. The caller holds the remaining string.
+    */
+  private def matchExtractions(scrutinee: Scrut, pattern: PatternSymbol, arguments: Opt[Ls[SP]], output: Scrut)
+      (makeConsequent: MakeConsequent): Split =
+    arguments.fold(makeConsequent(output, SeqMap.empty)): patterns =>
+      val (slots, matchArguments) = patterns.folded(makeConsequent)(scrutinee.getSubScrutinee(pattern))
+      val consequent = matchArguments(output, SeqMap.empty)
+      slots match
+        case Nil => consequent
+        case (single, _) :: Nil => Split.Let(single, output(), consequent)
+        case _ => makeTupleBranch(output(), slots.map(_._1), consequent, Split.End, N)
+  
   /**
     * Make a split that matches the given pattern in the naive way. Note that
     * the efficient pattern compilation without backtracking is handled in the
@@ -574,20 +703,16 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     val defn = patternSymbol.defn.getOrElse:
       lastWords(s"Pattern `${patternSymbol.nme}` has not been elaborated.")
     val (patternArguments, extractionMatches, shouldReject) =
-      matchParametersWithArguments(defn, arguments)
+      matchParametersWithArguments(defn, arguments, patternTerm.toLoc)
     warnOnDiscardedExtractionOutputs(patternSymbol, extractionMatches)
     if shouldReject then RejectSplit else (makeConsequent, alternative) =>
-      val (extractionArguments, makeConsequentForSubPatterns) =
-        val z = (N: Opt[Ls[(LocalVarSymbol, Opt[Loc])]], makeConsequent)
-        extractionMatches.fold(z):
-          _.folded(makeConsequent)(scrutinee.getSubScrutinee(patternSymbol)).mapFirst(S(_))
       // First, we need to prepare the objects that performs the naive matching
       // of pattern arguments which will be passed to the pattern.
       val patternBindings = patternArguments.makePatternBindings
       val wrapPatternArgumentDefinitions = buildPatternArguments(patternBindings, _)
       // Then, we can call the `unapply` method.
       val unapplyArguments = patternBindings.map(_._1.safeRef |> fld) :+ fld(scrutinee())
-      val unapplyCall = app(sel(patternTerm, "unapply"), tup(unapplyArguments*), s"result of unapply")
+      val unapplyCall = app(sel(patternTerm, patternSymbol.unapply), tup(unapplyArguments*), s"result of unapply")
       val unapplyResult = TempSymbol(N, initErasedType = N, "unapplyResult")
       val wrapUnapply = Split.Let(unapplyResult, unapplyCall, _)
       // Then, we need to destruct the produced `MatchSuccess`.
@@ -596,16 +721,10 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       val wrapDestruction = (consequent: Split) =>
         val pattern = matchSuccessPattern(S(outputSymbol.symbol :: bindingsSymbol :: Nil))
         Branch(unapplyResult.safeRef, pattern, consequent) ~: alternative
-      // Check the number of extraction arguments.
-      val wrapExtractionArguments = extractionArguments match
-        case N | S(Nil) => identity[Split]
-        case S((single, _) :: Nil) => Split.Let(single, outputSymbol(), _)
-        case S(extractionArguments) => (split: Split) =>
-          makeTupleBranch(outputSymbol(), extractionArguments.map(_._1), split, Split.End)
       // Finally, the inner split that does the work.
-      val consequent = makeConsequentForSubPatterns(outputSymbol, SeqMap.empty)
+      val consequent = matchExtractions(scrutinee, patternSymbol, extractionMatches, outputSymbol)(makeConsequent)
       // Here we go!
-      wrapPatternArgumentDefinitions(wrapUnapply(wrapDestruction(wrapExtractionArguments(consequent))))
+      wrapPatternArgumentDefinitions(wrapUnapply(wrapDestruction(consequent)))
   
   /** Validate recorded constructor candidates for both full and prefix matching. */
   private def resolvedConstructor(ctor: Constructor): Opt[Symbol] =
@@ -658,7 +777,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     validatePatternParameter[MakeSplit](
       parameterTerm, parameterSymbol, arguments, patternLoc, RejectSplit
     ): (makeConsequent, alternative) =>
-      val unapplyTerm = sel(parameterTerm, "unapply")
+      // A pattern parameter holds a pattern object, whose methods are those of the `Pattern` interface of
+      // the runtime.
+      val unapplyTerm = sel(parameterTerm, State.patternUnapplySymbol)
       val unapplyCall = app(unapplyTerm, tup(fld(scrutinee())), s"result of unapply")
       tempLet(s"matchSuccess_${parameterSymbol.name}", unapplyCall): matchSuccessSymbol =>
         val outputSymbol = TempSymbol(N, initErasedType = N, "output").toScrut
@@ -770,13 +891,13 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
               alternative),
           alternative
         )
-      case Tuple(elements, N) => (makeConsequent, alternative) =>
+      case tuple @ Tuple(elements, N) => (makeConsequent, alternative) =>
         // Fixed-length tuple patterns are similar to constructor patterns.
         val (subScrutinees, makeChainedConsequent) =
           elements.folded(makeConsequent)(scrutinee.getTupleLeadSubScrutinee)
         val consequent = makeChainedConsequent(scrutinee, SeqMap.empty)
-        makeTupleBranch(scrutinee(), subScrutinees.map(_._1), consequent, alternative)
-      case Tuple(leading, S((_, spread, trailing))) => (makeConsequent, alternative) =>
+        makeTupleBranch(scrutinee(), subScrutinees.map(_._1), consequent, alternative, tuple.toLoc)
+      case tuple @ Tuple(leading, S((_, spread, trailing))) => (makeConsequent, alternative) =>
         val trailingSize = trailing.size
         val (trailSubScrutinees, makeConsequent0) = trailing.folded(makeConsequent):
           index => scrutinee.getTupleLastSubScrutinee(trailingSize - index)
@@ -796,7 +917,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           spreadSubScrutinee,
           trailSubScrutinees.map(_._1),
           makeConsequent2(scrutinee, SeqMap.empty),
-          alternative)
+          alternative,
+          tuple.toLoc)
       case Record(fields) => (makeConsequent, alternative) =>
         // This case is similar to the `Constructor` case.
         val z = (Nil: Ls[(Ident, LocalVarSymbol)], makeConsequent)
@@ -860,7 +982,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
               // Note that the output is not used. Semantically, the `transform`
               // term can only access the matched values by bindings.
               (_output, bindings) =>
-                val arguments = symbols.iterator.map(bindings).map(_() |> fld).toSeq
+                val arguments = transformArguments(symbols, bindings)
                 val resultTerm = app(lambdaSymbol.safeRef, tup(arguments*), "the transform's result")
                 val resultSymbol = TempSymbol(N, initErasedType = N, "transformResult")
                 Split.Let(resultSymbol, resultTerm, makeConsequent(resultSymbol.toScrut, SeqMap.empty)),
@@ -906,20 +1028,17 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   )(using Raise): MakePrefixSplit =
     val defn = patternSymbol.defn.getOrElse(die)
     val (patternArguments, extractionMatches, shouldReject) =
-      matchParametersWithArguments(defn, arguments)
+      matchParametersWithArguments(defn, arguments, patternTerm.toLoc)
     warnOnDiscardedExtractionOutputs(patternSymbol, extractionMatches)
     if shouldReject then RejectPrefixSplit else (makeConsequent, alternative) =>
       val outputSymbol = TempSymbol(N, initErasedType = N, "output").toScrut
       val remainingSymbol = TempSymbol(N, initErasedType = N, "remaining").toScrut
-      val (extractionArguments, makeConsequentForArguments) =
-        extractionMatches.fold((N, makeConsequent)):
-          _.folded(makeConsequent)(scrutinee.getSubScrutinee(patternSymbol)).mapFirst(S(_))
-      val consequent = makeConsequentForArguments(outputSymbol, remainingSymbol, SeqMap.empty)
+      val consequent = matchExtractions(scrutinee, patternSymbol, extractionMatches, outputSymbol):
+        (output, bindings) => makeConsequent(output, remainingSymbol, bindings)
       val patternBindings = patternArguments.makePatternBindings
       val unapplyCall =
-        val method = "unapplyStringPrefix"
         val args = tup(patternBindings.map(_._1.safeRef) :+ scrutinee())
-        app(sel(patternTerm, method), args, s"result of $method")
+        app(sel(patternTerm, patternSymbol.unapplyStringPrefix), args, "result of unapplyStringPrefix")
       val split = tempLet("unapplyResult", unapplyCall): matchSuccessSymbol =>
         val outputPairSymbol = TempSymbol(N, initErasedType = N, "outputPair")
         val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
@@ -943,7 +1062,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     validatePatternParameter[MakePrefixSplit](
       parameterTerm, parameterSymbol, arguments, patternLoc, RejectPrefixSplit
     ): (makeConsequent, alternative) =>
-      val unapplyTerm = sel(parameterTerm, "unapplyStringPrefix")
+      val unapplyTerm = sel(parameterTerm, State.patternUnapplyStringPrefixSymbol)
       val unapplyCall = app(unapplyTerm, tup(fld(scrutinee())), s"result of unapply")
       tempLet(s"matchSuccess_${parameterSymbol.name}", unapplyCall): matchSuccessSymbol =>
         // Destruct the `MatchSuccess` produced by the `unapply` method.
@@ -956,7 +1075,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         // Assemble the `Split`s in order from inside to outside.
         val consequent1 = makeConsequent(outputSymbol, remainingSymbol, SeqMap.empty)
         val consequent2 = makeTupleBranch(outputPairSymbol(),
-          Ls(outputSymbol.symbol, remainingSymbol.symbol), consequent1, Split.End)
+          Ls(outputSymbol.symbol, remainingSymbol.symbol), consequent1, Split.End, N)
         Branch(matchSuccessSymbol.safeRef, pattern, consequent2) ~: alternative
   
   /** Construct a UCS split to match the prefix of the given scrutinee.
@@ -1140,7 +1259,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             // Note that the output is not used. Semantically, the `transform`
             // term can only access the matched values by bindings.
             (_output, remains, bindings) =>
-              val arguments = symbols.iterator.map(bindings).map(_() |> fld).toSeq
+              val arguments = transformArguments(symbols, bindings)
               val resultTerm = app(lambdaSymbol.safeRef, tup(arguments*), "the transform's result")
               val resultSymbol = TempSymbol(N, initErasedType = N, "transformResult")
               Split.Let(resultSymbol, resultTerm, makeConsequent(resultSymbol.toScrut, remains, SeqMap.empty)),
@@ -1240,7 +1359,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // Instantiate the pattern and all patterns used in it.
     val instantiator = new Instantiator
     val (synonym, context) = instantiator(pattern)
-    val variables = pattern.variables.symbols
+    // The record of bindings that the matcher returns has no field for the variables of pattern arguments.
+    val variables = boundVariables(pattern)
     // Decide whether the compiled matcher needs to create `MatchSuccess` or can
     // represent success and failure using Boolean values.
     //
@@ -1300,24 +1420,23 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * list that contains the pattern parameters and a parameter that represents
     * the input value.
     *
-    * @param name the method's name
+    * @param method the symbols of the method
     * @param patternParameters all pattern parameters
     * @param scrut the symbol of the input value
     * @param topmost the topmost split
     */
   private def makeMethod(
-      name: Str,
+      method: PatternSymbol#Method,
       patternParameters: List[Param],
       scrut: VarSymbol,
       topmost: Split
-  ): (BlockMemberSymbol, ParamList, Split) =
-    val sym = BlockMemberSymbol(name, Nil)
+  ): (PatternSymbol#Method, ParamList, Split) =
     // Pattern parameters are passed as objects.
     val patternInputs = patternParameters.map(p => p.copy(flags = FldFlags.empty)(p.toLoc))
     // The last parameter is the scrutinee.
     val scrutParam = Param.simple(scrut)
     val ps = PlainParamList(patternInputs :+ scrutParam)(N)
-    (sym, ps, topmost)
+    (method, ps, topmost)
   
   /** Translate a list of extractor/matching functions for the given pattern.
    *  There are currently two functions: `unapply` and `unapplyStringPrefix`.
@@ -1333,90 +1452,77 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
    *                 `Pattern` class. Now the new `pattern` parameter and the
    *                 old `body` parameter are mixed.
    */
-  def compilePattern(pd: PatternDef): Ls[(BlockMemberSymbol, ParamList, Split)] =
+  def compilePattern(pd: PatternDef): Ls[(PatternSymbol#Method, ParamList, Split)] =
   trace(
     pre = s"compilePattern <<< ${pd.showDbg}",
-    post = (blk: Ls[(BlockMemberSymbol, ParamList, Split)]) =>
-      s"compilePattern >>> $blk"
+    post = (blk: Ls[(PatternSymbol#Method, ParamList, Split)]) =>
+      s"compilePattern >>> ${blk.map((method, params, split) => (method.member, params, split))}"
   ):
+    // The terms of a pattern definition that use its variables are the guards and the transformations of its
+    // pattern. The methods of a definition that misuses a variable of a pattern argument reject every value:
+    // their translation would refer to variables that have no binding.
+    val confined = confinesArgumentVariables(pd.pattern, Nil, pd.extractionParams)
+    def extractedOutput(output: Scrut, bindings: BindingMap): Term =
+      def getBinding(p: Param) = bindings.get(p.sym).fold(Term.Error().withLocOf(p))(_())
+      pd.extractionParams match
+        // A pattern without extraction parameters returns its whole output. A single parameter
+        // supplies the output directly, and several form a tuple in declaration order.
+        case Nil => output()
+        case sole :: Nil => getBinding(sole)
+        case ps => tup(ps.map(getBinding))
     val unapply = scoped("ucs:translation"):
       val inputSymbol = VarSymbol(Ident("input"), erasedType = N, mut = false)
-      val topmost = makeMatchSplit(inputSymbol.toScrut, pd.pattern, true)(
-        makeConsequent = (output, bindings) =>
-          def getBinding(p: Param) = bindings.get(p.sym).fold(Term.Error().withLocOf(p))(_())
-          pd.extractionParams match
-            case Nil =>
-              // If the pattern doesn't have any extraction parameters, we take
-              // the entire output as the match result.
-              Split.Else(makeMatchSuccess(output()))
-            case sole :: Nil =>
-              // If there is only one extraction parameter, we don't make a tuple.
-              Split.Else(makeMatchSuccess(getBinding(sole)))
-            case ps =>
-              // Otherwise, `bindings` records which symbol each extraction
-              // parameter is actually represented by. Here, we extract them and
-              // put them into a tuple, then return it.
-              Split.Else(makeMatchSuccess(tup(ps.map(getBinding)))),
+      val topmost = if !confined then failure else makeMatchSplit(inputSymbol.toScrut, pd.pattern, true)(
+        makeConsequent = (output, bindings) => Split.Else(makeMatchSuccess(extractedOutput(output, bindings))),
         alternative = failure
       )
-      pd.extractionParams.map(_.sym)
       log(dbg"Translated `unapply`: ${topmost.prettyPrint}")
-      makeMethod("unapply", pd.patternParams, inputSymbol, topmost)
-    // TODO: Use `pd.extractionParams`.
+      makeMethod(pd.sym.unapply, pd.patternParams, inputSymbol, topmost)
     val unapplyStringPrefix = scoped("ucs:cp"):
       // We don't report errors here because they have been already reported in
       // the translation of `unapply` function.
       given Raise = Function.const(())
-      val inputSymbol = VarSymbol(Ident("input"), erasedType = N, mut = false)
-      val topmost = makeStringPrefixMatchSplit(inputSymbol.toScrut, pd.pattern)
+      val inputSymbol = VarSymbol(Ident("input"), erasedType = S(ErasedType.Str), mut = false)
+      val topmost = if !confined then failure else makeStringPrefixMatchSplit(inputSymbol.toScrut, pd.pattern)
         ((consumedOutput, remainingOutput, bindings) => Split.Else:
-          makeMatchSuccess(tup(fld(consumedOutput()), fld(remainingOutput()))), failure)
+          makeMatchSuccess(tup(fld(extractedOutput(consumedOutput, bindings)), fld(remainingOutput()))), failure)
       log(dbg"Translated `unapplyStringPrefix`: ${topmost.prettyPrint}")
-      makeMethod("unapplyStringPrefix", pd.patternParams, inputSymbol, topmost)
+      makeMethod(pd.sym.unapplyStringPrefix, pd.patternParams, inputSymbol, topmost)
     unapply :: unapplyStringPrefix :: Nil
   
-  /** Generate the record statements of `unapply` methods that can be used in
-   *  objects for anonymous patterns. */
-  private def makeUnapplyRecordStatements(
-      name: Str,
-      patternParameters: List[Param],
-      scrut: VarSymbol,
-      topmost: Split
-  ): Ls[Statement] =
-    val fieldSymbol = TempSymbol(N, initErasedType = N, name)
-    val decl = LetDecl(fieldSymbol, Nil)(N)
-    val param = Param.simple(scrut)
-    val paramList = PlainParamList(param :: Nil)(N)
-    val lambda = Term.erasedLambda(paramList, Term.SynthIf(topmost), N)
-    val defineVar = DefineVar(fieldSymbol, lambda)(N)
-    val field = RcdField(str(name), fieldSymbol.safeRef)
-    decl :: defineVar :: field :: Nil
-  
-  /** Translate an anonymous pattern. They are usually pattern arguments. */
+  /** Translate an anonymous pattern into a pattern object. They are usually pattern arguments. */
   private def compileAnonymousPattern(patternParams: Ls[Param], params: Ls[Param], pattern: SP): Term = trace(
     pre = s"compileAnonymousPattern <<< $pattern", 
     post = (blk: Term) => s"compileAnonymousPattern >>> $blk"
   ):
-    // If the `target` refers to a pattern symbol, we can reference the pattern.
+    // A reference to a pattern parameter or to a pattern definition without pattern parameters denotes a
+    // pattern object, which is passed as it is: wrapping it would allocate one more object for each match,
+    // and at each step of a recursive pattern. A definition with pattern parameters needs its pattern
+    // arguments: the general translation below reports their absence.
     val term = pattern match
       case Constructor(target, N) =>
-        target.resolvedSym.flatMap(_.asPat).map(_ => Compiler.preservedReference(target))
+        val denotesPatternObject = target.resolvedSym.exists:
+          case parameter: VarSymbol => parameter.decl.exists:
+            case Param(flags = FldFlags(pat = isPatternParameter)) => isPatternParameter
+            case _ => false
+          case symbol => symbol.asPat.exists(_.defn.exists(_.isPatternObject))
+        if denotesPatternObject then S(Compiler.preservedReference(target)) else N
       case _ => N
     term.getOrElse:
-      val unapply = scoped("ucs:translation"):
-        val inputSymbol = VarSymbol(Ident("input"), erasedType = N, mut = false)
-        val topmost = makeMatchSplit(inputSymbol.toScrut, pattern, true)
+      val wholeInput = VarSymbol(Ident("input"), erasedType = N, mut = false)
+      val matchWhole = scoped("ucs:translation"):
+        val topmost = makeMatchSplit(wholeInput.toScrut, pattern, true)
           ((output, bindings) => Split.Else(makeMatchSuccess(output())), failure)
         log(dbg"Translated `unapply`: ${topmost.prettyPrint}")
-        makeUnapplyRecordStatements("unapply", patternParams, inputSymbol, topmost)
-      val unapplyStringPrefix = scoped("ucs:cp"):
+        topmost
+      val prefixInput = VarSymbol(Ident("input"), erasedType = S(ErasedType.Str), mut = false)
+      val matchPrefix = scoped("ucs:cp"):
         // We don't report errors here because they have been already reported in
         // the translation of `unapply` function.
         given Raise = Function.const(())
-        val inputSymbol = VarSymbol(Ident("input"), erasedType = N, mut = false)
-        val topmost = makeStringPrefixMatchSplit(inputSymbol.toScrut, pattern)
+        val topmost = makeStringPrefixMatchSplit(prefixInput.toScrut, pattern)
           ((consumedOutput, remainingOutput, bindings) => Split.Else:
             makeMatchSuccess(tup(fld(consumedOutput()), fld(remainingOutput()))), failure)
         log(dbg"Translated `unapplyStringPrefix`: ${topmost.prettyPrint}")
-        makeUnapplyRecordStatements("unapplyStringPrefix", patternParams, inputSymbol, topmost)
-      Term.Rcd(false, unapply ::: unapplyStringPrefix)
+        topmost
+      makePatternObject(wholeInput, matchWhole, prefixInput, matchPrefix, pattern.toLoc)

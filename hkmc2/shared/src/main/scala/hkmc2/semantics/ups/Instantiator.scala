@@ -144,7 +144,8 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
       val instantiatedSpread = spread.map:
         case (spreadKind, middle, trailing) =>
           (spreadKind, instantiate(middle), trailing.map(instantiate(_)))
-      Tuple(leading.map(instantiate(_)), instantiatedSpread)
+      // A tuple pattern's location spans its brackets, which none of its sub-patterns covers.
+      Tuple(leading.map(instantiate(_)), instantiatedSpread).withLocOf(pattern)
     case SP.Record(fields) => Record:
       fields.iterator.map((id, pattern) => (id, instantiate(pattern))).to(SeqMap)
     case SP.Chain(first, second) =>

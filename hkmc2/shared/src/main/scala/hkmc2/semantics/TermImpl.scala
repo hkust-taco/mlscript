@@ -270,14 +270,15 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case td: TermDefinition =>
       td.params.toVector.flatMap(_.subTerms) ++ td.tparams.iterator.flatten.flatMap(_.subTerms) ++
         td.typeAnnotations ++ td.body ++ td.annotations.iterator.flatMap(_.subTerms)
-    case cls: ClassDef =>
-      (cls.paramsOpt.toVector.flatMap(_.subTerms) :+ cls.body.blk) ++ cls.annotations.flatMap(_.subTerms).toVector
-    case mod: ModuleOrObjectDef =>
-      ( mod.paramsOpt.toVector.flatMap(_.subTerms) :+ mod.body.blk) ++ mod.annotations.flatMap(_.subTerms).toVector
+    case cls: ClassLikeDef =>
+      // Parent constructor arguments and the guards and transformations of a named pattern
+      // can reference the same enclosing locals as the class body.
+      val header = cls match
+        case pat: PatternDef => pat.parameters.iterator.flatMap(_.subTerms) ++ pat.pattern.subTerms
+        case _ => (cls.paramsOpt.iterator ++ cls.auxParams.iterator).flatMap(_.subTerms)
+      (header ++ cls.ext.iterator ++ Iterator.single(cls.body.blk) ++ cls.annotations.iterator.flatMap(_.subTerms)).toVector
     case td: TypeDef =>
       td.rhs.toVector ++ td.annotations.flatMap(_.subTerms).toVector
-    case pat: PatternDef =>
-      (pat.paramsOpt.toVector.flatMap(_.subTerms) :+ pat.body.blk) ++ pat.annotations.flatMap(_.subTerms).toVector
     case Import(sym, str, pth) => Vector.empty
     case Try(body, finallyDo) => Vector.single(body) ++ Vector.single(finallyDo)
     case Handle(lhs, rhs, args, derivedClsSym, defs, bod) => (rhs +: args.toVector) ++ defs.flatMap(_.td.subTerms).toVector :+ bod

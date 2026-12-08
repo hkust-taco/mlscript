@@ -93,7 +93,14 @@ data class MatchFailure(errors)
 
 // Runtime pattern objects expose their transformed output through MatchSuccess.
 type MatchResult[A] = MatchSuccess[A, Any] | MatchFailure
-type Pattern[A, B] = { unapply: A -> MatchResult[B] }
+
+// The interface of pattern objects, the values that stand for patterns
+abstract class Pattern[A, B] {
+  fun unapply(input: A): MatchResult[B]
+  fun unapplyStringPrefix(input: Str): MatchResult[Any]
+  fun apply(input: A): B = if unapply(input) is MatchSuccess(output, _) then output
+  fun lift: (A -> B) = => apply(_) // TODO: remove once the resolver automatically eta-expands things like `P.apply`
+}
 
 // For pattern matching on tuples
 module Tuple with

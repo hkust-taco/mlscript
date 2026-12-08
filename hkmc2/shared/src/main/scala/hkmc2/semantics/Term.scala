@@ -1183,15 +1183,37 @@ case class PatternDef(
      *  `[x, y] | Pair(x, y)` in `pattern PairLike(x, y) = [x, y] | Pair(x, y)`.
      */
     pattern: Pattern,
+    /** The parent of the class of a pattern object (see `isPatternObject`): an instantiation of the `Pattern`
+     *  class of the runtime, which declares the methods `unapply` and `unapplyStringPrefix` and implements
+     *  the method `apply` with them. It is `N` for a definition with pattern parameters. */
+    ext: Opt[New],
+    /** The method `apply` of the object of a definition with pattern parameters, which uses the pattern as
+     *  a partial function. It takes one pattern object per pattern parameter, in declaration order, followed
+     *  by the value to match, and returns the output of the pattern. It raises a match error when the value
+     *  does not match. For example, `Nullable.apply(Positive, null)`. It is `N` for a pattern object, which
+     *  inherits `apply` from the `Pattern` class of the runtime, as in `Positive.apply(1)`. */
+    applyMethod: Opt[TermDefinition],
+    /** The type that the name of the pattern denotes where a type is expected, as in `fun f(x: P): P`: the
+     *  type of the values that the pattern matches. It is an abstract type declaration, so resolution knows
+     *  neither the members nor the representation of these values, and accepts any value where the type is
+     *  written. The declaration is a statement of the block that defines the pattern, where it shares the
+     *  pattern's `bsym`. It is `N` under legacy resolution, where a pattern's name is not a type. */
+    matchedType: Opt[TypeDef],
     annotations: Ls[Annot],
 )(val toLoc: Opt[Loc], val headerLoc: Opt[Loc]) extends ClassLikeDef:
   self =>
   val kind: ClsLikeKind = Pat
-  val ext: Opt[New] = N
-  /** Each pattern definition should contain two methods: `unapply` and
-   *  `unapplyStringPrefix`, which are generated in `Lowering`. Hence, there
-   *  is no need to make `body` a parameter. */
-  val body: ObjBody = ObjBody(Blk(Nil, Term.Lit(syntax.Tree.UnitLit(false))))
+  /** Whether the object of this pattern is a pattern object, i.e., implements the `Pattern` interface of
+    * the runtime: its `unapply` and `unapplyStringPrefix` methods then take the value to match alone, and a
+    * match can pass the object as a pattern argument. The methods of a definition with pattern parameters
+    * take the pattern objects of these parameters first, so its object is no pattern object: a match has
+    * to supply its pattern arguments. */
+  def isPatternObject: Bool = patternParams.isEmpty
+  /** The members that the object of the pattern declares, as opposed to those that it inherits: the
+   *  method `apply` of a definition with pattern parameters. `Lowering` generates the methods `unapply`
+   *  and `unapplyStringPrefix` from `pattern` under the symbols of `sym` (see `PatternSymbol.Method`),
+   *  so the body does not declare them. */
+  val body: ObjBody = ObjBody(Blk(applyMethod.toList, Term.Lit(syntax.Tree.UnitLit(false))))
   /** Pattern definitions do not need parameter lists. */
   val paramsOpt: Opt[ParamList] = N
   val auxParams: Ls[ParamList] = Nil

@@ -558,7 +558,7 @@ fun takesRsc(x: rsc Anything) = x
 //│ define takesRsc⁰ as fun takesRsc¹(x: rsc Unknown): rsc? Unknown {
 //│   return x
 //│ };
-//│ define P⁰ as pattern P¹ {
+//│ define P⁰ as pattern P¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply⁰ = fun unapply¹(input: ?): ? {
 //│     match input
 //│       1 =>
@@ -567,7 +567,7 @@ fun takesRsc(x: rsc Anything) = x
 //│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
-//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input: ?): ? {
+//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input: Str⁰): ? {
 //│     return new runtime⁰.MatchFailure⁰(null)
 //│   }
 //│ };

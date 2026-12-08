@@ -1,0 +1,442 @@
+:.
+:js
+
+// The object of a pattern has a method `apply`, which uses the pattern as a partial function.
+// It returns the output of the pattern and raises a match error when the value does not match.
+// The object of a pattern without pattern parameters inherits the method from the `Pattern` class of
+// the runtime; `slop/PatternObjects.mls` covers that interface.
+
+
+pattern Bin = 0 | 1
+
+Bin.apply(1)
+//│ = 1
+
+:re
+Bin.apply(2)
+//│ ═══[RUNTIME ERROR] Error: match error
+
+:sjs
+pattern Positive = ((Int as x) where x > 0) => x * 10
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let Positive1;
+//│ (class Positive extends runtime.Pattern {
+//│   static {
+//│     new this
+//│   }
+//│   constructor() {
+//│     super();
+//│     Positive1 = this;
+//│     globalThis.Object.freeze(this);
+//│   }
+//│   unapply(input) {
+//│     let x, guardResult;
+//│     if (globalThis.Number.isInteger(input)) {
+//│       x = input /* as! Int */;
+//│       guardResult = x > 0;
+//│       if (guardResult === true) {
+//│         let inlinedVal;
+//│         inlinedVal = input * 10;
+//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(inlinedVal, null))
+//│       }
+//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│     }
+//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│   }
+//│   unapplyStringPrefix(input) {
+//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["pattern", "Positive"];
+//│ });
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:sjs
+Positive.apply(4)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return Positive1.apply(4)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 40
+
+:re
+Positive.apply(-4)
+//│ ═══[RUNTIME ERROR] Error: match error
+
+
+// A pattern without extraction parameters returns its output.
+// A single extraction parameter is returned as such, and several ones as a tuple.
+
+data class Pair[A, B](fst: A, snd: B)
+
+pattern Swapped = Pair(a, b) => Pair(b, a)
+
+Swapped.apply(Pair(1, 2))
+//│ = Pair(2, 1)
+
+pattern First(x) = Pair(x, _)
+
+First.apply(Pair(1, 2))
+//│ = 1
+
+pattern PairLike(x, y) = [x, y] | Pair(x, y)
+
+PairLike.apply(Pair(1, 2))
+//│ = [1, 2]
+
+PairLike.apply([3, 4])
+//│ = [3, 4]
+
+:re
+PairLike.apply(5)
+//│ ═══[RUNTIME ERROR] Error: match error
+
+
+// The matchers of pattern parameters come first, in declaration order, followed by the value.
+// A matcher is the object of a pattern.
+
+pattern Nullable(pattern T) = null | T
+
+Nullable.apply(Bin, null)
+//│ = null
+
+Nullable.apply(Bin, 1)
+//│ = 1
+
+Nullable.apply(Positive, 3)
+//│ = 30
+
+:re
+Nullable.apply(Positive, 0)
+//│ ═══[RUNTIME ERROR] Error: match error
+
+pattern Both(pattern L, pattern R) = Pair(L as l, R as r) => [l, r]
+
+Both.apply(Bin, Positive, Pair(1, 2))
+//│ = [1, 20]
+
+:re
+Both.apply(Positive, Bin, Pair(1, 2))
+//│ ═══[RUNTIME ERROR] Error: match error
+
+pattern Tagged(pattern T, x) = ["tag", T as x]
+
+Tagged.apply(Bin, ["tag", 1])
+//│ = 1
+
+// A pattern parameter can share the name of its pattern.
+pattern Wrapped(pattern Wrapped) = [Wrapped as x] => x
+
+Wrapped.apply(Bin, [1])
+//│ = 1
+
+// Only pattern syntax turns a class into a matcher.
+
+class Box(val content)
+
+Box(1) is Nullable(Box)
+//│ = true
+
+:re
+Nullable.apply(Box, Box(1))
+//│ ═══[RUNTIME ERROR] TypeError: T.unapply is not a function
+
+
+// The method is an ordinary member of the object.
+
+fun firstOf(p) = First.apply(p)
+firstOf(Pair("a", "b"))
+//│ = "a"
+
+// The method that a pattern without pattern parameters inherits reaches `unapply` through its receiver.
+// Taken as a value, it has no receiver, like the methods of every object (see
+// `codegen/ObjectMethodDebinding.mls`). A call through a variable is a method call only where the
+// optimizer substitutes the selection for the variable, which it does for the first of the two calls
+// below. The member `lift` gives a function that keeps its pattern (see `slop/PatternFunctions.mls`).
+
+:sjs
+:re
+let positive = Positive.apply
+positive(1) + positive(2)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let positive, tmp10, tmp11;
+//│ positive = Positive1.apply;
+//│ tmp10 = runtime.safeCall(Positive1.apply(1));
+//│ tmp11 = runtime.safeCall(positive(2));
+//│ return tmp10 + tmp11
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'unapply')
+//│ positive = fun apply
+
+// The method of a pattern with pattern parameters is generated for that pattern and uses no receiver.
+:noInline
+fun wrappedApply() = Wrapped.apply
+wrappedApply()(Bin, [1])
+//│ = 1
+
+
+// Recursive patterns.
+
+data class Cons(head, tail)
+object Nil
+
+pattern Summed = Nil => 0 | Cons(Int as h, Summed as t) => h + t
+
+Summed.apply(Cons(1, Cons(2, Cons(3, Nil))))
+//│ = 6
+
+:re
+Summed.apply(Cons(1, Cons("2", Nil)))
+//│ ═══[RUNTIME ERROR] Error: match error
+
+
+// Arity errors.
+
+:e
+Bin.apply()
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	Bin.apply()
+//│ ║        	^^^^^^^^^^^
+//│ ╟── Function 'apply' expected 1 argument, but got 0
+//│ ║  in ../../mlscript-compile/Runtime.mls
+//│ ║  l.XX: 	  fun apply(input: A): B = if unapply(input) is MatchSuccess(output, _) then output
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] Error: match error
+
+:e
+Bin.apply(0, 1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	Bin.apply(0, 1)
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── Function 'apply' expected 1 argument, but got 2
+//│ ║  in ../../mlscript-compile/Runtime.mls
+//│ ║  l.XX: 	  fun apply(input: A): B = if unapply(input) is MatchSuccess(output, _) then output
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^
+//│ = 0
+
+
+// A pattern cannot be applied directly.
+
+:e
+Bin(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	Bin(1)
+//│ ║        	^^^^^^
+//│ ╟── Pattern 'Bin' cannot be called like a function.
+//│ ║  l.XX: 	pattern Bin = 0 | 1
+//│ ║        	^^^^^^^^^^^
+//│ ╙── A pattern is applied to a value through its method 'apply', as in `Bin.apply(...)`.
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Nullable(Bin, 1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	Nullable(Bin, 1)
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Pattern 'Nullable' cannot be called like a function.
+//│ ║  l.XX: 	pattern Nullable(pattern T) = null | T
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── A pattern is applied to a value through its method 'apply', as in `Nullable.apply(...)`.
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// Patterns in modules and classes, and local patterns.
+
+module Shapes with
+  pattern Small = 0 | 1 | 2
+  pattern Sized(pattern S) = [S as a, S as b] => a + b
+
+Shapes.Small.apply(2)
+//│ = 2
+
+Shapes.Sized.apply(Shapes.Small, [1, 2])
+//│ = 3
+
+:re
+Shapes.Sized.apply(Shapes.Small, [1, 3])
+//│ ═══[RUNTIME ERROR] Error: match error
+
+class Range(lo, hi) with
+  pattern Within = (Int as x) where lo <= x and x <= hi
+  fun clamp(x) = if x is Within then x else lo
+
+Range(1, 5).Within.apply(3)
+//│ = 3
+
+:re
+Range(1, 5).Within.apply(7)
+//│ ═══[RUNTIME ERROR] Error: match error
+
+Range(6, 9).Within.apply(7)
+//│ = 7
+
+Range(6, 9).clamp(3)
+//│ = 6
+
+fun between(lo, hi, x) =
+  pattern Within = (Int as n) where lo <= n and n <= hi
+  Within.apply(x)
+
+between(1, 5, 3)
+//│ = 3
+
+:re
+between(1, 5, 7)
+//│ ═══[RUNTIME ERROR] Error: match error
+
+// Definition lifting keeps the object of a pattern where it is defined, as it does for other objects.
+// It rejects the patterns defined in a function, a class or an object. Those of a module need no lifting.
+
+:lift
+:e // TODO: allow?
+fun liftedBetween(lo, hi, x) =
+  pattern Within = (Int as n) where lo <= n and n <= hi
+  Within.apply(x)
+[liftedBetween(1, 5, 3), liftedBetween(6, 9, 7)]
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `Within`.
+//│ ║  l.+2: 	  pattern Within = (Int as n) where lo <= n and n <= hi
+//│ ║        	          ^^^^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ = [3, 7]
+
+:lift
+:e // TODO: allow?
+class LiftedRange(lo, hi) with
+  pattern Within = (Int as x) where lo <= x and x <= hi
+LiftedRange(1, 5).Within.apply(3)
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `Within`.
+//│ ║  l.+2: 	  pattern Within = (Int as x) where lo <= x and x <= hi
+//│ ║        	          ^^^^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ = 3
+
+:lift
+:e // TODO: allow?
+object LiftedHolder with
+  pattern Small = 0 | 1
+LiftedHolder.Small.apply(1)
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `Small`.
+//│ ║  l.+2: 	  pattern Small = 0 | 1
+//│ ║        	          ^^^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ = 1
+
+:lift
+module LiftedShapes with
+  pattern Small = 0 | 1 | 2
+  pattern Sized(pattern S) = [S as a, S as b] => a + b
+[LiftedShapes.Small.apply(2), LiftedShapes.Sized.apply(LiftedShapes.Small, [1, 2])]
+//│ = [2, 3]
+
+:lift
+fun liftedUser(x) =
+  fun check(y) = Positive.apply(y) + x
+  check(1)
+liftedUser(2)
+//│ = 12
+
+:lift
+module LiftedMatcher with
+  pattern Small = 0 | 1 | 2
+  pattern Opt(pattern T) = null | T
+  fun both(x) =
+    fun check(y) = [y is Small, y is Opt(Small), Small.apply(y), Opt.apply(Small, y)]
+    check(x)
+LiftedMatcher.both(1)
+//│ = [true, true, 1, 1]
+
+// The function-to-class conversion supports patterns and their methods.
+
+:ftc
+pattern Even = ((Int as x) where x % 2 == 0) => x / 2
+Even.apply(4)
+//│ = 2
+
+:ftc
+pattern Opt(pattern T) = null | T
+[Opt.apply(Positive, 2), Opt.apply(Positive, null)]
+//│ = [20, null]
+
+
+// The name of a pattern cannot be overloaded.
+
+:e
+pattern Overloaded1 = 0
+module Overloaded1
+//│ ╔══[COMPILATION ERROR] Illegal overloading of pattern 'Overloaded1'
+//│ ║  l.+1: 	pattern Overloaded1 = 0
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── with module of the same name
+//│ ║  l.+2: 	module Overloaded1
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+
+:e
+pattern Overloaded2 = 0
+class Overloaded2
+//│ ╔══[COMPILATION ERROR] Illegal overloading of class 'Overloaded2'
+//│ ║  l.+2: 	class Overloaded2
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── with pattern of the same name
+//│ ║  l.+1: 	pattern Overloaded2 = 0
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+pattern Overloaded3 = 0
+object Overloaded3
+//│ ╔══[COMPILATION ERROR] Illegal overloading of pattern 'Overloaded3'
+//│ ║  l.+1: 	pattern Overloaded3 = 0
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── with object of the same name
+//│ ║  l.+2: 	object Overloaded3
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+
+:e
+pattern Overloaded4 = 0
+fun Overloaded4(x) = x
+//│ ╔══[COMPILATION ERROR] Illegal overloading of function 'Overloaded4'
+//│ ║  l.+2: 	fun Overloaded4(x) = x
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── with pattern of the same name
+//│ ║  l.+1: 	pattern Overloaded4 = 0
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+pattern Overloaded5 = 0
+val Overloaded5 = 0
+//│ ╔══[COMPILATION ERROR] Illegal overloading of value 'Overloaded5'
+//│ ║  l.+2: 	val Overloaded5 = 0
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── with pattern of the same name
+//│ ║  l.+1: 	pattern Overloaded5 = 0
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^
+//│ Overloaded5 = 0
+
+:e
+pattern Overloaded6 = 0
+type Overloaded6 = Int
+//│ ╔══[COMPILATION ERROR] Illegal overloading of type alias 'Overloaded6'
+//│ ║  l.+2: 	type Overloaded6 = Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── with pattern of the same name
+//│ ║  l.+1: 	pattern Overloaded6 = 0
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+fun Overloaded7: Int -> Int
+pattern Overloaded7 = 0
+//│ ╔══[COMPILATION ERROR] Illegal overloading of pattern 'Overloaded7'
+//│ ║  l.+2: 	pattern Overloaded7 = 0
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── with function of the same name
+//│ ║  l.+1: 	fun Overloaded7: Int -> Int
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+pattern Overloaded8 = 0
+val Overloaded8: Int
+//│ ╔══[COMPILATION ERROR] Illegal overloading of pattern 'Overloaded8'
+//│ ║  l.+1: 	pattern Overloaded8 = 0
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── with value of the same name
+//│ ║  l.+2: 	val Overloaded8: Int
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^
+

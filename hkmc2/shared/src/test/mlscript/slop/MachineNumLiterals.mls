@@ -1,0 +1,538 @@
+:.
+
+// Literals of the fixed-size number types `Int31`, `Int32`, `Int64`, `Float32` and `Float64`
+// apply the types' classes to numeric literals.
+// When targeting JS, `Int64` literals are `BigInt`s, and the literals of the other types are numbers.
+// See `wasm/MachineNumLiterals.mls` for the values these literals denote on Wasm.
+
+
+
+:sjs
+Int32(42)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return 42
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
+
+Int32(0)
+//│ = 0
+
+Int32(2147483647)
+//│ = 2147483647
+
+Int31(1073741823)
+//│ = 1073741823
+
+:sjs
+Int64(9223372036854775807)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return 9223372036854775807n
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 9223372036854775807n
+
+Float32(3)
+//│ = 3
+
+Float64(3)
+//│ = 3
+
+
+// The numeric literal can be negated, and written in any notation of numeric literals.
+
+Int32(-1)
+//│ = -1
+
+Int32(-2147483648)
+//│ = -2147483648
+
+Int64(0x7fffffff)
+//│ = 2147483647n
+
+Float64(-1.5e3)
+//│ = -1500
+
+Float64(1e3)
+//│ = 1000
+
+
+// Float literals are rounded to the precision of their type when they are compiled.
+:sjs
+Float32(0.1)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return 0.10000000149011612
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 0.10000000149011612
+
+Float64(0.1)
+//│ = 0.1
+
+// A magnitude too small for the type rounds to zero.
+Float32(1e-50)
+//│ = 0
+
+// Zero keeps its sign.
+:sjs
+Float64(-0)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return -0.0
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 0
+
+
+// The literals are checked to be within the range of their type.
+
+:e
+Int31(1073741824)
+//│ ╔══[COMPILATION ERROR] Int31 literal is out of range: Int31 values range from -1073741824 to 1073741823
+//│ ║  l.+1: 	Int31(1073741824)
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int31(-1073741825)
+//│ ╔══[COMPILATION ERROR] Int31 literal is out of range: Int31 values range from -1073741824 to 1073741823
+//│ ║  l.+1: 	Int31(-1073741825)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int32(2147483648)
+//│ ╔══[COMPILATION ERROR] Int32 literal is out of range: Int32 values range from -2147483648 to 2147483647
+//│ ║  l.+1: 	Int32(2147483648)
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int32(-2147483649)
+//│ ╔══[COMPILATION ERROR] Int32 literal is out of range: Int32 values range from -2147483648 to 2147483647
+//│ ║  l.+1: 	Int32(-2147483649)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int64(9223372036854775808)
+//│ ╔══[COMPILATION ERROR] Int64 literal is out of range: Int64 values range from -9223372036854775808 to 9223372036854775807
+//│ ║  l.+1: 	Int64(9223372036854775808)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int64(-9223372036854775809)
+//│ ╔══[COMPILATION ERROR] Int64 literal is out of range: Int64 values range from -9223372036854775808 to 9223372036854775807
+//│ ║  l.+1: 	Int64(-9223372036854775809)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A float literal is out of range when it rounds to an infinity.
+Float32(3.4028235e38)
+//│ = 3.4028234663852886e+38
+
+:e
+Float32(3.5e38)
+//│ ╔══[COMPILATION ERROR] Float32 literal is out of range: finite Float32 values have a magnitude of at most 3.4028235E38
+//│ ║  l.+1: 	Float32(3.5e38)
+//│ ╙──      	^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Float64(-1e309)
+//│ ╔══[COMPILATION ERROR] Float64 literal is out of range: finite Float64 values have a magnitude of at most 1.7976931348623157E308
+//│ ║  l.+1: 	Float64(-1e309)
+//│ ╙──      	^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// An integer type takes an integer literal.
+
+:e
+Int32(1.5)
+//│ ╔══[COMPILATION ERROR] Invalid Int32 literal: expected an integer
+//│ ║  l.+1: 	Int32(1.5)
+//│ ╙──      	^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int64(1e3)
+//│ ╔══[COMPILATION ERROR] Invalid Int64 literal: expected an integer
+//│ ║  l.+1: 	Int64(1e3)
+//│ ╙──      	^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// A decimal literal can have an integral value whose printed form contains no decimal point or exponent.
+:e
+Int32(1.2e1)
+//│ ╔══[COMPILATION ERROR] Invalid Int32 literal: expected an integer
+//│ ║  l.+1: 	Int32(1.2e1)
+//│ ╙──      	^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+fun decimalPattern(x: Int64) = x is Int64(-1e0)
+//│ ╔══[COMPILATION ERROR] Invalid Int64 literal: expected an integer
+//│ ║  l.+1: 	fun decimalPattern(x: Int64) = x is Int64(-1e0)
+//│ ╙──      	                                    ^^^^^^^^^^^
+
+
+// The classes of these types have private constructors, which only literals bypass.
+
+:e
+Int32(1 + 1)
+//│ ╔══[COMPILATION ERROR] Cannot access the private constructor of class 'Int32' outside the class
+//│ ║  l.+1: 	Int32(1 + 1)
+//│ ║        	^^^^^
+//│ ╟── private constructor declared here
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int32(val value: Int) { private constructor }
+//│ ╙──      	                                      ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int32("1")
+//│ ╔══[COMPILATION ERROR] Cannot access the private constructor of class 'Int32' outside the class
+//│ ║  l.+1: 	Int32("1")
+//│ ║        	^^^^^
+//│ ╟── private constructor declared here
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int32(val value: Int) { private constructor }
+//│ ╙──      	                                      ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+fun conv(n: Int) = Int32(n)
+//│ ╔══[COMPILATION ERROR] Cannot access the private constructor of class 'Int32' outside the class
+//│ ║  l.+1: 	fun conv(n: Int) = Int32(n)
+//│ ║        	                   ^^^^^
+//│ ╟── private constructor declared here
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int32(val value: Int) { private constructor }
+//│ ╙──      	                                      ^^^^^^^
+
+:e
+new Int32(1)
+//│ ╔══[COMPILATION ERROR] Cannot access the private constructor of class 'Int32' outside the class
+//│ ║  l.+1: 	new Int32(1)
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── private constructor declared here
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int32(val value: Int) { private constructor }
+//│ ╙──      	                                      ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+print(Int32)
+//│ ╔══[COMPILATION ERROR] Cannot access the private constructor of class 'Int32' outside the class
+//│ ║  l.+1: 	print(Int32)
+//│ ║        	      ^^^^^
+//│ ╟── private constructor declared here
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int32(val value: Int) { private constructor }
+//│ ╙──      	                                      ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// JS represents the `Int31` values as numbers, like the values of the other number types.
+:e
+fun isInt31(x) = if x is Int31 then 1 else 0
+//│ ╔══[COMPILATION ERROR] Pattern matching against class 'Int31' is not supported when targeting JavaScript
+//│ ║  l.+1: 	fun isInt31(x) = if x is Int31 then 1 else 0
+//│ ╙──      	                         ^^^^^
+
+
+// Values of the unboxed types flow into slots that have their representation.
+
+val i: Int32 = Int32(-1)
+val l: Int64 = Int64(1)
+val f: Float64 = Float64(0.5)
+//│ f = 0.5
+//│ i = -1
+//│ l = 1n
+
+fun id32(x: Int32): Int32 = x
+id32(Int32(7))
+//│ = 7
+
+// A slot of unknown representation cannot hold them.
+:e
+[Int32(1)]
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
+//│ ║  l.+1: 	[Int32(1)]
+//│ ╙──      	 ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Singleton literal types have the representation of their number type.
+fun bit(x: Int32(0) | Int32(1)): Int32 = x
+bit(Int32(1))
+//│ = 1
+
+// Builtin operators take boxed operands. The operations of the unboxed types are the `wasm` instructions.
+
+:e
+Int32(1) + Int32(2)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
+//│ ║  l.+1: 	Int32(1) + Int32(2)
+//│ ╙──      	^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+- Float64(1)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Float64' at an unrelated type 'rsc? Unknown'
+//│ ║  l.+1: 	- Float64(1)
+//│ ╙──      	  ^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Int64(1) && true
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int64' at an unrelated type 'rsc? Unknown'
+//│ ║  l.+1: 	Int64(1) && true
+//│ ╙──      	^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// The `value` field converts a number to an `Int`, or to a `Num` for the float types.
+
+fun toInt(x: Int32) = x.value
+toInt(Int32(-5)) + 1
+//│ = -4
+
+fun toInt64(x: Int64) = x.value
+toInt64(Int64(-5)) + 1
+//│ = -4
+
+// JS represents an `Int64` as a `BigInt`, whose conversion to a number is inexact beyond 2^53.
+:sjs
+Int64(9007199254740993).value
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return globalThis.Number(9007199254740993n)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 9007199254740992
+
+fun toNum(x: Float32) = x.value
+toNum(Float32(0.1))
+//│ = 0.10000000149011612
+
+Int31(7).value
+//│ = 7
+
+:e
+fun setValue(x: Int32) = set x.value = 1
+//│ ╔══[COMPILATION ERROR] Cannot assign to immutable field 'value'
+//│ ║  l.+1: 	fun setValue(x: Int32) = set x.value = 1
+//│ ║        	                              ^^^^^^
+//│ ╟── Defined here:
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int32(val value: Int) { private constructor }
+//│ ╙──      	                        ^^^^^
+
+// Destructuring the values binds their converted `value`.
+fun pos(x: Int32) = if x is Int32(v) and v > 0 then v else 0
+[pos(Int32(3)), pos(Int32(-3))]
+//│ = [3, 0]
+
+// An unannotated private function takes the representation of its arguments.
+private fun unwrap(x) = if x is Int32(v) then v + 1 else 0
+unwrap(Int32(41))
+//│ = 42
+
+// Function values take arguments of unknown representation, so a `case` function cannot take unboxed values,
+// and neither can a function value whose parameter is annotated with an unboxed type.
+:e // TODO: allow?
+fun unwrapCase(x: Int32) =
+  let f = case Int32(v) then v + 1
+  f(x)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
+//│ ║  l.+3: 	  f(x)
+//│ ╙──      	    ^
+
+:e // TODO: allow?
+((x: Int32) => x.value)(Int32(5))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
+//│ ║  l.+1: 	((x: Int32) => x.value)(Int32(5))
+//│ ╙──      	                        ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// The literals can be matched as patterns, which compare the numbers rather than their converted `value`.
+fun isAnswer(x: Int32) = if x is Int32(42) then 1 else 0
+[isAnswer(Int32(42)), isAnswer(Int32(0))]
+//│ = [1, 0]
+
+// A literal of an unboxed type is an instance of the type's class.
+:w
+fun isOne(x: Int32) = if x is Int32 and x is Int32(1) then 1 else 0
+[isOne(Int32(1)), isOne(Int32(2))]
+//│ ╔══[WARNING] This pattern always matches, as its scrutinee has type 'Int32'
+//│ ║  l.+1: 	fun isOne(x: Int32) = if x is Int32 and x is Int32(1) then 1 else 0
+//│ ╙──      	                              ^^^^^
+//│ = [1, 0]
+
+// A literal of a fixed-size number type is also an instance of the superclasses of the type's class.
+fun isFiveInt(x) = if x is Int and x is Int31(5) then 1 else 0
+[isFiveInt(5), isFiveInt(6)]
+//│ = [1, 0]
+
+// `Int31(5)` and `5` denote the same value, so matching one of them does not rule out the other.
+fun isFive(x) = if x is 5 and false then 0 else if x is Int31(5) then 1 else 2
+isFive(5)
+//│ = 1
+
+// For the same reason, comparing them is not folded, while comparing literals of the same type is.
+:sjs
+[Int31(5) === 5, Int31(5) !== 5, Int31(5) === Int31(5), Int31(5) !== Int31(6)]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let tmp, tmp1;
+//│ tmp = 5 === 5;
+//│ tmp1 = 5 !== 5;
+//│ return globalThis.Object.freeze([ tmp, tmp1, true, true ])
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [true, false, true, true]
+
+let five = 5
+[Int31(5) === five, Int31(5) !== five]
+//│ = [true, false]
+//│ five = 5
+
+
+// Removing the conversion must preserve the receiver of a chained selection, including its sign.
+:expect [true, true]
+[Int32(1).value.toString() === "1", Float32(-3.5).value.toString() === "-3.5"]
+//│ = [true, true]
+
+
+// The values of the unboxed types are only held by slots of their own type,
+// so pattern matching decides statically whether such a value, or a pattern of such a type, matches.
+
+:w
+fun isInt32(x) = if x is Int32 then 1 else 0
+isInt32(1)
+//│ ╔══[WARNING] This pattern never matches, as values of type 'Int32' cannot be used at the type 'rsc? Unknown' of its scrutinee
+//│ ║  l.+1: 	fun isInt32(x) = if x is Int32 then 1 else 0
+//│ ╙──      	                         ^^^^^
+//│ = 0
+
+:w
+fun isInt32Too(x: Int32) = if x is Int32 then 1 else 0
+isInt32Too(Int32(1))
+//│ ╔══[WARNING] This pattern always matches, as its scrutinee has type 'Int32'
+//│ ║  l.+1: 	fun isInt32Too(x: Int32) = if x is Int32 then 1 else 0
+//│ ╙──      	                                   ^^^^^
+//│ = 1
+
+// A pattern destructuring the scrutinee is written for its bindings, so it does not warn when it always matches.
+fun destruct(x: Int32) = if x is Int32(v) then v else 0
+destruct(Int32(9))
+//│ = 9
+
+:w
+fun destructAny(x) = if x is Int32(v) then v else 0
+destructAny(9)
+//│ ╔══[WARNING] This pattern never matches, as values of type 'Int32' cannot be used at the type 'rsc? Unknown' of its scrutinee
+//│ ║  l.+1: 	fun destructAny(x) = if x is Int32(v) then v else 0
+//│ ╙──      	                             ^^^^^
+//│ = 0
+
+:w
+fun isInt(x: Int32) = if x is Int then 1 else 0
+isInt(Int32(1))
+//│ ╔══[WARNING] This pattern never matches, as its scrutinee has type 'Int32', whose values only match patterns of that type
+//│ ║  l.+1: 	fun isInt(x: Int32) = if x is Int then 1 else 0
+//│ ╙──      	                              ^^^
+//│ = 0
+
+:w
+fun is42(x: Int32) = if x is 42 then 1 else 0
+is42(Int32(42))
+//│ ╔══[WARNING] This pattern never matches, as its scrutinee has type 'Int32', whose values only match patterns of that type
+//│ ║  l.+1: 	fun is42(x: Int32) = if x is 42 then 1 else 0
+//│ ╙──      	                             ^^
+//│ = 0
+
+:w
+fun isPair(x: Int64) = if x is [a, b] then 1 else 0
+isPair(Int64(1))
+//│ ╔══[WARNING] This pattern never matches, as its scrutinee has type 'Int64', whose values only match patterns of that type
+//│ ║  l.+1: 	fun isPair(x: Int64) = if x is [a, b] then 1 else 0
+//│ ╙──      	                               ^^^^^^
+//│ = 0
+
+:w
+fun isInt64(x: Int32) = if x is Int64(1) then 1 else 0
+isInt64(Int32(1))
+//│ ╔══[WARNING] This pattern never matches, as values of type 'Int64' cannot be used at the type 'Int32' of its scrutinee
+//│ ║  l.+1: 	fun isInt64(x: Int32) = if x is Int64(1) then 1 else 0
+//│ ╙──      	                                ^^^^^^^^
+//│ = 0
+
+// Normalization copies the second branch into the first one, which can fall through, but its pattern is reported once.
+:w
+fun dup(x, c, y: Int32) = if
+  x is Str and c then 1
+  y is Int32 then 2
+  else 3
+[dup("a", true, Int32(1)), dup("a", false, Int32(1)), dup(0, false, Int32(1))]
+//│ ╔══[WARNING] This pattern always matches, as its scrutinee has type 'Int32'
+//│ ║  l.+3: 	  y is Int32 then 2
+//│ ╙──      	       ^^^^^
+//│ = [1, 2, 2]
+
+:sir
+Int64(-1)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ return Int64(-1)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = -1n
+
+
+// Inlining joins two branch results. Division observes the sign even though both zeros match the same patterns.
+:expect [Infinity, -Infinity]
+fun signedZero(b: Bool): Float64 = if b then Float64(0) else Float64(-0)
+[1 / signedZero(true).value, 1 / signedZero(false).value]
+//│ = [Infinity, -Infinity]
+
+:expect [true, true]
+fun bothZeros(x: Float64) = x is Float64(0) and x is Float64(-0)
+[bothZeros(Float64(0)), bothZeros(Float64(-0))]
+//│ = [true, true]
+
+
+// A literal of a fixed-size number type can denote the same value as a literal of another kind,
+// so the optimizer does not decide whether one matches the other by comparing them.
+
+#config(deadBranchRemoval: true)
+
+:soir
+let w = Int31(42)
+if w is 42 then 1 else 0
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ set w⁰ = Int31(42); match Int31(42) 42 => return 1 else return 0 end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 1
+//│ w = 42
+
+:soir
+fun isAnswerInt(x: Int) = if x is Int31(42) then 1 else 0
+isAnswerInt(42)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ define isAnswerInt⁰ as fun isAnswerInt¹(x) {
+//│   match x
+//│     Int31(42) =>
+//│       return 1
+//│     else
+//│       return 0
+//│   end
+//│ };
+//│ match 42
+//│   Int31(42) =>
+//│     return 1
+//│   else
+//│     return 0
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 1
+
+
+// A resource object has a reference representation. Identity comparison accepts it on either side.
+class Cell()
+fun sameCell(x: rsc Cell, y: rsc Cell): Bool = x === y
+
+:expect false
+sameCell(new rsc Cell(), new rsc Cell())
+//│ = false

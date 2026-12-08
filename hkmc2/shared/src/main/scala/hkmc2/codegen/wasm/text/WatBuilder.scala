@@ -10,7 +10,8 @@ import document.*
 import document.Document
 import js.CodeBuilder
 import semantics.*, Elaborator.State
-import syntax.Tree.{BoolLit, DecLit, IntLit, StrLit, UnitLit, Ident}
+import syntax.{MachineNum, MachineNumType}
+import syntax.Tree.{BoolLit, DecLit, IntLit, MachineNumLit, StrLit, UnitLit, Ident}
 import text.{Import as WasmImport, SlotSymbol as WasmSlotSymbol, Param as WasmParam}
 import Message.MessageContext
 
@@ -1552,6 +1553,54 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         Vector(summon[FunctionCtx].resultType.fold(result(undefined))(castToValType(undefined, _, N)))
     exprs ++ tail
 
+  /** Converts the number that `qual` denotes, of the fixed-size number type `tpe`, to the `Int` or `Num` of the type's
+    * `value` field (see [[MachineNumValueRead]]). `Int` values are `i31ref`s, so the conversion traps when the number
+    * is outside their range.
+    */
+  private def machineNumValue(tpe: MachineNumType, qual: Path, loc: Opt[Loc])(using FunctionCtx, Raise): Expr =
+    // * A number fits in an `i31ref` when shifting out its bits beyond the low 31 ones, and shifting the sign bit
+    // * back in, leaves it unchanged.
+    def checkedI31(valueType: NumType, fits: (Expr, Expr) => Expr, low31: Expr => Expr): Expr =
+      val tmp = mkTempLocal("value", erasedType = S(ErasedType.machineNum(tpe)))
+      `if`(
+        condition = fits(local.tee(tmp, result(qual)), local.get(tmp, valueType)),
+        ifTrue = ref.i31(low31(local.get(tmp, valueType))),
+        ifFalse = S(unreachable),
+        resultTypes = Seq(Result(RefType.i31ref)),
+      )
+    tpe match
+    case MachineNumType.Int31 => result(qual)
+    case MachineNumType.Int32 =>
+      checkedI31(I32Type, (value, same) => i32.eq(i32.shr_s(i32.shl(value, i32.const(1)), i32.const(1)), same),
+        identity)
+    case MachineNumType.Int64 =>
+      checkedI31(I64Type, (value, same) => i64.eq(i64.shr_s(i64.shl(value, i64.const(33)), i64.const(33)), same),
+        i32.wrap_i64)
+    case MachineNumType.Float32 | MachineNumType.Float64 =>
+      errExpr(Ls(msg"Converting a ${tpe.name} value to `Num` is not implemented yet" -> loc))
+
+  /** Tests a stable scrutinee against the signed i32 value of a boxed integer or Boolean literal.
+    * A non-integer reference fails the pattern. Casting it or extracting the payload of null would trap.
+    */
+  private def matchesI31(scrut: Expr, expected: Expr): FoldedInstr =
+    val nonNullI31 = RefType(HeapType.I31, nullable = false)
+    `if`(
+      condition = ref.test(scrut, nonNullI31),
+      ifTrue = i32.eq(i31.get_s(ref.cast(scrut, nonNullI31)), expected),
+      ifFalse = S(i32.const(0)),
+      resultTypes = Result(I32Type) :: Nil,
+    )
+
+  /** Tests a stable scrutinee against a fixed-size number literal.
+    * Lowering guarantees the same representation for unboxed operands.
+    */
+  private def machineNumEquals(scrut: Expr, num: MachineNum): FoldedInstr = num match
+    case MachineNum.Int31(value) => matchesI31(scrut, i32.const(value))
+    case MachineNum.Int32(value) => i32.eq(scrut, i32.const(value))
+    case MachineNum.Int64(value) => i64.eq(scrut, i64.const(value))
+    case MachineNum.Float32(value) => f32.eq(scrut, f32.const(value))
+    case MachineNum.Float64(value) => f64.eq(scrut, f64.const(value))
+
   /** Validates an IntLit value fits signed 32-bit and delegates codegen to `onValid`.
     */
   private def withValidIntLit(
@@ -1832,6 +1881,12 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       ref.i31(i32.const(if value then 1 else 0))
     case Value.Lit(IntLit(value)) =>
       withValidIntLit(value, r.toLoc)(intVal => ref.i31(i32.const(intVal)))
+    case Value.Lit(MachineNumLit(num)) => num match
+      case MachineNum.Int31(value) => ref.i31(i32.const(value))
+      case MachineNum.Int32(value) => i32.const(value)
+      case MachineNum.Int64(value) => i64.const(value)
+      case MachineNum.Float32(value) => f32.const(value)
+      case MachineNum.Float64(value) => f64.const(value)
     case Value.Lit(StrLit(value)) =>
       val lit = internStringLiteral(value)
       val stringCtor = getOrLoadStrCtorFunction
@@ -2016,6 +2071,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                 funcType = baseTypeInfo.asFunctionType_!,
               )
       end match
+
+    case MachineNumValueRead(tpe, qual) => machineNumValue(tpe, qual, r.toLoc)
 
     case sel @ Select(qual, id) =>
       sel.symbol match
@@ -2643,15 +2700,10 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                 cse match
                   case Case.Lit(lit) =>
                     val testExpr: FoldedInstr = lit match
-                      case BoolLit(value) =>
-                        val scrutAsI31 = ref.cast(getScrutExpr, RefType.i31ref)
-                        val scrutValue = i31.get(scrutAsI31, signed = true)
-                        i32.eq(scrutValue, i32.const(if value then 1 else 0))
-                      case IntLit(value) =>
-                        val scrutAsI31 = ref.cast(getScrutExpr, RefType.i31ref)
-                        val scrutValue = i31.get(scrutAsI31, signed = true)
-                        i32.eq(scrutValue, withValidIntLit(value, lit.toLoc)(i32.const))
+                      case BoolLit(value) => matchesI31(getScrutExpr, i32.const(if value then 1 else 0))
+                      case IntLit(value) => matchesI31(getScrutExpr, withValidIntLit(value, lit.toLoc)(i32.const))
                       case UnitLit(true) => ref.is_null(getScrutExpr)
+                      case MachineNumLit(num) => machineNumEquals(getScrutExpr, num)
                       case _ =>
                         break(errExpr(Ls(msg"Pattern matching for unit literals not implemented yet" -> lit.toLoc)))
 
@@ -2690,7 +2742,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                       // TODO(Derppening): Ideally we should be able to tell `Int` and `Bool` apart at runtime, but
                       //                   could we do so without introducing another (struct) type?
                       S(`if`(
-                        condition = ref.test(getScrutExpr, RefType.i31ref),
+                        condition = ref.test(getScrutExpr, RefType(HeapType.I31, nullable = false)),
                         ifTrue = ifTrue,
                         ifFalse = N,
                         resultTypes = Seq.empty,
