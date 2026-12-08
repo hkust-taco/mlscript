@@ -110,6 +110,7 @@ class Grandchild extends WithParent with
 //│ = [4, 4, 5, 3, true]
 
 // A parent can call an override before the singleton is bound. The object's own fields see the binding.
+:sjs
 :expect 1
 class Observer with
   open fun bound(): Bool = false
@@ -118,6 +119,59 @@ open object Observed extends Observer with
   override fun bound() = this === Observed
   val seenByChild = bound()
 if not Observed.seenByParent and Observed.seenByChild then 1 else 0
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let Observer1, Observed1, scrut, scrut1;
+//│ (class Observer {
+//│   static {
+//│     Observer1 = this
+//│   }
+//│   constructor() {
+//│     let tmp18;
+//│     tmp18 = this.bound();
+//│     this.seenByParent = tmp18;
+//│   }
+//│   bound() {
+//│     return false
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["class", "Observer"];
+//│ });
+//│ (class Observed extends Observer1 {
+//│   static #pending$Observed = true;
+//│   static {
+//│     new this
+//│   }
+//│   constructor() {
+//│     const singleton = Observed.#pending$Observed;
+//│     if (singleton) Observed.#pending$Observed = false;
+//│     super();
+//│     if (singleton) {
+//│       Observed1 = this;
+//│       Object.defineProperty(this, "class", {
+//│         value: Observed
+//│       });
+//│     }
+//│     let tmp18;
+//│     tmp18 = this.bound();
+//│     this.seenByChild = tmp18;
+//│     if (singleton) {
+//│       globalThis.Object.freeze(this);
+//│     }
+//│   }
+//│   bound() {
+//│     return this === Observed1
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["object", "Observed"];
+//│ });
+//│ scrut = ! Observed1.seenByParent;
+//│ if (scrut === true) {
+//│   scrut1 = Observed1.seenByChild;
+//│   if (scrut1 === true) { return 1 }
+//│   return 0;
+//│ }
+//│ return 0;
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
 
 // Extra arguments from a dynamic spread must not participate in singleton initialization.

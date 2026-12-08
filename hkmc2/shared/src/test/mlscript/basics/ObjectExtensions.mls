@@ -2,10 +2,55 @@
 :js
 
 
+:sjs
 :expect [false, true]
 object Foo
 object Bar extends Foo
 [Bar === Foo, Bar is Foo]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let Bar1, Foo1, tmp;
+//│ (class Foo {
+//│   static #pending$Foo = true;
+//│   static {
+//│     new this
+//│   }
+//│   constructor() {
+//│     const singleton = Foo.#pending$Foo;
+//│     if (singleton) Foo.#pending$Foo = false;
+//│     if (singleton) {
+//│       Foo1 = this;
+//│       Object.defineProperty(this, "class", {
+//│         value: Foo
+//│       });
+//│     }
+//│     if (singleton) {
+//│       globalThis.Object.freeze(this);
+//│     }
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["object", "Foo"];
+//│ });
+//│ (class Bar extends Foo1.class {
+//│   static {
+//│     new this
+//│   }
+//│   constructor() {
+//│     super();
+//│     Bar1 = this;
+//│     Object.defineProperty(this, "class", {
+//│       value: Bar
+//│     });
+//│     globalThis.Object.freeze(this);
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["object", "Bar"];
+//│ });
+//│ tmp = Bar1 === Foo1;
+//│ if (Bar1 instanceof Foo1.class) {
+//│   return globalThis.Object.freeze([ tmp, true ])
+//│ }
+//│ return globalThis.Object.freeze([ tmp, false ]);
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [false, true]
 
 open object Base
