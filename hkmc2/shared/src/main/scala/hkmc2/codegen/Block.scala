@@ -1700,8 +1700,10 @@ case class Select(qual: Path, name: Tree.Ident)(val symbol: Opt[DefinitionSymbol
   * result is unused, along with its trap.
   */
 object MachineNumValueRead:
-  def unapply(res: Result)(using Ctx): Opt[(syntax.MachineNumType, Path)] = res match
-    case sel: Select => sel.symbol.flatMap(sem.Elaborator.ctx.builtins.machineNumValueField).map(_ -> sel.qual)
+  def unapply(sel: Select)(using Ctx): Opt[(syntax.MachineNumType, Path)] = sel.symbol match
+    case S(field: TermSymbol) => sem.Elaborator.ctx.builtins.machineNumValueField(field) match
+      case S(tpe) => S(tpe -> sel.qual)
+      case N => N
     case _ => N
 
 /** Direct lookup on the lexical parent's prototype, with the original receiver as `this`.

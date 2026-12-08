@@ -317,23 +317,24 @@ object Elaborator:
       val Num = assumeBuiltinCls("Num")
       val Float32 = assumeBuiltinCls("Float32")
       val Float64 = assumeBuiltinCls("Float64")
-      /** The class declaring the fixed-size number type `tpe`, whose selections denote the type's literals. */
+      /** The class declaring the fixed-size number type `tpe`, whose applications denote the type's literals. */
       def machineNumClass(tpe: MachineNumType): ClassSymbol = tpe match
         case MachineNumType.Int31 => Int31
         case MachineNumType.Int32 => Int32
         case MachineNumType.Int64 => Int64
         case MachineNumType.Float32 => Float32
         case MachineNumType.Float64 => Float64
+      private val machineNumTypes = MachineNumType.values.iterator.map(tpe => machineNumClass(tpe) -> tpe).toMap
       /** The fixed-size number type that `cls` declares, if any. */
-      def machineNumType(cls: ClassSymbol): Opt[MachineNumType] =
-        MachineNumType.values.find(machineNumClass(_) is cls)
-      /** The fixed-size number type whose `value` field `sym` is, if any. The values of these types are not objects,
-        * so this field stores nothing: reading it converts the number to the `Int` or `Num` that it declares. */
-      def machineNumValueField(sym: Symbol): Opt[MachineNumType] = sym match
-        case field: TermSymbol => field.owner match
-          case S(cls: ClassSymbol) =>
-            machineNumType(cls).filter(_ => cls.destructuredFields.exists(_.contains(field)))
-          case _ => N
+      def machineNumType(cls: ClassSymbol): Opt[MachineNumType] = machineNumTypes.get(cls)
+      /** Returns the fixed-size number type when `field` denotes its `value` field.
+        * Reading this field converts the number to the declared `Int` or `Num` without loading a stored value. */
+      def machineNumValueField(field: TermSymbol): Opt[MachineNumType] = field.owner match
+        case S(cls: ClassSymbol) => machineNumType(cls) match
+          case tpe @ S(_) => cls.destructuredFields match
+            case S(`field` :: Nil) => tpe
+            case _ => N
+          case N => N
         case _ => N
       val Str = assumeBuiltinCls("Str")
       val BigInt = assumeBuiltinCls("BigInt")
@@ -471,7 +472,7 @@ object Elaborator:
       /** Classes that have no runtime class value: they cannot be used as terms,
         * and pattern matching does not test their instances with `instanceof`. */
       val virtualClasses: Set[ClassSymbol] =
-        Set(Int, Num, Str, Bool, TypedArray) ++ MachineNumType.values.iterator.map(machineNumClass)
+        Set(Int, Num, Str, Bool, TypedArray) ++ machineNumTypes.keysIterator
       /** Classes whose values are represented as host primitives, and which are therefore siblings of
         * `Object` rather than its descendants.
         *
