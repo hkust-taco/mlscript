@@ -48,3 +48,20 @@ open object Observed extends Observer with
 if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│ Wasm result:
 //│ = 1
+
+// Both fresh instances and subclasses run the parent and field initializers without rebinding the object.
+:expect 123
+class Seed(val n: Int)
+open object Derived extends Seed(1) with
+  mut val value = this.n
+  val original = Derived
+class Further extends Derived
+let copy = new Derived
+let sub = new Further
+set copy.value += 1
+set sub.value += 2
+if copy.original === Derived and sub.original === Derived then
+  Derived.value * 100 + copy.value * 10 + sub.value
+else 0
+//│ Wasm result:
+//│ = 123
