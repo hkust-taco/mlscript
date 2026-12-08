@@ -102,3 +102,24 @@ castOdd(42)
 //│ return 42 /* as! Odd* /\n\u2028Type */
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
+
+// A discarded checked cast must leave a mutable record in expression position.
+:sjs
+:expect 42
+fun discardRecord() =
+  {mut first: 1, second: 2} as Box
+  42
+discardRecord()
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let discardRecord;
+//│ discardRecord = function discardRecord() {
+//│   ({
+//│     first: 1,
+//│     second: 2
+//│   } /* as! Box */);
+//│   return 42
+//│ };
+//│ ({ first: 1, second: 2 } /* as! Box */);
+//│ return 42
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42

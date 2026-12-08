@@ -305,7 +305,9 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
     case _ => r
   
   def subexpression(r: Result)(using Raise, Scope): Document = throughCasts(r) match
-    case _: Lambda => doc"(${result(r)})"
+    // A mutable record begins with a brace and a lambda can begin with `function`.
+    // In statement position either spelling needs parentheses to denote an expression.
+    case _: Lambda | Record(true, _) => doc"(${result(r)})"
     case _ => result(r)
   
   def fieldSelect(s: Str): Document = escapeField(s, ".")
@@ -540,7 +542,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
     def mkSemi = if endSemi then ";" else ""
     t match
     case Assign(NoSymbol, r, rst) =>
-      doc" # ${result(r)};${returningTerm(rst, endSemi)}"
+      doc" # ${subexpression(r)};${returningTerm(rst, endSemi)}"
     case assign @ Assign(l: (LocalVarSymbol | TermSymbol), r, rst) =>
       doc" # ${
           result(l.asPath.withLoc(N)) // TODO: improve location
