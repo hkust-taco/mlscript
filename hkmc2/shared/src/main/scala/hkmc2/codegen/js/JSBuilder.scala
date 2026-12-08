@@ -65,6 +65,11 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
       source = Diagnostic.Source.Compilation))
     doc"(()=>{${mkErr(errMsg)}})()"
   
+  /** Reports `errMsg` at `loc`, returning an expression that throws the error at runtime. */
+  def locatedErrExpr(errMsg: Message, loc: Opt[Loc])(using Raise, Scope): Document =
+    raise(ErrorReport(errMsg -> loc :: Nil, source = Diagnostic.Source.Compilation))
+    doc"(()=>{${mkErr(errMsg)}})()"
+  
   def errStmt(errMsg: Message)(using Raise, Scope): Document =
     raise(ErrorReport(errMsg -> N :: Nil,
       source = Diagnostic.Source.Compilation))
@@ -306,7 +311,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
   def fieldSelect(s: Str): Document = escapeField(s, ".")
   def escapeField(s: Str, defaultPrefix: Str): Document =
     if JSBuilder.isValidFieldName(s) then doc"$defaultPrefix$s"
-    else s.toIntOption match
+    else MemberKey.index(s) match
       case S(index) => doc"[$index]"
       case N => doc"[${JSBuilder.makeStringLiteral(s)}]"
   
@@ -321,6 +326,11 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
     case s: Select if s.sanitize => doc"(${res})"
     case _ => res
   
+  /** The JS expression of literal `lit`. */
+  private def literal(lit: syntax.Literal): Str = lit match
+    case Tree.MachineNumLit(num) => machineNumLiteral(num)
+    case _ => lit.idStr
+  
   @tailrec
   private def isWasmIntrinsic(path: Path): Bool = path match
     case Select(qual, _) => isWasmIntrinsic(qual)
@@ -334,7 +344,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
     case Value.This(sym) => scope.findThis_!(sym)
     case Value.Lit(Tree.StrLit(value)) => makeStringLiteral(value)
     case Value.MemberRef(_, Elaborator.ctx.builtins.Unit) => unitValue
-    case Value.Lit(lit) => lit.idStr
+    case Value.Lit(lit) => literal(lit)
     case Value.MemberRef(bms, disamb) =>
       if disamb.shouldBeLifted then doc"${scope.lookup_!(bms, bms.toLoc)}.class"
       else scope.lookup_!(bms, r.toLoc)
@@ -378,9 +388,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
         if checkMLsCalls then doc"$runtimeVar.checkCall($calls)" else calls
       else doc"$runtimeVar.safeCall($calls)"
     case c @ Call(fun, _) if isWasmIntrinsic(fun) =>
-      val message = msg"WebAssembly intrinsics are not available when targeting JavaScript"
-      raise(ErrorReport(message -> c.toLoc :: Nil, source = Diagnostic.Source.Compilation))
-      doc"(()=>{${mkErr(message)}})()"
+      locatedErrExpr(msg"WebAssembly intrinsics are not available when targeting JavaScript", c.toLoc)
     case c @ Call(fun, argss) =>
       val base = subexpression(fun)
       val calls = argss.foldLeft(base): (acc, args) =>
@@ -401,6 +409,12 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
       else doc"($params) => ${ braced(bodyDoc) }"
     case s @ SuperSelect(qual, base, key) =>
       doc"Reflect.get(${resultQual(base)}.prototype, ${result(key)}, ${result(qual)})"
+    // * JS represents the `Int64` values as `BigInt`s, and the values of the other fixed-size number types as numbers.
+    case MachineNumValueRead(tpe, qual) => tpe match
+      case syntax.MachineNumType.Int64 => doc"globalThis.Number(${result(qual)})"
+      // Erasing `.value` can expose a literal as the receiver of another selection.
+      // `1.toString()` is invalid JS and `-1.5.toString()` negates the result of the call.
+      case _ => resultQual(qual)
     case s @ Select(qual, id) => 
       val checkCurrentSelection = checkSelections && s.sanitize
       val dotClass = s.symbol match
@@ -408,12 +422,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
         case _ => doc""
       val field = s.symbol.flatMap(selectPrivateField(_, s.toLoc))
       val name = symbolicSuffixBase(id.name).getOrElse(id.name)
-      val fieldDoc = field.getOrElse:
-        if isValidFieldName(name)
-        then doc".$name"
-        else name.toIntOption match
-          case S(index) => doc"[$index]"
-          case N => doc"[${makeStringLiteral(name)}]"
+      val fieldDoc = field.getOrElse(fieldSelect(name))
       val qualJS = resultQual(qual)
       val sel = doc"${qualJS}${fieldDoc}${dotClass}"
       if checkCurrentSelection then
@@ -854,7 +863,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
     case Match(scrut, (Case.Lit(lit), End(msg)) :: Nil, S(el), rest) =>
       val sd = result(scrut)
       val e = braced(nonBracedScoped(el)(res => returningTerm(res, endSemi = false)))
-      doc" # if ($sd !== ${lit.idStr}) $e" :: returningTerm(rest, endSemi)
+      doc" # if ($sd !== ${literal(lit)}) $e" :: returningTerm(rest, endSemi)
     case SpecializedSwitch(scrut, cases, dflt, rest) =>
       val switchBod = cases.foldLeft(doc""): (acc, arm) =>
         val needsBreak = arm.isInstanceOf[SwitchCase.ExplicitBreak]
@@ -874,10 +883,10 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
       // * Parenthesize the scrutinee for property access when it's a numeric literal, since things like `12.length`
       // * are invalid JS (the `.` is parsed as a decimal point).
       def sdProp = throughCasts(scrut) match
-        case Value.Lit(Tree.IntLit(_) | Tree.DecLit(_)) => doc"($sd)"
+        case Value.Lit(Tree.IntLit(_) | Tree.DecLit(_) | Tree.MachineNumLit(_)) => doc"($sd)"
         case _ => sd
       def cond(cse: Case) = cse match
-        case Case.Lit(lit) => doc"$sd === ${lit.idStr}"
+        case Case.Lit(lit) => doc"$sd === ${literal(lit)}"
         case Case.Cls(cls, pth) => cls match
           // case _: semantics.ModuleSymbol => doc"=== ${result(pth)}"
           // [invariant:0] If the class represented by `cls` does not exist at
@@ -890,6 +899,11 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
           case Elaborator.ctx.builtins.Symbol => doc"typeof $sd === 'symbol'"
           case Elaborator.ctx.builtins.TypedArray =>
             doc"globalThis.ArrayBuffer.isView($sd) && !($sd instanceof globalThis.DataView)"
+          // * JS represents the values of these types as numbers and `BigInt`s, like those of other types.
+          case cls: ClassSymbol if Elaborator.ctx.builtins.machineNumType(cls).isDefined =>
+            locatedErrExpr(
+              msg"Pattern matching against class '${cls.nme}' is not supported when targeting JavaScript",
+              pth.toLoc)
           case modOrObj: ModuleOrObjectSymbol =>
             if modOrObj.tree.k is syntax.Mod then
               // * A module value is the module's singleton binding, so the test is identity rather than `instanceof`
@@ -1202,6 +1216,15 @@ object JSBuilder:
     "arguments",
     "eval",
   )
+  
+  /** The JS expression of the fixed-size number `num`: a `BigInt` for an `Int64`, and otherwise a number,
+    * which is exact for a `Float32` since every `f32` value is a JS number. */
+  def machineNumLiteral(num: syntax.MachineNum): Str = num match
+    case syntax.MachineNum.Int31(value) => value.toString
+    case syntax.MachineNum.Int32(value) => value.toString
+    case syntax.MachineNum.Int64(value) => s"${value}n"
+    case syntax.MachineNum.Float32(value) => value.toDouble.toString
+    case syntax.MachineNum.Float64(value) => value.toString
   
   def makeStringLiteral(s: Str): Str =
     s"\"${escapeStringCharacters(s)}\""

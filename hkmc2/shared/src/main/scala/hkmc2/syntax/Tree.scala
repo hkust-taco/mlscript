@@ -30,6 +30,7 @@ sealed trait Literal extends AutoLocated:
       .mkString("\"", "", "\"")
     case UnitLit(value) => if value then "null" else "undefined"
     case BoolLit(value) => value.toString
+    case MachineNumLit(num) => num.show
   
   def describeLit: Str =
     this.match
@@ -38,9 +39,30 @@ sealed trait Literal extends AutoLocated:
       case _: StrLit => "string"
       case UnitLit(isNull) => if isNull then "null" else "undefined"
       case _: BoolLit => "boolean"
+      case MachineNumLit(num) => num.tpe.name
     + " literal"
   
+  /** Whether comparing this literal structurally with a literal of another kind decides that they denote different
+    * values. This is not the case for a literal of a fixed-size number type, which can denote the same value as a
+    * literal of another kind: `Int31(5)` and `5` are the same `i31ref` in Wasm and the same number in JS.
+    */
+  def comparesStructurally: Bool = this match
+    case _: MachineNumLit => false
+    case _ => true
+  
   // def children: List[Located] = Nil
+
+object Literal:
+  /** Whether the literals `l1` and `l2` denote the same value, or `N` when comparing them does not decide it, which is
+    * the case when only one of them, or both but of different types, are literals of fixed-size number types
+    * (see [[Literal.comparesStructurally]]).
+    */
+  def sameValue(l1: Literal, l2: Literal): Opt[Bool] = (l1, l2) match
+    // Numeric comparisons equate the two signs of zero, even though substitution must preserve the sign.
+    case (Tree.MachineNumLit(MachineNum.Float32(x)), Tree.MachineNumLit(MachineNum.Float32(y))) => S(x == y)
+    case (Tree.MachineNumLit(MachineNum.Float64(x)), Tree.MachineNumLit(MachineNum.Float64(y))) => S(x == y)
+    case (Tree.MachineNumLit(n1), Tree.MachineNumLit(n2)) => Option.when(n1.tpe == n2.tpe)(n1 == n2)
+    case _ => Option.when(l1.comparesStructurally && l2.comparesStructurally)(l1 == l2)
 
 enum SpreadKind:
   case Eager, Lazy
@@ -69,6 +91,10 @@ enum Tree extends AutoLocated:
   case StrLit(value: Str)                extends Tree with Literal
   case UnitLit(isNullNotUndefined: Bool) extends Tree with Literal
   case BoolLit(value: Bool)              extends Tree with Literal
+  /** A literal of a fixed-size number type, written as an application of the type's class, as in `Int32(42)`.
+    * The parser never produces this tree: the elaborator creates it for an application of the builtin class to
+    * a numeric literal after checking its kind and range (see [[MachineNumType.fromLiteral]]). */
+  case MachineNumLit(num: MachineNum)    extends Tree with Literal
   case Bra(k: BracketKind, inner: Tree)
   case Block(stmts: Ls[Tree])(using State) extends Tree with semantics.BlockImpl
   case LetLike(kw: Keywrd[Keyword.LetLike], lhs: Tree, rhs: Opt[Tree], body: Opt[Tree])
@@ -200,6 +226,7 @@ enum Tree extends AutoLocated:
     case StrLit(value) => "string literal"
     case BoolLit(value) => s"$value literal"
     case UnitLit(value) => if value then "null" else "undefined"
+    case MachineNumLit(num) => s"${num.tpe.name} literal"
     case Unt() => "unit"
     case Bra(k, _) => k.name + " section"
     case Block(stmts) => "block"

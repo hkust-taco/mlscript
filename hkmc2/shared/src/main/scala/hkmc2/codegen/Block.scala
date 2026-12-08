@@ -1480,8 +1480,12 @@ object Call:
     case ("*", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.IntLit(v1 * v2))(toLoc))
     // * For "/", should check for 0 and return a DecLit.
     case ("%", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) if v2 =/= 0 => k(Lit(Tree.IntLit(v1 % v2))(toLoc))
-    case ("===", Lit(l1), Lit(l2)) => k(Lit(Tree.BoolLit(l1 == l2))(toLoc))
-    case ("!==", Lit(l1), Lit(l2)) => k(Lit(Tree.BoolLit(l1 != l2))(toLoc))
+    case ("===", Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2) match
+      case S(same) => k(Lit(Tree.BoolLit(same))(toLoc))
+      case N =>
+    case ("!==", Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2) match
+      case S(same) => k(Lit(Tree.BoolLit(!same))(toLoc))
+      case N =>
     case ("<", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 < v2))(toLoc))
     case ("<=", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 <= v2))(toLoc))
     case (">", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 > v2))(toLoc))
@@ -1686,6 +1690,21 @@ sealed abstract class Path extends TrivialResult:
 case class Select(qual: Path, name: Tree.Ident)(val symbol: Opt[DefinitionSymbol[?]], val toLoc: Opt[Loc])(val sanitize: Boolean) extends Path with ProductWithExtraInfo:
   def withLoc(loc: Opt[Loc]): Select = if loc == toLoc then this else copy()(symbol, loc)(sanitize)
   def extraInfo(using DebugPrinter): Str = symbol.map(s => s"sym=${s.showAsPlain}").mkString
+
+/** A read of the `value` field of the class of a fixed-size number type, as in `x.value` where `x` has type `Int32`.
+  *
+  * The values of these types are not objects, so this selection does not load a stored field: it converts the number
+  * to the `Int` or `Num` that the field declares (see [[sem.Elaborator.Ctx.builtins]]'s `machineNumValueField`).
+  * The backends implement the conversion; on Wasm, it traps when the number is outside the range of `Int`.
+  * Like other field reads, this read counts as pure (see `Path.isPure`), so the compiler can remove it when its
+  * result is unused, along with its trap.
+  */
+object MachineNumValueRead:
+  def unapply(sel: Select)(using Ctx): Opt[(syntax.MachineNumType, Path)] = sel.symbol match
+    case S(field: TermSymbol) => sem.Elaborator.ctx.builtins.machineNumValueField(field) match
+      case S(tpe) => S(tpe -> sel.qual)
+      case N => N
+    case _ => N
 
 /** Direct lookup on the lexical parent's prototype, with the original receiver as `this`.
   * `base` is the same stable parent operand used by the class definition: a direct class

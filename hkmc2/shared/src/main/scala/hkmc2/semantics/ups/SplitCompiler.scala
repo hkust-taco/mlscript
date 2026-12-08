@@ -682,7 +682,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       slots match
         case Nil => consequent
         case (single, _) :: Nil => Split.Let(single, output(), consequent)
-        case _ => makeTupleBranch(output(), slots.map(_._1), consequent, Split.End)
+        case _ => makeTupleBranch(output(), slots.map(_._1), consequent, Split.End, N)
   
   /**
     * Make a split that matches the given pattern in the naive way. Note that
@@ -891,13 +891,13 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
               alternative),
           alternative
         )
-      case Tuple(elements, N) => (makeConsequent, alternative) =>
+      case tuple @ Tuple(elements, N) => (makeConsequent, alternative) =>
         // Fixed-length tuple patterns are similar to constructor patterns.
         val (subScrutinees, makeChainedConsequent) =
           elements.folded(makeConsequent)(scrutinee.getTupleLeadSubScrutinee)
         val consequent = makeChainedConsequent(scrutinee, SeqMap.empty)
-        makeTupleBranch(scrutinee(), subScrutinees.map(_._1), consequent, alternative)
-      case Tuple(leading, S((_, spread, trailing))) => (makeConsequent, alternative) =>
+        makeTupleBranch(scrutinee(), subScrutinees.map(_._1), consequent, alternative, tuple.toLoc)
+      case tuple @ Tuple(leading, S((_, spread, trailing))) => (makeConsequent, alternative) =>
         val trailingSize = trailing.size
         val (trailSubScrutinees, makeConsequent0) = trailing.folded(makeConsequent):
           index => scrutinee.getTupleLastSubScrutinee(trailingSize - index)
@@ -917,7 +917,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           spreadSubScrutinee,
           trailSubScrutinees.map(_._1),
           makeConsequent2(scrutinee, SeqMap.empty),
-          alternative)
+          alternative,
+          tuple.toLoc)
       case Record(fields) => (makeConsequent, alternative) =>
         // This case is similar to the `Constructor` case.
         val z = (Nil: Ls[(Ident, LocalVarSymbol)], makeConsequent)
@@ -1074,7 +1075,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         // Assemble the `Split`s in order from inside to outside.
         val consequent1 = makeConsequent(outputSymbol, remainingSymbol, SeqMap.empty)
         val consequent2 = makeTupleBranch(outputPairSymbol(),
-          Ls(outputSymbol.symbol, remainingSymbol.symbol), consequent1, Split.End)
+          Ls(outputSymbol.symbol, remainingSymbol.symbol), consequent1, Split.End, N)
         Branch(matchSuccessSymbol.safeRef, pattern, consequent2) ~: alternative
   
   /** Construct a UCS split to match the prefix of the given scrutinee.

@@ -37,11 +37,17 @@ let i = 0 in
 //│                 (i32.const 10))))
 //│           (block $match
 //│             (if
-//│               (i32.eq
-//│                 (i31.get_s
-//│                   (ref.cast (ref null i31)
-//│                     (local.get $scrut)))
-//│                 (i32.const 1))
+//│               (if (result i32)
+//│                 (ref.test (ref i31)
+//│                   (local.get $scrut))
+//│                 (then
+//│                   (i32.eq
+//│                     (i31.get_s
+//│                       (ref.cast (ref i31)
+//│                         (local.get $scrut)))
+//│                     (i32.const 1)))
+//│                 (else
+//│                   (i32.const 0)))
 //│               (then
 //│                 (block $arm
 //│                   (block
@@ -143,22 +149,34 @@ tailMatchAllValue(1)
 //│   (func $tailMatchAllValue (export "tailMatchAllValue") (type $tailMatchAllValue) (param $x (ref null any)) (result (ref null i31))
 //│     (block $match
 //│       (if
-//│         (i32.eq
-//│           (i31.get_s
-//│             (ref.cast (ref null i31)
-//│               (local.get $x)))
-//│           (i32.const 0))
+//│         (if (result i32)
+//│           (ref.test (ref i31)
+//│             (local.get $x))
+//│           (then
+//│             (i32.eq
+//│               (i31.get_s
+//│                 (ref.cast (ref i31)
+//│                   (local.get $x)))
+//│               (i32.const 0)))
+//│           (else
+//│             (i32.const 0)))
 //│         (then
 //│           (block $arm
 //│             (return
 //│               (ref.i31
 //│                 (i32.const 10))))))
 //│       (if
-//│         (i32.eq
-//│           (i31.get_s
-//│             (ref.cast (ref null i31)
-//│               (local.get $x)))
-//│           (i32.const 1))
+//│         (if (result i32)
+//│           (ref.test (ref i31)
+//│             (local.get $x))
+//│           (then
+//│             (i32.eq
+//│               (i31.get_s
+//│                 (ref.cast (ref i31)
+//│                   (local.get $x)))
+//│               (i32.const 1)))
+//│           (else
+//│             (i32.const 0)))
 //│         (then
 //│           (block $arm
 //│             (return
@@ -171,24 +189,38 @@ tailMatchAllValue(1)
 //│   (func $entry (export "entry") (type $entry) (result (ref null i31))
 //│     (block $match
 //│       (if
-//│         (i32.eq
-//│           (i31.get_s
-//│             (ref.cast (ref null i31)
-//│               (ref.i31
-//│                 (i32.const 1))))
-//│           (i32.const 0))
+//│         (if (result i32)
+//│           (ref.test (ref i31)
+//│             (ref.i31
+//│               (i32.const 1)))
+//│           (then
+//│             (i32.eq
+//│               (i31.get_s
+//│                 (ref.cast (ref i31)
+//│                   (ref.i31
+//│                     (i32.const 1))))
+//│               (i32.const 0)))
+//│           (else
+//│             (i32.const 0)))
 //│         (then
 //│           (block $arm
 //│             (return
 //│               (ref.i31
 //│                 (i32.const 10))))))
 //│       (if
-//│         (i32.eq
-//│           (i31.get_s
-//│             (ref.cast (ref null i31)
-//│               (ref.i31
-//│                 (i32.const 1))))
-//│           (i32.const 1))
+//│         (if (result i32)
+//│           (ref.test (ref i31)
+//│             (ref.i31
+//│               (i32.const 1)))
+//│           (then
+//│             (i32.eq
+//│               (i31.get_s
+//│                 (ref.cast (ref i31)
+//│                   (ref.i31
+//│                     (i32.const 1))))
+//│               (i32.const 1)))
+//│           (else
+//│             (i32.const 0)))
 //│         (then
 //│           (block $arm
 //│             (return

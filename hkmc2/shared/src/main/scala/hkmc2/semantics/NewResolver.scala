@@ -3049,7 +3049,7 @@ class NewResolver:
     */
   private[semantics] def assignArrayElement(lhs: Term, rhs: Term)(using ResolutionContext): Unit =
     val receiver = lhs match
-      case NewSel(prefix, id, N) if id.name.toIntOption.exists(_ >= 0) => S(prefix)
+      case NewSel(prefix, id, N) if MemberKey.index(id.name).exists(_ >= 0) => S(prefix)
       // Dynamic writes also reach the elements that checked indexing reads.
       case DynSel(prefix, _, true, _) => S(prefix)
       case _ => N
@@ -3509,7 +3509,7 @@ class NewResolver:
           case Pattern.Wildcard() => ()
           case Pattern.Literal(literal) => shapeParts(value).value match
             case Marked(intro: IntroShape, _) => intro.trm match
-              case Lit(actual) if actual === literal => ()
+              case Lit(actual) if Literal.sameValue(actual, literal).contains(true) => ()
               case _ => receive(value)
             case _ => receive(value)
           case Pattern.Alias(inner, _) => exclude(value, inner)(receive)
@@ -4625,8 +4625,8 @@ class NewResolver:
       if rctx.canResolve(sel) || sel.resolvedMembers.contains(field.member) =>
         rctx.recordResolution(sel, sel.resolvedMembers.contains(field.member))(sel.resolvedMembers ::= field.member)
         publishTyped(sel, field, tpe.output, marks, instances)
-      case MemberLookup.Indexed(fields, marks) if rctx.canResolve(sel) || sel.tupleIndex == sel.id.name.toIntOption =>
-        val index = sel.id.name.toIntOption
+      case MemberLookup.Indexed(fields, marks) if rctx.canResolve(sel) || sel.tupleIndex == MemberKey.index(sel.id.name) =>
+        val index = MemberKey.index(sel.id.name)
         softAssert(index.exists(_ >= 0), "Tuple lookup must identify a nonnegative index")
         rctx.recordResolution(sel, sel.tupleIndex == index)(sel.tupleIndex = index)
         fields.foreach: field =>
@@ -4646,6 +4646,9 @@ class NewResolver:
       // Later activations still transport field values through the compiled
       // selection, but cannot choose a different member for that old syntax.
       case _ => ()
+    def select(shape: TermShape)(using ResolutionContext): Unit =
+      log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
+      member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
     sel.cls match
       case N if sel.id.name == "class" =>
         classSelection(sel)(ref =>
@@ -4657,11 +4660,10 @@ class NewResolver:
             transportShape(specialized, ref.marks) match
               case value: TermShape => publishViewed(sel, value, ref.instances)
               case NoShape => ())
-        , shape => member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty))
+        // A receiver that does not denote a class can have an ordinary field named `class`.
+        // Interpret its declared type before looking up the field, as for other selections.
+        , shape => listenInstanceViews(shape)(select))
       case N =>
-        def select(shape: TermShape)(using ResolutionContext): Unit =
-          log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
-          member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
         // A selection passes on the probe of its receiver, as an application does (see
         // applyShape): in `paint(Red.lighter)`, the namespace of the root `Red` of the chain
         // is the one that `paint` requires of the result of the chain.
@@ -4849,10 +4851,11 @@ class NewResolver:
         // Mirror the lookups of `newSel`, which select the same members.
         case sel: NewSel =>
           def selected(info: MemberLookup)(using ResolutionContext): Unit = lookup(visible(info, reportInaccessible = true))
+          def select(shape: TermShape)(using ResolutionContext): Unit = selected(shape.getMember(sel.id.name))
           sel.cls match
             case N if sel.id.name == "class" =>
-              listenClass(sel.prefix, recordTargets = false)(_ => (), shape => selected(shape.getMember(sel.id.name)), _ => ())
-            case N => listenReceiver(sel.prefix)(shape => selected(shape.getMember(sel.id.name)))
+              listenClass(sel.prefix, recordTargets = false)(_ => (), shape => listenInstanceViews(shape)(select), _ => ())
+            case N => listenReceiver(sel.prefix)(select)
             case S(cls) =>
               classSelection(cls)(ref =>
                 val cd = ref.definition
@@ -5759,6 +5762,7 @@ class NewResolver:
         case Lit(_: Tree.IntLit) => S(prelude.builtins.Int)
         case Lit(_: Tree.DecLit) => S(prelude.builtins.Num)
         case Lit(_: Tree.BoolLit) => S(prelude.builtins.Bool)
+        case Lit(Tree.MachineNumLit(num)) => S(prelude.builtins.machineNumClass(num.tpe))
         case _: Lam => S(prelude.builtins.Function)
         case _ => N
       def publish(parent: Opt[NominalInstanceView])(using ResolutionContext): Unit =

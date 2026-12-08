@@ -232,10 +232,8 @@ pattern TupleCtx(pattern H) = H | [TupleCtx(H), _]
 pattern TupleGo = TupleCtx(TupleSum) as TupleGo | _
 fun tupleGo(x) = if x is @compile TupleGo(r) then r else "<no match>"
 //│ ╔══[WARNING] This alternative is not supported by fixed-point pattern compilation.
-//│ ║  l.+1: 	pattern TupleSum = Pair(Lit(a), Lit(b)) => Lit(a + b)
-//│ ║        	        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ║  l.+2: 	pattern TupleCtx(pattern H) = H | [TupleCtx(H), _]
-//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ ╙──      	                                  ^^^^^^^^^^^^^^^^
 
 
 // Not every argument of the constructor is given, so the value could not be
