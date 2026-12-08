@@ -1,0 +1,26 @@
+:staging
+:.
+:js
+
+// The reflected call has no resource flag. Staging must diagnose a resource partial application.
+:ge
+fun sum(x: Int)(y: Int): Int = x + y
+staged module ResourceStage with
+  fun plain(x: Int): Int -> Int = sum(x)
+  fun resource(x: Int): rsc (Int -> Int) = rsc sum(x)
+//│ ╔══[COMPILATION ERROR] Resource partial applications are not supported in staged modules.
+//│ ║  l.+4: 	  fun resource(x: Int): rsc (Int -> Int) = rsc sum(x)
+//│ ╙──      	                                               ^^^^^^
+//│ > fun ctor_() = ()
+//│ > fun plain(x) = sum(x)
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+class Cell()
+staged module ResourceAllocation with
+  fun make(): rsc Cell = new rsc Cell()
+//│ ╔══[COMPILATION ERROR] Resource instantiation not supported in staged module.
+//│ ║  l.+3: 	  fun make(): rsc Cell = new rsc Cell()
+//│ ╙──      	                         ^^^^^^^^^^^^^^
+//│ > fun ctor_() = ()
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

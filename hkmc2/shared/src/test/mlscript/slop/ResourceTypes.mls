@@ -1154,7 +1154,7 @@ fun handledRsc() =
 new rsc C()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ return new rsc C²()
-//│ ╔══[COMPILATION ERROR] WatBuilder::result for a resource Instantiate(...) is not implemented yet
+//│ ╔══[COMPILATION ERROR] WebAssembly does not support resource instantiation yet.
 //│ ║  l.+1: 	new rsc C()
 //│ ╙──      	^^^^^^^^^^^
 

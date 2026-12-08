@@ -1895,10 +1895,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     // * Only a partial application can be a resource. As functions with multiple parameter lists are not supported yet,
     // * no program with one compiles anyway.
     case call: Call if call.rsc =>
-      errExpr(
-        Ls(msg"WatBuilder::result for a resource Call(...) is not implemented yet" -> r.toLoc),
-        extraInfo = S(r.toString),
-      )
+      errExpr(msg"WebAssembly does not support resource partial applications yet." -> call.toLoc :: Nil)
 
     case Call(sel @ Select(qual, _), argss) if sel.symbol.flatMap(predeclaredClassMethodSym).nonEmpty =>
       if argss.length > 1 then
@@ -2105,10 +2102,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         )
 
     case inst: Instantiate if inst.rsc =>
-      errExpr(
-        Ls(msg"WatBuilder::result for a resource Instantiate(...) is not implemented yet" -> r.toLoc),
-        extraInfo = S(r.toString),
-      )
+      errExpr(msg"WebAssembly does not support resource instantiation yet." -> inst.toLoc :: Nil)
 
     case Instantiate(cls, argss) =>
       if argss.length > 1 then
