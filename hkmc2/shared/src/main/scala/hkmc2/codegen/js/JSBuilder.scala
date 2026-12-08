@@ -48,6 +48,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
   
   val freeze = if !config.noFreeze then "globalThis.Object.freeze" else ""
   lazy val freezeDefns = if freezeDefinitions && !config.noFreeze then "globalThis.Object.freeze" else ""
+  private val extendedObjects = collection.mutable.Set.empty[InnerSymbol]
   private val privateAccessorSymbols = LinkedHashMap.empty[DefinitionSymbol[?], semantics.TempSymbol]
   
   // TODO use this to avoid parens when we generate recomposed expressions later
@@ -120,7 +121,8 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
     privateAccessorSymbols.iterator.toList.sortBy(_._1.uid).foreach: (_, sym) =>
       scope.allocateOrGetName(sym)
 
-  private def collectExternalPrivateAccessors(p: Program)(using State, Raise): Unit =
+  private def collectClassUses(p: Program)(using State, Raise): Unit =
+    extendedObjects.clear()
     privateAccessorSymbols.clear()
     var inScopeClasses: Set[InnerSymbol] = Set.empty
     def withClass(cls: InnerSymbol)(body: => Unit): Unit =
@@ -150,6 +152,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
           applyBlock(rest)
         case _ => super.applyBlock(b)
       override def applyClsLikeDefn(cls: ClsLikeDefn): Unit =
+        cls.parentPath.flatMap(_.classSymbol).flatMap(_.asObj).foreach(extendedObjects += _)
         cls.methodKeys.valuesIterator.foreach(applyPath)
         cls.companion.foreach(_.methodKeys.valuesIterator.foreach(applyPath))
         withClass(cls.isym):
@@ -721,9 +724,9 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
             val privs = mkPrivs(pubFlds, privFlds, mtds, preCtor ~ ctor, mtdPrefix, isym)
             
             val isSingleton = clsDef.isSingleton
-            val openObject = (kind is syntax.Obj) && clsDef.annotations.exists:
-              case Annot.Modifier(syntax.Keyword.`open`) => true
-              case _ => false
+            // Sealed objects only need a reusable constructor if this unit inherits from them.
+            val reusable = (kind is syntax.Obj) &&
+              (extendedObjects.contains(isym) || Inheritance.hasModifier(clsDef.annotations, syntax.Keyword.`open`))
             val className = scope.lookup_!(isym, isym.toLoc)
             val ctorBod = scope.nest.givenIn:
               val preCtorCode = nonNestedScoped(preCtor)(bd => block(bd, true))
@@ -734,7 +737,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
                 if code.isEmpty then doc""
                 else doc" # constructor(${ctorParams.mkDocument(", ")}) " :: braced(code)
               val v = result(isym.asThis)
-              if openObject then
+              if reusable then
                 // The static block makes the first instance. Consume its flag before super() can
                 // re-enter the constructor, and defer only that instance's fields until it is bound.
                 val pending = isym.privatesScope.allocateOrGetName(isym, "pending$")
@@ -1028,7 +1031,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
 
   private def programBodyImpl(p: Program, exprt: Opt[BlockMemberSymbol], wd: io.Path, exportPrivates: Bool)
       (using Raise, Scope): Document =
-    collectExternalPrivateAccessors(p)
+    collectClassUses(p)
     allocatePrivateAccessorNames()
     reserveNames(p)
     val imports = bindImports(p)
@@ -1052,7 +1055,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
       case N => doc""
   
   def worksheet(p: Program)(using Raise, Scope): (Document, Document) =
-    collectExternalPrivateAccessors(p)
+    collectClassUses(p)
     allocatePrivateAccessorNames()
     reserveNames(p)
     val imports = bindImports(p)

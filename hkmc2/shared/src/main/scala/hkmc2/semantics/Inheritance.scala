@@ -42,28 +42,26 @@ object Inheritance:
     case _: ModuleOrObjectDef => (cls.kind is syntax.Obj) && hasModifier(cls, Keyword.`open`)
     case _: PatternDef => false
 
-  /** Whether the body of a definition of kind `kind` with `annotations` runs once for each instance of
-    * a class. This holds for a class, and for an open object: the object is the first instance of a
-    * class that `new` and `extends` clauses name through the object. Such a body is a resolution boundary
-    * (see `Elaborator.OuterCtx.resolutionBoundary`), which values enter through captures and leave
-    * through instances. The body of a module, of a pattern, or of another object runs once, in the
-    * scope that encloses its definition. */
-  def hasInstanceScope(kind: syntax.ClsLikeKind, annotations: Ls[Annot]): Bool = kind match
-    case syntax.Cls => true
-    case syntax.Obj => hasModifier(annotations, Keyword.`open`)
+  /** Whether the body introduces an instance boundary for resolution. Every object can have
+    * subclasses in its own unit, even if none have been seen when elaborating its body.
+    * Modules and patterns run once in the scope that encloses their definitions. */
+  def hasInstanceScope(kind: syntax.ClsLikeKind): Bool = kind match
+    case syntax.Cls | syntax.Obj => true
     case syntax.Mod | syntax.Pat => false
 
-  def hasInstanceScope(defn: ClassLikeDef): Bool = hasInstanceScope(defn.kind, defn.annotations)
+  def hasInstanceScope(defn: ClassLikeDef): Bool = hasInstanceScope(defn.kind)
   
   /** Symbol states identify compilation units, including all blocks of a worksheet. Source
     * locations cannot establish this boundary: generated classes may have no source location,
     * and imported aliases must retain the defining class's unit rather than the alias's unit.
     */
   def validateParent(child: ClassLikeDef, parent: ClassLikeDef, site: Term.New)(using Erasure, Raise): Unit =
-    if parent.isInstanceOf[ClassDef] && (parent.sym.getState isnt child.sym.getState) && !isExtensible(parent) then
+    if (parent.sym.getState isnt child.sym.getState) && !isExtensible(parent) then
+      val kind = parent.kind.desc
+      val modifiers = if parent.kind is syntax.Obj then "'open'" else "'open' or 'abstract'"
       raise(ErrorReport(
-        msg"Cannot extend sealed class '${parent.sym.nme}' outside its compilation unit" -> site.toLoc ::
-          (msg"Class '${parent.sym.nme}' is defined here; declare it 'open' or 'abstract' to allow external subclasses" -> parent.toLoc) :: Nil,
+        msg"Cannot extend sealed $kind '${parent.sym.nme}' outside its compilation unit" -> site.toLoc ::
+          (msg"${kind.capitalize} '${parent.sym.nme}' is defined here; declare it $modifiers to allow external subclasses" -> parent.toLoc) :: Nil,
         source = Diagnostic.Source.Compilation))
 
   /** The member that all of `targets` denote, if there is one: the most specific definition that each of

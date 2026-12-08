@@ -33,6 +33,17 @@ object Custom extends SealedClasses.Default with
 //│ = [5, 5, 6]
 
 :e
+class InvalidObject extends SealedClasses.LocalOnly
+//│ ╔══[COMPILATION ERROR] Cannot extend sealed object 'LocalOnly' outside its compilation unit
+//│ ║  l.+1: 	class InvalidObject extends SealedClasses.LocalOnly
+//│ ║        	                            ^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Object 'LocalOnly' is defined here; declare it 'open' to allow external subclasses
+//│ ║  in ../../mlscript-compile/SealedClasses.mls
+//│ ║  l.XX: 	  object LocalOnly
+//│ ╙──      	  ^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
 class Invalid extends SealedClasses.Closed
 //│ ╔══[COMPILATION ERROR] Cannot extend sealed class 'Closed' outside its compilation unit
 //│ ║  l.+1: 	class Invalid extends SealedClasses.Closed

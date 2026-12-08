@@ -2907,14 +2907,11 @@ class NewResolver:
             publishParameter(param, element.enter(context :: Nil))
         shape
 
-  /** Whether the body of `defn` runs in the scope that encloses its definition: the body of a module, or
-    * of an object that is not open. Its members and its parent cross no boundary of their own, unlike those
-    * of a class or of an open object (see `Inheritance.hasInstanceScope`). */
-  private def sharesEnclosingScope(defn: ClassLikeDef): Bool = defn match
-    case singleton: ModuleOrObjectDef => !Inheritance.hasInstanceScope(singleton)
-    case _ => false
+  /** A module's members cross no instance boundary of their own. Class and object members
+    * leave their instance scope through the receiver (see `Inheritance.hasInstanceScope`). */
+  private def sharesEnclosingScope(defn: ClassLikeDef): Bool = defn.kind is syntax.Mod
 
-  /** The site at which every read of the open object `obj` leaves the body of its class. The object is one
+  /** The site at which every read of the object `obj` leaves the body of its class. The object is one
     * stored instance of that class: its reads share this site, as the reads of a variable that holds an
     * instance share the site of the `new` expression that created it. */
   private def singletonSite(obj: ModuleOrObjectSymbol)(using ResolutionContext): FlowSymbol =
@@ -2940,7 +2937,7 @@ class NewResolver:
     */
   private[semantics] def nominalMember(view: NominalInstanceView, name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
     val defn = view.defn
-    // References to modules and to objects that are not open introduce no value invocation boundary.
+    // References to modules introduce no value invocation boundary.
     val scope = if sharesEnclosingScope(defn) then N else S(ResolutionBoundary(defn.sym))
     def inherited: MemberLookup =
       (MemberKey.index(name), arrayElementType(view)) match
@@ -4506,7 +4503,7 @@ class NewResolver:
               source = Diagnostic.Source.Compilation))
 
   private enum ClassUse:
-    case Construct, Select, Inspect
+    case Construct, Extend, Select, Inspect
 
   /** Inspect an overload set only once its definitions have all been published. */
   private def completedClass(shape: SymShape, use: ClassUse)(selected: ShapeListener[BaseTypeSymbol],
@@ -4515,8 +4512,11 @@ class NewResolver:
       // Only a declaration in a `new` or `extends` clause denotes the object's class.
       // The singleton is an ordinary instance, so storing it does not produce a class value.
       shape.sym.asCls.orElse[BaseTypeSymbol]:
-        if use is ClassUse.Construct then shape.sym.asObj.filter(_.defn.exists(Inheritance.isExtensible))
-        else N
+        use match
+          // Inheritance.validateParent checks the defining unit for sealed parents.
+          case ClassUse.Extend => shape.sym.asObj
+          case ClassUse.Construct => shape.sym.asObj.filter(_.defn.exists(Inheritance.isExtensible))
+          case ClassUse.Select | ClassUse.Inspect => N
       match
         case S(cls) => selected(cls)
         case N => absent()
@@ -4576,7 +4576,7 @@ class NewResolver:
         case sh: SymShape =>
           completedClass(sh, use)(cls =>
             // The values that a class body captures enter it at their captures and leave it through
-            // its instances. The body of an open object is such a class body too (see
+            // its instances. The body of an object is such a class body too (see
             // OuterCtx.resolutionBoundary), which an instance created here leaves at this site.
             softAssert(cls.defn.forall(Inheritance.hasInstanceScope), "A class reference names a definition with instances")
             select(ClassReference(cls, ExitMark(ResolutionBoundary(cls), S(sh.resSym), NoMarks) :: sh.markss,
@@ -4765,21 +4765,21 @@ class NewResolver:
     else softAssert(shape.ext.map(ShapeIdentity.key) == ext.map(ShapeIdentity.key))
     shape
   
-  def resolveNew(nw: Term.New)(using ResolutionContext): Unit = nw.cls.classHead match
+  def resolveNew(nw: Term.New, asParent: Bool)(using ResolutionContext): Unit = nw.cls.classHead match
     case Term.Error() => rctx.markError(nw)
     // Class references resolve symbolically; variables must carry a class value.
     // Other expression forms require dynamic construction, even if they publish
     // no shapes (for example an unsupported reference in an extends clause).
-    case _: NewResolvable | _: SimpleRef => resolveNewClass(nw)
+    case _: NewResolvable | _: SimpleRef => resolveNewClass(nw, if asParent then ClassUse.Extend else ClassUse.Construct)
     case _ =>
       rctx.markError(nw)
       resolError(nw, msg"Invalid class expression: ${nw.cls.describe}" -> nw.cls.toLoc :: Nil)
   
-  private def resolveNewClass(nw: Term.New)(using ResolutionContext): Unit =
+  private def resolveNewClass(nw: Term.New, use: ClassUse)(using ResolutionContext): Unit =
     // listenClass preserves captures and supplies the same class-body exit as a
     // constructor value. In particular, a captured constructor already carries
     // that exit; adding a second one here would duplicate its instance boundary.
-    listenClass(nw.cls, ClassUse.Construct)(ref =>
+    listenClass(nw.cls, use)(ref =>
       val cd = nw.rft.flatMap(_._1.defn).getOrElse(ref.definition)
       // Constructor arity is compiled from these shapes even when the runtime
       // operand is a variable with no resolved class symbol of its own.
@@ -4820,7 +4820,7 @@ class NewResolver:
     , shape =>
         if !rctx.hasError(nw) then
           rctx.markError(nw)
-          // A reference to an object's declaration denotes its class if the object is open (see
+          // Direct construction can name an object's class only if the object is open (see
           // `completedClass`), which the declaration of a rejected object can thus state. A variable
           // holds the object itself, whose declaration does not decide whether it is a class.
           val closedObject = nw.cls.classHead match
@@ -4831,7 +4831,7 @@ class NewResolver:
               case _ => N
             case _ => N
           resolError(nw, shape.diagnostic(closedObject match
-            case S(obj) => msg"Object '${obj.sym.nme}' is not declared 'open', so it cannot be instantiated or extended."
+            case S(obj) => msg"Object '${obj.sym.nme}' is not declared 'open', so it cannot be instantiated."
             case N => msg"${shape.describe.capitalize} cannot be instantiated with keyword 'new'."))
     // As for applications (see applyShape), `new Some(1)` passes on the probe of `Some`.
     , probe => publishActivated(nw, probe))
@@ -5210,11 +5210,11 @@ class NewResolver:
         val wrappedListener: Listener = sh =>
           log(dbg"fromBMS: bms = ${bms.showDbg}, sh = ${sh.shwDbg}, flow = ${resSym.showDbg}, markss = ${markss.map(_.showDbg)}")
           val sh0 = sh
-          // Modules, objects that are not open, and runtime pattern objects introduce no
-          // value boundary. Pattern bodies have separate matching scopes; passing the
-          // generated matcher object does not enter or leave those scopes.
+          // Modules and runtime pattern objects introduce no value boundary. Pattern bodies
+          // have separate matching scopes. Passing the generated matcher object does not
+          // enter or leave those scopes.
           val exited = sym match
-            // An open object is an instance of its class, stored under its name. Its members
+            // An object is an instance of its class, stored under its name. Its members
             // leave the class body like those of the instances that `new` creates.
             case obj: ModuleOrObjectSymbol if obj.defn.exists(Inheritance.hasInstanceScope) =>
               MarkedShape.exit(sh, ResolutionBoundary(obj), S(singletonSite(obj)))

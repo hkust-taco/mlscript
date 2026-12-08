@@ -844,8 +844,9 @@ class Child extends Base with
   pattern Small = 2             // error: cannot override non-open member 'Small'
 ```
 
-The `open` modifier on an object allows other definitions to extend its class or create new
-instances of it. A subclass of the enclosing class cannot replace the object itself.
+An object can be extended within its compilation unit. The `open` modifier also permits
+external subclasses and direct construction with `new`. A subclass of the enclosing class
+cannot replace the object itself.
 The compiler rejects `open` on patterns.
 
 ### Covariant/Contravariant Type Parameters
@@ -907,10 +908,12 @@ object Foo with
   fun greet() = "Hello!"
 ```
 
-An `open object` defines both a singleton and a class. As a value, its name denotes the
-singleton. Each `new` runs the object's initializers on a fresh instance, and `extends`
-inherits its fields and methods. The pattern `x is Default` matches all instances of
-`Default`, including instances of subclasses.
+An object's name denotes the singleton as a value and its class in an `extends` clause.
+A subclass inherits the object's fields and methods. Within the same compilation unit,
+both named subclasses and anonymous refinements can extend the object. Only an `open object`
+allows external subclasses or direct construction with `new Default`. Each such construction
+runs the object's initializers on a fresh instance. The pattern `x is Default` matches all
+instances of `Default`, including instances of subclasses.
 
 The object definition binds its name to the singleton after the parent initializer returns
 and before the object's own field initializers run. A method called by the parent can

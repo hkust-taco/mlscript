@@ -63,10 +63,9 @@ object Elaborator:
     
     /** Functions and instantiated class bodies cross lexical resolution boundaries.
       * Function's NonReturnContext already supplies its boundary, so Function must
-      * not introduce it again. Modules and objects that are not open have no per-instance
-      * boundary; type aliases substitute types without entering any value activation.
-      * The body of an open object is the body of a class, of which the object is one instance
-      * among those that `new` and subclasses create, so it is a boundary like a class body.
+      * not introduce it again. Modules have no per-instance boundary. Type aliases
+      * substitute types without entering any value activation.
+      * An object and its subclasses each run the object's body on their own receiver.
       * In C's method, referring to the outer C constructor crosses the old instance
       * boundary too. That capture cancels the old instance exit when the method's
       * result is consumed; the fresh constructor exit belongs to the new instance.
@@ -594,6 +593,8 @@ object Elaborator:
       * while their class is elaborated, before flow can reveal a namespace (see newOf).
       */
     case Clss(instantiated: Bool)
+    /** The synthetic instantiation of a parent in an extends clause. */
+    case Parent
     /** An annotation, which is interpreted as soon as it is elaborated (see annotationSymbol),
       * before flow can reveal implicit namespaces. Otherwise as Trm. */
     case Annt
@@ -604,7 +605,7 @@ object Elaborator:
       case Trm | Ptrn => true
       case Rcvr(chained) => chained
       case Clss(instantiated) => instantiated
-      case Tpe | Annt => false
+      case Tpe | Annt | Parent => false
 
     /** The interpretation of the receiver of a selection with this interpretation. */
     def selectionReceiver: Interpretation = Rcvr(implicitNamespacing)
@@ -1741,14 +1742,14 @@ extends Importer:
         def captured(term: Term): Term = if newResolution then Term.Capture(term, symbol) else term
         val parent = withTypeBinders(
           new Term.New(captured(cls), args.map(captured), N)(FlowSymbol.neww(), typ).withLocOf(tree))
-        if newResolution then resolveNew(parent)
+        if newResolution then resolveNew(parent, asParent = true)
         // The header of an anonymous class is its instantiation, `new C(args)`, without the refinement body.
         val headerLoc = tree.toLoc.map(_.left ++ Loc(cls :: args))
         val definition = ClassDef.Plain(ctx.getOuter, syntax.Cls, symbol,
           BlockMemberSymbol(symbol.nme, Nil), Nil, S(parent), body, N, Nil, Nil, N, ctorAnnotations = Nil)(tree.toLoc, headerLoc, N)
         symbol.defn = S(definition)
         registerInheritance(definition)
-      if newResolution then resolveNew(res)
+      if newResolution then resolveNew(res, asParent = interp == Interpretation.Parent || rft.nonEmpty)
       res
     
     def elaborateProjection(prefix: Term, cls: Term, name: Ident): Term =
@@ -1891,7 +1892,7 @@ extends Importer:
           Term.Capture(cp, derivedClsSym), args.map(Term.Capture(_, derivedClsSym)), N
         )(FlowSymbol.neww(), N).withLocOf(c))
         rctx.recordAccessSite(instance, ctx.scope)
-        resolveNew(instance)
+        resolveNew(instance, asParent = true)
         S(instance)
       else N
       derivedClsSym.defn = S(ClassDef(
@@ -2231,7 +2232,7 @@ extends Importer:
         val inner = mkNew(
           // * Note: we'll catch bad `new` targets during type checking
           // The instantiation of a parent class is a class operand itself (see newOf).
-          subterm(c2, Clss(instantiated = !interp.isInstanceOf[Clss])),
+          subterm(c2, Clss(instantiated = interp != Interpretation.Parent && !interp.isInstanceOf[Clss])),
           args.map(subterm(_)),
           bodo
         )(N)
@@ -3271,7 +3272,7 @@ extends Importer:
             case s: InnerSymbol => s
           .fold(ctx.nest(OuterCtx.NonReturnContext(S(td.symbol)))): inner =>
             ctx.nestInner(inner, instantiated = k match
-              case kind: ClsLikeKind => Inheritance.hasInstanceScope(kind, annotations)
+              case kind: ClsLikeKind => Inheritance.hasInstanceScope(kind)
               case _ => false)
         
         val tps = td.typeParams match
@@ -3733,7 +3734,7 @@ extends Importer:
     match
     // Inheritance checks need the parent class while this class is elaborated, so the
     // instantiation of the parent is a class operand rather than a value.
-    case S(ext) => S(term(ProperNew(S(ext), N), Clss(instantiated = false)))
+    case S(ext) => S(term(ProperNew(S(ext), N), Interpretation.Parent))
     case N => N
     match
     case S(n: Term.New) => S(n)

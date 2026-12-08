@@ -2,7 +2,11 @@
 :js
 
 
+:expect [false, true]
 object Foo
+object Bar extends Foo
+[Bar === Foo, Bar is Foo]
+//│ = [false, true]
 
 open object Base
 
@@ -11,13 +15,13 @@ object Derived extends Base
 [new Base === Base, new Base is Base, Derived is Base]
 //│ = [false, true, true]
 
-// Only an open object has a class that can be instantiated or extended.
+// Extending a sealed object locally does not enable direct construction.
 :e
 new Foo
 //│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
 //│ ║  l.+1: 	new Foo
 //│ ║        	^^^^^^^
-//│ ╟── Object 'Foo' is not declared 'open', so it cannot be instantiated or extended.
+//│ ╟── Object 'Foo' is not declared 'open', so it cannot be instantiated.
 //│ ║  l.XX: 	object Foo
 //│ ╙──      	^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
@@ -38,16 +42,6 @@ new! Foo.class
 
 new! Foo!class
 //│ = Foo
-
-:e
-object Bar extends Foo
-//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
-//│ ║  l.+1: 	object Bar extends Foo
-//│ ║        	                   ^^^
-//│ ╟── Object 'Foo' is not declared 'open', so it cannot be instantiated or extended.
-//│ ║  l.XX: 	object Foo
-//│ ╙──      	^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 :re

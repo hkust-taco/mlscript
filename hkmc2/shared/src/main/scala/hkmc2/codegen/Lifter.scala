@@ -73,7 +73,7 @@ object Lifter:
         case _ => N
       case _ => N
   
-  /** The definition that the parent path of a class names: a class, or an open object that the path
+  /** The definition that the parent path of a class names: a class, or an object that the path
     * references directly, whose class is then the parent (see `ObjectClass`). Other parent paths are
     * expressions, whose value the lifter does not know. Among them is the class of an object selected from
     * a receiver, as in `this.Obj.class`: the receiver is not in scope where a lifted class is defined. */

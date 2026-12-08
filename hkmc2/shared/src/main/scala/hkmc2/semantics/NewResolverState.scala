@@ -170,7 +170,7 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.declaredSymShapes, identity)
   val selfShapes: Cache[InnerSymbol, BaseShape] =
     new Cache(_.selfShapes, identity)
-  // An open object is one instance of its class. Every read of the object leaves the class body at this
+  // An object is one instance of its class. Every read of the object leaves the class body at this
   // site, which tells the object apart from the instances that `new` expressions create at their own sites.
   val singletonSites: Cache[ModuleOrObjectSymbol, FlowSymbol] =
     new Cache(_.singletonSites, identity)

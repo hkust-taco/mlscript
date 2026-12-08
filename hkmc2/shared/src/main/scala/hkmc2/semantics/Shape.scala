@@ -607,7 +607,7 @@ class NewShape(val receiver: DefnShape, val classTarget: ClassValueTarget, val c
   def toLoc: Opt[Loc] = src.toLoc
 
 /** A class expression can denote a class directly, its generated constructor
-  * function, or the declaration of an open object. Keep the source definition in the inference
+  * function, or the declaration of an object. Keep the source definition in the inference
   * shape so lowering does not need a separate mutable access-mode annotation.
   */
 type ClassValueTarget = BaseTypeSymbol | ClassCtorSymbol

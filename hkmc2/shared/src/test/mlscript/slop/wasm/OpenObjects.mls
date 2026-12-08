@@ -26,16 +26,17 @@ if matches(fresh) and matches(child) and isOriginal(Base) and not isOriginal(fre
 //│ Wasm result:
 //│ = 1
 
-// An object can extend the class of an open object and override its methods.
-:expect 21
+// An object can extend an open object, override its methods and serve as a local parent.
+:expect 221
 open object Unit with
   open fun size(): Int = 1
 object Pair extends Unit with
   override fun size() = super.size() + 1
+class PairChild extends Pair
 fun sizeOf(u: Unit) = u.size()
-sizeOf(Pair) * 10 + sizeOf(Unit)
+sizeOf(new PairChild) * 100 + sizeOf(Pair) * 10 + sizeOf(Unit)
 //│ Wasm result:
-//│ = 21
+//│ = 221
 
 // A parent can call an override before the singleton is bound. The object's own fields see the binding.
 :expect 1

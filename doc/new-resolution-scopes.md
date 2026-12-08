@@ -13,15 +13,16 @@ The paths describe lexical environments, not the runtime call stack.
 
 Contract the source's scope tree to the boundaries represented by resolution:
 function and method bodies, and class instance bodies. A constructor and its
-class name the same boundary. Local blocks, anonymous lambdas, modules, and
-objects that are not open do not add boundaries in this analysis; their bindings
-live at the nearest represented scope. In particular, a type alias performs
+class name the same boundary. Local blocks, anonymous lambdas and modules do
+not add boundaries in this analysis. Their bindings live at the nearest
+represented scope. In particular, a type alias performs
 substitution and has no value activation. `OuterCtx.resolutionBoundary` makes
 this decision at elaboration, before either term or type references are constructed.
 
-The body of an open object is a class instance body: it runs for the object, for
-each `new` expression that names the object, and for each instance of a subclass.
-It is a boundary like a class body. A `new` expression or an `extends` clause
+An object's body runs for the singleton and for each instance of a subclass.
+An open object's body also runs for each direct construction with `new`.
+Even a sealed object can have local subclasses, so every object introduces
+an instance boundary. A `new` expression or an `extends` clause
 leaves it at its own site, as for a class. A reference to the object leaves it at
 one site that belongs to the object (`singletonSite`), whatever the reference:
 the object is one stored instance. Values that enter one instance, such as the

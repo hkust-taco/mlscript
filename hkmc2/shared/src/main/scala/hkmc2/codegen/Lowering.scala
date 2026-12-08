@@ -120,7 +120,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       val saved = loweringCtx.registerTempSymbol(N, erasedType = N, "superBase")
       Assign(saved, path, k(saved.asSimpleRef))
     def stableDefinition(sym: DefinitionSymbol[?]): Bool =
-      sym.isInstanceOf[ClassSymbol] || sym.asObj.exists(_.defn.exists(Inheritance.isExtensible))
+      sym.isInstanceOf[ClassSymbol] || sym.asObj.isDefined
     parent match
     case ObjectClass(obj) => withClassParent(obj)(saved => k(ObjectClass(saved)))
     case Value.MemberRef(_, sym) if stableDefinition(sym) => k(parent)
