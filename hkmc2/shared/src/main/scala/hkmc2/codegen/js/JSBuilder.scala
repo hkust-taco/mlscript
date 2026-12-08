@@ -742,38 +742,34 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
               val defaultSuperCall = if par.isDefined && preCtor.isEmpty then doc" # super();" else doc""
               val beforeFields = doc"${normalizeOptionalParams(backendParamList)}$defaultSuperCall$preCtorCode"
               val fields = nonNestedScoped(ctor)(bd => block(bd, endSemi = true))
-              def constructor(code: Document): Document =
-                if code.isEmpty then doc""
-                else doc" # constructor(${ctorParams.mkDocument(", ")}) " :: braced(code)
               val v = result(isym.asThis)
-              if reusable then
-                // The static block makes the first instance. Consume its flag before super() can
-                // re-enter the constructor, and defer only that instance's fields until it is bound.
-                val pending = isym.privatesScope.allocateOrGetName(isym, "pending$")
-                val init = isym.privatesScope.allocateOrGetName(sym, "init$")
-                val singleton = scope.allocateName(TempSymbol(N, initErasedType = N, "singleton"))
-                val obj = scope.allocateName(TempSymbol(N, initErasedType = N, "instance"))
-                val staticInit = braced:
-                  doc" # const $obj = new $v(); # $binding = $obj; # ${defineProperty(doc"$obj", "class", v)};" ::
-                    doc" # $obj.#$init(); # $freeze($obj);"
-                val construct = constructor:
-                  doc" # const $singleton = $className.#$pending; # if ($singleton) $className.#$pending = false;" ::
-                    doc"$beforeFields # if (!$singleton) this.#$init();"
-                doc" # static #$pending = true; # static $staticInit$construct # #$init() ${braced(fields)}"
-              else
-                val staticInit = braced:
-                  if isSingleton then doc" # new $v"
-                  else
-                    ownr match
-                    case S(owner) =>
-                      val target = owner.asThis.sel(isym).withLoc(isym.toLoc)
-                      doc" # ${result(target)} = $v"
-                    case N =>
-                      doc" # ${result(sym.asMemberRef(isym))} = $v"
-                val bind = if isSingleton then doc" # $binding = this;" else doc""
-                val cls = if kind is syntax.Obj then doc" # ${defineProperty(doc"this", "class", doc"$className")};" else doc""
-                val finish = if isSingleton then doc" # $freeze(this);" else doc""
-                doc" # static $staticInit" :: constructor(doc"$beforeFields$bind$fields$cls$finish")
+              val staticInit = braced:
+                if isSingleton then doc" # new $v"
+                else
+                  ownr match
+                  case S(owner) =>
+                    val target = owner.asThis.sel(isym).withLoc(isym.toLoc)
+                    doc" # ${result(target)} = $v"
+                  case N =>
+                    doc" # ${result(sym.asMemberRef(isym))} = $v"
+              val bind = if isSingleton then doc" # $binding = this;" else doc""
+              val cls = if kind is syntax.Obj then doc" # ${defineProperty(doc"this", "class", doc"$className")};" else doc""
+              val finish = if isSingleton then doc" # $freeze(this);" else doc""
+              val (flag, ctorCode) =
+                if reusable then
+                  // The static block makes the first instance, which is the singleton. Later instances and
+                  // those of subclasses run the same constructor, which must not bind the name to them
+                  // or freeze them. The constructor consumes the flag before super() can re-enter it.
+                  val pending = isym.privatesScope.allocateOrGetName(isym, "pending$")
+                  val singleton = scope.allocateName(TempSymbol(N, initErasedType = N, "singleton"))
+                  val enter = doc" # const $singleton = $className.#$pending; # if ($singleton) $className.#$pending = false;"
+                  (doc" # static #$pending = true;",
+                    doc"$enter$beforeFields # if ($singleton) ${braced(bind :: cls)}$fields # if ($singleton) ${braced(finish)}")
+                else (doc"", doc"$beforeFields$bind$fields$cls$finish")
+              val constructor =
+                if ctorCode.isEmpty then doc""
+                else doc" # constructor(${ctorParams.mkDocument(", ")}) " :: braced(ctorCode)
+              doc"$flag # static $staticInit$constructor"
             
             val clsJS = doc"class $className${
                 par.map(p => doc" extends ${
