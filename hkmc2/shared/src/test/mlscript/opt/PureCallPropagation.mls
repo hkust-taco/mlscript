@@ -177,7 +177,7 @@ fun scopedPrefixFoo(x)(y) = x + y
 //│     else
 //│       throw new globalThis⁰.Error⁰("match error")
 //│   do Predef⁰.print⁰("Hello", "Hello", "Hello", "Hello", "Hello", "Hello", "Hello", "Hello", "Hello", "Hello", "Hello");
-//│   return f(2)
+//│   return (f(2) as! Unknown)
 //│ };
 //│ return lambda²
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

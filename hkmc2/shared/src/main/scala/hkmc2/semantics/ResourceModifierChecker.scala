@@ -7,70 +7,56 @@ import Message.MessageContext
 import codegen.{CanonicalErasedValueType, PrimitiveType}
 import scala.collection.mutable
 
-object ResourceModifierChecker:
+/** Checks resource modifiers against the completed type interpretations of one compilation unit. */
+final class ResourceModifierChecker(using Ctx, State, Raise):
   private enum Target:
     case Reference, Unsupported
     case Primitive(prim: PrimitiveType)
 
   // ownRsc distinguishes an unmodified member from one explicitly marked rsc?.
   private case class Member(target: Target, ownRsc: Opt[Opt[Bool]])
-  private def nominal(sym: TypeSymbol)(using Ctx, State): Target =
+  private def nominal(sym: TypeSymbol): Target =
     PrimitiveType.of(sym).fold(Target.Reference)(Target.Primitive.apply)
   
-  /** Checks modifiers during legacy resolution, when only source symbols are available. */
-  def legacy(using Ctx, State, Raise): ResourceModifierChecker =
-    def members(t: Term) = t.symbol.flatMap(_.asTpe).toList.flatMap(CanonicalErasedValueType.resolveTpeSymAlias)
-      .map(m => Member(m.sym.fold(Target.Reference)(nominal), m.ownRsc))
-    new ResourceModifierChecker(members, (t, rsc) =>
-      t.symbol.exists(_.asTpe.isEmpty) || codegen.ErasedType.keepsRsc(t, rsc))
+  private val resolver = summon[State].newResolverState
+  private val cache = mutable.Map.empty[TypeResolution, Ls[Member]]
+  private val reference = Member(Target.Reference, N) :: Nil
+  private def members(node: TypeResolution): Ls[Member] = cache.getOrElse(node, {
+    // A valid recursive alias crosses a record, tuple, function or nominal type, all of
+    // which stop this traversal. An unguarded cycle has no valid interpretation to check.
+    cache(node) = Nil
+    def both(left: TypeResolution, right: TypeResolution): Ls[Member] =
+      val l = members(left)
+      val r = members(right)
+      if l.isEmpty || r.isEmpty then Nil else (l ::: r).distinct
+    import TypeShape.*
+    val underlying = if node.hasErrors then Nil else node.shapes.toList match
+      case Nominal(defn) :: Nil => defn.sym match
+        case sym: BaseTypeSymbol => Member(nominal(sym), N) :: Nil
+        case _ => reference
+      case Alias(_, rhs) :: Nil => rhs.fold(reference)(members)
+      case Reference(base, _, _, _) :: Nil => members(base)
+      case Applied(base, _) :: Nil => members(base)
+      case Polymorphic(_, _, body) :: Nil => members(body)
+      case Union(left, right) :: Nil => both(left, right)
+      case Intersection(left, right) :: Nil => both(left, right)
+      case (_: Function | _: Parameter | _: Record | Dynamic | Top) :: Nil => reference
+      case _ :: Nil => Member(Target.Unsupported, N) :: Nil
+      case _ => Nil
+    // Only the primitive kind and written modifier affect these checks. Collapsing
+    // equivalent leaves bounds each cached result independently of the number of alias paths.
+    val result = node.source match
+      case Term.Annotated(Annot.Resource(own), _) => underlying.map(m =>
+        m.copy(ownRsc = S(CanonicalErasedValueType.combineRsc(own, m.ownRsc)))).distinct
+      case _ => underlying
+    cache(node) = result
+    result
+  })
+  private def membersOf(term: Term): Ls[Member] = resolver.typeInterpretations.get(term)(using resolver.context)
+    .orElse(term.typeInterpretation).fold(Nil)(members)
 
-  /** Checks modifiers against the completed type interpretations of one compilation unit. */
-  def resolved(using Ctx, State, Raise): ResourceModifierChecker =
-    val resolver = summon[State].newResolverState
-    val cache = mutable.Map.empty[TypeResolution, Ls[Member]]
-    val reference = Member(Target.Reference, N) :: Nil
-    def members(node: TypeResolution): Ls[Member] = cache.getOrElse(node, {
-      // A valid recursive alias crosses a record, tuple, function or nominal type, all of
-      // which stop this traversal. An unguarded cycle has no valid interpretation to check.
-      cache(node) = Nil
-      def both(left: TypeResolution, right: TypeResolution): Ls[Member] =
-        val l = members(left)
-        val r = members(right)
-        if l.isEmpty || r.isEmpty then Nil else (l ::: r).distinct
-      import TypeShape.*
-      val underlying = if node.hasErrors then Nil else node.shapes.toList match
-        case Nominal(defn) :: Nil => defn.sym match
-          case sym: BaseTypeSymbol => Member(nominal(sym), N) :: Nil
-          case _ => reference
-        case Alias(_, rhs) :: Nil => rhs.fold(reference)(members)
-        case Reference(base, _, _, _) :: Nil => members(base)
-        case Applied(base, _) :: Nil => members(base)
-        case Polymorphic(_, _, body) :: Nil => members(body)
-        case Union(left, right) :: Nil => both(left, right)
-        case Intersection(left, right) :: Nil => both(left, right)
-        case (_: Function | _: Parameter | _: Record | Dynamic | Top) :: Nil => reference
-        case _ :: Nil => Member(Target.Unsupported, N) :: Nil
-        case _ => Nil
-      // Only the primitive kind and written modifier affect these checks. Collapsing
-      // equivalent leaves bounds each cached result independently of the number of alias paths.
-      val result = node.source match
-        case Term.Annotated(Annot.Resource(own), _) => underlying.map(m =>
-          m.copy(ownRsc = S(CanonicalErasedValueType.combineRsc(own, m.ownRsc)))).distinct
-        case _ => underlying
-      cache(node) = result
-      result
-    })
-    def resolvedMembers(term: Term): Ls[Member] = resolver.typeInterpretations.get(term)(using resolver.context)
-      .orElse(term.typeInterpretation).fold(Nil)(members)
-    new ResourceModifierChecker(resolvedMembers, (t, _) => !resolvedMembers(t).exists(_.target == Target.Unsupported))
+  private def supported(t: Term): Bool = !membersOf(t).exists(_.target == Target.Unsupported)
 
-/** Checks whether the runtime representation of a written type supports its resource modifiers.
-  * Diagnostics point to the written operand, including when its representation comes from an alias.
-  */
-final class ResourceModifierChecker private (membersOf: Term => Ls[ResourceModifierChecker.Member],
-    keepsRsc: (Term, Opt[Bool]) => Bool)
-    (using Ctx, State, Raise):
-  import ResourceModifierChecker.*
   /** The written operands to which a modifier applies, in source order. */
   private def rscReach(t: Term): Ls[Term] =
     val result = List.newBuilder[Term]
@@ -93,9 +79,9 @@ final class ResourceModifierChecker private (membersOf: Term => Ls[ResourceModif
     // this modifier is `rsc` and the member's is not, as this one then overrides it.
     case Term.Annotated(Annot.Resource(own), target) =>
       if rsc === S(true) && own =/= S(true) then
-        rscReach(target).iterator.filter(keepsRsc(_, own)).foreach(checkRscTarget(_, rsc))
+        rscReach(target).iterator.filter(supported).foreach(checkRscTarget(_, rsc))
     case Term.Error() => ()
-    case _ if !keepsRsc(t, rsc) =>
+    case _ if !supported(t) =>
       raise(ErrorReport(msg"Resource modifiers on this type are not supported yet." -> t.toLoc :: Nil))
     case _ =>
       val members = membersOf(t)
@@ -104,16 +90,7 @@ final class ResourceModifierChecker private (membersOf: Term => Ls[ResourceModif
       // checked where its alias is defined.
       val decided = members.iterator.filter(m => m.ownRsc.isEmpty || rsc === S(true) && m.ownRsc =/= S(S(true)))
       val prims = decided.collect { case Member(Target.Primitive(prim), _) => prim }.distinct
-      prims.foreach: prim =>
-        val nme = prim.sym.nme
-        rsc match
-        case S(true) =>
-          raise(ErrorReport(msg"Primitive type '${nme}' cannot be a resource." -> t.toLoc :: Nil))
-        case N =>
-          raise(WarningReport(
-            msg"Primitive type '${nme}' is never a resource, so 'rsc?' has no effect." -> t.toLoc :: Nil))
-        // No syntax writes a non-resource modifier.
-        case S(false) => lastWords(s"a resource modifier denoting a non-resource on '$t'")
+      prims.foreach(ResourceModifierChecker.checkPrimitive(_, rsc, t.toLoc))
   
   /**
    * Checks a resource modifier denoting `rsc` on `target`:
@@ -124,7 +101,7 @@ final class ResourceModifierChecker private (membersOf: Term => Ls[ResourceModif
    *
    * Also see `checkRscTarget` for the checks on each type that the modifier applies to.
    */
-  def checkRscModifier(rsc: Opt[Bool], target: Term): Unit =
+  private def checkRscModifier(rsc: Opt[Bool], target: Term): Unit =
     def directlyModified(t: Term): Opt[Term] = t match
       case Term.Forall(_, _, body) => directlyModified(body)
       case Term.Capture(base, _) => directlyModified(base)
@@ -138,26 +115,29 @@ final class ResourceModifierChecker private (membersOf: Term => Ls[ResourceModif
       reached.foreach(checkRscTarget(_, rsc))
       def isOwnResource(t: Term): Bool = t match
         case Term.Annotated(Annot.Resource(own), _) => own === S(true)
-        case _ =>
-          val members = membersOf(t)
-          members.nonEmpty && members.forall(_.ownRsc === S(S(true)))
+        case _ => requiresResource(t)
       if rsc.isEmpty && reached.forall(isOwnResource) then
         raise(WarningReport(
           msg"Every member of this type is a resource, so 'rsc?' has no effect." -> target.toLoc :: Nil))
   
+  /** Whether every alternative of a written type requires a resource, including through aliases. */
+  def requiresResource(t: Term): Bool =
+    val members = membersOf(t)
+    members.nonEmpty && members.forall(_.ownRsc.contains(S(true)))
+
   /**
    * Checks the operands of an intersection type: a resource modifier inside one is not supported yet. A modifier on
    * one operand leaves the others at their default non-resource-ness, so the operands disagree on their resource-ness
    * and the intersection erases to an unexpected type (e.g. `(rsc C) & D` erases to `Nothing`).
    */
-  def checkRscInIntersection(lhs: Term, rhs: Term): Unit =
+  private def checkRscInIntersection(lhs: Term, rhs: Term): Unit =
     rejectRscModifiersIn(lhs :: rhs :: Nil, "an intersection type")
   
   /**
    * Checks the parameters of a function type: a resource modifier on one is not supported yet, as a function type
    * erases to `Function` without its parameter types, so the modifier would be silently lost.
    */
-  def checkRscInFunParams(params: Term): Unit = params match
+  private def checkRscInFunParams(params: Term): Unit = params match
     case params: Term.Tup => rejectRscModifiersIn(params.subTerms.toList, "the parameters of a function type")
     case param => rejectRscModifiersIn(param :: Nil, "the parameters of a function type")
   
@@ -181,18 +161,12 @@ final class ResourceModifierChecker private (membersOf: Term => Ls[ResourceModif
     case Term.CompType(lhs, rhs, false) => checkRscInIntersection(lhs, rhs)
     case Term.FunTy(lhs, _, _) => checkRscInFunParams(lhs)
     case _ => ()
-  
-  /**
-   * Checks every resource modifier within the type `t`, at any depth.
-   *
-   * This is intended for the right-hand side of a type alias: it is not traversed as a signature, so this runs the
-   * resource modifier checks that `traverseSign` would.
-   *
-   * The arguments of a type application are skipped: `resolve` already traverses them as signatures, which checks
-   * them, so checking them here too would report every error twice.
-   */
-  def checkAllRscModifiers(t: Term): Unit =
-    checkNode(t)
-    t match
-    case Term.TyApp(con: Resolvable, _) => checkAllRscModifiers(con)
-    case _ => t.subTerms.foreach(checkAllRscModifiers)
+
+object ResourceModifierChecker:
+  /** Checks a written resource modifier against a declared or inferred unboxed primitive. */
+  def checkPrimitive(prim: PrimitiveType, rsc: Opt[Bool], loc: Opt[Loc])(using Ctx, State, Raise): Unit =
+    val name = prim.sym.nme
+    rsc match
+      case S(true) => raise(ErrorReport(msg"Primitive type '${name}' cannot be a resource." -> loc :: Nil))
+      case N => raise(WarningReport(msg"Primitive type '${name}' is never a resource, so 'rsc?' has no effect." -> loc :: Nil))
+      case S(false) => lastWords("No source modifier explicitly selects non-resource")

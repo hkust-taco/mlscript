@@ -96,7 +96,7 @@ fun badSignature(x) = x
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// New-resolution annotations retain the same rejection and warning policies as legacy ones.
+// Invalid resource modifiers are diagnosed on the written types.
 :ge
 fun primitive(value: rsc Int32): Int32 = value
 //│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
@@ -162,11 +162,11 @@ fun rest(...values: rsc? Array[Cell]) = values
 //│ define rest⁰ as fun rest¹(...values: rsc? Array⁰): Array⁰ { return (values as! Array⁰) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// An unmodified type parameter does not promise that its argument is a non-resource.
+// A generic identity must opt in to pass a resource through both its argument and its result.
 :js
 :expect 14
 class GenericCell(val value: Int)
-fun identity[A](value: A): A = value
+fun identity[A](value: rsc? A): rsc? A = value
 fun resourceIdentity[A](value: rsc A): rsc A = value
 fun readGeneric(cell: rsc GenericCell): Int = cell.value
 readGeneric(identity[GenericCell](new rsc GenericCell(7))) +
@@ -199,6 +199,22 @@ readGeneric(identity[GenericCell](new rsc GenericCell(7))) +
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 14
 
+:ge
+fun plainIdentity[A](value: A): A = value
+plainIdentity[GenericCell](new rsc GenericCell(7))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc GenericCell' at an unrelated type 'Unknown'
+//│ ║  l.+2: 	plainIdentity[GenericCell](new rsc GenericCell(7))
+//│ ╙──      	                           ^^^^^^^^^^^^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: rsc GenericCell⁰;
+//│ define plainIdentity⁰ as fun plainIdentity¹(value: Unknown): Unknown {
+//│   return value
+//│ };
+//│ set tmp = new rsc GenericCell⁰(7);
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 // A lifted capturing resource lambda is referenced through a partial application of its lifted definition,
 // which must stay a resource.
 :lift
@@ -228,3 +244,43 @@ capturing(2)
 //│ return capturing¹(2)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 3
+
+// The separate signature determines the incoming representation of an implementation parameter.
+:ge
+fun split[A]: A -> Int
+fun split[A](x) = 0
+split[Cell](new rsc Cell(7))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Cell' at an unrelated type 'Unknown'
+//│ ║  l.+3: 	split[Cell](new rsc Cell(7))
+//│ ╙──      	            ^^^^^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: rsc Cell⁰;
+//│ define split⁰ as fun split¹(x: Unknown): Int⁰ {
+//│   return 0
+//│ };
+//│ set tmp = new rsc Cell⁰(7);
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+fun splitConflict: Cell -> Int
+fun splitConflict(rsc x) = 0
+//│ ╔══[COMPILATION ERROR] Parameter 'x' requires a resource, but its separate signature accepts non-resources.
+//│ ║  l.+2: 	fun splitConflict(rsc x) = 0
+//│ ╙──      	                      ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+fun splitTypedConflict: Cell -> Int
+fun splitTypedConflict(x: rsc Cell) = 0
+//│ ╔══[COMPILATION ERROR] Parameter 'x' requires a resource, but its separate signature accepts non-resources.
+//│ ║  l.+2: 	fun splitTypedConflict(x: rsc Cell) = 0
+//│ ╙──      	                       ^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

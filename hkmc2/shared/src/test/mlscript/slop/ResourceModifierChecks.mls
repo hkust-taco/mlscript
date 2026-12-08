@@ -75,8 +75,7 @@ fun p5(x: rsc (C | Int32)) = x
 
 // `Int` is a class, not a primitive.
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun p6(x: rsc Int) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Int' at an unrelated type 'Int'
 //│ ║  l.+1: 	fun p6(x: rsc Int) = x
@@ -104,8 +103,7 @@ fun q1(x: rsc rsc? C) = x
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun q2(x: rsc ((rsc C) | D)) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Object' at an unrelated type 'Object'
 //│ ║  l.+1: 	fun q2(x: rsc ((rsc C) | D)) = x
@@ -122,8 +120,7 @@ fun q3(x: (rsc C) | D) = x
 //│ define q3⁰ as fun q3¹(x: rsc? Object⁰): Object⁰ { return (x as! Object⁰) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun q4(x: rsc (C -> rsc D)) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Function' at an unrelated type 'Function'
 //│ ║  l.+1: 	fun q4(x: rsc (C -> rsc D)) = x
@@ -135,8 +132,7 @@ fun q4(x: rsc (C -> rsc D)) = x
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun q5(x: rsc ((rsc? C) | D)) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Object' at an unrelated type 'Object'
 //│ ║  l.+1: 	fun q5(x: rsc ((rsc? C) | D)) = x
@@ -153,8 +149,7 @@ fun q6(x: rsc? ((rsc C) | D)) = x
 //│ define q6⁰ as fun q6¹(x: rsc? Object⁰): Object⁰ { return (x as! Object⁰) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 :w
 fun q7(x: rsc? ((rsc C) | (rsc D))) = x
 //│ ╔══[WARNING] Every member of this type is a resource, so 'rsc?' has no effect.
@@ -402,29 +397,20 @@ data rsc class G(x: Int)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
-// A resource modifier on a parameter (rather than on its type) is rejected, and the
-// parameter is kept.
+// A modifier before a parameter name qualifies its type, including the type of a constructor field.
 
-:ge
 class Box(rsc val x: C)
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
-//│ ║  l.+1: 	class Box(rsc val x: C)
-//│ ╙──      	          ^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Box⁰ as class Box² {
-//│   val x⁴: C²;
-//│   constructor Box¹(x: C²) { define x⁴ as val x⁵: C² = x; end }
+//│   val x⁴: rsc C²;
+//│   constructor Box¹(x: rsc C²) { define x⁴ as val x⁵: rsc C² = x; end }
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-:ge
-fun fp(rsc x: C) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
-//│ ║  l.+1: 	fun fp(rsc x: C) = x
-//│ ╙──      	       ^^^
+fun fp(rsc x: C): rsc C = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define fp⁰ as fun fp¹(x: C²): C² { return x }; end
+//│ define fp⁰ as fun fp¹(x: rsc C²): rsc C² { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
@@ -436,8 +422,7 @@ fun fu1(using rsc C) = 0
 //│ define fu1⁰ as fun fu1¹(tmp: rsc C²): Int⁰ { return 0 }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun fu2(using x: rsc C) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
 //│ ║  l.+1: 	fun fu2(using x: rsc C) = x
@@ -449,31 +434,24 @@ fun fu2(using x: rsc C) = x
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// Naming the parameter after the modifier makes the whole tree the parameter's type,
-// which is then rejected as a malformed type rather than as a misplaced modifier.
+// A named contextual parameter accepts the same prefix syntax.
 
-:ge
 fun fu3(using rsc x: C) = 0
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
-//│ ║  l.+1: 	fun fu3(using rsc x: C) = 0
-//│ ╙──      	              ^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define fu3⁰ as fun fu3¹(x: C²): Int⁰ { return 0 }; end
+//│ define fu3⁰ as fun fu3¹(x: rsc C²): Int⁰ { return 0 }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// Every resource modifier written on a parameter is reported separately.
+// The parameter and its type share the same rule against duplicate modifiers.
 
 :ge
 fun fm(rsc rsc? x: C) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
+//│ ╔══[COMPILATION ERROR] A type takes at most one resource modifier.
 //│ ║  l.+1: 	fun fm(rsc rsc? x: C) = x
-//│ ╙──      	       ^^^
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
-//│ ║  l.+1: 	fun fm(rsc rsc? x: C) = x
-//│ ╙──      	           ^^^^
+//│ ╙──      	                   ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define fm⁰ as fun fm¹(x: C²): C² { return x }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // A resource modifier in a contextual parameter list applies to the type it is written
@@ -488,30 +466,26 @@ fun fc1(using rsc (C)) = 0
 
 :ge
 fun fs1(using rsc ...a) = 0
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
+//│ ╔══[COMPILATION ERROR] A rest parameter receives a non-resource array.
 //│ ║  l.+1: 	fun fs1(using rsc ...a) = 0
-//│ ╙──      	              ^^^
+//│ ╙──      	        ^^^^^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define fs1⁰ as fun fs1¹(...a: Array⁰): Int⁰ { return 0 }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// A `val` parameter carries its modifier as a lifted annotation rather than a modifier
-// tree, and names the parameter, so it is rejected in a contextual parameter list too.
+// A contextual constructor field retains its resource modifier.
 
-:ge
 class K(using c: C, rsc val x: C)
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
-//│ ║  l.+1: 	class K(using c: C, rsc val x: C)
-//│ ╙──      	                    ^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define K⁰ as class K² {
 //│   private val c⁰: C²;
-//│   val x⁶: C²;
-//│   constructor K¹(c: C², x: C²) {
+//│   val x⁶: rsc C²;
+//│   constructor K¹(c: C², x: rsc C²) {
 //│     @private
 //│     define c¹ as val c⁰: C² = c;
-//│     define x⁶ as val x⁷: C² = x;
+//│     define x⁶ as val x⁷: rsc C² = x;
 //│     end
 //│   }
 //│ };
@@ -545,7 +519,7 @@ fun g3[rsc A](x: A) = x
 //│ ║  l.+1: 	fun g3[rsc A](x: A) = x
 //│ ╙──      	       ^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define g3⁰ as fun g3¹(x: rsc? Unknown): rsc? Unknown { return x }; end
+//│ define g3⁰ as fun g3¹(x: Unknown): Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // Combined with a variance modifier, in either order, the modifier is rejected the same way.
@@ -557,11 +531,8 @@ class G5[out rsc A](val value: A)
 //│ ╙──      	             ^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define G5⁰ as class G5² {
-//│   val value⁰: rsc? Unknown;
-//│   constructor G5¹(value: rsc? Unknown) {
-//│     define value⁰ as val value¹: rsc? Unknown = value;
-//│     end
-//│   }
+//│   val value⁰: Unknown;
+//│   constructor G5¹(value: Unknown) { define value⁰ as val value¹: Unknown = value; end }
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -573,11 +544,8 @@ class G6[rsc? in A](val value: A)
 //│ ╙──      	         ^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define G6⁰ as class G6² {
-//│   val value²: rsc? Unknown;
-//│   constructor G6¹(value: rsc? Unknown) {
-//│     define value² as val value³: rsc? Unknown = value;
-//│     end
-//│   }
+//│   val value²: Unknown;
+//│   constructor G6¹(value: Unknown) { define value² as val value³: Unknown = value; end }
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -621,9 +589,9 @@ fun g4(f: [rsc A] -> A -> A) = f
 // to the top type under that modifier. Nothing relates the type argument to it, so the
 // argument itself has to fit the slot: a non-resource value does not, whatever the type argument.
 
-fun rscIdentity[A](x: rsc A) = x
+fun rscIdentity[A](x: rsc A): rsc A = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define rscIdentity⁰ as fun rscIdentity¹(x: rsc Unknown): rsc? Unknown { return x }; end
+//│ define rscIdentity⁰ as fun rscIdentity¹(x: rsc Unknown): rsc Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :ge
@@ -638,7 +606,10 @@ rscIdentity[Int32](1)
 
 fun rscMaybeIdentity[A](x: rsc? A) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define rscMaybeIdentity⁰ as fun rscMaybeIdentity¹(x: rsc? Unknown): rsc? Unknown { return x }; end
+//│ define rscMaybeIdentity⁰ as fun rscMaybeIdentity¹(x: rsc? Unknown): Unknown {
+//│   return (x as! Unknown)
+//│ };
+//│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 class RscHolder[A](val value: rsc A)
@@ -663,8 +634,7 @@ new RscHolder[Int32](1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun holderValue(h: RscHolder[Int32]) = h.value
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Unknown' at an unrelated type 'Int32'
 //│ ║  l.+1: 	fun holderValue(h: RscHolder[Int32]) = h.value
@@ -676,9 +646,9 @@ fun holderValue(h: RscHolder[Int32]) = h.value
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-fun rscUnion[A](x: rsc (A | C)) = x
+fun rscUnion[A](x: rsc (A | C)): rsc (A | C) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define rscUnion⁰ as fun rscUnion¹(x: rsc Unknown): rsc? Unknown { return x }; end
+//│ define rscUnion⁰ as fun rscUnion¹(x: rsc Unknown): rsc Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :ge
@@ -698,10 +668,10 @@ fun rscForall(f: [A] -> (rsc A) -> A) = f
 class Wrap[A](value: A)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Wrap⁰ as class Wrap² {
-//│   private val value⁶: rsc? Unknown;
-//│   constructor Wrap¹(value: rsc? Unknown) {
+//│   private val value⁶: Unknown;
+//│   constructor Wrap¹(value: Unknown) {
 //│     @private
-//│     define value⁷ as val value⁶: rsc? Unknown = value;
+//│     define value⁷ as val value⁶: Unknown = value;
 //│     end
 //│   }
 //│ };
@@ -759,7 +729,7 @@ fun pg5(x: Wrap[Wrap[rsc Int32]]) = x
 
 fun pg6[A](x: A) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pg6⁰ as fun pg6¹(x: rsc? Unknown): rsc? Unknown { return x }; end
+//│ define pg6⁰ as fun pg6¹(x: Unknown): Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :ge
@@ -951,8 +921,7 @@ fun pf10(x) = x
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // A modifier on the function type itself is supported.
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun pf11(g: rsc (C -> D)) = g
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Function' at an unrelated type 'Function'
 //│ ║  l.+1: 	fun pf11(g: rsc (C -> D)) = g
@@ -1011,10 +980,10 @@ module Mo with
 //│ module Mo² {
 //│   constructor {
 //│     define Sm⁰ as class Sm² {
-//│       private val x⁸: rsc? Unknown;
-//│       constructor Sm¹(x: rsc? Unknown) {
+//│       private val x⁸: Unknown;
+//│       constructor Sm¹(x: Unknown) {
 //│         @private
-//│         define x⁹ as val x⁸: rsc? Unknown = x;
+//│         define x⁹ as val x⁸: Unknown = x;
 //│         end
 //│       }
 //│     };
@@ -1052,7 +1021,7 @@ fun ad8(x: AD6) = x
 //│ ║  l.+1: 	type AD6 = Mo.{ Sm(Wrap[rsc C]) | Nn }
 //│ ╙──      	                ^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define ad8⁰ as fun ad8¹(x: Unknown): rsc? Unknown { return x }; end
+//│ define ad8⁰ as fun ad8¹(x: Unknown): Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // Both members of the intersection have the same primitive representation.
@@ -1065,3 +1034,240 @@ fun primitiveIntersection(x: rsc (Int32 & Int32)): Int32 = x
 //│ throw "This code cannot be run as its compilation yielded an error."
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Untyped parameters retain the inferred class, including its members.
+:expect 12
+class Cell(val value: Int)
+private fun inspect(rsc cell): Int = cell.value
+private fun inspectEither(rsc? cell): Int = cell.value
+inspect(new rsc Cell(3)) + inspectEither(new rsc Cell(4)) + inspectEither(new Cell(5))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: rsc Cell⁰, tmp1: Int⁰, tmp2: rsc Cell⁰, tmp3: Int⁰, tmp4: Int⁰, tmp5: Cell⁰, tmp6: Int⁰;
+//│ @private
+//│ define inspect⁰ as fun inspect¹(cell: rsc Cell⁰): Int⁰ {
+//│   return cell.value⁸
+//│ };
+//│ @private
+//│ define inspectEither⁰ as fun inspectEither¹(cell: rsc? Cell⁰): Int⁰ {
+//│   return cell.value⁸
+//│ };
+//│ define Cell¹ as class Cell⁰ {
+//│   val value⁹: Int⁰;
+//│   constructor Cell²(value: Int⁰) {
+//│     define value⁹ as val value⁸: Int⁰ = value;
+//│     end
+//│   }
+//│ };
+//│ set tmp = new rsc Cell⁰(3);
+//│ set tmp1 = inspect¹(tmp);
+//│ set tmp2 = new rsc Cell⁰(4);
+//│ set tmp3 = inspectEither¹(tmp2);
+//│ set tmp4 = +⁰(tmp1, tmp3);
+//│ set tmp5 = new Cell⁰(5);
+//│ set tmp6 = inspectEither¹(tmp5);
+//│ return +⁰(tmp4, tmp6)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 12
+
+// With no calls to infer a class from, the resource contract still applies.
+fun plainInput(x): Int = 0
+fun resourceInput(rsc x): Int = 0
+fun eitherInput(rsc? x): Int = 0
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define plainInput⁰ as fun plainInput¹(x: Unknown): Int⁰ {
+//│   return 0
+//│ };
+//│ define resourceInput⁰ as fun resourceInput¹(x: rsc Unknown): Int⁰ {
+//│   return 0
+//│ };
+//│ define eitherInput⁰ as fun eitherInput¹(x: rsc? Unknown): Int⁰ { return 0 };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:ge
+plainInput(new rsc Cell(1))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Cell' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	plainInput(new rsc Cell(1))
+//│ ╙──      	           ^^^^^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: rsc Cell⁰;
+//│ set tmp = new rsc Cell⁰(1);
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+resourceInput(new Cell(1))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Cell' at an unrelated type 'rsc Unknown'
+//│ ║  l.+1: 	resourceInput(new Cell(1))
+//│ ╙──      	              ^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Cell⁰;
+//│ set tmp = new Cell⁰(1);
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect 0
+eitherInput(new rsc Cell(1)) + eitherInput(new Cell(2))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: rsc Cell⁰, tmp1: Int⁰, tmp2: Cell⁰, tmp3: Int⁰;
+//│ set tmp = new rsc Cell⁰(1);
+//│ set tmp1 = eitherInput¹(tmp);
+//│ set tmp2 = new Cell⁰(2);
+//│ set tmp3 = eitherInput¹(tmp2);
+//│ return +⁰(tmp1, tmp3)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 0
+
+:ge
+fun duplicate(rsc? x: rsc Cell): Int = 0
+//│ ╔══[COMPILATION ERROR] A type takes at most one resource modifier.
+//│ ║  l.+1: 	fun duplicate(rsc? x: rsc Cell): Int = 0
+//│ ╙──      	                          ^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+private fun inferredPrimitive(rsc x): Int32 = x
+inferredPrimitive(Int32(1))
+//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
+//│ ║  l.+1: 	private fun inferredPrimitive(rsc x): Int32 = x
+//│ ╙──      	                              ^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:w
+private fun maybePrimitive(rsc? x): Int32 = x
+maybePrimitive(Int32(1))
+//│ ╔══[WARNING] Primitive type 'Int32' is never a resource, so 'rsc?' has no effect.
+//│ ║  l.+1: 	private fun maybePrimitive(rsc? x): Int32 = x
+//│ ╙──      	                           ^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ @private
+//│ define maybePrimitive⁰ as fun maybePrimitive¹(x: Int32): Int32 {
+//│   return x
+//│ };
+//│ return maybePrimitive¹(Int32(1))
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 1
+
+// A constructor field retains the opt-in for both its initial value and subsequent writes.
+:expect 7
+private class Holder(rsc mut val cell)
+fun updateHolder() =
+  let holder = new Holder(new rsc Cell(3))
+  set holder.cell = new rsc Cell(7)
+  holder.cell.value
+updateHolder()
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define updateHolder⁰ as fun updateHolder¹(): Int⁰ {
+//│   let holder: Holder⁰, tmp: rsc Cell⁰, tmp1: rsc Cell⁰;
+//│   set tmp = new rsc Cell⁰(3);
+//│   set holder = new Holder⁰(tmp);
+//│   set tmp1 = new rsc Cell⁰(7);
+//│   set holder.cell⁰ = tmp1;
+//│   return holder.cell⁰.value⁸
+//│ };
+//│ @private
+//│ define Holder¹ as class Holder⁰ {
+//│   val cell¹: rsc Cell⁰;
+//│   constructor Holder²(cell: rsc Cell⁰) {
+//│     define cell¹ as val cell⁰: rsc Cell⁰ = cell;
+//│     end
+//│   }
+//│ };
+//│ return updateHolder¹()
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 7
+
+// An override with no annotation inherits the base's resource contract.
+:expect 9
+private class Reader() with
+  open fun read(rsc cell: Cell): Int = cell.value
+private class ChildReader() extends Reader() with
+  override fun read(cell) = cell.value
+new ChildReader().read(new rsc Cell(9))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: ChildReader⁰, tmp1: rsc Cell⁰;
+//│ @private
+//│ define Reader⁰ as class Reader² {
+//│   constructor Reader¹
+//│   method read⁰ = fun read¹(cell: rsc Cell⁰): Int⁰ {
+//│     return cell.value⁸
+//│   }
+//│ };
+//│ @private
+//│ define ChildReader¹ as class ChildReader⁰ extends Reader² {
+//│   constructor ChildReader²
+//│   method read² = fun read³(cell: rsc Cell⁰): Int⁰ {
+//│     return cell.value⁸
+//│   }
+//│ };
+//│ set tmp = new ChildReader⁰();
+//│ set tmp1 = new rsc Cell⁰(9);
+//│ return tmp.read³(tmp1)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 9
+
+// Omitting an optional resource parameter also admits null.
+:expect [true, false]
+private fun missing(rsc x?) = x is null
+[missing(), missing(new rsc Cell(2))]
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Bool⁰, tmp1: rsc Cell⁰, tmp2: Bool⁰;
+//│ @private
+//│ define missing⁰ as fun missing¹(x?: rsc? Unknown): Bool⁰ {
+//│   match x
+//│     null =>
+//│       return true
+//│     else
+//│       return false
+//│   end
+//│ };
+//│ set tmp = missing¹();
+//│ set tmp1 = new rsc Cell⁰(2);
+//│ set tmp2 = missing¹(tmp1);
+//│ return [tmp, tmp2]
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [true, false]
+
+
+// Creating a plain record cannot satisfy a resource-only parameter.
+:ge
+resourceInput({value: 1})
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Unknown' at an unrelated type 'rsc Unknown'
+//│ ║  l.+1: 	resourceInput({value: 1})
+//│ ╙──      	               ^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let value: Int⁰, tmp: Unknown;
+//│ set value = 1;
+//│ set tmp = { "value": value };
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect [true, false]
+private fun missingTyped(rsc x?: Cell) = x is null
+[missingTyped(), missingTyped(new rsc Cell(2))]
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Bool⁰, tmp1: rsc Cell⁰, tmp2: Bool⁰;
+//│ @private
+//│ define missingTyped⁰ as fun missingTyped¹(x?: rsc? Unknown): Bool⁰ {
+//│   match x
+//│     null =>
+//│       return true
+//│     else
+//│       return false
+//│   end
+//│ };
+//│ set tmp = missingTyped¹();
+//│ set tmp1 = new rsc Cell⁰(2);
+//│ set tmp2 = missingTyped¹(tmp1);
+//│ return [tmp, tmp2]
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [true, false]

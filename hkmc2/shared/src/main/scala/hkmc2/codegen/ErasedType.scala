@@ -319,53 +319,40 @@ object ErasedType:
     * Used by the legacy resolver after resolution. Canonicalization is separate and may inspect the
     * nominal hierarchy published by Erasure.
     */
-  def eraseSign(sign: Term)(using Erasure): Opt[ErasedValueType] = eraseSign(sign, S(false), _.resolvedSym)
-
-  /** Whether erasing the `target` term under a resource modifier denoting `rsc` keeps the modifier.
-    *
-    * The modifier is dropped when `target` has no erased counterpart (e.g. a negation type), or when `target` erases to
-    * a type that is never a resource (`()`).
-    */
-  def keepsRsc(target: Term, rsc: Opt[Bool]): Bool =
-    def keeps(tpe: ErasedValueType): Bool = tpe match
-      case h: HasRsc => h.rsc === rsc
-      // * An intersection erases each member under the modifier around it.
-      case Intersection(members) => members.forall(keeps)
-      case _ => false
-    eraseSign(target, rsc, _.symbol).exists(keeps)
+  def eraseSign(sign: Term)(using Erasure): Opt[ErasedValueType] = eraseSign(sign, S(false))
 
   /** Erases `sign` under the resource-ness gathered from the modifiers wrapping it so far. */
-  private def eraseSign(sign: Term, rsc: Opt[Bool], symbolOf: Term => Opt[Symbol]): Opt[ErasedValueType] = sign match
+  private def eraseSign(sign: Term, rsc: Opt[Bool])(using Erasure): Opt[ErasedValueType] = sign match
     // * The resource modifiers reach here as annotations.
     // * Note that this arm has to be part of the recursion: a union erases its members by recursive call, and each
     // * carries its own modifier, so `rsc C | rsc D` would otherwise erase to nothing at all.
     case Term.Annotated(Annot.Resource(own), target) =>
-      eraseSign(target, CanonicalErasedValueType.combineRsc(rsc, S(own)), symbolOf)
-    case Capture(base, _) => eraseSign(base, rsc, symbolOf)
+      eraseSign(target, CanonicalErasedValueType.combineRsc(rsc, S(own)))
+    case Capture(base, _) => eraseSign(base, rsc)
     case CompType(lhs, rhs, true) =>
       // * A union is kept as a transient `Union` surface form; `canonicalize` collapses it to the members' LUB.
       for
-        l <- eraseSign(lhs, rsc, symbolOf)
-        r <- eraseSign(rhs, rsc, symbolOf)
+        l <- eraseSign(lhs, rsc)
+        r <- eraseSign(rhs, rsc)
       yield ErasedType.union(l, r)
     case CompType(lhs, rhs, false) =>
-      S(Intersection(eraseSign(lhs, rsc, symbolOf).getOrElse(Unknown(rsc)) ::
-        eraseSign(rhs, rsc, symbolOf).getOrElse(Unknown(rsc)) :: Nil))
+      S(Intersection(eraseSign(lhs, rsc).getOrElse(Unknown(rsc)) ::
+        eraseSign(rhs, rsc).getOrElse(Unknown(rsc)) :: Nil))
     case DynTy() => S(ErasedType.Unknown(rsc))
     case UnitVal() => S(ErasedType.Unit)
     // * A written function type denotes a function value, and every function value is a `Function`.
     case FunTy(_, _, _) => S(ErasedType.Function(rsc))
     // * Quantification erases away: what a `forall` denotes is what its body denotes.
-    case Forall(_, _, body) => eraseSign(body, rsc, symbolOf)
+    case Forall(_, _, body) => eraseSign(body, rsc)
     // * A type parameter has no erased counterpart, so a reference to one erases to the top type under the modifier
     // * written on it. `rsc` starts as `S(false)` and no syntax writes a non-resource modifier, so `S(false)` here
     // * means that the reference is unannotated: it then erases to nothing, as it did before resource modifiers.
     case _ if
-      symbolOf(sign).exists:
+      sign.resolvedSym.exists:
         case sym: VarSymbol => ModuleChecker.isTypeParam(sym)
         case _ => false
     => if rsc =/= S(false) then S(ErasedType.Unknown(rsc)) else N
-    case _ => symbolOf(sign).flatMap(_.asTpe).map(sym => ErasedType.ValueLike(rsc, sym))
+    case _ => sign.resolvedSym.flatMap(_.asTpe).map(sym => ErasedType.ValueLike(rsc, sym))
 
   /** Whether `actual` is a subtype of `expected`, walking the class hierarchy.
     *

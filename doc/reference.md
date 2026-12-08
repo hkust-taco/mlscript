@@ -1551,7 +1551,7 @@ module, which matches values of type `A` and outputs values of type `B`:
 
 ```mlscript
 abstract class Pattern[A, B] with
-  fun unapply(input: A): MatchResult[B]                 // matches a whole value
+  fun unapply(input: rsc? A): MatchResult[B]            // matches a whole value
   fun unapplyStringPrefix(input: Str): MatchResult[Any] // matches a prefix of a string
   fun apply(input: A): B                                // the output of `unapply`, or a match error
   fun lift: (A -> B)                                    // `apply` as a function value
@@ -2022,7 +2022,8 @@ results, fields, and variables. On the JavaScript backend, all values share one 
 so representations mostly matter on the Wasm backend, where an `Int32` is an unboxed `i32` and
 a class instance is a reference to the class's struct. A type annotation determines the
 representation of its slot. With new resolution (`#lang(0.3.x)`), an unannotated slot takes the
-representation of the values that resolution observes flowing into it:
+representation of the values that resolution observes flowing into it, with a non-resource qualifier
+unless the slot declares or inherits a resource modifier.
 
 ```mlscript
 private fun roundtrip(value) = value  // `value` and the result are represented as `Int32`
@@ -2288,12 +2289,15 @@ With new resolution, a structural record retains its resource modifier in its er
 For example, given `type Fields = {x: Int}`, both `rsc Fields` and `rsc {x: Int}` erase to `rsc Unknown`.
 The same applies to `rsc?`.
 
-A modifier is also rejected inside an intersection or inside the parameters of a function type, and on a parameter
-or a definition:
+With new resolution, an unannotated slot accepts non-resources. A parameter can opt in with
+`fun f(rsc x)` or `fun f(rsc? x)`. Both forms leave the class of `x` available for inference.
+When the type is written, `fun f(rsc x: Foo)` and `fun f(x: rsc Foo)` are equivalent.
+A generic parameter `x: A` also requires an explicit modifier to accept resources.
+
+A modifier is rejected inside an intersection, inside the parameters of a function type, and on a definition.
 ```mlscript
 fun f(x: (rsc Foo) & Bar): Int = 0  // error: write `rsc (Foo & Bar)` instead
 fun g(h: (rsc Foo) -> Bar): Int = 0 // error: not supported yet
-fun h(rsc x: Foo): Int = 0          // error: the modifier goes on the type, `x: rsc Foo`
 rsc class Baz                       // error: use `new rsc Baz` to create a resource instance
 ```
 

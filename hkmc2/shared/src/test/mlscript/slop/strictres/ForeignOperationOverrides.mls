@@ -98,13 +98,6 @@ new LocalLeaf().inspect(Payload(1))
 //│ ║  in ../../decls/Prelude.mls
 //│ ║  l.XX: 	declare type Any
 //│ ╙──      	             ^^^
-//│ ╔══[COMPILATION ERROR] Parameter 'x' of overriding member 'inspect' is represented as 'Unknown', which cannot hold the values represented as 'rsc? Unknown' that the member it overrides accepts
-//│ ║  l.+2: 	  open override fun inspect(x: Any): Int = 0
-//│ ║        	                            ^^^^^^
-//│ ╟── The overridden member 'inspect' is defined here
-//│ ║  in InheritedOperationBase.mls
-//│ ║  l.XX: 	    open fun inspect(x: T): Int = 0
-//│ ╙──      	             ^^^^^^^
 
 // A result written in another unit bounds the callback that an unannotated override returns or holds.
 :e

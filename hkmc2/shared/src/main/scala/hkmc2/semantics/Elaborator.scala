@@ -3487,7 +3487,7 @@ extends Importer:
               ,
               TermDefFlags.empty,
               p.modulefulness,
-              if isPublicField then p.annotations else Annot.Private :: Nil,
+              if isPublicField then p.fieldAnnotations else Annot.Private :: Nil,
               N,
             )(p.toLoc, p.toLoc, S(ctx.scope))
             assert(p.fldSym.isEmpty)
@@ -3907,15 +3907,14 @@ extends Importer:
     t.desugared.asParam(inUsing).map:
       case pt @ ParamTree(flags, id, sign, spd, modifiers, annotations, rscModifiers) =>
         log(dbg"Elaborating ParamTree: ${pt}")
-        rscModifiers.foreach: kw =>
-          raise(ErrorReport(msg"Resource modifiers apply to types, not to parameters." -> kw.toLoc :: Nil))
         val flg = flags.copy(isVal = flags.isVal || inDataClass)
         val (canonicalId, aliases) = symbolicSuffixBase(id.name) match
           case S(base) =>
             new Ident(base).withLocOf(id) -> (id.name :: Nil)
           case N =>
             id -> Nil
-        val writtenSig = sign.map(term(_, Tpe))
+        val writtenSig = sign.map: tpe =>
+          term(rscModifiers.foldRight(tpe)((kw, inner) => Modified(kw, inner)), Tpe)
         val mfn = Modulefulness.ofSign(writtenSig)(Mod in modifiers)
         // * The argument of an optional parameter may be omitted, in which case the parameter is `null`,
         // * so the annotation of `y?: T` denotes `T | null` both for callers and in the body.
@@ -3929,7 +3928,12 @@ extends Importer:
           case annotation =>
             raise(WarningReport(msg"This annotation is not supported on this parameter." -> annotation.toLoc :: Nil))
             false
-        val p = Param(flg, sym, sig, mfn, fieldAnnotations)(t.toLoc)
+        // A modifier without a written type leaves the parameter available for shape inference.
+        val paramAnnotations = if sign.isDefined then fieldAnnotations else rscModifiers.headOption.fold(fieldAnnotations): kw =>
+          rscModifiers.iterator.drop(1).foreach: dup =>
+            raise(ErrorReport(msg"A type takes at most one resource modifier." -> dup.toLoc :: Nil))
+          Annot.Modifier(kw.kw)(kw.toLoc) :: fieldAnnotations
+        val p = Param(flg, sym, sig, mfn, paramAnnotations)(t.toLoc)
         sym.decl = S(p)
         if newResolution then
           // Optional parameters admit null regardless of which calls we observe.

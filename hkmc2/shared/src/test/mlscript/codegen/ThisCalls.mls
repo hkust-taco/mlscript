@@ -19,7 +19,11 @@ s(123)
 :sjs
 ex |>. s(123)
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let f, args; f = s; args = [ 123 ]; return runtime.safeCall(f.call(ex, ...args))
+//│ let receiver, f, args;
+//│ receiver = ex /* as! Unknown */;
+//│ f = s;
+//│ args = [ 123 ];
+//│ return runtime.safeCall(f.call(receiver, ...args)) /* as! Unknown */
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [123, 456]
 

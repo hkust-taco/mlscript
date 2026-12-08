@@ -42,9 +42,8 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     * A fixed override contributes the result representation its callers receive.
     */
   private def valueType(input: TermShape | TermDefinition): Opt[ErasedValueType] = input match
-    // TODO(Derppening): Shapes do not record resource modifiers. A known class or function inferred from one is a
-    // non-resource, so a resource stored into its slot is rejected, or narrowed by a failing runtime check. `Unknown`
-    // says nothing about the value, so it is `rsc?`, as an unannotated slot is.
+    // Shape observations describe the class or primitive representation. Source slots choose
+    // their resource qualifier separately, including when an observation has an unknown class.
     case td: TermDefinition =>
       if td.tsym.isErasureReady then S(td.tsym.sourceDeclaredResultType.getOrElse(ErasedType.Unknown(N)))
       else wrappedResult(td, declaredResultType(td)).callType
@@ -76,10 +75,11 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       case Lit(syntax.Tree.UnitLit(false)) => N
       case Lit(lit) => S(ErasedType.ofLiteral(lit))
     case _: CallableTypeShape => S(ErasedType.Function(S(false)))
-    case tuple: TupleShape => S(if tuple.collection.isEmpty then ErasedType.Array else ErasedType.Unknown(N))
+    case tuple: TupleShape => S(if tuple.collection.isEmpty then ErasedType.Array else ErasedType.Unknown(S(false)))
     case view: IntersectionView =>
       S(ErasedType.Intersection(view.values.map(value => valueType(value).getOrElse(ErasedType.Nothing))))
-    case _: (RecordShape | RecordTypeShape | DynShape | UnknownValueShape | OpaqueTypeShape | RigidTypeShape | ErrShape) =>
+    case _: RecordShape => S(ErasedType.Unknown(S(false)))
+    case _: (RecordTypeShape | DynShape | UnknownValueShape | OpaqueTypeShape | RigidTypeShape | ErrShape) =>
       S(ErasedType.Unknown(N))
     case _: InstanceShape =>
       softAssert(false, "Erasure inputs must interpret contextual instance types before completion")
@@ -125,6 +125,21 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
   private def inferredType(symbol: ResolvedValues.InputSlot): Opt[ErasedValueType] =
     joined(observations(symbol).flatMap(valueType).toList)
 
+  /** A source slot infers its class or primitive representation, but accepts resources only when
+    * its declaration opts in. Compiler temporaries can carry a resource without a source annotation.
+    */
+  private def inferredSlot(symbol: ResolvedValues.InputSlot, rsc: Opt[Bool]): Opt[ErasedValueType] =
+    if !config.language.useNewResolution then N
+    else S(qualifySlot(inferredType(symbol).getOrElse(ErasedType.Unknown(rsc)), rsc))
+
+  /** Sets the resource qualifier of a reference slot while preserving its inferred representation.
+    * Primitive, bottom, and incompatible representations have no resource qualifier.
+    */
+  private def qualifySlot(tpe: ErasedValueType, rsc: Opt[Bool]): ErasedValueType = tpe.canonicalize match
+    case t: ErasedType.AnyRef if t.rsc =/= rsc => t.copy(rsc = rsc)
+    case t: ErasedType.Unknown if t.rsc =/= rsc => ErasedType.Unknown(rsc)
+    case _ => tpe
+
   /** The representation of a slot that holds values of each of `types`, or `N` when there are none. */
   private def joined(types: Ls[ErasedValueType]): Opt[ErasedValueType] = types match
     case Nil => N
@@ -158,9 +173,6 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         case Applied(base, _) :: Nil => erase(base, next, rsc)
         case Function(_, _) :: Nil => ErasedType.Function(rsc)
         case Polymorphic(_, _, body) :: Nil => erase(body, next, rsc)
-        // A bare type parameter can stand for either a resource or a non-resource. Only
-        // an explicit resource modifier constrains it; the default for nominal types does not.
-        case Parameter(_, _, _) :: Nil => ErasedType.Unknown(if rsc === S(false) then N else rsc)
         case Unit :: Nil => ErasedType.Unit
         case Bottom :: Nil => ErasedType.Nothing
         // A singleton literal type has the representation of the top type, which holds the values of all literals
@@ -238,8 +250,11 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
   private def declaredParameterType(parameter: Param): Opt[ErasedValueType] =
     val resolver = parameter.sym.getState.newResolverState
     if config.language.useNewResolution && resolver.signatureParameters.get(parameter.sym)(using resolver.context).nonEmpty then
+      // Function type domains reject resource qualifiers. The incoming slot has their
+      // non-resource contract even when a type parameter supplies no nominal information.
       val domain = resolver.resolvedValues.observations(parameter.sym)
-      S(joined(domain.flatMap(valueType).toList).getOrElse(ErasedType.Unknown(N)))
+      val incoming = joined(domain.flatMap(valueType).toList).getOrElse(ErasedType.Unknown(S(false)))
+      S(qualifySlot(incoming, S(false)))
     else declaredType(parameter.sign, parameter.modulefulness)
 
   /** The result representation that `td` declares, with a result annotation or with a full signature
@@ -286,7 +301,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
           // A wrapped definition inherits no payload type from its base's callable result.
           if config.language.useNewResolution && td.resultWrapperAnnotation.nonEmpty then N
           else overrides.validatedBases(td.tsym).filter(_.isErasureReady).flatMap(_.sourceDeclaredResultType).nextOption()
-        specified.orElse(inferredType(td.tsym)).map:
+        specified.orElse(inferredSlot(td.tsym, S(false))).map:
           representable(_, td.resultSignature.orElse(td.sign).flatMap(_.toLoc).orElse(td.tsym.toLoc),
             if declaredResult.isEmpty then S(td.tsym) else N)
     val result = wrappedResult(td, resultType)
@@ -444,7 +459,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       case _ => ()
 
     if config.language.useNewResolution then
-      val checker = ResourceModifierChecker.resolved
+      val checker = new ResourceModifierChecker
       val checkedTypes = mutable.Set.empty[Identity[Term]]
       def checkType(term: Term): Unit = if checkedTypes.add(Identity(term)) then
         checker.checkNode(term)
@@ -458,7 +473,13 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         // A specialization in an expression also has written types for its arguments.
         case TyApp(_, args) => args.foreach(checkType)
         case _ => ()
-      parameters.foreach(_.sign.foreach(checkType))
+      val resolver = summon[State].newResolverState
+      parameters.foreach: p =>
+        p.sign.foreach(checkType)
+        if !p.flags.opt && resolver.signatureParameters.get(p.sym)(using resolver.context).nonEmpty &&
+            (p.inferredResourceModifier.exists(_._1.contains(true)) || p.sign.exists(checker.requiresResource)) then
+          raise(ErrorReport(msg"Parameter '${p.sym.nme}' requires a resource, but its separate signature accepts non-resources." ->
+            p.toLoc :: Nil))
 
     // Establish source argument correspondence before inheriting representations. Equal leading
     // counts alone do not suffice: optional and trailing parameters can redistribute the inputs.
@@ -475,7 +496,10 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     def eraseParameter(p: Param, visiting: Set[VarSymbol]): Unit =
       if !p.sym.isErasureReady && !visiting(p.sym) then
         val declared = declaredParameterType(p)
-        val erased = declared.orElse:
+        val modifier = p.inferredResourceModifier
+        // A missing optional argument contributes a non-resource null to the slot.
+        val rsc = modifier.fold(S(false))((written, _) => if p.flags.opt then N else written)
+        val supplied = declared.orElse:
           inheritedParams.get(p.sym) match
             case S(inherited) =>
               // Imported parameters are already erased; erroneous inheritance cycles can leave a
@@ -493,9 +517,17 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
               S(ErasedType.Union.mk(types ::: defaults))
             // Rest binding constructs an Array, including when lowering slices off trailing
             // arguments. Use that representation unless a declared or inherited type supplies one.
-            case N => Option.when(restParameters(p.sym))(ErasedType.Array).orElse(inferredType(p.sym))
+            case N => Option.when(restParameters(p.sym))(ErasedType.Array)
+        val qualified = supplied.map(tpe => if modifier.isDefined && declared.isEmpty then qualifySlot(tpe, rsc) else tpe)
+          .orElse(inferredSlot(p.sym, rsc))
+        qualified.map(_.canonicalize).foreach:
+          case ErasedType.Primitive(prim) =>
+            modifier.foreach((written, loc) => ResourceModifierChecker.checkPrimitive(prim, written, loc))
+          case h: HasRsc if h.rsc.contains(true) && restParameters(p.sym) =>
+            raise(ErrorReport(msg"A rest parameter receives a non-resource array." -> p.toLoc :: Nil))
+          case _ => ()
         // Inherited parameter types can also join into a type without a representation.
-        p.sym.erasedType = erased.map(representable(_, p.sign.flatMap(_.toLoc).orElse(p.toLoc),
+        p.sym.erasedType = qualified.map(representable(_, p.sign.flatMap(_.toLoc).orElse(p.toLoc),
           if declared.isEmpty && !inheritedParams.contains(p.sym) then S(p.sym) else N))
     parameters.foreach: p =>
       eraseParameter(p, Set.empty)
@@ -510,7 +542,9 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
           // Only an unannotated mutable field needs a separate type for the values assigned to it.
           // A declared type, including its reported error, is shared with the constructor parameter.
           if p.flags.mut && p.sign.isEmpty && !p.modulefulness.isModuleful && representationError(p.sym.erasedType).isEmpty
-          then inferredType(sym).map(representable(_, p.toLoc, S(sym)))
+          then
+            val rsc = p.sym.erasedType.map(_.canonicalize).collect { case t: HasRsc => t.rsc }.getOrElse(S(false))
+            inferredSlot(sym, rsc).map(representable(_, p.toLoc, S(sym)))
           else p.sym.erasedType
     // Constructor companions have no source body. Their physical argument lists
     // are the class's lists, and a saturated call always produces its instance.
@@ -521,7 +555,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         slot.erasedType = parameterError(Iterator.single(lam.params)).orElse:
           lam.declaredResult match
             case S(sign) => eraseSignature(sign).map(representable(_, sign.toLoc, N))
-            case N => inferredType(slot).map(representable(_, lam.body.toLoc, S(slot)))
+            case N => inferredSlot(slot, S(false)).map(representable(_, lam.body.toLoc, S(slot)))
       case asc: Asc if !asc.isErasureReady =>
         asc.erasedType = eraseSignature(asc.ty).map(representable(_, asc.ty.toLoc, N))
       case pattern: PatternDef => erasePatternMethods(pattern)
@@ -547,13 +581,13 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
           if td.isErroneous then N else erasedDefinitionSignature(td, overrideChecks)
     sourceDefinitions.foreach(eraseDefinition(_, Set.empty))
     def variableType(sym: ResolvedValues.InputSymbol): Opt[ErasedValueType] =
-      inferredType(sym).map(representable(_, sym.toLoc, S(sym)))
+      inferredSlot(sym, S(false)).map(representable(_, sym.toLoc, S(sym)))
     declarations.variables.foreach:
       case sym: VarSymbol if !sym.isErasureReady => sym.erasedType = variableType(sym)
       case sym: TermSymbol if sym.needsErasure => sym.initializeErasure(variableType(sym))
-      // A temporary's erased type is populated at most once (see TempSymbol); without inferred inputs, it stays
-      // unknown, as it was before erasure.
-      case sym: TempSymbol if sym.erasedType.isEmpty => variableType(sym).foreach(tpe => sym.erasedType = S(tpe))
+      // A temporary carries the observed value directly. Without observations its representation stays unset.
+      case sym: TempSymbol if sym.erasedType.isEmpty =>
+        inferredType(sym).foreach(tpe => sym.erasedType = S(representable(tpe, sym.toLoc, S(sym))))
       case _ => ()
     // Compare signatures only after every definition has completed erasure.
     overrideChecks.checkSignatures()

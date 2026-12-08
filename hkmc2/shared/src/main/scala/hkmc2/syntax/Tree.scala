@@ -452,11 +452,11 @@ enum Tree extends AutoLocated:
     // * parameter list it always does; inside one, only a named parameter is unambiguous - anything else is
     // * written as a bare type, so the modifier belongs to that type instead.
     def modifiesParam(t: Tree): Bool = !inUsing || (t match
-      case InfixApp(_: Ident, Keywrd(Keyword.`:`), _) | SpreadParam(_, _) => true
+      case InfixApp(_: Ident | Optional(_: Ident), Keywrd(Keyword.`:`), _) | SpreadParam(_, _) => true
       case _ => false)
     @tailrec
     def go(t: Tree, flags: FldFlags, modifiers: Set[DeclKind], annotations: Ls[Tree],
-        rscMods: Ls[Keywrd[Keyword.RscLike]]): Diagnostic \/ ParamTree = t match
+        rscMods: Vector[Keywrd[Keyword.RscLike]]): Diagnostic \/ ParamTree = t match
       // * Base Cases.
       // fun f(_)
       case und: Under => 
@@ -500,8 +500,6 @@ enum Tree extends AutoLocated:
       case TermDef(Ins, inner, N) =>
         go(inner, flags, modifiers + Ins, annotations, rscMods)
       // fun f(rsc <...>)
-      // * This arm catches invalid usages of `rsc` in parameters - the `rsc` modifier is recorded in the `ParamTree`
-      // * (to preserve class/function parameters for later stages) and the elaborator will reject it as invalid.
       case Modified(RscModifier(kw), inner) if modifiesParam(inner) =>
         go(inner, flags, modifiers, annotations, rscMods :+ kw)
       // fun f(a?)
@@ -531,7 +529,7 @@ enum Tree extends AutoLocated:
         ErrorReport:
           msg"Expected a valid parameter, found ${this.describe}" -> this.toLoc :: Nil
     
-    go(this, flags = FldFlags.empty, modifiers = Set.empty, annotations = Nil, rscMods = Nil)
+    go(this, flags = FldFlags.empty, modifiers = Set.empty, annotations = Nil, rscMods = Vector.empty)
 
   def isModified(modifier: Keyword | DeclKind): Bool = this match
     case td @ Tree.TypeDef(m, head, N) =>
@@ -577,13 +575,12 @@ object Tree:
  * semantics.Param. It merely contains the information directly
  * extracted from the syntax tree.
  *
- * @param rscModifiers the resource modifiers written on the parameter itself rather than on its type. `asParam`
- *                     strips them so that the parameter is kept, and the elaborator rejects them.
+ * @param rscModifiers resource modifiers preceding the parameter name, in source order
  */
 case class ParamTree(
   flags: FldFlags, ident: Ident, sign: Opt[Tree], 
   spd: Opt[SpreadKind], modifiers: Set[DeclKind], annotations: Ls[Tree],
-  rscModifiers: Ls[Keywrd[Keyword.RscLike]],
+  rscModifiers: Vector[Keywrd[Keyword.RscLike]],
 )
 
 object SpreadParam:

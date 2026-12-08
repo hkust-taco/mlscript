@@ -403,7 +403,7 @@ let five = 5
 :w
 fun isInt32(x) = if x is Int32 then 1 else 0
 isInt32(1)
-//│ ╔══[WARNING] This pattern never matches, as values of type 'Int32' cannot be used at the type 'rsc? Unknown' of its scrutinee
+//│ ╔══[WARNING] This pattern never matches, as values of type 'Int32' cannot be used at the type 'Unknown' of its scrutinee
 //│ ║  l.+1: 	fun isInt32(x) = if x is Int32 then 1 else 0
 //│ ╙──      	                         ^^^^^
 //│ = 0
@@ -424,7 +424,7 @@ destruct(Int32(9))
 :w
 fun destructAny(x) = if x is Int32(v) then v else 0
 destructAny(9)
-//│ ╔══[WARNING] This pattern never matches, as values of type 'Int32' cannot be used at the type 'rsc? Unknown' of its scrutinee
+//│ ╔══[WARNING] This pattern never matches, as values of type 'Int32' cannot be used at the type 'Unknown' of its scrutinee
 //│ ║  l.+1: 	fun destructAny(x) = if x is Int32(v) then v else 0
 //│ ╙──      	                             ^^^^^
 //│ = 0

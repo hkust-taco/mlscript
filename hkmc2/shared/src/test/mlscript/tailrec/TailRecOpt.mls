@@ -50,7 +50,7 @@ f(10000, 20000, 0)
 //│                 set id = 0;
 //│                 continue loopLabel
 //│               else
-//│                 return param2
+//│                 return (param2 as! Unknown)
 //│             end
 //│         end
 //│       else
@@ -180,11 +180,11 @@ fun g(n) =
 //│         set argList = [param0, ...tmp, 3, ...tmp1, ...tmp2, 7, param0];
 //│         set tmp3 = -¹(argList.length⁰, 0);
 //│         set inlinedVal = argList.slice⁰(5, tmp3);
-//│         set param0 = argList.0;
-//│         do argList.1;
-//│         do argList.2;
-//│         do argList.3;
-//│         do argList.4;
+//│         set param0 = (argList.0 as! Unknown);
+//│         do (argList.1 as! Unknown);
+//│         do (argList.2 as! Unknown);
+//│         do (argList.3 as! Unknown);
+//│         do (argList.4 as! Unknown);
 //│         set param5 = inlinedVal;
 //│         set id = 0;
 //│         continue loopLabel
@@ -464,15 +464,16 @@ typedSpread(0, 1, 2, 3, 4)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ define typedSpread⁰ as fun typedSpread¹(a: Int⁰, b?: Unknown, ...z: Array⁰): Int⁰ {
 //│   loop loopLabel:
-//│     let xs: Array⁰, middleElements: ?, tmp: Int⁰, tmp1: Array⁰;
+//│     let xs: Array⁰, middleElements: ?, element0$: ?, tmp: Int⁰, tmp1: Array⁰;
 //│     match z
 //│       Array(0) =>
 //│         return a
 //│       Array(1+) =>
 //│         let argList: Array⁰, optionalArg: Unknown, sliceRes: Array⁰;
-//│         do runtime⁰.Tuple⁰.get⁰(z, 0);
+//│         set element0$ = runtime⁰.Tuple⁰.get⁰(z, 0);
 //│         set middleElements = runtime⁰.Tuple⁰.slice¹(z, 1, 0);
 //│         set xs = (middleElements as! Array⁰);
+//│         do (element0$ as! Unknown);
 //│         set tmp = +⁰(a, 1);
 //│         set tmp1 = [tmp, b, ...xs];
 //│         set argList = [...tmp1];

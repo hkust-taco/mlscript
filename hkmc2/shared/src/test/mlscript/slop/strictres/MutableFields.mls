@@ -19,11 +19,11 @@ class Exposed(mut val param) with
   mut val member = 0
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Exposed⁰ as class Exposed² {
-//│   val param⁰: rsc? Unknown;
-//│   val member⁰: rsc? Unknown;
-//│   constructor Exposed¹(param: rsc? Unknown) {
-//│     define param⁰ as val param¹: rsc? Unknown = param;
-//│     define member⁰ as val member¹: rsc? Unknown = 0;
+//│   val param⁰: Unknown;
+//│   val member⁰: Unknown;
+//│   constructor Exposed¹(param: Unknown) {
+//│     define param⁰ as val param¹: Unknown = param;
+//│     define member⁰ as val member¹: Unknown = 0;
 //│     end
 //│   }
 //│ };
@@ -77,21 +77,21 @@ module Direct with
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define ViaSetter⁰ as class ViaSetter¹
 //│ module ViaSetter² {
-//│   private val state⁰: rsc? Unknown;
+//│   private val state⁰: Unknown;
 //│   constructor {
 //│     @private
-//│     define state¹ as val state⁰: rsc? Unknown = 0;
+//│     define state¹ as val state⁰: Unknown = 0;
 //│     end
 //│   }
-//│   method update⁰ = fun update¹(value: rsc? Unknown): () {
+//│   method update⁰ = fun update¹(value: Unknown): () {
 //│     set ViaSetter².this.state⁰ = value;
 //│     return ()
 //│   }
 //│ };
 //│ define Direct⁰ as class Direct¹
 //│ module Direct² {
-//│   val state²: rsc? Unknown;
-//│   constructor { define state² as val state³: rsc? Unknown = 0; end }
+//│   val state²: Unknown;
+//│   constructor { define state² as val state³: Unknown = 0; end }
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

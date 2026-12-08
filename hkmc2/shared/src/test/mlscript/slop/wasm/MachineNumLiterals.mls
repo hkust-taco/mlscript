@@ -306,7 +306,7 @@ isInt32(Int32(1)) + isInt64(Int64(1)) + isFloat32(Float32(1)) + isFloat64(Float6
 :w
 fun isInt32(x) = if x is Int32 then 1 else 0
 isInt32("a")
-//│ ╔══[WARNING] This pattern never matches, as values of type 'Int32' cannot be used at the type 'rsc? Unknown' of its scrutinee
+//│ ╔══[WARNING] This pattern never matches, as values of type 'Int32' cannot be used at the type 'Unknown' of its scrutinee
 //│ ║  l.+1: 	fun isInt32(x) = if x is Int32 then 1 else 0
 //│ ╙──      	                         ^^^^^
 //│ Wasm result:

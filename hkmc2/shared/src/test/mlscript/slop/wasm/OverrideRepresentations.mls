@@ -25,7 +25,7 @@ fun writeInt(cell: Cell) = set cell.item = 42
 let cell = new mut StringCell
 writeInt(cell)
 cell.item
-//│ ╔══[COMPILATION ERROR] Overriding mutable field 'item' with representation 'Str' must accept writes through the inherited field with representation 'rsc? Unknown'
+//│ ╔══[COMPILATION ERROR] Overriding mutable field 'item' with representation 'Str' must accept writes through the inherited field with representation 'Unknown'
 //│ ║  l.+4: 	  override mut val item: Str = "child"
 //│ ║        	                   ^^^^
 //│ ╟── The overridden member 'item' is defined here

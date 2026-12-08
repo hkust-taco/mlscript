@@ -98,17 +98,17 @@ pattern Small = 0 | 1
 //│   unapply(input) {
 //│     switch (input) {
 //│       case 0:
-//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null /* as! Unknown */));
 //│       case 1:
-//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null /* as! Unknown */));
 //│     }
-//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */))
 //│   }
 //│   unapplyStringPrefix(input) {
 //│     if (typeof input === 'string') {
-//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */))
 //│     }
-//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */));
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["pattern", "Small"];
@@ -181,7 +181,7 @@ set Half.unapply = M.Third.unapply
 //│ ║        	        ^^^^^^^^
 //│ ╟── Defined here:
 //│ ║  in ../../mlscript-compile/Runtime.mls
-//│ ║  l.XX: 	  fun unapply(input: A): MatchResult[B]
+//│ ║  l.XX: 	  fun unapply(input: rsc? A): MatchResult[B]
 //│ ╙──      	      ^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 

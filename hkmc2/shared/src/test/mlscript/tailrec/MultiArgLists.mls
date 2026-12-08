@@ -246,10 +246,10 @@ fun g(n)(m) =
 //│         set argList = [...tmp1, 3, ...tmp2, ...tmp3, 7, param0_tmp];
 //│         set tmp4 = -¹(argList.length⁰, 0);
 //│         set inlinedVal = argList.slice⁰(4, tmp4);
-//│         set param1 = argList.0;
-//│         do argList.1;
-//│         do argList.2;
-//│         do argList.3;
+//│         set param1 = (argList.0 as! Unknown);
+//│         do (argList.1 as! Unknown);
+//│         do (argList.2 as! Unknown);
+//│         do (argList.3 as! Unknown);
 //│         set param5 = inlinedVal;
 //│         set param6 = param1_tmp;
 //│         set id = 0;
@@ -281,16 +281,17 @@ fun f(a)(...z) = if z is
 //│ @private
 //│ define f$tailrec as fun f$tailrec⁰(a, z) {
 //│   loop loopLabel:
-//│     let xs, tmp;
+//│     let xs, element0$, tmp;
 //│     match z
 //│       Array(0) =>
 //│         return a
 //│       Array(1+) =>
 //│         let inlinedVal, tmp1;
-//│         do runtime⁰.Tuple⁰.get⁰(z, 0);
+//│         set element0$ = runtime⁰.Tuple⁰.get⁰(z, 0);
 //│         set tmp1 = -¹(z.length¹, 0);
 //│         set inlinedVal = z.slice¹(1, tmp1);
 //│         set xs = (inlinedVal as! Array⁰);
+//│         do (element0$ as! Unknown);
 //│         set tmp = +⁰(a, 1);
 //│         set a = tmp;
 //│         set z = mut [...xs];
@@ -327,7 +328,7 @@ fun f(a)(b) = f(a)(b)
 //│           erasure = Signature:
 //│             paramLists = Ls of
 //│               Nil
-//│             result = Direct of N
+//│             result = Direct of S of Unknown of S of false
 //│         body = Label:
 //│           label = label:loopLabel⁰
 //│           loop = true
@@ -352,10 +353,10 @@ fun f(a)(b) = f(a)(b)
 //│           erasure = Signature:
 //│             paramLists = Ls of
 //│               Ls of
-//│                 S of Unknown of N
+//│                 S of Unknown of S of false
 //│               Ls of
-//│                 S of Unknown of N
-//│             result = Direct of N
+//│                 S of Unknown of S of false
+//│             result = Direct of S of Unknown of S of false
 //│         body = Return of Call:
 //│           fun = MemberRef{disamb=term:f$tailrec²}:
 //│             bms = member:f$tailrec¹
@@ -495,7 +496,7 @@ fun f(n)(a)(...z) =
 //│ @private
 //│ define f$tailrec as fun f$tailrec³(n, a, z) {
 //│   loop loopLabel:
-//│     let scrut, xs, res, tmp, tmp1;
+//│     let scrut, xs, res, tmp, element0$, tmp1;
 //│     set scrut = >⁰(n, 0);
 //│     match scrut
 //│       true =>
@@ -509,10 +510,11 @@ fun f(n)(a)(...z) =
 //│             return a
 //│           Array(1+) =>
 //│             let tmp2, inlinedVal, tmp3;
-//│             do runtime⁰.Tuple⁰.get⁰(z, 0);
+//│             set element0$ = runtime⁰.Tuple⁰.get⁰(z, 0);
 //│             set tmp3 = -¹(z.length¹, 0);
 //│             set inlinedVal = z.slice¹(1, tmp3);
 //│             set xs = (inlinedVal as! Array⁰);
+//│             do (element0$ as! Unknown);
 //│             set tmp1 = +⁰(a, 1);
 //│             set tmp2 = mut [...xs];
 //│             set res = f$tailrec³(n, tmp1, tmp2);

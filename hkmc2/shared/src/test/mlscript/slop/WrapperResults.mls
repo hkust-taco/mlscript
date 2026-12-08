@@ -63,7 +63,7 @@ GeneratorChild().generate("payload").next()
 //│ @private
 //│ define GeneratorChild¹ as class GeneratorChild⁰ extends GeneratorBase² {
 //│   constructor GeneratorChild²
-//│   method generate² = fun generate³(value: Unknown): generator rsc? Unknown {
+//│   method generate² = fun generate³(value: Unknown): generator Unknown {
 //│     return value
 //│   }
 //│ };

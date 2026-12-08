@@ -15,8 +15,7 @@ class D()
 
 // The modifier reaches the IR as the `rsc` of the erased type.
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun f(x: rsc C) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
 //│ ║  l.+1: 	fun f(x: rsc C) = x
@@ -90,25 +89,24 @@ fun noFunTy(x) = x
 
 fun m(x: Anything) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define m⁰ as fun m¹(x: Unknown): rsc? Unknown { return x }; end
+//│ define m⁰ as fun m¹(x: Unknown): Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-fun n(x: rsc Anything) = x
+fun n(x: rsc Anything): rsc Anything = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define n⁰ as fun n¹(x: rsc Unknown): rsc? Unknown { return x }; end
+//│ define n⁰ as fun n¹(x: rsc Unknown): rsc Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 fun n2(x: rsc? Anything) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define n2⁰ as fun n2¹(x: rsc? Unknown): rsc? Unknown { return x }; end
+//│ define n2⁰ as fun n2¹(x: rsc? Unknown): Unknown { return (x as! Unknown) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
 // A union carries its members' resource-ness through the join: kept when they agree,
 // and unresolved (`rsc?`) when they do not.
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun o(x: rsc C | rsc D) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Object' at an unrelated type 'Object'
 //│ ║  l.+1: 	fun o(x: rsc C | rsc D) = x
@@ -134,7 +132,7 @@ fun intoAny(x: rsc C) = m(x)
 //│ ║  l.+1: 	fun intoAny(x: rsc C) = m(x)
 //│ ╙──      	                          ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define intoAny⁰ as fun intoAny¹(x: rsc C²): rsc? Unknown {
+//│ define intoAny⁰ as fun intoAny¹(x: rsc C²): Unknown {
 //│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
@@ -142,7 +140,7 @@ fun intoAny(x: rsc C) = m(x)
 
 fun intoMaybeAny(x: rsc C) = n2(x)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define intoMaybeAny⁰ as fun intoMaybeAny¹(x: rsc C²): rsc? Unknown { return n2¹(x) }; end
+//│ define intoMaybeAny⁰ as fun intoMaybeAny¹(x: rsc C²): Unknown { return n2¹(x) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
@@ -153,8 +151,7 @@ fun v(x: Int | C) = x
 //│ define v⁰ as fun v¹(x: Unknown): Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun w(x: rsc C | rsc Int) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Unknown' at an unrelated type 'Unknown'
 //│ ║  l.+1: 	fun w(x: rsc C | rsc Int) = x
@@ -174,8 +171,7 @@ fun useMaybe(x: rsc? C) = x
 //│ define useMaybe⁰ as fun useMaybe¹(x: rsc? C²): C² { return (x as! C²) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun useRsc(x: rsc C) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
 //│ ║  l.+1: 	fun useRsc(x: rsc C) = x
@@ -200,8 +196,7 @@ fun s(x: rsc? C) = useRsc(x)
 
 // `new rsc` creates a resource instance, also when written with `mut`.
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun mkNew() = new rsc C()
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
 //│ ║  l.+1: 	fun mkNew() = new rsc C()
@@ -247,8 +242,7 @@ fun newIntoPlain() = h(new rsc C())
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun mkMutNew() = new mut rsc C()
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
 //│ ║  l.+1: 	fun mkMutNew() = new mut rsc C()
@@ -292,7 +286,7 @@ fun newDyn() = new! rsc C()
 //│ ║  l.+1: 	fun newDyn() = new! rsc C()
 //│ ╙──      	                    ^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define newDyn⁰ as fun newDyn¹(): rsc? Unknown { return new C¹() }; end
+//│ define newDyn⁰ as fun newDyn¹(): Unknown { return new C¹() }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :e
@@ -380,7 +374,7 @@ fun newDynOutside() = rsc (new! C())
 //│ ║  l.+1: 	fun newDynOutside() = rsc (new! C())
 //│ ╙──      	                           ^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define newDynOutside⁰ as fun newDynOutside¹(): rsc? Unknown { return new C¹() }; end
+//│ define newDynOutside⁰ as fun newDynOutside¹(): Unknown { return new C¹() }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :e
@@ -465,10 +459,10 @@ class Sub() extends C() with
 class Box[A](value: A)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Box⁰ as class Box² {
-//│   private val value⁰: rsc? Unknown;
-//│   constructor Box¹(value: rsc? Unknown) {
+//│   private val value⁰: Unknown;
+//│   constructor Box¹(value: Unknown) {
 //│     @private
-//│     define value¹ as val value⁰: rsc? Unknown = value;
+//│     define value¹ as val value⁰: Unknown = value;
 //│     end
 //│   }
 //│ };
@@ -550,25 +544,25 @@ fun rscModOf = M
 
 pattern P = 1
 fun takesAny(x: Anything) = x
-fun takesRsc(x: rsc Anything) = x
+fun takesRsc(x: rsc Anything): rsc Anything = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define takesAny⁰ as fun takesAny¹(x: Unknown): rsc? Unknown {
+//│ define takesAny⁰ as fun takesAny¹(x: Unknown): Unknown {
 //│   return x
 //│ };
-//│ define takesRsc⁰ as fun takesRsc¹(x: rsc Unknown): rsc? Unknown {
+//│ define takesRsc⁰ as fun takesRsc¹(x: rsc Unknown): rsc Unknown {
 //│   return x
 //│ };
 //│ define P⁰ as pattern P¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply⁰ = fun unapply¹(input: ?): ? {
 //│     match input
 //│       1 =>
-//│         return new runtime⁰.MatchSuccess⁰(input, null)
+//│         return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input: Str⁰): ? {
-//│     return new runtime⁰.MatchFailure⁰(null)
+//│     return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│   }
 //│ };
 //│ end
@@ -582,7 +576,7 @@ takesAny(Q)
 
 fun anyPat() = takesAny(P)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define anyPat⁰ as fun anyPat¹(): rsc? Unknown { return takesAny¹(P¹) }; end
+//│ define anyPat⁰ as fun anyPat¹(): Unknown { return takesAny¹(P¹) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :e
@@ -600,8 +594,11 @@ fun rscPat() = takesRsc(P)
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Unknown' at an unrelated type 'rsc Unknown'
 //│ ║  l.+1: 	fun rscPat() = takesRsc(P)
 //│ ╙──      	                        ^
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Unknown' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	fun rscPat() = takesRsc(P)
+//│ ╙──      	               ^^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define rscPat⁰ as fun rscPat¹(): rsc? Unknown {
+//│ define rscPat⁰ as fun rscPat¹(): Unknown {
 //│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
@@ -726,7 +723,7 @@ val kMaybeNarrowed: Str = kMaybe
 // itself. A paramless `fun` consumes none, even though at block level it compiles to a
 // nullary function.
 
-fun resultRsc(x): rsc (C) -> C = x
+fun resultRsc(rsc? x): rsc (C) -> C = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define resultRsc⁰ as fun resultRsc¹(x: rsc? Unknown): rsc Function⁰ {
 //│   return (x as! rsc Function⁰)
@@ -786,11 +783,10 @@ fun curriedOuter(x)(y) = y
 
 fun curried(x)(y) = y
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define curried⁰ as fun curried¹(x: rsc? Unknown)(y: rsc? Unknown): rsc? Unknown { return y }; end
+//│ define curried⁰ as fun curried¹(x: Unknown)(y: Unknown): Unknown { return y }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun useRscFn(g: rsc (C) -> C) = g
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Function' at an unrelated type 'Function'
 //│ ║  l.+1: 	fun useRscFn(g: rsc (C) -> C) = g
@@ -813,7 +809,7 @@ fun partialIntoRsc(a) = useRscFn(curried(a))
 //│ ║  l.+1: 	fun partialIntoRsc(a) = useRscFn(curried(a))
 //│ ╙──      	                                 ^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define partialIntoRsc⁰ as fun partialIntoRsc¹(a: rsc? Unknown): Function⁰ {
+//│ define partialIntoRsc⁰ as fun partialIntoRsc¹(a: Unknown): Function⁰ {
 //│   let tmp: Function⁰;
 //│   set tmp = curried¹(a);
 //│   throw "This code cannot be run as its compilation yielded an error."
@@ -823,7 +819,7 @@ fun partialIntoRsc(a) = useRscFn(curried(a))
 
 fun partialIntoPlain(a) = usePlainFn(curried(a))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define partialIntoPlain⁰ as fun partialIntoPlain¹(a: rsc? Unknown): Function⁰ {
+//│ define partialIntoPlain⁰ as fun partialIntoPlain¹(a: Unknown): Function⁰ {
 //│   let tmp: Function⁰;
 //│   set tmp = curried¹(a);
 //│   return usePlainFn¹(tmp)
@@ -844,8 +840,7 @@ fun rscLam() = useRscFn(rsc (x => x))
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun rscLamReturned() = rsc (x => x)
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Function' at an unrelated type 'Function'
 //│ ║  l.+1: 	fun rscLamReturned() = rsc (x => x)
@@ -899,7 +894,7 @@ fun maybeLam() = rsc? (x => x)
 //│ define maybeLam⁰ as fun maybeLam¹(): Function⁰ {
 //│   let lambda;
 //│   @private
-//│   define lambda as fun lambda⁴(x: rsc? Unknown): rsc? Unknown { return x };
+//│   define lambda as fun lambda⁴(x: Unknown): Unknown { return x };
 //│   return lambda⁴
 //│ };
 //│ end
@@ -910,7 +905,7 @@ fun maybeLam() = rsc? (x => x)
 
 fun rscPartialIntoRsc(a) = useRscFn(rsc curried(a))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define rscPartialIntoRsc⁰ as fun rscPartialIntoRsc¹(a: rsc? Unknown): Function⁰ {
+//│ define rscPartialIntoRsc⁰ as fun rscPartialIntoRsc¹(a: Unknown): Function⁰ {
 //│   let tmp: rsc Function⁰;
 //│   set tmp = rsc curried¹(a);
 //│   return useRscFn¹(tmp)
@@ -924,7 +919,7 @@ fun rscPartialIntoPlain(a) = usePlainFn(rsc curried(a))
 //│ ║  l.+1: 	fun rscPartialIntoPlain(a) = usePlainFn(rsc curried(a))
 //│ ╙──      	                                            ^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define rscPartialIntoPlain⁰ as fun rscPartialIntoPlain¹(a: rsc? Unknown): Function⁰ {
+//│ define rscPartialIntoPlain⁰ as fun rscPartialIntoPlain¹(a: Unknown): Function⁰ {
 //│   let tmp: rsc Function⁰;
 //│   set tmp = rsc curried¹(a);
 //│   throw "This code cannot be run as its compilation yielded an error."
@@ -942,7 +937,7 @@ fun maybePartial(a) = useRscFn(rsc? curried(a))
 //│ ║  l.+1: 	fun maybePartial(a) = useRscFn(rsc? curried(a))
 //│ ╙──      	                                    ^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define maybePartial⁰ as fun maybePartial¹(a: rsc? Unknown): Function⁰ {
+//│ define maybePartial⁰ as fun maybePartial¹(a: Unknown): Function⁰ {
 //│   let tmp: Function⁰;
 //│   set tmp = curried¹(a);
 //│   throw "This code cannot be run as its compilation yielded an error."
@@ -956,10 +951,7 @@ fun rscSaturated(a) = rsc curried(a)(a)
 //│ ║  l.+1: 	fun rscSaturated(a) = rsc curried(a)(a)
 //│ ╙──      	                          ^^^^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define rscSaturated⁰ as fun rscSaturated¹(a: rsc? Unknown): rsc? Unknown {
-//│   return curried¹(a)(a)
-//│ };
-//│ end
+//│ define rscSaturated⁰ as fun rscSaturated¹(a: Unknown): Unknown { return curried¹(a)(a) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :e
@@ -975,14 +967,13 @@ fun rscUnknownCallee(h, a) = rsc h(a)
 //│ ║  l.+1: 	fun rscUnknownCallee(h, a) = rsc h(a)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define rscUnknownCallee⁰ as fun rscUnknownCallee¹(h: rsc? Unknown, a: rsc? Unknown): rsc? Unknown {
+//│ define rscUnknownCallee⁰ as fun rscUnknownCallee¹(h: Unknown, a: Unknown): Unknown {
 //│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred type of `p` is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun rscPartialApplied(a) =
   let p = rsc curried(a)
   p(a)
@@ -990,7 +981,7 @@ fun rscPartialApplied(a) =
 //│ ║  l.+2: 	  let p = rsc curried(a)
 //│ ╙──      	      ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define rscPartialApplied⁰ as fun rscPartialApplied¹(a: rsc? Unknown): rsc? Unknown {
+//│ define rscPartialApplied⁰ as fun rscPartialApplied¹(a: Unknown): Unknown {
 //│   let p: Function⁰;
 //│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
@@ -1013,8 +1004,7 @@ fun asRsc(x: C) = x as rsc C
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun asMaybe(x: rsc C) = x as rsc? C
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
 //│ ║  l.+1: 	fun asMaybe(x: rsc C) = x as rsc? C
@@ -1040,7 +1030,7 @@ fun isRsc(x) = x is rsc C
 //│ ║  l.+1: 	fun isRsc(x) = x is rsc C
 //│ ╙──      	                        ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define isRsc⁰ as fun isRsc¹(x: rsc? Unknown): Bool⁰ { return true }; end
+//│ define isRsc⁰ as fun isRsc¹(x: Unknown): Bool⁰ { return true }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :e
@@ -1049,7 +1039,7 @@ fun isMaybe(x) = if x is rsc? C then 1 else 0
 //│ ║  l.+1: 	fun isMaybe(x) = if x is rsc? C then 1 else 0
 //│ ╙──      	                              ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define isMaybe⁰ as fun isMaybe¹(x: rsc? Unknown): Int⁰ { return 1 }; end
+//│ define isMaybe⁰ as fun isMaybe¹(x: Unknown): Int⁰ { return 1 }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
@@ -1070,15 +1060,54 @@ fun handled() =
     fun op(x: rsc C)(k) = k(x)
   h.op(new rsc C())
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let handleBlock$, Handler$h$, handleBlock$$;
+//│ let handleBlock$, Handler$h$op, Handler$h$, handleBlock$$, Handler$h$op$;
 //│ do runtime⁰.resetEffects﹖();
+//│ @inline
+//│ define Handler$h$op$ as fun Handler$h$op$⁰(x: rsc C²)(k: Unknown): ? {
+//│   return Handler$h$op⁰(x, k)
+//│ };
+//│ define Handler$h$op as fun Handler$h$op⁰(x: rsc C², k: Unknown): ? {
+//│   let pc: Int⁰;
+//│   match runtime⁰.resumePc﹖
+//│     -1 =>
+//│       set pc = 0;
+//│       end
+//│     else
+//│       let saveOffset: Int⁰;
+//│       set pc = (runtime⁰.resumePc﹖ as! Int⁰);
+//│       set runtime⁰.resumePc﹖ = -1;
+//│       end
+//│   loop main:
+//│     match pc
+//│       0 =>
+//│         block brk0:
+//│           set runtime⁰.resumeValue﹖ = k(x);
+//│           match runtime⁰.curEffect﹖
+//│             null =>
+//│               break brk0
+//│             else
+//│               do runtime⁰.unwind﹖(Handler$h$op⁰, 1, "ResourceTypes.mls:1060:27", null, null, 1, 2, x, k, 0);
+//│               return undefined
+//│           end
+//│         set pc = 1;
+//│         end
+//│     match pc
+//│       1 =>
+//│         return (runtime⁰.resumeValue﹖ as! Unknown)
+//│       else
+//│         end
+//│     end
+//│   end
+//│ };
 //│ @inline
 //│ define handleBlock$$ as fun handleBlock$$⁰(h: ?)(): ? {
 //│   return handleBlock$⁰(h)
 //│ };
 //│ define Handler$h$ as class Handler$h$⁰ extends RscEffect¹ {
 //│   method op⁰ = fun op¹(x: rsc C²): ? {
-//│     return x
+//│     let suspendRes: ?, Handler$h$op$here: Function⁰;
+//│     set Handler$h$op$here = Handler$h$op$⁰(x);
+//│     return runtime⁰.mkEffect﹖(Handler$h$⁰.this, Handler$h$op$here)
 //│   }
 //│ };
 //│ define handleBlock$ as fun handleBlock$⁰(h: ?): ? {
@@ -1086,7 +1115,7 @@ fun handled() =
 //│   set tmp = new rsc C²();
 //│   return h.op²(tmp)
 //│ };
-//│ define handled⁰ as fun handled¹(): rsc? Unknown {
+//│ define handled⁰ as fun handled¹(): Unknown {
 //│   let h: ?, tmp: ?, handleBlock$$here: Function⁰, pc: Int⁰;
 //│   match runtime⁰.resumePc﹖
 //│     -1 =>
@@ -1116,7 +1145,7 @@ fun handled() =
 //│     match pc
 //│       1 =>
 //│         set tmp = runtime⁰.resumeValue﹖;
-//│         return tmp
+//│         return (tmp as! Unknown)
 //│       else
 //│         end
 //│     end
@@ -1140,7 +1169,7 @@ fun handledRsc() =
 //│ ╙──      	                 ^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ do runtime⁰.resetEffects﹖();
-//│ define handledRsc⁰ as fun handledRsc¹(): rsc? Unknown {
+//│ define handledRsc⁰ as fun handledRsc¹(): Unknown {
 //│   let h: ?, tmp: ?;
 //│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
@@ -1167,10 +1196,10 @@ fun rscPartialWasm(a) = rsc curriedWasm(a)
 //│ ║  l.+2: 	fun rscPartialWasm(a) = rsc curriedWasm(a)
 //│ ╙──      	                            ^^^^^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define curriedWasm⁰ as fun curriedWasm¹(x: rsc? Unknown)(y: rsc? Unknown): rsc? Unknown {
+//│ define curriedWasm⁰ as fun curriedWasm¹(x: Unknown)(y: Unknown): Unknown {
 //│   return y
 //│ };
-//│ define rscPartialWasm⁰ as fun rscPartialWasm¹(a: rsc? Unknown): Function⁰ {
+//│ define rscPartialWasm⁰ as fun rscPartialWasm¹(a: Unknown): Function⁰ {
 //│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end

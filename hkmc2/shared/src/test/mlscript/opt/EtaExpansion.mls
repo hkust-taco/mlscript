@@ -352,7 +352,7 @@ f(k1, 1) + f(k2, 5)
 //│   let h;
 //│   set h = g⁸(k, x);
 //│   do Predef⁰.print⁰("between");
-//│   return h(2)
+//│   return (h(2) as!! Unknown)
 //│ };
 //│ set tmp = f⁹(k1¹, 1);
 //│ set tmp1 = f⁹(k2¹, 5);
@@ -410,7 +410,7 @@ f(k1, 1) + f(k2, 5)
 //│ define f¹⁰ as fun f¹¹(k, x) {
 //│   let h;
 //│   set h = a⁰(k, x);
-//│   return h(2)
+//│   return (h(2) as!! Unknown)
 //│ };
 //│ set tmp = f$f⁰(k1³, 1);
 //│ set tmp1 = f¹¹(k2³, 5);
@@ -488,7 +488,7 @@ f(k1, 1) + f(k2, 5)
 //│   set tmp2 = new C²(x);
 //│   set tmp3 = get⁰(C², tmp2);
 //│   set h = g⁹(k, tmp3);
-//│   return h(2)
+//│   return (h(2) as!! Unknown)
 //│ };
 //│ set tmp = f$f¹(k1⁵, 1);
 //│ set tmp1 = f¹³(k2⁵, 5);
@@ -509,14 +509,14 @@ g(1)(2)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let g$g;
 //│ @private
-//│ define g$g as fun g$g¹(x: rsc? Unknown)(eta$0$0: Int⁰): Int⁰ {
+//│ define g$g as fun g$g¹(x: Unknown)(eta$0$0: Int⁰): Int⁰ {
 //│   return f¹⁴((x as!! Int⁰))(eta$0$0)
 //│ };
 //│ @affine(1)
 //│ define f¹⁵ as fun f¹⁴(a: Int⁰)(b: Int⁰): Int⁰ {
 //│   return +⁰(a, b)
 //│ };
-//│ define g¹⁰ as fun g¹¹(x: rsc? Unknown)(eta$0$0: Int⁰): Int⁰ {
+//│ define g¹⁰ as fun g¹¹(x: Unknown)(eta$0$0: Int⁰): Int⁰ {
 //│   return f¹⁴((x as!! Int⁰))(eta$0$0)
 //│ };
 //│ return g$g¹(1)(2)

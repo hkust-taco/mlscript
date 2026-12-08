@@ -255,7 +255,7 @@ mixedBox(Box(1)) + mixedBox(hide(Box(42)))
 //│ deforest > >>> fusing >>>
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Box², tmp1: Int⁰, tmp2: Box², tmp3: rsc? Unknown, tmp4: Int⁰;
+//│ let tmp: Box², tmp1: Int⁰, tmp2: Box², tmp3: Unknown, tmp4: Int⁰;
 //│ @private
 //│ define mixedBox⁰ as fun mixedBox¹(x: Unknown): Int⁰ {
 //│   let b: Box²;
@@ -266,7 +266,7 @@ mixedBox(Box(1)) + mixedBox(hide(Box(42)))
 //│ set tmp1 = mixedBox¹(tmp);
 //│ set tmp2 = Box¹(42);
 //│ set tmp3 = Predef⁰.hide⁰(tmp2);
-//│ set tmp4 = mixedBox¹((tmp3 as! Unknown));
+//│ set tmp4 = mixedBox¹(tmp3);
 //│ return +⁰(tmp1, tmp4)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 43
@@ -480,7 +480,7 @@ get(idpoly(Box(42))) + idpoly(Box(1)).v
 //│ deforest > 	select: v
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Int⁰, get$b_Box, get$b_rest, get$get, tmp1: Function⁰, tmp2: Int⁰, tmp3: Int⁰, tmp4: Function⁰, idpoly$idpoly, idpoly$idpoly1, Box_v: Int⁰, Box_v1: Int⁰;
+//│ let tmp: Int⁰, get$b_Box, get$b_rest, get$get, tmp1: Function⁰, tmp2: Function⁰, tmp3: Int⁰, tmp4: Int⁰, idpoly$idpoly, idpoly$idpoly1, Box_v: Int⁰, Box_v1: Int⁰;
 //│ @private @private
 //│ define get$get as fun get$get¹(b: Function⁰): Int⁰ {
 //│   let v: Int⁰, arg$Box$0$: Int⁰;
@@ -521,13 +521,13 @@ get(idpoly(Box(42))) + idpoly(Box(1)).v
 //│   end
 //│ };
 //│ set Box_v = 42;
-//│ set tmp1 = get$b_Box¹(Box_v);
-//│ set tmp4 = idpoly$idpoly¹(tmp1);
-//│ set tmp = get$get¹(tmp4);
+//│ set tmp2 = get$b_Box¹(Box_v);
+//│ set tmp1 = idpoly$idpoly¹(tmp2);
+//│ set tmp = get$get¹(tmp1);
 //│ set Box_v1 = 1;
-//│ set tmp3 = Box_v1;
-//│ set tmp2 = idpoly$idpoly²(tmp3);
-//│ return +⁰(tmp, tmp2)
+//│ set tmp4 = Box_v1;
+//│ set tmp3 = idpoly$idpoly²(tmp4);
+//│ return +⁰(tmp, tmp3)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 43
 

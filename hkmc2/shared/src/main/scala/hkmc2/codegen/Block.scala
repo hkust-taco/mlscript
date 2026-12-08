@@ -1304,10 +1304,10 @@ sealed abstract class Result extends Located:
         case ctor: ClassCtorSymbol => S(ctor.associatedCls)
         case sym => sym.asCls
       clsSym.map(sym => ErasedType.ValueLike(S(inst.rsc), sym))
-    // A lazy spread calls Tuple.lazyConcat, which constructs a lazy collection.
-    case tuple: Tuple => S(if tuple.hasLazySpread then ErasedType.Unknown(N) else ErasedType.Array)
-    // The whole record has the same reference representation regardless of its fields.
-    case _: Record => S(ErasedType.Unknown(N))
+    // Tuple.lazyConcat constructs a fresh non-resource collection, as a record literal constructs
+    // a non-resource record. Their elements can have independent resource qualifiers.
+    case tuple: Tuple => S(if tuple.hasLazySpread then ErasedType.Unknown(S(false)) else ErasedType.Array)
+    case _: Record => S(ErasedType.Unknown(S(false)))
     // * A lambda is a function value. It is a resource if the lambda is marked `rsc`.
     case lam: Lambda => S(ErasedType.Function(rsc = S(lam.rsc)))
 

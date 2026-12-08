@@ -123,8 +123,7 @@ fun fh(g: FnU) = g
 
 // A modifier on a reference to an alias combines with the ones written on its members, even
 // through a chain of aliases: `rsc` overrides them, as it asserts that the whole type is a
-// resource, while `rsc?` leaves a member's own modifier in place, warning when every member is
-// a resource. The members are still erased to their LUB.
+// resource, while `rsc?` leaves a member's own modifier in place. The members are still erased to their LUB.
 
 fun e9(x: rsc M) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -138,20 +137,12 @@ fun e2(x: rsc? X) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define e2⁰ as fun e2¹(x: rsc? Object⁰): ? { return x }; end
 
-:w
 fun e5(x: rsc? R) = x
-//│ ╔══[WARNING] Every member of this type is a resource, so 'rsc?' has no effect.
-//│ ║  l.+1: 	fun e5(x: rsc? R) = x
-//│ ╙──      	               ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define e5⁰ as fun e5¹(x: rsc C²): ? { return x }; end
 
-:w
 type RM = rsc M
 type MR = rsc? R
-//│ ╔══[WARNING] Every member of this type is a resource, so 'rsc?' has no effect.
-//│ ║  l.+2: 	type MR = rsc? R
-//│ ╙──      	               ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ end
 
@@ -191,40 +182,6 @@ fun e4(x: rsc T) = x
 //│ define e4⁰ as fun e4¹(x: rsc Unknown): ? { return x }; end
 
 
-// The right-hand side of an alias is checked.
-
-:ge
-type P1 = rsc Int32
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	type P1 = rsc Int32
-//│ ╙──      	              ^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ end
-
-:w
-type P2 = rsc? Int32
-//│ ╔══[WARNING] Primitive type 'Int32' is never a resource, so 'rsc?' has no effect.
-//│ ║  l.+1: 	type P2 = rsc? Int32
-//│ ╙──      	               ^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ end
-
-:ge
-type P3 = rsc rsc? C
-//│ ╔══[COMPILATION ERROR] A type takes at most one resource modifier.
-//│ ║  l.+1: 	type P3 = rsc rsc? C
-//│ ╙──      	                   ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ end
-
-:ge
-type P4 = (rsc C) & D
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside an intersection type are not supported yet.
-//│ ║  l.+1: 	type P4 = (rsc C) & D
-//│ ╙──      	               ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ end
-
 // A modifier on an alias reference on the right-hand side combines the same way, including
 // on a recursive occurrence of an alias that writes its own modifier.
 
@@ -247,27 +204,6 @@ type P8 = rsc P7 | D
 fun e17(x: P7) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define e17⁰ as fun e17¹(x: rsc? Unknown): ? { return x }; end
-
-
-// A member with a modifier of its own is checked where its alias is defined. As `rsc`
-// overrides a member's `rsc?`, the primitive is reported as an error under it; a member
-// that is already `rsc` is not reported again.
-
-:ge
-fun e8(x: rsc P2): Int32 = x
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	fun e8(x: rsc P2): Int32 = x
-//│ ╙──      	              ^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define e8⁰ as fun e8¹(x: Int32): Int32 { return x }; end
-
-fun e12(x: rsc P1): Int32 = x
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define e12⁰ as fun e12¹(x: Int32): Int32 { return x }; end
-
-fun e13(x: rsc? P2): Int32 = x
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define e13⁰ as fun e13¹(x: Int32): Int32 { return x }; end
 
 
 // A type alias in value position never represents a legal value, so it does not have an erased type and is

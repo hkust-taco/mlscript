@@ -51,7 +51,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│                   set tmp7 = +⁰(tmp6, c);
 //│                   do Predef⁰.print⁰(tmp7);
 //│                   set inlinedVal1 = Lit⁰(c);
-//│                   return new runtime⁰.MatchSuccess⁰(inlinedVal1, null)
+//│                   return new runtime⁰.MatchSuccess⁰(inlinedVal1, (null as! Unknown))
 //│                 else
 //│                   return new runtime⁰.MatchFailure⁰("topmost")
 //│               end
@@ -182,7 +182,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│                       set tmp1 = frameNode;
 //│                       end
 //│                     else
-//│                       set tmp1 = new Add⁰(focus, frameChild1);
+//│                       set tmp1 = new Add⁰((focus as! Unknown), (frameChild1 as! Unknown));
 //│                       end
 //│                   set redexResult2 = matcher0$(tmp1);
 //│                   match redexResult2
@@ -219,7 +219,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│                       set tmp3 = frameNode;
 //│                       end
 //│                     else
-//│                       set tmp3 = new Add⁰(frameChild0, focus);
+//│                       set tmp3 = new Add⁰((frameChild0 as! Unknown), (focus as! Unknown));
 //│                       end
 //│                   set redexResult1 = matcher0$(tmp3);
 //│                   match redexResult1
@@ -248,13 +248,13 @@ pattern Steps = @compile (Step as Steps | _)
 //│         else
 //│           end
 //│       end
-//│     set inlinedVal = new runtime⁰.MatchSuccess⁰(finalResult, null);
+//│     set inlinedVal = new runtime⁰.MatchSuccess⁰(finalResult, (null as! Unknown));
 //│     match inlinedVal
 //│       MatchSuccess⁰ =>
 //│         set output = inlinedVal.output⁰;
-//│         return new runtime⁰.MatchSuccess⁰(output, null)
+//│         return new runtime⁰.MatchSuccess⁰(output, (null as! Unknown))
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix²(input) {
@@ -272,17 +272,17 @@ pattern Steps = @compile (Step as Steps | _)
 //│               MatchSuccess⁰ =>
 //│                 set output1 = unapplyResult.output⁰;
 //│                 set tmp = [output1, remaining];
-//│                 return new runtime⁰.MatchSuccess⁰(tmp, null)
+//│                 return new runtime⁰.MatchSuccess⁰(tmp, (null as! Unknown))
 //│               else
 //│                 set tmp1 = [input, ""];
-//│                 return new runtime⁰.MatchSuccess⁰(tmp1, null)
+//│                 return new runtime⁰.MatchSuccess⁰(tmp1, (null as! Unknown))
 //│             end
 //│           else
 //│             set tmp2 = [input, ""];
-//│             return new runtime⁰.MatchSuccess⁰(tmp2, null)
+//│             return new runtime⁰.MatchSuccess⁰(tmp2, (null as! Unknown))
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│ };

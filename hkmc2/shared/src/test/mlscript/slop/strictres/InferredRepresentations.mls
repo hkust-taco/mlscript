@@ -313,7 +313,7 @@ val table = [stored]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let tmp: Array⁰;
 //│ @private
-//│ define stored⁰ as fun stored¹(x: rsc? Unknown): rsc? Unknown {
+//│ define stored⁰ as fun stored¹(x: Unknown): Unknown {
 //│   return x
 //│ };
 //│ do stored¹(1);
@@ -346,7 +346,7 @@ dynamic(callback)
 //│   end
 //│ };
 //│ do callback¹(1);
-//│ set dynamic⁰ = globalThis⁰.eval﹖("(f => f('str'))");
+//│ set dynamic⁰ = (globalThis⁰.eval﹖("(f => f('str'))") as! Unknown);
 //│ return dynamic⁰(callback¹)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = "other"

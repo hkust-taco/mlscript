@@ -1416,6 +1416,15 @@ final case class Param(flags: FldFlags, sym: VarSymbol, sign: Opt[Term], modulef
     annotations: Ls[Annot])
 (val toLoc: Opt[Loc]) extends Declaration:
   var fldSym: Opt[MemberSymbol] = N
+
+  /** The qualifier preceding a parameter with no written type. For a typed parameter,
+    * elaboration puts the modifier in its signature.
+    */
+  def inferredResourceModifier: Opt[(Opt[Bool], Opt[Loc])] = annotations.collectFirst:
+    case mod @ Annot.Resource(rsc) => (rsc, mod.toLoc)
+
+  /** Annotations to transfer to the field generated for a constructor parameter. */
+  def fieldAnnotations: Ls[Annot] = annotations.filterNot(Annot.Resource.unapply(_).isDefined)
   
   val flow: FlowSymbol = sym
 

@@ -12,74 +12,12 @@ type U = Int32 | C
 //│ define C⁰ as class C² { constructor C¹ }; define D⁰ as class D² { constructor D¹ }; end
 
 
-// A resource modifier applies to the types it reaches through unions. A
-// primitive is never a resource, whether it is written directly or through an alias.
-
-:ge
-fun p1(x: rsc Int32): Int32 = x
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	fun p1(x: rsc Int32): Int32 = x
-//│ ╙──      	              ^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define p1⁰ as fun p1¹(x: Int32): Int32 { return x }; end
-
-:w
-fun p2(x: rsc? Int32): Int32 = x
-//│ ╔══[WARNING] Primitive type 'Int32' is never a resource, so 'rsc?' has no effect.
-//│ ║  l.+1: 	fun p2(x: rsc? Int32): Int32 = x
-//│ ╙──      	               ^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define p2⁰ as fun p2¹(x: Int32): Int32 { return x }; end
-
-:ge
-fun p3(x: rsc I): Int32 = x
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	fun p3(x: rsc I): Int32 = x
-//│ ╙──      	              ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define p3⁰ as fun p3¹(x: Int32): Int32 { return x }; end
-
-:ge
-fun p4(x: rsc U) = x
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	fun p4(x: rsc U) = x
-//│ ╙──      	              ^
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc C' have no common representation
-//│ ║  l.+1: 	fun p4(x: rsc U) = x
-//│ ╙──      	              ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ throw "This code cannot be run as its compilation yielded an error."
-
-:ge
-fun p5(x: rsc (C | Int32)) = x
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	fun p5(x: rsc (C | Int32)) = x
-//│ ╙──      	                   ^^^^^
-//│ ╔══[COMPILATION ERROR] Types 'rsc C' and 'Int32' have no common representation
-//│ ║  l.+1: 	fun p5(x: rsc (C | Int32)) = x
-//│ ╙──      	               ^^^^^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ throw "This code cannot be run as its compilation yielded an error."
-
 // `Int` is a class, not a primitive.
 
 fun p6(x: rsc Int) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define p6⁰ as fun p6¹(x: rsc Int⁰): ? { return x }; end
 
-
-// A type takes at most one resource modifier written directly on it. A modifier on a union's
-// member combines with the outer one as a modifier inside an alias does: `rsc` overrides it,
-// and `rsc?` keeps it, warning when every member is a resource. A function type ends the
-// reach, as the outer modifier marks the function value.
-
-:ge
-fun q1(x: rsc rsc? C) = x
-//│ ╔══[COMPILATION ERROR] A type takes at most one resource modifier.
-//│ ║  l.+1: 	fun q1(x: rsc rsc? C) = x
-//│ ╙──      	                   ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define q1⁰ as fun q1¹(x: rsc C²): ? { return x }; end
 
 fun q2(x: rsc ((rsc C) | D)) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -101,128 +39,9 @@ fun q6(x: rsc? ((rsc C) | D)) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define q6⁰ as fun q6¹(x: rsc? Object⁰): ? { return x }; end
 
-:w
-fun q7(x: rsc? ((rsc C) | (rsc D))) = x
-//│ ╔══[WARNING] Every member of this type is a resource, so 'rsc?' has no effect.
-//│ ║  l.+1: 	fun q7(x: rsc? ((rsc C) | (rsc D))) = x
-//│ ╙──      	                     ^^^^^^^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define q7⁰ as fun q7¹(x: rsc Object⁰): ? { return x }; end
-
-
-// Resource modifiers inside an intersection are not supported yet, as the other operands
-// keep their default non-resource-ness (e.g. `(rsc C) & D` erases to `Nothing`); a
-// modifier on the whole intersection is supported.
-
-:ge
-fun r1(x: (rsc C) & D) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside an intersection type are not supported yet.
-//│ ║  l.+1: 	fun r1(x: (rsc C) & D) = x
-//│ ╙──      	               ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define r1⁰ as fun r1¹(x: Nothing): ? { return x }; end
-
-:ge
-fun r2(x: ((rsc C) | D) & D) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside an intersection type are not supported yet.
-//│ ║  l.+1: 	fun r2(x: ((rsc C) | D) & D) = x
-//│ ╙──      	                ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define r2⁰ as fun r2¹(x: D²): ? { return x }; end
-
-:ge
-fun r3(x: ((rsc C) & D) & D) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside an intersection type are not supported yet.
-//│ ║  l.+1: 	fun r3(x: ((rsc C) & D) & D) = x
-//│ ╙──      	                ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define r3⁰ as fun r3¹(x: Nothing): ? { return x }; end
-
 fun r4(x: rsc (C & D)) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define r4⁰ as fun r4¹(x: Nothing): ? { return x }; end
-
-
-// Resource modifiers on a type that erases without them are not supported yet: a type with no
-// erased counterpart (a negation, a tuple or a literal type), reached directly or through a
-// union, and `()`, which is never a resource. A union member with its own modifier is reported once.
-
-:ge
-fun nt1(x: rsc ~C) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers on this type are not supported yet.
-//│ ║  l.+1: 	fun nt1(x: rsc ~C) = x
-//│ ╙──      	               ^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define nt1⁰ as fun nt1¹(x: ?): ? { return x }; end
-
-:ge
-fun nt2(x: rsc? ~C) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers on this type are not supported yet.
-//│ ║  l.+1: 	fun nt2(x: rsc? ~C) = x
-//│ ╙──      	                ^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define nt2⁰ as fun nt2¹(x: ?): ? { return x }; end
-
-:ge
-fun nt3(x: rsc [C, D]) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers on this type are not supported yet.
-//│ ║  l.+1: 	fun nt3(x: rsc [C, D]) = x
-//│ ╙──      	               ^^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define nt3⁰ as fun nt3¹(x: ?): ? { return x }; end
-
-:ge
-fun nt4(x: rsc "a") = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers on this type are not supported yet.
-//│ ║  l.+1: 	fun nt4(x: rsc "a") = x
-//│ ╙──      	               ^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define nt4⁰ as fun nt4¹(x: ?): ? { return x }; end
-
-:ge
-fun nt5(x: rsc ()) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers on this type are not supported yet.
-//│ ║  l.+1: 	fun nt5(x: rsc ()) = x
-//│ ╙──      	               ^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define nt5⁰ as fun nt5¹(x: ()): ? { return x }; end
-
-:ge
-fun nt6(x: rsc (~C | D)) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers on this type are not supported yet.
-//│ ║  l.+1: 	fun nt6(x: rsc (~C | D)) = x
-//│ ╙──      	                ^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define nt6⁰ as fun nt6¹(x: ?): ? { return x }; end
-
-:ge
-fun nt7(x: rsc ((rsc? ~C) | D)) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers on this type are not supported yet.
-//│ ║  l.+1: 	fun nt7(x: rsc ((rsc? ~C) | D)) = x
-//│ ╙──      	                      ^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define nt7⁰ as fun nt7¹(x: ?): ? { return x }; end
-
-:ge
-type NT = rsc ~C
-//│ ╔══[COMPILATION ERROR] Resource modifiers on this type are not supported yet.
-//│ ║  l.+1: 	type NT = rsc ~C
-//│ ╙──      	              ^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ end
-
-
-// An error in a separately written signature is reported once, though both the declaration
-// and the definition use the signature.
-
-:ge
-fun sig: rsc rsc? C
-fun sig = C()
-//│ ╔══[COMPILATION ERROR] A type takes at most one resource modifier.
-//│ ║  l.+1: 	fun sig: rsc rsc? C
-//│ ╙──      	                  ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define sig⁰ as fun sig¹(): rsc C² { return (C¹() as! rsc C²) }; end
 
 
 // A resource modifier on a definition is rejected, and the definition compiles without it.
@@ -306,30 +125,6 @@ data rsc class G(x: Int)
 //│ end
 
 
-// A resource modifier on a parameter (rather than on its type) is rejected, and the
-// parameter is kept.
-
-:ge
-class Box(rsc val x: C)
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
-//│ ║  l.+1: 	class Box(rsc val x: C)
-//│ ╙──      	          ^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define Box⁰ as class Box² {
-//│   val x⁴: C²;
-//│   constructor Box¹(x: C²) { define x⁴ as val x⁵: C² = x; end }
-//│ };
-//│ end
-
-:ge
-fun fp(rsc x: C) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
-//│ ║  l.+1: 	fun fp(rsc x: C) = x
-//│ ╙──      	       ^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define fp⁰ as fun fp¹(x: C²): ? { return x }; end
-
-
 // In a contextual parameter list a bare tree is the parameter's type, so a resource
 // modifier written there belongs to the type rather than to the parameter.
 
@@ -341,65 +136,12 @@ fun fu2(using x: rsc C) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define fu2⁰ as fun fu2¹(x: rsc C²): ? { return x }; end
 
-// Naming the parameter after the modifier makes the whole tree the parameter's type,
-// which is then rejected as a malformed type rather than as a misplaced modifier.
-
-:ge
-fun fu3(using rsc x: C) = 0
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
-//│ ║  l.+1: 	fun fu3(using rsc x: C) = 0
-//│ ╙──      	              ^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define fu3⁰ as fun fu3¹(x: C²): ? { return 0 }; end
-
-// Every resource modifier written on a parameter is reported separately.
-
-:ge
-fun fm(rsc rsc? x: C) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
-//│ ║  l.+1: 	fun fm(rsc rsc? x: C) = x
-//│ ╙──      	       ^^^
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
-//│ ║  l.+1: 	fun fm(rsc rsc? x: C) = x
-//│ ╙──      	           ^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define fm⁰ as fun fm¹(x: C²): ? { return x }; end
-
-
 // A resource modifier in a contextual parameter list applies to the type it is written
 // on, even when that type is not a bare identifier.
 
 fun fc1(using rsc (C)) = 0
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define fc1⁰ as fun fc1¹(tmp: rsc C²): ? { return 0 }; end
-
-// A spread parameter is named, so a modifier written on it is the parameter's.
-
-:ge
-fun fs1(using rsc ...a) = 0
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
-//│ ║  l.+1: 	fun fs1(using rsc ...a) = 0
-//│ ╙──      	              ^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define fs1⁰ as fun fs1¹(...a: Array⁰): ? { return 0 }; end
-
-
-// A `val` parameter carries its modifier as a lifted annotation rather than a modifier
-// tree, and names the parameter, so it is rejected in a contextual parameter list too.
-
-:ge
-class K(using c: C, rsc val x: C)
-//│ ╔══[COMPILATION ERROR] Resource modifiers apply to types, not to parameters.
-//│ ║  l.+1: 	class K(using c: C, rsc val x: C)
-//│ ╙──      	                    ^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define K⁰ as class K² {
-//│   private val c⁰: C²;
-//│   val x⁶: C²;
-//│   constructor K¹(c: C², x: C²) { set K².this.c⁰ = c; define x⁶ as val x⁷: C² = x; end }
-//│ };
-//│ end
-
 
 // Resource modifiers on type-parameter declarations are not supported yet.
 
@@ -532,18 +274,6 @@ fun rscUnion[A](x: rsc (A | C)) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define rscUnion⁰ as fun rscUnion¹(x: rsc Unknown): ? { return x }; end
 
-:ge
-fun rscForall(f: [A] -> (rsc A) -> A) = f
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	fun rscForall(f: [A] -> (rsc A) -> A) = f
-//│ ╙──      	                             ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define rscForall⁰ as fun rscForall¹(f: Function⁰): ? { return f }; end
-
-
-// Resource modifiers inside a type argument are erased along with the type argument; the
-// modifier is still checked like any other.
-
 class Wrap[A](value: A)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Wrap⁰ as class Wrap² {
@@ -552,57 +282,9 @@ class Wrap[A](value: A)
 //│ };
 //│ end
 
-:ge
-fun pg1(x: Wrap[rsc Int32]) = x
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	fun pg1(x: Wrap[rsc Int32]) = x
-//│ ╙──      	                    ^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pg1⁰ as fun pg1¹(x: Wrap²): ? { return x }; end
-
-:w
-fun pg2(x: Wrap[rsc? Int32]) = x
-//│ ╔══[WARNING] Primitive type 'Int32' is never a resource, so 'rsc?' has no effect.
-//│ ║  l.+1: 	fun pg2(x: Wrap[rsc? Int32]) = x
-//│ ╙──      	                     ^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pg2⁰ as fun pg2¹(x: Wrap²): ? { return x }; end
-
-:ge
-fun pg3(x: Wrap[rsc I]) = x
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	fun pg3(x: Wrap[rsc I]) = x
-//│ ╙──      	                    ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pg3⁰ as fun pg3¹(x: Wrap²): ? { return x }; end
-
-:ge
-fun pg4(x: Wrap[rsc U]) = x
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	fun pg4(x: Wrap[rsc U]) = x
-//│ ╙──      	                    ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pg4⁰ as fun pg4¹(x: Wrap²): ? { return x }; end
-
-:ge
-fun pg5(x: Wrap[Wrap[rsc Int32]]) = x
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	fun pg5(x: Wrap[Wrap[rsc Int32]]) = x
-//│ ╙──      	                         ^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pg5⁰ as fun pg5¹(x: Wrap²): ? { return x }; end
-
 fun pg6[A](x: A) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define pg6⁰ as fun pg6¹(x: ?): ? { return x }; end
-
-:ge
-pg6[rsc Int32](1)
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	pg6[rsc Int32](1)
-//│ ╙──      	        ^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ return pg6¹(1)
 
 fun pg7(x: Wrap[rsc Int]) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -644,142 +326,10 @@ fun ta6[A](x: Wrap[rsc A]) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define ta6⁰ as fun ta6¹(x: Wrap²): ? { return x }; end
 
-// A type argument on an alias's right-hand side is checked like any other.
-:ge
-type PG1 = Wrap[rsc Int32]
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	type PG1 = Wrap[rsc Int32]
-//│ ╙──      	                    ^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ end
-
-
-// Resource modifiers inside the parameters of a function type are not supported yet, as a
-// function type erases to `Function` without its parameter types. The modifier is still
-// checked like any other.
-
-:ge
-fun pf1(g: (rsc Int32) -> Int32) = g
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	fun pf1(g: (rsc Int32) -> Int32) = g
-//│ ╙──      	                ^^^^^
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	fun pf1(g: (rsc Int32) -> Int32) = g
-//│ ╙──      	                ^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pf1⁰ as fun pf1¹(g: Function⁰): ? { return g }; end
-
-:ge
-fun pf2(g: (rsc rsc? C) -> C) = g
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	fun pf2(g: (rsc rsc? C) -> C) = g
-//│ ╙──      	                     ^
-//│ ╔══[COMPILATION ERROR] A type takes at most one resource modifier.
-//│ ║  l.+1: 	fun pf2(g: (rsc rsc? C) -> C) = g
-//│ ╙──      	                     ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pf2⁰ as fun pf2¹(g: Function⁰): ? { return g }; end
-
-:ge
-fun pf3[A](g: (rsc A) -> A) = g
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	fun pf3[A](g: (rsc A) -> A) = g
-//│ ╙──      	                   ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pf3⁰ as fun pf3¹(g: Function⁰): ? { return g }; end
-
-:ge
-fun pf4(g: (rsc C, rsc? D) -> C) = g
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	fun pf4(g: (rsc C, rsc? D) -> C) = g
-//│ ╙──      	                ^
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	fun pf4(g: (rsc C, rsc? D) -> C) = g
-//│ ╙──      	                        ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pf4⁰ as fun pf4¹(g: Function⁰): ? { return g }; end
-
-:ge
-fun pf5(g: ((rsc C) | D) -> C) = g
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	fun pf5(g: ((rsc C) | D) -> C) = g
-//│ ╙──      	                 ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pf5⁰ as fun pf5¹(g: Function⁰): ? { return g }; end
-
-:ge
-fun pf6(g: C -> (rsc C) -> C) = g
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	fun pf6(g: C -> (rsc C) -> C) = g
-//│ ╙──      	                     ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pf6⁰ as fun pf6¹(g: Function⁰): ? { return g }; end
-
-:ge
-fun pf7(x: Wrap[(rsc C) -> D]) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	fun pf7(x: Wrap[(rsc C) -> D]) = x
-//│ ╙──      	                     ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pf7⁰ as fun pf7¹(x: Wrap²): ? { return x }; end
-
-:ge
-type PF8 = (rsc C) -> C
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	type PF8 = (rsc C) -> C
-//│ ╙──      	                ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ end
-
-:ge
-declare fun pf9: (rsc C) -> C
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	declare fun pf9: (rsc C) -> C
-//│ ╙──      	                      ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ end
-
-// As above, the error in a separately written signature is reported once.
-:ge
-fun pf10: (rsc C) -> C
-fun pf10(x) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	fun pf10: (rsc C) -> C
-//│ ╙──      	               ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define pf10⁰ as fun pf10¹(x: ?): C² { return (x as! C²) }; end
-
 // A modifier on the function type itself is supported.
 fun pf11(g: rsc (C -> D)) = g
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define pf11⁰ as fun pf11¹(g: rsc Function⁰): ? { return g }; end
-
-// Every check applies inside a type argument on an alias's right-hand side, including a
-// right-hand side that is not a type.
-
-:ge
-type AD1 = Wrap[rsc rsc? C]
-//│ ╔══[COMPILATION ERROR] A type takes at most one resource modifier.
-//│ ║  l.+1: 	type AD1 = Wrap[rsc rsc? C]
-//│ ╙──      	                         ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ end
-
-:ge
-type AD2 = Wrap[(rsc C) -> D]
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	type AD2 = Wrap[(rsc C) -> D]
-//│ ╙──      	                     ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ end
-
-:ge
-type AD3 = Wrap[(rsc C) & D]
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside an intersection type are not supported yet.
-//│ ║  l.+1: 	type AD3 = Wrap[(rsc C) & D]
-//│ ╙──      	                     ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ end
 
 type AD4[A] = Wrap[rsc A]
 fun ad7(x: AD4[C]) = x
@@ -794,21 +344,13 @@ module Mo with
 //│ module Mo² {
 //│   constructor {
 //│     define Sm⁰ as class Sm² {
-//│       private val x⁸: ?;
-//│       constructor Sm¹(x: ?) { set Sm².this.x⁸ = x; end }
+//│       private val x⁴: ?;
+//│       constructor Sm¹(x: ?) { set Sm².this.x⁴ = x; end }
 //│     };
 //│     define Nn⁰ as object Nn¹;
 //│     end
 //│   }
 //│ };
-//│ end
-
-:ge
-type AD5 = Mo.{ Sm(Wrap[rsc Int32]) | Nn }
-//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
-//│ ║  l.+1: 	type AD5 = Mo.{ Sm(Wrap[rsc Int32]) | Nn }
-//│ ╙──      	                            ^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ end
 
 type AD6 = Mo.{ Sm(Wrap[rsc C]) | Nn }

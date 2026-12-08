@@ -76,14 +76,14 @@ in
   h.perform("5")
 result
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let result, h7, handleBlock$7, Handler$h$perform2, Handler$h$15, Handler$h$perform$1;
+//│ let result, h7, handleBlock$7, Handler$h$perform6, Handler$h$15, Handler$h$perform$4;
 //│ runtime.resetEffects();
-//│ Handler$h$perform$1 = function Handler$h$perform$(arg) {
+//│ Handler$h$perform$4 = function Handler$h$perform$(arg) {
 //│   return (k) => {
-//│     return Handler$h$perform2(arg, k)
+//│     return Handler$h$perform6(arg, k)
 //│   }
 //│ };
-//│ Handler$h$perform2 = function Handler$h$perform(arg, k) {
+//│ Handler$h$perform6 = function Handler$h$perform(arg, k) {
 //│   let v, pc;
 //│   if (runtime.resumePc === -1) {
 //│     pc = 0;
@@ -97,11 +97,11 @@ result
 //│       if (runtime.curEffect === null) {
 //│         pc = 1;
 //│       } else {
-//│         runtime.unwind(Handler$h$perform2, 1, "Effects.mls:68:13", null, null, 1, 2, arg, k, 0);
+//│         runtime.unwind(Handler$h$perform6, 1, "Effects.mls:68:13", null, null, 1, 2, arg, k, 0);
 //│         return runtime.Unit
 //│       }
 //│     case 1:
-//│       v = runtime.resumeValue;
+//│       v = runtime.resumeValue /* as! Unknown */;
 //│       result = result + arg;
 //│       return v;
 //│   }
@@ -119,7 +119,7 @@ result
 //│   }
 //│   perform(arg) {
 //│     let Handler$h$perform$here;
-//│     Handler$h$perform$here = Handler$h$perform$1(arg);
+//│     Handler$h$perform$here = Handler$h$perform$4(arg);
 //│     return runtime.mkEffect(this, Handler$h$perform$here)
 //│   }
 //│   toString() { return runtime.render(this); }
@@ -193,14 +193,17 @@ fun f() = case [...x, y, z] then x
 //│ do runtime⁰.resetEffects﹖();
 //│ @private
 //│ define lambda as fun lambda⁰(caseScrut) {
+//│   let lastElement1$, lastElement2$;
 //│   match caseScrut
 //│     Array(2+) =>
 //│       let inlinedVal, tmp;
 //│       set tmp = -⁰(caseScrut.length⁰, 2);
 //│       set inlinedVal = caseScrut.slice⁰(0, tmp);
-//│       do runtime⁰.Tuple⁰.get⁰(caseScrut, -2);
-//│       do runtime⁰.Tuple⁰.get⁰(caseScrut, -1);
-//│       return inlinedVal
+//│       set lastElement2$ = runtime⁰.Tuple⁰.get⁰(caseScrut, -2);
+//│       set lastElement1$ = runtime⁰.Tuple⁰.get⁰(caseScrut, -1);
+//│       do (lastElement1$ as! Unknown);
+//│       do (lastElement2$ as! Unknown);
+//│       return (inlinedVal as! Unknown)
 //│     else
 //│       throw new globalThis⁰.Error⁰("match error")
 //│   end

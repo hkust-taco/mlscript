@@ -21,7 +21,7 @@ fun main =
   let r = {x: i, y: s}
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define main⁰ as fun main¹(): () {
-//│   let i: Int⁰, f: Num⁰, s: Str⁰, b: Bool⁰, t: Array⁰, r: rsc? Unknown, x: Int⁰, y: Str⁰;
+//│   let i: Int⁰, f: Num⁰, s: Str⁰, b: Bool⁰, t: Array⁰, r: Unknown, x: Int⁰, y: Str⁰;
 //│   set i = 1;
 //│   set f = 1.5;
 //│   set s = "str";
@@ -40,8 +40,8 @@ fun main =
 :expect null
 {value: null}.value
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let value: rsc? Unknown, tmp: rsc? Unknown;
-//│ set value = null;
+//│ let value: Unknown, tmp: Unknown;
+//│ set value = (null as! Unknown);
 //│ set tmp = { "value": value };
 //│ return tmp.value⁰
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -255,7 +255,7 @@ class Cell(mut val v: Int) with
 //│     define v² as val v³: Int⁰ = v;
 //│     end
 //│   }
-//│   method put⁰ = fun put¹(x: rsc? Unknown): () {
+//│   method put⁰ = fun put¹(x: Unknown): () {
 //│     set Cell².this.v³ = (x as! Int⁰);
 //│     return ()
 //│   }
@@ -265,7 +265,7 @@ class Cell(mut val v: Int) with
 //│   method twice⁰ = fun twice¹(x: Num⁰): Int⁰ {
 //│     return (+⁰(x, x) as! Int⁰)
 //│   }
-//│   method whatever⁰ = fun whatever¹(a: rsc? Unknown): rsc? Unknown { return a }
+//│   method whatever⁰ = fun whatever¹(a: Unknown): Unknown { return a }
 //│ };
 //│ end
 
@@ -273,7 +273,7 @@ class Cell(mut val v: Int) with
 // Record the parameter and result representations of an unannotated variadic function.
 fun rest(a, ...xs) = xs
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define rest⁰ as fun rest¹(a: rsc? Unknown, ...xs: Array⁰): Array⁰ { return xs }; end
+//│ define rest⁰ as fun rest¹(a: Unknown, ...xs: Array⁰): Array⁰ { return xs }; end
 
 
 // Closure capture (`:lift`) preserves the inferred representation of the mutable local `n` in its generated
@@ -813,8 +813,8 @@ useFn(curried(1))
 //│ define curried⁰ as fun curried¹(a: Int⁰)(b: Int⁰): Int⁰ {
 //│   return +⁰(a, b)
 //│ };
-//│ define useFn⁰ as fun useFn¹(g: Function⁰): rsc? Unknown {
-//│   return g(1)
+//│ define useFn⁰ as fun useFn¹(g: Function⁰): Unknown {
+//│   return (g(1) as! Unknown)
 //│ };
 //│ set tmp = curried¹(1);
 //│ return useFn¹(tmp)
@@ -1025,7 +1025,7 @@ fun useCurried() = useInt(curried(1)(2))
 
 fun usePartial() = useFn(curried(1))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define usePartial⁰ as fun usePartial¹(): rsc? Unknown {
+//│ define usePartial⁰ as fun usePartial¹(): Unknown {
 //│   let tmp: Function⁰;
 //│   set tmp = globalThis⁰.curried²(1);
 //│   return useFn¹(tmp)
@@ -1066,7 +1066,7 @@ fun badParse() = useStr(parseIt("1", 10))
 fun getFn: (Int -> Int)
 fun useGetFn() = useFn(getFn)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define useGetFn⁰ as fun useGetFn¹(): rsc? Unknown {
+//│ define useGetFn⁰ as fun useGetFn¹(): Unknown {
 //│   let tmp: Function⁰;
 //│   set tmp = getFn⁰();
 //│   return useFn¹(tmp)
@@ -1078,7 +1078,7 @@ fun useGetFn() = useFn(getFn)
 // differently-typed slot as a checked downcast. This is what lets an interop body call a mistyped operator.
 fun viaUntyped(s, radix): Str = @untyped parseIt(s, radix)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define viaUntyped⁰ as fun viaUntyped¹(s: rsc? Unknown, radix: rsc? Unknown): Str⁰ {
+//│ define viaUntyped⁰ as fun viaUntyped¹(s: Unknown, radix: Unknown): Str⁰ {
 //│   let tmp: rsc? Unknown;
 //│   set tmp = globalThis⁰.parseIt⁰((s as! Str⁰), (radix as! Int⁰));
 //│   return (tmp as! Str⁰)
@@ -1093,7 +1093,7 @@ fun viaTyped(s, radix): Str = parseIt(s, radix)
 //│ ║  l.+1: 	fun viaTyped(s, radix): Str = parseIt(s, radix)
 //│ ╙──      	                              ^^^^^^^^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define viaTyped⁰ as fun viaTyped¹(s: rsc? Unknown, radix: rsc? Unknown): Str⁰ {
+//│ define viaTyped⁰ as fun viaTyped¹(s: Unknown, radix: Unknown): Str⁰ {
 //│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
@@ -1124,11 +1124,11 @@ declare module Ext with
 // Selecting the member yields the function value the signature describes.
 fun useExt() = useFn(Ext.member)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define useExt⁰ as fun useExt¹(): rsc? Unknown { return useFn¹(globalThis⁰.Ext⁰.member⁰) }; end
+//│ define useExt⁰ as fun useExt¹(): Unknown { return useFn¹(globalThis⁰.Ext⁰.member⁰) }; end
 
 fun usePlain() = useFn(Plain.f)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define usePlain⁰ as fun usePlain¹(): rsc? Unknown { return useFn¹(Plain².f⁷) }; end
+//│ define usePlain⁰ as fun usePlain¹(): Unknown { return useFn¹(Plain².f⁷) }; end
 
 
 // *Applying* the selected member is a call on that function value, and since `Function` does not store its
@@ -1274,15 +1274,15 @@ if asWrapper(fortyTwo) is
   [a, b] then "pair"
   else "other"
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let scrut: Wrapper⁰, a: rsc? Unknown, b: rsc? Unknown, element1$: ?, element0$: ?, tmp: Unknown;
+//│ let scrut: Wrapper⁰, a: Unknown, b: Unknown, element1$: ?, element0$: ?, tmp: Unknown;
 //│ set tmp = fortyTwo¹();
 //│ set scrut = asWrapper¹((tmp as!! Wrapper⁰));
 //│ match scrut
 //│   Array(2) =>
 //│     set element0$ = runtime⁰.Tuple⁰.get²(scrut, 0);
 //│     set element1$ = runtime⁰.Tuple⁰.get²(scrut, 1);
-//│     set b = element1$;
-//│     set a = element0$;
+//│     set b = (element1$ as!! Unknown);
+//│     set a = (element0$ as!! Unknown);
 //│     return "pair"
 //│   else
 //│     return "other"

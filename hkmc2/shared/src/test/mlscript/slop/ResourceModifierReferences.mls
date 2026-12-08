@@ -100,8 +100,7 @@ fun k(x: rsc? C) = x
 
 // * `rsc` on a reference to a `fun` with parameter lists eta-expands it into a resource function value.
 
-// FIXME: The inferred result of `useRsc` is a non-resource, as new-resolution shapes do not record resource modifiers.
-:fixme
+:ge
 fun useRsc(f: rsc (C) -> C) = f
 fun usePlain(f: (C) -> C) = f
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Function' at an unrelated type 'Function'
@@ -111,7 +110,10 @@ fun usePlain(f: (C) -> C) = f
 :sir
 rsc g
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let lambda; @private @rsc define lambda as fun lambda⁰(x) { return g⁰(x) }; return lambda⁰
+//│ let lambda;
+//│ @private @rsc
+//│ define lambda as fun lambda⁰(x) { return g⁰((x as! Unknown)) };
+//│ return lambda⁰
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -135,7 +137,10 @@ usePlain(rsc g)
 :sir
 rsc g2
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let lambda; @private @rsc define lambda as fun lambda¹(x) { return g2⁰(x) }; return lambda¹
+//│ let lambda;
+//│ @private @rsc
+//│ define lambda as fun lambda¹(x) { return g2⁰((x as! Unknown)) };
+//│ return lambda¹
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -151,8 +156,10 @@ fun p(x) = (rsc g)(x)
 //│ define p⁰ as fun p¹(x) {
 //│   let lambda;
 //│   @rsc
-//│   define lambda as fun lambda²(x1) { return g⁰(x1) };
-//│   return lambda²(x)
+//│   define lambda as fun lambda²(x1) {
+//│     return g⁰((x1 as! Unknown))
+//│   };
+//│   return (lambda²(x) as! Unknown)
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -173,8 +180,10 @@ fun pm(x) = (rsc M.m)(x)
 //│ define pm⁰ as fun pm¹(x) {
 //│   let lambda;
 //│   @rsc
-//│   define lambda as fun lambda³(x1) { return M⁰.m⁰(x1) };
-//│   return lambda³(x)
+//│   define lambda as fun lambda³(x1) {
+//│     return M⁰.m⁰((x1 as! Unknown))
+//│   };
+//│   return (lambda³(x) as! Unknown)
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -200,7 +209,7 @@ rsc e.get
 //│ let tmp, lambda;
 //│ set tmp = e⁰;
 //│ @private @rsc
-//│ define lambda as fun lambda⁴(x) { return tmp.get⁰(x) };
+//│ define lambda as fun lambda⁴(x) { return tmp.get⁰((x as! Unknown)) };
 //│ return lambda⁴
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
@@ -215,7 +224,7 @@ rsc mkE().get
 //│ let tmp, lambda;
 //│ set tmp = mkE⁰();
 //│ @private @rsc
-//│ define lambda as fun lambda⁵(x) { return tmp.get⁰(x) };
+//│ define lambda as fun lambda⁵(x) { return tmp.get⁰((x as! Unknown)) };
 //│ return lambda⁵
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
@@ -233,7 +242,10 @@ open M2.{ * }
 :sir
 useRsc(rsc m2)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let lambda; @rsc define lambda as fun lambda⁶(x) { return M2⁰.m2⁰(x) }; return useRsc⁰(lambda⁶)
+//│ let lambda;
+//│ @rsc
+//│ define lambda as fun lambda⁶(x) { return M2⁰.m2⁰((x as! Unknown)) };
+//│ return useRsc⁰(lambda⁶)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 

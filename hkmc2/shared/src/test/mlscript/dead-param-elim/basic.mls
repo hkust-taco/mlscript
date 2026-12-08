@@ -268,9 +268,9 @@ fun f() = case [...x, y, z] then x
 //│       set middleElements = runtime⁰.Tuple⁰.slice⁰(caseScrut, 0, 2);
 //│       set lastElement2$ = runtime⁰.Tuple⁰.get⁰(caseScrut, -2);
 //│       set lastElement1$ = runtime⁰.Tuple⁰.get⁰(caseScrut, -1);
-//│       set y = lastElement1$;
-//│       set z = lastElement2$;
-//│       set x = middleElements;
+//│       set y = (lastElement1$ as! Unknown);
+//│       set z = (lastElement2$ as! Unknown);
+//│       set x = (middleElements as! Unknown);
 //│       return x
 //│     else
 //│       throw new globalThis⁰.Error⁰("match error")

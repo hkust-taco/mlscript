@@ -16,20 +16,20 @@ fun negative(x) = -x
 fun add(x, y) = x + y
 [equal(1, 1), negate(false), kind(1), negative(42), add(1, 2), add("a", "b")]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Bool⁰, tmp1: Bool⁰, tmp2: Str⁰, tmp3: rsc? Unknown, tmp4: rsc? Unknown, tmp5: rsc? Unknown;
-//│ define equal⁰ as fun equal¹(x: rsc? Unknown, y: rsc? Unknown): Bool⁰ {
+//│ let tmp: Bool⁰, tmp1: Bool⁰, tmp2: Str⁰, tmp3: Unknown, tmp4: Unknown, tmp5: Unknown;
+//│ define equal⁰ as fun equal¹(x: Unknown, y: Unknown): Bool⁰ {
 //│   return ===⁰(x, y)
 //│ };
-//│ define negate⁰ as fun negate¹(x: rsc? Unknown): Bool⁰ {
+//│ define negate⁰ as fun negate¹(x: Unknown): Bool⁰ {
 //│   return !⁰(x)
 //│ };
-//│ define kind⁰ as fun kind¹(x: rsc? Unknown): Str⁰ {
+//│ define kind⁰ as fun kind¹(x: Unknown): Str⁰ {
 //│   return typeof⁰(x)
 //│ };
-//│ define negative⁰ as fun negative¹(x: rsc? Unknown): rsc? Unknown {
+//│ define negative⁰ as fun negative¹(x: Unknown): Unknown {
 //│   return -⁰(x)
 //│ };
-//│ define add⁰ as fun add¹(x: rsc? Unknown, y: rsc? Unknown): rsc? Unknown {
+//│ define add⁰ as fun add¹(x: Unknown, y: Unknown): Unknown {
 //│   return +⁰(x, y)
 //│ };
 //│ set tmp = equal¹(1, 1);

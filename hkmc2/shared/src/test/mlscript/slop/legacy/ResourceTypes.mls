@@ -25,20 +25,6 @@ fun h(x: C) = x
 //│ define h⁰ as fun h¹(x: C²): ? { return x }; end
 
 
-// Inside the parameter list the modifier marks the parameter, which is not supported yet: a
-// function type erases without its parameter types, and a separately written signature's
-// parameter types are not yet carried over to the definition's own parameters.
-
-:ge
-fun l: (rsc C) -> C
-fun l(x) = x
-//│ ╔══[COMPILATION ERROR] Resource modifiers inside the parameters of a function type are not supported yet.
-//│ ║  l.+1: 	fun l: (rsc C) -> C
-//│ ╙──      	            ^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define l⁰ as fun l¹(x: ?): C² { return (x as! C²) }; end
-
-
 // A signature that is not a function type has no parameter list to strip the modifier
 // with, so the modifier stays on the result type, even when the definition writes a
 // parameter list of its own.

@@ -19,13 +19,13 @@ pattern Zero = 0
 //│   method unapply⁰ = fun unapply¹(input) {
 //│     match input
 //│       0 =>
-//│         return new runtime⁰.MatchSuccess⁰(input, null)
+//│         return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
-//│     return new runtime⁰.MatchFailure⁰(null)
+//│     return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│   }
 //│ };
 //│ end
@@ -102,19 +102,19 @@ pattern Twice(pattern P) = [P, P]
 //│               MatchSuccess⁰ =>
 //│                 set output1 = matchSuccess_P1.output⁰;
 //│                 set bindings1 = matchSuccess_P1.bindings⁰;
-//│                 return new runtime⁰.MatchSuccess⁰(input, null)
+//│                 return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│               else
-//│                 return new runtime⁰.MatchFailure⁰(null)
+//│                 return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│             end
 //│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
+//│             return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix² = fun unapplyStringPrefix³(P, input) {
-//│     return new runtime⁰.MatchFailure⁰(null)
+//│     return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│   }
 //│   method apply⁰ = fun apply¹(P, input) {
 //│     let output, patternArgument0$, unapplyResult, output1, bindings;
@@ -124,7 +124,7 @@ pattern Twice(pattern P) = [P, P]
 //│       MatchSuccess⁰ =>
 //│         set output1 = unapplyResult.output⁰;
 //│         set bindings = unapplyResult.bindings⁰;
-//│         set output = output1;
+//│         set output = (output1 as! Unknown);
 //│         return output
 //│       else
 //│         throw new globalThis⁰.Error⁰("match error")
@@ -178,19 +178,19 @@ fun bits(xs) = xs is Twice(0 | 1)
 //│     method unapply⁵ = fun unapply⁶(input) {
 //│       match input
 //│         0 =>
-//│           return new runtime⁰.MatchSuccess⁰(input, null)
+//│           return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│         1 =>
-//│           return new runtime⁰.MatchSuccess⁰(input, null)
+//│           return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│         else
-//│           return new runtime⁰.MatchFailure⁰(null)
+//│           return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│       end
 //│     }
 //│     method unapplyStringPrefix⁴ = fun unapplyStringPrefix⁵(input) {
 //│       match input
 //│         Str⁰ =>
-//│           return new runtime⁰.MatchFailure⁰(null)
+//│           return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│         else
-//│           return new runtime⁰.MatchFailure⁰(null)
+//│           return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│       end
 //│     }
 //│   };
@@ -258,9 +258,9 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│       MatchSuccess⁰ =>
 //│         set output = unapplyResult.output⁰;
 //│         set bindings = unapplyResult.bindings⁰;
-//│         return new runtime⁰.MatchSuccess⁰(output, null)
+//│         return new runtime⁰.MatchSuccess⁰(output, (null as! Unknown))
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁶ = fun unapplyStringPrefix⁷(Q, input) {
@@ -276,12 +276,12 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│             set output = runtime⁰.Tuple⁰.get⁰(outputPair, 0);
 //│             set remaining = runtime⁰.Tuple⁰.get⁰(outputPair, 1);
 //│             set tmp = [output, remaining];
-//│             return new runtime⁰.MatchSuccess⁰(tmp, null)
+//│             return new runtime⁰.MatchSuccess⁰(tmp, (null as! Unknown))
 //│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
+//│             return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method apply² = fun apply³(Q, input) {
@@ -292,7 +292,7 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│       MatchSuccess⁰ =>
 //│         set output1 = unapplyResult.output⁰;
 //│         set bindings = unapplyResult.bindings⁰;
-//│         set output = output1;
+//│         set output = (output1 as! Unknown);
 //│         return output
 //│       else
 //│         throw new globalThis⁰.Error⁰("match error")
@@ -332,18 +332,18 @@ pattern Doubled(pattern R) = R ~ R
 //│                     set output1 = matchSuccess_R1.output⁰;
 //│                     set bindings1 = matchSuccess_R1.bindings⁰;
 //│                     set concatenatedOutput = +⁰(output, output1);
-//│                     return new runtime⁰.MatchSuccess⁰(concatenatedOutput, null)
+//│                     return new runtime⁰.MatchSuccess⁰(concatenatedOutput, (null as! Unknown))
 //│                   else
-//│                     return new runtime⁰.MatchFailure⁰(null)
+//│                     return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│                 end
 //│               else
-//│                 return new runtime⁰.MatchFailure⁰(null)
+//│                 return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│             end
 //│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
+//│             return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁹ = fun unapplyStringPrefix¹⁰(R, input) {
@@ -372,24 +372,24 @@ pattern Doubled(pattern R) = R ~ R
 //│                             set remaining1 = runtime⁰.Tuple⁰.get⁰(outputPair1, 1);
 //│                             set combinedOutput = +⁰(output, output1);
 //│                             set tmp = [combinedOutput, remaining1];
-//│                             return new runtime⁰.MatchSuccess⁰(tmp, null)
+//│                             return new runtime⁰.MatchSuccess⁰(tmp, (null as! Unknown))
 //│                           else
-//│                             return new runtime⁰.MatchFailure⁰(null)
+//│                             return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│                         end
 //│                       else
-//│                         return new runtime⁰.MatchFailure⁰(null)
+//│                         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│                     end
 //│                   else
-//│                     return new runtime⁰.MatchFailure⁰(null)
+//│                     return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│                 end
 //│               else
-//│                 return new runtime⁰.MatchFailure⁰(null)
+//│                 return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│             end
 //│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
+//│             return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method apply⁴ = fun apply⁵(R, input) {
@@ -400,7 +400,7 @@ pattern Doubled(pattern R) = R ~ R
 //│       MatchSuccess⁰ =>
 //│         set output1 = unapplyResult.output⁰;
 //│         set bindings = unapplyResult.bindings⁰;
-//│         set output = output1;
+//│         set output = (output1 as! Unknown);
 //│         return output
 //│       else
 //│         throw new globalThis⁰.Error⁰("match error")
@@ -590,17 +590,17 @@ fun copied(x, y) = if
 //│       unapply(input) {
 //│         switch (input) {
 //│           case 0:
-//│             return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│             return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null /* as! Unknown */));
 //│           case 1:
-//│             return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│             return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null /* as! Unknown */));
 //│         }
-//│         return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│         return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */))
 //│       }
 //│       unapplyStringPrefix(input) {
 //│         if (typeof input === 'string') {
-//│           return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│           return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */))
 //│         }
-//│         return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│         return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */));
 //│       }
 //│       toString() { return runtime.render(this); }
 //│       static [definitionMetadata] = ["class", "$anon"];
@@ -624,17 +624,17 @@ fun copied(x, y) = if
 //│     unapply(input) {
 //│       switch (input) {
 //│         case 0:
-//│           return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│           return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null /* as! Unknown */));
 //│         case 1:
-//│           return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│           return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null /* as! Unknown */));
 //│       }
-//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */))
 //│     }
 //│     unapplyStringPrefix(input) {
 //│       if (typeof input === 'string') {
-//│         return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│         return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */))
 //│       }
-//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */));
 //│     }
 //│     toString() { return runtime.render(this); }
 //│     static [definitionMetadata] = ["class", "$anon"];

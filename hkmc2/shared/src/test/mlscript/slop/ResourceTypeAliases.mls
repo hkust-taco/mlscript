@@ -24,8 +24,7 @@ type Z = R
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun r(x: R) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
 //│ ║  l.+1: 	fun r(x: R) = x
@@ -47,8 +46,7 @@ fun ux(x: X) = x
 //│ define ux⁰ as fun ux¹(x: rsc? Object⁰): Object⁰ { return (x as! Object⁰) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun z(x: Z) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
 //│ ║  l.+1: 	fun z(x: Z) = x
@@ -93,11 +91,10 @@ type Rsc[A] = rsc A
 
 fun t(x: T) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define t⁰ as fun t¹(x: Unknown): ? { return x }; end
+//│ define t⁰ as fun t¹(x: Unknown): Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun rs(x: Rsc[C]) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Unknown' at an unrelated type 'C'
 //│ ║  l.+1: 	fun rs(x: Rsc[C]) = x
@@ -109,13 +106,12 @@ fun rs(x: Rsc[C]) = x
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-fun o(x: O) = x
+fun o(x: O): O = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define o⁰ as fun o¹(x: rsc Unknown): rsc? Unknown { return x }; end
+//│ define o⁰ as fun o¹(x: rsc Unknown): rsc Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun rs2(x: Rsc[Int32]) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Unknown' at an unrelated type 'Int32'
 //│ ║  l.+1: 	fun rs2(x: Rsc[Int32]) = x
@@ -155,7 +151,7 @@ type U3 = T3
 
 fun t3(x: U3) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define t3⁰ as fun t3¹(x: Unknown): ? { return x }; end
+//│ define t3⁰ as fun t3¹(x: Unknown): Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // Without modifiers, erasure is unchanged.
@@ -178,7 +174,7 @@ type T2 = T2 | C
 
 fun t2(x: T2) = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define t2⁰ as fun t2¹(x: Unknown): ? { return x }; end
+//│ define t2⁰ as fun t2¹(x: Unknown): Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // A function type erases to `Function` on the right-hand side, as it does when written
@@ -195,8 +191,7 @@ fun fpInline(g: C -> C) = g
 //│ define fpInline⁰ as fun fpInline¹(g: Function⁰): Function⁰ { return g }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 type FnR = rsc (C -> C)
 fun ff(g: FnR) = g
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Function' at an unrelated type 'Function'
@@ -209,8 +204,7 @@ fun ff(g: FnR) = g
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun ffInline(g: rsc (C -> C)) = g
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Function' at an unrelated type 'Function'
 //│ ║  l.+1: 	fun ffInline(g: rsc (C -> C)) = g
@@ -222,8 +216,7 @@ fun ffInline(g: rsc (C -> C)) = g
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 type FnG = [A] -> (A) -> A
 fun fg(g: rsc FnG) = g
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Function' at an unrelated type 'Function'
@@ -248,8 +241,7 @@ fun fh(g: FnU) = g
 // resource, while `rsc?` leaves a member's own modifier in place, warning when every member is
 // a resource. The members are still erased to their LUB.
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun e9(x: rsc M) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
 //│ ║  l.+1: 	fun e9(x: rsc M) = x
@@ -261,8 +253,7 @@ fun e9(x: rsc M) = x
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun e14(x: rsc X) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Object' at an unrelated type 'Object'
 //│ ║  l.+1: 	fun e14(x: rsc X) = x
@@ -279,8 +270,7 @@ fun e2(x: rsc? X) = x
 //│ define e2⁰ as fun e2¹(x: rsc? Object⁰): Object⁰ { return (x as! Object⁰) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 :w
 fun e5(x: rsc? R) = x
 //│ ╔══[WARNING] Every member of this type is a resource, so 'rsc?' has no effect.
@@ -306,8 +296,7 @@ type MR = rsc? R
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun e10(x: RM) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
 //│ ║  l.+1: 	fun e10(x: RM) = x
@@ -319,8 +308,7 @@ fun e10(x: RM) = x
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun e11(x: MR) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
 //│ ║  l.+1: 	fun e11(x: MR) = x
@@ -337,8 +325,7 @@ type P = C | D
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun e7(x: rsc P) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Object' at an unrelated type 'Object'
 //│ ║  l.+1: 	fun e7(x: rsc P) = x
@@ -353,8 +340,7 @@ fun e7(x: rsc P) = x
 // The rule leaves these unchanged: the same modifier on both sides, whether written directly
 // or through a chain of aliases, and members that cannot be resolved.
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun e1(x: rsc R) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
 //│ ║  l.+1: 	fun e1(x: rsc R) = x
@@ -366,8 +352,7 @@ fun e1(x: rsc R) = x
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun e6(x: rsc Z) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
 //│ ║  l.+1: 	fun e6(x: rsc Z) = x
@@ -379,8 +364,7 @@ fun e6(x: rsc Z) = x
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 fun e3(x: rsc Rsc[C]) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Unknown' at an unrelated type 'C'
 //│ ║  l.+1: 	fun e3(x: rsc Rsc[C]) = x
@@ -392,9 +376,9 @@ fun e3(x: rsc Rsc[C]) = x
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-fun e4(x: rsc T) = x
+fun e4(x: rsc T): rsc T = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define e4⁰ as fun e4¹(x: rsc Unknown): ? { return x }; end
+//│ define e4⁰ as fun e4¹(x: rsc Unknown): rsc Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
@@ -442,8 +426,7 @@ type P4 = (rsc C) & D
 // A modifier on an alias reference on the right-hand side combines the same way, including
 // on a recursive occurrence of an alias that writes its own modifier.
 
-// FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.
-:todo
+:ge
 type P5 = rsc R
 fun e15(x: P5) = x
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
@@ -470,12 +453,12 @@ fun e16(x: P6) = x
 //│ ║  l.+1: 	type P6 = rsc P6 | C
 //│ ╙──      	     ^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define e16⁰ as fun e16¹(x: Unknown): ? { return x }; end
+//│ define e16⁰ as fun e16¹(x: Unknown): Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-fun e18(x: rsc P6) = x
+fun e18(x: rsc P6): rsc P6 = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define e18⁰ as fun e18¹(x: rsc Unknown): ? { return x }; end
+//│ define e18⁰ as fun e18¹(x: rsc Unknown): rsc Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // New resolution rejects unguarded recursive type aliases.
@@ -502,7 +485,7 @@ fun e17(x: P7) = x
 //│ ║  l.+2: 	type P8 = rsc P7 | D
 //│ ╙──      	     ^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define e17⁰ as fun e17¹(x: Unknown): ? { return x }; end
+//│ define e17⁰ as fun e17¹(x: Unknown): Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
