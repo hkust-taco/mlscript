@@ -413,7 +413,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       case _ => ()
 
     if config.language.useNewResolution then
-      val checker = new ResourceModifierChecker(_.resolvedSym)
+      val checker = ResourceModifierChecker.resolved
       val checkedTypes = mutable.Set.empty[Identity[Term]]
       def checkType(term: Term): Unit = if checkedTypes.add(Identity(term)) then
         checker.checkNode(term)

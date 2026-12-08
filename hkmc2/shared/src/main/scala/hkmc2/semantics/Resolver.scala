@@ -1047,7 +1047,7 @@ class Resolver(tl: TraceLogger)
           else NonModule(S(msg"Non-module parameter must have a non-module type.")),
       )
   
-  private lazy val resourceModifiers = new ResourceModifierChecker(_.symbol)
+  private lazy val resourceModifiers = ResourceModifierChecker.legacy
   
   /**
    * Traverse through a term that is expected to be a type. In this

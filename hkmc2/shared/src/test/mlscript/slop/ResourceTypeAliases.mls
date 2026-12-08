@@ -668,11 +668,59 @@ takeC(M.R)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// FIXME: A reference to an alias of () must reject the same resource modifier as () itself.
-:breakme
+// A resource modifier on a unit alias is rejected at the use of the alias.
 :ge
 type UnitAlias = ()
 fun resourceUnit(x: rsc UnitAlias) = x
+//│ ╔══[COMPILATION ERROR] Resource modifiers on this type are not supported yet.
+//│ ║  l.+2: 	fun resourceUnit(x: rsc UnitAlias) = x
+//│ ╙──      	                        ^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define resourceUnit⁰ as fun resourceUnit¹(x: ()): () { return x }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The alias graph has over a million paths to the same primitive. Report it once at the use.
+:ge
+type Shared0 = Int32
+type Shared1 = Shared0 | Shared0
+type Shared2 = Shared1 | Shared1
+type Shared3 = Shared2 | Shared2
+type Shared4 = Shared3 | Shared3
+type Shared5 = Shared4 | Shared4
+type Shared6 = Shared5 | Shared5
+type Shared7 = Shared6 | Shared6
+type Shared8 = Shared7 | Shared7
+type Shared9 = Shared8 | Shared8
+type Shared10 = Shared9 | Shared9
+type Shared11 = Shared10 | Shared10
+type Shared12 = Shared11 | Shared11
+type Shared13 = Shared12 | Shared12
+type Shared14 = Shared13 | Shared13
+type Shared15 = Shared14 | Shared14
+type Shared16 = Shared15 | Shared15
+type Shared17 = Shared16 | Shared16
+type Shared18 = Shared17 | Shared17
+type Shared19 = Shared18 | Shared18
+type Shared20 = Shared19 | Shared19
+type Shared21 = Shared20 | Shared20
+type SharedResource = rsc Shared21
+//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
+//│ ║  l.+23: 	type SharedResource = rsc Shared21
+//│ ╙──       	                          ^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A structural record erases to Unknown and keeps the resource modifier in either spelling.
+type Fields = {x: Int, y: Int}
+fun definite(a: rsc {x: Int, y: Int}, b: rsc Fields): Int = 0
+fun maybe(a: rsc? {x: Int, y: Int}, b: rsc? Fields): Int = 0
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define definite⁰ as fun definite¹(a: rsc Unknown, b: rsc Unknown): Int⁰ {
+//│   return 0
+//│ };
+//│ define maybe⁰ as fun maybe¹(a: rsc? Unknown, b: rsc? Unknown): Int⁰ { return 0 };
+//│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

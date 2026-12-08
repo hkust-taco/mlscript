@@ -92,8 +92,8 @@ class ParseRules(using State):
     Kw(kw, N)(ParseRule(s"prefix keyword '${kw.name}'")(body*))((k, r) => Tree.PrefixApp(k, r))
   
   def modified(kw: Keyword.Modifier): Alt[Tree] = modified(kw, standaloneExpr)
-  def modified(kw: Keyword.Modifier, body: Alt[Tree]) =
-    Kw(kw, N)(ParseRule(s"modifier keyword '${kw.name}'")(body)):
+  def modified(kw: Keyword.Modifier, body: Alt[Tree]*) =
+    Kw(kw, N)(ParseRule(s"modifier keyword '${kw.name}'")(body*)):
       case (k: Keywrd[Keyword.Modifier], r) => Tree.Modified(k, r)
   
   def exprOrBlk[Rest, Res](body: ParseRule[Rest])(k: (Tree, Rest) => Res): List[Alt[Res]] =
@@ -443,8 +443,9 @@ class ParseRules(using State):
     modified(`private`),
     modified(`out`),
     modified(`staged`),
-    modified(`rsc`),
-    modified(`rsc?`),
+    // A modifier on a record type applies to the entire braced record.
+    modified(`rsc`, standaloneExprOrBlk*),
+    modified(`rsc?`, standaloneExprOrBlk*),
     singleKw(`true`)(BoolLit(true)),
     singleKw(`false`)(BoolLit(false)),
     singleKw(`dyn`)(Keywrd(`dyn`)),

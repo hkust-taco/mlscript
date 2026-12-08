@@ -493,7 +493,7 @@ These are the only expressions a modifier applies to: written on any other one, 
 This includes a call that is not known to leave some of its callee's parameter lists unapplied (such as `add(1)(2)`,
 or `f(1)` where `f` is a parameter), an instantiation (whose modifier goes inside the `new`, see *Instantiation*) and
 a reference or selection (such as `M.add` or `obj.method`) that does not resolve to a non-`declare` `fun` with
-parameter lists.
+parameter lists. Staged modules and function-to-class conversion currently reject resource partial applications.
 
 Note that marking lambdas, calls or references as `rsc?` is a compilation error -
 lambdas, partially applied calls and references to `fun`s with parameter lists create function values and therefore
@@ -2087,6 +2087,10 @@ literal type and `()`, whether written on them directly or on a union reaching t
 fun f(x: rsc [Foo, Bar]): Int = 0   // error: not supported yet
 fun g(x: rsc (~Foo | Bar)): Int = 0 // error: not supported yet
 ```
+
+With new resolution, a structural record retains its resource modifier in its erased representation.
+For example, given `type Fields = {x: Int}`, both `rsc Fields` and `rsc {x: Int}` erase to `rsc Unknown`.
+The same applies to `rsc?`.
 
 A modifier is also rejected inside an intersection or inside the parameters of a function type, and on a parameter
 or a definition:

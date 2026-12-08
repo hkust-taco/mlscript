@@ -1055,10 +1055,13 @@ fun ad8(x: AD6) = x
 //│ define ad8⁰ as fun ad8¹(x: Unknown): rsc? Unknown { return x }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// FIXME: An intersection of Int32 with itself has the same primitive representation as Int32.
-:breakme
+// Both members of the intersection have the same primitive representation.
 :ge
 fun primitiveIntersection(x: rsc (Int32 & Int32)): Int32 = x
+//│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
+//│ ║  l.+1: 	fun primitiveIntersection(x: rsc (Int32 & Int32)): Int32 = x
+//│ ╙──      	                                  ^^^^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define primitiveIntersection⁰ as fun primitiveIntersection¹(x: Int32): Int32 { return x }; end
+//│ throw "This code cannot be run as its compilation yielded an error."
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

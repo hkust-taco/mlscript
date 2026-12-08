@@ -321,13 +321,13 @@ object ErasedType:
     * The modifier is dropped when `target` has no erased counterpart (e.g. a negation type), or when `target` erases to
     * a type that is never a resource (`()`).
     */
-  def keepsRsc(target: Term, rsc: Opt[Bool], symbolOf: Term => Opt[Symbol]): Bool =
+  def keepsRsc(target: Term, rsc: Opt[Bool]): Bool =
     def keeps(tpe: ErasedValueType): Bool = tpe match
       case h: HasRsc => h.rsc === rsc
       // * An intersection erases each member under the modifier around it.
       case Intersection(members) => members.forall(keeps)
       case _ => false
-    eraseSign(target, rsc, symbolOf).exists(keeps)
+    eraseSign(target, rsc, _.symbol).exists(keeps)
 
   /** Erases `sign` under the resource-ness gathered from the modifiers wrapping it so far. */
   private def eraseSign(sign: Term, rsc: Opt[Bool], symbolOf: Term => Opt[Symbol]): Opt[ErasedValueType] = sign match
@@ -689,9 +689,6 @@ object CanonicalErasedValueType:
     * with the ones written inside it as described in [[combineRsc]].
     */
   def resolveTpeSymAlias(tpeSym: TypeSymbol)(using Ctx): Ls[AliasMember] =
-    resolveTpeSymAlias(tpeSym, _.symbol)
-
-  def resolveTpeSymAlias(tpeSym: TypeSymbol, symbolOf: Term => Opt[Symbol])(using Ctx): Ls[AliasMember] =
     def resolveSym(cur: TypeSymbol, seen: Set[TypeAliasSymbol]): Ls[AliasMember] = cur match
       case als: TypeAliasSymbol => als.defn.flatMap(_.rhs) match
         case S(rhs) if !seen(als) => alternatives(rhs, seen + als, N)
@@ -710,7 +707,7 @@ object CanonicalErasedValueType:
       case Term.Capture(base, _) => alternatives(base, seen, ownRsc)
       case Term.FunTy(_, _, _) => AliasMember(S(ctx.builtins.Function), ownRsc) :: Nil
       case _ =>
-        symbolOf(tpe).flatMap(_.asTpe).fold(AliasMember(N, N) :: Nil)(resolveSym(_, seen))
+        tpe.symbol.flatMap(_.asTpe).fold(AliasMember(N, N) :: Nil)(resolveSym(_, seen))
           .map(m => m.copy(ownRsc = ownRsc.map(combineRsc(_, m.ownRsc)).orElse(m.ownRsc)))
     resolveSym(tpeSym, Set.empty)
 
@@ -722,7 +719,7 @@ object CanonicalErasedValueType:
     * resource where `type List = Cons | Nil`. Any other resource-ness leaves the member's own modifier in place:
     * `rsc? U` where `type U = rsc A | B` is `rsc A | rsc? B`, which erases to `rsc? lub(A, B)`.
     */
-  private[codegen] def combineRsc(outer: Opt[Bool], own: Opt[Opt[Bool]]): Opt[Bool] =
+  private[hkmc2] def combineRsc(outer: Opt[Bool], own: Opt[Opt[Bool]]): Opt[Bool] =
     if outer === S(true) then outer else own.getOrElse(outer)
 
 end CanonicalErasedValueType
