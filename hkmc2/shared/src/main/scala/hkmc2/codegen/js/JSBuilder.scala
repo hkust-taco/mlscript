@@ -724,36 +724,33 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
             val openObject = (kind is syntax.Obj) && clsDef.annotations.exists:
               case Annot.Modifier(syntax.Keyword.`open`) => true
               case _ => false
-            // The static block publishes the singleton before its fields run, so initializers
-            // can refer to it by name. Only that construction supplies the callback. A fresh
-            // instance or a subclass runs the same field initializers with its own receiver.
-            val publish = Option.when(openObject):
-              scope.allocateName(TempSymbol(N, initErasedType = N, "publish"))
-            
-            val (singletonInit, singletonFreeze) = publish match
-              case S(init) => (doc" # $init?.(this);", doc"")
-              case N if isSingleton => (doc" # $binding = this;", doc" # $freeze(this);")
-              case N => (doc"", doc"")
-            
-            val ctorCode = scope.nest.givenIn:
+            val className = scope.lookup_!(isym, isym.toLoc)
+            val ctorBod = scope.nest.givenIn:
               val preCtorCode = nonNestedScoped(preCtor)(bd => block(bd, true))
               val defaultSuperCall = if par.isDefined && preCtor.isEmpty then doc" # super();" else doc""
-              doc"${normalizeOptionalParams(backendParamList)}$defaultSuperCall$preCtorCode$singletonInit${nonNestedScoped(ctor)(bd => block(bd, endSemi = true))}${
-                  kind match
-                  case syntax.Obj if !openObject =>
-                    doc" # ${defineProperty(doc"this", "class", doc"${scope.lookup_!(isym, isym.toLoc)}")};"
-                  case _ => ""
-                }$singletonFreeze"
-            
-            val ctorBod = {{
-                doc" # static " :: braced:
-                  val v = result(isym.asThis)
-                  if openObject then scope.nest.givenIn:
-                    val obj = scope.allocateName(TempSymbol(N, initErasedType = N, "instance"))
-                    val init = braced(doc" # $binding = $obj; # ${defineProperty(doc"$obj", "class", v)};")
-                    doc" # $freeze(new $v($obj => $init));"
-                  else if isSingleton
-                  then doc" # new $v"
+              val beforeFields = doc"${normalizeOptionalParams(backendParamList)}$defaultSuperCall$preCtorCode"
+              val fields = nonNestedScoped(ctor)(bd => block(bd, endSemi = true))
+              def constructor(code: Document): Document =
+                if code.isEmpty then doc""
+                else doc" # constructor(${ctorParams.mkDocument(", ")}) " :: braced(code)
+              val v = result(isym.asThis)
+              if openObject then
+                // The static block makes the first instance. Consume its flag before super() can
+                // re-enter the constructor, and defer only that instance's fields until it is bound.
+                val pending = isym.privatesScope.allocateOrGetName(isym, "pending$")
+                val init = isym.privatesScope.allocateOrGetName(sym, "init$")
+                val singleton = scope.allocateName(TempSymbol(N, initErasedType = N, "singleton"))
+                val obj = scope.allocateName(TempSymbol(N, initErasedType = N, "instance"))
+                val staticInit = braced:
+                  doc" # const $obj = new $v(); # $binding = $obj; # ${defineProperty(doc"$obj", "class", v)};" ::
+                    doc" # $obj.#$init(); # $freeze($obj);"
+                val construct = constructor:
+                  doc" # const $singleton = $className.#$pending; # if ($singleton) $className.#$pending = false;" ::
+                    doc"$beforeFields # if (!$singleton) this.#$init();"
+                doc" # static #$pending = true; # static $staticInit$construct # #$init() ${braced(fields)}"
+              else
+                val staticInit = braced:
+                  if isSingleton then doc" # new $v"
                   else
                     ownr match
                     case S(owner) =>
@@ -761,12 +758,12 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
                       doc" # ${result(target)} = $v"
                     case N =>
                       doc" # ${result(sym.asMemberRef(isym))} = $v"
-              }} :: (
-                if ctorCode.isEmpty then doc""
-                else doc" # constructor(${(publish.iterator ++ ctorParams).mkDocument(", ")}) " :: braced(ctorCode)
-              )
+                val bind = if isSingleton then doc" # $binding = this;" else doc""
+                val cls = if kind is syntax.Obj then doc" # ${defineProperty(doc"this", "class", doc"$className")};" else doc""
+                val finish = if isSingleton then doc" # $freeze(this);" else doc""
+                doc" # static $staticInit" :: constructor(doc"$beforeFields$bind$fields$cls$finish")
             
-            val clsJS = doc"class ${scope.lookup_!(isym, isym.toLoc)}${
+            val clsJS = doc"class $className${
                 par.map(p => doc" extends ${
                   result(p)
                 }").getOrElse("")

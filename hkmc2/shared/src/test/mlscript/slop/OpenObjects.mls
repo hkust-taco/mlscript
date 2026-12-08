@@ -120,6 +120,33 @@ open object Observed extends Observer with
 if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│ = 1
 
+// Extra arguments from a dynamic spread must not participate in singleton initialization.
+:expect [0, false, false, true]
+open object Spread with
+  val original = Spread
+fun spreadCopy(args: Array[Any]) = new Spread(...args)
+let calls = 0
+fun unexpected(x) = set calls += 1
+let other = spreadCopy([unexpected])
+[calls, other === Spread, spreadCopy([1]) === Spread, other.original === Spread]
+//│ = [0, false, false, true]
+//│ calls = 0
+//│ other = Spread { original: Spread { original: ref'1 } as ref'1 }
+
+// The parent re-enters the same constructor before the singleton has a binding.
+:expect [1, 2, true, false]
+let entries = 0
+class Reentrant with
+  val entry =
+    set entries += 1
+    entries
+  val nested = if entry == 1 then new! this!constructor() else this
+open object Recursive extends Reentrant with
+  val original = this === Recursive
+[Recursive.entry, Recursive.nested!entry, Recursive.original, Recursive.nested!original]
+//│ = [1, 2, true, false]
+//│ entries = 2
+
 open object First with
   open fun rank: Int = 1
 open object Second extends First with

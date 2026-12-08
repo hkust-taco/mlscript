@@ -3354,10 +3354,10 @@ class NewResolver:
         if mismatch then
           // The arguments of a function application go to the declared parameters of the callee, so the
           // application remains meaningful code: it runs as in JavaScript, or fails a runtime arity check.
-          // The arguments of a `new` expression go to the constructor of a class, which can take other
-          // parameters besides the declared ones: the constructor of an open object's class starts with a
-          // hidden one, which a surplus argument would occupy (see JSBuilder). Lowering thus replaces an
-          // erroneous `new` expression with a runtime error.
+          // A constructor arity error invalidates the entire `new` expression. Lowering replaces it
+          // with a runtime error before the constructor can run with the wrong arguments.
+          // This only catches statically known mismatches. A spread of unknown length can supply
+          // extra arguments, so constructors cannot reserve argument positions for internal use.
           src match
             case nw: Term.New => rctx.markError(nw)
             case _ => ()
