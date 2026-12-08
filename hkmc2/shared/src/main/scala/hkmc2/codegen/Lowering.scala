@@ -559,7 +559,11 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         case cls :: Nil =>
           cls.defn match
           case S(obj: ModuleOrObjectDef) if obj.kind is syntax.Obj =>
-            subTerm(resl)(p => k(ObjectClass(p), classParamLists(obj)))
+            val isClass = resl match
+              // `Obj.class` already evaluates to the class, which a reference to `Obj` stores in a property.
+              case sel: NewSel => sel.isClassValue
+              case _ => false
+            subTerm(resl)(p => k(if isClass then p else ObjectClass(p), classParamLists(obj)))
           case S(clsDef: ClassLikeDef) =>
             subTerm(resl)(p => k(p, classParamLists(clsDef)))
           case _ => classValue

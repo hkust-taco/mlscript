@@ -614,6 +614,14 @@ type ClassValueTarget = BaseTypeSymbol | ClassCtorSymbol
 
 final class ClassValueShape(val target: ClassValueTarget, val parent: Opt[TermShape])
     extends DefnShape(ClassValueShape.definitionOf(target), parent):
+  /** Whether this is the class of an object. The definition of an object otherwise denotes the object,
+    * which is an instance of this class and holds the object's members. This value is neither. */
+  def ofObject: Bool = defn.isInstanceOf[ModuleOrObjectDef]
+  override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
+    !ofObject && super.isInstanceOfClass(cls)
+  override protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
+    if ofObject then MemberLookup.Missing else super.getMemberImpl(name)
+  override def describe: Str = if ofObject then s"class of object '${defn.bsym.nme}'" else super.describe
   override def toString: Str = s"ClassValueShape($target, $parent)"
 
 object ClassValueShape:

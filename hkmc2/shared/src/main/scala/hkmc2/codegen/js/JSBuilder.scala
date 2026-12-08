@@ -48,7 +48,8 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
   
   val freeze = if !config.noFreeze then "globalThis.Object.freeze" else ""
   lazy val freezeDefns = if freezeDefinitions && !config.noFreeze then "globalThis.Object.freeze" else ""
-  private val extendedObjects = collection.mutable.Set.empty[InnerSymbol]
+  /** The objects whose class the program reads, which it can then extend or instantiate. */
+  private val objectsWithClassUses = collection.mutable.Set.empty[InnerSymbol]
   private val privateAccessorSymbols = LinkedHashMap.empty[DefinitionSymbol[?], semantics.TempSymbol]
   
   // TODO use this to avoid parens when we generate recomposed expressions later
@@ -127,7 +128,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
       scope.allocateOrGetName(sym)
 
   private def collectClassUses(p: Program)(using State, Raise): Unit =
-    extendedObjects.clear()
+    objectsWithClassUses.clear()
     privateAccessorSymbols.clear()
     var inScopeClasses: Set[InnerSymbol] = Set.empty
     def withClass(cls: InnerSymbol)(body: => Unit): Unit =
@@ -146,6 +147,9 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
       applyBlock(p.main)
       override def applyPath(p: Path): Unit = p match
         case sel @ Select(qual, _) =>
+          p match
+            case ObjectClass(obj) => obj.targetSymbol.flatMap(_.asObj).foreach(objectsWithClassUses += _)
+            case _ => ()
           applyPath(qual)
           note(sel.symbol)
         case _ => super.applyPath(p)
@@ -157,7 +161,6 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
           applyBlock(rest)
         case _ => super.applyBlock(b)
       override def applyClsLikeDefn(cls: ClsLikeDefn): Unit =
-        cls.parentPath.flatMap(_.classSymbol).flatMap(_.asObj).foreach(extendedObjects += _)
         cls.methodKeys.valuesIterator.foreach(applyPath)
         cls.companion.foreach(_.methodKeys.valuesIterator.foreach(applyPath))
         withClass(cls.isym):
@@ -733,9 +736,13 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
             val privs = mkPrivs(pubFlds, privFlds, mtds, preCtor ~ ctor, mtdPrefix, isym)
             
             val isSingleton = clsDef.isSingleton
-            // Sealed objects only need a reusable constructor if this unit inherits from them.
+            // The constructor of an object runs again for the instances of its subclasses and for those
+            // that `new` creates from its class. A sealed object has such instances only if its program
+            // reads its class: its subclasses are in that program, and `new` requires an open object.
+            // FIXME: `new!` checks nothing. Given the class of a sealed object that another program read,
+            // it runs the constructor without the guard, which binds the object's name to the new instance.
             val reusable = (kind is syntax.Obj) &&
-              (extendedObjects.contains(isym) || Inheritance.hasModifier(clsDef.annotations, syntax.Keyword.`open`))
+              (objectsWithClassUses.contains(isym) || Inheritance.hasModifier(clsDef.annotations, syntax.Keyword.`open`))
             val className = scope.lookup_!(isym, isym.toLoc)
             val ctorBod = scope.nest.givenIn:
               val preCtorCode = nonNestedScoped(preCtor)(bd => block(bd, true))
