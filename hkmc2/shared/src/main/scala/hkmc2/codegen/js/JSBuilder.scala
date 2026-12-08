@@ -412,7 +412,9 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
     // * JS represents the `Int64` values as `BigInt`s, and the values of the other fixed-size number types as numbers.
     case MachineNumValueRead(tpe, qual) => tpe match
       case syntax.MachineNumType.Int64 => doc"globalThis.Number(${result(qual)})"
-      case _ => result(qual)
+      // Erasing `.value` can expose a literal as the receiver of another selection.
+      // `1.toString()` is invalid JS and `-1.5.toString()` negates the result of the call.
+      case _ => resultQual(qual)
     case s @ Select(qual, id) => 
       val checkCurrentSelection = checkSelections && s.sanitize
       val dotClass = s.symbol match

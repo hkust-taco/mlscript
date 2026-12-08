@@ -391,6 +391,12 @@ let five = 5
 //│ five = 5
 
 
+// Removing the conversion must preserve the receiver of a chained selection, including its sign.
+:expect [true, true]
+[Int32(1).value.toString() === "1", Float32(-3.5).value.toString() === "-3.5"]
+//│ = [true, true]
+
+
 // The values of the unboxed types are only held by slots of their own type,
 // so pattern matching decides statically whether such a value, or a pattern of such a type, matches.
 
