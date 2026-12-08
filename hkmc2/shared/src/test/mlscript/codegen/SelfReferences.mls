@@ -61,7 +61,7 @@ object Foo with
 //│ let Foo11;
 //│ (class Foo10 {
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     Foo11 = this;
@@ -69,7 +69,6 @@ object Foo with
 //│       value: Foo10
 //│     });
 //│     this.self = Foo11;
-//│     globalThis.Object.freeze(this);
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "Foo"];

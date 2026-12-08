@@ -131,7 +131,7 @@ object PlainObject with
 //│ let PlainObject1;
 //│ globalThis.Object.freeze(class PlainObject {
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     PlainObject1 = this;
@@ -139,7 +139,6 @@ object PlainObject with
 //│       value: PlainObject
 //│     });
 //│     this.value = 1;
-//│     globalThis.Object.freeze(this);
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "PlainObject"];

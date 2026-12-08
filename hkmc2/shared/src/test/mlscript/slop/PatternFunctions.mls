@@ -88,12 +88,11 @@ pattern Small = 0 | 1
 //│ let Small1;
 //│ (class Small extends runtime.Pattern {
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     super();
 //│     Small1 = this;
-//│     globalThis.Object.freeze(this);
 //│   }
 //│   unapply(input) {
 //│     switch (input) {

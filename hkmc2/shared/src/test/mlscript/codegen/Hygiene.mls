@@ -15,7 +15,7 @@ object Test with
 //│ let Test1;
 //│ (class Test {
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     Test1 = this;
@@ -23,7 +23,6 @@ object Test with
 //│       value: Test
 //│     });
 //│     this.x = 12;
-//│     globalThis.Object.freeze(this);
 //│   }
 //│   foo() {
 //│     Predef.print(Test1);

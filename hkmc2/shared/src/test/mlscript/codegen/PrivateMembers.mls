@@ -169,7 +169,7 @@ object Example {
 //│ let Example1;
 //│ (class Example {
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     Example1 = this;
@@ -177,7 +177,6 @@ object Example {
 //│       value: Example
 //│     });
 //│     this.#x = 1;
-//│     globalThis.Object.freeze(this);
 //│   }
 //│   #x;
 //│   get test() {

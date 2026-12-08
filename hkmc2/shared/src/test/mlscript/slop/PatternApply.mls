@@ -22,12 +22,11 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│ let Positive1;
 //│ (class Positive extends runtime.Pattern {
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     super();
 //│     Positive1 = this;
-//│     globalThis.Object.freeze(this);
 //│   }
 //│   unapply(input) {
 //│     let x, guardResult;

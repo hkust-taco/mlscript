@@ -139,11 +139,11 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│ (class Observed extends Observer1 {
 //│   static #pending$Observed = true;
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     const singleton = Observed.#pending$Observed;
-//│     if (singleton) Observed.#pending$Observed = false;
+//│     Observed.#pending$Observed = false;
 //│     super();
 //│     if (singleton) {
 //│       Observed1 = this;
@@ -154,9 +154,6 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│     let tmp18;
 //│     tmp18 = this.bound();
 //│     this.seenByChild = tmp18;
-//│     if (singleton) {
-//│       globalThis.Object.freeze(this);
-//│     }
 //│   }
 //│   bound() {
 //│     return this === Observed1

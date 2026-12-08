@@ -12,19 +12,16 @@ object Bar extends Foo
 //│ (class Foo {
 //│   static #pending$Foo = true;
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     const singleton = Foo.#pending$Foo;
-//│     if (singleton) Foo.#pending$Foo = false;
+//│     Foo.#pending$Foo = false;
 //│     if (singleton) {
 //│       Foo1 = this;
 //│       Object.defineProperty(this, "class", {
 //│         value: Foo
 //│       });
-//│     }
-//│     if (singleton) {
-//│       globalThis.Object.freeze(this);
 //│     }
 //│   }
 //│   toString() { return runtime.render(this); }
@@ -32,7 +29,7 @@ object Bar extends Foo
 //│ });
 //│ (class Bar extends Foo1.class {
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     super();
@@ -40,7 +37,6 @@ object Bar extends Foo
 //│     Object.defineProperty(this, "class", {
 //│       value: Bar
 //│     });
-//│     globalThis.Object.freeze(this);
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "Bar"];
@@ -195,11 +191,11 @@ let SharedClass = Shared.class
 //│ (class Sealed {
 //│   static #pending$Sealed = true;
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     const singleton = Sealed.#pending$Sealed;
-//│     if (singleton) Sealed.#pending$Sealed = false;
+//│     Sealed.#pending$Sealed = false;
 //│     if (singleton) {
 //│       Sealed1 = this;
 //│       Object.defineProperty(this, "class", {
@@ -207,9 +203,6 @@ let SharedClass = Shared.class
 //│       });
 //│     }
 //│     this.x = 1;
-//│     if (singleton) {
-//│       globalThis.Object.freeze(this);
-//│     }
 //│   }
 //│   get() {
 //│     return this.x
@@ -220,11 +213,11 @@ let SharedClass = Shared.class
 //│ (class Shared {
 //│   static #pending$Shared = true;
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     const singleton = Shared.#pending$Shared;
-//│     if (singleton) Shared.#pending$Shared = false;
+//│     Shared.#pending$Shared = false;
 //│     if (singleton) {
 //│       Shared1 = this;
 //│       Object.defineProperty(this, "class", {
@@ -232,9 +225,6 @@ let SharedClass = Shared.class
 //│       });
 //│     }
 //│     this.x = 2;
-//│     if (singleton) {
-//│       globalThis.Object.freeze(this);
-//│     }
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "Shared"];
