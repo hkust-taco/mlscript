@@ -36,7 +36,7 @@ object ScopeData:
       case f: FunDefn => applyFunDefn(f)
       case c: ClsLikeDefn =>
         if !ignoredClasses.contains(c.isym) then
-          objs ::= ScopedObject.Class(c, c.k === syntax.Obj)
+          objs ::= ScopedObject.Class(c, c.isSingleton)
           c.ctorSym match
             case Some(value) => objs ::= ScopedObject.ClassCtor(c)
             case None => ()
@@ -163,6 +163,8 @@ object ScopeData:
     
     // The top-level scope.
     case class Top(b: Block) extends ScopedObject[Block] // b may be a scoped block, in which case, its variables represent the top-level variables.
+    /** `isObj` tells whether `cls` defines one object, which is the case of objects and of patterns
+      * (see `ClsLikeDefn.isSingleton`). */
     case class Class(cls: ClsLikeDefn, isObj: Bool) extends Liftable[ClsLikeDefn]:
       val defn = cls
     case class Companion(clsBody: ClsLikeBody, compDefn: ClsLikeDefn) extends Referencable[ClsLikeBody]
@@ -430,7 +432,7 @@ class ScopeData(b: Block)(using State, IgnoredScopes):
       case ScopedObject.ValDef(_) => ()
     val mtdObjs = obj match
       case ScopedObject.Class(cls, _) =>
-        val k = if cls.k is syntax.Obj then MethodKind.ObjMethod else MethodKind.ClsMethod
+        val k = if cls.isSingleton then MethodKind.ObjMethod else MethodKind.ClsMethod
         cls.methods.map(ScopedObject.Func(_, S(k)))
       case ScopedObject.Companion(comp, cls) => comp.methods.map(ScopedObject.Func(_, S(MethodKind.ModMethod)))
       case _ => Nil
@@ -445,7 +447,7 @@ class ScopeData(b: Block)(using State, IgnoredScopes):
       case N => Nil
     val ownedClassObjs = ownedClasses.flatMap: c =>
       var objs: List[ScopedObject] = List.empty
-      objs ::= ScopedObject.Class(c, c.k === syntax.Obj)
+      objs ::= ScopedObject.Class(c, c.isSingleton)
       c.ctorSym match
         case Some(value) => objs ::= ScopedObject.ClassCtor(c)
         case None => ()

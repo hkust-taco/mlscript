@@ -4023,6 +4023,13 @@ class NewResolver:
           msg"${lhs.describe.capitalize} cannot receive more argument lists."
         case _ =>
           msg"${lhs.describe.capitalize} cannot be called like a function."
+      // The value of a pattern is an object, which its method `apply` uses as a function.
+      val hint = lhs match
+        case Marked(ds: DefnShape, _) => ds.defn match
+          case pattern: PatternDef =>
+            (msg"A pattern is applied to a value through its method 'apply', as in `${pattern.sym.nme}.apply(...)`." -> N) :: Nil
+          case _ => Nil
+        case _ => Nil
       if checked then
         // Conditional and recursive flow can lose the correlation that selects
         // a callable branch. In lenient mode a known callable target suffices,
@@ -4030,7 +4037,7 @@ class NewResolver:
         val exposed = lhs.applicationHead._1 match
           case unknown: UnknownValueShape => unknown.fromPublicInterface
           case _ => false
-        rctx.resolutionProblem(res, config.language.eagerResolution || exposed)(lhs.diagnostic(message))
+        rctx.resolutionProblem(res, config.language.eagerResolution || exposed)(lhs.diagnostic(message) ::: hint)
       publish(UnknownValueShape.at(res))
       return
     if checked then res.callableTargets.currentShapes.add(source)

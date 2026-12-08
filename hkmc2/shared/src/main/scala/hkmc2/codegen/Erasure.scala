@@ -290,6 +290,18 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         else S(ErasedFuncSignature.Signature(td.signatureParams.map(LoweredParamList.fixedPrefix(_).map(_.sym.erasedType)), result))
       case _ => N
 
+  /** Assign signatures to the methods that lowering generates for a pattern definition.
+    * Both take the pattern parameters, whose representations must already be available, followed by
+    * the value to match. Only the prefix matcher requires a string.
+    */
+  private def erasePatternMethods(pattern: PatternDef): Unit =
+    val arguments = pattern.patternParams.map(_.sym.erasedType)
+    def initialize(method: PatternSymbol#Method, input: Opt[ErasedValueType]): Unit =
+      if method.term.needsErasure then
+        method.term.initializeErasure(S(ErasedFuncSignature.patternMatcher(arguments, input)))
+    initialize(pattern.sym.unapply, N)
+    initialize(pattern.sym.unapplyStringPrefix, S(ErasedType.Str))
+
   locally:
     val statements = declarations.statements
     val parameters = declarations.parameters.values.toList
@@ -362,11 +374,24 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         else
           val inherited = cls.ext.flatMap(parentClass)
             .fold(Map.empty[ImplementationKey, TermSymbol])(members(_, visiting + Identity(cls)))
-          inherited ++ cls.body.members.toList.flatMap: (name, member) =>
+          // The body of a pattern definition does not declare the methods that lowering generates for it
+          // (see `PatternSymbol.Method`). They implement the methods that the `Pattern` class of the runtime
+          // declares for pattern objects (see `PatternDef.isPatternObject`).
+          val generated = cls match
+            case pattern: PatternDef =>
+              (pattern.sym.unapply :: pattern.sym.unapplyStringPrefix :: Nil).map: method =>
+                (Right(method.member.nme): ImplementationKey) -> method.term
+            case _ => Nil
+          inherited ++ generated ++ cls.body.members.toList.flatMap: (name, member) =>
             member.asTrm.map: symbol =>
               val key: ImplementationKey = if symbol.isPrivate then Left(symbol) else Right(MemberKey.symbol(member).getOrElse(name))
               key -> symbol
       )
+    statements.foreach:
+      // A foreign declaration describes existing code, for which no class is generated.
+      case cls: ClassLikeDef if !Inheritance.isExternal(cls) =>
+        Inheritance.validateNestedDefinitions(cls, _.ext.flatMap(parentClass))
+      case _ => ()
     statements.foreach:
       case td: TermDefinition => Inheritance.validateMember(td)
       case cls: ClassLikeDef if !Inheritance.isExternal(cls) &&
@@ -463,6 +488,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
             case N => inferredType(slot).map(representable(_, lam.body.toLoc, S(slot)))
       case asc: Asc if !asc.isErasureReady =>
         asc.erasedType = eraseSignature(asc.ty).map(representable(_, asc.ty.toLoc, N))
+      case pattern: PatternDef => erasePatternMethods(pattern)
       case cls: ClassLikeDef => cls.ctorSym.foreach: symbol =>
         if symbol.needsErasure then symbol.initializeErasure:
           if config.language.useNewResolution then S(ErasedFuncSignature.Signature(

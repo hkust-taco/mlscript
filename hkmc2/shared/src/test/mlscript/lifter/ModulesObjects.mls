@@ -386,3 +386,17 @@ module X with
     fun g = A
     g
   f
+
+// The constructor code that follows an object definition can use the variables of an enclosing function.
+:w
+fun objectThenUse(x) =
+  class C with
+    object O with
+      fun g = 1
+    val y = x + O.g
+  new C().y
+objectThenUse(1)
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+3: 	    object O with
+//│ ╙──      	           ^
+//│ = 2

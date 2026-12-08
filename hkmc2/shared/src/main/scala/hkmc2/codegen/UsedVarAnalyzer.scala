@@ -71,8 +71,13 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
           case v: ValDefn =>
             applyDefn(v)
             applySubBlock(d.rest)
-          case c @ ClsLikeDefn(k = syntax.Obj) =>
+          // The definition of an object or of a pattern creates its instance, which runs its constructor
+          // and whose methods any code can call afterwards: the block that contains the definition needs
+          // every variable that the instance uses. Other classes get this edge from the references that
+          // instantiate them.
+          case c: ClsLikeDefn if c.isSingleton =>
             accessed.refdDefns.add(c.isym)
+            applySubBlock(d.rest)
           case _ => applySubBlock(d.rest)
         
         case _ => super.applyBlock(b)
@@ -336,7 +341,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
               if hasReader.contains(lhs) || hasMutator.contains(lhs) then reqCapture += lhs
               if !linearVars.contains(lhs) then mutated += lhs
             applySubBlock(rest)
-          case Define(c @ ClsLikeDefn(k = syntax.Obj), rest) =>
+          case Define(c: ClsLikeDefn, rest) if c.isSingleton =>
             handleCalledScope(c.isym)
             applySubBlock(rest)
           case Define(v: ValDefn, rest) =>

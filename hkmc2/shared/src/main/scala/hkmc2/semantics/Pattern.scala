@@ -19,10 +19,6 @@ object Pattern:
     case Inconsistent(disjunction: Pattern.Composition, missingOnTheLeft: Bool)
     /** The variable is bound in a `Negation` pattern. */
     case Negated(negation: Pattern.Negation)
-    /** Higher-order pattern arguments contain free variables. For example, `x`
-     *  in `pattern MaybeInt = Nullable(pattern Int as x)` is invalid. Because
-     *  `MaybeInt` does not guarantee that `Int as x` is used in `Nullable`. */
-    case Escaped(pattern: Pattern)
   
   import InvalidReason.*
   
@@ -139,9 +135,6 @@ object Pattern:
           case Wildcard() => msg"This variable cannot be accessed." -> id.toLoc
           case _: Pattern => msg"This pattern cannot be bound." -> pattern.toLoc,
         msg"Because the pattern it belongs to is negated." -> negation.toLoc)
-      case (Alias(_, id), Escaped(p)) => error(
-        msg"This pattern variable escapes its higher-order pattern argument." -> id.toLoc,
-        msg"It is bound in this pattern." -> p.toLoc)
     
   object Variables:
     lazy val empty: Variables = Variables(HashMap.empty, Nil)

@@ -291,14 +291,36 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
   
   import codegen.*, lowering.{term_nonTail, subTerm_nonTail, unreachableFn}
   
+  /** The terms that the lowering of one normalized split has reached, which tells the occurrences of a term
+    * apart.
+    *
+    * Normalization specializes the branches that follow a test for each outcome of the test, and inlines the
+    * small splits that several branches share. Both place one `Term` under several branches of the
+    * normalized split, so `lowerSplit` reaches that term once per branch. Lowering a term emits the
+    * definitions that it contains under the symbols that the term holds: its classes, its functions, the
+    * parameters of its lambdas. A symbol has one IR definition (see the design notes in `Block.scala`), and
+    * code generation rejects a class or a function that is defined twice in one scope. Every occurrence
+    * after the first is therefore lowered from a copy of the term, whose definitions have their own symbols
+    * and whose references to the bindings in scope around the term are unchanged.
+    *
+    * Normalization does not copy the terms itself: it creates these occurrences in several places, and it
+    * compares the symbols of the splits that it specializes, which a copy of a whole split would replace.
+    */
+  private final class Occurrences:
+    private val reached = collection.mutable.Set.empty[Identity[Term]]
+    /** The term to lower for an occurrence of `term`: `term` itself the first time, then a copy each time. */
+    def next(term: Term): Term = if reached.add(Identity(term)) then term else term.mkClone
+  
   private def lowerSplit
       (split: Split, cont: Result => Block)
       (using form: IfLikeForm)
+      (using occurrences: Occurrences)
       (using Config, LoweringCtx)
       : Block =
     split match
-    case Split.Let(sym, trm, tl) =>
+    case Split.Let(sym, source, tl) =>
       LoweringCtx.loweringCtx.collectScopedSym(sym)
+      val trm = occurrences.next(source)
       term_nonTail(trm): r =>
         def bind(bound: Result): Block = Assign(sym, bound, lowerSplit(tl, cont))
         sym match
@@ -357,7 +379,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
                   )
             )
     case Split.Else(els) =>
-      term_nonTail(els, inStmtPos = form.isImperative)(cont)
+      term_nonTail(occurrences.next(els), inStmtPos = form.isImperative)(cont)
     case Split.End =>
       // * See comment [comment:1] above
       if form is IfLikeForm.While then End()
@@ -557,6 +579,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
           else assignResult
       val mainBlock =
         given IfLikeForm = form
+        given Occurrences = new Occurrences
         lowerSplit(normalized, cont)
       val body =
         Scoped(
