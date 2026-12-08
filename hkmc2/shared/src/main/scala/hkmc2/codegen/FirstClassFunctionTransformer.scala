@@ -25,7 +25,7 @@ class FirstClassFunctionTransformer
     case alternatives: RecordFieldAlternativesSymbol => alternatives.fields.iterator.flatMap(structuralMethod).nextOption()
     case _ => N
 
-  /** Collect function definitions and check that member selections distinguish methods from function objects. */
+  /** Collects function definitions and checks that calls and member selections can be converted to function objects. */
   private def prepare(block: Block): Bool =
     var valid = true
     new BlockTraverser:
@@ -33,6 +33,16 @@ class FirstClassFunctionTransformer
       override def applyFunDefn(fun: FunDefn) =
         funDefns += (fun.sym -> fun)
         super.applyFunDefn(fun)
+      override def applyResult(r: Result): Unit =
+        // A curried function returns the same wrapper to every caller. Its signature cannot
+        // tell that a particular partial application requested a resource wrapper.
+        r match
+          case call: Call if call.rsc =>
+            valid = false
+            raise(ErrorReport(msg"Function-to-class conversion does not support resource partial applications."
+              -> call.toLoc :: Nil, source = Diagnostic.Source.Compilation))
+          case _ => ()
+        super.applyResult(r)
       override def applyPath(p: Path): Unit =
         p.targetSymbol.flatMap(structuralMethod).foreach: field =>
           valid = false

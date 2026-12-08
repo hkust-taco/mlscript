@@ -132,3 +132,13 @@ rsc (1 + 2)
 //│ ╙──      	     ^^^^^
 //│ = 3
 
+// Function-to-class conversion cannot represent the resource wrapper requested at this call.
+:ge
+:ftc
+fun add(x: Int)(y: Int): Int = x + y
+fun addLater(x: Int): rsc (Int -> Int) = rsc add(x)
+addLater(1)(2)
+//│ ╔══[COMPILATION ERROR] Function-to-class conversion does not support resource partial applications.
+//│ ║  l.+2: 	fun addLater(x: Int): rsc (Int -> Int) = rsc add(x)
+//│ ╙──      	                                             ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
