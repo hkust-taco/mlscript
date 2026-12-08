@@ -2908,8 +2908,8 @@ class NewResolver:
         shape
 
   /** A module's members cross no instance boundary of their own. Class and object members
-    * leave their instance scope through the receiver (see `Inheritance.hasInstanceScope`). */
-  private def sharesEnclosingScope(defn: ClassLikeDef): Bool = defn.kind is syntax.Mod
+    * leave their instance scope through the receiver (see `OuterCtx.resolutionBoundary`). */
+  private def sharesEnclosingScope(sym: DefinitionSymbol[?]): Bool = sym.asMod.isDefined
 
   /** The site at which every read of the object `obj` leaves the body of its class. The object is one
     * stored instance of that class: its reads share this site, as the reads of a variable that holds an
@@ -2938,7 +2938,7 @@ class NewResolver:
   private[semantics] def nominalMember(view: NominalInstanceView, name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
     val defn = view.defn
     // References to modules introduce no value invocation boundary.
-    val scope = if sharesEnclosingScope(defn) then N else S(ResolutionBoundary(defn.sym))
+    val scope = if sharesEnclosingScope(defn.sym) then N else S(ResolutionBoundary(defn.sym))
     def inherited: MemberLookup =
       (MemberKey.index(name), arrayElementType(view)) match
         // An element's value keeps its whole path, including its provenance.
@@ -2985,7 +2985,7 @@ class NewResolver:
       (using ResolutionContext): Map[VarSymbol, TypeArgument] =
     val parameters = defn.tparams.map(_.sym).toSet
     bindings.map: (symbol, bound) =>
-      symbol -> (if parameters(symbol) && !sharesEnclosingScope(defn)
+      symbol -> (if parameters(symbol) && !sharesEnclosingScope(defn.sym)
         then bound.map(captureType(_, defn.sym)) else bound)
 
   /** A nominal value lives outside its class's instance scope, but its parent
@@ -2996,7 +2996,7 @@ class NewResolver:
     */
   private[semantics] def nominalParent(view: NominalInstanceView)(using ResolutionContext): Opt[TermShape] =
     view.parent.flatMap: parent =>
-      val exited = if sharesEnclosingScope(view.defn) then parent
+      val exited = if sharesEnclosingScope(view.defn.sym) then parent
         else transportShape(parent, ExitMark(ResolutionBoundary(view.defn.sym), N, NoMarks) :: Nil)
       exited match
         case parent: TermShape => S(parent)
@@ -4574,16 +4574,12 @@ class NewResolver:
           ref.marks ::: EntryMark(ResolutionBoundary(thru), N, NoMarks) :: Nil)), reject, probe)
       case _ => listen(trm, discardMarks = false):
         case sh: SymShape =>
-          completedClass(sh, use)(cls =>
-            // The values that a class body captures enter it at their captures and leave it through
-            // its instances. The body of an object is such a class body too (see
-            // OuterCtx.resolutionBoundary), which an instance created here leaves at this site.
-            softAssert(cls.defn.forall(Inheritance.hasInstanceScope), "A class reference names a definition with instances")
-            select(ClassReference(cls, ExitMark(ResolutionBoundary(cls), S(sh.resSym), NoMarks) :: sh.markss,
-              sh match
-                case contextual: ContextualSymShape => contextual.instances
-                case _ => TypeSubstitution.empty
-              , N)),
+          completedClass(sh, use)(cls => select(ClassReference(cls,
+            ExitMark(ResolutionBoundary(cls), S(sh.resSym), NoMarks) :: sh.markss,
+            sh match
+              case contextual: ContextualSymShape => contextual.instances
+              case _ => TypeSubstitution.empty
+            , N)),
             () => fromSymbol(sh, ShapeObserver(value, probe), trm, sym => if recordTargets then recordValueTarget(trm, sym), false))
         case sh: TermShape => ShapeObserver.dispatch(sh)(value, probe)
 
@@ -5219,7 +5215,7 @@ class NewResolver:
           val exited = sym match
             // An object is an instance of its class, stored under its name. Its members
             // leave the class body like those of the instances that `new` creates.
-            case obj: ModuleOrObjectSymbol if obj.defn.exists(Inheritance.hasInstanceScope) =>
+            case obj: ModuleOrObjectSymbol if !sharesEnclosingScope(obj) =>
               MarkedShape.exit(sh, ResolutionBoundary(obj), S(singletonSite(obj)))
             case _: ModuleOrObjectSymbol | _: PatternSymbol => sh
             case sym: TermSymbol if sym.isLetOrParamBinding => sh

@@ -17,8 +17,7 @@ private[semantics] final class OverrideLinks extends Host[TermSymbol]:
 object Inheritance:
   def hasModifier(d: Definition, keyword: Keyword.Modifier): Bool = hasModifier(d.annotations, keyword)
 
-  /** Whether `annotations`, the annotations of a definition, include the modifier `keyword`. Elaboration
-    * reads them before it builds the definition. */
+  /** Whether `annotations`, the annotations of a definition, include the modifier `keyword`. */
   def hasModifier(annotations: Ls[Annot], keyword: Keyword.Modifier): Bool = annotations.exists:
     case Annot.Modifier(kw) => kw == keyword
     case _ => false
@@ -41,15 +40,6 @@ object Inheritance:
     case _: ClassDef => hasModifier(cls, Keyword.`open`) || hasModifier(cls, Keyword.`abstract`)
     case _: ModuleOrObjectDef => (cls.kind is syntax.Obj) && hasModifier(cls, Keyword.`open`)
     case _: PatternDef => false
-
-  /** Whether the body introduces an instance boundary for resolution. Every object can have
-    * subclasses in its own unit, even if none have been seen when elaborating its body.
-    * Modules and patterns run once in the scope that encloses their definitions. */
-  def hasInstanceScope(kind: syntax.ClsLikeKind): Bool = kind match
-    case syntax.Cls | syntax.Obj => true
-    case syntax.Mod | syntax.Pat => false
-
-  def hasInstanceScope(defn: ClassLikeDef): Bool = hasInstanceScope(defn.kind)
   
   /** Symbol states identify compilation units, including all blocks of a worksheet. Source
     * locations cannot establish this boundary: generated classes may have no source location,
