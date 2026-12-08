@@ -320,6 +320,27 @@ object Elaborator:
       val Num = assumeBuiltinCls("Num")
       val Float32 = assumeBuiltinCls("Float32")
       val Float64 = assumeBuiltinCls("Float64")
+      /** The class declaring the fixed-size number type `tpe`, whose applications denote the type's literals. */
+      def machineNumClass(tpe: MachineNumType): ClassSymbol = tpe match
+        case MachineNumType.Int31 => Int31
+        case MachineNumType.Int32 => Int32
+        case MachineNumType.Int64 => Int64
+        case MachineNumType.Float32 => Float32
+        case MachineNumType.Float64 => Float64
+      private val machineNumTypes = MachineNumType.values.iterator.map(tpe => machineNumClass(tpe) -> tpe).toMap
+      /** The fixed-size number type that `cls` declares, if any. */
+      def machineNumType(cls: ClassSymbol): Opt[MachineNumType] = machineNumTypes.get(cls)
+      /** The `value` field of the class of each fixed-size number type, mapped to the type. The values of these
+        * types are not objects, so these fields store nothing: reading one converts the number to the `Int` or `Num`
+        * that the field declares. The fields are only known once the classes are elaborated, hence the laziness. */
+      private lazy val machineNumValueFields: Map[TermSymbol, MachineNumType] =
+        machineNumTypes.iterator.map: (cls, tpe) =>
+          cls.destructuredFields match
+            case S(field :: Nil) => field -> tpe
+            case fields => lastWords(s"The class of ${tpe.name} must declare a single `value` field, not $fields")
+        .toMap
+      /** The fixed-size number type whose `value` field `field` is, if any (see `machineNumValueFields`). */
+      def machineNumValueField(field: TermSymbol): Opt[MachineNumType] = machineNumValueFields.get(field)
       val Str = assumeBuiltinCls("Str")
       val BigInt = assumeBuiltinCls("BigInt")
       val Function = assumeBuiltinCls("Function")
@@ -453,8 +474,10 @@ object Elaborator:
       object BuiltInOpIdent:
         def unapply(id: Ident): Opt[Str] =
           getBuiltinOp(id.name)
-      /** Classes that do not use `instanceof` in pattern matching. */
-      val virtualClasses = Set(Int, Num, Str, Bool, TypedArray)
+      /** Classes that have no runtime class value: they cannot be used as terms,
+        * and pattern matching does not test their instances with `instanceof`. */
+      val virtualClasses: Set[ClassSymbol] =
+        Set(Int, Num, Str, Bool, TypedArray) ++ machineNumTypes.keysIterator
       /** Classes whose values are represented as host primitives, and which are therefore siblings of
         * `Object` rather than its descendants.
         *
@@ -964,6 +987,36 @@ extends Importer:
       case N =>
         N
     case _ => N
+  
+  /** Recognizes the application of the class of a fixed-size number type to a single numeric literal, possibly
+    * negated, as in `Int32(42)` or `Float64(-1.5)`. Such an application denotes a literal of the type, both as a
+    * term and as a pattern, as the values of these types are not instances that the class could construct or
+    * destructure. The classes keep their constructors private, so that no other application of them is valid.
+    *
+    * The callee is recognized by looking its name up, without elaborating it: in a term, a reference to the class
+    * would access its private constructor.
+    *
+    * @return the value or a diagnostic for an invalid literal, or `N` for an ordinary application.
+    */
+  private def machineNumLiteralApp(callee: Tree, args: Ls[Tree]): Ctxl[Opt[Either[Message, MachineNum]]] =
+    if !newResolution then N else (callee, args) match
+      case (id: Ident, arg :: Nil) =>
+        def read(lit: IntLit | DecLit, negative: Bool): Opt[Either[Message, MachineNum]] =
+          ctx.get(id.name).flatMap(_.symbol).flatMap(_.asCls).flatMap(ctx.builtins.machineNumType)
+            .map(_.fromLiteral(lit, negative))
+        arg match
+          case lit @ (_: IntLit | _: DecLit) => read(lit, negative = false)
+          case PrefixOpApp(Ident("-"), lit @ (_: IntLit | _: DecLit)) => read(lit, negative = true)
+          case _ => N
+      case _ => N
+  
+  /** Locates a fixed-size number literal at its application, reporting any conversion error there. */
+  private def machineNumLit(number: Either[Message, MachineNum], loc: Opt[Loc]): Opt[syntax.Literal] =
+    number match
+    case Right(num) => S(MachineNumLit(num).withLoc(loc))
+    case Left(message) =>
+      raise(ErrorReport(message -> loc :: Nil))
+      N
   
   def annot(tree: Tree): Ctxl[Opt[Annot]] = tree match
     case Keywrd(kw @ (
@@ -2105,10 +2158,17 @@ extends Importer:
         mkNonLabelSelectionApp(tree, sel, args)
     case prefix: PrefixOpApp => subterm(operatorApp(prefix), interp)
     case tree @ App(lhs, rhs) =>
-      val sym = FlowSymbol.app()
-      val lt = subterm(lhs, interp.applicationHead)
-      val rt = subterm(rhs)
-      app(lt, rt)(tree, N, sym)
+      val literal = rhs match
+        case Tup(args) => machineNumLiteralApp(lhs, args)
+        case _ => N
+      literal match
+      case S(number) =>
+        machineNumLit(number, tree.toLoc).fold(Term.Error().withLocOf(tree))(Term.Lit(_))
+      case N =>
+        val sym = FlowSymbol.app()
+        val lt = subterm(lhs, interp.applicationHead)
+        val rt = subterm(rhs)
+        app(lt, rt)(tree, N, sym)
     case tree: OpApp => subterm(operatorApp(tree), interp)
     // Under new resolution, a leading-dot selection only consults the implicit namespace
     // that flow requires of its value, or that of its scrutinee's type in a pattern, as a
@@ -4186,9 +4246,9 @@ extends Importer:
         go(target).annotate(term(annotation, Trm), t.toLoc)
       // Brackets.
       case Bra(BracketKind.Round | BracketKind.Curly, t) => go(t)
-      // Tuple patterns like `[p1, p2, ...ps, pn]`.
-      case TyTup(ps) => tuple(ps)
-      case Tup(ps) => tuple(ps)
+      // Tuple patterns like `[p1, p2, ...ps, pn]`. Their location spans the brackets, which no sub-pattern covers.
+      case TyTup(ps) => tuple(ps).withLocOf(t)
+      case Tup(ps) => tuple(ps).withLocOf(t)
       case t: syntax.Literal => Literal(t)
       case Keywrd(Keyword.`undefined`) => Literal(bareUndefined(t))
       // Negation patterns: `~p`
@@ -4205,7 +4265,11 @@ extends Importer:
         Composition(op is Keyword.`|`, go(lhs), go(rhs))
       // Constructor patterns with pattern arguments and arguments.
       case App(ctor: Ctor, Tup(argTrees)) => // TODO: rm this weird `: Ctor` guard
-        constructor(term(ctor, Ptrn), S(argTrees.map(go(_))), t)
+        // A literal of a fixed-size number type, as in `Int32(42)`, matches the value it denotes.
+        machineNumLiteralApp(ctor, argTrees) match
+        case S(number) =>
+          machineNumLit(number, t.toLoc).fold(Pattern.Wildcard())(Literal(_))
+        case N => constructor(term(ctor, Ptrn), S(argTrees.map(go(_))), t)
       // `[p1, p2, ...ps, pn] => term`: All patterns are in the `TyTup`.
       case (lhs: TyTup) `=>` rhs => arrow(lhs, rhs)
       // `pattern => term`: Note that `pattern` is wrapped in a `Tup`.

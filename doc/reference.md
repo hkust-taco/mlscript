@@ -119,6 +119,19 @@ null        // Null
 undefined   // Undefined: an unspecified value (see Runtime Representations)
 ```
 
+**Fixed-size number literals** apply the class of a fixed-size number type to a numeric literal
+(see Runtime Representations):
+```mlscript
+Int32(42)       // an `Int32`; `Int31`, `Int64`, `Float32`, and `Float64` work the same way
+Int32(-1)       // the numeric literal can be negated
+Float64(1.5e3)
+```
+An integer literal must be within the range of its type. A float literal is rounded to the precision
+of its type and must not round to an infinity. These classes have private constructors, so they cannot
+be applied to anything else, nor instantiated with `new`.
+On the JavaScript backend, `Int64` literals are `BigInt`s and the others are numbers;
+on the Wasm backend, `Int31` literals are `i31ref`s and the others are unboxed constants.
+
 **String escape sequences:**
 ```mlscript
 "\n"             // newline
@@ -240,6 +253,25 @@ fun foo() =
 
 Type annotations can require a particular runtime representation, including the unboxed
 Wasm types `Int32`, `Int64`, `Float32`, and `Float64`.
+
+A value of an unboxed type can only be used at its own type (see Inferred Runtime Representations).
+In particular, the builtin operators, such as `+`, take boxed operands, so `Int32(1) + Int32(2)` is a
+compilation error; use the `wasm` instructions of the type instead, as in `wasm.i32.add(Int32(1), Int32(2))`.
+Pattern matching uses this to decide statically whether a value of an unboxed type, or a pattern of an
+unboxed type, matches, and warns about such redundant matches: `x is Int32` holds exactly when `x` has
+type `Int32`, and a value of an unboxed type matches no pattern of another type.
+Only a literal pattern of the scrutinee's own unboxed type, as in `x is Int32(42)` where `x` has type `Int32`,
+is tested at runtime.
+
+The `value` field of the fixed-size number types converts a number to an `Int`, or a `Num` for
+`Float32` and `Float64`: `(x: Int32) => x.value` and `case Int32(v) then v` both produce an `Int`.
+On the Wasm backend, `Int` values are 31-bit, so converting an `Int32` or `Int64` outside their range traps,
+and converting a `Float32` or `Float64` is not implemented yet.
+On the JavaScript backend, converting an `Int64` is inexact beyond 2^53.
+
+The compiler must know when a `value` selection requires this conversion. For example, if `Box` stores
+a field named `value`, then `x.value` is a compilation error for `x: Int31 | Box` or `x: Int31 | dyn`,
+even with lenient resolution. The same restriction applies to `value` accessed through a wildcard open.
 
 `undefined` denotes an unspecified value of any representation. It can be stored in or passed
 to any slot, but reading it back is undefined behavior: the JavaScript backend produces JS

@@ -254,16 +254,17 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Record(entries) =>
       val simplify = entries.map((id, p) => (id, p.simplify))
       if simplify.exists((_, p) => p === Never) then Never else Record(simplify)
+    // A tuple pattern's location spans its brackets, which none of its sub-patterns covers.
     case Tuple(leading, N) =>
       val simplified = leading.map(_.simplify)
-      if simplified contains Never then Never else Tuple(simplified, N)
+      if simplified contains Never then Never else Tuple(simplified, N).withLocOf(this)
     case Tuple(leading, S((spreadKind, middle, trailing))) =>
       val leading2 = leading.map(_.simplify)
       val middle2 = middle.simplify
       val trailing2 = trailing.map(_.simplify)
       if leading2.contains(Never) || middle2 === Never ||
         trailing2.contains(Never) then Never
-      else Tuple(leading2, S((spreadKind, middle2, trailing2)))
+      else Tuple(leading2, S((spreadKind, middle2, trailing2))).withLocOf(this)
     case And(patterns) =>
       // TODO: Complete the simplification logic here.
       // Note that `Wildcard` conjuncts cannot simply be dropped, even though

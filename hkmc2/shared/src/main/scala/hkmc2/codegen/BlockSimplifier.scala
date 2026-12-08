@@ -1037,7 +1037,7 @@ class BlockSimplifier
                 assignedResults.get(r).fold(giveUp)(getAssignInfoShapes)
               case Value.MemberRef(r, sym: ModuleOrObjectSymbol) =>
                 Set.single(sym)
-              case Value.Lit(lit) => Set.single(lit)
+              case Value.Lit(lit) => if lit.comparesStructurally then Set.single(lit) else giveUp
               case _ =>
                 p.targetSymbol match
                 case S(sym: ModuleOrObjectSymbol) => Set.single(sym)
@@ -1083,6 +1083,7 @@ class BlockSimplifier
               registerChange(s"Arm ${pat.showDbg} is unreachable. Reason: ${reason}")
               false
             pat match
+            case Case.Lit(lit) if !lit.comparesStructurally => true
             case Case.Lit(lit) =>
               shapes.contains(lit) && { shapes -= lit; true } || regChange("Impossible literal")
             case Case.Cls(sym, _) =>
@@ -1268,7 +1269,7 @@ class BlockSimplifier
     
     def getShape(result: Result): Opt[Shape] = result match
       case Value.MemberRef(_, sym: ModuleOrObjectSymbol) => S(sym)
-      case Value.Lit(lit) => S(lit)
+      case Value.Lit(lit) => Option.when(lit.comparesStructurally)(lit)
       case path: Path => path.targetSymbol.flatMap(_.asModOrObj)
       case Call(path, argss) => getCallCtorShape(path, argss)
       case Instantiate(_, cls, _) => getInstCtorShape(cls)
@@ -1292,7 +1293,7 @@ class BlockSimplifier
     /** Return whether a known shape matches a case, or `None` if deciding would
       * require reasoning that this optimization deliberately does not attempt. */
     def matches(cse: Case, shape: Shape): Opt[Bool] = (cse, shape) match
-      case (Case.Lit(expected), actual: Literal) => S(expected == actual)
+      case (Case.Lit(expected), actual: Literal) => Literal.sameValue(expected, actual)
       case (Case.Lit(_), _: ClassLikeSymbol) => S(false)
       case (Case.Cls(expected: TypeSymbol, _), actual: TypeSymbol) => ErasedType.isSubtypeOf(actual, expected)
       case _ => N
