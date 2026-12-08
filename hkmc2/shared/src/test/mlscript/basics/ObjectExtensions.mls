@@ -16,7 +16,7 @@ object Bar extends Foo
 //│   }
 //│   constructor() {
 //│     const singleton = Foo.#pending$Foo;
-//│     Foo.#pending$Foo = false;
+//│     if (singleton) Foo.#pending$Foo = false;
 //│     if (singleton) {
 //│       Foo1 = this;
 //│       Object.defineProperty(this, "class", {
@@ -195,7 +195,7 @@ let SharedClass = Shared.class
 //│   }
 //│   constructor() {
 //│     const singleton = Sealed.#pending$Sealed;
-//│     Sealed.#pending$Sealed = false;
+//│     if (singleton) Sealed.#pending$Sealed = false;
 //│     if (singleton) {
 //│       Sealed1 = this;
 //│       Object.defineProperty(this, "class", {
@@ -217,7 +217,7 @@ let SharedClass = Shared.class
 //│   }
 //│   constructor() {
 //│     const singleton = Shared.#pending$Shared;
-//│     Shared.#pending$Shared = false;
+//│     if (singleton) Shared.#pending$Shared = false;
 //│     if (singleton) {
 //│       Shared1 = this;
 //│       Object.defineProperty(this, "class", {

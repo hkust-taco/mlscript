@@ -771,11 +771,12 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
                 if reusable then
                   // The static block makes the first instance, which is the singleton. Later instances and
                   // those of subclasses run the same constructor, which must not bind the name to them.
-                  // The constructor reads and clears the flag before `super()`, as the constructor of
-                  // a parent can create another instance, and binds the name after it, which requires `this`.
+                  // The constructor reads the flag and clears it for the singleton before `super()`, as the
+                  // constructor of a parent can create another instance, and binds the name after `super()`,
+                  // which defines `this`.
                   val pending = isym.privatesScope.allocateOrGetName(isym, "pending$")
                   val singleton = scope.allocateName(TempSymbol(N, initErasedType = N, "singleton"))
-                  val enter = doc" # const $singleton = $className.#$pending; # $className.#$pending = false;"
+                  val enter = doc" # const $singleton = $className.#$pending; # if ($singleton) $className.#$pending = false;"
                   (doc" # static #$pending = true;", doc"$enter$beforeFields # if ($singleton) ${braced(bind)}$fields")
                 else (doc"", doc"$beforeFields$bind$fields")
               val constructor =
