@@ -137,3 +137,38 @@ let afterUnterminated = 1
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
+
+// Escaped names can be selected, which notably reaches the JS members that are named like keywords.
+:expect [1, 5, 3]
+[1, 2, 3].id"with"(1, 5)
+//│ = [1, 5, 3]
+
+id"object".id"class"
+//│ = class
+
+module Keywords with
+  val id"if" = 1
+  fun id"fun"(x) = x + 1
+Keywords.id"fun"(Keywords.id"if")
+//│ = 2
+
+// Selected names are lexed like other escaped names.
+:pe
+Keywords.id""
+//│ ╔══[LEXICAL ERROR] unexpected identifier escape
+//│ ║  l.+1: 	Keywords.id""
+//│ ╙──      	         ^
+//│ ╔══[PARSE ERROR] Expected end of input; found error instead
+//│ ║  l.+1: 	Keywords.id""
+//│ ╙──      	        ^^^^^
+//│ = class Keywords { if: 1 }
+
+:pe
+Keywords.id"unterminated
+//│ ╔══[LEXICAL ERROR] unclosed quotation mark
+//│ ║  l.+1: 	Keywords.id"unterminated
+//│ ╙──      	                        ^
+//│ ╔══[PARSE ERROR] Expected end of input; found error instead
+//│ ║  l.+1: 	Keywords.id"unterminated
+//│ ╙──      	        ^^^^^^^^^^^^^^^^
+//│ = class Keywords { if: 1 }
