@@ -134,9 +134,11 @@ object Inheritance:
   def validateClassProperty(obj: ModuleOrObjectDef, target: CompilationTarget.JS, parentOf: ClassLikeDef => Opt[ClassLikeDef])(using Raise): Unit =
     val name = codegen.ObjectClass.propertyName
     val reason = msg"when compiled to ${target.displayName}: a property of that name holds its class"
-    // The members of a definition include the aliases of its members, which are not properties of its instances.
+    // Source aliases and symbol-keyed methods do not occupy the string property. A nested class-like
+    // declaration still uses its named binding when it has a function companion.
     def conflicting(cls: ClassLikeDef): Opt[BlockMemberSymbol] =
-      cls.body.members.get(name).filter(member => member.nme == name && storedPublicly(member))
+      cls.body.members.get(name).filter: member =>
+        member.nme == name && storedPublicly(member) && (member.asClsLike.isDefined || MemberKey.symbol(member).isEmpty)
     conflicting(obj) match
       case S(member) => raise(ErrorReport(
         msg"An object cannot have a member named '${name}' ${reason}" -> definitionLoc(member) :: Nil,
