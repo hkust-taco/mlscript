@@ -685,11 +685,7 @@ object Normalization:
   def areProvablyDisjoint(lhs: FlatPattern, rhs: FlatPattern)(using ctx: Elaborator.Ctx)(using State): Bool =
     import FlatPattern.*
     (lhs, rhs) match
-    // * A literal of a fixed-size number type can denote the same value as a literal of another kind, as `Int31(5)`
-    // * and `5` do, since both are represented as the same `i31ref` in Wasm and as the same number in JS.
-    case (Lit(Tree.MachineNumLit(_)), Lit(Tree.MachineNumLit(_))) => !(lhs === rhs)
-    case (Lit(Tree.MachineNumLit(_)), Lit(_)) | (Lit(_), Lit(Tree.MachineNumLit(_))) => false
-    case (Lit(l1), Lit(l2)) => !(l1 === l2)
+    case (Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2).contains(false)
     case (Tuple(n1, false), Tuple(n2, false)) => n1 =/= n2
     case (Tuple(n1, true), Tuple(n2, false)) => n2 < n1
     case (Tuple(n1, false), Tuple(n2, true)) => n1 < n2

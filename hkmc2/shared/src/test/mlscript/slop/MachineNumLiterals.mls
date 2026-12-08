@@ -351,6 +351,22 @@ fun isFive(x) = if x is 5 and false then 0 else if x is Int31(5) then 1 else 2
 isFive(5)
 //│ = 1
 
+// For the same reason, comparing them is not folded, while comparing literals of the same type is.
+:sjs
+[Int31(5) === 5, Int31(5) !== 5, Int31(5) === Int31(5), Int31(5) !== Int31(6)]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let tmp, tmp1;
+//│ tmp = 5 === 5;
+//│ tmp1 = 5 !== 5;
+//│ return globalThis.Object.freeze([ tmp, tmp1, true, true ])
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [true, false, true, true]
+
+let five = 5
+[Int31(5) === five, Int31(5) !== five]
+//│ = [true, false]
+//│ five = 5
+
 
 // The values of the unboxed types are only held by slots of their own type,
 // so pattern matching decides statically whether such a value, or a pattern of such a type, matches.

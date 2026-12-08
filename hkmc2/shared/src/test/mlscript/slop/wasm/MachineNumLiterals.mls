@@ -242,6 +242,14 @@ isFive(5) * 10 + isFive(6)
 //│ Wasm result:
 //│ = 10
 
+Int31(5) === 5
+//│ Wasm result:
+//│ = 1
+
+Int31(5) !== 5
+//│ Wasm result:
+//│ = 0
+
 
 // Class patterns of the fixed-size number types.
 // `Int31` values are `i31ref`s, which pattern matching tests with `ref.test`.

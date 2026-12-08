@@ -1480,8 +1480,12 @@ object Call:
     case ("*", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.IntLit(v1 * v2))(toLoc))
     // * For "/", should check for 0 and return a DecLit.
     case ("%", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) if v2 =/= 0 => k(Lit(Tree.IntLit(v1 % v2))(toLoc))
-    case ("===", Lit(l1), Lit(l2)) => k(Lit(Tree.BoolLit(l1 == l2))(toLoc))
-    case ("!==", Lit(l1), Lit(l2)) => k(Lit(Tree.BoolLit(l1 != l2))(toLoc))
+    case ("===", Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2) match
+      case S(same) => k(Lit(Tree.BoolLit(same))(toLoc))
+      case N =>
+    case ("!==", Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2) match
+      case S(same) => k(Lit(Tree.BoolLit(!same))(toLoc))
+      case N =>
     case ("<", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 < v2))(toLoc))
     case ("<=", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 <= v2))(toLoc))
     case (">", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 > v2))(toLoc))

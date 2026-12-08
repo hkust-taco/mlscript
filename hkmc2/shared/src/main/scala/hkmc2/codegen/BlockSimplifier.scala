@@ -25,14 +25,6 @@ class BlockSimplifier
   
   val deadBranchRemoval = config.deadBranchRemoval
   
-  /** Whether comparing `lit` structurally with another literal decides if a value matches a literal pattern.
-    * This is not the case for a literal of a fixed-size number type, which can denote the same value as a literal
-    * of another kind: `Int31(5) is 5` holds, as both literals denote the same `i31ref` in Wasm and the same number
-    * in JS. */
-  private def comparesStructurally(lit: Literal): Bool = lit match
-    case _: syntax.Tree.MachineNumLit => false
-    case _ => true
-  
   val MaxIterations = 10
   val MaxDCEIterationsPerIter = 10
   val MinInlineFuelInThresholdUnits = 100
@@ -1045,7 +1037,7 @@ class BlockSimplifier
                 assignedResults.get(r).fold(giveUp)(getAssignInfoShapes)
               case Value.MemberRef(r, sym: ModuleOrObjectSymbol) =>
                 Set.single(sym)
-              case Value.Lit(lit) => if comparesStructurally(lit) then Set.single(lit) else giveUp
+              case Value.Lit(lit) => if lit.comparesStructurally then Set.single(lit) else giveUp
               case _ =>
                 p.targetSymbol match
                 case S(sym: ModuleOrObjectSymbol) => Set.single(sym)
@@ -1091,7 +1083,7 @@ class BlockSimplifier
               registerChange(s"Arm ${pat.showDbg} is unreachable. Reason: ${reason}")
               false
             pat match
-            case Case.Lit(lit) if !comparesStructurally(lit) => true
+            case Case.Lit(lit) if !lit.comparesStructurally => true
             case Case.Lit(lit) =>
               shapes.contains(lit) && { shapes -= lit; true } || regChange("Impossible literal")
             case Case.Cls(sym, _) =>
@@ -1277,7 +1269,7 @@ class BlockSimplifier
     
     def getShape(result: Result): Opt[Shape] = result match
       case Value.MemberRef(_, sym: ModuleOrObjectSymbol) => S(sym)
-      case Value.Lit(lit) => Option.when(comparesStructurally(lit))(lit)
+      case Value.Lit(lit) => Option.when(lit.comparesStructurally)(lit)
       case path: Path => path.targetSymbol.flatMap(_.asModOrObj)
       case Call(path, argss) => getCallCtorShape(path, argss)
       case Instantiate(_, cls, _) => getInstCtorShape(cls)
@@ -1301,7 +1293,7 @@ class BlockSimplifier
     /** Return whether a known shape matches a case, or `None` if deciding would
       * require reasoning that this optimization deliberately does not attempt. */
     def matches(cse: Case, shape: Shape): Opt[Bool] = (cse, shape) match
-      case (Case.Lit(expected), actual: Literal) => Option.when(comparesStructurally(expected))(expected == actual)
+      case (Case.Lit(expected), actual: Literal) => Literal.sameValue(expected, actual)
       case (Case.Lit(_), _: ClassLikeSymbol) => S(false)
       case (Case.Cls(expected: TypeSymbol, _), actual: TypeSymbol) => ErasedType.isSubtypeOf(actual, expected)
       case _ => N

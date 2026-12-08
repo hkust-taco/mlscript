@@ -42,7 +42,24 @@ sealed trait Literal extends AutoLocated:
       case MachineNumLit(num) => num.tpe.name
     + " literal"
   
+  /** Whether comparing this literal structurally with a literal of another kind decides that they denote different
+    * values. This is not the case for a literal of a fixed-size number type, which can denote the same value as a
+    * literal of another kind: `Int31(5)` and `5` are the same `i31ref` in Wasm and the same number in JS.
+    */
+  def comparesStructurally: Bool = this match
+    case _: MachineNumLit => false
+    case _ => true
+  
   // def children: List[Located] = Nil
+
+object Literal:
+  /** Whether the literals `l1` and `l2` denote the same value, or `N` when comparing them does not decide it, which is
+    * the case when only one of them, or both but of different types, are literals of fixed-size number types
+    * (see [[Literal.comparesStructurally]]).
+    */
+  def sameValue(l1: Literal, l2: Literal): Opt[Bool] = (l1, l2) match
+    case (Tree.MachineNumLit(n1), Tree.MachineNumLit(n2)) => Option.when(n1.tpe == n2.tpe)(n1 == n2)
+    case _ => Option.when(l1.comparesStructurally && l2.comparesStructurally)(l1 == l2)
 
 enum SpreadKind:
   case Eager, Lazy
