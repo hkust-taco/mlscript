@@ -998,12 +998,19 @@ fun rscPartialApplied(a) =
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
-// `as` does not lower to a cast, so a resource modifier in its type has no effect, just as the
-// type itself has none.
+// `as` lowers to a checked cast to its type, resource modifiers included: like a coercion, it cannot
+// turn a non-resource into a resource or vice versa.
 
+:ge
 fun asRsc(x: C) = x as rsc C
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'C' at an unrelated type 'rsc C'
+//│ ║  l.+1: 	fun asRsc(x: C) = x as rsc C
+//│ ╙──      	                  ^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define asRsc⁰ as fun asRsc¹(x: C²): C² { return x }; end
+//│ define asRsc⁰ as fun asRsc¹(x: C²): C² {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // FIXME: The inferred result is a non-resource, as new-resolution shapes do not record resource modifiers.

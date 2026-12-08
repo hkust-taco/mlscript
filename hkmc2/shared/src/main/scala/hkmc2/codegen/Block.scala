@@ -1355,14 +1355,18 @@ sealed abstract class Result extends Located:
       case N => unrelated(actual, declared)
   
   /** Lowers an explicit `as` to its erased target. A source ascription can request a runtime check
-    * between disjoint reference types. If the target has no representation or requires an unboxed
-    * conversion, report the error and return `N` so lowering stops this path.
+    * between disjoint reference types, but not between a resource and a non-resource type. If the
+    * target has no representation or requires an unboxed conversion, report the error and return `N`
+    * so lowering stops this path.
     */
   final def ascribeTo(target: ErasedValueType, loc: Opt[Loc])(using Ctx, State, Raise, Config): Opt[Result] =
     val actual = erasedType_!.canonicalize
     val expected = target.canonicalize
     val needed = (actual, expected) match
-      case (ErasedType.AnyRef(_, from), ErasedType.AnyRef(_, to)) => S(!ErasedType.isSubtypeOf(from, to).contains(true))
+      // * The ascription relaxes only the class dimension: a resource and a non-resource differ in how their
+      // * resources are tracked, so no runtime check can convert one into the other.
+      case (from: ErasedType.AnyRef, to: ErasedType.AnyRef) =>
+        ErasedType.needsRscCast(from.rsc, to.rsc).map(_ || !ErasedType.isSubtypeOf(from.tpeSym, to.tpeSym).contains(true))
       case _ => ErasedType.needsCast(actual, expected)
     needed match
     case S(false) => S(this)
