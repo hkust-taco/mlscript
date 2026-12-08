@@ -71,10 +71,16 @@ new Foo
 //│ ╙──      	^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// A `new` expression is no class operand, so none of these positions instantiates a sealed object.
+// A `new` expression in a class-operand position constructs directly, as it does elsewhere.
 
 :e
 new Foo().class
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new Foo().class
+//│ ║        	^^^^^^^^^
+//│ ╟── Object 'Foo' is not declared 'open', so it cannot be instantiated.
+//│ ║  l.XX: 	object Foo
+//│ ╙──      	^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	new Foo().class
 //│ ║        	^^^^^^^^^^^^^^^
@@ -87,6 +93,12 @@ new Foo().class
 new (new Foo)
 //│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
 //│ ║  l.+1: 	new (new Foo)
+//│ ║        	     ^^^^^^^
+//│ ╟── Object 'Foo' is not declared 'open', so it cannot be instantiated.
+//│ ║  l.XX: 	object Foo
+//│ ╙──      	^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new (new Foo)
 //│ ║        	^^^^^^^^^^^^^
 //│ ╟── Invalid class expression: object instantiation
 //│ ║  l.+1: 	new (new Foo)
@@ -95,6 +107,12 @@ new (new Foo)
 
 :e
 new Foo()::toString
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new Foo()::toString
+//│ ║        	^^^^^^^^^
+//│ ╟── Object 'Foo' is not declared 'open', so it cannot be instantiated.
+//│ ║  l.XX: 	object Foo
+//│ ╙──      	^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	new Foo()::toString
 //│ ║        	         ^^^^^^^^^^
@@ -102,6 +120,33 @@ new Foo()::toString
 //│ ║  l.+1: 	new Foo()::toString
 //│ ╙──      	^^^^^^^^^
 //│ = fun
+
+// A field named `class` makes the selection valid on an instance. Its prefix still constructs directly.
+
+class Labeled {
+  val id"class" = 1
+}
+object Tagged extends Labeled
+
+:e
+new Tagged().class
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new Tagged().class
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── Object 'Tagged' is not declared 'open', so it cannot be instantiated.
+//│ ║  l.XX: 	object Tagged extends Labeled
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect 1
+new Labeled().class
+//│ = 1
+
+:fixme // The runtime `class` property of an object replaces its member of that name.
+:expect 1
+Tagged.class
+//│ ═══[RUNTIME ERROR] Expected: '1', got: 'object Tagged'
+//│ = object Tagged
 
 // A variable holds the object, whose declaration does not decide whether the variable is a class.
 :e

@@ -615,6 +615,10 @@ object Elaborator:
       * while their class is elaborated, before flow can reveal a namespace (see newOf).
       */
     case Clss(instantiated: Bool)
+    /** The synthetic instantiation of a parent in an extends clause. A `new` expression can also be a
+      * class operand that instantiates directly, as in `new C().class` where `class` is a field of C,
+      * so a class-operand interpretation does not identify the instantiation of a parent. */
+    case Parent
     /** An annotation, which is interpreted as soon as it is elaborated (see annotationSymbol),
       * before flow can reveal implicit namespaces. Otherwise as Trm. */
     case Annt
@@ -625,7 +629,7 @@ object Elaborator:
       case Trm | Ptrn => true
       case Rcvr(chained) => chained
       case Clss(instantiated) => instantiated
-      case Tpe | Annt => false
+      case Tpe | Annt | Parent => false
 
     /** The interpretation of the receiver of a selection with this interpretation. */
     def selectionReceiver: Interpretation = Rcvr(implicitNamespacing)
@@ -1799,10 +1803,7 @@ extends Importer:
           BlockMemberSymbol(symbol.nme, Nil), Nil, S(parent), body, N, Nil, Nil, N, ctorAnnotations = Nil)(tree.toLoc, headerLoc, N)
         symbol.defn = S(definition)
         registerInheritance(definition)
-      // The instantiation of a parent is the only `new` expression that is a valid class operand
-      // (see parentOf). A `new` expression is rejected as the prefix of a `.class` selection, as the
-      // class of a member projection, and as the class of another `new` expression.
-      if newResolution then resolveNew(res, asParent = interp.isInstanceOf[Clss] || rft.nonEmpty)
+      if newResolution then resolveNew(res, asParent = interp == Interpretation.Parent || rft.nonEmpty)
       res
     
     def elaborateProjection(prefix: Term, cls: Term, name: Ident): Term =
@@ -2292,7 +2293,7 @@ extends Importer:
         val inner = mkNew(
           // * Note: we'll catch bad `new` targets during type checking
           // The instantiation of a parent class is a class operand itself (see newOf).
-          subterm(c2, Clss(instantiated = !interp.isInstanceOf[Clss])),
+          subterm(c2, Clss(instantiated = interp != Interpretation.Parent && !interp.isInstanceOf[Clss])),
           args.map(subterm(_)),
           bodo
         )(N)
@@ -3791,7 +3792,7 @@ extends Importer:
     match
     // Inheritance checks need the parent class while this class is elaborated, so the
     // instantiation of the parent is a class operand rather than a value.
-    case S(ext) => S(term(ProperNew(S(ext), N), Clss(instantiated = false)))
+    case S(ext) => S(term(ProperNew(S(ext), N), Interpretation.Parent))
     case N => N
     match
     case S(n: Term.New) => S(n)
