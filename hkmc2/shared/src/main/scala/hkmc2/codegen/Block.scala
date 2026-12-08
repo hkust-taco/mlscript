@@ -1698,9 +1698,11 @@ case class Select(qual: Path, name: Tree.Ident)(val symbol: Opt[DefinitionSymbol
   * The object declaration belongs to the qualifier, including for a private nested object.
   */
 object ObjectClass:
-  def apply(obj: Path): Path = obj.selSN("class")
+  /** The name of the property of an object that holds the class of the object. */
+  val propertyName: Str = "class"
+  def apply(obj: Path): Path = obj.selSN(propertyName)
   def unapply(path: Path): Opt[Path] = path match
-    case sel @ Select(obj, id) if id.name == "class" && sel.symbol.isEmpty && obj.targetSymbol.exists(_.asObj.isDefined) => S(obj)
+    case sel @ Select(obj, id) if id.name == propertyName && sel.symbol.isEmpty && obj.targetSymbol.exists(_.asObj.isDefined) => S(obj)
     case _ => N
 
 /** A read of the `value` field of the class of a fixed-size number type, as in `x.value` where `x` has type `Int32`.

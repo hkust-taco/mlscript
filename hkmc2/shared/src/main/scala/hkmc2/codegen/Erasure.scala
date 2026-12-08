@@ -393,6 +393,11 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       // A foreign declaration describes existing code, for which no class is generated.
       case cls: ClassLikeDef if !Inheritance.isExternal(cls) =>
         Inheritance.validateNestedDefinitions(cls, _.ext.flatMap(parentClass))
+        // The code generated for JavaScript defines a property on each object to hold the class of the object.
+        (cls, config.target) match
+          case (obj: ModuleOrObjectDef, target: CompilationTarget.JS) if obj.kind is syntax.Obj =>
+            Inheritance.validateClassProperty(obj, target, _.ext.flatMap(parentClass))
+          case _ => ()
       case _ => ()
     statements.foreach:
       case td: TermDefinition => Inheritance.validateMember(td)

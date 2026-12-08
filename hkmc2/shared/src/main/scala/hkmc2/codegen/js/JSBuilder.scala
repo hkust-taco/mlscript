@@ -766,7 +766,7 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
               // and a subclass declared in the object's body extends it.
               val bind =
                 (if isSingleton then doc" # $binding = this;" else doc"") ::
-                (if kind is syntax.Obj then doc" # ${defineProperty(doc"this", "class", doc"$className")};" else doc"")
+                (if kind is syntax.Obj then doc" # ${defineProperty(doc"this", ObjectClass.propertyName, doc"$className")};" else doc"")
               val (flag, ctorCode) =
                 if reusable then
                   // The static block makes the first instance, which is the singleton. Later instances and

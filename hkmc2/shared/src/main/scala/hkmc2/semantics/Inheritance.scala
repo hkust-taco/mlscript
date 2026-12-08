@@ -95,6 +95,58 @@ object Inheritance:
           case target :: Nil => S(target)
           case _ => N
 
+  /** The class, object or pattern that `member` defines for the instances of its owner, if it defines one. */
+  private def nested(member: BlockMemberSymbol): Opt[ClassLikeDef] = member.asClsLike.flatMap(_.defn)
+
+  /** Whether an instance stores `member` in a public property. A private member has a property of its own,
+    * and a type alias has none.
+    */
+  private def storedPublicly(member: BlockMemberSymbol): Bool =
+    codegen.MemberStorage.sourceStorage(member).contains(Visibility.Public)
+
+  /** The member that `find` gives for the nearest ancestor of `cls` that has one. `parentOf` gives the
+    * class-like definition that a definition extends, when resolution found one.
+    */
+  private def inheritedMember(cls: ClassLikeDef, parentOf: ClassLikeDef => Opt[ClassLikeDef])
+      (find: ClassLikeDef => Opt[BlockMemberSymbol]): Opt[BlockMemberSymbol] =
+    // `seen` stops the search in an inheritance cycle, which erasure reports.
+    def search(current: ClassLikeDef, seen: Set[Identity[ClassLikeDef]]): Opt[BlockMemberSymbol] =
+      parentOf(current).filterNot(parent => seen(Identity(parent))).flatMap: parent =>
+        find(parent).orElse(search(parent, seen + Identity(parent)))
+    search(cls, Set.single(Identity(cls)))
+
+  /** The location that a diagnostic shows for the definition of the class member `member`. */
+  private def definitionLoc(member: BlockMemberSymbol): Opt[Loc] =
+    nested(member).map(_.sym.toLoc).orElse(member.asTrm.map(_.toLoc)).getOrElse(member.toLoc)
+
+  /** Report the member that the object `obj` defines or inherits under the name of the property in which
+    * the JavaScript code of an object stores the class of the object (see `codegen.ObjectClass`).
+    *
+    * The JavaScript constructor of an object defines that property on the object, and the generated code
+    * reads it to match against the object and to extend or instantiate its class. A member of the same name
+    * cannot share the property: a field would end up holding the class or fail to initialize, and a method
+    * would be out of reach behind the property. Only the object has the property, so the same member is valid
+    * in a class, including one that extends the object. A private member has a property of its own, which
+    * does not conflict.
+    *
+    * `parentOf` gives the class-like definition that a definition extends, when resolution found one.
+    */
+  def validateClassProperty(obj: ModuleOrObjectDef, target: CompilationTarget.JS, parentOf: ClassLikeDef => Opt[ClassLikeDef])(using Raise): Unit =
+    val name = codegen.ObjectClass.propertyName
+    val reason = msg"when compiled to ${target.displayName}: a property of that name holds its class"
+    // The members of a definition include the aliases of its members, which are not properties of its instances.
+    def conflicting(cls: ClassLikeDef): Opt[BlockMemberSymbol] =
+      cls.body.members.get(name).filter(member => member.nme == name && storedPublicly(member))
+    conflicting(obj) match
+      case S(member) => raise(ErrorReport(
+        msg"An object cannot have a member named '${name}' ${reason}" -> definitionLoc(member) :: Nil,
+        source = Diagnostic.Source.Compilation))
+      case N => inheritedMember(obj, parentOf)(conflicting).foreach: base =>
+        raise(ErrorReport(
+          msg"Object '${obj.sym.nme}' cannot inherit a member named '${name}' ${reason}" -> obj.headerLoc ::
+            (msg"Inherited member '${name}' is defined here" -> definitionLoc(base)) :: Nil,
+          source = Diagnostic.Source.Compilation))
+
   /** Report the members of `cls` that conflict with a class, an object or a pattern that an ancestor of `cls`
     * defines for its instances, and the classes, objects and patterns of `cls` that conflict with any member
     * of an ancestor.
@@ -111,20 +163,10 @@ object Inheritance:
     * `parentOf` gives the class-like definition that a definition extends, when resolution found one.
     */
   def validateNestedDefinitions(cls: ClassLikeDef, parentOf: ClassLikeDef => Opt[ClassLikeDef])(using Raise): Unit =
-    def nested(member: BlockMemberSymbol): Opt[ClassLikeDef] = member.asClsLike.flatMap(_.defn)
-    def storedPublicly(member: BlockMemberSymbol): Bool =
-      codegen.MemberStorage.sourceStorage(member).contains(Visibility.Public)
-    def inherited(name: Str): Opt[BlockMemberSymbol] =
-      // `seen` stops the search in an inheritance cycle, which erasure reports.
-      def search(current: ClassLikeDef, seen: Set[Identity[ClassLikeDef]]): Opt[BlockMemberSymbol] =
-        parentOf(current).filterNot(parent => seen(Identity(parent))).flatMap: parent =>
-          parent.body.members.get(name).filter(storedPublicly).orElse(search(parent, seen + Identity(parent)))
-      search(cls, Set.single(Identity(cls)))
     cls.body.members.foreach: (name, member) =>
-      if storedPublicly(member) then inherited(name).foreach: base =>
-        val baseLoc = nested(base).map(_.sym.toLoc).orElse(base.asTrm.map(_.toLoc)).getOrElse(base.toLoc)
+      if storedPublicly(member) then inheritedMember(cls, parentOf)(_.body.members.get(name).filter(storedPublicly)).foreach: base =>
         def fail(message: Message): Unit = raise(ErrorReport(
-          (message -> member.toLoc) :: (msg"Inherited member '${name}' is defined here" -> baseLoc) :: Nil,
+          (message -> member.toLoc) :: (msg"Inherited member '${name}' is defined here" -> definitionLoc(base)) :: Nil,
           source = Diagnostic.Source.Compilation))
         (nested(base), nested(member)) match
           case (S(_), _) => fail(msg"Cannot override non-open member '${name}'")

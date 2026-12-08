@@ -251,3 +251,19 @@ if copy.original === Derived and sub.original === Derived then
 else 0
 //│ Wasm result:
 //│ = 123
+
+// A member named `class` is an ordinary field of an object on Wasm. JavaScript rejects it, as its objects
+// hold their class in a property of that name.
+:expect 12
+class Labeled {
+  val id"class" = 1
+}
+object Tagged extends Labeled
+object Marked {
+  val id"class" = 2
+}
+let tagged = Tagged
+let marked = Marked
+tagged.class * 10 + marked.class
+//│ Wasm result:
+//│ = 12
