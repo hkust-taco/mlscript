@@ -22,7 +22,7 @@ boxed.length
 //│ let boxed; boxed = globalThis.Object.freeze(new globalThis.String("hello")); return boxed.length
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 5
-//│ boxed = String { "0": "h", "1": "e", "2": "l", "3": "l", "4": "o", length: 5 }
+//│ boxed = String { "0": "h", "1": "e", "2": "l", "3": "l", "4": "o" }
 
 :expect true
 boxed is String
