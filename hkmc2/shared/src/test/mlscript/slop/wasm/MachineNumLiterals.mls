@@ -248,6 +248,17 @@ isFive(5) * 10 + isFive(6)
 //│ Wasm result:
 //│ = 10
 
+// A boxed scrutinee can hold a different kind of reference or null. Both must reach the fallback.
+fun classify(x) = if x is
+  Int31(5) then 1
+  6 then 2
+  true then 3
+  Int31(v) then v
+  else 0
+classify("five") + classify(null) + classify(Int31(5)) * 10 + classify(7)
+//│ Wasm result:
+//│ = 17
+
 Int31(5) === 5
 //│ Wasm result:
 //│ = 1
