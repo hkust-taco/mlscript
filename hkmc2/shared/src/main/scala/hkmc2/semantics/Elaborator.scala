@@ -610,11 +610,12 @@ object Elaborator:
       * and annotations are paths through explicit bindings and wildcard opens only.
       */
     case Rcvr(chained: Bool)
-    /** A class operand. The class `instantiated` by `new` can name a member of an implicit
-      * namespace. Other class operands, such as those of `extends` clauses, are needed
-      * while their class is elaborated, before flow can reveal a namespace (see newOf).
+    /** Interprets a class operand, such as `P` in `new P(args)`. With `allowImplicitNamespaces`,
+      * the expected type of the instance can supply a namespace for an unbound capitalized name.
+      * For `extends P(args)`, `Parent` marks the synthetic construction. Its operand `P` gets
+      * `Clss(allowImplicitNamespaces = false)` because inheritance checks need the parent during elaboration.
       */
-    case Clss(instantiated: Bool)
+    case Clss(allowImplicitNamespaces: Bool)
     /** Marks the `new P(args)` that elaboration generates for `extends P(args)`. Parent construction
       * permits a subclass to extend a sealed object in its defining compilation unit. */
     case Parent
@@ -627,7 +628,7 @@ object Elaborator:
     def implicitNamespacing: Bool = this match
       case Trm | Ptrn => true
       case Rcvr(chained) => chained
-      case Clss(instantiated) => instantiated
+      case Clss(allowImplicitNamespaces) => allowImplicitNamespaces
       case Tpe | Annt | Parent => false
 
     /** The interpretation of the receiver of a selection with this interpretation. */
@@ -1828,7 +1829,7 @@ extends Importer:
       // `.class` chooses the class overload before requesting a receiver value.
       // Interpreting C as a receiver first would also select its companion.
       val preTrm = subterm(tree.prefix,
-        if newResolution && tree.name.name == "class" then Clss(instantiated = false) else interp.selectionReceiver)
+        if newResolution && tree.name.name == "class" then Clss(allowImplicitNamespaces = false) else interp.selectionReceiver)
       // Virtual modules have no runtime object. Recognize their literal members
       // before constructing a runtime selection, in either resolution mode.
       // Compare symbols so user-defined bindings named `source` or `unsafe` stay ordinary.
@@ -1933,7 +1934,7 @@ extends Importer:
       val derivedClsSym = ClassSymbol(Tree.DummyTypeDef(syntax.Cls), Tree.Ident(s"Handler$$${id.name}$$"))
       recordDefinitionScope(derivedClsSym)
       val Apps(base, argss) = c
-      val cp = subterm(base, Clss(instantiated = false))
+      val cp = subterm(base, Clss(allowImplicitNamespaces = false))
       // A handler always constructs its parent; omitting arguments invokes its
       // first parameter list with no arguments, including optional defaults.
       val args = argss match
@@ -2076,7 +2077,7 @@ extends Importer:
     case tree @ InfixApp(lhs, Keywrd(Keyword.`is` | Keyword.`and` | Keyword.`or`), rhs) =>
       ifLike(Keyword.`if`, IfLikeForm.ReturningIf, shorthandSplit(tree), tree.toLoc)
     case InfixApp(Sel(pre, idn: Ident), Keywrd(Keyword.`#`), idp: Ident) =>
-      val c = subterm(idn, Clss(instantiated = false))
+      val c = subterm(idn, Clss(allowImplicitNamespaces = false))
       if newResolution then
         elaborateProjection(subterm(pre), c, idp)
       else
@@ -2230,7 +2231,7 @@ extends Importer:
     case sel @ Sel(pre, nme) =>
       elaborateSelection(sel)
     case MemberProj(ct, nme) =>
-      val c = subterm(ct, Clss(instantiated = false))
+      val c = subterm(ct, Clss(allowImplicitNamespaces = false))
       val f = if newResolution then N else c.symbol.flatMap(_.asCls) match
         case S(cls: ClassSymbol) =>
           cls.tree.allSymbols.get(nme.name) match
@@ -2294,8 +2295,7 @@ extends Importer:
           case c => (false, c)
         val inner = mkNew(
           // * Note: we'll catch bad `new` targets during type checking
-          // The instantiation of a parent class is a class operand itself (see newOf).
-          subterm(c2, Clss(instantiated = interp != Interpretation.Parent && !interp.isInstanceOf[Clss])),
+          subterm(c2, Clss(allowImplicitNamespaces = interp != Interpretation.Parent && !interp.isInstanceOf[Clss])),
           args.map(subterm(_)),
           bodo
         )(N)
@@ -3792,8 +3792,7 @@ extends Importer:
   private def parentOf(extension: Opt[Tree]): Ctxl[Opt[Term.New]] =
     extension
     match
-    // Inheritance checks need the parent class while this class is elaborated, so the
-    // instantiation of the parent is a class operand rather than a value.
+    // Inheritance checks need the parent class while this definition is elaborated.
     case S(ext) => S(term(ProperNew(S(ext), N), Interpretation.Parent))
     case N => N
     match
