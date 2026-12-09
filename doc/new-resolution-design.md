@@ -315,10 +315,10 @@ and diagnoses the resulting candidates. The probe travels along ordinary value e
 through the operations of the chains rooted at the reference, which derive their result
 from an operand: selections (including projections and checked or dynamic accesses),
 applications, type applications, and instantiations (with `new` or `new!`).
-Elaboration's interpretation roles decide where implicit namespacing applies: chained
-selection receivers (`Receiver(chained = true)`) and the classes instantiated by `new`
-(`Clss(instantiated = true)`) use it, whereas types, `extends` clauses, and annotations
-only consult explicit bindings and wildcard opens.
+Chained selection receivers (`Rcvr(chained = true)`) and the class operand of an ordinary
+`new` expression (`Clss(allowImplicitNamespaces = true)`) can use an implicit namespace.
+For `extends P(args)`, `Parent` marks the synthetic construction. Its operand `P` uses
+explicit bindings and wildcard opens, as do types and annotations.
 
 The probe is not a value, wherever it arrives: as a value, or as the view of a type
 variable that it reached. `ShapeObserver` dispatches observed shapes to distinct value

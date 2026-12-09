@@ -197,9 +197,14 @@ object Split:
           val makeConsequent: MakeConsequent = (output, bindings) =>
             bindings.iterator.foldLeft(go(consequent)):
               case (innerSplit, (symbol, mkTerm)) => Let(symbol, mkTerm(), innerSplit)
-          compiler.makeMatchSplit
-            (scrutinee(symbol), pattern, false)
-            (makeConsequent, alternative)
+          // Elaboration places the variables of `pattern` in the scope of `consequent`. A branch that uses
+          // a variable of a pattern argument there is dropped, like a branch whose pattern is erroneous:
+          // its split would refer to a variable that has no binding.
+          if compiler.confinesArgumentVariables(pattern, consequent.subTerms, Nil) then
+            compiler.makeMatchSplit
+              (scrutinee(symbol), pattern, false)
+              (makeConsequent, alternative)
+          else alternative
         case head @ SS.Head.Let(binding, term) =>
           // Only match heads consult scrutCache. An operator split may also use its bound
           // prefix as a value in an ordinary term, which needs the runtime binding.

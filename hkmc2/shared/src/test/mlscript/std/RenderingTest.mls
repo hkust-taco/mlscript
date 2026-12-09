@@ -285,6 +285,14 @@ Object.defineProperty of
   "set": (value) => print("The user tries to set the value to " + value)
 //│ = {x: 0, y: [Getter], z: [Getter/Setter]}
 
+// A property that is not enumerable is not rendered, wherever it stands among the others.
+
+Object.defineProperty(something, "hidden", enumerable: false, value: 1)
+//│ = {x: 0, y: [Getter], z: [Getter/Setter]}
+
+Object.defineProperty(something, "shown", enumerable: true, value: 2)
+//│ = {x: 0, y: [Getter], z: [Getter/Setter], shown: 2}
+
 renderAsStr of
   "\u6d4b\u8bd5": "Test"
   "\u4f60\u597d": "Hello"

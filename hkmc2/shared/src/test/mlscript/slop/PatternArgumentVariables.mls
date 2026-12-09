@@ -1,0 +1,321 @@
+:.
+:js
+:noInline
+
+open annotations.{ * }
+
+// A constructor pattern whose head is a pattern definition passes each pattern argument to the definition
+// as a pattern object. The definition matches that object as many times as it needs to, possibly never:
+// `Nullable(Int as n)` does not match `Int as n` against `null`. A variable that a pattern argument binds
+// is therefore local to the argument.
+
+pattern Nullable(pattern T) = null | T
+
+pattern Rep(pattern T) = [] | [T, ...Rep(T)]
+
+pattern Wrap(pattern T) = "(" ~ T ~ ")"
+
+data class Box(value)
+
+
+// The guards of a pattern argument use the variables of the argument.
+
+fun positive(y) = if y is Nullable((Int as inner) where inner > 0) then "yes" else "no"
+
+:expect ["yes", "yes", "no", "no"]
+[positive(1), positive(null), positive(-1), positive("one")]
+//│ = ["yes", "yes", "no", "no"]
+
+fun allPositive(xs) = if xs is Rep((Int as n) where n > 0) then "yes" else "no"
+
+:expect ["yes", "no", "yes"]
+[allPositive([1, 2]), allPositive([1, -2]), allPositive([])]
+//│ = ["yes", "no", "yes"]
+
+fun boxedPositive(y) = if y is Nullable(Box(v) where v > 0) then "yes" else "no"
+
+:expect ["yes", "yes", "no"]
+[boxedPositive(Box(1)), boxedPositive(null), boxedPositive(Box(0))]
+//│ = ["yes", "yes", "no"]
+
+fun wrappedVowel(s) = if s is Wrap((("a" | "b" | "e") as c) where c != "b") then "yes" else "no"
+
+:expect ["yes", "no", "yes", "no"]
+[wrappedVowel("(a)"), wrappedVowel("(b)"), wrappedVowel("(e)"), wrappedVowel("a")]
+//│ = ["yes", "no", "yes", "no"]
+
+
+// A variable of a pattern argument that no term uses outside of the argument is accepted.
+
+fun ignoring(y) = if y is Nullable(Int as inner) then "yes" else "no"
+
+:expect ["yes", "yes", "no"]
+[ignoring(1), ignoring(null), ignoring("one")]
+//│ = ["yes", "yes", "no"]
+
+fun replacing(y) = if y is (Nullable((Int as x) where x > 0) => 7) as r then r else 0
+
+:expect [7, 7, 0]
+[replacing(1), replacing(null), replacing(-1)]
+//│ = [7, 7, 0]
+
+fun compiledIgnoring(y) = if y is (@compile Nullable(Int as inner)) then "yes" else "no"
+
+:expect ["yes", "yes", "no"]
+[compiledIgnoring(1), compiledIgnoring(null), compiledIgnoring("one")]
+//│ = ["yes", "yes", "no"]
+
+
+// A sub-pattern of a class pattern is not a pattern argument: its variables are bound in the branch.
+
+fun unboxing(y) = if y is Box(Nullable(Int) as v) then v else 0
+
+:expect [3, null, 0]
+[unboxing(Box(3)), unboxing(Box(null)), unboxing(Box("three"))]
+//│ = [3, null, 0]
+
+
+// The branch of a match cannot use a variable of a pattern argument, and the branch is dropped. Binding
+// the variable there would need the pattern definition to return the bindings of its pattern arguments,
+// which only have one value where the definition matches the argument exactly once (see the cases of
+// `MultiSet` in `ups/RecursiveTransformations.mls`). The cases below pin this limitation for each place
+// where elaboration puts the variable in scope.
+
+:e // TODO: allow?
+fun escaping(y) = if y is Nullable(Int as inner) then inner else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'inner' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+1: 	fun escaping(y) = if y is Nullable(Int as inner) then inner else 0
+//│ ║        	                                                      ^^^^^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun escaping(y) = if y is Nullable(Int as inner) then inner else 0
+//│ ╙──      	                                   ^^^^^^^^^^^^
+
+:expect 0
+escaping(1)
+//│ = 0
+
+:e
+fun escapingGuarded(y) = if y is Nullable((Int as inner) where inner > 0) then inner else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'inner' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+1: 	fun escapingGuarded(y) = if y is Nullable((Int as inner) where inner > 0) then inner else 0
+//│ ║        	                                                                               ^^^^^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun escapingGuarded(y) = if y is Nullable((Int as inner) where inner > 0) then inner else 0
+//│ ╙──      	                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+fun escapingStatement(y) = if y is Nullable(Int as v) then
+  v
+  1
+else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'v' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+2: 	  v
+//│ ║        	  ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun escapingStatement(y) = if y is Nullable(Int as v) then
+//│ ╙──      	                                            ^^^^^^^^
+
+:e
+fun escapingClosure(y) = if y is Nullable(Int as v) then () => v else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'v' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+1: 	fun escapingClosure(y) = if y is Nullable(Int as v) then () => v else 0
+//│ ║        	                                                               ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun escapingClosure(y) = if y is Nullable(Int as v) then () => v else 0
+//│ ╙──      	                                          ^^^^^^^^
+
+:e
+fun escapingNestedPattern(y) = if y is Nullable(Int as x) then
+  pattern Local = _ where x > 0
+  1 is Local
+else false
+//│ ╔══[COMPILATION ERROR] Pattern variable 'x' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+2: 	  pattern Local = _ where x > 0
+//│ ║        	                          ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun escapingNestedPattern(y) = if y is Nullable(Int as x) then
+//│ ╙──      	                                                ^^^^^^^^
+
+:e
+fun escapingParentArgument(y) = if y is Nullable(Int as x) then
+  class Local extends Box(x)
+  (new Local).value
+else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'x' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+2: 	  class Local extends Box(x)
+//│ ║        	                          ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun escapingParentArgument(y) = if y is Nullable(Int as x) then
+//│ ╙──      	                                                 ^^^^^^^^
+
+:e
+fun escapingClass(y) = if y is Nullable(Box(v)) then v else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'v' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+1: 	fun escapingClass(y) = if y is Nullable(Box(v)) then v else 0
+//│ ║        	                                                     ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun escapingClass(y) = if y is Nullable(Box(v)) then v else 0
+//│ ╙──      	                                        ^^^^^^
+
+:e
+fun escapingNested(y) = if y is Nullable(Nullable(Int as deep)) then deep else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'deep' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+1: 	fun escapingNested(y) = if y is Nullable(Nullable(Int as deep)) then deep else 0
+//│ ║        	                                                                     ^^^^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun escapingNested(y) = if y is Nullable(Nullable(Int as deep)) then deep else 0
+//│ ╙──      	                                                  ^^^^^^^^^^^
+
+:e
+fun escapingString(s) = if s is Wrap(("a" | "b") as c) then c else "none"
+//│ ╔══[COMPILATION ERROR] Pattern variable 'c' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+1: 	fun escapingString(s) = if s is Wrap(("a" | "b") as c) then c else "none"
+//│ ║        	                                                            ^
+//│ ╟── This argument of pattern 'Wrap' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun escapingString(s) = if s is Wrap(("a" | "b") as c) then c else "none"
+//│ ╙──      	                                      ^^^^^^^^^^^^^^^
+
+:e
+fun escapingCompiled(y) = if y is (@compile Nullable(Int as inner)) then inner else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'inner' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+1: 	fun escapingCompiled(y) = if y is (@compile Nullable(Int as inner)) then inner else 0
+//│ ║        	                                                                         ^^^^^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun escapingCompiled(y) = if y is (@compile Nullable(Int as inner)) then inner else 0
+//│ ╙──      	                                                     ^^^^^^^^^^^^
+
+
+// The variable shadows the variables of the same name around the match, as the variables of other
+// patterns do.
+
+:e
+fun shadowing(y) =
+  let inner = 5
+  if y is Nullable((Int as inner) where inner > 0) then inner else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'inner' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+3: 	  if y is Nullable((Int as inner) where inner > 0) then inner else 0
+//│ ║        	                                                        ^^^^^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+3: 	  if y is Nullable((Int as inner) where inner > 0) then inner else 0
+//│ ╙──      	                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+// The conditions that follow the pattern in its branch cannot use the variable either.
+
+:e
+fun later(y, z) = if y is Nullable(Int as a) and z is Int and z > a then 1 else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'a' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+1: 	fun later(y, z) = if y is Nullable(Int as a) and z is Int and z > a then 1 else 0
+//│ ║        	                                                                  ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun later(y, z) = if y is Nullable(Int as a) and z is Int and z > a then 1 else 0
+//│ ╙──      	                                   ^^^^^^^^
+
+
+// A guard or a transformation around the constructor pattern cannot use the variable.
+
+:e
+fun outerGuard(y) = if y is (Nullable(Int as x) where x > 0) then 1 else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'x' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+1: 	fun outerGuard(y) = if y is (Nullable(Int as x) where x > 0) then 1 else 0
+//│ ║        	                                                      ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun outerGuard(y) = if y is (Nullable(Int as x) where x > 0) then 1 else 0
+//│ ╙──      	                                      ^^^^^^^^
+
+:e
+fun outerGuardNested(y) = if y is Nullable(Nullable(Int as deep) where deep > 0) then 1 else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'deep' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+1: 	fun outerGuardNested(y) = if y is Nullable(Nullable(Int as deep) where deep > 0) then 1 else 0
+//│ ║        	                                                                       ^^^^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun outerGuardNested(y) = if y is Nullable(Nullable(Int as deep) where deep > 0) then 1 else 0
+//│ ╙──      	                                                    ^^^^^^^^^^^
+
+:e
+fun transforming(y) = if y is (Nullable(Int as x) => x + 1) as r then r else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'x' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+1: 	fun transforming(y) = if y is (Nullable(Int as x) => x + 1) as r then r else 0
+//│ ║        	                                                     ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun transforming(y) = if y is (Nullable(Int as x) => x + 1) as r then r else 0
+//│ ╙──      	                                        ^^^^^^^^
+
+
+// An alternative that binds the variable does not make it available: the other alternative matches
+// without binding it.
+
+:e
+fun alternatives(y) = if y is (Nullable(Int as v) | Box(v)) then v else 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'v' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+1: 	fun alternatives(y) = if y is (Nullable(Int as v) | Box(v)) then v else 0
+//│ ║        	                                                                 ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	fun alternatives(y) = if y is (Nullable(Int as v) | Box(v)) then v else 0
+//│ ╙──      	                                        ^^^^^^^^
+
+
+// A pattern definition cannot use the variable in a guard around the constructor pattern, nor bind an
+// extraction parameter with it. The methods of such a definition reject every value.
+
+:e
+pattern PositiveOrNull = Nullable(Int as x) where x > 0
+//│ ╔══[COMPILATION ERROR] Pattern variable 'x' cannot be used outside of the pattern argument that binds it.
+//│ ║  l.+1: 	pattern PositiveOrNull = Nullable(Int as x) where x > 0
+//│ ║        	                                                  ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	pattern PositiveOrNull = Nullable(Int as x) where x > 0
+//│ ╙──      	                                  ^^^^^^^^
+
+:expect false
+1 is PositiveOrNull
+//│ = false
+
+:e
+pattern MaybeInt(x) = Nullable(Int as x)
+//│ ╔══[COMPILATION ERROR] Extraction parameter 'x' cannot be bound in a pattern argument.
+//│ ║  l.+1: 	pattern MaybeInt(x) = Nullable(Int as x)
+//│ ║        	                                      ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	pattern MaybeInt(x) = Nullable(Int as x)
+//│ ╙──      	                               ^^^^^^^^
+
+fun maybeInt(y) = if y is MaybeInt(v) then v else 0
+
+:expect 0
+maybeInt(1)
+//│ = 0
+
+:w
+pattern Unused = Nullable(Int as x)
+//│ ╔══[WARNING] Unused pattern binding: x.
+//│ ║  l.+1: 	pattern Unused = Nullable(Int as x)
+//│ ╙──      	                          ^^^^^^^^
+
+:expect [true, true, false]
+[1 is Unused, null is Unused, "one" is Unused]
+//│ = [true, true, false]
+
+
+:e
+pattern Unbound(x) = Int
+//│ ╔══[COMPILATION ERROR] Pattern 'Unbound' does not bind extraction parameter 'x'.
+//│ ║  l.+1: 	pattern Unbound(x) = Int
+//│ ╙──      	                ^
+
+// The transformation consumes its own binding of x. Only y is available for extraction.
+:e
+pattern PartlyBound(x, y) = [(Int as x) => x + 1, y]
+//│ ╔══[COMPILATION ERROR] Pattern 'PartlyBound' does not bind extraction parameter 'x'.
+//│ ║  l.+1: 	pattern PartlyBound(x, y) = [(Int as x) => x + 1, y]
+//│ ╙──      	                    ^
+
+// One binding of x cannot supply two distinct extraction parameters.
+:e
+pattern Repeated(x, x) = Int as x
+//│ ╔══[COMPILATION ERROR] Extraction parameter 'x' has no binding because a later parameter shadows it.
+//│ ║  l.+1: 	pattern Repeated(x, x) = Int as x
+//│ ║        	                 ^
+//│ ╟── The later parameter is declared here.
+//│ ║  l.+1: 	pattern Repeated(x, x) = Int as x
+//│ ╙──      	                    ^

@@ -16,7 +16,7 @@ class FlowAnalysisBasedRewrite(
   val deadParamElimSolver: DeadParamElimResult,
   val etaExpansionSolver: EtaExpansionResult,
   val deadConstructorElimSolver: DeadConstructorElimResult,
-)(using Raise) extends PolyInstantiationRewrite(constraintSolver):
+)(using Raise, Elaborator.Ctx) extends PolyInstantiationRewrite(constraintSolver):
 
   private case class EtaParamList(params: LoweredParamList):
     def args: Ls[Arg] = params.params.map(p => Arg(N, p.sym.asSimpleRef)) :::

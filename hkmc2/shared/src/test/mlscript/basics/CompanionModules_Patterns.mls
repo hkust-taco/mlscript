@@ -2,10 +2,10 @@
 :js
 
 
-:fixme
+:e
 pattern Foo = 1
 module Foo
-//│ ╔══[COMPILATION ERROR] Not yet supported: overloading of pattern 'Foo'
+//│ ╔══[COMPILATION ERROR] Illegal overloading of pattern 'Foo'
 //│ ║  l.+1: 	pattern Foo = 1
 //│ ║        	^^^^^^^^^^^^^^^
 //│ ╟── with module of the same name

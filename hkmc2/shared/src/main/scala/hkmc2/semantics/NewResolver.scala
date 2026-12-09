@@ -2907,6 +2907,16 @@ class NewResolver:
             publishParameter(param, element.enter(context :: Nil))
         shape
 
+  /** A module's members cross no instance boundary of their own. Class and object members
+    * leave their instance scope through the receiver (see `OuterCtx.resolutionBoundary`). */
+  private def sharesEnclosingScope(sym: DefinitionSymbol[?]): Bool = sym.asMod.isDefined
+
+  /** The site at which every read of the object `obj` leaves the body of its class. The object is one
+    * stored instance of that class: its reads share this site, as the reads of a variable that holds an
+    * instance share the site of the `new` expression that created it. */
+  private def singletonSite(obj: ModuleOrObjectSymbol)(using ResolutionContext): FlowSymbol =
+    rctx.state.singletonSites.getOrElseUpdate(obj, FlowSymbol(s"object ${obj.nme}")(using rctx.owner))
+
   /** Member lookup on a declared nominal interface reached through `receiver`.
     *
     * A member's signature is interpreted at its class's definition: its Capture
@@ -2927,10 +2937,8 @@ class NewResolver:
     */
   private[semantics] def nominalMember(view: NominalInstanceView, name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
     val defn = view.defn
-    // Module/object references introduce no value invocation boundary.
-    val scope = defn.sym match
-      case _: ModuleOrObjectSymbol => N
-      case symbol => S(ResolutionBoundary(symbol))
+    // References to modules introduce no value invocation boundary.
+    val scope = if sharesEnclosingScope(defn.sym) then N else S(ResolutionBoundary(defn.sym))
     def inherited: MemberLookup =
       (MemberKey.index(name), arrayElementType(view)) match
         // An element's value keeps its whole path, including its provenance.
@@ -2977,7 +2985,7 @@ class NewResolver:
       (using ResolutionContext): Map[VarSymbol, TypeArgument] =
     val parameters = defn.tparams.map(_.sym).toSet
     bindings.map: (symbol, bound) =>
-      symbol -> (if parameters(symbol) && !defn.sym.isInstanceOf[ModuleOrObjectSymbol]
+      symbol -> (if parameters(symbol) && !sharesEnclosingScope(defn.sym)
         then bound.map(captureType(_, defn.sym)) else bound)
 
   /** A nominal value lives outside its class's instance scope, but its parent
@@ -2988,9 +2996,8 @@ class NewResolver:
     */
   private[semantics] def nominalParent(view: NominalInstanceView)(using ResolutionContext): Opt[TermShape] =
     view.parent.flatMap: parent =>
-      val exited = view.defn.sym match
-        case _: ModuleOrObjectSymbol => parent
-        case symbol => transportShape(parent, ExitMark(ResolutionBoundary(symbol), N, NoMarks) :: Nil)
+      val exited = if sharesEnclosingScope(view.defn.sym) then parent
+        else transportShape(parent, ExitMark(ResolutionBoundary(view.defn.sym), N, NoMarks) :: Nil)
       exited match
         case parent: TermShape => S(parent)
         case NoShape => N
@@ -3049,7 +3056,7 @@ class NewResolver:
     */
   private[semantics] def assignArrayElement(lhs: Term, rhs: Term)(using ResolutionContext): Unit =
     val receiver = lhs match
-      case NewSel(prefix, id, N) if id.name.toIntOption.exists(_ >= 0) => S(prefix)
+      case NewSel(prefix, id, N) if MemberKey.index(id.name).exists(_ >= 0) => S(prefix)
       // Dynamic writes also reach the elements that checked indexing reads.
       case DynSel(prefix, _, true, _) => S(prefix)
       case _ => N
@@ -3342,6 +3349,15 @@ class NewResolver:
         val unknown = known != tuple.segments.length
         val mismatch = (!unknown && known < arity.required) || (!arity.hasRest && known > arity.leading)
         if mismatch then
+          // The arguments of a function application go to the declared parameters of the callee, so the
+          // application remains meaningful code: it runs as in JavaScript, or fails a runtime arity check.
+          // A constructor arity error invalidates the entire `new` expression. Lowering replaces it
+          // with a runtime error before the constructor can run with the wrong arguments.
+          // This only catches statically known mismatches. A spread of unknown length can supply
+          // extra arguments, so constructors cannot reserve argument positions for internal use.
+          src match
+            case nw: Term.New => rctx.markError(nw)
+            case _ => ()
           if rctx.state.reportedArities.getOrElseUpdate(reportKey, mutable.Set.empty).add(known) then
             val count = if unknown then msg"at least ${known}" else msg"${known}"
             resolError(src, callable.arityDiagnostic(msg"${callable.describe.capitalize} expected ${arity.describe}, but got ${count}"))
@@ -3420,6 +3436,9 @@ class NewResolver:
           , _ => (), _ => ())
           case _: ModuleOrObjectDef => publish(Nil)
     def valuePattern(sh: ShapeObserver.Value)(using ResolutionContext): Unit = shapeParts(sh).value match
+      // The pattern of an object reads the `class` property of its operand, which the object has
+      // and the class of the object does not.
+      case Marked(value: ClassValueShape, _) if value.ofObject => reject(sh)
       case Marked(ds: DefnShape, _) => ds.defn match
         case cls: ClassDef => classPattern(cls)
         case obj: ModuleOrObjectDef if obj.sym.asObj.isDefined => classPattern(obj)
@@ -3509,7 +3528,7 @@ class NewResolver:
           case Pattern.Wildcard() => ()
           case Pattern.Literal(literal) => shapeParts(value).value match
             case Marked(intro: IntroShape, _) => intro.trm match
-              case Lit(actual) if actual === literal => ()
+              case Lit(actual) if Literal.sameValue(actual, literal).contains(true) => ()
               case _ => receive(value)
             case _ => receive(value)
           case Pattern.Alias(inner, _) => exclude(value, inner)(receive)
@@ -4023,6 +4042,13 @@ class NewResolver:
           msg"${lhs.describe.capitalize} cannot receive more argument lists."
         case _ =>
           msg"${lhs.describe.capitalize} cannot be called like a function."
+      // The value of a pattern is an object, which its method `apply` uses as a function.
+      val hint = lhs match
+        case Marked(ds: DefnShape, _) => ds.defn match
+          case pattern: PatternDef =>
+            (msg"A pattern is applied to a value through its method 'apply', as in `${pattern.sym.nme}.apply(...)`." -> N) :: Nil
+          case _ => Nil
+        case _ => Nil
       if checked then
         // Conditional and recursive flow can lose the correlation that selects
         // a callable branch. In lenient mode a known callable target suffices,
@@ -4030,7 +4056,7 @@ class NewResolver:
         val exposed = lhs.applicationHead._1 match
           case unknown: UnknownValueShape => unknown.fromPublicInterface
           case _ => false
-        rctx.resolutionProblem(res, config.language.eagerResolution || exposed)(lhs.diagnostic(message))
+        rctx.resolutionProblem(res, config.language.eagerResolution || exposed)(lhs.diagnostic(message) ::: hint)
       publish(UnknownValueShape.at(res))
       return
     if checked then res.callableTargets.currentShapes.add(source)
@@ -4244,6 +4270,7 @@ class NewResolver:
     case Marked(nominal: NominalInstanceView, _) => S(nominal.defn)
     case Marked(base: BaseShape, _) => S(base.defn)
     case Marked(intro: IntroShape, _) => intro.primitive.map(_.defn)
+    case Marked(value: ClassValueShape, _) if value.ofObject => N
     case Marked(definition: DefnShape, _) => definition.defn match
       case singleton: ModuleOrObjectDef => S(singleton)
       case _ => N
@@ -4479,11 +4506,13 @@ class NewResolver:
                   msg"This ${witnessKind(namespace.witness)} selects '${module.nme}.${name}'." -> namespace.witness.toLoc,
               source = Diagnostic.Source.Compilation))
 
-  /** Inspect an overload set only once its definitions have all been published. */
-  private def completedClass(shape: SymShape)(selected: ShapeListener[ClassDef], absent: () => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
+  /** Inspect an overload set only once its definitions have all been published.
+    * As a class operand, a set without a class denotes the class of its object. */
+  private def completedClass(shape: SymShape)(selected: ShapeListener[BaseTypeSymbol],
+      absent: () => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
     shape.sym.onComplete: () =>
-      shape.sym.asCls match
-        case S(cls) => selected(cls.defn.get)
+      shape.sym.asCls.orElse[BaseTypeSymbol](shape.sym.asObj) match
+        case S(cls) => selected(cls)
         case N => absent()
 
   /** Class interpretations wait for completed overload sets, independently of term
@@ -4491,11 +4520,13 @@ class NewResolver:
     * Capture marks are retained for subsequent instance-member lookup. */
   private case class ClassReference(target: ClassValueTarget, marks: Ls[Marks],
       instances: TypeSubstitution, supplied: Opt[Ls[TypeArgument]]):
-    def definition: ClassDef = ClassValueShape.definitionOf(target)
+    def definition: ClassDef | ModuleOrObjectDef = ClassValueShape.definitionOf(target)
 
   // Declaration references choose their class overload. Stored values instead
   // retain their runtime representation, whether a class or its constructor.
   // A namespace probe (see NamespaceProbe) is no class: it goes to `probe`, not `reject`.
+  // A reference to the declaration of an object denotes the class of the object. A stored object
+  // is an ordinary instance, which goes to `reject`, unlike the stored class value of an object.
   private def listenClass(trm: Term, recordTargets: Bool)(selected: ShapeListener[ClassReference], reject: ValueListener,
       probe: ProbeListener)(using ResolutionContext): Unit =
     def select(ref: ClassReference)(using ResolutionContext): Unit =
@@ -4514,7 +4545,9 @@ class NewResolver:
               case _: ClassDef => cls.sym
               case _ => lastWords("Class shape without a class or constructor definition")
             selected(ClassReference(target, marks, instances, supplied))
-          case _ => reject(sh)
+          case _ => ds match
+            case value: ClassValueShape if value.ofObject => selected(ClassReference(value.target, marks, instances, supplied))
+            case _ => reject(sh)
         case _ => reject(sh)
     trm match
       // Local variables store the term interpretation of their initializer, even
@@ -4538,8 +4571,8 @@ class NewResolver:
           ref.marks ::: EntryMark(ResolutionBoundary(thru), N, NoMarks) :: Nil)), reject, probe)
       case _ => listen(trm, discardMarks = false):
         case sh: SymShape =>
-          completedClass(sh)(cls => select(ClassReference(cls.sym,
-            ExitMark(ResolutionBoundary(cls.sym), S(sh.resSym), NoMarks) :: sh.markss,
+          completedClass(sh)(cls => select(ClassReference(cls,
+            ExitMark(ResolutionBoundary(cls), S(sh.resSym), NoMarks) :: sh.markss,
             sh match
               case contextual: ContextualSymShape => contextual.instances
               case _ => TypeSubstitution.empty
@@ -4551,7 +4584,7 @@ class NewResolver:
     * Each parent shape carries the crossing from its class into the child, so
     * keep those crossings before adding the receiver's outer captures.
     */
-  private def projectedMember(receiver: TermShape, cls: ClassDef, name: Str)(using ResolutionContext): Opt[MemberLookup] =
+  private def projectedMember(receiver: TermShape, cls: ClassLikeDef, name: Str)(using ResolutionContext): Opt[MemberLookup] =
     val ShapeParts(source, instances, _) = shapeParts(receiver)
     val (head, marks) = source.applicationHead
     val member = head match
@@ -4588,14 +4621,17 @@ class NewResolver:
       case _ =>
         rctx.markError(sup)
         resolError(sup, msg"No inherited member '${sup.id.name}' is available through 'super'" -> sup.toLoc :: Nil)
+    // The outermost Capture wraps the reference at its use. MemberLookup.withMarks expects
+    // crossings from the receiver's definition to that use, entering the enclosing method first.
+    @tailrec def captures(term: Term, path: Ls[Marks]): Ls[Marks] = term match
+      case Capture(base, thru) => captures(base, EntryMark(ResolutionBoundary(thru), N, NoMarks) :: path)
+      case _ => path
+    val receiverPath = captures(sup.receiver, Nil)
     def completed(defn: ClassLikeDef)(using ResolutionContext): Unit =
       listenInheritedMember(defn, sup.id.name): info =>
-        def captures(term: Term): Ls[Marks] = term match
-          case Capture(base, thru) => EntryMark(ResolutionBoundary(thru), N, NoMarks) :: captures(base)
-          case _ => Nil
         // Like in JavaScript, private members are not available through `super`, even where they are accessible:
         // `super` looks up the members inherited by the parent class (see also Lowering.superReference).
-        receive(info.withMarks(captures(sup.receiver)).visibleFrom(_ => false, reportInaccessible = false),
+        receive(info.withMarks(receiverPath).visibleFrom(_ => false, reportInaccessible = false),
           TypeSubstitution.empty)
     sup.owner.asDefnSym.whenDefined(completed)
 
@@ -4618,8 +4654,8 @@ class NewResolver:
       if rctx.canResolve(sel) || sel.resolvedMembers.contains(field.member) =>
         rctx.recordResolution(sel, sel.resolvedMembers.contains(field.member))(sel.resolvedMembers ::= field.member)
         publishTyped(sel, field, tpe.output, marks, instances)
-      case MemberLookup.Indexed(fields, marks) if rctx.canResolve(sel) || sel.tupleIndex == sel.id.name.toIntOption =>
-        val index = sel.id.name.toIntOption
+      case MemberLookup.Indexed(fields, marks) if rctx.canResolve(sel) || sel.tupleIndex == MemberKey.index(sel.id.name) =>
+        val index = MemberKey.index(sel.id.name)
         softAssert(index.exists(_ >= 0), "Tuple lookup must identify a nonnegative index")
         rctx.recordResolution(sel, sel.tupleIndex == index)(sel.tupleIndex = index)
         fields.foreach: field =>
@@ -4639,6 +4675,9 @@ class NewResolver:
       // Later activations still transport field values through the compiled
       // selection, but cannot choose a different member for that old syntax.
       case _ => ()
+    def select(shape: TermShape)(using ResolutionContext): Unit =
+      log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
+      member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
     sel.cls match
       case N if sel.id.name == "class" =>
         classSelection(sel)(ref =>
@@ -4650,11 +4689,10 @@ class NewResolver:
             transportShape(specialized, ref.marks) match
               case value: TermShape => publishViewed(sel, value, ref.instances)
               case NoShape => ())
-        , shape => member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty))
+        // A receiver that does not denote a class can have an ordinary field named `class`.
+        // Interpret its declared type before looking up the field, as for other selections.
+        , shape => listenInstanceViews(shape)(select))
       case N =>
-        def select(shape: TermShape)(using ResolutionContext): Unit =
-          log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
-          member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
         // A selection passes on the probe of its receiver, as an application does (see
         // applyShape): in `paint(Red.lighter)`, the namespace of the root `Red` of the chain
         // is the one that `paint` requires of the result of the chain.
@@ -4676,9 +4714,9 @@ class NewResolver:
                 // Projections pass on probes like other selections (see the case above).
                 listenTermViewsOrProbe(sel.prefix)(receiver =>
                   member(projectedLookup(sel, ref, bms, declarationMarks, receiver, visible),
-                    msg"Class '${cd.sym.nme}'", message => (message -> cd.headerLoc) :: Nil, TypeSubstitution.empty)
+                    msg"${cd.kind.desc.capitalize} '${cd.sym.nme}'", message => (message -> cd.headerLoc) :: Nil, TypeSubstitution.empty)
                 , probe => publishActivated(sel, probe))
-              case _ => member(info, msg"Class '${cd.sym.nme}'", message => (message -> cd.headerLoc) :: Nil, TypeSubstitution.empty))
+              case _ => member(info, msg"${cd.kind.desc.capitalize} '${cd.sym.nme}'", message => (message -> cd.headerLoc) :: Nil, TypeSubstitution.empty))
         , sh =>
           rctx.markError(sel)
           resolError(sel, sh.diagnostic(msg"${sh.describe.capitalize} cannot be used as a projection class."))
@@ -4709,10 +4747,10 @@ class NewResolver:
     * parameter lists, including auxiliary constructor(...) lists. A partial `new`
     * therefore retains the same callable head and contexts as a partial C(...).
     */
-  private def constructorShape(cls: ClassDef, ext: Opt[TermShape])(using ResolutionContext): DefnShape =
+  private def constructorShape(cls: ClassLikeDef, ext: Opt[TermShape])(using ResolutionContext): DefnShape =
     // The shared cache distinguishes the constructor's TermDefinition from its
     // ClassDef, even though both definitions cross the same resolution boundary.
-    val symbol: ClassCtorSymbol | ClassSymbol = cls.ctorSym.getOrElse(cls.sym)
+    val symbol: DefinitionSymbol[?] = cls.ctorSym.getOrElse(cls.sym)
     val definition = symbol.defn.get
     val shape = defnShapes.getOrElseUpdate(symbol, {
       val base = if cls.ctorSym.isDefined then S(BaseShape(cls, ext)) else ext
@@ -4725,21 +4763,29 @@ class NewResolver:
     else softAssert(shape.ext.map(ShapeIdentity.key) == ext.map(ShapeIdentity.key))
     shape
   
-  def resolveNew(nw: Term.New)(using ResolutionContext): Unit = nw.cls.classHead match
+  def resolveNew(nw: Term.New, asParent: Bool)(using ResolutionContext): Unit = nw.cls.classHead match
     case Term.Error() => rctx.markError(nw)
     // Class references resolve symbolically; variables must carry a class value.
     // Other expression forms require dynamic construction, even if they publish
     // no shapes (for example an unsupported reference in an extends clause).
-    case _: NewResolvable | _: SimpleRef => resolveNewClass(nw)
+    case _: NewResolvable | _: SimpleRef => resolveNewClass(nw, asParent)
     case _ =>
       rctx.markError(nw)
       resolError(nw, msg"Invalid class expression: ${nw.cls.describe}" -> nw.cls.toLoc :: Nil)
   
-  private def resolveNewClass(nw: Term.New)(using ResolutionContext): Unit =
+  private def resolveNewClass(nw: Term.New, asParent: Bool)(using ResolutionContext): Unit =
     // listenClass preserves captures and supplies the same class-body exit as a
     // constructor value. In particular, a captured constructor already carries
     // that exit; adding a second one here would duplicate its instance boundary.
     listenClass(nw.cls, recordTargets = true)(ref =>
+      // A subclass can extend any object: Inheritance.validateParent checks the compilation unit
+      // of the subclass. Direct construction requires the object to be open. The erroneous
+      // expression keeps the shape of an instance, so its uses report no further error.
+      ref.definition match
+        case obj: ModuleOrObjectDef if !asParent && !Inheritance.isExtensible(obj) && !rctx.hasError(nw) =>
+          rctx.markError(nw)
+          resolError(nw, msg"Object '${obj.sym.nme}' is not declared 'open', so it cannot be instantiated." -> obj.headerLoc :: Nil)
+        case _ => ()
       val cd = nw.rft.flatMap(_._1.defn).getOrElse(ref.definition)
       // Constructor arity is compiled from these shapes even when the runtime
       // operand is a variable with no resolved class symbol of its own.
@@ -4766,8 +4812,10 @@ class NewResolver:
             val paramCount = dsh.unappliedParams.length
             val maxLists = paramCount.max(1)
             if nw.args.length > maxLists then
+              // Like a surplus argument (see `checkArgumentArity`), a surplus list makes the expression erroneous.
+              rctx.markError(nw)
               resolError(nw, dsh.arityDiagnostic(
-                msg"Class '${cd.sym.nme}' expected at most ${maxLists} ${"argument list".pluralized(maxLists)}, but got ${nw.args.length}"))
+                msg"${cd.kind.desc.capitalize} '${cd.sym.nme}' expected at most ${maxLists} ${"argument list".pluralized(maxLists)}, but got ${nw.args.length}"))
             if paramCount == 0 then
               nw.args.headOption.foreach: args =>
                 checkArgumentArity(args, Arity(0, 0, false, 0), nw, dsh)(_ => ())
@@ -4842,10 +4890,11 @@ class NewResolver:
         // Mirror the lookups of `newSel`, which select the same members.
         case sel: NewSel =>
           def selected(info: MemberLookup)(using ResolutionContext): Unit = lookup(visible(info, reportInaccessible = true))
+          def select(shape: TermShape)(using ResolutionContext): Unit = selected(shape.getMember(sel.id.name))
           sel.cls match
             case N if sel.id.name == "class" =>
-              listenClass(sel.prefix, recordTargets = false)(_ => (), shape => selected(shape.getMember(sel.id.name)), _ => ())
-            case N => listenReceiver(sel.prefix)(shape => selected(shape.getMember(sel.id.name)))
+              listenClass(sel.prefix, recordTargets = false)(_ => (), shape => listenInstanceViews(shape)(select), _ => ())
+            case N => listenReceiver(sel.prefix)(select)
             case S(cls) =>
               classSelection(cls)(ref =>
                 val cd = ref.definition
@@ -5156,10 +5205,14 @@ class NewResolver:
         val wrappedListener: Listener = sh =>
           log(dbg"fromBMS: bms = ${bms.showDbg}, sh = ${sh.shwDbg}, flow = ${resSym.showDbg}, markss = ${markss.map(_.showDbg)}")
           val sh0 = sh
-          // Modules, objects, and runtime pattern objects introduce no value
-          // boundary. Pattern bodies have separate matching scopes; passing the
-          // generated matcher object does not enter or leave those scopes.
+          // Modules and runtime pattern objects introduce no value boundary. Pattern bodies
+          // have separate matching scopes. Passing the generated matcher object does not
+          // enter or leave those scopes.
           val exited = sym match
+            // An object is an instance of its class, stored under its name. Its members
+            // leave the class body like those of the instances that `new` creates.
+            case obj: ModuleOrObjectSymbol if !sharesEnclosingScope(obj) =>
+              MarkedShape.exit(sh, ResolutionBoundary(obj), S(singletonSite(obj)))
             case _: ModuleOrObjectSymbol | _: PatternSymbol => sh
             case sym: TermSymbol if sym.isLetOrParamBinding => sh
             // A stored object keeps its identity across reads. A stored function uses its
@@ -5752,6 +5805,7 @@ class NewResolver:
         case Lit(_: Tree.IntLit) => S(prelude.builtins.Int)
         case Lit(_: Tree.DecLit) => S(prelude.builtins.Num)
         case Lit(_: Tree.BoolLit) => S(prelude.builtins.Bool)
+        case Lit(Tree.MachineNumLit(num)) => S(prelude.builtins.machineNumClass(num.tpe))
         case _: Lam => S(prelude.builtins.Function)
         case _ => N
       def publish(parent: Opt[NominalInstanceView])(using ResolutionContext): Unit =

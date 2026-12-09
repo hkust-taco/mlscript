@@ -1,0 +1,497 @@
+:.
+:js
+
+
+// The body of an object reads the bindings of the enclosing class or function directly. The instances
+// and subclasses of an open object's class read the same bindings as the object itself.
+
+class Owner(val n: Int) {
+  open object Unit with
+    val seen = Unit
+    open fun size: Int = n
+}
+
+:expect [1, 2, true, 1, true]
+let o1 = Owner(1)
+let o2 = Owner(2)
+[o1.Unit.size, o2.Unit.size, o1.Unit.seen === o1.Unit, new o1.Unit().size, new o2.Unit().seen === o2.Unit]
+//│ = [1, 2, true, 1, true]
+//│ o1 = Owner(1)
+//│ o2 = Owner(2)
+
+:expect 12
+class OwnerChild extends o2.Unit with
+  override fun size = super.size + 10
+new OwnerChild().size
+//│ = 12
+
+// Both the method and its escaping helper use the open object's class selected at the extends clause.
+// As in newres/Overrides.mls, the resolver caches only one parent shape for this class.
+:fixme
+fun changeOwner() = {
+  let owner = Owner(1)
+  class Child extends owner.Unit {
+    fun direct() = super.size
+    fun reader() = {
+      @annotations.noInline fun read() = super.size
+      read
+    }
+  }
+  let child = new Child()
+  let read = child.reader()
+  set owner = Owner(2)
+  [child.direct(), read(), owner.Unit.size]
+}
+//│ ╔══[INTERNAL ERROR] Compiler reached an unexpected state at 'NewResolver.scala:4763'
+//│ ╟── The compilation result may be incorrect.
+//│ ╙── This is a compiler bug; please report it to the maintainers.
+
+:expect [1, 1, 2]
+changeOwner()
+//│ = [1, 1, 2]
+
+class Box(val v: Int)
+
+:expect [[1, 1, 2, false], [10, 10, 11, false]]
+fun local(x) =
+  open object L with
+    open fun get: Int = x
+  class C extends L with
+    override fun get = super.get + 1
+  [L.get, new L().get, new C().get, new L() === L]
+[local(1), local(10)]
+//│ = [[1, 1, 2, false], [10, 10, 11, false]]
+
+// An instance that leaves the function keeps the argument of the call that created it.
+:expect [1, 2]
+fun escaping(x) =
+  open object L with
+    fun get = x
+  new L
+[escaping(new Box(1)).get.v, escaping(new Box(2)).get.v]
+//│ = [1, 2]
+
+// The private members of a class include the class of its private open object.
+
+class PrivateOwner {
+  private open object Hidden with
+    val seen = Hidden
+    open fun size: Int = 1
+  class Sub extends Hidden with
+    override fun size = super.size + 1
+  fun sizes = [Hidden.size, new Hidden().size, new Sub().size, new Hidden().seen === Hidden]
+}
+
+:expect [1, 1, 2, true]
+let privateOwner = new PrivateOwner
+privateOwner.sizes
+//│ = [1, 1, 2, true]
+//│ privateOwner = PrivateOwner { Sub: class Sub }
+
+:e
+new privateOwner.Hidden
+//│ ╔══[COMPILATION ERROR] Cannot access private object 'Hidden' outside its declaring owner
+//│ ║  l.+1: 	new privateOwner.Hidden
+//│ ║        	                ^^^^^^^
+//│ ╟── private object declared here
+//│ ║  l.XX: 	  private open object Hidden with
+//│ ╙──      	                      ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+class HiddenChild extends privateOwner.Hidden
+//│ ╔══[COMPILATION ERROR] Cannot access private object 'Hidden' outside its declaring owner
+//│ ║  l.+1: 	class HiddenChild extends privateOwner.Hidden
+//│ ║        	                                      ^^^^^^^
+//│ ╟── private object declared here
+//│ ║  l.XX: 	  private open object Hidden with
+//│ ╙──      	                      ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+module Namespace with
+  open object Inner with
+    val seen = Inner
+    open fun size: Int = 1
+
+:expect [1, 1, 11, true]
+class NamespaceChild extends Namespace.Inner with
+  override fun size = super.size + 10
+[Namespace.Inner.size, new Namespace.Inner().size, new NamespaceChild().size, new Namespace.Inner().seen === Namespace.Inner]
+//│ = [1, 1, 11, true]
+
+
+// An open object can itself have a parent. Its subclasses pass no argument to that parent.
+
+class Param(val p: Int) with
+  open fun size: Int = p
+open object WithParent extends Param(3) with
+  val seen = WithParent
+  override open fun size: Int = super.size + 1
+class Grandchild extends WithParent with
+  override fun size = super.size + 1
+
+:expect [4, 4, 5, 3, true]
+[WithParent.size, new WithParent().size, new Grandchild().size, new Grandchild().p, new Grandchild().seen === WithParent]
+//│ = [4, 4, 5, 3, true]
+
+// A parent can call an override before the singleton is bound. The object's own fields see the binding.
+:sjs
+:expect 1
+class Observer with
+  open fun bound(): Bool = false
+  val seenByParent = bound()
+open object Observed extends Observer with
+  override fun bound() = this === Observed
+  val seenByChild = bound()
+if not Observed.seenByParent and Observed.seenByChild then 1 else 0
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let Observer1, Observed1, scrut, scrut1;
+//│ (class Observer {
+//│   static {
+//│     Observer1 = this
+//│   }
+//│   constructor() {
+//│     let tmp38;
+//│     tmp38 = this.bound();
+//│     this.seenByParent = tmp38;
+//│   }
+//│   bound() {
+//│     return false
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["class", "Observer"];
+//│ });
+//│ (class Observed extends Observer1 {
+//│   static #pending$Observed = true;
+//│   static {
+//│     globalThis.Object.freeze(new this)
+//│   }
+//│   constructor() {
+//│     const singleton = Observed.#pending$Observed;
+//│     if (singleton) Observed.#pending$Observed = false;
+//│     super();
+//│     if (singleton) {
+//│       Observed1 = this;
+//│       Object.defineProperty(this, "class", {
+//│         value: Observed
+//│       });
+//│     }
+//│     let tmp38;
+//│     tmp38 = this.bound();
+//│     this.seenByChild = tmp38;
+//│   }
+//│   bound() {
+//│     return this === Observed1
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["object", "Observed"];
+//│ });
+//│ scrut = ! Observed1.seenByParent;
+//│ if (scrut === true) {
+//│   scrut1 = Observed1.seenByChild;
+//│   if (scrut1 === true) { return 1 }
+//│   return 0;
+//│ }
+//│ return 0;
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 1
+
+// Extra arguments from a dynamic spread must not participate in singleton initialization.
+:expect [0, false, false, true]
+open object Spread with
+  val original = Spread
+fun spreadCopy(args: Array[Any]) = new Spread(...args)
+let calls = 0
+fun unexpected(x) = set calls += 1
+let other = spreadCopy([unexpected])
+[calls, other === Spread, spreadCopy([1]) === Spread, other.original === Spread]
+//│ = [0, false, false, true]
+//│ calls = 0
+//│ other = Spread { original: Spread { original: ref'1 } as ref'1 }
+
+// The parent re-enters the same constructor before the singleton has a binding.
+:expect [1, 2, true, false]
+let entries = 0
+class Reentrant with
+  val entry =
+    set entries += 1
+    entries
+  val nested = if entry == 1 then new! this!constructor() else this
+open object Recursive extends Reentrant with
+  val original = this === Recursive
+[Recursive.entry, Recursive.nested!entry, Recursive.original, Recursive.nested!original]
+//│ = [1, 2, true, false]
+//│ entries = 2
+
+// With no flag, the recursive call fills the slot before the outer constructor returns from super().
+:re
+set entries = 0
+object Reentered extends Reentrant
+//│ ═══[RUNTIME ERROR] Error: Object 'Reentered' has already been initialized.
+
+open object First with
+  open fun rank: Int = 1
+open object Second extends First with
+  override open fun rank: Int = super.rank + 1
+object Third extends Second with
+  override fun rank = super.rank + 1
+
+:expect [1, 2, 3, true, true, true, false, true, false]
+[First.rank, Second.rank, Third.rank, Third is First, Third is Second, Second is First, First is Second, new Second() is First, new First() is Second]
+//│ = [1, 2, 3, true, true, true, false, true, false]
+
+:e
+open object Unimplemented with
+  fun required: Int
+//│ ╔══[COMPILATION ERROR] Object 'Unimplemented' has unimplemented members
+//│ ║  l.+1: 	open object Unimplemented with
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+2: 	  fun required: Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── Member 'required' requires an implementation
+//│ ║  l.+2: 	  fun required: Int
+//│ ╙──      	      ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// Each instance has its own fields. Only the object is frozen, and its mutable fields remain assignable.
+
+open object Counter with
+  mut val n = 0
+  fun bump() =
+    set n += 1
+    n
+  fun later = () => bump()
+  class Reader with
+    fun read = n
+  object Nested with
+    fun read = n
+
+:expect [1, 2, 1, 1, 3, 1, 3, 1, 3, 3]
+let c1 = new Counter
+let c2 = new Counter
+[c1.bump(), c1.bump(), c2.bump(), Counter.bump(), c1.later(), Counter.n, c1.n, c2.n, new c1.Reader().read, c1.Nested.read]
+//│ = [1, 2, 1, 1, 3, 1, 3, 1, 3, 3]
+//│ c1 = Counter { Reader: class Reader, Nested: Nested }
+//│ c2 = Counter { Reader: class Reader, Nested: Nested }
+
+// Inside the object, `this` is the receiver and the object's name is the object.
+open object Named with
+  fun receiver = this
+  fun viaThis = this.tag
+  fun direct = tag
+  open fun tag: Str = "base"
+class NamedChild extends Named with
+  override fun tag = "child"
+
+:expect ["child", "child", true, true, "base"]
+let namedChild = new NamedChild
+[namedChild.viaThis, namedChild.direct, namedChild.receiver === namedChild, Named.receiver === Named, Named.viaThis]
+//│ = ["child", "child", true, true, "base"]
+//│ namedChild = NamedChild
+
+:expect ["base", "base", "base", "child", "other"]
+fun describe(x) = if x is
+  NamedChild then "child"
+  Named then "base"
+  else "other"
+fun asNamed(x: Named) = x.tag
+[describe(Named), describe(new Named), asNamed(Named), asNamed(namedChild), describe(Counter)]
+//│ = ["base", "base", "base", "child", "other"]
+
+:expect 5
+(new Named with
+  override fun tag = "anonymous").tag.length - 4
+//│ = 5
+
+:expect [false, false, true]
+[new Named == Named, new Named == new Named, Named == Named]
+//│ = [false, false, true]
+
+
+// A reference to the declaration of an open object denotes its class. A value does not.
+
+:e
+let alias = Named
+new alias
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+2: 	new alias
+//│ ║        	^^^^^^^^^
+//│ ╟── Object 'Named' cannot be instantiated with keyword 'new'.
+//│ ║  l.XX: 	open object Named with
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ alias = Named
+
+:e
+fun copy(x: Named) = new x
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	fun copy(x: Named) = new x
+//│ ║        	                     ^^^^^
+//│ ╟── Value with a declared type cannot be instantiated with keyword 'new'.
+//│ ║  l.+1: 	fun copy(x: Named) = new x
+//│ ╙──      	            ^^^^^
+
+:e
+new Named(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new Named(1)
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── Object 'Named' expected 0 arguments, but got 1
+//│ ║  l.XX: 	open object Named with
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+class WithArgument extends Named(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	class WithArgument extends Named(1)
+//│ ║        	                           ^^^^^^^^
+//│ ╟── Object 'Named' expected 0 arguments, but got 1
+//│ ║  l.XX: 	open object Named with
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+new Named()()
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new Named()()
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Object 'Named' expected at most 1 argument list, but got 2
+//│ ║  l.XX: 	open object Named with
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect "base"
+new Named().tag
+//│ = "base"
+
+
+// The body of an open object is the body of a class. Resolution tells the state of each instance apart
+// from the state of the object and of the other instances, as it does for the instances of a class.
+
+class Left(val left: Int)
+class Right(val right: Int)
+open object Holder with
+  val items = mut []
+class HolderChild extends Holder
+
+:expect [1, 2, 3, 4]
+let h1 = new Holder
+let h2 = new Holder
+let h3 = new HolderChild
+h1.items.push(Left(1))
+h2.items.push(Right(2))
+h3.items.push(Left(3))
+Holder.items.push(Right(4))
+[h1.items.[0].left, h2.items.[0].right, h3.items.[0].left, Holder.items.[0].right]
+//│ = [1, 2, 3, 4]
+//│ h1 = Holder { items: [Left(1)] }
+//│ h2 = Holder { items: [Right(2)] }
+//│ h3 = HolderChild { items: [Left(3)] }
+
+:e
+h1.items.[0].right
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	h1.items.[0].right
+//│ ║        	        ^^^^^^^^^^
+//│ ╟── Instance of class 'Left' does not contain member 'right'
+//│ ║  l.XX: 	h1.items.push(Left(1))
+//│ ╙──      	              ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+h2.items.[0].left
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	h2.items.[0].left
+//│ ║        	        ^^^^^^^^^
+//│ ╟── Instance of class 'Right' does not contain member 'left'
+//│ ║  l.XX: 	h2.items.push(Right(2))
+//│ ╙──      	              ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+h3.items.[0].right
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	h3.items.[0].right
+//│ ║        	        ^^^^^^^^^^
+//│ ╟── Instance of class 'Left' does not contain member 'right'
+//│ ║  l.XX: 	h3.items.push(Left(3))
+//│ ╙──      	              ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Holder.items.[0].left
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Holder.items.[0].left
+//│ ║        	            ^^^^^^^^^
+//│ ╟── Instance of class 'Right' does not contain member 'left'
+//│ ║  l.XX: 	Holder.items.push(Right(4))
+//│ ╙──      	                  ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A pattern that names an open object matches the object and the instances of its class.
+// The members of a matched value read the bindings of the object's own scope.
+
+:expect [[1, 1, 0], [2, 2, 0]]
+fun matched(x: Box) =
+  open object L with
+    fun get = x
+  fun read(v) = if v is L then v.get.v else 0
+  [read(L), read(new L), read(0)]
+[matched(new Box(1)), matched(new Box(2))]
+//│ = [[1, 1, 0], [2, 2, 0]]
+
+:expect [1, 1, 0, 0]
+fun ownedSizes() =
+  fun sizeOf(v) = if v is o1.Unit then v.size else 0
+  [sizeOf(o1.Unit), sizeOf(new o1.Unit), sizeOf(new o2.Unit), sizeOf(o2.Unit)]
+ownedSizes()
+//│ = [1, 1, 0, 0]
+
+// The pattern of an object matches the object while the object's own fields are initialized.
+
+:expect [1, 1, 1]
+object Early {
+  val matched = if this is Early then 1 else 0
+}
+open object EarlyOpen {
+  val matched = if this is EarlyOpen then 1 else 0
+}
+[Early.matched, EarlyOpen.matched, new EarlyOpen().matched]
+//│ = [1, 1, 1]
+
+
+// A function lifted out of a method receives the receiver, which need not be the object.
+:lift
+:expect [3, 12, 1, 10]
+open object Lifted with
+  mut val n = 1
+  fun adder(k) =
+    fun go(j) = n + j + k
+    go
+  fun thunk = () => n
+let lifted = new Lifted
+set lifted.n = 10
+[Lifted.adder(1)(1), lifted.adder(1)(1), Lifted.thunk(), lifted.thunk()]
+//│ = [3, 12, 1, 10]
+//│ lifted = Lifted
+
+// Each owner has its own singleton slots. JavaScript's inherited valueOf does not occupy one.
+:silent
+class SlotOwner {
+  object valueOf
+  private object Hidden
+  fun hidden = Hidden
+}
+let firstOwner = new SlotOwner
+let secondOwner = new SlotOwner
+let hidden = firstOwner.hidden
+
+:re
+new! hidden!constructor()
+//│ ═══[RUNTIME ERROR] Error: Object 'Hidden' has already been initialized.
+
+:expect [true, false, false]
+[hidden === firstOwner.hidden, hidden === secondOwner.hidden, firstOwner.valueOf === secondOwner.valueOf]
+//│ = [true, false, false]

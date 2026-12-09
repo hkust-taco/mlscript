@@ -596,3 +596,12 @@ private fun readEntry(r: KeyedEntry | (KeyedEntry & TaggedEntry)) =
   [r.entry, entry]
 readEntry({(Keys.second): 73, tag: 0})
 //│ = [73, 73]
+
+// The inherited method and the singleton's class use different JavaScript properties.
+:expect [48, 48, true]
+class KeyedParent { @jsSymbol(Keys.second) fun id"class"() = 48 }
+object KeyedChild extends KeyedParent
+let child = KeyedChild
+[child.class(), child.(Keys.second)(), KeyedChild.class === child!constructor]
+//│ = [48, 48, true]
+//│ child = KeyedChild

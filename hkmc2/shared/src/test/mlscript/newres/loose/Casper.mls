@@ -1,0 +1,87 @@
+:.
+
+
+:silent
+let r = { a: Predef }
+
+open r.{ * }
+
+:sr
+tuple of
+  a.id
+  id
+  r.a.id
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   Predef⁰.tuple⁰(a.id⁰, Predef⁰.id⁰, r⁰.a⁰.id⁰)‹app⁰›
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [fun id, fun id, fun id]
+
+
+let r = bar
+fun foo = r
+let r += 1
+fun bar = 1
+print(foo, r)
+//│ > 1 2
+//│ r = 2
+
+
+module A {
+  module B {
+    val x = 1
+  }
+}
+module B {
+  module A {
+    val x = 2
+  }
+}
+open A.{ * }
+open B.{ * } // Imports from the `B` that's explicitly in scope, not `A.B`
+
+:sr
+[A, B.A]
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   [ A⁰, B⁰.A¹ ]
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [class A { B: class B { x: 1 } }, class A { x: 2 }]
+
+:expect false
+A === B.A
+//│ = false
+
+:e
+x
+//│ ╔══[COMPILATION ERROR] Name not found: x
+//│ ║  l.+1: 	x
+//│ ╙──      	^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+:e
+open A.{ B }
+open B.{ A } // now this B refers to the one from A
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	open B.{ A } // now this B refers to the one from A
+//│ ║        	         ^
+//│ ╟── Module 'B' does not contain member 'A'
+//│ ║  l.XX: 	  module B {
+//│ ╙──      	  ^^^^^^^^
+
+
+module C {
+  module D {
+    val x = 2
+  }
+}
+open C.{ *, D }
+
+D
+//│ = class D { x: 2 }
+
+open D.{ * }
+
+x
+//│ = 2
+
+

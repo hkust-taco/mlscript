@@ -57,14 +57,19 @@ trait NewSelImpl extends NewResolvableImpl:
   // target without an ordinary member. Its receiver remains the class reference.
   def isClassValue(using Erasure): Bool =
     !isErroneous && self.cls.isEmpty && self.id.name == "class" && resolvedMembers.isEmpty &&
-      !hasDynamicTarget && resolvedTargets.exists(_.isInstanceOf[ClassSymbol])
+      !hasDynamicTarget && resolvedTargets.exists(isClassTarget)
+  // The class target of an object is the object's own symbol.
+  private def isClassTarget(sym: DefinitionSymbol[?]): Bool = sym match
+    case _: ClassSymbol => true
+    case obj: ModuleOrObjectSymbol => obj.tree.k is syntax.Obj
+    case _ => false
   def hasAmbiguousClass(using Erasure): Bool = hasAmbiguousClassImpl
   // Also used by the guarded symbol lookup for completed imports.
   private[semantics] def hasAmbiguousClassImpl: Bool = projectionClassesImpl.sizeCompare(1) > 0
-  def projectionClasses(using Erasure): Ls[ClassSymbol] = projectionClassesImpl
-  private def projectionClassesImpl: Ls[ClassSymbol] =
+  def projectionClasses(using Erasure): Ls[BaseTypeSymbol] = projectionClassesImpl
+  private def projectionClassesImpl: Ls[BaseTypeSymbol] =
     self.cls.toList.flatMap: qualifier =>
-      qualifier.resolvedTargets.collect { case cls: ClassSymbol => cls }.distinct
+      qualifier.resolvedTargets.collect { case cls: BaseTypeSymbol if isClassTarget(cls) => cls }.distinct
 
 trait UnresolvedRefImpl extends NewResolvableImpl:
   self: Term.UnresolvedRef =>
@@ -269,14 +274,15 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case td: TermDefinition =>
       td.params.toVector.flatMap(_.subTerms) ++ td.tparams.iterator.flatten.flatMap(_.subTerms) ++
         td.typeAnnotations ++ td.body ++ td.annotations.iterator.flatMap(_.subTerms)
-    case cls: ClassDef =>
-      (cls.paramsOpt.toVector.flatMap(_.subTerms) :+ cls.body.blk) ++ cls.annotations.flatMap(_.subTerms).toVector
-    case mod: ModuleOrObjectDef =>
-      ( mod.paramsOpt.toVector.flatMap(_.subTerms) :+ mod.body.blk) ++ mod.annotations.flatMap(_.subTerms).toVector
+    case cls: ClassLikeDef =>
+      // Parent constructor arguments and the guards and transformations of a named pattern
+      // can reference the same enclosing locals as the class body.
+      val header = cls match
+        case pat: PatternDef => pat.parameters.iterator.flatMap(_.subTerms) ++ pat.pattern.subTerms
+        case _ => (cls.paramsOpt.iterator ++ cls.auxParams.iterator).flatMap(_.subTerms)
+      (header ++ cls.ext.iterator ++ Iterator.single(cls.body.blk) ++ cls.annotations.iterator.flatMap(_.subTerms)).toVector
     case td: TypeDef =>
       td.rhs.toVector ++ td.annotations.flatMap(_.subTerms).toVector
-    case pat: PatternDef =>
-      (pat.paramsOpt.toVector.flatMap(_.subTerms) :+ pat.body.blk) ++ pat.annotations.flatMap(_.subTerms).toVector
     case Import(sym, str, pth) => Vector.empty
     case Try(body, finallyDo) => Vector.single(body) ++ Vector.single(finallyDo)
     case Handle(lhs, rhs, args, derivedClsSym, defs, bod) => (rhs +: args.toVector) ++ defs.flatMap(_.td.subTerms).toVector :+ bod

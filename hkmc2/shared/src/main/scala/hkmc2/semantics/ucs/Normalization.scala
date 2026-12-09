@@ -48,7 +48,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
         // receive distinct symbols, even when both branches test the same constructor.
         (lhs.symbol is rhs.symbol) && lhs.arguments.getOrElse(Nil).view.map(_._1)
           .startsWith(rhs.arguments.getOrElse(Nil).view.map(_._1))
-      case (FlatPattern.Lit(l1), FlatPattern.Lit(l2)) => l1 === l2
+      case (FlatPattern.Lit(l1), FlatPattern.Lit(l2)) => Literal.sameValue(l1, l2).contains(true)
       case (_: FlatPattern.ClassLike, _) | (_: FlatPattern.Lit, _) |
         (_: FlatPattern.Tuple, _) | (_: FlatPattern.Record, _) => false
     /** Checks if `lhs` can be subsumed under `rhs`. */
@@ -284,14 +284,36 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
   
   import codegen.*, lowering.{term_nonTail, subTerm_nonTail, unreachableFn}
   
+  /** The terms that the lowering of one normalized split has reached, which tells the occurrences of a term
+    * apart.
+    *
+    * Normalization specializes the branches that follow a test for each outcome of the test, and inlines the
+    * small splits that several branches share. Both place one `Term` under several branches of the
+    * normalized split, so `lowerSplit` reaches that term once per branch. Lowering a term emits the
+    * definitions that it contains under the symbols that the term holds: its classes, its functions, the
+    * parameters of its lambdas. A symbol has one IR definition (see the design notes in `Block.scala`), and
+    * code generation rejects a class or a function that is defined twice in one scope. Every occurrence
+    * after the first is therefore lowered from a copy of the term, whose definitions have their own symbols
+    * and whose references to the bindings in scope around the term are unchanged.
+    *
+    * Normalization does not copy the terms itself: it creates these occurrences in several places, and it
+    * compares the symbols of the splits that it specializes, which a copy of a whole split would replace.
+    */
+  private final class Occurrences:
+    private val reached = collection.mutable.Set.empty[Identity[Term]]
+    /** The term to lower for an occurrence of `term`: `term` itself the first time, then a copy each time. */
+    def next(term: Term): Term = if reached.add(Identity(term)) then term else term.mkClone
+  
   private def lowerSplit
       (split: Split, cont: Result => Block)
       (using form: IfLikeForm)
+      (using occurrences: Occurrences)
       (using Config, LoweringCtx)
       : Block =
     split match
-    case Split.Let(sym, trm, tl) =>
+    case Split.Let(sym, source, tl) =>
       LoweringCtx.loweringCtx.collectScopedSym(sym)
+      val trm = occurrences.next(source)
       term_nonTail(trm): r =>
         def bind(bound: Result): Block = Assign(sym, bound, lowerSplit(tl, cont))
         sym match
@@ -314,19 +336,29 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
             S(lowerSplit(restSplit, cont)),
             End()
           )
-        pat match
+        /** Binds the arguments of a class pattern of `ctorSym` to the `fields` they destructure, then lowers `tail`. */
+        def bindArgs(ctorSym: ClassLikeSymbol, fields: Ls[TermSymbol], args: Ls[LocalVarSymbol -> Opt[Loc]]): Block =
+          (fields, args) match
+          case (_, Nil) => lowerSplit(tail, cont)
+          case (param :: ps, (arg, loc) :: rest) =>
+            // Positional patterns do not spell the field name. Locate the extraction at the sub-pattern.
+            Assign(arg, Select(sr, Tree.Ident(param.id.name))(S(param), loc)(false), bindArgs(ctorSym, ps, rest))
+          case (Nil, _ :: _) => lastWords(s"Missing positional field for pattern of ${ctorSym.nme}")
+        decideByRepresentation(sr, pat) match
+        case S(true) => pat match
+          // A class pattern that always matches still binds the fields it destructures.
+          case FlatPattern.ClassLike(symbol = cls: ClassSymbol, arguments = S(args)) =>
+            for (arg, _) <- args do LoweringCtx.loweringCtx.collectScopedSym(arg)
+            bindArgs(cls, cls.destructuredFields.getOrElse(Nil), args)
+          case _ => lowerSplit(tail, cont)
+        case S(false) => lowerSplit(restSplit, cont)
+        case N => pat match
           case FlatPattern.Lit(lit) => mkMatch(Case.Lit(lit) -> lowerSplit(tail, cont))
           case FlatPattern.ClassLike(ctor, symbol, argsOpt, _refined) =>
             for args <- argsOpt; (arg, _) <- args do LoweringCtx.loweringCtx.collectScopedSym(arg)
             /** Make a continuation that creates the match. */
             def k(ctorSym: ClassLikeSymbol, clsParams: Opt[Ls[TermSymbol]])(st: Path): Block =
-              def mkArgs(fields: Ls[TermSymbol], args: Ls[LocalVarSymbol -> Opt[Loc]]): Block = (fields, args) match
-                case (_, Nil) => lowerSplit(tail, cont)
-                case (param :: ps, (arg, loc) :: rest) =>
-                  // Positional patterns do not spell the field name. Locate the extraction at the sub-pattern.
-                  Assign(arg, Select(sr, Tree.Ident(param.id.name))(S(param), loc)(false), mkArgs(ps, rest))
-                case (Nil, _ :: _) => lastWords(s"Missing positional field for pattern of ${ctorSym.nme}")
-              mkMatch(Case.Cls(ctorSym, st) -> mkArgs(clsParams.getOrElse(Nil), argsOpt.getOrElse(Nil)))
+              mkMatch(Case.Cls(ctorSym, st) -> bindArgs(ctorSym, clsParams.getOrElse(Nil), argsOpt.getOrElse(Nil)))
             symbol match
               case cls: ClassSymbol if ctx.builtins.virtualClasses contains cls =>
                 // [invariant:0] Some classes (e.g., `Int`) from `Prelude` do
@@ -334,8 +366,9 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
                 // (e.g., `JSBuilder`) will not be able to handle the corresponding selections.
                 // In this case the second parameter of `Case.Cls` will not be used.
                 // So we do not elaborate `ctor` when the `cls` is virtual
-                // and use it `Predef.unreachable` here.
-                k(cls, N)(unreachableFn)
+                // and use it `Predef.unreachable` here,
+                // located at `ctor` for the diagnostics of backends that cannot test `cls`.
+                k(cls, cls.destructuredFields)(unreachableFn.withLoc(ctor.toLoc))
               case cls: ClassSymbol =>
                 subTerm_nonTail(ctor)(k(cls, cls.destructuredFields))
               case mod: ModuleOrObjectSymbol =>
@@ -354,7 +387,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
                   )
             )
     case Split.Else(els) =>
-      term_nonTail(els, inStmtPos = form.isImperative)(cont)
+      term_nonTail(occurrences.next(els), inStmtPos = form.isImperative)(cont)
     case Split.End =>
       // * See comment [comment:1] above
       if form is IfLikeForm.While then End()
@@ -406,6 +439,59 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
       sym.label match
         case S(label) => Break(label)
         case N => lowerSplit(sym.body, cont) // fallback: inline if no label
+  
+  /** The patterns for which [[decideByRepresentation]] has reported a warning.
+    *
+    * Normalization can duplicate a split, and the copies share the patterns of their branches, so a pattern can be
+    * lowered several times. Recording the patterns by identity keeps the warning about a pattern from being repeated
+    * for each copy. As each `if`-like term is lowered by its own `Normalization` instance, this only holds the
+    * patterns of that term.
+    */
+  private val reportedDecisions =
+    java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[FlatPattern, java.lang.Boolean])
+  
+  /** Decides whether `pat` matches the value of the scrutinee `scrut` when their representations settle it, which is
+    * the case when the values of either of them are unboxed.
+    *
+    * The values of the unboxed types (`Int32`, `Int64`, `Float32` and `Float64`) carry no runtime type information,
+    * and lowering only lets them flow into slots of their own type, which hold no other values. So, a scrutinee of an
+    * unboxed type matches the class pattern of that type and the patterns of no other type, and a pattern of an
+    * unboxed type matches no scrutinee of another type. Only the literal patterns of the scrutinee's own unboxed type
+    * need to test the scrutinee's value at runtime.
+    *
+    * As a match decided this way is redundant, this reports a warning located at the pattern. A class pattern that
+    * always matches is not redundant when it destructures the scrutinee, which is then the purpose of the pattern.
+    *
+    * @return whether `pat` matches, or `N` if this must be tested at runtime.
+    */
+  private def decideByRepresentation(scrut: Path, pat: FlatPattern): Opt[Bool] =
+    def unboxed(tpe: CanonicalErasedValueType): Opt[PrimitiveType] = tpe match
+      case ErasedType.Primitive(prim) => S(prim)
+      case _ => N
+    val patPrim = pat match
+      case FlatPattern.ClassLike(symbol = cls: ClassSymbol) => unboxed(CanonicalErasedValueType(rsc = S(false), cls))
+      case FlatPattern.Lit(lit) => unboxed(ErasedType.ofLiteral(lit).canonicalize)
+      case _ => N
+    val scrutType = scrut.erasedType_!.canonicalize
+    // * The scrutinees of the lowered splits are synthesized references, which have no location of their own,
+    // * so the message names the type of the scrutinee rather than pointing at it.
+    def decided(matches: Bool, message: Message): Opt[Bool] =
+      if reportedDecisions.add(pat) then
+        raise(WarningReport(message -> pat.toLoc :: Nil, source = Diagnostic.Source.Compilation))
+      S(matches)
+    (patPrim, unboxed(scrutType)) match
+    case (S(p), S(s)) if p == s => pat match
+      case _: FlatPattern.Lit => N
+      case FlatPattern.ClassLike(arguments = S(_)) => S(true)
+      case _ => decided(true, msg"This pattern always matches, as its scrutinee has type '${scrutType.describe}'")
+    case (S(p), _) => decided(false, scrutType match
+      case ErasedType.Nothing => msg"This pattern never matches, as its scrutinee has type 'Nothing'"
+      case _ => msg"This pattern never matches, as values of type '${ErasedType.Primitive(p).describe
+        }' cannot be used at the type '${scrutType.describe}' of its scrutinee")
+    case (N, S(_)) =>
+      decided(false, msg"This pattern never matches, as its scrutinee has type '${scrutType.describe
+        }', whose values only match patterns of that type")
+    case (N, N) => N
   
   /**
     * Make a block that throws the match error. We might add the information of
@@ -515,6 +601,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
           else assignResult
       val mainBlock =
         given IfLikeForm = form
+        given Occurrences = new Occurrences
         lowerSplit(normalized, cont)
       val body =
         Scoped(
@@ -590,6 +677,7 @@ object Normalization:
     case (Lit(Tree.StrLit(_)), ClassLike(symbol = blt.`Str`)) => true
     case (Lit(Tree.DecLit(_)), ClassLike(symbol = blt.`Num`)) => true
     case (Lit(Tree.BoolLit(_)), ClassLike(symbol = blt.`Bool`)) => true
+    case (Lit(Tree.MachineNumLit(num)), ClassLike(symbol = cls)) => isSubclassOf(blt.machineNumClass(num.tpe), cls)
     case (Record(entries1), Record(entries2)) =>
       entries2.forall { (required, _) => entries1.exists { (field, _) => field === required } }
     // Check the class hierarchy via extends clauses. This includes virtual
@@ -609,7 +697,7 @@ object Normalization:
   def areProvablyDisjoint(lhs: FlatPattern, rhs: FlatPattern)(using ctx: Elaborator.Ctx)(using State): Bool =
     import FlatPattern.*
     (lhs, rhs) match
-    case (Lit(l1), Lit(l2)) => !(l1 === l2)
+    case (Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2).contains(false)
     case (Tuple(n1, false), Tuple(n2, false)) => n1 =/= n2
     case (Tuple(n1, true), Tuple(n2, false)) => n2 < n1
     case (Tuple(n1, false), Tuple(n2, true)) => n1 < n2

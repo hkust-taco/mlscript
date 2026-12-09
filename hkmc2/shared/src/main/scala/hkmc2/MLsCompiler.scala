@@ -94,7 +94,7 @@ class MLsCompiler
       return new codegen.wasm.WasmCompiler(using cctx, compilerTL).compile(file, artifact, mkRaise).isDefined
     given Elaborator.Ctx = artifact.ctx
     val jsb = compilerTL.givenIn:
-      codegen.js.JSBuilder()
+      codegen.js.JSBuilder(artifact.ir)
     val baseScp: utils.Scope =
       utils.Scope.empty(utils.Scope.Cfg.default)
     // * This line serves for `import.meta.url`, which retrieves directory and file names of mjs files.
@@ -103,7 +103,7 @@ class MLsCompiler
     val nestedScp = baseScp.nest
     val out = file.up / io.RelPath(file.baseName + ".mjs")
     val je = nestedScp.givenIn:
-      jsb.program(artifact.ir, exportedSymbol, out)
+      jsb.program(exportedSymbol, out)
     val jsStr = je.stripBreaks.mkString(100)
     cctx.fs.write(out, jsStr)
     true

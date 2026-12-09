@@ -119,9 +119,12 @@ abstract class Symbol(using ownerState: State) extends MaybeSymbol with Located:
   
   def asClsLike: Opt[ClassSymbol | ModuleOrObjectSymbol | PatternSymbol] =
     (asCls: Opt[ClassSymbol | ModuleOrObjectSymbol | PatternSymbol]) orElse asModOrObj orElse asPat
+  /** The type of the values that this pattern matches (see `PatternDef.matchedType`). */
+  private[semantics] def asMatchedType: Opt[TypeAliasSymbol] = asPat.flatMap(_.defn).flatMap(_.matchedType).map(_.sym)
   def asTpe: Opt[TypeSymbol] = asCls
     .orElse[TypeSymbol](asObj)
     .orElse[TypeSymbol](asAls)
+    .orElse[TypeSymbol](asMatchedType)
     .orElse[TypeSymbol](asMod)
   def asNonModTpe: Opt[TypeSymbol] = asCls
     .orElse[TypeSymbol](asObj)
@@ -389,8 +392,12 @@ class BlockMemberSymbol(val nme: Str, val trees: Ls[TypeOrTermDef], val nameIsMe
   // synthesized. Use the source location of its TermSymbol to locate diagnostics.
   def toLoc: Option[Loc] = Loc(trees).orElse(tsym.flatMap(_.toLoc))
   
-  def symbols = tsym.toList ::: trees.collect:
+  /** The symbols of the definitions that the source declares under this name. */
+  private def declaredSymbols = tsym.toList ::: trees.collect:
     case t: Tree.TypeDef => t.symbol
+  /** The symbols of all the definitions of this name: those of `declaredSymbols`, and the type that a
+    * pattern declares under its name (see `PatternDef.matchedType`). */
+  def symbols = declaredSymbols.flatMap(declared => declared :: declared.asMatchedType.toList)
   
   /** The headers of this symbol's definitions (see `Definition.headerLoc`), spanning from the
     * first to the last when the symbol is overloaded. Diagnostics citing a member as a witness
@@ -398,11 +405,13 @@ class BlockMemberSymbol(val nme: Str, val trees: Ls[TypeOrTermDef], val nameIsMe
   def headerLoc: Option[Loc] =
     Loc.mk(symbols.iterator.flatMap(_.defn.flatMap(_.headerLoc))).orElse(toLoc)
   def describe: Str =
-    symbols match
+    // A pattern and the type of its matched values come from one source definition, so the description
+    // lists the declared symbols only.
+    declaredSymbols match
     case Nil => s"symbol"
     case sym :: Nil => s"${sym.describeKind}"
     case sym1 :: sym2 :: Nil => s"overloaded ${sym1.describeKind} and ${sym2.describeKind}"
-    case _ => s"overloaded ${enumerate(symbols.map(_.describeKind).ne_!, "and")}"
+    case declared => s"overloaded ${enumerate(declared.map(_.describeKind).ne_!, "and")}"
   
   def clsTree: Opt[Tree.TypeDef] = trees.collectFirst:
     case t: Tree.TypeDef if t.k is Cls => t
@@ -895,6 +904,24 @@ class PatternSymbol(val id: Tree.Ident, val params: Opt[Tree.Tup], val body: Tre
   /** The fixed-point machine compiled from this definition, memoized across
     * `@compile` match sites (see `ups.FixedPointCompiler`). */
   var fixedPointMachine: Opt[ups.FixedPointCompiler.Machine] = N
+
+  /** A method that lowering generates for the definition of this pattern (see `ups.SplitCompiler.compilePattern`).
+    * It takes the pattern objects that the pattern parameters of the definition stand for, followed by the
+    * value to match, and returns a match result.
+    *
+    * A match against this pattern calls the method, in the compilation unit of the definition and in those
+    * that import it. The symbols of the method therefore exist as soon as the pattern has a symbol: `member` is
+    * the member under which the class of the pattern defines the method, and `term` is the definition symbol
+    * that a match selects. Erasure assigns the signature of `term` when it erases the definition of the pattern.
+    */
+  final class Method(name: Str):
+    val member: BlockMemberSymbol = BlockMemberSymbol(name, Nil)
+    val term: TermSymbol = TermSymbol(syntax.Fun, S(PatternSymbol.this), Tree.Ident(name))
+    member.tsym = S(term)
+  /** The method that matches a whole value against this pattern. */
+  val unapply: Method = Method("unapply")
+  /** The method that matches a prefix of a string against this pattern. */
+  val unapplyStringPrefix: Method = Method("unapplyStringPrefix")
 
   override def subst(using sub: SymbolSubst): PatternSymbol = sub.mapPatSym(this)
 

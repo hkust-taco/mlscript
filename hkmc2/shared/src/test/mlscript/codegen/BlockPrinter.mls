@@ -228,7 +228,7 @@ class B(x) extends A with
 
 pattern P = B
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define P⁰ as pattern P¹ {
+//│ define P⁰ as pattern P¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply⁰ = fun unapply¹(input) {
 //│     match input
 //│       B² =>

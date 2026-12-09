@@ -2,44 +2,437 @@
 :js
 
 
+:sjs
+:expect [false, true]
 object Foo
+object Bar extends Foo
+[Bar === Foo, Bar is Foo]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let Bar1, Foo1, tmp;
+//│ (class Foo {
+//│   static #pending$Foo = true;
+//│   static {
+//│     globalThis.Object.freeze(new this)
+//│   }
+//│   constructor() {
+//│     const singleton = Foo.#pending$Foo;
+//│     if (singleton) Foo.#pending$Foo = false;
+//│     if (singleton) {
+//│       Foo1 = this;
+//│       Object.defineProperty(this, "class", {
+//│         value: Foo
+//│       });
+//│     }
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["object", "Foo"];
+//│ });
+//│ (class Bar extends Foo1.class {
+//│   static {
+//│     globalThis.Object.freeze(new this)
+//│   }
+//│   constructor() {
+//│     super();
+//│     Bar1 = this;
+//│     Object.defineProperty(this, "class", {
+//│       value: Bar
+//│     });
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["object", "Bar"];
+//│ });
+//│ tmp = Bar1 === Foo1;
+//│ if (Bar1 instanceof Foo1.class) {
+//│   return globalThis.Object.freeze([ tmp, true ])
+//│ }
+//│ return globalThis.Object.freeze([ tmp, false ]);
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [false, true]
 
-:fixme // Support?
+open object Base
+
+:expect [false, true, true]
+object Derived extends Base
+[new Base === Base, new Base is Base, Derived is Base]
+//│ = [false, true, true]
+
+// Extending a sealed object locally does not enable direct construction.
+:e
 new Foo
 //│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
 //│ ║  l.+1: 	new Foo
 //│ ║        	^^^^^^^
+//│ ╟── Object 'Foo' is not declared 'open', so it cannot be instantiated.
+//│ ║  l.XX: 	object Foo
+//│ ╙──      	^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A `new` expression in a class-operand position constructs directly, as it does elsewhere.
+
+:e
+new Foo().class
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new Foo().class
+//│ ║        	^^^^^^^^^
+//│ ╟── Object 'Foo' is not declared 'open', so it cannot be instantiated.
+//│ ║  l.XX: 	object Foo
+//│ ╙──      	^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	new Foo().class
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── Instance of object 'Foo' does not contain member 'class'
+//│ ║  l.+1: 	new Foo().class
+//│ ╙──      	^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+new (new Foo)
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new (new Foo)
+//│ ║        	     ^^^^^^^
+//│ ╟── Object 'Foo' is not declared 'open', so it cannot be instantiated.
+//│ ║  l.XX: 	object Foo
+//│ ╙──      	^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new (new Foo)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Invalid class expression: object instantiation
+//│ ║  l.+1: 	new (new Foo)
+//│ ╙──      	     ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+new Foo()::toString
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new Foo()::toString
+//│ ║        	^^^^^^^^^
+//│ ╟── Object 'Foo' is not declared 'open', so it cannot be instantiated.
+//│ ║  l.XX: 	object Foo
+//│ ╙──      	^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	new Foo()::toString
+//│ ║        	         ^^^^^^^^^^
+//│ ╟── Instance of object 'Foo' cannot be used as a projection class.
+//│ ║  l.+1: 	new Foo()::toString
+//│ ╙──      	^^^^^^^^^
+//│ = fun
+
+// A field named `class` makes the selection valid on an instance.
+
+class Labeled {
+  val id"class" = 1
+  fun label = this.class
+}
+
+:expect [1, 1]
+[new Labeled().class, new Labeled().label]
+//│ = [1, 1]
+
+// In JavaScript, an object holds its class in a property named `class`, which a member cannot share.
+
+:e
+object Tagged extends Labeled
+//│ ╔══[COMPILATION ERROR] Object 'Tagged' cannot inherit a member named 'class' when compiled to JavaScript: a property of that name holds its class
+//│ ║  l.+1: 	object Tagged extends Labeled
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Inherited member 'class' is defined here
+//│ ║  l.XX: 	  val id"class" = 1
+//│ ╙──      	      ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The prefix of the selection still constructs directly.
+:e
+new Tagged().class
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new Tagged().class
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── Object 'Tagged' is not declared 'open', so it cannot be instantiated.
+//│ ║  l.XX: 	object Tagged extends Labeled
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+class Relayed extends Labeled
+
+:e
+object Distant extends Relayed
+//│ ╔══[COMPILATION ERROR] Object 'Distant' cannot inherit a member named 'class' when compiled to JavaScript: a property of that name holds its class
+//│ ║  l.+1: 	object Distant extends Relayed
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Inherited member 'class' is defined here
+//│ ║  l.XX: 	  val id"class" = 1
+//│ ╙──      	      ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+class Indexed(val id"class")
+
+:e
+object First extends Indexed(1)
+//│ ╔══[COMPILATION ERROR] Object 'First' cannot inherit a member named 'class' when compiled to JavaScript: a property of that name holds its class
+//│ ║  l.+1: 	object First extends Indexed(1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Inherited member 'class' is defined here
+//│ ║  l.XX: 	class Indexed(val id"class")
+//│ ╙──      	                  ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+object Marked {
+  val id"class" = 1
+}
+//│ ╔══[COMPILATION ERROR] An object cannot have a member named 'class' when compiled to JavaScript: a property of that name holds its class
+//│ ║  l.+2: 	  val id"class" = 1
+//│ ╙──      	      ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+object Described {
+  fun id"class" = 1
+}
+//│ ╔══[COMPILATION ERROR] An object cannot have a member named 'class' when compiled to JavaScript: a property of that name holds its class
+//│ ║  l.+2: 	  fun id"class" = 1
+//│ ╙──      	      ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+object Holder {
+  class id"class"
+}
+//│ ╔══[COMPILATION ERROR] An object cannot have a member named 'class' when compiled to JavaScript: a property of that name holds its class
+//│ ║  l.+2: 	  class id"class"
+//│ ╙──      	        ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+open object Shown {
+  val id"class" = 1
+}
+//│ ╔══[COMPILATION ERROR] An object cannot have a member named 'class' when compiled to JavaScript: a property of that name holds its class
+//│ ║  l.+2: 	  val id"class" = 1
+//│ ╙──      	      ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+fun local() = {
+  object Local {
+    val id"class" = 1
+  }
+  Local
+}
+//│ ╔══[COMPILATION ERROR] An object cannot have a member named 'class' when compiled to JavaScript: a property of that name holds its class
+//│ ║  l.+3: 	    val id"class" = 1
+//│ ╙──      	        ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A private member has a property of its own.
+
+class Hidden {
+  private val id"class" = 1
+  fun label = this.class
+}
+object Concealed extends Hidden {
+  private val id"class" = 2
+  fun own = this.class
+}
+
+:expect [1, 2]
+[Concealed.label, Concealed.own]
+//│ = [1, 2]
+
+// An alias is not a property. On the object, `.class` denotes the class of the object rather than the member.
+
+object Aliased {
+  fun (id"class") named = 1
+}
+
+Aliased.class
+//│ = object Aliased
+
+:expect 1
+let aliased = Aliased
+aliased.class
+//│ = 1
+//│ aliased = Aliased
+
+// Only the object has the property: other instances of its class and those of its subclasses do not.
+
+open object Plain
+
+class Stamped extends Plain {
+  val id"class" = 1
+}
+
+:expect 1
+new Stamped().class
+//│ = 1
+
+// A variable holds the object, whose declaration does not decide whether the variable is a class.
+:e
+let alias = Foo
+new alias
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+2: 	new alias
+//│ ║        	^^^^^^^^^
 //│ ╟── Object 'Foo' cannot be instantiated with keyword 'new'.
 //│ ║  l.XX: 	object Foo
 //│ ╙──      	^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ alias = Foo
 
 :re
 new! Foo
 //│ ═══[RUNTIME ERROR] TypeError: Foo1 is not a constructor
 
-:fixme // Support?
 new! Foo.class
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	new! Foo.class
-//│ ║        	     ^^^^^^^^^
-//│ ╟── Object 'Foo' does not contain member 'class'
-//│ ║  l.XX: 	object Foo
-//│ ╙──      	^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ = Foo
 
 new! Foo!class
 //│ = Foo
 
-:fixme // Support?
-object Bar extends Foo
-//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
-//│ ║  l.+1: 	object Bar extends Foo
-//│ ║        	                   ^^^
-//│ ╟── Object 'Foo' cannot be instantiated with keyword 'new'.
-//│ ║  l.XX: 	object Foo
-//│ ╙──      	^^^^^^^^^^
+// The class of an object is a value, which `.class` selects from the declaration of the object.
+
+:sjs
+:expect [true, true, false]
+object Sealed {
+  val x = 1
+  fun get() = x
+}
+open object Shared {
+  val x = 2
+}
+let SealedClass = Sealed.class
+let SharedClass = Shared.class
+[Sealed.class === SealedClass, SealedClass.class === SealedClass, SealedClass === SharedClass]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let Sealed1, Shared1, SealedClass, SharedClass, tmp11, tmp12, tmp13, tmp14, tmp15, tmp16, tmp17, tmp18;
+//│ (class Sealed {
+//│   static #pending$Sealed = true;
+//│   static {
+//│     globalThis.Object.freeze(new this)
+//│   }
+//│   constructor() {
+//│     const singleton = Sealed.#pending$Sealed;
+//│     if (singleton) Sealed.#pending$Sealed = false;
+//│     if (singleton) {
+//│       Sealed1 = this;
+//│       Object.defineProperty(this, "class", {
+//│         value: Sealed
+//│       });
+//│     }
+//│     this.x = 1;
+//│   }
+//│   get() {
+//│     return this.x
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["object", "Sealed"];
+//│ });
+//│ (class Shared {
+//│   static #pending$Shared = true;
+//│   static {
+//│     globalThis.Object.freeze(new this)
+//│   }
+//│   constructor() {
+//│     const singleton = Shared.#pending$Shared;
+//│     if (singleton) Shared.#pending$Shared = false;
+//│     if (singleton) {
+//│       Shared1 = this;
+//│       Object.defineProperty(this, "class", {
+//│         value: Shared
+//│       });
+//│     }
+//│     this.x = 2;
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["object", "Shared"];
+//│ });
+//│ SealedClass = Sealed1.class;
+//│ SharedClass = Shared1.class;
+//│ tmp11 = SealedClass;
+//│ tmp12 = Sealed1.class === tmp11;
+//│ tmp13 = SealedClass;
+//│ tmp14 = SealedClass;
+//│ tmp15 = tmp13 === tmp14;
+//│ tmp16 = SealedClass;
+//│ tmp17 = SharedClass;
+//│ tmp18 = tmp16 === tmp17;
+//│ return globalThis.Object.freeze([ tmp12, tmp15, tmp18 ])
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [true, true, false]
+//│ SealedClass = object Sealed
+//│ SharedClass = object Shared
+
+// The class has none of the members of the object.
+:e
+SealedClass.x
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	SealedClass.x
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Class of object 'Sealed' does not contain member 'x'
+//│ ║  l.XX: 	object Sealed {
+//│ ╙──      	^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Direct construction from the class requires an open object, as it does from the declaration.
+
+:expect [2, 2]
+[new SharedClass().x, new (Shared.class)().x]
+//│ = [2, 2]
+
+:e
+new SealedClass
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new SealedClass
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── Object 'Sealed' is not declared 'open', so it cannot be instantiated.
+//│ ║  l.XX: 	object Sealed {
+//│ ╙──      	^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+new (Sealed.class)
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new (Sealed.class)
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── Object 'Sealed' is not declared 'open', so it cannot be instantiated.
+//│ ║  l.XX: 	object Sealed {
+//│ ╙──      	^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A subclass in the compilation unit of a sealed object can extend the class of the object.
+// The constructor of an object whose class is read does not bind the name of the object again.
+:expect [3, false, true]
+object Kept {
+  val x = 3
+}
+let KeptClass = Kept.class
+let kept = Kept
+class KeptChild extends KeptClass
+let unchecked = new! KeptClass
+[new KeptChild().x, unchecked === Kept, Kept === kept]
+//│ = [3, false, true]
+//│ KeptClass = object Kept
+//│ kept = Kept { x: 3 }
+//│ unchecked = Kept { x: 3 }
+
+// A projection names the class of an object by the object.
+:expect 1
+Sealed::get(Sealed)
+//│ = 1
+
+// The pattern of an object reads the class from the object, so it takes the object and not the class.
+:e // TODO: allow?
+fun isSealed(v) = if v is SealedClass then 1 else 0
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
+//│ ║  l.+1: 	fun isSealed(v) = if v is SealedClass then 1 else 0
+//│ ║        	                          ^^^^^^^^^^^
+//│ ╟── Class of object 'Sealed' cannot be used as a constructor pattern.
+//│ ║  l.XX: 	object Sealed {
+//│ ╙──      	^^^^^^^^^^^^^
+
+:expect [1, 0]
+fun isSealed(v) = if v is Sealed then 1 else 0
+[isSealed(Sealed), isSealed(Shared)]
+//│ = [1, 0]
 
 :e
 :re

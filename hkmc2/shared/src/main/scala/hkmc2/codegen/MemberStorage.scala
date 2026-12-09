@@ -42,6 +42,17 @@ object MemberStorage:
           }, unlike what its source definitions imply")
     owner
   
+  /** The visibility of the runtime binding that the source definitions of the class member `member` share, or
+    * `N` when none of them has runtime storage, as for a name that only defines a type alias. The binding is
+    * private when all the definitions that it holds are private (see `sourcePrivateDefinition`).
+    */
+  def sourceStorage(member: BlockMemberSymbol): Opt[Visibility] =
+    val stored = member.symbols.filter:
+      case _: TypeAliasSymbol => false
+      case _ => true
+    Option.when(stored.nonEmpty):
+      if stored.forall(_.defn.exists(_.visibility is Visibility.Private)) then Visibility.Private else Visibility.Public
+  
   /** The counterpart of `privateOwner` for code that runs before lowering, when IR definitions do not exist yet:
     * the source definition of `sym` if `sym` is stored privately. ResolutionContext.checkAccess uses it to reject
     * the references that lowering would compile to property accesses, which cannot reach private storage.
@@ -60,11 +71,7 @@ object MemberStorage:
   def sourcePrivateDefinition(sym: AnyDefinitionSymbol): Opt[Definition] =
     def privatelyStored(definition: Definition, owner: Opt[InnerSymbol]): Opt[Definition] = owner match
       case N => N
-      case S(_) =>
-        val stored = definition.bsym.symbols.filter:
-          case _: TypeAliasSymbol => false
-          case _ => true
-        Option.when(stored.nonEmpty && stored.forall(_.defn.exists(_.visibility is Visibility.Private)))(definition)
+      case S(_) => Option.when(sourceStorage(definition.bsym).contains(Visibility.Private))(definition)
     sym match
       case ctor: ClassCtorSymbol => sourcePrivateDefinition(ctor.associatedCls)
       case member: TermSymbol => member.defn.flatMap(privatelyStored(_, member.owner))

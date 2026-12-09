@@ -66,7 +66,7 @@ print of
   (
     "A"
 )
-//│ ╔══[PARSE ERROR] Mistmatched closing indentation
+//│ ╔══[PARSE ERROR] Mismatched closing indentation
 //│ ║  l.+3: 	    "A"
 //│ ║        	       ^
 //│ ║  l.+4: 	)

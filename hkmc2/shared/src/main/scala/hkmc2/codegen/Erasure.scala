@@ -96,6 +96,8 @@ final class Erasure(root: Statement, report: Raise, sharedLocals: Set[LocalVarSy
       else application.applicationHead._1 match
         case definition: DefnShape => definition.clsDef.fold[ErasedValueType](ErasedType.Unknown)(nominalType)
         case _ => ErasedType.Unknown)
+    // The class of an object is no instance of the object's type.
+    case value: ClassValueShape if value.ofObject => S(ErasedType.Unknown)
     case definition: DefnShape => S(definition.defn match
       case module: ModuleOrObjectDef => nominalType(module)
       case _: TermDefinition => ErasedType.Function(S(false))
@@ -189,6 +191,12 @@ final class Erasure(root: Statement, report: Raise, sharedLocals: Set[LocalVarSy
         case Polymorphic(_, _, body) :: Nil => erase(body, next)
         case Unit :: Nil => ErasedType.Unit
         case Bottom :: Nil => ErasedType.Nothing
+        // A singleton literal type has the representation of the top type, which holds the values of all literals
+        // but those of the unboxed fixed-size number types. The type of a fixed-size number literal therefore has
+        // the representation of the literal's number type.
+        case Inferred(intro: IntroShape) :: Nil => intro.trm match
+          case Lit(syntax.Tree.MachineNumLit(num)) => ErasedType.machineNum(num.tpe)
+          case _ => ErasedType.Unknown
         case _ => ErasedType.Unknown
 
   /** Computes the runtime value representation denoted by a source type signature. With the new
@@ -322,6 +330,18 @@ final class Erasure(root: Statement, report: Raise, sharedLocals: Set[LocalVarSy
         else S(ErasedFuncSignature.Signature(td.signatureParams.map(LoweredParamList.fixedPrefix(_).map(_.sym.erasedType)), result))
       case _ => N
 
+  /** Assign signatures to the methods that lowering generates for a pattern definition.
+    * Both take the pattern parameters, whose representations must already be available, followed by
+    * the value to match. Only the prefix matcher requires a string.
+    */
+  private def erasePatternMethods(pattern: PatternDef): Unit =
+    val arguments = pattern.patternParams.map(_.sym.erasedType)
+    def initialize(method: PatternSymbol#Method, input: Opt[ErasedValueType]): Unit =
+      if method.term.needsErasure then
+        method.term.initializeErasure(S(ErasedFuncSignature.patternMatcher(arguments, input)))
+    initialize(pattern.sym.unapply, N)
+    initialize(pattern.sym.unapplyStringPrefix, S(ErasedType.Str))
+
   locally:
     val statements = declarations.statements
     val parameters = declarations.parameters.values.toList
@@ -394,11 +414,29 @@ final class Erasure(root: Statement, report: Raise, sharedLocals: Set[LocalVarSy
         else
           val inherited = cls.ext.flatMap(parentClass)
             .fold(Map.empty[ImplementationKey, TermSymbol])(members(_, visiting + Identity(cls)))
-          inherited ++ cls.body.members.toList.flatMap: (name, member) =>
+          // The body of a pattern definition does not declare the methods that lowering generates for it
+          // (see `PatternSymbol.Method`). They implement the methods that the `Pattern` class of the runtime
+          // declares for pattern objects (see `PatternDef.isPatternObject`).
+          val generated = cls match
+            case pattern: PatternDef =>
+              (pattern.sym.unapply :: pattern.sym.unapplyStringPrefix :: Nil).map: method =>
+                (Right(method.member.nme): ImplementationKey) -> method.term
+            case _ => Nil
+          inherited ++ generated ++ cls.body.members.toList.flatMap: (name, member) =>
             member.asTrm.map: symbol =>
               val key: ImplementationKey = if symbol.isPrivate then Left(symbol) else Right(MemberKey.symbol(member).getOrElse(name))
               key -> symbol
       )
+    statements.foreach:
+      // A foreign declaration describes existing code, for which no class is generated.
+      case cls: ClassLikeDef if !Inheritance.isExternal(cls) =>
+        Inheritance.validateNestedDefinitions(cls, _.ext.flatMap(parentClass))
+        // The code generated for JavaScript defines a property on each object to hold the class of the object.
+        (cls, config.target) match
+          case (obj: ModuleOrObjectDef, target: CompilationTarget.JS) if obj.kind is syntax.Obj =>
+            Inheritance.validateClassProperty(obj, target, _.ext.flatMap(parentClass))
+          case _ => ()
+      case _ => ()
     statements.foreach:
       case td: TermDefinition => Inheritance.validateMember(td)
       case cls: ClassLikeDef if !Inheritance.isExternal(cls) &&
@@ -495,6 +533,7 @@ final class Erasure(root: Statement, report: Raise, sharedLocals: Set[LocalVarSy
             case N => inferredType(slot).map(representable(_, lam.body.toLoc, S(slot)))
       case asc: Asc if !asc.isErasureReady =>
         asc.erasedType = eraseSignature(asc.ty).map(representable(_, asc.ty.toLoc, N))
+      case pattern: PatternDef => erasePatternMethods(pattern)
       case cls: ClassLikeDef => cls.ctorSym.foreach: symbol =>
         if symbol.needsErasure then symbol.initializeErasure:
           if config.language.useNewResolution then S(ErasedFuncSignature.Signature(

@@ -104,7 +104,7 @@ pattern Lower = "a"..="z"
 ["q" is Lower, "Q" is Lower]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let scrut: Str⁰, scrut1: Str⁰, unapplyResult: ?, output: ?, bindings: ?, tmp: Bool⁰, unapplyResult1: ?, output1: ?, bindings1: ?, tmp1: Bool⁰;
-//│ define Lower⁰ as pattern Lower¹ {
+//│ define Lower⁰ as pattern Lower¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply⁰ = fun unapply¹(input: ?): ? {
 //│     let isGreaterThanLower: Bool⁰, isLessThanUpper: Bool⁰;
 //│     set isGreaterThanLower = <=⁰("a", input);
@@ -121,7 +121,7 @@ pattern Lower = "a"..="z"
 //│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
-//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input: ?): ? {
+//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input: Str⁰): ? {
 //│     let stringHead: Str⁰, stringTail: Str⁰, nonEmpty: Bool⁰, isGreaterThanLower: Bool⁰, isLessThanUpper: Bool⁰, tmp2: ?, tmp3: Array⁰;
 //│     match input
 //│       Str⁰ =>
@@ -129,8 +129,8 @@ pattern Lower = "a"..="z"
 //│         set nonEmpty = <⁰(0, tmp2);
 //│         match nonEmpty
 //│           true =>
-//│             set stringHead = (runtime⁰.StrOps⁰.get¹((input as! Str⁰), 0) as!! Str⁰);
-//│             set stringTail = runtime⁰.StrOps⁰.leaveOut⁰((input as! Str⁰), 1);
+//│             set stringHead = (runtime⁰.StrOps⁰.get¹(input, 0) as!! Str⁰);
+//│             set stringTail = runtime⁰.StrOps⁰.leaveOut⁰(input, 1);
 //│             set isGreaterThanLower = <=⁰("a", stringHead);
 //│             match isGreaterThanLower
 //│               true =>
@@ -154,7 +154,7 @@ pattern Lower = "a"..="z"
 //│   }
 //│ };
 //│ set scrut = "q";
-//│ set unapplyResult = Lower¹.unapply﹖(scrut);
+//│ set unapplyResult = Lower¹.unapply¹(scrut);
 //│ match unapplyResult
 //│   MatchSuccess⁰ =>
 //│     set output = unapplyResult.output⁰;
@@ -165,7 +165,7 @@ pattern Lower = "a"..="z"
 //│     set tmp = false;
 //│     end
 //│ set scrut1 = "Q";
-//│ set unapplyResult1 = Lower¹.unapply﹖(scrut1);
+//│ set unapplyResult1 = Lower¹.unapply¹(scrut1);
 //│ match unapplyResult1
 //│   MatchSuccess⁰ =>
 //│     set output1 = unapplyResult1.output⁰;
