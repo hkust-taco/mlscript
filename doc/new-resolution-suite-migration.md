@@ -7,7 +7,7 @@ is in fact likely to contain parts that are unintelligible to readers who lack s
 
 ## Suite inventory
 
-**49 of 1,087 tracked worksheets start in legacy mode.** Nine other worksheets
+**49 of 1,091 tracked worksheets start in legacy mode.** Nine other worksheets
 start in 0.3.x and explicitly switch to legacy resolution for comparison.
 The counts follow `:.` and `:..` through directory configurations. They exclude
 the archived `ucs/staging/` files and benchmark worksheets that exit before

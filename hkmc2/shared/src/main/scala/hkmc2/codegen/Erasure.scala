@@ -58,6 +58,8 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       else application.applicationHead._1 match
         case definition: DefnShape => definition.clsDef.fold[ErasedValueType](ErasedType.Unknown)(nominalType)
         case _ => ErasedType.Unknown)
+    // The class of an object is no instance of the object's type.
+    case value: ClassValueShape if value.ofObject => S(ErasedType.Unknown)
     case definition: DefnShape => S(definition.defn match
       case module: ModuleOrObjectDef => nominalType(module)
       case _: TermDefinition => ErasedType.Function(S(false))
@@ -391,6 +393,11 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       // A foreign declaration describes existing code, for which no class is generated.
       case cls: ClassLikeDef if !Inheritance.isExternal(cls) =>
         Inheritance.validateNestedDefinitions(cls, _.ext.flatMap(parentClass))
+        // The code generated for JavaScript defines a property on each object to hold the class of the object.
+        (cls, config.target) match
+          case (obj: ModuleOrObjectDef, target: CompilationTarget.JS) if obj.kind is syntax.Obj =>
+            Inheritance.validateClassProperty(obj, target, _.ext.flatMap(parentClass))
+          case _ => ()
       case _ => ()
     statements.foreach:
       case td: TermDefinition => Inheritance.validateMember(td)

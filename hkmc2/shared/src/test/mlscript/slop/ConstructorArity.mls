@@ -39,6 +39,16 @@ fun extraEmptyList() = new Empty()()
 //│ ║  l.XX: 	class Empty {
 //│ ╙──      	^^^^^^^^^^^
 
+// An instantiation with a surplus argument or argument list throws when it runs: the constructor
+// of a class can take other parameters than the declared ones, which a surplus argument would occupy.
+:re
+extraArgument()
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:re
+extraEmptyList()
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 // Spreads use the same tuple arity checking as ordinary function applications.
 :e
 fun nonemptySpread() = new Empty(...[1, 2])
@@ -140,6 +150,10 @@ fun tooManyArguments() = new Pair(1, 2)(3)
 //│ ║  l.XX: 	class Pair(val first)(val second) {
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+:re
+tooManyArguments()
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 
 // Auxiliary constructor lists count even when absent from the class header.
 class Auxiliary {
@@ -189,6 +203,7 @@ class InvalidParent extends Empty(1)
 //│ ╟── Class value expected 0 arguments, but got 1
 //│ ║  l.XX: 	class Empty {
 //│ ╙──      	^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // Foreign constructors use their declared parameter lists. Their optional slots

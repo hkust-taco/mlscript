@@ -25,7 +25,7 @@ foo(Predef).id
 //│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   foo⁰(Predef⁰)‹app²›.id⁰
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ > class Predef { Symbols: Symbols { prettyPrint: Symbol("mlscript.prettyPrint"), definitionMetadata: Symbol("mlscript.definitionMetadata"), class: object Symbols }, Sub: class Sub, Eq: class Eq, Refl: Refl, js_assert: fun assert, foldl: fun fold, meta: class meta }
+//│ > class Predef { Symbols: Symbols { prettyPrint: Symbol("mlscript.prettyPrint"), definitionMetadata: Symbol("mlscript.definitionMetadata") }, Sub: class Sub, Eq: class Eq, Refl: Refl, js_assert: fun assert, foldl: fun fold, meta: class meta }
 //│ = fun id
 
 :sr
@@ -36,7 +36,7 @@ foo(Foo).id
 //│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   object Foo⁰::Foo¹ { val id¹::id² ‹flow:id⁰› = 42 }, foo⁰(Foo⁰)‹app³›.id¹
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ > Foo { id: 42, class: object Foo }
+//│ > Foo { id: 42 }
 //│ = 42
 
 

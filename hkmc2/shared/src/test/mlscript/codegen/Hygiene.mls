@@ -15,15 +15,14 @@ object Test with
 //│ let Test1;
 //│ (class Test {
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     Test1 = this;
-//│     this.x = 12;
 //│     Object.defineProperty(this, "class", {
 //│       value: Test
 //│     });
-//│     globalThis.Object.freeze(this);
+//│     this.x = 12;
 //│   }
 //│   foo() {
 //│     Predef.print(Test1);
@@ -35,17 +34,17 @@ object Test with
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 Test
-//│ = Test { x: 12, class: object Test }
+//│ = Test { x: 12 }
 
 print(Test)
-//│ > Test { x: 12, class: object Test }
+//│ > Test { x: 12 }
 
 :sjs
 Test.foo()
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ return Test1.foo()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ > Test { x: 12, class: object Test }
+//│ > Test { x: 12 }
 //│ = 12
 
 :sjs

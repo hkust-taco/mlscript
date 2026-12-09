@@ -229,18 +229,18 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
     
       if showJS.isSet then config.copy(sanityChecks = N).givenIn:
         val jsb = ltl.givenIn:
-          new JSBuilder
+          new JSBuilder(pgrm.copy(main = Scoped(exportedScoped, pgrm.main)))
         val je = nestedScp.nest.givenIn:
-          jsb.programBody(pgrm.copy(main = Scoped(exportedScoped, pgrm.main)), N, wd)
+          jsb.programBody(N, wd)
         val jsStr = je.stripBreaks.mkString(output.ColWidth)
         outputSeparator("JS (unsanitized)")
         output(jsStr)
       
       val jsb = ltl.givenIn:
-        new JSBuilder
+        new JSBuilder(loweredMapped)
           with JSBuilderArgNumSanityChecks
       val (pre, js) = nestedScp.givenIn:
-        jsb.worksheet(loweredMapped)
+        jsb.worksheet()
       val preStr = pre.stripBreaks.mkString(output.ColWidth)
       val jsStr = js.stripBreaks.mkString(output.ColWidth)
       if showSanitizedJS.isSet then

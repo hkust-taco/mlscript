@@ -22,3 +22,21 @@ fun update(box: dyn) =
   box.id"class"
 update({mut class: 4})
 //│ = 5
+
+
+// A member named `class` is an ordinary member of the instances of its class.
+
+class Labeled {
+  val id"class" = 1
+  fun label = this.class
+}
+
+:expect [1, 1]
+[new Labeled().class, new Labeled().label]
+//│ = [1, 1]
+
+:fixme // The inherited member crosses the scope of the method that selects it from `this`.
+class Relabeled extends Labeled {
+  fun inherited = this.class
+}
+//│ /!!!\ Uncaught error: java.lang.AssertionError: assertion failed: Entry and exit cross different lexical resolution scopes: class:Relabeled⁰ vs term:Relabeled⁰/inherited⁰ for IntroShape(1)

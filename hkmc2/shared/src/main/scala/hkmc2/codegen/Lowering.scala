@@ -119,9 +119,13 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     def save(path: Path)(k: Path => Block): Block =
       val saved = loweringCtx.registerTempSymbol(N, erasedType = N, "superBase")
       Assign(saved, path, k(saved.asSimpleRef))
+    def stableDefinition(sym: DefinitionSymbol[?]): Bool =
+      sym.isInstanceOf[ClassSymbol] || sym.asObj.isDefined
     parent match
-    case Value.MemberRef(_, _: ClassSymbol) | Value.SimpleRef(_: TempSymbol) => k(parent)
-    case sel: Select if sel.symbol.exists(_.isInstanceOf[ClassSymbol]) =>
+    case ObjectClass(obj) => withClassParent(obj)(saved => k(ObjectClass(saved)))
+    case Value.MemberRef(_, sym) if stableDefinition(sym) => k(parent)
+    case Value.SimpleRef(_: TempSymbol) => k(parent)
+    case sel: Select if sel.symbol.exists(stableDefinition) =>
       // The selected class declaration is immutable, but its receiver might be a variable.
       // Save that receiver while retaining the class symbol for nominal IR analyses.
       sel.qual match
@@ -554,6 +558,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         resl.resolvedTargets.distinct match
         case cls :: Nil =>
           cls.defn match
+          case S(obj: ModuleOrObjectDef) if obj.kind is syntax.Obj =>
+            val isClass = resl match
+              // `Obj.class` already evaluates to the class, which a reference to `Obj` stores in a property.
+              case sel: NewSel => sel.isClassValue
+              case _ => false
+            subTerm(resl)(p => k(if isClass then p else ObjectClass(p), classParamLists(obj)))
           case S(clsDef: ClassLikeDef) =>
             subTerm(resl)(p => k(p, classParamLists(clsDef)))
           case _ => classValue
@@ -1436,7 +1446,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       // * Due to whacky JS semantics, we need to make sure that selections leading to a call
       // * are preserved in the call and not moved to a temporary variable.
       case sup: st.Super => superReference(sup)(conclude)
-      case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => conclude(p))
+      case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => conclude(p.withLocOf(sel)))
       case sel: NewSel => newSelection(sel): (prefix, name, target) =>
         subTerm_nonTail(prefix): p =>
           selectionPath(sel, p, name, target)(conclude)
@@ -1603,7 +1613,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
 
     case whltrm: st.SynthWhile => ucs.Normalization(this)(whltrm)(k)
       
-    case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => k(p))
+    case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => k(p.withLocOf(sel)))
     case sup: st.Super => superReference(sup)(k)
     case sel: NewSel => newSelection(sel): (prefix, name, target) =>
       if sel.tupleIndex.nonEmpty then subTerm_nonTail(prefix)(p => selectionPath(sel, p, name, target)(k))

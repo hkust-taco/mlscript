@@ -25,6 +25,38 @@ class IndirectChild extends SealedClasses.OpenChild
 [new OpenChild().value(), new AbstractChild().value(), new IndirectChild().value()]
 //│ = [2, 4, 1]
 
+// An imported open object supplies a class while keeping its own singleton binding.
+:expect [5, 5, 6]
+object Custom extends SealedClasses.Default with
+  override fun value() = super.value() + 1
+[SealedClasses.Default.value(), new SealedClasses.Default().value(), Custom.value()]
+//│ = [5, 5, 6]
+
+// The defining unit enables sanity checks. An unchecked second construction cannot replace its singleton.
+let original = SealedClasses.LocalOnly
+let foreignClass = SealedClasses.LocalOnly.class
+//│ foreignClass = object LocalOnly
+//│ original = LocalOnly
+
+:re
+new! foreignClass
+//│ ═══[RUNTIME ERROR] Error: Object 'LocalOnly' has already been initialized.
+
+:expect true
+original === SealedClasses.LocalOnly
+//│ = true
+
+:e
+class InvalidObject extends SealedClasses.LocalOnly
+//│ ╔══[COMPILATION ERROR] Cannot extend sealed object 'LocalOnly' outside its compilation unit
+//│ ║  l.+1: 	class InvalidObject extends SealedClasses.LocalOnly
+//│ ║        	                            ^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Object 'LocalOnly' is defined here; declare it 'open' to allow external subclasses
+//│ ║  in ../../mlscript-compile/SealedClasses.mls
+//│ ║  l.XX: 	  object LocalOnly
+//│ ╙──      	  ^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 :e
 class Invalid extends SealedClasses.Closed
 //│ ╔══[COMPILATION ERROR] Cannot extend sealed class 'Closed' outside its compilation unit
