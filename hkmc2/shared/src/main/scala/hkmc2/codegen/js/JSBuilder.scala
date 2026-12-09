@@ -29,17 +29,6 @@ class JSBuilder(using Config, TL, State, Ctx):
   def checkSelections: Bool = false
   def freezeDefinitions: Bool = false
   
-  val builtinOpsBase: Ls[Str] = Ls(
-    "+", "-", "*", "/", "%",
-    "==", "!=", "<", "<=", ">", ">=",
-    "===",
-    "&&", "||")
-  val builtinOpsMap: Map[Str, Str] = (
-    builtinOpsBase.map(op => op -> op).toMap
-    + (";" -> ",")
-  )
-  val needsParens: Set[Str] = Set(",")
-  
   val freeze = if !config.noFreeze then "globalThis.Object.freeze" else ""
   lazy val freezeDefns = if freezeDefinitions && !config.noFreeze then "globalThis.Object.freeze" else ""
   /** The objects whose class the program reads, which it can then extend or instantiate. */
@@ -1168,6 +1157,17 @@ class JSBuilder(using Config, TL, State, Ctx):
 
 object JSBuilder:
   
+  val builtinOpsBase: Ls[Str] = Ls(
+    "+", "-", "*", "/", "%",
+    "==", "!=", "<", "<=", ">", ">=",
+    "===",
+    "&&", "||")
+  val builtinOpsMap: Map[Str, Str] = (
+    builtinOpsBase.iterator.map(op => op -> op).toMap
+    + (";" -> ",")
+  )
+  val needsParens: Set[Str] = Set.single(",")
+
   def isValidIdentifier(s: Str): Bool = identifierPattern.matches(s) && !keywords.contains(s)
   
   // in this case, a keyword can be used as a field name
