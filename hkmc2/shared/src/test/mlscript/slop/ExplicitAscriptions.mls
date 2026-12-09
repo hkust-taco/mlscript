@@ -57,12 +57,21 @@ fun invalid(x: Int32) = x as Float64
 //│ ║  l.+1: 	fun invalid(x: Int32) = x as Float64
 //│ ╙──      	                        ^^^^^^^^^^^^
 
-// The call returns a struct. The inner check for Int must trap before the cast back to Box.
+// The call returns a struct. The inner check for Bool must trap before the cast back to Box.
 :!js
 :wasm
 :re
 class Box()
 fun box(): Box = new Box()
-(box() as Int) as Box
+(box() as Bool) as Box
 //│ Wasm result:
 //│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+// An `Int` is an `anyref`, which a cast to `Int` does not check.
+:!js
+:wasm
+class Box()
+fun box(): Box = new Box()
+(box() as Int) as Box
+//│ Wasm result:
+//│ = {}

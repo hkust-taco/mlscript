@@ -332,7 +332,7 @@ isObj("hi")
 //│ Wasm result:
 //│ = 0
 
-// Tuples are the only values lowered to Wasm arrays, so `Array` is exactly the array test.
+// Tuples are the only `Array`s. Other Wasm arrays, such as `Int32Array`s, are not `Array`s.
 fun isArr(v: Any) = if v is Array then 1 else 0
 isArr([1, 2])
 //│ Wasm result:

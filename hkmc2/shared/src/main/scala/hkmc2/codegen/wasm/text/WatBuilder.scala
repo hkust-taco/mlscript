@@ -26,10 +26,13 @@ extension (instr: FoldedInstr)
   private def mnemonicPrefix: Opt[Str] =
     instr.mnemonic.split('.').optionUnless(_.size == 1).map(_.head)
 
-/** Whether `sym` is one of the builtin classes boxed as `i31ref`, i.e. `Int`, `Int31`, and `Bool`. */
+/** Whether `sym` is one of the builtin classes represented as `i31ref`s, i.e. `Int31` and `Bool`.
+  *
+  * An `Int` is an `i31ref` only when it fits in 31 bits (see [[WasmRuntimeSymbols]]).
+  */
 private def isBoxedAsI31(sym: Symbol, ctx: Ctx): Bool =
   val builtins = ctx.elabCtx.builtins
-  (sym eq builtins.Int) || (sym eq builtins.Int31) || (sym eq builtins.Bool)
+  (sym eq builtins.Int31) || (sym eq builtins.Bool)
 
 extension (prim: PrimitiveType)
   /** The Wasm numeric type this unboxed primitive is represented as. */
@@ -59,10 +62,12 @@ extension (et: ErasedValueType)
     elabCtx.givenIn:
       et.canonicalize match
         case ErasedType.AnyRef(_, tpeSym) =>
-          if tpeSym eq elabCtx.builtins.Object then
+          if (tpeSym eq elabCtx.builtins.Object) || (tpeSym eq elabCtx.builtins.Int) then
             S(RefType.anyref)
           else if isBoxedAsI31(tpeSym, ctx) then
             S(RefType.i31ref)
+          else if tpeSym eq elabCtx.builtins.Int32Array then
+            S(RefType(ctx.int32ArrayType, nullable = true))
           else tpeSym match
             // Source slots also admit undefined, represented by a null reference.
             // Known receivers and newly allocated instances can still use non-null references.
@@ -143,25 +148,6 @@ object WatBuilder:
   /** The maximum number of characters taken to be part of the identifier asscoiated with string constants. */
   val StringConstantIdentMaxLength = 16
 
-  private val binaryIntrinsicNames: Map[Str, Str] = Map(
-    "+" -> "plus_impl",
-    "-" -> "minus_impl",
-    "*" -> "times_impl",
-    "/" -> "div_impl",
-    "%" -> "mod_impl",
-    "===" -> "eq_impl",
-    "!==" -> "neq_impl",
-    "<" -> "lt_impl",
-    "<=" -> "le_impl",
-    ">" -> "gt_impl",
-    ">=" -> "ge_impl",
-  )
-  private val unaryIntrinsicNames: Map[Str, Str] = Map(
-    "-" -> "neg_impl",
-    "+" -> "pos_impl",
-    "!" -> "not_impl",
-  )
-
   object ExternIntrinsics:
     val SystemModule = "system"
     val SystemMemoryImportName = "mem"
@@ -169,135 +155,19 @@ object WatBuilder:
     val WasmPageSizeBytes = 65536
 
   def fresh(linking: FileCompilation)(using Elaborator.Ctx, TraceLogger, State): WatBuilder =
-    new WatBuilder(Ctx.empty, linking)
+    new WatBuilder(Ctx.empty(linking.runtime.unit), linking)
 
-  /** Compiles the runtime module, which every file module and worksheet imports as [[ExternIntrinsics.SystemModule]].
-    * See [[WatBuilder.runtimeModule]].
+  /** A builder for the runtime module, which every file module and worksheet imports as
+    * [[ExternIntrinsics.SystemModule]]. Besides the definitions of `runtime`, the runtime module defines the exception
+    * tag that `throw` uses.
     */
-  def runtimeModule(using Elaborator.Ctx, TraceLogger, State, Raise): CompiledWasmFile =
-    new WatBuilder(Ctx.empty, FileCompilation(Vector.empty, Set.empty)).runtimeModule()
-
-  /** Creates the intrinsic definition for `name`.
-    */
-  private def createIntrinsic(name: Str)(using Ctx, Raise, State): FuncIdx =
-    if Ctx.wasmIntrinsicArities.get(name).contains(2) then createBinaryFunc(name)
-    else if Ctx.unaryOps.contains(name) then createUnaryInt31Func(name, Ctx.unaryOps(name))
-    else lastWords(s"Unsupported wasm intrinsic '$name'")
-
-  private def intrinsicParamSuffixes(name: Str): Ls[Str] =
-    if Ctx.wasmIntrinsicArities(name) == 2 then Ls("lhs", "rhs") else Ls("arg")
-
-  private def declareIntrinsicType(name: Str)(using Ctx, Raise, State): TypeIdx =
-    summon[Ctx].addType(TypeInfo(
-      sym = TempSymbol(N, initErasedType = N, name),
-      compType = FunctionType(
-        params = intrinsicParamSuffixes(name).map(nme => WasmParam(SymIdx(nme), RefType.anyref)),
-        results = Seq(Result(RefType.anyref)),
-      ),
-      objectTag = N,
-    ))
-
-  /** Creates parameters for an intrinsic.
-    */
-  private def mkIntrinsicParams(suffixes: Ls[Str])(using State): Ls[TempSymbol -> SymIdx] =
-    suffixes.map: suffix =>
-      val sym = TempSymbol(N, initErasedType = N, suffix)
-      sym -> SymIdx(suffix)
-
-  /** Allocates the Wasm type and function definition for an intrinsic with the given signature.
-    */
-  private def createIntrinsicFunc(
-      name: Str,
-      params: Ls[TempSymbol -> SymIdx],
-      body: Expr,
-  )(using Ctx, Raise, State): FuncIdx =
-    val funcTy = WatBuilder.declareIntrinsicType(name)
-    val funcInfo = FuncInfo(
-      sym = TempSymbol(N, initErasedType = N, name),
-      typeUse = TypeUse(funcTy),
-      params = params.map(_.resolvedParam),
-      locals = Seq.empty,
-      body = Seq(body),
-      resultTypes = Seq(Result(RefType.anyref)),
-      optionalParams = Set.empty,
-    )
-    summon[Ctx].addFunc(funcInfo)
-
-  /** Builds the body for an Int31 binary operator.
-    */
-  private def binaryInt31Body(
-      lhsIdx: LocalIdx,
-      rhsIdx: LocalIdx,
-      op: (Expr, Expr) => Expr,
-  )(using Ctx): Expr =
-    import Instructions.*
-    val cond = i32.and(
-      ref.test(local.get(lhsIdx, RefType.anyref), RefType.i31ref),
-      ref.test(local.get(rhsIdx, RefType.anyref), RefType.i31ref),
-    )
-    val i31Op =
-      ref.i31(
-        op(
-          i31.get_s(ref.cast(local.get(lhsIdx, RefType.anyref), RefType.i31ref)),
-          i31.get_s(ref.cast(local.get(rhsIdx, RefType.anyref), RefType.i31ref)),
-        ),
-      )
-    `if`(
-      condition = cond,
-      ifTrue = i31Op,
-      ifFalse = S(unreachable),
-      resultTypes = Seq(Result(RefType.anyref)),
-    )
-  end binaryInt31Body
-
-  /** Creates a binary intrinsic over the runtime's boxed operands. */
-  private def createBinaryFunc(name: Str)(using Ctx, Raise, State): FuncIdx =
-    import Instructions.*
-    val params = mkIntrinsicParams(intrinsicParamSuffixes(name))
-    val lhs = LocalIdx(params.head._2)
-    val rhs = LocalIdx(params(1)._2)
-    val body = Ctx.binaryRefOps.get(name) match
-      case S(op) =>
-        // ref.eq compares i31 values by value and structs and arrays by identity. Unboxing
-        // both operands as integers would trap on the first object comparison.
-        def operand(idx: LocalIdx) = ref.cast(local.get(idx, RefType.anyref), RefType(HeapType.Eq, nullable = true))
-        ref.i31(op(operand(lhs), operand(rhs)))
-      case N => binaryInt31Body(lhs, rhs, Ctx.binaryInt31Ops(name))
-    createIntrinsicFunc(name, params, body)
-
-  /** Builds the body for an Int31 unary operator.
-    */
-  private def unaryInt31Body(paramIdx: LocalIdx, op: Expr => Expr)(using Ctx): Expr =
-    import Instructions.*
-    val cond = ref.test(local.get(paramIdx, RefType.anyref), RefType.i31ref)
-    val i31Op =
-      ref.i31(
-        op(
-          i31.get_s(ref.cast(local.get(paramIdx, RefType.anyref), RefType.i31ref)),
-        ),
-      )
-    `if`(
-      condition = cond,
-      ifTrue = i31Op,
-      ifFalse = S(unreachable),
-      resultTypes = Seq(Result(RefType.anyref)),
-    )
-
-  /** Creates a unary Int31 intrinsic with a single parameter and body built from `op`.
-    */
-  private def createUnaryInt31Func(
-      name: Str,
-      op: Expr => Expr,
-  )(using Ctx, Raise, State): FuncIdx =
-    val params = mkIntrinsicParams(Ls("arg"))
-    val argName = params.head._2
-    val body = unaryInt31Body(LocalIdx(argName), op)
-    createIntrinsicFunc(name, params, body)
+  def runtimeModule(runtime: WasmRuntimeSymbols)(using Elaborator.Ctx, TraceLogger, State): WatBuilder =
+    new WatBuilder(Ctx.empty(runtime.unit), FileCompilation(Vector.empty, Set.empty, runtime, definesRuntime = true))
 end WatBuilder
 
 /** Compiles one program, with `linking` describing the files it imports. */
 class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogger, State):
-  import Ctx.{SingletonInfo, wasmIntrinsicArities, wasmIntrinsicNameSet}
+  import Ctx.SingletonInfo
   import FunctionCtx.funcCtx
   import Instructions.{block as blockInstr, loop as loopInstr, *}
   import WatBuilder.ExternIntrinsics
@@ -320,37 +190,6 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   def worksheetModule(p: Program, wd: io.Path, preserved: Set[ScopedSymbol])(using Raise): CompiledWasmFile =
     checkImports(p, wd)
     program(p, N, preserved)
-
-  /** Compiles the module that defines the bindings every other module imports from [[ExternIntrinsics.SystemModule]]:
-    * the intrinsics and the exception tag, which importers import by name, and the `Unit` object. The entry function
-    * initializes Unit before the loader instantiates any importer. The prelude object's symbol identifies its
-    * layout and singleton global across modules.
-    */
-  def runtimeModule()(using Raise): CompiledWasmFile =
-    wasmIntrinsicNameSet.toVector.sorted.foreach(name => WatBuilder.createIntrinsic(name))
-    exnTag((ty, sym) => ctx.addTag(TagInfo(ty, sym)))
-    initializeObjectTypes()
-
-    val unit = elabCtx.builtins.Unit
-    val binding = BlockMemberSymbol(wasmName(unit, N -> N), Nil)
-    val params = LoweredParamList.plain(Nil)(N)
-    ctx.registerVirtualTable(unit, Ctx.VirtualTable(Nil, Map.empty))
-    predeclareClassType(unit, N, Iterator.empty)
-    predeclareClassTypeInfoType(unit, binding.nme, N)
-    predeclareClassInit(unit, binding.nme, params)
-    predeclareClassConstructor(unit, binding.nme, params)
-    predeclareClassTypeInfoGlobal(unit, binding, N)
-    registerSingletonInit(unit, binding.nme, ctx.getType_!(unit))
-
-    // Unit has no Wasm fields to initialize. Building MIR here would republish class metadata on the shared symbol.
-    val initUnit = defineClassInit(unit, params, N).get
-    defineClassConstructor(unit, params, N)
-
-    val (entryBody, entryFrame) = genFuncBody(Nil, thisSym = N, resultType = S(RefType.anyref), loc = N):
-      Vector(initUnit, singletonGlobalGet(ctx.getSingletonInfo(unit).get))
-    val entry = entryFunction(entryBody, entryFrame, RefType.anyref)
-    ctx.addFunc(entry)
-    compiledModule(entry.exportName, N)
 
   /** The module namespace that `path` denotes, if any. */
   private def namespace(path: Path): Opt[AbiNamespace] = path match
@@ -447,7 +286,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
   /** Loads this module's RTTI singleton for `sym`, if one has been registered. */
   private def getClassTypeInfoGlobal(sym: BaseTypeSymbol)(using Raise): Opt[Expr] =
-    typeInfoGlobals.get(sym).map: load =>
+    typeInfoGlobals.get(ctx.representative(sym)).map: load =>
       val globalIdx = load()
       val globalTy = ctx.getGlobalType_!(globalIdx).globalType.valType
       global.get(globalIdx, globalTy)
@@ -611,6 +450,11 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   /** Returns singleton metadata when `sym` denotes a registered singleton object. */
   private def singletonInfoFor(sym: InnerSymbol): Opt[SingletonInfo] =
     ctx.getSingletonInfo(sym)
+
+  /** The unit value `()`: the singleton of the runtime's `Unit` object. */
+  private def unitValue: Expr =
+    singletonGlobalGet(ctx.getSingletonInfo(linking.runtime.unit).getOrElse:
+      lastWords("Missing runtime Unit singleton"))
 
   /** Loads the singleton object reference from its backing mutable global. */
   private def singletonGlobalGet(info: SingletonInfo): Expr =
@@ -1304,9 +1148,10 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       create(ty, sym)
     })
 
-  /** The exception tag used for MLX `throw`, which the runtime module defines (see [[runtimeModule]]). */
+  /** The exception tag used for MLX `throw`, which the runtime module defines and the other modules import. */
   private def exnTagIdx(using Ctx, Raise): TagIdx =
-    exnTag((ty, sym) => ctx.addTagImport(WasmImport("system", "mlx_exn", ExternType.Tag(ty, sym))))
+    if linking.definesRuntime then exnTag((ty, sym) => ctx.addTag(TagInfo(ty, sym)))
+    else exnTag((ty, sym) => ctx.addTagImport(WasmImport(ExternIntrinsics.SystemModule, "mlx_exn", ExternType.Tag(ty, sym))))
 
   /** Returns (and caches) string literal data metadata, allocating data-segment space on first use.
     */
@@ -1376,6 +1221,15 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         ArrayType(elemType = RefType.anyref, mutable = mut),
         objectTag = N,
       ))
+
+  /** Tests whether the stable scrutinee `scrut` is a tuple, an array of either tuple array type. Other Wasm arrays,
+    * such as `Int32Array`s, are not tuples.
+    */
+  private def isTuple(scrut: Expr)(using Raise): Expr =
+    i32.or(
+      ref.test(scrut, RefType(tupleArrayType(mut = true), nullable = false)),
+      ref.test(scrut, RefType(tupleArrayType(mut = false), nullable = false)),
+    )
 
   /** Allocates a fresh temp local (typed `anyref`) and returns its `LocalIdx`.
     */
@@ -1564,33 +1418,20 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     exprs ++ tail
 
   /** Converts the number that `qual` denotes, of the fixed-size number type `tpe`, to the `Int` or `Num` of the type's
-    * `value` field (see [[MachineNumValueRead]]). `Int` values are `i31ref`s, so the conversion traps when the number
-    * is outside their range.
+    * `value` field (see [[MachineNumValueRead]]). The runtime converts an `Int32` or an `Int64` to an `i31ref` when it
+    * fits in 31 bits, and to a boxed integer otherwise.
     */
   private def machineNumValue(tpe: MachineNumType, qual: Path, loc: Opt[Loc])(using FunctionCtx, Raise): Expr =
-    // * A number fits in an `i31ref` when shifting out its bits beyond the low 31 ones, and shifting the sign bit
-    // * back in, leaves it unchanged.
-    def checkedI31(valueType: NumType, fits: (Expr, Expr) => Expr, low31: Expr => Expr): Expr =
-      val tmp = mkTempLocal("value", erasedType = S(ErasedType.machineNum(tpe)))
-      `if`(
-        condition = fits(local.tee(tmp, result(qual)), local.get(tmp, valueType)),
-        ifTrue = ref.i31(low31(local.get(tmp, valueType))),
-        ifFalse = S(unreachable),
-        resultTypes = Seq(Result(RefType.i31ref)),
-      )
     tpe match
     case MachineNumType.Int31 => result(qual)
-    case MachineNumType.Int32 =>
-      checkedI31(I32Type, (value, same) => i32.eq(i32.shr_s(i32.shl(value, i32.const(1)), i32.const(1)), same),
-        identity)
-    case MachineNumType.Int64 =>
-      checkedI31(I64Type, (value, same) => i64.eq(i64.shr_s(i64.shl(value, i64.const(33)), i64.const(33)), same),
-        i32.wrap_i64)
+    case MachineNumType.Int32 => callRuntime(linking.runtime.intOfInt32, Seq(result(qual)), loc)
+    case MachineNumType.Int64 => callRuntime(linking.runtime.intOfInt64, Seq(result(qual)), loc)
     case MachineNumType.Float32 | MachineNumType.Float64 =>
       errExpr(Ls(msg"Converting a ${tpe.name} value to `Num` is not implemented yet" -> loc))
 
   /** Tests a stable scrutinee against the signed i32 value of a boxed integer or Boolean literal.
     * A non-integer reference fails the pattern. Casting it or extracting the payload of null would trap.
+    * For an `Int` literal, a boxed scrutinee fails the pattern too: boxed `Int`s are never in the `i31ref` range.
     */
   private def matchesI31(scrut: Expr, expected: Expr): FoldedInstr =
     val nonNullI31 = RefType(HeapType.I31, nullable = false)
@@ -1611,18 +1452,36 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     case MachineNum.Float32(value) => f32.eq(scrut, f32.const(value))
     case MachineNum.Float64(value) => f64.eq(scrut, f64.const(value))
 
-  /** Validates an IntLit value fits signed 32-bit and delegates codegen to `onValid`.
+  /** Whether the `Int` `value` is represented as an `i31ref`, that is, whether it fits in 31 bits. */
+  private def fitsInI31(value: BigInt): Bool = value >= -(1 << 30) && value < (1 << 30)
+
+  /** Compiles the `Int` literal `value`: an `i31ref` if it fits in 31 bits, and otherwise a boxed integer that the
+    * runtime creates from the literal's sign and its magnitude's unsigned 32-bit digits, least significant first.
     */
-  private def withValidIntLit(
-      value: BigInt,
-      loc: Opt[Loc],
-  )(onValid: Int => Expr)(using Raise, Line): Expr =
-    if value.isValidInt then onValid(value.toInt)
+  private def intLiteral(value: BigInt, loc: Opt[Loc])(using Raise): Expr =
+    if fitsInI31(value) then ref.i31(i32.const(value.toInt))
     else
-      errExpr(
-        Ls(msg"WatBuilder::IntLit lowering with value outside signed 32-bit range not implemented yet" -> loc),
-        extraInfo = S(value.toString),
+      val digitMask = (BigInt(1) << 32) - 1
+      // * `toInt` keeps the low 32 bits of a digit, which is the `i32` that holds it as an unsigned number.
+      val digits = Iterator.iterate(value.abs)(_ >> 32).takeWhile(_ > 0).map(d => i32.const((d & digitMask).toInt))
+      callRuntime(
+        linking.runtime.intOfMagnitude,
+        Seq(ref.i31(i32.const(if value < 0 then 1 else 0)), array.new_fixed(ctx.int32ArrayType, digits.toVector)),
+        loc,
       )
+
+  /** Tests whether the stable scrutinee `scrut` is a boxed `Int`, an instance of the runtime's class of boxed
+    * integers.
+    */
+  private def isBoxedInt(scrut: Expr)(using FunctionCtx, Raise): Expr =
+    val target = getClassTypeInfoGlobal(linking.runtime.boxedInt).getOrElse:
+      lastWords("Missing runtime type information for the runtime's boxed integers")
+    `if`(
+      condition = ref.test(scrut, baseObjectRefType(nullable = false)),
+      ifTrue = isSubtypeByTypeInfo(readObjectTypeInfo(scrut), target),
+      ifFalse = S(i32.const(0)),
+      resultTypes = Seq(Result(I32Type)),
+    )
 
   /** Emits a tuple element load that works for both mutable and immutable tuple arrays.
     */
@@ -1889,8 +1748,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   def result(r: codegen.Result)(using FunctionCtx, Raise): Expr = r match
     case Value.Lit(BoolLit(value)) =>
       ref.i31(i32.const(if value then 1 else 0))
-    case Value.Lit(IntLit(value)) =>
-      withValidIntLit(value, r.toLoc)(intVal => ref.i31(i32.const(intVal)))
+    case Value.Lit(IntLit(value)) => intLiteral(value, r.toLoc)
     case Value.Lit(MachineNumLit(num)) => num match
       case MachineNum.Int31(value) => ref.i31(i32.const(value))
       case MachineNum.Int32(value) => i32.const(value)
@@ -1913,8 +1771,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     case Value.Lit(UnitLit(true)) => ref.`null`(HeapType.Any)
     case Value.Lit(UnitLit(false)) =>
       // Without a destination representation, use the Unit singleton for an unspecified value.
-      singletonGlobalGet(ctx.getSingletonInfo(elabCtx.builtins.Unit).getOrElse:
-        lastWords("Missing runtime Unit singleton"))
+      unitValue
     case Value.SimpleRef(sym) if sym is State.runtimeSymbol =>
       errExpr(Ls(msg"This runtime operation is not supported by the WebAssembly backend" -> r.toLoc))
     case Value.SimpleRef(l) => l match
@@ -2006,28 +1863,29 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                   Ls(msg"Wasm intrinsic '$intrName' called with incorrect arity (${args.length})" -> c.toLoc),
                   extraInfo = S(c.toString),
                 )
-              body(ps.zip(args).zipWithIndex.map:
+              val instr = body(ps.zip(args).zipWithIndex.map:
                 case ((declared, arg), idx) => resolveIntrinsicArg(intrName, idx, declared, arg))
+              // * An instruction that yields no value, such as `array.set`, is declared to return `()`.
+              if instr.resultTypes.isEmpty then Seq(instr, unitValue).mergeAsBlock_! else instr
             // * `Lowering` marks every function the prelude declares under `wasm` as an intrinsic, so a name that is
-            // * neither implemented as an instruction above nor generated as an operator function here is one the
-            // * prelude declares and the backend does not implement.
-            case N => wasmIntrinsicArities.get(intrName) match
+            // * neither implemented as an instruction above nor defined as an operator function by the runtime is one
+            // * the prelude declares and the backend does not implement.
+            case N => linking.runtime.operators.get(intrName) match
               case N =>
                 errExpr(
                   Ls(msg"Wasm intrinsic '$intrName' is declared but not implemented" -> c.toLoc),
                   extraInfo = S(c.toString),
                 )
-              case S(expectedArity) if expectedArity =/= args.length =>
-                errExpr(
-                  Ls(msg"Wasm intrinsic '$intrName' called with incorrect arity (${args.length})" -> c.toLoc),
-                  extraInfo = S(c.toString),
-                )
-              case S(_) =>
-                call(
-                  funcidx = getIntrinsic(intrName),
-                  operands = args.map(argument(_, N, N)),
-                  returnTypes = Seq(Result(RefType.anyref)),
-                )
+              case S(fun) =>
+                val funcIdx = runtimeFunc(fun)
+                val funcTypeInfo = ctx.getTypeInfo_!(ctx.getFuncTypeUse_!(funcIdx).typeIdx)
+                val sig = funcTypeInfo.asFunctionType_!.sigType
+                if sig.params.length =/= args.length then
+                  errExpr(
+                    Ls(msg"Wasm intrinsic '$intrName' called with incorrect arity (${args.length})" -> c.toLoc),
+                    extraInfo = S(c.toString),
+                  )
+                else call(funcIdx, adaptCallArgs(args, funcTypeInfo, N, c.toLoc), sig.results)
         case N =>
           fun match
             case Value.MemberRef(l, disamb) =>
@@ -2175,8 +2033,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
           return as.headOption match
             case S(arg) => arg.value match
                 case Value.Lit(BoolLit(value)) => ref.i31(i32.const(if value then 1 else 0))
-                case Value.Lit(IntLit(value)) =>
-                  withValidIntLit(value, arg.value.toLoc)(intVal => ref.i31(i32.const(intVal)))
+                case Value.Lit(IntLit(value)) => intLiteral(value, arg.value.toLoc)
                 case Value.Lit(StrLit(_)) => result(arg.value)
                 case unsupported =>
                   warnExpr(
@@ -2248,8 +2105,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       case _ => N
     path match
       case Value.SimpleRef(sym: BuiltinSymbol) => sym.arity match
-        case BuiltinSymbol.Arity.Unary => WatBuilder.unaryIntrinsicNames.get(sym.nme)
-        case BuiltinSymbol.Arity.Binary => WatBuilder.binaryIntrinsicNames.get(sym.nme)
+        case BuiltinSymbol.Arity.Unary => WasmRuntimeSymbols.unaryOperators.get(sym.nme)
+        case BuiltinSymbol.Arity.Binary => WasmRuntimeSymbols.binaryOperators.get(sym.nme)
         case BuiltinSymbol.Arity.Variadic => N
       case _ => loop(path, Nil)
 
@@ -2286,22 +2143,27 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     )
   end resolveIntrinsicArg
 
-  /** Gets (or creates) the intrinsic function implementing the wasm operator `name`.
+  /** The index of the runtime function `fun` (see [[WasmRuntimeSymbols]]). The runtime module defines the function,
+    * and every other module imports it from the runtime's interface.
     */
-  private def getIntrinsic(name: Str)(using Raise): FuncIdx =
-    ctx.getOrCreateWasmIntrinsic(name, importIntrinsic(name))
+  private def runtimeFunc(fun: BlockMemberSymbol): FuncIdx =
+    ctx.getFunc(fun).getOrElse(lastWords(s"The Wasm runtime function `${fun.nme}` is not available"))
 
-  private def importIntrinsic(name: Str)(using Raise): FuncIdx =
-    val typeIdx = WatBuilder.declareIntrinsicType(name)
-    ctx.addFunctionImport(WasmImport(
-      ExternIntrinsics.SystemModule,
-      name,
-      ExternType.Func(
-        TypeUse(typeIdx),
-        TempSymbol(N, initErasedType = N, name),
-        wrapId = N -> N,
-      ),
-    ))
+  /** Calls the runtime function `fun` with the compiled `operands`, cast to its parameter types. */
+  private def callRuntime(fun: BlockMemberSymbol, operands: Seq[Expr], loc: Opt[Loc])(using Raise): Expr =
+    val funcIdx = runtimeFunc(fun)
+    val sig = ctx.getTypeInfo_!(ctx.getFuncTypeUse_!(funcIdx).typeIdx).asFunctionType_!.sigType
+    assert(sig.params.length == operands.length,
+      s"The Wasm runtime function `${fun.nme}` takes ${sig.params.length} arguments, not ${operands.length}")
+    call(
+      funcidx = funcIdx,
+      operands = operands.lazyZip(sig.params).map((operand, param) => castConserve(operand, param.valtype, loc)),
+      returnTypes = sig.results,
+    )
+
+  /** The `i32` condition that the `Bool` `value` denotes. */
+  private def boolCondition(value: Expr): Expr =
+    i31.get_s(ref.cast(value, RefType(HeapType.I31, nullable = false)))
 
   /** Loads the local `name` as an `anyref`.
     */
@@ -2676,7 +2538,19 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                   case Case.Lit(lit) =>
                     val testExpr: FoldedInstr = lit match
                       case BoolLit(value) => matchesI31(getScrutExpr, i32.const(if value then 1 else 0))
-                      case IntLit(value) => matchesI31(getScrutExpr, withValidIntLit(value, lit.toLoc)(i32.const))
+                      case IntLit(value) if fitsInI31(value) => matchesI31(getScrutExpr, i32.const(value.toInt))
+                      case IntLit(value) =>
+                        // * Only a boxed scrutinee can equal a literal outside the `i31ref` range.
+                        `if`(
+                          condition = isBoxedInt(getScrutExpr),
+                          ifTrue = boolCondition(callRuntime(
+                            linking.runtime.operators(WasmRuntimeSymbols.binaryOperators("===")),
+                            Seq(getScrutExpr, intLiteral(value, lit.toLoc)),
+                            lit.toLoc,
+                          )),
+                          ifFalse = S(i32.const(0)),
+                          resultTypes = Result(I32Type) :: Nil,
+                        )
                       case UnitLit(true) => ref.is_null(getScrutExpr)
                       case MachineNumLit(num) => machineNumEquals(getScrutExpr, num)
                       case _ =>
@@ -2695,8 +2569,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
                     if cls eq ctx.elabCtx.builtins.Object then
                       // All `Object`s are emitted as a struct that extends `$Object` - A simple `ref.test` against
-                      // `$Object` struct is enough. `Tuple` is a special case - it is emitted as a `(ref array)`, so we
-                      // also check against that.
+                      // `$Object` struct is enough. Tuples and `Int32Array`s are special cases - they are emitted as
+                      // `(ref array)`s, so we also check against that.
                       S(`if`(
                         condition = i32.or(isStructCompatible, isArrayCompatible),
                         ifTrue = ifTrue,
@@ -2704,15 +2578,28 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                         resultTypes = Seq.empty,
                       ))
                     else if cls eq ctx.elabCtx.builtins.Array then
-                      // Arrays are just `(ref array)`.
+                      // Arrays are tuples.
                       S(`if`(
-                        condition = isArrayCompatible,
+                        condition = isTuple(getScrutExpr),
+                        ifTrue = ifTrue,
+                        ifFalse = N,
+                        resultTypes = Seq.empty,
+                      ))
+                    else if cls eq ctx.elabCtx.builtins.Int then
+                      // An `Int` is an `i31ref`, or a boxed integer when it does not fit in 31 bits.
+                      S(`if`(
+                        condition = `if`(
+                          condition = ref.test(getScrutExpr, RefType(HeapType.I31, nullable = false)),
+                          ifTrue = i32.const(1),
+                          ifFalse = S(isBoxedInt(getScrutExpr)),
+                          resultTypes = Result(I32Type) :: Nil,
+                        ),
                         ifTrue = ifTrue,
                         ifFalse = N,
                         resultTypes = Seq.empty,
                       ))
                     else if isBoxedAsI31(cls, ctx) then
-                      // `Int`, `Int31`, and `Bool` are all boxed `i31ref`s.
+                      // `Int31` and `Bool` are both `i31ref`s.
                       //
                       // TODO(Derppening): Ideally we should be able to tell `Int` and `Bool` apart at runtime, but
                       //                   could we do so without introducing another (struct) type?
@@ -2752,9 +2639,9 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                     val length = array.len(ref.cast(getScrutExpr, arrayType))
                     val lengthTest = if inf then i32.ge_u(length, i32.const(len)) else i32.eq(length, i32.const(len))
                     // array.len traps on null and the cast traps on other values. Only a successful
-                    // non-null array test can reach the length check.
+                    // non-null tuple test can reach the length check.
                     S(`if`(
-                      condition = ref.test(getScrutExpr, arrayType),
+                      condition = isTuple(getScrutExpr),
                       ifTrue = `if`(lengthTest, ifTrue, N, Seq.empty),
                       ifFalse = N,
                       resultTypes = Seq.empty,
@@ -2878,6 +2765,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       preserved: Set[ScopedSymbol],
   )(using Raise): CompiledWasmFile =
     initializeObjectTypes()
+    // * Importers and the host link to the exception tag by name, so the runtime defines it even if it throws nothing.
+    if linking.definesRuntime then exnTagIdx
 
     linking.imports.foreach: dep =>
       val (relocate, globals) = ctx.importFile(dep)

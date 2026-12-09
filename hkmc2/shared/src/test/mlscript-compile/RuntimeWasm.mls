@@ -92,18 +92,38 @@ fun instantiate(url: Str, imports: dyn, pages: Int): dyn =
     else throw error)
   compileWat(wat, instanceImports(imports, pages), url)
 
+// Wasm code represents an `Int` outside the range of `i31ref`s, which the host receives as numbers, as an instance
+// of the `BoxedInt` class of the runtime module `system` (see `RuntimeWasmCore.mls`), which is opaque to the host.
+// This function converts such an `Int` to a number if it is a safe integer, and to a `BigInt` otherwise.
+// It leaves other values unchanged; in particular, it does not convert the `Int`s held in Wasm objects.
+fun hostValue(system: dyn, value: dyn): dyn =
+  let sign = system.hostIntSign(value)
+  if sign === 0 then value else
+    let magnitude = BigInt(0)
+    let i = system.hostIntLength(value)
+    while i > 0 do
+      set i -= 1
+      set magnitude = magnitude * BigInt(4294967296) + system.hostIntDigit(value, i)
+    let result = if sign < 0 then -magnitude else magnitude
+    if result >= BigInt(Number.MIN_SAFE_INTEGER) and result <= BigInt(Number.MAX_SAFE_INTEGER)
+    then Number(result)
+    else result
+
+// Calls the Wasm function `fn` of a module that imports the runtime module `system`, converting its result or the
+// payload of the exception it throws with `hostValue`.
 // The native bridge boxes call results to preserve JavaScript undefined. Ordinary
 // foreign calls in MLscript convert undefined to Unit, including exception payloads.
-fun invoke(native: dyn, tag: dyn, fn: dyn, args: Array[dyn]): dyn =
+fun invoke(native: dyn, system: dyn, fn: dyn, args: Array[dyn]): dyn =
+  let tag = system.mlx_exn
   let result = Runtime.try_catch of
     () => native.apply(fn, unsafe.undefined, args)
     (error: dyn) =>
       if error is WebAssembly.Exception and error.is(tag)
       then
         let payload = native.apply(error.("getArg"), error, [tag, 0])
-        throw payload.value
+        throw hostValue(system, payload.value)
       else throw error
-  result.value
+  hostValue(system, result.value)
 
 fun loadRuntime(url: Str, entry: Str, native: dyn): Promise[dyn] =
   if runtimes.has(url) then
@@ -113,7 +133,7 @@ fun loadRuntime(url: Str, entry: Str, native: dyn): Promise[dyn] =
   else
     let promise = instantiate(url, {}, 0).then of (instance: dyn) =>
       let exports = instance.exports
-      invoke(native, exports.mlx_exn, exports.(entry), [])
+      invoke(native, exports, exports.(entry), [])
       exports
     runtimes.set(url, new RuntimeLoad(entry, promise))
     promise
@@ -129,7 +149,7 @@ fun loadImports(base: Str, paths: Array[Str], imports: dyn, native: dyn): dyn =
     set i += 1
   imports
 
-private fun callable(exports: dyn, tag: dyn, descriptor: dyn, native: dyn): dyn =
+private fun callable(exports: dyn, system: dyn, descriptor: dyn, native: dyn): dyn =
   (...args) =>
     let padded = mut [...args]
     let i = 0
@@ -139,15 +159,15 @@ private fun callable(exports: dyn, tag: dyn, descriptor: dyn, native: dyn): dyn 
       // arguments receive the Wasm null representation.
       if args.length <= index do set padded.[index] = null
       set i += 1
-    invoke(native, tag, exports.(descriptor.name), padded)
+    invoke(native, system, exports.(descriptor.name), padded)
 
-fun facade(exports: dyn, tag: dyn, descriptor: dyn, native: dyn): dyn =
+fun facade(exports: dyn, system: dyn, descriptor: dyn, native: dyn): dyn =
   if descriptor.kind === "function" then
-    let fn = callable(exports, tag, descriptor, native)
+    let fn = callable(exports, system, descriptor, native)
     if descriptor.constructor !== null do
-      set fn.("class") = callable(exports, tag, descriptor.constructor, native)
+      set fn.("class") = callable(exports, system, descriptor.constructor, native)
     fn
-  else if descriptor.kind === "global" then exports.(descriptor.name).value
+  else if descriptor.kind === "global" then hostValue(system, exports.(descriptor.name).value)
   else
     assert descriptor.kind === "namespace"
     let result = {}
@@ -155,8 +175,8 @@ fun facade(exports: dyn, tag: dyn, descriptor: dyn, native: dyn): dyn =
     while i < descriptor.members.length do
       let member = descriptor.members.[i]
       let property = if member.getter
-        then {get: () => facade(exports, tag, member.value, native), enumerable: true, configurable: true}
-        else {value: facade(exports, tag, member.value, native), writable: true, enumerable: true, configurable: true}
+        then {get: () => facade(exports, system, member.value, native), enumerable: true, configurable: true}
+        else {value: facade(exports, system, member.value, native), writable: true, enumerable: true, configurable: true}
       Object.defineProperty(result, member.name, property)
       set i += 1
     result
@@ -167,12 +187,12 @@ fun loadModule(base: Str, metadata: dyn, native: dyn): dyn =
   let imports = handlers.await(loadImports(base, metadata.dependencies, {system: system}, native))
   let instance = handlers.await(instantiate(relativeUrl(metadata.wat, base), imports, metadata.pages))
   let exports = instance.exports
-  invoke(native, system.mlx_exn, exports.(metadata.entry), [])
+  invoke(native, system, exports.(metadata.entry), [])
   // Keep an absent export in a field: returning the undefined literal directly
   // from an MLscript function would apply its Unit return convention.
   let defaultExport = if metadata.export.kind === "undefined"
     then unsafe.undefined
-    else facade(exports, system.mlx_exn, metadata.export, native)
+    else facade(exports, system, metadata.export, native)
   {wasmExports: exports, defaultExport: defaultExport}
 
 class Worksheet(val system: dyn, val native: dyn) with
@@ -185,7 +205,7 @@ class Worksheet(val system: dyn, val native: dyn) with
 
   fun run(wat: Str, entry: Str, pages: Int, index: Int): dyn =
     let instance = compileWat(wat, instanceImports(imports, pages), "worksheet")
-    let result = invoke(native, system.mlx_exn, instance.exports.(entry), [])
+    let result = invoke(native, system, instance.exports.(entry), [])
     // Publish only after entry execution succeeds; later blocks must never import
     // storage from an initializer that failed halfway through.
     set imports.("repl" + index) = instance.exports

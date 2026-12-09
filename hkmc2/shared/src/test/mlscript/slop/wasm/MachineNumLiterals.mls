@@ -169,30 +169,28 @@ Int32(1) + Int32(2)
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// The `value` field converts a number to an `Int`, whose values are `i31ref`s on Wasm.
+// The `value` field converts a number to an `Int`, which is an `i31ref` on Wasm when it fits in 31 bits.
 
 fun toInt(x: Int32) = x.value
 toInt(Int32(-1073741824)) + toInt(Int32(1073741823))
 //│ Wasm result:
 //│ = -1
 
-// The conversion traps when the number is outside the range of `Int`.
-:re
+// A number outside the range of `i31ref`s converts to a boxed integer.
 fun toIntBig(x: Int32) = x.value
 toIntBig(Int32(1073741824))
 //│ Wasm result:
-//│ ═══[RUNTIME ERROR] RuntimeError: unreachable
+//│ = 1073741824
 
 fun toInt64(x: Int64) = x.value
 toInt64(Int64(-1073741824))
 //│ Wasm result:
 //│ = -1073741824
 
-:re
 fun toInt64Big(x: Int64) = x.value
 toInt64Big(Int64(4294967296))
 //│ Wasm result:
-//│ ═══[RUNTIME ERROR] RuntimeError: unreachable
+//│ = 4294967296
 
 fun toInt31(x: Int31) = x.value
 toInt31(Int31(-3))

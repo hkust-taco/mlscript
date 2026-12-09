@@ -177,6 +177,7 @@ declare module Int16Array
 declare class Uint16Array
 declare module Uint16Array
 
+// The Wasm backend represents an `Int32Array` as a fixed-length `(array (mut i32))`; see `wasm.array`.
 declare class Int32Array
 declare module Int32Array
 
@@ -501,6 +502,16 @@ declare module wasm {
       ge_s(i1: Int32, i2: Int32): Int32
       eqz(i: Int32): Int32
       reinterpret_f32(f: Float32): Int32
+      div_u(i1: Int32, i2: Int32): Int32
+      rem_u(i1: Int32, i2: Int32): Int32
+      id"and"(i1: Int32, i2: Int32): Int32
+      id"or"(i1: Int32, i2: Int32): Int32
+      xor(i1: Int32, i2: Int32): Int32
+      lt_u(i1: Int32, i2: Int32): Int32
+      le_u(i1: Int32, i2: Int32): Int32
+      gt_u(i1: Int32, i2: Int32): Int32
+      ge_u(i1: Int32, i2: Int32): Int32
+      wrap_i64(i: Int64): Int32
   }
   module i64 {
     fun
@@ -521,6 +532,17 @@ declare module wasm {
       ge_s(i1: Int64, i2: Int64): Int32
       eqz(i: Int64): Int32
       reinterpret_f64(f: Float64): Int64
+      div_u(i1: Int64, i2: Int64): Int64
+      rem_u(i1: Int64, i2: Int64): Int64
+      id"and"(i1: Int64, i2: Int64): Int64
+      id"or"(i1: Int64, i2: Int64): Int64
+      xor(i1: Int64, i2: Int64): Int64
+      lt_u(i1: Int64, i2: Int64): Int32
+      le_u(i1: Int64, i2: Int64): Int32
+      gt_u(i1: Int64, i2: Int64): Int32
+      ge_u(i1: Int64, i2: Int64): Int32
+      extend_i32_s(i: Int32): Int64
+      extend_i32_u(i: Int32): Int64
   }
   module f32 {
     fun
@@ -565,11 +587,20 @@ declare module wasm {
   module ref {
     fun
       i31(i: Int32): Int31
+      // Compares two references by identity, and `i31ref`s by value. Traps on a host value, which is not an `eqref`.
+      eq(r1, r2): Int32
   }
   module i31 {
     fun
       get_s(i: Int31): Int32
       get_u(i: Int31): Int32
+  }
+  module array {
+    fun
+      new_default(len: Int32): Int32Array
+      get(arr: Int32Array, idx: Int32): Int32
+      id"set"(arr: Int32Array, idx: Int32, value: Int32): ()
+      len(arr: Int32Array): Int32
   }
   fun
     plus_impl(lhs, rhs)

@@ -1,0 +1,289 @@
+:.
+
+// An `Int` is unbounded on Wasm. It is an `i31ref` when it fits in 31 bits, in the range [-2^30, 2^30), and an
+// instance of the runtime's `BoxedInt` class otherwise (see `RuntimeWasmCore.mls`).
+// The host receives an `Int` as a number when it is a safe integer, and as a `BigInt` otherwise.
+// A `Bool` is an `i31ref` too, which the host receives as 0 or 1.
+
+
+
+// * Literals
+
+// The bounds of the `i31ref` range are `i31ref` literals.
+-1073741824 is Int31
+//│ Wasm result:
+//│ = 1
+
+
+1073741823 is Int31
+//│ Wasm result:
+//│ = 1
+
+
+1073741824 is Int31
+//│ Wasm result:
+//│ = 0
+
+
+// Just outside the range, literals are boxed: the runtime builds them from their sign and the digits of their
+// magnitude in base 2^32.
+:wat
+1073741824
+//│ Wat:
+//│ (module
+//│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
+//│   (type $Int32Array (array (mut i32)))
+//│   (type $intOfMagnitude (func (param $negative (ref null i31)) (param $magnitude (ref null $Int32Array)) (result (ref null any))))
+//│   (type $entry (func (result (ref null any))))
+//│   (import "system" "intOfMagnitude" (func $intOfMagnitude (type $intOfMagnitude)))
+//│   (func $entry (export "entry") (type $entry) (result (ref null any))
+//│     (return
+//│       (call $intOfMagnitude
+//│         (ref.i31
+//│           (i32.const 0))
+//│         (array.new_fixed $Int32Array 1
+//│           (i32.const 1073741824)))))
+//│   (elem $entry declare func $entry))
+//│ Wasm result:
+//│ = 1073741824
+
+
+-1073741825
+//│ Wasm result:
+//│ = -1073741825
+
+
+123456789012345678901234567890
+//│ Wasm result:
+//│ = 123456789012345678901234567890n
+
+
+-123456789012345678901234567890
+//│ Wasm result:
+//│ = -123456789012345678901234567890n
+
+
+// The host receives the largest safe integer as a number, and the next integer as a `BigInt`.
+9007199254740991
+//│ Wasm result:
+//│ = 9007199254740991
+
+
+9007199254740992
+//│ Wasm result:
+//│ = 9007199254740992n
+
+
+
+// * Arithmetic
+
+// The operators box the results of `i31ref` operands that fall outside the `i31ref` range.
+1073741823 + 1
+//│ Wasm result:
+//│ = 1073741824
+
+
+-1073741824 - 1
+//│ Wasm result:
+//│ = -1073741825
+
+
+-(-1073741824)
+//│ Wasm result:
+//│ = 1073741824
+
+
+-1073741824 / -1
+//│ Wasm result:
+//│ = 1073741824
+
+
+2147483647 * 2147483647
+//│ Wasm result:
+//│ = 4611686014132420609n
+
+
+// Results in the `i31ref` range are `i31ref`s, even when the operands are boxed.
+(1073741823 + 1) - 1 is Int31
+//│ Wasm result:
+//│ = 1
+
+
+-(-1073741825 + 1) is Int31
+//│ Wasm result:
+//│ = 0
+
+
+-(1073741824) is Int31
+//│ Wasm result:
+//│ = 1
+
+
+123456789012345678901234567890 * 987654321098765432109876543210
+//│ Wasm result:
+//│ = 121932631137021795226185032733622923332237463801111263526900n
+
+
+121932631137021795226185032733622923332237463801111263526900 / 987654321098765432109876543210
+//│ Wasm result:
+//│ = 123456789012345678901234567890n
+
+
+123456789012345678901234567890 - 123456789012345678901234567891
+//│ Wasm result:
+//│ = -1
+
+
+// Division truncates its quotient towards zero, and the remainder has the sign of the dividend, both for
+// `i31ref` operands and for boxed ones, with single-digit and multi-digit divisors.
+-7 / 2
+//│ Wasm result:
+//│ = -3
+
+
+-7 % 2
+//│ Wasm result:
+//│ = -1
+
+
+-18446744073709551621 / 4294967296
+//│ Wasm result:
+//│ = -4294967296
+
+
+-18446744073709551621 % 4294967296
+//│ Wasm result:
+//│ = -5
+
+
+-123456789012345678901234567890 / -98765432109876543210
+//│ Wasm result:
+//│ = 1249999988
+
+
+-123456789012345678901234567890 % -98765432109876543210
+//│ Wasm result:
+//│ = -60185185207253086410n
+
+
+123456789012345678901234567890 % -98765432109876543210
+//│ Wasm result:
+//│ = 60185185207253086410n
+
+
+:re
+1073741824 / 0
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: divide by zero
+
+
+:re
+1073741824 % 0
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: divide by zero
+
+
+fun fact(n) = if n === 0 then 1 else n * fact(n - 1)
+fact(30)
+//│ Wasm result:
+//│ = 265252859812191058636308480000000n
+
+
+
+// * Comparisons
+
+// Boxed `Int`s are equal when they have the same value.
+// Each block encodes the results of its comparisons as the decimal digits of an `Int`.
+fun bit(b) = if b then 1 else 0
+bit(1073741823 + 1 === 1073741824) * 1000 + bit(1073741824 !== 1073741824) * 100
+  + bit(-1073741825 === 1073741825) * 10 + bit(1073741824 === 1073741823)
+//│ Wasm result:
+//│ = 1000
+
+
+fun bit(b) = if b then 1 else 0
+bit(1073741824 < 1073741825) * 1000 + bit(-1073741825 < 1073741824) * 100
+  + bit(-1073741826 < -1073741825) * 10 + bit(0 < -1073741825)
+//│ Wasm result:
+//│ = 1110
+
+
+fun bit(b) = if b then 1 else 0
+bit(1073741825 <= 1073741824) * 1000 + bit(1073741824 <= 1073741824) * 100
+  + bit(1073741825 > 1073741824) * 10 + bit(-1073741825 >= 1)
+//│ Wasm result:
+//│ = 110
+
+
+
+// * Patterns
+
+// Only a boxed scrutinee can match a literal outside the `i31ref` range.
+fun classify(x) = if x is
+  1073741824 then 1
+  -1073741825 then 2
+  Int then 3
+  else 4
+classify(1073741823 + 1) * 10000 + classify(-1073741824 - 1) * 1000 + classify(1073741825) * 100
+  + classify(0) * 10 + classify("a")
+//│ Wasm result:
+//│ = 12334
+
+
+// A boxed `Int` is not an `Int31`.
+:re
+wasm.i31.get_s(1073741824)
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+
+
+// * Fixed-size number types
+
+// The `value` of an `Int32` or `Int64` is boxed when it does not fit in 31 bits.
+Int32(2147483647).value
+//│ Wasm result:
+//│ = 2147483647
+
+
+Int32(-2147483648).value
+//│ Wasm result:
+//│ = -2147483648
+
+
+Int64(9223372036854775807).value
+//│ Wasm result:
+//│ = 9223372036854775807n
+
+
+Int64(-9223372036854775808).value
+//│ Wasm result:
+//│ = -9223372036854775808n
+
+
+Int64(-1073741824).value is Int31
+//│ Wasm result:
+//│ = 1
+
+
+
+// * `Int32Array`s
+
+// The Wasm backend represents an `Int32Array` as a fixed-length array of mutable `i32`s.
+let digits = wasm.array.new_default(Int32(3))
+wasm.array.id"set"(digits, Int32(1), Int32(-7))
+wasm.i32.add(wasm.array.get(digits, Int32(1)), wasm.i32.mul(wasm.array.len(digits), Int32(100)))
+//│ Wasm result:
+//│ = 293
+
+
+// An `Int32Array` is an `Object`, but neither an `Array` nor a tuple, even of the same length.
+fun kind(x) = if x is
+  [] then 1
+  Array then 2
+  Object then 3
+  else 4
+kind(wasm.array.new_default(Int32(0))) * 10 + kind([])
+//│ Wasm result:
+//│ = 31

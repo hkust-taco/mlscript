@@ -63,8 +63,98 @@ final case class FileImport(name: Str, interface: FileInterface)
 /** @param sourceImports
   *   The symbols bound by the program's `.mls` imports. Each is the imported file's default export itself, even under
   *   an alias (see `Importer`), so the interfaces in `imports` already define it and these imports emit no code.
+  * @param runtime
+  *   The definitions of the runtime module that the program's code refers to.
+  * @param definesRuntime
+  *   Whether the program is the runtime module itself, which defines the exception tag and the definitions of `runtime`
+  *   rather than importing them from the `system` module.
   */
-final case class FileCompilation(imports: Vector[FileImport], sourceImports: Set[ImportSymbol])
+final case class FileCompilation(
+    imports: Vector[FileImport],
+    sourceImports: Set[ImportSymbol],
+    runtime: WasmRuntimeSymbols,
+    definesRuntime: Bool,
+)
+
+/** The definitions of the Wasm runtime module (`RuntimeWasmCore.mls`) that compiled code refers to by name.
+  *
+  * Every other Wasm module imports the runtime as its `system` module. The runtime is an ordinary MLscript file: these
+  * symbols identify its definitions in the interface it exports, just as they do for the definitions of any imported
+  * file.
+  *
+  * An `Int` is an `i31ref` when it fits in 31 bits, and an instance of the runtime class `boxedInt` otherwise. The
+  * runtime only creates instances of `boxedInt` for values outside the `i31ref` range, so each `Int` has a single
+  * representation: code can compare two `Int`s that are not both boxed by comparing their references.
+  *
+  * @param operators
+  *   The function implementing each builtin operator, keyed by its name in [[WasmRuntimeSymbols.binaryOperators]] and
+  *   [[WasmRuntimeSymbols.unaryOperators]].
+  * @param unit
+  *   The object that represents the unit value `()`, the builtin object `()` of the prelude.
+  * @param boxedInt
+  *   The class of the `Int`s outside the `i31ref` range.
+  * @param intOfMagnitude
+  *   The function that creates the `Int` of a sign (a `Bool` that holds when the number is negative) and a magnitude
+  *   (an `Int32Array` of unsigned 32-bit digits, least significant first).
+  * @param intOfInt32
+  *   The function that converts an `Int32` to an `Int`.
+  * @param intOfInt64
+  *   The function that converts an `Int64` to an `Int`.
+  */
+final case class WasmRuntimeSymbols(
+    operators: Map[Str, BlockMemberSymbol],
+    unit: ModuleOrObjectSymbol,
+    boxedInt: ClassSymbol,
+    intOfMagnitude: BlockMemberSymbol,
+    intOfInt32: BlockMemberSymbol,
+    intOfInt64: BlockMemberSymbol,
+)
+
+object WasmRuntimeSymbols:
+  /** The name of the runtime function implementing each binary builtin operator. */
+  val binaryOperators: Map[Str, Str] = Map(
+    "+" -> "plus_impl",
+    "-" -> "minus_impl",
+    "*" -> "times_impl",
+    "/" -> "div_impl",
+    "%" -> "mod_impl",
+    "===" -> "eq_impl",
+    "!==" -> "neq_impl",
+    "<" -> "lt_impl",
+    "<=" -> "le_impl",
+    ">" -> "gt_impl",
+    ">=" -> "ge_impl",
+  )
+
+  /** The name of the runtime function implementing each unary builtin operator. */
+  val unaryOperators: Map[Str, Str] = Map(
+    "-" -> "neg_impl",
+    "+" -> "pos_impl",
+    "!" -> "not_impl",
+  )
+
+  /** Finds the definitions of the runtime in its elaborated top-level block `blk`. The runtime is part of the standard
+    * library, so a missing definition is an internal error.
+    */
+  def fromBlock(blk: Term.Blk): WasmRuntimeSymbols =
+    val members = ObjBody.extractMembers(blk) match
+      case R(members) => members
+      case L(errs) => lastWords(errs.map(_.mainMsg).mkString("\n"))
+    def member(name: Str): BlockMemberSymbol =
+      members.getOrElse(name, lastWords(s"The Wasm runtime does not define member '$name'."))
+    def function(name: Str): BlockMemberSymbol =
+      val sym = member(name)
+      if sym.asTrm.isEmpty then lastWords(s"The Wasm runtime member '$name' is not a function.")
+      sym
+    val operators = (binaryOperators.valuesIterator ++ unaryOperators.valuesIterator).map(n => n -> function(n)).toMap
+    WasmRuntimeSymbols(
+      operators,
+      unit = member("Unit").asObj.getOrElse(lastWords("The Wasm runtime member 'Unit' is not an object.")),
+      boxedInt = member("BoxedInt").asCls.getOrElse(lastWords("The Wasm runtime member 'BoxedInt' is not a class.")),
+      intOfMagnitude = function("intOfMagnitude"),
+      intOfInt32 = function("intOfInt32"),
+      intOfInt64 = function("intOfInt64"),
+    )
 
 /** One export namespace, independent of internal WAT scopes and state-local UIDs. */
 final class FileExportNames(using State, Elaborator.Ctx):

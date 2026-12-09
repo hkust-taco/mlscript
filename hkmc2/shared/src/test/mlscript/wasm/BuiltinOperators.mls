@@ -118,6 +118,93 @@ wasm.i32.shr_u(wasm.i32.sub(wasm.i32.const(0), wasm.i32.const(16)), wasm.i32.con
 //│ = 1073741820
 
 
+// The unsigned division and remainder read `-16` as 2^32 - 16; signed, both results would be `-2`.
+wasm.i32.div_u(wasm.i32.sub(wasm.i32.const(0), wasm.i32.const(16)), wasm.i32.const(7))
+//│ Wasm result:
+//│ = 613566754
+
+
+wasm.i32.rem_u(wasm.i32.sub(wasm.i32.const(0), wasm.i32.const(16)), wasm.i32.const(7))
+//│ Wasm result:
+//│ = 2
+
+
+// The bitwise instructions, on `12` (`0b1100`) and `10` (`0b1010`).
+wasm.i32.id"and"(wasm.i32.const(12), wasm.i32.const(10))
+//│ Wasm result:
+//│ = 8
+
+
+wasm.i32.id"or"(wasm.i32.const(12), wasm.i32.const(10))
+//│ Wasm result:
+//│ = 14
+
+
+wasm.i32.xor(wasm.i32.const(12), wasm.i32.const(10))
+//│ Wasm result:
+//│ = 6
+
+
+// The unsigned comparisons read `-1` as the largest `i32`. Each runs on `(-1, 1)` and `(1, 1)`, whose results are
+// the tens and units digits of the result: the four comparisons give four distinct pairs of results.
+wasm.i32.add(
+  wasm.i32.mul(wasm.i32.lt_u(wasm.i32.const(-1), wasm.i32.const(1)), wasm.i32.const(10))
+  wasm.i32.lt_u(wasm.i32.const(1), wasm.i32.const(1))
+)
+//│ Wasm result:
+//│ = 0
+
+
+wasm.i32.add(
+  wasm.i32.mul(wasm.i32.le_u(wasm.i32.const(-1), wasm.i32.const(1)), wasm.i32.const(10))
+  wasm.i32.le_u(wasm.i32.const(1), wasm.i32.const(1))
+)
+//│ Wasm result:
+//│ = 1
+
+
+wasm.i32.add(
+  wasm.i32.mul(wasm.i32.gt_u(wasm.i32.const(-1), wasm.i32.const(1)), wasm.i32.const(10))
+  wasm.i32.gt_u(wasm.i32.const(1), wasm.i32.const(1))
+)
+//│ Wasm result:
+//│ = 10
+
+
+wasm.i32.add(
+  wasm.i32.mul(wasm.i32.ge_u(wasm.i32.const(-1), wasm.i32.const(1)), wasm.i32.const(10))
+  wasm.i32.ge_u(wasm.i32.const(1), wasm.i32.const(1))
+)
+//│ Wasm result:
+//│ = 11
+
+
+// `wrap_i64` keeps the low 32 bits of an `i64`.
+wasm.i32.wrap_i64(wasm.i64.const(4294967297))
+//│ Wasm result:
+//│ = 1
+
+
+// `ref.eq` compares `i31ref`s by value, and other references by identity.
+wasm.ref.eq(1, 1)
+//│ Wasm result:
+//│ = 1
+
+
+object O
+class C()
+wasm.i32.add(wasm.i32.mul(wasm.ref.eq(O, O), wasm.i32.const(10)), wasm.ref.eq(new C(), new C()))
+//│ Wasm result:
+//│ = 10
+
+
+// A host value, such as a string, is not an `eqref`.
+:re
+wasm.ref.eq("a", "a")
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+
 // Comparisons yield an `i32` of 0 or 1, not a `Bool`. Each is run on `(1, 2)`, `(2, 1)` and `(1, 1)`: that
 // is the smallest operand set giving all six distinct result triples, so a registration wired to the wrong
 // comparison cannot reproduce the expected output everywhere. A single pair cannot - on any one pair the
@@ -233,16 +320,22 @@ wasm.i32.eqz(wasm.i32.const(1))
 //│ = 1
 
 
-// `2147483647` does not fit in an i31 and is truncated to all 31 bits set, which `get_s` reads as -1 and
-// `get_u` as 2147483647.
-wasm.i31.get_s(2147483647)
+// `-1` is the `i31ref` with all 31 bits set, which `get_s` reads as -1 and `get_u` as 2147483647.
+wasm.i31.get_s(-1)
 //│ Wasm result:
 //│ = -1
 
 
-wasm.i31.get_u(2147483647)
+wasm.i31.get_u(-1)
 //│ Wasm result:
 //│ = 2147483647
+
+
+// `2147483647` does not fit in 31 bits, so it is a boxed `Int`, which is not an `Int31`.
+:re
+wasm.i31.get_s(2147483647)
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
 
 
 :wat
@@ -251,8 +344,8 @@ wasm.i31.get_u(2147483647)
 //│ (module
 //│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
 //│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
-//│   (type $entry (func (result (ref null i31))))
-//│   (func $entry (export "entry") (type $entry) (result (ref null i31))
+//│   (type $entry (func (result (ref null any))))
+//│   (func $entry (export "entry") (type $entry) (result (ref null any))
 //│     (return
 //│       (ref.i31
 //│         (i32.const 3))))
@@ -266,8 +359,8 @@ wasm.i31.get_u(2147483647)
 //│ (module
 //│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
 //│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
-//│   (type $entry (func (result (ref null i31))))
-//│   (func $entry (export "entry") (type $entry) (result (ref null i31))
+//│   (type $entry (func (result (ref null any))))
+//│   (func $entry (export "entry") (type $entry) (result (ref null any))
 //│     (return
 //│       (ref.i31
 //│         (i32.const -2))))
@@ -405,4 +498,4 @@ pass(42 + 1)
 :todo // String concatenation is not supported yet
 "a" + 1
 //│ Wasm result:
-//│ ═══[RUNTIME ERROR] RuntimeError: unreachable
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast

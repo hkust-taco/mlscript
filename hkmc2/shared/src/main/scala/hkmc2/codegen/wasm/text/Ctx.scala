@@ -250,6 +250,20 @@ class IntrinsicArg(
         unreachable,
       )
 
+  /** This argument as an `eqref` operand. The cast traps on a reference that is not an `eqref`, such as a host
+    * value.
+    */
+  def asEqRef(using Raise): Expr =
+    val operand = asOp
+    operand.resultType match
+      case S(_: RefType) => ref.cast(operand, RefType(HeapType.Eq, nullable = true))
+      case S(UnreachableType) => operand
+      case _ => fail(
+        msg"Operand #${(idx + 1).toString} of wasm intrinsic '$intrName' must be a reference",
+        operand,
+        unreachable,
+      )
+
   /** Reports that this argument is not written as a literal of the kind its immediate needs. */
   private def notALiteral[T](expected: Str, recovery: T)(using Raise): T =
     fail(msg"Wasm intrinsic '$intrName' expects $expected literal immediate", irStr, recovery)
@@ -302,7 +316,7 @@ end IntrinsicArg
   *
   * The implementation body can assume that the argument count is correct.
   */
-type IntrinsicBody = Seq[IntrinsicArg] => Raise ?=> Expr
+type IntrinsicBody = Seq[IntrinsicArg] => (Ctx, Raise) ?=> Expr
 
 /** Class containing identifiers of labels to jump to when breaking or continuing from a control flow structure.
   *
@@ -518,30 +532,6 @@ object Ctx:
       slotOf: Map[TermSymbol, Int],
   )
 
-  val binaryInt31Ops: Map[Str, (Expr, Expr) => Expr] = Map(
-    "plus_impl" -> i32.add,
-    "minus_impl" -> i32.sub,
-    "times_impl" -> i32.mul,
-    "div_impl" -> i32.div_s,
-    "mod_impl" -> i32.rem_s,
-    "lt_impl" -> i32.lt_s,
-    "le_impl" -> i32.le_s,
-    "gt_impl" -> i32.gt_s,
-    "ge_impl" -> i32.ge_s,
-  )
-  val binaryRefOps: Map[Str, (Expr, Expr) => Expr] = Map(
-    "eq_impl" -> ref.eq,
-    "neq_impl" -> ((lhs, rhs) => i32.eqz(ref.eq(lhs, rhs))),
-  )
-  val unaryOps: Map[Str, Expr => Expr] = Map(
-    "neg_impl" -> (value => i32.sub(i32.const(0), value)),
-    "pos_impl" -> identity,
-    "not_impl" -> i32.eqz,
-  )
-  val wasmIntrinsicArities: Map[Str, Int] =
-    ((binaryInt31Ops.keysIterator ++ binaryRefOps.keysIterator).map(_ -> 2) ++ unaryOps.keysIterator.map(_ -> 1)).toMap
-  val wasmIntrinsicNameSet: Set[Str] = wasmIntrinsicArities.keySet
-
   /** The `wasm.`-prefixed intrinsics, keyed on the instruction they emit.
     *
     * Listed in the order the prelude declares them, so the two can be checked against each other by eye.
@@ -564,6 +554,16 @@ object Ctx:
     "i32.ge_s" -> (args => i32.ge_s(args(0).asOp, args(1).asOp)),
     "i32.eqz" -> (args => i32.eqz(args(0).asOp)),
     "i32.reinterpret_f32" -> (args => i32.reinterpret_f32(args(0).asOp)),
+    "i32.div_u" -> (args => i32.div_u(args(0).asOp, args(1).asOp)),
+    "i32.rem_u" -> (args => i32.rem_u(args(0).asOp, args(1).asOp)),
+    "i32.and" -> (args => i32.and(args(0).asOp, args(1).asOp)),
+    "i32.or" -> (args => i32.or(args(0).asOp, args(1).asOp)),
+    "i32.xor" -> (args => i32.xor(args(0).asOp, args(1).asOp)),
+    "i32.lt_u" -> (args => i32.lt_u(args(0).asOp, args(1).asOp)),
+    "i32.le_u" -> (args => i32.le_u(args(0).asOp, args(1).asOp)),
+    "i32.gt_u" -> (args => i32.gt_u(args(0).asOp, args(1).asOp)),
+    "i32.ge_u" -> (args => i32.ge_u(args(0).asOp, args(1).asOp)),
+    "i32.wrap_i64" -> (args => i32.wrap_i64(args(0).asOp)),
 
     "i64.const" -> (args => i64.const(args(0).asImm64)),
     "i64.add" -> (args => i64.add(args(0).asOp, args(1).asOp)),
@@ -582,6 +582,17 @@ object Ctx:
     "i64.ge_s" -> (args => i64.ge_s(args(0).asOp, args(1).asOp)),
     "i64.eqz" -> (args => i64.eqz(args(0).asOp)),
     "i64.reinterpret_f64" -> (args => i64.reinterpret_f64(args(0).asOp)),
+    "i64.div_u" -> (args => i64.div_u(args(0).asOp, args(1).asOp)),
+    "i64.rem_u" -> (args => i64.rem_u(args(0).asOp, args(1).asOp)),
+    "i64.and" -> (args => i64.and(args(0).asOp, args(1).asOp)),
+    "i64.or" -> (args => i64.or(args(0).asOp, args(1).asOp)),
+    "i64.xor" -> (args => i64.xor(args(0).asOp, args(1).asOp)),
+    "i64.lt_u" -> (args => i64.lt_u(args(0).asOp, args(1).asOp)),
+    "i64.le_u" -> (args => i64.le_u(args(0).asOp, args(1).asOp)),
+    "i64.gt_u" -> (args => i64.gt_u(args(0).asOp, args(1).asOp)),
+    "i64.ge_u" -> (args => i64.ge_u(args(0).asOp, args(1).asOp)),
+    "i64.extend_i32_s" -> (args => i64.extend_i32_s(args(0).asOp)),
+    "i64.extend_i32_u" -> (args => i64.extend_i32_u(args(0).asOp)),
 
     "f32.const" -> (args => f32.const(args(0).asImmF32)),
     "f32.add" -> (args => f32.add(args(0).asOp, args(1).asOp)),
@@ -620,12 +631,18 @@ object Ctx:
     "f64.reinterpret_i64" -> (args => f64.reinterpret_i64(args(0).asOp)),
 
     "ref.i31" -> (args => ref.i31(args(0).asOp)),
+    "ref.eq" -> (args => ref.eq(args(0).asEqRef, args(1).asEqRef)),
 
     "i31.get_s" -> (args => i31.get_s(args(0).asOp)),
     "i31.get_u" -> (args => i31.get_u(args(0).asOp)),
+
+    "array.new_default" -> (args => array.new_default(ctx.int32ArrayType, args(0).asOp)),
+    "array.get" -> (args => array.get(ctx.int32ArrayType, args(0).asOp, args(1).asOp, I32Type)),
+    "array.set" -> (args => array.set(ctx.int32ArrayType, args(0).asOp, args(1).asOp, args(2).asOp)),
+    "array.len" -> (args => array.len(args(0).asOp)),
   )
 
-  def empty(using Elaborator.Ctx, State): Ctx = Ctx()
+  def empty(runtimeUnit: ModuleOrObjectSymbol)(using Elaborator.Ctx, State): Ctx = Ctx(runtimeUnit)
 
   def ctx(using ctx: Ctx): Ctx = ctx
 
@@ -635,19 +652,45 @@ object Ctx:
       case sym: ValueSymbol => s"symbol `${sym.toString}`"
 end Ctx
 
-/** Context for [[WatBuilder]]. */
-class Ctx(using Elaborator.Ctx, State) extends ToWat:
+/** Context for [[WatBuilder]].
+  *
+  * @param runtimeUnit
+  *   The `Unit` object of the runtime module (see [[WasmRuntimeSymbols]]), which represents the prelude's unit object
+  *   `()`.
+  */
+class Ctx(runtimeUnit: ModuleOrObjectSymbol)(using Elaborator.Ctx, State) extends ToWat:
 
   import Ctx.prettyString
 
   /** The [[Elaborator.Ctx]] associated with this instance. */
   def elabCtx: Elaborator.Ctx = summon[Elaborator.Ctx]
 
+  /** The symbol under which this context records the Wasm type, the RTTI and the singleton of the class or object
+    * `sym`. The prelude declares the unit object `()` without defining it: the runtime module's `Unit` object, which
+    * every module imports, represents it. Every other symbol represents itself.
+    */
+  def representative[S <: Symbol](sym: S): S | ModuleOrObjectSymbol =
+    if sym eq elabCtx.builtins.Unit then runtimeUnit else sym
+
   private val fileNames = new FileExportNames
   private val importedTypes = MutMap.empty[(ValueSymbol, Opt[Str] -> Opt[Str]), TypeIdx]
   private val pendingTypes = MutMap.empty[BaseTypeSymbol, () => TypeInfo]
   private val pendingFunctions = MutMap.empty[WasmSymbol, () => Import[ExternType.Func]]
   private val pendingGlobals = MutMap.empty[ScopedSymbol, () => Import[ExternType.Global]]
+
+  /** The Wasm type of `Int32Array` values: a fixed-length array of mutable `i32`s.
+    *
+    * The type is declared under the `Int32Array` class symbol, which the runtime module's interface exports with its
+    * other types. A module that imports the runtime therefore reuses the runtime's declaration; Wasm would equate two
+    * declarations anyway, since it canonicalizes array types structurally across modules.
+    */
+  def int32ArrayType: TypeIdx =
+    val cls = elabCtx.builtins.Int32Array
+    getType(cls).getOrElse:
+      // * Naming a builtin class reports nothing: its name is a valid identifier and is allocated in a fresh scope.
+      given Raise = diag => lastWords(s"Unexpected diagnostic while declaring the `Int32Array` type: $diag")
+      given Ctx = this
+      addType(TypeInfo(cls, ArrayType(I32Type, mutable = true), objectTag = N))
 
   /** File modules export every function and global, so that importing modules can link to any definition. Names are
     * allocated on first request for each symbol, kind, and identifier wrapping.
@@ -773,7 +816,6 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   /** Counter for generating object tags. */
   private var objectTagNum = 0
 
-  private val wasmIntrinsicFuncs = MutMap.empty[Str, FuncIdx]
   private val wasmIntrinsicTypes = MutMap.empty[WasmIntrinsicType, TypeIdx]
   private val wasmIntrinsicTags = MutMap.empty[Str, TagIdx]
 
@@ -829,7 +871,9 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   /** Returns the [[TypeInfo]] instance associated with the given `typeref`. */
   def getTypeInfo(typeref: TypeIdx | TypeKey): Opt[TypeInfo] = typeref match
     case TypeIdx(idx @ SymIdx(nme)) => types.get(idx)
-    case sym: BaseTypeSymbol => namedTypes.get(sym).orElse(pendingTypes.get(sym).map(_()))
+    case sym: BaseTypeSymbol =>
+      val key = representative(sym)
+      namedTypes.get(key).orElse(pendingTypes.get(key).map(_()))
     case sym: BlockMemberSymbol => namedTypes.get(sym)
 
   /** Same as [[getTypeInfo]] but throws an exception when the `typeref` is not found. */
@@ -1037,7 +1081,7 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   def containsSingleton(sym: ModuleOrObjectSymbol): Bool = singletons.contains(sym)
 
   /** Returns singleton metadata for `sym` when it denotes a registered singleton object. */
-  def getSingletonInfo(sym: InnerSymbol): Opt[Ctx.SingletonInfo] = sym match
+  def getSingletonInfo(sym: InnerSymbol): Opt[Ctx.SingletonInfo] = representative(sym) match
     case obj: ModuleOrObjectSymbol => singletons.get(obj).map(_())
     case _ => N
 
@@ -1047,12 +1091,6 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   def registerSingleton(sym: ModuleOrObjectSymbol, info: => Ctx.SingletonInfo): Unit =
     lazy val cached = info
     singletons(sym) = () => cached
-
-  /** Returns the cached [[FuncIdx]] for the intrinsic named `name`, creating it with `createIntrinsic` if it does not
-    * yet exist in this context.
-    */
-  def getOrCreateWasmIntrinsic(name: Str, createIntrinsic: => FuncIdx): FuncIdx =
-    wasmIntrinsicFuncs.getOrElseUpdate(name, createIntrinsic)
 
   /** Returns the cached [[TypeIdx]] for the intrinsic type `key`, creating it with `createType` if it does not yet
     * exist in this context.

@@ -10,7 +10,7 @@ import text.*
 import js.JSBuilder.makeStringLiteral
 import scala.collection.mutable
 
-final case class WasmRuntime(path: io.Path, watPath: io.Path, compiled: CompiledWasmFile)
+final case class WasmRuntime(path: io.Path, watPath: io.Path, compiled: CompiledWasmFile, symbols: WasmRuntimeSymbols)
 final case class WasmGraph(runtime: WasmRuntime, files: Vector[(Artifact, io.Path, CompiledWasmFile)])
 
 object WasmCompiler:
@@ -41,6 +41,9 @@ object WasmCompiler:
 final class WasmCompiler(using cctx: CompilerCtx, tl: TraceLogger):
   private val runtimeLoaderPath = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.mjs"
 
+  /** The MLscript source of the runtime module, which every Wasm module imports as its `system` module. */
+  private val runtimeSource = cctx.paths.runtimeSourceFile.up / "RuntimeWasmCore.mls"
+
   private def output(source: io.Path, extension: Str): io.Path = source.up / (source.baseName + extension)
 
   private def emitFailureLoader(file: io.Path, artifact: Artifact): Unit =
@@ -69,22 +72,28 @@ export default undefined;
 
   /** The runtime module, which every Wasm module imports, or `None` if its source has errors or building it reports one.
     *
-    * The runtime exports one unit singleton under the prelude object's symbol. All linked files
-    * share that prelude and import the same global. Memoizing the module on the runtime artifact lets
-    * concurrent importers reuse its interface and invalidates it when the runtime or its dependencies change.
+    * The runtime is compiled from the Wasm-target MLscript file [[runtimeSource]], which defines the builtin operators,
+    * the unit object, and the boxed representation of large `Int`s (see [[WasmRuntimeSymbols]]). Unlike other files, it
+    * imports no `system` module and has no loader: the host library `RuntimeWasm.mjs` instantiates it before any other
+    * module. Memoizing the module on the runtime artifact lets concurrent importers reuse its interface and invalidates
+    * it when the runtime or its dependencies change.
     */
   def runtime()(using Raise): Opt[WasmRuntime] =
-    val source = cctx.paths.runtimeSourceFile
     val prelude = cctx.getPrelude(cctx.paths.preludeFile).ctx
-    val artifact = cctx.getElaboratedBlock(source, prelude)
+    val artifact = cctx.getElaboratedBlock(runtimeSource, prelude)
     if artifact.hasErrors then return N
-    val wat = source.up / "RuntimeWasm.wat"
+    val symbols = WasmRuntimeSymbols.fromBlock(artifact.term)
+    val wat = output(runtimeSource, ".wat")
     artifact.compiledWasm:
       WasmCompiler.unlessFailed(summon[Raise]): raise =>
-        WatBuilder.runtimeModule(using artifact.ctx, tl, artifact.state, raise)
+        given Raise = raise
+        given State = artifact.state
+        given Elaborator.Ctx = artifact.ctx
+        WatBuilder.runtimeModule(symbols).fileModule(
+          artifact.ir.copy(imports = artifact.ir.imports.filterNot(_._1 == State.runtimeSymbol)), N, runtimeSource.up)
     .map: compiled =>
       artifact.materialize((wat -> compiled.module.wat.mkString(100)) :: Nil)
-      WasmRuntime(runtimeLoaderPath, wat, compiled)
+      WasmRuntime(runtimeLoaderPath, wat, compiled, symbols)
 
   /** Compiles the Wasm modules of `artifact` and of the artifacts it imports, transitively, and writes their outputs.
     * Each module reports its diagnostics to `report` applied to its source path.
@@ -95,7 +104,9 @@ export default undefined;
     * Failed modules replace their loaders with diagnostic loaders that throw on import, retaining any existing WAT.
     */
   def compile(file: io.Path, artifact: Artifact, report: io.Path => Raise): Opt[WasmGraph] =
-    val runtimeResult = runtime()(using report(cctx.paths.runtimeSourceFile))
+    val runtimeResult = runtime()(using report(runtimeSource))
+    // The runtime source compiles to the runtime module itself, which has no loader of its own.
+    if file == runtimeSource then return runtimeResult.map(WasmGraph(_, Vector.empty))
     if runtimeResult.isEmpty then emitFailureLoader(file, artifact)
     runtimeResult.flatMap: support =>
       val done = mutable.LinkedHashMap.empty[Artifact, (io.Path, CompiledWasmFile)]
@@ -123,7 +134,7 @@ export default undefined;
             given State = art.state
             given Elaborator.Ctx = art.ctx
             val sourceSymbols = art.sourceImports.iterator.map(_.sym).toSet
-            WatBuilder.fresh(FileCompilation(bindings, sourceSymbols)).fileModule(
+            WatBuilder.fresh(FileCompilation(bindings, sourceSymbols, support.symbols, definesRuntime = false)).fileModule(
               art.ir.copy(imports = art.ir.imports.filterNot(_._1 == State.runtimeSymbol)), art.compilationUnit.defaultExport, path.up)
         .map: compiled =>
           val watPath = output(path, ".wat")

@@ -16,29 +16,29 @@ useBox(id(new Box(42)))
 //│ (module
 //│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
 //│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
-//│   (type $Box (sub $Object (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))) (field $v@1 (mut (ref null i31))))))
+//│   (type $Box (sub $Object (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))) (field $v@1 (mut (ref null any))))))
 //│   (type $Box_typeinfo (sub $TypeInfoBase (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
-//│   (type $Box_init (func (param $this (ref $Box)) (param $v (ref null i31)) (result (ref $Box))))
-//│   (type $Box_ctor (func (param $v (ref null i31)) (result (ref $Box))))
+//│   (type $Box_init (func (param $this (ref $Box)) (param $v (ref null any)) (result (ref $Box))))
+//│   (type $Box_ctor (func (param $v (ref null any)) (result (ref $Box))))
 //│   (type $id (func (param $a (ref null any)) (result (ref null any))))
-//│   (type $useBox (func (param $b (ref null $Box)) (result (ref null i31))))
-//│   (type $entry (func (result (ref null i31))))
+//│   (type $useBox (func (param $b (ref null $Box)) (result (ref null any))))
+//│   (type $entry (func (result (ref null any))))
 //│   (global $Box_typeinfo (export "Box_typeinfo") (ref $Box_typeinfo) (struct.new $Box_typeinfo
 //│     (i32.const 1)
 //│     (ref.null $TypeInfoBase)))
-//│   (func $Box_init (export "Box_init") (type $Box_init) (param $this (ref $Box)) (param $v (ref null i31)) (result (ref $Box))
+//│   (func $Box_init (export "Box_init") (type $Box_init) (param $this (ref $Box)) (param $v (ref null any)) (result (ref $Box))
 //│     (struct.set $Box $v@1
 //│       (local.get $this)
 //│       (local.get $v))
 //│     (return
 //│       (ref.cast (ref $Box)
 //│         (local.get $this))))
-//│   (func $Box_ctor (export "Box_ctor") (type $Box_ctor) (param $v (ref null i31)) (result (ref $Box))
+//│   (func $Box_ctor (export "Box_ctor") (type $Box_ctor) (param $v (ref null any)) (result (ref $Box))
 //│     (local $this (ref $Box))
 //│     (local.set $this
 //│       (struct.new $Box
 //│         (global.get $Box_typeinfo)
-//│         (ref.null i31)))
+//│         (ref.null any)))
 //│     (drop
 //│       (call $Box_init
 //│         (local.get $this)
@@ -48,11 +48,11 @@ useBox(id(new Box(42)))
 //│   (func $id (export "id") (type $id) (param $a (ref null any)) (result (ref null any))
 //│     (return
 //│       (local.get $a)))
-//│   (func $useBox (export "useBox") (type $useBox) (param $b (ref null $Box)) (result (ref null i31))
+//│   (func $useBox (export "useBox") (type $useBox) (param $b (ref null $Box)) (result (ref null any))
 //│     (return
 //│       (struct.get $Box $v@1
 //│         (local.get $b))))
-//│   (func $entry (export "entry") (type $entry) (result (ref null i31))
+//│   (func $entry (export "entry") (type $entry) (result (ref null any))
 //│     (local $tmp (ref null $Box))
 //│     (local $tmp1 (ref null any))
 //│     (local.set $tmp

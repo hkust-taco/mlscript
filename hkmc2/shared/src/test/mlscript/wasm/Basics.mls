@@ -74,13 +74,13 @@ foo() + foo()
 //│ (module
 //│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
 //│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
-//│   (type $foo (func (result (ref null i31))))
-//│   (type $entry (func (result (ref null i31))))
-//│   (func $foo (export "foo") (type $foo) (result (ref null i31))
+//│   (type $foo (func (result (ref null any))))
+//│   (type $entry (func (result (ref null any))))
+//│   (func $foo (export "foo") (type $foo) (result (ref null any))
 //│     (return
 //│       (ref.i31
 //│         (i32.const 42))))
-//│   (func $entry (export "entry") (type $entry) (result (ref null i31))
+//│   (func $entry (export "entry") (type $entry) (result (ref null any))
 //│     (return
 //│       (ref.i31
 //│         (i32.const 84))))
@@ -107,23 +107,21 @@ addOne(41) + useIt(41)
 //│ (module
 //│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
 //│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
-//│   (type $addOne (func (param $x (ref null i31)) (result (ref null any))))
+//│   (type $addOne (func (param $x (ref null any)) (result (ref null any))))
 //│   (type $useIt (func (param $v (ref null any)) (result (ref null any))))
 //│   (type $plus_impl (func (param $lhs (ref null any)) (param $rhs (ref null any)) (result (ref null any))))
 //│   (type $entry (func (result (ref null any))))
 //│   (import "system" "plus_impl" (func $plus_impl (type $plus_impl)))
-//│   (func $addOne (export "addOne") (type $addOne) (param $x (ref null i31)) (result (ref null any))
+//│   (func $addOne (export "addOne") (type $addOne) (param $x (ref null any)) (result (ref null any))
 //│     (return
-//│       (ref.cast (ref null i31)
-//│         (call $plus_impl
-//│           (local.get $x)
-//│           (ref.i31
-//│             (i32.const 1))))))
+//│       (call $plus_impl
+//│         (local.get $x)
+//│         (ref.i31
+//│           (i32.const 1)))))
 //│   (func $useIt (export "useIt") (type $useIt) (param $v (ref null any)) (result (ref null any))
 //│     (return
 //│       (call $addOne
-//│         (ref.cast (ref null i31)
-//│           (local.get $v)))))
+//│         (local.get $v))))
 //│   (func $entry (export "entry") (type $entry) (result (ref null any))
 //│     (local $tmp (ref null any))
 //│     (local $tmp1 (ref null any))
@@ -376,11 +374,11 @@ O.y
 //│ (module
 //│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
 //│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
-//│   (type $O (sub $Object (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))) (field $x@1 (mut (ref null i31))) (field $y@2 (mut (ref null i31))))))
+//│   (type $O (sub $Object (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))) (field $x@1 (mut (ref null any))) (field $y@2 (mut (ref null any))))))
 //│   (type $O_typeinfo (sub $TypeInfoBase (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
 //│   (type $O_init (func (param $this (ref $O)) (result (ref $O))))
 //│   (type $O_ctor (func (result (ref $O))))
-//│   (type $entry (func (result (ref null i31))))
+//│   (type $entry (func (result (ref null any))))
 //│   (global $O_typeinfo (export "O_typeinfo") (ref $O_typeinfo) (struct.new $O_typeinfo
 //│     (i32.const 1)
 //│     (ref.null $TypeInfoBase)))
@@ -402,20 +400,20 @@ O.y
 //│     (local.set $this
 //│       (struct.new $O
 //│         (global.get $O_typeinfo)
-//│         (ref.null i31)
-//│         (ref.null i31)))
+//│         (ref.null any)
+//│         (ref.null any)))
 //│     (drop
 //│       (call $O_init
 //│         (local.get $this)))
 //│     (return
 //│       (local.get $this)))
-//│   (func $entry (export "entry") (type $entry) (result (ref null i31))
+//│   (func $entry (export "entry") (type $entry) (result (ref null any))
 //│     (block
 //│       (global.set $O$inst
 //│         (struct.new $O
 //│           (global.get $O_typeinfo)
-//│           (ref.null i31)
-//│           (ref.null i31)))
+//│           (ref.null any)
+//│           (ref.null any)))
 //│       (drop
 //│         (call $O_init
 //│           (ref.cast (ref $O)

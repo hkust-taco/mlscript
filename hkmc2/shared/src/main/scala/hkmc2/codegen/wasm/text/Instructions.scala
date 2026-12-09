@@ -212,26 +212,29 @@ object Instructions:
 
   /** The instructions of an integer type family (`i32` and `i64`).
     *
-    * Integer division, remainder, right shift and ordering come in a signed and an unsigned flavor; only the ones the
-    * backend currently emits are exposed.
+    * Integer division, remainder, right shift and ordering come in a signed and an unsigned flavor.
     */
   sealed abstract class IntInstrs(valType: NumType) extends NumInstrs(valType):
 
     def div_s(lhs: Expr, rhs: Expr): FoldedInstr = binaryArith("div_s")(lhs, rhs)
+    def div_u(lhs: Expr, rhs: Expr): FoldedInstr = binaryArith("div_u")(lhs, rhs)
     def rem_s(lhs: Expr, rhs: Expr): FoldedInstr = binaryArith("rem_s")(lhs, rhs)
+    def rem_u(lhs: Expr, rhs: Expr): FoldedInstr = binaryArith("rem_u")(lhs, rhs)
 
     def and(lhs: Expr, rhs: Expr): FoldedInstr = binaryArith("and")(lhs, rhs)
     def or(lhs: Expr, rhs: Expr): FoldedInstr = binaryArith("or")(lhs, rhs)
+    def xor(lhs: Expr, rhs: Expr): FoldedInstr = binaryArith("xor")(lhs, rhs)
     def shl(lhs: Expr, rhs: Expr): FoldedInstr = binaryArith("shl")(lhs, rhs)
     def shr_s(lhs: Expr, rhs: Expr): FoldedInstr = binaryArith("shr_s")(lhs, rhs)
     def shr_u(lhs: Expr, rhs: Expr): FoldedInstr = binaryArith("shr_u")(lhs, rhs)
 
     def lt_s(lhs: Expr, rhs: Expr): FoldedInstr = comparison("lt_s")(lhs, rhs)
+    def lt_u(lhs: Expr, rhs: Expr): FoldedInstr = comparison("lt_u")(lhs, rhs)
     def le_s(lhs: Expr, rhs: Expr): FoldedInstr = comparison("le_s")(lhs, rhs)
+    def le_u(lhs: Expr, rhs: Expr): FoldedInstr = comparison("le_u")(lhs, rhs)
     def gt_s(lhs: Expr, rhs: Expr): FoldedInstr = comparison("gt_s")(lhs, rhs)
+    def gt_u(lhs: Expr, rhs: Expr): FoldedInstr = comparison("gt_u")(lhs, rhs)
     def ge_s(lhs: Expr, rhs: Expr): FoldedInstr = comparison("ge_s")(lhs, rhs)
-
-    /** Creates this family's `ge_u` instruction (greater than or equal, unsigned). */
     def ge_u(lhs: Expr, rhs: Expr): FoldedInstr = comparison("ge_u")(lhs, rhs)
 
     /** Creates this family's `eqz` instruction, which tests its operand against zero. */
@@ -295,6 +298,12 @@ object Instructions:
 
     /** Creates an `i64.reinterpret_f64` instruction, which reads the bits of an `f64` as an `i64`. */
     def reinterpret_f64(value: Expr): FoldedInstr = conversion("reinterpret_f64")(value)
+
+    /** Creates an `i64.extend_i32_s` instruction, which sign-extends an `i32` to an `i64`. */
+    def extend_i32_s(value: Expr): FoldedInstr = conversion("extend_i32_s")(value)
+
+    /** Creates an `i64.extend_i32_u` instruction, which zero-extends an `i32` to an `i64`. */
+    def extend_i32_u(value: Expr): FoldedInstr = conversion("extend_i32_u")(value)
   end i64
 
   object f32 extends FloatInstrs(F32Type):
@@ -320,6 +329,14 @@ object Instructions:
       instrargs = Seq.empty,
       stackargs = Seq(arrayRef),
       resultType = S(I32Type),
+    )
+
+    /** Creates an `array.new_default` instruction, which allocates an array of `length` zero (or null) elements. */
+    def new_default(arrayType: TypeIdx, length: Expr): FoldedInstr = FoldedInstr(
+      mnemonic = "array.new_default",
+      instrargs = Seq(arrayType.toWat),
+      stackargs = Seq(length),
+      resultType = S(RefType(arrayType, nullable = false)),
     )
 
     /** Creates an `array.new_fixed` instruction. */

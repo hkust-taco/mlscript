@@ -27,17 +27,16 @@ counter
 //│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
 //│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
 //│   (type $plus_impl (func (param $lhs (ref null any)) (param $rhs (ref null any)) (result (ref null any))))
-//│   (type $entry (func (result (ref null i31))))
+//│   (type $entry (func (result (ref null any))))
 //│   (import "system" "plus_impl" (func $plus_impl (type $plus_impl)))
-//│   (import "repl0" "counter" (global $counter (mut (ref null i31))))
-//│   (import "repl0" "step" (global $step (mut (ref null i31))))
-//│   (func $entry (export "entry") (type $entry) (result (ref null i31))
-//│     (local $tmp (ref null i31))
+//│   (import "repl0" "counter" (global $counter (mut (ref null any))))
+//│   (import "repl0" "step" (global $step (mut (ref null any))))
+//│   (func $entry (export "entry") (type $entry) (result (ref null any))
+//│     (local $tmp (ref null any))
 //│     (local.set $tmp
-//│       (ref.cast (ref null i31)
-//│         (call $plus_impl
-//│           (global.get $counter)
-//│           (global.get $step))))
+//│       (call $plus_impl
+//│         (global.get $counter)
+//│         (global.get $step)))
 //│     (global.set $counter
 //│       (local.get $tmp))
 //│     (return

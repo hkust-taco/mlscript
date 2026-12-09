@@ -61,9 +61,9 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│   (type $Observed_typeinfo (sub $Observer_typeinfo (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)) (field $slot0@2 (mut (ref null $virtual1))))))
 //│   (type $Observed_init (func (param $this (ref $Observed)) (result (ref $Observed))))
 //│   (type $Observed_ctor (func (result (ref $Observed))))
-//│   (type $eq_impl (func (param $lhs (ref null any)) (param $rhs (ref null any)) (result (ref null any))))
-//│   (type $not_impl (func (param $arg (ref null any)) (result (ref null any))))
-//│   (type $entry (func (result (ref null i31))))
+//│   (type $eq_impl (func (param $lhs (ref null any)) (param $rhs (ref null any)) (result (ref null i31))))
+//│   (type $not_impl (func (param $value (ref null i31)) (result (ref null i31))))
+//│   (type $entry (func (result (ref null any))))
 //│   (import "system" "eq_impl" (func $eq_impl (type $eq_impl)))
 //│   (import "system" "not_impl" (func $not_impl (type $not_impl)))
 //│   (global $Observer_typeinfo (export "Observer_typeinfo") (ref $Observer_typeinfo) (struct.new $Observer_typeinfo
@@ -130,11 +130,10 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│       (local.get $this)))
 //│   (func $Observed_bound (export "Observed_bound") (type $virtual1) (param $this (ref $Observer)) (result (ref null i31))
 //│     (return
-//│       (ref.cast (ref null i31)
-//│         (call $eq_impl
-//│           (ref.cast (ref $Observed)
-//│             (local.get $this))
-//│           (global.get $Observed$inst)))))
+//│       (call $eq_impl
+//│         (ref.cast (ref $Observed)
+//│           (local.get $this))
+//│         (global.get $Observed$inst))))
 //│   (func $Observed_initParent (export "Observed_initParent") (type $Observed_init) (param $this (ref $Observed)) (result (ref $Observed))
 //│     (drop
 //│       (call $Observer_init
@@ -161,7 +160,7 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│       (local.get $tmp))
 //│     (return
 //│       (local.get $this)))
-//│   (func $entry (export "entry") (type $entry) (result (ref null i31))
+//│   (func $entry (export "entry") (type $entry) (result (ref null any))
 //│     (local $scrut (ref null any))
 //│     (local $scrut1 (ref null any))
 //│     (block

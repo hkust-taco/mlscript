@@ -354,6 +354,7 @@ object Elaborator:
       lazy val Unit = assumeBuiltinObj("()")
       val Array = assumeBuiltinCls("Array")
       val TypedArray = assumeBuiltinCls("TypedArray")
+      lazy val Int32Array = assumeBuiltinCls("Int32Array")
       lazy val Symbol = assumeBuiltinCls("Symbol")
       // println(s"Builtins: $Int, $Num, $Str, $untyped")
       class VirtualModule private(val module: ModuleOrObjectSymbol, val bms: BlockMemberSymbol):
