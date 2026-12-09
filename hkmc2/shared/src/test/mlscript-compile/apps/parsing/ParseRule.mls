@@ -206,11 +206,11 @@ data class ParseRule[A](name: Str, mut val choices: Stack[Choice[A]]) with
       Keyword(keyword, rest) then [[keyword.name, rest]]
       Siding(init, optional, rest, process) then init.keywordChoices
         Iter.mapping of case [keyword, rule] then
-          [keyword, (rule as ParseRule).map(Some).andThen(rest, process)]
+          [keyword, rule.map(Some).andThen(rest, process)]
         Iter.appended of
           if optional then rest.keywordChoices
             Iter.mapping of case [keyword, rule] then
-              [keyword, (rule as ParseRule).map(res => process(None, res))]
+              [keyword, rule.map(res => process(None, res))]
           else []
         Iter.toArray()
       else []
