@@ -1,3 +1,4 @@
+:.
 :js
 
 :global
@@ -13,10 +14,10 @@ fun mkArrayWith: [T] -> (T, Int) -> Array[T]
 fun mkArrayWith(iv, size) = @untyped globalThis.Array(size).fill(iv)
 
 fun at: [T] -> (Array[T], Int) -> T
-fun at(xs, i) = @untyped xs.at(i)
+fun at(xs, i) = @untyped (xs as dyn).at(i)
 
 fun splice: [T] -> (Array[T], Int, T) -> ()
-fun splice(xs, i, v) = @untyped xs.splice(i, 1, v); ()
+fun splice(xs, i, v) = @untyped (xs as dyn).splice(i, 1, v); ()
 
 class Option[A] with
   constructor
@@ -40,10 +41,10 @@ fun debug(s) = @untyped print(s)
 fun (;) seq(_, res) = res
 
 fun toString: Any -> Str
-fun toString(x) = @untyped x.toString()
+fun toString(x) = @untyped String(x)
 
 fun concat: (Str, Str) -> Str
-fun concat(x, y) = @untyped x + y
+fun concat(x, y) = @untyped (x as dyn).concat(y)
 
 fun println: Str -> ()
 fun println(s) = @untyped print(s)
@@ -52,10 +53,10 @@ fun empty: [A, R] -> Region[out R] ->{R} ArrayList[A, R]
 fun empty(r) = new ArrayList(mkArray())
 
 fun push: [A, R] -> (ArrayList[A, R], A) ->{R} ()
-fun push(arr, e) = @untyped arr.ArrayList#d.push(e); ()
+fun push(arr, e) = @untyped (arr.ArrayList#d as dyn).push(e); ()
 
 fun len: [A, R] -> (ArrayList[A, R]) ->{R} Int
-fun len(arr) = @untyped arr.ArrayList#d.length
+fun len(arr) = @untyped (arr.ArrayList#d as dyn).length
 
 fun iter: [Res, R, E extends ~R, T] -> (ArrayList[T, R], [S] -> Iter[T, S] ->{S | E} Res) ->{E | R} Res
 fun iter(arr, f) =
@@ -81,16 +82,17 @@ fun next(it) =
 //│   i = it.i.value;
 //│   scrut = i == it.end;
 //│   if (scrut === true) {
-//│     return None1() /* as! Option */
+//│     return None1()
 //│   }
 //│   {
-//│     let xs, inlinedVal;
+//│     let xs, i1, inlinedVal;
 //│     xs = it.arr;
-//│     inlinedVal = runtime.safeCall(xs.at(i));
+//│     i1 = i /* as! Int */;
+//│     inlinedVal = runtime.safeCall(xs.at(i1));
 //│     res = Some1(inlinedVal);
 //│     tmp = i /* as! Int */ + it.step;
 //│     it.i.value = tmp;
-//│     return res /* as! Option */;
+//│     return res;
 //│   }
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

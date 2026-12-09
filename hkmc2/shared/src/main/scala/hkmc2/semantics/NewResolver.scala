@@ -988,8 +988,10 @@ class NewResolver:
   private def abstractTypes(using rs: ResolutionContext) = rs.state.abstractTypes
   // Narrowing a nominal receiver by projection does not infer the narrower
   // class's arguments. This abstract interface is distinct from an inference hole.
-  private def abstractType(source: TypeResolution)(using ResolutionContext): DeclaredType = abstractTypes.getOrElseUpdate(source, {
-    val resolution = new TypeResolution(source.source, source.fail)
+  // A recursive call can feed the projected result back into the same receiver.
+  // Reuse one opaque argument per projection so this cycle reaches a fixed point.
+  private def abstractType(sel: NewSel)(using ResolutionContext): DeclaredType = abstractTypes.getOrElseUpdate(new Identity(sel), {
+    val resolution = new TypeResolution(sel, messages => resolError(sel, messages))
     resolution.publish(TypeShape.Abstract)
     declaredType(resolution, Map.empty)
   })
@@ -3945,6 +3947,11 @@ class NewResolver:
     // Implicit protocol observations instead retain unknown results below and
     // leave protocol compatibility to type checking.
     lhs match
+      case Marked(_: UnknownValueShape, _) if config.invalML =>
+        // InvalML infers an arrow and its latent effect for calls through
+        // unannotated parameters. Preserve the unknown result for member lookup.
+        publish(UnknownValueShape.at(res))
+        return
       case Marked(_: DynShape, _) =>
         if checked then res.callableTargets.currentShapes.add(source)
         publish(lhs)
@@ -4703,7 +4710,7 @@ class NewResolver:
     def signature(annotation: Opt[Term]): MemberLookup =
       // The qualifier locates the declaration in the projection's lexical scope, including
       // captures in a saved projection. The receiver supplies no class type arguments here.
-      val opaque = abstractType(new TypeResolution(sel, msgs => resolError(sel, msgs)))
+      val opaque = abstractType(sel)
       MemberLookup.Declared(bms, cd.tparams.map(_.sym -> TypeArgument.invariant(opaque)).toMap,
         declarationMarks ::: cls.marks, annotation)
     receiver match
@@ -5876,8 +5883,12 @@ class NewResolver:
     case Missing => () // A body skipped by lightweight elaboration (`Mode.Light`) supplies no candidate.
     case _: SynthIf | _: SynthWhile =>
       lastWords("Lowering-generated control flow must not enter resolution")
-    case _: Region | _: RegRef | _: Deref | _: SetRef =>
-      // A legacy import can expose a function whose result must be inferred from its body.
-      resolError(trm, msg"Cannot infer the result of a legacy InvalML region or reference operation." -> N :: Nil)
+    case Region(_, body) => listen(body, discardMarks)(listener)
+    case SetRef(ref, value) =>
+      if completesNormally(ref) then listen(value, discardMarks)(listener)
+    case _: RegRef | _: Deref =>
+      // A mutable cell can hold values from later writes through any alias.
+      // Its initializer cannot determine the result of a read.
+      listener(UnknownValueShape.at(trm))
   
 end NewResolver

@@ -1676,7 +1676,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     
     case Quoted(body) => quote(body)(k)
     
-    // * InvalML-specific cases: t.Cls#field and mutable operations
+    // * Class projections and mutable references
     case sp @ SelProj(prefix, _, proj) =>
       setupSelection(prefix, proj, N, sp.toLoc)(k)
     case Resolved(sp @ SelProj(prefix, _, proj), sym) =>
@@ -1684,11 +1684,13 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case Resolved(inner, sym) => TODO(s"lowering for Resolved($inner)")
     case Region(reg, body) =>
       loweringCtx.collectScopedSym(reg)
-      Assign(reg, Instantiate(mut = true, Select(State.globalThisSymbol.asThis, Tree.Ident("Region"))(N, trm.toLoc)(false), Nil :: Nil)(InstantiateMetadata.empty, trm.toLoc),
+      Assign(reg, Instantiate(mut = true, State.runtimeSymbol.asSimpleRef.sel(State.regionSymbol), Nil :: Nil)(InstantiateMetadata.empty, trm.toLoc),
         term_nonTail(body)(k))
     case RegRef(reg, value) =>
-      plainArgs(reg :: value :: Nil): args =>
-        k(Instantiate(mut = true, Select(State.globalThisSymbol.asThis, Tree.Ident("Ref"))(N, trm.toLoc)(false), args :: Nil)(InstantiateMetadata.empty, trm.toLoc))
+      stableSubTerm(reg): region =>
+        subTerm_nonTail(value): initial =>
+          val args = region.asArg :: initial.asArg :: Nil
+          k(Instantiate(mut = true, State.runtimeSymbol.asSimpleRef.sel(State.refSymbol), args :: Nil)(InstantiateMetadata.empty, trm.toLoc))
     case Drop(ref) =>
       subTerm(ref): _ =>
         k(unit)
@@ -1696,8 +1698,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       subTerm(ref): r =>
         k(Select(r, Tree.Ident("value"))(N, trm.toLoc)(false))
     case SetRef(lhs, rhs) =>
-      subTerm(lhs): ref =>
-        subTerm_nonTail(rhs): value =>
+      // The RHS can redirect the target, and storing the value can change
+      // what an aliased RHS path reads. Evaluate each path before the write.
+      stableSubTerm(lhs): ref =>
+        stableSubTerm(rhs): value =>
           AssignField(ref, Tree.Ident("value"), value, k(value))(N)
     
     case Mut(Rcd(mut, stats)) => // TODO: warn when in statement position
@@ -1995,6 +1999,14 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           rec(as, ar :: asr)
     rec(ts, Nil)
   
+  /** Evaluate an operand once before a continuation that may change its value. */
+  private def stableSubTerm(t: st)(k: Path => Block)(using LoweringCtx): Block =
+    subTerm_nonTail(t): path =>
+      if path.isStable then k(path)
+      else
+        val saved = loweringCtx.registerTempSymbol(S(t), path.erasedType)
+        Assign(saved, path, k(saved.asSimpleRef))
+
   def subTerm_nonTail(t: st, inStmtPos: Bool = false)(k: Path => Block)(using LoweringCtx): Block =
     subTerm(t, inStmtPos = inStmtPos)(k)
   

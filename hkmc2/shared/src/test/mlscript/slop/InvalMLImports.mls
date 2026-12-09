@@ -1,0 +1,80 @@
+:.
+:invalml
+
+import "../../mlscript-compile/GenericLibrary.mls"
+
+:expect 42
+GenericLibrary.identity(42) as Int
+//│ = 42
+//│ Type: Int
+
+open GenericLibrary.{ identity as importedId, Known as ImportedKnown }
+
+:expect "ok"
+importedId("ok") as Str
+//│ = "ok"
+//│ Type: Str
+
+:expect 42
+(new ImportedKnown(42)).ImportedKnown#known
+//│ = 42
+//│ Type: Int
+
+val item = ImportedKnown(42)
+//│ item = Known(42)
+
+:expect 42
+item.known
+//│ = 42
+//│ Type: Int
+
+:expect 42
+(new GenericLibrary.Methods()).identity(42) as Int
+//│ = 42
+//│ Type: Int
+
+val make = GenericLibrary.Parent
+//│ make = fun Parent { class: class Parent }
+
+:expect 42
+make(42).item as Int
+//│ = 42
+//│ Type: Int
+
+:e
+:!js
+make(42).item as Str
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Str
+//│ ║  l.+1: 	make(42).item as Str
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Str
+//│ ╟── because: cannot constrain  'A1  <:  Str
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Type: Str
+
+:e
+:!js
+GenericLibrary.inferred(42)
+//│ ╔══[COMPILATION ERROR] InvalML needs a declared type for imported member 'inferred'.
+//│ ║  l.+1: 	GenericLibrary.inferred(42)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^
+//│ Type: ⊥
+
+class Known(val known: Int)
+
+:e
+:!js
+new Known(1) as ImportedKnown
+//│ ╔══[COMPILATION ERROR] Type error in object instantiation with expected type GenericLibrary.Known
+//│ ║  l.+1: 	new Known(1) as ImportedKnown
+//│ ║        	^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Known  <:  GenericLibrary.Known
+//│ Type: GenericLibrary.Known
+
+open GenericLibrary.{ * }
+
+:js
+:expect 42
+identity(42) as Int
+//│ = 42
+//│ Type: Int

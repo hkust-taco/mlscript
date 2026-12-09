@@ -658,6 +658,8 @@ object Elaborator:
       assertFail: TermSymbol,
       checkVariadicArgs: TermSymbol,
       continue: ModuleOrObjectSymbol,
+      region: ClassSymbol,
+      ref: ClassSymbol,
       nonLocalReturn: ClassSymbol,
       toJsAsync: TermSymbol,
       tupleGet: TermSymbol,
@@ -722,6 +724,8 @@ object Elaborator:
         assertFail = term("assertFail"),
         checkVariadicArgs = term("checkVariadicArgs"),
         continue = modOrObj("Continue"),
+        region = cls("Region"),
+        ref = cls("Ref"),
         nonLocalReturn = cls("NonLocalReturn"),
         toJsAsync = term("toJsAsync"),
         tupleGet = moduleMember(tuple, "get"),
@@ -842,6 +846,8 @@ object Elaborator:
     def assertFailSymbol: TermSymbol = runtimeSymbols.assertFail
     def checkVariadicArgsSymbol: TermSymbol = runtimeSymbols.checkVariadicArgs
     def continueSymbol: ModuleOrObjectSymbol = runtimeSymbols.continue
+    def regionSymbol: ClassSymbol = runtimeSymbols.region
+    def refSymbol: ClassSymbol = runtimeSymbols.ref
     def nonLocalReturnSymbol: ClassSymbol = runtimeSymbols.nonLocalReturn
     def toJsAsyncSymbol: TermSymbol = runtimeSymbols.toJsAsync
     def tupleGetSymbol: TermSymbol = runtimeSymbols.tupleGet
@@ -1742,12 +1748,6 @@ extends Importer:
     
     def error = Term.Error().withLocOf(tree)
 
-    def invalMLReference(op: => Term): Term =
-      if newResolution then
-        raise(ErrorReport(msg"InvalML region and reference operations require legacy resolution." -> tree.toLoc :: Nil))
-        error
-      else op.withLocOf(tree)
-    
     /** Elaborate the parameters of a function type. Unlike other tuples, these may be marked optional,
       * as in `(Int, Int?) -> Int`, in which case the parameter type also includes `null`,
       * or droppable, as in `(Int, drop Int) -> Int`. */
@@ -2097,10 +2097,10 @@ extends Importer:
       raise:
         ErrorReport(msg"Unexpected infix use of keyword '${kw.name}' here" -> tree.toLoc :: Nil)
       error
-    case OpApp(lhs, Ident(":="), rhs :: Nil) => invalMLReference:
-      Term.SetRef(subterm(lhs), subterm(rhs))
-    case App(Ident("!"), Tup(rhs :: Nil)) => invalMLReference:
-      Term.Deref(subterm(rhs))
+    case OpApp(lhs, Ident(":="), rhs :: Nil) =>
+      Term.SetRef(subterm(lhs), subterm(rhs)).withLocOf(tree)
+    case App(Ident("!"), Tup(rhs :: Nil)) =>
+      Term.Deref(subterm(rhs)).withLocOf(tree)
     case App(Ident("~"), Tup(rhs :: Nil)) =>
       Term.Neg(subterm(rhs, Tpe)).withLocOf(tree)
     case PrefixApp(Keywrd(Keyword.`|` | Keyword.`&`), rhs) =>
@@ -2374,17 +2374,18 @@ extends Importer:
       Blk(subterm(body) :: Nil, unit).mkLocWith(kw)
     case PrefixApp(kw @ Keywrd(Keyword.`drop`), body) =>
       Term.Drop(subterm(body)).mkLocWith(kw)
-    case Region(name, body) => invalMLReference:
+    case Region(name, body) =>
       name match
         case id: Ident =>
           val sym = VarSymbol(id, erasedType = N, mut = true)
           given Ctx = ctx + (id.name -> sym)
-          Term.Region(sym, subterm(body))
+          if newResolution then publishParameter(sym, UnknownValueShape.at(syntheticLocalRef(sym).withLocOf(id)))
+          Term.Region(sym, subterm(body)).withLocOf(tree)
         case _ =>
           raise(ErrorReport(msg"Expected an identifier for the region name." -> name.toLoc :: Nil))
           error
-    case RegRef(reg, value) => invalMLReference:
-      Term.RegRef(subterm(reg), subterm(value))
+    case RegRef(reg, value) =>
+      Term.RegRef(subterm(reg), subterm(value)).withLocOf(tree)
     case Outer(S(_)) =>
       raise(ErrorReport(msg"Illegal outer binding." -> tree.toLoc :: Nil))
       error
