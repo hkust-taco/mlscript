@@ -140,20 +140,32 @@ fun localInstances() = {
 //│ ╙──      	         ^^^
 //│ ═══[WARNING] Cannot yet lift definition `Bar` as it extends an unliftable class.
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let read, read$;
+//│ let read, Capture$scope0, read$;
 //│ @inline
-//│ define read$ as fun read$⁰(Foo$, Foo)() {
-//│   return read⁰(Foo$, Foo)
+//│ define read$ as fun read$⁰(scope0$cap, Foo)() {
+//│   return read⁰(scope0$cap, Foo)
 //│ };
-//│ define read as fun read⁰(Foo$, Foo) {
+//│ define read as fun read⁰(scope0$cap, Foo) {
 //│   let receiver, singleton;
 //│   set receiver = Foo;
-//│   set singleton = Foo$;
+//│   set singleton = scope0$cap.Foo$0⁰;
 //│   return { "receiver": receiver, "singleton": singleton }
 //│ };
+//│ define Capture$scope0 as class Capture$scope0¹ {
+//│   constructor Capture$scope0⁰(Foo$0) {
+//│     @js.plainField
+//│     define Foo$0¹ as val Foo$0⁰ = Foo$0;
+//│     end
+//│   }
+//│ };
 //│ define localInstances⁰ as fun localInstances¹() {
-//│   let Bar, Foo, child, singleton;
+//│   let Bar, Foo, child, singleton, scope0$cap;
+//│   set scope0$cap = new mut Capture$scope0¹(undefined);
 //│   define Foo as object Foo⁰ {
+//│     constructor() {
+//│       set scope0$cap.Foo$0⁰ = Foo⁰;
+//│       end
+//│     }
 //│     method self1⁰ = fun self1¹ {
 //│       return Foo⁰.this
 //│     }
@@ -162,7 +174,7 @@ fun localInstances() = {
 //│     }
 //│     method later⁰ = fun later¹() {
 //│       let read$here;
-//│       set read$here = read$⁰(Foo⁰, Foo⁰.this);
+//│       set read$here = read$⁰(scope0$cap, Foo⁰.this);
 //│       return read$here
 //│     }
 //│   };
@@ -196,26 +208,33 @@ let readOther = other.child.later()
 //│ read = fun
 //│ readOther = fun
 
-// Early saves the function before Late is initialized. Its call should read Late after initialization.
+// Both readers escape through Early before Late exists. Late calls the saved function from its first field.
 :w
 fun forwardSingleton() = {
   fun read() = Late
-  object Early { val saved = read }
-  object Late
-  Early.saved() === Late
+  class Reader { fun get() = Late }
+  object Early {
+    val saved = read
+    val reader = new Reader
+  }
+  object Late { val published = Early.saved() === this }
+  { saved: Early.saved, reader: Early.reader, late: Late }
 }
 //│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+4: 	  object Late
+//│ ║  l.+8: 	  object Late { val published = Early.saved() === this }
 //│ ╙──      	         ^^^^
 //│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+3: 	  object Early { val saved = read }
+//│ ║  l.+4: 	  object Early {
 //│ ╙──      	         ^^^^^
 
-:fixme // Lifting the closure captures the value of Late when Early saves read.
-:expect true
-forwardSingleton()
-//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
-//│ = false
+:expect [true, true, true, true, true]
+let first = forwardSingleton()
+let second = forwardSingleton()
+[first.late.published, first.saved() === first.late, first.reader.get() === first.late,
+ second.saved() === second.late, first.late !== second.late]
+//│ = [true, true, true, true, true]
+//│ first = {saved: fun, reader: Reader, late: Late { published: true }}
+//│ second = {saved: fun, reader: Reader, late: Late { published: true }}
 
 // `h` is lifted out, but then cannot access the BlockMemberSymbol M.
 :fixme
