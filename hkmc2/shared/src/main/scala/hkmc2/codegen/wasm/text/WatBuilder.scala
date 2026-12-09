@@ -2215,7 +2215,13 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       val tupleValues = elems.map(argument(_, N, N))
       array.new_fixed(tupleArrayType(mut), tupleValues)
 
-    case cast @ Cast(value, target, _) =>
+    case cast @ Cast(value, target, check) =>
+      // The physical anyref slot also holds non-integers. A checked narrowing must recognize both
+      // integer representations before allowing the value into that slot.
+      if check then target.canonicalize match
+        case ErasedType.AnyRef(_, elabCtx.builtins.Int) if !isBottom(value) =>
+          return callRuntime(linking.runtime.checkInt, Seq(result(value)), cast.toLoc)
+        case _ => ()
       target.wasmType match
         // Substitution can expose a bottom operand whose effects must run before filling the nullable slot.
         // Ordinary nominal casts still reject null.

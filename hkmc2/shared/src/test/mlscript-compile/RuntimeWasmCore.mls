@@ -75,6 +75,10 @@ fun intOfInt64(value: Int64): Int | BoxedInt =
     if high is Int32(0) then () else set magnitude.[1] = high
     new BoxedInt(bool(negative), magnitude)
 
+// Narrows an anyref to the representation of an Int slot. Outside BoxedInt the slot accepts the same
+// nullable i31 reference as an Int31 slot, including the null used for an absent argument.
+fun checkInt(value): Int | BoxedInt = if value is BoxedInt then value else value as Int31
+
 // Whether the `Int` `value` is negative.
 // A `value` that is not an `Int` traps.
 fun isNegative(value: Int | BoxedInt): Bool =

@@ -110,8 +110,10 @@ addOne(41) + useIt(41)
 //│   (type $addOne (func (param $x (ref null any)) (result (ref null any))))
 //│   (type $useIt (func (param $v (ref null any)) (result (ref null any))))
 //│   (type $plus_impl (func (param $lhs (ref null any)) (param $rhs (ref null any)) (result (ref null any))))
+//│   (type $checkInt (func (param $value (ref null any)) (result (ref null any))))
 //│   (type $entry (func (result (ref null any))))
 //│   (import "runtime" "plus_impl" (func $plus_impl (type $plus_impl)))
+//│   (import "runtime" "checkInt" (func $checkInt (type $checkInt)))
 //│   (func $addOne (export "addOne") (type $addOne) (param $x (ref null any)) (result (ref null any))
 //│     (return
 //│       (call $plus_impl
@@ -121,7 +123,8 @@ addOne(41) + useIt(41)
 //│   (func $useIt (export "useIt") (type $useIt) (param $v (ref null any)) (result (ref null any))
 //│     (return
 //│       (call $addOne
-//│         (local.get $v))))
+//│         (call $checkInt
+//│           (local.get $v)))))
 //│   (func $entry (export "entry") (type $entry) (result (ref null any))
 //│     (local $tmp (ref null any))
 //│     (local $tmp1 (ref null any))

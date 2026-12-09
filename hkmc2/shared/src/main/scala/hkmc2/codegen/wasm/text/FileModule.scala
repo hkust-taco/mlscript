@@ -124,6 +124,8 @@ final case class FileCompilation(
   *   The object that represents the unit value `()`, the builtin object `()` of the prelude.
   * @param boxedInt
   *   The class of the `Int`s outside the `i31ref` range.
+  * @param checkInt
+  *   The function that checks whether a reference fits an `Int` slot.
   * @param intOfMagnitude
   *   The function that creates the `Int` of a sign (a `Bool` that holds when the number is negative) and a magnitude
   *   (an `Int32Array` of unsigned 32-bit digits, least significant first).
@@ -136,6 +138,7 @@ final case class WasmRuntimeSymbols(
     operators: Map[Str, BlockMemberSymbol],
     unit: ModuleOrObjectSymbol,
     boxedInt: ClassSymbol,
+    checkInt: BlockMemberSymbol,
     intOfMagnitude: BlockMemberSymbol,
     intOfInt32: BlockMemberSymbol,
     intOfInt64: BlockMemberSymbol,
@@ -182,6 +185,7 @@ object WasmRuntimeSymbols:
       operators,
       unit = member("Unit").asObj.getOrElse(lastWords("The Wasm runtime member 'Unit' is not an object.")),
       boxedInt = member("BoxedInt").asCls.getOrElse(lastWords("The Wasm runtime member 'BoxedInt' is not a class.")),
+      checkInt = function("checkInt"),
       intOfMagnitude = function("intOfMagnitude"),
       intOfInt32 = function("intOfInt32"),
       intOfInt64 = function("intOfInt64"),

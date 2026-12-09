@@ -67,11 +67,12 @@ fun box(): Box = new Box()
 //│ Wasm result:
 //│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
 
-// An `Int` is an `anyref`, which a cast to `Int` does not check.
+// A checked cast to Int must also reject the struct, even though both use reference slots.
 :!js
 :wasm
+:re
 class Box()
 fun box(): Box = new Box()
 (box() as Int) as Box
 //│ Wasm result:
-//│ = {}
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
