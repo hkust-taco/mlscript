@@ -1,14 +1,14 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "./NofibPrelude.mls"
 import "../../../../../../hkmc2/shared/src/test/mlscript-compile/Predef.mls"
-open NofibPrelude
+open NofibPrelude.{ * }
 
 module sorting with ...
 
 
 
-fun int_of_char(c) = c.codePointAt(0)
+fun int_of_char(c: Str) = c.codePointAt(0)
 
 object
   EQ
@@ -78,11 +78,11 @@ fun quickSort(xs) = if xs is
         else lscomp2(t)
     quickSort(lscomp1(xs_)) +: (x :: quickSort(lscomp2(xs_)))
 
-fun select(p, x, ts_fs) = if ts_fs is [ts, fs] and
+fun select(p: Function, x, ts_fs) = if ts_fs is [ts, fs] and
   p(x) then [x :: ts, fs]
   else [ts, x :: fs]
 
-fun partition(p, xs) = foldr((x, y) => select(p, x, y), [Nil, Nil], xs)
+fun partition(p: Function, xs) = foldr((x, y) => select(p, x, y), [Nil, Nil], xs)
 
 fun quickSort2(xs) = if xs is
   Nil then Nil
@@ -207,7 +207,7 @@ fun mergeSort(param) =
 fun mangle(inpt) =
   fun sort(param) =
     foldr(
-      (f, g) => x => f(g(x)),
+      (f: Function, g: Function) => x => f(g(x)),
       x => x,
       intersperse(reverse, (heapSort :: insertSort :: mergeSort :: quickSort :: quickSort2 :: quickerSort :: treeSort :: treeSort2 :: Nil)),
     )(param)

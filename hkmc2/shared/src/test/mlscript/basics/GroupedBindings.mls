@@ -1,3 +1,4 @@
+:.
 :js
 
 // The `in` body sees every binding, in declaration order.

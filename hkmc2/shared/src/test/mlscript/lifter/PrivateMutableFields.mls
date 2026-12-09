@@ -1,3 +1,4 @@
+:..
 :.
 
 
@@ -59,7 +60,8 @@ class Foo(x) with
 //│ define Foo¹ as class Foo³ {
 //│   private val x⁰;
 //│   constructor Foo²(x) {
-//│     set Foo³.this.x⁰ = x;
+//│     @private
+//│     define x¹ as val x⁰ = x;
 //│     end
 //│   }
 //│   method foo⁰ = fun foo¹(y) { return new $anon⁰(Foo³.this, y) }

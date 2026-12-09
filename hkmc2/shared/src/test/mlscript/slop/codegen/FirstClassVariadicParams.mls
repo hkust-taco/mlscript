@@ -1,6 +1,6 @@
 :js
 :ftc
-#lang(0.2.x)
+#lang(0.3.x)
 
 
 // The first-class wrapper forwards to a body that extracts optional and trailing parameters.

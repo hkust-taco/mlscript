@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -21,6 +22,8 @@ fun named_debug_config(x) = x
 #dbg(elaboration: true, showUids: false)
 //│ Elab block List(App(Directive(Ident(dbg),Tup(List())),Tup(List(InfixApp(Ident(elaboration),Keywrd(keyword ':'),[...] LocalScope(block:4,true)
 //│ ~> { #config(...); }
+//│ listenTerm: trm = undefined
+//│ listen: trm = undefined
 
 fun persistently_debugged(x) = x
 //│ Elab block List(TermDef(Fun,App(Ident(persistently_debugged),Tup(List(Ident(x)))),Some(Ident(x)))) LocalScope(block:5,true)
@@ -31,6 +34,30 @@ fun persistently_debugged(x) = x
 //│ | | ~> x¹
 //│ | ~> x¹
 //│ ~> { fun member:persistently_debugged⁰(x¹) = x¹; }
+//│ listenTerm: trm = x¹
+//│ listen: trm = x¹
+//│ listenTerm: trm = x¹
+//│ listen: trm = x¹
+//│ listenBMS: bms = function
+//│ listenedBMS: bms = function
+//│ fromBMS: bms = member:persistently_debugged⁰, sh = member:persistently_debugged⁰, flow = exposed⁰, markss = List()
+//│ .exit MarkedShape (member:persistently_debugged⁰, term:persistently_debugged¹, exposed⁰)
+//│ = MarkedShape(member:persistently_debugged⁰, ↗⟨term:persistently_debugged¹⟩%⟨exposed⁰⟩ϵ)
+//│ PUSH MarkedShape(member:persistently_debugged⁰, ↗⟨term:persistently_debugged¹⟩%⟨exposed⁰⟩ϵ)
+//│ listenTerm: trm = undefined
+//│ listen: trm = undefined
+//│ .enter UnknownValueShape(x¹) (↗⟨term:persistently_debugged¹⟩%⟨exposed⁰⟩ϵ)
+//│ | .enter MarkedShape(UnknownValueShape(x¹), ↘⟨term:persistently_debugged¹⟩%⟨exposed⁰⟩ϵ) (ϵ)
+//│ | = MarkedShape(UnknownValueShape(x¹), ↘⟨term:persistently_debugged¹⟩%⟨exposed⁰⟩ϵ)
+//│ = MarkedShape(UnknownValueShape(x¹), ↘⟨term:persistently_debugged¹⟩%⟨exposed⁰⟩ϵ)
+//│ listenTerm: trm = x¹
+//│ listen: trm = x¹
+//│ .exit MarkedShape(UnknownValueShape(x¹), ↘⟨term:persistently_debugged¹⟩%⟨exposed⁰⟩ϵ) (↗⟨term:persistently_debugged¹⟩%⟨exposed⁰⟩ϵ)
+//│ | .exit MarkedShape(UnknownValueShape(x¹), ↘⟨term:persistently_debugged¹⟩%⟨exposed⁰⟩ϵ) (ϵ)
+//│ | = MarkedShape(UnknownValueShape(x¹), ↘⟨term:persistently_debugged¹⟩%⟨exposed⁰⟩ϵ)
+//│ | .exit MarkedShape (MarkedShape(UnknownValueShape(x¹), ↘⟨term:persistently_debugged¹⟩%⟨exposed⁰⟩ϵ), term:persistently_debugged¹, exposed⁰)
+//│ | = UnknownValueShape(x¹)
+//│ = UnknownValueShape(x¹)
 
 #dbg(elaboration: false)
 
@@ -65,7 +92,7 @@ module Main with
 //│   sym = member:foo1⁰
 //│   tsym = term:Main⁰/foo1¹
 //│   body = S of App:
-//│     lhs = Ref{sym=builtin:+⁰} of builtin:+⁰
+//│     lhs = SimpleRef of builtin:+⁰
 //│     rhs = Tup of Ls of
 //│       Fld:
 //│         term = Lit of IntLit of 2
@@ -82,7 +109,7 @@ module Main with
 //│   sym = member:foo1⁰
 //│   dSym = term:Main⁰/foo1¹
 //│   signature = Signature:
-//│     erasure = Signature of Direct of N
+//│     erasure = Signature of Direct of S of ValueLike(?)
 //│   body = Return of Lit of IntLit of 4
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ @dbg(...) define foo1⁰ as fun foo1¹ { return 4 }
