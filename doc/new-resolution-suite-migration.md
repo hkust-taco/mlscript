@@ -7,7 +7,7 @@ is in fact likely to contain parts that are unintelligible to readers who lack s
 
 ## Suite inventory
 
-**53 of 1,087 tracked worksheets start in legacy mode.** Nine other worksheets
+**49 of 1,087 tracked worksheets start in legacy mode.** Nine other worksheets
 start in 0.3.x and explicitly switch to legacy resolution for comparison.
 The counts follow `:.` and `:..` through directory configurations. They exclude
 the archived `ucs/staging/` files and benchmark worksheets that exit before
@@ -17,7 +17,6 @@ their bodies. Worksheet paths below are relative to
 | Reason a worksheet starts in legacy mode | Count |
 | --- | ---: |
 | Enabling 0.3.x fails a test expectation | 36 |
-| Enabling 0.3.x passes but changes which operation a test exercises | 4 |
 | Implicit contextual arguments or instance lookup | 11 |
 | Explicit `using` arguments | 1 |
 | Legacy producer for a cross-version import test | 1 |
@@ -28,15 +27,6 @@ their bodies. Worksheet paths below are relative to
 lexer requires tokens. [Lexer](../hkmc2/shared/src/test/mlscript-compile/apps/parsing/Lexer.mls)
 and [LexerMigration](../hkmc2/shared/src/test/mlscript/newres/LexerMigration.mls)
 show the application and its minimal reproduction.
-
-## Passing tests with different behavior in 0.3.x
-
-| Worksheet | What changes when it uses 0.3.x |
-| --- | --- |
-| `backlog/Lifter` | The nested-class example returns the expected 3. Later ignored cases fail when resolving the base class, before they exercise instantiation at runtime. |
-| `backlog/ToTriage` | `:ignore` masks differences in arity, member-access, and runtime errors. |
-| `block-staging/Functions` | Some `:fixme` blocks fail during resolution before they reach the staging operation under test. |
-| `ups/regex/Separation` | The negative block expects an error from calling a pattern at runtime. Resolution rejects the call first. |
 
 ## Failing tests by primary blocker
 
