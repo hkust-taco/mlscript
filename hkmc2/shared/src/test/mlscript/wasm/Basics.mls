@@ -39,9 +39,26 @@ foo
 class Foo with
   val x = 1
 let f = Foo
-//│ ╔══[COMPILATION ERROR] Plain class references are not supported in Wasm; instantiate the class instead.
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend does not support using a class as a value
 //│ ║  l.+3: 	let f = Foo
 //│ ╙──      	        ^^^
+
+:expect 42
+class Parameterized(val value: Int)
+Parameterized(20).value + new (Parameterized.class)(22).value
+//│ Wasm result:
+//│ = 42
+
+:ge
+module Namespace { class Nested }
+let stored = Parameterized.class
+let nested = Namespace.Nested
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend does not support using a class as a value
+//│ ║  l.+2: 	let stored = Parameterized.class
+//│ ╙──      	             ^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend does not support using a class as a value
+//│ ║  l.+3: 	let nested = Namespace.Nested
+//│ ╙──      	             ^^^^^^^^^^^^^^^^
 
 
 fun foo() = 42

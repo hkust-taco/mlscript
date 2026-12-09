@@ -278,10 +278,10 @@ if new (WithClassValue.class) is WithClassValue then 1 else 0
 :ge
 let stored = WithClassValue.class
 if stored === WithClassValue.class then new stored else WithClassValue
-//│ ╔══[COMPILATION ERROR] The WebAssembly backend does not support using an object's class as a value
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend does not support using a class as a value
 //│ ║  l.+1: 	let stored = WithClassValue.class
 //│ ╙──      	             ^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] The WebAssembly backend does not support using an object's class as a value
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend does not support using a class as a value
 //│ ║  l.+2: 	if stored === WithClassValue.class then new stored else WithClassValue
 //│ ╙──      	              ^^^^^^^^^^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] The WebAssembly backend requires a statically known class for construction

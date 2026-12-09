@@ -1928,6 +1928,9 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         )
     case r: Path if namespace(r).nonEmpty =>
       errExpr(Ls(msg"First-class module values are not supported by the WASM backend" -> r.toLoc))
+    // A parameterized class has a separate constructor function, which uses its own function reference.
+    case p: Path if p.targetSymbol.exists(_.isInstanceOf[ClassSymbol]) || ObjectClass.unapply(p).isDefined =>
+      errExpr(Ls(msg"The WebAssembly backend does not support using a class as a value" -> p.toLoc))
     case Value.MemberRef(bms, disamb) =>
       val singleton = disamb match
         case obj: ModuleOrObjectSymbol => singletonInfoFor(obj)
@@ -1935,13 +1938,9 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       singleton match
         case S(info) => singletonGlobalGet(info)
         case N =>
-          if disamb.isInstanceOf[ClassSymbol] then
-            errExpr:
-              Ls(msg"Plain class references are not supported in Wasm; instantiate the class instead." -> r.toLoc)
-          else
-            ctx.getFunc(ExternSymbol.forReference(bms, disamb)) match
-              case S(funcIdx) => ref.func(funcIdx, RefType(ctx.getFuncTypeUse_!(funcIdx).typeIdx, nullable = false))
-              case N => getVar(bms, r.toLoc)
+          ctx.getFunc(ExternSymbol.forReference(bms, disamb)) match
+            case S(funcIdx) => ref.func(funcIdx, RefType(ctx.getFuncTypeUse_!(funcIdx).typeIdx, nullable = false))
+            case N => getVar(bms, r.toLoc)
     case Value.This(_: TopLevelSymbol) =>
       errExpr:
         Ls(msg"The global object is not supported in Wasm." -> r.toLoc)
@@ -2081,9 +2080,6 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       end match
 
     case MachineNumValueRead(tpe, qual) => machineNumValue(tpe, qual, r.toLoc)
-
-    case ObjectClass(_) =>
-      errExpr(Ls(msg"The WebAssembly backend does not support using an object's class as a value" -> r.toLoc))
 
     case sel @ Select(qual, id) =>
       sel.symbol match

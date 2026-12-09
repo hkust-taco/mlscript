@@ -955,8 +955,10 @@ another instance or a subclass instance leaves the singleton binding unchanged.
 On JavaScript, `new!` bypasses the restriction on constructing a sealed object.
 With sanity checks enabled in that unit, using `new!` throws an error at runtime.
 
-WebAssembly supports `new (Default.class)` for an open object, but cannot use
-`Default.class` as a runtime value, for example to store it in a variable.
+WebAssembly supports direct construction, including `new C` for a class without
+parameters, `new (D.class)(arg)` for a parameterized class, and `new (Default.class)`
+for an open object. Using any of these classes as a runtime value, such as storing
+`C`, `D.class`, or `Default.class` in a variable, produces a compilation error.
 
 ```mlscript
 open object Default with
