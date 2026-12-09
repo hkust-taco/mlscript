@@ -23,7 +23,7 @@ object UsedVarAnalyzer:
     mutated: MutSet[LocalVarSymbol], 
     refdDefns: MutSet[ScopedInfo]
   ):
-    def toIMut = AccessInfo(accessed.toSet, mutated.toSet, refdDefns.toSet)
+    def toIMut(namedObjects: Set[ClassLikeDefSymbol]) = AccessInfo(accessed.toSet, mutated.toSet, refdDefns.toSet, namedObjects)
   object MutAccessInfo:
     def empty = MutAccessInfo(
       MutSet.empty,
@@ -49,7 +49,8 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
   
   // Finds the locals that this block accesses/mutates, and the definitions which it could use.
   private def blkAccessesShallow(b: Block): AccessInfo =
-    var accessed: MutAccessInfo = MutAccessInfo.empty
+    val accessed = MutAccessInfo.empty
+    var namedObjects = Set.empty[ClassLikeDefSymbol]
     new BlockTraverserShallow:
       applyBlock(b)
       
@@ -106,8 +107,9 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
             case ScopedObject.ClassCtor(cls) if scopeData.getNode(cls).isLifted => accessed.refdDefns.add(node.obj.toInfo)
             case _ => p match
               case _: Value.Ref => node.obj match
-                case c: ScopedObject.Class if c.isObj =>
-                  accessed.accessed.add(c.cls.isym)
+                // A named object reads its lexical definition. Value.This separately records
+                // the receiver, which can be a subclass instance inside an inherited method.
+                case c: ScopedObject.Class if c.isObj => namedObjects += c.cls.isym
                 case r: ScopedObject.Referencable[?] if !node.isLifted =>
                   accessed.refdDefns.add(r.toInfo)
                 case _: ScopedObject.Class | _: ScopedObject.ClassCtor | _: ScopedObject.Companion => accessed.refdDefns.add(node.obj.toInfo)
@@ -118,7 +120,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
         case Value.RefLike(sym: LocalOrReceiverSymbol) =>
           accessed.accessed.add(sym)
         case _ => super.applyPath(p)
-    accessed.toIMut
+    accessed.toIMut(namedObjects)
   
   def getParentCls(c: ClsLikeDefn) = c.parentPath.flatMap:
     case RefOfDefn(SDSym(parentCls), _) => S(parentCls)
@@ -199,11 +201,12 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
     val allLocals = nodes.flatMap(node => node.obj.definedLocals).toSet
     
     val accessInfo = children.map: obj =>
-      val a @ AccessInfo(accessed, mutated, refdDefns) = shallowAccesses(obj.toInfo)
+      val a = shallowAccesses(obj.toInfo)
       obj.toInfo -> AccessInfo(
-        accessed = accessed.intersect(allLocals),
-        mutated = mutated.filter(allLocals.contains),
-        refdDefns = refdDefns.intersect(childInfo)
+        accessed = a.accessed.intersect(allLocals),
+        mutated = a.mutated.filter(allLocals.contains),
+        refdDefns = a.refdDefns.intersect(childInfo),
+        namedObjects = a.namedObjects.filter(childInfo.contains)
       )
     
     val accessInfoMap = accessInfo.toMap
@@ -379,7 +382,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
               case ScopedObject.Func(_, S(MethodKind.ClsMethod | MethodKind.ObjMethod)) => return
               case _ => ()
             
-            val AccessInfo(accessed, muted, refd) = accessMapWithIgnored(called)
+            val AccessInfo(accessed, muted, refd, _) = accessMapWithIgnored(called)
             val muts = muted.filter(thisVars.contains)
             val reads = accessed.intersect(thisVars) -- muts
             val refdExcl = refd.filter: sym =>
@@ -423,7 +426,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
               case _ => false
             if isModOrObj then () //super.applyPath(p)
             else
-              val AccessInfo(accessed, muted, refd) = accessMapWithIgnored(s)
+              val AccessInfo(accessed, muted, refd, _) = accessMapWithIgnored(s)
               val muts = muted.filter(thisVars.contains)
               val reads = accessed.intersect(thisVars) -- muts
               // this is a naked reference, we assume things it mutates always needs a capture

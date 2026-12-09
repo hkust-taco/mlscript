@@ -102,7 +102,7 @@ data class A(x) with
 A(2).getA()
 //│ = 2
 
-// Both ways of referring to the local object must return the same instance.
+// Calling the getters on Foo itself makes both this and the name Foo refer to the singleton.
 :w
 :expect [true, true, 2]
 fun foo(x) = {
@@ -119,12 +119,16 @@ foo(2)
 //│ ╙──      	         ^^^
 //│ = [true, true, 2]
 
-// An inherited getter receives the child instance as this.
+// On a Bar instance, self1 should return that instance (this) and self2 should return the singleton (Foo).
 :w
 fun localInstances() = {
   object Foo {
     fun self1 = this
     fun self2 = Foo
+    fun later() = {
+      fun read() = { receiver: this, singleton: Foo }
+      read
+    }
   }
   class Bar extends Foo
   { child: new Bar, singleton: Foo }
@@ -140,10 +144,40 @@ let instances = localInstances()
 //│ = [true, true]
 //│ instances = {child: Bar, singleton: Foo}
 
-// FIXME: The lifter rewrites the lexical reference to Foo in self2 as this.
-:fixme
 :expect true
 instances.child.self2 === instances.singleton
+//│ = true
+
+// The lifted function escapes its inherited method and needs both bindings.
+:expect [true, true, true, true]
+let other = localInstances()
+let read = instances.child.later()
+let readOther = other.child.later()
+[read().receiver === instances.child, read().singleton === instances.singleton,
+ readOther().singleton === other.singleton, other.singleton !== instances.singleton]
+//│ = [true, true, true, true]
+//│ other = {child: Bar, singleton: Foo}
+//│ read = fun
+//│ readOther = fun
+
+// Early saves the function before Late is initialized. Its call should read Late after initialization.
+:w
+fun forwardSingleton() = {
+  fun read() = Late
+  object Early { val saved = read }
+  object Late
+  Early.saved() === Late
+}
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+4: 	  object Late
+//│ ╙──      	         ^^^^
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+3: 	  object Early { val saved = read }
+//│ ╙──      	         ^^^^^
+
+:fixme // Lifting the closure captures the value of Late when Early saves read.
+:expect true
+forwardSingleton()
 //│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
 //│ = false
 

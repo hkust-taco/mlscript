@@ -123,8 +123,8 @@ fun foo(x, y) =
 //│ ╙──      	         ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let foo3;
-//│ define foo3 as fun foo3⁰(M) {
-//│   return M.foo2⁰()
+//│ define foo3 as fun foo3⁰(M$) {
+//│   return M$.foo2⁰()
 //│ };
 //│ define foo⁴ as fun foo⁵(x, y) {
 //│   let M, y1;

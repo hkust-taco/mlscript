@@ -1333,8 +1333,8 @@ fun tagged(x: Int) =
 //│ ╙──      	         ^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let describe;
-//│ define describe as fun describe⁰(Tag: Tag⁰): Str⁰ {
-//│   return Tag.label⁰()
+//│ define describe as fun describe⁰(Tag$: Tag⁰): Str⁰ {
+//│   return Tag$.label⁰()
 //│ };
 //│ define tagged⁰ as fun tagged¹(x: Int⁰): Str⁰ {
 //│   let Tag;
@@ -1361,21 +1361,21 @@ fun mk() =
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let Holder;
 //│ define Holder as class Holder⁰ {
-//│   private val Tag¹: Tag²;
-//│   constructor(Tag: Tag²) {
-//│     set Holder⁰.this.Tag¹ = Tag;
+//│   private val Tag$⁰: Tag¹;
+//│   constructor(Tag$: Tag¹) {
+//│     set Holder⁰.this.Tag$⁰ = Tag$;
 //│     end
 //│   }
 //│   method get³ = fun get⁴(): Str⁰ {
-//│     return Holder⁰.this.Tag¹.label²()
+//│     return Holder⁰.this.Tag$⁰.label²()
 //│   }
 //│ };
 //│ define mk⁴ as fun mk⁵(): Holder⁰ {
 //│   let Tag;
-//│   define Tag as object Tag² {
+//│   define Tag as object Tag¹ {
 //│     method label³ = fun label²(): Str⁰ { return "tag" }
 //│   };
-//│   return new Holder⁰(Tag²)
+//│   return new Holder⁰(Tag¹)
 //│ };
 //│ end
 

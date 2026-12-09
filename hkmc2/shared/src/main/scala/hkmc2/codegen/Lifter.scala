@@ -36,34 +36,35 @@ object Lifter:
     *
     * @param accessed Previously defined locals which could possibly be accessed or mutated.
     * @param mutated Such locals which could also be mutated by this definition.
-    * @param refdDefns Previously defined definitions which could possibly be used by this definition.
+    * @param refdDefns Definitions whose bodies contribute accesses to this definition.
+    * @param namedObjects Singleton bindings read by name. Reading a binding does not run its initializer.
     */
   case class AccessInfo(
       accessed: Set[LocalOrReceiverSymbol], 
       mutated: Set[LocalVarSymbol], 
-      refdDefns: Set[ScopedInfo]
+      refdDefns: Set[ScopedInfo],
+      namedObjects: Set[ClassLikeDefSymbol]
     ):
     def ++(that: AccessInfo) = AccessInfo(
         accessed ++ that.accessed,
         mutated ++ that.mutated,
-        refdDefns ++ that.refdDefns
+        refdDefns ++ that.refdDefns,
+        namedObjects ++ that.namedObjects
       )
-    def withoutLocals(locals: Set[LocalOrReceiverSymbol]) = AccessInfo(
-        accessed -- locals,
-        mutated.filterNot(locals.contains),
-        refdDefns
+    def withoutLocals(locals: Set[LocalOrReceiverSymbol]) = copy(
+        accessed = accessed -- locals,
+        mutated = mutated.filterNot(locals.contains)
       )
-    def intersectLocals(locals: Set[LocalOrReceiverSymbol]) = AccessInfo(
-        accessed.intersect(locals),
-        mutated.filter(locals.contains),
-        refdDefns
+    def intersectLocals(locals: Set[LocalOrReceiverSymbol]) = copy(
+        accessed = accessed.intersect(locals),
+        mutated = mutated.filter(locals.contains)
       )
     def addAccess(l: LocalOrReceiverSymbol) = copy(accessed = accessed + l)
     def addMutated(l: LocalVarSymbol) = copy(accessed = accessed + l, mutated = mutated + l)
     def addRefdScopedObj(l: ScopedInfo) = copy(refdDefns = refdDefns + l)
     
   object AccessInfo:
-    val empty = AccessInfo(Set.empty, Set.empty, Set.empty)
+    val empty = AccessInfo(Set.empty, Set.empty, Set.empty, Set.empty)
 
   object RefOfDefn:
     def unapply(p: Path): Opt[(Opt[LiftedSym], Bool)] = p match
@@ -368,13 +369,11 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       val walker = new BlockDataTransformer(SymbolSubst.Id):
         // only scan within the block. don't traverse
         
-        // Resolve references to unlifted objects
+        // Named objects use the binding in their defining scope, even inside their own methods.
         def resolveDefnRef(d: DefinitionSymbol[?], r: RewrittenScope[?]) =
           ctx.defnsMap.get(d) match
           case Some(defnRef) => S(defnRef.read) // Found reference to unlifted definition
           case None => r.obj match
-            case c: ScopedObject.Class if c.isObj =>
-              ctx.symbolsMap.get(c.cls.isym).map(_.read) // Reference to an unlifted object
             case c: ScopedObject.Companion =>
               ctx.symbolsMap.get(c.clsBody.isym).map(_.read) // Reference to an unlifted module
             case _ => N
@@ -786,7 +785,6 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     // Defn refs from ignored defns (including child defns of modules)
     protected val defnPathsFromThisObj: Map[DefinitionSymbol[?], DefnRef] =
       node.children.filter:
-        case s @ ScopeNode(obj = r: ScopedObject.Class) if r.isObj => false
         case s @ ScopeNode(obj = r: ScopedObject.Func) if r.isMethod.isDefined => false
         case _ => true
       .collect:
@@ -803,11 +801,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
   
   /** Represents a scoped object that is to be rewritten and lifted. */
   sealed abstract class LiftedScope[T <: Defn](override val obj: ScopedObject.Liftable[T])(using ctx: LifterCtxNew) extends RewrittenScope[T](obj):
-    private val AccessInfo(accessed, _, refdScopes) = usedVars.accessMap(obj.toInfo)
-    private val AccessInfo(_, _, allRefdScopes) = usedVars.accessMapWithIgnored(obj.toInfo)
-    private val refdDSyms = refdScopes.collect:
-        case d: LiftedSym => d
-      .toSet
+    private val accesses = usedVars.accessMap(obj.toInfo)
     
     /** Symbols that this object will lose access to once lifted, and therefore must receive
       * as a parameter. Does not include neighbouring objects that this definition may lose
@@ -816,7 +810,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       * Includes symbols introduced by modules and objects, which could be introduced when
       * accessing their member functions.
       */
-    final val reqSymbols = accessed
+    final val reqSymbols = accesses.accessed
     
     private val (reqPassedSymbols, captures) = reqSymbols
       .partitionMap: s =>
@@ -836,9 +830,10 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       * Neighbouring objects that this definition may lose access to
       * once lifted, referenced by their *definition symbol*.
       */
-    final val reqDefns = node.reqCaptureObjs
-      .map(_.sym)
-      .toSet.intersect(refdDSyms)
+    final val reqDefns = node.reqCaptureObjs.iterator.filter {
+      case c: ScopedObject.Class if c.isObj => accesses.namedObjects(c.cls.isym)
+      case d => accesses.refdDefns(d.sym)
+    }.map(_.sym).toSet
     
     /** Maps directly passed locals to the path representing that local within this object. */
     protected def passedSymsMap: Map[LocalOrReceiverSymbol, LocalPath]
