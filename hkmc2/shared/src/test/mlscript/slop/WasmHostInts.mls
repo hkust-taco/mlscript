@@ -1,0 +1,43 @@
+:.
+:js
+
+import "../../mlscript-compile/wasm/modules/HostInts.mjs"
+
+// The host receives an `Int` outside the range of `i31ref`s as a number if it is a safe integer, and as a `BigInt`
+// otherwise.
+:expect 1073741824
+HostInts.succ(1073741823)
+//│ = 1073741824
+
+:expect 4503599627370496
+HostInts.power(52)
+//│ = 4503599627370496
+
+:expect 9007199254740992n
+HostInts.power(53)
+//│ = 9007199254740992n
+
+// FIXME: The host passes an integer outside the range of `i31ref`s, or a `BigInt`, to Wasm as a host reference,
+// which is not an `Int`. The runtime's operators trap on it, and `is Int` rejects it.
+:fixme
+HostInts.succ(1073741824)
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+:fixme
+HostInts.succ(HostInts.power(53))
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+:fixme
+HostInts.succ(BigInt(1))
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+:fixme
+:expect 1
+HostInts.isInt(1073741824)
+//│ ═══[RUNTIME ERROR] Expected: '1', got: '0'
+//│ = 0
+
+// A host number that is not an integer is not an `Int`.
+:expect 0
+HostInts.isInt(0.5)
+//│ = 0
