@@ -1569,11 +1569,18 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           subTerm_nonTail(rhs): r =>
             castPathTo(r, fieldErasedType(sym), sel.toLoc): value =>
               assignNamedField(p, memberIdent(nme, sel.sym), value, k(unit), N, unsafe)(sym, Nil, false)
-      case sel @ DynSel(prefix, fld, ai, _) =>
+      case sel @ DynSel(prefix, fld, true, _) =>
         subTerm(prefix): p =>
           subTerm_nonTail(fld): f =>
             subTerm_nonTail(rhs): r =>
-              AssignDynField(p, f, dynSelectKind(ai), r, k(unit))
+              // An element write stores the value in the representation of the array's elements.
+              castPathTo(r, S(ErasedType.ArrayElement(p.erasedType_!)), sel.toLoc): value =>
+                AssignDynField(p, f, DynSelectKind.ArrayIdx, value, k(unit))
+      case sel @ DynSel(prefix, fld, false, _) =>
+        subTerm(prefix): p =>
+          subTerm_nonTail(fld): f =>
+            subTerm_nonTail(rhs): r =>
+              AssignDynField(p, f, DynSelectKind.Unknown, r, k(unit))
       case sel @ SelProj(prefix, _, proj) =>
         subTerm(prefix): p =>
           subTerm_nonTail(rhs): r =>

@@ -30,6 +30,12 @@ object Unit
 
 class BoxedInt(val negative: Bool, val magnitude: Int32Array)
 
+// A fresh magnitude of `length` zero digits.
+fun zeros(length: Int32): Int32Array = new mut Int32Array(wasm.ref.i31(length))
+
+// The number of digits of `magnitude`, including its leading zero digits.
+fun size(magnitude: Int32Array): Int32 = wasm.i31.get_s(magnitude.length)
+
 // The `Bool` that the `Int32` condition `cond` denotes.
 fun bool(cond: Int32): Bool = if cond is Int32(0) then false else true
 
@@ -38,7 +44,7 @@ fun intOfMagnitude(negative: Bool, magnitude: Int32Array): Int | BoxedInt =
   let length = magnitudeLength(magnitude)
   if length is Int32(0) then 0
   else
-    let low = wasm.array.get(magnitude, Int32(0))
+    let low = magnitude.[0]
     let bound = Int32(1073741824)
     // A single digit below 2^30, or equal to 2^30 when the number is negative, is in the range of `i31ref`s.
     let fits = if negative then wasm.i32.le_u(low, bound) else wasm.i32.lt_u(low, bound)
@@ -51,9 +57,9 @@ fun intOfInt32(value: Int32): Int | BoxedInt =
     wasm.ref.i31(value)
   else
     let negative = wasm.i32.lt_s(value, Int32(0))
-    let magnitude = wasm.array.new_default(Int32(1))
+    let magnitude = zeros(Int32(1))
     // Negating the most negative `Int32` yields itself, whose unsigned reading is its magnitude.
-    wasm.array.id"set"(magnitude, Int32(0), if negative is Int32(1) then wasm.i32.sub(Int32(0), value) else value)
+    set magnitude.[0] = if negative is Int32(1) then wasm.i32.sub(Int32(0), value) else value
     new BoxedInt(bool(negative), magnitude)
 
 fun intOfInt64(value: Int64): Int | BoxedInt =
@@ -64,9 +70,9 @@ fun intOfInt64(value: Int64): Int | BoxedInt =
     // Negating the most negative `Int64` yields itself, whose unsigned reading is its magnitude.
     let unsigned = if negative is Int32(1) then wasm.i64.sub(Int64(0), value) else value
     let high = wasm.i32.wrap_i64(wasm.i64.shr_u(unsigned, Int64(32)))
-    let magnitude = wasm.array.new_default(if high is Int32(0) then Int32(1) else Int32(2))
-    wasm.array.id"set"(magnitude, Int32(0), wasm.i32.wrap_i64(unsigned))
-    if high is Int32(0) then () else wasm.array.id"set"(magnitude, Int32(1), high)
+    let magnitude = zeros(if high is Int32(0) then Int32(1) else Int32(2))
+    set magnitude.[0] = wasm.i32.wrap_i64(unsigned)
+    if high is Int32(0) then () else set magnitude.[1] = high
     new BoxedInt(bool(negative), magnitude)
 
 // Whether the `Int` `value` is negative.
@@ -81,11 +87,11 @@ fun magnitudeOf(value: Int | BoxedInt): Int32Array =
   if value is BoxedInt(_, magnitude) then magnitude
   else
     let small = wasm.i31.get_s(value)
-    if small is Int32(0) then wasm.array.new_default(Int32(0))
+    if small is Int32(0) then zeros(Int32(0))
     else
-      let magnitude = wasm.array.new_default(Int32(1))
+      let magnitude = zeros(Int32(1))
       let negative = wasm.i32.lt_s(small, Int32(0))
-      wasm.array.id"set"(magnitude, Int32(0), if negative is Int32(1) then wasm.i32.sub(Int32(0), small) else small)
+      set magnitude.[0] = if negative is Int32(1) then wasm.i32.sub(Int32(0), small) else small
       magnitude
 
 
@@ -93,29 +99,29 @@ fun magnitudeOf(value: Int | BoxedInt): Int32Array =
 
 // The number of digits of `magnitude` without its leading zero digits.
 fun magnitudeLength(magnitude: Int32Array): Int32 =
-  let length = wasm.array.len(magnitude)
+  let length = size(magnitude)
   while wasm.i32.gt_s(length, Int32(0)) is Int32(1) and digit(magnitude, wasm.i32.sub(length, Int32(1))) is Int64(0) do
     set length = wasm.i32.sub(length, Int32(1))
   length
 
 // A fresh array of the first `length` digits of `magnitude`, padded with zero digits past its last digit.
 fun magnitudeCopy(magnitude: Int32Array, length: Int32): Int32Array =
-  let result = wasm.array.new_default(length)
+  let result = zeros(length)
   let i = Int32(0)
-  while wasm.i32.lt_s(i, length) is Int32(1) and wasm.i32.lt_s(i, wasm.array.len(magnitude)) is Int32(1) do
-    wasm.array.id"set"(result, i, wasm.array.get(magnitude, i))
+  while wasm.i32.lt_s(i, length) is Int32(1) and wasm.i32.lt_s(i, size(magnitude)) is Int32(1) do
+    set result.[i] = magnitude.[i]
     set i = wasm.i32.add(i, Int32(1))
   result
 
 // The first `length` digits of `magnitude`, which is `magnitude` itself if it has `length` digits.
 fun magnitudePrefix(magnitude: Int32Array, length: Int32): Int32Array =
-  if wasm.i32.eq(length, wasm.array.len(magnitude)) is Int32(1) then magnitude
+  if wasm.i32.eq(length, size(magnitude)) is Int32(1) then magnitude
   else magnitudeCopy(magnitude, length)
 
 // The digit of `magnitude` at `index`, which is zero past its last digit, as an unsigned `Int64`.
 fun digit(magnitude: Int32Array, index: Int32): Int64 =
-  if wasm.i32.lt_u(index, wasm.array.len(magnitude)) is Int32(1)
-  then wasm.i64.extend_i32_u(wasm.array.get(magnitude, index))
+  if wasm.i32.lt_u(index, size(magnitude)) is Int32(1)
+  then wasm.i64.extend_i32_u(magnitude.[index])
   else Int64(0)
 
 // -1, 0, or 1, as `a` is less than, equal to, or greater than `b`.
@@ -129,48 +135,47 @@ fun magnitudeCompare(a: Int32Array, b: Int32Array): Int32 =
     let result = Int32(0)
     while wasm.i32.gt_s(i, Int32(0)) is Int32(1) and result is Int32(0) do
       set i = wasm.i32.sub(i, Int32(1))
-      let x = wasm.array.get(a, i)
-      let y = wasm.array.get(b, i)
+      let x = a.[i]
+      let y = b.[i]
       if wasm.i32.lt_u(x, y) is Int32(1) then set result = Int32(-1)
       else if wasm.i32.gt_u(x, y) is Int32(1) do set result = Int32(1)
     result
 
 fun magnitudeAdd(a: Int32Array, b: Int32Array): Int32Array =
-  let length =
-    if wasm.i32.lt_s(wasm.array.len(a), wasm.array.len(b)) is Int32(1) then wasm.array.len(b) else wasm.array.len(a)
-  let result = wasm.array.new_default(wasm.i32.add(length, Int32(1)))
+  let length = if wasm.i32.lt_s(size(a), size(b)) is Int32(1) then size(b) else size(a)
+  let result = zeros(wasm.i32.add(length, Int32(1)))
   let carry = Int64(0)
   let i = Int32(0)
   while wasm.i32.lt_s(i, length) is Int32(1) do
     let sum = wasm.i64.add(wasm.i64.add(digit(a, i), digit(b, i)), carry)
-    wasm.array.id"set"(result, i, wasm.i32.wrap_i64(sum))
+    set result.[i] = wasm.i32.wrap_i64(sum)
     set carry = wasm.i64.shr_u(sum, Int64(32))
     set i = wasm.i32.add(i, Int32(1))
-  wasm.array.id"set"(result, length, wasm.i32.wrap_i64(carry))
+  set result.[length] = wasm.i32.wrap_i64(carry)
   result
 
 // Subtracts `b` from `target` in place. `target` must be at least `b`.
 fun magnitudeSubtractInPlace(target: Int32Array, b: Int32Array): () =
-  let length = wasm.array.len(target)
+  let length = size(target)
   let borrow = Int64(0)
   let i = Int32(0)
   while wasm.i32.lt_s(i, length) is Int32(1) do
     let difference = wasm.i64.sub(wasm.i64.sub(digit(target, i), digit(b, i)), borrow)
-    wasm.array.id"set"(target, i, wasm.i32.wrap_i64(difference))
+    set target.[i] = wasm.i32.wrap_i64(difference)
     // A negative difference has its sign bit set, and owes a borrow to the next digit.
     set borrow = wasm.i64.shr_u(difference, Int64(63))
     set i = wasm.i32.add(i, Int32(1))
 
 // `a` minus `b`, where `a` must be at least `b`.
 fun magnitudeSubtract(a: Int32Array, b: Int32Array): Int32Array =
-  let result = magnitudeCopy(a, wasm.array.len(a))
+  let result = magnitudeCopy(a, size(a))
   magnitudeSubtractInPlace(result, b)
   result
 
 fun magnitudeMultiply(a: Int32Array, b: Int32Array): Int32Array =
-  let lengthA = wasm.array.len(a)
-  let lengthB = wasm.array.len(b)
-  let result = wasm.array.new_default(wasm.i32.add(lengthA, lengthB))
+  let lengthA = size(a)
+  let lengthB = size(b)
+  let result = zeros(wasm.i32.add(lengthA, lengthB))
   let i = Int32(0)
   while wasm.i32.lt_s(i, lengthA) is Int32(1) do
     let x = digit(a, i)
@@ -180,10 +185,10 @@ fun magnitudeMultiply(a: Int32Array, b: Int32Array): Int32Array =
       let k = wasm.i32.add(i, j)
       // At most (2^32 - 1)^2 + 2 * (2^32 - 1) = 2^64 - 1, so the sum does not overflow.
       let t = wasm.i64.add(wasm.i64.add(wasm.i64.mul(x, digit(b, j)), digit(result, k)), carry)
-      wasm.array.id"set"(result, k, wasm.i32.wrap_i64(t))
+      set result.[k] = wasm.i32.wrap_i64(t)
       set carry = wasm.i64.shr_u(t, Int64(32))
       set j = wasm.i32.add(j, Int32(1))
-    wasm.array.id"set"(result, wasm.i32.add(i, lengthB), wasm.i32.wrap_i64(carry))
+    set result.[wasm.i32.add(i, lengthB)] = wasm.i32.wrap_i64(carry)
     set i = wasm.i32.add(i, Int32(1))
   result
 
@@ -194,43 +199,43 @@ fun magnitudeDivide(a: Int32Array, b: Int32Array, remainder: Bool): Int32Array =
   if wasm.i32.le_s(lengthB, Int32(1)) is Int32(1) then
     // Short division, one digit at a time; dividing by a zero `divisor` traps.
     let divisor = digit(b, Int32(0))
-    let quotient = wasm.array.new_default(lengthA)
+    let quotient = zeros(lengthA)
     let rest = Int64(0)
     let i = lengthA
     while wasm.i32.gt_s(i, Int32(0)) is Int32(1) do
       set i = wasm.i32.sub(i, Int32(1))
       // `rest` is below `divisor`, so `current` is below 2^32 times `divisor` and the quotient fits in a digit.
       let current = wasm.i64.id"or"(wasm.i64.shl(rest, Int64(32)), digit(a, i))
-      wasm.array.id"set"(quotient, i, wasm.i32.wrap_i64(wasm.i64.div_u(current, divisor)))
+      set quotient.[i] = wasm.i32.wrap_i64(wasm.i64.div_u(current, divisor))
       set rest = wasm.i64.rem_u(current, divisor)
     if remainder then
-      let result = wasm.array.new_default(Int32(1))
-      wasm.array.id"set"(result, Int32(0), wasm.i32.wrap_i64(rest))
+      let result = zeros(Int32(1))
+      set result.[0] = wasm.i32.wrap_i64(rest)
       result
     else quotient
   else
     // Binary long division, one bit of `a` at a time, in time proportional to the product of the lengths of `a` and
     // `b` times 32. Knuth's algorithm D would work one digit at a time instead.
     // `rest` stays below `b`, so that it fits in one more digit than `b` after it is shifted.
-    let rest = wasm.array.new_default(wasm.i32.add(lengthB, Int32(1)))
-    let quotient = wasm.array.new_default(lengthA)
+    let rest = zeros(wasm.i32.add(lengthB, Int32(1)))
+    let quotient = zeros(lengthA)
     let bit = wasm.i32.mul(lengthA, Int32(32))
     while wasm.i32.gt_s(bit, Int32(0)) is Int32(1) do
       set bit = wasm.i32.sub(bit, Int32(1))
       let index = wasm.i32.shr_u(bit, Int32(5))
       // Shift `rest` left by one bit, shifting in the bit of `a` at `bit`; `wasm.i32.shr_u` takes its shift count
       // modulo 32.
-      let carry = wasm.i32.id"and"(wasm.i32.shr_u(wasm.array.get(a, index), bit), Int32(1))
+      let carry = wasm.i32.id"and"(wasm.i32.shr_u(a.[index], bit), Int32(1))
       let i = Int32(0)
-      while wasm.i32.lt_s(i, wasm.array.len(rest)) is Int32(1) do
-        let current = wasm.array.get(rest, i)
-        wasm.array.id"set"(rest, i, wasm.i32.id"or"(wasm.i32.shl(current, Int32(1)), carry))
+      while wasm.i32.lt_s(i, size(rest)) is Int32(1) do
+        let current = rest.[i]
+        set rest.[i] = wasm.i32.id"or"(wasm.i32.shl(current, Int32(1)), carry)
         set carry = wasm.i32.shr_u(current, Int32(31))
         set i = wasm.i32.add(i, Int32(1))
       if wasm.i32.ge_s(magnitudeCompare(rest, b), Int32(0)) is Int32(1) do
         magnitudeSubtractInPlace(rest, b)
-        let bits = wasm.i32.id"or"(wasm.array.get(quotient, index), wasm.i32.shl(Int32(1), bit))
-        wasm.array.id"set"(quotient, index, bits)
+        let bits = wasm.i32.id"or"(quotient.[index], wasm.i32.shl(Int32(1), bit))
+        set quotient.[index] = bits
     if remainder then rest else quotient
 
 
@@ -338,7 +343,7 @@ fun hostIntSign(value): Int32 =
 
 // The number of digits of `value` if it is a `BoxedInt`, and 0 otherwise.
 fun hostIntLength(value): Int32 =
-  if value is BoxedInt(_, magnitude) then wasm.array.len(magnitude) else Int32(0)
+  if value is BoxedInt(_, magnitude) then size(magnitude) else Int32(0)
 
 // The digit at `index` of the magnitude of `value`, which must be a `BoxedInt`, as an unsigned number.
 fun hostIntDigit(value, index: Int32): Int64 =

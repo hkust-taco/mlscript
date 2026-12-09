@@ -3025,7 +3025,7 @@ class NewResolver:
       case path: ExitMarks => exits(path)
     go(receiver)
 
-  /** A checked index `prefix.[idx]` reads an element of an array. The index is
+  /** A checked index `prefix.[idx]` reads an element of an array or of a typed array. The index is
     * evaluated at runtime, so every element is a candidate, as for a spread.
     * Unlike a dynamic access `prefix![idx]`, it does not authorize dynamic
     * operations on the result: only a dynamic array has dynamic elements.
@@ -3033,7 +3033,7 @@ class NewResolver:
     */
   private def listenArrayIndex(sel: DynSel, prefix: Term)(listener: Listener)(using ResolutionContext): Unit =
     listenTermViewsOrProbe(prefix)(receiver =>
-      if !listenArrayElements(receiver)(listener) then receiver match
+      if !listenArrayElements(receiver)(listener) && !listenTypedArrayElements(receiver)(listener) then receiver match
         case Marked(_: DynShape, _) => listener(receiver)
         case Marked(unknown: UnknownValueShape, marks) =>
           UnknownValueShape(sel, unknown.fromPublicInterface)(unknown.provenance.via(msg"This array index has no known element shape." -> sel.toLoc))
@@ -3045,6 +3045,13 @@ class NewResolver:
             resolError(sel, receiver.diagnostic(msg"${receiver.describe.capitalize} does not support checked array indexing.") :::
               (msg"Use '![...]' for a dynamic access." -> N) :: Nil)
     , listener)
+
+  /** The elements of a typed array, which checked indexing reads, have the type argument of its `TypedArray`
+    * ancestor, as `Int32` for `Int32Array`. A typed array is not an `Array`, which `listenArrayElements` observes:
+    * checked indexing reads the elements of a typed array, but tuple patterns do not match it.
+    */
+  private def listenTypedArrayElements(shape: TermShape)(listener: Listener)(using ResolutionContext): Bool =
+    listenClassArgument(shape, prelude.builtins.TypedArray.defn.get)(listener)
 
   private[semantics] def arrayElementType(array: NominalInstanceView): Opt[TypeArgument] =
     val cls = prelude.builtins.Array.defn.get
@@ -3173,8 +3180,8 @@ class NewResolver:
   private[semantics] def listenPromisePayload(shape: TermShape)(listener: Listener)(using ResolutionContext): Bool =
     listenClassArgument(shape, prelude.builtins.Promise.defn.get)(listener)
 
-  /** Read the sole type argument of a nominal instance or an inferred construction.
-    * Marks leave the allocation and enclosing scopes before the payload is observed.
+  /** Read the sole type argument of a nominal instance or an inferred construction, which is an instance of `cls` or
+    * of one of its subclasses. Marks leave the allocation and enclosing scopes before the payload is observed.
     */
   private def listenClassArgument(shape: TermShape, cls: ClassLikeDef)(listener: Listener)(using ResolutionContext): Bool =
     softAssert(cls.tparams.length == 1, "The observed class must have one type parameter")
@@ -3185,19 +3192,35 @@ class NewResolver:
     def receive(element: TermShape)(using ResolutionContext): Unit = transportShape(element, context) match
       case value: TermShape => listener(value)
       case NoShape => ()
+    def fromAncestor(nominal: NominalInstanceView, instances: TypeSubstitution): Bool = nominal.ancestor(cls) match
+      case S(instance) =>
+        instance.bindings.get(param) match
+          case S(bound) =>
+            listenTypeInstances(bound.output.instantiate(instances))(receive)
+            true
+          case N => false
+      case N => false
     head match
-      case nominal: NominalInstanceView => nominal.ancestor(cls) match
-        case S(instance) =>
-          instance.bindings.get(param) match
-            case S(bound) =>
-              listenTypeInstances(bound.output.instantiate(instances))(receive)
-              true
-            case N => false
-        case N => false
+      case nominal: NominalInstanceView => fromAncestor(nominal, instances)
       case defn: DefnShape if defn.clsDef.contains(cls) && source.isInstanceOfClass(cls) =>
         val parameter = instances.getOrElse(param, param)
         listenTypeParameterValues(rctx.typeParameter(parameter))(receive)
         true
+      // A construction of a subclass, such as `new Int32Array(n)` for `TypedArray`, passes the type argument through
+      // the declared parent of its class, whose type parameters are those of the construction.
+      case defn: DefnShape if source.isInstanceOfClass(cls) => defn.clsDef match
+        case S(sub) => sub.ext match
+          case S(parent) =>
+            val bindings = sub.tparams.iterator.map: tparam =>
+              val parameter = instances.getOrElse(tparam.sym, tparam.sym)
+              tparam.sym -> TypeArgument.invariant(parameterType(rctx.typeParameter(parameter)))
+            .toMap
+            listenTypeViews(declaredType(typeResolution(parent.cls), bindings)):
+              case Marked(nominal: NominalInstanceView, _) => fromAncestor(nominal, TypeSubstitution.empty)
+              case _ => ()
+            true
+          case N => false
+        case N => false
       case _ => false
 
   /** Subscribe once to complete argument-tuple candidates. A pending spread is not

@@ -333,6 +333,11 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     def parentClass(parent: New): Opt[ClassLikeDef] = parentClasses(parent) match
       case cls :: Nil => S(cls)
       case _ => N
+    // The representation of the elements that the parent `TypedArray[T]` of a typed array class gives them.
+    def typedArrayElement(parent: New): Opt[ErasedValueType] = parent.cls.withoutCaptures match
+      case TyApp(head, element :: Nil) if head.resolvedSym.flatMap(_.asCls).contains(summon[Ctx].builtins.TypedArray) =>
+        eraseSignature(element)
+      case _ => N
 
     // No erased representation is read until every interpretation has been validated and every
     // nominal parent header has been published, including forward and external declarations.
@@ -351,7 +356,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
               case S(parent) => parentClass(parent).flatMap(_.sym.asClsOrMod)
                 .fold(ClassHeader.Parent.Unknown)(ClassHeader.Parent.Known(_))
             val termCompanion = if cls.hasDeclareModifier.isDefined then N else cls.bsym.asTrm
-            sym.irClassHeader = S(ClassHeader(parent, N, termCompanion))
+            sym.irClassHeader = S(ClassHeader(parent, N, termCompanion, cls.ext.flatMap(typedArrayElement)))
           case _ => ()
       case _ => ()
 

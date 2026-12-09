@@ -1470,6 +1470,52 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         loc,
       )
 
+  /** Whether the static type of `path` is a subclass of `cls`. */
+  private def hasClass(path: Path, cls: ClassSymbol): Bool = ctx.elabCtx.givenIn:
+    path.erasedType_!.canonicalize match
+      case ErasedType.AnyRef(_, sym) => ErasedType.isSubtypeOf(sym, cls).contains(true)
+      case _ => false
+
+  /** Whether the array `array` that a checked index reads or writes is a typed array, rather than a tuple. */
+  private def isTypedArray(array: Path): Bool = hasClass(array, ctx.elabCtx.builtins.TypedArray)
+
+  /** Compiles `use` with the non-null `(array (mut i32))` of the typed array `array`. Only `Int32Array`s have a Wasm
+    * representation: a typed array whose static type is another class, or a `TypedArray[A]` of an unknown class, is
+    * reported, and `use` is not compiled.
+    */
+  private def withInt32Array(array: Path, loc: Opt[Loc])(use: Expr => Expr)(using FunctionCtx, Raise): Expr =
+    if hasClass(array, ctx.elabCtx.builtins.Int32Array) then
+      use(castConserve(result(array), RefType(ctx.int32ArrayType, nullable = false), loc))
+    else errExpr(Ls(
+      msg"The WebAssembly backend supports only the typed arrays that are statically known to be `Int32Array`s" -> loc))
+
+  /** The `Int` of the length `length` of a Wasm array, which is an unsigned `i32`. */
+  private def intOfLength(length: Expr, loc: Opt[Loc])(using FunctionCtx, Raise): Expr =
+    val lengthTmp = mkTempLocal("length", erasedType = S(ErasedType.Primitive(PrimitiveType.Int32)))
+    def lengthVal: Expr = local.get(lengthTmp, I32Type)
+    Seq(
+      local.set(lengthTmp, length),
+      `if`(
+        condition = i32.lt_u(lengthVal, i32.const(1 << 30)),
+        ifTrue = ref.i31(lengthVal),
+        ifFalse = S(callRuntime(linking.runtime.intOfInt64, Seq(i64.extend_i32_u(lengthVal)), loc)),
+        resultTypes = Seq(Result(RefType.anyref)),
+      ),
+    ).mergeAsBlock_!
+
+  /** Allocates an `Int32Array` of zeros for `new Int32Array(length)`, the only form of the constructor of
+    * `Int32Array` that the backend supports. Lowering passes `undefined` for the omitted optional arguments.
+    * A length that does not fit in 31 bits, which is a boxed `Int`, traps.
+    */
+  private def newInt32Array(args: Seq[Arg], loc: Opt[Loc])(using FunctionCtx, Raise): Expr =
+    args.toList match
+      case length :: rest
+          if length.spread.isEmpty && rest.forall(_.value.isUndefined) && hasClass(length.value, ctx.elabCtx.builtins.Int) =>
+        val small = castConserve(result(length.value), RefType(HeapType.I31, nullable = false), length.value.toLoc)
+        array.new_default(ctx.int32ArrayType, i31.get(small, signed = true))
+      case _ =>
+        errExpr(Ls(msg"Only `new Int32Array(length)` with an `Int` length is supported by the WebAssembly backend" -> loc))
+
   /** Tests whether the stable scrutinee `scrut` is a boxed `Int`, an instance of the runtime's class of boxed
     * integers.
     */
@@ -1534,11 +1580,11 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                 extraInfo = S(errExtra),
               )
 
-        val idxTmp = mkTempLocal("idx", erasedType = S(ErasedType.Int31))
+        val idxTmp = mkTempLocal("idx", erasedType = S(ErasedType.Primitive(PrimitiveType.Int32)))
 
         tupleRef =>
-          val storeIdx = local.set(idxTmp, ref.i31(idxI32))
-          def idxVal: Expr = i31.get(ref.cast(local.get(idxTmp, RefType.anyref), RefType.i31ref), signed = true)
+          val storeIdx = local.set(idxTmp, idxI32)
+          def idxVal: Expr = local.get(idxTmp, I32Type)
 
           val normalizedIdx = `if`(
             condition = i32.lt_s(idxVal, i32.const(0)),
@@ -1961,6 +2007,10 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                 extraInfo = S(sel),
               )
 
+        case S(selSym: MemberSymbol)
+            if fieldOwner(selSym).contains(ctx.elabCtx.builtins.TypedArray) && id.name == "length" =>
+          withInt32Array(qual, sel.toLoc)(arrayRef => intOfLength(array.len(arrayRef), sel.toLoc))
+
         case S(selSym: MemberSymbol) =>
           val qualRes = result(qual)
           if qualRes.resultType.contains(UnreachableType) then return qualRes
@@ -2005,8 +2055,16 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
           )
 
     case dyn @ DynSelect(qual, fld, kind) =>
-      val qualRes = result(qual)
-      if kind.isArrayIdx then
+      if kind.isArrayIdx && isTypedArray(qual) then withInt32Array(qual, dyn.toLoc): arrayRef =>
+        val idxBuilder = compileTupleIndex(
+          fld = fld,
+          loc = fld.toLoc,
+          errCtx = "WatBuilder::result for typed array elements",
+          errExtra = dyn.toString,
+        )
+        array.get(ctx.int32ArrayType, arrayRef, idxBuilder(arrayRef), I32Type)
+      else if kind.isArrayIdx then
+        val qualRes = result(qual)
         val idxBuilder = compileTupleIndex(
           fld = fld,
           loc = fld.toLoc,
@@ -2054,6 +2112,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       val ctorClsSym = ctorClsSymOpt match
         case S(sym) => sym
         case N => return errExpr(Ls(msg"The WebAssembly backend requires a statically known class for construction" -> r.toLoc))
+      if ctorClsSym is ctx.elabCtx.builtins.Int32Array then return newInt32Array(as, r.toLoc)
       // A class has a constructor only when the backend compiled its definition. The definition of an
       // unsupported class reports why it was not compiled; builtin classes have no definition here.
       val ctorFuncIdx = ctx.getFunc(ctorClsSym) match
@@ -2242,7 +2301,16 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         val lhsExpr = result(lhs)
         val rhsExpr = result(rhs)
         val assignInstr =
-          if kind.isArrayIdx then
+          if kind.isArrayIdx && isTypedArray(lhs) then withInt32Array(lhs, lhs.toLoc): arrayRef =>
+            // `lhs` is a path, which has no effects, so its expression can be used twice.
+            val idxBuilder = compileTupleIndex(
+              fld = fld,
+              loc = fld.toLoc,
+              errCtx = "WatBuilder::returningTerm for typed array elements",
+              errExtra = assign.toString,
+            )
+            array.set(ctx.int32ArrayType, arrayRef, idxBuilder(arrayRef), castConserve(rhsExpr, I32Type, rhs.toLoc))
+          else if kind.isArrayIdx then
             val tupleArrayType = this.tupleArrayType(mut = true)
             val tupleRef = ref.cast(lhsExpr, RefType(tupleArrayType, nullable = false))
             val idxBuilder = compileTupleIndex(

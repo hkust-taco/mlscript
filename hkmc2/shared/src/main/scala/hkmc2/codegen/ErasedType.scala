@@ -108,6 +108,31 @@ object ErasedType:
               case sym :: Nil => AnyRef(N, sym)
               case _ => Unknown // A cyclic hierarchy has no unique most specific class.
 
+  /** The representation of the elements that a checked index (`a.[i]`) reads from and writes to a value of type
+    * `array`. A typed array class fixes it as the type argument of its `TypedArray` ancestor (see
+    * [[typedArrayElement]]); it is the top type for any other type, including the `TypedArray[A]` of an abstract `A`.
+    * Finding the class of `array` needs a context, so the choice is deferred until this type is canonicalized.
+    */
+  final case class ArrayElement(array: ErasedValueType) extends ErasedValueType:
+    type Canonical = CanonicalErasedValueType
+    protected def computeCanonicalize(using Ctx, State): CanonicalErasedValueType = array.canonicalize match
+      case AnyRef(_, cls: BaseTypeSymbol) => typedArrayElement(cls).fold(Unknown)(_.canonicalize)
+      case _ => Unknown
+
+  /** The representation of the elements of the typed arrays of class `cls`, which erasure publishes in the class
+    * header of the typed array class that passes their type to `TypedArray`, and which its subclasses inherit. It is
+    * `N` when `cls` is not a typed array class.
+    */
+  def typedArrayElement(cls: BaseTypeSymbol)(using Ctx, State): Opt[ErasedValueType] =
+    @tailrec def go(cls: BaseTypeSymbol, seen: Set[BaseTypeSymbol]): Opt[ErasedValueType] = cls.irClassHeader match
+      case S(header) => header.arrayElement match
+        case S(element) => S(element)
+        case N => header.parent match
+          case ClassHeader.Parent.Known(parent: BaseTypeSymbol) if !seen(parent) => go(parent, seen + cls)
+          case _ => N
+      case N => N
+    go(cls, Set.empty)
+
   /** The top type of reference types, i.e. any value on JS and `anyref` on Wasm.
     *
     * Reached by an absent annotation (`erasedType_!` folds `N` here), by an alias the IR cannot resolve, and

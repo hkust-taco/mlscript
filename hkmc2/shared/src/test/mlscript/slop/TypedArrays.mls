@@ -1,0 +1,115 @@
+:.
+
+// A checked index `a.[i]` on a typed array reads or writes an element of the type that its class passes to
+// `TypedArray`, which is `Int32` for an `Int32Array`.
+
+fun get(a: Int32Array, i: Int) = a.[i]
+fun put(a: Int32Array, i: Int, x: Int32) = set a.[i] = x
+let a = new mut Int32Array(3)
+put(a, 1, Int32(42))
+[get(a, 1) is Int32(42), get(a, -1) is Int32(0), a.length]
+//│ = [true, true, 3]
+//│ a = Int32Array { "0": 0, "1": 42, "2": 0 }
+
+// FIXME: in JavaScript, a checked write at a negative index sets a property of the array, as it does for tuples,
+// whereas a checked read counts it from the end of the array.
+:fixme
+:expect [true, 7]
+let c = new mut Int32Array(2)
+let t = mut [0, 0]
+set c.[-1] = Int32(7)
+set t.[-1] = 7
+[c.[1] is Int32(7), t.[1]]
+//│ ═══[RUNTIME ERROR] Expected: '[true, 7]', got: '[false, 0]'
+//│ = [false, 0]
+//│ c = Int32Array { "0": 0, "1": 0 }
+//│ t = [0, 0]
+
+// `new` freezes the object that it constructs, which a typed array with elements rejects in JavaScript.
+:re
+new Int32Array(1)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot freeze array buffer views with elements
+
+// An element of an `Int32Array` is an `Int32`, which is unrelated to `Int`.
+:e
+fun putInt(a: Int32Array, i: Int) = set a.[i] = 5
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Int32'
+//│ ║  l.+1: 	fun putInt(a: Int32Array, i: Int) = set a.[i] = 5
+//│ ╙──      	                                        ^^^^
+
+:e
+fun getInt(a: Int32Array, i: Int): Int = a.[i]
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Int'
+//│ ║  l.+1: 	fun getInt(a: Int32Array, i: Int): Int = a.[i]
+//│ ╙──      	                                         ^^^^
+
+// The index of an element can be an `Int32`.
+let b = new mut Int32Array(2)
+set b.[Int32(1)] = Int32(5)
+b.[Int32(1)] is Int32(5)
+//│ = true
+//│ b = Int32Array { "0": 0, "1": 5 }
+
+// The elements of a `TypedArray[A]` have the type `A`, which JavaScript reads dynamically.
+fun first[A](xs: TypedArray[A]) = xs.[0]
+first(new mut Int32Array(1))
+//│ = 0
+
+new mut Int32Array([1, 2]).length
+//│ = 2
+
+
+
+// * WebAssembly
+
+// The Wasm backend represents an `Int32Array` as a fixed-length array of mutable `i32`s.
+:!js
+:wasm
+fun get(a: Int32Array, i: Int) = a.[i]
+fun put(a: Int32Array, i: Int, x: Int32) = set a.[i] = x
+let a = new mut Int32Array(3)
+put(a, 1, Int32(42))
+put(a, -1, Int32(7))
+if get(a, 1) is Int32(42) and a.[2] is Int32(7) then a.length else 0
+//│ Wasm result:
+//│ = 3
+
+:!js
+:wasm
+let b = new mut Int32Array(2)
+set b.[Int32(1)] = Int32(5)
+if b.[Int32(1)] is Int32(5) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+// The Wasm backend only knows the representation of the elements of `Int32Array`s.
+:!js
+:wasm
+:e
+fun first[A](xs: TypedArray[A]) = xs.[0]
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend supports only the typed arrays that are statically known to be `Int32Array`s
+//│ ║  l.+1: 	fun first[A](xs: TypedArray[A]) = xs.[0]
+//│ ╙──      	                                  ^^^^^
+
+:!js
+:wasm
+:e
+fun len[A](xs: TypedArray[A]) = xs.length
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend supports only the typed arrays that are statically known to be `Int32Array`s
+//│ ║  l.+1: 	fun len[A](xs: TypedArray[A]) = xs.length
+//│ ╙──      	                                ^^^^^^^^^
+
+// The Wasm backend supports only the length-taking form of the `Int32Array` constructor.
+:!js
+:wasm
+:e
+new mut Int32Array([1, 2])
+//│ ╔══[COMPILATION ERROR] Only `new Int32Array(length)` with an `Int` length is supported by the WebAssembly backend
+//│ ║  l.+1: 	new mut Int32Array([1, 2])
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:!js
+:wasm
+new mut Int32Array(0).length
+//│ Wasm result:
+//│ = 0

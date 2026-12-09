@@ -635,11 +635,6 @@ object Ctx:
 
     "i31.get_s" -> (args => i31.get_s(args(0).asOp)),
     "i31.get_u" -> (args => i31.get_u(args(0).asOp)),
-
-    "array.new_default" -> (args => array.new_default(ctx.int32ArrayType, args(0).asOp)),
-    "array.get" -> (args => array.get(ctx.int32ArrayType, args(0).asOp, args(1).asOp, I32Type)),
-    "array.set" -> (args => array.set(ctx.int32ArrayType, args(0).asOp, args(1).asOp, args(2).asOp)),
-    "array.len" -> (args => array.len(args(0).asOp)),
   )
 
   def empty(runtimeUnit: ModuleOrObjectSymbol)(using Elaborator.Ctx, State): Ctx = Ctx(runtimeUnit)

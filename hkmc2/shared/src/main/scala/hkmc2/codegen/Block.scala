@@ -964,8 +964,12 @@ object ValDefn:
   * standalone modules with synthetic classes. Other inner symbols are their own member containers.
   * `termCompanion` identifies the function carrying this class/module's runtime value. Accessing
   * that value must use the function's storage, including its private name, before selecting `.class`.
+  * `arrayElement` is the representation of the elements of a typed array class whose declaration passes their type
+  * to `TypedArray`, as `Int32Array` does in `extends TypedArray[Int32]`. Only erasure sees that declaration; the
+  * subclasses of such a class inherit the representation through `parent` (see [[ErasedType.ArrayElement]]).
   */
-final case class ClassHeader(parent: ClassHeader.Parent, companionClass: Opt[InnerSymbol], termCompanion: Opt[TermSymbol])
+final case class ClassHeader(parent: ClassHeader.Parent, companionClass: Opt[InnerSymbol], termCompanion: Opt[TermSymbol],
+    arrayElement: Opt[ErasedValueType])
 
 object ClassHeader:
   enum Parent:
@@ -1043,12 +1047,13 @@ final case class ClsLikeDefn(
         case N => ClassHeader.Parent.Root
         case S(parent) => parent.classSymbol
           .fold(ClassHeader.Parent.Unknown)(ClassHeader.Parent.Known(_))
-      sym.irClassHeader = S(ClassHeader(parent, N, termCompanion))
+      // Erasure publishes the element representation from the source declaration, which the IR does not keep.
+      sym.irClassHeader = S(ClassHeader(parent, N, termCompanion, sym.irClassHeader.flatMap(_.arrayElement)))
     case _ => ()
   methods.foreach: m =>
     m.dSym.irDefn = S(m)
   companion.foreach: c =>
-    c.isym.irClassHeader = S(ClassHeader(ClassHeader.Parent.Root, S(isym), termCompanion))
+    c.isym.irClassHeader = S(ClassHeader(ClassHeader.Parent.Root, S(isym), termCompanion, N))
     c.methods.foreach: m =>
       m.dSym.irDefn = S(m)
   val defnSym = S(isym)
@@ -1247,6 +1252,8 @@ sealed abstract class Result extends Located:
     // `SimpleRef` covers locals and builtins. A `val` or `fun` is a block member, so its unqualified
     // references use `MemberRef`. Its declared type lives on the associated `TermSymbol`. A resolved
     // selection such as `this.field` uses the same symbol to find the field's type.
+    // A checked index reads an element of the array, whose representation the array's type determines.
+    case DynSelect(qual, _, DynSelectKind.ArrayIdx) => S(ErasedType.ArrayElement(qual.erasedType_!))
     case path @ (_: Value.MemberRef | _: Select | _: SuperSelect | _: DynSelect) => path.targetSymbol match
       case S(term: TermSymbol) => term.erasedType
       case S(mod: ModuleOrObjectSymbol) => mod.erasedType

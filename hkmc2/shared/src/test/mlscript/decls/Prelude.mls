@@ -156,7 +156,11 @@ declare module Date
 declare class ArrayBuffer
 declare module ArrayBuffer
 
-declare class TypedArray
+// The common superclass of the typed arrays, whose elements have type `T` (`%TypedArray%` in JavaScript).
+// A checked index `a.[i]` reads or writes an element. A typed array is not an `Array`.
+declare class TypedArray[T] {
+  val length: Int
+}
 declare module TypedArray
 
 declare class Int8Array
@@ -177,8 +181,12 @@ declare module Int16Array
 declare class Uint16Array
 declare module Uint16Array
 
-// The Wasm backend represents an `Int32Array` as a fixed-length `(array (mut i32))`; see `wasm.array`.
-declare class Int32Array
+// The Wasm backend represents an `Int32Array` as a fixed-length `(array (mut i32))`, and supports only the
+// length-taking form of its constructor.
+declare class Int32Array extends TypedArray[Int32] {
+  // The first argument can be a length, an array-like/iterable, or a buffer.
+  constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
+}
 declare module Int32Array
 
 declare class Uint32Array
@@ -594,13 +602,6 @@ declare module wasm {
     fun
       get_s(i: Int31): Int32
       get_u(i: Int31): Int32
-  }
-  module array {
-    fun
-      new_default(len: Int32): Int32Array
-      get(arr: Int32Array, idx: Int32): Int32
-      id"set"(arr: Int32Array, idx: Int32, value: Int32): ()
-      len(arr: Int32Array): Int32
   }
   fun
     plus_impl(lhs, rhs)

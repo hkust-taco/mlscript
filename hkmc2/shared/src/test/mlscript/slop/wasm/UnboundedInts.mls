@@ -271,9 +271,9 @@ Int64(-1073741824).value is Int31
 // * `Int32Array`s
 
 // The Wasm backend represents an `Int32Array` as a fixed-length array of mutable `i32`s.
-let digits = wasm.array.new_default(Int32(3))
-wasm.array.id"set"(digits, Int32(1), Int32(-7))
-wasm.i32.add(wasm.array.get(digits, Int32(1)), wasm.i32.mul(wasm.array.len(digits), Int32(100)))
+let digits = new mut Int32Array(3)
+set digits.[1] = Int32(-7)
+wasm.i32.add(digits.[1], wasm.i32.mul(wasm.i31.get_s(digits.length), Int32(100)))
 //│ Wasm result:
 //│ = 293
 
@@ -284,6 +284,6 @@ fun kind(x) = if x is
   Array then 2
   Object then 3
   else 4
-kind(wasm.array.new_default(Int32(0))) * 10 + kind([])
+kind(new mut Int32Array(0)) * 10 + kind([])
 //│ Wasm result:
 //│ = 31
