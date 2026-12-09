@@ -1505,9 +1505,10 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     // of an object or of a companion module can call a function that instantiates the class, which is not
     // defined at that point. The definition of the lifted class belongs inside the definition of the
     // parent, between the creation of the parent class and the execution of that body.
+    // See [test:lifted-subclass-in-parent-initializer].
     // FIXME: A parent that is a member of a module is defined by a statement of the module's body, where
     // `placer` does not look for it. A lifted class with such a parent is defined at the start of the
-    // program, before the module.
+    // program, before the module. See [test:lifted-subclass-of-module-member].
     val liftedClasses: Map[Symbol, ClsLikeDefn] = lifted.iterator.collect:
         case cls: ClsLikeDefn => cls.isym -> cls
       .toMap

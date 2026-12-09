@@ -66,6 +66,7 @@ open object LateObject with
 earlyObjectChild(2)
 //│ = [3, 103, 1]
 
+// [test:lifted-subclass-in-parent-initializer]
 // FIXME: The body of the object uses the lifted class, which the lifter defines after the object.
 :fixme
 :expect 2
@@ -132,6 +133,7 @@ fun localParent(x) =
 //│ = [[1, 1, 2], [10, 10, 11]]
 
 
+// [test:lifted-subclass-of-module-member]
 // FIXME: The lifter moves a class whose parent is a member of a module before that module.
 :fixme
 :expect 3
@@ -164,3 +166,19 @@ ClassOwner(1).child(2)
 //│ > let C20, ClassOwner1, tmp12;try { globalThis.Object.freeze(class C19 extends ‹MISSING_THIS›.Member {   static {     C20 = this   }   constructor(ClassOwner2, x1) {     super(ClassOwner2);     this.#ClassOwner = ClassOwner2;     this.#x = x1;   }   #ClassOwner;   #x;   get size() {     return Reflect.get(this.#ClassOwner.Member.prototype, "size", this) + this.#x /* as! Int */;   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["class", "C"]; }); ClassOwner1 = function ClassOwner(n) {   return globalThis.Object.freeze(new ClassOwner.class(n)); }; globalThis.Object.freeze(class ClassOwner {   static {     ClassOwner1.class = this   }   constructor(n) {     this.n = n;   }   get child$__checkNotMethod() { runtime.deboundMethod("child", "ClassOwner"); }   child(x1) {     runtime.checkArgs("child", 1, arguments.length);     let tmp13;     tmp13 = globalThis.Object.freeze(new C20(this, x1));     return tmp13.size   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["class", "ClassOwner", ["n"]]; }); tmp12 = runtime.checkCall(ClassOwner1(1)); block$res15 = runtime.checkCall(tmp12.child(2));; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
 //│ ═══[COMPILATION ERROR] [Uncaught SyntaxError] Invalid or unexpected token
 //│ ═══[RUNTIME ERROR] Expected: '3', got: 'undefined'
+
+// [test:lifted-subclass-in-parent-initializer]
+// FIXME: The companion calls makeChild before the lifted subclass has been defined.
+:fixme
+:expect true
+fun makeChild() = {
+  class Child extends CompanionBase
+  new Child
+}
+class CompanionBase
+module CompanionBase {
+  val first = makeChild()
+}
+CompanionBase.first is CompanionBase
+//│ ═══[RUNTIME ERROR] TypeError: Child1 is not a constructor
+//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'undefined'
