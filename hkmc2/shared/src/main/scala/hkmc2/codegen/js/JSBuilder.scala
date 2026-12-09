@@ -21,7 +21,8 @@ import scala.annotation.tailrec
 import scala.collection.mutable.LinkedHashMap
 
 
-class JSBuilder(using Config, TL, State, Ctx):
+/** Emits JavaScript for one lowered program. */
+class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
   import JSBuilder.*
   private given PostCondAnalysis = new PostCondAnalysis
   
@@ -110,9 +111,9 @@ class JSBuilder(using Config, TL, State, Ctx):
     privateAccessorSymbols.iterator.toList.sortBy(_._1.uid).foreach: (_, sym) =>
       scope.allocateOrGetName(sym)
 
-  private def collectClassUses(p: Program)(using State, Raise): Unit =
-    objectsWithClassUses.clear()
-    privateAccessorSymbols.clear()
+  // Scan before emission: an earlier class may need an accessor or a reusable constructor
+  // because of a reference later in the program.
+  locally:
     var inScopeClasses: Set[InnerSymbol] = Set.empty
     def withClass(cls: InnerSymbol)(body: => Unit): Unit =
       val oldClasses = inScopeClasses
@@ -185,7 +186,7 @@ class JSBuilder(using Config, TL, State, Ctx):
     * from the receiving program's direct import table. This pass follows that provenance after all
     * such transformations have run and adds the imports needed by the emitted JavaScript.
     */
-  private def externalImports(p: Program): Imports =
+  private def externalImports: Imports =
     
     // Top-level scoped symbols are defined by this program, even when their states carry module
     // metadata. In particular, its own default export must not be recovered as an import.
@@ -243,10 +244,10 @@ class JSBuilder(using Config, TL, State, Ctx):
   end externalImports
   
   
-  private def bindImports(p: Program)(using Raise, Scope): Imports =
+  private def bindImports()(using Raise, Scope): Imports =
     val defaults = p.imports.filter: (sym, path) =>
       scope.bindDefaultImport(sym, path)
-    val external = externalImports(p)
+    val external = externalImports
     val externalDefaults = external.defaults.filter: (sym, path) =>
       scope.bindDefaultImport(sym, path)
     val privates = external.privates.filter: (sym, _) =>
@@ -255,7 +256,7 @@ class JSBuilder(using Config, TL, State, Ctx):
       scope.allocateName(sym)
     Imports(defaults ::: externalDefaults, privates)
 
-  private def ownCompilationUnitSymbols(p: Program): Ls[BlockMemberSymbol] =
+  private def ownCompilationUnitSymbols: Ls[BlockMemberSymbol] =
     p.main match
     case Scoped(syms, body) =>
       val freeVars = body.freeVars
@@ -1011,7 +1012,7 @@ class JSBuilder(using Config, TL, State, Ctx):
     *     `foo1 = function foo() { return foo1(); }`
     *   but the result has the same semantics.
     *  */
-  def reserveNames(p: Program)(using Scope, Raise): Unit =
+  private def reserveNames()(using Scope, Raise): Unit =
     def go(blk: Block): Unit = tl.trace(dbg"avoidNames ${blk.showAsPlain.take(100)}..."):
       blk match
       case Define(defn, rest) =>
@@ -1034,22 +1035,21 @@ class JSBuilder(using Config, TL, State, Ctx):
   // * TODO: make JSBuilder never raise;
   // *    Currently, it may raise if the IR is invalid (symbol not defined).
   // *    Instead, run an IR well-formedness checking pass before the backend codegen.
-  def program(p: Program, exprt: Opt[BlockMemberSymbol], modulePath: io.Path)(using Raise, Scope): Document =
+  def program(exprt: Opt[BlockMemberSymbol], modulePath: io.Path)(using Raise, Scope): Document =
     scope.allocateName(State.definitionMetadataSymbol)
     scope.allocateName(State.prettyPrintSymbol)
     doc"""const ${scope.lookup_!(State.definitionMetadataSymbol, N)} = globalThis.Symbol.for("mlscript.definitionMetadata");"""
       :/: doc"""const ${scope.lookup_!(State.prettyPrintSymbol, N)} = globalThis.Symbol.for("mlscript.prettyPrint");"""
-      :/: programBodyImpl(p, exprt, modulePath.up, exportPrivates = true)
+      :/: programBodyImpl(exprt, modulePath.up, exportPrivates = true)
   
-  def programBody(p: Program, exprt: Opt[BlockMemberSymbol], wd: io.Path)(using Raise, Scope): Document =
-    programBodyImpl(p, exprt, wd, exportPrivates = false)
+  def programBody(exprt: Opt[BlockMemberSymbol], wd: io.Path)(using Raise, Scope): Document =
+    programBodyImpl(exprt, wd, exportPrivates = false)
 
-  private def programBodyImpl(p: Program, exprt: Opt[BlockMemberSymbol], wd: io.Path, exportPrivates: Bool)
+  private def programBodyImpl(exprt: Opt[BlockMemberSymbol], wd: io.Path, exportPrivates: Bool)
       (using Raise, Scope): Document =
-    collectClassUses(p)
     allocatePrivateAccessorNames()
-    reserveNames(p)
-    val imports = bindImports(p)
+    reserveNames()
+    val imports = bindImports()
     // Generate import statements.
     val imps = imports.defaults.map: (sym, path) =>
       val relPath = relativeImportPath(path, wd)
@@ -1058,7 +1058,7 @@ class JSBuilder(using Config, TL, State, Ctx):
       val relPath = relativeImportPath(path, wd)
       doc"""import { ${modulePrivateExportName(sym)} as ${scope.lookup_!(sym, N)} } from "${relPath}";"""
     val bodyDoc = nonNestedScoped(p.main)(block(_, endSemi = false)).stripBreaks
-    val privateExports = (if exportPrivates then ownCompilationUnitSymbols(p) else Nil).map: sym =>
+    val privateExports = (if exportPrivates then ownCompilationUnitSymbols else Nil).map: sym =>
       doc"""export { ${scope.lookup_!(sym, sym.toLoc)} as ${modulePrivateExportName(sym)} };"""
     withPrivateAccessorDecls((imps ::: privateImps).mkDocument(doc" # "))
     :/: bodyDoc
@@ -1069,11 +1069,10 @@ class JSBuilder(using Config, TL, State, Ctx):
         doc"\nexport default ${scope.lookup_!(sym, sym.toLoc)};\n"
       case N => doc""
   
-  def worksheet(p: Program)(using Raise, Scope): (Document, Document) =
-    collectClassUses(p)
+  def worksheet()(using Raise, Scope): (Document, Document) =
     allocatePrivateAccessorNames()
-    reserveNames(p)
-    val imports = bindImports(p)
+    reserveNames()
+    val imports = bindImports()
     val importedScopedSymbols: Set[ScopedSymbol] =
       p.imports.iterator.map(_._1).toSet
     val importBindings: Ls[ImportSymbol -> Str] =
