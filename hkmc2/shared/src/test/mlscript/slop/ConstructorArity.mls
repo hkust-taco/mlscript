@@ -94,6 +94,19 @@ fun aliased() = new Alias(1)
 //│ ╙──      	                 ^^^^^^^^^^^
 
 
+// A constructor retains its arity when returned by a function.
+:noCodeGen
+:e
+data class Point(x, y)
+id(Point)(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+2: 	id(Point)(1)
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── Constructor of class 'Point' expected 2 arguments, but got 1
+//│ ║  l.+1: 	data class Point(x, y)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^
+
+
 class Pair(val first)(val second) {
   fun values() = [first, second]
 }

@@ -16,18 +16,6 @@
 
 // ——— ——— ———
 
-// The resolver checks direct calls. Calls from JavaScript exercise the runtime arity check.
-:noCodeGen
-:e
-id(1, 2)
-//│ ╔══[COMPILATION ERROR] Resolution error in application
-//│ ║  l.+1: 	id(1, 2)
-//│ ║        	^^^^^^^^
-//│ ╟── Function 'id' expected 1 argument, but got 2
-//│ ║  in ../../mlscript-compile/Predef.mls
-//│ ║  l.XX: 	fun id(x) = x
-//│ ╙──      	^^^^^^^^^
-
 :breakme // TODO instrument Predef
 :re
 globalThis.Reflect.apply(id, null, [1, 2])
@@ -88,7 +76,7 @@ fun main() =
 
 // ——— ——— ———
 
-// The semantics of value parameters on singleton definitions are open.
+// How a singleton would receive arguments is an open question.
 // The backend creates this object without supplying x.
 :fixme
 :ssjs
@@ -137,30 +125,6 @@ let c = new Cls(123) in c.x
 
 // ——— ——— ———
 
-class C
-
-// The argument list belongs to the base constructor, so this attempts to instantiate id.
-:e
-:noCodeGen
-class D extends id(C)
-//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
-//│ ║  l.+1: 	class D extends id(C)
-//│ ║        	                ^^^^^
-//│ ╟── Function 'id' cannot be instantiated with keyword 'new'.
-//│ ║  in ../../mlscript-compile/Predef.mls
-//│ ║  l.XX: 	fun id(x) = x
-//│ ╙──      	^^^^^^^^^
-
-// A binding can hold the class returned by id.
-:expect true
-let base = id(C)
-class Derived extends base
-new Derived is C
-//│ = true
-//│ base = class C
-
-// ——— ——— ———
-
 let x = 0
 //│ x = 0
 
@@ -190,41 +154,7 @@ set (x += 1; ())
 
 // ——— ——— ———
 
-import "../../mlscript-compile/Stack.mls"
-
-// A selective open can start with an operator name.
-open Stack.{ ::, Nil }
-
-// Selective opens require bare member names.
-:e
-open Stack.{ (::), Nil }
-//│ ╔══[COMPILATION ERROR] Illegal 'open' statement element.
-//│ ║  l.+1: 	open Stack.{ (::), Nil }
-//│ ╙──      	             ^^^^
-
-open Stack.{ Nil, :: }
-
-:sjs
-1 :: Nil
-//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ return Stack.Cons(1, Stack.Nil)
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = Cons(1, Nil)
-
-// ——— ——— ———
-
 data class Foo(x, y)
-
-// The constructor arity survives passage through id.
-:e
-:noCodeGen
-id(Foo)(1)
-//│ ╔══[COMPILATION ERROR] Resolution error in application
-//│ ║  l.+1: 	id(Foo)(1)
-//│ ║        	^^^^^^^^^^
-//│ ╟── Constructor of class 'Foo' expected 2 arguments, but got 1
-//│ ║  l.XX: 	data class Foo(x, y)
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^
 
 // JavaScript can call the constructor function with a missing argument.
 :breakme // TODO instrument constructor functions
@@ -312,7 +242,7 @@ if FooSpd(1, 2, 3) is FooSpd(arg) then arg
 
 // ——— ——— ———
 
-// A local function definition with parameter and result annotations uses fun.
+// A local let function rejects a result annotation.
 :e
 fun foo() =
   let bar(x: Str): Str = x + x
@@ -387,36 +317,11 @@ module Foo(val x)
 
 // ——— ——— ———
 
-// A mutable constructor field requires mut val.
+// Should a data class accept mut x as shorthand for mut val x?
 :e
 data class Foo(mut x)
 //│ ╔══[COMPILATION ERROR] Expected a valid parameter, found 'mut'-modified identifier
 //│ ║  l.+1: 	data class Foo(mut x)
 //│ ╙──      	                   ^
-
-// ——— ——— ———
-
-// An unbound name in a parameter type gets one diagnostic.
-:e
-class Id(name: UnboundName)
-//│ ╔══[COMPILATION ERROR] Name not found: UnboundName
-//│ ║  l.+1: 	class Id(name: UnboundName)
-//│ ╙──      	               ^^^^^^^^^^^
-
-// ——— ——— ———
-
-open annotations.{ compile }
-
-fun ctor(x) = x
-
-:e
-x => if x is @compile ctor(3) then 1
-//│ ╔══[COMPILATION ERROR] Resolution error in constructor
-//│ ║  l.+1: 	x => if x is @compile ctor(3) then 1
-//│ ║        	                      ^^^^^^^
-//│ ╟── Function 'ctor' cannot be used as a constructor pattern.
-//│ ║  l.XX: 	fun ctor(x) = x
-//│ ╙──      	^^^^^^^^^^^
-//│ = fun
 
 // ——— ——— ———

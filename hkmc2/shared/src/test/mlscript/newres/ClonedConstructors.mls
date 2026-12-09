@@ -101,3 +101,13 @@ fun ambiguous(flag: Bool, value) = {
 //│ ╔══[COMPILATION ERROR] Constructor pattern is ambiguous.
 //│ ║  l.+3: 	  value is @compile head(3)
 //│ ╙──      	                    ^^^^^^^
+
+:e
+fun ordinary(x) = x
+fun invalid(value) = value is @compile ordinary(3)
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
+//│ ║  l.+2: 	fun invalid(value) = value is @compile ordinary(3)
+//│ ║        	                                       ^^^^^^^^^^^
+//│ ╟── Function 'ordinary' cannot be used as a constructor pattern.
+//│ ║  l.+1: 	fun ordinary(x) = x
+//│ ╙──      	^^^^^^^^^^^^^^^
