@@ -27,12 +27,15 @@ import scala.reflect.ClassTag
   *   The generated WAT for the module.
   * @param entryName
   *   The name of the module entry function.
+  * @param entryResult
+  *   The conversion that the host applies to the result of the entry function.
   * @param runtimeMemMinPages
   *   The minimum number of pages of the memory that the module imports from the runtime module.
   */
 final case class CompiledWasmModule(
     wat: Document,
     entryName: Str,
+    entryResult: HostConversion,
     runtimeMemMinPages: Int,
 )
 
@@ -52,6 +55,8 @@ final case class CompiledWasmModule(
   *   The instructions of the function body. The last one leaves the function's results or transfers control.
   * @param optionalParams
   *   Physical parameter indices that host wrappers must supply as null when omitted.
+  * @param hostResult
+  *   The conversion that the host applies to the results of the function.
   * @param wrapId
   *   A pair of optional strings for adding a prefix and suffix to the generated identifier of this function.
   */
@@ -63,6 +68,7 @@ class FuncInfo(
     val locals: Seq[SlotSymbol -> SymIdx],
     val body: Seq[Expr],
     val optionalParams: Set[Int],
+    val hostResult: HostConversion,
     val wrapId: Opt[Str] -> Opt[Str] = N -> N,
 )(using Ctx, Raise, State) extends ToWat:
 
@@ -100,6 +106,8 @@ end FuncInfo
   *   The initializer expression for the global.
   * @param sym
   *   The source [[ScopedSymbol]] which this global is generated from.
+  * @param hostValue
+  *   The conversion that the host applies to the value of the global.
   * @param wrapId
   *   A pair of optional strings for adding a prefix and suffix to the generated identifier of this global.
   */
@@ -107,6 +115,7 @@ class GlobalInfo(
     val globalType: GlobalType,
     val init: Expr,
     val sym: ScopedSymbol,
+    val hostValue: HostConversion,
     val wrapId: Opt[Str] -> Opt[Str] = N -> N,
 )(using Ctx, Raise) extends ToWat:
 
@@ -746,10 +755,10 @@ class Ctx(runtimeUnit: ModuleOrObjectSymbol)(using Elaborator.Ctx, State) extend
       types.valuesIterator.map(t => AbiType(TypeIdx(t.id), t.sym, t.wrapId, t.compType, t.objectTag)).toVector,
       orderedTypeGroups.map(_.map(TypeIdx(_)).toVector).toVector,
       funcs.valuesIterator.collect:
-        case f: FuncInfo => AbiFunction(f.sym, f.wrapId, f.exportName, f.typeUse.typeIdx, f.optionalParams)
+        case f: FuncInfo => AbiFunction(f.sym, f.wrapId, f.exportName, f.typeUse.typeIdx, f.optionalParams, f.hostResult)
       .toVector,
       globals.valuesIterator.collect:
-        case g: GlobalInfo => AbiGlobal(GlobalIdx(g.id), g.sym, g.wrapId, g.exportName, g.globalType)
+        case g: GlobalInfo => AbiGlobal(GlobalIdx(g.id), g.sym, g.wrapId, g.exportName, g.globalType, g.hostValue)
       .toVector,
       classes, namespaces, defaultExport,
     )

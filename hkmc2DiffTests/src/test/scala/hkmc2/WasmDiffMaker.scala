@@ -208,7 +208,8 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
       val blockIndex = worksheetInterfaces.size
       val entry = JSBuilder.makeStringLiteral(mainFnNme)
       val jsStr =
-        s"$wasmSuppNme.printWorksheetResult($wasmWorksheetNme, $modWatJsLit, $entry, $runtimeMemMinPages, $blockIndex);"
+        s"$wasmSuppNme.printWorksheetResult($wasmWorksheetNme, $modWatJsLit, $entry, ${compiled.module.entryResult.toJS}, " +
+          s"$runtimeMemMinPages, $blockIndex);"
       output("Wasm result:")
       mkQuery("", jsStr): out =>
         // Omit the last line which is always "undefined" or the unit.

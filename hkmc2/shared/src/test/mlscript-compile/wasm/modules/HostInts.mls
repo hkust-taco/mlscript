@@ -11,3 +11,4 @@ module HostInts with
   fun maxUInt64(): UInt64 = UInt64(18446744073709551615)
   fun bitsOfUInt32(x: UInt32) = x.bitPattern
   fun bitsOfUInt64(x: UInt64) = x.bitPattern
+  val maxUInt32Field: UInt32 = UInt32(4294967295)

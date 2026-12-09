@@ -51,16 +51,16 @@ HostInts.bitsOfUInt32(4294967295)
 HostInts.bitsOfUInt64(BigInt("18446744073709551615"))
 //│ = -1n
 
-// FIXME: The host receives the result of a function that returns a `UInt32` or a `UInt64` as the signed number of
-// the same bits, as the conversion of results does not depend on their types.
-:fixme
+// The host receives the result of a function that returns a `UInt32` or a `UInt64` as an unsigned number.
 :expect 4294967295
 HostInts.maxUInt32()
-//│ ═══[RUNTIME ERROR] Expected: '4294967295', got: '-1'
-//│ = -1
+//│ = 4294967295
 
-:fixme
 :expect 18446744073709551615n
 HostInts.maxUInt64()
-//│ ═══[RUNTIME ERROR] Expected: '18446744073709551615n', got: '-1n'
-//│ = -1n
+//│ = 18446744073709551615n
+
+// The host reads a field of type `UInt32` as an unsigned number.
+:expect 4294967295
+HostInts.maxUInt32Field
+//│ = 4294967295

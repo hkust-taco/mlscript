@@ -17,9 +17,40 @@ final case class AbiType(
     body: CompType,
     tag: Opt[Int],
 )
-/** Optional slot indices retain source omission semantics after parameter types are erased. */
-final case class AbiFunction(sym: ExternSymbol, wrap: Opt[Str] -> Opt[Str], name: Str, ty: TypeIdx, optionalParams: Set[Int])
-final case class AbiGlobal(index: GlobalIdx, sym: ScopedSymbol, wrap: Opt[Str] -> Opt[Str], name: Str, ty: GlobalType)
+/** The conversion that the host applies to a Wasm value that it receives, which depends on the type of the value.
+  *
+  * The JS API of Wasm reads an `i32` as a signed number and an `i64` as a signed `BigInt`. These are the values of the
+  * `Int32`s and `Int64`s that the Wasm values represent, but the Wasm value of a `UInt32` or a `UInt64` is its bit
+  * pattern, which the host reads as an unsigned number. The host converts the other values as `hostValue` in
+  * `RuntimeWasm.mls` does.
+  */
+enum HostConversion:
+  case Plain, Unsigned32, Unsigned64
+
+  /** The JS value that denotes this conversion in the descriptions that the host receives of exports and entries. */
+  def toJS: Str = this match
+    case Plain => "null"
+    case Unsigned32 => "\"uint32\""
+    case Unsigned64 => "\"uint64\""
+
+object HostConversion:
+  /** The conversion of the values of the erased type `tpe`, which is `Plain` when the type is not known. */
+  def of(tpe: Opt[ErasedValueType])(using Elaborator.Ctx, State): HostConversion = tpe.map(_.canonicalize) match
+    case S(ErasedType.Primitive(PrimitiveType.UInt32)) => Unsigned32
+    case S(ErasedType.Primitive(PrimitiveType.UInt64)) => Unsigned64
+    case _ => Plain
+
+/** Optional slot indices retain source omission semantics after parameter types are erased. The host converts the
+  * results of the function with `hostResult`. */
+final case class AbiFunction(
+    sym: ExternSymbol, wrap: Opt[Str] -> Opt[Str], name: Str, ty: TypeIdx, optionalParams: Set[Int],
+    hostResult: HostConversion,
+)
+/** An exported global, whose value the host converts with `hostValue`. */
+final case class AbiGlobal(
+    index: GlobalIdx, sym: ScopedSymbol, wrap: Opt[Str] -> Opt[Str], name: Str, ty: GlobalType,
+    hostValue: HostConversion,
+)
 /** A class or object exported with its layout, RTTI, initializer, and virtual table.
   * Only an object has a `singleton`: the global that holds its instance and that global's type. */
 final case class AbiClass(

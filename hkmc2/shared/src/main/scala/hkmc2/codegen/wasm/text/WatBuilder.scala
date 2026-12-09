@@ -88,11 +88,16 @@ extension (sym: WasmSlotSymbol)
     sym match
       case cls: BaseTypeSymbol => ctx.getType(cls).fold(RefType.anyref)(RefType(_, nullable = false))
       case _: InnerSymbol => RefType.anyref
-      case bms: BlockMemberSymbol =>
-        // A BMS's erased type lives in its associated TermSymbol
-        bms.tsym.flatMap(_.erasedType).flatMap(_.wasmType).getOrElse(RefType.anyref)
-      case s: LocalVarSymbol =>
-        s.erasedType.flatMap(_.wasmType).getOrElse(RefType.anyref)
+      case _: (BlockMemberSymbol | LocalVarSymbol) => storedErasedType.flatMap(_.wasmType).getOrElse(RefType.anyref)
+
+  /** The erased type of the values that a local slot for `sym` stores, if it is known. Classes and objects are stored
+    * as references (see [[localType]]).
+    */
+  private[text] def storedErasedType: Opt[ErasedValueType] = sym match
+    // A BMS's erased type lives in its associated TermSymbol
+    case bms: BlockMemberSymbol => bms.tsym.flatMap(_.erasedType)
+    case s: LocalVarSymbol => s.erasedType
+    case _ => N
 
 extension (sym: WasmSlotSymbol)
   /** The Wasm value type a parameter slot for `sym` should be declared with. */
@@ -480,6 +485,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       globalType = GlobalType(globalTy, mutable = true),
       init = ref.`null`(typeref),
       sym = globalSym,
+      hostValue = HostConversion.Plain,
     )
     ctx.addGlobal(globalInfo)
 
@@ -772,6 +778,10 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   private def declaredResultType(sym: TermSymbol)(using Raise): ValType =
     sym.declaredResultType.flatMap(_.wasmType).getOrElse(RefType.anyref)
 
+  /** The conversion that the host applies to the results of the function or method `sym`. */
+  private def hostResult(sym: TermSymbol): HostConversion =
+    ctx.elabCtx.givenIn(HostConversion.of(sym.declaredResultType))
+
   /** Bottom has no physical result type of its own; an override can use any inherited result slot. */
   private def hasBottomResult(sym: TermSymbol): Bool =
     ctx.elabCtx.givenIn(sym.declaredResultType.exists(_.canonicalize == ErasedType.Nothing))
@@ -830,9 +840,10 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       sym: ExternSymbol,
       thisType: Opt[ValType],
       optionalParams: Set[Int],
+      hostResult: HostConversion,
   )(using Raise): Unit =
     val funcTy = declareClassFuncType(className, suffix, params, results, thisType)
-    predeclareClassFuncWithType(className, params, results, sym, funcTy, optionalParams)
+    predeclareClassFuncWithType(className, params, results, sym, funcTy, optionalParams, hostResult)
 
   /** Registers a class-associated function's signature and placeholder body before generating its implementation.
     * `params` supplies symbols and names in the order of `funcTy`'s physical slots; slot types come from `funcTy`, and
@@ -846,6 +857,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       sym: ExternSymbol,
       funcTy: TypeIdx,
       optionalParams: Set[Int],
+      hostResult: HostConversion,
   )(using Raise): Unit =
     val signature = ctx.getTypeInfo_!(funcTy).asFunctionType_!.sigType
     assert(params.size == signature.params.size, "Class function parameters must match its signature")
@@ -862,6 +874,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       locals = Seq.empty,
       body = Vector(unreachable),
       optionalParams = optionalParams,
+      hostResult = hostResult,
     ))
   end predeclareClassFuncWithType
 
@@ -893,6 +906,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       initFuncSym(sym),
       thisType = S(RefType(typeIdx, nullable = false)),
       optionalParams = optionalParamIndices(pl.params, 1),
+      hostResult = HostConversion.Plain,
     )
 
   /** Declares a constructor under the class definition's identity. Its overloaded block member may also bind an
@@ -909,6 +923,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       sym,
       thisType = N,
       optionalParams = optionalParamIndices(pl.params, 0),
+      hostResult = HostConversion.Plain,
     )
   end predeclareClassConstructor
 
@@ -978,6 +993,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       // Use `unreachable` as the placeholder body so that the module always remains well-formed.
       body = Seq(unreachable),
       optionalParams = optionalParamIndices(ps.params, 0),
+      hostResult = hostResult(dSym),
     ))
   end predeclareTopLevelFun
 
@@ -1029,7 +1045,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       case ty => ty
     val init = valType.zeroValue.getOrElse:
       lastWords(s"unsupported global type `${valType.toWat.mkString()}` for `${sym.nme}`")
-    ctx.addGlobal(GlobalInfo(GlobalType(valType, mutable = true), init, sym))
+    val hostValue = ctx.elabCtx.givenIn(HostConversion.of(sym.storedErasedType))
+    ctx.addGlobal(GlobalInfo(GlobalType(valType, mutable = true), init, sym, hostValue))
   end registerGlobal
 
   /** Predeclares the per-class `typeinfo` struct type for one supported top-level class. */
@@ -1087,6 +1104,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       globalType = GlobalType(RefType(typeInfoTypeIdx, nullable = false), mutable = false),
       init = struct.`new`(typeInfoTypeIdx, initFields),
       sym = binding,
+      hostValue = HostConversion.Plain,
       wrapId = N -> S("typeinfo"),
     )
     val globalIdx = ctx.addGlobal(globalInfo)
@@ -1112,6 +1130,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
           methodDefn.dSym,
           virtualMethodFuncType(slotInfo.owner, slotInfo.paramTypes, slotInfo.resultType),
           optionalParamIndices(methodDefn.params.flatMap(_.params), 1),
+          hostResult(methodDefn.dSym),
         )
       case N =>
         predeclareClassFunc(
@@ -1122,6 +1141,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
           methodDefn.dSym,
           thisType = S(RefType(ctx.getType_!(classSym(ownerCls)), nullable = false)),
           optionalParams = optionalParamIndices(methodDefn.params.flatMap(_.params), 1),
+          hostResult = hostResult(methodDefn.dSym),
         )
     end match
   end predeclareMethod
@@ -1253,6 +1273,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       locals = frame.locals,
       body = body,
       optionalParams = declared.optionalParams,
+      hostResult = declared.hostResult,
     )
     softAssert(compiled.id == declared.id, s"Function ID changed while defining `${sym.nme}`")
     ctx.addFunc(compiled)
@@ -1323,6 +1344,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
             sym = BlockMemberSymbol(name, Nil, nameIsMeaningful = false),
             wrapId = declared.wrapId, typeUse = declared.typeUse, params = frame.resolvedParams,
             resultTypes = declared.resultTypes, locals = frame.locals, body = body, optionalParams = Set.empty,
+            hostResult = declared.hostResult,
           ))
           instance => call(idx, Vector(instance), declared.resultTypes)
         val runParent = phase("initParent")(parent)
@@ -2432,7 +2454,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                 loc = fd.sym.toLoc,
               )
               ctx.addFunc(FuncInfo(fd.sym, declared.typeUse, fc.resolvedParams, declared.resultTypes, fc.locals,
-                wat, declared.optionalParams))
+                wat, declared.optionalParams, declared.hostResult))
             returningTerm(body.ctor) ++ returningTerm(rst)
           case defn: (FunDefn | ClsLikeDefn) =>
             val res: Opt[Expr] = boundary:
@@ -2483,6 +2505,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                     locals = fnCtx.locals,
                     body = bodyWat,
                     optionalParams = predeclared.optionalParams,
+                    hostResult = predeclared.hostResult,
                   )
                   softAssert(
                     funcInfo.id == predeclared.id,
@@ -2835,7 +2858,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         ),
       )
 
-  private def compiledModule(entryName: Str, exprt: Opt[BlockMemberSymbol])(using Raise): CompiledWasmFile =
+  private def compiledModule(entryName: Str, entryResult: HostConversion, exprt: Opt[BlockMemberSymbol])
+      (using Raise): CompiledWasmFile =
     def runtimeMemMinPages: Int =
       ctx.getMemoryImport(
         ExternIntrinsics.RuntimeModule,
@@ -2844,7 +2868,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
     val interface = ctx.fileInterface(fileClasses,
       namespaces.valuesIterator.filter(ns => localNamespaces(ns.module)).toVector, exprt)
-    CompiledWasmFile(CompiledWasmModule(ctx.toWat, entryName, runtimeMemMinPages), interface)
+    CompiledWasmFile(CompiledWasmModule(ctx.toWat, entryName, entryResult, runtimeMemMinPages), interface)
 
   /** The common headers used by source-class layouts and the runtime's intrinsic Unit layout. */
   private def initializeObjectTypes()(using Raise): Unit =
@@ -2871,7 +2895,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     ()
 
   /** File and runtime entries share a zero-argument, single-result calling convention. */
-  private def entryFunction(body: Vector[Expr], frame: FunctionCtx, resultType: ValType)(using Raise): FuncInfo =
+  private def entryFunction(body: Vector[Expr], frame: FunctionCtx, resultType: ValType, hostResult: HostConversion)
+      (using Raise): FuncInfo =
     val sym = BlockMemberSymbol("entry", Nil)
     val results = Vector(Result(resultType))
     val ty = ctx.addType(TypeInfo(
@@ -2887,6 +2912,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       locals = frame.locals,
       body = body,
       optionalParams = Set.empty,
+      hostResult = hostResult,
     )
 
   private def program(
@@ -2926,7 +2952,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         given Raise = diag =>
           outerRaise(diag)
           diag match
-            case _: ErrorReport => break(compiledModule("entry", exprt))
+            case _: ErrorReport => break(compiledModule("entry", HostConversion.Plain, exprt))
             case _ => ()
         val (classes, funs) = collectTopLevelDefns(p.main)
         val sortedClasses = sortTopLevelClasses(classes)
@@ -2971,7 +2997,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
             ))
           // A block with no returns places no constraint on the entry function's single-result signature.
           case _ => entryBody
-      val entryFnInfo = entryFunction(entryFnExpr, entryFnCtx, entryResultType)
+      val entryFnInfo = entryFunction(entryFnExpr, entryFnCtx, entryResultType,
+        ctx.elabCtx.givenIn(HostConversion.of(entryType)))
 
       if stringLits.nonEmpty then
         stringLits.foreach: (s, lit) =>
@@ -2989,7 +3016,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
       ctx.addFunc(entryFnInfo)
 
-      compiledModule(entryFnInfo.exportName, exprt)
+      compiledModule(entryFnInfo.exportName, entryFnInfo.hostResult, exprt)
   end program
 
   def blockPreamble(ss: Iterable[ScopedSymbol])(using FunctionCtx, Raise): Unit =

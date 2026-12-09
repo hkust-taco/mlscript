@@ -184,18 +184,19 @@ export default loaded.defaultExport;
       abi.functions.find(_.sym == sym).orElse(constructor(sym))
     def callable(f: AbiFunction, ctor: Opt[AbiFunction]): Str =
       val optional = f.optionalParams.toVector.sorted.mkString("[", ", ", "]")
-      s"""{ kind: "function", name: ${makeStringLiteral(f.name)}, optionalParams: $optional, constructor: ${ctor.fold("null")(callable(_, N))} }"""
-    def global(name: Str): Str = s"""{ kind: "global", name: ${makeStringLiteral(name)} }"""
+      s"""{ kind: "function", name: ${makeStringLiteral(f.name)}, optionalParams: $optional, result: ${f.hostResult.toJS}, constructor: ${ctor.fold("null")(callable(_, N))} }"""
+    def global(g: AbiGlobal): Str =
+      s"""{ kind: "global", name: ${makeStringLiteral(g.name)}, result: ${g.hostValue.toJS} }"""
     def value(sym: ValueSymbol): Str =
       // The default export is a binding; exported classes are identified by their definitions.
       val singleton = abi.classes.find(_.sym.bms.contains(sym)).flatMap(_.singleton).flatMap { case (idx, _) =>
-        abi.globals.find(_.index == idx).map(g => global(g.name))
+        abi.globals.find(_.index == idx).map(global)
       }
       singleton.getOrElse:
         function(sym) match
           case S(f) => callable(f, constructor(sym).filter(_.sym != f.sym))
           case N =>
-            abi.globals.find(_.sym == sym).map(g => global(g.name))
+            abi.globals.find(_.sym == sym).map(global)
               .getOrElse(lastWords(s"Missing WASM default export binding for $sym"))
     abi.defaultExport.fold("""{ kind: "undefined" }"""): sym =>
       abi.namespaces.find(_.sym == sym) match

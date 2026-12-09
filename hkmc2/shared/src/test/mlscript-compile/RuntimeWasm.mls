@@ -109,11 +109,23 @@ fun hostValue(runtime: dyn, value: dyn): dyn =
     then Number(result)
     else result
 
+// The JS API of Wasm reads the `i32` of a `UInt32` and the `i64` of a `UInt64`, which are their bit patterns, as
+// signed numbers. This function converts a value that the host receives from Wasm with the conversion `conversion`
+// that the compiler records for its source (see `HostConversion` in `FileModule.scala`): to an unsigned number for
+// `"uint32"` and `"uint64"`, and with `hostValue` otherwise.
+fun hostResult(runtime: dyn, value: dyn, conversion: dyn): dyn =
+  if conversion === "uint32" then
+    if value < 0 then value + 4294967296 else value
+  else if conversion === "uint64" then
+    if value < BigInt(0) then value + BigInt("18446744073709551616") else value
+  else hostValue(runtime, value)
+
 // Calls the Wasm function `fn` of a module that imports the runtime module, whose exports are `runtime`, converting
-// its result or the payload of the exception it throws with `hostValue`.
+// its result with `hostResult` and the conversion `conversion`, and the payload of the exception it throws with
+// `hostValue`.
 // The native bridge boxes call results to preserve JavaScript undefined. Ordinary
 // foreign calls in MLscript convert undefined to Unit, including exception payloads.
-fun invoke(native: dyn, runtime: dyn, fn: dyn, args: Array[dyn]): dyn =
+fun invoke(native: dyn, runtime: dyn, fn: dyn, args: Array[dyn], conversion: dyn): dyn =
   let tag = runtime.mlx_exn
   let result = Runtime.try_catch of
     () => native.apply(fn, unsafe.undefined, args)
@@ -123,7 +135,7 @@ fun invoke(native: dyn, runtime: dyn, fn: dyn, args: Array[dyn]): dyn =
         let payload = native.apply(error.("getArg"), error, [tag, 0])
         throw hostValue(runtime, payload.value)
       else throw error
-  hostValue(runtime, result.value)
+  hostResult(runtime, result.value, conversion)
 
 fun loadRuntime(url: Str, entry: Str, native: dyn): Promise[dyn] =
   if runtimes.has(url) then
@@ -133,7 +145,7 @@ fun loadRuntime(url: Str, entry: Str, native: dyn): Promise[dyn] =
   else
     let promise = instantiate(url, {}, 0).then of (instance: dyn) =>
       let exports = instance.exports
-      invoke(native, exports, exports.(entry), [])
+      invoke(native, exports, exports.(entry), [], null)
       exports
     runtimes.set(url, new RuntimeLoad(entry, promise))
     promise
@@ -159,7 +171,7 @@ private fun callable(exports: dyn, runtime: dyn, descriptor: dyn, native: dyn): 
       // arguments receive the Wasm null representation.
       if args.length <= index do set padded.[index] = null
       set i += 1
-    invoke(native, runtime, exports.(descriptor.name), padded)
+    invoke(native, runtime, exports.(descriptor.name), padded, descriptor.result)
 
 fun facade(exports: dyn, runtime: dyn, descriptor: dyn, native: dyn): dyn =
   if descriptor.kind === "function" then
@@ -167,7 +179,7 @@ fun facade(exports: dyn, runtime: dyn, descriptor: dyn, native: dyn): dyn =
     if descriptor.constructor !== null do
       set fn.("class") = callable(exports, runtime, descriptor.constructor, native)
     fn
-  else if descriptor.kind === "global" then hostValue(runtime, exports.(descriptor.name).value)
+  else if descriptor.kind === "global" then hostResult(runtime, exports.(descriptor.name).value, descriptor.result)
   else
     assert descriptor.kind === "namespace"
     let result = {}
@@ -187,7 +199,7 @@ fun loadModule(base: Str, metadata: dyn, native: dyn): dyn =
   let imports = handlers.await(loadImports(base, metadata.dependencies, {runtime: runtime}, native))
   let instance = handlers.await(instantiate(relativeUrl(metadata.wat, base), imports, metadata.pages))
   let exports = instance.exports
-  invoke(native, runtime, exports.(metadata.entry), [])
+  invoke(native, runtime, exports.(metadata.entry), [], null)
   // Keep an absent export in a field: returning the undefined literal directly
   // from an MLscript function would apply its Unit return convention.
   let defaultExport = if metadata.export.kind === "undefined"
@@ -203,9 +215,11 @@ class Worksheet(val runtime: dyn, val native: dyn) with
     handlers.await(loadImports("file:///", paths, imports, native))
     ()
 
-  fun run(wat: Str, entry: Str, pages: Int, index: Int): dyn =
+  // Runs the entry `entry` of the module `wat`, converting its result with the conversion `conversion` (see
+  // `hostResult`).
+  fun run(wat: Str, entry: Str, conversion: dyn, pages: Int, index: Int): dyn =
     let instance = compileWat(wat, instanceImports(imports, pages), "worksheet")
-    let result = invoke(native, runtime, instance.exports.(entry), [])
+    let result = invoke(native, runtime, instance.exports.(entry), [], conversion)
     // Publish only after entry execution succeeds; later blocks must never import
     // storage from an initializer that failed halfway through.
     set imports.("repl" + index) = instance.exports
