@@ -41,3 +41,26 @@ HostInts.isInt(1073741824)
 :expect 0
 HostInts.isInt(0.5)
 //│ = 0
+
+// A `UInt32` or a `UInt64` argument reaches Wasm with the bits of its value.
+:expect 4294967295
+HostInts.valueOfUInt32(4294967295)
+//│ = 4294967295
+
+:expect 18446744073709551615n
+HostInts.valueOfUInt64(BigInt("18446744073709551615"))
+//│ = 18446744073709551615n
+
+// FIXME: The host receives the result of a function that returns a `UInt32` or a `UInt64` as the signed number of
+// the same bits, as the conversion of results does not depend on their types.
+:fixme
+:expect 4294967295
+HostInts.maxUInt32()
+//│ ═══[RUNTIME ERROR] Expected: '4294967295', got: '-1'
+//│ = -1
+
+:fixme
+:expect 18446744073709551615n
+HostInts.maxUInt64()
+//│ ═══[RUNTIME ERROR] Expected: '18446744073709551615n', got: '-1n'
+//│ = -1n

@@ -7,3 +7,7 @@ module HostInts with
   fun succ(x: Int) = x + 1
   fun power(n: Int) = if n === 0 then 1 else 2 * power(n - 1)
   fun isInt(x) = if x is Int then 1 else 0
+  fun maxUInt32(): UInt32 = UInt32(4294967295)
+  fun maxUInt64(): UInt64 = UInt64(18446744073709551615)
+  fun valueOfUInt32(x: UInt32) = x.value
+  fun valueOfUInt64(x: UInt64) = x.value
