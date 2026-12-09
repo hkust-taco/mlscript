@@ -198,6 +198,12 @@ open object Recursive extends Reentrant with
 //│ = [1, 2, true, false]
 //│ entries = 2
 
+// With no flag, the recursive call fills the slot before the outer constructor returns from super().
+:re
+set entries = 0
+object Reentered extends Reentrant
+//│ ═══[RUNTIME ERROR] Error: Object 'Reentered' has already been initialized.
+
 open object First with
   open fun rank: Int = 1
 open object Second extends First with
@@ -445,3 +451,22 @@ set lifted.n = 10
 [Lifted.adder(1)(1), lifted.adder(1)(1), Lifted.thunk(), lifted.thunk()]
 //│ = [3, 12, 1, 10]
 //│ lifted = Lifted
+
+// Each owner has its own singleton slots. JavaScript's inherited valueOf does not occupy one.
+:silent
+class SlotOwner {
+  object valueOf
+  private object Hidden
+  fun hidden = Hidden
+}
+let firstOwner = new SlotOwner
+let secondOwner = new SlotOwner
+let hidden = firstOwner.hidden
+
+:re
+new! hidden!constructor()
+//│ ═══[RUNTIME ERROR] Error: Object 'Hidden' has already been initialized.
+
+:expect [true, false, false]
+[hidden === firstOwner.hidden, hidden === secondOwner.hidden, firstOwner.valueOf === secondOwner.valueOf]
+//│ = [true, false, false]

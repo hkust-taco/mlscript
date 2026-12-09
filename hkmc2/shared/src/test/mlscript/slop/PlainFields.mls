@@ -134,6 +134,7 @@ object PlainObject with
 //│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
+//│     if (PlainObject1 !== void 0) throw globalThis.Error("Object 'PlainObject' has already been initialized.");
 //│     PlainObject1 = this;
 //│     Object.defineProperty(this, "class", {
 //│       value: PlainObject

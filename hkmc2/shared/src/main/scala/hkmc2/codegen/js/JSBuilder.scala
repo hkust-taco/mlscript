@@ -737,10 +737,8 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
             
             val isSingleton = clsDef.isSingleton
             // The constructor of an object runs again for the instances of its subclasses and for those
-            // that `new` creates from its class. A sealed object has such instances only if its program
-            // reads its class: its subclasses are in that program, and `new` requires an open object.
-            // FIXME: `new!` checks nothing. Given the class of a sealed object that another program read,
-            // it runs the constructor without the guard, which binds the object's name to the new instance.
+            // that `new` creates from its class. Checked construction of a sealed object can only
+            // come from a local subclass, whose parent reference reads the object's class.
             val reusable = (kind is syntax.Obj) &&
               (objectsWithClassUses.contains(isym) || Inheritance.hasModifier(clsDef.annotations, syntax.Keyword.`open`))
             val className = scope.lookup_!(isym, isym.toLoc)
@@ -778,7 +776,18 @@ class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
                   val singleton = scope.allocateName(TempSymbol(N, initErasedType = N, "singleton"))
                   val enter = doc" # const $singleton = $className.#$pending; # if ($singleton) $className.#$pending = false;"
                   (doc" # static #$pending = true;", doc"$enter$beforeFields # if ($singleton) ${braced(bind)}$fields")
-                else (doc"", doc"$beforeFields$bind$fields")
+                else
+                  val check = if (kind is syntax.Obj) && config.sanityChecks.isDefined then
+                    // A separately compiled `new!` can call this constructor again. Check at the write,
+                    // after any user code in super(), so we cannot overwrite a published singleton.
+                    val occupied = ownr match
+                      // A public slot can shadow a property on the enclosing receiver's prototype.
+                      case S(owner) if MemberStorage.privateOwner(isym).isEmpty =>
+                        doc"globalThis.Object.hasOwn(${result(owner.asThis)}, ${sym.nme.escaped})"
+                      case _ => doc"$binding !== void 0"
+                    doc" # if ($occupied) ${mkErr(msg"Object '${sym.nme}' has already been initialized.")};"
+                  else doc""
+                  (doc"", doc"$beforeFields$check$bind$fields")
               val constructor =
                 if ctorCode.isEmpty then doc""
                 else doc" # constructor(${ctorParams.mkDocument(", ")}) " :: braced(ctorCode)

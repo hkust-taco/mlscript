@@ -387,6 +387,7 @@ object Overloaded3
 //│ ╟── with object of the same name
 //│ ║  l.+2: 	object Overloaded3
 //│ ╙──      	^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] Error: Object 'Overloaded3' has already been initialized.
 
 :e
 pattern Overloaded4 = 0

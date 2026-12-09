@@ -1,4 +1,5 @@
 #lang(0.3.x, strictResolution: true)
+#config(sanityChecks: true)
 
 module SealedClasses with
   class Closed { fun value() = 1 }

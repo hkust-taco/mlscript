@@ -92,6 +92,7 @@ object Cls(val x) with
 //│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor(x1) {
+//│     if (Cls1 !== void 0) throw globalThis.Error("Object 'Cls' has already been initialized.");
 //│     Cls1 = this;
 //│     Object.defineProperty(this, "class", {
 //│       value: Cls

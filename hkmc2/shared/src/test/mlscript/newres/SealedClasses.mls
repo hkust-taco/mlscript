@@ -32,18 +32,19 @@ object Custom extends SealedClasses.Default with
 [SealedClasses.Default.value(), new SealedClasses.Default().value(), Custom.value()]
 //│ = [5, 5, 6]
 
-// Using the imported class for unchecked construction must leave the defining unit's singleton intact.
-:fixme
-:expect true
+// The defining unit enables sanity checks. An unchecked second construction cannot replace its singleton.
 let original = SealedClasses.LocalOnly
 let foreignClass = SealedClasses.LocalOnly.class
-let copy = new! foreignClass
-original === SealedClasses.LocalOnly
-//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
-//│ = false
-//│ copy = LocalOnly
 //│ foreignClass = object LocalOnly
 //│ original = LocalOnly
+
+:re
+new! foreignClass
+//│ ═══[RUNTIME ERROR] Error: Object 'LocalOnly' has already been initialized.
+
+:expect true
+original === SealedClasses.LocalOnly
+//│ = true
 
 :e
 class InvalidObject extends SealedClasses.LocalOnly
