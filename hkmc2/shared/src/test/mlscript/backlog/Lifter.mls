@@ -127,20 +127,33 @@ foo(2)
 //│ ╙──      	         ^^^
 //│ = [true, true, 2]
 
-// An object cannot serve as the base class of a local subclass.
-:noCodeGen
-:e
-fun invalidBase() = {
-  object Foo
+// Inherited getters refer to the subclass instance via this and the singleton via Foo.
+:w
+:e // TODO: Local object extension (PR #654).
+fun inheritedSelf() = {
+  object Foo {
+    fun self1 = this
+    fun self2 = Foo
+  }
   class Bar extends Foo
-  new Bar
+  let child = new Bar
+  [child.self1 === child, child.self2 === Foo, child !== Foo]
 }
 //│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
-//│ ║  l.+3: 	  class Bar extends Foo
+//│ ║  l.+6: 	  class Bar extends Foo
 //│ ║        	                    ^^^
 //│ ╟── Object 'Foo' cannot be instantiated with keyword 'new'.
-//│ ║  l.+2: 	  object Foo
+//│ ║  l.+2: 	  object Foo {
 //│ ╙──      	  ^^^^^^^^^^
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  object Foo {
+//│ ╙──      	         ^^^
+
+:fixme // Requires the local object extension above.
+:expect [true, true, true]
+inheritedSelf()
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '[true, true, true]', got: 'undefined'
 
 // `h` is lifted out, but then cannot access the BlockMemberSymbol M.
 :fixme
