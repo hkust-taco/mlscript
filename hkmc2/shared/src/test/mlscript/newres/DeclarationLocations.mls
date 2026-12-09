@@ -176,7 +176,7 @@ new Constructed(1)
 //│ ╟── The constructor is declared here.
 //│ ║  l.+2: 	  constructor(x, y)
 //│ ╙──      	  ^^^^^^^^^^^^^^^^^
-//│ = Constructed
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Type alias and pattern headers exclude their right-hand sides.
 :e
@@ -228,7 +228,7 @@ new Mixed(1)(2)
 //│ ╟── The constructor is declared here.
 //│ ║  l.+3: 	  constructor(x, y)
 //│ ╙──      	  ^^^^^^^^^^^^^^^^^
-//│ = Mixed(_)
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // The classes of ADT constructors are located at their own declarations,
 // rather than spanning the enclosing class whose modifiers they reuse.

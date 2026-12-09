@@ -876,8 +876,10 @@ class Child extends Base with
   pattern Small = 2             // error: cannot override non-open member 'Small'
 ```
 
-The `open` modifier on an object marks its class for future extension. A subclass of the
-enclosing class cannot replace the object itself. The compiler rejects `open` on patterns.
+An object can be extended within its compilation unit. The `open` modifier also permits
+external subclasses and direct construction with `new`. A subclass of the enclosing class
+cannot replace the object itself.
+The compiler rejects `open` on patterns.
 
 ### Covariant/Contravariant Type Parameters
 
@@ -917,8 +919,9 @@ value, and the assignment would fail at run time on a frozen object. `@unsafe se
 assignment under the same caveats, for example to replace a method of a JavaScript prototype.
 
 ```mlscript
-class Counter with
+class Counter {
   fun next = 1
+}
 let counter = new mut Counter
 set counter.next = 2            // error: cannot assign to method 'next'
 @unsafe set Array.prototype.toString = () => "array"
@@ -933,9 +936,40 @@ set counter.next = 2            // error: cannot assign to method 'next'
 ```mlscript
 object Foo
 object Foo extends Bar
-object Foo with
+object Foo {
   val x = 42
   fun greet() = "Hello!"
+}
+class Bar(val x: Int) extends Foo // allowed
+```
+
+An object declaration defines a class and a singleton instance of it.
+The object's class can still be extended further within the same compilation unit.
+Only an `open object` allows external subclasses and direct construction with `new Foo`.
+
+The pattern `x is Foo` matches all instances of `Foo`, including instances of subclasses.
+
+The object definition binds its name to the singleton after the parent initializer returns
+and before the object's own field initializers run.
+
+On JavaScript, `new!` bypasses the restriction on constructing a sealed object.
+With sanity checks enabled in that unit, using `new!` throws an error at runtime.
+
+WebAssembly supports direct construction, including `new C` for a class without
+parameters, `new (D.class)(arg)` for a parameterized class, and `new (Default.class)`
+for an open object. Using any of these classes as a runtime value, such as storing
+`C`, `D.class`, or `Default.class` in a variable, produces a compilation error.
+
+```mlscript
+open object Default {
+  open fun size: Int = 1
+}
+class Larger extends Default {
+  override fun size = super.size + 1
+}
+new Default === Default     // false
+new Larger().size           // 2
+Default.size                // 1
 ```
 
 ### Module

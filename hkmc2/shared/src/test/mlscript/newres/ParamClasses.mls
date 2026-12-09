@@ -28,8 +28,7 @@ let tmp = f.a
 //│ tmp = class Predef {
 //│   Symbols: Symbols {
 //│     prettyPrint: Symbol("mlscript.prettyPrint"),
-//│     definitionMetadata: Symbol("mlscript.definitionMetadata"),
-//│     class: object Symbols
+//│     definitionMetadata: Symbol("mlscript.definitionMetadata")
 //│   },
 //│   Sub: class Sub,
 //│   Eq: class Eq,
@@ -246,7 +245,8 @@ let f = new Foo()
 //│ ╟── Constructor of class 'Foo' expected 1 argument, but got 0
 //│ ║  l.XX: 	class Foo(val a) {
 //│ ╙──      	^^^^^^^^^^^^^^^^
-//│ f = Foo(undefined)
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ f = undefined
 
 
 :e

@@ -89,15 +89,15 @@ object Cls(val x) with
 //│ let Cls1;
 //│ globalThis.Object.freeze(class Cls {
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor(x1) {
+//│     if (Cls1 !== void 0) throw globalThis.Error("Object 'Cls' has already been initialized.");
 //│     Cls1 = this;
-//│     this.x = x1;
 //│     Object.defineProperty(this, "class", {
 //│       value: Cls
 //│     });
-//│     globalThis.Object.freeze(this);
+//│     this.x = x1;
 //│   }
 //│   get huh() {
 //│     return this.x;

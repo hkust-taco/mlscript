@@ -57,14 +57,19 @@ trait NewSelImpl extends NewResolvableImpl:
   // target without an ordinary member. Its receiver remains the class reference.
   def isClassValue(using Erasure): Bool =
     !isErroneous && self.cls.isEmpty && self.id.name == "class" && resolvedMembers.isEmpty &&
-      !hasDynamicTarget && resolvedTargets.exists(_.isInstanceOf[ClassSymbol])
+      !hasDynamicTarget && resolvedTargets.exists(isClassTarget)
+  // The class target of an object is the object's own symbol.
+  private def isClassTarget(sym: DefinitionSymbol[?]): Bool = sym match
+    case _: ClassSymbol => true
+    case obj: ModuleOrObjectSymbol => obj.tree.k is syntax.Obj
+    case _ => false
   def hasAmbiguousClass(using Erasure): Bool = hasAmbiguousClassImpl
   // Also used by the guarded symbol lookup for completed imports.
   private[semantics] def hasAmbiguousClassImpl: Bool = projectionClassesImpl.sizeCompare(1) > 0
-  def projectionClasses(using Erasure): Ls[ClassSymbol] = projectionClassesImpl
-  private def projectionClassesImpl: Ls[ClassSymbol] =
+  def projectionClasses(using Erasure): Ls[BaseTypeSymbol] = projectionClassesImpl
+  private def projectionClassesImpl: Ls[BaseTypeSymbol] =
     self.cls.toList.flatMap: qualifier =>
-      qualifier.resolvedTargets.collect { case cls: ClassSymbol => cls }.distinct
+      qualifier.resolvedTargets.collect { case cls: BaseTypeSymbol if isClassTarget(cls) => cls }.distinct
 
 trait UnresolvedRefImpl extends NewResolvableImpl:
   self: Term.UnresolvedRef =>
