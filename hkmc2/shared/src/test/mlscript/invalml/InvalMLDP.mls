@@ -5,7 +5,7 @@
 :invalml
 
 
-declare class Array[T]
+import "../../mlscript-compile/StrOps.mls"
 
 fun mkArray: [T] -> () -> Array[T]
 fun mkArray() = @untyped globalThis.Array()
@@ -14,10 +14,10 @@ fun mkArrayWith: [T] -> (T, Int) -> Array[T]
 fun mkArrayWith(iv, size) = @untyped globalThis.Array(size).fill(iv)
 
 fun at: [T] -> (Array[T], Int) -> T
-fun at(xs, i) = @untyped (xs as dyn).at(i)
+fun at(xs, i) = @untyped xs.at(i)
 
 fun splice: [T] -> (Array[T], Int, T) -> ()
-fun splice(xs, i, v) = @untyped (xs as dyn).splice(i, 1, v); ()
+fun splice(xs, i, v) = @untyped xs.splice(i, 1, v); ()
 
 class Option[A] with
   constructor
@@ -44,7 +44,7 @@ fun toString: Any -> Str
 fun toString(x) = @untyped String(x)
 
 fun concat: (Str, Str) -> Str
-fun concat(x, y) = @untyped (x as dyn).concat(y)
+fun concat(x, y) = @untyped StrOps.concat2(x, y)
 
 fun println: Str -> ()
 fun println(s) = @untyped print(s)
@@ -53,10 +53,10 @@ fun empty: [A, R] -> Region[out R] ->{R} ArrayList[A, R]
 fun empty(r) = new ArrayList(mkArray())
 
 fun push: [A, R] -> (ArrayList[A, R], A) ->{R} ()
-fun push(arr, e) = @untyped (arr.ArrayList#d as dyn).push(e); ()
+fun push(arr, e) = @untyped arr.ArrayList#d.push(e); ()
 
 fun len: [A, R] -> (ArrayList[A, R]) ->{R} Int
-fun len(arr) = @untyped (arr.ArrayList#d as dyn).length
+fun len(arr) = @untyped arr.ArrayList#d.length
 
 fun iter: [Res, R, E extends ~R, T] -> (ArrayList[T, R], [S] -> Iter[T, S] ->{S | E} Res) ->{E | R} Res
 fun iter(arr, f) =
