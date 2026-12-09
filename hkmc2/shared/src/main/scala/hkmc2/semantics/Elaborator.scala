@@ -615,9 +615,8 @@ object Elaborator:
       * while their class is elaborated, before flow can reveal a namespace (see newOf).
       */
     case Clss(instantiated: Bool)
-    /** The synthetic instantiation of a parent in an extends clause. A `new` expression can also be a
-      * class operand that instantiates directly, as in `new C().class` where `class` is a field of C,
-      * so a class-operand interpretation does not identify the instantiation of a parent. */
+    /** Marks the `new P(args)` that elaboration generates for `extends P(args)`. Parent construction
+      * permits a subclass to extend a sealed object in its defining compilation unit. */
     case Parent
     /** An annotation, which is interpreted as soon as it is elaborated (see annotationSymbol),
       * before flow can reveal implicit namespaces. Otherwise as Trm. */
@@ -1803,6 +1802,9 @@ extends Importer:
           BlockMemberSymbol(symbol.nme, Nil), Nil, S(parent), body, N, Nil, Nil, N, ctorAnnotations = Nil)(tree.toLoc, headerLoc, N)
         symbol.defn = S(definition)
         registerInheritance(definition)
+      // In `(new C()).class`, elaborateSelection gives the receiver `new C()` the Clss interpretation.
+      // The selection can read an instance field named `class`. Constructing the receiver requires
+      // the usual direct-construction checks, including that C must be open if it names an object.
       if newResolution then resolveNew(res, asParent = interp == Interpretation.Parent || rft.nonEmpty)
       res
     
