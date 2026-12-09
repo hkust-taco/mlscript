@@ -35,11 +35,11 @@ fun geList(a, b) = not(ltList(a, b))
 
 fun eqList(a, b) = compareList(a, b) is EQ
 
-fun prependToAll(sep, xs) = if xs is
+fun prependToAll[A](sep: A, xs: List[A]): List[A] = if xs is
   Nil then Nil
   x :: xs_ then sep :: x :: prependToAll(sep, xs_)
 
-fun intersperse(sep, xs) = if xs is
+fun intersperse[A](sep: A, xs: List[A]): List[A] = if xs is
   Nil then Nil
   x :: xs_ then x :: prependToAll(sep, xs_)
 
@@ -78,11 +78,11 @@ fun quickSort(xs) = if xs is
         else lscomp2(t)
     quickSort(lscomp1(xs_)) +: (x :: quickSort(lscomp2(xs_)))
 
-fun select(p: Function, x, ts_fs) = if ts_fs is [ts, fs] and
+fun select[A](p: A -> Bool, x: A, ts_fs: [List[A], List[A]]) = if ts_fs is [ts, fs] and
   p(x) then [x :: ts, fs]
   else [ts, x :: fs]
 
-fun partition(p: Function, xs) = foldr((x, y) => select(p, x, y), [Nil, Nil], xs)
+fun partition[A](p: A -> Bool, xs: List[A]) = foldr((x, y) => select(p, x, y), [Nil, Nil], xs)
 
 fun quickSort2(xs) = if xs is
   Nil then Nil
@@ -207,7 +207,7 @@ fun mergeSort(param) =
 fun mangle(inpt) =
   fun sort(param) =
     foldr(
-      (f: Function, g: Function) => x => f(g(x)),
+      (f, g) => x => f(g(x)),
       x => x,
       intersperse(reverse, (heapSort :: insertSort :: mergeSort :: quickSort :: quickSort2 :: quickerSort :: treeSort :: treeSort2 :: Nil)),
     )(param)
