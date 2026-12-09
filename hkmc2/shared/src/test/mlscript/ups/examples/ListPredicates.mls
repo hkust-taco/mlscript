@@ -1,11 +1,12 @@
+:.
 :js
 
-open annotations
+open annotations.{ * }
 
 import "../../../mlscript-compile/Stack.mls"
 import "../../../mlscript-compile/Iter.mls"
 
-open Stack
+open Stack.{ * }
 
 fun contains(xs, x) = if xs is
   hd :: tl and { hd === x then true, else tl contains(x) }

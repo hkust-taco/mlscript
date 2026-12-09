@@ -3370,7 +3370,7 @@ class NewResolver:
     * A class overload takes precedence over its term companion in this context.
     * Keep every candidate so lowering can diagnose ambiguity independently of
     * the order in which definitions and receiver shapes become available. */
-  def constructorPattern(res: Pattern.Constructor)(using ResolutionContext): Unit = if newResolution then
+  def constructorPattern(res: Pattern.Constructor)(using ResolutionContext, SrcScope): Unit = if newResolution then
     val lhs = res.target
     // The namespaces of a pattern head come from its scrutinees (see scrutineeNamespaces).
     chainRoot(lhs).foreach(ref => rctx.state.implicitNamespaces.get(ref).foreach(_.scrutinized = true))
@@ -3457,7 +3457,15 @@ class NewResolver:
               bms.asPat.orElse(bms.asCls).orElse(bms.asObj) match
                 case S(sym: PatternSymbol) =>
                   recordValueTarget(lhs, sym)
-                  select(sym)
+                  if select(sym) then res.arguments.foreach: args =>
+                    sym.whenDefined: definition =>
+                      // A higher-order pattern chooses the input for each supplied pattern.
+                      // Resolve its guards and transforms from the refinements in the argument itself.
+                      definition.splitArguments(args).foreach: (passed, _) =>
+                        passed.foreach: arg =>
+                          val input = UnknownValueShape(lhs, fromPublicInterface = false)(ShapeProvenance(
+                            msg"Pattern argument to '${sym.nme}' accepts values of unknown shape." -> arg.toLoc :: Nil))
+                          matchShapePat(input, arg)(_ => ())
                 // A local binding holds the term value of its initializer. For a class
                 // with parameters this is its constructor function.
                 case S(_: ClassSymbol) if lhs.classHead.isInstanceOf[Term.SimpleRef] =>

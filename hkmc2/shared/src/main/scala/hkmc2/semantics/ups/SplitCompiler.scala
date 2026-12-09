@@ -484,48 +484,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       patternLoc: Opt[Loc],
       reportErrors: Bool = true
   )(using Raise): (Ls[SP], Opt[Ls[SP]], Bool) =
-    val argumentCount = arguments.fold(0)(_.length)
-    val patternParameterCount = defn.patternParams.length
-    val loc = Loc(arguments.getOrElse(Nil)).orElse(patternLoc)
-    if argumentCount < patternParameterCount then
-      // Since pattern parameters are required, if the total number of arguments
-      // is less than this number, the pattern matching is definitely incorrect.
-      if reportErrors then
-        error:
-          msg"Expected ${"pattern argument" countBy patternParameterCount
-          }, but found only ${"pattern argument" countBy argumentCount}." -> loc
-      (Nil, N, true)
-    else arguments match
-      // Now that the number of pattern parameters can definitely be satisfied,
-      // what we need is to properly pair the parameters with the arguments.
-      case N => (Nil, N, false) // This implies `patternParameterCount` is 0.
-      case S(arguments) if argumentCount === patternParameterCount =>
-        // All the arguments satisfy the pattern arguments, with none left over.
-        (arguments, N, false)
-      case S(arguments) =>
-        val extractionParameterCount = defn.extractionParams.size
-        val extractionArgumentCount = argumentCount - patternParameterCount
-        if extractionArgumentCount === extractionParameterCount then
-          // Match arguments and parameters pairwisely.
-          val (patternArguments, extractionSubPatterns) =
-            arguments.iterator.zip(defn.parameters).toList.partitionMap:
-              case (patternArgument, Param(flags = FldFlags(pat = true))) =>
-                L(patternArgument)
-              case (subPattern, _) => R(subPattern)
-          (patternArguments, S(extractionSubPatterns), false)
-        else arguments match
-          // When the pattern does not have any parameters, the user can provide
-          // an argument as a shorthand of matching the output. For example,
-          // `x is P(Q) === x is P as Q` when `P`` is not parameterized.
-          case outputPattern :: Nil if defn.parameters.isEmpty =>
-            (Nil, S(outputPattern :: Nil), false)
-          case _ :: _ | Nil =>
-            if reportErrors then
-              error:
-                msg"Expected ${"extraction argument" countBy extractionParameterCount
-                }, but found ${if extractionArgumentCount < extractionParameterCount then "only " else ""
-                }${"argument" countBy extractionArgumentCount}." -> loc
-            (Nil, N, true)
+    defn.splitArguments(arguments.getOrElse(Nil)) match
+      case R((passed, extracted)) => (passed, extracted, false)
+      case L(message) =>
+        if reportErrors then error(message -> Loc(arguments.getOrElse(Nil)).orElse(patternLoc))
+        (Nil, N, true)
   
   /**
     * Create a split that naively compiles and then binds the pattern arguments.
