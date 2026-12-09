@@ -1447,7 +1447,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       // * Due to whacky JS semantics, we need to make sure that selections leading to a call
       // * are preserved in the call and not moved to a temporary variable.
       case sup: st.Super => superReference(sup)(conclude)
-      case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => conclude(p))
+      case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => conclude(p.withLocOf(sel)))
       case sel: NewSel => newSelection(sel): (prefix, name, target) =>
         subTerm_nonTail(prefix): p =>
           selectionPath(sel, p, name, target)(conclude)
@@ -1614,7 +1614,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
 
     case whltrm: st.SynthWhile => ucs.Normalization(this)(whltrm)(k)
       
-    case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => k(p))
+    case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => k(p.withLocOf(sel)))
     case sup: st.Super => superReference(sup)(k)
     case sel: NewSel => newSelection(sel): (prefix, name, target) =>
       if sel.tupleIndex.nonEmpty then subTerm_nonTail(prefix)(p => selectionPath(sel, p, name, target)(k))

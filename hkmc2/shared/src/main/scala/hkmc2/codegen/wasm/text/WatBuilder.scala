@@ -2082,6 +2082,9 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
     case MachineNumValueRead(tpe, qual) => machineNumValue(tpe, qual, r.toLoc)
 
+    case ObjectClass(_) =>
+      errExpr(Ls(msg"The WebAssembly backend does not support using an object's class as a value" -> r.toLoc))
+
     case sel @ Select(qual, id) =>
       sel.symbol match
         case S(selObj: ModuleOrObjectSymbol) =>
@@ -2197,19 +2200,10 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       // The constructed class, which identifies both its constructor function and its struct type.
       val ctorClsSymOpt = cls match
         case _: (Value.MemberRef | Select) => cls.classSymbol
-        case cls => return errExpr(
-            Ls(
-              msg"WatBuilder::result for Instantiate(...) where `cls` is not a Ref(...) or Select(...) path not implemented yet " ->
-                cls.toLoc,
-            ),
-            extraInfo = S(s"Block IR of `cls` expression: ${cls.toString}"),
-          )
+        case _ => N
       val ctorClsSym = ctorClsSymOpt match
         case S(sym) => sym
-        case N => return errExpr(
-            Ls(msg"Class path for an Instantiate(...) expression must be resolved" -> cls.toLoc),
-            extraInfo = S(s"Block IR of `cls` expression: ${cls.toString}"),
-          )
+        case N => return errExpr(Ls(msg"The WebAssembly backend requires a statically known class for construction" -> r.toLoc))
       // A class has a constructor only when the backend compiled its definition. The definition of an
       // unsupported class reports why it was not compiled; builtin classes have no definition here.
       val ctorFuncIdx = ctx.getFunc(ctorClsSym) match
