@@ -1479,13 +1479,18 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   /** Whether the array `array` that a checked index reads or writes is a typed array, rather than a tuple. */
   private def isTypedArray(array: Path): Bool = hasClass(array, ctx.elabCtx.builtins.TypedArray)
 
-  /** Compiles `use` with the non-null `(array (mut i32))` of the typed array `array`. Only `Int32Array`s have a Wasm
+  /** Compiles `use` with the `(array (mut i32))` of the typed array `array`. Only `Int32Array`s have a Wasm
     * representation: a typed array whose static type is another class, or a `TypedArray[A]` of an unknown class, is
     * reported, and `use` is not compiled.
     */
   private def withInt32Array(array: Path, loc: Opt[Loc])(use: Expr => Expr)(using FunctionCtx, Raise): Expr =
     if hasClass(array, ctx.elabCtx.builtins.Int32Array) then
-      use(castConserve(result(array), RefType(ctx.int32ArrayType, nullable = false), loc))
+      // `use` can read the array more than once, as to count a negative index from its end. Evaluating a path can
+      // call a method, so the array is evaluated once, into a local.
+      val arrayType = RefType(ctx.int32ArrayType, nullable = true)
+      val arrayTmp = mkTempLocal("array", erasedType = S(ErasedType.AnyRef(N, ctx.elabCtx.builtins.Int32Array)))
+      Seq(local.set(arrayTmp, castConserve(result(array), arrayType, loc)), use(local.get(arrayTmp, arrayType)))
+        .mergeAsBlock_!
     else errExpr(Ls(
       msg"The WebAssembly backend supports only the typed arrays that are statically known to be `Int32Array`s" -> loc))
 
@@ -2302,7 +2307,6 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         val rhsExpr = result(rhs)
         val assignInstr =
           if kind.isArrayIdx && isTypedArray(lhs) then withInt32Array(lhs, lhs.toLoc): arrayRef =>
-            // `lhs` is a path, which has no effects, so its expression can be used twice.
             val idxBuilder = compileTupleIndex(
               fld = fld,
               loc = fld.toLoc,
@@ -2312,7 +2316,10 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
             array.set(ctx.int32ArrayType, arrayRef, idxBuilder(arrayRef), castConserve(rhsExpr, I32Type, rhs.toLoc))
           else if kind.isArrayIdx then
             val tupleArrayType = this.tupleArrayType(mut = true)
-            val tupleRef = ref.cast(lhsExpr, RefType(tupleArrayType, nullable = false))
+            // Counting a negative index from the end of the tuple reads the tuple twice. Evaluating a path can call a
+            // method, so the tuple is evaluated once, into a local.
+            val tupleTmp = mkTempLocal("tuple", erasedType = N)
+            val tupleRef = ref.cast(local.get(tupleTmp, RefType.anyref), RefType(tupleArrayType, nullable = false))
             val idxBuilder = compileTupleIndex(
               fld = fld,
               loc = fld.toLoc,
@@ -2320,7 +2327,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
               errExtra = assign.toString,
             )
             val idxExpr = idxBuilder(tupleRef)
-            array.set(tupleArrayType, tupleRef, idxExpr, rhsExpr)
+            Seq(local.set(tupleTmp, lhsExpr), array.set(tupleArrayType, tupleRef, idxExpr, rhsExpr)).mergeAsBlock_!
           else
             errExpr(
               Ls(msg"WatBuilder::returningTerm for AssignDynField(...) with a non-index key is not implemented yet" ->

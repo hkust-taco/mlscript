@@ -1743,8 +1743,8 @@ case class DynSelect(qual: Path, fld: Path, kind: DynSelectKind)(val toLoc: Opt[
 
 /** How the computed field operand of a [[DynSelect]] or an [[AssignDynField]] is interpreted. */
 enum DynSelectKind:
-  /** An integer index into an array-like value. When reading, a negative index counts from the end,
-    * as with JavaScript's `Array.prototype.at`. */
+  /** An integer index into an array-like value. A negative index counts from the end, as with JavaScript's
+    * `Array.prototype.at`, both when reading and when writing. */
   case ArrayIdx
   /** The runtime key of the statically resolved member `symbol`, such as a method declared with
     * `@jsSymbol(key)`. The key is an ordinary operand rather than a name, so that captures, imports,

@@ -306,6 +306,30 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       case N => doc"[${JSBuilder.makeStringLiteral(s)}]"
   
   // For use as the qualifier of a field selection
+  /** The statement that writes `value` into the element of `array` at the checked index `index`. A negative index
+    * counts from the end of the array, as for the reads, which use `Array.prototype.at`.
+    */
+  private def elementAssignment(array: Path, index: Path, value: Result)(using Raise, Scope): Document = index match
+    case Value.Lit(Tree.IntLit(i)) if i >= 0 => doc"${resultQual(array)}[${result(index)}] = ${result(value)};"
+    case _ =>
+      // The adjusted index reads the array twice, and a variable index twice. Selecting a member can run a getter, so
+      // operands other than variables and literals are evaluated once, in order, into constants of a block.
+      def stable(operand: Path, name: Str): (Opt[Document], Document) = operand match
+        case _: (Value.SimpleRef | Value.This | Value.Lit) => (N, resultQual(operand))
+        case _ =>
+          val tmp = scope.allocateName(TempSymbol(N, initErasedType = N, name))
+          (S(doc"$tmp = ${result(operand)}"), doc"$tmp")
+      val (arrayBinding, arrayJS) = stable(array, "array")
+      val (indexBinding, target) = index match
+        case Value.Lit(Tree.IntLit(i)) => (N, doc"$arrayJS.length - ${(-i).toString}")
+        case _ =>
+          val (binding, indexJS) = stable(index, "index")
+          (binding, doc"$indexJS < 0 ? $arrayJS.length + $indexJS : $indexJS")
+      val assignment = doc"$arrayJS[$target] = ${result(value)};"
+      arrayBinding.toList ::: indexBinding.toList match
+        case Nil => assignment
+        case bindings => braced(doc" # const ${bindings.mkDocument(", ")}; # $assignment")
+
   def resultQual(r: Result)(using Raise, Scope): Document =
     val res = result(r)
     if throughCasts(r).isInstanceOf[Value.Lit] then doc"(${res})" else res
@@ -540,6 +564,8 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
         case _ => N
       val name = symbolicSuffixBase(n.name).getOrElse(n.name)
       doc" # ${result(p)}${field.getOrElse(fieldSelect(name))} = ${result(r)};${returningTerm(rst, endSemi)}"
+    case AssignDynField(p, f, DynSelectKind.ArrayIdx, r, rst) =>
+      doc" # ${elementAssignment(p, f, r)}${returningTerm(rst, endSemi)}"
     case AssignDynField(p, f, _, r, rst) =>
       doc" # ${result(p)}[${result(f)}] = ${result(r)};${returningTerm(rst, endSemi)}"
     case Define(defn, rst) =>

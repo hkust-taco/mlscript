@@ -11,19 +11,30 @@ put(a, 1, Int32(42))
 //│ = [true, true, 3]
 //│ a = Int32Array { "0": 0, "1": 42, "2": 0 }
 
-// FIXME: in JavaScript, a checked write at a negative index sets a property of the array, as it does for tuples,
-// whereas a checked read counts it from the end of the array.
-:fixme
-:expect [true, 7]
+// A negative index counts from the end of the array when writing too, as it does for tuples.
 let c = new mut Int32Array(2)
 let t = mut [0, 0]
 set c.[-1] = Int32(7)
 set t.[-1] = 7
-[c.[1] is Int32(7), t.[1]]
-//│ ═══[RUNTIME ERROR] Expected: '[true, 7]', got: '[false, 0]'
-//│ = [false, 0]
-//│ c = Int32Array { "0": 0, "1": 0 }
-//│ t = [0, 0]
+let i = -2
+set c.[i] = Int32(8)
+[c.[0] is Int32(8), c.[1] is Int32(7), t.[1]]
+//│ = [true, true, 7]
+//│ c = Int32Array { "0": 8, "1": 7 }
+//│ i = -2
+//│ t = [0, 7]
+
+// Counting a negative index from the end reads the array twice. A method that returns the array runs once.
+class Holder(val array: Int32Array, mut val reads: Int) with
+  fun elements =
+    set reads = reads + 1
+    array
+fun putLast(h: Holder, i: Int) = set h.elements.[i] = Int32(9)
+let h = new mut Holder(new mut Int32Array(2), 0)
+putLast(h, -1)
+[h.array.[1] is Int32(9), h.reads]
+//│ = [true, 1]
+//│ h = Holder(Int32Array { "0": 0, "1": 9 }, 1)
 
 // `new` freezes the object that it constructs, which a typed array with elements rejects in JavaScript.
 :re
@@ -79,6 +90,33 @@ if get(a, 1) is Int32(42) and a.[2] is Int32(7) then a.length else 0
 let b = new mut Int32Array(2)
 set b.[Int32(1)] = Int32(5)
 if b.[Int32(1)] is Int32(5) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+// A negative index counts from the end of the array, which is evaluated once.
+:!js
+:wasm
+class Holder(val array: Int32Array, mut val reads: Int) with
+  fun elements =
+    set reads = reads + 1
+    array
+fun putLast(h: Holder, i: Int) = set h.elements.[i] = Int32(9)
+let h = new mut Holder(new mut Int32Array(2), 0)
+putLast(h, -1)
+if h.array.[1] is Int32(9) then h.reads else 0
+//│ Wasm result:
+//│ = 1
+
+:!js
+:wasm
+class Holder(val tuple: Array[Int], mut val reads: Int) with
+  fun elements =
+    set reads = reads + 1
+    tuple
+fun putLast(h: Holder, i: Int) = set h.elements.[i] = 9
+let h = new mut Holder(mut [0, 0], 0)
+putLast(h, -1)
+if h.tuple.[1] === 9 then h.reads else 0
 //│ Wasm result:
 //│ = 1
 
