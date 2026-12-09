@@ -305,31 +305,30 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       case S(index) => doc"[$index]"
       case N => doc"[${JSBuilder.makeStringLiteral(s)}]"
   
-  // For use as the qualifier of a field selection
-  /** The statement that writes `value` into the element of `array` at the checked index `index`. A negative index
-    * counts from the end of the array, as for the reads, which use `Array.prototype.at`.
+  /** Writes `value` at a checked array index. Negative indices count from the end, as with
+    * `Array.prototype.at` on reads.
     */
-  private def elementAssignment(array: Path, index: Path, value: Result)(using Raise, Scope): Document = index match
-    case Value.Lit(Tree.IntLit(i)) if i >= 0 => doc"${resultQual(array)}[${result(index)}] = ${result(value)};"
-    case _ =>
-      // The adjusted index reads the array twice, and a variable index twice. Selecting a member can run a getter, so
-      // operands other than variables and literals are evaluated once, in order, into constants of a block.
-      def stable(operand: Path, name: Str): (Opt[Document], Document) = operand match
-        case _: (Value.SimpleRef | Value.This | Value.Lit) => (N, resultQual(operand))
-        case _ =>
-          val tmp = scope.allocateName(TempSymbol(N, initErasedType = N, name))
-          (S(doc"$tmp = ${result(operand)}"), doc"$tmp")
-      val (arrayBinding, arrayJS) = stable(array, "array")
-      val (indexBinding, target) = index match
-        case Value.Lit(Tree.IntLit(i)) => (N, doc"$arrayJS.length - ${(-i).toString}")
-        case _ =>
-          val (binding, indexJS) = stable(index, "index")
-          (binding, doc"$indexJS < 0 ? $arrayJS.length + $indexJS : $indexJS")
-      val assignment = doc"$arrayJS[$target] = ${result(value)};"
-      arrayBinding.toList ::: indexBinding.toList match
-        case Nil => assignment
-        case bindings => braced(doc" # const ${bindings.mkDocument(", ")}; # $assignment")
+  private def elementAssignment(array: Path, index: Path, value: Result)(using Raise, Scope): Document =
+    def temp(name: Str) = scope.allocateName(TempSymbol(N, initErasedType = N, name))
+    def write(receiver: Document, key: Document) = doc"$receiver[$key] = ${result(value)};"
+    index match
+      case Value.Lit(Tree.IntLit(i)) if i >= 0 => write(resultQual(array), result(index))
+      case Value.Lit(Tree.IntLit(i)) =>
+        def fromEnd(receiver: Document) = write(receiver, doc"$receiver.length - ${(-i).toString}")
+        array match
+          case _: (Value.SimpleRef | Value.This | Value.Lit) => fromEnd(resultQual(array))
+          case _ =>
+            val receiver = temp("array")
+            braced(doc" # const $receiver = ${result(array)}; # ${fromEnd(doc"$receiver")}")
+      case _ =>
+        // An index getter can reassign the receiver variable, and reading length can invoke a getter.
+        // Capture both operands in source order before computing the offset.
+        val receiver = temp("array")
+        val key = temp("index")
+        val store = write(doc"$receiver", doc"$key < 0 ? $receiver.length + $key : $key")
+        braced(doc" # const $receiver = ${result(array)}, $key = ${result(index)}; # $store")
 
+  // For use as the qualifier of a field selection
   def resultQual(r: Result)(using Raise, Scope): Document =
     val res = result(r)
     if throughCasts(r).isInstanceOf[Value.Lit] then doc"(${res})" else res

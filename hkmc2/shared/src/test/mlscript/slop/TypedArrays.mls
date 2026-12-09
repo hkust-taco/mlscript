@@ -130,6 +130,26 @@ u.[0] is UInt64(18446744073709551614)
 //│ u = BigUint64Array { "0": 18446744073709551614n }
 
 
+// An index getter can rebind the variable holding the array during the assignment.
+:noInline
+:expect [7, 0]
+class Index(read: () -> Int) { fun index = read() }
+fun writeDuringRebind() = {
+  let original = mut [0]
+  let replacement = mut [0]
+  let target = original
+  fun rebind() = {
+    set target = replacement
+    0
+  }
+  let key = new Index(rebind)
+  set target.[key.index] = 7
+  [original.[0], replacement.[0]]
+}
+writeDuringRebind()
+//│ = [7, 0]
+
+
 // * WebAssembly
 
 // The Wasm backend represents an `Int32Array` as a fixed-length array of mutable `i32`s.
