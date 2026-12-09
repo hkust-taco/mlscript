@@ -12,12 +12,14 @@ import semantics.Term.*
 
 /** A primitive type of the block IR. */
 enum PrimitiveType:
-  case Int32, Int64, Float32, Float64
+  case Int32, UInt32, Int64, UInt64, Float32, Float64
 
   /** The symbol for this primitive type. */
   def sym(using Ctx, State): TypeSymbol = this match
     case Int32 => ctx.builtins.Int32
+    case UInt32 => ctx.builtins.UInt32
     case Int64 => ctx.builtins.Int64
+    case UInt64 => ctx.builtins.UInt64
     case Float32 => ctx.builtins.Float32
     case Float64 => ctx.builtins.Float64
 

@@ -69,6 +69,58 @@ first(new mut Int32Array(1))
 new mut Int32Array([1, 2]).length
 //│ = 2
 
+// * Element types
+
+// Elements narrower than 32 bits are `Int32`s. Writes keep the low bits of the value, except in a
+// `Uint8ClampedArray`, which stores the bound of the range that the value exceeds.
+let i8 = new mut Int8Array(1)
+let u8 = new mut Uint8Array(1)
+let c8 = new mut Uint8ClampedArray(2)
+let i16 = new mut Int16Array(1)
+let u16 = new mut Uint16Array(1)
+set i8.[0] = Int32(200)
+set u8.[0] = Int32(-1)
+set c8.[0] = Int32(300)
+set c8.[1] = Int32(-5)
+set i16.[0] = Int32(40000)
+set u16.[0] = Int32(-1)
+[i8.[0].value, u8.[0].value, c8.[0].value, c8.[1].value, i16.[0].value, u16.[0].value]
+//│ = [-56, 255, 255, 0, -25536, 65535]
+//│ c8 = Uint8ClampedArray { "0": 255, "1": 0 }
+//│ i16 = Int16Array { "0": -25536 }
+//│ i8 = Int8Array { "0": -56 }
+//│ u16 = Uint16Array { "0": 65535 }
+//│ u8 = Uint8Array { "0": 255 }
+
+// The elements of an `Uint32Array` are `UInt32`s, and those of a `BigUint64Array` are `UInt64`s.
+let u32 = new mut Uint32Array(1)
+let u64 = new mut BigUint64Array(2)
+let i64 = new mut BigInt64Array(1)
+set u32.[0] = UInt32(4294967295)
+set u64.[0] = UInt64(18446744073709551615)
+set u64.[1] = UInt64(4294967296)
+set i64.[0] = Int64(-1)
+[u32.[0].value, u32.[0] is UInt32(4294967295), u64.[0] is UInt64(18446744073709551615), u64.[1].value, i64.[0].value]
+//│ = [4294967295, true, true, 4294967296, -1]
+//│ i64 = BigInt64Array { "0": -1n }
+//│ u32 = Uint32Array { "0": 4294967295 }
+//│ u64 = BigUint64Array { "0": 18446744073709551615n, "1": 4294967296n }
+
+let f32 = new mut Float32Array(1)
+let f64 = new mut Float64Array(1)
+set f32.[0] = Float32(0.1)
+set f64.[0] = Float64(0.1)
+[f32.[0] is Float32(0.1), f64.[0] is Float64(0.1)]
+//│ = [true, true]
+//│ f32 = Float32Array { "0": 0.10000000149011612 }
+//│ f64 = Float64Array { "0": 0.1 }
+
+:e
+fun putInt32(a: Uint32Array) = set a.[0] = Int32(1)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'UInt32'
+//│ ║  l.+1: 	fun putInt32(a: Uint32Array) = set a.[0] = Int32(1)
+//│ ╙──      	                                   ^^^^
+
 
 
 // * WebAssembly
@@ -120,12 +172,55 @@ if h.tuple.[1] === 9 then h.reads else 0
 //│ Wasm result:
 //│ = 1
 
-// The Wasm backend only knows the representation of the elements of `Int32Array`s.
+:!js
+:wasm
+let i8 = new mut Int8Array(1)
+let u8 = new mut Uint8Array(1)
+let c8 = new mut Uint8ClampedArray(2)
+let i16 = new mut Int16Array(1)
+let u16 = new mut Uint16Array(1)
+set i8.[0] = Int32(200)
+set u8.[0] = Int32(-1)
+set c8.[0] = Int32(300)
+set c8.[1] = Int32(-5)
+set i16.[0] = Int32(40000)
+set u16.[0] = Int32(-1)
+// A tuple is opaque to the host, so the block checks the values.
+if i8.[0] is Int32(-56) and u8.[0] is Int32(255) and c8.[0] is Int32(255) and c8.[1] is Int32(0)
+  and i16.[0] is Int32(-25536) and u16.[0] is Int32(65535) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+:!js
+:wasm
+let u32 = new mut Uint32Array(1)
+let u64 = new mut BigUint64Array(2)
+let i64 = new mut BigInt64Array(1)
+set u32.[0] = UInt32(4294967295)
+set u64.[0] = UInt64(18446744073709551615)
+set u64.[1] = UInt64(4294967296)
+set i64.[0] = Int64(-1)
+if u32.[0] is UInt32(4294967295) and u32.[0].value === 4294967295 and u64.[0] is UInt64(18446744073709551615)
+  and u64.[0].value === 18446744073709551615 and i64.[0] is Int64(-1) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+:!js
+:wasm
+let f32 = new mut Float32Array(1)
+let f64 = new mut Float64Array(1)
+set f32.[0] = Float32(0.1)
+set f64.[0] = Float64(0.1)
+if f32.[0] is Float32(0.1) and f64.[0] is Float64(0.1) then f32.length + f64.length else 0
+//│ Wasm result:
+//│ = 2
+
+// The Wasm type of a typed array depends on its class.
 :!js
 :wasm
 :e
 fun first[A](xs: TypedArray[A]) = xs.[0]
-//│ ╔══[COMPILATION ERROR] The WebAssembly backend supports only the typed arrays that are statically known to be `Int32Array`s
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend requires the class of a typed array to be statically known
 //│ ║  l.+1: 	fun first[A](xs: TypedArray[A]) = xs.[0]
 //│ ╙──      	                                  ^^^^^
 
@@ -133,11 +228,11 @@ fun first[A](xs: TypedArray[A]) = xs.[0]
 :wasm
 :e
 fun len[A](xs: TypedArray[A]) = xs.length
-//│ ╔══[COMPILATION ERROR] The WebAssembly backend supports only the typed arrays that are statically known to be `Int32Array`s
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend requires the class of a typed array to be statically known
 //│ ║  l.+1: 	fun len[A](xs: TypedArray[A]) = xs.length
 //│ ╙──      	                                ^^^^^^^^^
 
-// The Wasm backend supports only the length-taking form of the `Int32Array` constructor.
+// The Wasm backend supports only the length-taking form of the constructors of the typed arrays.
 :!js
 :wasm
 :e

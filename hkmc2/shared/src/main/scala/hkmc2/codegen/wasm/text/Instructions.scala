@@ -355,6 +355,22 @@ object Instructions:
       resultType = S(elemType),
     )
 
+    /** Creates an `array.get_s` instruction, which reads a packed element as a signed `i32`. */
+    def get_s(arrayType: TypeIdx, arrayRef: Expr, index: Expr): FoldedInstr = FoldedInstr(
+      mnemonic = "array.get_s",
+      instrargs = Seq(arrayType.toWat),
+      stackargs = Seq(arrayRef, index),
+      resultType = S(I32Type),
+    )
+
+    /** Creates an `array.get_u` instruction, which reads a packed element as an unsigned `i32`. */
+    def get_u(arrayType: TypeIdx, arrayRef: Expr, index: Expr): FoldedInstr = FoldedInstr(
+      mnemonic = "array.get_u",
+      instrargs = Seq(arrayType.toWat),
+      stackargs = Seq(arrayRef, index),
+      resultType = S(I32Type),
+    )
+
     /** Creates an `array.set` instruction. */
     def set(arrayType: TypeIdx, arrayRef: Expr, index: Expr, value: Expr): FoldedInstr = FoldedInstr(
       mnemonic = "array.set",

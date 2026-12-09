@@ -140,6 +140,28 @@ class MemInfo(val sym: ExternSymbol, val memType: MemType, val wrapId: Opt[Str] 
   def toWat: Document = doc"(memory ${id.toWat} ${memType.toWat})"
 end MemInfo
 
+/** How the Wasm backend represents the typed arrays of one class: as a fixed-length Wasm array of mutable elements of
+  * type [[elemType]].
+  */
+enum TypedArrayLayout:
+  /** Elements that are the Wasm values of type `value`. */
+  case Full(value: ValType)
+  /** Elements packed in `storage`, whose values are `i32`s. Reading an element extends it as a signed number when
+    * `signed` holds, and as an unsigned one otherwise. Writing one stores the low bits of the `i32`, or, when `clamped`
+    * holds, the bound of the range of the unsigned elements that the `i32` exceeds, as a `Uint8ClampedArray` does.
+    */
+  case Packed(storage: PackedType, signed: Bool, clamped: Bool)
+
+  /** The type of the elements of the Wasm arrays. */
+  def elemType: StorageType = this match
+    case Full(value) => value
+    case Packed(storage = storage) => storage
+
+  /** The Wasm type of the values that reading an element produces and writing one takes. */
+  def valueType: ValType = this match
+    case Full(value) => value
+    case _: Packed => I32Type
+
 /** A Wasm type and its associated information.
   *
   * Each instance of [[TypeInfo]] represents a single type definition in a WebAssembly module.
@@ -673,19 +695,43 @@ class Ctx(runtimeUnit: ModuleOrObjectSymbol)(using Elaborator.Ctx, State) extend
   private val pendingFunctions = MutMap.empty[WasmSymbol, () => Import[ExternType.Func]]
   private val pendingGlobals = MutMap.empty[ScopedSymbol, () => Import[ExternType.Global]]
 
-  /** The Wasm type of `Int32Array` values: a fixed-length array of mutable `i32`s.
+  /** The representation of the typed arrays of each typed array class that the backend supports. */
+  lazy val typedArrayLayouts: Map[semantics.ClassSymbol, TypedArrayLayout] =
+    val builtins = elabCtx.builtins
+    import TypedArrayLayout.{Full, Packed}
+    Map(
+      builtins.Int8Array -> Packed(PackedType.I8, signed = true, clamped = false),
+      builtins.Uint8Array -> Packed(PackedType.I8, signed = false, clamped = false),
+      builtins.Uint8ClampedArray -> Packed(PackedType.I8, signed = false, clamped = true),
+      builtins.Int16Array -> Packed(PackedType.I16, signed = true, clamped = false),
+      builtins.Uint16Array -> Packed(PackedType.I16, signed = false, clamped = false),
+      builtins.Int32Array -> Full(I32Type),
+      builtins.Uint32Array -> Full(I32Type),
+      builtins.Float32Array -> Full(F32Type),
+      builtins.Float64Array -> Full(F64Type),
+      builtins.BigInt64Array -> Full(I64Type),
+      builtins.BigUint64Array -> Full(I64Type),
+    )
+
+  /** The Wasm type of the typed arrays of the class `cls`, which must be a key of [[typedArrayLayouts]]: a
+    * fixed-length array of mutable elements of the element type of its layout.
     *
-    * The type is declared under the `Int32Array` class symbol, which the runtime module's interface exports with its
-    * other types. A module that imports the runtime therefore reuses the runtime's declaration; Wasm would equate two
-    * declarations anyway, since it canonicalizes array types structurally across modules.
+    * The type is declared under the class symbol. The runtime module's interface exports the type of `Int32Array`,
+    * which it uses, with its other types, so a module that imports the runtime reuses that declaration. Wasm would
+    * equate two declarations anyway, since it canonicalizes array types structurally across modules. For the same
+    * reason, the types of two classes with the same storage, such as `Int8Array` and `Uint8Array`, are equal, so
+    * the Wasm runtime cannot tell their arrays apart.
     */
-  def int32ArrayType: TypeIdx =
-    val cls = elabCtx.builtins.Int32Array
+  def typedArrayType(cls: semantics.ClassSymbol): TypeIdx =
+    val layout = typedArrayLayouts.getOrElse(cls, lastWords(s"The class `${cls.nme}` has no typed array layout"))
     getType(cls).getOrElse:
       // * Naming a builtin class reports nothing: its name is a valid identifier and is allocated in a fresh scope.
-      given Raise = diag => lastWords(s"Unexpected diagnostic while declaring the `Int32Array` type: $diag")
+      given Raise = diag => lastWords(s"Unexpected diagnostic while declaring the `${cls.nme}` type: $diag")
       given Ctx = this
-      addType(TypeInfo(cls, ArrayType(I32Type, mutable = true), objectTag = N))
+      addType(TypeInfo(cls, ArrayType(layout.elemType, mutable = true), objectTag = N))
+
+  /** The Wasm type of `Int32Array` values (see [[typedArrayType]]). */
+  def int32ArrayType: TypeIdx = typedArrayType(elabCtx.builtins.Int32Array)
 
   /** File modules export every function and global, so that importing modules can link to any definition. Names are
     * allocated on first request for each symbol, kind, and identifier wrapping.
@@ -1111,7 +1157,8 @@ class Ctx(runtimeUnit: ModuleOrObjectSymbol)(using Elaborator.Ctx, State) extend
       case _ => Nil
     def dependencies(id: SymIdx): Ls[SymIdx] = types(id).compType match
       case st: StructType => parents(id) ++ st.fields.toList.flatMap(f => references(f._2.ty))
-      case ArrayType(elem, _) => references(elem)
+      case ArrayType(_: PackedType, _) => Nil
+      case ArrayType(elem: ValType, _) => references(elem)
       case FunctionType(SignatureType(params, results)) =>
         params.toList.flatMap(p => references(p.valtype)) ++ results.toList.flatMap(r => references(r.valtype))
     def groupHead(id: SymIdx): SymIdx = importedTypeGroups.get(id).fold(id)(_.head)

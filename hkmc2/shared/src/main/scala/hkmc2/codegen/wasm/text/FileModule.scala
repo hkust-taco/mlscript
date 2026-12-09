@@ -100,6 +100,8 @@ final case class FileCompilation(
   *   The function that converts an `Int32` to an `Int`.
   * @param intOfInt64
   *   The function that converts an `Int64` to an `Int`.
+  * @param intOfUInt64
+  *   The function that converts a `UInt64`, which it receives as the `Int64` of the same bits, to an `Int`.
   */
 final case class WasmRuntimeSymbols(
     operators: Map[Str, BlockMemberSymbol],
@@ -108,6 +110,7 @@ final case class WasmRuntimeSymbols(
     intOfMagnitude: BlockMemberSymbol,
     intOfInt32: BlockMemberSymbol,
     intOfInt64: BlockMemberSymbol,
+    intOfUInt64: BlockMemberSymbol,
 )
 
 object WasmRuntimeSymbols:
@@ -154,6 +157,7 @@ object WasmRuntimeSymbols:
       intOfMagnitude = function("intOfMagnitude"),
       intOfInt32 = function("intOfInt32"),
       intOfInt64 = function("intOfInt64"),
+      intOfUInt64 = function("intOfUInt64"),
     )
 
 /** One export namespace, independent of internal WAT scopes and state-local UIDs. */
@@ -178,6 +182,7 @@ final class TypeRelocation(resolve: TypeIdx => TypeIdx):
   def body(ty: CompType): CompType = ty match
     case StructType(fields, parents, isFinal) =>
       StructType(fields.map((sym, field) => sym -> field.copy(ty = value(field.ty))), parents.map(index), isFinal)
-    case ArrayType(elem, mutable) => ArrayType(value(elem), mutable)
+    case ArrayType(packed: PackedType, mutable) => ArrayType(packed, mutable)
+    case ArrayType(elem: ValType, mutable) => ArrayType(value(elem), mutable)
     case FunctionType(SignatureType(params, results)) =>
       FunctionType(params.map(p => p.copy(valtype = value(p.valtype))), results.map(r => r.copy(valtype = value(r.valtype))))

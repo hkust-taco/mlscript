@@ -1,8 +1,9 @@
 :.
 
-// Literals of the fixed-size number types `Int31`, `Int32`, `Int64`, `Float32` and `Float64`
+// Literals of the fixed-size number types `Int31`, `Int32`, `UInt32`, `Int64`, `UInt64`, `Float32` and `Float64`
 // apply the types' classes to numeric literals.
-// When targeting JS, `Int64` literals are `BigInt`s, and the literals of the other types are numbers.
+// When targeting JS, `Int64` and `UInt64` literals are `BigInt`s, `UInt32` literals are `Int`s, and the literals of
+// the other types are numbers.
 // See `wasm/MachineNumLiterals.mls` for the values these literals denote on Wasm.
 
 
@@ -79,7 +80,50 @@ Float64(-0)
 //│ = 0
 
 
+// The unsigned types range from zero.
+:sjs
+UInt32(4294967295)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return 4294967295
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 4294967295
+
+:sjs
+UInt64(18446744073709551615)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return 18446744073709551615n
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 18446744073709551615n
+
 // The literals are checked to be within the range of their type.
+
+:e
+UInt32(-1)
+//│ ╔══[COMPILATION ERROR] UInt32 literal is out of range: UInt32 values range from 0 to 4294967295
+//│ ║  l.+1: 	UInt32(-1)
+//│ ╙──      	^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+UInt32(4294967296)
+//│ ╔══[COMPILATION ERROR] UInt32 literal is out of range: UInt32 values range from 0 to 4294967295
+//│ ║  l.+1: 	UInt32(4294967296)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+UInt64(-1)
+//│ ╔══[COMPILATION ERROR] UInt64 literal is out of range: UInt64 values range from 0 to 18446744073709551615
+//│ ║  l.+1: 	UInt64(-1)
+//│ ╙──      	^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+UInt64(18446744073709551616)
+//│ ╔══[COMPILATION ERROR] UInt64 literal is out of range: UInt64 values range from 0 to 18446744073709551615
+//│ ║  l.+1: 	UInt64(18446744073709551616)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 Int31(1073741824)
@@ -296,6 +340,25 @@ toInt(Int32(-5)) + 1
 fun toInt64(x: Int64) = x.value
 toInt64(Int64(-5)) + 1
 //│ = -4
+
+fun toIntU32(x: UInt32) = x.value
+toIntU32(UInt32(4294967295)) + 1
+//│ = 4294967296
+
+fun toIntU64(x: UInt64) = x.value
+toIntU64(UInt64(4294967296)) + 1
+//│ = 4294967297
+
+// An unsigned type is unrelated to the signed type of the same size.
+:e
+fun toInt32(x: UInt32): Int32 = x
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'UInt32' at an unrelated type 'Int32'
+//│ ║  l.+1: 	fun toInt32(x: UInt32): Int32 = x
+//│ ╙──      	                                ^
+
+fun isMax(x: UInt32) = if x is UInt32(4294967295) then 1 else 0
+isMax(UInt32(4294967295))
+//│ = 1
 
 // JS represents an `Int64` as a `BigInt`, whose conversion to a number is inexact beyond 2^53.
 :sjs

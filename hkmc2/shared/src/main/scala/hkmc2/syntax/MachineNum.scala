@@ -8,14 +8,16 @@ import hkmc2.Message.MessageContext
 /** The fixed-size number types, each declared by the builtin class of the same name.
   *
   * Their values are represented as the corresponding Wasm values: `Int31` values are `i31ref`s, and the other types
-  * are the unboxed `i32`, `i64`, `f32` and `f64`. When targeting JS, `Int64` values are `BigInt`s and the other types'
-  * values are numbers.
+  * are the unboxed `i32`, `i64`, `f32` and `f64`. The unsigned `UInt32` and `UInt64` are represented as the `i32` and
+  * `i64` of the same bits, but are distinct types: a `UInt32` is not an `Int32`.
+  * When targeting JS, `Int64` and `UInt64` values are `BigInt`s, `UInt32` values have the representation of `Int`s
+  * (numbers), and the values of the other types are numbers.
   *
   * Their literals are written as applications of the type's class to a numeric literal, such as `Int32(42)` (see
   * [[Tree.MachineNumLit]]). The `value` field of the class converts a value of the type to an `Int` or a `Num`.
   */
 enum MachineNumType:
-  case Int31, Int32, Int64, Float32, Float64
+  case Int31, Int32, UInt32, Int64, UInt64, Float32, Float64
   
   /** The name of this type, which is also the name of the builtin class declaring it. */
   def name: Str = toString
@@ -46,7 +48,10 @@ enum MachineNumType:
     this match
     case Int31 => integer(-(BigInt(1) << 30), (BigInt(1) << 30) - 1)(v => MachineNum.Int31(v.toInt))
     case Int32 => integer(scala.Int.MinValue, scala.Int.MaxValue)(v => MachineNum.Int32(v.toInt))
+    // * `toInt` and `toLong` keep the low bits of an unsigned value, which are the bits that represent it.
+    case UInt32 => integer(0, (BigInt(1) << 32) - 1)(v => MachineNum.UInt32(v.toInt))
     case Int64 => integer(scala.Long.MinValue, scala.Long.MaxValue)(v => MachineNum.Int64(v.toLong))
+    case UInt64 => integer(0, (BigInt(1) << 64) - 1)(v => MachineNum.UInt64(v.toLong))
     case Float32 =>
       float(java.lang.Float.parseFloat, _.isInfinite, scala.Float.MaxValue)(MachineNum.Float32(_))
     case Float64 =>
@@ -64,7 +69,9 @@ sealed trait MachineNum:
   def tpe: MachineNumType = this match
     case _: Int31 => MachineNumType.Int31
     case _: Int32 => MachineNumType.Int32
+    case _: UInt32 => MachineNumType.UInt32
     case _: Int64 => MachineNumType.Int64
+    case _: UInt64 => MachineNumType.UInt64
     case _: Float32 => MachineNumType.Float32
     case _: Float64 => MachineNumType.Float64
   
@@ -72,7 +79,9 @@ sealed trait MachineNum:
   def numeral: Str = this match
     case Int31(value) => value.toString
     case Int32(value) => value.toString
+    case UInt32(bits) => Integer.toUnsignedString(bits)
     case Int64(value) => value.toString
+    case UInt64(bits) => java.lang.Long.toUnsignedString(bits)
     case Float32(value) => value.toString
     case Float64(value) => value.toString
   
@@ -82,7 +91,11 @@ sealed trait MachineNum:
 object MachineNum:
   final case class Int31(value: Int) extends MachineNum
   final case class Int32(value: Int) extends MachineNum
+  /** A `UInt32`, whose value is the unsigned reading of `bits`. */
+  final case class UInt32(bits: Int) extends MachineNum
   final case class Int64(value: Long) extends MachineNum
+  /** A `UInt64`, whose value is the unsigned reading of `bits`. */
+  final case class UInt64(bits: Long) extends MachineNum
   final case class Float32(value: Float) extends MachineNum:
     override def equals(other: Any): Bool = other match
       case that: Float32 => java.lang.Float.compare(value, that.value) == 0

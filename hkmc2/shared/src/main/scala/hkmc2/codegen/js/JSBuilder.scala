@@ -423,9 +423,10 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       else doc"($params) => ${ braced(bodyDoc) }"
     case s @ SuperSelect(qual, base, key) =>
       doc"Reflect.get(${resultQual(base)}.prototype, ${result(key)}, ${result(qual)})"
-    // * JS represents the `Int64` values as `BigInt`s, and the values of the other fixed-size number types as numbers.
+    // * JS represents the `Int64` and `UInt64` values as `BigInt`s, and the values of the other fixed-size number types
+    // * as numbers.
     case MachineNumValueRead(tpe, qual) => tpe match
-      case syntax.MachineNumType.Int64 => doc"globalThis.Number(${result(qual)})"
+      case syntax.MachineNumType.Int64 | syntax.MachineNumType.UInt64 => doc"globalThis.Number(${result(qual)})"
       // Erasing `.value` can expose a literal as the receiver of another selection.
       // `1.toString()` is invalid JS and `-1.5.toString()` negates the result of the call.
       case _ => resultQual(qual)
@@ -1264,12 +1265,15 @@ object JSBuilder:
     "eval",
   )
   
-  /** The JS expression of the fixed-size number `num`: a `BigInt` for an `Int64`, and otherwise a number,
-    * which is exact for a `Float32` since every `f32` value is a JS number. */
+  /** The JS expression of the fixed-size number `num`: a `BigInt` for an `Int64` or a `UInt64`, and otherwise a
+    * number, which is exact for a `Float32` since every `f32` value is a JS number. A `UInt32` is a number as an `Int`
+    * is, which is exact since `UInt32` values are safe integers. */
   def machineNumLiteral(num: syntax.MachineNum): Str = num match
     case syntax.MachineNum.Int31(value) => value.toString
     case syntax.MachineNum.Int32(value) => value.toString
+    case syntax.MachineNum.UInt32(_) => num.numeral
     case syntax.MachineNum.Int64(value) => s"${value}n"
+    case syntax.MachineNum.UInt64(_) => s"${num.numeral}n"
     case syntax.MachineNum.Float32(value) => value.toDouble.toString
     case syntax.MachineNum.Float64(value) => value.toString
   

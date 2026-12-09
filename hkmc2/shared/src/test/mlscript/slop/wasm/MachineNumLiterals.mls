@@ -338,3 +338,53 @@ isSingleton(Int32(1))
 //│ = 0
 
 
+
+// * Unsigned types
+
+// A `UInt32` or a `UInt64` is the `i32` or `i64` of the same bits.
+// FIXME: the host receives the `i32` or `i64` of a `UInt32` or `UInt64` as a signed number.
+:fixme
+:expect 4294967295
+:wat
+UInt32(4294967295)
+//│ Wat:
+//│ (module
+//│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
+//│   (type $entry (func (result i32)))
+//│   (func $entry (export "entry") (type $entry) (result i32)
+//│     (return
+//│       (i32.const -1)))
+//│   (elem $entry declare func $entry))
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] Expected: '4294967295', got: '-1'
+//│ = -1
+
+:fixme
+:expect 18446744073709551615n
+UInt64(18446744073709551615)
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] Expected: '18446744073709551615n', got: '-1n'
+//│ = -1n
+
+// The `value` field converts the unsigned number to an `Int`.
+fun toIntU32(x: UInt32) = x.value
+toIntU32(UInt32(4294967295))
+//│ Wasm result:
+//│ = 4294967295
+
+fun toIntU64(x: UInt64) = x.value
+toIntU64(UInt64(18446744073709551615))
+//│ Wasm result:
+//│ = 18446744073709551615n
+
+// A `UInt64` below 2^63 converts as the `Int64` of the same bits.
+fun toIntU64Small(x: UInt64) = x.value
+toIntU64Small(UInt64(9223372036854775807))
+//│ Wasm result:
+//│ = 9223372036854775807n
+
+fun isMax(x: UInt64) = if x is UInt64(18446744073709551615) then 1 else 0
+isMax(UInt64(18446744073709551615))
+//│ Wasm result:
+//│ = 1
