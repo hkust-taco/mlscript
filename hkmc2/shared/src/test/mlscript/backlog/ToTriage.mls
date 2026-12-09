@@ -4,6 +4,9 @@
 
 // ——— ——— ———
 
+// The rendering of lazy sequences is currently incorrect (uses toString);
+// the rendering framework still needs to properly support customization (see corresponding WIP branch).
+
 // FIXME: Printing of
 [..[], "a"]
 //│ = [a]
