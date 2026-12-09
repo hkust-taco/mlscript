@@ -1591,17 +1591,21 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       case _ => errExpr(Ls(
         msg"Only `new ${cls.nme}(length)` with an `Int` length is supported by the WebAssembly backend" -> loc))
 
-  /** Tests whether the stable scrutinee `scrut` is a boxed `Int`, an instance of the runtime's class of boxed
-    * integers.
+  /** Tests the RTTI of a value already known to have the common object header. The runtime's closed
+    * `BoxedInt` class has no subclasses, so its RTTI singleton identifies every boxed integer.
     */
-  private def isBoxedInt(scrut: Expr)(using FunctionCtx, Raise): Expr =
+  private def hasBoxedIntTypeInfo(obj: Expr)(using Raise): Expr =
     val target = getClassTypeInfoGlobal(linking.runtime.boxedInt).getOrElse:
       lastWords("Missing runtime type information for the runtime's boxed integers")
+    ref.eq(readObjectTypeInfo(obj), target)
+
+  /** Tests whether the stable scrutinee `scrut` is a boxed integer. */
+  private def isBoxedInt(scrut: Expr)(using Raise): Expr =
     `if`(
       condition = ref.test(scrut, baseObjectRefType(nullable = false)),
-      ifTrue = isSubtypeByTypeInfo(readObjectTypeInfo(scrut), target),
+      ifTrue = hasBoxedIntTypeInfo(scrut),
       ifFalse = S(i32.const(0)),
-      resultTypes = Seq(Result(I32Type)),
+      resultTypes = Result(I32Type) :: Nil,
     )
 
   /** Emits a tuple element load that works for both mutable and immutable tuple arrays.
@@ -2721,11 +2725,15 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                     def isArrayCompatible = ref.test(getScrutExpr, RefType(HeapType.Array, nullable = false))
 
                     if cls eq ctx.elabCtx.builtins.Object then
-                      // All `Object`s are emitted as a struct that extends `$Object` - A simple `ref.test` against
-                      // `$Object` struct is enough. Tuples and `Int32Array`s are special cases - they are emitted as
-                      // `(ref array)`s, so we also check against that.
+                      // Source objects include tuples and typed arrays. The runtime also uses the common struct
+                      // header for boxed integers, whose source type is outside the Object hierarchy.
                       S(`if`(
-                        condition = i32.or(isStructCompatible, isArrayCompatible),
+                        condition = `if`(
+                          condition = isStructCompatible,
+                          ifTrue = i32.eqz(hasBoxedIntTypeInfo(getScrutExpr)),
+                          ifFalse = S(isArrayCompatible),
+                          resultTypes = Result(I32Type) :: Nil,
+                        ),
                         ifTrue = ifTrue,
                         ifFalse = N,
                         resultTypes = Seq.empty,

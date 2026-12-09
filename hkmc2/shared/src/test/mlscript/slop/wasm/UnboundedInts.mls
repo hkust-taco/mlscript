@@ -231,6 +231,15 @@ classify(1073741823 + 1) * 10000 + classify(-1073741824 - 1) * 1000 + classify(1
 //│ = 12334
 
 
+// The size of an integer does not affect whether it matches Object.
+:noInline
+:expect 0
+fun isObject(x: Any) = if x is Object then 1 else 0
+isObject(1073741823) + isObject(1073741824)
+//│ Wasm result:
+//│ = 0
+
+
 // A boxed `Int` is not an `Int31`.
 :re
 wasm.i31.get_s(1073741824)
