@@ -96,8 +96,9 @@ foo(41)
 //│ = 42
 
 
-// - `addOne(41)` in the top-level elides a cast since `41: i31` and `(ref i31) <: (ref null i31)`
-// - `addOne(v)` in `useIt` inserts a cast since `v: anyref` and `(ref null any) :> (ref null i31)`
+// - `addOne(41)` in the top-level passes its argument unchecked, since the literal `41` is an `Int`
+// - `addOne(v)` in `useIt` checks its argument with the runtime's `checkInt`, since `v` is an `anyref` that may hold
+//   other values than `Int`s
 :noInline
 :wat
 fun addOne(x: Int) = x + 1

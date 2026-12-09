@@ -312,8 +312,9 @@ isBool(1)
 //│ Wasm result:
 //│ = 1
 
-// `Object` needs no `typeinfo`: as the root of the reference hierarchy it is decided by representation alone.
-// Both halves of the split count - a class instance is a `$Object` struct, a tuple is a Wasm array.
+// `Object` patterns accept class instances, which are `$Object` structs, and tuples, which are Wasm arrays. The
+// runtime's boxed `Int`s are also `$Object` structs, which the pattern excludes by their `typeinfo` (see
+// `slop/wasm/UnboundedInts.mls`).
 class Foo(val x)
 fun isObj(v: Any) = if v is Object then 1 else 0
 isObj(Foo(1))

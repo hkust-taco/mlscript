@@ -372,3 +372,19 @@ narrowInt(1) + narrowInt(1073741824)
 narrowInt("not an integer")
 //│ Wasm result:
 //│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+// The narrowing also traps on objects other than boxed `Int`s, such as the unit value.
+:re
+narrowInt(())
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+// Like a cast to `Int31`, the narrowing accepts null.
+narrowInt(null)
+//│ Wasm result:
+//│ = null
+
+// A `Bool` is an `i31ref`, like an `Int` in the `i31ref` range, so the narrowing accepts it.
+narrowInt(true)
+//│ Wasm result:
+//│ = 1

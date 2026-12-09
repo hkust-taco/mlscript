@@ -125,7 +125,7 @@ final case class FileCompilation(
   * @param boxedInt
   *   The class of the `Int`s outside the `i31ref` range.
   * @param checkInt
-  *   The function that checks whether a reference fits an `Int` slot.
+  *   The function that returns its argument when an `Int` slot can hold it, and traps otherwise.
   * @param intOfMagnitude
   *   The function that creates the `Int` of a sign (a `Bool` that holds when the number is negative) and a magnitude
   *   (an `Int32Array` of unsigned 32-bit digits, least significant first).
