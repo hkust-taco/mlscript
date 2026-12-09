@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -44,12 +45,8 @@ f(123)
 g(123)
 //│ = [123, 456, [123, 456]]
 
-:e
+:expect [123, 456, [123, 456]]
 Example |>. g(123)
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful reference of type Example.
-//│ ║  l.+1: 	Example |>. g(123)
-//│ ║        	^^^^^^^
-//│ ╙── Module argument passed to a non-module parameter.
 //│ = [123, 456, [123, 456]]
 
 // * Passing `ex` as `this` has no effect

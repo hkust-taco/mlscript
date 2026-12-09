@@ -1,18 +1,15 @@
+:.
 :js
 :ftc
 
-// FIXME: new resolution with `:ftc`
-#lang(0.2.x)
-
-
 :sir
-fun aux(f) = f(1) + f(10)
+fun aux(f: Int -> Int) = f(1) + f(10)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define aux⁰ as fun aux¹(f) {
 //│   let tmp, tmp1;
 //│   set tmp = f.call﹖(1);
 //│   set tmp1 = f.call﹖(10);
-//│   return +⁰(tmp, tmp1)
+//│   return (+⁰(tmp, tmp1) as! Int⁰)
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -83,7 +80,7 @@ let x = 1 in (y => x + y)(0)
 
 :sir
 fun foo(x) = x + 1
-fun bar(f) = f(0)
+fun bar(f: Int -> Int) = f(0)
 bar(foo)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let Function$, tmp;
@@ -91,7 +88,7 @@ bar(foo)
 //│   return +⁰(x, 1)
 //│ };
 //│ define bar⁰ as fun bar¹(f) {
-//│   return f.call﹖(0)
+//│   return (f.call﹖(0) as! Int⁰)
 //│ };
 //│ define Function$ as class Function$¹ extends globalThis⁰.Function⁰ {
 //│   method call² = fun call³(x) { return foo¹(x) }
@@ -107,21 +104,14 @@ bar(foo)
 
 
 fun foo(x) = x + 1
-fun bar(f) = f(0)
+fun bar(f: Int -> Int) = f(0)
 let f = foo in bar(f)
 //│ = 1
 
 
-:ge
-bar([foo].0)
-bar([foo, x => x].1)
-//│ ╔══[COMPILATION ERROR] Cannot determine if 0 is a function.
-//│ ║  l.+1: 	bar([foo].0)
-//│ ╙──      	    ^^^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot determine if 1 is a function.
-//│ ║  l.+2: 	bar([foo, x => x].1)
-//│ ╙──      	    ^^^^^^^^^^^^^^^
-//│ = 0
+:expect [1, 0]
+[bar([foo].0), bar([foo, x => x].1)]
+//│ = [1, 0]
 
 
 let i = 1
@@ -158,7 +148,7 @@ foo.("h")(1)
 
 
 class Foo(x) with
-  fun foo(f) = f(x)
+  fun foo(f: Int -> Int) = f(x)
 
 
 :expect 0
@@ -226,7 +216,7 @@ Baz(42).baz()(0)
 
 
 module Foo with
-  fun aux(f) = f(1) + f(10)
+  fun aux(f: Int -> Int) = f(1) + f(10)
   fun f(x, y, b) =
     aux(z => x + z) * aux(z => if b then y + z else y - z)
 
@@ -268,7 +258,8 @@ module Foo with
 //│     define Bar¹ as class Bar³ {
 //│       private val y⁰;
 //│       constructor Bar²(y) {
-//│         set Bar³.this.y⁰ = y;
+//│         @private
+//│         define y¹ as val y⁰ = y;
 //│         end
 //│       }
 //│       method bar² = fun bar³(z) {
@@ -339,7 +330,7 @@ A(foo).x(0)
 module Foo with
   fun foo(x) = x + 1
 
-fun foo(f) = f(0)
+fun foo(f: Int -> Int) = f(0)
 
 
 :expect 1
@@ -352,7 +343,7 @@ module Foo with
     fun bar(x) = x + 1
   module Bar2 with
     fun bar(x) = x - 1 
-fun foo(f) = f(0)
+fun foo(f: Int -> Int) = f(0)
 
 
 foo(Foo.Bar1.bar)
@@ -393,11 +384,8 @@ foo.Foo#x
 //│ = 1
 //│ foo = Foo(1)
 
-:ge
+:expect 1
 foo.f(0)
-//│ ╔══[COMPILATION ERROR] Cannot determine if f is a function object.
-//│ ║  l.+1: 	foo.f(0)
-//│ ╙──      	^^^^^
 //│ = 1
 
 foo.Foo#f(0)
@@ -411,11 +399,9 @@ foo.Foo#f(0)
 //│ = 1
 
 
-:ge
+:expect 1
 foo.x(0)
-//│ ╔══[COMPILATION ERROR] Cannot determine if x is a function object.
-//│ ║  l.+1: 	foo.x(0)
-//│ ╙──      	^^^^^
+//│ = 1
 
 
 foo.Foo#x(0)
@@ -454,7 +440,7 @@ Foo.f(1)
 
 module Bar with
   fun h(x) = x + 1
-  fun w(y) = y(0)
+  fun w(y: Int -> Int) = y(0)
   fun f(x) = w(h) + x
 
 Bar.f(0)
@@ -463,7 +449,7 @@ Bar.f(0)
 module Foo with
   fun f(x) = x + 1
   module Bar with
-    fun g1(h) = h(0)
+    fun g1(h: Int -> Int) = h(0)
     fun g2(x) = g1(Foo.f) + x
 
 
@@ -523,7 +509,7 @@ foo(1)
 //│ = 3
 
 
-fun foo(f) = f("abc")
+fun foo(f: Str -> Any) = f("abc")
 
 print("abc")
 //│ > abc
@@ -531,7 +517,7 @@ print("abc")
 foo(print)
 //│ > abc
 
-foo(print(_))
+foo(=> print(_))
 //│ > abc
 
 :sir

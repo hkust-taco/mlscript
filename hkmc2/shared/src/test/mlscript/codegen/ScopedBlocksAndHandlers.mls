@@ -1,3 +1,4 @@
+:.
 :js
 :lift
 :effectHandlers
@@ -5,7 +6,7 @@
 
 
 
-fun start(x, f) =
+fun start(x: Bool, f: (() -> Bool) -> Any) =
   while x do
     f(() => x)
 
@@ -54,7 +55,7 @@ fun f(x) =
 
 
 abstract class Effect with
-  fun perform()
+  fun perform(): Any
 
 
 
@@ -87,7 +88,7 @@ fun f(x) =
 // So there would be problems if the declartion of `g`
 // is nested inside the first `if`.
 :expect 2
-fun foo(h) =
+fun foo(h: Effect) =
   h.perform()
   if true then
     if true then
@@ -147,12 +148,14 @@ fun f(x) =
 //│         if (runtime.curEffect === null) {
 //│           pc = 1;
 //│         } else {
-//│           runtime.unwind(f4, 1, "ScopedBlocksAndHandlers.mls:131:7", null, null, 1, 1, x, 0);
+//│           runtime.unwind(f4, 1, "ScopedBlocksAndHandlers.mls:132:7", null, null, 1, 1, x, 0);
 //│           return runtime.Unit
 //│         }
-//│       } else { return runtime.Unit }
+//│       } else {
+//│         return runtime.Unit
+//│       }
 //│     case 1:
-//│       runtime.resumeValue;
+//│       runtime.resumeValue /* as! Int */;
 //│       return runtime.Unit;
 //│   }
 //│ };
