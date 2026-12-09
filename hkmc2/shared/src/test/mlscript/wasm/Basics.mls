@@ -111,7 +111,7 @@ addOne(41) + useIt(41)
 //│   (type $useIt (func (param $v (ref null any)) (result (ref null any))))
 //│   (type $plus_impl (func (param $lhs (ref null any)) (param $rhs (ref null any)) (result (ref null any))))
 //│   (type $entry (func (result (ref null any))))
-//│   (import "system" "plus_impl" (func $plus_impl (type $plus_impl)))
+//│   (import "runtime" "plus_impl" (func $plus_impl (type $plus_impl)))
 //│   (func $addOne (export "addOne") (type $addOne) (param $x (ref null any)) (result (ref null any))
 //│     (return
 //│       (call $plus_impl

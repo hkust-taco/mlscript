@@ -67,7 +67,7 @@ final case class FileImport(name: Str, interface: FileInterface)
   *   The definitions of the runtime module that the program's code refers to.
   * @param definesRuntime
   *   Whether the program is the runtime module itself, which defines the exception tag and the definitions of `runtime`
-  *   rather than importing them from the `system` module.
+  *   rather than importing them from the `runtime` module.
   */
 final case class FileCompilation(
     imports: Vector[FileImport],
@@ -78,7 +78,7 @@ final case class FileCompilation(
 
 /** The definitions of the Wasm runtime module (`RuntimeWasmCore.mls`) that compiled code refers to by name.
   *
-  * Every other Wasm module imports the runtime as its `system` module. The runtime is an ordinary MLscript file: these
+  * Every other Wasm module imports the runtime as its `runtime` module. The runtime is an ordinary MLscript file: these
   * symbols identify its definitions in the interface it exports, just as they do for the definitions of any imported
   * file.
   *

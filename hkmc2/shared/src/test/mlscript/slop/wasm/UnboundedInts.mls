@@ -36,7 +36,7 @@
 //│   (type $Int32Array (array (mut i32)))
 //│   (type $intOfMagnitude (func (param $negative (ref null i31)) (param $magnitude (ref null $Int32Array)) (result (ref null any))))
 //│   (type $entry (func (result (ref null any))))
-//│   (import "system" "intOfMagnitude" (func $intOfMagnitude (type $intOfMagnitude)))
+//│   (import "runtime" "intOfMagnitude" (func $intOfMagnitude (type $intOfMagnitude)))
 //│   (func $entry (export "entry") (type $entry) (result (ref null any))
 //│     (return
 //│       (call $intOfMagnitude

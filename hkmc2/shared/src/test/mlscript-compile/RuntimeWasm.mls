@@ -78,8 +78,8 @@ fun instanceImports(imports: dyn, pages: Int): dyn =
   let decoder = new TextDecoder("utf-16le")
   // Each decoder closes over its own memory; loading a later file or worksheet
   // block must not change the string pool used by an earlier instance.
-  { ...imports, system: {
-    ...imports.system,
+  { ...imports, runtime: {
+    ...imports.runtime,
     mem: memory,
     mlx_str_from_utf16: (ptr: Int, length: Int) => decoder.decode(new Uint8Array(memory.buffer, ptr, length))
   } }
@@ -92,38 +92,38 @@ fun instantiate(url: Str, imports: dyn, pages: Int): dyn =
     else throw error)
   compileWat(wat, instanceImports(imports, pages), url)
 
-// Wasm code represents an `Int` outside the range of `i31ref`s, which the host receives as numbers, as an instance
-// of the `BoxedInt` class of the runtime module `system` (see `RuntimeWasmCore.mls`), which is opaque to the host.
-// This function converts such an `Int` to a number if it is a safe integer, and to a `BigInt` otherwise.
-// It leaves other values unchanged; in particular, it does not convert the `Int`s held in Wasm objects.
-fun hostValue(system: dyn, value: dyn): dyn =
-  let sign = system.hostIntSign(value)
+// Wasm code represents an `Int` outside the range of `i31ref`s as an instance of the `BoxedInt` class of the runtime
+// module (see `RuntimeWasmCore.mls`), which is opaque to the host; the host receives the other `Int`s as numbers.
+// This function converts a boxed `Int` to a number if it is a safe integer, and to a `BigInt` otherwise, with the host
+// interface of the runtime module, whose exports are `runtime`. It leaves other values unchanged.
+fun hostValue(runtime: dyn, value: dyn): dyn =
+  let sign = runtime.hostIntSign(value)
   if sign === 0 then value else
     let magnitude = BigInt(0)
-    let i = system.hostIntLength(value)
+    let i = runtime.hostIntLength(value)
     while i > 0 do
       set i -= 1
-      set magnitude = magnitude * BigInt(4294967296) + system.hostIntDigit(value, i)
+      set magnitude = magnitude * BigInt(4294967296) + runtime.hostIntDigit(value, i)
     let result = if sign < 0 then -magnitude else magnitude
     if result >= BigInt(Number.MIN_SAFE_INTEGER) and result <= BigInt(Number.MAX_SAFE_INTEGER)
     then Number(result)
     else result
 
-// Calls the Wasm function `fn` of a module that imports the runtime module `system`, converting its result or the
-// payload of the exception it throws with `hostValue`.
+// Calls the Wasm function `fn` of a module that imports the runtime module, whose exports are `runtime`, converting
+// its result or the payload of the exception it throws with `hostValue`.
 // The native bridge boxes call results to preserve JavaScript undefined. Ordinary
 // foreign calls in MLscript convert undefined to Unit, including exception payloads.
-fun invoke(native: dyn, system: dyn, fn: dyn, args: Array[dyn]): dyn =
-  let tag = system.mlx_exn
+fun invoke(native: dyn, runtime: dyn, fn: dyn, args: Array[dyn]): dyn =
+  let tag = runtime.mlx_exn
   let result = Runtime.try_catch of
     () => native.apply(fn, unsafe.undefined, args)
     (error: dyn) =>
       if error is WebAssembly.Exception and error.is(tag)
       then
         let payload = native.apply(error.("getArg"), error, [tag, 0])
-        throw hostValue(system, payload.value)
+        throw hostValue(runtime, payload.value)
       else throw error
-  hostValue(system, result.value)
+  hostValue(runtime, result.value)
 
 fun loadRuntime(url: Str, entry: Str, native: dyn): Promise[dyn] =
   if runtimes.has(url) then
@@ -149,7 +149,7 @@ fun loadImports(base: Str, paths: Array[Str], imports: dyn, native: dyn): dyn =
     set i += 1
   imports
 
-private fun callable(exports: dyn, system: dyn, descriptor: dyn, native: dyn): dyn =
+private fun callable(exports: dyn, runtime: dyn, descriptor: dyn, native: dyn): dyn =
   (...args) =>
     let padded = mut [...args]
     let i = 0
@@ -159,15 +159,15 @@ private fun callable(exports: dyn, system: dyn, descriptor: dyn, native: dyn): d
       // arguments receive the Wasm null representation.
       if args.length <= index do set padded.[index] = null
       set i += 1
-    invoke(native, system, exports.(descriptor.name), padded)
+    invoke(native, runtime, exports.(descriptor.name), padded)
 
-fun facade(exports: dyn, system: dyn, descriptor: dyn, native: dyn): dyn =
+fun facade(exports: dyn, runtime: dyn, descriptor: dyn, native: dyn): dyn =
   if descriptor.kind === "function" then
-    let fn = callable(exports, system, descriptor, native)
+    let fn = callable(exports, runtime, descriptor, native)
     if descriptor.constructor !== null do
-      set fn.("class") = callable(exports, system, descriptor.constructor, native)
+      set fn.("class") = callable(exports, runtime, descriptor.constructor, native)
     fn
-  else if descriptor.kind === "global" then hostValue(system, exports.(descriptor.name).value)
+  else if descriptor.kind === "global" then hostValue(runtime, exports.(descriptor.name).value)
   else
     assert descriptor.kind === "namespace"
     let result = {}
@@ -175,28 +175,28 @@ fun facade(exports: dyn, system: dyn, descriptor: dyn, native: dyn): dyn =
     while i < descriptor.members.length do
       let member = descriptor.members.[i]
       let property = if member.getter
-        then {get: () => facade(exports, system, member.value, native), enumerable: true, configurable: true}
-        else {value: facade(exports, system, member.value, native), writable: true, enumerable: true, configurable: true}
+        then {get: () => facade(exports, runtime, member.value, native), enumerable: true, configurable: true}
+        else {value: facade(exports, runtime, member.value, native), writable: true, enumerable: true, configurable: true}
       Object.defineProperty(result, member.name, property)
       set i += 1
     result
 
 @async
 fun loadModule(base: Str, metadata: dyn, native: dyn): dyn =
-  let system = handlers.await(loadRuntime(relativeUrl(metadata.runtime.path, base), metadata.runtime.entry, native))
-  let imports = handlers.await(loadImports(base, metadata.dependencies, {system: system}, native))
+  let runtime = handlers.await(loadRuntime(relativeUrl(metadata.runtime.path, base), metadata.runtime.entry, native))
+  let imports = handlers.await(loadImports(base, metadata.dependencies, {runtime: runtime}, native))
   let instance = handlers.await(instantiate(relativeUrl(metadata.wat, base), imports, metadata.pages))
   let exports = instance.exports
-  invoke(native, system, exports.(metadata.entry), [])
+  invoke(native, runtime, exports.(metadata.entry), [])
   // Keep an absent export in a field: returning the undefined literal directly
   // from an MLscript function would apply its Unit return convention.
   let defaultExport = if metadata.export.kind === "undefined"
     then unsafe.undefined
-    else facade(exports, system, metadata.export, native)
+    else facade(exports, runtime, metadata.export, native)
   {wasmExports: exports, defaultExport: defaultExport}
 
-class Worksheet(val system: dyn, val native: dyn) with
-  private val imports: dyn = {system: system}
+class Worksheet(val runtime: dyn, val native: dyn) with
+  private val imports: dyn = {runtime: runtime}
 
   @async
   fun loadFiles(paths: Array[Str]): () =
@@ -205,7 +205,7 @@ class Worksheet(val system: dyn, val native: dyn) with
 
   fun run(wat: Str, entry: Str, pages: Int, index: Int): dyn =
     let instance = compileWat(wat, instanceImports(imports, pages), "worksheet")
-    let result = invoke(native, system, instance.exports.(entry), [])
+    let result = invoke(native, runtime, instance.exports.(entry), [])
     // Publish only after entry execution succeeds; later blocks must never import
     // storage from an initializer that failed halfway through.
     set imports.("repl" + index) = instance.exports
@@ -213,5 +213,5 @@ class Worksheet(val system: dyn, val native: dyn) with
 
 @async
 fun worksheet(url: Str, entry: Str, native: dyn): Worksheet =
-  let system = handlers.await(loadRuntime(url, entry, native))
-  new Worksheet(system, native)
+  let runtime = handlers.await(loadRuntime(url, entry, native))
+  new Worksheet(runtime, native)

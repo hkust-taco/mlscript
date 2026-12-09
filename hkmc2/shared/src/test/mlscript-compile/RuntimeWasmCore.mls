@@ -2,7 +2,7 @@
 
 #config(target: CompilationTarget.Wasm)
 
-// The Wasm runtime module, which every other Wasm module imports as its `system` module.
+// The Wasm runtime module, which every other Wasm module imports as its `runtime` module.
 // The compiler refers to some definitions of this file by name (see `WasmRuntimeSymbols`), and the host library
 // `RuntimeWasm.mls` refers to the functions of the host interface by their export names, so renaming one of these
 // definitions requires renaming its uses.

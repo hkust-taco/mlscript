@@ -115,14 +115,14 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
         case S(runtime) => runtime
         case N => return
       val compiled = ltl.givenIn:
-        val fileImports = Vector(FileImport("system", runtime.compiled.interface)) ++
+        val fileImports = Vector(FileImport("runtime", runtime.compiled.interface)) ++
           linkedFiles.values.toVector.zipWithIndex.map { case ((_, compiled), i) => FileImport(s"module$i", compiled.interface) } ++
           worksheetInterfaces.toVector.zipWithIndex.map((abi, i) => FileImport(s"repl$i", abi))
         WatBuilder.fresh(FileCompilation(fileImports, sourceImports.toSet, runtime.symbols, definesRuntime = false))
           .worksheetModule(pgrm, wd, symbolsToPreserve)
       val modWat = compiled.module.wat
       val mainFnNme = compiled.module.entryName
-      val systemMemMinPages = compiled.module.systemMemMinPages
+      val runtimeMemMinPages = compiled.module.runtimeMemMinPages
       val modWatJsLit = JSBuilder.makeStringLiteral(modWat.mkString(output.ColWidth))
 
       if wat.isSet then
@@ -208,7 +208,7 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
       val blockIndex = worksheetInterfaces.size
       val entry = JSBuilder.makeStringLiteral(mainFnNme)
       val jsStr =
-        s"$wasmSuppNme.printWorksheetResult($wasmWorksheetNme, $modWatJsLit, $entry, $systemMemMinPages, $blockIndex);"
+        s"$wasmSuppNme.printWorksheetResult($wasmWorksheetNme, $modWatJsLit, $entry, $runtimeMemMinPages, $blockIndex);"
       output("Wasm result:")
       mkQuery("", jsStr): out =>
         // Omit the last line which is always "undefined" or the unit.

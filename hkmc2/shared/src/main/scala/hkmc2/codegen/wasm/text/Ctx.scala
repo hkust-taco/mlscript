@@ -27,13 +27,13 @@ import scala.reflect.ClassTag
   *   The generated WAT for the module.
   * @param entryName
   *   The name of the module entry function.
-  * @param systemMemMinPages
-  *   The minimum number of imported system-memory pages required by the module.
+  * @param runtimeMemMinPages
+  *   The minimum number of pages of the memory that the module imports from the runtime module.
   */
 final case class CompiledWasmModule(
     wat: Document,
     entryName: Str,
-    systemMemMinPages: Int,
+    runtimeMemMinPages: Int,
 )
 
 /** A Wasm function and its associated information.

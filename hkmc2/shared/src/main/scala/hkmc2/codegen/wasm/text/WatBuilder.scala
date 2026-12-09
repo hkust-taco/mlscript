@@ -149,8 +149,8 @@ object WatBuilder:
   val StringConstantIdentMaxLength = 16
 
   object ExternIntrinsics:
-    val SystemModule = "system"
-    val SystemMemoryImportName = "mem"
+    val RuntimeModule = "runtime"
+    val RuntimeMemoryImportName = "mem"
     val StringFromUtf16ImportName = "mlx_str_from_utf16"
     val WasmPageSizeBytes = 65536
 
@@ -158,7 +158,7 @@ object WatBuilder:
     new WatBuilder(Ctx.empty(linking.runtime.unit), linking)
 
   /** A builder for the runtime module, which every file module and worksheet imports as
-    * [[ExternIntrinsics.SystemModule]]. Besides the definitions of `runtime`, the runtime module defines the exception
+    * [[ExternIntrinsics.RuntimeModule]]. Besides the definitions of `runtime`, the runtime module defines the exception
     * tag that `throw` uses.
     */
   def runtimeModule(runtime: WasmRuntimeSymbols)(using Elaborator.Ctx, TraceLogger, State): WatBuilder =
@@ -1151,7 +1151,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   /** The exception tag used for MLX `throw`, which the runtime module defines and the other modules import. */
   private def exnTagIdx(using Ctx, Raise): TagIdx =
     if linking.definesRuntime then exnTag((ty, sym) => ctx.addTag(TagInfo(ty, sym)))
-    else exnTag((ty, sym) => ctx.addTagImport(WasmImport(ExternIntrinsics.SystemModule, "mlx_exn", ExternType.Tag(ty, sym))))
+    else exnTag((ty, sym) => ctx.addTagImport(WasmImport(ExternIntrinsics.RuntimeModule, "mlx_exn", ExternType.Tag(ty, sym))))
 
   /** Returns (and caches) string literal data metadata, allocating data-segment space on first use.
     */
@@ -1182,12 +1182,12 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       if minBytes <= 0 then 0
       else (minBytes + pageSize - 1) / pageSize
     ctx.ensureMemoryImport(
-      ExternIntrinsics.SystemModule,
-      ExternIntrinsics.SystemMemoryImportName,
+      ExternIntrinsics.RuntimeModule,
+      ExternIntrinsics.RuntimeMemoryImportName,
       minPages,
     )
     ctx.getOrCreateFunctionImport(
-      module = ExternIntrinsics.SystemModule,
+      module = ExternIntrinsics.RuntimeModule,
       name = ExternIntrinsics.StringFromUtf16ImportName,
     ):
       val importTySym = TempSymbol(N, initErasedType = N, ExternIntrinsics.StringFromUtf16ImportName)
@@ -1200,7 +1200,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         objectTag = N,
       ))
       WasmImport(
-        module = ExternIntrinsics.SystemModule,
+        module = ExternIntrinsics.RuntimeModule,
         name = ExternIntrinsics.StringFromUtf16ImportName,
         externType = ExternType.Func(
           typeUse = TypeUse(importTy),
@@ -2706,15 +2706,15 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       )
 
   private def compiledModule(entryName: Str, exprt: Opt[BlockMemberSymbol])(using Raise): CompiledWasmFile =
-    def systemMemMinPages: Int =
+    def runtimeMemMinPages: Int =
       ctx.getMemoryImport(
-        ExternIntrinsics.SystemModule,
-        ExternIntrinsics.SystemMemoryImportName,
+        ExternIntrinsics.RuntimeModule,
+        ExternIntrinsics.RuntimeMemoryImportName,
       ).fold(0)(_.memType.lim.min)
 
     val interface = ctx.fileInterface(fileClasses,
       namespaces.valuesIterator.filter(ns => localNamespaces(ns.module)).toVector, exprt)
-    CompiledWasmFile(CompiledWasmModule(ctx.toWat, entryName, systemMemMinPages), interface)
+    CompiledWasmFile(CompiledWasmModule(ctx.toWat, entryName, runtimeMemMinPages), interface)
 
   /** The common headers used by source-class layouts and the runtime's intrinsic Unit layout. */
   private def initializeObjectTypes()(using Raise): Unit =

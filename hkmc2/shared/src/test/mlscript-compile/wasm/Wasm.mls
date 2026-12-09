@@ -41,7 +41,7 @@ fun binaryenRunFunc(wat, importObject: dyn, func: Function): Any =
   let wasmInst = binaryenCompileToModule of wat, importObject
   let exnTag =
     if wasmInst.exports.mlx_exn === unsafe.undefined
-    then importObject.system.mlx_exn
+    then importObject.runtime.mlx_exn
     else wasmInst.exports.mlx_exn
   Runtime.try_catch of
     () => func(wasmInst.exports)

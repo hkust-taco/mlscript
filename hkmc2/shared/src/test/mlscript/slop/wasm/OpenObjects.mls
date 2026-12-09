@@ -64,8 +64,8 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│   (type $eq_impl (func (param $lhs (ref null any)) (param $rhs (ref null any)) (result (ref null i31))))
 //│   (type $not_impl (func (param $value (ref null i31)) (result (ref null i31))))
 //│   (type $entry (func (result (ref null any))))
-//│   (import "system" "eq_impl" (func $eq_impl (type $eq_impl)))
-//│   (import "system" "not_impl" (func $not_impl (type $not_impl)))
+//│   (import "runtime" "eq_impl" (func $eq_impl (type $eq_impl)))
+//│   (import "runtime" "not_impl" (func $not_impl (type $not_impl)))
 //│   (global $Observer_typeinfo (export "Observer_typeinfo") (ref $Observer_typeinfo) (struct.new $Observer_typeinfo
 //│     (i32.const 1)
 //│     (ref.null $TypeInfoBase)

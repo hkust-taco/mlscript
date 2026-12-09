@@ -41,7 +41,7 @@ object WasmCompiler:
 final class WasmCompiler(using cctx: CompilerCtx, tl: TraceLogger):
   private val runtimeLoaderPath = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.mjs"
 
-  /** The MLscript source of the runtime module, which every Wasm module imports as its `system` module. */
+  /** The MLscript source of the runtime module, which every Wasm module imports as its `runtime` module. */
   private val runtimeSource = cctx.paths.runtimeSourceFile.up / "RuntimeWasmCore.mls"
 
   private def output(source: io.Path, extension: Str): io.Path = source.up / (source.baseName + extension)
@@ -74,7 +74,7 @@ export default undefined;
     *
     * The runtime is compiled from the Wasm-target MLscript file [[runtimeSource]], which defines the builtin operators,
     * the unit object, and the boxed representation of large `Int`s (see [[WasmRuntimeSymbols]]). Unlike other files, it
-    * imports no `system` module and has no loader: the host library `RuntimeWasm.mjs` instantiates it before any other
+    * imports no `runtime` module and has no loader: the host library `RuntimeWasm.mjs` instantiates it before any other
     * module. Memoizing the module on the runtime artifact lets concurrent importers reuse its interface and invalidates
     * it when the runtime or its dependencies change.
     */
@@ -126,7 +126,7 @@ export default undefined;
             dependencies(dep.artifact) = done(dep.artifact)
         include(art)
         val imported = dependencies.values.toVector
-        val bindings = FileImport("system", support.compiled.interface) +:
+        val bindings = FileImport("runtime", support.compiled.interface) +:
           imported.zipWithIndex.map { case ((_, compiled), i) => FileImport(s"module$i", compiled.interface) }
         art.compiledWasm:
           WasmCompiler.unlessFailed(report(path)): raise =>
@@ -142,7 +142,7 @@ export default undefined;
             makeStringLiteral(specifier(output(source, ".mjs"), path.up))
           }.mkString("[", ", ", "]")
           val metadata = s"""{ runtime: { path: ${makeStringLiteral(specifier(support.watPath, path.up))}, entry: ${makeStringLiteral(support.compiled.module.entryName)} },
-  wat: ${makeStringLiteral(specifier(watPath, path.up))}, entry: ${makeStringLiteral(compiled.module.entryName)}, pages: ${compiled.module.systemMemMinPages},
+  wat: ${makeStringLiteral(specifier(watPath, path.up))}, entry: ${makeStringLiteral(compiled.module.entryName)}, pages: ${compiled.module.runtimeMemMinPages},
   dependencies: $dependencyPaths, export: ${facade(compiled.interface)} }"""
           // RuntimeWasm owns loading, initialization, and host wrappers. Only ESM syntax
           // and the ABI data extracted from this compilation unit are emitted here.
