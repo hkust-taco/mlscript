@@ -1,10 +1,8 @@
+:.
 :js
-:ignore
 
 
 // ——— ——— ———
-
-// Too hard for Claude
 
 // FIXME: Printing of
 [..[], "a"]
@@ -15,12 +13,21 @@
 
 // ——— ——— ———
 
+// The resolver checks direct calls. Calls from JavaScript exercise the runtime arity check.
+:noCodeGen
+:e
+id(1, 2)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	id(1, 2)
+//│ ║        	^^^^^^^^
+//│ ╟── Function 'id' expected 1 argument, but got 2
+//│ ║  in ../../mlscript-compile/Predef.mls
+//│ ║  l.XX: 	fun id(x) = x
+//│ ╙──      	^^^^^^^^^
+
 :breakme // TODO instrument Predef
 :re
-id(1, 2)
-//│ ╔══[COMPILATION ERROR] Expected 1 arguments, got 2
-//│ ║  l.+1: 	id(1, 2)
-//│ ╙──      	  ^^^^^^
+globalThis.Reflect.apply(id, null, [1, 2])
 //│ = 1
 
 // ——— ——— ———
@@ -38,6 +45,7 @@ Infinity
 //│ = Infinity
 
 :sjs
+:ge
 val Infinity = 1
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let Infinity; Infinity = 1;
@@ -55,6 +63,7 @@ Infinity
 module Test with
   val Infinity = 1
 
+:expect 1
 Test.Infinity
 //│ = 1
 
@@ -76,9 +85,9 @@ fun main() =
 
 // ——— ——— ———
 
-// * Objects should not be allowed to have parameters...
-// * Or these parameters should have default values.
-
+// The semantics of value parameters on singleton definitions are open.
+// The backend creates this object without supplying x.
+:fixme
 :ssjs
 object Cls(val x) with
   fun huh = x
@@ -107,56 +116,45 @@ object Cls(val x) with
 //│ });
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-:e
-Cls.x
-//│ ╔══[COMPILATION ERROR] Object 'Cls' does not contain member 'x'
-//│ ║  l.+1: 	Cls.x
-//│ ╙──      	   ^^
-//│ ═══[RUNTIME ERROR] Error: Access to required field 'x' yielded 'undefined'
+print(Cls.x)
+//│ > undefined
 
-// * Note: the access is not checked because the selection is resolved
-// * (to an MLscript definition, which is not supposed to return `undefined`).
 print(Cls.huh)
 //│ > undefined
 
-let c = new Cls(123)
-//│ ╔══[COMPILATION ERROR] Expected a statically known class; found reference of type Cls.
-//│ ║  l.+1: 	let c = new Cls(123)
-//│ ║        	            ^^^
-//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
-//│ ═══[RUNTIME ERROR] TypeError: Cls1 is not a constructor
-//│ c = undefined
-
-c.x
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'x')
+:noCodeGen
+:e
+let c = new Cls(123) in c.x
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	let c = new Cls(123) in c.x
+//│ ║        	        ^^^^^^^^^^^^
+//│ ╟── Object 'Cls' cannot be instantiated with keyword 'new'.
+//│ ║  l.XX: 	object Cls(val x) with
+//│ ╙──      	^^^^^^^^^^^^^^^^^
 
 // ——— ——— ———
 
 class C
 
-:sjs
+// The argument list belongs to the base constructor, so this attempts to instantiate id.
+:e
+:noCodeGen
 class D extends id(C)
-//│ ╔══[COMPILATION ERROR] Expected a statically known class; found selection.
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
 //│ ║  l.+1: 	class D extends id(C)
-//│ ║        	                ^^
-//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
-//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let D1, superBase;
-//│ superBase = Predef.id;
-//│ (class D extends superBase {
-//│   static {
-//│     D1 = this
-//│   }
-//│   constructor() {
-//│     super(C1);
-//│   }
-//│   toString() { return runtime.render(this); }
-//│   static [definitionMetadata] = ["class", "D"];
-//│ });
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ ═══[RUNTIME ERROR] TypeError: Class extends value id(x) {
-//│     return x
-//│   } is not a constructor or null
+//│ ║        	                ^^^^^
+//│ ╟── Function 'id' cannot be instantiated with keyword 'new'.
+//│ ║  in ../../mlscript-compile/Predef.mls
+//│ ║  l.XX: 	fun id(x) = x
+//│ ╙──      	^^^^^^^^^
+
+// A binding can hold the class returned by id.
+:expect true
+let base = id(C)
+class Derived extends base
+new Derived is C
+//│ = true
+//│ base = class C
 
 // ——— ——— ———
 
@@ -195,6 +193,7 @@ import "../../mlscript-compile/Stack.mls"
 open Stack.{ ::, Nil }
 
 // Selective opens require bare member names.
+:e
 open Stack.{ (::), Nil }
 //│ ╔══[COMPILATION ERROR] Illegal 'open' statement element.
 //│ ║  l.+1: 	open Stack.{ (::), Nil }
@@ -213,9 +212,21 @@ open Stack.{ Nil, :: }
 
 data class Foo(x, y)
 
-// TODO missing sanity check
-:re
+// The constructor arity survives passage through id.
+:e
+:noCodeGen
 id(Foo)(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	id(Foo)(1)
+//│ ║        	^^^^^^^^^^
+//│ ╟── Constructor of class 'Foo' expected 2 arguments, but got 1
+//│ ║  l.XX: 	data class Foo(x, y)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^
+
+// JavaScript can call the constructor function with a missing argument.
+:breakme // TODO instrument constructor functions
+:re
+globalThis.Reflect.apply(id(Foo), null, [1])
 //│ = Foo(1, undefined)
 
 // ——— ——— ———
@@ -226,49 +237,80 @@ data class FooSpd(...args)
 //│ ║  l.+1: 	data class FooSpd(...args)
 //│ ╙──      	                  ^^^^^^^
 
+:noCodeGen
+:e
 FooSpd(1, 2, 3).args
-//│ ╔══[COMPILATION ERROR] Expected 0 arguments, got 3
+//│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	FooSpd(1, 2, 3).args
-//│ ╙──      	      ^^^^^^^^^
-//│ ═══[RUNTIME ERROR] Error: Access to required field 'args' yielded 'undefined'
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── Constructor of class 'FooSpd' expected 0 arguments, but got 3
+//│ ║  l.XX: 	data class FooSpd(...args)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	FooSpd(1, 2, 3).args
+//│ ║        	^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Instance of class 'FooSpd' does not contain member 'args'
+//│ ║  l.+1: 	FooSpd(1, 2, 3).args
+//│ ╙──      	^^^^^^^^^^^^^^^
 
-:todo
+:noCodeGen
+:e
 if FooSpd(1, 2, 3) is FooSpd(...args) then args
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	if FooSpd(1, 2, 3) is FooSpd(...args) then args
+//│ ║        	   ^^^^^^^^^^^^^^^
+//│ ╟── Constructor of class 'FooSpd' expected 0 arguments, but got 3
+//│ ║  l.XX: 	data class FooSpd(...args)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Unrecognized pattern (spread).
 //│ ║  l.+1: 	if FooSpd(1, 2, 3) is FooSpd(...args) then args
 //│ ╙──      	                             ^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
+//│ ║  l.+1: 	if FooSpd(1, 2, 3) is FooSpd(...args) then args
+//│ ║        	                      ^^^^^^^^^^^^^^^
+//│ ╟── Class definition 'FooSpd' expected 0 pattern arguments, but got 1
+//│ ║  l.XX: 	data class FooSpd(...args)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Name not found: args
 //│ ║  l.+1: 	if FooSpd(1, 2, 3) is FooSpd(...args) then args
 //│ ╙──      	                                           ^^^^
-//│ ╔══[COMPILATION ERROR] Expected 0 arguments, got 3
-//│ ║  l.+1: 	if FooSpd(1, 2, 3) is FooSpd(...args) then args
-//│ ╙──      	         ^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] The constructor does not take any arguments but found one argument.
-//│ ║  l.+1: 	if FooSpd(1, 2, 3) is FooSpd(...args) then args
-//│ ╙──      	                      ^^^^^^
-//│ ═══[RUNTIME ERROR] Error: match error
 
+:noCodeGen
+:e
 if FooSpd(1, 2, 3) is FooSpd(a, b, c) then [a, b, c]
-//│ ╔══[COMPILATION ERROR] Expected 0 arguments, got 3
+//│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	if FooSpd(1, 2, 3) is FooSpd(a, b, c) then [a, b, c]
-//│ ╙──      	         ^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] The constructor does not take any arguments but found three arguments.
+//│ ║        	   ^^^^^^^^^^^^^^^
+//│ ╟── Constructor of class 'FooSpd' expected 0 arguments, but got 3
+//│ ║  l.XX: 	data class FooSpd(...args)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
 //│ ║  l.+1: 	if FooSpd(1, 2, 3) is FooSpd(a, b, c) then [a, b, c]
-//│ ╙──      	                             ^^^^^^^
-//│ ═══[RUNTIME ERROR] Error: match error
+//│ ║        	                      ^^^^^^^^^^^^^^^
+//│ ╟── Class definition 'FooSpd' expected 0 pattern arguments, but got 3
+//│ ║  l.XX: 	data class FooSpd(...args)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+:noCodeGen
+:e
 if FooSpd(1, 2, 3) is FooSpd(arg) then arg
-//│ ╔══[COMPILATION ERROR] Expected 0 arguments, got 3
+//│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	if FooSpd(1, 2, 3) is FooSpd(arg) then arg
-//│ ╙──      	         ^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] The constructor does not take any arguments but found one argument.
+//│ ║        	   ^^^^^^^^^^^^^^^
+//│ ╟── Constructor of class 'FooSpd' expected 0 arguments, but got 3
+//│ ║  l.XX: 	data class FooSpd(...args)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
 //│ ║  l.+1: 	if FooSpd(1, 2, 3) is FooSpd(arg) then arg
-//│ ╙──      	                             ^^^
-//│ ═══[RUNTIME ERROR] Error: match error
+//│ ║        	                      ^^^^^^^^^^^
+//│ ╟── Class definition 'FooSpd' expected 0 pattern arguments, but got 1
+//│ ║  l.XX: 	data class FooSpd(...args)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 // ——— ——— ———
 
-// To add to `mlscript/basics/LetBindings.mls`
+// A local function definition with parameter and result annotations uses fun.
+:e
 fun foo() =
   let bar(x: Str): Str = x + x
   bar("test")
@@ -281,7 +323,9 @@ fun foo() =
 
 // ——— ——— ———
 
+// The module cases exercise unused, referenced, and public value parameters.
 :breakme
+:e
 module Foo(x)
 
 :fixme // proper compilation error
@@ -340,7 +384,8 @@ module Foo(val x)
 
 // ——— ——— ———
 
-// TODO support syntax?
+// A mutable constructor field requires mut val.
+:e
 data class Foo(mut x)
 //│ ╔══[COMPILATION ERROR] Expected a valid parameter, found 'mut'-modified identifier
 //│ ║  l.+1: 	data class Foo(mut x)
@@ -348,31 +393,27 @@ data class Foo(mut x)
 
 // ——— ——— ———
 
-// * TODO: improve errors (don't cascade meaningless errors)
+// An unbound name in a parameter type gets one diagnostic.
 :e
 class Id(name: UnboundName)
 //│ ╔══[COMPILATION ERROR] Name not found: UnboundName
 //│ ║  l.+1: 	class Id(name: UnboundName)
 //│ ╙──      	               ^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Expected a type, got a non-type ‹error›
-//│ ║  l.+1: 	class Id(name: UnboundName)
-//│ ╙──      	               ^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Expected a type, got ‹error›
-//│ ║  l.+1: 	class Id(name: UnboundName)
-//│ ╙──      	               ^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Expected a type, got a non-type ‹error›
-//│ ║  l.+1: 	class Id(name: UnboundName)
-//│ ╙──      	               ^^^^^^^^^^^
 
 // ——— ——— ———
 
-open annotations { compile }
+open annotations.{ compile }
 
 fun ctor(x) = x
 
-:fixme
 :e
 x => if x is @compile ctor(3) then 1
-//│ /!!!\ Uncaught error: java.lang.Exception: Internal Error: Expected target symbol to be a Class-like Symbol, got TermSymbol
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
+//│ ║  l.+1: 	x => if x is @compile ctor(3) then 1
+//│ ║        	                      ^^^^^^^
+//│ ╟── Function 'ctor' cannot be used as a constructor pattern.
+//│ ║  l.XX: 	fun ctor(x) = x
+//│ ╙──      	^^^^^^^^^^^
+//│ = fun
 
 // ——— ——— ———
