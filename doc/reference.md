@@ -919,8 +919,9 @@ value, and the assignment would fail at run time on a frozen object. `@unsafe se
 assignment under the same caveats, for example to replace a method of a JavaScript prototype.
 
 ```mlscript
-class Counter with
+class Counter {
   fun next = 1
+}
 let counter = new mut Counter
 set counter.next = 2            // error: cannot assign to method 'next'
 @unsafe set Array.prototype.toString = () => "array"
@@ -935,22 +936,21 @@ set counter.next = 2            // error: cannot assign to method 'next'
 ```mlscript
 object Foo
 object Foo extends Bar
-object Foo with
+object Foo {
   val x = 42
   fun greet() = "Hello!"
+}
+class Bar(val x: Int) extends Foo // allowed
 ```
 
-An object's name denotes the singleton as a value and its class in an `extends` clause.
-A subclass inherits the object's fields and methods. Within the same compilation unit,
-both named subclasses and anonymous refinements can extend the object. Only an `open object`
-allows external subclasses or direct construction with `new Default`. Each such construction
-runs the object's initializers on a fresh instance. The pattern `x is Default` matches all
-instances of `Default`, including instances of subclasses.
+An object declaration defines a class and a singleton instance of it.
+The object's class can still be extended further within the same compilation unit.
+Only an `open object` allows external subclasses and direct construction with `new Foo`.
+
+The pattern `x is Foo` matches all instances of `Foo`, including instances of subclasses.
 
 The object definition binds its name to the singleton after the parent initializer returns
-and before the object's own field initializers run. A method called by the parent can
-already use `this`, but the object's name does not yet refer to that receiver. Creating
-another instance or a subclass instance leaves the singleton binding unchanged.
+and before the object's own field initializers run.
 
 On JavaScript, `new!` bypasses the restriction on constructing a sealed object.
 With sanity checks enabled in that unit, using `new!` throws an error at runtime.
@@ -961,11 +961,12 @@ for an open object. Using any of these classes as a runtime value, such as stori
 `C`, `D.class`, or `Default.class` in a variable, produces a compilation error.
 
 ```mlscript
-open object Default with
+open object Default {
   open fun size: Int = 1
-class Larger extends Default with
+}
+class Larger extends Default {
   override fun size = super.size + 1
-
+}
 new Default === Default     // false
 new Larger().size           // 2
 Default.size                // 1

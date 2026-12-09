@@ -21,12 +21,6 @@ import scala.annotation.tailrec
 import scala.collection.mutable.LinkedHashMap
 
 
-// TODO factor some logic for other codegen backends
-abstract class CodeBuilder:
-    
-  type Context
-  
-
 class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
   import JSBuilder.*
   private given PostCondAnalysis = new PostCondAnalysis
