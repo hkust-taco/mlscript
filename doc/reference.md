@@ -952,10 +952,8 @@ and before the object's own field initializers run. A method called by the paren
 already use `this`, but the object's name does not yet refer to that receiver. Creating
 another instance or a subclass instance leaves the singleton binding unchanged.
 
-On JavaScript, `new!` bypasses the restriction on constructing a sealed object. If the
-defining unit never uses the object's class, the compiler assumes its constructor runs once.
-With sanity checks enabled in that unit, a second call throws before it can overwrite
-the singleton binding. With checks disabled, such a call can replace the singleton.
+On JavaScript, `new!` bypasses the restriction on constructing a sealed object.
+With sanity checks enabled in that unit, using `new!` throws an error at runtime.
 
 ```mlscript
 open object Default with
