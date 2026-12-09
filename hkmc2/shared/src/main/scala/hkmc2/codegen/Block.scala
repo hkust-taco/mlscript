@@ -1041,7 +1041,7 @@ final case class ClsLikeDefn(
     case sym: ClassLikeSymbol =>
       val parent = parentPath match
         case N => ClassHeader.Parent.Root
-        case S(parent) => parent.targetSymbol.flatMap(_.asTpe).orElse(parent.classSymbol)
+        case S(parent) => parent.classSymbol
           .fold(ClassHeader.Parent.Unknown)(ClassHeader.Parent.Known(_))
       sym.irClassHeader = S(ClassHeader(parent, N, termCompanion))
     case _ => ()
