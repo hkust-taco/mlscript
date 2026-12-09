@@ -2133,6 +2133,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
           extraInfo = S(dyn),
         )
 
+    // * The value of an unsigned type is the Wasm value of its bit pattern.
+    case MachineNumConstruction(_, bits) => result(bits)
     case Instantiate(_, cls, argss) =>
       if argss.length > 1 then
         return errExpr(

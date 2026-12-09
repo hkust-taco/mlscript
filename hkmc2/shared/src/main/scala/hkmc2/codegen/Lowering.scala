@@ -583,6 +583,34 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case _ => classValue
     else subTerm(trm)(p => k(p, getClassParamLists(p)))
   
+  /** The class of the unsigned fixed-size number type that `trm` refers to, if any (see [[unsignedNumFromBits]]). */
+  private def unsignedNumClass(trm: Term): Opt[ClassSymbol] =
+    trm.resolvedSym.flatMap:
+      case ctor: ClassCtorSymbol => ctor.associatedCls.asCls
+      case sym => sym.asCls
+    .filter(cls => ctx.builtins.machineNumType(cls).exists(_.isUnsigned))
+  
+  /** Lowers `C(bits)` or `new C(bits)`, where `C` is the class `cls` of an unsigned fixed-size number type and the
+    * argument lists `args` contain the bit pattern `bits` of the number, to a [[MachineNumConstruction]].
+    * The class has no runtime class value, so it is referenced in the instantiation without being lowered as a term.
+    */
+  private def unsignedNumFromBits(clsSym: ClassSymbol, args: Ls[Term], loc: Opt[Loc])
+      (k: Result => Block)(using LoweringCtx): Block =
+    val bms = clsSym.bms.getOrElse(lastWords(s"The class of ${clsSym.nme} has no member symbol"))
+    val clsPath = bms.asMemberRef(clsSym)
+    def invalid = fail:
+      ErrorReport(
+        msg"A ${clsSym.nme} is constructed from a single argument, its bit pattern" -> loc :: Nil,
+        source = Diagnostic.Source.Compilation)
+    (getClassParamLists(clsPath).lists, args) match
+      case (ps :: Nil, (arg @ Tup(sem.Fld(sem.FldFlags.benign(), _, N) :: Nil)) :: Nil) =>
+        lowerArgs(arg, expectedParamTypes(ps, arg)):
+          case bits :: Nil =>
+            k(Instantiate(mut = false, clsPath, (bits :: Nil) :: Nil)(InstantiateMetadata.empty, loc))
+          // * The lowering of the argument omits it when it reports that its type is not that of a bit pattern.
+          case _ => compError
+      case _ => invalid
+  
   /** Keep the source constructor's calling convention even when its class value is stored in a temporary.
     * Foreign constructors own their argument defaults; MLscript constructors bind absent slots to null. */
   case class ConstructorParams(lists: Ls[ParamList], isMls: Bool)
@@ -1395,6 +1423,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       // * EDIT: seems it's no longer needed
       val instantiated = baseF
       
+      unsignedNumClass(baseF) match
+        case S(cls) => return unsignedNumFromBits(cls, allArgs, t.toLoc)(k)
+        case N => ()
+      
       instantiated.resolvedSym match
       case S(sym) =>
         sym.asBlkMember match
@@ -1662,6 +1694,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       subTerm(cls)(sr => lowerMultiInstantiate(false, sr, getClassParamLists(sr), args, annots, trm.toLoc)(k))
     case Mut(DynNew(cls, args)) =>
       subTerm(cls)(sr => lowerMultiInstantiate(true, sr, getClassParamLists(sr), args, annots, trm.toLoc)(k))
+    case New(cls, as, N) if unsignedNumClass(cls).isDefined =>
+      unsignedNumFromBits(unsignedNumClass(cls).get, as, trm.toLoc)(k)
     case nw @ (_: New | Mut(_: New)) =>
       val (mut, cls, as, rft, nwtrm) = nw match
         case nwtrm @ New(c, a, r) => (false, c, a, r, nwtrm)

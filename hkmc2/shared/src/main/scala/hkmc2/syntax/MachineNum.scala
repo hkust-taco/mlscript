@@ -16,13 +16,20 @@ import hkmc2.Message.MessageContext
   * Their literals are written as applications of the type's class to a numeric literal, such as `Int32(42)` (see
   * [[Tree.MachineNumLit]]). The single field of the class reads a value of the type as another type: the `value`
   * field of a signed or float type converts the value to an `Int` or a `Num`, and the `bitPattern` field of an
-  * unsigned type reads its bits as the signed type of the same size.
+  * unsigned type reads its bits as the signed type of the same size. Conversely, the class of an unsigned type is
+  * instantiated with the bit pattern of the number.
   */
 enum MachineNumType:
   case Int31, Int32, UInt32, Int64, UInt64, Float32, Float64
   
   /** The name of this type, which is also the name of the builtin class declaring it. */
   def name: Str = toString
+  
+  /** Whether the values of this type are unsigned integers. The class of an unsigned type is instantiated with the
+    * bit pattern of the number, as in `UInt64(x)` where `x` has type `Int64`. */
+  def isUnsigned: Bool = this match
+    case UInt32 | UInt64 => true
+    case Int31 | Int32 | Int64 | Float32 | Float64 => false
   
   /** Converts a numeric literal, optionally negated, to this type or explains why it is invalid.
     *

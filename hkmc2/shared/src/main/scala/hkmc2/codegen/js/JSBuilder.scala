@@ -453,6 +453,11 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       // * `resultQual` parenthesizes a literal receiver, notably a negative number such as `-1`,
       // * which would otherwise bind more loosely than the following bracket.
       case DynSelectKind.Member(_) | DynSelectKind.Unknown => doc"${resultQual(qual)}[${result(fld)}]"
+    // * JS represents a `UInt32` as a number and a `UInt64` as a `BigInt`, which have the unsigned values of their bits.
+    case MachineNumConstruction(tpe, bits) => tpe match
+      case syntax.MachineNumType.UInt32 => doc"(${result(bits)} >>> 0)"
+      case syntax.MachineNumType.UInt64 => doc"globalThis.BigInt.asUintN(64, ${result(bits)})"
+      case _ => lastWords(s"Unexpected construction of a ${tpe.name} from its bit pattern")
     case Instantiate(mut, cls, argss) =>
       val calls = argss.foldLeft(resultInst(cls)): (acc, args) =>
         doc"${acc}(${args.map(argument).mkDocument(", ")})"

@@ -122,6 +122,13 @@ fun putInt32(a: Uint32Array) = set a.[0] = Int32(1)
 //│ ╙──      	                                   ^^^^
 
 
+// A number built from its bit pattern can be stored in an unsigned typed array.
+let u = new mut BigUint64Array(1)
+set u.[0] = UInt64(Int64(-2))
+u.[0] is UInt64(18446744073709551614)
+//│ = true
+//│ u = BigUint64Array { "0": 18446744073709551614n }
+
 
 // * WebAssembly
 
@@ -215,6 +222,14 @@ set f64.[0] = Float64(0.1)
 if f32.[0] is Float32(0.1) and f64.[0] is Float64(0.1) then f32.length + f64.length else 0
 //│ Wasm result:
 //│ = 2
+
+:!js
+:wasm
+let u = new mut BigUint64Array(1)
+set u.[0] = UInt64(Int64(-2))
+if u.[0] is UInt64(18446744073709551614) then 1 else 0
+//│ Wasm result:
+//│ = 1
 
 // The Wasm type of a typed array depends on its class.
 :!js

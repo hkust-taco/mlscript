@@ -376,6 +376,89 @@ fun bitsU64(x: UInt64) = x.bitPattern
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [-1, -9223372036854776000, 7]
 
+// The constructor of an unsigned type builds a number from its bit pattern.
+:sjs
+fun fromBits32(x: Int32) = UInt32(x)
+[fromBits32(Int32(-1)) is UInt32(4294967295), fromBits32(Int32(7)) is UInt32(7)]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let fromBits32, tmp, inlinedVal8, inlinedVal9;
+//│ fromBits32 = function fromBits32(x) {
+//│   return (x >>> 0)
+//│ };
+//│ inlinedVal8 = (-1 >>> 0);
+//│ if (inlinedVal8 === 4294967295) {
+//│   tmp = true;
+//│ } else {
+//│   tmp = false;
+//│ }
+//│ inlinedVal9 = (7 >>> 0);
+//│ if (inlinedVal9 === 7) {
+//│   return globalThis.Object.freeze([ tmp, true ])
+//│ }
+//│ return globalThis.Object.freeze([ tmp, false ]);
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [true, true]
+
+:sjs
+fun fromBits64(x: Int64) = new UInt64(x)
+[fromBits64(Int64(-1)) is UInt64(18446744073709551615), fromBits64(Int64(7)) is UInt64(7)]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let fromBits64, tmp1, inlinedVal10, inlinedVal11;
+//│ fromBits64 = function fromBits64(x) {
+//│   return globalThis.BigInt.asUintN(64, x)
+//│ };
+//│ inlinedVal10 = globalThis.BigInt.asUintN(64, -1n);
+//│ if (inlinedVal10 === 18446744073709551615n) {
+//│   tmp1 = true;
+//│ } else {
+//│   tmp1 = false;
+//│ }
+//│ inlinedVal11 = globalThis.BigInt.asUintN(64, 7n);
+//│ if (inlinedVal11 === 7n) {
+//│   return globalThis.Object.freeze([
+//│     tmp1,
+//│     true
+//│   ])
+//│ }
+//│ return globalThis.Object.freeze([ tmp1, false ]);
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [true, true]
+
+:e
+UInt64(Int32(1))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Int64'
+//│ ║  l.+1: 	UInt64(Int32(1))
+//│ ╙──      	       ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+UInt64(Int64(1), Int64(2))
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	UInt64(Int64(1), Int64(2))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Constructor of class 'UInt64' expected 1 argument, but got 2
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class UInt64(val bitPattern: Int64)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] A UInt64 is constructed from a single argument, its bit pattern
+//│ ║  l.+1: 	UInt64(Int64(1), Int64(2))
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+fun fromSpread(xs) = UInt64(...xs)
+//│ ╔══[COMPILATION ERROR] A UInt64 is constructed from a single argument, its bit pattern
+//│ ║  l.+1: 	fun fromSpread(xs) = UInt64(...xs)
+//│ ╙──      	                     ^^^^^^^^^^^^^
+
+// The classes of the fixed-size number types have no runtime value.
+:e
+UInt64
+//│ ╔══[COMPILATION ERROR] Symbol 'UInt64' is virtual (i.e., "compiler fiction"); cannot be used as a term
+//│ ║  l.+1: 	UInt64
+//│ ╙──      	^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 // Converting an unsigned number to an `Int` is not supported.
 :e
 fun toIntU32(x: UInt32) = x.value
@@ -478,10 +561,10 @@ isFive(5)
 :sjs
 [Int31(5) === 5, Int31(5) !== 5, Int31(5) === Int31(5), Int31(5) !== Int31(6)]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let tmp, tmp1;
-//│ tmp = 5 === 5;
-//│ tmp1 = 5 !== 5;
-//│ return globalThis.Object.freeze([ tmp, tmp1, true, true ])
+//│ let tmp2, tmp3;
+//│ tmp2 = 5 === 5;
+//│ tmp3 = 5 !== 5;
+//│ return globalThis.Object.freeze([ tmp2, tmp3, true, true ])
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [true, false, true, true]
 

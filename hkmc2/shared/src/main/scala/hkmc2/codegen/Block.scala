@@ -1730,6 +1730,21 @@ object MachineNumFieldRead:
       case N => N
     case _ => N
 
+/** A construction of a value of an unsigned fixed-size number type from its bit pattern, as in `UInt64(x)` where `x`
+  * has type `Int64`, which yields the `UInt64` whose bits are those of `x`.
+  *
+  * The classes of the fixed-size number types have no runtime class value, so this instantiation constructs no
+  * object: the backends implement it as a reinterpretation of the bits, which is the identity on Wasm. Lowering
+  * produces these instantiations with a single argument list of a single argument that is not a spread.
+  */
+object MachineNumConstruction:
+  def unapply(inst: Instantiate)(using Ctx): Opt[(syntax.MachineNumType, Path)] =
+    inst.cls.classSymbol.flatMap(_.asCls).flatMap(sem.Elaborator.ctx.builtins.machineNumType) match
+      case S(tpe) => inst.argss match
+        case (Arg(N, bits) :: Nil) :: Nil if tpe.isUnsigned => S(tpe -> bits)
+        case argss => lastWords(s"Unexpected instantiation of the class of ${tpe.name} with $argss")
+      case N => N
+
 /** Direct lookup on the lexical parent's prototype, with the original receiver as `this`.
   * `base` is the same stable parent operand used by the class definition: a direct class
   * reference or a previously evaluated value. No extends expression is re-evaluated at a
