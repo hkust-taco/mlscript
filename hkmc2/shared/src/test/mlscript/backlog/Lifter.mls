@@ -120,7 +120,9 @@ foo(2)
 //│ = [true, true, 2]
 
 // On a Bar instance, self1 should return that instance (this) and self2 should return the singleton (Foo).
+// The lifter used to turn `Foo` into `Foo.this`.
 :w
+:sir
 fun localInstances() = {
   object Foo {
     fun self1 = this
@@ -137,6 +139,40 @@ fun localInstances() = {
 //│ ║  l.+2: 	  object Foo {
 //│ ╙──      	         ^^^
 //│ ═══[WARNING] Cannot yet lift definition `Bar` as it extends an unliftable class.
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let read, read$;
+//│ @inline
+//│ define read$ as fun read$⁰(Foo$, Foo)() {
+//│   return read⁰(Foo$, Foo)
+//│ };
+//│ define read as fun read⁰(Foo$, Foo) {
+//│   let receiver, singleton;
+//│   set receiver = Foo;
+//│   set singleton = Foo$;
+//│   return { "receiver": receiver, "singleton": singleton }
+//│ };
+//│ define localInstances⁰ as fun localInstances¹() {
+//│   let Bar, Foo, child, singleton;
+//│   define Foo as object Foo⁰ {
+//│     method self1⁰ = fun self1¹ {
+//│       return Foo⁰.this
+//│     }
+//│     method self2⁰ = fun self2¹ {
+//│       return Foo⁰
+//│     }
+//│     method later⁰ = fun later¹() {
+//│       let read$here;
+//│       set read$here = read$⁰(Foo⁰, Foo⁰.this);
+//│       return read$here
+//│     }
+//│   };
+//│   define Bar as class Bar⁰ extends Foo⁰.class﹖ {};
+//│   set child = new Bar⁰();
+//│   set singleton = Foo⁰;
+//│   return { "child": child, "singleton": singleton }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :expect [true, true]
 let instances = localInstances()
