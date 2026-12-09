@@ -1506,6 +1506,8 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     // defined at that point. The definition of the lifted class belongs inside the definition of the
     // parent, between the creation of the parent class and the execution of that body.
     // See [test:lifted-subclass-in-parent-initializer].
+    //  * The fix is to refactor module initialization so it can be separated from the class' static block
+    //  * (see branch `LPTK/module-init-ctors`)
     // FIXME: A parent that is a member of a module is defined by a statement of the module's body, where
     // `placer` does not look for it. A lifted class with such a parent is defined at the start of the
     // program, before the module. See [test:lifted-subclass-of-module-member].
