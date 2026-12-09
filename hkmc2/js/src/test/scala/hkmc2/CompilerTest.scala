@@ -529,6 +529,18 @@ class CompilerTest extends AnyFunSuite:
     existingWat.foreach: (path, content) =>
       assert(fs.read(path) == content, s"A failed compilation must preserve existing WAT at $path")
 
+  test("changing the Wasm runtime layout relinks cached modules"):
+    // A diff test cannot replace the shared runtime between two requests to the same compiler.
+    val (fs, compiler) = createCompiler()
+    val source = Path("/std/RuntimeWasmCore.mls")
+    val mainWat = Path("/Main.wat")
+    fs.write("/Main.mls", "#lang(0.3.x)\n#config(target: Wasm)\nfun Main() = ()")
+    assert(compiler.compile("/Main.mls").compiled)
+    val before = fs.read(mainWat)
+    fs.write(source, fs.read(source).replace("object Unit\n", "object Unit { val extra = 1 }\n"))
+    assert(compiler.compile("/Main.mls").compiled)
+    assert(fs.read(mainWat) != before, "The import of Unit must use its new layout")
+
   test("WASM failure loaders preserve the reserved host runtime path"):
     // A real filesystem diff test cannot replace the host library source without affecting other tests.
     val (fs, compiler) = createCompiler()

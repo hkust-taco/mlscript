@@ -84,7 +84,7 @@ export default undefined;
     if artifact.hasErrors then return N
     val symbols = WasmRuntimeSymbols.fromBlock(artifact.term)
     val wat = output(runtimeSource, ".wat")
-    artifact.compiledWasm:
+    artifact.compiledWasm(Vector.empty):
       WasmCompiler.unlessFailed(summon[Raise]): raise =>
         given Raise = raise
         given State = artifact.state
@@ -128,7 +128,7 @@ export default undefined;
         val imported = dependencies.values.toVector
         val bindings = FileImport("runtime", support.compiled.interface) +:
           imported.zipWithIndex.map { case ((_, compiled), i) => FileImport(s"module$i", compiled.interface) }
-        art.compiledWasm:
+        art.compiledWasm(bindings):
           WasmCompiler.unlessFailed(report(path)): raise =>
             given Raise = raise
             given State = art.state
