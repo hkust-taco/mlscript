@@ -1712,17 +1712,20 @@ object ObjectClass:
     case sel @ Select(obj, id) if id.name == propertyName && sel.symbol.isEmpty && obj.targetSymbol.exists(_.asObj.isDefined) => S(obj)
     case _ => N
 
-/** A read of the `value` field of the class of a fixed-size number type, as in `x.value` where `x` has type `Int32`.
+/** A read of the single field of the class of a fixed-size number type, as in `x.value` where `x` has type `Int32`,
+  * or `x.bitPattern` where `x` has type `UInt32`.
   *
-  * The values of these types are not objects, so this selection does not load a stored field: it converts the number
-  * to the `Int` or `Num` that the field declares (see [[sem.Elaborator.Ctx.builtins]]'s `machineNumValueField`).
-  * The backends implement the conversion; on Wasm, it traps when the number is outside the range of `Int`.
+  * The values of these types are not objects, so this selection does not load a stored field: it reads the number as
+  * the type that the field declares (see [[sem.Elaborator.Ctx.builtins]]'s `machineNumField`). The `value` field of
+  * a signed or float type converts the number to an `Int` or a `Num`. The `bitPattern` field of an unsigned type
+  * reads its bits as the signed type of the same size. The backends implement these reads; on Wasm, a conversion to
+  * `Num` is not implemented, and reports an error.
   * Like other field reads, this read counts as pure (see `Path.isPure`), so the compiler can remove it when its
-  * result is unused, along with its trap.
+  * result is unused.
   */
-object MachineNumValueRead:
+object MachineNumFieldRead:
   def unapply(sel: Select)(using Ctx): Opt[(syntax.MachineNumType, Path)] = sel.symbol match
-    case S(field: TermSymbol) => sem.Elaborator.ctx.builtins.machineNumValueField(field) match
+    case S(field: TermSymbol) => sem.Elaborator.ctx.builtins.machineNumField(field) match
       case S(tpe) => S(tpe -> sel.qual)
       case N => N
     case _ => N

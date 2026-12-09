@@ -100,8 +100,6 @@ final case class FileCompilation(
   *   The function that converts an `Int32` to an `Int`.
   * @param intOfInt64
   *   The function that converts an `Int64` to an `Int`.
-  * @param intOfUInt64
-  *   The function that converts a `UInt64`, which it receives as the `Int64` of the same bits, to an `Int`.
   */
 final case class WasmRuntimeSymbols(
     operators: Map[Str, BlockMemberSymbol],
@@ -110,7 +108,6 @@ final case class WasmRuntimeSymbols(
     intOfMagnitude: BlockMemberSymbol,
     intOfInt32: BlockMemberSymbol,
     intOfInt64: BlockMemberSymbol,
-    intOfUInt64: BlockMemberSymbol,
 )
 
 object WasmRuntimeSymbols:
@@ -157,7 +154,6 @@ object WasmRuntimeSymbols:
       intOfMagnitude = function("intOfMagnitude"),
       intOfInt32 = function("intOfInt32"),
       intOfInt64 = function("intOfInt64"),
-      intOfUInt64 = function("intOfUInt64"),
     )
 
 /** One export namespace, independent of internal WAT scopes and state-local UIDs. */

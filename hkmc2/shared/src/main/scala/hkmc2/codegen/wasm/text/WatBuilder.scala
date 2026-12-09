@@ -1417,18 +1417,16 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         Vector(summon[FunctionCtx].resultType.fold(result(undefined))(castToValType(undefined, _, N)))
     exprs ++ tail
 
-  /** Converts the number that `qual` denotes, of the fixed-size number type `tpe`, to the `Int` or `Num` of the type's
-    * `value` field (see [[MachineNumValueRead]]). The runtime converts an `Int32` or an `Int64` to an `i31ref` when it
-    * fits in 31 bits, and to a boxed integer otherwise.
+  /** Reads the number that `qual` denotes, of the fixed-size number type `tpe`, as the type of the single field of the
+    * type's class (see [[MachineNumFieldRead]]). The runtime converts an `Int32` or an `Int64` to an `i31ref` when it
+    * fits in 31 bits, and to a boxed integer otherwise. The bit pattern of a `UInt32` or a `UInt64` is the same Wasm
+    * value.
     */
-  private def machineNumValue(tpe: MachineNumType, qual: Path, loc: Opt[Loc])(using FunctionCtx, Raise): Expr =
+  private def machineNumField(tpe: MachineNumType, qual: Path, loc: Opt[Loc])(using FunctionCtx, Raise): Expr =
     tpe match
-    case MachineNumType.Int31 => result(qual)
+    case MachineNumType.Int31 | MachineNumType.UInt32 | MachineNumType.UInt64 => result(qual)
     case MachineNumType.Int32 => callRuntime(linking.runtime.intOfInt32, Seq(result(qual)), loc)
-    // * Extending the bits of a `UInt32` with zeros yields the `Int64` of the same value.
-    case MachineNumType.UInt32 => callRuntime(linking.runtime.intOfInt64, Seq(i64.extend_i32_u(result(qual))), loc)
     case MachineNumType.Int64 => callRuntime(linking.runtime.intOfInt64, Seq(result(qual)), loc)
-    case MachineNumType.UInt64 => callRuntime(linking.runtime.intOfUInt64, Seq(result(qual)), loc)
     case MachineNumType.Float32 | MachineNumType.Float64 =>
       errExpr(Ls(msg"Converting a ${tpe.name} value to `Num` is not implemented yet" -> loc))
 
@@ -2037,7 +2035,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
               )
       end match
 
-    case MachineNumValueRead(tpe, qual) => machineNumValue(tpe, qual, r.toLoc)
+    case MachineNumFieldRead(tpe, qual) => machineNumField(tpe, qual, r.toLoc)
 
     case sel @ Select(qual, id) =>
       sel.symbol match

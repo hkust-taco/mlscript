@@ -373,9 +373,10 @@ declare module Symbol {
 declare class Int32(val value: Int) { private constructor }
 declare class Int64(val value: Int) { private constructor }
 // The unsigned `UInt32` and `UInt64` are the `i32` and `i64` of the same bits on Wasm. On JS, a `UInt32` is
-// represented as an `Int` and a `UInt64` as a `BigInt`.
-declare class UInt32(val value: Int) { private constructor }
-declare class UInt64(val value: Int) { private constructor }
+// represented as an `Int` and a `UInt64` as a `BigInt`. Their `bitPattern` field reads their bits as the signed
+// type of the same size.
+declare class UInt32(val bitPattern: Int32) { private constructor }
+declare class UInt64(val bitPattern: Int64) { private constructor }
 declare class Float32(val value: Num) { private constructor }
 declare class Float64(val value: Num) { private constructor }
 declare class Int31(val value: Int) extends Int { private constructor }  // `i31ref`

@@ -333,17 +333,18 @@ object Elaborator:
       private val machineNumTypes = MachineNumType.values.iterator.map(tpe => machineNumClass(tpe) -> tpe).toMap
       /** The fixed-size number type that `cls` declares, if any. */
       def machineNumType(cls: ClassSymbol): Opt[MachineNumType] = machineNumTypes.get(cls)
-      /** The `value` field of the class of each fixed-size number type, mapped to the type. The values of these
-        * types are not objects, so these fields store nothing: reading one converts the number to the `Int` or `Num`
-        * that the field declares. The fields are only known once the classes are elaborated, hence the laziness. */
-      private lazy val machineNumValueFields: Map[TermSymbol, MachineNumType] =
+      /** The single field of the class of each fixed-size number type, mapped to the type. The values of these
+        * types are not objects, so these fields store nothing: reading one reads the number as the type that the
+        * field declares (see `codegen.MachineNumFieldRead`). The fields are only known once the classes are
+        * elaborated, hence the laziness. */
+      private lazy val machineNumFields: Map[TermSymbol, MachineNumType] =
         machineNumTypes.iterator.map: (cls, tpe) =>
           cls.destructuredFields match
             case S(field :: Nil) => field -> tpe
-            case fields => lastWords(s"The class of ${tpe.name} must declare a single `value` field, not $fields")
+            case fields => lastWords(s"The class of ${tpe.name} must declare a single field, not $fields")
         .toMap
-      /** The fixed-size number type whose `value` field `field` is, if any (see `machineNumValueFields`). */
-      def machineNumValueField(field: TermSymbol): Opt[MachineNumType] = machineNumValueFields.get(field)
+      /** The fixed-size number type whose field `field` is, if any (see `machineNumFields`). */
+      def machineNumField(field: TermSymbol): Opt[MachineNumType] = machineNumFields.get(field)
       val Str = assumeBuiltinCls("Str")
       val BigInt = assumeBuiltinCls("BigInt")
       val Function = assumeBuiltinCls("Function")

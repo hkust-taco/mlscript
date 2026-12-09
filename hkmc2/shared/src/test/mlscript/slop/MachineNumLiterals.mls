@@ -341,13 +341,50 @@ fun toInt64(x: Int64) = x.value
 toInt64(Int64(-5)) + 1
 //│ = -4
 
-fun toIntU32(x: UInt32) = x.value
-toIntU32(UInt32(4294967295)) + 1
-//│ = 4294967296
+// The `bitPattern` field of an unsigned type reads its bits as the signed type of the same size.
+:sjs
+fun bitsU32(x: UInt32) = x.bitPattern
+[bitsU32(UInt32(4294967295)).value, bitsU32(UInt32(2147483648)).value, bitsU32(UInt32(7)).value]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let bitsU32, inlinedVal2, inlinedVal3, inlinedVal4;
+//│ bitsU32 = function bitsU32(x) {
+//│   return (x | 0)
+//│ };
+//│ inlinedVal2 = (4294967295 | 0);
+//│ inlinedVal3 = (2147483648 | 0);
+//│ inlinedVal4 = (7 | 0);
+//│ return globalThis.Object.freeze([ inlinedVal2, inlinedVal3, inlinedVal4 ])
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [-1, -2147483648, 7]
 
-fun toIntU64(x: UInt64) = x.value
-toIntU64(UInt64(4294967296)) + 1
-//│ = 4294967297
+:sjs
+fun bitsU64(x: UInt64) = x.bitPattern
+[bitsU64(UInt64(18446744073709551615)).value, bitsU64(UInt64(9223372036854775808)).value, bitsU64(UInt64(7)).value]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let bitsU64, inlinedVal5, inlinedVal6, inlinedVal7;
+//│ bitsU64 = function bitsU64(x) {
+//│   return globalThis.BigInt.asIntN(64, x)
+//│ };
+//│ inlinedVal5 = globalThis.BigInt.asIntN(64, 18446744073709551615n);
+//│ inlinedVal6 = globalThis.BigInt.asIntN(64, 9223372036854775808n);
+//│ inlinedVal7 = globalThis.BigInt.asIntN(64, 7n);
+//│ return globalThis.Object.freeze([
+//│   globalThis.Number(inlinedVal5),
+//│   globalThis.Number(inlinedVal6),
+//│   globalThis.Number(inlinedVal7)
+//│ ])
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [-1, -9223372036854776000, 7]
+
+// Converting an unsigned number to an `Int` is not supported.
+:e
+fun toIntU32(x: UInt32) = x.value
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun toIntU32(x: UInt32) = x.value
+//│ ║        	                          ^^^^^^^
+//│ ╟── Value of type 'UInt32' does not contain member 'value'
+//│ ║  l.+1: 	fun toIntU32(x: UInt32) = x.value
+//│ ╙──      	                ^^^^^^
 
 // An unsigned type is unrelated to the signed type of the same size.
 :e

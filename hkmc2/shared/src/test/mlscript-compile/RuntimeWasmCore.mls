@@ -75,15 +75,6 @@ fun intOfInt64(value: Int64): Int | BoxedInt =
     if high is Int32(0) then () else set magnitude.[1] = high
     new BoxedInt(bool(negative), magnitude)
 
-// The `Int` of the `UInt64` whose bits are those of `bits`.
-fun intOfUInt64(bits: Int64): Int | BoxedInt =
-  if wasm.i64.lt_s(bits, Int64(0)) is Int32(0) then intOfInt64(bits)
-  else
-    let magnitude = zeros(Int32(2))
-    set magnitude.[0] = wasm.i32.wrap_i64(bits)
-    set magnitude.[1] = wasm.i32.wrap_i64(wasm.i64.shr_u(bits, Int64(32)))
-    new BoxedInt(false, magnitude)
-
 // Whether the `Int` `value` is negative.
 // A `value` that is not an `Int` traps.
 fun isNegative(value: Int | BoxedInt): Bool =

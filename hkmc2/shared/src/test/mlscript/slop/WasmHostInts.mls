@@ -43,13 +43,13 @@ HostInts.isInt(0.5)
 //│ = 0
 
 // A `UInt32` or a `UInt64` argument reaches Wasm with the bits of its value.
-:expect 4294967295
-HostInts.valueOfUInt32(4294967295)
-//│ = 4294967295
+:expect -1
+HostInts.bitsOfUInt32(4294967295)
+//│ = -1
 
-:expect 18446744073709551615n
-HostInts.valueOfUInt64(BigInt("18446744073709551615"))
-//│ = 18446744073709551615n
+:expect -1n
+HostInts.bitsOfUInt64(BigInt("18446744073709551615"))
+//│ = -1n
 
 // FIXME: The host receives the result of a function that returns a `UInt32` or a `UInt64` as the signed number of
 // the same bits, as the conversion of results does not depend on their types.

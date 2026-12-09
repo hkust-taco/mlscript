@@ -100,8 +100,8 @@ set u32.[0] = UInt32(4294967295)
 set u64.[0] = UInt64(18446744073709551615)
 set u64.[1] = UInt64(4294967296)
 set i64.[0] = Int64(-1)
-[u32.[0].value, u32.[0] is UInt32(4294967295), u64.[0] is UInt64(18446744073709551615), u64.[1].value, i64.[0].value]
-//│ = [4294967295, true, true, 4294967296, -1]
+[u32.[0].bitPattern.value, u32.[0] is UInt32(4294967295), u64.[0] is UInt64(18446744073709551615), u64.[1].bitPattern.value, i64.[0].value]
+//│ = [-1, true, true, 4294967296, -1]
 //│ i64 = BigInt64Array { "0": -1n }
 //│ u32 = Uint32Array { "0": 4294967295 }
 //│ u64 = BigUint64Array { "0": 18446744073709551615n, "1": 4294967296n }
@@ -200,8 +200,9 @@ set u32.[0] = UInt32(4294967295)
 set u64.[0] = UInt64(18446744073709551615)
 set u64.[1] = UInt64(4294967296)
 set i64.[0] = Int64(-1)
-if u32.[0] is UInt32(4294967295) and u32.[0].value === 4294967295 and u64.[0] is UInt64(18446744073709551615)
-  and u64.[0].value === 18446744073709551615 and i64.[0] is Int64(-1) then 1 else 0
+if u32.[0] is UInt32(4294967295) and u32.[0].bitPattern is Int32(-1) and u64.[0] is UInt64(18446744073709551615)
+  and u64.[0].bitPattern is Int64(-1) and u64.[1].bitPattern is Int64(4294967296) and i64.[0] is Int64(-1) then 1
+else 0
 //│ Wasm result:
 //│ = 1
 

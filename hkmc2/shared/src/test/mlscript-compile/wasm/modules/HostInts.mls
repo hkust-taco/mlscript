@@ -9,5 +9,5 @@ module HostInts with
   fun isInt(x) = if x is Int then 1 else 0
   fun maxUInt32(): UInt32 = UInt32(4294967295)
   fun maxUInt64(): UInt64 = UInt64(18446744073709551615)
-  fun valueOfUInt32(x: UInt32) = x.value
-  fun valueOfUInt64(x: UInt64) = x.value
+  fun bitsOfUInt32(x: UInt32) = x.bitPattern
+  fun bitsOfUInt64(x: UInt64) = x.bitPattern

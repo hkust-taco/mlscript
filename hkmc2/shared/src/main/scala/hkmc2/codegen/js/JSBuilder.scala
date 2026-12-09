@@ -424,9 +424,12 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     case s @ SuperSelect(qual, base, key) =>
       doc"Reflect.get(${resultQual(base)}.prototype, ${result(key)}, ${result(qual)})"
     // * JS represents the `Int64` and `UInt64` values as `BigInt`s, and the values of the other fixed-size number types
-    // * as numbers.
-    case MachineNumValueRead(tpe, qual) => tpe match
-      case syntax.MachineNumType.Int64 | syntax.MachineNumType.UInt64 => doc"globalThis.Number(${result(qual)})"
+    // * as numbers. A `UInt32` or a `UInt64` is a non-negative number, whose bit pattern is the signed number of the
+    // * same low bits.
+    case MachineNumFieldRead(tpe, qual) => tpe match
+      case syntax.MachineNumType.Int64 => doc"globalThis.Number(${result(qual)})"
+      case syntax.MachineNumType.UInt32 => doc"(${result(qual)} | 0)"
+      case syntax.MachineNumType.UInt64 => doc"globalThis.BigInt.asIntN(64, ${result(qual)})"
       // Erasing `.value` can expose a literal as the receiver of another selection.
       // `1.toString()` is invalid JS and `-1.5.toString()` negates the result of the call.
       case _ => resultQual(qual)

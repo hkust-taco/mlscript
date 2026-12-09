@@ -367,22 +367,23 @@ UInt64(18446744073709551615)
 //│ ═══[RUNTIME ERROR] Expected: '18446744073709551615n', got: '-1n'
 //│ = -1n
 
-// The `value` field converts the unsigned number to an `Int`.
-fun toIntU32(x: UInt32) = x.value
-toIntU32(UInt32(4294967295))
+// The `bitPattern` field of an unsigned type is the same Wasm value, read as the signed type of the same size.
+fun bitsU32(x: UInt32) = x.bitPattern
+bitsU32(UInt32(4294967295))
 //│ Wasm result:
-//│ = 4294967295
+//│ = -1
 
-fun toIntU64(x: UInt64) = x.value
-toIntU64(UInt64(18446744073709551615))
+fun bitsU64(x: UInt64) = x.bitPattern
+bitsU64(UInt64(18446744073709551615))
 //│ Wasm result:
-//│ = 18446744073709551615n
+//│ = -1n
 
-// A `UInt64` below 2^63 converts as the `Int64` of the same bits.
-fun toIntU64Small(x: UInt64) = x.value
-toIntU64Small(UInt64(9223372036854775807))
+// The operations that do not depend on the sign of their operands, such as `i64.add`, apply to the bit patterns.
+// The sum wraps around, and is less than an operand when it does.
+fun carry(a: UInt64, b: UInt64) = wasm.i64.lt_u(wasm.i64.add(a.bitPattern, b.bitPattern), a.bitPattern)
+wasm.i32.add(carry(UInt64(18446744073709551615), UInt64(1)), carry(UInt64(1), UInt64(2)))
 //│ Wasm result:
-//│ = 9223372036854775807n
+//│ = 1
 
 fun isMax(x: UInt64) = if x is UInt64(18446744073709551615) then 1 else 0
 isMax(UInt64(18446744073709551615))

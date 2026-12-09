@@ -844,7 +844,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     */
   private def dynamicSelection(ref: NewSel | UnresolvedRef)(fallback: => Block): Block =
     val conversion = ref.resolvedTargets.find:
-      case field: TermSymbol => ctx.builtins.machineNumValueField(field).isDefined
+      case field: TermSymbol => ctx.builtins.machineNumField(field).isDefined
       case _ => false
     conversion match
       case N => fallback

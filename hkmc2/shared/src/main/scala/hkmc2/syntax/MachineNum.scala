@@ -14,7 +14,9 @@ import hkmc2.Message.MessageContext
   * (numbers), and the values of the other types are numbers.
   *
   * Their literals are written as applications of the type's class to a numeric literal, such as `Int32(42)` (see
-  * [[Tree.MachineNumLit]]). The `value` field of the class converts a value of the type to an `Int` or a `Num`.
+  * [[Tree.MachineNumLit]]). The single field of the class reads a value of the type as another type: the `value`
+  * field of a signed or float type converts the value to an `Int` or a `Num`, and the `bitPattern` field of an
+  * unsigned type reads its bits as the signed type of the same size.
   */
 enum MachineNumType:
   case Int31, Int32, UInt32, Int64, UInt64, Float32, Float64
