@@ -332,7 +332,9 @@ fun neg_impl(value: Int | BoxedInt): Int | BoxedInt =
   if value is BoxedInt(negative, magnitude) then intOfMagnitude((if negative then false else true), magnitude)
   else intOfInt32(wasm.i32.sub(Int32(0), wasm.i31.get_s(value)))
 
-fun pos_impl(value: Int | BoxedInt): Int | BoxedInt = value
+fun pos_impl(value: Int | BoxedInt): Int | BoxedInt =
+  // The operator accepts a dynamic operand. Extracting the i31 payload traps on null and other references.
+  if value is BoxedInt then value else wasm.ref.i31(wasm.i31.get_s(value))
 
 fun not_impl(value: Bool): Bool = if value then false else true
 

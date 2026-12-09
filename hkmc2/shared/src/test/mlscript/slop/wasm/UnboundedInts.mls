@@ -104,6 +104,20 @@
 //│ = 4611686014132420609n
 
 
+// Unary plus accepts both integer representations and traps on other references.
+:noInline
+:expect 1073741825
+fun positive(x) = +x
+positive(1) + positive(1073741824)
+//│ Wasm result:
+//│ = 1073741825
+
+:re
+positive("text")
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+
 // Results in the `i31ref` range are `i31ref`s, even when the operands are boxed.
 (1073741823 + 1) - 1 is Int31
 //│ Wasm result:
