@@ -21,7 +21,7 @@ import scala.annotation.tailrec
 import scala.collection.mutable.LinkedHashMap
 
 
-class JSBuilder(using Config, TL, State, Ctx) extends CodeBuilder:
+class JSBuilder(using Config, TL, State, Ctx):
   import JSBuilder.*
   private given PostCondAnalysis = new PostCondAnalysis
   

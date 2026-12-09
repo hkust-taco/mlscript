@@ -8,7 +8,6 @@ import hkmc2.utils.*
 
 import document.*
 import document.Document
-import js.CodeBuilder
 import semantics.*, Elaborator.State
 import syntax.{MachineNum, MachineNumType}
 import syntax.Tree.{BoolLit, DecLit, IntLit, MachineNumLit, StrLit, UnitLit, Ident}
@@ -297,13 +296,11 @@ object WatBuilder:
 end WatBuilder
 
 /** Compiles one program, with `linking` describing the files it imports. */
-class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogger, State) extends CodeBuilder:
+class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogger, State):
   import Ctx.{SingletonInfo, wasmIntrinsicArities, wasmIntrinsicNameSet}
   import FunctionCtx.funcCtx
   import Instructions.{block as blockInstr, loop as loopInstr, *}
   import WatBuilder.ExternIntrinsics
-
-  type Context = Ctx
 
   given Ctx = ctx
   given elabCtx: Elaborator.Ctx = ctx.elabCtx
