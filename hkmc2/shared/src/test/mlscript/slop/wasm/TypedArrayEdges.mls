@@ -75,6 +75,29 @@ if fixed.[0] is Int32(5) then fixed.length else 0
 
 
 
+// * Casts
+
+// The typed array classes of the same storage, such as `Int32Array` and `Uint32Array`, have the same Wasm type. The
+// checked narrowing of a value to one of them accepts an instance of the other, and reads its elements at the type
+// of the annotation. It rejects a typed array of another storage.
+// TODO: reject?
+:expect 1
+fun asInt32Array(x: Any): Int32Array = x
+let unsigned = new mut Uint32Array(1)
+set unsigned.[0] = UInt32(4294967295)
+if asInt32Array(unsigned).[0] is Int32(-1) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+
+:re
+fun asInt32Array(x: Any): Int32Array = x
+asInt32Array(new mut Int8Array(1)).length
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+
+
 // * Files
 
 // A Wasm file and its importers agree on the Wasm type of the arrays of a typed array class.
