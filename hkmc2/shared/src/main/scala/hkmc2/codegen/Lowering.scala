@@ -1591,7 +1591,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case sel: NewSel => newSelection(sel): (prefix, name, target) =>
         sel.tupleIndex match
           case S(index) =>
-            subTerm_nonTail(prefix): p =>
+            evaluatedOperand(prefix): p =>
               subTerm_nonTail(rhs): r =>
                 elementWrite(p, Value.Lit(Tree.IntLit(BigInt(index)))(trm.toLoc), r, sel.toLoc)(k(unit))
           case N => assignSelected(prefix, name, sel, target, sel.hasDynamicTarget)
@@ -1620,8 +1620,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
             castPathTo(r, fieldErasedType(sym), sel.toLoc): value =>
               assignNamedField(p, memberIdent(nme, sel.sym), value, k(unit), N, unsafe)(sym, Nil, false)
       case sel @ DynSel(prefix, fld, true, _) =>
-        subTerm(prefix): p =>
-          subTerm_nonTail(fld): f =>
+        evaluatedOperand(prefix): p =>
+          evaluatedOperand(fld): f =>
             subTerm_nonTail(rhs): r =>
               elementWrite(p, f, r, sel.toLoc)(k(unit))
       case sel @ DynSel(prefix, fld, false, _) =>
@@ -1701,13 +1701,15 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       subTerm(prefix): p =>
         k(Select(p, definitionIdent(nme, sym))(S(sym), trm.toLoc)(false))
     
-    case DynSel(prefix, fld, ai, checked) =>
+    case DynSel(prefix, fld, true, true) =>
+      evaluatedOperand(prefix): p =>
+        subTerm_nonTail(fld): f =>
+          k(ArrayElementRead(p, f)(trm.toLoc))
+    case DynSel(prefix, fld, ai, _) =>
       subTerm(prefix): p =>
         subTerm_nonTail(fld): f =>
-          // The checked index `xs.[i]` fails at run time when the index is outside of the array. The dynamic index
-          // `xs![i]` reads `xs.at(i)` as it is; the runtime's `getArrayElement` is written with it.
-          if ai && checked then k(ArrayElementRead(p, f)(trm.toLoc))
-          else k(DynSelect(p, f, dynSelectKind(ai))(trm.toLoc))
+          // The dynamic index `xs![i]` reads `xs.at(i)` as it is; the runtime's checked `getArrayElement` uses it.
+          k(DynSelect(p, f, dynSelectKind(ai))(trm.toLoc))
       
       
     case DynNew(cls, args) =>
@@ -2056,16 +2058,26 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   
   inline def subTerm(t: st, inStmtPos: Bool = false)(k: Path => Block)(using LoweringCtx): Block =
     term(t, inStmtPos = inStmtPos):
-      case v: Value => k(v)
       case p: Path => k(p)
-      case lam @ Lambda(params, body) =>
-        val lamSym = BlockMemberSymbol("lambda", Nil, false)
-        loweringCtx.collectScopedSym(lamSym)
-        val lamDef = FunDefn.withFreshSymbol(N, lamSym, params :: Nil, lam.bodyType, body)(configOverride = N, annotations = lam.annot)
-        Define(lamDef, k(lamDef.asPath))
-      case r =>
-        val l = loweringCtx.registerTempSymbol(N, erasedType = r.erasedType)
-        Assign(l, r, k(l.asSimpleRef))
+      case r => bindSubTerm(r)(k)
+
+  /** Evaluates an operand before lowering the operands to its right. A later operand can emit statements that
+    * reassign a variable or run a getter, so only a stable path may defer its read to the enclosing operation.
+    */
+  private def evaluatedOperand(t: st)(k: Path => Block)(using LoweringCtx): Block =
+    term(t):
+      case p: Path if p.isStable => k(p)
+      case r => bindSubTerm(r)(k)
+
+  private def bindSubTerm(r: Result)(k: Path => Block)(using LoweringCtx): Block = r match
+    case lam @ Lambda(params, body) =>
+      val lamSym = BlockMemberSymbol("lambda", Nil, false)
+      loweringCtx.collectScopedSym(lamSym)
+      val lamDef = FunDefn.withFreshSymbol(N, lamSym, params :: Nil, lam.bodyType, body)(configOverride = N, annotations = lam.annot)
+      Define(lamDef, k(lamDef.asPath))
+    case _ =>
+      val l = loweringCtx.registerTempSymbol(N, erasedType = r.erasedType)
+      Assign(l, r, k(l.asSimpleRef))
 
   /** Lowers the flow of the lowered result `r` into a slot of erased type `expected`, where `k` builds the code
     * that stores the value it receives into that slot.

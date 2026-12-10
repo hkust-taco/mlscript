@@ -10,10 +10,16 @@ set t.[0] = 8
 set t.[-1] = 9
 t
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let t;
-//│ t = [ 1, 2, 3 ];
-//│ runtime.setArrayElement(t, 0, 8);
-//│ runtime.setArrayElement(t, -1, 9);
+//│ let t, tmp, tmp1;
+//│ t = [
+//│   1,
+//│   2,
+//│   3
+//│ ];
+//│ tmp = t;
+//│ runtime.setArrayElement(tmp, 0, 8);
+//│ tmp1 = t;
+//│ runtime.setArrayElement(tmp1, -1, 9);
 //│ return t
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [8, 2, 9]
@@ -36,7 +42,7 @@ let t = mut [1, 2]
 set arr(t).[idx()] = value()
 t
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let arr, idx, value, t1, tmp, tmp1, tmp2;
+//│ let arr, idx, value, t1, tmp2, tmp3, tmp4;
 //│ arr = function arr(t2) {
 //│   Predef.print("array");
 //│   return t2
@@ -53,10 +59,10 @@ t
 //│   1,
 //│   2
 //│ ];
-//│ tmp = arr(t1);
-//│ tmp1 = idx();
-//│ tmp2 = value();
-//│ runtime.setArrayElement(tmp, tmp1, tmp2);
+//│ tmp2 = arr(t1);
+//│ tmp3 = idx();
+//│ tmp4 = value();
+//│ runtime.setArrayElement(tmp2, tmp3, tmp4);
 //│ return t1
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > array
@@ -150,7 +156,7 @@ fun first(x: dyn) =
   x
 first(mut [])
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let first, tmp4; first = function first(x) { x[0] = 1; return x }; tmp4 = []; return first(tmp4)
+//│ let first, tmp12; first = function first(x) { x[0] = 1; return x }; tmp12 = []; return first(tmp12)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [1]
 

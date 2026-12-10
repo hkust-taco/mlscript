@@ -8,17 +8,19 @@
 let t = [1, 2, 3]
 t.[0] + t.[-1] + t.1
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let t, tmp, tmp1, tmp2, tmp3;
+//│ let t, tmp, tmp1, tmp2, tmp3, tmp4, tmp5;
 //│ t = globalThis.Object.freeze([
 //│   1,
 //│   2,
 //│   3
 //│ ]);
-//│ tmp = runtime.getArrayElement(t, 0);
-//│ tmp1 = runtime.getArrayElement(t, -1);
-//│ tmp2 = tmp + tmp1;
-//│ tmp3 = runtime.getArrayElement(t, 1);
-//│ return tmp2 + tmp3
+//│ tmp = t;
+//│ tmp1 = runtime.getArrayElement(tmp, 0);
+//│ tmp2 = t;
+//│ tmp3 = runtime.getArrayElement(tmp2, -1);
+//│ tmp4 = tmp1 + tmp3;
+//│ tmp5 = runtime.getArrayElement(t, 1);
+//│ return tmp4 + tmp5
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 6
 //│ t = [1, 2, 3]
@@ -46,7 +48,7 @@ fun idx() =
   -1
 arr([1, 2]).[idx()]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let arr, idx, tmp4, tmp5, tmp6;
+//│ let arr, idx, tmp9, tmp10, tmp11;
 //│ arr = function arr(t1) {
 //│   Predef.print("array");
 //│   return t1
@@ -55,13 +57,13 @@ arr([1, 2]).[idx()]
 //│   Predef.print("index");
 //│   return -1
 //│ };
-//│ tmp4 = globalThis.Object.freeze([
+//│ tmp9 = globalThis.Object.freeze([
 //│   1,
 //│   2
 //│ ]);
-//│ tmp5 = arr(tmp4);
-//│ tmp6 = idx();
-//│ return runtime.getArrayElement(tmp5, tmp6)
+//│ tmp10 = arr(tmp9);
+//│ tmp11 = idx();
+//│ return runtime.getArrayElement(tmp10, tmp11)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > array
 //│ > index

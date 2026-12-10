@@ -192,16 +192,17 @@ mutate()
 //│ };
 //│ @private
 //│ define mutate⁰ as fun mutate¹(): Array⁰ {
-//│   let assigned: Array⁰, shifted: Array⁰, tmp: Entry⁰, tmp1: Entry⁰, tmp2: Unknown, tmp3: Unknown;
+//│   let assigned: Array⁰, shifted: Array⁰, tmp: Entry⁰, tmp1: Array⁰, tmp2: Entry⁰, tmp3: Unknown, tmp4: Unknown;
 //│   set tmp = Entry¹(1);
 //│   set assigned = mut [tmp];
-//│   do runtime⁰.setArrayElement⁰(assigned, 0, "s");
-//│   set tmp1 = Entry¹(1);
-//│   set shifted = mut [tmp1];
+//│   set tmp1 = assigned;
+//│   do runtime⁰.setArrayElement⁰(tmp1, 0, "s");
+//│   set tmp2 = Entry¹(1);
+//│   set shifted = mut [tmp2];
 //│   do shifted.unshift⁰("s");
-//│   set tmp2 = headOfAssigned¹(assigned);
-//│   set tmp3 = headOfShifted¹(shifted);
-//│   return [tmp2, tmp3]
+//│   set tmp3 = headOfAssigned¹(assigned);
+//│   set tmp4 = headOfShifted¹(shifted);
+//│   return [tmp3, tmp4]
 //│ };
 //│ @private
 //│ define Entry² as class Entry⁰ {
