@@ -101,11 +101,21 @@ def build():
         cwd=ROOT, check=True, stdout=sys.stderr)
 
 
+# Terminal control sequences, such as the `ESC[0J` that some sbt launchers print on stdout to clear
+# their progress display even when stdout is not a terminal.
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
 def jvm_classpath():
     out = subprocess.run(
-        ["sbt", "-batch", "-error", "export hkmc2PerfJVM/Runtime/fullClasspath"],
+        ["sbt", "-batch", "-error", "-Dsbt.supershell=false", "-Dsbt.color=false",
+         "export hkmc2PerfJVM/Runtime/fullClasspath"],
         cwd=ROOT, check=True, capture_output=True, text=True).stdout
-    return [line for line in out.splitlines() if line.strip()][-1].strip()
+    lines = [ANSI_ESCAPE.sub("", line).strip() for line in out.splitlines()]
+    lines = [line for line in lines if line]
+    if not lines:
+        sys.exit("sbt printed no classpath for hkmc2PerfJVM")
+    return lines[-1]
 
 
 def median(xs):
