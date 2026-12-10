@@ -1990,10 +1990,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                   Ls(msg"Wasm intrinsic '$intrName' called with incorrect arity (${args.length})" -> c.toLoc),
                   extraInfo = S(c.toString),
                 )
-              val instr = body(ps.zip(args).zipWithIndex.map:
+              body(ps.zip(args).zipWithIndex.map:
                 case ((declared, arg), idx) => resolveIntrinsicArg(intrName, idx, declared, arg))
-              // * An instruction that yields no value, such as `array.set`, is declared to return `()`.
-              if instr.resultTypes.isEmpty then Seq(instr, unitValue).mergeAsBlock_! else instr
             // * `Lowering` marks every function the prelude declares under `wasm` as an intrinsic, so a name that is
             // * neither implemented as an instruction above nor defined as an operator function by the runtime is one
             // * the prelude declares and the backend does not implement.
@@ -2389,9 +2387,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         assignInstr +: rstBlk
 
       case assign @ AssignDynField(lhs, fld, kind, rhs, rst) =>
-        val lhsExpr = result(lhs)
-        val rhsExpr = result(rhs)
         val assignInstr =
+          // Each branch compiles the operands that it uses; `withTypedArray` compiles `lhs` itself.
           if kind.isArrayIdx && isTypedArray(lhs) then withTypedArray(lhs, lhs.toLoc): (arrayRef, arrayType, layout) =>
             val idxBuilder = compileTupleIndex(
               fld = fld,
@@ -2399,9 +2396,11 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
               errCtx = "WatBuilder::returningTerm for typed array elements",
               errExtra = assign.toString,
             )
-            val value = castConserve(rhsExpr, layout.valueType, rhs.toLoc)
+            val value = castConserve(result(rhs), layout.valueType, rhs.toLoc)
             typedArraySet(arrayType, layout, arrayRef, idxBuilder(arrayRef), value)
           else if kind.isArrayIdx then
+            val lhsExpr = result(lhs)
+            val rhsExpr = result(rhs)
             val tupleArrayType = this.tupleArrayType(mut = true)
             // Counting a negative index from the end of the tuple reads the tuple twice. Evaluating a path can call a
             // method, so the tuple is evaluated once, into a local.

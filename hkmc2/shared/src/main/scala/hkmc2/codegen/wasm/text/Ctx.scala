@@ -347,7 +347,7 @@ end IntrinsicArg
   *
   * The implementation body can assume that the argument count is correct.
   */
-type IntrinsicBody = Seq[IntrinsicArg] => (Ctx, Raise) ?=> Expr
+type IntrinsicBody = Seq[IntrinsicArg] => Raise ?=> Expr
 
 /** Class containing identifiers of labels to jump to when breaking or continuing from a control flow structure.
   *
