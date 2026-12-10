@@ -105,7 +105,7 @@ session and filesystem.
   An explicit function companion remains callable; its `.class` property wraps
   the separate class constructor. Omitted optional arguments bind `null` in both
   source calls and host wrappers; explicitly supplied host values are preserved,
-  except that a safe integer or a `BigInt` supplied for a parameter of type
+  except that an integral number or a `BigInt` supplied for a parameter of type
   `anyref` is converted to the `Int` of its value.
 - Signatures and storage retain the typed IR representation, including concrete
   class references and unboxed `Int32`, `Int64`, `Float32`, and `Float64` values.

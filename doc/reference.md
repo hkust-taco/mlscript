@@ -273,8 +273,8 @@ On the JavaScript backend, converting an `Int64` is inexact beyond 2^53.
 `Int`s are unbounded on the Wasm backend: an `Int` in the range of `Int31` is an `i31ref`, and the
 runtime represents the others as objects that hold their digits. The host receives such an `Int` as a
 number when it is a safe integer, and as a `BigInt` otherwise. Conversely, a function of a Wasm file
-receives an argument of the host that is a safe integer or a `BigInt` as an `Int`, unless the type
-of its parameter is unboxed.
+receives an argument of the host that is an integral number or a `BigInt` as an `Int`, unless the
+type of its parameter is unboxed.
 
 The unsigned types `UInt32` and `UInt64` have a `bitPattern` field in place of `value`: it reads the
 bits of the number as the signed type of the same size, and applying the class to an `Int32` or an

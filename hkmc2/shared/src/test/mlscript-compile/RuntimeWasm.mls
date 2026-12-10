@@ -124,16 +124,12 @@ fun hostResult(runtime: dyn, value: dyn, conversion: dyn): dyn =
 // Whether the host value `value` is an `Int` that the JS API of Wasm does not pass to Wasm code as one. The JS API
 // passes a number that is an integer in the range of `i31ref`s to a parameter of type `anyref` as an `i31ref`, and
 // any other number or a `BigInt` as a host reference, which the operators and the patterns of Wasm code reject.
-// An `Int` is a number on the host when it is a safe integer, and a `BigInt` otherwise (see `hostValue`). A number
-// beyond the safe integers is therefore not an `Int`, even when it is integral: the `Int` of the same integer is its
-// `BigInt`, and such a number does not tell an integer from its neighbors. This function also accepts a `BigInt`
-// within the safe integers, as the `Int` of its value.
+// The `Int`s among those are the integral numbers, as `is Int` tests them in host code that MLscript compiles to
+// JavaScript, and the `BigInt`s, which the host receives for the `Int`s beyond the safe integers (see `hostValue`).
 private fun needsIntConversion(value: dyn): Bool =
   if value is
     BigInt then true
     Int and
-      value > Number.MAX_SAFE_INTEGER then false
-      value < Number.MIN_SAFE_INTEGER then false
       value >= 1073741824 then true
       else value < -1073741824
     else false
@@ -145,9 +141,10 @@ private val maxInt64 = BigInt("9223372036854775807")
 // The `Int` of the host value `value`, for which `needsIntConversion` holds, as Wasm code represents it. This
 // function is the inverse of `hostValue`, with the host interface of the runtime module, whose exports are `runtime`.
 // A value in the range of `Int64`s, which every safe integer is, takes one call of the runtime's `intOfInt64`, to
-// which the JS API of Wasm passes a `BigInt`. A larger `BigInt` takes one call for each digit of its magnitude in
+// which the JS API of Wasm passes a `BigInt`. A larger integer takes one call for each digit of its magnitude in
 // base 2^32: a Wasm array is opaque to the host, which can fill the array of the digits only through an export.
 private fun wasmInt(runtime: dyn, value: dyn): dyn =
+  // The `BigInt` of an integral number is its exact value, beyond the safe integers too.
   let integer = if value is BigInt then value else BigInt(value)
   if integer >= minInt64 and integer <= maxInt64 then runtime.intOfInt64(integer)
   else
