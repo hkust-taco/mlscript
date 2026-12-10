@@ -35,7 +35,7 @@ MB = 1024 * 1024
 
 # The Scala.js compiler recurses deeply; Node's default stack is too small for it.
 # 4000 KB stays within the default 8 MB stack of the main thread on macOS and Linux.
-NODE = ["node", "--expose-gc", "--stack-size=4000"]
+NODE = ["node", "--stack-size=4000"]
 
 
 def log(*args):
@@ -209,7 +209,7 @@ def main():
         jvm_time.append(res["time_ms"])
         jvm_heap.append(res["session_heap_bytes"])
         jvm_rss.append(peak)
-        _, peak, res = measure(NODE + [RUN_JS, "worksheet", JS_BUNDLE])
+        _, peak, res = measure(NODE + ["--expose-gc", RUN_JS, "worksheet", JS_BUNDLE])
         js_time.append(res["load_ms"] + res["session_ms"])
         js_heap.append(res["worksheet_heap_bytes"])
         js_session_heap.append(res["session_heap_bytes"])

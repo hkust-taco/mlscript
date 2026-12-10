@@ -1,20 +1,19 @@
-// Measurements under Node.js, called by `perf/bench.py`. Run with `node --expose-gc`.
+// Measurements under Node.js, called by `perf/bench.py`.
 // Prints one JSON object on the last line of its output.
 //
-//   node --expose-gc perf/run-js.mjs compile <bundle> <iterations> <file>...
+//   node perf/run-js.mjs compile <bundle> <iterations> <file>...
 //     Compiles the files `iterations` times with the Scala.js compiler, each time in a fresh context.
 //   node --expose-gc perf/run-js.mjs worksheet <bundle>
 //     The memory retained by a worksheet session of the Scala.js compiler,
 //     including the memory taken by loading the compiler itself.
-//   node --expose-gc perf/run-js.mjs run <module.mjs> <warmup> <iterations>
+//   node perf/run-js.mjs run <module.mjs> <warmup> <iterations>
 //     Times the `run()` function of a compiled MLscript module.
 
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
-if (typeof globalThis.gc !== "function") throw new Error("run with node --expose-gc");
-
 function settle() {
+  if (typeof globalThis.gc !== "function") throw new Error("run worksheet with node --expose-gc");
   for (let i = 0; i < 3; i++) globalThis.gc();
   const { rss, heapUsed, external, arrayBuffers } = process.memoryUsage();
   return { rss, heapUsed, external, arrayBuffers };
@@ -31,7 +30,7 @@ switch (mode) {
     const [iterations, ...files] = rest;
     const perf = await importFile(target);
     const times = Array.from(perf.timeCompile(files, Number(iterations)));
-    result = { times_ms: times, after: settle() };
+    result = { times_ms: times };
     break;
   }
   case "worksheet": {
@@ -69,7 +68,7 @@ switch (mode) {
       keep = mod.run();
       times.push(now() - start);
     }
-    result = { times_ms: times, after: settle(), keep: keep === undefined ? 0 : 1 };
+    result = { times_ms: times, keep: keep === undefined ? 0 : 1 };
     break;
   }
   default:

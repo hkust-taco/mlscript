@@ -27,7 +27,7 @@ object PerfMain:
     args.toList match
       case "compile" :: iterations :: files =>
         val times = core.timeCompile(files, iterations.toInt)
-        println(PerfCore.json("times_ms" -> times, "retained_heap_bytes" -> retainedHeap()))
+        println(PerfCore.json("times_ms" -> times))
       case "worksheet" :: Nil =>
         val before = retainedHeap()
         val start = System.nanoTime()
