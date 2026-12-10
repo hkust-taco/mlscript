@@ -40,7 +40,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
+      # The runner keeps its disk between jobs, so sbt's caches stay there. With the disk cache on,
+      # setup-sbt's post step uploads them to GitHub's cache, which takes long from this machine.
       - uses: sbt/setup-sbt@v1
+        with:
+          disk-cache: false
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
