@@ -18,7 +18,7 @@ class TypeRelationTest extends AnyFunSuite:
     given Config = Config.default(TestFolders.mainTestDir(os.pwd))
     given CompilerCtx = CompilerCtx.fresh(io.FileSystem.default, TestFolders.compilerPaths(os.pwd), summon[Config])
     given prelude: Elaborator.Ctx = Elaborator.Ctx.empty
-    val resolver = Elaborator(trace, TestFolders.mainTestDir(os.pwd), prelude)
+    given resolver: Elaborator = Elaborator(trace, TestFolders.mainTestDir(os.pwd), prelude)
     def tpe(shape: TypeShape): DeclaredType =
       val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
       resolution.publish(shape)

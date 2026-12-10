@@ -25,6 +25,8 @@ class NewResolver:
   import tl.*
   import ResolutionContext.Listener
   import ShapeObserver.{ValueListener, ProbeListener}
+
+  private given NewResolver = this
   
   private def appShapes(using rs: ResolutionContext) = rs.state.appShapes
   private def newShapes(using rs: ResolutionContext) = rs.state.newShapes
@@ -4260,7 +4262,7 @@ class NewResolver:
           unknownMember(ref, ref.id.name, reason, fromPublicInterface, provenance)
 
         case _ => () // Completed references only route their selected members.
-      member(shape.getMember(ref.id.name).visibleFrom(scope.canAccessPrivatesOf, reportInaccessible = false),
+      member(readMember(shape, ref.id.name, ref).visibleFrom(scope.canAccessPrivatesOf, reportInaccessible = false),
         TypeSubstitution.empty)
 
   /** Flow requires the value of the reference of `probe` to have type `tpe` (see inferTypeArguments). */
@@ -4697,7 +4699,7 @@ class NewResolver:
       case _ => ()
     def select(shape: TermShape)(using ResolutionContext): Unit =
       log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
-      member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
+      member(visible(readMember(shape, sel.id.name, sel)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
     sel.cls match
       case N if sel.id.name == "class" =>
         classSelection(sel)(ref =>
@@ -5053,6 +5055,63 @@ class NewResolver:
   private lazy val objectShape = NominalInstanceView(prelude.builtins.Object.defn.get, Map.empty, N)(N, ShapeProvenance.empty)(this)
   private def implicitParent(defn: ClassLikeDef): Opt[TermShape] =
     if defn.sym is prelude.builtins.Object then N else S(objectShape)
+
+  /** Resolve a source-level member read. A Function method can invoke its receiver in JavaScript,
+    * so a private implementation can receive arguments beyond those observed at its direct MLscript calls. */
+  private def readMember(value: TermShape, name: MemberKey, site: Term)(using ResolutionContext): MemberLookup =
+    val member = value.getMember(name)
+    if member != MemberLookup.Missing then
+      val Marked(actual, _) = shapeParts(value).value
+      if actual.isFunctionValue && isFunctionMethod(name) then
+        val provenance = ShapeProvenance(msg"Calls through this Function method can supply arguments of unknown shape." -> site.toLoc :: Nil)
+        rctx.exposeValue(instantiateShape(value, rctx.instances), provenance)
+    member
+
+  private def isFunctionMethod(name: MemberKey): Bool =
+    MemberKey.own(prelude.builtins.Function.defn.get, name).exists(_.asTrm.exists(_.defn.exists(_.params.nonEmpty)))
+
+  private def functionView(arguments: TypeArgument, result: TypeArgument): NominalInstanceView =
+    val cls = prelude.builtins.Function.defn.get
+    val params = cls.tparams
+    assert(params.length == 2 && cls.ext.isEmpty, "The builtin Function must declare its argument tuple and result")
+    NominalInstanceView(cls, Map(params.head.sym -> arguments, params.last.sym -> result), implicitParent(cls))(
+      N, ShapeProvenance.empty)(this)
+
+  /** Lookup on a function with no declared signature uses the prelude's Function interface.
+    * The shared prototype has no inference holes that calls on distinct receivers could constrain. */
+  private[semantics] lazy val functionInterface: NominalInstanceView =
+    given ResolutionContext = state.newResolverState.context
+    val any = TypeArgument.invariant(extremeType(true))
+    functionView(any, any)
+
+  /** The Function interface of one remaining argument list. Its result can itself be a function,
+    * or the Promise or iterator produced by an async or generator declaration. */
+  private[semantics] def declaredFunctionInterface(callable: CallableTypeShape, name: MemberKey)(using ResolutionContext): NominalInstanceView =
+    // A nominal instance cannot bind a fresh generic scheme at each indirect call.
+    // Only the methods declared by Function use its type arguments. A property read or a missing
+    // protocol member should not traverse the callable's signature.
+    if callable.scheme.nonEmpty || !isFunctionMethod(name) then functionInterface
+    else rctx.state.callableInterfaces.getOrElseUpdate(ShapeIdentity.key(callable), {
+      val params = callable.paramLists.head
+      val any = extremeType(true)
+      def field(param: DeclaredParam, spread: Bool): TypeShape.TupleField =
+        val source = param.tpe.fold(callable.source)(_.resolution.source)
+        val resolution = new TypeResolution(source, messages => resolError(source, messages))
+        resolution.publish(TypeShape.CapturedArgument(TypeArgument.invariant(param.tpe.getOrElse(any))))
+        TypeShape.TupleField(resolution, spread)
+      // Tuple types have no optional slots. Keep the domain open when a caller may omit them.
+      val domain = if params.leadingRequired < params.params.length then any else
+        val trailing = params.variadic.fold(List.empty[TypeShape.TupleField]): rest =>
+          field(rest.param, true) :: rest.trailing.map(field(_, false))
+        DeclaredType.shared(TypeShape.Tuple(params.params.map(field(_, false)) ::: trailing))(invalidSynthesizedType)
+      val result = if callable.paramLists.tail.isEmpty && callable.wrappedResult.isEmpty then callable.result.getOrElse(any)
+        else
+          val resolution = new TypeResolution(callable.source, invalidSynthesizedType)
+          rctx.recordTemplateBinders(resolution, shapeSupport(callable))
+          listenCallableResult(callable)(value => resolution.publish(TypeShape.Inferred(value)))
+          declaredType(resolution, Map.empty)
+      functionView(TypeArgument.invariant(domain), TypeArgument.invariant(result))
+    })
 
   /** Register declaration edges even for unused classes. Parent lookup waits for forward
     * definitions and follows inherited members using the same shapes as ordinary selection.
@@ -5826,7 +5885,6 @@ class NewResolver:
         case Lit(_: Tree.DecLit) => S(prelude.builtins.Num)
         case Lit(_: Tree.BoolLit) => S(prelude.builtins.Bool)
         case Lit(Tree.MachineNumLit(num)) => S(prelude.builtins.machineNumClass(num.tpe))
-        case _: Lam => S(prelude.builtins.Function)
         case _ => N
       def publish(parent: Opt[NominalInstanceView])(using ResolutionContext): Unit =
         listener(introShapes.getOrElseUpdate(intro, {
@@ -5834,6 +5892,7 @@ class NewResolver:
           IntroShape(intro, parent)
         }))
       primitive match
+        case N if intro.isInstanceOf[Lam] => publish(S(functionInterface))
         case N => publish(N)
         case S(cls) =>
           val tpe = rctx.state.primitiveTypes.getOrElseUpdate(cls, primitiveType(cls, intro))

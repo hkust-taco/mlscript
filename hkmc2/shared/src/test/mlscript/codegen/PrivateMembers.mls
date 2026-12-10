@@ -120,18 +120,10 @@ new Foo(2) |>. y()
 {x: 7} |>. y()
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read private member #x from an object whose class did not declare it
 
-// FIXME: A method with an inferred function shape does not expose the Function prototype.
-:fixme
+// The inferred getter returns the private method. call supplies its receiver.
 :expect 2
 y.call(f)
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	y.call(f)
-//│ ║        	^^^^^^
-//│ ╟── Function 'y' does not contain member 'call'
-//│ ║  l.XX: 	  private fun y() = x + 1
-//│ ╙──      	  ^^^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '2', got: 'undefined'
+//│ = 2
 
 let y = f.oops2
 //│ y = fun #y
