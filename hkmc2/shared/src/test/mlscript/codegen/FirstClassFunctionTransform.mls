@@ -573,3 +573,20 @@ let foo = Foo(1) in foo.Foo#x
 let foo = new Foo(1) in foo.Foo#x
 //│ = 1
 
+
+// The converted function's call method takes x as its first argument.
+:ge
+fun withReceiver(f: Function[[Int], Int]) = f.call(null, 4)
+withReceiver(x => x)
+//│ ╔══[COMPILATION ERROR] Function-to-class conversion does not support JavaScript's Function.call.
+//│ ║  l.+1: 	fun withReceiver(f: Function[[Int], Int]) = f.call(null, 4)
+//│ ╙──      	                                            ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+fun withTuple(f: Function[[Int], Int]) = f.apply(null, [4])
+withTuple(x => x)
+//│ ╔══[COMPILATION ERROR] Function-to-class conversion does not support JavaScript's Function.apply.
+//│ ║  l.+1: 	fun withTuple(f: Function[[Int], Int]) = f.apply(null, [4])
+//│ ╙──      	                                         ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

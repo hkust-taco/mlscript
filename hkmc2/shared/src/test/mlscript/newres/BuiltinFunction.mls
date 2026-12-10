@@ -3,6 +3,34 @@
 // Function annotations expose callability without requiring an observed call.
 fun unused(f: Function) = f(1)
 
+// call passes the arguments individually. apply takes them in a single tuple.
+fun invoke(f: Function[[Int, Int], Str]) =
+  [f.call(null, 4, 2).length, f.apply(null, [4, 2]).length]
+
+:expect [2, 2]
+invoke((x, y) => "" + x + y)
+//│ = [2, 2]
+
+:e
+fun missingReceiver(f: Function[[Int], Int]) = f.call()
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	fun missingReceiver(f: Function[[Int], Int]) = f.call()
+//│ ║        	                                               ^^^^^^^^
+//│ ╟── Function 'call' expected at least 1 argument, but got 0
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	  fun call(thisArg: Object | null | (), ...args: A): B
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+fun missingArguments(f: Function[[Int, Int], Str]) = f.apply(null)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	fun missingArguments(f: Function[[Int, Int], Str]) = f.apply(null)
+//│ ║        	                                                     ^^^^^^^^^^^^^
+//│ ╟── Function 'apply' expected 2 arguments, but got 1
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	  fun apply(thisArg: Object | null | (), args: A): B
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
 // Arity is unknown: zero, multiple, and spread arguments are all permitted.
 :expect 42
 fun call0(f: Function) = f()
