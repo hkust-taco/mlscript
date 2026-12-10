@@ -1,6 +1,6 @@
 :.
 
-// A bound method forwards both arguments of its public signature. The base ignores the second
+// A detached method forwards both arguments of its public signature. The base ignores the second
 // argument, and the override uses it.
 :ftc
 :noInline
@@ -17,3 +17,31 @@ private fun invoke(p: Parent) =
   [f(3, 4), g(2, 6)]
 [invoke(new Parent), invoke(new Child)]
 //│ = [[3, 2], [7, 8]]
+
+// Explicit and native calls enter the same closure, including its captured offset.
+:ftc
+:noInline
+:checkIR
+:expect [13, 13, 13, 13]
+private fun makeAdder(n: Int) = (x: Int) => n + x
+private fun exercise(f: Function[[Int], Int]) =
+  [f(3), f.call(null, 3), f.apply(null, [3]), globalThis.Reflect.apply(f, null, [3])]
+exercise(makeAdder(10))
+//│ = [13, 13, 13, 13]
+
+// Method extraction reads the original method, and invocation supplies its receiver.
+:ftc
+:noInline
+:checkIR
+:expect [12, 22]
+private class Counter(val n: Int) with
+  fun add(x: Int): Int = n + x
+  fun method: Function[[Int], Int] = this.add
+let a = new Counter(10)
+let b = new Counter(20)
+let method = a.method
+[method.call(a, 2), method.apply(b, [2])]
+//│ = [12, 22]
+//│ a = Counter(10)
+//│ b = Counter(20)
+//│ method = class anonymous

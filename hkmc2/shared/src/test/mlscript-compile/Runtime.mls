@@ -22,6 +22,7 @@ object Continue
 object LoopEnd
 val short_and = RuntimeJS.short_and
 val short_or = RuntimeJS.short_or
+val Callable = RuntimeJS.Callable
 
 
 fun unreachable = throw Error("unreachable")

@@ -10,8 +10,8 @@ fun aux(f) = f(1) + f(10)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define aux⁰ as fun aux¹(f) {
 //│   let tmp, tmp1;
-//│   set tmp = f.call﹖(1);
-//│   set tmp1 = f.call﹖(10);
+//│   set tmp = f.call﹖(undefined, 1);
+//│   set tmp1 = f.call﹖(undefined, 10);
 //│   return +⁰(tmp, tmp1)
 //│ };
 //│ end
@@ -46,8 +46,10 @@ x => x
 //│ define lambda as fun lambda⁰(x) {
 //│   return x
 //│ };
-//│ define Function$ as class Function$⁰ extends globalThis⁰.Function⁰ {
-//│   method call⁰ = fun call¹(x) { return lambda⁰(x) }
+//│ define Function$ as class Function$⁰ extends runtime⁰.Callable⁰ {
+//│   method call⁰ = fun call¹(thisArg, x) {
+//│     return lambda⁰(x)
+//│   }
 //│ };
 //│ set tmp = new Function$⁰();
 //│ return tmp
@@ -91,10 +93,12 @@ bar(foo)
 //│   return +⁰(x, 1)
 //│ };
 //│ define bar⁰ as fun bar¹(f) {
-//│   return f.call﹖(0)
+//│   return f.call﹖(undefined, 0)
 //│ };
-//│ define Function$ as class Function$¹ extends globalThis⁰.Function⁰ {
-//│   method call² = fun call³(x) { return foo¹(x) }
+//│ define Function$ as class Function$¹ extends runtime⁰.Callable⁰ {
+//│   method call² = fun call³(thisArg, x) {
+//│     return foo¹(x)
+//│   }
 //│ };
 //│ set tmp = new Function$¹();
 //│ return bar¹(tmp)
@@ -112,15 +116,9 @@ let f = foo in bar(f)
 //│ = 1
 
 
-:ge
+:expect 0
 bar([foo].0)
 bar([foo, x => x].1)
-//│ ╔══[COMPILATION ERROR] Cannot determine if 0 is a function.
-//│ ║  l.+1: 	bar([foo].0)
-//│ ╙──      	    ^^^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot determine if 1 is a function.
-//│ ║  l.+2: 	bar([foo, x => x].1)
-//│ ╙──      	    ^^^^^^^^^^^^^^^
 //│ = 0
 
 
@@ -130,12 +128,9 @@ bar([foo, x => x].(i))
 //│ i = 1
 
 
-// We have to reject this form, since in the following test case, the process is undecidable
-:ge
+:expect 0
 [foo, x => x].(i)(0)
-//│ ╔══[COMPILATION ERROR] Cannot determine if the dynamic selection is a function object.
-//│ ║  l.+1: 	[foo, x => x].(i)(0)
-//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ = 0
 
 
 class Foo() with
@@ -143,16 +138,10 @@ class Foo() with
   val g = x => x + 1
   fun h(x) = x - 1
 
-:ge
+:expect 0
 let foo = Foo()
 foo.("f")(0)
 foo.("h")(1)
-//│ ╔══[COMPILATION ERROR] Cannot determine if the dynamic selection is a function object.
-//│ ║  l.+2: 	foo.("f")(0)
-//│ ╙──      	^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot determine if the dynamic selection is a function object.
-//│ ║  l.+3: 	foo.("h")(1)
-//│ ╙──      	^^^^^^^^
 //│ = 0
 //│ foo = Foo()
 
@@ -170,8 +159,8 @@ Foo(1).foo(x => x - 1)
 //│ define lambda as fun lambda²(x) {
 //│   return -⁰(x, 1)
 //│ };
-//│ define Function$ as class Function$² extends globalThis⁰.Function⁰ {
-//│   method call⁴ = fun call⁵(x) {
+//│ define Function$ as class Function$² extends runtime⁰.Callable⁰ {
+//│   method call⁴ = fun call⁵(thisArg, x) {
 //│     return lambda²(x)
 //│   }
 //│ };
@@ -191,8 +180,8 @@ foo()(1)
 //│ define lambda as fun lambda³(x) {
 //│   return x
 //│ };
-//│ define Function$ as class Function$³ extends globalThis⁰.Function⁰ {
-//│   method call⁶ = fun call⁷(x) {
+//│ define Function$ as class Function$³ extends runtime⁰.Callable⁰ {
+//│   method call⁶ = fun call⁷(thisArg, x) {
 //│     return lambda³(x)
 //│   }
 //│ };
@@ -202,7 +191,7 @@ foo()(1)
 //│   return tmp
 //│ };
 //│ set baseCall = foo⁴();
-//│ return baseCall.call﹖(1)
+//│ return baseCall.call﹖(undefined, 1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
 
@@ -248,7 +237,7 @@ module Foo with
 //│   set tmp = +⁰(x, Bar.y⁰);
 //│   return +⁰(tmp, z)
 //│ };
-//│ define Function$ as class Function$⁴ extends globalThis⁰.Function⁰ {
+//│ define Function$ as class Function$⁴ extends runtime⁰.Callable⁰ {
 //│   private val Bar⁰;
 //│   private val z⁰;
 //│   constructor(Bar, z) {
@@ -258,7 +247,7 @@ module Foo with
 //│     set Function$⁴.this.z⁰ = z;
 //│     end
 //│   }
-//│   method call⁸ = fun call⁹(x) {
+//│   method call⁸ = fun call⁹(thisArg, x) {
 //│     return lambda⁴(Function$⁴.this.Bar⁰, Function$⁴.this.z⁰, x)
 //│   }
 //│ };
@@ -301,8 +290,10 @@ y => x + y
 //│ define lambda as fun lambda⁵(y) {
 //│   return +⁰(x⁰, y)
 //│ };
-//│ define Function$ as class Function$⁵ extends globalThis⁰.Function⁰ {
-//│   method call¹⁰ = fun call¹¹(y) { return lambda⁵(y) }
+//│ define Function$ as class Function$⁵ extends runtime⁰.Callable⁰ {
+//│   method call¹⁰ = fun call¹¹(thisArg, y) {
+//│     return lambda⁵(y)
+//│   }
 //│ };
 //│ set tmp = new Function$⁵();
 //│ return tmp
@@ -393,11 +384,8 @@ foo.Foo#x
 //│ = 1
 //│ foo = Foo(1)
 
-:ge
+:expect 1
 foo.f(0)
-//│ ╔══[COMPILATION ERROR] Cannot determine if f is a function object.
-//│ ║  l.+1: 	foo.f(0)
-//│ ╙──      	^^^^^
 //│ = 1
 
 foo.Foo#f(0)
@@ -411,11 +399,9 @@ foo.Foo#f(0)
 //│ = 1
 
 
-:ge
+:expect 1
 foo.x(0)
-//│ ╔══[COMPILATION ERROR] Cannot determine if x is a function object.
-//│ ║  l.+1: 	foo.x(0)
-//│ ╙──      	^^^^^
+//│ = 1
 
 
 foo.Foo#x(0)
@@ -486,7 +472,7 @@ fun foo(x)(y) = x + y
 //│ define lambda$ as fun lambda$⁰(x, y) {
 //│   return +⁰(x, y)
 //│ };
-//│ define Function$ as class Function$⁶ extends globalThis⁰.Function⁰ {
+//│ define Function$ as class Function$⁶ extends runtime⁰.Callable⁰ {
 //│   private val x¹;
 //│   constructor(x) {
 //│     do super⁰();
@@ -494,7 +480,7 @@ fun foo(x)(y) = x + y
 //│     set Function$⁶.this.x¹ = x;
 //│     end
 //│   }
-//│   method call¹² = fun call¹³(y) {
+//│   method call¹² = fun call¹³(thisArg, y) {
 //│     return lambda$⁰(Function$⁶.this.x¹, y)
 //│   }
 //│ };
@@ -538,10 +524,11 @@ foo(print(_))
 :expect ["abc"]
 foo(tuple)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let Function$, tmp;
-//│ define Function$ as class Function$⁷ extends globalThis⁰.Function⁰ {
-//│   method call¹⁴ = fun call¹⁵(...xs) {
-//│     return Predef⁰.tuple⁰(...xs)
+//│ let method, Function$, tmp;
+//│ set method = Predef⁰.tuple⁰;
+//│ define Function$ as class Function$⁷ extends runtime⁰.Callable⁰ {
+//│   method call¹⁴ = fun call¹⁵(thisArg, ...xs) {
+//│     return method.call﹖(thisArg, ...xs)
 //│   }
 //│ };
 //│ set tmp = new Function$⁷();
