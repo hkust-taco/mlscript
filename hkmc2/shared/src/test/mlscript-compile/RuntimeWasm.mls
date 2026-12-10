@@ -38,9 +38,10 @@ declare object WebAssembly {
 module RuntimeWasm with ...
 
 
-// File modules and worksheets must share one Unit object and exception tag. Cache
-// the initialization promise before awaiting it, including failures, so concurrent
-// importers cannot instantiate a second runtime for the same canonical WAT URL.
+// File modules and worksheets must share one Unit object, exception tag, and
+// `BoxedInt` class. Cache the initialization promise before awaiting it, including
+// failures, so concurrent importers cannot instantiate a second runtime for the
+// same canonical WAT URL.
 class RuntimeLoad(val entry: Str, val exports: Promise[dyn])
 private val runtimes = new Map[Str, RuntimeLoad]()
 
@@ -138,16 +139,21 @@ fun invoke(native: dyn, runtime: dyn, fn: dyn, args: Array[dyn], conversion: dyn
   hostResult(runtime, result.value, conversion)
 
 fun loadRuntime(url: Str, entry: Str, native: dyn): Promise[dyn] =
-  if runtimes.has(url) then
-    let loaded = runtimes.get(url) as RuntimeLoad
+  // Callers name one WAT file with different URL strings, such as `file:/dir/R.wat` and `file:///dir/R.wat`.
+  // A cache keyed on these strings would instantiate the runtime once for each of them, and an instance of the
+  // runtime does not recognize the boxed `Int`s that another instance creates. The serialization of the parsed URL
+  // is the same for all of these strings.
+  let key = new URL(url).href
+  if runtimes.has(key) then
+    let loaded = runtimes.get(key) as RuntimeLoad
     assert loaded.entry === entry
     loaded.exports
   else
-    let promise = instantiate(url, {}, 0).then of (instance: dyn) =>
+    let promise = instantiate(key, {}, 0).then of (instance: dyn) =>
       let exports = instance.exports
       invoke(native, exports, exports.(entry), [], null)
       exports
-    runtimes.set(url, new RuntimeLoad(entry, promise))
+    runtimes.set(key, new RuntimeLoad(entry, promise))
     promise
 
 @async

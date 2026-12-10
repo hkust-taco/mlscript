@@ -1,0 +1,50 @@
+:.
+
+import "../../../mlscript-compile/wasm/modules/HostInts.mls"
+//│ Wasm result:
+//│ = {}
+
+// A worksheet and the Wasm files that it imports use one instance of the runtime module. The operators and the
+// patterns of each recognize the `Int`s outside the range of `i31ref`s that the other creates: an instance of
+// the runtime module identifies them by the type information of its own `BoxedInt` class.
+
+
+// The file creates the `Int`, and the worksheet computes with it.
+:expect 18446744073709551617n
+HostInts.power(64) + 1
+//│ Wasm result:
+//│ = 18446744073709551617n
+
+
+:expect 1
+HostInts.succ(1073741823) === 1073741824
+//│ Wasm result:
+//│ = 1
+
+
+// A module value of the file reaches the worksheet as an imported global.
+:expect 8589934592
+HostInts.large * 2
+//│ Wasm result:
+//│ = 8589934592
+
+
+// The worksheet creates the `Int`, and the file computes with it.
+:expect 1073741825
+HostInts.succ(1073741824)
+//│ Wasm result:
+//│ = 1073741825
+
+
+:expect 1
+HostInts.isInt(HostInts.large)
+//│ Wasm result:
+//│ = 1
+
+
+:noInline
+:expect 0
+fun isObject(x: Any) = if x is Object then 1 else 0
+isObject(HostInts.power(64)) + isObject(HostInts.large)
+//│ Wasm result:
+//│ = 0

@@ -17,6 +17,11 @@ HostInts.power(52)
 HostInts.power(53)
 //│ = 9007199254740992n
 
+// The host reads a module value that is an `Int` outside the range of `i31ref`s the same way.
+:expect 4294967296
+HostInts.large
+//│ = 4294967296
+
 // FIXME: The host passes an integer outside the range of `i31ref`s, or a `BigInt`, to Wasm as a host reference,
 // which is not an `Int`. The runtime's operators trap on it, and `is Int` rejects it.
 :fixme
