@@ -65,14 +65,11 @@ fun setArrayElement(xs: dyn, i, value) =
   // A dynamic selection: a checked element write would call this function.
   set xs.(index) = value
 
-// Throws unless `i` is an index of an array of length `length`, counting from the end when it is negative. Every
-// comparison is false for a `NaN`, for a string that is not numeric, and with the `undefined` length of a value
-// that is not an array, so these throw too.
+// Throws unless `i` is an integer index of an array of length `length`, counting from the end when it is negative.
+// Checking the type before the bounds prevents JavaScript's comparisons from coercing a non-number to an index.
 private fun checkElementIndex(i, length) =
-  if
-    i >= 0 and i < length then ()
-    i < 0 and i >= -length then ()
-    else elementIndexOutOfRange(i, length)
+  if i is Int and i < length and i >= -length then ()
+  else elementIndexOutOfRange(i, length)
 
 private fun elementIndexOutOfRange(i, length) =
   if length is Int

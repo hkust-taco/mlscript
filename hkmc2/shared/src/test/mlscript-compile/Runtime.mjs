@@ -744,20 +744,16 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     return runtime.Unit
   }
   static #checkElementIndex(i, length) {
-    let scrut, scrut1, scrut2, scrut3, tmp;
-    scrut = i >= 0;
-    if (scrut === true) {
+    let scrut, scrut1, tmp;
+    if (globalThis.Number.isInteger(i)) {
       scrut1 = i < length;
       if (scrut1 === true) {
-        return runtime.Unit
-      }
-    }
-    scrut2 = i < 0;
-    if (scrut2 === true) {
-      tmp = - length;
-      scrut3 = i >= tmp;
-      if (scrut3 === true) {
-        return runtime.Unit
+        tmp = - length;
+        scrut = i >= tmp;
+        if (scrut === true) {
+          return runtime.Unit
+        }
+        return Runtime.#elementIndexOutOfRange(i, length);
       }
       return Runtime.#elementIndexOutOfRange(i, length);
     }

@@ -124,6 +124,14 @@ at("abc", 3)
 at(pair, "oops")
 //│ ═══[RUNTIME ERROR] RangeError: Index oops is out of range for an array of length 2
 
+:re
+at(pair, "0")
+//│ ═══[RUNTIME ERROR] RangeError: Index 0 is out of range for an array of length 2
+
+:re
+at(pair, 0.5)
+//│ ═══[RUNTIME ERROR] RangeError: Index 0.5 is out of range for an array of length 2
+
 // A value without a length is not an array.
 :re
 at(new Object(), 0)
@@ -137,10 +145,10 @@ at(new Object(), 0)
 fun dynamic(xs: Array[Int], i: Int) = xs![i]
 dynamic(pair, 1)
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let dynamic, xs3;
-//│ dynamic = function dynamic(xs4, i) { return xs4.at(i) };
-//│ xs3 = pair;
-//│ return xs3.at(1)
+//│ let dynamic, xs5;
+//│ dynamic = function dynamic(xs6, i) { return xs6.at(i) };
+//│ xs5 = pair;
+//│ return xs5.at(1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 2
 

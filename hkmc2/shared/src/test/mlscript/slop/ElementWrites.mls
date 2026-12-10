@@ -89,6 +89,18 @@ put(mut [1, 2], -3)
 //│ ═══[RUNTIME ERROR] RangeError: Index -3 is out of range for an array of length 2
 
 
+// Neither a fractional index nor a numeric string names an array element.
+fun putAt(xs: dyn, i: dyn) = set xs.[i] = 8
+
+:re
+putAt(t, 0.5)
+//│ ═══[RUNTIME ERROR] RangeError: Index 0.5 is out of range for an array of length 2
+
+:re
+putAt(t, "-1")
+//│ ═══[RUNTIME ERROR] RangeError: Index -1 is out of range for an array of length 2
+
+
 // The bounds of the array are inside of it.
 :expect [7, 8]
 let t = mut [1, 2]
