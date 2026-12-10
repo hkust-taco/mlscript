@@ -68,10 +68,13 @@ Only one runner should carry the `perf` label, so that all the results come from
 
 ## Security
 
-The runner executes the code under test on the machine. PRs from branches of this repository run
-on every push. PRs from forks run only when a maintainer adds the `perf` label, and only for the
-commit labeled: review the PR's changes before adding it, and add it again after new pushes.
-In *Settings → Actions → General*, also select "Require approval for all external contributors".
+Before registering the runner, select "Require approval for all external contributors" in
+*Settings → Actions → General*. A fork PR can change workflow files, including which jobs target
+the Mac. Review those changes before approving any fork workflow run on this repository.
+
+The performance workflow runs same-repository PRs on every push. To measure a fork PR, review the
+code that will execute on the Mac and add the `perf` label. After a new push, review the new
+commit and reapply the label to measure it.
 
 ## Setting up the dashboard
 
