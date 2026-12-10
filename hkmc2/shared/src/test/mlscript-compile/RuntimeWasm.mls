@@ -121,8 +121,8 @@ fun hostResult(runtime: dyn, value: dyn, conversion: dyn): dyn =
     if value < BigInt(0) then value + BigInt("18446744073709551616") else value
   else hostValue(runtime, value)
 
-// Whether the host value `value` is an `Int` that the JS API of Wasm does not pass to Wasm code as one. The JS API
-// passes a number that is an integer in the range of `i31ref`s to a parameter of type `anyref` as an `i31ref`, and
+// Whether the host value `value` needs `wasmInt` after the caller handles both signs of zero. The JS API of Wasm
+// passes every other integer in the range of `i31ref`s to a parameter of type `anyref` as an `i31ref`, and
 // any other number or a `BigInt` as a host reference, which the operators and the patterns of Wasm code reject.
 // The `Int`s among those are the integral numbers, as `is Int` tests them in host code that MLscript compiles to
 // JavaScript, and the `BigInt`s, which the host receives for the `Int`s beyond the safe integers (see `hostValue`).
@@ -228,10 +228,11 @@ private fun callable(exports: dyn, runtime: dyn, descriptor: dyn, native: dyn): 
     set i = 0
     while i < descriptor.boxedParams.length do
       let index = descriptor.boxedParams.[i]
-      // Dynamic selections: a checked read would turn an `undefined` argument into the unit value.
       if index < args.length do
         let value = args.(index)
-        if needsIntConversion(value) do set padded.(index) = wasmInt(runtime, value)
+        // The Wasm JS API preserves the sign of negative zero by passing a host reference. Both zeros denote Int 0.
+        if value === 0 then set padded.(index) = 0
+        else if needsIntConversion(value) do set padded.(index) = wasmInt(runtime, value)
       set i += 1
     invoke(native, runtime, exports.(descriptor.name), padded, descriptor.result)
 

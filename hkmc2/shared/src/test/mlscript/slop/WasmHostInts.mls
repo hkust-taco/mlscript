@@ -52,6 +52,11 @@ HostInts.power(BigInt(3))
 HostInts.succ(BigInt(0))
 //│ = 1
 
+// JavaScript negative zero denotes the same Wasm Int as positive zero.
+:expect 1
+HostInts.succ(Number("-0"))
+//│ = 1
+
 // One call of the runtime converts an integer in the range of `Int64`s, and the host passes a larger one digit by
 // digit. The next integers are the bounds of that range and their neighbors.
 :expect 9223372036854775808n
