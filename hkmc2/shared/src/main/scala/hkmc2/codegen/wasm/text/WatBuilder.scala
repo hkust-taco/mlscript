@@ -1611,7 +1611,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     else
       errExpr(
         Ls(msg"WatBuilder::IntLit lowering with value outside signed 32-bit range not implemented yet" -> loc),
-        extraInfo = S(value.toString),
+        extraInfo = S(value),
       )
 
   /** Emits a tuple element load that works for both mutable and immutable tuple arrays.
@@ -1642,7 +1642,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       fld: Path,
       loc: Opt[Loc],
       errCtx: Str,
-      errExtra: => Str,
+      errExtra: => Any,
   )(using FunctionCtx, Raise): Expr => Expr =
     fld match
       case Value.Lit(IntLit(value)) if value.isValidInt =>
@@ -1911,7 +1911,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       case l: LocalVarSymbol => getVar(l, r.toLoc)
       case bs: BuiltinSymbol => errExpr(
           Ls(msg"Unexpected reference to a builtin symbol '${bs.nme}' in result position" -> r.toLoc),
-          extraInfo = S(r.toString),
+          extraInfo = S(r),
         )
     case r: Path if namespace(r).nonEmpty =>
       errExpr(Ls(msg"First-class module values are not supported by the WASM backend" -> r.toLoc))
@@ -1959,7 +1959,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       if argss.length > 1 then
         return errExpr(
           Ls(msg"WatBuilder::result for Call(...) with multiple argument lists is not supported yet" -> r.toLoc),
-          extraInfo = S(r.toString),
+          extraInfo = S(r),
         )
       val args = argss.flatten
       val methodSym = sel.symbol.flatMap(predeclaredClassMethodSym).get
@@ -1979,7 +1979,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       if argss.length > 1 then
         return errExpr(
           Ls(msg"WatBuilder::result for Call(...) with multiple argument lists is not supported yet" -> c.toLoc),
-          extraInfo = S(c.toString),
+          extraInfo = S(c),
         )
       val args = argss.flatten
       wasmIntrinsicName(fun) match
@@ -2003,7 +2003,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
               if ps.length =/= args.length then
                 return errExpr(
                   Ls(msg"Wasm intrinsic '$intrName' called with incorrect arity (${args.length})" -> c.toLoc),
-                  extraInfo = S(c.toString),
+                  extraInfo = S(c),
                 )
               body(ps.zip(args).zipWithIndex.map:
                 case ((declared, arg), idx) => resolveIntrinsicArg(intrName, idx, declared, arg))
@@ -2014,12 +2014,12 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
               case N =>
                 errExpr(
                   Ls(msg"Wasm intrinsic '$intrName' is declared but not implemented" -> c.toLoc),
-                  extraInfo = S(c.toString),
+                  extraInfo = S(c),
                 )
               case S(expectedArity) if expectedArity =/= args.length =>
                 errExpr(
                   Ls(msg"Wasm intrinsic '$intrName' called with incorrect arity (${args.length})" -> c.toLoc),
-                  extraInfo = S(c.toString),
+                  extraInfo = S(c),
                 )
               case S(_) =>
                 call(
@@ -2035,7 +2035,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                 case S(idx) => idx
                 case N => return errExpr(
                     Ls(msg"Expected static function reference in Call(...) expression" -> fun.toLoc),
-                    extraInfo = S(fun.toString),
+                    extraInfo = S(fun),
                   )
               val baseTypeInfo = ctx.getTypeInfo_!(ctx.getFuncTypeUse_!(baseFuncIdx).typeIdx)
               val wasmArgs = adaptCallArgs(args, baseTypeInfo, N, c.toLoc)
@@ -2152,7 +2152,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
           fld = fld,
           loc = fld.toLoc,
           errCtx = "WatBuilder::result for array-style dynamic selections",
-          errExtra = dyn.toString,
+          errExtra = dyn,
         )
         tupleArrayGet(qualRes, idxBuilder)
       else
@@ -2171,7 +2171,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       if argss.length > 1 then
         return errExpr(
           Ls(msg"WatBuilder::result for Instantiate(...) with multiple argument lists is not supported yet" -> r.toLoc),
-          extraInfo = S(r.toString),
+          extraInfo = S(r),
         )
       val as = argss.flatten
       cls match
@@ -2189,7 +2189,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                         unsupported.toString
                       }` not implemented yet" ->
                       unsupported.toLoc :: Nil,
-                    extraInfo = S(unsupported.toString),
+                    extraInfo = S(unsupported),
                   ):
                     ref.i31(i32.const(0))
             case N => ref.i31(i32.const(0))
@@ -2406,7 +2406,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
               fld = fld,
               loc = fld.toLoc,
               errCtx = "WatBuilder::returningTerm for AssignDynField(...)",
-              errExtra = assign.toString,
+              errExtra = assign,
             )
             val idxExpr = idxBuilder(tupleRef)
             array.set(tupleArrayType, tupleRef, idxExpr, rhsExpr)
@@ -2796,7 +2796,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                         msg"WatBuilder::returningTerm for Match(...) with case `${cse.toString}` not implemented yet" ->
                           N,
                       ),
-                      extraInfo = S(cse.toString),
+                      extraInfo = S(cse),
                     ))
                 end match
 
