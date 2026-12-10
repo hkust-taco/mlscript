@@ -1497,9 +1497,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
   /** Whether the static type of `path` is a subclass of `cls`. */
   private def hasClass(path: Path, cls: ClassSymbol): Bool = ctx.elabCtx.givenIn:
-    path.erasedType_!.canonicalize match
-      case ErasedType.AnyRef(_, sym) => ErasedType.isSubtypeOf(sym, cls).contains(true)
-      case _ => false
+    ErasedType.hasClass(path.erasedType_!, cls)
 
   /** Whether the array `array` that a checked index reads or writes is a typed array, rather than a tuple. */
   private def isTypedArray(array: Path): Bool = hasClass(array, ctx.elabCtx.builtins.TypedArray)

@@ -36,10 +36,14 @@ putLast(h, -1)
 //│ = [true, 1]
 //│ h = Holder(Int32Array { "0": 0, "1": 9 }, 1)
 
-// `new` freezes the object that it constructs, which a typed array with elements rejects in JavaScript.
-:re
-new Int32Array(1)
-//│ ═══[RUNTIME ERROR] TypeError: Cannot freeze array buffer views with elements
+// `new` without `mut` does not freeze a typed array: JavaScript cannot freeze one that has elements, and the
+// elements of a typed array are mutable on the Wasm backend too.
+:expect 5
+let fixed = new Int32Array(1)
+set fixed.[0] = Int32(5)
+fixed.[0].value
+//│ = 5
+//│ fixed = Int32Array { "0": 5 }
 
 // An element of an `Int32Array` is an `Int32`, which is unrelated to `Int`.
 :e

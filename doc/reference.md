@@ -1144,6 +1144,7 @@ xs.[0].value                     // 7
 xs.[-1]                          // the last element
 fun first(xs: TypedArray[Int32]) = xs.[0]
 ```
+The elements of a typed array are always mutable: `new` without `mut` does not freeze a typed array.
 The Wasm backend supports only this length-taking form of the constructors, and requires the class of
 a typed array to be known statically: it rejects the access in `first`.
 

@@ -64,8 +64,8 @@ new mut Int32Array(-1).length
 
 // * Mutability
 
-// A typed array is a Wasm array of mutable elements, with or without `mut`. In JavaScript, `new` without `mut`
-// throws, as it cannot freeze a typed array that has elements (see `../TypedArrays.mls`).
+// A typed array is a Wasm array of mutable elements, with or without `mut`, as in JavaScript, which does not
+// freeze a typed array (see `../TypedArrays.mls`).
 :expect 1
 let fixed = new Int32Array(1)
 set fixed.[0] = Int32(5)

@@ -368,6 +368,13 @@ object ErasedType:
     // * Otherwise, consult the ancestor chain and see if the expected symbol is on it.
     else ancestorChain(actual).hasAncestor(expected)
 
+  /** Whether every value of the type `tpe` is statically known to be an instance of the class `cls` or of one of its
+    * subclasses. It is `false` when the type is not a class type or when the IR cannot decide (see [[isSubtypeOf]]).
+    */
+  def hasClass(tpe: ErasedValueType, cls: TypeSymbol)(using Ctx, State): Bool = tpe.canonicalize match
+    case AnyRef(_, sym) => isSubtypeOf(sym, cls).contains(true)
+    case _ => false
+
   /** Determines whether a cast is needed to make a value of erased type `actual` fit an `expected` slot.
     *
     * Returns `S(true)` if a cast is needed, `S(false)` if no cast is needed, or `N` if the two types are unrelated.

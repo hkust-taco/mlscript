@@ -441,11 +441,15 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       case syntax.MachineNumType.UInt32 => doc"(${result(bits)} >>> 0)"
       case syntax.MachineNumType.UInt64 => doc"globalThis.BigInt.asUintN(64, ${result(bits)})"
       case _ => lastWords(s"Unexpected construction of a ${tpe.name} from its bit pattern")
-    case Instantiate(mut, cls, argss) =>
+    case inst @ Instantiate(mut, cls, argss) =>
       val calls = argss.foldLeft(resultInst(cls)): (acc, args) =>
         doc"${acc}(${args.map(argument).mkDocument(", ")})"
       val inner = doc"new $calls"
-      if mut then inner else doc"$freeze(${inner})"
+      // A typed array is never frozen. JavaScript cannot freeze a typed array that has elements, and freezing an
+      // empty one would be the only observable effect of omitting `mut`: the elements of a typed array are
+      // mutable on the Wasm backend too.
+      val typedArray = ErasedType.hasClass(inst.erasedType_!, ctx.builtins.TypedArray)
+      if mut || typedArray then inner else doc"$freeze(${inner})"
     case Tuple(mut, es) if es.isEmpty => if mut then "[]" else doc"$freeze([])"
     case tuple @ Tuple(mut, es) =>
       val inner =
