@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MLscript compiler performance</title>
+<meta name="claude:search" content="Dashboard of the MLscript compiler's performance across commits: a summary of the latest changes, then compact line charts of compile time, run time and memory per sample application.">
+<style>
+/*
+VOICE: a lab notebook page: compact, factual, scannable in one screen.
+IDEA: a regression report: what changed at the latest commit first, then the history.
+PICTURE: small multiples of line charts, one per metric, both sample apps on each.
+COLOUR and TYPE: white or near-black ground, two series hues (blue parsing, orange nofib), red and green only for changes.
+LAYOUT: header, summary tiles, changes table, contents row, then dense chart grids per section.
+*/
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#161616);--panel:light-dark(#f6f7f9,#1f2022);--ink:light-dark(#191919,#efefef);
+  --ink2:light-dark(#5f6368,#a2a2a2);--line:light-dark(#e3e5e8,#34363a);--grid:light-dark(#eef0f2,#2a2b2e);
+  --s1:light-dark(#257de0,#338ced);--s2:light-dark(#f47230,#e76624);--s0:light-dark(#3c4043,#cfcfcf);
+  --worse:light-dark(#c5221f,#f28b82);--better:light-dark(#137333,#81c995);--link:light-dark(#1a5fb4,#8ab4f8)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+a{color:var(--link)}
+.wrap{max-width:1400px;margin:0 auto;padding:20px max(3vw,14px) 40px}
+header{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-content:space-between}
+h1{font-size:26px;line-height:1.1;margin:0}
+h2{font-size:19px;margin:28px 0 10px;scroll-margin-top:60px}
+.meta{color:var(--ink2);font-size:14px}
+.controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:14px;color:var(--ink2)}
+.controls button{font:inherit;font-size:14px;padding:5px 10px;min-height:32px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;cursor:pointer}
+.controls button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:16px}
+.tile{background:var(--panel);border-radius:10px;padding:12px 14px}
+.tile .k{font-size:13px;color:var(--ink2)}
+.tile .v{font-size:26px;font-weight:700;line-height:1.2}
+.tile .v .k{font-weight:400;white-space:nowrap}
+.tile .d{font-size:13px}
+.tile .d span{white-space:nowrap}
+.tile svg{display:block;width:100%;height:34px;margin-top:6px}
+.worse{color:var(--worse)}.better{color:var(--better)}.same{color:var(--ink2)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;white-space:normal}
+th{font-weight:600;color:var(--ink2);font-size:13px}
+.scroll{overflow-x:auto}
+details summary{cursor:pointer;color:var(--link);font-size:14px;margin-top:6px}
+nav.toc{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);margin-top:20px;padding:10px 0;display:flex;gap:6px 20px;overflow-x:auto;font-size:15px}
+nav.toc a{text-decoration:none;white-space:nowrap;flex:none}
+nav.toc a:hover{text-decoration:underline}
+.legend{display:flex;gap:16px;font-size:14px;color:var(--ink2);margin:-4px 0 8px;flex-wrap:wrap}
+.legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:10px}
+.card{border:1px solid var(--line);border-radius:10px;padding:10px 12px 6px}
+.card h3{font-size:14px;font-weight:600;margin:0;display:flex;justify-content:space-between;gap:8px}
+.card h3 span{font-weight:400;color:var(--ink2);white-space:nowrap}
+.fig{position:relative;height:150px;margin-top:4px}
+.fig svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.fig text{fill:var(--ink2);font-size:12px}
+.tip{position:fixed;pointer-events:none;z-index:10;background:var(--ink);color:var(--bg);border-radius:8px;padding:8px 10px;font-size:13px;max-width:320px;display:none;box-shadow:0 4px 16px #0003}
+.tip b{font-weight:600}.tip .m{opacity:.8}
+.empty{color:var(--ink2);padding:40px 0}
+footer{margin-top:32px;color:var(--ink2);font-size:13px}
+@media(max-width:600px){.tile .v{font-size:22px}h1{font-size:22px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>MLscript compiler performance</h1>
+    <div class="controls" role="group" aria-label="Commits shown">Commits shown:
+      <button data-n="20">20</button><button data-n="50">50</button><button data-n="100">100</button><button data-n="0">All</button>
+    </div>
+  </header>
+  <p class="meta" id="meta">Loading…</p>
+  <section id="summary" aria-label="Summary"></section>
+  <nav class="toc" id="toc" aria-label="Contents"></nav>
+  <main id="sections"></main>
+  <footer>Measured on a dedicated Mac by the <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/.github/workflows/perf.yml">Performance workflow</a>; what each metric means is in <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/perf/README.md">perf/README.md</a>. Lower is better everywhere. Times are medians.</footer>
+</div>
+<div class="tip" id="tip" role="tooltip"></div>
+<script src="data.js"></script>
+<script>
+{
+const APPS = ['parsing', 'nofib'];
+const COLORS = {parsing: 'var(--s1)', nofib: 'var(--s2)', '': 'var(--s0)'};
+// Sections, in order; a metric goes to the first section whose test matches its name (app prefix removed).
+const SECTIONS = [
+  {id: 'time', short: 'Time', title: 'Time: compiling (JVM and Scala.js) and running the emitted JS', test: m => /^(compile|run) \//.test(m) && !/RSS/.test(m)},
+  {id: 'memory', short: 'Memory', title: 'Memory: peak RSS while compiling and running', test: m => /^(compile|run) \//.test(m)},
+  {id: 'worksheet', short: 'Worksheet session', title: 'Worksheet session: load time and retained memory', test: m => /^worksheet/.test(m)},
+  {id: 'other', short: 'Other', title: 'Other', test: () => true},
+];
+// The headline tiles: [label, metric, apps to average (geometric mean), or '' for a single metric].
+const HEADLINES = [
+  ['Worksheet memory, JS RSS', 'worksheet / JS retained RSS', ['']],
+  ['Compile time, JVM warm', 'compile / JVM warm', APPS],
+  ['Compile time, Scala.js warm', 'compile / JS warm', APPS],
+  ['Run time, emitted JS', 'run / JS', APPS],
+];
+const THRESHOLD = 0.05;
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+const data = window.BENCHMARK_DATA;
+
+// One row per commit, in order: {commit, values: {name: {value, unit, range, extra}}}.
+function commits() {
+  const byId = new Map();
+  for (const entries of Object.values(data.entries))
+    for (const e of entries) {
+      let row = byId.get(e.commit.id);
+      if (!row) byId.set(e.commit.id, row = {commit: e.commit, date: e.date, values: {}});
+      for (const b of e.benches) row.values[b.name] = b;
+    }
+  return [...byId.values()].sort((a, b) => (a.date || 0) - (b.date || 0) || String(a.commit.timestamp).localeCompare(String(b.commit.timestamp)));
+}
+
+function split(name) {
+  const i = name.indexOf(' / ');
+  const app = name.slice(0, i);
+  return APPS.includes(app) ? [app, name.slice(i + 3)] : ['', name];
+}
+
+// The display unit of a chart: seconds or GB when its largest value is at least 1000 ms or MB.
+const scaleFor = (unit, max) => unit === 'ms' && max >= 1000 ? ['s', 1 / 1000] : unit === 'MB' && max >= 1000 ? ['GB', 1 / 1024] : [unit, 1];
+const chartTitle = m => m.replace(/^compile \/ (.*)$/, 'Compile, $1').replace(/^run \/ JS$/, 'Run, emitted JS')
+  .replace(/^run \/ (.*)$/, 'Run, $1').replace(/^worksheet \/ load \/ (.*)$/, 'Load, $1').replace(/^worksheet \/ /, '');
+const fmt = (v, unit) => {
+  if (v == null || isNaN(v)) return '–';
+  if (unit === 'ms' && v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 1 : 2) + ' s';
+  if (unit === 'MB' && v >= 1000) return (v / 1024).toFixed(2) + ' GB';
+  return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + unit;
+};
+const pct = r => (r > 0 ? '+' : r < 0 ? '−' : '±') + Math.abs(r * 100).toFixed(1) + '%';
+const cls = r => r > THRESHOLD ? 'worse' : r < -THRESHOLD ? 'better' : 'same';
+const short = c => c.id.slice(0, 7);
+const title = c => (c.message || '').split('\n')[0];
+const geomean = xs => xs.length ? Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length) : NaN;
+
+let N = 50;
+try { N = +(localStorage.getItem('perf-n') ?? 50); } catch (e) {}
+
+function render() {
+  for (const b of document.querySelectorAll('.controls button')) b.setAttribute('aria-pressed', +b.dataset.n === N);
+  const all = commits();
+  if (!all.length) { $('meta').textContent = 'No results yet.'; return; }
+  const rows = N ? all.slice(-N) : all;
+  const last = rows[rows.length - 1], prev = rows[rows.length - 2], first = rows[0];
+  const names = [...new Set(all.flatMap(r => Object.keys(r.values)))];
+  const unitOf = n => (all.find(r => r.values[n]) || {values: {}}).values[n]?.unit || '';
+  const val = (r, n) => r?.values[n]?.value;
+
+  $('meta').innerHTML = `Latest: <a href="${esc(last.commit.url)}">${esc(short(last.commit))}</a> ${esc(title(last.commit))} · ` +
+    `${esc(new Date(last.commit.timestamp).toLocaleString())} · ${rows.length} of ${all.length} commits shown`;
+
+  // —— Summary ——
+  const ratio = (n, a, b) => { const x = val(a, n), y = val(b, n); return x && y ? x / y : NaN; };
+  const index = (unit, base) => geomean(names.filter(n => unitOf(n) === unit).map(n => ratio(n, last, base)).filter(x => x > 0));
+  const tile = (k, latest, rPrev, rFirst, series, note = '') => {
+    const pts = series.filter(v => v != null && !isNaN(v));
+    const lo = Math.min(...pts), hi = Math.max(...pts), w = 200, h = 34;
+    const xy = series.map((v, i) => v == null || isNaN(v) ? null : [series.length > 1 ? i / (series.length - 1) * w : w / 2, hi > lo ? h - 3 - (v - lo) / (hi - lo) * (h - 6) : h / 2]).filter(Boolean);
+    return `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${latest}${note ? ` <span class="k">${esc(note)}</span>` : ''}</div>
+      <div class="d">${prev ? `<span><span class="${cls(rPrev - 1)}">${pct(rPrev - 1)}</span> vs previous</span> · ` : ''}<span><span class="${cls(rFirst - 1)}">${pct(rFirst - 1)}</span> over ${rows.length}</span></div>
+      <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--s0)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${xy.map(p => p.join(',')).join(' ')}"/></svg></div>`;
+  };
+  const tiles = [];
+  for (const unit of ['ms', 'MB']) {
+    const label = unit === 'ms' ? 'All times, geometric mean' : 'All memory, geometric mean';
+    const series = rows.map(r => geomean(names.filter(n => unitOf(n) === unit).map(n => (val(r, n) && val(first, n)) ? val(r, n) / val(first, n) : NaN).filter(x => x > 0)) * 100);
+    const rp = prev ? index(unit, prev) : 1, rf = index(unit, first);
+    tiles.push(tile(label, (rf * 100).toFixed(1), rp, rf, series, 'first shown = 100'));
+  }
+  for (const [label, metric, apps] of HEADLINES) {
+    const ns = apps.map(a => a ? `${a} / ${metric}` : metric).filter(n => names.includes(n));
+    if (!ns.length) continue;
+    const unit = unitOf(ns[0]);
+    const agg = r => geomean(ns.map(n => val(r, n)).filter(x => x > 0));
+    tiles.push(tile(label + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), prev ? agg(last) / agg(prev) : 1, agg(last) / agg(first), rows.map(agg)));
+  }
+  const changes = names.map(n => ({n, a: val(prev, n), b: val(last, n), u: unitOf(n)}))
+    .map(c => ({...c, r: c.a && c.b ? c.b / c.a - 1 : NaN}))
+    .sort((x, y) => (Math.abs(y.r) || 0) - (Math.abs(x.r) || 0));
+  const tr = c => `<tr><td><a href="#${esc(sectionOf(c.n))}">${esc(c.n)}</a></td><td>${fmt(c.a, c.u)}</td><td>${fmt(c.b, c.u)}</td><td class="${cls(c.r)}">${isNaN(c.r) ? '–' : pct(c.r)}</td></tr>`;
+  const head = `<tr><th>Metric</th><th>${prev ? esc(short(prev.commit)) : 'Previous'}</th><th>${esc(short(last.commit))}</th><th>Change</th></tr>`;
+  $('summary').innerHTML = `<div class="tiles">${tiles.join('')}</div>
+    <h2 id="changes">Biggest changes at the latest commit</h2>
+    <div class="scroll"><table>${head}${changes.slice(0, 6).map(tr).join('')}</table></div>
+    <details><summary>All ${changes.length} metrics</summary><div class="scroll"><table>${head}${changes.slice(6).map(tr).join('')}</table></div></details>`;
+
+  // —— Sections ——
+  const groups = new Map();
+  for (const n of names) {
+    const [app, metric] = split(n);
+    const s = SECTIONS.find(s => s.test(metric));
+    if (!groups.has(s.id)) groups.set(s.id, new Map());
+    const charts = groups.get(s.id);
+    if (!charts.has(metric)) charts.set(metric, []);
+    charts.get(metric).push(app);
+  }
+  const present = SECTIONS.filter(s => groups.has(s.id));
+  $('toc').innerHTML = `<a href="#summary">Summary</a><a href="#changes">Biggest changes</a>` + present.map(s => `<a href="#${s.id}">${esc(s.short)}</a>`).join('');
+  $('sections').innerHTML = present.map(s => {
+    const charts = [...groups.get(s.id)];
+    const apps = [...new Set(charts.flatMap(([, a]) => a))];
+    const legend = apps.length > 1 || apps[0] ? `<div class="legend">${apps.map(a => `<span><i style="background:${COLORS[a]}"></i>${esc(a || 'value')}</span>`).join('')}</div>` : '';
+    return `<h2 id="${s.id}">${esc(s.title)}</h2>${legend}<div class="grid">${charts.map(([metric, as]) =>
+      `<div class="card"><h3>${esc(chartTitle(metric))}<span class="unit"></span></h3>
+       <div class="fig" data-metric="${esc(metric)}" data-apps="${esc(as.join(','))}"><svg role="img" aria-label="${esc(metric)} over commits"></svg></div></div>`).join('')}</div>`;
+  }).join('');
+  function sectionOf(n) { return SECTIONS.find(s => s.test(split(n)[1])).id; }
+
+  for (const fig of document.querySelectorAll('.fig')) drawChart(fig, rows);
+}
+
+function drawChart(fig, rows) {
+  const metric = fig.dataset.metric, apps = fig.dataset.apps.split(',');
+  const key = a => a ? `${a} / ${metric}` : metric;
+  const svg = fig.querySelector('svg');
+  const draw = () => {
+    const W = fig.clientWidth, H = fig.clientHeight, L = 48, R = 8, T = 6, B = 20;
+    const vals = rows.flatMap(r => apps.map(a => r.values[key(a)]?.value)).filter(v => v != null);
+    if (!vals.length) { svg.innerHTML = ''; return; }
+    const unit = rows.map(r => r.values[key(apps[0])]?.unit).find(Boolean) || '';
+    let lo = Math.min(...vals), hi = Math.max(...vals);
+    // The axis spans at least 10% of the values, so that noise of a fraction of a percent looks flat.
+    const span = Math.max(hi - lo, (hi + lo) / 2 * 0.1), mid = (hi + lo) / 2;
+    lo = Math.max(0, mid - span * 0.6); hi = mid + span * 0.6;
+    const x = i => L + (rows.length > 1 ? i / (rows.length - 1) * (W - L - R) : (W - L - R) / 2);
+    const y = v => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+    const [dUnit, k] = scaleFor(unit, Math.max(...vals));
+    fig.parentNode.querySelector('.unit').textContent = dUnit;
+    // Enough decimals to tell the ticks apart, which are 40% of the axis range apart.
+    const digits = Math.min(3, Math.max(0, Math.ceil(-Math.log10((hi - lo) * k * 0.4))));
+    const tickLabel = t => (t * k).toFixed(digits);
+    const ticks = [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi - (hi - lo) * 0.1];
+    let s = ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${esc(tickLabel(t))}</text>`).join('');
+    s += `<text x="${L}" y="${H - 4}">${esc(short(rows[0].commit))}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${esc(short(rows[rows.length - 1].commit))}</text>`;
+    for (const a of apps) {
+      const pts = rows.map((r, i) => r.values[key(a)] ? [x(i), y(r.values[key(a)].value)] : null);
+      const path = pts.map((p, i) => p ? (i && pts[i - 1] ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1) : '').join('');
+      s += `<path d="${path}" fill="none" stroke="${COLORS[a]}" stroke-width="2" stroke-linejoin="round"/>`;
+      if (rows.length <= 30) s += pts.filter(Boolean).map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${COLORS[a]}"/>`).join('');
+    }
+    s += `<line class="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--ink2)" stroke-dasharray="3 3" visibility="hidden"/>`;
+    svg.innerHTML = s;
+    fig.onmousemove = ev => {
+      const rect = fig.getBoundingClientRect();
+      const i = Math.max(0, Math.min(rows.length - 1, Math.round((ev.clientX - rect.left - L) / Math.max(1, W - L - R) * (rows.length - 1))));
+      const r = rows[i], xh = svg.querySelector('.xh');
+      xh.setAttribute('x1', x(i)); xh.setAttribute('x2', x(i)); xh.setAttribute('visibility', 'visible');
+      const tip = $('tip');
+      tip.innerHTML = `<b>${esc(short(r.commit))}</b> <span class="m">${esc(new Date(r.commit.timestamp).toLocaleDateString())}</span><br>${esc(title(r.commit))}<br>` +
+        apps.map(a => { const b = r.values[key(a)]; return b ? `${a ? esc(a) + ': ' : ''}<b>${esc(fmt(b.value, b.unit))}</b>${b.range ? ` <span class="m">(${esc(b.range)})</span>` : ''}` : ''; }).filter(Boolean).join('<br>') +
+        `<br><span class="m">Click to open the commit</span>`;
+      tip.style.display = 'block';
+      const tx = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8);
+      tip.style.left = tx + 'px'; tip.style.top = Math.max(8, ev.clientY - tip.offsetHeight - 12) + 'px';
+      fig.dataset.url = r.commit.url;
+    };
+    fig.onmouseleave = () => { $('tip').style.display = 'none'; svg.querySelector('.xh')?.setAttribute('visibility', 'hidden'); };
+    fig.onclick = () => { if (fig.dataset.url) window.open(fig.dataset.url, '_blank', 'noopener'); };
+  };
+  draw();
+  if (!fig._ro) { fig._ro = new ResizeObserver(draw); fig._ro.observe(fig); }
+}
+
+for (const b of document.querySelectorAll('.controls button'))
+  b.addEventListener('click', () => { N = +b.dataset.n; try { localStorage.setItem('perf-n', N); } catch (e) {} render(); });
+if (data) render(); else $('meta').textContent = 'No results yet.';
+}
+</script>
+</body>
+</html>

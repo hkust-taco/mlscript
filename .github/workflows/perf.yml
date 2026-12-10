@@ -86,6 +86,26 @@ jobs:
           auto-push: true
           max-items-in-chart: 200
 
+      # The action writes only the data (data.js) and creates a stock page if there is none;
+      # this step keeps the dashboard page on gh-pages in sync with perf/dashboard/index.html.
+      - name: Publish the dashboard page
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hkmc2'
+        env:
+          TOKEN: ${{ secrets.PERF_DASHBOARD_TOKEN }}
+        run: |
+          dir="$RUNNER_TEMP/mlscript-perf"
+          rm -rf "$dir"
+          git clone --depth 1 --branch gh-pages "https://x-access-token:${TOKEN}@github.com/hkust-taco/mlscript-perf.git" "$dir"
+          mkdir -p "$dir/dev/bench"
+          cp perf/dashboard/index.html "$dir/dev/bench/index.html"
+          cd "$dir"
+          git add dev/bench/index.html
+          if ! git diff --cached --quiet; then
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Update the dashboard page from ${GITHUB_SHA::8}"
+            git push origin gh-pages
+          fi
+
       # —— PRs: compare with the latest results of hkmc2 ——
 
       - name: Compare with hkmc2

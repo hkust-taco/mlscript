@@ -76,4 +76,15 @@ In *Settings → Actions → General*, also select "Require approval for all ext
 2. Create a fine-grained personal access token with *Contents: read and write* on that repository
    only, and save it in `hkust-taco/mlscript` as the Actions secret `PERF_DASHBOARD_TOKEN`.
 
-The first push to `hkmc2` after that creates the dashboard.
+The first push to `hkmc2` after that creates the dashboard. A manual run of the workflow on `hkmc2`
+(*Actions → Performance → Run workflow*) also publishes a point.
+
+## The dashboard page
+
+`perf/dashboard/index.html` is the dashboard: a static page that reads the `data.js` that
+github-action-benchmark maintains next to it, and shows a summary of the latest changes, then one
+chart per metric with both sample applications. Each run on `hkmc2` copies it to
+`dev/bench/index.html` on the `gh-pages` branch of `mlscript-perf`.
+
+To try a change to it locally, put it next to a `data.js` (for example the one at
+https://hkust-taco.github.io/mlscript-perf/dev/bench/data.js) and open it in a browser.
