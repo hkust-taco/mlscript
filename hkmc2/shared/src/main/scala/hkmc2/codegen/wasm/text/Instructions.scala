@@ -378,6 +378,18 @@ object Instructions:
       stackargs = Seq(arrayRef, index, value),
       resultType = N,
     )
+
+    /** Creates an `array.copy` instruction, which copies `length` elements of the array `source`, of type
+      * `sourceType`, from its index `sourceIndex` on, into the array `target`, of the mutable type `targetType`,
+      * from its index `targetIndex` on.
+      */
+    def copy(targetType: TypeIdx, sourceType: TypeIdx, target: Expr, targetIndex: Expr, source: Expr,
+        sourceIndex: Expr, length: Expr): FoldedInstr = FoldedInstr(
+      mnemonic = "array.copy",
+      instrargs = Seq(targetType.toWat, sourceType.toWat),
+      stackargs = Seq(target, targetIndex, source, sourceIndex, length),
+      resultType = N,
+    )
   end array
 
   object ref:

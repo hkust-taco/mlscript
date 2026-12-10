@@ -1628,6 +1628,39 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       resultTypes = Seq(Result(elemType.asValType_!)),
     )
 
+  /** Allocates a mutable tuple with the elements of the tuple `tupleExpr` except its first `dropLeft` ones and its
+    * last `dropRight` ones, in the same order. A tuple of fewer elements than are dropped traps.
+    */
+  private def tupleSlice(tupleExpr: Expr, dropLeft: Int, dropRight: Int)(using FunctionCtx, Raise): Expr =
+    val mutArrayType = tupleArrayType(true)
+    val immArrayType = tupleArrayType(false)
+    val mutArrayRef = RefType(mutArrayType, nullable = false)
+    val tupleTmp = mkTempLocal("tuple", erasedType = N)
+    val sliceTmp = mkTempLocal("slice", erasedType = N)
+    val lengthTmp = mkTempLocal("length", erasedType = S(ErasedType.Primitive(PrimitiveType.Int32)))
+    def tupleValue: Expr = local.get(tupleTmp, RefType.anyref)
+    def sliceRef: Expr = ref.cast(local.get(sliceTmp, RefType.anyref), mutArrayRef)
+    // `array.copy` names the type of its source, which is one of the two types of tuples.
+    def copyFrom(sourceType: TypeIdx): Expr =
+      val source = ref.cast(tupleValue, RefType(sourceType, nullable = false))
+      array.copy(mutArrayType, sourceType, sliceRef, i32.const(0), source, i32.const(dropLeft),
+        local.get(lengthTmp, I32Type))
+    val length = i32.sub(
+      array.len(ref.cast(local.tee(tupleTmp, tupleExpr), RefType(HeapType.Array, nullable = false))),
+      i32.const(dropLeft + dropRight),
+    )
+    Seq(
+      // A negative length is a large unsigned one, whose allocation traps.
+      local.set(sliceTmp, array.new_default(mutArrayType, local.tee(lengthTmp, length))),
+      `if`(
+        condition = ref.test(tupleValue, RefType(mutArrayType, nullable = true)),
+        ifTrue = copyFrom(mutArrayType),
+        ifFalse = S(copyFrom(immArrayType)),
+        resultTypes = Seq.empty,
+      ),
+      sliceRef,
+    ).mergeAsBlock_!
+
   /** Builds an i32 index for tuple indexing (supports negative indices; caches non-literals).
     */
   private def compileTupleIndex(
@@ -2003,6 +2036,20 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     case write @ ArrayElementWrite(xs, index, value) =>
       // The call yields the unit value.
       Seq(elementWrite(xs, index, value, write.toString), ref.`null`(HeapType.Any)).mergeAsBlock_!
+    // Pattern matching calls the runtime's tuple helpers on a scrutinee that its length test found to be a tuple.
+    // The bounds are the literals of the pattern's shape.
+    case call @ Call(fun, (Arg(N, tuple) :: Arg(N, index) :: Nil) :: Nil)
+        if fun.targetSymbol.contains(State.tupleGetSymbol) =>
+      val idxBuilder = compileTupleIndex(
+        fld = index,
+        loc = index.toLoc,
+        errCtx = "WatBuilder::result for `Tuple.get`",
+        errExtra = call.toString,
+      )
+      tupleArrayGet(result(tuple), idxBuilder)
+    case Call(fun, (Arg(N, tuple) :: Arg(N, Value.Lit(IntLit(left))) :: Arg(N, Value.Lit(IntLit(right))) :: Nil) :: Nil)
+        if fun.targetSymbol.contains(State.tupleSliceSymbol) && left.isValidInt && right.isValidInt =>
+      tupleSlice(result(tuple), dropLeft = left.toInt, dropRight = right.toInt)
 
     case Call(sel @ Select(qual, _), argss) if sel.symbol.flatMap(predeclaredClassMethodSym).nonEmpty =>
       if argss.length > 1 then

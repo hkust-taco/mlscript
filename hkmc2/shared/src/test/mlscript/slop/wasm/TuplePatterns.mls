@@ -1,0 +1,86 @@
+:.
+
+// Pattern matching reads the elements of a tuple with the runtime's `Tuple.get` and takes the rest of a spread
+// pattern with `Tuple.slice`. The Wasm backend compiles the calls of both inline.
+
+
+:noInline
+fun sum(t: Array[Int]) = if t is
+  [] then 0
+  [a] then a
+  [a, b] then a * 10 + b
+  else -1
+sum([]) * 1000000 + sum([7]) * 10000 + sum([1, 2]) * 100 + sum([1, 2, 3])
+//│ Wasm result:
+//│ = 71199
+
+// A value that is not a tuple matches no tuple pattern.
+:noInline
+fun first(v: Any) = if v is [a, b] then 1 else 0
+first([1, 2]) * 100 + first(1) * 10 + first(null)
+//│ Wasm result:
+//│ = 100
+
+// A nested pattern reads the elements of an element.
+:noInline
+fun nested(t: Array[Any]) = if t is [[a, b], c] and a is Int and b is Int and c is Int then a * 100 + b * 10 + c else -1
+nested([[1, 2], 3])
+//│ Wasm result:
+//│ = 123
+
+
+// * Spread patterns
+
+// The elements after the spread are read from the end of the tuple.
+:noInline
+fun last(t: Array[Int]) = if t is [...r, b] then b else -1
+last([1, 2, 3]) * 10 + last([])
+//│ Wasm result:
+//│ = 29
+
+:noInline
+fun ends(t: Array[Int]) = if t is [a, ...r, b] then a * 10 + b else -1
+ends([1, 2, 3, 4]) * 1000 + ends([5, 6]) * 10 + ends([7])
+//│ Wasm result:
+//│ = 14559
+
+// The rest of a spread is a tuple of its own.
+:noInline
+fun middle(t: Array[Int]) = if t is [a, ...r, b] then r else t
+fun both(r: Array[Int]) = if r is [x, y] then x * 10 + y else -1
+both(middle([1, 2, 3, 4])) * 100 + both(middle([5, 6]))
+//│ Wasm result:
+//│ = 2299
+
+:noInline
+fun rest(t: Array[Int]) = if t is [a, ...r] then r else t
+fun head(r: Array[Int]) = if r is [x, ...s] then x else -1
+head(rest([1, 2, 3])) * 10 + head(rest([4]))
+//│ Wasm result:
+//│ = 19
+
+// The rest of a tuple that is not mutable is a mutable tuple, like the result of the `slice` of an array in JS.
+:noInline
+fun rest(t: Array[Int]) = if t is [a, ...r] then r else t
+let r = rest([1, 2, 3])
+set r.[0] = 9
+r.[0] * 10 + r.[1]
+//│ Wasm result:
+//│ = 93
+
+// Writing to the rest leaves the tuple as it is.
+:noInline
+fun rest(t: Array[Int]) = if t is [a, ...r] then r else t
+let t = mut [1, 2, 3]
+let r = rest(t)
+set r.[0] = 9
+t.[1] * 10 + r.[0]
+//│ Wasm result:
+//│ = 29
+
+// The pattern of a lazy spread takes its rest in the same way.
+:noInline
+fun lazy(t: Array[Int]) = if t is [a, ..r] and r is [b, c] then b * 10 + c else 0
+lazy([1, 2, 3])
+//│ Wasm result:
+//│ = 23
