@@ -352,7 +352,7 @@ private fun invokeWith(f, args) = f.apply(null, args)
 [invokeWith(x => x, ['abc]).length, invokeWith(x => x, [41]) + 1]
 //│ = [3, 42]
 
-// The selected member's declaration determines whether the arguments are forwarded.
+// User-defined call and apply methods use their own parameter lists.
 :expect [42, 3]
 object Methods with
   fun call(x) = x + 1
@@ -365,7 +365,7 @@ object Methods with
 plain.call(null, 1, 2)
 //│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	plain.call(null, 1, 2)
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	^^^^^^^^^^
 //│ ╟── Function 'plain' expected 1 argument, but got 2
 //│ ║  l.XX: 	fun plain(x) = x
 //│ ╙──      	^^^^^^^^^^^^
@@ -374,7 +374,7 @@ plain.call(null, 1, 2)
 plain.apply(null, [])
 //│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	plain.apply(null, [])
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	^^^^^^^^^^^
 //│ ╟── Function 'plain' expected 1 argument, but got 0
 //│ ║  l.XX: 	fun plain(x) = x
 //│ ╙──      	^^^^^^^^^^^^

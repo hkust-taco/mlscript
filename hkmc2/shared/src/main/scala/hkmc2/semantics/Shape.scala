@@ -690,13 +690,10 @@ extends SymShape(source.sym, source.resSym, source.markss)
 
 
 /** Keep a declared receiver's boundary while consumers choose between the term,
-  * type, and constructor interpretations of the same overload set. For Function.call
-  * and Function.apply, a direct application can also observe the function on the left
-  * of the selection. Reading the method as a value leaves it unbound.
+  * type, and constructor interpretations of the same overload set.
   */
 final class DeclaredSymShape(symbol: BlockMemberSymbol, site: FlowSymbol, marks: Ls[Marks],
-    val bindings: Map[VarSymbol, TypeArgument], val annotation: Opt[Term],
-    val functionReceiver: Opt[TermShape]) extends CoreSymShape(symbol, site, marks)
+    val bindings: Map[VarSymbol, TypeArgument], val annotation: Opt[Term]) extends CoreSymShape(symbol, site, marks)
 
 
 // TODO: make it not a TermShape?

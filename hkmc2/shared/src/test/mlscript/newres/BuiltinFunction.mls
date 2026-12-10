@@ -152,6 +152,15 @@ private fun optional(word?: Str) = word
 [invokeWith(optional, []), invokeWith(optional, ['abc])]
 //│ = [null, "abc"]
 
+// With no label, the only argument is the trailing Bool. With a label, the rest can have any length.
+:expect [0, 0, 2]
+type Args = [Bool] | [Str | null, ...Array[Int], Bool]
+private fun lengths(f: Function[Args, Int]) =
+  [f.apply(null, [true]), f.call(null, null, false), f.call(null, 'label, 1, 2, true)]
+private fun countMiddle(label?: Str, ...xs: Array[Int], last: Bool) = xs.length
+lengths(countMiddle)
+//│ = [0, 0, 2]
+
 :e
 invokeWith(genericIdentity, [1, 2])
 //│ ╔══[COMPILATION ERROR] Resolution error in application

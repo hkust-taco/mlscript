@@ -3240,16 +3240,16 @@ class NewResolver:
   def zipArgs(mss: Ls[Marks], ps: ParamList, args: Term, src: Term, funSh: TermShape)(using ResolutionContext): Unit =
     zipArgsIn(mss, ps, args, src, funSh, rctx.instances)
 
-  private type CallArguments = Term | ForwardedArguments
+  private type CallArguments = Term | FunctionArguments
 
   extension (args: CallArguments)
     private def writtenArguments: Term = args match
       case term: Term => term
-      case forwarded: ForwardedArguments => forwarded.source
+      case projection: FunctionArguments => projection.call
 
     private def observeArguments(receive: ValueListener)(using ResolutionContext): Unit = args match
       case term: Term => listenTermViews(term)(receive)
-      case forwarded: ForwardedArguments => listenValueHost(forwarded)(ShapeObserver.values(receive))
+      case projection: FunctionArguments => listenValueHost(projection)(ShapeObserver.values(receive))
 
   private def zipArgsIn(mss: Ls[Marks], ps: ParamList, args: CallArguments, src: Term, funSh: TermShape,
       instances: TypeSubstitution)(using ResolutionContext): Unit =
@@ -3984,64 +3984,8 @@ class NewResolver:
                     .foreach(classes => produce(terms, BuiltinOperatorResults(op.nme, classes)))
       case _ => unknown()
 
-  /** Resolve a source application, retaining the JavaScript receiver of a directly selected
-    * Function.call or Function.apply. Extracting either method produces an ordinary unbound value. */
   def resolveApplication(res: App)(using ResolutionContext): Unit =
-    def ordinary(value: TermShape)(using ResolutionContext): Unit = applyShape(value, res.rhs, res, checked = true)
-    res.lhs match
-      case sel: NewSel if forwardsArguments(sel.id.name) =>
-        listen(sel, discardMarks = false):
-          case value: TermShape => ordinary(value)
-          case symbol: SymShape =>
-            val (base, instances) = symbol match
-              case contextual: ContextualSymShape => (contextual.source, contextual.instances)
-              case core: CoreSymShape => (core, TypeSubstitution.empty)
-            val target = base match
-              case declared: DeclaredSymShape => declared.functionReceiver
-              case _ => N
-            fromSymbol(symbol, method => target match
-              case S(function) =>
-                val args = forwardedArguments(res, method)
-                applyShape(instantiateShape(function, instances), args, res, checked = true)
-              case N => ordinary(method)
-            , sel, recordValueTarget(sel, _), false)
-      case _ => listenTerm(res.lhs)(ordinary)
-
-  /** Share the effective argument tuple across the possible callees of one invocation. The first
-    * argument sets JavaScript's this. The remaining arguments of call, or the packed second
-    * argument of apply, occupy the callee's ordinary parameter positions. */
-  private def forwardedArguments(res: App, method: TermShape)(using ResolutionContext): ForwardedArguments =
-    rctx.state.forwardedArguments.get(res) match
-      case S(host) => host
-      case N =>
-        val host = new ForwardedArguments(res.rhs)
-        rctx.state.forwardedArguments(res) = host
-        val arity = shapeParts(method).value match
-          case Marked(signature: CallableTypeShape, _) => Arity(signature.paramLists.head)
-          case _ => lastWords("Function.call and Function.apply must have declared signatures")
-        zipArgumentShapes(Nil, arity, res.rhs, res, method): (index, shape) =>
-          if index == 1 then shape match
-            case value: TermShape => forwardPackedArguments(value, host)
-            case NoShape => ()
-        host
-
-  /** Expand a packed argument list as indexed by Function.apply. An Array supplies its element
-    * type even when its length is unknown. Other array-like objects can have an unrelated iterator. */
-  private def forwardPackedArguments(value: TermShape, host: ForwardedArguments)(using ResolutionContext): Unit =
-    def elements(element: TermShape)(using ResolutionContext): Unit =
-      val segment = TupleShape.Unknown(host.source, TupleShape.ValueField(element, Nil))
-      publishActivated(host, TupleShape(host.source, segment :: Nil)(this))
-    listenInstanceViews(value):
-      case tuple @ Marked(_: TupleShape, _) => publishActivated(host, tuple)
-      case v @ Marked(_: DynShape | _: UnknownValueShape, _) => elements(v)
-      case Marked(opaque: OpaqueTypeShape, marks) =>
-        UnknownValueShape(opaque.source, fromPublicInterface = false)(opaque.provenance).exit(marks) match
-          case unknown: TermShape => elements(unknown)
-          case NoShape => ()
-      case Marked(intro: IntroShape, _) => intro.trm match
-        case Lit(_: Tree.UnitLit) | UnitVal() => publishActivated(host, TupleShape(host.source, Nil)(this))
-        case _ => elements(UnknownValueShape.at(host.source))
-      case v => if !listenArrayElements(v)(elements) then elements(UnknownValueShape.at(host.source))
+    listenTerm(res.lhs)(applyShape(_, res.rhs, res, checked = true))
 
   private def applyShape(source: TermShape, args: CallArguments, res: App, checked: Bool)(using ResolutionContext): Unit =
     // A call passes on the probe of its callee, without recording it as a callable target.
@@ -4263,11 +4207,11 @@ class NewResolver:
 
   private def publishDeclared(host: NewResolvable & ShapeHost, member: BlockMemberSymbol, flow: FlowSymbol,
       bindings: Map[VarSymbol, TypeArgument], marks: Ls[Marks], annotation: Opt[Term],
-      instances: TypeSubstitution, functionReceiver: Opt[TermShape])(using ResolutionContext): Unit =
+      instances: TypeSubstitution)(using ResolutionContext): Unit =
     // Keep one diagnostic witness per semantic candidate, as for unknown values.
     // A different annotation location must not create additional inference flow.
-    val shape = declaredSymShapes.getOrElseUpdate((member, flow, marks, bindings, functionReceiver.map(ShapeIdentity.key)),
-      DeclaredSymShape(member, flow, marks, bindings, annotation, functionReceiver))
+    val shape = declaredSymShapes.getOrElseUpdate((member, flow, marks, bindings),
+      DeclaredSymShape(member, flow, marks, bindings, annotation))
     publishViewed(host, shape, instances)
 
   private def publishTyped(host: NewResolvable & ShapeHost, field: RecordFieldSymbol, tpe: DeclaredType,
@@ -4350,7 +4294,7 @@ class NewResolver:
         case MemberLookup.Found(member, marks) =>
           record(member.memberSymbol)(publishMember(ref, member, ref.resSym, marks, instances))
         case MemberLookup.Declared(member, bindings, marks, annotation) =>
-          record(member)(publishDeclared(ref, member, ref.resSym, bindings, marks, annotation, instances, N))
+          record(member)(publishDeclared(ref, member, ref.resSym, bindings, marks, annotation, instances))
         case MemberLookup.Typed(field = field, tpe = tpe, marks = marks) =>
           record(field.member)(publishTyped(ref, field, tpe.output, marks, instances))
         case MemberLookup.Indexed(_, _) if rctx.canResolve(ref) =>
@@ -4748,7 +4692,7 @@ class NewResolver:
       case MemberLookup.Contextual(source, substitution) => receive(source, instances.withOverrides(substitution))
       case MemberLookup.Found(member, marks) => publishMember(sup, member, sup.resSym, marks, instances)
       case MemberLookup.Declared(member, bindings, marks, annotation) =>
-        publishDeclared(sup, member, sup.resSym, bindings, marks, annotation, instances, N)
+        publishDeclared(sup, member, sup.resSym, bindings, marks, annotation, instances)
       case _ =>
         rctx.markError(sup)
         resolError(sup, msg"No inherited member '${sup.id.name}' is available through 'super'" -> sup.toLoc :: Nil)
@@ -4768,19 +4712,16 @@ class NewResolver:
     log(dbg"newSel? sel = ${sel.showDbg}")
     def visible(info: MemberLookup): MemberLookup = info.visibleFrom(scope.canAccessPrivatesOf, reportInaccessible = true)
     def member(info: MemberLookup, description: Message, diagnostic: Message => Ls[(Message, Opt[Loc])],
-        instances: TypeSubstitution, receiver: Opt[TermShape])(using ResolutionContext): Unit = info match
-      case MemberLookup.All(members) => members.foreach(member(_, description, diagnostic, instances, receiver))
-      case MemberLookup.Contextual(source, substitution) => member(source, description, diagnostic, instances.withOverrides(substitution), receiver)
+        instances: TypeSubstitution)(using ResolutionContext): Unit = info match
+      case MemberLookup.All(members) => members.foreach(member(_, description, diagnostic, instances))
+      case MemberLookup.Contextual(source, substitution) => member(source, description, diagnostic, instances.withOverrides(substitution))
       case MemberLookup.Found(bms, marks) if rctx.canResolve(sel) || sel.resolvedMembers.contains(bms.memberSymbol) =>
         log(dbg"newSel member: bms = ${bms.memberSymbol.showDbg}, mss = ${marks.map(_.showDbg)}")
         rctx.recordResolution(sel, sel.resolvedMembers.contains(bms.memberSymbol))(sel.resolvedMembers ::= bms.memberSymbol)
         publishMember(sel, bms, sel.resSym, marks, instances)
       case MemberLookup.Declared(member, bindings, marks, annotation) if rctx.canResolve(sel) || sel.resolvedMembers.contains(member) =>
         rctx.recordResolution(sel, sel.resolvedMembers.contains(member))(sel.resolvedMembers ::= member)
-        val function = if forwardsArguments(sel.id.name) then receiver.filter: value =>
-          value.isFunctionValue && MemberKey.own(prelude.builtins.Function.defn.get, sel.id.name).contains(member)
-        else N
-        publishDeclared(sel, member, sel.resSym, bindings, marks, annotation, instances, function)
+        publishDeclared(sel, member, sel.resSym, bindings, marks, annotation, instances)
       case MemberLookup.Typed(field = field, tpe = tpe, marks = marks)
       if rctx.canResolve(sel) || sel.resolvedMembers.contains(field.member) =>
         rctx.recordResolution(sel, sel.resolvedMembers.contains(field.member))(sel.resolvedMembers ::= field.member)
@@ -4808,7 +4749,7 @@ class NewResolver:
       case _ => ()
     def select(shape: TermShape)(using ResolutionContext): Unit =
       log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
-      member(visible(readMember(shape, sel.id.name, sel)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty, S(shape))
+      member(visible(readMember(shape, sel.id.name, sel)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
     sel.cls match
       case N if sel.id.name == "class" =>
         classSelection(sel)(ref =>
@@ -4845,9 +4786,9 @@ class NewResolver:
                 // Projections pass on probes like other selections (see the case above).
                 listenTermViewsOrProbe(sel.prefix)(receiver =>
                   member(projectedLookup(sel, ref, bms, declarationMarks, receiver, visible),
-                    msg"${cd.kind.desc.capitalize} '${cd.sym.nme}'", message => (message -> cd.headerLoc) :: Nil, TypeSubstitution.empty, S(receiver))
+                    msg"${cd.kind.desc.capitalize} '${cd.sym.nme}'", message => (message -> cd.headerLoc) :: Nil, TypeSubstitution.empty)
                 , probe => publishActivated(sel, probe))
-              case _ => member(info, msg"${cd.kind.desc.capitalize} '${cd.sym.nme}'", message => (message -> cd.headerLoc) :: Nil, TypeSubstitution.empty, N))
+              case _ => member(info, msg"${cd.kind.desc.capitalize} '${cd.sym.nme}'", message => (message -> cd.headerLoc) :: Nil, TypeSubstitution.empty))
         , sh =>
           rctx.markError(sel)
           resolError(sel, sh.diagnostic(msg"${sh.describe.capitalize} cannot be used as a projection class."))
@@ -5169,20 +5110,16 @@ class NewResolver:
   private def implicitParent(defn: ClassLikeDef): Opt[TermShape] =
     if defn.sym is prelude.builtins.Object then N else S(objectShape)
 
-  /** Resolve a source-level member read. A Function method can invoke its receiver in JavaScript,
-    * so a private implementation can receive arguments beyond those observed at its direct MLscript calls. */
   private def readMember(value: TermShape, name: MemberKey, site: Term)(using ResolutionContext): MemberLookup =
-    val member = if value.isFunctionValue then functionInterface(value, S(site), Nil).getMember(name) else value.getMember(name)
-    if member != MemberLookup.Missing && value.isFunctionValue &&
-        !(site.isInstanceOf[NewSel] && forwardsArguments(name)) && isFunctionMethod(name) then
-      val provenance = ShapeProvenance(msg"Calls through this Function method can supply arguments of unknown shape." -> site.toLoc :: Nil)
-      rctx.exposeValue(instantiateShape(value, rctx.instances), provenance)
-    member
-
-  private def forwardsArguments(name: MemberKey): Bool = name == "call" || name == "apply"
-
-  private def isFunctionMethod(name: MemberKey): Bool =
-    MemberKey.own(prelude.builtins.Function.defn.get, name).exists(_.asTrm.exists(_.defn.exists(_.params.nonEmpty)))
+    if value.isFunctionValue then
+      val member = functionInterface(value, S(site), Nil).getMember(name)
+      // Function.bind returns a bare Function. Callers of the bound function can supply
+      // arguments to the original receiver beyond those observed at its direct calls.
+      if name == "bind" && member != MemberLookup.Missing then
+        val provenance = ShapeProvenance(msg"The bound function can receive arguments of unknown shape." -> site.toLoc :: Nil)
+        rctx.exposeValue(instantiateShape(value, rctx.instances), provenance)
+      member
+    else value.getMember(name)
 
   private def functionView(arguments: TypeArgument, result: TypeArgument): NominalInstanceView =
     val cls = prelude.builtins.Function.defn.get
@@ -5219,13 +5156,33 @@ class NewResolver:
         // Register before subscribing. A callback may return itself or contain a recursive signature.
         rctx.state.callableInterfaces(key) = view
         listenTerm(call)(v => result.publish(TypeShape.Inferred(v)))
-        tuples.listen(forwardPackedArguments(_, arguments))
+        tuples.listen(arguments.accept)
         applyShape(value, arguments, call, checked = true)(using rctx.withInstances(instances))
         view
 
   /** The input of a receiver viewed as Function[S, T]. A call accepts tuples supplied through S
     * and publishes its instantiated parameter list as the domain readers of S can observe. */
-  private final class FunctionArguments(call: App, scope: Binders)(using ResolutionContext) extends ForwardedArguments(call):
+  private final class FunctionArguments(val call: App, scope: Binders)(using ResolutionContext) extends ShapeHost:
+    def showDbg(using DebugPrinter): Str = "Function argument tuples"
+
+    /** Expand the argument tuple supplied through S. An Array of unknown length supplies
+      * its indexed element type. Other array-like objects may have an unrelated iterator. */
+    def accept(value: TermShape)(using ResolutionContext): Unit =
+      def elements(element: TermShape)(using ResolutionContext): Unit =
+        val segment = TupleShape.Unknown(call, TupleShape.ValueField(element, Nil))
+        publishActivated(this, TupleShape(call, segment :: Nil)(self))
+      listenInstanceViews(value):
+        case tuple @ Marked(_: TupleShape, _) => publishActivated(this, tuple)
+        case v @ Marked(_: DynShape | _: UnknownValueShape, _) => elements(v)
+        case Marked(opaque: OpaqueTypeShape, marks) =>
+          UnknownValueShape(opaque.source, fromPublicInterface = false)(opaque.provenance).exit(marks) match
+            case unknown: TermShape => elements(unknown)
+            case NoShape => ()
+        case Marked(intro: IntroShape, _) => intro.trm match
+          case Lit(_: Tree.UnitLit) | UnitVal() => publishActivated(this, TupleShape(call, Nil)(self))
+          case _ => elements(UnknownValueShape.at(call))
+        case v => if !listenArrayElements(v)(elements) then elements(UnknownValueShape.at(call))
+
     def endpoint(): TypeResolution =
       val res = new TypeResolution(call, messages => resolError(call, messages))
       rctx.recordTemplateBinders(res, scope)
