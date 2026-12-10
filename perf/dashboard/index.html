@@ -4,15 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MLscript compiler performance</title>
-<meta name="claude:search" content="Dashboard of the MLscript compiler's performance across commits: a summary of the latest changes, then compact line charts of compile time, run time and memory per sample application.">
 <style>
-/*
-VOICE: a lab notebook page: compact, factual, scannable in one screen.
-IDEA: a regression report: what changed at the latest commit first, then the history.
-PICTURE: small multiples of line charts, one per metric, both sample apps on each.
-COLOUR and TYPE: white or near-black ground, two series hues (blue parsing, orange nofib), red and green only for changes.
-LAYOUT: header, summary tiles, changes table, contents row, then dense chart grids per section.
-*/
 :root{color-scheme:light dark;
   --bg:light-dark(#ffffff,#161616);--panel:light-dark(#f6f7f9,#1f2022);--ink:light-dark(#191919,#efefef);
   --ink2:light-dark(#5f6368,#a2a2a2);--line:light-dark(#e3e5e8,#34363a);--grid:light-dark(#eef0f2,#2a2b2e);
