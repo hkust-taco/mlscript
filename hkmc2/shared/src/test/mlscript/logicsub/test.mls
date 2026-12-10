@@ -74,3 +74,23 @@ fun singletons: (1 & Int) | (Str & "s") | (false & Bool) | (true & Str)
 //│ ╟── because: cannot constrain  Bool  <:  Int | Str
 //│ ╙── because: cannot constrain  ⊤  <:  ⊥
 //│ Type: "" | 1
+
+fun t1(x, y) = if
+  x is true and y is true then true
+  else [x,y].0
+
+y => t1(false,y) as false
+//│ Type: ('y) -> false
+//│ Where:
+//│   Object & {0: false, 1: 'y} <: Object & {0: false}
+
+fun t2(x, y) = if
+  x is true and y is true then true
+  else [x].0
+
+y => t2(false,y) as false
+//│ Type: (⊤) -> false
+//│ Where:
+//│   false <: 'res
+//│   'res | false <: false
+//│   Object & {0: false} <: Object & {0: 'res}

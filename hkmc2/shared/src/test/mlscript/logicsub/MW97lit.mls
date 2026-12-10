@@ -1,0 +1,115 @@
+:.
+:js
+
+fun test(x, y) = if
+  x is true and y is true then true
+  x is true and y is true then true
+  x is true and y is true then true
+  x is false then false
+  y is false then false
+test
+//│ = fun test
+//│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: true | false ∨ 'y <: false
+//│   'x >:< true =>
+//│       'y <: true | false
+//│       'y >:< true => true <: 'res
+//│   'x <: false ∨ 'y <: ¬false ∨ false <: 'res
+//│   'x >:< false => false <: 'res
+
+fun test(x, y) = if
+  x is true and y is true then x
+  x is true and y is true then y
+  x is true and y is true then x
+  x is false then x
+  y is false then y
+test
+//│ = fun test
+//│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: true | false ∨ 'y <: false
+//│   'x >:< true =>
+//│       'y <: true | false
+//│       'y >:< true => 'x & true <: 'res
+//│   'x <: false ∨ 'y <: ¬false ∨ 'y & false <: 'res
+//│   'x >:< false => 'x & false <: 'res
+
+:expect true
+test(true, true)
+//│ = true
+//│ Type: true
+
+:expect false
+test(true, false)
+//│ = false
+//│ Type: false
+
+:expect false
+test(false, true)
+//│ = false
+//│ Type: false
+
+:expect false
+test(false, false)
+//│ = false
+//│ Type: false
+
+:expect false
+test("hi", false)
+//│ = false
+//│ Type: false
+
+// Check the inferred function against each result promised by these guards.
+test as (((true, true) -> true) & ((false, Any) -> false) & ((Any, false) -> false))
+//│ = fun test
+//│ Type: ((true, true) -> true) & ((false, ⊤) -> false) & ((⊤, false) -> false)
+
+:e
+test(true, false) as true
+//│ = false
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type true
+//│ ║  l.+1: 	test(true, false) as true
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'app  <:  true
+//│ ╙── because: cannot constrain  false  <:  true
+//│ Type: true
+
+test(true, false)
+//│ = false
+//│ Type: false
+
+fun test(x, y) = if
+  x is true and y is true then true
+  x is false and y is true then false
+  y is false then false
+test
+//│ = fun test
+//│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: true | false ∨ 'y <: false
+//│   'x >:< false =>
+//│       'y <: true | false
+//│       'y >:< true => false <: 'res
+//│   'x >:< true =>
+//│       'y <: true | false
+//│       'y >:< true => true <: 'res
+//│   'x <: ⊥ ∨ 'y <: ¬false ∨ false <: 'res
+
+fun test(x, y) = if
+  x is true and y is true then true
+  x is false and y is true then false
+  y is false then false
+  y is false then false
+test
+//│ = fun test
+//│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: true | false ∨ 'y <: false
+//│   'x >:< false =>
+//│       'y <: true | false
+//│       'y >:< true => false <: 'res
+//│   'x >:< true =>
+//│       'y <: true | false
+//│       'y >:< true => true <: 'res
+//│   'x <: ⊥ ∨ 'y <: ¬false ∨ false <: 'res
