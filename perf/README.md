@@ -40,6 +40,10 @@ Times are medians; the dashboard shows the range of the samples in each point's 
 
 ## Running it locally
 
+From the repository root, install the Node dependencies with `npm ci`. The benchmark compiles
+each application's source dependencies, including the MLscript sources of generated imports
+such as `Term.mjs`, before Node loads the emitted application. A clean checkout is sufficient.
+
 ```
 python3 perf/bench.py --build          # full run, about 10 minutes
 python3 perf/bench.py --build --quick  # few iterations, to check that everything works
