@@ -24,8 +24,8 @@ private[text] type ExternSymbol = BlockMemberSymbol | BaseTypeSymbol | TermSymbo
 /** Symbols that identify a Wasm function, global, or type and supply the base of its WAT name. */
 private[text] type WasmSymbol = ScopedSymbol | BaseTypeSymbol | TermSymbol
 
-/** Symbols that identify a named Wasm type: a class or object definition, or a synthetic block member that the
-  * backend creates for one of its built-in layouts (such as the object header).
+/** Symbols that identify a named Wasm type: a class or object definition, or a synthetic block member that the backend
+  * creates for one of its built-in layouts (such as the object header).
   */
 private[text] type TypeKey = BaseTypeSymbol | BlockMemberSymbol
 
@@ -61,17 +61,20 @@ private[text] def wasmName(sym: WasmSymbol, wrap: Opt[Str] -> Opt[Str])(using El
   val name = if sym is Elaborator.ctx.builtins.Unit then "Unit" else sym.nme
   wrap._1.fold("")(_ + "_") + name + wrap._2.fold("")("_" + _)
 
-/** Each WAT namespace owns bindings for (origin symbol, representation). Wrapped names must
-  * use the same allocator as ordinary names: a suffix is not a reservation of that spelling. */
-private[text] final class WasmScope(using State, Elaborator.Ctx):
+/** Each WAT namespace owns bindings for (origin symbol, representation). Wrapped names must use the same allocator as
+  * ordinary names: a suffix is not a reservation of that spelling.
+  */
+final private[text] class WasmScope(using State, Elaborator.Ctx):
   private val scope = Scope.empty(Scope.Cfg.default)
   private val bindings = scala.collection.mutable.Map.empty[(WasmSymbol, Opt[Str] -> Opt[Str]), Str]
   def allocateOrGetNameWrapped(sym: WasmSymbol, wrap: Opt[Str] -> Opt[Str])(using Raise): Str =
-    bindings.getOrElseUpdate((sym, wrap), {
-      val hint = wasmName(sym, wrap)
-      val ascii = hint.flatMap(c => if c <= 127 then c.toString else f"_u${c.toInt}%04x")
-      scope.allocateName(TempSymbol(N, initErasedType = N, ascii))
-    })
+    bindings.getOrElseUpdate(
+      (sym, wrap), {
+        val hint = wasmName(sym, wrap)
+        val ascii = hint.flatMap(c => if c <= 127 then c.toString else f"_u${c.toInt}%04x")
+        scope.allocateName(TempSymbol(N, initErasedType = N, ascii))
+      },
+    )
 
 /** Trait indicating a WAT representation is available. */
 trait ToWat:
@@ -176,11 +179,11 @@ case class FunctionType(sigType: SignatureType) extends ToWat:
 
 /** A type representing a struct field. */
 case class Field(ty: ValType, mutable: Bool, id: Str):
-  /** Keeps names readable while making a shared identifier imply the same layout slot.
-    * Binaryen versions 131 through 133 merge field name maps for structurally equal types before
-    * resolving accesses; a bare name reused at different offsets can silently select the wrong field.
-    * The suffix also distinguishes shadowed fields in inherited layouts. Both declarations
-    * and accesses must use this identifier, with the offset in the complete struct layout. */
+  /** Keeps names readable while making a shared identifier imply the same layout slot. Binaryen versions 131 through
+    * 133 merge field name maps for structurally equal types before resolving accesses; a bare name reused at different
+    * offsets can silently select the wrong field. The suffix also distinguishes shadowed fields in inherited layouts.
+    * Both declarations and accesses must use this identifier, with the offset in the complete struct layout.
+    */
   def index(offset: Int): FieldIdx =
     require(offset >= 0)
     FieldIdx(SymIdx(s"$id@$offset"))

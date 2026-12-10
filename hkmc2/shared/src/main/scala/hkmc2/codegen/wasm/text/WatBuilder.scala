@@ -325,8 +325,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
   /** Compiles the module that defines the bindings every other module imports from [[ExternIntrinsics.SystemModule]]:
     * the intrinsics and the exception tag, which importers import by name, and the `Unit` object. The entry function
-    * initializes Unit before the loader instantiates any importer. The prelude object's symbol identifies its
-    * layout and singleton global across modules.
+    * initializes Unit before the loader instantiates any importer. The prelude object's symbol identifies its layout
+    * and singleton global across modules.
     */
   def runtimeModule()(using Raise): CompiledWasmFile =
     wasmIntrinsicNameSet.toVector.sorted.foreach(name => WatBuilder.createIntrinsic(name))
@@ -346,8 +346,13 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
     // Unit has no Wasm fields to initialize. Building MIR here would republish class metadata on the shared symbol.
     val unitType = RefType(ctx.getType_!(unit), nullable = false)
-    val (initBody, initFrame) = genFuncBody(params :: Nil, thisSym = S(unit), resultType = S(unitType), loc = N,
-      paramTypes = S(Vector(unitType))):
+    val (initBody, initFrame) = genFuncBody(
+      params :: Nil,
+      thisSym = S(unit),
+      resultType = S(unitType),
+      loc = N,
+      paramTypes = S(Vector(unitType)),
+    ):
       Vector(`return`(S(local.get(funcCtx.lookupLocal_!(unit, N), unitType))))
     definePredeclaredFunction(initFuncSym(unit), initBody, initFrame)
     defineClassConstructor(unit, params, N)
@@ -357,6 +362,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     val entry = entryFunction(entryBody, entryFrame, RefType.anyref)
     ctx.addFunc(entry)
     compiledModule(entry.exportName, N)
+  end runtimeModule
 
   /** The module namespace that `path` denotes, if any. */
   private def namespace(path: Path): Opt[AbiNamespace] = path match
@@ -409,8 +415,14 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     localClassSymbols.iterator.map: sym =>
       val singleton = ctx.getSingletonInfo(sym).map: info =>
         (GlobalIdx(SymIdx(info.globalName)), info.globalTy)
-      AbiClass(sym, typeInfoTypeIdxs(sym)(), typeInfoGlobals(sym)(), initFuncSym(sym),
-        ctx.getVirtualTable(sym).getOrElse(Ctx.VirtualTable(Nil, Map.empty)), singleton)
+      AbiClass(
+        sym,
+        typeInfoTypeIdxs(sym)(),
+        typeInfoGlobals(sym)(),
+        initFuncSym(sym),
+        ctx.getVirtualTable(sym).getOrElse(Ctx.VirtualTable(Nil, Map.empty)),
+        singleton,
+      )
     .toVector
 
   /** Synthetic base struct symbol for shared runtime type information objects. */
@@ -541,6 +553,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         case N => p.valtype match
           case rt: RefType if rt.nullable => ref.`null`(rt.heapType)
           case _ => errExpr(Ls(msg"Missing argument cannot be represented as null by the WebAssembly backend." -> loc))
+  end adaptCallArgs
 
   /** Returns the default Wasm value for one struct field when eagerly constructing an object instance. */
   private def defaultStructFieldValue(field: Field)(using Raise): Expr = field.ty.zeroValue.getOrElse:
@@ -602,8 +615,9 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         lastWords("unreachable: loop-based RTTI traversal expects a continue label")
   end isSubtypeByTypeInfo
 
-  /** Static module members have no enclosing instance to capture, so their classes
-    * use the same representation as top-level classes. Instance-owned classes do not. */
+  /** Static module members have no enclosing instance to capture, so their classes use the same representation as
+    * top-level classes. Instance-owned classes do not.
+    */
   private def hasStaticOwner(defn: ClsLikeDefn): Bool = defn.owner.forall:
     case mod: ModuleOrObjectSymbol => namespaces.contains(mod)
     case _ => false
@@ -689,6 +703,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
           funDefn.optionIf(isPredeclarableTopLevelFun).foreach(funAcc += _)
         case _ => ()
     (clsAcc.toList, funAcc.toList)
+  end collectTopLevelDefns
 
   /** Resolves the parent class of a top-level class definition, if present. */
   private def resolveParentSym(defn: ClsLikeDefn)(using Raise): Opt[ClassSymbol] =
@@ -802,8 +817,9 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       case Annot.Modifier(syntax.Keyword.`virtual` | syntax.Keyword.`open`) => true
       case _ => false
 
-  /** The declared Wasm parameter types of `methodDef`, excluding `this`. An abstract method declared by
-    * a signature takes the parameter list that its signature spells out (see TermDefinition). */
+  /** The declared Wasm parameter types of `methodDef`, excluding `this`. An abstract method declared by a signature
+    * takes the parameter list that its signature spells out (see TermDefinition).
+    */
   private def declaredParamTypes(methodDef: TermDefinition): Seq[ValType] =
     methodDef.physicalParams.headOption.fold(Nil)(_.params).map(_.sym.paramType)
 
@@ -1317,11 +1333,16 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   /** Gets (and caches) the exception tag used for MLX `throw`, creating it with `create` from its type and symbol. */
   private def exnTag(create: (TypeUse, TempSymbol) => TagIdx)(using Raise): TagIdx =
     val sym = TempSymbol(N, initErasedType = N, "mlx_exn")
-    ctx.getOrCreateWasmIntrinsicTag("mlx_exn", {
-      val ty = TypeUse(ctx.addType(TypeInfo(sym,
-        FunctionType(params = Seq(WasmParam(SymIdx("ex"), RefType.anyref)), results = Seq.empty), N)))
-      create(ty, sym)
-    })
+    ctx.getOrCreateWasmIntrinsicTag(
+      "mlx_exn", {
+        val ty = TypeUse(ctx.addType(TypeInfo(
+          sym,
+          FunctionType(params = Seq(WasmParam(SymIdx("ex"), RefType.anyref)), results = Seq.empty),
+          N,
+        )))
+        create(ty, sym)
+      },
+    )
 
   /** The exception tag used for MLX `throw`, which the runtime module defines (see [[runtimeModule]]). */
   private def exnTagIdx(using Ctx, Raise): TagIdx =
@@ -1423,8 +1444,9 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     ctx.addFunc(compiled)
     ()
 
-  /** Allocates the registered instance layout, calls its initializer, and returns the new instance.
-    * Source classes and the intrinsic Unit object share this allocation convention. */
+  /** Allocates the registered instance layout, calls its initializer, and returns the new instance. Source classes and
+    * the intrinsic Unit object share this allocation convention.
+    */
   private def defineClassConstructor(sym: BaseTypeSymbol, params: LoweredParamList, loc: Opt[Loc])(using Raise): Unit =
     val typeref = ctx.getType_!(sym)
     val typeinfo = ctx.getTypeInfo_!(typeref)
@@ -1450,6 +1472,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         `return`(S(local.get(thisVar, RefType(typeref, nullable = false)))),
       )
     definePredeclaredFunction(sym, body, frame)
+  end defineClassConstructor
 
   /** Compiles a class init body under its own Wasm-local frame with explicit `this`. */
   private def setupInitLocals(
@@ -1531,9 +1554,9 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   end compilePreCtor
 
   /** MIR function bodies return explicitly, as specified in Block.scala's design notes. This helper also emits
-    * `Program.main`, whose fallthrough supplies an unspecified value in the entry function's result representation.
-    * An inner `End` only continues after its enclosing block, so matches and labels must not manufacture their own
-    * result values.
+    * `Program.main`, whose fallthrough supplies an unspecified value in the entry function's result representation. An
+    * inner `End` only continues after its enclosing block, so matches and labels must not manufacture their own result
+    * values.
     *
     * The instructions form the Wasm function body directly. Wrapping them in a `block` would be redundant, and a block
     * ending in a control transfer would also need the function's result type to be valid under the core spec.
@@ -1569,18 +1592,25 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         resultTypes = Seq(Result(RefType.i31ref)),
       )
     tpe match
-    case MachineNumType.Int31 => result(qual)
-    case MachineNumType.Int32 =>
-      checkedI31(I32Type, (value, same) => i32.eq(i32.shr_s(i32.shl(value, i32.const(1)), i32.const(1)), same),
-        identity)
-    case MachineNumType.Int64 =>
-      checkedI31(I64Type, (value, same) => i64.eq(i64.shr_s(i64.shl(value, i64.const(33)), i64.const(33)), same),
-        i32.wrap_i64)
-    case MachineNumType.Float32 | MachineNumType.Float64 =>
-      errExpr(Ls(msg"Converting a ${tpe.name} value to `Num` is not implemented yet" -> loc))
+      case MachineNumType.Int31 => result(qual)
+      case MachineNumType.Int32 =>
+        checkedI31(
+          I32Type,
+          (value, same) => i32.eq(i32.shr_s(i32.shl(value, i32.const(1)), i32.const(1)), same),
+          identity,
+        )
+      case MachineNumType.Int64 =>
+        checkedI31(
+          I64Type,
+          (value, same) => i64.eq(i64.shr_s(i64.shl(value, i64.const(33)), i64.const(33)), same),
+          i32.wrap_i64,
+        )
+      case MachineNumType.Float32 | MachineNumType.Float64 =>
+        errExpr(Ls(msg"Converting a ${tpe.name} value to `Num` is not implemented yet" -> loc))
+  end machineNumValue
 
-  /** Tests a stable scrutinee against the signed i32 value of a boxed integer or Boolean literal.
-    * A non-integer reference fails the pattern. Casting it or extracting the payload of null would trap.
+  /** Tests a stable scrutinee against the signed i32 value of a boxed integer or Boolean literal. A non-integer
+    * reference fails the pattern. Casting it or extracting the payload of null would trap.
     */
   private def matchesI31(scrut: Expr, expected: Expr): FoldedInstr =
     val nonNullI31 = RefType(HeapType.I31, nullable = false)
@@ -1591,8 +1621,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       resultTypes = Result(I32Type) :: Nil,
     )
 
-  /** Tests a stable scrutinee against a fixed-size number literal.
-    * Lowering guarantees the same representation for unboxed operands.
+  /** Tests a stable scrutinee against a fixed-size number literal. Lowering guarantees the same representation for
+    * unboxed operands.
     */
   private def machineNumEquals(scrut: Expr, num: MachineNum): FoldedInstr = num match
     case MachineNum.Int31(value) => matchesI31(scrut, i32.const(value))
@@ -2108,14 +2138,15 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
           val selCls = fieldOwner(selSym) match
             case S(owner) => owner
             case N => return errExpr:
+                Ls(
+                  msg"Selecting member '${id.name}' is not supported by the WebAssembly backend" -> sel.toLoc,
+                )
+          if ctx.getTypeInfo(selCls).isEmpty then
+            return errExpr:
               Ls(
-                msg"Selecting member '${id.name}' is not supported by the WebAssembly backend" -> sel.toLoc,
+                msg"Selecting member '${id.name}' of '${selCls.nme}' is not supported by the WebAssembly backend" ->
+                  sel.toLoc,
               )
-          if ctx.getTypeInfo(selCls).isEmpty then return errExpr:
-            Ls(
-              msg"Selecting member '${id.name}' of '${selCls.nme}' is not supported by the WebAssembly backend" ->
-                sel.toLoc,
-            )
           val (fieldidx, field) = classField(selCls, selSym)
           val fieldTy = field.ty
           // `struct.get` traps on a null reference, so narrowing the object to the nullable class type is
@@ -2221,7 +2252,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       val ctorFuncIdx = ctx.getFunc(ctorClsSym) match
         case S(idx) => idx
         case N => return errExpr(Ls(
-          msg"Instantiating class `${ctorClsSym.nme}` is not supported by the WebAssembly backend" -> r.toLoc))
+            msg"Instantiating class `${ctorClsSym.nme}` is not supported by the WebAssembly backend" -> r.toLoc,
+          ))
       val ctorTypeIdx = ctx.getTypeInfo(ctx.getFuncTypeUse_!(ctorFuncIdx).typeIdx).getOrElse:
         lastWords(s"Missing type definition for class constructor ${ctorClsSym.toString}")
       val ctorClsTypeIdx = ctx.getType(ctorClsSym).getOrElse:
@@ -2458,8 +2490,15 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                 resultType = singleResultType(fd.sym, declared.resultTypes),
                 loc = fd.sym.toLoc,
               )
-              ctx.addFunc(FuncInfo(fd.sym, declared.typeUse, fc.resolvedParams, declared.resultTypes, fc.locals,
-                wat, declared.optionalParams))
+              ctx.addFunc(FuncInfo(
+                fd.sym,
+                declared.typeUse,
+                fc.resolvedParams,
+                declared.resultTypes,
+                fc.locals,
+                wat,
+                declared.optionalParams,
+              ))
             returningTerm(body.ctor) ++ returningTerm(rst)
           case defn: (FunDefn | ClsLikeDefn) =>
             val res: Opt[Expr] = boundary:
@@ -2856,8 +2895,11 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         ExternIntrinsics.SystemMemoryImportName,
       ).fold(0)(_.memType.lim.min)
 
-    val interface = ctx.fileInterface(fileClasses,
-      namespaces.valuesIterator.filter(ns => localNamespaces(ns.module)).toVector, exprt)
+    val interface = ctx.fileInterface(
+      fileClasses,
+      namespaces.valuesIterator.filter(ns => localNamespaces(ns.module)).toVector,
+      exprt,
+    )
     CompiledWasmFile(CompiledWasmModule(ctx.toWat, entryName, systemMemMinPages), interface)
 
   /** The common headers used by source-class layouts and the runtime's intrinsic Unit layout. */
@@ -2883,6 +2925,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       objectTag = S(ctx.getFreshObjectTag() ensuring (_ == 0)),
     ))
     ()
+  end initializeObjectTypes
 
   /** File and runtime entries share a zero-argument, single-result calling convention. */
   private def entryFunction(body: Vector[Expr], frame: FunctionCtx, resultType: ValType)(using Raise): FuncInfo =
@@ -2916,8 +2959,14 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         typeInfoTypeIdxs(cls.sym) = () => relocate.index(cls.rttiType)
         typeInfoGlobals(cls.sym) = () => globals(cls.rttiGlobal)
         initFuncSyms(cls.sym) = cls.initializer
-        ctx.registerVirtualTable(cls.sym, cls.virtualTable.copy(slots = cls.virtualTable.slots.map(slot =>
-          slot.copy(paramTypes = slot.paramTypes.map(relocate.value), resultType = relocate.value(slot.resultType)))))
+        ctx.registerVirtualTable(
+          cls.sym,
+          cls.virtualTable.copy(slots =
+            cls.virtualTable.slots.map(slot =>
+              slot.copy(paramTypes = slot.paramTypes.map(relocate.value), resultType = relocate.value(slot.resultType)),
+            ),
+          ),
+        )
         (cls.sym, cls.singleton) match
           case (obj: ModuleOrObjectSymbol, S((index, ty))) =>
             lazy val info =
@@ -2952,8 +3001,10 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         // refer to declared class types.
         funs.foreach: fd =>
           if fd.params.size != 1 then
-            raise(ErrorReport(Ls(msg"WASM functions require exactly one parameter list" -> fd.sym.toLoc),
-              source = Diagnostic.Source.Compilation))
+            raise(ErrorReport(
+              Ls(msg"WASM functions require exactly one parameter list" -> fd.sym.toLoc),
+              source = Diagnostic.Source.Compilation,
+            ))
           predeclareTopLevelFun(fd.sym, fd.dSym, fd.params.head)
         // Slot types may mention classes from this module. Resolve them only after all
         // class identities and layouts are available, just like function signatures.

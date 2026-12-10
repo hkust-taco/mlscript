@@ -653,8 +653,11 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
     fileNames(sym, kind, wrap)
 
   /** Capture definitions only; dependency interfaces retain ownership of imported bindings. */
-  def fileInterface(classes: Vector[AbiClass], namespaces: Vector[AbiNamespace], defaultExport: Opt[BlockMemberSymbol])
-        (using Raise): FileInterface =
+  def fileInterface(
+      classes: Vector[AbiClass],
+      namespaces: Vector[AbiNamespace],
+      defaultExport: Opt[BlockMemberSymbol],
+  )(using Raise): FileInterface =
     FileInterface(
       types.valuesIterator.map(t => AbiType(TypeIdx(t.id), t.sym, t.wrapId, t.compType, t.objectTag)).toVector,
       orderedTypeGroups.map(_.map(TypeIdx(_)).toVector).toVector,
@@ -667,30 +670,36 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
       classes, namespaces, defaultExport,
     )
 
-  /** Register the complete interface for lookup, without emitting unused imports or
-    * reserving their WAT names. Code generation demands individual bindings; each
-    * binding brings in the transitive closure of its signature/layout types. */
+  /** Register the complete interface for lookup, without emitting unused imports or reserving their WAT names. Code
+    * generation demands individual bindings; each binding brings in the transitive closure of its signature/layout
+    * types.
+    */
   def importFile(dep: FileImport)(using Ctx, Raise): (TypeRelocation, GlobalIdx => GlobalIdx) =
     val byIndex = dep.interface.types.map(t => t.index -> t).toMap
     val groupOf = dep.interface.typeGroups.flatMap(group => group.map(_ -> group)).toMap
     lazy val relocate: TypeRelocation = new TypeRelocation(index =>
       val ty = byIndex.getOrElse(index, lastWords(s"WASM interface has an unbound type edge: $index"))
-      importedTypes.getOrElse(ty.sym -> ty.wrap, {
-        // Recursive group membership and member order are part of Wasm type identity.
-        // Demand the whole originating group, reserving every index before following edges.
-        val group = groupOf.getOrElse(index, lastWords(s"WASM interface type has no group: $index"))
-        val members = group.map(byIndex)
-        assert(members.forall(t => !importedTypes.contains(t.sym -> t.wrap)),
-          "Partially imported recursive type group")
-        val indices = members.map: t =>
-          val result = TypeIdx(SymIdx(typeScp.allocateOrGetNameWrapped(t.sym, t.wrap)))
-          importedTypes(t.sym -> t.wrap) = result
-          result
-        val ids = indices.map(_.idx)
-        ids.foreach(id => importedTypeGroups(id) = ids)
-        members.foreach(t => addType(TypeInfo(t.sym, relocate.body(t.body), t.tag, t.wrap)))
-        importedTypes(ty.sym -> ty.wrap)
-      }))
+      importedTypes.getOrElse(
+        ty.sym -> ty.wrap, {
+          // Recursive group membership and member order are part of Wasm type identity.
+          // Demand the whole originating group, reserving every index before following edges.
+          val group = groupOf.getOrElse(index, lastWords(s"WASM interface type has no group: $index"))
+          val members = group.map(byIndex)
+          assert(
+            members.forall(t => !importedTypes.contains(t.sym -> t.wrap)),
+            "Partially imported recursive type group",
+          )
+          val indices = members.map: t =>
+            val result = TypeIdx(SymIdx(typeScp.allocateOrGetNameWrapped(t.sym, t.wrap)))
+            importedTypes(t.sym -> t.wrap) = result
+            result
+          val ids = indices.map(_.idx)
+          ids.foreach(id => importedTypeGroups(id) = ids)
+          members.foreach(t => addType(TypeInfo(t.sym, relocate.body(t.body), t.tag, t.wrap)))
+          importedTypes(ty.sym -> ty.wrap)
+        },
+      ),
+    )
     dep.interface.types.foreach: ty =>
       ty.sym match
         case sym: BaseTypeSymbol if ty.wrap == (N -> N) =>
@@ -710,8 +719,15 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
       val binding = pendingGlobals.getOrElseUpdate(g.sym, () => imported)
       g.index -> (() => GlobalIdx(binding().externType.id))
     .toMap
-    (relocate, index => globals.getOrElse(index,
-      lastWords(s"WASM interface has an unbound global edge: $index"))())
+    (
+      relocate,
+      index =>
+        globals.getOrElse(
+          index,
+          lastWords(s"WASM interface has an unbound global edge: $index"),
+        )(),
+    )
+  end importFile
 
   /** [[Scope]] for generating WAT identifiers of types. */
   private[text] val typeScp = new WasmScope
@@ -1038,8 +1054,8 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
     case obj: ModuleOrObjectSymbol => singletons.get(obj).map(_())
     case _ => N
 
-  /** Registers singleton metadata for object symbol `sym`.
-    * Delay resolving imported storage and its types until the singleton is actually used.
+  /** Registers singleton metadata for object symbol `sym`. Delay resolving imported storage and its types until the
+    * singleton is actually used.
     */
   def registerSingleton(sym: ModuleOrObjectSymbol, info: => Ctx.SingletonInfo): Unit =
     lazy val cached = info
@@ -1061,10 +1077,9 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   def getOrCreateWasmIntrinsicTag(name: Str, createTag: => TagIdx): TagIdx =
     wasmIntrinsicTags.getOrElseUpdate(name, createTag)
 
-  /** Order all type definitions by their dependencies, including lazy imports demanded
-    * after local class placeholders. Imported recursive groups are indivisible: changing
-    * their member order changes Wasm type identity and would break cross-instance linking.
-    * Local cycles form new groups, with superclasses before subclasses within each group.
+  /** Order all type definitions by their dependencies, including lazy imports demanded after local class placeholders.
+    * Imported recursive groups are indivisible: changing their member order changes Wasm type identity and would break
+    * cross-instance linking. Local cycles form new groups, with superclasses before subclasses within each group.
     */
   private def orderedTypeGroups: Ls[Ls[SymIdx]] =
     def parents(id: SymIdx): Ls[SymIdx] = types(id).compType match
@@ -1087,12 +1102,17 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
       component match
         case id :: Nil if importedTypeGroups.contains(id) => groupMembers(id)
         case _ =>
-          assert(component.forall(id => !importedTypeGroups.contains(id)),
-            "An imported recursive group cannot depend on local type definitions")
+          assert(
+            component.forall(id => !importedTypeGroups.contains(id)),
+            "An imported recursive group cannot depend on local type definitions",
+          )
           val members = component.toSet
           SccAnalysis.sccsFrom((id: SymIdx) => parents(id).filter(members), component).flatMap: inheritanceComponent =>
-            assert(inheritanceComponent.size === 1 && !parents(inheritanceComponent.head).contains(inheritanceComponent.head),
-              s"Cyclic superclass dependencies in recursive type group: $inheritanceComponent")
+            assert(
+              inheritanceComponent.size === 1 &&
+                !parents(inheritanceComponent.head).contains(inheritanceComponent.head),
+              s"Cyclic superclass dependencies in recursive type group: $inheritanceComponent",
+            )
             inheritanceComponent
   end orderedTypeGroups
 

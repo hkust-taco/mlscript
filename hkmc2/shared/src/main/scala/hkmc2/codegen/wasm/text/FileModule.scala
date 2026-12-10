@@ -7,9 +7,10 @@ import hkmc2.utils.*, shorthands.*
 import semantics.*, Elaborator.State
 import scala.collection.mutable
 
-/** A snapshot uses module-local indices only as graph edges, never as destination identifiers.
-  * Original symbols are its session-wide identities; relocation allocates every destination name
-  * before rebuilding any edge. No backend context or mutable IR definition is retained. */
+/** A snapshot uses module-local indices only as graph edges, never as destination identifiers. Original symbols are its
+  * session-wide identities; relocation allocates every destination name before rebuilding any edge. No backend context
+  * or mutable IR definition is retained.
+  */
 final case class AbiType(
     index: TypeIdx,
     sym: ExternSymbol,
@@ -18,10 +19,18 @@ final case class AbiType(
     tag: Opt[Int],
 )
 /** Optional slot indices retain source omission semantics after parameter types are erased. */
-final case class AbiFunction(sym: ExternSymbol, wrap: Opt[Str] -> Opt[Str], name: Str, ty: TypeIdx, optionalParams: Set[Int])
+final case class AbiFunction(
+    sym: ExternSymbol,
+    wrap: Opt[Str] -> Opt[Str],
+    name: Str,
+    ty: TypeIdx,
+    optionalParams: Set[Int],
+)
 final case class AbiGlobal(index: GlobalIdx, sym: ScopedSymbol, wrap: Opt[Str] -> Opt[Str], name: Str, ty: GlobalType)
-/** A class or object exported with its layout, RTTI, initializer, and virtual table.
-  * Only an object has a `singleton`: the global that holds its instance and that global's type. */
+
+/** A class or object exported with its layout, RTTI, initializer, and virtual table. Only an object has a `singleton`:
+  * the global that holds its instance and that global's type.
+  */
 final case class AbiClass(
     sym: BaseTypeSymbol,
     rttiType: TypeIdx,
@@ -71,11 +80,14 @@ final class FileExportNames(using State, Elaborator.Ctx):
   private val scope = utils.Scope.empty(utils.Scope.Cfg.default)
   private val names = mutable.Map.empty[(ValueSymbol, Str, Opt[Str] -> Opt[Str]), Str]
   def apply(sym: WasmSymbol, kind: Str, wrap: Opt[Str] -> Opt[Str])(using Raise): Str =
-    names.getOrElseUpdate((sym, kind, wrap),
-      scope.allocateName(TempSymbol(N, initErasedType = N, wasmName(sym, wrap))))
+    names.getOrElseUpdate(
+      (sym, kind, wrap),
+      scope.allocateName(TempSymbol(N, initErasedType = N, wasmName(sym, wrap))),
+    )
 
-/** Relocation is deliberately exhaustive over the WASM type algebra. New ABI-bearing type
-  * forms must extend this traversal rather than accidentally retaining an exporting index. */
+/** Relocation is deliberately exhaustive over the WASM type algebra. New ABI-bearing type forms must extend this
+  * traversal rather than accidentally retaining an exporting index.
+  */
 final class TypeRelocation(resolve: TypeIdx => TypeIdx):
   def index(idx: TypeIdx): TypeIdx = resolve(idx)
   def value(ty: ValType): ValType = ty match
@@ -90,4 +102,7 @@ final class TypeRelocation(resolve: TypeIdx => TypeIdx):
       StructType(fields.map((sym, field) => sym -> field.copy(ty = value(field.ty))), parents.map(index), isFinal)
     case ArrayType(elem, mutable) => ArrayType(value(elem), mutable)
     case FunctionType(SignatureType(params, results)) =>
-      FunctionType(params.map(p => p.copy(valtype = value(p.valtype))), results.map(r => r.copy(valtype = value(r.valtype))))
+      FunctionType(
+        params.map(p => p.copy(valtype = value(p.valtype))),
+        results.map(r => r.copy(valtype = value(r.valtype))),
+      )
