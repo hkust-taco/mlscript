@@ -92,7 +92,7 @@ export default undefined;
         WatBuilder.runtimeModule(symbols).fileModule(
           artifact.ir.copy(imports = artifact.ir.imports.filterNot(_._1 == State.runtimeSymbol)), N, runtimeSource.up)
     .map: compiled =>
-      artifact.materialize((wat -> compiled.module.wat.mkString(100)) :: Nil)
+      artifact.materialize((wat -> compiled.module.watText) :: Nil)
       WasmRuntime(runtimeLoaderPath, wat, compiled, symbols)
 
   /** Compiles the Wasm modules of `artifact` and of the artifacts it imports, transitively, and writes their outputs.
@@ -151,7 +151,7 @@ const loaded = await RuntimeWasm.loadModule(import.meta.url, $metadata, ${WasmCo
 export const wasmExports = loaded.wasmExports;
 export default loaded.defaultExport;
 """
-          art.materialize(Ls(watPath -> compiled.module.wat.mkString(100), out -> loader))
+          art.materialize(Ls(watPath -> compiled.module.watText, out -> loader))
           compiled
       end build
 

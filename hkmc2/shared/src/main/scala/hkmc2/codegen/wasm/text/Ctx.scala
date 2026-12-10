@@ -37,7 +37,13 @@ final case class CompiledWasmModule(
     entryName: Str,
     entryResult: HostConversion,
     runtimeMemMinPages: Int,
-)
+):
+  /** The contents of the `.wat` file of the module, which the module renders from `wat` on the first use and keeps.
+    * A request for a module that is already compiled compares these contents with the file, to write the file again
+    * if it is missing or differs. Rendering the runtime module takes tens of milliseconds, which each compiled Wasm
+    * file and each Wasm worksheet block would otherwise spend, as each requests the runtime module.
+    */
+  lazy val watText: Str = wat.mkString(100)
 
 /** A Wasm function and its associated information.
   *
