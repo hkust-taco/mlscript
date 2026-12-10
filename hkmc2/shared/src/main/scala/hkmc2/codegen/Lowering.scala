@@ -1021,8 +1021,26 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
 
   private def selectionPath(sel: NewSel, prefix: Path, name: Tree.Ident,
       target: Opt[DefinitionSymbol[?]])(k: Path => Block)(using LoweringCtx): Block = sel.tupleIndex match
-    case S(index) => k(DynSelect(prefix, Value.Lit(Tree.IntLit(BigInt(index)))(N), DynSelectKind.ArrayIdx)(sel.toLoc))
+    case S(index) =>
+      // A call is not a path, so a temporary holds the element.
+      val read = tupleIndexRead(prefix, index, sel.toLoc)
+      val element = loweringCtx.registerTempSymbol(N, erasedType = read.erasedType, "element")
+      Assign(element, read, k(element.asSimpleRef))
     case N => namedSelection(prefix, name, target, sel.keyAccess, sel.toLoc, false)(k)
+
+  /** The checked read of the element at the position `index` of the tuple or array `tuple`, for the selection
+    * `t.0`.
+    */
+  private def tupleIndexRead(tuple: Path, index: Int, loc: Opt[Loc]): Call =
+    ArrayElementRead(tuple, Value.Lit(Tree.IntLit(BigInt(index)))(N))(loc)
+
+  /** Writes `value` into the element of `array` at `index` for an element assignment (`set xs.[i] = v` or
+    * `set t.0 = v`), and continues with `rest`.
+    */
+  private def elementWrite(array: Path, index: Path, value: Path, loc: Opt[Loc])(rest: Block)(using LoweringCtx): Block =
+    // An element write stores the value in the representation of the array's elements.
+    castPathTo(value, S(ErasedType.ArrayElement(array.erasedType_!)), loc): stored =>
+      Assign.discard(ArrayElementWrite(array, index, stored)(loc), rest)
 
   private def superReference(sup: st.Super)(k: Path => Block)(using LoweringCtx): Block =
     if erroneousRef(sup) then compError else sup.resolvedTargets.distinct match
@@ -1575,7 +1593,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           case S(index) =>
             subTerm_nonTail(prefix): p =>
               subTerm_nonTail(rhs): r =>
-                AssignDynField(p, Value.Lit(Tree.IntLit(BigInt(index)))(trm.toLoc), DynSelectKind.ArrayIdx, r, k(unit))
+                elementWrite(p, Value.Lit(Tree.IntLit(BigInt(index)))(trm.toLoc), r, sel.toLoc)(k(unit))
           case N => assignSelected(prefix, name, sel, target, sel.hasDynamicTarget)
       case sel @ Sel(prefix, nme) =>
         subTerm(prefix): p =>
@@ -1605,9 +1623,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         subTerm(prefix): p =>
           subTerm_nonTail(fld): f =>
             subTerm_nonTail(rhs): r =>
-              // An element write stores the value in the representation of the array's elements.
-              castPathTo(r, S(ErasedType.ArrayElement(p.erasedType_!)), sel.toLoc): value =>
-                AssignDynField(p, f, DynSelectKind.ArrayIdx, value, k(unit))
+              elementWrite(p, f, r, sel.toLoc)(k(unit))
       case sel @ DynSel(prefix, fld, false, _) =>
         subTerm(prefix): p =>
           subTerm_nonTail(fld): f =>
@@ -1656,8 +1672,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => k(p.withLocOf(sel)))
     case sup: st.Super => superReference(sup)(k)
     case sel: NewSel => newSelection(sel): (prefix, name, target) =>
-      if sel.tupleIndex.nonEmpty then subTerm_nonTail(prefix)(p => selectionPath(sel, p, name, target)(k))
-      else setupNamedSelection(prefix, name, target, sel.keyAccess, sel.toLoc)(k)
+      sel.tupleIndex match
+        case S(index) => subTerm_nonTail(prefix)(p => k(tupleIndexRead(p, index, sel.toLoc)))
+        case N => setupNamedSelection(prefix, name, target, sel.keyAccess, sel.toLoc)(k)
     
     case sel @ Sel(prefix, nme) =>
       if sel.isErroneous then compError else
@@ -1684,10 +1701,13 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       subTerm(prefix): p =>
         k(Select(p, definitionIdent(nme, sym))(S(sym), trm.toLoc)(false))
     
-    case DynSel(prefix, fld, ai, _) =>
+    case DynSel(prefix, fld, ai, checked) =>
       subTerm(prefix): p =>
         subTerm_nonTail(fld): f =>
-          k(DynSelect(p, f, dynSelectKind(ai))(trm.toLoc))
+          // The checked index `xs.[i]` fails at run time when the index is outside of the array. The dynamic index
+          // `xs![i]` reads `xs.at(i)` as it is; the runtime's `getArrayElement` is written with it.
+          if ai && checked then k(ArrayElementRead(p, f)(trm.toLoc))
+          else k(DynSelect(p, f, dynSelectKind(ai))(trm.toLoc))
       
       
     case DynNew(cls, args) =>

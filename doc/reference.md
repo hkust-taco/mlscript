@@ -1122,8 +1122,8 @@ Here `a: expression` is a field value, not a type annotation.
 [1, 2, 3]            // array literal
 mut [1, 2, 3]        // mutable array
 
-xs.[0]               // index access (uses .at() internally)
-xs![0]               // dynamic index access
+xs.[0]               // index access
+xs![0]               // dynamic index access (calls .at())
 xs.(0)               // dynamic index access
 set xs.[0] = v       // index assignment
 ```
@@ -1131,8 +1131,10 @@ set xs.[0] = v       // index assignment
 Under new resolution, `xs.[i]` is checked like the array's methods: `xs` must be
 an array, and the result has its element type. A dynamic access such as `xs![i]`
 is only checked at runtime, and so are operations on its result.
-Both `xs.[i]` and `set xs.[i] = v` count a negative `i` from the end of the array.
-`set xs.[i] = v` fails at run time when `i` is outside of the array: it does not grow the array.
+Both `xs.[i]` and `set xs.[i] = v` count a negative `i` from the end of the array, and fail at run time
+when `i` is outside of the array: the read does not yield `undefined`, and the write does not grow the array.
+The tuple projections `xs.0` and `set xs.0 = v` fail in the same way on an array that is too short.
+The dynamic access `xs![i]` does not check the index: it is the call `xs.at(i)`, whose result it leaves as it is.
 
 **Typed arrays**, such as `Int32Array` and `Float64Array`, extend `TypedArray[T]`, where `T` is the
 fixed-size number type of their elements (see Runtime Representations): `Int32` for the integer arrays

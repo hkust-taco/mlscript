@@ -305,13 +305,6 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       case S(index) => doc"[$index]"
       case N => doc"[${JSBuilder.makeStringLiteral(s)}]"
   
-  /** Writes `value` at a checked array index with the runtime's `setArrayElement`, which counts a negative index
-    * from the end of the array, as `Array.prototype.at` does on reads, and throws when the index is outside of the
-    * array. The call evaluates the array, the index, and the value once each, in this order.
-    */
-  private def elementAssignment(array: Path, index: Path, value: Result)(using Raise, Scope): Document =
-    doc"$runtimeVar.setArrayElement(${result(array)}, ${result(index)}, ${result(value)});"
-
   // For use as the qualifier of a field selection
   def resultQual(r: Result)(using Raise, Scope): Document =
     val res = result(r)
@@ -560,9 +553,10 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
         case _ => N
       val name = symbolicSuffixBase(n.name).getOrElse(n.name)
       doc" # ${result(p)}${field.getOrElse(fieldSelect(name))} = ${result(r)};${returningTerm(rst, endSemi)}"
-    case AssignDynField(p, f, DynSelectKind.ArrayIdx, r, rst) =>
-      doc" # ${elementAssignment(p, f, r)}${returningTerm(rst, endSemi)}"
-    case AssignDynField(p, f, _, r, rst) =>
+    case AssignDynField(p, f, kind, r, rst) =>
+      // Element writes are calls of the runtime's `setArrayElement`. `p[f] = r` would not count a negative index
+      // from the end of an array.
+      softAssert(!kind.isArrayIdx, "an element write should be a call of the runtime's `setArrayElement`")
       doc" # ${result(p)}[${result(f)}] = ${result(r)};${returningTerm(rst, endSemi)}"
     case Define(defn, rst) =>
       inline def mkThis(sym: InnerSymbol): Document =

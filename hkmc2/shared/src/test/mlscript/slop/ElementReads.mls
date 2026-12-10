@@ -1,0 +1,148 @@
+:.
+
+// A checked element read (`xs.[i]` or `t.0`) calls the runtime's `getArrayElement` in JavaScript, which counts a
+// negative index from the end of the array and throws when the index is outside of the array.
+
+
+:sjs
+let t = [1, 2, 3]
+t.[0] + t.[-1] + t.1
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let t, tmp, tmp1, tmp2, tmp3;
+//│ t = globalThis.Object.freeze([
+//│   1,
+//│   2,
+//│   3
+//│ ]);
+//│ tmp = runtime.getArrayElement(t, 0);
+//│ tmp1 = runtime.getArrayElement(t, -1);
+//│ tmp2 = tmp + tmp1;
+//│ tmp3 = runtime.getArrayElement(t, 1);
+//│ return tmp2 + tmp3
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 6
+//│ t = [1, 2, 3]
+
+:re
+t.[3]
+//│ ═══[RUNTIME ERROR] RangeError: Index 3 is out of range for an array of length 3
+
+:re
+t.[-4]
+//│ ═══[RUNTIME ERROR] RangeError: Index -4 is out of range for an array of length 3
+
+t.[-3]
+//│ = 1
+
+
+// The array and the index are evaluated once, in this order.
+:sjs
+:noInline
+fun arr(t) =
+  print("array")
+  t
+fun idx() =
+  print("index")
+  -1
+arr([1, 2]).[idx()]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let arr, idx, tmp4, tmp5, tmp6;
+//│ arr = function arr(t1) {
+//│   Predef.print("array");
+//│   return t1
+//│ };
+//│ idx = function idx() {
+//│   Predef.print("index");
+//│   return -1
+//│ };
+//│ tmp4 = globalThis.Object.freeze([
+//│   1,
+//│   2
+//│ ]);
+//│ tmp5 = arr(tmp4);
+//│ tmp6 = idx();
+//│ return runtime.getArrayElement(tmp5, tmp6)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ > array
+//│ > index
+//│ = 2
+
+
+// The length of a tuple type does not bound the selection of an array.
+let pair = [1, 2]
+fun second(xs: Array[Int]) = xs.1
+//│ pair = [1, 2]
+
+second(pair)
+//│ = 2
+
+:re
+second([1])
+//│ ═══[RUNTIME ERROR] RangeError: Index 1 is out of range for an array of length 1
+
+
+// A read whose result is not used still checks the index.
+fun discarded(xs: Array[Int]) =
+  xs.[7]
+  0
+
+:re
+discarded(pair)
+//│ ═══[RUNTIME ERROR] RangeError: Index 7 is out of range for an array of length 2
+
+
+// * Typed arrays
+
+let ints = new mut Int32Array(2)
+set ints.[1] = Int32(7)
+ints.[-1].value
+//│ = 7
+//│ ints = Int32Array { "0": 0, "1": 7 }
+
+:re
+ints.[2]
+//│ ═══[RUNTIME ERROR] RangeError: Index 2 is out of range for an array of length 2
+
+:re
+ints.[-3]
+//│ ═══[RUNTIME ERROR] RangeError: Index -3 is out of range for an array of length 2
+
+
+// * Receivers of unknown shapes
+
+fun at(xs: dyn, i: dyn) = xs.[i]
+
+at("abc", 1)
+//│ = "b"
+
+:re
+at("abc", 3)
+//│ ═══[RUNTIME ERROR] RangeError: Index 3 is out of range for an array of length 3
+
+// An index that is not a number is outside of the array.
+:re
+at(pair, "oops")
+//│ ═══[RUNTIME ERROR] RangeError: Index oops is out of range for an array of length 2
+
+// A value without a length is not an array.
+:re
+at(new Object(), 0)
+//│ ═══[RUNTIME ERROR] TypeError: An element access expects an array, but the indexed value has no length
+
+
+// * Dynamic indices
+
+// `xs![i]` reads `xs.at(i)` without a check, so an index outside of the array yields `undefined`.
+:sjs
+fun dynamic(xs: Array[Int], i: Int) = xs![i]
+dynamic(pair, 1)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let dynamic, xs3;
+//│ dynamic = function dynamic(xs4, i) { return xs4.at(i) };
+//│ xs3 = pair;
+//│ return xs3.at(1)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 2
+
+dynamic(pair, 2) is unsafe.undefined
+//│ = true

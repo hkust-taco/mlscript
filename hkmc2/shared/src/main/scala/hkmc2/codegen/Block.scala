@@ -1252,7 +1252,7 @@ sealed abstract class Result extends Located:
     // `SimpleRef` covers locals and builtins. A `val` or `fun` is a block member, so its unqualified
     // references use `MemberRef`. Its declared type lives on the associated `TermSymbol`. A resolved
     // selection such as `this.field` uses the same symbol to find the field's type.
-    // A checked index reads an element of the array, whose representation the array's type determines.
+    // An index reads an element of the array, whose representation the array's type determines.
     case DynSelect(qual, _, DynSelectKind.ArrayIdx) => S(ErasedType.ArrayElement(qual.erasedType_!))
     case path @ (_: Value.MemberRef | _: Select | _: SuperSelect | _: DynSelect) => path.targetSymbol match
       case S(term: TermSymbol) => term.erasedType
@@ -1272,6 +1272,9 @@ sealed abstract class Result extends Located:
     // * express operand-dependent results, which resolution approximates from their representations.
     case Call(Value.SimpleRef(op: BuiltinSymbol), args :: Nil) if args.forall(_.spread.isEmpty) =>
       ErasedType.builtinOperatorResult(op.nme, args.map(_.value)).orElse(op.erasedSignature.flatMap(_.ret))
+    // The signature of the runtime's `getArrayElement` cannot express that its result has the representation of the
+    // elements of its array argument.
+    case ArrayElementRead(array, _) => S(ErasedType.ArrayElement(array.erasedType_!))
     case Call(fun, argss) =>
       val signature = fun match
         case Value.SimpleRef(bs: BuiltinSymbol) => bs.erasedSignature
@@ -1505,6 +1508,63 @@ object Call:
     case _ =>
   
 end Call
+
+/** Calls of the functions that `Runtime.mls` defines at its top level, which the IR selects from the `runtime`
+  * variable of the compilation unit.
+  */
+private object RuntimeCall:
+  
+  /** The call of the runtime's `function` with the arguments `args`. */
+  def apply(function: TermSymbol, args: Ls[Path], loc: Opt[Loc])(using State): Call =
+    Call.raw(State.runtimeSymbol.asSimpleRef.sel(function), args.map(_.asArg) ne_:: Nil)(CallMetadata.defaultMlsFun, loc)
+  
+  /** Whether `call` calls the function of the runtime that `function` picks among the runtime symbols of a state. */
+  def calls(call: Call, function: State => TermSymbol): Bool = call.fun match
+    case sel @ Select(Value.SimpleRef(runtime), _) =>
+      // IR nodes have no access to the current state. The state that owns the `runtime` variable of a call is the one
+      // whose lowering built the call, with the function symbol of its own runtime symbols.
+      val state = runtime.getState
+      (runtime is state.runtimeSymbol) && state.runtimeSymbolsInitialized && sel.symbol.exists(_ is function(state))
+    case _ => false
+
+/** The checked read of the element of `array` at `index`, which lowering emits for the checked indices of the source
+  * (`xs.[i]` and `t.0`) as a call of the runtime's `getArrayElement(array, index)`.
+  *
+  * A negative `index` counts from the end of `array`, and an index outside of `array` fails at run time. The call
+  * yields the element in the representation that the type of `array` determines (see [[ErasedType.ArrayElement]]),
+  * so it reads the element of a typed array unboxed.
+  *
+  * The JS backend emits the call as it is. The Wasm backend cannot call a function for all arrays, because the Wasm
+  * type of an array depends on its class: it matches the call with `unapply` and compiles the read inline.
+  */
+object ArrayElementRead:
+  
+  def apply(array: Path, index: Path)(loc: Opt[Loc])(using State): Call =
+    RuntimeCall(State.getArrayElementSymbol, array :: index :: Nil, loc)
+  
+  def unapply(call: Call): Opt[(array: Path, index: Path)] = call.argss match
+    case (Arg(N, array) :: Arg(N, index) :: Nil) :: Nil if RuntimeCall.calls(call, _.getArrayElementSymbol) =>
+      S((array, index))
+    case _ => N
+
+/** The checked write of `value` into the element of `array` at `index`, which lowering emits for the element
+  * assignments of the source (`set xs.[i] = v` and `set t.0 = v`) as a call of the runtime's
+  * `setArrayElement(array, index, value)`.
+  *
+  * The index is interpreted and checked as for an [[ArrayElementRead]], and backends compile the call in the same
+  * way. `value` has the representation that the type of `array` determines for its elements, which is the one that
+  * an [[ArrayElementRead]] yields. The call yields the unit value.
+  */
+object ArrayElementWrite:
+  
+  def apply(array: Path, index: Path, value: Path)(loc: Opt[Loc])(using State): Call =
+    RuntimeCall(State.setArrayElementSymbol, array :: index :: value :: Nil, loc)
+  
+  def unapply(call: Call): Opt[(array: Path, index: Path, value: Path)] = call.argss match
+    case (Arg(N, array) :: Arg(N, index) :: Arg(N, value) :: Nil) :: Nil
+        if RuntimeCall.calls(call, _.setArrayElementSymbol) =>
+      S((array, index, value))
+    case _ => N
 
 
 case class InstantiateMetadata(
@@ -1761,8 +1821,13 @@ case class DynSelect(qual: Path, fld: Path, kind: DynSelectKind)(val toLoc: Opt[
 
 /** How the computed field operand of a [[DynSelect]] or an [[AssignDynField]] is interpreted. */
 enum DynSelectKind:
-  /** An integer index into an array-like value. A negative index counts from the end, as with JavaScript's
-    * `Array.prototype.at`, both when reading and when writing. */
+  /** An integer index into an array-like value, which a [[DynSelect]] reads without checking that it is inside of
+    * the array. A negative index counts from the end, as with JavaScript's `Array.prototype.at`. An index outside of
+    * the array yields `undefined` on JS, which the code that binds optional parameters relies on, and traps on Wasm.
+    *
+    * Compiler-generated code and the dynamic index of the source (`xs![i]`) read elements this way. The checked
+    * accesses of the source are calls of the runtime (see [[ArrayElementRead]] and [[ArrayElementWrite]]), so no
+    * [[AssignDynField]] has this kind. */
   case ArrayIdx
   /** The runtime key of the statically resolved member `symbol`, such as a method declared with
     * `@jsSymbol(key)`. The key is an ordinary operand rather than a name, so that captures, imports,

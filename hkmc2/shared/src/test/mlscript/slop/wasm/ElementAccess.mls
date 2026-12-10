@@ -1,0 +1,93 @@
+:.
+
+// The runtime's `getArrayElement` and `setArrayElement`, which lowering calls for the checked element accesses of
+// the source, are compiled inline by the Wasm backend, from the static type of the array.
+// Typed arrays are in `TypedArrayEdges.mls`.
+
+
+:noInline
+fun pick(t: Array[Int], i: Int) = t.[i]
+pick([1, 2, 3], 0) * 100 + pick([1, 2, 3], -1) * 10 + [4, 5].1
+//│ Wasm result:
+//│ = 135
+
+// An index outside of the tuple traps.
+:re
+:noInline
+fun pick(t: Array[Int], i: Int) = t.[i]
+pick([1, 2, 3], 3)
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+:re
+:noInline
+fun pick(t: Array[Int], i: Int) = t.[i]
+pick([1, 2, 3], -4)
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+// A read whose result is not used still traps.
+:re
+:noInline
+fun discarded(t: Array[Int]) =
+  t.[7]
+  0
+discarded([1, 2])
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+
+let t = mut [1, 2]
+set t.[-1] = 7
+set t.0 = t.0 + 1
+t.[0] * 10 + t.[1]
+//│ Wasm result:
+//│ = 27
+
+:re
+let t = mut [1, 2]
+set t.[2] = 7
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+:re
+let t = mut [1, 2]
+set t.[-3] = 7
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+// A tuple that is not mutable traps on a write.
+:re
+:noInline
+fun store(t: Array[Int]) =
+  set t.[0] = 7
+  t.[0]
+store([1, 2])
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+// The elements of a tuple are references, which the unboxed value of a fixed-size number is not.
+:e
+let t = mut [0, 0]
+set t.0 = Int32(5)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ║  l.+2: 	set t.0 = Int32(5)
+//│ ╙──      	    ^^^
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+let t = mut [0, 0]
+set t.[1] = Int32(5)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ║  l.+2: 	set t.[1] = Int32(5)
+//│ ╙──      	    ^^^^
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The dynamic index reads the tuple in the same way.
+:noInline
+fun dynamic(t: Array[Int], i: Int) = t![i]
+dynamic([1, 2, 3], 1)
+//│ Wasm result:
+//│ = 2

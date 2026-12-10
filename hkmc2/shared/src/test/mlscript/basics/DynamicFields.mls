@@ -62,7 +62,7 @@ foo.[0]
 //│ ║  l.XX: 	let foo = Foo(123)
 //│ ║        	          ^^^^^^^^
 //│ ╙── Use '![...]' for a dynamic access.
-//│ ═══[RUNTIME ERROR] TypeError: foo.at is not a function
+//│ ═══[RUNTIME ERROR] TypeError: An element access expects an array, but the indexed value has no length
 
 // * Array indexing syntax is only for numeric indices – this should throw
 :e
@@ -75,7 +75,7 @@ foo.["x"]
 //│ ║  l.XX: 	let foo = Foo(123)
 //│ ║        	          ^^^^^^^^
 //│ ╙── Use '![...]' for a dynamic access.
-//│ ═══[RUNTIME ERROR] TypeError: foo.at is not a function
+//│ ═══[RUNTIME ERROR] TypeError: An element access expects an array, but the indexed value has no length
 
 
 class DynCtor() with

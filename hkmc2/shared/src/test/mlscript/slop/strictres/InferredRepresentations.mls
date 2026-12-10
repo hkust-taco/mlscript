@@ -147,7 +147,7 @@ first([Item(1)]).v
 //│ let tmp: Item⁰, tmp1: Array⁰, tmp2: Item⁰;
 //│ @private
 //│ define first⁰ as fun first¹(xs: Array⁰): Item⁰ {
-//│   return (xs.0 as! Item⁰)
+//│   return (runtime⁰.getArrayElement⁰(xs, 0) as! Item⁰)
 //│ };
 //│ @private
 //│ define Item¹ as class Item⁰ {
@@ -184,18 +184,18 @@ mutate()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ @private
 //│ define headOfAssigned⁰ as fun headOfAssigned¹(xs: Array⁰): Unknown {
-//│   return xs.0
+//│   return runtime⁰.getArrayElement⁰(xs, 0)
 //│ };
 //│ @private
 //│ define headOfShifted⁰ as fun headOfShifted¹(xs: Array⁰): Unknown {
-//│   return xs.0
+//│   return runtime⁰.getArrayElement⁰(xs, 0)
 //│ };
 //│ @private
 //│ define mutate⁰ as fun mutate¹(): Array⁰ {
 //│   let assigned: Array⁰, shifted: Array⁰, tmp: Entry⁰, tmp1: Entry⁰, tmp2: Unknown, tmp3: Unknown;
 //│   set tmp = Entry¹(1);
 //│   set assigned = mut [tmp];
-//│   set assigned.0 = "s";
+//│   do runtime⁰.setArrayElement⁰(assigned, 0, "s");
 //│   set tmp1 = Entry¹(1);
 //│   set shifted = mut [tmp1];
 //│   do shifted.unshift⁰("s");

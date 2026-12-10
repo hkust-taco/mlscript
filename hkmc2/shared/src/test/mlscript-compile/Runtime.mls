@@ -45,21 +45,39 @@ fun checkArgs(functionName: Str, expected: Int, got: Int) =
 fun checkVariadicArgs(functionName: Str, expected: Int, leading: Int, args: Array) =
   checkArgs(functionName, expected, leading + args.length)
 
-// Writes `value` at the index `i` of the array or typed array `xs`, for the checked element write
-// `set xs.[i] = value`. A negative index counts from the end of the array, as with `Array.prototype.at` on reads.
-// An index outside of the array throws. With a plain JavaScript write, an index that is still negative after
-// counting from the end would add a property that is not an element, an index at or past the length would grow an
-// array, and a typed array would ignore both. The Wasm backend traps on all of them.
+// The element accessors, which lowering calls for the checked element accesses of the source: `xs.[i]` and `t.0`
+// read with `getArrayElement`, and their `set` forms write with `setArrayElement`. `xs` is an array or a typed
+// array. A negative index `i` counts from the end of `xs`, as with `Array.prototype.at`, and an index outside of
+// `xs` throws. The Wasm backend compiles the calls of these two functions inline, and traps on such an index.
+
+// With the plain JavaScript read `xs.at(i)`, an index outside of `xs` would yield `undefined`.
+fun getArrayElement(xs: dyn, i) =
+  checkElementIndex(i, xs.length)
+  // A dynamic index, which reads `xs.at(i)` without a check: a checked index would call this function.
+  xs![i]
+
+// With a plain JavaScript write, an index that is still negative after counting from the end would add a property
+// that is not an element, an index at or past the length would grow an array, and a typed array would ignore both.
 fun setArrayElement(xs: dyn, i, value) =
   let length = xs.length
-  if i >= length do elementIndexOutOfRange(i, length)
-  if i < -length do elementIndexOutOfRange(i, length)
+  checkElementIndex(i, length)
   let index = if i < 0 then i + length else i
   // A dynamic selection: a checked element write would call this function.
   set xs.(index) = value
 
+// Throws unless `i` is an index of an array of length `length`, counting from the end when it is negative. Every
+// comparison is false for a `NaN`, for a string that is not numeric, and with the `undefined` length of a value
+// that is not an array, so these throw too.
+private fun checkElementIndex(i, length) =
+  if
+    i >= 0 and i < length then ()
+    i < 0 and i >= -length then ()
+    else elementIndexOutOfRange(i, length)
+
 private fun elementIndexOutOfRange(i, length) =
-  throw RangeError("Index " + String(i) + " is out of range for an array of length " + String(length))
+  if length is Int
+  then throw RangeError("Index " + String(i) + " is out of range for an array of length " + String(length))
+  else throw TypeError("An element access expects an array, but the indexed value has no length")
 
 fun checkSelect(sel, nme, qual) =
   if sel === unsafe.undefined then
@@ -209,44 +227,44 @@ data class FunctionContFrame(@plainField mut val next: FunctionContFrame | null,
   fun resume(value) =
     let
       i = 0
-      f = saved.[0] as Function
-      argListsLength = saved.[5]
+      f = saved![0] as Function
+      argListsLength = saved![5]
       currentArgList = 6
     set
       resumeValue = value
       resumeArr = saved
-      resumePc = saved.[1]
+      resumePc = saved![1]
     if argListsLength === 0 do
       console.log("cannot resume getters")
     while i < argListsLength - 1 do
-      let argListLength = saved.[currentArgList]
+      let argListLength = saved![currentArgList]
       set
-        f = f.apply(saved.[4], saved.slice(currentArgList + 1, currentArgList + 1 + argListLength)) as Function
+        f = f.apply(saved![4], saved.slice(currentArgList + 1, currentArgList + 1 + argListLength)) as Function
         currentArgList += argListLength + 1
         i += 1
-    let argListLength = saved.[currentArgList]
+    let argListLength = saved![currentArgList]
     set
       resumeIdx = currentArgList + argListLength + 2
-    f.apply(saved.[4], saved.slice(currentArgList + 1, currentArgList + 1 + argListLength))
+    f.apply(saved![4], saved.slice(currentArgList + 1, currentArgList + 1 + argListLength))
   fun getLocals: Array[LocalVarInfo] =
-    let debugInfo = saved.[3] as Array
+    let debugInfo = saved![3] as Array
     let i = 0
     let cur = 6
-    while i < saved.[5] do
+    while i < saved![5] do
       set
-        cur += saved.[cur] + 1
+        cur += saved![cur] + 1
         i += 1
     let res = mut []
     let i = 1
     while i < debugInfo.length do
-      res.push(new LocalVarInfo(debugInfo.[i + 1], saved.[cur + 1 + debugInfo.[i]]))
+      res.push(new LocalVarInfo(debugInfo![i + 1], saved![cur + 1 + debugInfo![i]]))
       set i += 2
     res
-  fun getNme = (saved.[3] as Array).[0]
+  fun getNme = (saved![3] as Array)![0]
   fun getLoc =
-    let loc = saved.[2]
+    let loc = saved![2]
     if
-      loc is null then "pc=" + saved.[1]
+      loc is null then "pc=" + saved![1]
       else loc
 
 data class HandlerContFrame(
@@ -333,7 +351,7 @@ fun showStackTrace(header: Str, tr: EffectSig, debug: Bool, showLocals: Bool) =
 fun showFunctionContChain(cont: Any, hl: Map[Str, Set], vis: Set, reps: Int): Str =
   let =reps
   if cont is FunctionContFrame as frame then
-    let result = frame!constructor!name + "(pc=" + frame.saved.[1]
+    let result = frame!constructor!name + "(pc=" + frame.saved![1]
     hl.forEach((m, marker, ...) => if m.has(cont) do set result += ", " + marker)
     if vis.has(cont) then
       set reps = reps + 1

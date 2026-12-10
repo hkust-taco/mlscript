@@ -1672,6 +1672,65 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
           Seq(storeIdx, normalizedIdx).mergeAsBlock_!
 
+  /** Reads the element of the array `xs` at `index`, which counts from the end of the array when it is negative. The
+    * Wasm type of the array follows from the static type of `xs`: that of a typed array when it is one, and that of
+    * tuples otherwise. An index outside of the array traps.
+    *
+    * `errExtra` describes the IR node of the read in the internal errors of an unsupported index.
+    */
+  private def elementRead(xs: Path, index: Path, loc: Opt[Loc], errExtra: => Str)(using FunctionCtx, Raise): Expr =
+    if isTypedArray(xs) then withTypedArray(xs, loc): (arrayRef, arrayType, layout) =>
+      val idxBuilder = compileTupleIndex(
+        fld = index,
+        loc = index.toLoc,
+        errCtx = "WatBuilder::elementRead for typed array elements",
+        errExtra = errExtra,
+      )
+      typedArrayGet(arrayType, layout, arrayRef, idxBuilder(arrayRef))
+    else
+      val tupleExpr = result(xs)
+      val idxBuilder = compileTupleIndex(
+        fld = index,
+        loc = index.toLoc,
+        errCtx = "WatBuilder::elementRead for tuple elements",
+        errExtra = errExtra,
+      )
+      tupleArrayGet(tupleExpr, idxBuilder)
+
+  /** Writes `value` into the element of the array `xs` at `index`, which is interpreted as in [[elementRead]].
+    * `value` has the representation of the elements of `xs`. A tuple that is not mutable traps, like an index outside
+    * of the array. The instruction leaves no value.
+    *
+    * `errExtra` describes the IR node of the write in the internal errors of an unsupported index.
+    */
+  private def elementWrite(xs: Path, index: Path, value: Path, errExtra: => Str)(using FunctionCtx, Raise): Expr =
+    // Each branch compiles the operands that it uses; `withTypedArray` compiles `xs` itself.
+    if isTypedArray(xs) then withTypedArray(xs, xs.toLoc): (arrayRef, arrayType, layout) =>
+      val idxBuilder = compileTupleIndex(
+        fld = index,
+        loc = index.toLoc,
+        errCtx = "WatBuilder::elementWrite for typed array elements",
+        errExtra = errExtra,
+      )
+      val stored = castConserve(result(value), layout.valueType, value.toLoc)
+      typedArraySet(arrayType, layout, arrayRef, idxBuilder(arrayRef), stored)
+    else
+      val tupleExpr = result(xs)
+      val valueExpr = result(value)
+      val tupleArrayType = this.tupleArrayType(mut = true)
+      // Counting a negative index from the end of the tuple reads the tuple twice. Evaluating a path can call a
+      // method, so the tuple is evaluated once, into a local.
+      val tupleTmp = mkTempLocal("tuple", erasedType = N)
+      val tupleRef = ref.cast(local.get(tupleTmp, RefType.anyref), RefType(tupleArrayType, nullable = false))
+      val idxBuilder = compileTupleIndex(
+        fld = index,
+        loc = index.toLoc,
+        errCtx = "WatBuilder::elementWrite for tuple elements",
+        errExtra = errExtra,
+      )
+      val idxExpr = idxBuilder(tupleRef)
+      Seq(local.set(tupleTmp, tupleExpr), array.set(tupleArrayType, tupleRef, idxExpr, valueExpr)).mergeAsBlock_!
+
   /** Raises a [[WarningReport]] with the given `warnMsgs` and `extraInfo`, and emits the `defaultValue` instruction.
     */
   def warnExpr(
@@ -1938,6 +1997,13 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
             r.toLoc,
           )
 
+    // The Wasm type of an array depends on its class, so no function of the Wasm runtime can implement the runtime's
+    // element accessors for all arrays. Their calls are compiled inline, from the static type of the array.
+    case read @ ArrayElementRead(xs, index) => elementRead(xs, index, read.toLoc, read.toString)
+    case write @ ArrayElementWrite(xs, index, value) =>
+      // The call yields the unit value.
+      Seq(elementWrite(xs, index, value, write.toString), ref.`null`(HeapType.Any)).mergeAsBlock_!
+
     case Call(sel @ Select(qual, _), argss) if sel.symbol.flatMap(predeclaredClassMethodSym).nonEmpty =>
       if argss.length > 1 then
         return errExpr(
@@ -2132,23 +2198,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
           )
 
     case dyn @ DynSelect(qual, fld, kind) =>
-      if kind.isArrayIdx && isTypedArray(qual) then withTypedArray(qual, dyn.toLoc): (arrayRef, arrayType, layout) =>
-        val idxBuilder = compileTupleIndex(
-          fld = fld,
-          loc = fld.toLoc,
-          errCtx = "WatBuilder::result for typed array elements",
-          errExtra = dyn.toString,
-        )
-        typedArrayGet(arrayType, layout, arrayRef, idxBuilder(arrayRef))
-      else if kind.isArrayIdx then
-        val qualRes = result(qual)
-        val idxBuilder = compileTupleIndex(
-          fld = fld,
-          loc = fld.toLoc,
-          errCtx = "WatBuilder::result for array-style dynamic selections",
-          errExtra = dyn.toString,
-        )
-        tupleArrayGet(qualRes, idxBuilder)
+      if kind.isArrayIdx then elementRead(qual, fld, dyn.toLoc, dyn.toString)
       else
         errExpr(
           Ls(msg"WatBuilder::result for dynamic field selections is not implemented yet" -> dyn.toLoc),
@@ -2385,39 +2435,13 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         assignInstr +: rstBlk
 
       case assign @ AssignDynField(lhs, fld, kind, rhs, rst) =>
+        softAssert(!kind.isArrayIdx, "an element write should be a call of the runtime's `setArrayElement`")
         val assignInstr =
-          // Each branch compiles the operands that it uses; `withTypedArray` compiles `lhs` itself.
-          if kind.isArrayIdx && isTypedArray(lhs) then withTypedArray(lhs, lhs.toLoc): (arrayRef, arrayType, layout) =>
-            val idxBuilder = compileTupleIndex(
-              fld = fld,
-              loc = fld.toLoc,
-              errCtx = "WatBuilder::returningTerm for typed array elements",
-              errExtra = assign.toString,
-            )
-            val value = castConserve(result(rhs), layout.valueType, rhs.toLoc)
-            typedArraySet(arrayType, layout, arrayRef, idxBuilder(arrayRef), value)
-          else if kind.isArrayIdx then
-            val lhsExpr = result(lhs)
-            val rhsExpr = result(rhs)
-            val tupleArrayType = this.tupleArrayType(mut = true)
-            // Counting a negative index from the end of the tuple reads the tuple twice. Evaluating a path can call a
-            // method, so the tuple is evaluated once, into a local.
-            val tupleTmp = mkTempLocal("tuple", erasedType = N)
-            val tupleRef = ref.cast(local.get(tupleTmp, RefType.anyref), RefType(tupleArrayType, nullable = false))
-            val idxBuilder = compileTupleIndex(
-              fld = fld,
-              loc = fld.toLoc,
-              errCtx = "WatBuilder::returningTerm for AssignDynField(...)",
-              errExtra = assign.toString,
-            )
-            val idxExpr = idxBuilder(tupleRef)
-            Seq(local.set(tupleTmp, lhsExpr), array.set(tupleArrayType, tupleRef, idxExpr, rhsExpr)).mergeAsBlock_!
-          else
-            errExpr(
-              Ls(msg"WatBuilder::returningTerm for AssignDynField(...) with a non-index key is not implemented yet" ->
-                lhs.toLoc),
-              extraInfo = S(assign),
-            )
+          errExpr(
+            Ls(msg"WatBuilder::returningTerm for AssignDynField(...) with a non-index key is not implemented yet" ->
+              lhs.toLoc),
+            extraInfo = S(assign),
+          )
 
         val rstBlk = returningTerm(rst)
         assignInstr +: rstBlk

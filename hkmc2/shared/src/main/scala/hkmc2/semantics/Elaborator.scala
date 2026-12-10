@@ -678,6 +678,8 @@ object Elaborator:
       unreachable: TermSymbol,
       assertFail: TermSymbol,
       checkVariadicArgs: TermSymbol,
+      getArrayElement: TermSymbol,
+      setArrayElement: TermSymbol,
       continue: ModuleOrObjectSymbol,
       nonLocalReturn: ClassSymbol,
       toJsAsync: TermSymbol,
@@ -742,6 +744,8 @@ object Elaborator:
         unreachable = term("unreachable"),
         assertFail = term("assertFail"),
         checkVariadicArgs = term("checkVariadicArgs"),
+        getArrayElement = term("getArrayElement"),
+        setArrayElement = term("setArrayElement"),
         continue = modOrObj("Continue"),
         nonLocalReturn = cls("NonLocalReturn"),
         toJsAsync = term("toJsAsync"),
@@ -862,6 +866,10 @@ object Elaborator:
     def unreachableSymbol: TermSymbol = runtimeSymbols.unreachable
     def assertFailSymbol: TermSymbol = runtimeSymbols.assertFail
     def checkVariadicArgsSymbol: TermSymbol = runtimeSymbols.checkVariadicArgs
+    /** The runtime's function that reads an element of an array (see [[codegen.ArrayElementRead]]). */
+    def getArrayElementSymbol: TermSymbol = runtimeSymbols.getArrayElement
+    /** The runtime's function that writes an element of an array (see [[codegen.ArrayElementWrite]]). */
+    def setArrayElementSymbol: TermSymbol = runtimeSymbols.setArrayElement
     def continueSymbol: ModuleOrObjectSymbol = runtimeSymbols.continue
     def nonLocalReturnSymbol: ClassSymbol = runtimeSymbols.nonLocalReturn
     def toJsAsyncSymbol: TermSymbol = runtimeSymbols.toJsAsync
