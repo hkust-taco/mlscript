@@ -79,7 +79,8 @@ def post(pr, report_file):
     while True:
         comments = api("GET", f"/repos/{repo}/issues/{pr}/comments?per_page=100&page={page}")
         for c in comments:
-            if MARKER in (c.get("body") or ""):
+            author = (c.get("user") or {}).get("login")
+            if author == "github-actions[bot]" and (c.get("body") or "").startswith(MARKER + "\n"):
                 api("PATCH", f"/repos/{repo}/issues/comments/{c['id']}", {"body": body})
                 return
         if len(comments) < 100:
