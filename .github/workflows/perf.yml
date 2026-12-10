@@ -1,0 +1,96 @@
+name: Performance
+
+# Measures the time and memory of the compiler and of the code it emits on a dedicated self-hosted
+# macOS runner (see perf/README.md), and publishes the results of `hkmc2` to
+# https://hkust-taco.github.io/mlscript-perf/dev/bench/.
+
+on:
+  push:
+    branches: [ hkmc2 ]
+  pull_request:
+    types: [ opened, synchronize, reopened, labeled ]
+  workflow_dispatch:
+
+# The runner measures one job at a time. A new push to a PR cancels the PR's running measurement;
+# on hkmc2, a running measurement completes, so that every published point is a full one.
+concurrency:
+  group: perf-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  perf:
+    # This runner executes the code under test on a maintainer's machine, so:
+    #  - PRs from branches of this repository run on every push;
+    #  - PRs from forks run only when a maintainer adds the `perf` label, and only for the commit
+    #    labeled: a later push to the fork does not run until the label is added again.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'labeled') ||
+      (github.event.action == 'labeled' && github.event.label.name == 'perf')
+    runs-on: [ self-hosted, macOS, perf ]
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+
+      # Fixed versions, so that the measurements of different commits are comparable.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: sbt/setup-sbt@v1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Measure
+        # caffeinate keeps the machine awake while it measures.
+        run: caffeinate -dimsu python3 perf/bench.py --build --out perf/results
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: perf-results
+          path: perf/results
+
+      # —— hkmc2: publish ——
+
+      - name: Publish times
+        if: github.event_name == 'push'
+        uses: benchmark-action/github-action-benchmark@v1
+        with:
+          name: Time
+          tool: customSmallerIsBetter
+          output-file-path: perf/results/time.json
+          gh-repository: github.com/hkust-taco/mlscript-perf
+          github-token: ${{ secrets.PERF_DASHBOARD_TOKEN }}
+          auto-push: true
+          max-items-in-chart: 200
+      - name: Publish memory
+        if: github.event_name == 'push'
+        uses: benchmark-action/github-action-benchmark@v1
+        with:
+          name: Memory
+          tool: customSmallerIsBetter
+          output-file-path: perf/results/memory.json
+          gh-repository: github.com/hkust-taco/mlscript-perf
+          github-token: ${{ secrets.PERF_DASHBOARD_TOKEN }}
+          auto-push: true
+          max-items-in-chart: 200
+
+      # —— PRs: compare with the latest results of hkmc2 ——
+
+      - name: Compare with hkmc2
+        if: github.event_name == 'pull_request'
+        run: python3 perf/compare.py perf/results > perf/results/comparison.md && cat perf/results/comparison.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Comment on the PR
+        # The token of a PR from a fork cannot comment.
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 perf/compare.py --post "$PR" perf/results/comparison.md
