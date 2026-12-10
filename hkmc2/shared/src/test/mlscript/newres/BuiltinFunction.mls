@@ -49,6 +49,155 @@ fun nested(holder: Holder) =
 nested(Holder((x) => x + 1))
 //│ = 42
 
+// The argument tuple supplied to invokeWith reaches the callback, and its result determines T.
+private fun invokeWith[S, T](f: Function[S, T], args: S): T = f.apply(null, args)
+
+:expect [3, 42]
+private fun inferredIdentity(x) = x
+[invokeWith(inferredIdentity, ['abc]).length, invokeWith(inferredIdentity, [41]) + 1]
+//│ = [3, 42]
+
+:expect 3
+invokeWith(x => x.text, [{text: 'abc}]).length
+//│ = 3
+
+// The callback is the only source of the types of the tuple and the result.
+private fun inspect[S, T](f: Function[S, T], observer: (S, T) -> Int) = ()
+
+:e
+inspect((x: Str) => 42, (xs, result) => xs.0.missingOnString)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	inspect((x: Str) => 42, (xs, result) => xs.0.missingOnString)
+//│ ║        	                                        ^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Str' does not contain member 'missingOnString'
+//│ ║  l.+1: 	inspect((x: Str) => 42, (xs, result) => xs.0.missingOnString)
+//│ ╙──      	            ^^^
+
+:e
+inspect((x: Str) => 42, (xs, result) => result.missingOnInt)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	inspect((x: Str) => 42, (xs, result) => result.missingOnInt)
+//│ ║        	                                        ^^^^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'missingOnInt'
+//│ ║  l.+1: 	inspect((x: Str) => 42, (xs, result) => result.missingOnInt)
+//│ ╙──      	                    ^^
+
+// An uncalled variadic function supplies an argument-array interface before it has any elements.
+:e
+inspect((...xs) => 42, (args, result) => args.length.missingOnLength)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	inspect((...xs) => 42, (args, result) => args.length.missingOnLength)
+//│ ║        	                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Int' does not contain member 'missingOnLength'
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Array[T](val length: Int) {
+//│ ╙──      	                                   ^^^
+
+// The callback body sees the tuple supplied by the annotated caller.
+:e
+invokeWith(x => x.missingOnRecord, [{text: 'abc}])
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	invokeWith(x => x.missingOnRecord, [{text: 'abc}])
+//│ ║        	                ^^^^^^^^^^^^^^^^^
+//│ ╟── Record literal does not contain member 'missingOnRecord'
+//│ ║  l.+1: 	invokeWith(x => x.missingOnRecord, [{text: 'abc}])
+//│ ╙──      	                                     ^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect 3
+fun typed(f: Function[[Str], Str]) = f('abc).length
+typed(inferredIdentity)
+//│ = 3
+
+:expect [3, 42]
+private fun genericIdentity[A](x: A): A = x
+[invokeWith(genericIdentity, ['abc]).length, invokeWith(genericIdentity, [41]) + 1]
+//│ = [3, 42]
+
+// Both arguments refer to the same saved polymorphic function.
+:expect 3
+type Unary[A, B] = Function[[A], B]
+private fun both[A, B, C, D](f: Unary[A, B], g: Unary[C, D], x: A, y: C) =
+  [f(x), g(y)]
+val saved = genericIdentity
+both(saved, saved, 42, 'abc).1.length
+//│ = 3
+//│ saved = fun genericIdentity
+
+:expect 3
+private fun curried(prefix)(suffix) = prefix + suffix
+invokeWith(invokeWith(curried, ['a]), ['bc]).length
+//│ = 3
+
+:expect 3
+class Joined(val prefix: Str)(val suffix: Str) with
+  fun size = prefix.length + suffix.length
+invokeWith(new Joined('a), ['bc]).size
+//│ = 3
+
+// Rest and optional parameters describe different accepted tuple lengths.
+:expect [0, 3]
+private fun count(...words: Array[Str]) = words.length
+[invokeWith(count, []), invokeWith(count, ['a, 'b, 'c])]
+//│ = [0, 3]
+
+// The trailing parameter keeps its position for both an empty and a nonempty rest.
+:expect [3, 3]
+private fun last(...xs: Array[Int], end: Str) = end
+[invokeWith(last, ['abc]).length, invokeWith(last, [1, 2, 'abc]).length]
+//│ = [3, 3]
+
+:expect [null, "abc"]
+private fun optional(word?: Str) = word
+[invokeWith(optional, []), invokeWith(optional, ['abc])]
+//│ = [null, "abc"]
+
+:e
+invokeWith(genericIdentity, [1, 2])
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	invokeWith(genericIdentity, [1, 2])
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function 'genericIdentity' expected 1 argument, but got 2
+//│ ║  l.XX: 	private fun genericIdentity[A](x: A): A = x
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ = 1
+
+// Inherited Function arguments retain their bindings through the subclass.
+class TypedCallback[A] extends Function[[A], A]
+fun inheritedTyped(f: TypedCallback[Str]) = f('abc).length
+
+:e
+fun inheritedMissing(f: TypedCallback[Str]) = f('abc).missingOnString
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun inheritedMissing(f: TypedCallback[Str]) = f('abc).missingOnString
+//│ ║        	                                              ^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Str' does not contain member 'missingOnString'
+//│ ║  l.+1: 	fun inheritedMissing(f: TypedCallback[Str]) = f('abc).missingOnString
+//│ ╙──      	                                      ^^^
+
+// Following the result of a recursive function type reuses the same receiver.
+:expect "recursive"
+type RecursiveCallback = Function[[Int], RecursiveCallback]
+private fun recursive(x: Int) = recursive
+private fun callTwice(f: RecursiveCallback) = f(1)(2).name
+callTwice(recursive)
+//│ = "recursive"
+
+// An unrestricted argument list can supply unknown values to the callback.
+:e
+private fun acceptAny(f: Function[Any, Int]) = ()
+acceptAny(x => x.missingOnUnknown)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	acceptAny(x => x.missingOnUnknown)
+//│ ║        	               ^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'missingOnUnknown' of a value with unknown shape.
+//│ ║  l.+1: 	private fun acceptAny(f: Function[Any, Int]) = ()
+//│ ║        	                                  ^^^
+//│ ╟── Type 'Any' is declared without a member interface.
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare type Any
+//│ ╙──      	             ^^^
+
 // A nominal subclass retains the callability of Function.
 class CallbackClass extends Function
 fun inherited(f: CallbackClass) = f(1)

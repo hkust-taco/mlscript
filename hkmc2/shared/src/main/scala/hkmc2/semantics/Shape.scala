@@ -586,15 +586,18 @@ class ErrShape(val err: ErrorReport) extends CoreHeadShape:
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup = MemberLookup.Missing
   def toLoc: Opt[Loc] = N
 
-/** An unapplied parameter list makes the runtime value a JavaScript function. */
-private[semantics] sealed trait PartialFunctionMembers(prototype: () => NominalInstanceView) extends CoreShape:
-  override protected def memberInterface(name: MemberKey)(using ResolutionContext): TermShape =
-    if isSaturated then this else prototype()
+/** The nominal Function interface of one callable receiver in the observing resolution context. */
+type FunctionInterface = TermShape => ResolutionContext ?=> NominalInstanceView
 
-private[semantics] final class FunctionDefnShape(definition: TermDefinition, parent: Opt[TermShape], prototype: () => NominalInstanceView)
+/** An unapplied parameter list makes the runtime value a JavaScript function. */
+private[semantics] sealed trait PartialFunctionMembers(prototype: FunctionInterface) extends CoreShape:
+  override protected def memberInterface(name: MemberKey)(using ResolutionContext): TermShape =
+    if isSaturated then this else prototype(this)
+
+private[semantics] final class FunctionDefnShape(definition: TermDefinition, parent: Opt[TermShape], prototype: FunctionInterface)
     extends DefnShape(definition, parent), PartialFunctionMembers(prototype)
 
-class AppShape(val receiver: CoreTermShape, val args: Term, val src: Term.App)(prototype: () => NominalInstanceView)(using DebugPrinter)
+class AppShape(val receiver: CoreTermShape, val args: Term, val src: Term.App)(prototype: FunctionInterface)(using DebugPrinter)
     extends CoreShape, PartialFunctionMembers(prototype):
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     applicationHead match
@@ -616,7 +619,7 @@ class AppShape(val receiver: CoreTermShape, val args: Term, val src: Term.App)(p
   override def toString: String = s"AppShape($receiver, ${args.showDbg})"
 
 class NewShape(val receiver: DefnShape, val classTarget: ClassValueTarget, val clsMarks: Ls[Marks], val argss: Ls[Term], val src: Term.New,
-    val supplied: Opt[Ls[TypeArgument]])(prototype: () => NominalInstanceView)(using DebugPrinter)
+    val supplied: Opt[Ls[TypeArgument]])(prototype: FunctionInterface)(using DebugPrinter)
     extends CoreShape, PartialFunctionMembers(prototype):
   def cls: BaseTypeSymbol = ClassValueShape.classSymbol(classTarget)
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
@@ -922,15 +925,12 @@ final case class CallableDeclaration(definition: TermDefinition, remaining: Ls[P
   */
 final case class CallableTypeShape(source: Term, paramLists: NELs[DeclaredParams],
     result: Opt[DeclaredType], scheme: Opt[TypeScheme], supplied: Opt[Ls[TypeArgument]],
-    declaration: Opt[CallableDeclaration], wrappedResult: Opt[WrappedResult])(using members: CallableTypeShape.Members) extends CoreHeadShape:
-  override protected def memberInterface(name: MemberKey)(using ResolutionContext): TermShape = members(this, name)
+    declaration: Opt[CallableDeclaration], wrappedResult: Opt[WrappedResult])(using members: FunctionInterface) extends CoreHeadShape:
+  override protected def memberInterface(name: MemberKey)(using ResolutionContext): TermShape = members(this)
   def tparams: Ls[DeclaredTypeParameter] = scheme.toList.flatMap(_.parameters)
   def describe: Str = declaration.fold("function with a declared signature")(d => s"function '${d.definition.bsym.nme}'")
   def toLoc: Opt[Loc] = declaration.fold(source.toLoc)(_.definition.signatureHeader.headerLoc)
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup = MemberLookup.Missing
-
-object CallableTypeShape:
-  type Members = (CallableTypeShape, MemberKey) => ResolutionContext ?=> NominalInstanceView
 
 /** Why observing a type did not expose a member interface. Keep this evidence
   * separate from semantic candidates: normalization can synthesize Any without
@@ -1481,7 +1481,8 @@ object RecordShape:
 
 
 type IntroTerm = Term.Lit | Term.UnitVal | Term.Lam
-class IntroShape(val trm: IntroTerm, val primitive: Opt[NominalInstanceView]) extends CoreHeadShape:
+class IntroShape(val trm: IntroTerm, parent: Opt[NominalInstanceView]) extends CoreHeadShape:
+  def primitive(using ResolutionContext): Opt[NominalInstanceView] = parent
   def describe: Str = trm.describe
   // Literals have global primitive interfaces; lambdas capture their scopes.
   override def isSelfContained: Bool = !trm.isInstanceOf[Term.Lam]
