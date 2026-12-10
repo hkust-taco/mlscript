@@ -1043,6 +1043,196 @@ fun isMaybe(x) = if x is rsc? C then 1 else 0
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
+// A match reads a resource scrutinee without consuming a source slot: a parameter is matched
+// in place, and any other scrutinee is bound once to a compiler temporary.
+
+class Cell(val v: Int)
+fun mkCell(): rsc Cell = new rsc Cell(1)
+fun idRsc[T](x: rsc T): rsc T = x
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define mkCell⁰ as fun mkCell¹(): rsc Cell⁰ {
+//│   return new rsc Cell⁰(1)
+//│ };
+//│ define idRsc⁰ as fun idRsc¹(x: rsc Unknown): rsc Unknown {
+//│   return x
+//│ };
+//│ define Cell¹ as class Cell⁰ {
+//│   val v²: Int⁰;
+//│   constructor Cell²(v: Int⁰) { define v² as val v³: Int⁰ = v; end }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+fun scrutParam(x: rsc Cell) = if x is Cell(v) then v else 0
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define scrutParam⁰ as fun scrutParam¹(x: rsc Cell⁰): Int⁰ {
+//│   let v: Int⁰, arg$Cell$0$: Int⁰;
+//│   match x
+//│     Cell⁰ =>
+//│       set arg$Cell$0$ = x.v³;
+//│       set v = arg$Cell$0$;
+//│       return v
+//│     else
+//│       return 0
+//│   end
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+fun scrutPlainNew() = if new Cell(1) is Cell(v) then v else 0
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define scrutPlainNew⁰ as fun scrutPlainNew¹(): Int⁰ {
+//│   let scrut: Cell⁰, v: Int⁰, arg$Cell$0$: Int⁰;
+//│   set scrut = new Cell⁰(1);
+//│   match scrut
+//│     Cell⁰ =>
+//│       set arg$Cell$0$ = scrut.v³;
+//│       set v = arg$Cell$0$;
+//│       return v
+//│     else
+//│       return 0
+//│   end
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// FIXME: the temporary takes the scrutinee's class from erasure's inference, which carries no
+// resource modifier, so binding a resource to it is an internal error.
+
+:fixme
+fun scrutNew() = if new rsc Cell(1) is Cell then 1 else 0
+//│ ╔══[INTERNAL ERROR] A value of type 'rsc Cell' was expected to have type 'Cell'
+//│ ║  l.+1: 	fun scrutNew() = if new rsc Cell(1) is Cell then 1 else 0
+//│ ╙──      	                    ^^^^^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define scrutNew⁰ as fun scrutNew¹(): Int⁰ {
+//│   let scrut: Cell⁰;
+//│   set scrut = new rsc Cell⁰(1);
+//│   match scrut
+//│     Cell⁰ =>
+//│       return 1
+//│     else
+//│       return 0
+//│   end
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:fixme
+fun scrutNewArg() = if new rsc Cell(1) is Cell(v) then v else 0
+//│ ╔══[INTERNAL ERROR] A value of type 'rsc Cell' was expected to have type 'Cell'
+//│ ║  l.+1: 	fun scrutNewArg() = if new rsc Cell(1) is Cell(v) then v else 0
+//│ ╙──      	                       ^^^^^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define scrutNewArg⁰ as fun scrutNewArg¹(): Int⁰ {
+//│   let scrut: Cell⁰, v: Int⁰, arg$Cell$0$: Int⁰;
+//│   set scrut = new rsc Cell⁰(1);
+//│   match scrut
+//│     Cell⁰ =>
+//│       set arg$Cell$0$ = scrut.v³;
+//│       set v = arg$Cell$0$;
+//│       return v
+//│     else
+//│       return 0
+//│   end
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:fixme
+fun scrutCall(): Int = if mkCell() is Cell then 1 else 0
+//│ ╔══[INTERNAL ERROR] A value of type 'rsc Cell' was expected to have type 'Cell'
+//│ ║  l.+1: 	fun scrutCall(): Int = if mkCell() is Cell then 1 else 0
+//│ ╙──      	                          ^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define scrutCall⁰ as fun scrutCall¹(): Int⁰ {
+//│   let scrut: Cell⁰;
+//│   set scrut = mkCell¹();
+//│   match scrut
+//│     Cell⁰ =>
+//│       return 1
+//│     else
+//│       return 0
+//│   end
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:fixme
+fun scrutJoin(x: rsc Cell, y: rsc Cell, c: Bool) = if (if c then x else y) is Cell(v) then v else 0
+//│ ╔══[INTERNAL ERROR] A value of type 'rsc Cell' was expected to have type 'Cell'
+//│ ║  l.+1: 	fun scrutJoin(x: rsc Cell, y: rsc Cell, c: Bool) = if (if c then x else y) is Cell(v) then v else 0
+//│ ╙──      	                                                          ^^^^^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define scrutJoin⁰ as fun scrutJoin¹(x: rsc Cell⁰, y: rsc Cell⁰, c: Bool⁰): Int⁰ {
+//│   let scrut: Cell⁰, v: Int⁰, arg$Cell$0$: Int⁰, tmp: rsc Cell⁰;
+//│   match c
+//│     true =>
+//│       set tmp = x;
+//│       end
+//│     else
+//│       set tmp = y;
+//│       end
+//│   set scrut = tmp;
+//│   match scrut
+//│     Cell⁰ =>
+//│       set arg$Cell$0$ = scrut.v³;
+//│       set v = arg$Cell$0$;
+//│       return v
+//│     else
+//│       return 0
+//│   end
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:fixme
+fun scrutGeneric(x: rsc Cell) = if idRsc(x) is Cell(v) then v else 0
+//│ ╔══[INTERNAL ERROR] A value of type 'rsc Unknown' was expected to have type 'Cell'
+//│ ║  l.+1: 	fun scrutGeneric(x: rsc Cell) = if idRsc(x) is Cell(v) then v else 0
+//│ ╙──      	                                   ^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define scrutGeneric⁰ as fun scrutGeneric¹(x: rsc Cell⁰): Int⁰ {
+//│   let scrut: Cell⁰, v: Int⁰, arg$Cell$0$: Int⁰;
+//│   set scrut = idRsc¹(x);
+//│   match scrut
+//│     Cell⁰ =>
+//│       set arg$Cell$0$ = scrut.v³;
+//│       set v = arg$Cell$0$;
+//│       return v
+//│     else
+//│       return 0
+//│   end
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// FIXME: a `rsc?` scrutinee is bound to the non-resource temporary through an unchecked cast.
+fun scrutMaybeJoin(x: rsc Cell, y: rsc? Cell, c: Bool) = if (if c then x else y) is Cell(v) then v else 0
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define scrutMaybeJoin⁰ as fun scrutMaybeJoin¹(x: rsc Cell⁰, y: rsc? Cell⁰, c: Bool⁰): Int⁰ {
+//│   let scrut: Cell⁰, v: Int⁰, arg$Cell$0$: Int⁰, tmp: rsc? Cell⁰;
+//│   match c
+//│     true =>
+//│       set tmp = x;
+//│       end
+//│     else
+//│       set tmp = y;
+//│       end
+//│   set scrut = (tmp as!! Cell⁰);
+//│   match scrut
+//│     Cell⁰ =>
+//│       set arg$Cell$0$ = scrut.v³;
+//│       set v = arg$Cell$0$;
+//│       return v
+//│     else
+//│       return 0
+//│   end
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+
 // A handler's method keeps the resource modifiers on its parameters through handler lowering
 // and lifting; its result is the effect, not the declared `rsc C`. A modifier on the handled
 // class is rejected.
