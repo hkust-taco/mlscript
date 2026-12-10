@@ -605,6 +605,9 @@ object Elaborator:
     */
   enum Interpretation:
     case Trm, Ptrn, Tpe
+    /** The head of an explicitly module-marked parameter or result type. Its type arguments
+      * and the receiver of a qualified name keep their ordinary interpretations. */
+    case ModuleTpe
     /** The receiver of a selection. The root of a chain of selections of a value or a
       * pattern is `chained`: like the value or pattern head itself, it can name a member
       * of an implicit namespace (see NewResolver.unresolvedRef). The selections of types
@@ -630,7 +633,7 @@ object Elaborator:
       case Trm | Ptrn => true
       case Rcvr(chained) => chained
       case Clss(allowImplicitNamespaces) => allowImplicitNamespaces
-      case Tpe | Annt | Parent => false
+      case Tpe | ModuleTpe | Annt | Parent => false
 
     /** The interpretation of the receiver of a selection with this interpretation. */
     def selectionReceiver: Interpretation = Rcvr(implicitNamespacing)
@@ -640,12 +643,12 @@ object Elaborator:
       case Annt => Annt
       case _ => Trm
     
+    def isType: Bool = this == Tpe || this == ModuleTpe
+
     /** The interpretation of the elements of a tuple or record with this interpretation.
       * Elements are values, even when their aggregate is a receiver or a class operand.
       */
-    def elements: Interpretation = this match
-      case Tpe => Tpe
-      case _ => Trm
+    def elements: Interpretation = if isType then Tpe else Trm
 
   enum Mode:
     case Full
@@ -953,7 +956,7 @@ end Elaborator
 
 
 import Elaborator.*
-import Elaborator.Interpretation.{Trm, Rcvr, Clss, Ptrn, Tpe, Annt}
+import Elaborator.Interpretation.{Trm, Rcvr, Clss, Ptrn, Tpe, ModuleTpe, Annt}
 
 
 class Elaborator(val tl: TraceLogger, val wd: io.Path, val prelude: Ctx)
@@ -1711,7 +1714,7 @@ extends Importer:
   /** Elaborate a tuple literal and give a lazy concatenation the result interface of its runtime constructor. */
   private def tupleLiteral[T <: Term.Tup | Term.CtxTup](tuple: T, interp: Interpretation)(using Ctx, UnderCtx): T =
     withTypeBinders(tuple)
-    if interp != Tpe && tuple.hasLazySpread then
+    if !interp.isType && tuple.hasLazySpread then
       if !newResolution then
         // New-resolution importers can observe values from units that recorded no constructor interface.
         tuple.currentShapes.add(UnknownValueShape.at(tuple))
@@ -1743,7 +1746,7 @@ extends Importer:
     if newResolution then interp match
       case Trm | Annt => requireTerm(ref)
       case Rcvr(_) => listenReceiver(ref)(_ => ())
-      case Tpe => ref.typeInterpretation = S(typeResolution(ref))
+      case Tpe | ModuleTpe => ref.typeInterpretation = S(resolveType(ref, preferModule = interp == ModuleTpe))
       case _ => ()
     ref
 
@@ -3192,13 +3195,10 @@ extends Importer:
                 res
               
               val resultTree = td.annotatedResultType
-              val resultTypeTree = resultTree.map:
-                case TypeDef(Mod, tpe, N) => tpe
-                case tpe => tpe
-              val sign = resultTypeTree.filter(_ => resultLists.isEmpty).map(term(_, Tpe)(using newCtx))
+              val sign = resultTree.filter(_ => resultLists.isEmpty).map(resultAnnotation(_)(using newCtx))
               // * A result annotation that follows parameter lists of the returned function declares the result of
               // * that function, not the result of this definition.
-              val returnedResultTree = resultTypeTree.filter(_ => resultLists.nonEmpty)
+              val returnedResultTree = resultTree.filter(_ => resultLists.nonEmpty)
               val signatureParams = separate match
                 case S(decl) => decl.signatureParams
                 case N if newResolution && (k is Fun) && pss.isEmpty =>
@@ -3823,7 +3823,7 @@ extends Importer:
             new Ident(base).withLocOf(id) -> (id.name :: Nil)
           case N =>
             id -> Nil
-        val writtenSig = sign.map(term(_, Tpe))
+        val writtenSig = sign.map(term(_, if Mod in modifiers then ModuleTpe else Tpe))
         val mfn = Modulefulness.ofSign(writtenSig)(Mod in modifiers)
         // * The argument of an optional parameter may be omitted, in which case the parameter is `null`,
         // * so the annotation of `y?: T` denotes `T | null` both for callers and in the body.
@@ -3975,6 +3975,11 @@ extends Importer:
       msg"A ${kind} cannot have parameter lists" -> tree.toLoc ::
       msg"A parenthesized function type declares a ${kind} that holds a function." -> N :: Nil))
   
+  /** Elaborate a written return type in the scope of the function that declares it. */
+  private def resultAnnotation(tree: Tree): Ctxl[Term] = tree match
+    case TypeDef(Mod, tpe, N) => term(tpe, ModuleTpe)
+    case tpe => term(tpe, Tpe)
+
   /** Elaborate the function whose parameter list is `params`. Its body `body` and the result type
     * `declaredResult` that it may declare (see `Term.Lam`) are elaborated in the context of the function,
     * which includes these parameters. */
@@ -3982,7 +3987,7 @@ extends Importer:
     ctx.nest(OuterCtx.LambdaOrHandlerBlock).givenIn:
       val (syms, nestCtx) = funParams(params)
       seedRestParameter(syms)
-      val result = declaredResult.map(term(_, Tpe)(using nestCtx))
+      val result = declaredResult.map(resultAnnotation(_)(using nestCtx))
       val bodyTerm = body(using nestCtx)
       if newResolution then result.foreach(checkDeclaredResult(bodyTerm, _))
       withTypeBinders(Term.Lam(syms, bodyTerm)(result))
@@ -4097,7 +4102,7 @@ extends Importer:
   // Imported legacy signatures are also consumed by the new resolver. Keep
   // their lexical type captures even though legacy term lookup ignores scopes.
   def ident(id: Ident, interp: Interpretation)(using Ctx): Ctxl[Opt[Term]] =
-    ctx.get(id.name, newResolution || interp == Tpe) match
+    ctx.get(id.name, newResolution || interp.isType) match
       case candidate @ (S(_: Ctx.WildcardElem) | N) =>
         // An explicit alias keeps its stored lookup name and policy. Only an unbound
         // occurrence chooses its namespaces and considers implicit operator bindings here.

@@ -51,7 +51,12 @@ class NewResolver:
     (td.k is syntax.MutVal) || (td.k is syntax.RecordField)
   
   /** Interpret types through completed symbolic candidates, independently of term overloads. */
-  def typeResolution(term: Term)(using rs: ResolutionContext): TypeResolution =
+  def typeResolution(term: Term)(using ResolutionContext): TypeResolution =
+    resolveType(term, preferModule = false)
+
+  /** Resolve a type occurrence. Elaboration supplies its written preference when it creates
+    * the reference, so later consumers of the same occurrence share the selected declaration. */
+  protected def resolveType(term: Term, preferModule: Bool)(using rs: ResolutionContext): TypeResolution =
     rs.state.typeInterpretations.get(term).orElse(term.typeInterpretation) match
       case S(result) => result
       case N =>
@@ -100,8 +105,10 @@ class NewResolver:
         def reject(shape: Shape)(using ResolutionContext): Unit =
           result.fail(msg"${shape.describe.capitalize} cannot be used as a type" -> shape.toLoc :: Nil)
           result.publish(TypeShape.Abstract)
+        def typeMember(member: BlockMemberSymbol): Opt[TypeSymbol] =
+          if preferModule then member.asMod.orElse(member.asTpe) else member.asTpe
         def selectMember(member: BlockMemberSymbol)(using ResolutionContext): Unit = member.onComplete: () =>
-          member.asTpe.orElse(member.asModOrObj) match
+          typeMember(member) match
             case S(symbol) => select(symbol)
             case N =>
               result.fail(msg"${member.describe.capitalize} cannot be used as a type" -> member.headerLoc :: Nil)
@@ -123,12 +130,12 @@ class NewResolver:
           // An alias's lexical qualification substitutes type references; it
           // does not cross an invocation boundary. Captured function and class
           // parameters still retain their actual value-scope crossings.
-          case Capture(base, _: TypeAliasSymbol) => typeResolution(base).listen(result.publish)
-          case Capture(base, thru) => result.publish(TypeShape.Reference(typeResolution(base),
+          case Capture(base, _: TypeAliasSymbol) => resolveType(base, preferModule).listen(result.publish)
+          case Capture(base, thru) => result.publish(TypeShape.Reference(resolveType(base, preferModule),
             EntryMark(ResolutionBoundary(thru), N, NoMarks) :: Nil, Map.empty, TypeSubstitution.empty))
           case TyApp(base, args) =>
             rctx.recordAppliedTypeArguments(base.withoutCaptures, args.length)
-            result.publish(TypeShape.Applied(typeResolution(base), args.map(typeArgumentResolution)))
+            result.publish(TypeShape.Applied(resolveType(base, preferModule), args.map(typeArgumentResolution)))
           case Forall(params, outer, body) =>
             result.publish(TypeShape.Polymorphic(params.map: param =>
               TypeQuantifier(rctx.typeParameter(param.sym),
@@ -176,7 +183,7 @@ class NewResolver:
             result.publish(TypeShape.Abstract)
           case _ => listen(term, discardMarks = true):
             case shape: SymShape => shape.sym.onComplete: () =>
-              shape.sym.asTpe.orElse(shape.sym.asModOrObj) match
+              typeMember(shape.sym) match
                 case S(symbol) => selectReference(symbol, shape)
                 case N => reject(shape)
             case shape: TermShape => reject(shape)
