@@ -1100,6 +1100,11 @@ final class TupleShape private (val source: Term, val elements: Ls[TupleShape.El
   lazy val segments: Ls[TupleShape.Segment] = sourceSegments.map:
     case field: TupleShape.Fixed => field.instantiate(instances)
     case TupleShape.Unknown(source, element) => TupleShape.Unknown(source, element.instantiate(instances))
+  lazy val minimumLength: Int = segments.count(_.isInstanceOf[TupleShape.Fixed])
+  lazy val variableSegments: Int = segments.length - minimumLength
+  /** Can this tuple have a length in the inclusive range? Each variable segment can be empty. */
+  def overlapsLengths(min: Int, max: Opt[Int]): Bool =
+    (variableSegments > 0 || minimumLength >= min) && max.forall(minimumLength <= _)
   /** Does this candidate already depend on the given producer in the given context?
     * `source` identifies the producer by syntax-node identity; `marks` distinguish
     * its spread contexts. Inspect the selected dependency tree, not flattened

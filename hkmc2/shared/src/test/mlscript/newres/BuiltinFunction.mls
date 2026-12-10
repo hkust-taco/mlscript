@@ -154,12 +154,34 @@ private fun optional(word?: Str) = word
 
 // With no label, the only argument is the trailing Bool. With a label, the rest can have any length.
 :expect [0, 0, 2]
-type Args = [Bool] | [Str | null, ...Array[Int], Bool]
+type Args = [Str?, ...Array[Int], Bool]
 private fun lengths(f: Function[Args, Int]) =
   [f.apply(null, [true]), f.call(null, null, false), f.call(null, 'label, 1, 2, true)]
 private fun countMiddle(label?: Str, ...xs: Array[Int], last: Bool) = xs.length
 lengths(countMiddle)
 //│ = [0, 0, 2]
+
+// Only layouts of the supplied length contribute to the inferred trailing type.
+:expect [3, 3]
+private fun tailOf[A](xs: [Str?, ...Array[Int], A]): A = xs.(xs.length - 1)
+[tailOf(['abc]).length, tailOf([null, 1, 'abc]).length]
+//│ = [3, 3]
+
+// Omitting the optional label leaves only Bool at index zero, even with two adjacent spreads.
+:e
+private fun headOf(xs: [Str?, ...Array[Int], ...Array[Int], Bool]) = xs.0.missingOnHead
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private fun headOf(xs: [Str?, ...Array[Int], ...Array[Int], Bool]) = xs.0.missingOnHead
+//│ ║        	                                                                     ^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Str' does not contain member 'missingOnHead'
+//│ ║  l.+1: 	private fun headOf(xs: [Str?, ...Array[Int], ...Array[Int], Bool]) = xs.0.missingOnHead
+//│ ║        	                        ^^^
+//│ ╟── Null literal does not contain member 'missingOnHead'
+//│ ║  l.+1: 	private fun headOf(xs: [Str?, ...Array[Int], ...Array[Int], Bool]) = xs.0.missingOnHead
+//│ ║        	                        ^^^^
+//│ ╟── Value of type 'Bool' does not contain member 'missingOnHead'
+//│ ║  l.+1: 	private fun headOf(xs: [Str?, ...Array[Int], ...Array[Int], Bool]) = xs.0.missingOnHead
+//│ ╙──      	                                                            ^^^^
 
 :e
 invokeWith(genericIdentity, [1, 2])

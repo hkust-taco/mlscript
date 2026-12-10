@@ -167,10 +167,12 @@ class NewResolver:
           case Ref(sym: VarSymbol) if sym.decl.exists(_.isInstanceOf[TyParam]) =>
             result.publish(rctx.typeParameter(sym))
           case Tup(fields) => result.publish:
+            import TypeShape.TupleFieldKind.*
             TypeShape.Tuple:
               fields.map:
-                case Fld(_, sign, _) => TypeShape.TupleField(typeResolution(sign), spread = false)
-                case Spd(_, sign, _) => TypeShape.TupleField(typeResolution(sign), spread = true)
+                case Fld(flags, sign, _) =>
+                  TypeShape.TupleField(typeResolution(sign), if flags.opt then Optional else Required)
+                case Spd(_, sign, _) => TypeShape.TupleField(typeResolution(sign), Spread)
           case record: Rcd =>
             val fields = record.stats.collect { case field: RcdField => field }
             if fields.length != record.stats.length || fields.exists(_.key.isEmpty)
@@ -394,7 +396,7 @@ class NewResolver:
                   // An abstract constructor could forward an argument unchanged.
                   case _ => args.foreach(_.foreachType(child))
               case TypeShape.Tuple(fields) => fields.foreach: field =>
-                if field.spread then child(field.tpe) else guardedChild(field.tpe)
+                if field.kind == TypeShape.TupleFieldKind.Spread then child(field.tpe) else guardedChild(field.tpe)
               case TypeShape.Record(_, fields) => fields.foreach((_, field) => field.foreachType(guardedChild))
               case TypeShape.Function(params, result) => guardedChild(typeResolution(params)); guardedChild(result)
               case TypeShape.Polymorphic(params, _, body) =>
@@ -520,7 +522,7 @@ class NewResolver:
             case TypeShape.Union(left, right) => follow(left); follow(right)
             // A spread splices its operand into this tuple; it does not place
             // that operand under a tuple field that could guard recursion.
-            case TypeShape.Tuple(fields) => fields.filter(_.spread).foreach(field => follow(field.tpe))
+            case TypeShape.Tuple(fields) => fields.iterator.filter(_.kind == TypeShape.TupleFieldKind.Spread).foreach(field => follow(field.tpe))
             case TypeShape.Intersection(left, right) => follow(left); follow(right)
             case TypeShape.Negation(base) => follow(base)
             case TypeShape.Polymorphic(params, _, body) =>
@@ -1607,11 +1609,31 @@ class NewResolver:
                       case NoShape => ()
                   case _ => publish(shape))
               case TypeShape.Tuple(fields) =>
+                import TypeShape.TupleFieldKind
+                val required = fields.segmentLength(_.kind == TupleFieldKind.Required)
+                val optional = fields.iterator.drop(required).takeWhile(_.kind == TupleFieldKind.Optional).length
+                def layouts(elements: Ls[TupleShape.Element])(using ResolutionContext): Unit =
+                  def emit(layout: Ls[TupleShape.Element]): Unit = publish(TupleShape(current.resolution.source, layout)(this))
+                  emit(elements)
+                  if optional > 0 then
+                    val (prefix, rest) = elements.splitAt(required)
+                    val (slots, suffix) = rest.splitAt(optional)
+                    // Omitting a slot ends the supplied prefix. Adjacent spreads must all
+                    // allow zero elements, and any fields after them remain in the tuple.
+                    def afterEmptySpreads(rest: Ls[TupleShape.Element]): Opt[Ls[TupleShape.Element]] = rest match
+                      case TupleShape.Spread(tuple, _) :: tail =>
+                        if tuple.minimumLength == 0 then afterEmptySpreads(tail) else N
+                      case (_: TupleShape.Unknown) :: tail => afterEmptySpreads(tail)
+                      case _ => S(rest)
+                    afterEmptySpreads(suffix).foreach: tail =>
+                      slots.foldLeft(prefix.reverse): (supplied, slot) =>
+                        emit(tail.reverse_:::(supplied))
+                        slot :: supplied
                 def expand(rest: Ls[TypeShape.TupleField], reversed: Ls[TupleShape.Element])(using ResolutionContext): Unit = rest match
-                  case Nil => publish(TupleShape(current.resolution.source, reversed.reverse)(this))
-                  case TypeShape.TupleField(field, false) :: tail =>
+                  case Nil => layouts(reversed.reverse)
+                  case TypeShape.TupleField(field, TupleFieldKind.Required | TupleFieldKind.Optional) :: tail =>
                     expand(tail, TupleShape.TypedField(TypeArgument.invariant(declaredType(field, current)), Nil) :: reversed)
-                  case TypeShape.TupleField(field, true) :: tail =>
+                  case TypeShape.TupleField(field, TupleFieldKind.Spread) :: tail =>
                     listenTypeViews(declaredType(field, current), TypeView.Provided):
                       case Marked(tuple: TupleShape, marks) =>
                         expand(tail, TupleShape.Spread(tuple, marks) :: reversed)
@@ -2541,16 +2563,19 @@ class NewResolver:
           case unknown @ Marked(_: UnknownValueShape, _) =>
             tuple.segments.foreach(segment => constrain(segment.element, unknown))
           case Marked(supplied: TupleShape, suppliedContext) =>
-            val arity = Arity(leading.length, leading.length, middle.nonEmpty, trailing.length)
-            zipTupleShapes(Nil, arity, supplied, suppliedContext): (index, shape) =>
-              shape match
-                case value: TermShape if arity.hasRest && index == leading.length =>
-                  listenArrayElements(value): element =>
-                    middle.foreach(segment => constrain(segment.element, element))
-                case value: TermShape =>
-                  val position = if arity.hasRest && index > leading.length then index - 1 else index
-                  constrain(positions(position).element, value)
-                case NoShape => ()
+            // Different optional prefixes (or union alternatives) can put a type variable in
+            // different positions. Only a layout of a possible supplied length constrains it.
+            if supplied.overlapsLengths(tuple.minimumLength, Option.when(tuple.variableSegments == 0)(tuple.minimumLength)) then
+              val arity = Arity(leading.length, leading.length, middle.nonEmpty, trailing.length)
+              zipTupleShapes(Nil, arity, supplied, suppliedContext): (index, shape) =>
+                shape match
+                  case value: TermShape if arity.hasRest && index == leading.length =>
+                    listenArrayElements(value): element =>
+                      middle.foreach(segment => constrain(segment.element, element))
+                  case value: TermShape =>
+                    val position = if arity.hasRest && index > leading.length then index - 1 else index
+                    constrain(positions(position).element, value)
+                  case NoShape => ()
           case _ =>
             listenArrayElements(actual): element =>
               tuple.segments.foreach(segment => constrain(segment.element, element))
@@ -3330,8 +3355,8 @@ class NewResolver:
   private def zipTupleShapes(mss: Ls[Marks], arity: Arity, tuple: TupleShape, marks: Marks)(
       publish: (Int, TermShape | NoShape) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
     val Arity(leadingRequired, expectedCount, hasRest, trailing) = arity
-    val knownCount = tuple.segments.count(_.isInstanceOf[TupleShape.Fixed])
-    val unknownCount = tuple.segments.length - knownCount
+    val knownCount = tuple.minimumLength
+    val unknownCount = tuple.variableSegments
     val minExtra = (arity.required - knownCount).max(0)
     val extra = (expectedCount - knownCount).max(0)
     // Match leading positions from the left and trailing positions from the right.
@@ -3390,10 +3415,8 @@ class NewResolver:
     val reportKey = new Object
     args.observeArguments:
       case Marked(tuple: TupleShape, marks) =>
-        val known = tuple.segments.count(_.isInstanceOf[TupleShape.Fixed])
-        val unknown = known != tuple.segments.length
-        val mismatch = (!unknown && known < arity.required) || (!arity.hasRest && known > arity.leading)
-        if mismatch then
+        if !tuple.overlapsLengths(arity.required, Option.unless(arity.hasRest)(arity.leading)) then
+          val known = tuple.minimumLength
           // The arguments of a function application go to the declared parameters of the callee, so the
           // application remains meaningful code: it runs as in JavaScript, or fails a runtime arity check.
           // A constructor arity error invalidates the entire `new` expression. Lowering replaces it
@@ -3404,7 +3427,7 @@ class NewResolver:
             case nw: Term.New => rctx.markError(nw)
             case _ => ()
           if rctx.state.reportedArities.getOrElseUpdate(reportKey, mutable.Set.empty).add(known) then
-            val count = if unknown then msg"at least ${known}" else msg"${known}"
+            val count = if tuple.variableSegments > 0 then msg"at least ${known}" else msg"${known}"
             resolError(src, callable.arityDiagnostic(msg"${callable.describe.capitalize} expected ${arity.describe}, but got ${count}"))
         else matched((tuple, marks))
       case _ => resolError(src, msg"Expected an argument tuple." -> args.writtenArguments.toLoc :: Nil)
@@ -3793,10 +3816,7 @@ class NewResolver:
           val captured = summon[SrcScope].captureFromRoot(slice)(captureType)
           matchShapePat(instanceShape(captured), rest)(_ => ())
         def tupleBindings(tuple: TupleShape, marks: Marks, input: TermShape)(using ResolutionContext): Unit =
-          val segments = tuple.segments
-          val known = segments.count(_.isInstanceOf[TupleShape.Fixed])
-          val uncertain = known != segments.length
-          if (uncertain || known >= required) && (spread.nonEmpty || known <= required) then
+          if tuple.overlapsLengths(required, Option.when(spread.isEmpty)(required)) then
             val patterns = leading ::: spread.toList.flatMap((_, rest, trailing) => rest :: trailing)
             val arity = Arity(leading.length, leading.length, spread.nonEmpty, trailing.length)
             zipTupleShapes(Nil, arity, tuple, marks): (index, value) =>
@@ -5224,26 +5244,14 @@ class NewResolver:
 
     private def layout(params: Ls[DeclaredType], rest: Opt[Variadic[DeclaredType]], required: Int,
         path: Ls[Marks])(using ResolutionContext): Unit =
-      def field(tpe: DeclaredType, spread: Bool): TypeShape.TupleField =
+      import TypeShape.TupleFieldKind.*
+      def field(tpe: DeclaredType, kind: TypeShape.TupleFieldKind): TypeShape.TupleField =
         val res = endpoint()
         res.publish(TypeShape.CapturedArgument(TypeArgument.invariant(transportType(tpe, path))))
-        TypeShape.TupleField(res, spread)
-      val trailing = rest.toList.flatMap(_.trailing.map(field(_, false)))
-      val tail = rest.fold(trailing)(r => field(r.param, true) :: trailing)
+        TypeShape.TupleField(res, kind)
       val (prefix, optional) = params.splitAt(required)
-      // A caller may omit a suffix of the optional parameters. Share each suffix and
-      // the trailing parameters between alternatives so the type graph grows linearly.
-      lazy val omitted =
-        val res = endpoint()
-        res.publish(TypeShape.Tuple(trailing))
-        res
-      val suffix = optional.foldRight(tail): (p, next) =>
-        val included = endpoint()
-        included.publish(TypeShape.Tuple(field(p, false) :: next))
-        val choice = endpoint()
-        choice.publish(TypeShape.Union(omitted, included))
-        TypeShape.TupleField(choice, true) :: Nil
-      domain.publish(TypeShape.Tuple(prefix.map(field(_, false)) ::: suffix))
+      val suffix = rest.toList.flatMap(r => field(r.param, Spread) :: r.trailing.map(field(_, Required)))
+      domain.publish(TypeShape.Tuple(prefix.map(field(_, Required)) ::: optional.map(field(_, Optional)) ::: suffix))
 
   /** Register declaration edges even for unused classes. Parent lookup waits for forward
     * definitions and follows inherited members using the same shapes as ordinary selection.
