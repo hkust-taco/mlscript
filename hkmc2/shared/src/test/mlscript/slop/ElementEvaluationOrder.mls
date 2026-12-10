@@ -61,3 +61,21 @@ fun callWithElement() = {
 }
 callWithElement()
 //│ = [1, 8]
+
+// A foreign method call reads the method before its arguments and passes the original receiver as `this`.
+// FIXME: lowering evaluates the element read before it reads the method. The getter replaces the selected method.
+:fixme
+:noInline
+:expect 7
+fun callSelected() = {
+  let receiver = globalThis.eval("({ n: 7, pick() { return this.n } })")
+  fun replace() = {
+    set receiver.("pick") = x => 99
+    [0]
+  }
+  let source = new Source(replace)
+  receiver.pick(source.values.[0])
+}
+callSelected()
+//│ ═══[RUNTIME ERROR] Expected: '7', got: '99'
+//│ = 99
