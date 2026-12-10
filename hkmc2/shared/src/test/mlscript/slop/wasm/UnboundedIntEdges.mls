@@ -1,0 +1,254 @@
+:.
+
+// Edge cases of the arithmetic of unbounded `Int`s on Wasm (see `UnboundedInts.mls`).
+
+
+
+// * Carries and borrows
+
+// A carry or a borrow that crosses every digit changes the length of the magnitude.
+:expect 18446744073709551616n
+18446744073709551615 + 1
+//│ Wasm result:
+//│ = 18446744073709551616n
+
+
+:expect 18446744073709551615n
+18446744073709551616 - 1
+//│ Wasm result:
+//│ = 18446744073709551615n
+
+
+:expect 340282366920938463463374607431768211455n
+340282366920938463463374607431768211456 - 1
+//│ Wasm result:
+//│ = 340282366920938463463374607431768211455n
+
+
+// The product of digits that are all ones carries into each digit of the result.
+:expect 18446744065119617025n
+4294967295 * 4294967295
+//│ Wasm result:
+//│ = 18446744065119617025n
+
+
+:expect 340282366920938463426481119284349108225n
+18446744073709551615 * 18446744073709551615
+//│ Wasm result:
+//│ = 340282366920938463426481119284349108225n
+
+
+
+// * `i31ref` operands
+
+// The operators compute on `i31ref`s with 32-bit and 64-bit instructions, whose results can need boxing.
+:expect 1073741824
+-1073741824 * -1
+//│ Wasm result:
+//│ = 1073741824
+
+
+:expect 0
+-1073741824 % -1
+//│ Wasm result:
+//│ = 0
+
+
+:expect 1152921502459363329n
+1073741823 * 1073741823
+//│ Wasm result:
+//│ = 1152921502459363329n
+
+
+:expect 1152921504606846976n
+-1073741824 * -1073741824
+//│ Wasm result:
+//│ = 1152921504606846976n
+
+
+:expect -1152921503533105152n
+-1073741824 * 1073741823
+//│ Wasm result:
+//│ = -1152921503533105152n
+
+
+
+// * Zero
+
+// A zero result is the `i31ref` zero, whichever operands produce it.
+:expect 1
+18446744073709551616 - 18446744073709551616 is Int31
+//│ Wasm result:
+//│ = 1
+
+
+:expect 1
+18446744073709551616 + -18446744073709551616 is Int31
+//│ Wasm result:
+//│ = 1
+
+
+:expect 1
+0 * 18446744073709551616 is Int31
+//│ Wasm result:
+//│ = 1
+
+
+:expect 1
+18446744073709551616 * 0 is Int31
+//│ Wasm result:
+//│ = 1
+
+
+:expect 1
+5 / 18446744073709551616 is Int31
+//│ Wasm result:
+//│ = 1
+
+
+// The zero remainder of a negative dividend is the same zero.
+:expect 1
+-8589934592 % 2 === 0
+//│ Wasm result:
+//│ = 1
+
+
+
+// * Division
+
+// A dividend smaller than the divisor is its own remainder.
+:expect 5
+5 % 18446744073709551616
+//│ Wasm result:
+//│ = 5
+
+
+:expect -5
+-5 % 18446744073709551616
+//│ Wasm result:
+//│ = -5
+
+
+// A divisor of one digit above 2^31 needs the unsigned division of 64-bit numbers.
+:expect 16
+340282366920938463463374607431768211456 % 2147483649
+//│ Wasm result:
+//│ = 16
+
+
+:expect 158456324954741698926609432560n
+340282366920938463463374607431768211456 / 2147483649
+//│ Wasm result:
+//│ = 158456324954741698926609432560n
+
+
+:expect -6148914691236517205n
+-18446744073709551616 / 3
+//│ Wasm result:
+//│ = -6148914691236517205n
+
+
+:expect -1
+-18446744073709551616 % 3
+//│ Wasm result:
+//│ = -1
+
+
+:expect -715827882
+-2147483648 / 3
+//│ Wasm result:
+//│ = -715827882
+
+
+:expect -2
+-2147483648 % 3
+//│ Wasm result:
+//│ = -2
+
+
+// With a divisor of several digits, the partial remainder needs one more digit than the divisor when the top bit
+// of the divisor is set.
+:expect 18446744073709551617n
+340282366920938463463374607431768211455 / 18446744073709551615
+//│ Wasm result:
+//│ = 18446744073709551617n
+
+
+:expect 0
+340282366920938463463374607431768211455 % 18446744073709551615
+//│ Wasm result:
+//│ = 0
+
+
+:expect 4294967295
+79228162514264337593543962681 / 18446744073709551623
+//│ Wasm result:
+//│ = 4294967295
+
+
+:expect 18446744043644792896n
+79228162514264337593543962681 % 18446744073709551623
+//│ Wasm result:
+//│ = 18446744043644792896n
+
+
+// A division for which Knuth's algorithm D, which estimates each digit of the quotient from the top digits of its
+// operands, estimates a digit that is one too large.
+:expect 3
+39614081257132168796771975171 / 9903520314283042199192993793
+//│ Wasm result:
+//│ = 3
+
+
+:expect 9903520314283042199192993792n
+39614081257132168796771975171 % 9903520314283042199192993793
+//│ Wasm result:
+//│ = 9903520314283042199192993792n
+
+
+
+// * Comparisons
+
+// The longer of two negative `Int`s is the smaller one.
+:expect 1010
+fun bit(b) = if b then 1 else 0
+bit(-18446744073709551616 < -4294967296) * 1000 + bit(-4294967296 < -18446744073709551616) * 100
+  + bit(18446744073709551616 > 4294967296) * 10 + bit(-18446744073709551616 >= 0)
+//│ Wasm result:
+//│ = 1010
+
+
+// A boxed `Int` equals no value that is not an `Int`.
+:expect 0
+fun bit(b) = if b then 1 else 0
+bit(1073741824 === null) * 10 + bit(null === 1073741824)
+//│ Wasm result:
+//│ = 0
+
+
+
+// * Storage
+
+// A mutable field holds `Int`s of both representations.
+:expect 18446744073709551616n
+class Counter(mut val count: Int) with
+  fun scale() = set count = count * 4294967296
+let counter = new mut Counter(1)
+counter.scale()
+counter.scale()
+counter.count
+//│ Wasm result:
+//│ = 18446744073709551616n
+
+
+// The host receives a thrown `Int` as it receives a result.
+:re
+throw 4294967296
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] 4294967296
+
+
+:re
+throw 123456789012345678901234567890
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] 123456789012345678901234567890

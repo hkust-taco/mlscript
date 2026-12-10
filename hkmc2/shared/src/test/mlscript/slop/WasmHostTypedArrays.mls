@@ -1,0 +1,21 @@
+:.
+:js
+
+import "../../mlscript-compile/wasm/modules/TypedArrays.mjs"
+
+// A typed array of a Wasm file is opaque to the host, which passes it back to Wasm. The host passes an element as
+// a number: an `Int8Array` stores the low 8 bits of 200, which it reads as -56.
+:expect -56
+let bytes = TypedArrays.make(2)
+TypedArrays.put(bytes, 0, 200)
+TypedArrays.get(bytes, 0)
+//│ = -56
+//│ bytes = {}
+
+:expect 2
+TypedArrays.wordCount()
+//│ = 2
+
+:expect 0
+TypedArrays.firstWord()
+//│ = 0

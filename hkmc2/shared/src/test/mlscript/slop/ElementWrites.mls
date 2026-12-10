@@ -1,0 +1,121 @@
+:.
+
+// The JavaScript of a checked element write `set xs.[i] = v`, which counts a negative index from the end of the
+// array.
+
+
+// A literal index needs no test at runtime.
+:sjs
+let t = mut [1, 2, 3]
+set t.[0] = 8
+set t.[-1] = 9
+t
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let t; t = [ 1, 2, 3 ]; t[0] = 8; t[t.length - 1] = 9; return t
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [8, 2, 9]
+//│ t = [8, 2, 9]
+
+
+// Any other index is tested at runtime. The array, the index, and the value are evaluated once, in this order.
+:sjs
+:noInline
+fun arr(t) =
+  print("array")
+  t
+fun idx() =
+  print("index")
+  -1
+fun value() =
+  print("value")
+  5
+let t = mut [1, 2]
+set arr(t).[idx()] = value()
+t
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let arr, idx, value, t1, tmp, tmp1, tmp2;
+//│ arr = function arr(t2) {
+//│   Predef.print("array");
+//│   return t2
+//│ };
+//│ idx = function idx() {
+//│   Predef.print("index");
+//│   return -1
+//│ };
+//│ value = function value() {
+//│   Predef.print("value");
+//│   return 5
+//│ };
+//│ t1 = [
+//│   1,
+//│   2
+//│ ];
+//│ tmp = arr(t1);
+//│ tmp1 = idx();
+//│ tmp2 = value();
+//│ {
+//│   const array = tmp, index = tmp1;
+//│   array[index < 0 ? array.length + index : index] = tmp2;
+//│ }
+//│ return t1
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ > array
+//│ > index
+//│ > value
+//│ = [1, 5]
+//│ t = [1, 5]
+
+
+// An index that is still negative after counting from the end names a property that is not an element: the write
+// keeps the elements. The Wasm backend traps on it (see `wasm/TypedArrayEdges.mls`).
+let t = mut [1, 2]
+set t.[-5] = 0
+[t.length, t.[0], t.[1]]
+//│ = [2, 1, 2]
+//│ t = [1, 2]
+
+
+fun put(xs: Array[Int], i: Int) = set xs.[i] = 0
+let t = mut [1, 2]
+put(t, -5)
+[t.length, t.[0], t.[1]]
+//│ = [2, 1, 2]
+//│ t = [1, 2]
+
+
+
+// * Unsigned numbers
+
+// A pattern that destructures an unsigned number binds its bit pattern, which is the field of its class.
+:expect -1
+fun bits(x: UInt32) = if x is UInt32(b) then b.value else 0
+bits(UInt32(4294967295))
+//│ = -1
+
+
+:!js
+:wasm
+:expect -1
+fun bits(x: UInt32) = if x is UInt32(b) then b.value else 0
+bits(UInt32(4294967295))
+//│ Wasm result:
+//│ = -1
+
+
+// The host reads the result of a function as an unsigned number when its inferred type is unsigned.
+:!js
+:wasm
+:expect 4294967295
+fun pick(first: Bool) = if first then UInt32(1) else UInt32(4294967295)
+pick(false)
+//│ Wasm result:
+//│ = 4294967295
+
+
+:!js
+:wasm
+:expect 18446744073709551615n
+fun max() = UInt64(18446744073709551615)
+max()
+//│ Wasm result:
+//│ = 18446744073709551615n
