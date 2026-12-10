@@ -7,16 +7,15 @@ is in fact likely to contain parts that are unintelligible to readers who lack s
 
 ## Suite inventory
 
-**27 of 1,091 tracked worksheets start in legacy mode.** Ten other worksheets
-start in 0.3.x and explicitly switch to legacy resolution for comparison.
-The counts follow `:.` and `:..` through directory configurations. They exclude
-the archived `ucs/staging/` files and benchmark worksheets that exit before
-their bodies. Worksheet paths below are relative to
-[mlscript](../hkmc2/shared/src/test/mlscript) and omit the `.mls` extension.
+**21 of 1,091 tracked worksheets start in legacy mode.** Eleven others start
+in 0.3.x and switch to legacy resolution for part of the worksheet.
+The counts follow `:.` and `:..` through directory configurations. The total
+excludes configuration files and the archived `ucs/staging/` worksheets.
+Worksheet paths below are relative to [mlscript](../hkmc2/shared/src/test/mlscript) and omit the `.mls` extension.
 
 | Reason a worksheet starts in legacy mode | Count |
 | --- | ---: |
-| Interface, fixture, or design blockers listed below | 12 |
+| Interface, fixture, or design blockers listed below | 6 |
 | Implicit contextual arguments or instance lookup | 12 |
 | Explicit `using` arguments | 1 |
 | Deliberate legacy coverage (module-check switch or cross-version import) | 2 |
@@ -38,25 +37,26 @@ The classifications below identify the first independent failure. A later
 
 | Primary blocker and worksheets | Classification and evidence |
 | --- | --- |
-| Explicit module annotations — `OverloadedModulesInSignatures` | **Regression.** With both a class and a module named `ClsMod`, `fun f: module ClsMod = ClsMod` checks the module value against the *class* type. The same mistake checks `module TypMod` against the type alias `Int`. The separate `TrmMod` example already has a rejected declaration. |
-| Legacy module restrictions — `basics/BadModuleUses`, `basics/ModuleMethods` | **Intended for ordinary values, open for explicit markers.** JavaScript 0.3.x supports returning a module, storing it and passing it to a function. The suites also expect a malformed result such as `module null` or a parameter marked `module` without a suitable declared type to fail. Those checks require a decision about what the explicit marker guarantees. The first-class module fixture distinguishes frontend behavior from a Wasm backend restriction. [FailedImportFixture](../hkmc2/shared/src/test/mlscript/slop/wasm/FailedImportFixture.mls) |
-| Explicit JavaScript receivers — `codegen/PrivateMembers`, `codegen/ThisCallVariations` | **Intended privacy and parameter checks; missing library interface.** An enclosing class can read its private member through `id(this)`; external `f.x` fails during resolution. A detached private method can run with a compatible receiver in JavaScript, but a known function has no declared `.call`. The custom operators additionally call `f.call` on an unannotated exported parameter. |
+| Explicit module annotations — `OverloadedModulesInSignatures` | **Current 0.3.x regression.** In `fun f: module ClsMod = ClsMod`, the right-hand side resolves to the module. The return annotation resolves to the same-named class, so the definition fails. For `fun f: module TypMod = TypMod`, the return annotation resolves to the alias for `Int` and fails the same check. Both definitions pass in 0.2.x. The separate `TrmMod` example starts with an invalid companion declaration. |
 | Generator input — `codegen/Generators` | **Library contract gap.** The current `Iterator[T]` declares zero-argument `next()`. In this fixture, `test.next(123)` sends 123 through `yield*` and expects `{value: 123, done: true}`. Annotating the printing helper alone leaves that call invalid. [GeneratorResults](../hkmc2/shared/src/test/mlscript/newres/GeneratorResults.mls) |
 | Resumptive handler result — `handlers/TailResumptiveHandlers` | **Known resolver limitation.** Declaring the base operation as `perform(x: Int): Int` gets the ordinary calls, aborts and arithmetic through resolution. One case returns the continuation itself from the handler and calls the result of the whole `handle`. The resolver publishes an unknown result for a user handler; the operation's declared result describes a different expression. [HandlerResults](../hkmc2/shared/src/test/mlscript/newres/HandlerResults.mls) |
 | Transformed pattern outputs — `ups/transformation/PatternIdentity`, `ups/transformation/TermIdentity` | **Regression in resolving valid matches.** The matcher can produce two rebuilt boxes; resolution loses the output fields before `a.value.value` or the counter checks run. The legacy ordinary matcher demonstrates the expected identity and effect order. The existing compiled-matcher sharing failures are separate and must remain observable. |
 | Range capture — `ups/examples/Computation` | **Open range contract and missing library member.** `(0 ..= 59) as minute` supplies no receiver interface for `minute.toString()`. The matcher emits two comparisons; its JavaScript comparisons can coerce the input. Integer endpoints alone do not prove that the matched value is an integer. The declared `Str` interface also lacks `padStart`. |
-| Recursive examples — `ups/examples/EvaluationContext2`, `ups/examples/HindleyMilner` | **Intended interface checks, with separate fixture and resolver gaps.** Giving the recursive `freeVars` getters their `Set[Ident]` and `Set[Str]` results resolves the reported `union` failures. In the evaluator, `body: Term` then exposes a call to `subst`, which the worksheet never defines. In Hindley–Milner, annotating `Subst.compose(that: Subst)` and `generalize(typ: Type)` clears those receiver failures; the higher-order `P.unapply`, transformed `Unify` result and contextual `Gen` calls remain distinct problems. |
 
 ### Proposed changes for the remaining ports
 
-- **Module annotations.** Carry the explicit module interpretation from each written parameter or result annotation into type resolution, including across imports. Select the module side of a class/module or alias/module pair there. Test the plain type, the marked type and a same-named term independently. Decide whether `module` also restricts the supplied value and which malformed annotations warrant a diagnostic before replacing the old module checks.
-- **JavaScript interfaces.** Give `Function.call` a receiver followed by the underlying function's arguments and preserve its return type, alongside `bind` and `apply`. Test it on a detached method with both a valid receiver and a receiver that fails the JavaScript private-brand check. For generators, model the yielded value, completion value and value sent on resumption separately. Preserve the zero-argument iterator interface for existing consumers and test both calls to `next` through `yield*`. These are public prelude changes. [Prelude](../hkmc2/shared/src/test/mlscript/decls/Prelude.mls)
-- **Handler results.** Track the value accepted by a resumption, the result of the resumed computation, and the answers a handler clause can return to the enclosing block. Join normal completion with reachable clause returns at that handler. A callable result needs a valid argument list and evidence that the result is callable on that path. Keep the tests for aborting, returning the continuation and calling it later. [Handler implementation](../hkmc2/shared/src/main/scala/hkmc2/semantics/NewResolver.scala)
+- **Proposed module lookup change.** When a parameter or return annotation explicitly says `module`, use the module declaration for that name, including across imports. Plain `ClsMod` and `TypMod` would keep their class and alias meanings in type position. Which other uses of the marker should be rejected, such as `module null` or `fun f(module m)`, is an open language question. The legacy expectations live in `codegen/NoModuleCheck`.
+- **Generator interface.** Model the yielded value, completion value and value sent on resumption separately. Preserve the zero-argument iterator interface for existing consumers and test both calls to `next` through `yield*`. This requires a public prelude change. [Prelude](../hkmc2/shared/src/test/mlscript/decls/Prelude.mls)
+- **Handler results.** Track what a resumption accepts, what invoking it returns, and what each reachable clause returns to the enclosing handler. Combine those answers with normal completion before checking a selection or call on the result. [Issue #657](https://github.com/hkust-taco/mlscript/issues/657)
 - **Pattern outputs.** Give named patterns an output interface that recursive uses can subscribe to. Conjunction produces both outputs; a constructor pattern that transforms a field must describe the rebuilt object's field. Reuse summaries per declaration and type context to bound recursive analysis. Runtime matcher sharing needs a separate criterion: independent transform occurrences must execute independently, including when two uses substitute the same pattern argument. Keep the allocation-identity and counter assertions for ordinary and compiled matches. [PatternIdentity](../hkmc2/shared/src/test/mlscript/ups/transformation/PatternIdentity.mls) and [TermIdentity](../hkmc2/shared/src/test/mlscript/ups/transformation/TermIdentity.mls)
-- **Ranges and recursive fixtures.** Decide whether range patterns guarantee an input type. Such a guarantee needs a corresponding runtime guard in each matcher. If the time example specifically requires numbers, express that requirement in its pattern and declare the JavaScript `Str.padStart` signature. Implement capture-avoiding substitution for the evaluator and exercise a beta reduction. Give the Hindley–Milner helpers their domain types, then test the independent pattern-output and contextual-resolution dependencies.
+- **Ranges.** Decide whether range patterns guarantee an input type. Such a guarantee needs a corresponding runtime guard in each matcher. If the time example specifically requires numbers, express that requirement in its pattern and declare the JavaScript `Str.padStart` signature.
 
 ### Coverage under 0.3.x
 
+- `basics/BadModuleUses` and `basics/ModuleMethods` accept passing, storing and returning ordinary module values. They reject using a module as a constructor pattern, instantiating it with `new`, and passing an integer where a particular module is required.
+- `codegen/PrivateMembers` checks that an owner can call its private method through `id(this)` and that external access fails during resolution. When its getter returns `Function[[], Int]`, `y.call(f)` invokes the detached method with `f` as JavaScript’s `this` and zero ordinary arguments. `y.apply(new Foo(2), [])` supplies a different receiver and an empty argument tuple. Reading the private field succeeds on either `Foo` instance and fails on a record with a public `x`. For `Function[A, B]`, both methods return `B`. The resolver checks that `call` receives a receiver and that `apply` receives its argument tuple. Checking the exact length of a tuple-typed rest parameter in `call` remains open. `codegen/ThisCallVariations` exercises explicit receivers through different operator precedences. [PrivateMembers](../hkmc2/shared/src/test/mlscript/codegen/PrivateMembers.mls) and [Prelude](../hkmc2/shared/src/test/mlscript/decls/Prelude.mls)
+- **Remaining function-interface gaps.** The inferred result of `f.oops` identifies the private method, but its function shape lacks prototype member lookup. A written arrow type also lacks `apply`. Both cases have focused `:fixme` checks. Use the builtin `Function` interface for those lookups while retaining the callable’s parameter lists and result type. Separately, function-to-class conversion rejects explicit `Function.call` and `Function.apply`. Its generated wrapper uses `call` to receive the ordinary arguments directly. Supporting explicit JavaScript invocation there requires preserving both the original method and the receiver supplied by the caller. [Functions](../hkmc2/shared/src/test/mlscript/newres/Functions.mls) and [FirstClassFunctionTransform](../hkmc2/shared/src/test/mlscript/codegen/FirstClassFunctionTransform.mls)
+- `ups/examples/EvaluationContext2` exercises beta reduction, including substitution under shadowing and avoidance of variable capture. In `ups/examples/HindleyMilner`, both unifiers and environment generalization run in 0.3.x. The worksheet switches to 0.2.x at `infer`, whose recursive calls depend on automatic insertion of `Gen`.
 - `basics/BadAssignments` checks the diagnostic for assigning to `globalThis`. `ups/examples/ListPredicates` executes the higher-order pattern argument `(Num as x) => x.toString().length`. `newres/PatternDefinitionBindings` also checks a forward-declared pattern and rejects an unguarded member read in its argument.
 - `basics/OpenIn`, `codegen/BadOpen` and `codegen/OpenWildcard` exercise builtin precedence, missing members and ambiguous wildcard imports. `basics/PrefixOps` and `codegen/RandomStuff` check calls on numeric results during resolution. [Open rules](reference.md#15-modules-imports-and-namespaces)
 - `basics/ValMemberSymbols` executes an unbound projection of a callable field. `codegen/NestedClasses` constructs through a known alias and reads an inherited field. `basics/CyclicModuleForwarders` distinguishes unrelated declared result types from a well-typed pair of getters that recurse when called.
@@ -82,14 +82,15 @@ Twelve further worksheets depend on contextual resolution.
 
 ### Deliberate legacy coverage
 
-`codegen/NoModuleCheck` compares the legacy module-use restriction with the same expressions under `:noModuleCheck`. JavaScript 0.3.x accepts the module values and known constructor alias in both halves.
+`codegen/NoModuleCheck` compares the legacy module-use restriction with the same expressions under `:noModuleCheck`. The worksheet also keeps four legacy diagnostics for invalid or missing module annotations. JavaScript 0.3.x accepts the ordinary module values and known constructor alias in both halves.
 
 `slop/strictres/ForeignOperationBase` uses 0.2.x so the 0.3.x consumer
 `slop/strictres/ForeignOperationOverrides` imports a base compiled without
 new-resolver exposure information.
 
-Ten worksheets explicitly switch between resolver configurations within the same file.
-They are `basics/NewlineOps`, `codegen/ConfigDirective`, `slop/BuiltinErasedSignatures`,
+Eleven worksheets explicitly switch between resolver configurations within the same file.
+The ten comparison worksheets are `basics/NewlineOps`, `codegen/ConfigDirective`, `slop/BuiltinErasedSignatures`,
 `slop/ImmutableConstructorAndPatternParameters`, `slop/ImmutableParameters`,
 `slop/PlainFields`, `slop/PrivateValAssignments`, `slop/UnsafeFieldAssignments`,
 `slop/syntax/OperatorArguments`, and `slop/syntax/PrefixLambdas`.
+The eleventh, `ups/examples/HindleyMilner`, switches at the contextual inference section.
