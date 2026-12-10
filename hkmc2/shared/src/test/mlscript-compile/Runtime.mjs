@@ -726,7 +726,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     tmp = leading + args.length;
     return Runtime.checkArgs(functionName, expected, tmp)
   }
-  static setElement(xs, i, value) {
+  static setArrayElement(xs, i, value) {
     let length, scrut, scrut1, scrut2, tmp, tmp1;
     length = xs.length;
     scrut = i >= length;
