@@ -355,7 +355,8 @@ fun hostIntLength(value): Int32 =
 fun hostIntDigit(value, index: Int32): Int64 =
   if value is BoxedInt(_, magnitude) then digit(magnitude, index) else Int64(0)
 
-// The host passes an `Int` to Wasm code by building it from its digits with the next three functions.
+// The host passes an `Int` in the range of `Int64`s to Wasm code with `intOfInt64`, and builds a larger one from its
+// digits with the next three functions.
 
 // A magnitude of `length` digits, which are zeros.
 fun hostIntMagnitude(length: Int32): Int32Array = zeros(length)

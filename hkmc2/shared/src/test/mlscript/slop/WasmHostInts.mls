@@ -53,6 +53,24 @@ HostInts.power(BigInt(3))
 HostInts.succ(BigInt(0))
 //│ = 1
 
+// One call of the runtime converts an integer in the range of `Int64`s, and the host passes a larger one digit by
+// digit. The next integers are the bounds of that range and their neighbors.
+:expect 9223372036854775808n
+HostInts.succ(BigInt("9223372036854775807"))
+//│ = 9223372036854775808n
+
+:expect 9223372036854775809n
+HostInts.succ(BigInt("9223372036854775808"))
+//│ = 9223372036854775809n
+
+:expect -9223372036854775807n
+HostInts.succ(-BigInt("9223372036854775808"))
+//│ = -9223372036854775807n
+
+:expect -9223372036854775808n
+HostInts.succ(-BigInt("9223372036854775809"))
+//│ = -9223372036854775808n
+
 :expect -340282366920938463463374607431768211455n
 HostInts.succ(-BigInt("340282366920938463463374607431768211456"))
 //│ = -340282366920938463463374607431768211455n
@@ -65,10 +83,15 @@ HostInts.isInt(1073741824)
 HostInts.isInt(BigInt("18446744073709551616"))
 //│ = 1
 
-// A host number outside the range of safe integers is not an `Int`, as the host receives no `Int` as such a number.
+// An integral host number beyond the safe integers is not an `Int`: the host represents an `Int` as a number only
+// when it is a safe integer, and the `Int` of the same integer is its `BigInt`.
 :expect 0
 HostInts.isInt(9007199254740992)
 //│ = 0
+
+:expect 1
+HostInts.isInt(BigInt("9007199254740992"))
+//│ = 1
 
 // A host number that is not an integer is not an `Int`.
 :expect 0
