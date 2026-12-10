@@ -166,8 +166,9 @@ final class NewResolverState(val owner: Elaborator.State):
   // input once per activation; callbacks assigned through it must satisfy that input, not the read type.
   val fieldAssignmentTypes: Seen[(Identity[Term], Identity[Term], DeclaredType)] =
     new Seen(_.fieldAssignmentTypes)
-  val declaredSymShapes: Cache[(BlockMemberSymbol, FlowSymbol, Ls[Marks], Map[VarSymbol, TypeArgument]), DeclaredSymShape] =
+  val declaredSymShapes: Cache[(BlockMemberSymbol, FlowSymbol, Ls[Marks], Map[VarSymbol, TypeArgument], Opt[ShapeIdentity.Key]), DeclaredSymShape] =
     new Cache(_.declaredSymShapes, identity)
+  val forwardedArguments: Cache[App, ForwardedArguments] = new Cache(_.forwardedArguments, identity)
   val selfShapes: Cache[InnerSymbol, BaseShape] =
     new Cache(_.selfShapes, identity)
   // An object is one instance of its class. Every read of the object leaves the class body at this
@@ -894,6 +895,11 @@ final class ResolutionContext private[semantics] (
 
 /** A source scheme, or a base method interpreted in one particular overriding declaration. */
 private[hkmc2] type TypeInstantiationOwner = AnyDefinitionSymbol | TypeResolution | (TermSymbol, TermSymbol)
+
+/** The ordinary argument tuples delivered by one JavaScript call or apply invocation.
+  * The host keeps the activation of each tuple, including tuples supplied by a later caller. */
+private[semantics] final class ForwardedArguments(val source: Term) extends ShapeHost:
+  def showDbg(using DebugPrinter): Str = "forwarded arguments"
 
 /** One pair of call sites per spread source. Incoming alternatives share these
   * observations and the element host, so their Cartesian product is never built.

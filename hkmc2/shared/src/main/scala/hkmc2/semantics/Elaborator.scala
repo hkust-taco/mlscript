@@ -1623,7 +1623,7 @@ extends Importer:
       // Builtin operators have no shapes of their own; see NewResolver.builtinApplication.
       case Term.SimpleRef(op: BuiltinSymbol) => builtinApplication(op, rt, res)
       case Term.Ref(op: BuiltinSymbol) => builtinApplication(op, rt, res)
-      case _ => listenTerm(appliedFun)(shape => appShape(shape, rt, res))
+      case _ => resolveApplication(res)
     res
   
   /** With the new underscore syntax, some operator operands delimit their own implicit lambdas:

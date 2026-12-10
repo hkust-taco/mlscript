@@ -314,7 +314,7 @@ object Marked:
 end Marked
 
 final case class MarkedShape[+T <: NonMarkedShape](sh: T, mark: SomeMarks) extends TermShape:
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     sh.getMemberThrough(name, mark)
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool = sh.isInstanceOfClass(cls)
   def describe: Str = sh.describe
@@ -352,31 +352,30 @@ end MarkedShape
 
 sealed trait TermShape extends Shape, ShapeLike:
   // Cache all lookup outcomes per shape, without materializing all inherited members.
-  final def getMember(name: MemberKey)(using state: ResolutionContext, resolver: NewResolver): MemberLookup =
+  final def getMember(name: MemberKey)(using state: ResolutionContext): MemberLookup =
     val view = memberInterface(name)
     state.state.membersCache.getOrElseUpdate((view, name), view.getMemberImpl(name))
 
   /** The receiver whose declarations supply this value's members. A partially applied
     * function or constructor has the Function prototype until its last argument list.
     * Its original shape continues to describe direct calls and their results. */
-  private def memberInterface(name: MemberKey)(using resolver: NewResolver, context: ResolutionContext): TermShape = this match
-    case callable: CallableTypeShape => resolver.declaredFunctionInterface(callable, name)
-    case _ if isFunctionValue => resolver.functionInterface
-    case _ => this
+  protected def memberInterface(name: MemberKey)(using ResolutionContext): TermShape = this
 
   private[semantics] def isFunctionValue: Bool = this match
     case _: CallableTypeShape => true
     case intro: IntroShape => intro.trm.isInstanceOf[Term.Lam]
-    case _: (AppShape | NewShape) => !isSaturated
-    case definition: DefnShape => definition.defn.isInstanceOf[TermDefinition] && !isSaturated
+    case _: PartialFunctionMembers => !isSaturated
+    case MarkedShape(value, _) => value.isFunctionValue
+    case ContextualShape(value, _) => value.isFunctionValue
+    case SpecializedShape(value, _, _) => value.isFunctionValue
     case _ => false
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup
   /** Lookup on this shape as reached through the receiver path `receiver`.
     * Shapes whose members are declared by a nominal class override this to
     * locate the member at the class's definition (see NewResolver.nominalMember);
     * other members are transported through the whole path.
     */
-  def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext, NewResolver): MemberLookup = receiver match
+  def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup = receiver match
     case NoMarks => getMember(name)
     case receiver: SomeMarks =>
       val view = memberInterface(name)
@@ -560,7 +559,7 @@ object MemberLookup:
   
   /** Own members take precedence over inherited ones, including unknown spreads,
     * except for private members as seen from outside their class (see Private). */
-  def inClass(defn: ClassLikeDef, ext: Opt[TermShape], name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  def inClass(defn: ClassLikeDef, ext: Opt[TermShape], name: MemberKey)(using ResolutionContext): MemberLookup =
     def inherited = ext.fold[MemberLookup](Missing)(_.getMember(name))
     MemberKey.own(defn, name) match
       case S(member) => own(defn, member, Found(member, Nil), inherited)
@@ -584,11 +583,20 @@ extension (member: BlockMemberSymbol | RecordMember)
 class ErrShape(val err: ErrorReport) extends CoreHeadShape:
   override def isSelfContained: Bool = true
   def describe: Str = s"error: ${err.mainMsg}"
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup = MemberLookup.Missing
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup = MemberLookup.Missing
   def toLoc: Opt[Loc] = N
 
-class AppShape(val receiver: CoreTermShape, val args: Term, val src: Term.App)(using DebugPrinter) extends CoreShape:
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+/** An unapplied parameter list makes the runtime value a JavaScript function. */
+private[semantics] sealed trait PartialFunctionMembers(prototype: () => NominalInstanceView) extends CoreShape:
+  override protected def memberInterface(name: MemberKey)(using ResolutionContext): TermShape =
+    if isSaturated then this else prototype()
+
+private[semantics] final class FunctionDefnShape(definition: TermDefinition, parent: Opt[TermShape], prototype: () => NominalInstanceView)
+    extends DefnShape(definition, parent), PartialFunctionMembers(prototype)
+
+class AppShape(val receiver: CoreTermShape, val args: Term, val src: Term.App)(prototype: () => NominalInstanceView)(using DebugPrinter)
+    extends CoreShape, PartialFunctionMembers(prototype):
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     applicationHead match
       case (ds: DefnShape, mss) => ds.getInstanceMember(name).withMarks(mss)
       case _ => MemberLookup.Missing
@@ -608,9 +616,10 @@ class AppShape(val receiver: CoreTermShape, val args: Term, val src: Term.App)(u
   override def toString: String = s"AppShape($receiver, ${args.showDbg})"
 
 class NewShape(val receiver: DefnShape, val classTarget: ClassValueTarget, val clsMarks: Ls[Marks], val argss: Ls[Term], val src: Term.New,
-    val supplied: Opt[Ls[TypeArgument]])(using DebugPrinter) extends CoreShape:
+    val supplied: Opt[Ls[TypeArgument]])(prototype: () => NominalInstanceView)(using DebugPrinter)
+    extends CoreShape, PartialFunctionMembers(prototype):
   def cls: BaseTypeSymbol = ClassValueShape.classSymbol(classTarget)
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     receiver.getInstanceMember(name).withMarks(clsMarks)
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
     isSaturated && receiver.classExtends(cls)
@@ -633,7 +642,7 @@ final class ClassValueShape(val target: ClassValueTarget, val parent: Opt[TermSh
   def ofObject: Bool = defn.isInstanceOf[ModuleOrObjectDef]
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
     !ofObject && super.isInstanceOfClass(cls)
-  override protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  override protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     if ofObject then MemberLookup.Missing else super.getMemberImpl(name)
   override def describe: Str = if ofObject then s"class of object '${defn.bsym.nme}'" else super.describe
   override def toString: Str = s"ClassValueShape($target, $parent)"
@@ -678,10 +687,13 @@ extends SymShape(source.sym, source.resSym, source.markss)
 
 
 /** Keep a declared receiver's boundary while consumers choose between the term,
-  * type, and constructor interpretations of the same overload set.
+  * type, and constructor interpretations of the same overload set. For Function.call
+  * and Function.apply, a direct application can also observe the function on the left
+  * of the selection. Reading the method as a value leaves it unbound.
   */
 final class DeclaredSymShape(symbol: BlockMemberSymbol, site: FlowSymbol, marks: Ls[Marks],
-    val bindings: Map[VarSymbol, TypeArgument], val annotation: Opt[Term]) extends CoreSymShape(symbol, site, marks)
+    val bindings: Map[VarSymbol, TypeArgument], val annotation: Opt[Term],
+    val functionReceiver: Opt[TermShape]) extends CoreSymShape(symbol, site, marks)
 
 
 // TODO: make it not a TermShape?
@@ -689,7 +701,7 @@ class BaseShape(val defn: ClassLikeDef, val ext: Opt[TermShape]) extends CoreHea
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
     (defn is cls) || ext.exists(_.isInstanceOfClass(cls))
   def describe: Str = s"${defn.describe}"
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     MemberLookup.inClass(defn, ext, name)
   def toLoc: Opt[Loc] = defn.headerLoc
 
@@ -709,7 +721,7 @@ final class RecordTypeShape(val fields: Map[MemberKey, TypeArgument], val mutabl
   def describe: Str = if components.sizeIs > 1 then "intersection of record types" else "record type"
   override def toString: Str = s"RecordTypeShape($fields)"
   def toLoc: Opt[Loc] = source.toLoc
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     // Aliases affect lookup and therefore semantic identity, independently of
     // diagnostic declarations. Intersections retain all aliases for a shared key.
     val keys = Option.when(fields.contains(name))(name).toList ::: (name match
@@ -729,7 +741,7 @@ object RecordTypeShape:
 final class IntersectionView(val values: Ls[TermShape]) extends CoreHeadShape:
   def describe: Str = "intersection type"
   def toLoc: Opt[Loc] = values.headOption.flatMap(_.toLoc)
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     MemberLookup.all(values.map(_.getMember(name)))
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool = values.exists(_.isInstanceOfClass(cls))
 
@@ -744,7 +756,7 @@ final class InstanceShape private (val tpe: DeclaredType, canonical: Opt[Instanc
   def describe: Str = "value with a declared type"
   override def toString: Str = s"InstanceShape($tpe)"
   def toLoc: Opt[Loc] = tpe.resolution.source.toLoc
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     lastWords("Instance member lookup requires interpreting its type first")
 
 object InstanceShape:
@@ -783,8 +795,8 @@ final case class ContextualShape(source: ContextualSource, instances: TypeSubsti
   def describe: Str = source.describe
   def toLoc: Opt[Loc] = source.toLoc
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool = source.isInstanceOfClass(cls)
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup = source.getMember(name).instantiate(instances)
-  override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup = source.getMember(name).instantiate(instances)
+  override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
     source.getMemberThrough(name, receiver).instantiate(instances)
 
 /** Explicit type application, such as f[Int], has consumed this declaration's
@@ -799,8 +811,8 @@ final case class SpecializedShape(declaration: DefnShape, arguments: Ls[TypeArgu
     instances: TypeSubstitution) extends NonAppTermShape:
   def describe: Str = declaration.describe
   def toLoc: Opt[Loc] = declaration.toLoc
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup = declaration.getMember(name).instantiate(instances)
-  override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup = declaration.getMember(name).instantiate(instances)
+  override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
     declaration.getMemberThrough(name, receiver).instantiate(instances)
 
 /** An inference-event envelope, not a value interface. `publishActivated` saves
@@ -837,9 +849,9 @@ final class NominalInstanceView(val defn: ClassLikeDef, val bindings: Map[VarSym
     else parent.flatMap:
       case Marked(parent: NominalInstanceView, _) => parent.ancestor(cls)
       case _ => N
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     resolver.nominalMember(this, name, NoMarks)
-  override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext, NewResolver): MemberLookup =
+  override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
     resolver.nominalMember(this, name, receiver)
 
 /** One declared input, keeping its optional/droppable flags with its type through
@@ -910,11 +922,15 @@ final case class CallableDeclaration(definition: TermDefinition, remaining: Ls[P
   */
 final case class CallableTypeShape(source: Term, paramLists: NELs[DeclaredParams],
     result: Opt[DeclaredType], scheme: Opt[TypeScheme], supplied: Opt[Ls[TypeArgument]],
-    declaration: Opt[CallableDeclaration], wrappedResult: Opt[WrappedResult]) extends CoreHeadShape:
+    declaration: Opt[CallableDeclaration], wrappedResult: Opt[WrappedResult])(using members: CallableTypeShape.Members) extends CoreHeadShape:
+  override protected def memberInterface(name: MemberKey)(using ResolutionContext): TermShape = members(this, name)
   def tparams: Ls[DeclaredTypeParameter] = scheme.toList.flatMap(_.parameters)
   def describe: Str = declaration.fold("function with a declared signature")(d => s"function '${d.definition.bsym.nme}'")
   def toLoc: Opt[Loc] = declaration.fold(source.toLoc)(_.definition.signatureHeader.headerLoc)
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup = MemberLookup.Missing
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup = MemberLookup.Missing
+
+object CallableTypeShape:
+  type Members = (CallableTypeShape, MemberKey) => ResolutionContext ?=> NominalInstanceView
 
 /** Why observing a type did not expose a member interface. Keep this evidence
   * separate from semantic candidates: normalization can synthesize Any without
@@ -966,13 +982,13 @@ final class OpaqueTypeShape(val source: Term)(val reason: TypeInterfaceReason) e
   override def toString: Str = s"OpaqueTypeShape($source)"
   def toLoc: Opt[Loc] = source.toLoc
   def provenance: ShapeProvenance = reason.provenance
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     MemberLookup.Missing
 
 class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadShape:
   /** Instance lookup is shared by constructor calls and explicit `new`.
     * Inherited members retain their marks before the caller adds its captures. */
-  def getInstanceMember(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup = defn match
+  def getInstanceMember(name: MemberKey)(using ResolutionContext): MemberLookup = defn match
     case cd: (ClassDef | ModuleOrObjectDef) => MemberLookup.inClass(cd, ext, name)
     case _: TermDefinition => ext.fold[MemberLookup](MemberLookup.Missing)(_.getMember(name))
     case _ => MemberLookup.Missing
@@ -1037,7 +1053,7 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
         field("ctor", withBuffer(ctor)) :: methods).toMap
     case _ => Map.empty
 
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     defn match
     // The value of a pattern is an object too: one that declares its own `apply` method, or a pattern
     // object, whose parent declares its methods (see `PatternDef.isPatternObject`).
@@ -1106,7 +1122,7 @@ final class TupleShape private (val source: Term, val elements: Ls[TupleShape.El
   def describe: Str = "tuple literal"
   override def toString: Str = s"TupleShape($source, $elements, $instances)"
   def toLoc: Opt[Loc] = source.toLoc
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup = MemberKey.index(name) match
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup = MemberKey.index(name) match
     case S(index) if index >= 0 =>
       // An unknown-length segment can be empty. After reaching one, every
       // following field whose minimum position is at most `index` is possible.
@@ -1124,7 +1140,7 @@ final class TupleShape private (val source: Term, val elements: Ls[TupleShape.El
         case Nil => MemberLookup.Missing
         case fields => MemberLookup.Indexed(fields, Nil)
     case _ => runtimeParent.getMember(name)
-  override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext, NewResolver): MemberLookup = MemberKey.index(name) match
+  override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup = MemberKey.index(name) match
     case S(index) if index >= 0 => super.getMemberThrough(name, receiver)
     case _ => runtimeParent.getMemberThrough(name, receiver)
 
@@ -1137,7 +1153,7 @@ final class DynShape private () extends CoreHeadShape:
   def describe: Str = "dynamic value"
   override def toString: Str = "DynShape()"
   def toLoc: Opt[Loc] = N
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup = MemberLookup.Dynamic(Nil)
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup = MemberLookup.Dynamic(Nil)
 
 object DynShape:
   private val instance = new DynShape
@@ -1161,7 +1177,7 @@ final class NamespaceProbe(val ref: Term.UnresolvedRef) extends CoreHeadShape:
   def describe: Str = ref.describe + s" '${ref.writtenName}'"
   override def toString: Str = s"NamespaceProbe(${ref.id.name})"
   def toLoc: Opt[Loc] = ref.toLoc
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup = MemberLookup.All(Nil)
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup = MemberLookup.All(Nil)
 
 /** A shared diagnostic witness, independent of resolution marks. Messages,
   * locations, and the flattened chain are evaluated only when reporting an error.
@@ -1205,7 +1221,7 @@ final class UnknownValueShape(val source: Term, val fromPublicInterface: Bool)(v
   def describe: Str = "value of unknown shape"
   override def toString: Str = s"UnknownValueShape($source, $fromPublicInterface)"
   def toLoc: Opt[Loc] = source.toLoc
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     MemberLookup.Unknown(MemberLookup.Uncertainty.ValueShape, fromPublicInterface, provenance)
 
 /** A generic definition must be valid without choosing a caller's type. This
@@ -1218,7 +1234,7 @@ final class RigidTypeShape(val parameter: VarSymbol, val source: Term) extends C
   def toLoc: Opt[Loc] = source.toLoc
   def provenance: ShapeProvenance = ShapeProvenance(
     msg"Type parameter '${parameter.nme}' does not specify a member interface." -> parameter.toLoc :: Nil)
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     MemberLookup.Unknown(MemberLookup.Uncertainty.ValueShape, false, provenance)
 
 object UnknownValueShape:
@@ -1372,7 +1388,7 @@ final class RecordShape private (val source: Term.Rcd, val elements: Ls[RecordSh
   def describe: Str = "record literal"
   override def toString: Str = s"RecordShape($source, $elements, $instances)"
   def toLoc: Opt[Loc] = source.toLoc
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     import MemberLookup.*
     def unknown(source: Located) = Unknown(Uncertainty.RecordOverwrite, false,
       ShapeProvenance(msg"This computed key can overwrite the selected member." -> source.toLoc :: Nil))
@@ -1469,9 +1485,9 @@ class IntroShape(val trm: IntroTerm, val primitive: Opt[NominalInstanceView]) ex
   def describe: Str = trm.describe
   // Literals have global primitive interfaces; lambdas capture their scopes.
   override def isSelfContained: Bool = !trm.isInstanceOf[Term.Lam]
-  protected def getMemberImpl(name: MemberKey)(using ResolutionContext, NewResolver): MemberLookup =
+  protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     primitive.fold[MemberLookup](MemberLookup.Missing)(_.getMember(name))
-  override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext, NewResolver): MemberLookup =
+  override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
     primitive.fold[MemberLookup](MemberLookup.Missing)(_.getMemberThrough(name, receiver))
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
     primitive.exists(_.isInstanceOfClass(cls))

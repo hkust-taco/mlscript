@@ -323,19 +323,65 @@ add(40)(2).apply
 //│ ╙──      	                          ^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// FIXME: Indirect invocation does not infer plain's result from the argument passed to apply.
-:fixme
+// All three calls infer their result from the argument at that call site.
+:expect [3, 3, 3]
+[plain('abc).length, plain.call(null, 'abc).length, plain.apply(null, ['abc]).length]
+//│ = [3, 3, 3]
+
+// The receiver and the packed arguments can both arrive through a spread.
+:expect [3, 3]
+val words = ['abc]
+[plain.call(...[null, ...words]).length, plain.apply(...[null, words]).length]
+//│ = [3, 3]
+//│ words = ["abc"]
+
+// Infer a fresh type argument from each invocation of the generic function.
+:expect [3, 42]
+[keep.apply(null, ['abc]).length, keep.call(null, 41) + 1]
+//│ = [3, 42]
+
+// A typed array supplies elements even when its length is unknown.
 :expect 3
-plain.apply(null, ['abc]).length
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	plain.apply(null, ['abc]).length
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Value with an empty interface does not contain member 'length'
-//│ ╙── This type permits values of any type, so no member interface is guaranteed.
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '3', got: 'undefined'
+fun fromArray(xs: Array[Str]) = plain.apply(null, xs).length
+fromArray(['abc])
+//│ = 3
+
+// Two callers of the same apply site supply different closures and argument tuples.
+:expect [3, 42]
+private fun invokeWith(f, args) = f.apply(null, args)
+[invokeWith(x => x, ['abc]).length, invokeWith(x => x, [41]) + 1]
+//│ = [3, 42]
+
+// The selected member's declaration determines whether the arguments are forwarded.
+:expect [42, 3]
+object Methods with
+  fun call(x) = x + 1
+  fun apply(x) = x
+[Methods.call(41), Methods.apply('abc).length]
+//│ = [42, 3]
+
+:e
+:!js
+plain.call(null, 1, 2)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	plain.call(null, 1, 2)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function 'plain' expected 1 argument, but got 2
+//│ ║  l.XX: 	fun plain(x) = x
+//│ ╙──      	^^^^^^^^^^^^
+
+:e
+plain.apply(null, [])
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	plain.apply(null, [])
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function 'plain' expected 1 argument, but got 0
+//│ ║  l.XX: 	fun plain(x) = x
+//│ ╙──      	^^^^^^^^^^^^
+
 
 // Reading a function property does not invoke it.
+:js
 :expect "plain"
 plain.name
 //│ = "plain"
@@ -378,11 +424,5 @@ readItem.call(null, {})
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+2: 	private fun readItem(x) = x.item
 //│ ║        	                          ^^^^^^
-//│ ╟── Cannot resolve member 'item' of a value with unknown shape.
-//│ ╟── Parameter 'x' admits values of unknown shape.
-//│ ║  l.+2: 	private fun readItem(x) = x.item
-//│ ║        	                     ^
-//│ ╟── Calls through this Function method can supply arguments of unknown shape.
-//│ ║  l.+4: 	readItem.call(null, {})
-//│ ╙──      	^^^^^^^^^^^^^
+//│ ╙── Record literal does not contain member 'item'
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
