@@ -64,7 +64,7 @@ jobs:
       # —— hkmc2: publish ——
 
       - name: Publish times
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hkmc2'
         uses: benchmark-action/github-action-benchmark@v1
         with:
           name: Time
@@ -75,7 +75,7 @@ jobs:
           auto-push: true
           max-items-in-chart: 200
       - name: Publish memory
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hkmc2'
         uses: benchmark-action/github-action-benchmark@v1
         with:
           name: Memory
