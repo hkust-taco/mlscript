@@ -1232,6 +1232,42 @@ fun scrutMaybeJoin(x: rsc Cell, y: rsc? Cell, c: Bool) = if (if c then x else y)
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
+// A variable bound by `as` is a source slot without a resource modifier, so it rejects a
+// resource scrutinee and takes a `rsc?` one through a checked cast.
+
+:ge
+fun scrutAlias(x: rsc Cell) = if x is Cell as q then 1 else 0
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc Cell' at an unrelated type 'Cell'
+//│ ║  l.+1: 	fun scrutAlias(x: rsc Cell) = if x is Cell as q then 1 else 0
+//│ ╙──      	                                              ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define scrutAlias⁰ as fun scrutAlias¹(x: rsc Cell⁰): Int⁰ {
+//│   let q: Cell⁰;
+//│   match x
+//│     Cell⁰ =>
+//│       throw "This code cannot be run as its compilation yielded an error."
+//│     else
+//│       return 0
+//│   end
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+fun scrutMaybeAlias(x: rsc? Cell) = if x is Cell as q then 1 else 0
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define scrutMaybeAlias⁰ as fun scrutMaybeAlias¹(x: rsc? Cell⁰): Int⁰ {
+//│   let q: Cell⁰;
+//│   match x
+//│     Cell⁰ =>
+//│       set q = (x as! Cell⁰);
+//│       return 1
+//│     else
+//│       return 0
+//│   end
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
 
 // A handler's method keeps the resource modifiers on its parameters through handler lowering
 // and lifting; its result is the effect, not the declared `rsc C`. A modifier on the handled

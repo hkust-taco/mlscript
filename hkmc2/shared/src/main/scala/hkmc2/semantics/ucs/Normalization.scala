@@ -328,7 +328,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
           // or a matcher's Boolean result, and binds them to calls of untyped runtime helpers.
           // Such values have the declared representation by construction.
           case sym: TempSymbol => bind(r.coerceToKnown(sym.erasedType.getOrElse(ErasedType.Unknown(N)), trm.toLoc))
-          case _ => lowering.castTo(r, sym.erasedType, trm.toLoc)(bind)
+          case _ => lowering.castTo(r, sym.erasedType, trm.toLoc.orElse(sym.toLoc))(bind)
     case Split.Cons(Branch(scrut, pat, tail), restSplit) =>
       subTerm_nonTail(scrut): sr =>
         tl.log(dbg"Binding scrut $scrut to $sr (${summon[LoweringCtx].localVals})")
