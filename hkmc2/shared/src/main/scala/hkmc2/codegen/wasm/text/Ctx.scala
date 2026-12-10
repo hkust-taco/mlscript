@@ -755,7 +755,11 @@ class Ctx(runtimeUnit: ModuleOrObjectSymbol)(using Elaborator.Ctx, State) extend
       types.valuesIterator.map(t => AbiType(TypeIdx(t.id), t.sym, t.wrapId, t.compType, t.objectTag)).toVector,
       orderedTypeGroups.map(_.map(TypeIdx(_)).toVector).toVector,
       funcs.valuesIterator.collect:
-        case f: FuncInfo => AbiFunction(f.sym, f.wrapId, f.exportName, f.typeUse.typeIdx, f.optionalParams, f.hostResult)
+        case f: FuncInfo =>
+          val boxedParams = f.params.iterator.zipWithIndex.collect:
+            case ((_, param), index) if param.valtype == RefType.anyref => index
+          .toSet
+          AbiFunction(f.sym, f.wrapId, f.exportName, f.typeUse.typeIdx, f.optionalParams, boxedParams, f.hostResult)
       .toVector,
       globals.valuesIterator.collect:
         case g: GlobalInfo => AbiGlobal(GlobalIdx(g.id), g.sym, g.wrapId, g.exportName, g.globalType, g.hostValue)

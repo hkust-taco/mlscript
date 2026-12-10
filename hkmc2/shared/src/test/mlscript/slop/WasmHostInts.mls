@@ -22,24 +22,52 @@ HostInts.power(53)
 HostInts.large
 //│ = 4294967296
 
-// FIXME: The host passes an integer outside the range of `i31ref`s, or a `BigInt`, to Wasm as a host reference,
-// which is not an `Int`. The runtime's operators trap on it, and `is Int` rejects it.
-:fixme
+// The host passes an integer outside the range of `i31ref`s as an `Int` when it is a safe integer, and passes a
+// `BigInt` as the `Int` of its value.
+:expect 1073741825
 HostInts.succ(1073741824)
-//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+//│ = 1073741825
 
-:fixme
+:expect -1073741824
+HostInts.succ(-1073741825)
+//│ = -1073741824
+
+:expect 9007199254740992n
+HostInts.succ(9007199254740991)
+//│ = 9007199254740992n
+
+:expect 9007199254740993n
 HostInts.succ(HostInts.power(53))
-//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+//│ = 9007199254740993n
 
-:fixme
+:expect 2
 HostInts.succ(BigInt(1))
-//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+//│ = 2
 
-:fixme
+// A `BigInt` in the range of `i31ref`s is the same `Int` as the number of its value.
+:expect 8
+HostInts.power(BigInt(3))
+//│ = 8
+
+:expect 1
+HostInts.succ(BigInt(0))
+//│ = 1
+
+:expect -340282366920938463463374607431768211455n
+HostInts.succ(-BigInt("340282366920938463463374607431768211456"))
+//│ = -340282366920938463463374607431768211455n
+
 :expect 1
 HostInts.isInt(1073741824)
-//│ ═══[RUNTIME ERROR] Expected: '1', got: '0'
+//│ = 1
+
+:expect 1
+HostInts.isInt(BigInt("18446744073709551616"))
+//│ = 1
+
+// A host number outside the range of safe integers is not an `Int`, as the host receives no `Int` as such a number.
+:expect 0
+HostInts.isInt(9007199254740992)
 //│ = 0
 
 // A host number that is not an integer is not an `Int`.

@@ -40,11 +40,12 @@ object HostConversion:
     case S(ErasedType.Primitive(PrimitiveType.UInt64)) => Unsigned64
     case _ => Plain
 
-/** Optional slot indices retain source omission semantics after parameter types are erased. The host converts the
-  * results of the function with `hostResult`. */
+/** Optional slot indices retain source omission semantics after parameter types are erased. `boxedParams` holds the
+  * indices of the parameters of type `anyref`, for which the host converts its integers to `Int`s (see `wasmInt`
+  * in `RuntimeWasm.mls`). The host converts the results of the function with `hostResult`. */
 final case class AbiFunction(
     sym: ExternSymbol, wrap: Opt[Str] -> Opt[Str], name: Str, ty: TypeIdx, optionalParams: Set[Int],
-    hostResult: HostConversion,
+    boxedParams: Set[Int], hostResult: HostConversion,
 )
 /** An exported global, whose value the host converts with `hostValue`. */
 final case class AbiGlobal(

@@ -121,6 +121,43 @@ fun hostResult(runtime: dyn, value: dyn, conversion: dyn): dyn =
     if value < BigInt(0) then value + BigInt("18446744073709551616") else value
   else hostValue(runtime, value)
 
+// Whether the host value `value` is an `Int` that the JS API of Wasm does not pass to Wasm code as one. The JS API
+// passes a number that is an integer in the range of `i31ref`s to a parameter of type `anyref` as an `i31ref`, and
+// any other number or a `BigInt` as a host reference, which the operators and the patterns of Wasm code reject.
+// The `Int`s among those are the `BigInt`s and the numbers that are safe integers, which are the values that
+// `hostValue` produces.
+private fun needsIntConversion(value: dyn): Bool =
+  if value is
+    BigInt then true
+    Int and
+      value > Number.MAX_SAFE_INTEGER then false
+      value < Number.MIN_SAFE_INTEGER then false
+      value >= 1073741824 then true
+      else value < -1073741824
+    else false
+
+// The `Int` of the host value `value`, for which `needsIntConversion` holds, as Wasm code represents it. This
+// function is the inverse of `hostValue`: it builds the `Int` from its digits in base 2^32, with the host interface
+// of the runtime module, whose exports are `runtime`.
+private fun wasmInt(runtime: dyn, value: dyn): dyn =
+  // The hexadecimal digits of the value give its digits in base 2^32, eight at a time from the end, with
+  // arithmetic on neither numbers nor `BigInt`s.
+  let text = value.toString(16)
+  let negative = text.startsWith("-")
+  let hex = if negative then text.slice(1) else text
+  let digits = mut []
+  let end = hex.length
+  while end > 0 do
+    let start = if end > 8 then end - 8 else 0
+    digits.push(parseInt(hex.slice(start, end), 16))
+    set end = start
+  let magnitude = runtime.hostIntMagnitude(digits.length)
+  let i = 0
+  while i < digits.length do
+    runtime.hostIntSetDigit(magnitude, i, digits.[i])
+    set i += 1
+  runtime.hostIntOfMagnitude((if negative then 1 else 0), magnitude)
+
 // Calls the Wasm function `fn` of a module that imports the runtime module, whose exports are `runtime`, converting
 // its result with `hostResult` and the conversion `conversion`, and the payload of the exception it throws with
 // `hostValue`.
@@ -178,6 +215,15 @@ private fun callable(exports: dyn, runtime: dyn, descriptor: dyn, native: dyn): 
       // A dynamic write: the index can be past the end of `padded`, which leaves the omitted required
       // arguments before it absent.
       if args.length <= index do set padded.(index) = null
+      set i += 1
+    // The host `Int`s among the arguments of the parameters of type `anyref` reach Wasm code as `Int`s.
+    set i = 0
+    while i < descriptor.boxedParams.length do
+      let index = descriptor.boxedParams.[i]
+      // Dynamic selections: a checked read would turn an `undefined` argument into the unit value.
+      if index < args.length do
+        let value = args.(index)
+        if needsIntConversion(value) do set padded.(index) = wasmInt(runtime, value)
       set i += 1
     invoke(native, runtime, exports.(descriptor.name), padded, descriptor.result)
 

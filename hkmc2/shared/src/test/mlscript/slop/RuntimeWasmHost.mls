@@ -56,7 +56,7 @@ let ordinary = Error("host failure")
 :expect [true, 0, ["count", "increment"]]
 let descriptor = {kind: "namespace", members: [
   {name: "count", getter: true, value: {kind: "global", name: "counter"}},
-  {name: "increment", getter: false, value: {kind: "function", name: "increment", optionalParams: [], constructor: null}}
+  {name: "increment", getter: false, value: {kind: "function", name: "increment", optionalParams: [], boxedParams: [], constructor: null}}
 ]}
 let first = RuntimeWasm.facade(exports, exports, descriptor, native)
 let second = RuntimeWasm.facade(exports, exports, descriptor, native)

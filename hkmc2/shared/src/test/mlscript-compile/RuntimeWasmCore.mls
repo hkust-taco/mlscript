@@ -341,7 +341,7 @@ fun not_impl(value: Bool): Bool = if value then false else true
 
 // * Host interface
 //
-// The host converts the `BoxedInt`s that Wasm code passes to it with these functions, which take any value.
+// The host converts the `BoxedInt`s that Wasm code passes to it with the next three functions, which take any value.
 
 // 0 if `value` is not a `BoxedInt`, and otherwise -1 or 1, as it is negative or positive.
 fun hostIntSign(value): Int32 =
@@ -354,4 +354,16 @@ fun hostIntLength(value): Int32 =
 // The digit at `index` of the magnitude of `value`, which must be a `BoxedInt`, as an unsigned number.
 fun hostIntDigit(value, index: Int32): Int64 =
   if value is BoxedInt(_, magnitude) then digit(magnitude, index) else Int64(0)
+
+// The host passes an `Int` to Wasm code by building it from its digits with the next three functions.
+
+// A magnitude of `length` digits, which are zeros.
+fun hostIntMagnitude(length: Int32): Int32Array = zeros(length)
+
+// Sets the digit at `index` of `magnitude` to the unsigned number of the bits of `digit`.
+fun hostIntSetDigit(magnitude: Int32Array, index: Int32, digit: Int32): () = set magnitude.[index] = digit
+
+// The `Int` of the magnitude `magnitude`, which is negative if `negative` is not 0.
+fun hostIntOfMagnitude(negative: Int32, magnitude: Int32Array): Int | BoxedInt =
+  intOfMagnitude(bool(negative), magnitude)
 

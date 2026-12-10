@@ -183,8 +183,8 @@ export default loaded.defaultExport;
     def function(sym: ValueSymbol): Opt[AbiFunction] =
       abi.functions.find(_.sym == sym).orElse(constructor(sym))
     def callable(f: AbiFunction, ctor: Opt[AbiFunction]): Str =
-      val optional = f.optionalParams.toVector.sorted.mkString("[", ", ", "]")
-      s"""{ kind: "function", name: ${makeStringLiteral(f.name)}, optionalParams: $optional, result: ${f.hostResult.toJS}, constructor: ${ctor.fold("null")(callable(_, N))} }"""
+      def indices(params: Set[Int]): Str = params.toVector.sorted.mkString("[", ", ", "]")
+      s"""{ kind: "function", name: ${makeStringLiteral(f.name)}, optionalParams: ${indices(f.optionalParams)}, boxedParams: ${indices(f.boxedParams)}, result: ${f.hostResult.toJS}, constructor: ${ctor.fold("null")(callable(_, N))} }"""
     def global(g: AbiGlobal): Str =
       s"""{ kind: "global", name: ${makeStringLiteral(g.name)}, result: ${g.hostValue.toJS} }"""
     def value(sym: ValueSymbol): Str =
