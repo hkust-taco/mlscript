@@ -286,7 +286,7 @@ object SpecializedSwitch:
     *   One possibility would be to reuse the copy-propagation analysis, refactored to a reusable analysis.
     */
   def followingAssignment(assign: Assign)(using PostCondAnalysis): Block = assign match
-    case Assign(local: LocalVarSymbol, source: Value.SimpleRef, first: Match)
+    case Assign(local: LocalVarSymbol, source: Value.Ref, first: Match)
       if first.scrut == source && unapply(first).isEmpty =>
       val candidate = first.copy(scrut = Value.SimpleRef(local)(first.scrut.toLoc))
       if unapply(candidate).isDefined then candidate else first
