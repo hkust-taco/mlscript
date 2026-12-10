@@ -19,7 +19,7 @@ THRESHOLD = 0.05
 
 
 def baseline():
-    """The latest results of hkmc2, by benchmark name, and the commit they belong to."""
+    """Time and memory results from the latest hkmc2 commit with both publications."""
     try:
         with urllib.request.urlopen(DATA_URL, timeout=30) as resp:
             text = resp.read().decode()
@@ -27,22 +27,22 @@ def baseline():
         print(f"Could not fetch the baseline: {e}", file=sys.stderr)
         return {}, None
     data = json.loads(text[text.index("{"):].rstrip().rstrip(";"))
-    values, commit = {}, None
-    for entries in data["entries"].values():
-        if not entries:
-            continue
-        latest = entries[-1]
-        commit = latest["commit"]
-        for bench in latest["benches"]:
-            values[bench["name"]] = bench["value"]
-    return values, commit
+    # Time and Memory are published by separate steps. Either history can be ahead of the other.
+    entries = data["entries"]
+    memory_by_commit = {e["commit"]["id"]: e for e in entries.get("Memory", [])}
+    for timing in reversed(entries.get("Time", [])):
+        commit = timing["commit"]
+        memory = memory_by_commit.get(commit["id"])
+        if memory is not None:
+            return {b["name"]: b["value"] for e in (timing, memory) for b in e["benches"]}, commit
+    return {}, None
 
 
 def report(results_dir):
     base, commit = baseline()
     lines = [MARKER, "### Performance", ""]
     if commit:
-        lines.append(f"Compared with [`{commit['id'][:8]}`]({commit['url']}), the latest measured commit of `hkmc2`. "
+        lines.append(f"Compared with [`{commit['id'][:8]}`]({commit['url']}), the latest `hkmc2` commit with time and memory results. "
                      f"Lower is better. Changes over {THRESHOLD:.0%} are marked. [Dashboard]({DASHBOARD_URL})")
     else:
         lines.append("No baseline is available yet.")
