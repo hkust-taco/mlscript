@@ -111,6 +111,57 @@ set a.[-3] = Int32(1)
 
 
 
+// * Numeric member names
+
+// `set t.0 = v` is an element write only where `t` is an array or a tuple, which is where the selection `t.0`
+// denotes an element. A record can have a field named `0`, which a plain JavaScript write sets.
+:sjs
+let r = mut { id"0": 1 }
+set r.0 = 2
+r
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let r; r = { "0": 1 }; r[0] = 2; return r
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = {"0": 2}
+//│ r = {"0": 2}
+
+
+// A value of unknown shape gets a plain JavaScript write too, which can grow an array.
+:sjs
+:noInline
+fun first(x: dyn) =
+  set x.0 = 1
+  x
+first(mut [])
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let first, tmp4; first = function first(x) { x[0] = 1; return x }; tmp4 = []; return first(tmp4)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [1]
+
+
+// A selection whose receiver can be a record or an array is rejected.
+:e
+fun pick(b) = if b then mut { id"0": 5 } else mut [5]
+let x = pick(true)
+set x.0 = 1
+//│ ╔══[COMPILATION ERROR] This selection has both tuple and nominal member targets
+//│ ║  l.+3: 	set x.0 = 1
+//│ ╙──      	    ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ x = {"0": 5}
+
+
+// A class cannot declare a member named `0`.
+:e
+class Zero with
+  mut val id"0" = 123
+//│ ╔══[COMPILATION ERROR] Illegal mutable value member name: '0'
+//│ ║  l.+2: 	  mut val id"0" = 123
+//│ ║        	          ^^^^^
+//│ ╙── Member names must start with a letter or underscore, followed by letters, digits, or underscores.
+
+
+
 // * Unsigned numbers
 
 // A pattern that destructures an unsigned number binds its bit pattern, which is the field of its class.
