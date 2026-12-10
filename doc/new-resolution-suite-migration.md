@@ -81,7 +81,7 @@ Twelve further worksheets depend on contextual resolution.
 
 ### Deliberate legacy coverage
 
-`codegen/NoModuleCheck` compares the legacy module-use restriction with the same expressions under `:noModuleCheck`. The worksheet also keeps four legacy diagnostics for invalid or missing module annotations. Whether 0.3.x should reject forms such as `module null` or `fun f(module m)` remains open. JavaScript 0.3.x accepts the ordinary module values and known constructor alias in both halves.
+`codegen/NoModuleCheck` compares the legacy module-use restriction with the same expressions under `:noModuleCheck`. The worksheet also keeps four legacy diagnostics for invalid or missing module annotations. In 0.3.x a written module type must name a module. Whether a marked parameter may omit its type, as in `fun f(module m)`, remains open. JavaScript 0.3.x accepts the ordinary module values and known constructor alias in both halves.
 
 `slop/strictres/ForeignOperationBase` uses 0.2.x so the 0.3.x consumer
 `slop/strictres/ForeignOperationOverrides` imports a base compiled without

@@ -187,3 +187,41 @@ fun factory(module m: PrivateLibrary.Implementation): module Implementation = m
 :expect Implementation
 factory(Implementation).make()
 //│ = Implementation
+
+
+// An explicit module type requires a module declaration at the head of the annotation.
+:e
+fun intResult(): module Int = 42
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	fun intResult(): module Int = 42
+//│ ║        	                        ^^^
+//│ ╟── A module type annotation must name a module.
+//│ ║  l.+1: 	fun intResult(): module Int = 42
+//│ ╙──      	                        ^^^
+
+:e
+fun nullResult(): module null = null
+//│ ╔══[COMPILATION ERROR] Resolution error in null literal
+//│ ║  l.+1: 	fun nullResult(): module null = null
+//│ ║        	                         ^^^^
+//│ ╟── A module type annotation must name a module.
+//│ ║  l.+1: 	fun nullResult(): module null = null
+//│ ╙──      	                         ^^^^
+
+:e
+fun typeParameter[A](module x: A) = x
+//│ ╔══[COMPILATION ERROR] Resolution error in reference
+//│ ║  l.+1: 	fun typeParameter[A](module x: A) = x
+//│ ║        	                               ^
+//│ ╟── A module type annotation must name a module.
+//│ ║  l.+1: 	fun typeParameter[A](module x: A) = x
+//│ ╙──      	                               ^
+
+:e
+fun arrow(module f: (Int -> Int)) = f
+//│ ╔══[COMPILATION ERROR] Resolution error in function type
+//│ ║  l.+1: 	fun arrow(module f: (Int -> Int)) = f
+//│ ║        	                     ^^^^^^^^^^
+//│ ╟── A module type annotation must name a module.
+//│ ║  l.+1: 	fun arrow(module f: (Int -> Int)) = f
+//│ ╙──      	                     ^^^^^^^^^^

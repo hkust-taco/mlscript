@@ -1746,7 +1746,7 @@ extends Importer:
     if newResolution then interp match
       case Trm | Annt => requireTerm(ref)
       case Rcvr(_) => listenReceiver(ref)(_ => ())
-      case Tpe | ModuleTpe => ref.typeInterpretation = S(resolveType(ref, preferModule = interp == ModuleTpe))
+      case Tpe | ModuleTpe => ref.typeInterpretation = S(resolveType(ref, refersToModuleType = interp == ModuleTpe))
       case _ => ()
     ref
 
@@ -3823,7 +3823,7 @@ extends Importer:
             new Ident(base).withLocOf(id) -> (id.name :: Nil)
           case N =>
             id -> Nil
-        val writtenSig = sign.map(term(_, if Mod in modifiers then ModuleTpe else Tpe))
+        val writtenSig = sign.map(annotationType(_, refersToModuleType = Mod in modifiers))
         val mfn = Modulefulness.ofSign(writtenSig)(Mod in modifiers)
         // * The argument of an optional parameter may be omitted, in which case the parameter is `null`,
         // * so the annotation of `y?: T` denotes `T | null` both for callers and in the body.
@@ -3975,9 +3975,15 @@ extends Importer:
       msg"A ${kind} cannot have parameter lists" -> tree.toLoc ::
       msg"A parenthesized function type declares a ${kind} that holds a function." -> N :: Nil))
   
+  private def annotationType(tree: Tree, refersToModuleType: Bool): Ctxl[Term] =
+    val sign = term(tree, if refersToModuleType then ModuleTpe else Tpe)
+    if newResolution && refersToModuleType then
+      sign.typeInterpretation = S(resolveType(sign, refersToModuleType = true))
+    sign
+
   /** Elaborate a written return type in the scope of the function that declares it. */
   private def resultAnnotation(tree: Tree): Ctxl[Term] = tree match
-    case TypeDef(Mod, tpe, N) => term(tpe, ModuleTpe)
+    case TypeDef(Mod, tpe, N) => annotationType(tpe, refersToModuleType = true)
     case tpe => term(tpe, Tpe)
 
   /** Elaborate the function whose parameter list is `params`. Its body `body` and the result type
