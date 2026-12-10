@@ -195,7 +195,7 @@ str
 //│   }
 //│ };
 //│ Handler$h2$perform = function Handler$h2$perform(arg, k) {
-//│   let tmp9, tmp10, tmp11, tmp12, pc;
+//│   let tmp9, tmp10, tmp11, tmp12, tmp13, tmp14, pc;
 //│   if (runtime.resumePc === -1) {
 //│     pc = 0;
 //│   } else {
@@ -204,9 +204,10 @@ str
 //│   }
 //│   switch (pc) {
 //│     case 0:
+//│       tmp10 = str;
 //│       tmp9 = str + "B";
-//│       tmp10 = str + tmp9;
-//│       str = tmp10;
+//│       tmp11 = tmp10 + tmp9;
+//│       str = tmp11;
 //│       runtime.resumeValue = runtime.safeCall(k(arg));
 //│       if (runtime.curEffect === null) {
 //│         pc = 1;
@@ -216,9 +217,10 @@ str
 //│       }
 //│     case 1:
 //│       runtime.resumeValue;
-//│       tmp11 = str + "B";
-//│       tmp12 = str + tmp11;
-//│       str = tmp12;
+//│       tmp13 = str;
+//│       tmp12 = str + "B";
+//│       tmp14 = tmp13 + tmp12;
+//│       str = tmp14;
 //│       return runtime.Unit;
 //│   }
 //│ };

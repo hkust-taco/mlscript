@@ -499,7 +499,7 @@ sum(flatten(id(mk2d(4))))
 //│ deforest > >>> fusing >>>
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls_sum⁰
-//│ deforest > Cons⁰(x², tmp²⁵) ->
+//│ deforest > Cons⁰(tmp²⁵, tmp²⁶) ->
 //│ deforest > 	match: ls_sum⁰
 //│ deforest > 	fields: ls_sum⁰.h⁰
 //│ deforest > 	fields: ls_sum⁰.t⁰
@@ -516,7 +516,7 @@ fun rev(a, ys) = if ys is
   Nil then a
 count(0, rev(Nil, 1 :: 2 :: Nil))
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(1, tmp²⁶) ->
+//│ deforest > Cons⁰(1, tmp²⁷) ->
 //│ deforest > 	match: ys⁰
 //│ deforest > 	fields: ys⁰.h⁰
 //│ deforest > 	fields: ys⁰.t⁰
@@ -557,18 +557,18 @@ private fun map(f, xs_map) = if xs_map is
   x :: xs then f(x) :: map(f, xs)
 map(x => if x is A then 1 else 0, A :: B :: Nil)
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(A⁰, tmp²⁷) ->
+//│ deforest > Cons⁰(A⁰, tmp²⁸) ->
 //│ deforest > 	match: xs_map¹
 //│ deforest > 	fields: xs_map¹.h⁰
 //│ deforest > 	fields: xs_map¹.t⁰
 //│ deforest > A⁰ ->
-//│ deforest > 	match: x³
+//│ deforest > 	match: x²
 //│ deforest > Cons⁰(B⁰, Nil⁰) ->
 //│ deforest > 	match: xs_map¹
 //│ deforest > 	fields: xs_map¹.h⁰
 //│ deforest > 	fields: xs_map¹.t⁰
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x³
+//│ deforest > 	match: x²
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: xs_map¹
 //│ deforest > <<< fusing <<<
@@ -586,35 +586,35 @@ fun c(x) = if x is
   L then L
 c(T(A, T(B, L, L), T(A, L, L)))
 //│ deforest > >>> fusing >>>
-//│ deforest > T⁰(A⁰, tmp²⁸, tmp²⁹) ->
-//│ deforest > 	match: x⁴
-//│ deforest > 	fields: x⁴.n⁴
-//│ deforest > 	fields: x⁴.l⁰
-//│ deforest > 	fields: x⁴.r⁰
+//│ deforest > T⁰(A⁰, tmp²⁹, tmp³⁰) ->
+//│ deforest > 	match: x³
+//│ deforest > 	fields: x³.n⁴
+//│ deforest > 	fields: x³.l⁰
+//│ deforest > 	fields: x³.r⁰
 //│ deforest > A⁰ ->
 //│ deforest > 	match: n⁵
 //│ deforest > T⁰(B⁰, L⁰, L⁰) ->
-//│ deforest > 	match: x⁴
-//│ deforest > 	fields: x⁴.n⁴
-//│ deforest > 	fields: x⁴.l⁰
-//│ deforest > 	fields: x⁴.r⁰
+//│ deforest > 	match: x³
+//│ deforest > 	fields: x³.n⁴
+//│ deforest > 	fields: x³.l⁰
+//│ deforest > 	fields: x³.r⁰
 //│ deforest > B⁰ ->
 //│ deforest > 	match: n⁵
 //│ deforest > L⁰ ->
-//│ deforest > 	match: x⁴
+//│ deforest > 	match: x³
 //│ deforest > L⁰ ->
-//│ deforest > 	match: x⁴
+//│ deforest > 	match: x³
 //│ deforest > T⁰(A⁰, L⁰, L⁰) ->
-//│ deforest > 	match: x⁴
-//│ deforest > 	fields: x⁴.n⁴
-//│ deforest > 	fields: x⁴.l⁰
-//│ deforest > 	fields: x⁴.r⁰
+//│ deforest > 	match: x³
+//│ deforest > 	fields: x³.n⁴
+//│ deforest > 	fields: x³.l⁰
+//│ deforest > 	fields: x³.r⁰
 //│ deforest > A⁰ ->
 //│ deforest > 	match: n⁵
 //│ deforest > L⁰ ->
-//│ deforest > 	match: x⁴
+//│ deforest > 	match: x³
 //│ deforest > L⁰ ->
-//│ deforest > 	match: x⁴
+//│ deforest > 	match: x³
 //│ deforest > <<< fusing <<<
 //│ = T(0, T(1, L, L), T(0, L, L))
 
@@ -627,19 +627,19 @@ fun max(ms, m) = if ms is
   Nil then m
 max(3 :: 2 :: 4 :: 1 :: 0 :: Nil, 0)
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(3, tmp³⁰) ->
+//│ deforest > Cons⁰(3, tmp³¹) ->
 //│ deforest > 	match: ms⁰
 //│ deforest > 	fields: ms⁰.h⁰
 //│ deforest > 	fields: ms⁰.t⁰
-//│ deforest > Cons⁰(2, tmp³¹) ->
+//│ deforest > Cons⁰(2, tmp³²) ->
 //│ deforest > 	match: ms⁰
 //│ deforest > 	fields: ms⁰.h⁰
 //│ deforest > 	fields: ms⁰.t⁰
-//│ deforest > Cons⁰(4, tmp³²) ->
+//│ deforest > Cons⁰(4, tmp³³) ->
 //│ deforest > 	match: ms⁰
 //│ deforest > 	fields: ms⁰.h⁰
 //│ deforest > 	fields: ms⁰.t⁰
-//│ deforest > Cons⁰(1, tmp³³) ->
+//│ deforest > Cons⁰(1, tmp³⁴) ->
 //│ deforest > 	match: ms⁰
 //│ deforest > 	fields: ms⁰.h⁰
 //│ deforest > 	fields: ms⁰.t⁰
@@ -789,65 +789,65 @@ fun f() =
 f
 //│ deforest > >>> fusing >>>
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁵
+//│ deforest > 	match: x⁴
 //│ deforest > <<< fusing <<<
 //│ = fun f$f
 
@@ -862,21 +862,21 @@ fun f() =
 f
 //│ deforest > >>> fusing >>>
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁶
+//│ deforest > 	match: x⁵
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁶
+//│ deforest > 	match: x⁵
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁶
+//│ deforest > 	match: x⁵
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁶
+//│ deforest > 	match: x⁵
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁶
+//│ deforest > 	match: x⁵
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁶
+//│ deforest > 	match: x⁵
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁶
+//│ deforest > 	match: x⁵
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁶
+//│ deforest > 	match: x⁵
 //│ deforest > <<< fusing <<<
 //│ = fun f$f
 
@@ -891,65 +891,65 @@ fun f() =
 f
 //│ deforest > >>> fusing >>>
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > B⁰ ->
-//│ deforest > 	match: x⁷
+//│ deforest > 	match: x⁶
 //│ deforest > <<< fusing <<<
 //│ = fun f$f
 
@@ -965,12 +965,12 @@ fun f(x) = if x < 0 then 0 else g(A(x))
 fun g(a) = if a is A(y) then f(y - 1) else 1
 f(3)
 //│ deforest > >>> fusing >>>
-//│ deforest > A¹(x⁸) ->
+//│ deforest > A¹(x⁷) ->
 //│ deforest > 	match: a⁸
-//│ deforest > 	fields: a⁸.x⁹
-//│ deforest > A¹(x⁸) ->
+//│ deforest > 	fields: a⁸.x⁸
+//│ deforest > A¹(x⁷) ->
 //│ deforest > 	match: a⁸
-//│ deforest > 	fields: a⁸.x⁹
+//│ deforest > 	fields: a⁸.x⁸
 //│ deforest > <<< fusing <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let f$a_A, f$a_A1, f$f, f$g, f$g1;
@@ -1019,7 +1019,7 @@ f(3)
 //│   let arg$A$0$, tmp;
 //│   match a
 //│     A² =>
-//│       set arg$A$0$ = a.x⁹;
+//│       set arg$A$0$ = a.x⁸;
 //│       set tmp = -⁰(arg$A$0$, 1);
 //│       return f⁰(tmp)
 //│     else
@@ -1027,10 +1027,7 @@ f(3)
 //│   end
 //│ };
 //│ @data
-//│ define A³ as class A² {
-//│   val x¹⁰;
-//│   constructor A¹(x) { define x¹⁰ as val x⁹ = x; end }
-//│ };
+//│ define A³ as class A² { val x⁹; constructor A¹(x) { define x⁹ as val x⁸ = x; end } };
 //│ return f$f⁰(3)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 0

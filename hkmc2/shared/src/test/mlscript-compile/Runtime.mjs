@@ -49,12 +49,13 @@ lambda$4 = (undefined, function (scope39$cap, cont) {
   }
 });
 lambda2 = (undefined, function (scope39$cap, cont, m, marker, ..._) {
-  let scrut, tmp, tmp1;
+  let scrut, tmp, tmp1, tmp2;
   scrut = runtime.safeCall(m.has(cont));
   if (scrut === true) {
+    tmp1 = scope39$cap.result$0;
     tmp = ", " + marker;
-    tmp1 = scope39$cap.result$0 + tmp;
-    scope39$cap.result$0 = tmp1;
+    tmp2 = tmp1 + tmp;
+    scope39$cap.result$0 = tmp2;
     return runtime.Unit
   }
   return runtime.Unit;
@@ -75,12 +76,13 @@ lambda$3 = (undefined, function (scope37$cap, cont) {
   }
 });
 lambda1 = (undefined, function (scope37$cap, cont, m, marker, ..._) {
-  let scrut, tmp, tmp1;
+  let scrut, tmp, tmp1, tmp2;
   scrut = runtime.safeCall(m.has(cont));
   if (scrut === true) {
+    tmp1 = scope37$cap.result$0;
     tmp = ", " + marker;
-    tmp1 = scope37$cap.result$0 + tmp;
-    scope37$cap.result$0 = tmp1;
+    tmp2 = tmp1 + tmp;
+    scope37$cap.result$0 = tmp2;
     return runtime.Unit
   }
   return runtime.Unit;
@@ -429,7 +431,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         this.saved = saved;
       }
       resume(value) {
-        let i, f, argListsLength, currentArgList, scrut, argListLength, tmp, tmp1, tmp2, tmp3, tmp4, tmp5;
+        let i, f, argListsLength, currentArgList, scrut, argListLength, tmp, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6;
         i = 0;
         f = this.saved.at(0);
         argListsLength = this.saved.at(5);
@@ -442,22 +444,23 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
           runtime.safeCall(globalThis.console.log("cannot resume getters"));
         }
         lbl: while (true) {
-          let scrut1, argListLength1, tmp6, tmp7, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13, tmp14;
-          tmp6 = argListsLength - 1;
-          scrut1 = i < tmp6;
+          let scrut1, argListLength1, tmp7, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13, tmp14, tmp15, tmp16;
+          tmp7 = argListsLength - 1;
+          scrut1 = i < tmp7;
           if (scrut1 === true) {
             argListLength1 = this.saved.at(currentArgList);
-            tmp7 = currentArgList + 1;
+            tmp12 = this.saved.at(4);
             tmp8 = currentArgList + 1;
-            tmp9 = tmp8 + argListLength1;
-            tmp10 = runtime.safeCall(this.saved.slice(tmp7, tmp9));
-            tmp11 = runtime.safeCall(f.apply(this.saved.at(4), tmp10));
-            f = tmp11;
-            tmp12 = argListLength1 + 1;
-            tmp13 = currentArgList + tmp12;
-            currentArgList = tmp13;
-            tmp14 = i + 1;
-            i = tmp14;
+            tmp9 = currentArgList + 1;
+            tmp10 = tmp9 + argListLength1;
+            tmp11 = runtime.safeCall(this.saved.slice(tmp8, tmp10));
+            tmp13 = runtime.safeCall(f.apply(tmp12, tmp11));
+            f = tmp13;
+            tmp14 = argListLength1 + 1;
+            tmp15 = currentArgList + tmp14;
+            currentArgList = tmp15;
+            tmp16 = i + 1;
+            i = tmp16;
             continue lbl
           }
           break;
@@ -466,11 +469,12 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         tmp = currentArgList + argListLength;
         tmp1 = tmp + 2;
         Runtime.resumeIdx = tmp1;
+        tmp6 = this.saved.at(4);
         tmp2 = currentArgList + 1;
         tmp3 = currentArgList + 1;
         tmp4 = tmp3 + argListLength;
         tmp5 = runtime.safeCall(this.saved.slice(tmp2, tmp4));
-        return runtime.safeCall(f.apply(this.saved.at(4), tmp5))
+        return runtime.safeCall(f.apply(tmp6, tmp5))
       }
       get getLocals() {
         let debugInfo, i, cur, res, i1;
@@ -493,16 +497,17 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         res = [];
         i1 = 1;
         lbl1: while (true) {
-          let scrut, tmp, tmp1, tmp2, tmp3, tmp4;
+          let scrut, tmp, tmp1, tmp2, tmp3, tmp4, tmp5;
           scrut = i1 < debugInfo.length;
           if (scrut === true) {
             tmp = i1 + 1;
+            tmp3 = debugInfo.at(tmp);
             tmp1 = cur + 1;
             tmp2 = tmp1 + debugInfo.at(i1);
-            tmp3 = globalThis.Object.freeze(new Runtime.LocalVarInfo.class(debugInfo.at(tmp), this.saved.at(tmp2)));
-            runtime.safeCall(res.push(tmp3));
-            tmp4 = i1 + 2;
-            i1 = tmp4;
+            tmp4 = globalThis.Object.freeze(new Runtime.LocalVarInfo.class(tmp3, this.saved.at(tmp2)));
+            runtime.safeCall(res.push(tmp4));
+            tmp5 = i1 + 2;
+            i1 = tmp5;
             continue lbl1
           }
           break;

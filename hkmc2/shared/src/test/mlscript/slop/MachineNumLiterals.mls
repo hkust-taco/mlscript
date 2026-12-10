@@ -346,14 +346,16 @@ toInt64(Int64(-5)) + 1
 fun bitsU32(x: UInt32) = x.bitPattern
 [bitsU32(UInt32(4294967295)).value, bitsU32(UInt32(2147483648)).value, bitsU32(UInt32(7)).value]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let bitsU32, inlinedVal2, inlinedVal3, inlinedVal4;
+//│ let bitsU32, tmp, tmp1, inlinedVal2, inlinedVal3, inlinedVal4;
 //│ bitsU32 = function bitsU32(x) {
 //│   return (x | 0)
 //│ };
 //│ inlinedVal2 = (4294967295 | 0);
+//│ tmp1 = inlinedVal2;
 //│ inlinedVal3 = (2147483648 | 0);
+//│ tmp = inlinedVal3;
 //│ inlinedVal4 = (7 | 0);
-//│ return globalThis.Object.freeze([ inlinedVal2, inlinedVal3, inlinedVal4 ])
+//│ return globalThis.Object.freeze([ tmp1, tmp, inlinedVal4 ])
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [-1, -2147483648, 7]
 
@@ -361,18 +363,16 @@ fun bitsU32(x: UInt32) = x.bitPattern
 fun bitsU64(x: UInt64) = x.bitPattern
 [bitsU64(UInt64(18446744073709551615)).value, bitsU64(UInt64(9223372036854775808)).value, bitsU64(UInt64(7)).value]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let bitsU64, inlinedVal5, inlinedVal6, inlinedVal7;
+//│ let bitsU64, tmp2, tmp3, inlinedVal5, inlinedVal6, inlinedVal7;
 //│ bitsU64 = function bitsU64(x) {
 //│   return globalThis.BigInt.asIntN(64, x)
 //│ };
 //│ inlinedVal5 = globalThis.BigInt.asIntN(64, 18446744073709551615n);
+//│ tmp3 = globalThis.Number(inlinedVal5);
 //│ inlinedVal6 = globalThis.BigInt.asIntN(64, 9223372036854775808n);
+//│ tmp2 = globalThis.Number(inlinedVal6);
 //│ inlinedVal7 = globalThis.BigInt.asIntN(64, 7n);
-//│ return globalThis.Object.freeze([
-//│   globalThis.Number(inlinedVal5),
-//│   globalThis.Number(inlinedVal6),
-//│   globalThis.Number(inlinedVal7)
-//│ ])
+//│ return globalThis.Object.freeze([ tmp3, tmp2, globalThis.Number(inlinedVal7) ])
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [-1, -9223372036854776000, 7]
 
@@ -381,21 +381,24 @@ fun bitsU64(x: UInt64) = x.bitPattern
 fun fromBits32(x: Int32) = UInt32(x)
 [fromBits32(Int32(-1)) is UInt32(4294967295), fromBits32(Int32(7)) is UInt32(7)]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let fromBits32, tmp, inlinedVal8, inlinedVal9;
+//│ let fromBits32, tmp4, inlinedVal8, inlinedVal9;
 //│ fromBits32 = function fromBits32(x) {
 //│   return (x >>> 0)
 //│ };
 //│ inlinedVal8 = (-1 >>> 0);
 //│ if (inlinedVal8 === 4294967295) {
-//│   tmp = true;
+//│   tmp4 = true;
 //│ } else {
-//│   tmp = false;
+//│   tmp4 = false;
 //│ }
 //│ inlinedVal9 = (7 >>> 0);
 //│ if (inlinedVal9 === 7) {
-//│   return globalThis.Object.freeze([ tmp, true ])
+//│   return globalThis.Object.freeze([
+//│     tmp4,
+//│     true
+//│   ])
 //│ }
-//│ return globalThis.Object.freeze([ tmp, false ]);
+//│ return globalThis.Object.freeze([ tmp4, false ]);
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [true, true]
 
@@ -403,24 +406,24 @@ fun fromBits32(x: Int32) = UInt32(x)
 fun fromBits64(x: Int64) = new UInt64(x)
 [fromBits64(Int64(-1)) is UInt64(18446744073709551615), fromBits64(Int64(7)) is UInt64(7)]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let fromBits64, tmp1, inlinedVal10, inlinedVal11;
+//│ let fromBits64, tmp5, inlinedVal10, inlinedVal11;
 //│ fromBits64 = function fromBits64(x) {
 //│   return globalThis.BigInt.asUintN(64, x)
 //│ };
 //│ inlinedVal10 = globalThis.BigInt.asUintN(64, -1n);
 //│ if (inlinedVal10 === 18446744073709551615n) {
-//│   tmp1 = true;
+//│   tmp5 = true;
 //│ } else {
-//│   tmp1 = false;
+//│   tmp5 = false;
 //│ }
 //│ inlinedVal11 = globalThis.BigInt.asUintN(64, 7n);
 //│ if (inlinedVal11 === 7n) {
 //│   return globalThis.Object.freeze([
-//│     tmp1,
+//│     tmp5,
 //│     true
 //│   ])
 //│ }
-//│ return globalThis.Object.freeze([ tmp1, false ]);
+//│ return globalThis.Object.freeze([ tmp5, false ]);
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [true, true]
 
@@ -561,10 +564,10 @@ isFive(5)
 :sjs
 [Int31(5) === 5, Int31(5) !== 5, Int31(5) === Int31(5), Int31(5) !== Int31(6)]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let tmp2, tmp3;
-//│ tmp2 = 5 === 5;
-//│ tmp3 = 5 !== 5;
-//│ return globalThis.Object.freeze([ tmp2, tmp3, true, true ])
+//│ let tmp6, tmp7;
+//│ tmp6 = 5 === 5;
+//│ tmp7 = 5 !== 5;
+//│ return globalThis.Object.freeze([ tmp6, tmp7, true, true ])
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [true, false, true, true]
 

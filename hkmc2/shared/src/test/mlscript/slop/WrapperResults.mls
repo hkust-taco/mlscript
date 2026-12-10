@@ -146,7 +146,7 @@ class ResultGetters(value: Any) with
 let results = new ResultGetters(42)
 Promise.all([results.wrapped, results.direct, results.ordinary()])
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Promise⁰, tmp1: Array⁰;
+//│ let tmp: Promise⁰, tmp1: Promise⁰, tmp2: Promise⁰, tmp3: Array⁰;
 //│ define ResultGetters⁰ as class ResultGetters² {
 //│   private val value⁰: Unknown;
 //│   constructor ResultGetters¹(value: Unknown) {
@@ -169,9 +169,11 @@ Promise.all([results.wrapped, results.direct, results.ordinary()])
 //│   }
 //│ };
 //│ set results⁰ = new ResultGetters²(42);
+//│ set tmp2 = results⁰.wrapped²;
+//│ set tmp1 = results⁰.direct¹;
 //│ set tmp = results⁰.ordinary¹();
-//│ set tmp1 = [results⁰.wrapped², results⁰.direct¹, tmp];
-//│ return globalThis⁰.Promise¹.all⁰(tmp1)
+//│ set tmp3 = [tmp2, tmp1, tmp];
+//│ return globalThis⁰.Promise¹.all⁰(tmp3)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [42, 43, 44]
 //│ results = ResultGetters(_)

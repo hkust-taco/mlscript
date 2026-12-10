@@ -1362,15 +1362,15 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
             source = Diagnostic.Source.Compilation)
         builtinOperand(arg): ar =>
           k(Call(sym.asSimpleRef.withLocOf(ref), (Arg(N, ar) :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, trm.toLoc))
-      case st.Tup(Fld(FldFlags.benign(), arg1, N) :: Fld(FldFlags.benign(), arg2, N) :: Nil) =>
+      case st.Tup(fields @ (Fld(FldFlags.benign(), arg1, N) :: Fld(FldFlags.benign(), arg2, N) :: Nil)) =>
         if !sym.binary then raise:
           ErrorReport(
             msg"Builtin '${sym.nme}' is not a binary operator" -> t.toLoc :: Nil, S(arg),
             source = Diagnostic.Source.Compilation)
-        builtinOperand(arg1): ar1 =>
-          def mkBooleanMatch(isAnd: Bool): Block =
-            val posLit = Tree.BoolLit(isAnd)
-            val negLit = Tree.BoolLit(!isAnd)
+        if (sym is State.andSymbol) || (sym is State.orSymbol) then
+          builtinOperand(arg1): ar1 =>
+            val posLit = Tree.BoolLit(sym is State.andSymbol)
+            val negLit = Tree.BoolLit(sym is State.orSymbol)
             if k.isInstanceOf[TailOp] then Match(
               ar1,
               (Case.Lit(posLit) -> term_nonTail(arg2)(k)) :: Nil,
@@ -1389,12 +1389,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                 S(Assign(ts, Value.Lit(negLit)(trm.toLoc), End())),
                 k(ts.asSimpleRef),
               )
-          sym match
-          case State.andSymbol => mkBooleanMatch(true)
-          case State.orSymbol => mkBooleanMatch(false)
-          case _ =>
-            builtinOperand(arg2): ar2 =>
-              k(Call(sym.asSimpleRef.withLocOf(ref), (Arg(N, ar1) :: Arg(N, ar2) :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, trm.toLoc))
+        else
+          args(fields, Nil): operands =>
+            k(Call(sym.asSimpleRef.withLocOf(ref), operands ne_:: Nil)(CallMetadata.defaultMlsFun, trm.toLoc))
       case _ => fail:
         ErrorReport(
           msg"Unexpected arguments for builtin symbol '${sym.nme}'" -> arg.toLoc :: Nil, S(arg),
@@ -2002,43 +1999,55 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           rec(as, Arg(spd, ar) :: asr)
     rec(as, Nil)
     */
-    var asr: Ls[Arg] = Nil
-    var fsr: Ls[RcdArg] = Nil
+    var positional: Ls[Arg] = Nil
+    var fields: Ls[RcdArg] = Nil
+    // A computed argument already has its own binding. Later source arguments cannot reassign it.
+    def operand(t: st)(use: (Path, Bool) => Block): Block =
+      term_nonTail(t):
+        ensureOnce: (r: Result) =>
+          r match
+            case p: Path => use(p, false)
+            case _ => bindSubTerm(r)(p => use(p, true))
+    // The enclosing call or tuple evaluates its paths after the statements emitted for all arguments.
+    // Capture an unstable path before the statements for the later arguments can change its value.
+    def prepend(path: Path, alreadyBound: Bool, later: Block)(record: Path => Unit): Block =
+      if alreadyBound || later.isEmpty || path.isStable then
+        record(path)
+        later
+      else
+        val saved = loweringCtx.registerTempSymbol(N, erasedType = path.erasedType)
+        record(saved.asSimpleRef)
+        Assign(saved, path, later)
     // * `expected` tracks the erased types of the not-yet-consumed positional parameters.
     // * A spread or named argument breaks positional alignment, so remaining arguments pass through uncast.
     def rec(as: Ls[(Term -> Term) \/ (Opt[SpreadKind] -> st)], expected: Ls[Opt[ErasedValueType]]): Block = as match
       case Nil => End()
       case R((spd, a)) :: as =>
-        subTerm_nonTail(a):
-          ensureOnce: (ar: Path) =>
-            spd match
-              case N =>
-                val (expTy, expRest) = expected match
-                  case e :: es => (e, es)
-                  case Nil => (N, Nil)
-                castPathTo(ar, expTy, a.toLoc): value =>
-                  asr ::= Arg(N, value)
-                  rec(as, expRest)
-              case S(_) =>
-                asr ::= Arg(spd, ar)
-                rec(as, Nil)
+        operand(a): (ar, bound) =>
+          spd match
+            case N =>
+              val (expTy, expRest) = expected match
+                case e :: es => (e, es)
+                case Nil => (N, Nil)
+              castPathTo(ar, expTy, a.toLoc): value =>
+                prepend(value, bound && (ar is value), rec(as, expRest))(p => positional ::= Arg(N, p))
+            case S(_) =>
+              prepend(ar, bound, rec(as, Nil))(p => positional ::= Arg(spd, p))
       case L((idx, t)) :: as =>
-        subTerm_nonTail(idx): ir =>
-          subTerm_nonTail(t):
-            ensureOnce: (tr: Path) =>
-              fsr ::= RcdArg(S(ir), tr)
-              rec(as, Nil)
+        evaluatedOperand(idx): ir =>
+          operand(t): (tr, bound) =>
+            prepend(tr, bound, rec(as, Nil))(p => fields ::= RcdArg(S(ir), p))
     val b = rec(as, expectedTypes)
-    if fsr.isEmpty then
-      Begin(b, k(asr.reverse))
+    if fields.isEmpty then
+      Begin(b, k(positional))
     else
       val rcdSym = loweringCtx.registerTempSymbol(N, erasedType = N, "rcd")
       Begin(
         b,
         Assign(
           rcdSym,
-          Record(mut = false, fsr.reverse)(N),
-          k((Arg(N, rcdSym.asSimpleRef) :: asr).reverse)))
+          Record(mut = false, fields)(N),
+          k(positional :+ Arg(N, rcdSym.asSimpleRef))))
       
   
   inline def plainArgs(ts: Ls[st])(k: Ls[Arg] => Block)(using LoweringCtx): Block =
