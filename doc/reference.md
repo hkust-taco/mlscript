@@ -122,14 +122,16 @@ undefined   // Undefined: an unspecified value (see Runtime Representations)
 **Fixed-size number literals** apply the class of a fixed-size number type to a numeric literal
 (see Runtime Representations):
 ```mlscript
-Int32(42)       // an `Int32`; `Int31`, `Int64`, `Float32`, and `Float64` work the same way
+Int32(42)       // an `Int32`; `Int31`, `Int64`, `UInt32`, `UInt64`, `Float32`, and `Float64` work the same way
 Int32(-1)       // the numeric literal can be negated
 Float64(1.5e3)
 ```
 An integer literal must be within the range of its type. A float literal is rounded to the precision
-of its type and must not round to an infinity. These classes have private constructors, so they cannot
-be applied to anything else, nor instantiated with `new`.
-On the JavaScript backend, `Int64` literals are `BigInt`s and the others are numbers;
+of its type and must not round to an infinity. The classes of the signed and floating-point types have
+private constructors, so they cannot be applied to anything else, nor instantiated with `new`.
+The constructors of `UInt32` and `UInt64` also take the bits of the number, as an `Int32` or an `Int64`
+(see Runtime Representations).
+On the JavaScript backend, `Int64` and `UInt64` literals are `BigInt`s and the others are numbers;
 on the Wasm backend, `Int31` literals are `i31ref`s and the others are unboxed constants.
 
 **String escape sequences:**
@@ -252,7 +254,7 @@ fun foo() =
 ### Runtime Representations
 
 Type annotations can require a particular runtime representation, including the unboxed
-Wasm types `Int32`, `Int64`, `Float32`, and `Float64`.
+Wasm types `Int32`, `Int64`, `UInt32`, `UInt64`, `Float32`, and `Float64`.
 
 A value of an unboxed type can only be used at its own type (see Inferred Runtime Representations).
 In particular, the builtin operators, such as `+`, take boxed operands, so `Int32(1) + Int32(2)` is a
@@ -265,9 +267,17 @@ is tested at runtime.
 
 The `value` field of the fixed-size number types converts a number to an `Int`, or a `Num` for
 `Float32` and `Float64`: `(x: Int32) => x.value` and `case Int32(v) then v` both produce an `Int`.
-On the Wasm backend, `Int` values are 31-bit, so converting an `Int32` or `Int64` outside their range traps,
-and converting a `Float32` or `Float64` is not implemented yet.
+On the Wasm backend, converting a `Float32` or `Float64` is not implemented yet.
 On the JavaScript backend, converting an `Int64` is inexact beyond 2^53.
+
+`Int`s are unbounded on the Wasm backend: an `Int` in the range of `Int31` is an `i31ref`, and the
+runtime represents the others as objects that hold their digits. The host receives such an `Int` as a
+number when it is a safe integer, and as a `BigInt` otherwise.
+
+The unsigned types `UInt32` and `UInt64` have a `bitPattern` field in place of `value`: it reads the
+bits of the number as the signed type of the same size, and applying the class to an `Int32` or an
+`Int64` builds the unsigned number of the same bits. So `UInt32(Int32(-1))` is `UInt32(4294967295)`,
+and `UInt32(4294967295).bitPattern` is `Int32(-1)`.
 
 The compiler must know when a `value` selection requires this conversion. For example, if `Box` stores
 a field named `value`, then `x.value` is a compilation error for `x: Int31 | Box` or `x: Int31 | dyn`,
@@ -1119,6 +1129,22 @@ set xs.[0] = v       // index assignment
 Under new resolution, `xs.[i]` is checked like the array's methods: `xs` must be
 an array, and the result has its element type. A dynamic access such as `xs![i]`
 is only checked at runtime, and so are operations on its result.
+Both `xs.[i]` and `set xs.[i] = v` count a negative `i` from the end of the array.
+
+**Typed arrays**, such as `Int32Array` and `Float64Array`, extend `TypedArray[T]`, where `T` is the
+fixed-size number type of their elements (see Runtime Representations): `Int32` for the integer arrays
+of 8, 16, and 32 bits, except for `Uint32Array`, whose elements are `UInt32`s; `Int64` and `UInt64` for
+`BigInt64Array` and `BigUint64Array`; `Float32` and `Float64` for the arrays of the same names.
+A typed array is not an `Array`, but `xs.[i]`, `set xs.[i] = v`, and `xs.length` work on it:
+```mlscript
+let xs = new mut Int32Array(2)   // two elements, initially `Int32(0)`
+set xs.[0] = Int32(7)
+xs.[0].value                     // 7
+xs.[-1]                          // the last element
+fun first(xs: TypedArray[Int32]) = xs.[0]
+```
+The Wasm backend supports only this length-taking form of the constructors, and requires the class of
+a typed array to be known statically: it rejects the access in `first`.
 
 **Spread syntax:**
 ```mlscript

@@ -1008,7 +1008,9 @@ extends Importer:
   /** Recognizes the application of the class of a fixed-size number type to a single numeric literal, possibly
     * negated, as in `Int32(42)` or `Float64(-1.5)`. Such an application denotes a literal of the type, both as a
     * term and as a pattern, as the values of these types are not instances that the class could construct or
-    * destructure. The classes keep their constructors private, so that no other application of them is valid.
+    * destructure. The classes of the signed and floating-point types keep their constructors private, so that no
+    * other application of them is valid. `UInt32` and `UInt64` have a public constructor, which takes the bits of the
+    * number: their application to an argument that is not a numeric literal is an ordinary application.
     *
     * The callee is recognized by looking its name up, without elaborating it: in a term, a reference to the class
     * would access its private constructor.
