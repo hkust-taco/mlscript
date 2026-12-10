@@ -1,23 +1,22 @@
 :.
 
-// The JavaScript of a checked element write `set xs.[i] = v`, which counts a negative index from the end of the
-// array.
+// A checked element write `set xs.[i] = v` calls the runtime's `setElement` in JavaScript, which counts a negative
+// index from the end of the array and throws when the index is outside of the array.
 
 
-// A literal index needs no test at runtime.
 :sjs
 let t = mut [1, 2, 3]
 set t.[0] = 8
 set t.[-1] = 9
 t
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let t; t = [ 1, 2, 3 ]; t[0] = 8; t[t.length - 1] = 9; return t
+//│ let t; t = [ 1, 2, 3 ]; runtime.setElement(t, 0, 8); runtime.setElement(t, -1, 9); return t
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [8, 2, 9]
 //│ t = [8, 2, 9]
 
 
-// Any other index is tested at runtime. The array, the index, and the value are evaluated once, in this order.
+// The array, the index, and the value are evaluated once, in this order.
 :sjs
 :noInline
 fun arr(t) =
@@ -53,10 +52,7 @@ t
 //│ tmp = arr(t1);
 //│ tmp1 = idx();
 //│ tmp2 = value();
-//│ {
-//│   const array = tmp, index = tmp1;
-//│   array[index < 0 ? array.length + index : index] = tmp2;
-//│ }
+//│ runtime.setElement(tmp, tmp1, tmp2);
 //│ return t1
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > array
@@ -66,21 +62,52 @@ t
 //│ t = [1, 5]
 
 
-// An index that is still negative after counting from the end names a property that is not an element: the write
-// keeps the elements. The Wasm backend traps on it (see `wasm/TypedArrayEdges.mls`).
+// An index outside of the array throws, whether it counts from the start or from the end. A plain JavaScript write
+// would add a property that is not an element for the first index below, and grow the array for the second one.
+// The Wasm backend traps on both (see `wasm/TypedArrayEdges.mls`).
+:re
 let t = mut [1, 2]
-set t.[-5] = 0
-[t.length, t.[0], t.[1]]
-//│ = [2, 1, 2]
+set t.[-3] = 0
+//│ ═══[RUNTIME ERROR] RangeError: Index -3 is out of range for an array of length 2
 //│ t = [1, 2]
 
 
+:re
+let t = mut [1, 2]
+set t.[2] = 0
+//│ ═══[RUNTIME ERROR] RangeError: Index 2 is out of range for an array of length 2
+//│ t = [1, 2]
+
+
+:re
 fun put(xs: Array[Int], i: Int) = set xs.[i] = 0
+put(mut [1, 2], -3)
+//│ ═══[RUNTIME ERROR] RangeError: Index -3 is out of range for an array of length 2
+
+
+// The bounds of the array are inside of it.
+:expect [7, 8]
 let t = mut [1, 2]
-put(t, -5)
-[t.length, t.[0], t.[1]]
-//│ = [2, 1, 2]
-//│ t = [1, 2]
+set t.[-2] = 7
+set t.[1] = 8
+t
+//│ = [7, 8]
+//│ t = [7, 8]
+
+
+// A typed array ignores a plain JavaScript write outside of it.
+:re
+let a = new mut Int32Array(2)
+set a.[2] = Int32(1)
+//│ ═══[RUNTIME ERROR] RangeError: Index 2 is out of range for an array of length 2
+//│ a = Int32Array { "0": 0, "1": 0 }
+
+
+:re
+let a = new mut Int32Array(2)
+set a.[-3] = Int32(1)
+//│ ═══[RUNTIME ERROR] RangeError: Index -3 is out of range for an array of length 2
+//│ a = Int32Array { "0": 0, "1": 0 }
 
 
 

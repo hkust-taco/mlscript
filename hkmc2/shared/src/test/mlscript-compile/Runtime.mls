@@ -45,6 +45,22 @@ fun checkArgs(functionName: Str, expected: Int, got: Int) =
 fun checkVariadicArgs(functionName: Str, expected: Int, leading: Int, args: Array) =
   checkArgs(functionName, expected, leading + args.length)
 
+// Writes `value` at the index `i` of the array or typed array `xs`, for the checked element write
+// `set xs.[i] = value`. A negative index counts from the end of the array, as with `Array.prototype.at` on reads.
+// An index outside of the array throws. With a plain JavaScript write, an index that is still negative after
+// counting from the end would add a property that is not an element, an index at or past the length would grow an
+// array, and a typed array would ignore both. The Wasm backend traps on all of them.
+fun setElement(xs: dyn, i, value) =
+  let length = xs.length
+  if i >= length do elementIndexOutOfRange(i, length)
+  if i < -length do elementIndexOutOfRange(i, length)
+  let index = if i < 0 then i + length else i
+  // A dynamic selection: a checked element write would call this function.
+  set xs.(index) = value
+
+private fun elementIndexOutOfRange(i, length) =
+  throw RangeError("Index " + String(i) + " is out of range for an array of length " + String(length))
+
 fun checkSelect(sel, nme, qual) =
   if sel === unsafe.undefined then
     throw Error("Access to required field '" + nme + "' yielded 'undefined'")

@@ -175,7 +175,9 @@ private fun callable(exports: dyn, runtime: dyn, descriptor: dyn, native: dyn): 
       let index = descriptor.optionalParams.[i]
       // Preserve explicit undefined and required omissions. Only absent optional
       // arguments receive the Wasm null representation.
-      if args.length <= index do set padded.[index] = null
+      // A dynamic write: the index can be past the end of `padded`, which leaves the omitted required
+      // arguments before it absent.
+      if args.length <= index do set padded.(index) = null
       set i += 1
     invoke(native, runtime, exports.(descriptor.name), padded, descriptor.result)
 

@@ -1130,6 +1130,7 @@ Under new resolution, `xs.[i]` is checked like the array's methods: `xs` must be
 an array, and the result has its element type. A dynamic access such as `xs![i]`
 is only checked at runtime, and so are operations on its result.
 Both `xs.[i]` and `set xs.[i] = v` count a negative `i` from the end of the array.
+`set xs.[i] = v` fails at run time when `i` is outside of the array: it does not grow the array.
 
 **Typed arrays**, such as `Int32Array` and `Float64Array`, extend `TypedArray[T]`, where `T` is the
 fixed-size number type of their elements (see Runtime Representations): `Int32` for the integer arrays

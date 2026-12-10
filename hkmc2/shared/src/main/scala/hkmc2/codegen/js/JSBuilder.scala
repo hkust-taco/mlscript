@@ -305,28 +305,12 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       case S(index) => doc"[$index]"
       case N => doc"[${JSBuilder.makeStringLiteral(s)}]"
   
-  /** Writes `value` at a checked array index. Negative indices count from the end, as with
-    * `Array.prototype.at` on reads.
+  /** Writes `value` at a checked array index with the runtime's `setElement`, which counts a negative index from the
+    * end of the array, as `Array.prototype.at` does on reads, and throws when the index is outside of the array.
+    * The call evaluates the array, the index, and the value once each, in this order.
     */
   private def elementAssignment(array: Path, index: Path, value: Result)(using Raise, Scope): Document =
-    def temp(name: Str) = scope.allocateName(TempSymbol(N, initErasedType = N, name))
-    def write(receiver: Document, key: Document) = doc"$receiver[$key] = ${result(value)};"
-    index match
-      case Value.Lit(Tree.IntLit(i)) if i >= 0 => write(resultQual(array), result(index))
-      case Value.Lit(Tree.IntLit(i)) =>
-        def fromEnd(receiver: Document) = write(receiver, doc"$receiver.length - ${(-i).toString}")
-        array match
-          case _: (Value.SimpleRef | Value.This | Value.Lit) => fromEnd(resultQual(array))
-          case _ =>
-            val receiver = temp("array")
-            braced(doc" # const $receiver = ${result(array)}; # ${fromEnd(doc"$receiver")}")
-      case _ =>
-        // An index getter can reassign the receiver variable, and reading length can invoke a getter.
-        // Capture both operands in source order before computing the offset.
-        val receiver = temp("array")
-        val key = temp("index")
-        val store = write(doc"$receiver", doc"$key < 0 ? $receiver.length + $key : $key")
-        braced(doc" # const $receiver = ${result(array)}, $key = ${result(index)}; # $store")
+    doc"$runtimeVar.setElement(${result(array)}, ${result(index)}, ${result(value)});"
 
   // For use as the qualifier of a field selection
   def resultQual(r: Result)(using Raise, Scope): Document =
