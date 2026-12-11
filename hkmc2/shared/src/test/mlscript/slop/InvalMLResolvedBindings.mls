@@ -1,0 +1,203 @@
+:.
+:invalml
+
+// The InvalML typer reads the declaration that resolution selected for each name.
+
+
+// A local binding hides a parameter or an outer definition of the same name.
+
+:expect "text"
+fun shadowParameter(x: Int) =
+  let x = "text"
+  x
+shadowParameter(1)
+//│ = "text"
+//│ Type: Str
+
+:expect "text"
+val shared = 1
+fun shadowOuter(shared) = shared
+shadowOuter("text")
+//│ = "text"
+//│ shared = 1
+//│ Type: Str
+
+:e
+shadowParameter(1) + shared
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	shadowParameter(1) + shared
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	shadowParameter(1) + shared
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Type: Int
+
+// A value that reuses the name of a builtin type does not change the type of literals.
+:expect 2
+fun literals() =
+  let Int = "text"
+  1 + 1
+literals()
+//│ = 2
+//│ Type: Int
+
+
+// Each parameter list of a definition is one arrow of its type.
+
+:expect 3
+fun curried(x: Int)(y: Int): Int = x + y
+curried(1)(2)
+//│ = 3
+//│ Type: Int
+
+:expect 3
+fun curriedInferred(x)(y) = x + y
+curriedInferred(1)(2)
+//│ = 3
+//│ Type: Int
+
+:expect 7
+fun compose(f)(g)(x) = f(g(x))
+compose(x => x + 1)(x => x * 2)(3)
+//│ = 7
+//│ Type: Int
+
+:e
+curried(1)("a")
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	curried(1)("a")
+//│ ╙──      	           ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
+//│ ║  l.+1: 	curried(1)("a")
+//│ ║        	           ^^^
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Type: Int
+
+curriedInferred
+//│ = fun curriedInferred
+//│ Type: Int -> (Int -> Int)
+
+
+// A value definition is checked against its annotation.
+
+:expect 2
+val annotated: Int = 1
+annotated + 1
+//│ = 2
+//│ annotated = 1
+//│ Type: Int
+
+:e
+val mistyped: Int = "text"
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	val mistyped: Int = "text"
+//│ ╙──      	                    ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ mistyped = undefined
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
+//│ ║  l.+1: 	val mistyped: Int = "text"
+//│ ║        	                    ^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  Int
+
+
+// Members of local classes and modules have the types of their declarations.
+
+class Counter(val start: Int) with
+  fun next(step: Int): Int = start + step
+module Tools with
+  fun double(x: Int): Int = x * 2
+  val base: Int = 10
+
+:expect 3
+(new Counter(1)).next(2)
+//│ = 3
+//│ Type: Int
+
+:expect 20
+Tools.double(Tools.base)
+//│ = 20
+//│ Type: Int
+
+:e
+(new Counter(1)).next("a")
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	(new Counter(1)).next("a")
+//│ ╙──      	                      ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
+//│ ║  l.+1: 	(new Counter(1)).next("a")
+//│ ║        	                      ^^^
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Type: Int
+
+:e
+Tools.double("a")
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	Tools.double("a")
+//│ ╙──      	             ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
+//│ ║  l.+1: 	Tools.double("a")
+//│ ║        	             ^^^
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Type: Int
+
+open Tools.{ double }
+
+:expect 8
+double(4)
+//│ = 8
+//│ Type: Int
+
+// A generic class gives its members the type arguments of the receiver.
+class Pair[A, B](val first: A, val second: B)
+
+:expect 2
+let pair = new Pair(1, "a")
+pair.first + 1
+//│ = 2
+//│ pair = Pair(1, "a")
+//│ Type: Int
+
+:expect "a"
+pair.Pair#second
+//│ = "a"
+//│ Type: Str
+
+:e
+pair.second + 1
+//│ = "a1"
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	pair.second + 1
+//│ ║        	^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'B  <:  Int
+//│ ╟── because: cannot constrain  'B  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Type: Int
+
+
+// A function that allocates in a region of its caller has that region as its effect.
+fun allocate(r) = r.ref 1
+allocate
+//│ = fun allocate
+//│ Type: ['reg] -> Region[out 'reg] ->{'reg} Ref[Int, out 'reg]
+
+:expect 2
+fun increment(r) =
+  let cell = allocate(r)
+  cell := !(cell) + 1
+  !(cell)
+region r in increment(r)
+//│ = 2
+//│ Type: Int
+
+:e
+!(1)
+//│ ╔══[COMPILATION ERROR] Type error in dereference
+//│ ║  l.+1: 	!(1)
+//│ ║        	^^^^
+//│ ╙── because: cannot constrain  Int  <:  Ref['ref, in ⊥ out 'reg]
+//│ Type: ⊥
