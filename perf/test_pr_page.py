@@ -106,15 +106,28 @@ class CommentTests(unittest.TestCase):
 
 
 class DataTests(unittest.TestCase):
+    def test_page_retains_both_baseline_measurements_after_partial_publications(self):
+        def entry(sha, metric, value):
+            return {"commit": {"id": sha}, "benches": [bench(metric, value)]}
+
+        timing = entry("base", "latency", 10)
+        memory = entry("base", "heap", 30)
+        recent = [entry(str(i), "latency", 20) for i in range(pr_page.HISTORY)]
+        history = {"entries": {"Time": [timing, *recent], "Memory": [memory]}}
+        _, base = pr_page.compare.baseline(history)
+        page = pr_page.pr_data(history, [], {"number": 1, "title": "T", "html_url": "u"}, base)
+        self.assertEqual(page["pr"]["base"], "base")
+        self.assertEqual(page["entries"], {"Time": [timing, *recent], "Memory": [memory]})
+
     def test_keeps_the_latest_history_then_the_runs(self):
         history = {"entries": {"Time": [{"commit": {"id": str(i)}, "benches": []} for i in range(pr_page.HISTORY + 5)],
                                "Memory": []}}
         runs = [{"commit": {"id": "p"}, "date": 1, "benches": {"time": [bench("t", 1)], "memory": []}}]
         pr = {"number": 7, "title": "T", "html_url": "u"}
-        data = pr_page.pr_data(history, runs, pr, {"id": "x"})
+        data = pr_page.pr_data(history, runs, pr, None)
         time = data["entries"]["Time"]
         self.assertEqual(len(time), pr_page.HISTORY + 1)
         self.assertEqual(time[0]["commit"]["id"], "5")
         self.assertEqual(time[-1], {"commit": {"id": "p"}, "date": 1, "pr": True, "benches": [bench("t", 1)]})
         self.assertEqual(data["entries"]["Memory"][-1]["benches"], [])
-        self.assertEqual(data["pr"]["base"], "x")
+        self.assertIsNone(data["pr"]["base"])

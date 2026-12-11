@@ -98,7 +98,7 @@ const $ = id => document.getElementById(id);
 const data = window.BENCHMARK_DATA;
 // On the page of a PR (written by perf/pr_page.py), the data holds the latest hkmc2 commits, then
 // the measured commits of the PR, whose entries are marked with `pr: true`; `data.pr` describes the
-// PR. The PR's commits come last, are drawn dashed, and are compared with the latest hkmc2 commit.
+// PR. The PR's commits come last, are drawn dashed, and are compared with the recorded hkmc2 baseline.
 const PR = data && data.pr;
 
 // One row per commit, in order: {commit, pr, values: {name: {value, unit, range, extra}}}.
@@ -145,9 +145,10 @@ function render() {
   if (!all.length) { $('meta').textContent = 'No results yet.'; return; }
   const hk = all.filter(r => !r.pr);
   const rows = (N ? hk.slice(-N) : hk).concat(all.filter(r => r.pr));
-  // On a PR page, the latest commit of the PR is compared with the latest hkmc2 commit.
+  // A newer hkmc2 commit may have only time or memory results. Use the comment's complete
+  // baseline, even when the selected number of commits hides it from the chart.
   const last = rows[rows.length - 1], first = rows[0];
-  const prev = PR ? rows.filter(r => !r.pr).pop() : rows[rows.length - 2];
+  const prev = PR ? hk.find(r => r.commit.id === PR.base) : rows[rows.length - 2];
   const prevLabel = PR ? 'vs hkmc2' : 'vs previous';
   const names = [...new Set(all.flatMap(r => Object.keys(r.values)))];
   const unitOf = n => (all.find(r => r.values[n]) || {values: {}}).values[n]?.unit || '';
@@ -218,10 +219,11 @@ function render() {
   }).join('');
   function sectionOf(n) { return SECTIONS.find(s => s.test(split(n)[1])).id; }
 
-  for (const fig of document.querySelectorAll('.fig')) drawChart(fig, rows);
+  const baselineIndex = PR ? rows.indexOf(prev) : -1;
+  for (const fig of document.querySelectorAll('.fig')) drawChart(fig, rows, baselineIndex);
 }
 
-function drawChart(fig, rows) {
+function drawChart(fig, rows, baselineIndex) {
   const metric = fig.dataset.metric, apps = fig.dataset.apps.split(',');
   const key = a => a ? `${a} / ${metric}` : metric;
   const svg = fig.querySelector('svg');
@@ -257,8 +259,8 @@ function drawChart(fig, rows) {
       s += `<path d="${path(hkPts)}" fill="none" stroke="${COLORS[a]}" stroke-width="2" stroke-linejoin="round"/>`;
       if (rows.length <= 30) s += hkPts.filter(Boolean).map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${COLORS[a]}"/>`).join('');
       if (p >= 0) {
-        // Dashed from the latest hkmc2 point through the PR's points, which are always marked.
-        const prPts = pts.slice(p), from = hkPts.filter(Boolean).pop();
+        // Connect the PR's marked points to the baseline when its measurement is visible.
+        const prPts = pts.slice(p), from = pts[baselineIndex];
         s += `<path d="${path(from ? [from, ...prPts] : prPts)}" fill="none" stroke="${COLORS[a]}" stroke-width="2" stroke-dasharray="5 3" stroke-linejoin="round"/>`;
         s += prPts.filter(Boolean).map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="var(--bg)" stroke="${COLORS[a]}" stroke-width="2"/>`).join('');
       }

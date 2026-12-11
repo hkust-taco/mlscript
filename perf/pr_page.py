@@ -34,9 +34,9 @@ import urllib.request
 
 import compare
 
-# The number of hkmc2 commits copied into each page. Every run writes a page that is kept, so this
-# bounds the growth of the gh-pages branch; it matches the number of commits the dashboard shows
-# by default.
+# The number of recent hkmc2 results copied into each page, plus the baseline if it is older.
+# Every run writes a page that is kept, so this bounds the growth of the gh-pages branch;
+# it matches the number of commits the dashboard shows by default.
 HISTORY = 50
 # The number of changes over the threshold listed in the PR comment; the page lists all of them.
 COMMENT_CHANGES = 5
@@ -133,11 +133,18 @@ def find_pr(run):
 
 
 def pr_data(history, runs, pr, base_commit):
-    """The data.js object of a PR page: the last HISTORY hkmc2 commits of `history`, then `runs`,
-    whose entries are marked with `"pr": true`."""
+    """Build the dashboard data with recent hkmc2 history and the comparison baseline, followed
+    by the PR's runs marked with `"pr": true`."""
     entries = {}
     for name, kind in (("Time", "time"), ("Memory", "memory")):
-        hk = (history or {}).get("entries", {}).get(name, [])[-HISTORY:]
+        series = (history or {}).get("entries", {}).get(name, [])
+        hk = series[-HISTORY:]
+        # After a stretch of partial publications the baseline can lie outside one series' window.
+        if base_commit and len(series) > HISTORY and not any(e["commit"]["id"] == base_commit["id"] for e in hk):
+            for entry in reversed(series):
+                if entry["commit"]["id"] == base_commit["id"]:
+                    hk.insert(0, entry)
+                    break
         entries[name] = hk + [{"commit": r["commit"], "date": r["date"], "pr": True, "benches": r["benches"][kind]}
                               for r in runs]
     return {"lastUpdate": int(time.time() * 1000), "entries": entries,

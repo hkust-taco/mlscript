@@ -59,7 +59,9 @@ jobs:
         run: caffeinate -dimsu python3 perf/bench.py --build --out perf/results
 
       - name: Test the benchmark harness
-        run: python3 -m unittest discover -s perf
+        run: |
+          python3 -m unittest discover -s perf
+          node --test perf/test_dashboard.mjs
 
       - uses: actions/upload-artifact@v4
         with:

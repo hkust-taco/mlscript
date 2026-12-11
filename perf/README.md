@@ -58,6 +58,7 @@ python3 perf/bench.py --build --quick  # few iterations, to check that everythin
 Results go to `perf/results/` (`time.json`, `memory.json` and every sample in `raw.json`).
 `python3 perf/compare.py perf/results` compares them with the dashboard.
 `python3 -m unittest discover -s perf` tests the scripts (the benchmark test needs a build).
+`node --test perf/test_dashboard.mjs` tests the comparisons shown on PR dashboards.
 
 ## Setting up the runner
 
@@ -107,8 +108,9 @@ The first push to `hkmc2` after that creates the dashboard. A manual run of the 
 github-action-benchmark maintains next to it, and shows a summary of the latest changes, then one
 chart per metric with both sample applications. Each run on `hkmc2` copies it to
 `dev/bench/index.html` on the `gh-pages` branch of `mlscript-perf`. The pages of PRs use the same
-file, as it is on `hkmc2`, with the PR's commits drawn dashed on a shaded band and compared with the
-latest `hkmc2` commit; a change to the page shows on the pages of PRs once it is merged.
+file, as it is on `hkmc2`, with the PR's commits drawn dashed on a shaded band. The page and
+comment compare against the latest `hkmc2` commit with both time and memory results. A change
+to the page shows on the pages of PRs once it is merged.
 
 To try a change to it locally, put it next to a `data.js` (for example the one at
 https://hkust-taco.github.io/mlscript-perf/dev/bench/data.js) and open it in a browser.
