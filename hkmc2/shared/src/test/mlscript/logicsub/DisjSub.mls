@@ -18,15 +18,7 @@ k(andt)
 k(ap(andt))
 //│ Type: 1
 
-:fixme
 k(k)
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	k(k)
-//│ ║        	^^^^
-//│ ╟── because: cannot constrain  ((⊥) -> Bool) -> 1  <:  (((⊥) -> Bool) -> 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: ((⊥) -> Bool) -> 1}  <:  Array & {0: (⊥) -> Bool}
-//│ ╟── because: cannot constrain  ((⊥) -> Bool) -> 1  <:  (⊥) -> Bool
-//│ ╙── because: cannot constrain  1  <:  Bool
 //│ Type: 1
 
 fun idIB: (Int -> Int) & (Bool -> Bool)
@@ -43,9 +35,9 @@ idIB(if true then 1 else true)
 x =>
   let y = x+1
   idIB(x)
-//│ Type: ('x) ->{'eff} 'app
+//│ Type: ('x) -> 'app
 //│ Where:
-//│   'x >:< Int => (Int) -> Int <: Function[in Array & {0: Int} & Array & {0: 'x}, out 'app, out 'eff]
+//│   'x >:< Int => Int <: 'app
 //│   'x <: Int
 
 (x: Int) =>
@@ -70,24 +62,24 @@ ap(idIB)(1)
 //│ Type: Int
 
 x => idIB(x)
-//│ Type: ('x) ->{'eff} 'app
+//│ Type: ('x) -> 'app
 //│ Where:
-//│   'x >:< Int => (Int) -> Int <: Function[in Array & {0: Int} & Array & {0: 'x}, out 'app, out 'eff]
-//│   'x >:< Bool => (Bool) -> Bool <: Function[in Array & {0: Bool} & Array & {0: 'x}, out 'app, out 'eff]
-//│   'x <: Int | Bool
+//│   'x >:< Int => Int <: 'app
+//│   'x >:< Bool => Bool <: 'app
+//│   'x <: Bool | Int
 
 fun forward(x) = idIB(x)
 forward
-//│ Signature of forward: ['x, 'app, 'eff] -> ('x) ->{'eff} 'app
+//│ Signature of forward: ['x, 'app] -> ('x) -> 'app
 //│ Where:
-//│   'x >:< Int => (Int) -> Int <: Function[in Array & {0: Int} & Array & {0: 'x}, out 'app, out 'eff]
-//│   'x >:< Bool => (Bool) -> Bool <: Function[in Array & {0: Bool} & Array & {0: 'x}, out 'app, out 'eff]
-//│   'x <: Int | Bool
-//│ Type: ['x, 'app, 'eff] -> ('x) ->{'eff} 'app
+//│   'x >:< Int => Int <: 'app
+//│   'x >:< Bool => Bool <: 'app
+//│   'x <: Bool | Int
+//│ Type: ['x, 'app] -> ('x) -> 'app
 //│ Where:
-//│   'x >:< Int => (Int) -> Int <: Function[in Array & {0: Int} & Array & {0: 'x}, out 'app, out 'eff]
-//│   'x >:< Bool => (Bool) -> Bool <: Function[in Array & {0: Bool} & Array & {0: 'x}, out 'app, out 'eff]
-//│   'x <: Int | Bool
+//│   'x >:< Int => Int <: 'app
+//│   'x >:< Bool => Bool <: 'app
+//│   'x <: Bool | Int
 
 forward(1)
 //│ Type: Int
@@ -111,10 +103,7 @@ idIIBB([1, 2])
 //│ ║  l.+1: 	idIIBB([1, 2])
 //│ ║        	^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ((⊥) -> Bool) & ((⊥) -> Int)  <:  (Object & {0: 1, 1: 2}) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Object & {0: 1, 1: 2}}  <:  Array & {0: ⊥}
-//│ ╟── because: cannot constrain  Object & {0: 1, 1: 2}  <:  ⊥
-//│ ╟── because: cannot constrain  1  <:  ⊥
-//│ ╙── because: cannot constrain  2  <:  ⊥
+//│ ╙── because: cannot constrain  Array & {0: Object & {0: 1, 1: 2}}  <:  ⊥
 //│ Type: ⊥
 
 class Pair[out A, out B](fst: A, snd: B)
@@ -137,10 +126,7 @@ idIIBB(new Pair(1, 2))
 //│ ║  l.+1: 	idIIBB(new Pair(1, 2))
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ((Pair[out Bool, out Bool]) -> Bool) & ((Pair[out Int, out Int]) -> Int)  <:  (Pair['A, 'B]) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Pair['A, 'B]}  <:  ¬(Array & {0: Pair})
-//│ ╟── because: cannot constrain  Pair['A, 'B]  <:  ⊥
-//│ ╟── because: cannot constrain  (Pair[out Bool, out Bool]) -> Bool  <:  Function[in Array & {0: Pair} & Array & {0: Pair['A, 'B]}, out 'app, out 'eff]
-//│ ╟── because: cannot constrain  Array & {0: Pair['A, 'B] & Pair}  <:  Array & {0: Pair[out Bool, out Bool]}
+//│ ╟── because: cannot constrain  Array & {0: Pair & Pair['A, 'B]}  <:  Array & {0: Pair[out Bool, out Bool]}
 //│ ╟── because: cannot constrain  Pair['A, 'B]  <:  Pair[out Bool, out Bool]
 //│ ╟── because: cannot constrain  'A  <:  Bool
 //│ ╙── because: cannot constrain  1  <:  Bool
@@ -148,10 +134,7 @@ idIIBB(new Pair(1, 2))
 //│ ║  l.+1: 	idIIBB(new Pair(1, 2))
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ((Pair[out Bool, out Bool]) -> Bool) & ((Pair[out Int, out Int]) -> Int)  <:  (Pair['A, 'B]) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Pair['A, 'B]}  <:  ¬(Array & {0: Pair})
-//│ ╟── because: cannot constrain  Pair['A, 'B]  <:  ⊥
-//│ ╟── because: cannot constrain  (Pair[out Bool, out Bool]) -> Bool  <:  Function[in Array & {0: Pair} & Array & {0: Pair['A, 'B]}, out 'app, out 'eff]
-//│ ╟── because: cannot constrain  Array & {0: Pair['A, 'B] & Pair}  <:  Array & {0: Pair[out Bool, out Bool]}
+//│ ╟── because: cannot constrain  Array & {0: Pair & Pair['A, 'B]}  <:  Array & {0: Pair[out Bool, out Bool]}
 //│ ╟── because: cannot constrain  Pair['A, 'B]  <:  Pair[out Bool, out Bool]
 //│ ╟── because: cannot constrain  'B  <:  Bool
 //│ ╙── because: cannot constrain  2  <:  Bool
@@ -163,10 +146,7 @@ idIIBB(new Pair(1, true))
 //│ ║  l.+1: 	idIIBB(new Pair(1, true))
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ((Pair[out Bool, out Bool]) -> Bool) & ((Pair[out Int, out Int]) -> Int)  <:  (Pair['A, 'B]) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Pair['A, 'B]}  <:  ¬(Array & {0: Pair})
-//│ ╟── because: cannot constrain  Pair['A, 'B]  <:  ⊥
-//│ ╟── because: cannot constrain  (Pair[out Bool, out Bool]) -> Bool  <:  Function[in Array & {0: Pair} & Array & {0: Pair['A, 'B]}, out 'app, out 'eff]
-//│ ╟── because: cannot constrain  Array & {0: Pair['A, 'B] & Pair}  <:  Array & {0: Pair[out Bool, out Bool]}
+//│ ╟── because: cannot constrain  Array & {0: Pair & Pair['A, 'B]}  <:  Array & {0: Pair[out Bool, out Bool]}
 //│ ╟── because: cannot constrain  Pair['A, 'B]  <:  Pair[out Bool, out Bool]
 //│ ╟── because: cannot constrain  'A  <:  Bool
 //│ ╙── because: cannot constrain  1  <:  Bool
@@ -174,10 +154,7 @@ idIIBB(new Pair(1, true))
 //│ ║  l.+1: 	idIIBB(new Pair(1, true))
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ((Pair[out Bool, out Bool]) -> Bool) & ((Pair[out Int, out Int]) -> Int)  <:  (Pair['A, 'B]) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Pair['A, 'B]}  <:  ¬(Array & {0: Pair})
-//│ ╟── because: cannot constrain  Pair['A, 'B]  <:  ⊥
-//│ ╟── because: cannot constrain  (Pair[out Int, out Int]) -> Int  <:  Function[in Array & {0: Pair} & Array & {0: Pair['A, 'B]}, out 'app, out 'eff]
-//│ ╟── because: cannot constrain  Array & {0: Pair['A, 'B] & Pair}  <:  Array & {0: Pair[out Int, out Int]}
+//│ ╟── because: cannot constrain  Array & {0: Pair & Pair['A, 'B]}  <:  Array & {0: Pair[out Int, out Int]}
 //│ ╟── because: cannot constrain  Pair['A, 'B]  <:  Pair[out Int, out Int]
 //│ ╟── because: cannot constrain  'B  <:  Int
 //│ ╙── because: cannot constrain  true  <:  Int
@@ -282,9 +259,9 @@ fun map = x => f => x.Ls#prim(() => nil(), (a, b) => cons(f(a), map(b)(f)))
 x => map(x)(idIB)
 //│ Type: (Ls['A]) -> Ls['B]
 //│ Where:
-//│   'A >:< Int => (Int) -> Int <: Function[in Array & {0: Int} & Array & {0: 'A}, out 'B, ⊥]
-//│   'A >:< Bool => (Bool) -> Bool <: Function[in Array & {0: Bool} & Array & {0: 'A}, out 'B, ⊥]
-//│   'A <: Int | Bool
+//│   'A >:< Int => Int <: 'B
+//│   'A >:< Bool => Bool <: 'B
+//│   'A <: Bool | Int
 
 map(nil())(idIB)
 //│ Type: Ls['B]
@@ -311,9 +288,8 @@ let x = cons(1, cons(true, nil())) in
 //│ ║        	                  ^^^^
 //│ ╟── because: cannot constrain  ((Bool) -> Bool) & ((Int) -> Int)  <:  ('A) -> 'B
 //│ ╟── because: cannot constrain  Array & {0: 'A}  <:  Array & {0: Bool} | Array & {0: Int}
-//│ ╟── because: cannot constrain  'A  <:  Int | Bool
-//│ ╟── because: cannot constrain  'A  <:  Int | Bool
-//│ ╙── because: cannot constrain  Ls['A1]  <:  Int | Bool
+//│ ╟── because: cannot constrain  'A  <:  Bool | Int
+//│ ╙── because: cannot constrain  Ls['A1]  <:  Bool | Int
 //│ Type: Ls['B]
 //│ Where:
 //│   Int <: 'B
@@ -327,10 +303,10 @@ k("", if true then 1 else true)
 fun k: ((Int, Int) -> Int) & ((Bool, Bool) -> Bool)
 
 x => k(x, x)
-//│ Type: ('x) ->{'eff} 'app
+//│ Type: ('x) -> 'app
 //│ Where:
-//│   'x >:< Int => Int & 'x <: ⊥ ∨ (Int, Int) -> Int <: Function[in Array & {0: Int, 1: Int} & Array & {0: 'x, 1: 'x}, out 'app, out 'eff]
-//│   'x >:< Bool => Bool & 'x <: ⊥ ∨ (Bool, Bool) -> Bool <: Function[in Array & {0: Bool, 1: Bool} & Array & {0: 'x, 1: 'x}, out 'app, out 'eff]
+//│   'x >:< Int => Int & 'x <: ⊥ ∨ Int <: 'app
+//│   'x >:< Bool => Bool & 'x <: ⊥ ∨ Bool <: 'app
 //│   'x <: Int ∨ 'x <: Bool
 //│   'x <: Int | Bool
 

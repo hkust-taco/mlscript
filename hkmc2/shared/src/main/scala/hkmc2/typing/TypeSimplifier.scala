@@ -223,15 +223,24 @@ private[logicsub] object TypeSimplifier:
     val upper = facts.groupMap(_._1)(_._2)
     val lower = facts.groupMap(_._2)(_._1)
     lazy val coverage = new MemberCoverage(facts)
+    val structural = new StructuralFacts
     type Failed = Map[Type, Ls[Type]]
-    def go(c: SubOr, failed: Failed, nested: Bool): Ls[SubOr] =
+    def go(original: SubOr, failed: Failed, nested: Bool): Ls[SubOr] =
+      // Substitution can put a product in a previously variable emptiness
+      // test. Attach its inherited conjunction once, at the end of the chain.
+      val c = (original.x, original.y) match
+        case (p: ClassLikeType, Bot) =>
+          ConstraintSolver.emptyAlternatives(p.strictComponents) match
+            case Nil => original.copy(x = Top)
+            case arms => arms.init.foldRight(arms.last.copy(cs = original.cs))(_.or(_))
+        case _ => original
       val SubOr(lhs, rhs, suffix) = c
       val (x, y) = if lhs.isInstanceOf[Union] || rhs.isInstanceOf[Inter] then coverage.prune(lhs, rhs)
         else lhs -> rhs
       // A top-level fact cannot justify removing itself.
       val implied = (nested || suffix.isDefined) && (
         upper.get(x).exists(_.exists(subtype(_, y))) || lower.get(y).exists(_.exists(subtype(x, _))))
-      if subtype(x, y) || implied then Nil
+      if structural.below(x, Bot) || subtype(x, y) || implied then Nil
       else
         val refuted = failed.get(x).exists(_.exists(subtype(y, _))) || ((x, y) match
           case (Top, Bot) => true

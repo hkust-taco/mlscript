@@ -19,9 +19,36 @@ import utils.Scope
   * An empty conjunction is true, so `Some(Nil)` makes the whole clause vacuous. */
 final case class SubOr(x: Type, y: Type, cs: Opt[Ls[SubOr]] = N):
   def lvl: Int = x.lvl max y.lvl max cs.fold(0)(_.map(_.lvl).max)
+  // Cache the arms up to the first conjunction. Persistent sets let several
+  // derived clauses extend one long inherited spine without rescanning it.
+  private lazy val spine: Set[(Type, Type)] = cs match
+    case Some(c :: Nil) => c.spine + ((x, y))
+    case _ => Set.single((x, y))
   def or(k: SubOr): SubOr = cs match
     case N => SubOr(x, y, S(Ls(k)))
     case S(cs) => SubOr(x, y, S(cs.map(_.or(k))))
+
+object SubOr:
+  /** Disjoins the constraints left by decomposition with an inherited
+    * alternative. Keep the inherited list itself at each leaf so all copies
+    * refer to the same fallback for scoped discharge. An arm already present
+    * farther down a disjunction need only occur there once. */
+  def appendResidual(residual: Ls[SubOr], inherited: Ls[SubOr]): Ls[SubOr] =
+    val memo = new java.util.IdentityHashMap[SubOr, Ls[SubOr]]
+    def clause(c: SubOr): Ls[SubOr] =
+      val prev = memo.get(c)
+      if prev != null then prev else
+        val tail = c.cs.fold(inherited)(append)
+        val result = tail match
+          case Nil => Nil
+          case next :: Nil if next.spine((c.x, c.y)) => tail
+          case _ => c.copy(cs = Some(tail)) :: Nil
+        memo.put(c, result)
+        result
+    def append(cs: Ls[SubOr]): Ls[SubOr] = cs match
+      case c :: Nil => clause(c)
+      case _ => cs.flatMap(clause)
+    append(residual)
 
 /** Owns the disjunctions eligible for retirement at one generalization level.
   * If this scope requires D, every registered clause C ∨ D is redundant,
@@ -206,7 +233,9 @@ final case class SuffixCtx(suffix: Ls[SubOr], cont: KCtx)(using PrimCtx) extends
   def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]] = N)(using CCtx, TL, Raise) = cs match
     case N => cont.addub(s, ub, S(suffix))
     case S(Nil) =>
-    case S(cs) => cont.addub(s, ub, S(cs.flatMap(k => suffix.map(k.or))))
+    case S(cs) =>
+      val residual = SubOr.appendResidual(cs, suffix)
+      if residual.nonEmpty then cont.addub(s, ub, S(residual))
   def addlb(lb: Type, s: InfVar)(using CCtx, TL, Raise) = ???
   def err(parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])
       (using CCtx, TL, Raise, Scope) =

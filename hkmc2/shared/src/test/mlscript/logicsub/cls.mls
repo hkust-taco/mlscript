@@ -38,7 +38,7 @@ idcs(new D())
 //│ ║        	^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ((Str) -> Str) & ((C) -> C)  <:  (D) ->{'eff} 'app
 //│ ╟── because: cannot constrain  Array & {0: D}  <:  Array & {0: Str} | Array & {0: C}
-//│ ╙── because: cannot constrain  D  <:  ⊥
+//│ ╙── because: cannot constrain  D  <:  Str | C
 //│ Type: ⊥
 
 

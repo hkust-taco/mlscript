@@ -13,6 +13,57 @@ import utils.Scope
 
 sealed abstract class NormalForm extends TypeExt
 
+/** Local inclusion and disjointness proofs for normalized tags, field types,
+  * and Boolean patterns. They inspect the immutable type DAG and never consult
+  * variable bounds. Each comparison memoizes pairs by identity so nested
+  * shared fields do not require comparing their unfolded trees. */
+private[logicsub] final class StructuralFacts:
+  private type Row = java.util.IdentityHashMap[Type, java.lang.Boolean]
+  private type Table = java.util.IdentityHashMap[Type, Row]
+  private val inclusions = new Table
+  private val disjoint = new Table
+
+  private def cached(table: Table, a: Type, b: Type)(compute: => Bool): Bool =
+    val row = table.computeIfAbsent(a, _ => new Row)
+    val prev = row.get(b)
+    if prev != null then prev.booleanValue
+    else
+      val result = compute
+      row.put(b, result)
+      result
+
+  def below(a: Type, b: Type): Bool = cached(inclusions, a, b):
+    (a eq b) || ((a.toBasic, b.toBasic) match
+      case (Bot, _) | (_, Top) => true
+      case (p: ClassLikeType, Bot) => p.strictComponents.exists(below(_, Bot))
+      case (Inter(l, r), Bot) => below(l, Bot) || below(r, Bot) || apart(l, r)
+      case (Neg(t), Bot) => below(Top, t)
+      case (x: InfVar, y: InfVar) => x.sym === y.sym
+      case (Union(l, r), _) => below(l, b) && below(r, b)
+      case (_, Inter(l, r)) => below(a, l) && below(a, r)
+      case (Inter(l, r), _) => below(l, b) || below(r, b)
+      case (_, Union(l, r)) => below(a, l) || below(a, r)
+      case (_, Neg(t)) => apart(a, t)
+      case (x: ClassLikeType, y: ClassLikeType) =>
+        (x.sym === y.sym || x.sym.isLiteralOf(y.sym)) &&
+          (y.args.isEmpty || x.args.length === y.args.length &&
+            x.args.lazyZip(y.args).forall((l, r) => below(l.posPart, r.posPart) && below(r.negPart, l.negPart))) &&
+          y.refinement.forall((l, r) => x.fieldsByLabel.get(l).exists(below(_, r)))
+      case _ => false)
+
+  def apart(a: Type, b: Type): Bool = cached(disjoint, a, b):
+    (a.toBasic, b.toBasic) match
+      case (Bot, _) | (_, Bot) => true
+      case (Union(l, r), _) => apart(l, b) && apart(r, b)
+      case (_, Union(l, r)) => apart(a, l) && apart(a, r)
+      case (Inter(l, r), _) => apart(l, b) || apart(r, b)
+      case (_, Inter(l, r)) => apart(a, l) || apart(a, r)
+      case (Neg(t), _) => below(b, t)
+      case (_, Neg(t)) => below(a, t)
+      case (x: ClassLikeType, y: ClassLikeType) =>
+        x.sym.isDisjointFrom(y.sym) || x.refinement.exists((l, t) => y.fieldsByLabel.get(l).exists(apart(t, _)))
+      case _ => false
+
 object NF:
   final case class Inter(v: Ls[ClassLikeType]) extends NormalForm:
     lazy val toBasic = v.foldLeft[Type](Top)(_ & _).toBasic

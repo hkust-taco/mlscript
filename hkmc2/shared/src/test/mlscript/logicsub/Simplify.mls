@@ -49,8 +49,16 @@ fun identity(x) = x
 fun chain(x) = identity(identity(identity(x)))
 chain
 //│ Signature of identity: ['x] -> ('x) -> 'x
-//│ Signature of chain: ['x] -> ('x) -> 'x
-//│ Type: ['x] -> ('x) -> 'x
+//│ Signature of chain: ['x, 'app, 'app1, 'app2] -> ('x) -> 'app2
+//│ Where:
+//│   'x <: ⊥ ∨ 'x <: 'app
+//│   'app <: ⊥ ∨ 'app <: 'app1
+//│   'app1 <: ⊥ ∨ 'app1 <: 'app2
+//│ Type: ['x, 'app, 'app1, 'app2] -> ('x) -> 'app2
+//│ Where:
+//│   'x <: ⊥ ∨ 'x <: 'app
+//│   'app <: ⊥ ∨ 'app <: 'app1
+//│   'app1 <: ⊥ ∨ 'app1 <: 'app2
 
 :ns
 chain(1)
@@ -77,16 +85,18 @@ fun pair(x) = [x, x]
 fun nested(x) = pair(pair(pair(pair(x))))
 nested
 //│ Signature of pair: ['x] -> ('x) -> Object & {0: 'x, 1: 'x}
-//│ Signature of nested: ['x, 'x1, 'x2, 'x3] -> ('x) -> Object & {0: 'x1, 1: 'x1}
+//│ Signature of nested: ['x, 'app, 'app1, 'app2, 'app3] -> ('x) -> 'app3
 //│ Where:
-//│   Object & {0: 'x2, 1: 'x2} <: 'x1
-//│   Object & {0: 'x3, 1: 'x3} <: 'x2
-//│   Object & {0: 'x, 1: 'x} <: 'x3
-//│ Type: ['x, 'x1, 'x2, 'x3] -> ('x) -> Object & {0: 'x1, 1: 'x1}
+//│   'x <: ⊥ ∨ Object & {0: 'x, 1: 'x} <: 'app
+//│   'app <: ⊥ ∨ Object & {0: 'app, 1: 'app} <: 'app1
+//│   'app1 <: ⊥ ∨ Object & {0: 'app1, 1: 'app1} <: 'app2
+//│   'app2 <: ⊥ ∨ Object & {0: 'app2, 1: 'app2} <: 'app3
+//│ Type: ['x, 'app, 'app1, 'app2, 'app3] -> ('x) -> 'app3
 //│ Where:
-//│   Object & {0: 'x2, 1: 'x2} <: 'x1
-//│   Object & {0: 'x3, 1: 'x3} <: 'x2
-//│   Object & {0: 'x, 1: 'x} <: 'x3
+//│   'x <: ⊥ ∨ Object & {0: 'x, 1: 'x} <: 'app
+//│   'app <: ⊥ ∨ Object & {0: 'app, 1: 'app} <: 'app1
+//│   'app1 <: ⊥ ∨ Object & {0: 'app1, 1: 'app1} <: 'app2
+//│   'app2 <: ⊥ ∨ Object & {0: 'app2, 1: 'app2} <: 'app3
 
 // A union inside an intersection and an arrow under negation both need parentheses.
 fun grouped: [A, B, C] -> ((A | B) & C, ~(Int -> Str)) -> (A | (B & C))
@@ -254,8 +264,9 @@ specialize()("s")
 
 // Forcing one input of a two-input guard leaves the other input's test in force.
 y => pick(0, y)
-//│ Type: ('y) -> 'res
+//│ Type: ('y) -> 'app
 //│ Where:
+//│   'y <: ⊥ ∨ 'res <: 'app
 //│   'y >:< Str => 0 <: 'res
 //│   'y <: Str ∨ 2 <: 'res
 

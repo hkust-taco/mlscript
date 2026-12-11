@@ -25,24 +25,24 @@ add(1, 2)
 // add("a", "b")
 
 fun test(a,b,c,d) = add(a,add(b,add(c,d)))
-//│ Signature of test: ['a, 'app, 'app1, 'eff, 'b, 'app2, 'eff1, 'c, 'd, 'eff2] -> ('a, 'b, 'c, 'd) ->{'eff | 'eff1 | 'eff2} 'app1
+//│ Signature of test: ['a, 'app, 'app1, 'b, 'app2, 'c, 'd] -> ('a, 'b, 'c, 'd) -> 'app1
 //│ Where:
-//│   'a >:< Int => Int & 'app <: ⊥ ∨ (Int, Int) -> Int <: Function[in Array & {0: Int, 1: Int} & Array & {0: 'a, 1: 'app}, out 'app1, out 'eff]
+//│   'a >:< Int => Int & 'app <: ⊥ ∨ Int <: 'app1
 //│   'app <: Int | Str ∨ 'a <: ⊥
 //│   'app <: Int ∨ 'a <: Str
-//│   'a >:< Str => Str & 'app <: ⊥ ∨ (Str, Str) -> Str <: Function[in Array & {0: Str, 1: Str} & Array & {0: 'a, 1: 'app}, out 'app1, out 'eff]
+//│   'a >:< Str => Str & 'app <: ⊥ ∨ Str <: 'app1
 //│   'a <: Int ∨ 'app <: Str
 //│   'a <: Int | Str ∨ 'app <: ⊥
-//│   'b >:< Int => Int & 'app2 <: ⊥ ∨ (Int, Int) -> Int <: Function[in Array & {0: Int, 1: Int} & Array & {0: 'b, 1: 'app2}, out 'app, out 'eff1]
+//│   'b >:< Int => Int & 'app2 <: ⊥ ∨ Int <: 'app
 //│   'app2 <: Int | Str ∨ 'b <: ⊥
 //│   'app2 <: Int ∨ 'b <: Str
-//│   'b >:< Str => Str & 'app2 <: ⊥ ∨ (Str, Str) -> Str <: Function[in Array & {0: Str, 1: Str} & Array & {0: 'b, 1: 'app2}, out 'app, out 'eff1]
+//│   'b >:< Str => Str & 'app2 <: ⊥ ∨ Str <: 'app
 //│   'b <: Int ∨ 'app2 <: Str
 //│   'b <: Int | Str ∨ 'app2 <: ⊥
-//│   'c >:< Int => Int & 'd <: ⊥ ∨ (Int, Int) -> Int <: Function[in Array & {0: Int, 1: Int} & Array & {0: 'c, 1: 'd}, out 'app2, out 'eff2]
+//│   'c >:< Int => Int & 'd <: ⊥ ∨ Int <: 'app2
 //│   'd <: Int | Str ∨ 'c <: ⊥
 //│   'd <: Int ∨ 'c <: Str
-//│   'c >:< Str => Str & 'd <: ⊥ ∨ (Str, Str) -> Str <: Function[in Array & {0: Str, 1: Str} & Array & {0: 'c, 1: 'd}, out 'app2, out 'eff2]
+//│   'c >:< Str => Str & 'd <: ⊥ ∨ Str <: 'app2
 //│   'c <: Int ∨ 'd <: Str
 //│   'c <: Int | Str ∨ 'd <: ⊥
 
@@ -55,10 +55,10 @@ test(0, 1, 2, 3)
 // test(0, 1, "oops", 3)
 
 fun selfAdd1(x) = add(x, x)
-//│ Signature of selfAdd1: ['x, 'app, 'eff] -> ('x) ->{'eff} 'app
+//│ Signature of selfAdd1: ['x, 'app] -> ('x) -> 'app
 //│ Where:
-//│   'x >:< Int => Int & 'x <: ⊥ ∨ (Int, Int) -> Int <: Function[in Array & {0: Int, 1: Int} & Array & {0: 'x, 1: 'x}, out 'app, out 'eff]
-//│   'x >:< Str => Str & 'x <: ⊥ ∨ (Str, Str) -> Str <: Function[in Array & {0: Str, 1: Str} & Array & {0: 'x, 1: 'x}, out 'app, out 'eff]
+//│   'x >:< Int => Int & 'x <: ⊥ ∨ Int <: 'app
+//│   'x >:< Str => Str & 'x <: ⊥ ∨ Str <: 'app
 //│   'x <: Int ∨ 'x <: Str
 //│   'x <: Int | Str
 
@@ -243,19 +243,23 @@ fun foldLeft(xs, y, f) = if xs is
 //│   'xs >:< Nil => 'y <: 'res
 
 fun all3(xs) = foldLeft(xs, tru, both)
-//│ Signature of all3: ['xs, 'eff, 'eff1, 'eff2, 'app, 'res, 'y, 'f, 'B, 'app1, 'A] -> ('xs) ->{'eff2} 'res
+//│ Signature of all3: ['xs, 'res, 'app, 'eff, 'eff1, 'xs1, 'eff2, 'eff3, 'app1, 'y, 'f, 'B, 'app2, 'A] -> ('xs) ->{'eff1} 'app
 //│ Where:
-//│   'xs <: Nil | Cons
-//│   'xs >:< Cons =>
-//│       'eff | 'eff1 <: 'eff2
-//│       'app <: 'res
-//│       ('xs, 'y, 'f) ->{'eff2} 'res <: ('B, 'app1, 'f) ->{'eff} 'app
-//│       'f <: ('y, 'A) ->{'eff1} 'app1
-//│       'xs & Cons <: Cons[out 'A]
-//│       'xs & Cons <: Cons[?, out 'B]
+//│   'xs <: ⊥ ∨ ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: ⊥ ∨
+//│       'res <: 'app
+//│       'eff <: 'eff1
+//│   'xs <: 'xs1
+//│   'xs1 <: Nil | Cons
+//│   'xs1 >:< Cons =>
+//│       'eff2 | 'eff3 <: 'eff
+//│       'app1 <: 'res
+//│       ('xs1, 'y, 'f) ->{'eff} 'res <: ('B, 'app2, 'f) ->{'eff2} 'app1
+//│       'f <: ('y, 'A) ->{'eff3} 'app2
+//│       'xs1 & Cons <: Cons[out 'A]
+//│       'xs1 & Cons <: Cons[?, out 'B]
 //│   Tru <: 'y
 //│   ((Fls, Tru | Fls) -> Fls) & ((Tru, Fls) -> Fls) & ((Tru, Tru) -> Tru) <: 'f
-//│   'xs >:< Nil => 'y <: 'res
+//│   'xs1 >:< Nil => 'y <: 'res
 
 all3 as Nil -> Tru
 //│ Type: (Nil) -> Tru

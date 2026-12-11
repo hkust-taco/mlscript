@@ -17,6 +17,7 @@ import utils.Scope
   * A fresh `CCtx.init` starts both sets empty. */
 final class Cache:
   val visited = mutable.HashSet.empty[(KCtx, (Type, Type))]
+  private[logicsub] val facts = new StructuralFacts
   private val forced = mutable.HashSet.empty[(ConstraintScope, Ls[SubOr])]
 
   def discharged(scope: ConstraintScope, suffix: Ls[SubOr]): Bool = forced.contains(scope -> suffix)
@@ -44,9 +45,92 @@ object CCtx:
 object ConstraintSolver:
   private def log(msg: => Any, noIndent: Bool = false)(using tl: TL) = tl.log(msg, noIndent)
 
+  /** A product is empty if any required component is empty. Descend through
+    * nested products before building the disjunction, since an unselected
+    * alternative can survive in the inferred scheme. Shared subproducts
+    * contribute their leaves once. Unions stay intact: both sides of a
+    * union must be empty for the union to be empty. */
+  private[logicsub] def emptyAlternatives(components: Iterator[Type]): Ls[SubOr] =
+    val seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
+    val leaves = List.newBuilder[SubOr]
+    def visit(t: Type): Unit = if seen.add(t) then t.toBasic match
+      case c: ClassLikeType => c.strictComponents.foreach(visit)
+      case Top => ()
+      case _ => leaves += SubOr(t, Bot)
+    components.foreach(visit)
+    leaves.result()
+
+  private def requireAlternative(choices: Ls[SubOr])(using ctx: KCtx, cctx: CCtx, tl: TL, raise: Raise): Unit =
+    choices.reduceRightOption(_.or(_)) match
+      case Some(c) => ctx.constrain(c)
+      case None => cctx.err
+
+  private def isArrow(t: ClassLikeType)(using ctx: KCtx): Bool =
+    t.sym === ctx.prim.fnSym && t.refinement.isEmpty && (t.args match
+      case Wildcard(_, Top) :: Wildcard(Bot, _) :: Wildcard(Bot, _) :: Nil => true
+      case _ => false)
+
+  private def bareFunction(t: ClassLikeType)(using ctx: KCtx): Bool =
+    t.sym === ctx.prim.fnSym && t.refinement.isEmpty && t.args.forall(_ === Wildcard.empty)
+
+  /** Decomposes a union of record alternatives against a known product row.
+    * Each alternative may have one outstanding field comparison after fields
+    * already guaranteed by the row have been removed. More than one such field
+    * in the same alternative must stay correlated in the general union rule. */
+  private def recordAlternatives(x: ClassLikeType, alternatives: Ls[Type])
+      (using ctx: KCtx, cctx: CCtx): Opt[Ls[SubOr]] =
+    if x.args.nonEmpty then return None
+    val matches = mutable.LinkedHashMap.empty[Tree.Ident, Type]
+    val rows = alternatives.iterator
+    while rows.hasNext do rows.next().toBasic match
+      case y: ClassLikeType if x.sym.isDisjointFrom(y.sym) => ()
+      case y: ClassLikeType if y.args.isEmpty && ctx.asSubcls(x, y.sym).isDefined =>
+        if y.refinement.forall(f => x.fieldsByLabel.contains(f._1)) then
+          val fields = y.refinement.iterator.filterNot((l, t) => cctx.cache.facts.below(x.fieldsByLabel(l), t))
+          if !fields.hasNext then return Some(SubOr(Bot, Top) :: Nil)
+          val (label, field) = fields.next()
+          if fields.hasNext then return None
+          matches.get(label) match
+            // The normal form has one exposed variable slot per side. Let
+            // the discriminator rule handle joins outside Lean's safe fold.
+            case Some(prev) if prev.hasSpineVariable && !field.partialpattern ||
+                field.hasSpineVariable && !prev.partialpattern => return None
+            case prev => matches.update(label, prev.fold(field)(_ | field))
+      case _ => return None
+    val choices = matches.iterator.map((l, t) => SubOr(x.fieldsByLabel(l), t)).toList
+    // A general comparison can produce a lower bound on a variable. The graph
+    // can store this as the final obligation. Earlier alternatives must be
+    // checkable under a suffix, including after later instantiation.
+    val (guards, general) = choices.partition(m => m.y.partialpattern || m.x.lvl === 0 && m.y.lvl === 0)
+    if general.lengthCompare(1) > 0 then None else
+      val unmatched = x.refinement.iterator.collect { case (l, t) if !matches.contains(l) => t }
+      Some(emptyAlternatives(unmatched) ::: guards ::: general)
+
+  // D-Fun. Coverage and domain comparisons apply even if the result is never
+  // observed. A result or effect comparison applies only on that arrow's domain.
+  private def constrainArrows(arrows: Ls[ClassLikeType], target: ClassLikeType)
+      (using ctx: KCtx, cctx: CCtx, tl: TL, raise: Raise): Unit =
+    val in = target.args.head.negPart
+    val live = arrows.filterNot(a => cctx.cache.facts.below(a.args.head.negPart, Bot))
+    val cases = live.map: arrow =>
+      val domain = arrow.args.head.negPart
+      (if arrows.tail.isEmpty then Top else domain.discriminator, domain, arrow)
+    if cases.isEmpty || arrows.tail.nonEmpty then
+      ctx.constrain(SubOr(in, cases.iterator.map(_._1).foldLeft[Type](Bot)(_ | _)))
+    cases.foreach: (pattern, domain, arrow) =>
+      ctx.constrain(SubOr(in & pattern, domain))
+      val post = arrow.args.tail.lazyZip(target.args.tail).map((a, b) => SubOr(a.posPart, b.posPart))
+      ctx.constrain(SubOr(in, ~pattern, Some(post)))
+
   private def constrainConj(conj: Conj)(using ctx: KCtx, cctx:CCtx)(using TL, Raise): Unit =
   tl.trace(s"Constraining ${conj.showDbg}"):
     conj match
+      case Conj(i = NF.Inter(f :: _), u = excluded) if f.sym === ctx.prim.fnSym &&
+          excluded.v.exists(y => bareFunction(y) || isArrow(y) && cctx.cache.facts.below(y.args.head.negPart, Bot)) => ()
+      // An empty positive row discharges the entire comparison, including a
+      // variable on either side. No bound on that variable is needed.
+      case Conj(i = NF.Inter(x :: Nil), u = excluded) if cctx.cache.facts.below(x, Bot) ||
+          excluded.v.exists(y => y.args.isEmpty && cctx.cache.facts.below(x, y)) => ()
       case Conj(i, u, S(v), S(w), xs, ys) if w.lvl > v.lvl =>
         val rest = Conj(i, u, S(v), N, xs, ys)
         val nc = rest.toDnf // always cache the normal form to avoid unexpected cache misses
@@ -66,30 +150,26 @@ object ConstraintSolver:
         cctx.nest(c -> v.toDnf) givenIn:
           ctx.addlb(c, v)
       case Conj(NF.Inter(x :: Nil), NF.Union(Nil), N,N,_,_) =>
-        val da = x.args.iterator.zip(x.congr).collect:
-          case (t, true) => t.posPart
-        val d = (x.refinement.values ++ da).toList
-        if d.isEmpty then cctx.err
-        else ctx.constrain(d.map(SubOr(_, Bot)).reduce(_.or(_)))
+        requireAlternative(emptyAlternatives(x.strictComponents))
+      case Conj(NF.Inter(xs @ (_ :: _)), NF.Union(y :: Nil), N,N,_,_)
+          if isArrow(y) && xs.forall(x => isArrow(x) || bareFunction(x)) =>
+        constrainArrows(xs.filterNot(bareFunction), y)
       case Conj(NF.Inter(x :: Nil), NF.Union(y :: Nil), N,N,_,_) =>
-        val da = x.args.iterator.zip(x.congr).collect:
-          case (t, true) => t.posPart
-        val d = (x.refinement.values ++ da).toList
-        val xrm = x.refinement.toMap
-        val yrm = y.refinement.toMap
+        val xrm = x.fieldsByLabel
+        val yrm = y.fieldsByLabel
         val sp = ctx.asSubcls(x,y.sym)
         if sp.isEmpty || !yrm.keySet.subsetOf(xrm.keySet) then
-          if d.isEmpty then cctx.err
-          else ctx.constrain(d.map(SubOr(_, Bot)).reduce(_.or(_)))
+          requireAlternative(emptyAlternatives(x.strictComponents))
         else
           val x = sp.get
-          val u = x.args.zip(y.args).flatMap(ctx.subArg)
+          // Omitted slots are unknown. The source-level Function tag, for
+          // example, omits the internal effect slot present in arrow types.
+          val u = x.args.padTo(y.args.length, Wildcard.empty).lazyZip(y.args).flatMap(ctx.subArg)
           val w = y.refinement.map:
             case (a,b) => SubOr(xrm(a), b)
-          val ds = x.refinement.filterNot(f => yrm.contains(f._1)).map:
-            case (_,t) => SubOr(t,Bot)
+          val ds = emptyAlternatives(x.refinement.iterator.collect { case (l, t) if !yrm.contains(l) => t })
           (u++w).foreach: k =>
-            ctx.constrain((ds ++ Ls(k)).reduce(_.or(_)))
+            ctx.constrain(ds.foldRight(k)(_.or(_)))
       case Conj(NF.Inter(xs @ (x :: _)), NF.Union(y :: Nil), N,N,_,_) =>
         if x.sym === y.sym then
           val k = x.ov.get
@@ -103,26 +183,32 @@ object ConstraintSolver:
             val s = SubOr(c, r)
             ctx.constrain(d.or(s))
         else cctx.err
-      case Conj(k @ NF.Inter(x :: _), NF.Union(ys @ (_ :: _)), N,N,ws,zs) =>
-        def h(y: ClassLikeType) =
-          val wildcards = y.args.map(_ => Wildcard.empty)
-          require(y.args.length === y.congr.length)
-          val args = y.args.iterator.zip(y.congr).zipWithIndex.collect:
-            case ((arg, true), i) =>
-              y.copy(args = wildcards.updated(i, Wildcard.out(~arg.posPart)), refinement = Nil)
-          val fields = y.refinement.iterator.map: (label, ty) =>
-            y.copy(args = wildcards, refinement = (label, ~ty) :: Nil)
-          (args ++ fields).toList
-        // A value with this tag cannot inhabit unrelated union alternatives.
-        // Keeping them can send the identical conjunction back into this rule.
-        val (ps,t) = ys.filter(y => ctx.asSubcls(x, y.sym).isDefined).partition(_.partialpattern)
-        val xrs = x.refinement.keys.toSet
-        val qs = ps.filter: p =>
-          p.refinement.keys.forall(xrs.contains)
-        val ks = qs.foldLeft(Ls(k)): (ks, y) =>
-          ks.flatMap(k => h(y).map(c => k.merge(NF.Inter(Ls(c))).get))
-        if t.length === ys.length then cctx.err
-        else ks.foreach(k => constrainConj(Conj(k, NF.Union(t),N,N,ws,zs)))
+      case Conj(k @ NF.Inter(x :: xs), NF.Union(ys @ (_ :: _)), N,N,ws,zs) =>
+        val choices = if xs.isEmpty && x.refinement.nonEmpty && ys.exists(_.refinement.nonEmpty)
+          then recordAlternatives(x, ys) else None
+        choices match
+          case Some(cs) => requireAlternative(cs)
+          case None =>
+            def h(y: ClassLikeType) =
+              val wildcards = y.args.map(_ => Wildcard.empty)
+              require(y.args.length === y.congr.length)
+              val args = y.args.iterator.zip(y.congr).zipWithIndex.collect:
+                case ((arg, true), i) =>
+                  y.copy(args = wildcards.updated(i, Wildcard.out(~arg.posPart)), refinement = Nil)
+              val fields = y.refinement.iterator.map: (label, ty) =>
+                y.copy(args = wildcards, refinement = (label, ~ty) :: Nil)
+              (args ++ fields).toList
+            // A value with this tag cannot inhabit unrelated union alternatives.
+            // Keeping them can send the identical conjunction back into this rule.
+            val (ps,t) = ys.filter(y => ctx.asSubcls(x, y.sym).isDefined).partition(_.partialpattern)
+            val xrs = x.refinement.keys.toSet
+            val qs = ps.filter: p =>
+              p.refinement.keys.forall(xrs.contains)
+            val ks = qs.foldLeft(Ls(k)): (ks, y) =>
+              val excluded = h(y)
+              ks.flatMap(k => excluded.flatMap(c => k.merge(NF.Inter(c :: Nil))))
+            if t.length === ys.length then cctx.err
+            else ks.foreach(k => constrainConj(Conj(k, NF.Union(t),N,N,ws,zs)))
       case _ =>
         // The caller may be trying this constraint as one alternative of a guard.
         // Report the subtype error only after its fallbacks have failed.
@@ -152,15 +238,22 @@ object ConstraintSolver:
         disj.cs.foreach(constrainConj(_))
 
   def constrain(lhs: Type, rhs: Type)(using ctx: KCtx, cctx:CCtx)(using TL, Raise): Unit =
-    val (ps, ts) = rhs.disjuncts.toList.partition(_.partialpattern)
-    if ts.length > 1 then
+    val alternatives = rhs.disjuncts.toList
+    val (ps, ts) = alternatives.partition(_.partialpattern)
+    if ts.lengthCompare(1) > 0 then
       val p = lhs.toDnf -> rhs
       if cctx.cached(p) then log(s"Cached!")
       else tl.trace(s"CONSTRAINT ${lhs.showDbg} <: ${rhs.showDbg}"):
         cctx.nest(p) givenIn:
-          val u = ps.foldLeft(lhs)((x, y) => x & ~y)
-          val qs = ts.map(_.discriminator)
-          constrainImpl(u, qs.reduce(_ | _))
-          qs.zip(ts).foreach((q, y) => constrainImpl(q & u, y))
+          val choices = lhs.toBasic match
+            case x: ClassLikeType if x.refinement.nonEmpty => recordAlternatives(x, alternatives)
+            case _ => None
+          choices match
+            case Some(cs) => requireAlternative(cs)
+            case None =>
+              val u = ps.foldLeft(lhs)((x, y) => x & ~y)
+              val qs = ts.map(_.discriminator)
+              constrainImpl(u, qs.reduce(_ | _))
+              qs.lazyZip(ts).foreach((q, y) => constrainImpl(q & u, y))
     else
       constrainImpl(lhs, rhs)

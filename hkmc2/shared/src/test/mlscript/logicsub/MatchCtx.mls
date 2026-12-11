@@ -311,14 +311,16 @@ throughSame("a", 20)
 //│ Type: 4
 
 (x, y) => throughSame(x, y)
-//│ Type: ('x, 'y) ->{'eff} 'res
+//│ Type: ('x, 'y) ->{'eff} 'app
 //│ Where:
-//│   'x <: Int | Str ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & ¬Int & ¬Str, 'y) ->{'eff1} 'app
-//│   'x >:< Str => 'y <: Int ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & Str, 'y & ¬Int) ->{'eff1} 'app
-//│   'x >:< Int => 'y <: Str ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & Int, 'y & ¬Str) ->{'eff1} 'app
-//│   'x <: Int | Str ∧ ('x <: ¬Str ∨ 'y <: Int) ∧ ('x <: ¬Int ∨ 'y <: Str) ∨
+//│   'x <: ⊥ ∨ 'y <: ⊥ ∨
+//│       'res <: 'app
 //│       'eff1 <: 'eff
-//│       'app <: 'res
+//│   'x >:< Str => 'y <: Int ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & Str, 'y & ¬Int) ->{'eff2} 'app1
+//│   'x <: Int | Str ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & ¬Int & ¬Str, 'y) ->{'eff2} 'app1
+//│   'x <: Int | Str ∧ ('x <: ¬Str ∨ 'y <: Int) ∧ ('x <: ¬Int ∨ 'y <: Str) ∨
+//│       'eff2 <: 'eff1
+//│       'app1 <: 'res
 //│       ('x1, 'y1) -> 'res1 <: (Str, Str) -> 2
 //│       ('x2, 'y2) -> 'res2 <: (Int, Int) -> 1
 //│   'x1 <: Int | Str
@@ -337,15 +339,19 @@ throughSame("a", 20)
 //│       'y2 >:< Int => 1 <: 'res2
 //│   'x >:< Str ∧ 'y >:< Int => 4 <: 'res
 //│   'x >:< Int ∧ 'y >:< Str => 3 <: 'res
+//│   'x >:< Int => 'y <: Str ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & Int, 'y & ¬Str) ->{'eff2} 'app1
 
 (x) => throughSame(x, x)
-//│ Type: ('x) ->{'eff} 'res
+//│ Type: ('x) ->{'eff} 'app
 //│ Where:
-//│   'x >:< Str => 'x <: Int ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & Str, 'x & ¬Int) ->{'eff1} 'app
-//│   'x <: Int | Str ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & ¬Int & ¬Str, 'x) ->{'eff1} 'app
 //│   'x <: ⊥ ∨
+//│       'res <: 'app
 //│       'eff1 <: 'eff
-//│       'app <: 'res
+//│   'x >:< Str => 'x <: Int ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & Str, 'x & ¬Int) ->{'eff2} 'app1
+//│   'x <: Int | Str ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & ¬Int & ¬Str, 'x) ->{'eff2} 'app1
+//│   'x <: ⊥ ∨
+//│       'eff2 <: 'eff1
+//│       'app1 <: 'res
 //│       ('x1, 'y) -> 'res1 <: (Str, Str) -> 2
 //│       ('x2, 'y1) -> 'res2 <: (Int, Int) -> 1
 //│   'x1 <: Int | Str
@@ -364,7 +370,7 @@ throughSame("a", 20)
 //│       'y1 >:< Int => 1 <: 'res2
 //│   'x >:< Str ∧ 'x >:< Int => 4 <: 'res
 //│   'x >:< Int ∧ 'x >:< Str => 3 <: 'res
-//│   'x >:< Int => 'x <: Str ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & Int, 'x & ¬Str) ->{'eff1} 'app
+//│   'x >:< Int => 'x <: Str ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & Int, 'x & ¬Str) ->{'eff2} 'app1
 
 
 fun throughSame(x, y) = if
@@ -420,22 +426,25 @@ throughSame("a", 20)
 //│ Type: 4
 
 (x, y) => throughSame(x, y)
-//│ Type: ('x, 'y) ->{'eff} 'res
+//│ Type: ('x, 'y) ->{'eff} 'app
 //│ Where:
+//│   'x <: ⊥ ∨ 'y <: ⊥ ∨
+//│       'res <: 'app
+//│       'eff1 <: 'eff
 //│   'x <: Int | Str
 //│   'x >:< Str =>
 //│       'y <: Int | Str
 //│       'y >:< Str =>
-//│           'eff1 <: 'eff
-//│           'app <: 'res
-//│           ('x1, 'y1) -> 'res1 <: ('x & Str, 'y & Str) ->{'eff1} 'app
+//│           'eff2 <: 'eff1
+//│           'app1 <: 'res
+//│           ('x1, 'y1) -> 'res1 <: ('x & Str, 'y & Str) ->{'eff2} 'app1
 //│       'y >:< Int => 4 <: 'res
 //│   'x >:< Int =>
 //│       'y <: Str | Int
 //│       'y >:< Int =>
-//│           'eff2 <: 'eff
-//│           'app1 <: 'res
-//│           ('x2, 'y2) -> 'res2 <: ('x & Int, 'y & Int) ->{'eff2} 'app1
+//│           'eff3 <: 'eff1
+//│           'app2 <: 'res
+//│           ('x2, 'y2) -> 'res2 <: ('x & Int, 'y & Int) ->{'eff3} 'app2
 //│       'y >:< Str => 3 <: 'res
 //│   'x1 <: Int | Str
 //│   'x1 >:< Str =>
@@ -453,13 +462,16 @@ throughSame("a", 20)
 //│       'y2 >:< Int => 1 <: 'res2
 
 (x) => throughSame(x, x)
-//│ Type: ('x) ->{'eff} 'res
+//│ Type: ('x) ->{'eff} 'app
 //│ Where:
+//│   'x <: ⊥ ∨
+//│       'res <: 'app
+//│       'eff1 <: 'eff
 //│   'x <: Int | Str
 //│   'x >:< Str =>
-//│       'eff1 <: 'eff
-//│       'app <: 'res
-//│       ('x1, 'y) -> 'res1 <: ('x & Str, 'x & Str) ->{'eff1} 'app
+//│       'eff2 <: 'eff1
+//│       'app1 <: 'res
+//│       ('x1, 'y) -> 'res1 <: ('x & Str, 'x & Str) ->{'eff2} 'app1
 //│       'x >:< Int => 4 <: 'res
 //│   'x1 <: Int | Str
 //│   'x1 >:< Str =>
@@ -469,9 +481,9 @@ throughSame("a", 20)
 //│       'y <: Int
 //│       'y >:< Int => 1 <: 'res1
 //│   'x >:< Int =>
-//│       'eff2 <: 'eff
-//│       'app1 <: 'res
-//│       ('x2, 'y1) -> 'res2 <: ('x & Int, 'x & Int) ->{'eff2} 'app1
+//│       'eff3 <: 'eff1
+//│       'app2 <: 'res
+//│       ('x2, 'y1) -> 'res2 <: ('x & Int, 'x & Int) ->{'eff3} 'app2
 //│       'x >:< Str => 3 <: 'res
 //│   'x2 <: Int | Str
 //│   'x2 >:< Str =>

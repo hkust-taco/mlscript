@@ -83,10 +83,38 @@ result, ordinary subtyping cannot derive the copied clause. The retained
 export can. The proof is `FilteredExport.Closed.active_only_counterexample`
 in `new/LogicSubtyping/Temp/FilteredExport/Closed.lean` (paper commit
 `b050789f`). Whether a different typing derivation suffices remains open.
-For this source, Scala displays `'b <: ⊥ ∨ Object & {0: 'a} <: ⊥` on the
-result, preserving the record comparison. Transferring the formal result
-to Scala would require relating its scoped fallback selections and record
-simplification to the reference solver.
+Scala also reduces the nested record's emptiness test. Its helper orders
+the alternatives as `'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥`, and the specialized
+result displays `'b <: ⊥ ∨ 'a <: ⊥`. Transferring the formal result to
+Scala would require relating its scoped fallback selections to the reference run.
+
+### Structural decomposition
+
+Scala interprets a tuple as a tagged product of required fields. In
+`[b, x, [a]] <: ⊥`, an empty field suffices at either nesting level.
+`ConstraintSolver.emptyAlternatives` descends through required fields and
+congruent argument slots, visiting each shared subproduct once. A union
+inside a field stays a single test because all its members must be empty.
+The same decomposition applies when scheme simplification substitutes a
+product for a variable in an unselected alternative.
+
+For a union of record types, alternatives at the same label join their
+field types. For example, checking `{a: X} <: {a: Int} | {a: Str}` reduces
+to `X <: Int | Str`. Alternatives at distinct labels give a disjunction
+of field comparisons. An unmatched required field on the left can make
+the whole product empty. A right-hand alternative with two outstanding
+field comparisons keeps both together. This preserves correlations such
+as those in `(Int, Str) | (Str, Int)`. Joins beyond the single exposed
+variable of the normal form, and multiple general field comparisons that
+could need guarded lower bounds, go through Scala's discriminator rule.
+
+An overloaded function must cover the target domain. On each live
+overload the solver checks the portion of that domain matching its
+discriminator. An inhabited portion requires both the return and effect
+comparisons. For an empty target domain, neither supplies a bound.
+The preliminary emptiness check uses structural inclusion and
+disjointness on the shared type nodes. It can miss contradictions that
+would require distributing a nested intersection of unions.
 
 The reference revision is `2688085c7a` of the paper repository. Within its
 `logic-subtyping/` directory, see `sec/decltype.tex` for disjunction, and
@@ -170,9 +198,10 @@ enter into the lookup.
 An upper bound derived while checking the head can already have its own
 fallback. For example, if decomposition produces `B ∨ (P ∧ Q)` and the
 inherited alternative is `D`, the resulting upper bound is
-`B ∨ ((P ∨ D) ∧ (Q ∨ D))`. `SuffixCtx.addub` constructs these clauses with
-`SubOr.or`. If the inherited alternative is itself a conjunction, the
-method pairs its clauses with the inner ones. The corresponding
+`B ∨ ((P ∨ D) ∧ (Q ∨ D))`. `SuffixCtx.addub` uses `SubOr.appendResidual`
+to attach the same `D` to each leaf. If a comparison already occurs on
+the inherited disjunction's spine, the residual can omit its duplicate.
+A conjunction in `D` stays shared. The corresponding
 `SuffixCtx.addlb` operation is unimplemented.
 
 **An outer guard changes what the solver can remove.** Under another

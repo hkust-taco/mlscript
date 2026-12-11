@@ -160,6 +160,13 @@ sealed abstract class Type extends InfType with TypeArg:
     case _ => s"($showDbg)"
 
   lazy val toBasic: BasicType
+  /** Whether Boolean normalization can expose a variable outside a class or field. */
+  lazy val hasSpineVariable: Bool = toBasic match
+    case _: InfVar => true
+    case Union(a, b) => a.hasSpineVariable || b.hasSpineVariable
+    case Inter(a, b) => a.hasSpineVariable || b.hasSpineVariable
+    case Neg(t) => t.hasSpineVariable
+    case _ => false
   lazy val discriminator = Discriminator(true)(this).simp
   lazy val partialpattern: Bool = simp match
     case _: InfVar => false
@@ -238,6 +245,15 @@ case class ClassLikeType(
   refinement: Ls[(Tree.Ident, Type)],
   congr: Ls[Bool], ov: Opt[Int]
 ) extends BasicType:
+  lazy val fieldsByLabel = refinement.toMap
+  /** Components that must all have inhabitants for this refined tag to have one.
+    * An ordinary type parameter, including a covariant phantom parameter, need
+    * not describe a value stored in the object. Only congruent slots count. */
+  def strictComponents: Iterator[Type] =
+    require(args.length === congr.length)
+    refinement.iterator.map(_._2) ++ args.iterator.zip(congr.iterator).collect:
+      case (arg, true) => arg.posPart
+
   private def merge(u: Ls[TypeArg], r: Ls[Tree.Ident -> Type]) =
     val targs = args.lazyZip(u).map(_ & _)
     val rmap = mergeMap(refinement, r)(_ & _)

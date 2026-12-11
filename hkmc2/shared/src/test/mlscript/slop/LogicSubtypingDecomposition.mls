@@ -1,0 +1,135 @@
+#config(language: Language(typeCheck: TypeChecking()))
+
+// Projecting the absent fourth field makes at least one component empty.
+// Its nested field must simplify even when an earlier alternative stays unresolved.
+:ns
+let witness =
+  fun helper(x) = a => b => [b, x, [a]].3
+  helper(true)
+witness
+//│ Signature of helper: ['x, 'a, 'b] -> ('x) -> ('a) -> ('b) -> ⊥
+//│ Where:
+//│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
+//│ Raw signature of helper: [outer, 'x, 'a, 'b, 'tmp] -> ('x) -> ('a) -> ('b) -> 'tmp
+//│ Where:
+//│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
+//│ Simplified signature of helper: ['x, 'a, 'b] -> ('x) -> ('a) -> ('b) -> ⊥
+//│ Where:
+//│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
+//│ Type: ('a) -> ('b) -> ⊥
+//│ Where:
+//│   'b <: ⊥ ∨ 'a <: ⊥
+//│ Raw type: 'app
+//│ Where:
+//│   ('a) -> ('b) -> ⊥ <: 'app
+//│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
+//│   true <: 'x
+//│ Simplified type: ('a) -> ('b) -> ⊥
+//│ Where:
+//│   'b <: ⊥ ∨ 'a <: ⊥
+
+// Both fields of a shared nested product contribute to the disjunction, once each.
+fun shared(a, b) =
+  let pair = [a, b]
+  [pair, pair].2
+//│ Signature of shared: ['a, 'b] -> ('a, 'b) -> ⊥
+//│ Where:
+//│   'a <: ⊥ ∨ 'b <: ⊥
+
+// A union in a field is empty only when both alternatives are empty.
+:e
+fun unionField(x: Int | Str) = [x].1
+//│ ╔══[COMPILATION ERROR] Type error in selection
+//│ ║  l.+1: 	fun unionField(x: Int | Str) = [x].1
+//│ ║        	                               ^^^^^
+//│ ╟── because: cannot constrain  Object & {0: Int | Str}  <:  Object & {1: 'tmp}
+//│ ╙── because: cannot constrain  Int | Str  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in selection
+//│ ║  l.+1: 	fun unionField(x: Int | Str) = [x].1
+//│ ║        	                               ^^^^^
+//│ ╟── because: cannot constrain  Object & {0: Int | Str}  <:  Object & {1: 'tmp}
+//│ ╙── because: cannot constrain  Int | Str  <:  ⊥
+//│ Signature of unionField: (Int | Str) -> ⊥
+
+// Only the live overload contributes a result and a latent effect.
+fun deadAndLive: (Nothing ->{Str} Str) & (Int ->{Bool} Int)
+x => deadAndLive(x)
+//│ Type: ('x) ->{'eff} 'app
+//│ Where:
+//│   'x >:< Int =>
+//│       Int <: 'app
+//│       Bool <: 'eff
+//│   'x <: Int
+
+// An empty target domain discharges both comparisons. A live domain
+// observes both the result and the effect of the source.
+fun effectful: Int ->{Str} Int
+effectful as (Nothing -> Bool)
+//│ Type: (⊥) -> Bool
+
+:e
+effectful as (Int -> Int)
+//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type (Int) -> Int
+//│ ║  l.+1: 	effectful as (Int -> Int)
+//│ ║        	^^^^^^^^^
+//│ ╟── because: cannot constrain  (Int) ->{Str} Int  <:  (Int) -> Int
+//│ ╟── because: cannot constrain  Array & {0: Int}  <:  ⊥
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+//│ Type: (Int) -> Int
+
+// Field joins preserve correlations between two multi-field alternatives.
+fun correlated: ((Int, Str) -> 1) & ((Str, Int) -> 2)
+correlated(1, "")
+//│ Type: 1
+
+:e
+correlated(1, 1)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	correlated(1, 1)
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Int) -> 2) & ((Int, Str) -> 1)  <:  (1, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: 1}  <:  Array & {0: Str, 1: Int} | Array & {0: Int, 1: Str}
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: ⊥
+
+// After the common fields are discharged the two alternatives test different labels.
+fun eitherField: ((Int, Any) -> 1) & ((Any, Str) -> 2)
+(x, y) => eitherField(x, y)
+//│ Type: ('x, 'y) -> 'app
+//│ Where:
+//│   'x >:< Int => 'y <: ⊥ ∨ 1 <: 'app
+//│   'y <: Str ∨ 'x <: Int
+//│   'x <: ⊥ ∨ Str & 'y <: ⊥ ∨ 2 <: 'app
+
+eitherField(false, "")
+//│ Type: 2
+
+:e
+eitherField(false, false)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	eitherField(false, false)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((⊤, Str) -> 2) & ((Int, ⊤) -> 1)  <:  (false, false) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: false, 1: false}  <:  Array & {0: ⊤, 1: Str} | Array & {0: Int, 1: ⊤}
+//│ ╟── because: cannot constrain  false  <:  Str
+//│ ╙── because: cannot constrain  false  <:  Int
+//│ Type: ⊥
+
+// Contradictory fields make the row empty before it can contribute a lower bound.
+fun impossible: Int & Str
+(x => x)([impossible])
+//│ Type: ⊥
+
+// Knowing only the function tag suffices for an arrow with an empty domain.
+fun unknownFunction: Function[out Any, out Any]
+unknownFunction as (Nothing -> Str)
+//│ Type: (⊥) -> Str
+
+:e
+unknownFunction as (Int -> Str)
+//│ ╔══[COMPILATION ERROR] Type error in reference of type Function[‹not implemented›, ‹not implemented›] with expected type (Int) -> Str
+//│ ║  l.+1: 	unknownFunction as (Int -> Str)
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Function  <:  (Int) -> Str
+//│ ╙── because: cannot constrain  Array & {0: Int}  <:  ⊥
+//│ Type: (Int) -> Str
