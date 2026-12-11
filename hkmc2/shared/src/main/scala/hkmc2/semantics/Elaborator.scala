@@ -119,6 +119,7 @@ object Elaborator:
       mode: Mode,
       labels: Map[LabelSymbol, LabelBinding],
       wildcardOpens: Ls[Ctx.OpenSource],
+      quoteDepth: Int,
   ):
     
     override def toString: Str = s"${parent.fold("")(_.toString+"/")}${outer.showDbg}"
@@ -172,7 +173,7 @@ object Elaborator:
       )
     
     def nest(outerCtx: OuterCtx): Ctx =
-      Ctx(SrcScope(outerCtx, S(scope)), Some(this), Map.empty, mode, Map.empty, Nil)
+      Ctx(SrcScope(outerCtx, S(scope)), Some(this), Map.empty, mode, Map.empty, Nil, quoteDepth)
     def nestLocal(nameHint: Str, isTopLevel: Bool): Ctx = nest(OuterCtx.LocalScope(nameHint, isTopLevel))
     def nestInner(inner: InnerSymbol): Ctx = nest(OuterCtx.InnerScope(inner))
     
@@ -596,7 +597,7 @@ object Elaborator:
     given Conversion[RefSymbol, Elem] = RefElem(_)(N)
     val empty: Ctx =
       val outer = OuterCtx.LocalScope("top-level", isTopLevel = true)
-      Ctx(SrcScope(outer, N), N, Map.empty, Mode.Full, Map.empty, Nil)
+      Ctx(SrcScope(outer, N), N, Map.empty, Mode.Full, Map.empty, Nil, quoteDepth = 0)
     
   /** The interpretation required by the enclosing syntax. Class and pattern
     * targets are resolved by their enclosing construct; types must not request
@@ -1606,7 +1607,10 @@ extends Importer:
         if selected is sym then ref else Term.SimpleRef(selected)(ref.tree).withLocOf(ref)
       case _ => lt
     val res = withTypeBinders(new Term.App(appliedFun, rt)(tree, typ, resSym))
-    if newResolution then appliedFun match
+    // A quoted call builds syntax. Applying the host's call constraints to it
+    // would call a splice as a function and feed syntax values to the callee.
+    // Unquotes resume elaboration at the enclosing stage.
+    if newResolution && ctx.quoteDepth == 0 then appliedFun match
       // Builtin operators have no shapes of their own; see NewResolver.builtinApplication.
       case Term.SimpleRef(op: BuiltinSymbol) => builtinApplication(op, rt, res)
       case Term.Ref(op: BuiltinSymbol) => builtinApplication(op, rt, res)
@@ -2324,8 +2328,8 @@ extends Importer:
         IfLike(new Keywrd(Keyword.`if`).withLocOf(kw), Block(
           InfixApp(rhs, new Keywrd(Keyword.`then`), thno.getOrElse(Unt())) :: elsPart :: Nil))
       
-    case Quoted(body) => Term.Quoted(subterm(body))
-    case Unquoted(body) => Term.Unquoted(subterm(body))
+    case Quoted(body) => Term.Quoted(subterm(body)(using ctx.copy(quoteDepth = ctx.quoteDepth + 1)))
+    case Unquoted(body) => Term.Unquoted(subterm(body)(using ctx.copy(quoteDepth = (ctx.quoteDepth - 1).max(0))))
     case tree @ Case(kw, _) =>
       val scrut = VarSymbol(Ident("caseScrut"), mut = false)
       val body = caseSplit(scrut, tree)
