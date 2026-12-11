@@ -88,7 +88,7 @@ test(tru, fls) as Tru
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Tru
 //│ ║  l.+1: 	test(tru, fls) as Tru
 //│ ║        	^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'app  <:  Tru
+//│ ╟── because: cannot constrain  'res  <:  Tru
 //│ ╙── because: cannot constrain  Fls  <:  Tru
 //│ Type: Tru
 
@@ -99,7 +99,6 @@ test(true, false)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	test(true, false)
 //│ ║        	^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('x, 'y) -> 'res  <:  (true, false) ->{'eff} 'app
 //│ ╟── because: cannot constrain  Array & {0: true, 1: false}  <:  Array & {0: 'x, 1: 'y}
 //│ ╟── because: cannot constrain  false  <:  'y
 //│ ╙── because: cannot constrain  false  <:  Fls

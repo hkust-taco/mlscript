@@ -12,9 +12,9 @@ idc(new C())
 
 :fixme
 idc(new D())
-//│ ╔══[COMPILATION ERROR] Type error in object instantiation of type D with expected type C
+//│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	idc(new D())
-//│ ║        	    ^^^^^^^
+//│ ║        	^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  D  <:  C
 //│ Type: C
 

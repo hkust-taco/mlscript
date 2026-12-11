@@ -132,7 +132,7 @@ trait KCtx(using val prim: PrimCtx):
 
 class InfCtx(
   val parent: Option[InfCtx],
-  val env: HashMap[Symbol, InfType],
+  val env: HashMap[Symbol, WhenInhabited[InfType]],
   val outRegAcc: Type,
   val levelScopes: Vector[ConstraintScope]
 )(using
@@ -143,8 +143,8 @@ class InfCtx(
 ) extends KCtx:
   val lvl: Int = levelScopes.length
   def constraintScope: ConstraintScope = levelScopes.last
-  def +=(p: Symbol -> InfType) = env += p
-  def get(sym: Symbol): Opt[InfType] = env.get(sym) `orElse` parent.dlof(_.get(sym))(None)
+  def +=(p: Symbol -> InfType) = env.update(p._1, WhenInhabited.always(p._2))
+  def get(sym: Symbol): Opt[WhenInhabited[InfType]] = env.get(sym) `orElse` parent.dlof(_.get(sym))(None)
   private[logicsub] def arm: Opt[MatchCtx.Arm] = N
   private[logicsub] def unguarded: InfCtx = this
   def nest: InfCtx = InfCtx(Some(this), HashMap.empty, outRegAcc, levelScopes)

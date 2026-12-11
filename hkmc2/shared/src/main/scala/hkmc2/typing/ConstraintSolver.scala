@@ -51,13 +51,8 @@ object ConstraintSolver:
     * contribute their leaves once. Unions stay intact: both sides of a
     * union must be empty for the union to be empty. */
   private[logicsub] def emptyAlternatives(components: Iterator[Type]): Ls[SubOr] =
-    val seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
     val leaves = List.newBuilder[SubOr]
-    def visit(t: Type): Unit = if seen.add(t) then t.toBasic match
-      case c: ClassLikeType => c.strictComponents.foreach(visit)
-      case Top => ()
-      case _ => leaves += SubOr(t, Bot)
-    components.foreach(visit)
+    CallDomain.foreachFactor(components)(t => leaves += SubOr(t, Bot))
     leaves.result()
 
   private def requireAlternative(choices: Ls[SubOr])(using ctx: KCtx, cctx: CCtx, tl: TL, raise: Raise): Unit =

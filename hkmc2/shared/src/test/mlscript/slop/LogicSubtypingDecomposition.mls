@@ -19,9 +19,8 @@ witness
 //│ Type: ('a) -> ('b) -> ⊥
 //│ Where:
 //│   'b <: ⊥ ∨ 'a <: ⊥
-//│ Raw type: 'app
+//│ Raw type: ('a) -> ('b) -> ⊥
 //│ Where:
-//│   ('a) -> ('b) -> ⊥ <: 'app
 //│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
 //│   true <: 'x
 //│ Simplified type: ('a) -> ('b) -> ⊥
@@ -133,3 +132,71 @@ unknownFunction as (Int -> Str)
 //│ ╟── because: cannot constrain  Function  <:  (Int) -> Str
 //│ ╙── because: cannot constrain  Array & {0: Int}  <:  ⊥
 //│ Type: (Int) -> Str
+
+// Chaining known calls must preserve the identity signature at any depth.
+fun identity(x) = x
+fun manyIdentities(x) =
+  let twice = identity(identity(x))
+  let eight = identity(identity(identity(identity(identity(identity(twice))))))
+  identity(identity(identity(identity(identity(identity(identity(identity(eight))))))))
+//│ Signature of identity: ['x] -> ('x) -> 'x
+//│ Signature of manyIdentities: ['x] -> ('x) -> 'x
+
+// The enclosing arrow supplies an argument whenever its result is observed.
+fun constantInt: Any -> Int
+fun forwardConstant(x) = constantInt(x)
+fun manyConstants(x) =
+  let a = forwardConstant(forwardConstant(x))
+  forwardConstant(forwardConstant(forwardConstant(forwardConstant(a))))
+//│ Signature of forwardConstant: (⊤) -> Int
+//│ Signature of manyConstants: (⊤) -> Int
+
+// An ascription observes the result inside the body. It forces X to be empty.
+fun needsEmpty(x) = constantInt(x) as Str
+//│ Signature of needsEmpty: (⊥) -> Str
+
+:e
+needsEmpty(0)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	needsEmpty(0)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  0  <:  ⊥
+//│ Type: Str
+
+// Only the invoked function's latent effect is conditional on its arguments.
+fun latent: Any ->{Str} Int
+fun stop: () ->{Bool} Nothing
+fun evaluateArgument() = latent(stop())
+fun forwardLatent(x) = latent(x)
+//│ Signature of evaluateArgument: () ->{Bool} ⊥
+//│ Signature of forwardLatent: (⊤) ->{Str} Int
+
+// An empty argument can also occupy a contextually checked polymorphic slot.
+fun takesIdentity: ([A] -> (A -> A), Any) ->{Str} Int
+fun unreachableArgument: Nothing
+fun skipHigherRank() = takesIdentity(unreachableArgument, 1)
+fun useHigherRank() = takesIdentity(x => x, 1)
+//│ Signature of skipHigherRank: () -> ⊥
+//│ Signature of useHigherRank: () ->{Str} Int
+
+// A shared type parameter cannot identify one argument's existence with another's.
+fun same: [A] -> (A, A) -> A
+fun skipShared() = same(unreachableArgument, true)
+//│ Signature of skipShared: () -> ⊥
+
+// Observing a conditional result that is itself polymorphic preserves its binder.
+fun giveIdentity: Any -> ([A] -> A -> A)
+x => giveIdentity(x.0)
+//│ Type: (Object & {0: 'tmp}) -> [outer, 'app, 'A] -> 'app
+//│ Where:
+//│   'tmp <: ⊥ ∨ ('A) -> 'A <: 'app
+
+// The returned function itself requires a polymorphic argument.
+fun giveConsumer: Any -> (([A] -> A -> A) -> Int)
+x => giveConsumer(x.0)
+//│ Type: (Object & {0: 'tmp}) -> 'res
+//│ Where:
+//│   'tmp <: ⊥ ∨ (([outer, 'A] -> ('A) -> 'A) -> Int) <: 'res
+
+giveConsumer(1)(x => x)
+//│ Type: Int

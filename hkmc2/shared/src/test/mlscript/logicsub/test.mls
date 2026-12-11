@@ -55,25 +55,29 @@ idt(ns)
 
 fun singletons: (1 & Int) | (Str & "s") | (false & Bool) | (true & Str)
 (x => x)(singletons)
-//│ Type: false | "s" | 1
+//│ Type: 1 | "s" | false
 
 (x => if x is
   Int then 1
   Str then "")(ns)
-//│ Type: "" | 1
+//│ Type: 1 | ""
 
 :e
 (x => if x is
   Int then 1
   Str then "")(nsb)
-//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type 'x
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	(x => if x is
+//│ ║        	^^^^^^^^^^^^^
+//│ ║  l.+2: 	  Int then 1
+//│ ║        	^^^^^^^^^^^^
 //│ ║  l.+3: 	  Str then "")(nsb)
-//│ ║        	               ^^^
+//│ ║        	^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Int | Str | Bool  <:  'x
 //│ ╟── because: cannot constrain  Bool  <:  'x
 //│ ╟── because: cannot constrain  Bool  <:  Int | Str
 //│ ╙── because: cannot constrain  ⊤  <:  ⊥
-//│ Type: "" | 1
+//│ Type: 1 | ""
 
 fun t1(x, y) = if
   x is true and y is true then true

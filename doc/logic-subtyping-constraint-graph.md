@@ -116,6 +116,35 @@ The preliminary emptiness check uses structural inclusion and
 disjointness on the shared type nodes. It can miss contradictions that
 would require distributing a nested intersection of unions.
 
+For an application whose callee has one known arrow, checking its arguments
+against the input type suffices to obtain the declared result and latent
+effect. Either is observable only when the callee and its arguments have
+values. The typer carries that condition with the synthesized result.
+Checking the result against an upper bound `U` then requires
+`D <: ⊥ ∨ R <: U`, where `D` is the argument domain and `R` the result on
+a live call. Effects produced while evaluating the callee or arguments
+belong to the enclosing expression even when the call cannot take place.
+
+An enclosing arrow can discharge its own input factors from the result
+and latent effect. For example, `x => constantInt(x)` returns `Int` on every
+call. An ascription inside the body observes the result earlier.
+`x => constantInt(x) as Str` requires `x <: ⊥`. A fresh, unrestricted
+parameter occurring only covariantly in a postcondition can stand for the
+actual argument's least type. For identity its result already requires
+that very parameter to be inhabited. For a pair of copies, the fields
+can share the parameter as a name for the argument. Neither body needs
+an extra guarded application variable. When a conditional value feeds
+both a parameter check and a subsequent call's domain, a single name
+can share its lower bound across the two uses.
+
+If the result is a function that takes a polymorphic argument, it cannot
+appear as an endpoint in the monomorphic constraint graph. The typer keeps
+the conditional result until it is consumed. To display it, the printer
+introduces a local result name and gives it the guarded lower bound
+`D <: ⊥ ∨ R <: 'res` in the `Where` clause. The name occurs covariantly,
+so its least solution is `R` when the domain is inhabited and `⊥` otherwise.
+[Known-call regressions](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingDecomposition.mls)
+
 The reference revision is `2688085c7a` of the paper repository. Within its
 `logic-subtyping/` directory, see `sec/decltype.tex` for disjunction, and
 `fig/cons.tex`, `sec/algotype.tex`, and `fig/infer.tex` for closure, filtered

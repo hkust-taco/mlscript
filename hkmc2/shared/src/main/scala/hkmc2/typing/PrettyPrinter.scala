@@ -46,7 +46,11 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
 
   private def render(label: String, body: InfType, bounds: DisplayBounds, implications: Bool, showUnit: Bool)
       (using names: Scope)(using Raise): Unit =
+    var hasGuardedResult = false
     object Names extends BoundTraverser:
+      override def visitType(t: InfType): Unit =
+        if t.isInstanceOf[WhenInhabited[?]] then hasGuardedResult = true
+        super.visitType(t)
       override def visitVariable(v: InfVar): Unit =
         // The body and its Where clause must use the same names across binders.
         bounds.joins.get(v) match
@@ -56,12 +60,14 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
             visitType(test.y)
     Names.visitType(body)
     bounds.clauses.foreach(Names.visitBound)
-    body.show match
+    val (rendered, residual) = if hasGuardedResult then PrettyPrinter.guardedText(body) else (body.show, Nil)
+    rendered match
       case "()" if !showUnit =>
       case tyStr => output(s"$label: $tyStr")
-    if bounds.clauses.nonEmpty then
+    if bounds.clauses.nonEmpty || residual.nonEmpty then
       output("Where:")
       renderBounds(bounds.clauses, 2, bounds.head(_, implications))
+      residual.foreach(line => output("  " + line))
 
   /** Each line at the same indentation is a conjunct. A disjunction can
     * continue on one line until its fallback has several conjuncts. */
@@ -104,6 +110,41 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
 
 object PrettyPrinter:
   def apply(output: String => Unit)(using Scope, InfCtx): PrettyPrinter = new PrettyPrinter(output)
+
+  /** Gives residual higher-rank results display names in their enclosing
+    * quantifier. Their guarded lower bounds use the ordinary Where notation.
+    * These names have no entries in the solver's variable state. */
+  private[logicsub] def guardedText(body: InfType)(using scope: Scope, ctx: InfCtx, raise: Raise): (Str, Ls[Str]) =
+    // Reserve the real binders first, including any that occur only in a
+    // residual. The same routine can render an individual diagnostic type.
+    object Names extends BoundTraverser:
+      override def visitVariable(v: InfVar): Unit = scope.allocateOrGetName(v.sym, v.sym.hint)
+    Names.visitType(body)
+    val clauses = List.newBuilder[Str]
+    var counter = 0
+    def fresh(): Str =
+      var name = ""
+      while name.isEmpty || scope.inScope(name) do
+        name = if counter == 0 then "res" else s"res$counter"
+        counter += 1
+      "'" + name
+    type Aliases = mutable.LinkedHashMap[Identity[WhenInhabited[InfType]], Str]
+    def render(t: InfType, aliases: Aliases)(using Scope): Str = t match
+      case w: WhenInhabited[InfType] => aliases.getOrElseUpdate(new Identity(w), {
+        val name = fresh()
+        val result = render(w.value, aliases)
+        val arms = w.domain.types.map(t => s"${t.show} <: ⊥")
+        clauses += (arms ++ Iterator.single(s"($result) <: $name")).mkString(" ∨ ")
+        name
+      })
+      case p: PolyType => p.quantify:
+        val local: Aliases = mutable.LinkedHashMap.empty
+        val result = render(p.body, local)
+        (result, local.valuesIterator.toList)
+      case PolyFunType(args, ret, eff) => showArrow(args.iterator.map(render(_, aliases)), render(ret, aliases), eff)
+      case t: Type => t.show
+    val text = render(body, mutable.LinkedHashMap.empty)
+    (text, clauses.result())
 
   /** Moves exclusions from a lower intersection to the upper union, using
     * A & ¬B <: C iff A <: C | B. Only top-level conjuncts can move. */

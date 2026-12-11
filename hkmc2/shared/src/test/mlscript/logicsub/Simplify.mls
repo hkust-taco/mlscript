@@ -24,8 +24,6 @@ restricted("s")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	restricted("s")
 //│ ║        	^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('x) -> 'res  <:  ("s") ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: "s"}  <:  Array & {0: 'x}
 //│ ╟── because: cannot constrain  "s"  <:  'x
 //│ ╙── because: cannot constrain  "s"  <:  Int
 //│ Type: ⊥
@@ -49,23 +47,15 @@ fun identity(x) = x
 fun chain(x) = identity(identity(identity(x)))
 chain
 //│ Signature of identity: ['x] -> ('x) -> 'x
-//│ Signature of chain: ['x, 'app, 'app1, 'app2] -> ('x) -> 'app2
-//│ Where:
-//│   'x <: ⊥ ∨ 'x <: 'app
-//│   'app <: ⊥ ∨ 'app <: 'app1
-//│   'app1 <: ⊥ ∨ 'app1 <: 'app2
-//│ Type: ['x, 'app, 'app1, 'app2] -> ('x) -> 'app2
-//│ Where:
-//│   'x <: ⊥ ∨ 'x <: 'app
-//│   'app <: ⊥ ∨ 'app <: 'app1
-//│   'app1 <: ⊥ ∨ 'app1 <: 'app2
+//│ Signature of chain: ['x] -> ('x) -> 'x
+//│ Type: ['x] -> ('x) -> 'x
 
 :ns
 chain(1)
 //│ Type: 1
-//│ Raw type: 'app
+//│ Raw type: 'x
 //│ Where:
-//│   1 <: 'app
+//│   1 <: 'x
 //│ Simplified type: 1
 
 chain("s")
@@ -76,7 +66,7 @@ chain("s") as Int
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
 //│ ║  l.+1: 	chain("s") as Int
 //│ ║        	^^^^^^^^^^
-//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╟── because: cannot constrain  'x  <:  Int
 //│ ╙── because: cannot constrain  "s"  <:  Int
 //│ Type: Int
 
@@ -85,18 +75,16 @@ fun pair(x) = [x, x]
 fun nested(x) = pair(pair(pair(pair(x))))
 nested
 //│ Signature of pair: ['x] -> ('x) -> Object & {0: 'x, 1: 'x}
-//│ Signature of nested: ['x, 'app, 'app1, 'app2, 'app3] -> ('x) -> 'app3
+//│ Signature of nested: ['x, 'x1, 'x2, 'x3] -> ('x) -> Object & {0: 'x1, 1: 'x1}
 //│ Where:
-//│   'x <: ⊥ ∨ Object & {0: 'x, 1: 'x} <: 'app
-//│   'app <: ⊥ ∨ Object & {0: 'app, 1: 'app} <: 'app1
-//│   'app1 <: ⊥ ∨ Object & {0: 'app1, 1: 'app1} <: 'app2
-//│   'app2 <: ⊥ ∨ Object & {0: 'app2, 1: 'app2} <: 'app3
-//│ Type: ['x, 'app, 'app1, 'app2, 'app3] -> ('x) -> 'app3
+//│   Object & {0: 'x2, 1: 'x2} <: 'x1
+//│   Object & {0: 'x3, 1: 'x3} <: 'x2
+//│   Object & {0: 'x, 1: 'x} <: 'x3
+//│ Type: ['x, 'x1, 'x2, 'x3] -> ('x) -> Object & {0: 'x1, 1: 'x1}
 //│ Where:
-//│   'x <: ⊥ ∨ Object & {0: 'x, 1: 'x} <: 'app
-//│   'app <: ⊥ ∨ Object & {0: 'app, 1: 'app} <: 'app1
-//│   'app1 <: ⊥ ∨ Object & {0: 'app1, 1: 'app1} <: 'app2
-//│   'app2 <: ⊥ ∨ Object & {0: 'app2, 1: 'app2} <: 'app3
+//│   Object & {0: 'x2, 1: 'x2} <: 'x1
+//│   Object & {0: 'x3, 1: 'x3} <: 'x2
+//│   Object & {0: 'x, 1: 'x} <: 'x3
 
 // A union inside an intersection and an arrow under negation both need parentheses.
 fun grouped: [A, B, C] -> ((A | B) & C, ~(Int -> Str)) -> (A | (B & C))
@@ -156,11 +144,12 @@ remaining(1)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	remaining(1)
 //│ ║        	^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('x) -> 'x  <:  (1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: 1}  <:  Array & {0: 'x}
 //│ ╟── because: cannot constrain  1  <:  'x
 //│ ╙── because: cannot constrain  1  <:  Bool
-//│ Type: 1
+//│ Type: 'x
+//│ Where:
+//│   1 <: 'x
+//│   'x <: Bool
 
 // The same exclusions exhaust a two-member union in a single type expression.
 fun exhausted: (~Str & ~Int & (Int | Str)) -> Int
@@ -260,13 +249,12 @@ fun specialize() =
 //│ Simplified type: ()
 
 specialize()("s")
-//│ Type: 1 | "miss"
+//│ Type: "miss" | 1
 
 // Forcing one input of a two-input guard leaves the other input's test in force.
 y => pick(0, y)
-//│ Type: ('y) -> 'app
+//│ Type: ('y) -> 'res
 //│ Where:
-//│   'y <: ⊥ ∨ 'res <: 'app
 //│   'y >:< Str => 0 <: 'res
 //│   'y <: Str ∨ 2 <: 'res
 
@@ -303,16 +291,16 @@ fun underGuard(y) =
 //│   'x >:< Int => 1 <: 'res
 
 [underGuard(false)("s"), underGuard("s")("s")]
-//│ Type: Object & {0: "miss", 1: 1 | "miss"}
+//│ Type: Object & {0: "miss", 1: "miss" | 1}
 
 // Taking the fallback retires the guard even when the fallback reports an error.
 :e
 let onlyStrings = x => if x is Str then x
 let first = onlyStrings(0)
 onlyStrings(1)
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 'x
+//│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+2: 	let first = onlyStrings(0)
-//│ ║        	                        ^
+//│ ║        	            ^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  0  <:  'x
 //│ ╟── because: cannot constrain  0  <:  Str
 //│ ╙── because: cannot constrain  ⊤  <:  ⊥
@@ -327,14 +315,16 @@ fun enclosing(y) =
   choose
 //│ Signature of dormant: () ->{'eff} 'res
 //│ Where:
-//│   'input <: 'res
 //│   Object & {0: 'y} <: 'input
-//│ Signature of enclosing: ['y, 'x, 'res] -> ('y) -> ('x) -> 'res
+//│   'y <: ⊥ ∨ 'input <: 'res
+//│ Signature of enclosing: ['y, 'res, 'x] -> ('y) -> ('x) -> 'res
 //│ Where:
+//│   'y <: ⊥ ∨ 'input <: 'res
 //│   1 <: 'x
 //│   'x <: Int ∨ false <: 'res
-//│   'input <: 'res
-//│   'x >:< Int => Object & {0: 'y} <: 'input
+//│   'x >:< Int =>
+//│       'y <: ⊥ ∨ 'input <: 'res
+//│       Object & {0: 'y} <: 'input
 
 enclosing("s")(1)
 //│ Type: Object & {0: "s"}
@@ -355,8 +345,6 @@ guardedUnion(true)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	guardedUnion(true)
 //│ ║        	^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('flag) -> ()  <:  (true) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: true}  <:  Array & {0: 'flag}
 //│ ╟── because: cannot constrain  true  <:  'flag
 //│ ╟── because: cannot constrain  true  <:  ¬true
 //│ ╙── because: cannot constrain  Bool  <:  Int | Str | ()
@@ -379,7 +367,6 @@ guardedMeet(true, "s")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	guardedMeet(true, "s")
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('flag, Int | Str) -> ()  <:  (true, "s") ->{'eff} 'app
 //│ ╟── because: cannot constrain  Array & {0: true, 1: "s"}  <:  Array & {0: 'flag, 1: Int | Str}
 //│ ╟── because: cannot constrain  true  <:  'flag
 //│ ╟── because: cannot constrain  true  <:  ¬true

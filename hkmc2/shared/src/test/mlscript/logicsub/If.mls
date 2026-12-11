@@ -37,8 +37,6 @@ f(si)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	f(si)
 //│ ║        	^^^^^
-//│ ╟── because: cannot constrain  ('x) -> 'res  <:  (Str | Int) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Str | Int}  <:  Array & {0: 'x}
 //│ ╟── because: cannot constrain  Str | Int  <:  'x
 //│ ╟── because: cannot constrain  Str  <:  'x
 //│ ╙── because: cannot constrain  Str  <:  Int | Bool
@@ -94,45 +92,51 @@ fun foorec(x, y, r) = if
 //│       'eff <: 'eff1
 //│       'app <: 'res
 //│   'x >:< Str =>
-//│       Bool <: 'res
-//│       'y <: Int ∨ 'y <: Bool | Int
-//│       'y >:< Int => 'y & Int <: Bool
+//│       'y <: Int ∨
+//│           Bool <: 'res
+//│           'y <: Bool | Int
+//│       'y >:< Int =>
+//│           Bool <: 'res
+//│           'y & Int <: Bool
 
 fun foo(x, y) = foorec(x, y, foorec)
-//│ Signature of foo: ['x, 'y, 'eff, 'eff1, 'app, 'res, 'r, 'x1, 'y1, 'r1, 'app1, 'eff2, 'eff3, 'res1, 'app2, 'eff4] -> ('x, 'y) ->{'eff4} 'app2
+//│ Signature of foo: ['x, 'r, 'x1, 'y, 'r1, 'app, 'eff, 'eff1, 'res, 'app1, 'eff2, 'eff3, 'res1, 'y1] -> ('x, 'y1) ->{'eff3} 'res1
 //│ Where:
-//│   'x <: ⊥ ∨ 'y <: ⊥ ∨
-//│       'res <: 'app2
-//│       'eff1 <: 'eff4
-//│   'x <: Str ∨ 'y <: ¬Str ∨
-//│       'eff <: 'eff1
-//│       'app <: 'res
-//│   ('x1, 'y1, 'r1) ->{'eff3} 'res1 <: 'r
-//│   'x1 <: Int | Str ∨ 'y1 <: Str
-//│   'y1 >:< Str =>
-//│       'x1 <: Int | Str ∨ 'r1 <: ('y1 & Str, 'x1 & ¬Int & ¬Str, 'r1) ->{'eff2} 'app1
-//│       'x1 >:< Int => 'r1 <: ('y1 & Str, 'x1 & Int, 'r1) ->{'eff2} 'app1
-//│   'x1 >:< Int =>
-//│       'y1 <: Int | Str
-//│       'y1 >:< Int => Int <: 'res1
-//│   'x1 <: Str ∨ 'y1 <: ¬Str ∨
-//│       'eff2 <: 'eff3
-//│       'app1 <: 'res1
-//│   'x1 >:< Str =>
-//│       Bool <: 'res1
-//│       'y1 <: Int ∨ 'y1 <: Bool | Int
-//│       'y1 >:< Int => 'y1 & Int <: Bool
+//│   ('x1, 'y, 'r1) ->{'eff1} 'res <: 'r
+//│   'x1 <: Int | Str ∨ 'y <: Str
 //│   'y >:< Str =>
-//│       'x <: Int | Str ∨ 'r <: ('y & Str, 'x & ¬Int & ¬Str, 'r) ->{'eff} 'app
-//│       'x >:< Int => 'r <: ('y & Str, 'x & Int, 'r) ->{'eff} 'app
-//│   'x <: Int | Str ∨ 'y <: Str
-//│   'x >:< Int =>
+//│       'x1 <: Int | Str ∨ 'r1 <: ('y & Str, 'x1 & ¬Int & ¬Str, 'r1) ->{'eff} 'app
+//│       'x1 >:< Int => 'r1 <: ('y & Str, 'x1 & Int, 'r1) ->{'eff} 'app
+//│   'x1 >:< Int =>
 //│       'y <: Int | Str
 //│       'y >:< Int => Int <: 'res
+//│   'x1 <: Str ∨ 'y <: ¬Str ∨
+//│       'eff <: 'eff1
+//│       'app <: 'res
+//│   'x1 >:< Str =>
+//│       'y <: Int ∨
+//│           Bool <: 'res
+//│           'y <: Bool | Int
+//│       'y >:< Int =>
+//│           Bool <: 'res
+//│           'y & Int <: Bool
+//│   'x <: Str ∨ 'y1 <: ¬Str ∨
+//│       'eff2 <: 'eff3
+//│       'app1 <: 'res1
+//│   'x <: Int | Str ∨ 'y1 <: Str
+//│   'x >:< Int =>
+//│       'y1 <: Int | Str
+//│       'y1 >:< Int => Int <: 'res1
 //│   'x >:< Str =>
-//│       Bool <: 'res
-//│       'y <: Int ∨ 'y <: Bool | Int
-//│       'y >:< Int => 'y & Int <: Bool
+//│       'y1 <: Int ∨
+//│           Bool <: 'res1
+//│           'y1 <: Bool | Int
+//│       'y1 >:< Int =>
+//│           Bool <: 'res1
+//│           'y1 & Int <: Bool
+//│   'y1 >:< Str =>
+//│       'x <: Int | Str ∨ 'r <: ('y1 & Str, 'x & ¬Int & ¬Str, 'r) ->{'eff2} 'app1
+//│       'x >:< Int => 'r <: ('y1 & Str, 'x & Int, 'r) ->{'eff2} 'app1
 
 foo(true, "")
 //│ Type: Bool
@@ -157,14 +161,13 @@ foo(1, "")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	foo(1, "")
 //│ ║        	^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('x, 'y) ->{'eff} 'app  <:  (1, "") ->{'eff1} 'app1
 //│ ╟── because: cannot constrain  Array & {0: 1, 1: ""}  <:  Array & {0: 'x, 1: 'y}
 //│ ╟── because: cannot constrain  ""  <:  'y
 //│ ╟── because: cannot constrain  ""  <:  ¬Str
 //│ ╟── because: cannot constrain  'x  <:  ¬Int
 //│ ╟── because: cannot constrain  1  <:  ¬Int
-//│ ╟── because: cannot constrain  'r  <:  ('y & Str, 'x & Int, 'r) ->{'eff2} 'app2
-//│ ╟── because: cannot constrain  ('x1, 'y1, 'r1) ->{'eff3} 'res  <:  ('y & Str, 'x & Int, 'r) ->{'eff2} 'app2
+//│ ╟── because: cannot constrain  'r  <:  ('y & Str, 'x & Int, 'r) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ('x1, 'y1, 'r1) ->{'eff1} 'res  <:  ('y & Str, 'x & Int, 'r) ->{'eff} 'app
 //│ ╟── because: cannot constrain  Array & {0: 'y & Str, 1: 'x & Int, 2: 'r}  <:  Array & {0: 'x1, 1: 'y1, 2: 'r1}
 //│ ╟── because: cannot constrain  Int & 'x  <:  'y1
 //│ ╟── because: cannot constrain  'x  <:  ¬Int | 'y1
@@ -217,8 +220,6 @@ increv(sib)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	increv(sib)
 //│ ║        	^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('x) -> 'res  <:  (Str | Int | Bool) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Str | Int | Bool}  <:  Array & {0: 'x}
 //│ ╟── because: cannot constrain  Str | Int | Bool  <:  'x
 //│ ╟── because: cannot constrain  Bool  <:  'x
 //│ ╙── because: cannot constrain  Bool  <:  Int | Str
@@ -232,8 +233,6 @@ increv'(sib)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	increv'(sib)
 //│ ║        	^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('x) -> 'res  <:  (Str | Int | Bool) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Str | Int | Bool}  <:  Array & {0: 'x}
 //│ ╟── because: cannot constrain  Str | Int | Bool  <:  'x
 //│ ╟── because: cannot constrain  Bool  <:  'x
 //│ ╙── because: cannot constrain  Bool  <:  Int | Str
@@ -286,14 +285,14 @@ f
 //│ Signature of f: ['x, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Int | Str ∨
-//│       Bool <: 'res
+//│       'x <: Int | Str ∨ Bool <: 'res
 //│       'x <: Bool | Int | Str
 //│   'x >:< Str => Str <: 'res
 //│   'x >:< Int => Int <: 'res
 //│ Type: ['x, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Int | Str ∨
-//│       Bool <: 'res
+//│       'x <: Int | Str ∨ Bool <: 'res
 //│       'x <: Bool | Int | Str
 //│   'x >:< Str => Str <: 'res
 //│   'x >:< Int => Int <: 'res
@@ -318,21 +317,21 @@ f
 //│ Signature of f: ['x, 'y, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: Int | Str ∨ 'y <: Str ∨
-//│       Bool <: 'res
+//│       'x <: Int | Str ∨ Bool <: 'res
 //│       'x <: Bool | Int | Str
 //│   'x >:< Str => 'y <: Str ∨
 //│       Int <: 'res
-//│       'y <: Int | Str
+//│       Array & {0: 'y & ¬Str, 1: 1} <: Array & {0: Int, 1: Int}
 //│   'y >:< Str => 'x <: Int ∨ 1 <: 'res
 //│   'x >:< Int => 'y <: 'res
 //│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: Int | Str ∨ 'y <: Str ∨
-//│       Bool <: 'res
+//│       'x <: Int | Str ∨ Bool <: 'res
 //│       'x <: Bool | Int | Str
 //│   'x >:< Str => 'y <: Str ∨
 //│       Int <: 'res
-//│       'y <: Int | Str
+//│       Array & {0: 'y & ¬Str, 1: 1} <: Array & {0: Int, 1: Int}
 //│   'y >:< Str => 'x <: Int ∨ 1 <: 'res
 //│   'x >:< Int => 'y <: 'res
 
@@ -387,6 +386,6 @@ capture("s") as Int
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
 //│ ║  l.+1: 	capture("s") as Int
 //│ ║        	^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╟── because: cannot constrain  'x  <:  Int
 //│ ╙── because: cannot constrain  "s"  <:  Int
 //│ Type: Int

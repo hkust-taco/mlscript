@@ -46,20 +46,21 @@ nil map(x => x)
 
 let c = cons(1, nil)
 c map(x => x)
-//│ Type: Cons['A, 'Tl] | Nil
+//│ Type: 'res
 //│ Where:
+//│   Nil <: 'res
+//│   Cons['A, 'Tl] <: 'res
 //│   1 <: 'A
 //│   Cons['A, 'Tl] <: 'Tl
 //│   Nil <: 'Tl
+//│   'res <: 'Tl
 
 :e
 cons(1, 2) map(x => x)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	cons(1, 2) map(x => x)
 //│ ║        	           ^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('xs, 'f) ->{'eff} 'res  <:  ('app, ('x) -> 'x) ->{'eff1} 'app1
-//│ ╟── because: cannot constrain  Array & {0: 'app, 1: ('x) -> 'x}  <:  Array & {0: 'xs, 1: 'f}
-//│ ╟── because: cannot constrain  'app  <:  'xs
+//│ ╟── because: cannot constrain  Array & {0: Cons['A, 'Tl], 1: ('x) -> 'x}  <:  Array & {0: 'xs, 1: 'f}
 //│ ╟── because: cannot constrain  Cons['A, 'Tl]  <:  'xs
 //│ ╟── because: cannot constrain  Cons['A, 'Tl]  <:  ¬Cons
 //│ ╟── because: cannot constrain  Cons & 'xs  <:  Cons[?, out 'Tl1]
@@ -69,20 +70,25 @@ cons(1, 2) map(x => x)
 //│ ╟── because: cannot constrain  2  <:  'Tl1
 //│ ╟── because: cannot constrain  2  <:  'xs
 //│ ╙── because: cannot constrain  2  <:  Nil | Cons
-//│ Type: Cons['A1, 'Tl2]
+//│ Type: 'res
 //│ Where:
+//│   Cons['A1, 'Tl2] <: 'res
 //│   1 <: 'A1
 //│   Cons['A1, 'Tl2] <: 'Tl2
+//│   'res <: 'Tl2
 
 cons(1, cons("", nil)) map(x => cons(x, true))
-//│ Type: Cons['A, 'Tl] | Nil
+//│ Type: 'res
 //│ Where:
+//│   Nil <: 'res
+//│   Cons['A, 'Tl] <: 'res
 //│   Cons['A1, 'Tl1] <: 'A
 //│   "" <: 'A1
 //│   1 <: 'A1
 //│   true <: 'Tl1
 //│   Cons['A, 'Tl] <: 'Tl
 //│   Nil <: 'Tl
+//│   'res <: 'Tl
 
 
 fun maprec(xs, f, r) =
@@ -103,32 +109,29 @@ fun map(xs, f) = maprec(xs, f, maprec)
 //│       'f <: ('A1) ->{'eff} 'app1
 //│       'xs & Cons <: Cons[out 'A1]
 //│   'xs >:< Nil => Nil <: 'res
-//│ Signature of map: ['xs, 'f, 'res, 'app, 'eff, 'eff1, 'eff2, 'eff3, 'A, 'Tl, 'app1, 'r, 'xs1, 'eff4, 'eff5, 'eff6, 'A1, 'Tl1, 'res1, 'app2, 'r1, 'Tl2, 'f1, 'app3, 'A2, 'Tl3, 'app4, 'A3] -> ('xs, 'f) ->{'eff1} 'app
+//│ Signature of map: ['xs, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'app, 'r, 'xs1, 'eff3, 'eff4, 'eff5, 'A1, 'Tl1, 'res1, 'app1, 'r1, 'Tl2, 'f, 'app2, 'A2, 'Tl3, 'app3, 'A3, 'f1] -> ('xs, 'f1) ->{'eff2} 'res
 //│ Where:
-//│   'xs <: ⊥ ∨ 'f <: ⊥ ∨
-//│       'res <: 'app
-//│       'eff <: 'eff1
-//│   ('xs1, 'f1, 'r1) ->{'eff6} 'res1 <: 'r
+//│   ('xs1, 'f, 'r1) ->{'eff5} 'res1 <: 'r
 //│   'xs1 <: Nil | Cons
 //│   'xs1 >:< Cons =>
-//│       'eff4 | 'eff5 <: 'eff6
+//│       'eff3 | 'eff4 <: 'eff5
 //│       Cons['A1, 'Tl1] <: 'res1
-//│       'app2 <: 'Tl1
-//│       'r1 <: ('Tl2, 'f1, 'r1) ->{'eff5} 'app2
+//│       'app1 <: 'Tl1
+//│       'r1 <: ('Tl2, 'f, 'r1) ->{'eff4} 'app1
 //│       'xs1 & Cons <: Cons[?, out 'Tl2]
-//│       'app3 <: 'A1
-//│       'f1 <: ('A2) ->{'eff4} 'app3
+//│       'app2 <: 'A1
+//│       'f <: ('A2) ->{'eff3} 'app2
 //│       'xs1 & Cons <: Cons[out 'A2]
 //│   'xs1 >:< Nil => Nil <: 'res1
 //│   'xs <: Nil | Cons
 //│   'xs >:< Cons =>
-//│       'eff2 | 'eff3 <: 'eff
+//│       'eff | 'eff1 <: 'eff2
 //│       Cons['A, 'Tl] <: 'res
-//│       'app1 <: 'Tl
-//│       'r <: ('Tl3, 'f, 'r) ->{'eff3} 'app1
+//│       'app <: 'Tl
+//│       'r <: ('Tl3, 'f1, 'r) ->{'eff1} 'app
 //│       'xs & Cons <: Cons[?, out 'Tl3]
-//│       'app4 <: 'A
-//│       'f <: ('A3) ->{'eff2} 'app4
+//│       'app3 <: 'A
+//│       'f1 <: ('A3) ->{'eff} 'app3
 //│       'xs & Cons <: Cons[out 'A3]
 //│   'xs >:< Nil => Nil <: 'res
 
@@ -148,13 +151,11 @@ cons(1, 2) map(x => x)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	cons(1, 2) map(x => x)
 //│ ║        	           ^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('xs, 'f) ->{'eff} 'app  <:  ('app1, ('x) -> 'x) ->{'eff1} 'app2
-//│ ╟── because: cannot constrain  Array & {0: 'app1, 1: ('x) -> 'x}  <:  Array & {0: 'xs, 1: 'f}
-//│ ╟── because: cannot constrain  'app1  <:  'xs
+//│ ╟── because: cannot constrain  Array & {0: Cons['A, 'Tl], 1: ('x) -> 'x}  <:  Array & {0: 'xs, 1: 'f}
 //│ ╟── because: cannot constrain  Cons['A, 'Tl]  <:  'xs
 //│ ╟── because: cannot constrain  Cons['A, 'Tl]  <:  ¬Cons
-//│ ╟── because: cannot constrain  'r  <:  ('Tl1, 'f, 'r) ->{'eff2} 'app3
-//│ ╟── because: cannot constrain  ('xs1, 'f1, 'r1) ->{'eff3} 'res  <:  ('Tl1, 'f, 'r) ->{'eff2} 'app3
+//│ ╟── because: cannot constrain  'r  <:  ('Tl1, 'f, 'r) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ('xs1, 'f1, 'r1) ->{'eff1} 'res  <:  ('Tl1, 'f, 'r) ->{'eff} 'app
 //│ ╟── because: cannot constrain  Array & {0: 'Tl1, 1: 'f, 2: 'r}  <:  Array & {0: 'xs1, 1: 'f1, 2: 'r1}
 //│ ╟── because: cannot constrain  'Tl1  <:  'xs1
 //│ ╟── because: cannot constrain  2  <:  'xs1

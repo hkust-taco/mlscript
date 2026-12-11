@@ -16,6 +16,44 @@ sealed abstract class InfType:
   def show(using Scope, InfCtx, Raise): Str
   def showDbg: Str
 
+/** A synthesized value (or latent effect) available when its domain is
+  * inhabited. It occurs only in positive, synthesized positions. A consumer
+  * checking an upper bound can observe it directly as a guarded comparison.
+  * A consumer requiring an ordinary type can name it by its least upper
+  * approximation, exactly as for an application through an unknown function. */
+private[logicsub] final case class WhenInhabited[+A <: InfType](domain: CallDomain, value: A) extends InfType:
+  def lvl: Int = domain.types.foldLeft(value.lvl)((l, t) => l.max(t.lvl))
+  private def render(showType: Type => Str, post: Str): Str =
+    val ds = domain.types.map(showType).toList
+    val inputs = if ds.lengthIs == 1 then ds.head else ds.mkString("(", ", ", ")")
+    s"whenInhabited($inputs, $post)"
+  def show(using Scope, InfCtx, Raise): Str =
+    val (body, clauses) = PrettyPrinter.guardedText(this)
+    s"$body where ${clauses.mkString(" ∧ ")}"
+  def showDbg: Str = render(_.showDbg, value.showDbg)
+
+  def assuming(live: CallDomain): WhenInhabited[A] =
+    if domain.isEmpty || live.isEmpty then this else copy(domain = domain.assuming(live))
+
+private[logicsub] object WhenInhabited:
+  def always[A <: InfType](value: A): WhenInhabited[A] = WhenInhabited(CallDomain.always, value)
+
+  def result[A >: Bot.type <: InfType](domain: CallDomain, value: A): WhenInhabited[A] =
+    if domain.isEmpty || value == Bot then always(value)
+    else if domain.contains(Bot) then always(Bot)
+    else value match
+      // Whenever the result itself has a value, its required components do
+      // too. This includes whenInhabited(X, X) and products containing X.
+      case t: Type => WhenInhabited(domain, value).assuming(CallDomain.of(Iterator.single(t)))
+      case _ => WhenInhabited(domain, value)
+
+
+  /** Discharge statically known guards after renaming or simplifying a
+    * higher-rank result kept outside the monomorphic constraint graph. */
+  def mapped(w: WhenInhabited[InfType], domain: Type => Type, value: InfType): InfType =
+    val res = result(CallDomain.of(w.domain.types.map(domain)), value)
+    if res.domain.isEmpty then res.value else res
+
 sealed trait TypeArg:
   def lvl: Int
   def show(using Scope, InfCtx, Raise): Str
@@ -62,7 +100,8 @@ private[hkmc2] final case class InferredSignature(raw: PolyType, scheme: PolyTyp
 
 case class PolyType(tvs: Ls[InfVar], outer: Opt[InfVar], xbds: Ls[SubOr], body: InfType) extends InfType:
   lazy val lvl = (body :: tvs).map(_.lvl).max
-  def show(using Scope, InfCtx, Raise) =
+  def show(using Scope, InfCtx, Raise) = quantify((body.show, Nil))
+  private[logicsub] def quantify(renderBody: Scope ?=> (Str, Ls[Str]))(using Scope, InfCtx, Raise): Str =
     given Scope = scope.nest
     val lst = (outer match {
       case S(outer) =>
@@ -70,19 +109,20 @@ case class PolyType(tvs: Ls[InfVar], outer: Opt[InfVar], xbds: Ls[SubOr], body: 
         (if op === "outer" then op else s"outer $op") :: Nil
       case N => Nil
     }) ++ tvs.map(_.show)
-    s"[${lst.mkString(", ")}] -> ${body.show}"
+    val (rendered, extra) = renderBody
+    s"[${(lst ::: extra).mkString(", ")}] -> $rendered"
   def showDbg = s"[${(outer.toList ++ tvs).map(_.showDbg).mkString(", ")}] -> ${body.showDbg}"
 
 case class PolyFunType(args: Ls[InfType], ret: InfType, eff: Type) extends InfType:
   lazy val lvl = (ret :: eff :: args).iterator.map(_.lvl).max
   def show(using Scope, InfCtx, Raise) =
-    showArrow(args.iterator, ret, eff)
+    showArrow(args.iterator.map(_.show), ret.show, eff)
   def showDbg = s"(${args.map(_.showDbg).mkString(", ")}) ->{${eff.showDbg}} ${ret.showDbg}"
 
-private def showArrow(args: Iterator[InfType], ret: InfType, eff: Type)(using Scope, InfCtx, Raise): Str =
-  val params = args.map(_.show).mkString("(", ", ", ")")
+private[logicsub] def showArrow(args: Iterator[Str], ret: => Str, eff: Type)(using Scope, InfCtx, Raise): Str =
+  val params = args.mkString("(", ", ", ")")
   val effect = if eff.toBasic === Bot then "" else s"{${eff.show}}"
-  s"$params ->$effect ${ret.show}"
+  s"$params ->$effect $ret"
 
 private enum TypePrecedence:
   case Arrow, Union, Inter, Neg, Atom
@@ -124,7 +164,7 @@ sealed abstract class Type extends InfType with TypeArg:
             if f === summon[InfCtx].prim.fnSym && a === summon[InfCtx].prim.arrSym &&
               fields.iterator.zipWithIndex.forall((field, i) => field._1.name === i.toString) =>
           group(TypePrecedence.Arrow):
-            out ++= showArrow(fields.iterator.map(_._2), ret, eff)
+            out ++= showArrow(fields.iterator.map(_._2.show), ret.show, eff)
         case ClassLikeType(sym = name, args = args, refinement = fields) =>
           // A refinement prints as an intersection, including under negation.
           group(if fields.isEmpty then TypePrecedence.Atom else TypePrecedence.Inter):

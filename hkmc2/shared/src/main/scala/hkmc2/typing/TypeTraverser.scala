@@ -45,6 +45,9 @@ class BoundTraverser(using ctx: InfCtx) extends TypeTraverser:
   override protected def invariant(pol: Bool, ty: Type): Unit = apply(pol)(ty)
 
   def visitType(ty: InfType): Unit = ty match
+    case w: WhenInhabited[InfType] =>
+      w.domain.types.foreach(visitType)
+      visitType(w.value)
     case t: Type => apply(true)(t)
     case PolyFunType(args, ret, eff) =>
       args.foreach(visitType)

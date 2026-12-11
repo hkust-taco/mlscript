@@ -121,11 +121,15 @@ private[logicsub] object TypeSimplifier:
         case v => Neg(v)
       case t => super.apply(pol)(t)
     def body(t: InfType): InfType = t match
+      case w: WhenInhabited[InfType] => WhenInhabited.mapped(w, apply(true), body(w.value))
       case t: Type => apply(true)(t)
       case PolyFunType(args, ret, eff) => PolyFunType(args.map(body), body(ret), apply(true)(eff))
       case p: PolyType => p // Nested quantifiers have their own scope.
 
   private def visitBody(t: InfType, pol: Bool, scan: TypeTraverser): Unit = t match
+    case w: WhenInhabited[InfType] =>
+      w.domain.types.foreach(scan(pol))
+      visitBody(w.value, pol, scan)
     case t: Type => scan(pol)(t)
     case PolyFunType(args, ret, eff) =>
       args.foreach(visitBody(_, !pol, scan))
@@ -242,7 +246,16 @@ private[logicsub] object TypeSimplifier:
         upper.get(x).exists(_.exists(subtype(_, y))) || lower.get(y).exists(_.exists(subtype(x, _))))
       if structural.below(x, Bot) || subtype(x, y) || implied then Nil
       else
+        // Failure of A <: P witnesses a value in A & ¬P. A strict
+        // call on that refined argument therefore needs no emptiness guard.
+        // Compare complements structurally without distributing negation.
+        def overlap(a: Type, b: Type): Bool = failed.get(a).exists(_.exists: excluded =>
+          (excluded.toBasic, b.toBasic) match
+            case (Neg(included), _) => structural.below(included, b)
+            case (_, Neg(n)) => structural.below(n, excluded)
+            case _ => false)
         val refuted = failed.get(x).exists(_.exists(subtype(y, _))) || ((x, y) match
+          case (Inter(a, b), Bot) => overlap(a, b) || overlap(b, a)
           case (Top, Bot) => true
           case (a: ClassLikeType, Bot) => plainTag(a)
           case (a: ClassLikeType, b: ClassLikeType) => plainTag(a) && disjoint(a, b)
@@ -384,6 +397,7 @@ private[logicsub] object TypeSimplifier:
         protectedVars += v
         super.visitVariable(v)
     def nested(t: InfType): Unit = t match
+      case w: WhenInhabited[InfType] => nested(w.value)
       case p: PolyType => Protect.visitType(p)
       case PolyFunType(args, ret, _) =>
         args.foreach(nested)

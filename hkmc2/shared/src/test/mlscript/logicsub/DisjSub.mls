@@ -241,7 +241,7 @@ k(idIB)("true", 1)
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	(x => x.x + idIB(x.y)) of {x: 0, y: 1}
 //│ ╙──      	                           ^^^^^^^^^^
-//│ Type: Int
+//│ Type: ⊥
 
 data class Ls[A](prim: [R] -> (() -> R, (A, Ls[A]) -> R) -> R)
 fun nil() = new Ls((n, _) => n())
@@ -257,11 +257,10 @@ fun map = x => f => x.Ls#prim(() => nil(), (a, b) => cons(f(a), map(b)(f)))
 // fun map = x => f => new Ls((n, r) => x.Ls#prim(n, (a, b) => r(f(a), map(b)(f))))
 
 x => map(x)(idIB)
-//│ Type: (Ls['A]) -> Ls['B]
+//│ Type: ('x) -> Ls['B]
 //│ Where:
-//│   'A >:< Int => Int <: 'B
-//│   'A >:< Bool => Bool <: 'B
-//│   'A <: Bool | Int
+//│   'x <: ⊥ ∨ ((Int) -> Int) & ((Bool) -> Bool) <: ('A) -> 'B
+//│   'x <: Ls['A]
 
 map(nil())(idIB)
 //│ Type: Ls['B]
@@ -283,9 +282,9 @@ map(cons(1, cons(true, nil())))(idIB)
 :e
 let x = cons(1, cons(true, nil())) in
   map(cons(x, x))(idIB)
-//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type ('A) -> 'B
+//│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+2: 	  map(cons(x, x))(idIB)
-//│ ║        	                  ^^^^
+//│ ║        	  ^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ((Bool) -> Bool) & ((Int) -> Int)  <:  ('A) -> 'B
 //│ ╟── because: cannot constrain  Array & {0: 'A}  <:  Array & {0: Bool} | Array & {0: Int}
 //│ ╟── because: cannot constrain  'A  <:  Bool | Int
@@ -305,8 +304,8 @@ fun k: ((Int, Int) -> Int) & ((Bool, Bool) -> Bool)
 x => k(x, x)
 //│ Type: ('x) -> 'app
 //│ Where:
-//│   'x >:< Int => Int & 'x <: ⊥ ∨ Int <: 'app
-//│   'x >:< Bool => Bool & 'x <: ⊥ ∨ Bool <: 'app
+//│   'x >:< Int => Int <: 'app
+//│   'x >:< Bool => Bool <: 'app
 //│   'x <: Int ∨ 'x <: Bool
 //│   'x <: Int | Bool
 

@@ -6,15 +6,15 @@ declare fun (+): (Int, Int) -> Int
 fun addImpl(x, y) = if x is
   Int then x + y
   Str then x.Str#concat(y)
-//│ Signature of addImpl: ['x, 'res, 'y] -> ('x, 'y) -> 'res
+//│ Signature of addImpl: ['x, 'y, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: Int | Str
 //│   'x >:< Str =>
-//│       Str <: 'res
+//│       'y <: ⊥ ∨ Str <: 'res
 //│       'y <: Str
 //│   'x >:< Int =>
-//│       Int <: 'res
-//│       'y <: Int
+//│       'y <: ⊥ ∨ Int <: 'res
+//│       Array & {0: 'x & Int, 1: 'y} <: Array & {0: Int, 1: Int}
 
 fun add: ((Int,Int) -> Int) & ((Str,Str) -> Str)
 fun add(x,y) = addImpl(x,y)
@@ -57,8 +57,8 @@ test(0, 1, 2, 3)
 fun selfAdd1(x) = add(x, x)
 //│ Signature of selfAdd1: ['x, 'app] -> ('x) -> 'app
 //│ Where:
-//│   'x >:< Int => Int & 'x <: ⊥ ∨ Int <: 'app
-//│   'x >:< Str => Str & 'x <: ⊥ ∨ Str <: 'app
+//│   'x >:< Int => Int <: 'app
+//│   'x >:< Str => Str <: 'app
 //│   'x <: Int ∨ 'x <: Str
 //│   'x <: Int | Str
 
@@ -193,8 +193,8 @@ fun all2(x) = if x is
 //│   'x >:< Cons =>
 //│       'eff | 'eff1 <: 'eff2
 //│       'app <: 'res
-//│       ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: ('A, 'app1) ->{'eff} 'app
-//│       ('x) ->{'eff2} 'res <: ('B) ->{'eff1} 'app1
+//│       ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: ('A, 'app1) ->{'eff1} 'app
+//│       ('x) ->{'eff2} 'res <: ('B) ->{'eff} 'app1
 //│       'x & Cons <: Cons[?, out 'B]
 //│       'x & Cons <: Cons[out 'A]
 //│   'x >:< Nil => Tru <: 'res
@@ -213,13 +213,29 @@ all2(nil)
 //│ Type: Tru
 
 all2(cons(tru, nil))
-//│ Type: Tru
+//│ Type: 'res
+//│ Where:
+//│   Tru <: 'res
+//│   'res <: 'app
+//│   Tru <: 'app
+//│   'app >:< Fls => Fls <: 'res
+//│   'app <: Tru | Fls
 
 all2(cons(tru, cons(tru, nil)))
-//│ Type: Tru
+//│ Type: 'res
+//│ Where:
+//│   Tru <: 'res
+//│   'res <: 'app
+//│   Tru <: 'app
+//│   'app >:< Fls => Fls <: 'res
+//│   'app <: Tru | Fls
 
 all2(cons(tru, cons(fls, nil)))
-//│ Type: Tru | Fls
+//│ Type: 'res
+//│ Where:
+//│   Fls <: 'res
+//│   Tru <: 'res
+//│   'res <: Tru | Fls
 
 fun test: Tru -> Tru
 fun test(x) = all2(cons(tru, cons(x, nil)))
@@ -236,30 +252,26 @@ fun foldLeft(xs, y, f) = if xs is
 //│   'xs >:< Cons =>
 //│       'eff | 'eff1 <: 'eff2
 //│       'app <: 'res
-//│       ('xs, 'y, 'f) ->{'eff2} 'res <: ('B, 'app1, 'f) ->{'eff} 'app
-//│       'f <: ('y, 'A) ->{'eff1} 'app1
+//│       ('xs, 'y, 'f) ->{'eff2} 'res <: ('B, 'app1, 'f) ->{'eff1} 'app
+//│       'f <: ('y, 'A) ->{'eff} 'app1
 //│       'xs & Cons <: Cons[out 'A]
 //│       'xs & Cons <: Cons[?, out 'B]
 //│   'xs >:< Nil => 'y <: 'res
 
 fun all3(xs) = foldLeft(xs, tru, both)
-//│ Signature of all3: ['xs, 'res, 'app, 'eff, 'eff1, 'xs1, 'eff2, 'eff3, 'app1, 'y, 'f, 'B, 'app2, 'A] -> ('xs) ->{'eff1} 'app
+//│ Signature of all3: ['xs, 'eff, 'eff1, 'eff2, 'app, 'res, 'y, 'f, 'B, 'app1, 'A] -> ('xs) ->{'eff2} 'res
 //│ Where:
-//│   'xs <: ⊥ ∨ ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: ⊥ ∨
-//│       'res <: 'app
-//│       'eff <: 'eff1
-//│   'xs <: 'xs1
-//│   'xs1 <: Nil | Cons
-//│   'xs1 >:< Cons =>
-//│       'eff2 | 'eff3 <: 'eff
-//│       'app1 <: 'res
-//│       ('xs1, 'y, 'f) ->{'eff} 'res <: ('B, 'app2, 'f) ->{'eff2} 'app1
-//│       'f <: ('y, 'A) ->{'eff3} 'app2
-//│       'xs1 & Cons <: Cons[out 'A]
-//│       'xs1 & Cons <: Cons[?, out 'B]
+//│   'xs <: Nil | Cons
+//│   'xs >:< Cons =>
+//│       'eff | 'eff1 <: 'eff2
+//│       'app <: 'res
+//│       ('xs, 'y, 'f) ->{'eff2} 'res <: ('B, 'app1, 'f) ->{'eff1} 'app
+//│       'f <: ('y, 'A) ->{'eff} 'app1
+//│       'xs & Cons <: Cons[out 'A]
+//│       'xs & Cons <: Cons[?, out 'B]
 //│   Tru <: 'y
 //│   ((Fls, Tru | Fls) -> Fls) & ((Tru, Fls) -> Fls) & ((Tru, Tru) -> Tru) <: 'f
-//│   'xs1 >:< Nil => 'y <: 'res
+//│   'xs >:< Nil => 'y <: 'res
 
 all3 as Nil -> Tru
 //│ Type: (Nil) -> Tru
