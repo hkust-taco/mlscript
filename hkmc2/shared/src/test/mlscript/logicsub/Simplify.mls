@@ -54,6 +54,7 @@ chain
 
 :ns
 chain(1)
+//│ Type: 1
 //│ Raw type: 'app
 //│ Where:
 //│   1 <: 'app
@@ -177,6 +178,7 @@ fun pick(x, y) = if x is Int and y is Str then x else 2
 //│   'reach <: ⊥ ∨ 2 <: 'res
 //│   'x <: ¬Int ∨ 'y <: Str ∨ ⊤ <: 'reach
 //│   'x <: ¬Int ∨ 'y <: ¬Str ∨ 'x & Int <: 'res
+//│ Type: ()
 //│ Raw type: ()
 //│ Simplified type: ()
 
@@ -189,6 +191,10 @@ pick
 // Keep the exclusion on the side where it occurs in the simplified bound.
 :ns
 x => if x is Int then 0 else x
+//│ Type: ('x) -> 'res
+//│ Where:
+//│   'x <: Int ∨ 'x <: 'res | Int
+//│   'x >:< Int => 0 <: 'res
 //│ Raw type: ('x) ->{'eff} 'res
 //│ Where:
 //│   'x <: Int ∨ ⊥ <: 'eff
@@ -202,6 +208,7 @@ x => if x is Int then 0 else x
 
 :ns
 ()
+//│ Type: ()
 //│ Raw type: ()
 //│ Simplified type: ()
 
@@ -213,5 +220,6 @@ fun inferred(x: Int) = signed(x)
 //│ Signature of inferred: (Int) -> Int
 //│ Raw signature of inferred: [outer] -> (Int) -> Int
 //│ Simplified signature of inferred: (Int) -> Int
+//│ Type: ()
 //│ Raw type: ()
 //│ Simplified type: ()

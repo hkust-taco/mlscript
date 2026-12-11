@@ -34,7 +34,7 @@
 - `:de`: Debug elaboration.
 - `:dr`: Debug resolution.
 - Logic-subtyping tests print the simplified, prettified signature of each function whose signature is inferred.
-- `:ns` also prints raw and simplified versions of each inferred signature with unfactored subtype constraints. The raw signature includes bounds before generalization simplifies them. For the block result, `:ns` prints the raw and simplified versions.
+- With `:ns`, each inferred signature and block result prints in three forms. The usual simplified, prettified form comes first, followed by the raw and simplified forms with unfactored subtype constraints. The raw signature includes bounds before generalization simplifies them.
 - `:dl`: Debug lowering.
 - `:dopt`: Debug optimizations.
 - `:sir`: Show intermediate representation (IR).

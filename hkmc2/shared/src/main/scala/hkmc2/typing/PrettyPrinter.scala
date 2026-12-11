@@ -6,27 +6,29 @@ import hkmc2.utils.*, shorthands.*
 
 class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx):
   def print(ty: InfType)(using Raise): Unit =
-    printProjected("Type", TypeSimplifier.forDisplay(TypeSimplifier.snapshot(ty)))
+    printProjected("Type", TypeSimplifier.forDisplay(TypeSimplifier.snapshot(ty)), showUnit = false)
 
-  private def printProjected(label: Str, ty: TypeSimplifier.DisplayResult)(using Raise): Unit =
+  private def printProjected(label: Str, ty: TypeSimplifier.DisplayResult, showUnit: Bool)(using Raise): Unit =
     val (body, bounds) = ty.view(projectBounds = true)
-    render(label, body, bounds, implications = true, showUnit = false)(using printScope.nest)
+    render(label, body, bounds, implications = true, showUnit = showUnit)(using printScope.nest)
 
   def printRaw(ty: InfType)(using Raise): Unit =
     val view = TypeSimplifier.snapshot(ty)
     render("Raw type", view.body, view.literalBounds, implications = false, showUnit = false)(using printScope.nest)
 
-  /** Show how simplification changes the block result. Shared names identify
-    * surviving variables, and each stage shows its own subtype obligations. */
+  /** Print the formatted block result, then its raw and simplified forms
+    * with literal subtype bounds and shared names for surviving variables. */
   def printStages(ty: InfType)(using Raise): Unit =
     val raw = TypeSimplifier.snapshot(ty)
-    renderStages("type", raw, TypeSimplifier.forDisplay(raw), Map.empty)
+    val simplified = TypeSimplifier.forDisplay(raw)
+    printProjected("Type", simplified, showUnit = true)
+    renderStages("type", raw, simplified, Map.empty)
 
   /** Show a named function's simplified, formatted signature. When requested,
     * append its raw and simplified forms with their literal subtype bounds. */
   def printSignature(name: Str, sig: InferredSignature, showStages: Bool)(using Raise): Unit =
     val stored = TypeSimplifier.forDisplay(TypeSimplifier.snapshot(sig.scheme))
-    printProjected(s"Signature of $name", stored)
+    printProjected(s"Signature of $name", stored, showUnit = false)
     if showStages then
       renderStages(s"signature of $name", TypeSimplifier.snapshot(sig.raw), stored, sig.freshened)
 
