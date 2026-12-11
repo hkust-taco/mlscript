@@ -193,6 +193,8 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
   private val intSym = ctx.get("Int").get.symbol.get.asTpe.get
   private val strSym = ctx.get("Str").get.symbol.get.asTpe.get
   private val boolSym = ctx.get("Bool").get.symbol.get.asTpe.get
+  lazy val boolCases = InfCtx.mkTag(litTag(BoolLit(true))) :: InfCtx.mkTag(litTag(BoolLit(false))) :: Nil
+  def isBool(t: ClassLikeType): Bool = t.sym === boolSym && t.args.isEmpty && t.refinement.isEmpty
   val errSym: ClsTag = ctx.get("Error").get.symbol.get.asTpe.get
   val fnSym: ClsTag = ctx.get("Function").get.symbol.get.asTpe.get
   val arrSym: ClsTag = ctx.get("Array").get.symbol.get.asTpe.get

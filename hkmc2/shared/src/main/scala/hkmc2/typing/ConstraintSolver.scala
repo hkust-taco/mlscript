@@ -120,6 +120,14 @@ object ConstraintSolver:
   private def constrainConj(conj: Conj)(using ctx: KCtx, cctx:CCtx)(using TL, Raise): Unit =
   tl.trace(s"Constraining ${conj.showDbg}"):
     conj match
+      // Split the finite Bool tag when a literal exclusion distinguishes its
+      // inhabitants. Plain bounds on variables can keep the compact Bool tag.
+      case Conj(i = NF.Inter(b :: Nil), u = excluded) if ctx.prim.isBool(b) &&
+          excluded.v.exists(_.sym.isLiteralOf(b.sym)) =>
+        ctx.prim.boolCases.foreach: lit =>
+          if !excluded.v.exists(cctx.cache.facts.below(lit, _)) then
+            val i = NF.Inter(lit :: Nil)
+            constrainConj(conj.copy(i = i, u = excluded.restrictTo(i, conj.i)))
       case Conj(i = NF.Inter(f :: _), u = excluded) if f.sym === ctx.prim.fnSym &&
           excluded.v.exists(y => bareFunction(y) || isArrow(y) && cctx.cache.facts.below(y.args.head.negPart, Bot)) => ()
       // An empty positive row discharges the entire comparison, including a

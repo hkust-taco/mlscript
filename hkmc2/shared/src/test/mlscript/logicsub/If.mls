@@ -260,20 +260,10 @@ x => if x is
 //│   'x >:< false => 0 <: 'res
 //│   'x >:< true => 0 <: 'res
 
-// The solver does not recognize that the two singleton types cover Bool.
-:fixme
+// The two singleton cases exhaust Bool.
 (x => if x is
   true then 0
   false then 0) as Bool -> 0
-//│ ╔══[COMPILATION ERROR] Type error in `if` expression with expected type 0
-//│ ║  l.+1: 	(x => if x is
-//│ ║        	         ^^^^
-//│ ║  l.+2: 	  true then 0
-//│ ║        	^^^^^^^^^^^^^
-//│ ║  l.+3: 	  false then 0) as Bool -> 0
-//│ ║        	^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Bool  <:  true | false
-//│ ╙── because: cannot constrain  ⊤  <:  ⊥
 //│ Type: (Bool) -> 0
 
 fun f(x) = if

@@ -222,7 +222,7 @@ private[logicsub] object TypeSimplifier:
   /** Simplifies A ∨ (B₁ ∧ … ∧ Bₙ). In the fallback we know A failed.
     * Only unconditional bounds from the enclosing conjunction supply facts
     * about other branches. No distribution or search is needed. */
-  private def simplifyGuards(bounds: Ls[Bound]): Ls[Bound] =
+  private def simplifyGuards(bounds: Ls[Bound])(using ctx: InfCtx): Ls[Bound] =
     val facts = bounds.iterator.collect { case Bound(SubOr(x, y, None), _) => x -> y }.toList
     val upper = facts.groupMap(_._1)(_._2)
     val lower = facts.groupMap(_._2)(_._1)
@@ -244,7 +244,10 @@ private[logicsub] object TypeSimplifier:
       // A top-level fact cannot justify removing itself.
       val implied = (nested || suffix.isDefined) && (
         upper.get(x).exists(_.exists(subtype(_, y))) || lower.get(y).exists(_.exists(subtype(x, _))))
-      if structural.below(x, Bot) || subtype(x, y) || implied then Nil
+      val boolCovered = x match
+        case b: ClassLikeType if ctx.prim.isBool(b) => ctx.prim.boolCases.forall(structural.below(_, y))
+        case _ => false
+      if structural.below(x, Bot) || subtype(x, y) || boolCovered || implied then Nil
       else
         // Failure of A <: P witnesses a value in A & ¬P. A strict
         // call on that refined argument therefore needs no emptiness guard.
@@ -272,7 +275,7 @@ private[logicsub] object TypeSimplifier:
             else SubOr(x, y, Some(tail)) :: Nil
     mergeUpperBounds(bounds.flatMap(b => go(b.c, Map.empty, false).map(c => b.copy(c = c))).distinct)
 
-  private def rewrite(view: Result, sub: collection.Map[InfVar, Type], removed: SubOr => Bool): Result =
+  private def rewrite(view: Result, sub: collection.Map[InfVar, Type], removed: SubOr => Bool)(using ctx: InfCtx): Result =
     val f = Rewrite(sub)
     val bounds = view.bounds.iterator.filterNot(b => removed(b.c)).map(b => b.copy(c = f(b.c))).toList
     Result(f.body(view.body), simplifyGuards(bounds))
@@ -301,7 +304,7 @@ private[logicsub] object TypeSimplifier:
     * solution is its union of lower bounds, provided every other occurrence
     * prefers a smaller type. The dual uses the intersection of upper bounds.
     * An operand inside a fallback is a use, never a defining bound. */
-  private def eliminate(view: Result, eligible: Set[InfVar], positive: Bool): Result =
+  private def eliminate(view: Result, eligible: Set[InfVar], positive: Bool)(using ctx: InfCtx): Result =
     val blocked = mutable.HashSet.empty[InfVar]
     val uses = mutable.HashMap.empty[InfVar, Int]
     val defs = mutable.LinkedHashMap.empty[InfVar, mutable.LinkedHashSet[Type]]
@@ -382,7 +385,7 @@ private[logicsub] object TypeSimplifier:
     if sub.isEmpty then view
     else rewrite(view, sub, c => definition(c).exists((v, t) => sub.contains(v) || dischargedEdge(t, v)))
 
-  private def simplify(raw: Result, eligible: Set[InfVar]): Result =
+  private def simplify(raw: Result, eligible: Set[InfVar])(using ctx: InfCtx): Result =
     val clean = rewrite(raw, Map.empty, _ => false)
     // Mutual unconditional subtype edges prove equality, even for variables
     // that occur in both polarities. A guarded edge gives no such equality.

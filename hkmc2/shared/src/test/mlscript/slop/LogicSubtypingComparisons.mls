@@ -4,3 +4,13 @@
 class Box[A]()
 fun intoUnion(b: Box[1]) = b as (Box[1] | Box["s"])
 //│ Signature of intoUnion: (Box[1]) -> Box[1] | Box["s"]
+
+fun giveBool: Any -> Bool
+fun giveBool(x) = true
+fun recover(x) = giveBool(x) as (true | false)
+recover(0)
+//│ Signature of recover: (⊤) -> true | false
+//│ Type: true | false
+
+fun remaining(b: Bool & ~true) = b as false
+//│ Signature of remaining: (Bool & ¬true) -> false
