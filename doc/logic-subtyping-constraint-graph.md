@@ -65,14 +65,28 @@ retired disjunction from the processed tail.
 The distinction matters for ordinary subtyping in an unresolved context.
 Lean's proof of typing a definition uses its exported bounds as assumptions
 and derives the constraints emitted by its body. Retaining an original
-disjunction lets that proof use it directly as a hypothesis. The
-`Temp/FilteredExport/Obstruction.lean` example gives a completed run whose
-active output cannot derive such an original disjunction by ordinary
-subtyping, even though that output has a consistent use. This explains why
-the resolved-context equivalence alone cannot justify replacing the export
-in Lean's typing proof for closed definitions. Both results concern the
-reference solver. A proof about Scala's graph would additionally need to
-relate its scoped fallback selections to that solver's run.
+disjunction lets that proof use it directly as a hypothesis. A closed
+definition already distinguishes the two exports for this purpose.
+
+```mlscript
+let witness =
+  fun helper(x) = a => b => [b, x, [a]].3
+  helper(true)
+```
+
+The projection requests the absent fourth field. In the reference solver,
+both exports give the same scheme for `helper`. Its use copies the clause
+`'x <: ⊥ ∨ {0: 'a} <: ⊥ ∨ 'b <: ⊥`. The argument `true` forces the
+solver to process its tail. The active export contains the residue
+`'a <: ⊥ ∨ 'b <: ⊥`. Even with the other bounds on `'x` and the call
+result, ordinary subtyping cannot derive the copied clause. The retained
+export can. The proof is `FilteredExport.Closed.active_only_counterexample`
+in `new/LogicSubtyping/Temp/FilteredExport/Closed.lean` (paper commit
+`b050789f`). Whether a different typing derivation suffices remains open.
+For this source, Scala displays `'b <: ⊥ ∨ Object & {0: 'a} <: ⊥` on the
+result, preserving the record comparison. Transferring the formal result
+to Scala would require relating its scoped fallback selections and record
+simplification to the reference solver.
 
 The reference revision is `2688085c7a` of the paper repository. Within its
 `logic-subtyping/` directory, see `sec/decltype.tex` for disjunction, and
