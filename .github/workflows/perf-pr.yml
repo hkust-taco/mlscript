@@ -69,8 +69,10 @@ jobs:
         working-directory: pages
         run: |
           git add pr
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -m "Add the results of PR #$(cat "$RUNNER_TEMP/report/pr") at ${{ github.event.workflow_run.head_sha }}"
+          # The rebase of a rejected push recreates the commit, so it needs the identity as well.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Add the results of PR #$(cat "$RUNNER_TEMP/report/pr") at ${{ github.event.workflow_run.head_sha }}"
           # perf.yml pushes the results of hkmc2 to the same branch, possibly at the same time.
           for i in 1 2 3 4 5; do
             if git push origin gh-pages; then exit 0; fi

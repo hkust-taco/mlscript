@@ -123,8 +123,10 @@ jobs:
           cd dashboard
           git add dev/bench/index.html
           if ! git diff --cached --quiet; then
-            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -m "Update the dashboard page from ${GITHUB_SHA::8}"
+            # The rebase of a rejected push recreates the commit, so it needs the identity as well.
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Update the dashboard page from ${GITHUB_SHA::8}"
             # perf-pr.yml pushes the pages of PRs to the same branch, possibly at the same time.
             for i in 1 2 3 4 5; do
               if git push origin gh-pages; then exit 0; fi
