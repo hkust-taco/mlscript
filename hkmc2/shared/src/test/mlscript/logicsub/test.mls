@@ -84,10 +84,10 @@ fun t1(x, y) = if
   else [x,y].0
 //│ Signature of t1: ['x, 'tmp, 'res, 'y] -> ('x, 'y) -> 'res
 //│ Where:
-//│   'x <: true ∨ Object & {0: 'x & ¬true, 1: 'y} <: Object & {0: 'tmp}
+//│   'x <: true ∨ 'y <: ⊥ ∨ 'x <: 'tmp | true
 //│   'x <: true ∧ ('x <: ¬true ∨ 'y <: true) ∨ 'tmp <: 'res
+//│   'x >:< true => 'y <: true ∨ 'x & true <: 'tmp
 //│   'x >:< true ∧ 'y >:< true => true <: 'res
-//│   'x >:< true => 'y <: true ∨ Object & {0: 'x & true, 1: 'y & ¬true} <: Object & {0: 'tmp}
 
 // :fixme The private instantiation bounds should simplify away for every y, giving (⊤) -> false.
 :ns
@@ -97,29 +97,31 @@ y => t1(false,y) as false
 //│   'y <: ⊥ ∨
 //│       'res <: false
 //│       false <: 'x
-//│   'x >:< true => 'y <: true ∨ Object & {0: 'x & true, 1: 'y & ¬true} <: Object & {0: 'tmp}
-//│   'x <: true ∨ Object & {0: 'x & ¬true, 1: 'y} <: Object & {0: 'tmp}
+//│   'x >:< true => 'y <: true ∨ 'x & true <: 'tmp
+//│   'x <: true ∨ 'y <: ⊥ ∨ 'x <: 'tmp | true
 //│   'x <: true ∧ ('x <: ¬true ∨ 'y <: true) ∨ 'tmp <: 'res
 //│   'x >:< true ∧ 'y >:< true => true <: 'res
 //│ Raw type: ('y) -> false
 //│ Where:
 //│   'y <: ⊥ ∨ 'res <: false
 //│   'y <: 'y1
-//│   'y1 <: true ∨ 'x <: ¬true ∨ Object & {0: 'x & true, 1: 'y1 & ¬true} <: Object & {0: 'tmp}
-//│   'x <: true ∨ ⊤ <: 'reach
+//│   'y1 <: true ∨ 'x <: ¬true ∨ 'x & true <: 'tmp
+//│   'x <: true ∨
+//│       ⊤ <: 'reach
+//│       'y1 <: ⊥ ∨ 'x & ¬true <: 'tmp
 //│   'reach <: ⊥ ∨ 'tmp <: 'res
 //│   'x <: ¬true ∨ 'y1 <: true ∨ ⊤ <: 'reach
-//│   'x <: true ∨ Object & {0: 'x & ¬true, 1: 'y1} <: Object & {0: 'tmp}
 //│   'x <: ¬true ∨ 'y1 <: ¬true ∨ true <: 'res
 //│   'y <: ⊥ ∨ false <: 'x
 //│ Simplified type: ('y) -> false
 //│ Where:
 //│   'y <: ⊥ ∨ 'res <: false
-//│   'y <: true ∨ 'x <: ¬true ∨ Object & {0: 'x & true, 1: 'y & ¬true} <: Object & {0: 'tmp}
-//│   'x <: true ∨ ⊤ <: 'reach
+//│   'y <: true ∨ 'x <: ¬true ∨ 'x & true <: 'tmp
+//│   'x <: true ∨
+//│       ⊤ <: 'reach
+//│       'y <: ⊥ ∨ 'x & ¬true <: 'tmp
 //│   'reach <: ⊥ ∨ 'tmp <: 'res
 //│   'x <: ¬true ∨ 'y <: true ∨ ⊤ <: 'reach
-//│   'x <: true ∨ Object & {0: 'x & ¬true, 1: 'y} <: Object & {0: 'tmp}
 //│   'x <: ¬true ∨ 'y <: ¬true ∨ true <: 'res
 //│   'y <: ⊥ ∨ false <: 'x
 
@@ -128,10 +130,10 @@ fun t2(x, y) = if
   else [x].0
 //│ Signature of t2: ['x, 'tmp, 'res, 'y] -> ('x, 'y) -> 'res
 //│ Where:
-//│   'x <: true ∨ Object & {0: 'x & ¬true} <: Object & {0: 'tmp}
+//│   'x <: true ∨ 'x <: 'tmp | true
 //│   'x <: true ∧ ('x <: ¬true ∨ 'y <: true) ∨ 'tmp <: 'res
 //│   'x >:< true ∧ 'y >:< true => true <: 'res
-//│   'x >:< true => 'y <: true ∨ Object & {0: 'x & true} <: Object & {0: 'tmp}
+//│   'x >:< true => 'y <: true ∨ 'x & true <: 'tmp
 
 y => t2(false,y) as false
 //│ Type: ('y) -> false
@@ -139,7 +141,7 @@ y => t2(false,y) as false
 //│   'y <: ⊥ ∨
 //│       'res <: false
 //│       false <: 'x
-//│   'x >:< true => 'y <: true ∨ Object & {0: 'x & true} <: Object & {0: 'tmp}
-//│   'x <: true ∨ Object & {0: 'x & ¬true} <: Object & {0: 'tmp}
+//│   'x >:< true => 'y <: true ∨ 'x & true <: 'tmp
+//│   'x <: true ∨ 'x <: 'tmp | true
 //│   'x <: true ∧ ('x <: ¬true ∨ 'y <: true) ∨ 'tmp <: 'res
 //│   'x >:< true ∧ 'y >:< true => true <: 'res

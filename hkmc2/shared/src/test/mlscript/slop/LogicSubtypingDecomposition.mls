@@ -272,3 +272,103 @@ demandBoth(1, 2, "s")
 //│ ╟── because: cannot constrain  "s"  <:  'value
 //│ ╙── because: cannot constrain  "s"  <:  Int
 //│ Type: Int
+
+// These two constraints on the local identity share the same pattern guard.
+// Their contradiction rules out the Int arm for every call.
+:ns
+fun excludeInt(flag) =
+  let identity = x => x
+  if flag is Int then identity(1) as Str else "ok"
+//│ Signature of excludeInt: ['flag, 'res] -> ('flag) -> 'res
+//│ Where:
+//│   'flag <: Int ∨ "ok" <: 'res
+//│   'flag <: ¬Int
+//│ Raw signature of excludeInt: [outer, 'flag, 'eff, 'res, 'x] -> ('flag) ->{'eff} 'res
+//│ Where:
+//│   'flag <: Int ∨ ⊥ <: 'eff
+//│   'flag <: Int ∨ "ok" <: 'res
+//│   'flag <: ¬Int ∨ ⊥ <: 'eff
+//│   'flag <: ¬Int ∨ 'x <: 'res
+//│   'flag <: ¬Int ∨ 1 <: 'x
+//│   'flag <: ¬Int ∨ 'x <: Str
+//│ Simplified signature of excludeInt: ['flag, 'res] -> ('flag) -> 'res
+//│ Where:
+//│   'flag <: Int ∨ "ok" <: 'res
+//│   'flag <: ¬Int
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
+
+excludeInt("s")
+//│ Type: "ok"
+
+:e
+excludeInt(0)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	excludeInt(0)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  0  <:  'flag
+//│ ╙── because: cannot constrain  0  <:  ¬Int
+//│ Type: ⊥
+
+// The same inner guard occurs under different outer guards. The identity
+// can take 1 on one path and a string on the other.
+fun distinctGuards(tag, flag) =
+  let identity = x => x
+  if
+    tag is Str then (if flag is Int then identity(1) else 0)
+    else (if flag is Int then identity("") as Str else "")
+//│ Signature of distinctGuards: ['tag, 'flag, 'res, 'x] -> ('tag, 'flag) -> 'res
+//│ Where:
+//│   'tag <: Str ∨
+//│       'flag <: Int ∨ "" <: 'res
+//│       'flag >:< Int =>
+//│           "" <: 'x
+//│           'x <: Str
+//│   'flag >:< Int => 'tag <: ⊥ ∨ 'x <: 'res
+//│   'tag >:< Str =>
+//│       'flag <: Int ∨ 0 <: 'res
+//│       'flag >:< Int => 1 <: 'x
+
+[distinctGuards("s", 0), distinctGuards(false, 0)]
+//│ Type: Object & {0: 1, 1: ""}
+
+// Both alternatives force their guards. Together these exclude every flag.
+:w
+fun emptyPattern(flag) =
+  let first = x => x
+  let second = x => x
+  if flag is Int then first(1) as Str else second(2) as Str
+//│ ╔══[WARNING] No value can satisfy the inferred type of parameter flag.
+//│ ║  l.+1: 	fun emptyPattern(flag) =
+//│ ║        	                 ^^^^
+//│ ╟── This function body is unreachable.
+//│ ║  l.+2: 	  let first = x => x
+//│ ║        	              ^^^^^^
+//│ ║  l.+3: 	  let second = x => x
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	  if flag is Int then first(1) as Str else second(2) as Str
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of emptyPattern: (⊥) -> ⊥
+
+// A contradiction behind two pattern tests excludes only their combination.
+fun excludePair(tag, flag) =
+  let identity = x => x
+  if tag is Str and flag is Int then identity(1) as Str else "ok"
+//│ Signature of excludePair: ['tag, 'res, 'flag] -> ('tag, 'flag) -> 'res
+//│ Where:
+//│   'tag <: Str ∧ ('tag <: ¬Str ∨ 'flag <: Int) ∨ "ok" <: 'res
+//│   'tag >:< Str => 'flag <: ¬Int
+
+[excludePair("s", false), excludePair(false, 0)]
+//│ Type: Object & {0: "ok", 1: "ok"}
+
+:e
+excludePair("s", 0)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	excludePair("s", 0)
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: "s", 1: 0}  <:  Array & {0: 'tag, 1: 'flag}
+//│ ╟── because: cannot constrain  0  <:  'flag
+//│ ╙── because: cannot constrain  0  <:  ¬Int
+//│ Type: ⊥

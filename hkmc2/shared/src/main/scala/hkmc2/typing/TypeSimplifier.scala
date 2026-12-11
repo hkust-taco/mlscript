@@ -388,57 +388,59 @@ private[logicsub] object TypeSimplifier:
     if sub.isEmpty then view
     else rewrite(view, sub, c => definition(c).exists((v, t) => sub.contains(v) || dischargedEdge(t, v)))
 
-  /** Projects a conjunction under the assumption that its call domain is live.
-    * A failed structural proof leaves its obligation in the conjunction. Only
-    * a witnessed contradiction can force the domain to be empty. */
+  /** Simplifies the consequences of identical subtype guards in one conjunction.
+    * If the consequences contradict one another, their common guard must hold.
+    * An inconclusive comparison stays under the same guards. */
   private def solveGuarded(view: Result, eligible: Set[InfVar])(using ctx: InfCtx): Result =
-    def guarded(b: Bound) = b.c.y === Bot && b.c.cs.isDefined
-    if !view.bounds.exists(guarded) then return view
+    if !view.bounds.exists(_.c.cs.isDefined) then return view
     val visible = variables(visitBody(view.body, true, _))
     val facts = new StructuralFacts
 
     def round(bounds: Ls[Bound]): Ls[Bound] =
-      val byDomain = bounds.filter(guarded).groupBy(_.c.x)
-      if byDomain.isEmpty then return bounds
-      val plain = bounds.iterator.map(_.c).filter(_.cs.isEmpty).toList
-      val uppers = plain.groupMap(_.x)(_.y)
-      val lowers = plain.groupMap(_.y)(_.x)
+      def guard(c: SubOr) = (c.x, c.y)
+      if !bounds.exists(_.c.cs.isDefined) then return bounds
+      val plain = bounds.filter(_.c.cs.isEmpty)
+      val uppers = plain.groupBy(_.c.x)
+      val lowers = plain.groupMap(_.c.y)(_.c.x)
       val uses = mutable.HashMap.empty[InfVar, Int]
       val mentioned = new java.util.IdentityHashMap[Bound, Set[InfVar]]
       bounds.foreach: b =>
         val vs = variables(_(b.c))
         vs.foreach(v => uses.update(v, uses.getOrElse(v, 0) + 1))
         mentioned.put(b, vs)
-      val ordinary = bounds.iterator.filter(_.c.cs.isEmpty).toList.groupBy(_.c.x)
 
       def refutes(x: Type, y: Type): Bool = x.toBasic match
         case Top => facts.below(y, Bot)
         case a: ClassLikeType if plainTag(a) => facts.apart(a, y)
         case _ => false
 
-      def group(domain: Type, bs: Ls[Bound]): Ls[Bound] =
+      // Several paths can reach the same fallback graph. Descend through each
+      // nested guard at most once per round. Another path keeps its original
+      // clauses, so a deduction that used a sibling never escapes its scope.
+      val visited = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[SubOr, java.lang.Boolean])
+
+      def group(bs: Ls[Bound], nested: Bool): Ls[Bound] =
+        if nested && !bs.forall(b => visited.add(b.c)) then return bs
         val head = bs.head
         // Peel only shared leading tests. Keep a branching conjunction intact:
         // distributing it over an enclosing disjunction can enumerate paths.
-        var domains = domain :: Nil
-        var tail = bs.flatMap(_.c.cs.get).distinct
+        def consequences(cs: Ls[SubOr]): Ls[SubOr] = cs match
+          case only :: Nil => only.cs.get // Reuse the suffix without hashing it at each prefix.
+          case _ => cs.iterator.flatMap(_.cs.get).distinct.toList
+        var prefix = head.c :: Nil
+        var tail = consequences(bs.map(_.c))
         while tail.nonEmpty && tail.forall(c =>
-            c.y === Bot && c.cs.isDefined && c.x === tail.head.x) do
-          domains = tail.head.x :: domains
-          tail = tail.flatMap(_.cs.get).distinct
+            c.cs.isDefined && c.x === tail.head.x && c.y === tail.head.y) &&
+            (!nested || tail.forall(visited.add)) do
+          prefix = tail.head :: prefix
+          tail = consequences(tail)
         def conditional(post: Opt[Ls[SubOr]]): Bound =
-          val inner = SubOr(domains.head, Bot, post)
-          head.copy(c = domains.tail.foldLeft(inner)((c, d) => SubOr(d, Bot, Some(c :: Nil))))
-        // The same private variable may occur in several clauses. Count
-        // distinct roots, so another prefix or a capture prevents projection.
-        val counts = mutable.HashMap.empty[InfVar, Int]
-        def count(b: Bound): Unit = mentioned.get(b).foreach(v => counts.update(v, counts.getOrElse(v, 0) + 1))
-        bs.foreach(count)
-        val domainVars = variables(scan => domains.foreach(scan(true)))
-        def privateHere(v: InfVar) = eligible(v) && !visible(v) && !domainVars(v) && uses(v) === counts(v)
-        val local = counts.keysIterator.filter(privateHere).toSet
-
-        val normalized = tail.flatMap(c => ConstraintSolver.guardedComponents(c, facts))
+          val inner = prefix.head.copy(cs = post)
+          head.copy(c = prefix.tail.foldLeft(inner)((c, g) => g.copy(cs = Some(c :: Nil))))
+        val children = if tail.exists(_.cs.isDefined) then
+          groups(tail.map(Bound(_, None)), nested = true).map(_.c)
+        else tail
+        val normalized = children.flatMap(c => ConstraintSolver.guardedComponents(c, facts))
         val direct = normalized.filter(_.cs.isEmpty)
         val localUpper = direct.groupMap(_.x)(_.y)
         val localLower = direct.groupMap(_.y)(_.x)
@@ -448,9 +450,29 @@ private[logicsub] object TypeSimplifier:
         def disproved(c: SubOr): Bool =
           val ls = Iterator.single(c.x) ++ lowers.get(c.x).iterator.flatten ++ localLower.get(c.x).iterator.flatten
           ls.take(16).exists: l =>
-            val us = Iterator.single(c.y) ++ uppers.get(c.y).iterator.flatten ++ localUpper.get(c.y).iterator.flatten
+            val us = Iterator.single(c.y) ++ uppers.get(c.y).iterator.flatten.map(_.c.y) ++
+              localUpper.get(c.y).iterator.flatten
             us.take(16).exists(refutes(l, _))
         if direct.exists(disproved) then return conditional(None) :: Nil
+
+        // Only the outer snapshot indexes all uses of each variable. Inside a
+        // fallback its siblings elsewhere in the graph may also constrain it.
+        if nested then
+          if normalized.isEmpty then return Nil
+          if normalized === tail then return bs
+          return conditional(Some(normalized)) :: Nil
+
+        // The same private variable may occur in several clauses. Count
+        // distinct roots, so another prefix or a capture prevents projection.
+        val counts = mutable.HashMap.empty[InfVar, Int]
+        def count(b: Bound): Unit = mentioned.get(b).foreach(v => counts.update(v, counts.getOrElse(v, 0) + 1))
+        bs.foreach(count)
+        val guardVars = variables: scan =>
+          prefix.foreach: g =>
+            scan(true)(g.x)
+            scan(false)(g.y)
+        def privateHere(v: InfVar) = eligible(v) && !visible(v) && !guardVars(v) && uses(v) === counts(v)
+        val local = counts.keysIterator.filter(privateHere).toSet
 
         val reduced = simplifyGuards(normalized.map(Bound(_, None)))
         val body = Result(Top, reduced)
@@ -464,27 +486,36 @@ private[logicsub] object TypeSimplifier:
         // In that case all unconditional D <: T constraints are vacuous. A
         // private variable occurring only there and in this group can take
         // bottom as a witness without changing any observable type or bound.
-        // With multiple factors any one of them can be empty while the
-        // others are inhabited. Only use this extra freedom for a single D.
-        if domains.tail.isEmpty then ordinary.get(domain).foreach(_.foreach(count))
-        val witness = counts.keysIterator.filter(privateHere).toSet
-        def holds(c: SubOr): Bool = facts.below(c.x, c.y) || (c.x match
-          case v: InfVar if witness(v) => true
-          case _ => c.cs.exists(_.forall(holds)))
-        if witness.nonEmpty && residual.forall(holds) then residual.map(Bound(_, None))
-        else if residual === tail then bs
+        // Only a single emptiness guard guarantees that these ambient
+        // bounds are vacuous on every bypassed path.
+        if prefix.forall(_.y === Bot) then
+          if prefix.tail.isEmpty then uppers.get(head.c.x).foreach(_.foreach(count))
+          val witness = counts.keysIterator.filter(privateHere).toSet
+          def holds(c: SubOr): Bool = facts.below(c.x, c.y) || (c.x match
+            case v: InfVar if witness(v) => true
+            case _ => c.cs.exists(_.forall(holds)))
+          if witness.nonEmpty && residual.forall(holds) then return residual.map(Bound(_, None))
+        if residual === tail then bs
         else conditional(Some(residual)) :: Nil
 
-      val changes = byDomain.iterator.flatMap: (d, bs) =>
-        val result = group(d, bs)
-        Option.when(result ne bs)(d -> result)
-      .toMap
-      if changes.isEmpty then bounds else
-        val emitted = mutable.HashSet.empty[Type]
-        bounds.flatMap: b =>
-          if guarded(b) && changes.contains(b.c.x) then
-            if emitted.add(b.c.x) then changes(b.c.x) else Nil
-          else b :: Nil
+      def groups(scope: Ls[Bound], nested: Bool): Ls[Bound] =
+        val guarded = scope.filter(_.c.cs.isDefined)
+        val byGuard = guarded.groupBy(b => guard(b.c))
+        val changes = guarded.iterator.map(b => guard(b.c)).distinct.flatMap: g =>
+          val bs = byGuard(g)
+          val solved = group(bs, nested)
+          Option.when(solved ne bs)(g -> solved)
+        .toMap
+        if changes.isEmpty then scope else
+          val emitted = mutable.HashSet.empty[(Type, Type)]
+          scope.flatMap: b =>
+            if b.c.cs.isEmpty then b :: Nil else
+              val g = guard(b.c)
+              changes.get(g) match
+                case Some(result) => if emitted.add(g) then result else Nil
+                case None => b :: Nil
+
+      groups(bounds, nested = false)
 
     var current = view.bounds
     var i = 0
@@ -524,7 +555,7 @@ private[logicsub] object TypeSimplifier:
     * may contribute if their live alternative is provably inconsistent. */
   def emptyParameters(params: Ls[InfVar])(using ctx: InfCtx): Set[InfVar] =
     val direct = params.flatMap(v => ctx.varSt.get(v.sym).iterator.flatMap(_.upperBounds.iterator))
-    val uppers = if direct.exists(c => c.y.toBasic === Bot && c.cs.isDefined) then
+    val uppers = if direct.exists(_.cs.isDefined) then
       val raw = snapshot(InfCtx.tupTy(params))
       solveGuarded(rewrite(raw, Map.empty, _ => false), Set.empty).bounds.map(_.c)
     else direct

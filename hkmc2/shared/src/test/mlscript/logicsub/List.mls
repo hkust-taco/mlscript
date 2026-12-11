@@ -27,17 +27,18 @@ fun map(xs, f) =
   if xs is
     Nil then nil
     Cons then new Cons(f(xs.Cons#hd), map(xs.Cons#tl, f))
-//│ Signature of map: ['xs, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'app, 'f, 'Tl1, 'app1, 'A1] -> ('xs, 'f) ->{'eff2} 'res
+//│ Signature of map: ['xs, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'f, 'Tl1, 'A1] -> ('xs, 'f) ->{'eff2} 'res
 //│ Where:
 //│   'xs <: Nil | Cons
 //│   'xs >:< Cons =>
 //│       'eff | 'eff1 <: 'eff2
 //│       Cons['A, 'Tl] <: 'res
-//│       'app <: 'Tl
-//│       ('xs, 'f) ->{'eff2} 'res <: ('Tl1, 'f) ->{'eff1} 'app
+//│       'f <: ⊥ ∨ 'Tl1 <: 'xs
+//│       'Tl1 <: ⊥ ∨ 'f <: ⊥ ∨
+//│           'res <: 'Tl
+//│           'eff2 <: 'eff1
 //│       'xs & Cons <: Cons[?, out 'Tl1]
-//│       'app1 <: 'A
-//│       'f <: ('A1) ->{'eff} 'app1
+//│       'f <: ('A1) ->{'eff} 'A
 //│       'xs & Cons <: Cons[out 'A1]
 //│   'xs >:< Nil => Nil <: 'res
 
@@ -84,20 +85,18 @@ fun maprec(xs, f, r) =
     Nil then nil
     Cons then new Cons(f(xs.Cons#hd), r(xs.Cons#tl, f, r))
 fun map(xs, f) = maprec(xs, f, maprec)
-//│ Signature of maprec: ['xs, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'app, 'r, 'Tl1, 'f, 'app1, 'A1] -> ('xs, 'f, 'r) ->{'eff2} 'res
+//│ Signature of maprec: ['xs, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'r, 'Tl1, 'f, 'A1] -> ('xs, 'f, 'r) ->{'eff2} 'res
 //│ Where:
 //│   'xs <: Nil | Cons
 //│   'xs >:< Cons =>
 //│       'eff | 'eff1 <: 'eff2
 //│       Cons['A, 'Tl] <: 'res
-//│       'app <: 'Tl
-//│       'r <: ('Tl1, 'f, 'r) ->{'eff1} 'app
+//│       'r <: ('Tl1, 'f, 'r) ->{'eff1} 'Tl
 //│       'xs & Cons <: Cons[?, out 'Tl1]
-//│       'app1 <: 'A
-//│       'f <: ('A1) ->{'eff} 'app1
+//│       'f <: ('A1) ->{'eff} 'A
 //│       'xs & Cons <: Cons[out 'A1]
 //│   'xs >:< Nil => Nil <: 'res
-//│ Signature of map: ['xs, 'f, 'xs1, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'app, 'r, 'Tl1, 'f1, 'app1, 'A1, 'xs2, 'eff3, 'eff4, 'eff5, 'A2, 'Tl2, 'res1, 'app2, 'r1, 'Tl3, 'f2, 'app3, 'A3] -> ('xs, 'f) ->{'eff2} 'res
+//│ Signature of map: ['xs, 'f, 'xs1, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'r, 'Tl1, 'f1, 'A1, 'xs2, 'eff3, 'eff4, 'eff5, 'A2, 'Tl2, 'res1, 'r1, 'Tl3, 'f2, 'A3] -> ('xs, 'f) ->{'eff2} 'res
 //│ Where:
 //│   'xs <: ⊥ ∨ 'f <: ⊥ ∨
 //│       'xs <: 'xs1
@@ -107,22 +106,18 @@ fun map(xs, f) = maprec(xs, f, maprec)
 //│   'xs1 >:< Cons =>
 //│       'eff | 'eff1 <: 'eff2
 //│       Cons['A, 'Tl] <: 'res
-//│       'app <: 'Tl
-//│       'r <: ('Tl1, 'f1, 'r) ->{'eff1} 'app
+//│       'r <: ('Tl1, 'f1, 'r) ->{'eff1} 'Tl
 //│       'xs1 & Cons <: Cons[?, out 'Tl1]
-//│       'app1 <: 'A
-//│       'f1 <: ('A1) ->{'eff} 'app1
+//│       'f1 <: ('A1) ->{'eff} 'A
 //│       'xs1 & Cons <: Cons[out 'A1]
 //│   'xs1 >:< Nil => Nil <: 'res
 //│   'xs2 <: Nil | Cons
 //│   'xs2 >:< Cons =>
 //│       'eff3 | 'eff4 <: 'eff5
 //│       Cons['A2, 'Tl2] <: 'res1
-//│       'app2 <: 'Tl2
-//│       'r1 <: ('Tl3, 'f2, 'r1) ->{'eff4} 'app2
+//│       'r1 <: ('Tl3, 'f2, 'r1) ->{'eff4} 'Tl2
 //│       'xs2 & Cons <: Cons[?, out 'Tl3]
-//│       'app3 <: 'A2
-//│       'f2 <: ('A3) ->{'eff3} 'app3
+//│       'f2 <: ('A3) ->{'eff3} 'A2
 //│       'xs2 & Cons <: Cons[out 'A3]
 //│   'xs2 >:< Nil => Nil <: 'res1
 
@@ -146,7 +141,7 @@ cons(1, 2) map(x => x)
 //│ ╟── because: cannot constrain  ('x) -> 'x  <:  'f
 //│ ╟── because: cannot constrain  ('x) -> 'x  <:  ⊥
 //│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  'r1
-//│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  ('Tl1, 'f2, 'r1) ->{'eff1} 'app
+//│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  ('Tl1, 'f2, 'r1) ->{'eff1} 'Tl2
 //│ ╟── because: cannot constrain  Array & {0: 'Tl1, 1: 'f2, 2: 'r1}  <:  Array & {0: 'xs1, 1: 'f1, 2: 'r}
 //│ ╟── because: cannot constrain  'Tl1  <:  ⊥
 //│ ╟── because: cannot constrain  2  <:  ⊥

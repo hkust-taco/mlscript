@@ -339,7 +339,7 @@ the raw signature. `underGuard` shows the corresponding result staying
 conditional when the call occurs inside another arm.
 [Generalization and calls](../hkmc2/shared/src/main/scala/hkmc2/typing/logicsub.scala) · [Scheme simplification](../hkmc2/shared/src/main/scala/hkmc2/typing/TypeSimplifier.scala) · [Signature examples](../hkmc2/shared/src/test/mlscript/logicsub/Simplify.mls)
 
-## Solving under an empty-domain guard
+## Solving under a shared guard
 
 At generalization and when displaying an inferred type, the simplifier takes
 a snapshot of the bounds. If `Y <: ⊥` guards both `false <: R` and
@@ -350,22 +350,34 @@ constraints on an instantiation's parameters. In `y => t1(false,y) as false`,
 instantiated scheme mention `X`. The current group-local projection retains
 those clauses in the displayed signature.
 
-Each round groups identical leading emptiness tests and checks the conjunction
-under their common assumption. Further tests shared by all members can extend
-the prefix. A branching fallthrough keeps its existing representation.
-Unconditional bounds from the snapshot and direct bounds in the conjunction
-can supply a witness of contradiction. For example, with `1 <: A` and
-`A <: Str` on the live path, a single guard `D <: ⊥` must hold. For multiple
-guards the disjunction of all their emptiness tests survives. Committing such
-a consequence can help another group on the next round. The pass stops at a
-fixed point or after 16 rounds. Every outstanding obligation survives the cap.
+Each round groups clauses with the same leading comparison in the current
+conjunction. For example, `(G ∨ P) ∧ (G ∨ Q)` requires both `P` and `Q` when
+`G` fails. Both endpoints of `G` must match. A single `G ∨ P` also goes
+through structural decomposition. For example, `maybeEmptyReg` simplifies
+its single guarded comparison of two `Reg` types to a guard on `E <: ⊥`.
+Further comparisons shared by all the consequences can extend the prefix.
+At a branch, each fallback conjunction groups its own clauses. The pass
+never distributes a prefix over its branches. A suffix already visited
+through another nested group in the same round can keep its original
+obligations. A nested quantifier has its own scope.
+
+Suppose `X <: ¬Int` guards both `1 <: A` and `A <: Str`. Those bounds together
+would require `1 <: Str`, so the group reduces to `X <: ¬Int`. If one bound
+has guard `X <: ¬Str` instead, the two bounds belong to different groups.
+Failure of `X <: ¬Int` witnesses an integer in `X`. Other members of `X` can
+have any type. When a whole prefix guards a contradiction, its disjunction
+survives. An unconditional bound from the enclosing snapshot can also
+establish a contradiction. A consequence from one round can therefore help
+another group on the next. The pass stops at a fixed point or after 16 rounds.
+Every outstanding obligation survives the cap.
 
 Local polarity elimination may project a variable whose uses are confined to
-one group's live path. Variables visible in the type, in a different group,
-or outside the binder retain their meaning. A remaining consequence can also
-become unconditional if the simplifier exhibits a solution for the bypassed
-path. In `map(x)(idIB)`, the input element variable `A` occurs in the live
-overload comparison and in `X <: Ls[A]`. When `X` is empty, that upper bound
+one group's live path. Variables visible in the type, in either endpoint of
+its guard, in a different group, or outside the binder retain their meaning.
+A remaining consequence can become unconditional if the simplifier exhibits
+a solution for the bypassed path. In `map(x)(idIB)`, the input element
+variable `A` occurs in the live overload comparison and in `X <: Ls[A]`.
+When `X` is empty, that upper bound
 allows any `A`. Choosing `A = ⊥` satisfies overload coverage and bypasses
 both result comparisons for every observable output type. This permits the
 three overload bounds to stand on their own. If a consequence constrains an

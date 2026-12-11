@@ -335,9 +335,7 @@ fun mixed: 1 | 2 | Bool
 fun guardedUnion(flag) =
   let v = if flag is true then mixed as (Int | Str | ()) else ()
   ()
-//│ Signature of guardedUnion: ['flag] -> ('flag) -> ()
-//│ Where:
-//│   'flag >:< true => Bool <: Int | Str | ()
+//│ Signature of guardedUnion: (¬true) -> ()
 
 guardedUnion(false)
 
@@ -346,9 +344,7 @@ guardedUnion(true)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	guardedUnion(true)
 //│ ║        	^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  true  <:  'flag
-//│ ╟── because: cannot constrain  true  <:  ¬true
-//│ ╙── because: cannot constrain  Bool  <:  Int | Str | ()
+//│ ╙── because: cannot constrain  true  <:  ¬true
 
 // Both ascriptions constrain the conditional result. The first covers the whole source.
 fun nothing: Nothing
@@ -357,9 +353,7 @@ fun guardedMeet(flag, source: Int | Str) =
   let a = v as (Int | Str)
   let b = v as (Int | Bool)
   ()
-//│ Signature of guardedMeet: ['flag] -> ('flag, Int | Str) -> ()
-//│ Where:
-//│   'flag >:< true => Str <: Int | Bool
+//│ Signature of guardedMeet: (¬true, Int | Str) -> ()
 
 guardedMeet(false, "s")
 
@@ -368,10 +362,8 @@ guardedMeet(true, "s")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	guardedMeet(true, "s")
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: true, 1: "s"}  <:  Array & {0: 'flag, 1: Int | Str}
-//│ ╟── because: cannot constrain  true  <:  'flag
-//│ ╟── because: cannot constrain  true  <:  ¬true
-//│ ╙── because: cannot constrain  Str  <:  Int | Bool
+//│ ╟── because: cannot constrain  Array & {0: true, 1: "s"}  <:  Array & {0: ¬true, 1: Int | Str}
+//│ ╙── because: cannot constrain  true  <:  ¬true
 
 // Distinct singleton tags are disjoint. Excluding 1 from Int changes the type.
 :ns
@@ -408,7 +400,7 @@ fun maybeEmptyReg(flag) =
 maybeEmptyReg(false)
 //│ Signature of maybeEmptyReg: ['flag, 'E] -> ('flag) -> Reg[?, 'E]
 //│ Where:
-//│   'flag >:< true => Reg[?, 'E] <: Reg[?, ⊥]
+//│   'flag >:< true => 'E <: ⊥
 //│ Type: Reg[?, 'E]
 
 maybeEmptyReg(true)
@@ -437,7 +429,7 @@ fun maybeFullReg(flag) =
 maybeFullReg(false)
 //│ Signature of maybeFullReg: ['flag, 'E] -> ('flag) -> Reg[?, 'E]
 //│ Where:
-//│   'flag >:< true => Reg[?, 'E] <: Reg[?, ⊤]
+//│   'flag >:< true => ⊤ <: 'E
 //│ Type: Reg[?, 'E]
 
 maybeFullReg(true)

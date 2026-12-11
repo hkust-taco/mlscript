@@ -92,12 +92,9 @@ fun foorec(x, y, r) = if
 //│       'eff <: 'eff1
 //│       'app <: 'res
 //│   'x >:< Str =>
-//│       'y <: Int ∨
-//│           Bool <: 'res
-//│           'y <: Bool | Int
-//│       'y >:< Int =>
-//│           Bool <: 'res
-//│           'y & Int <: Bool
+//│       'y <: ⊥ ∨ Bool <: 'res
+//│       'y <: Int ∨ 'y <: Bool | Int
+//│       'y >:< Int => 'y & Int <: Bool
 
 fun foo(x, y) = foorec(x, y, foorec)
 //│ Signature of foo: ['x, 'y, 'x1, 'y1, 'r, 'app, 'eff, 'eff1, 'res, 'x2, 'y2, 'r1, 'app1, 'eff2, 'eff3, 'res1] -> ('x, 'y) ->{'eff1} 'res
@@ -117,12 +114,9 @@ fun foo(x, y) = foorec(x, y, foorec)
 //│       'eff <: 'eff1
 //│       'app <: 'res
 //│   'x1 >:< Str =>
-//│       'y1 <: Int ∨
-//│           Bool <: 'res
-//│           'y1 <: Bool | Int
-//│       'y1 >:< Int =>
-//│           Bool <: 'res
-//│           'y1 & Int <: Bool
+//│       'y1 <: ⊥ ∨ Bool <: 'res
+//│       'y1 <: Int ∨ 'y1 <: Bool | Int
+//│       'y1 >:< Int => 'y1 & Int <: Bool
 //│   'x2 <: Int | Str ∨ 'y2 <: Str
 //│   'y2 >:< Str =>
 //│       'x2 <: Int | Str ∨ 'r1 <: ('y2 & Str, 'x2 & ¬Int & ¬Str, 'r1) ->{'eff2} 'app1
@@ -134,12 +128,9 @@ fun foo(x, y) = foorec(x, y, foorec)
 //│       'eff2 <: 'eff3
 //│       'app1 <: 'res1
 //│   'x2 >:< Str =>
-//│       'y2 <: Int ∨
-//│           Bool <: 'res1
-//│           'y2 <: Bool | Int
-//│       'y2 >:< Int =>
-//│           Bool <: 'res1
-//│           'y2 & Int <: Bool
+//│       'y2 <: ⊥ ∨ Bool <: 'res1
+//│       'y2 <: Int ∨ 'y2 <: Bool | Int
+//│       'y2 >:< Int => 'y2 & Int <: Bool
 
 foo(true, "")
 //│ Type: Bool
@@ -320,7 +311,7 @@ f
 //│       'x <: Bool | Int | Str
 //│   'x >:< Str => 'y <: Str ∨
 //│       Int <: 'res
-//│       Array & {0: 'y & ¬Str, 1: 1} <: Array & {0: Int, 1: Int}
+//│       'y <: Int | Str
 //│   'y >:< Str => 'x <: Int ∨ 1 <: 'res
 //│   'x >:< Int => 'y <: 'res
 //│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
@@ -330,7 +321,7 @@ f
 //│       'x <: Bool | Int | Str
 //│   'x >:< Str => 'y <: Str ∨
 //│       Int <: 'res
-//│       Array & {0: 'y & ¬Str, 1: 1} <: Array & {0: Int, 1: Int}
+//│       'y <: Int | Str
 //│   'y >:< Str => 'x <: Int ∨ 1 <: 'res
 //│   'x >:< Int => 'y <: 'res
 

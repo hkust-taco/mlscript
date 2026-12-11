@@ -220,15 +220,14 @@ fun throughSame(x, y) = if
   else same(x, y)
 //│ Signature of throughSame: ['x, 'y, 'res, 'res1, 'x1, 'y1] -> ('x, 'y) -> 'res1
 //│ Where:
-//│   'x <: Int | Str ∨
-//│       'x <: Int | Str ∨ 'y <: ⊥ ∨ 'res <: 'res1
-//│       Array & {0: 'x & ¬Int & ¬Str, 1: 'y} <: Array & {0: 'x1, 1: 'y1}
+//│   'x <: Int | Str ∨ 'x <: Int | Str ∨ 'y <: ⊥ ∨
+//│       'res <: 'res1
+//│       'x <: 'x1 | Int | Str
+//│       'y <: 'y1
 //│   'x >:< Str => 'y <: Int ∨
 //│       'res <: 'res1
-//│       Array & {0: 'x & Str, 1: 'y & ¬Int} <: Array & {0: 'x1, 1: 'y1}
-//│   'x >:< Int => 'y <: Str ∨
-//│       'res <: 'res1
-//│       Array & {0: 'x & Int, 1: 'y & ¬Str} <: Array & {0: 'x1, 1: 'y1}
+//│       'x & Str <: 'x1
+//│       'y <: 'y1 | Int
 //│   'x1 <: Int | Str
 //│   'x1 >:< Str =>
 //│       'y1 <: Str
@@ -236,6 +235,10 @@ fun throughSame(x, y) = if
 //│   'x1 >:< Int =>
 //│       'y1 <: Int
 //│       'y1 >:< Int => 1 <: 'res
+//│   'x >:< Int => 'y <: Str ∨
+//│       'res <: 'res1
+//│       'x & Int <: 'x1
+//│       'y <: 'y1 | Str
 //│   'x >:< Str ∧ 'y >:< Int => 4 <: 'res1
 //│   'x >:< Int ∧ 'y >:< Str => 3 <: 'res1
 
@@ -253,13 +256,6 @@ throughSame as ((Int | Str, Int | Str) -> Int)
 //│ ╟── because: cannot constrain  Str  <:  Int
 //│ ╟── because: cannot constrain  'x  <:  ¬Str
 //│ ╟── because: cannot constrain  Str  <:  ¬Str
-//│ ╟── because: cannot constrain  Array & {0: 'x & Str, 1: 'y & ¬Int}  <:  Array & {0: 'x1, 1: 'y1}
-//│ ╟── because: cannot constrain  Str & 'x  <:  ⊥
-//│ ╟── because: cannot constrain  'x  <:  ¬Str
-//│ ╟── because: cannot constrain  Str  <:  ¬Str
-//│ ╟── because: cannot constrain  'y  <:  Int
-//│ ╟── because: cannot constrain  'y  <:  Int
-//│ ╟── because: cannot constrain  Str  <:  Int
 //│ ╟── because: cannot constrain  Str & 'x  <:  'x1
 //│ ╟── because: cannot constrain  'x  <:  ¬Str | 'x1
 //│ ╟── because: cannot constrain  Str  <:  ¬Str | 'x1
@@ -278,13 +274,6 @@ throughSame as ((Int | Str, Int | Str) -> Int)
 //│ ╟── because: cannot constrain  Str  <:  Int
 //│ ╟── because: cannot constrain  'x  <:  ¬Str
 //│ ╟── because: cannot constrain  Str  <:  ¬Str
-//│ ╟── because: cannot constrain  Array & {0: 'x & Str, 1: 'y & ¬Int}  <:  Array & {0: 'x1, 1: 'y1}
-//│ ╟── because: cannot constrain  Str & 'x  <:  ⊥
-//│ ╟── because: cannot constrain  'x  <:  ¬Str
-//│ ╟── because: cannot constrain  Str  <:  ¬Str
-//│ ╟── because: cannot constrain  'y  <:  Int
-//│ ╟── because: cannot constrain  'y  <:  Int
-//│ ╟── because: cannot constrain  Str  <:  Int
 //│ ╟── because: cannot constrain  'y  <:  'y1 | Int
 //│ ╟── because: cannot constrain  'y  <:  Int | 'y1
 //│ ╟── because: cannot constrain  Str  <:  Int | 'y1
@@ -423,14 +412,9 @@ fun throughSame(x, y) = if
 //│       'y <: Int | Str
 //│       'y >:< Str =>
 //│           'res <: 'res1
-//│           Array & {0: 'x & Str, 1: 'y & Str} <: Array & {0: 'x1, 1: 'y1}
+//│           'x & Str <: 'x1
+//│           'y & Str <: 'y1
 //│       'y >:< Int => 4 <: 'res1
-//│   'x >:< Int =>
-//│       'y <: Str | Int
-//│       'y >:< Int =>
-//│           'res2 <: 'res1
-//│           Array & {0: 'x & Int, 1: 'y & Int} <: Array & {0: 'x2, 1: 'y2}
-//│       'y >:< Str => 3 <: 'res1
 //│   'x1 <: Int | Str
 //│   'x1 >:< Str =>
 //│       'y1 <: Str
@@ -438,6 +422,13 @@ fun throughSame(x, y) = if
 //│   'x1 >:< Int =>
 //│       'y1 <: Int
 //│       'y1 >:< Int => 1 <: 'res
+//│   'x >:< Int =>
+//│       'y <: Str | Int
+//│       'y >:< Int =>
+//│           'res2 <: 'res1
+//│           'x & Int <: 'x2
+//│           'y & Int <: 'y2
+//│       'y >:< Str => 3 <: 'res1
 //│   'x2 <: Int | Str
 //│   'x2 >:< Str =>
 //│       'y2 <: Str
@@ -472,14 +463,9 @@ throughSame("a", 20)
 //│       'y1 <: Int | Str
 //│       'y1 >:< Str =>
 //│           'res1 <: 'res
-//│           Array & {0: 'x1 & Str, 1: 'y1 & Str} <: Array & {0: 'x2, 1: 'y2}
+//│           'x1 & Str <: 'x2
+//│           'y1 & Str <: 'y2
 //│       'y1 >:< Int => 4 <: 'res
-//│   'x1 >:< Int =>
-//│       'y1 <: Str | Int
-//│       'y1 >:< Int =>
-//│           'res2 <: 'res
-//│           Array & {0: 'x1 & Int, 1: 'y1 & Int} <: Array & {0: 'x3, 1: 'y3}
-//│       'y1 >:< Str => 3 <: 'res
 //│   'x2 <: Int | Str
 //│   'x2 >:< Str =>
 //│       'y2 <: Str
@@ -487,6 +473,13 @@ throughSame("a", 20)
 //│   'x2 >:< Int =>
 //│       'y2 <: Int
 //│       'y2 >:< Int => 1 <: 'res1
+//│   'x1 >:< Int =>
+//│       'y1 <: Str | Int
+//│       'y1 >:< Int =>
+//│           'res2 <: 'res
+//│           'x1 & Int <: 'x3
+//│           'y1 & Int <: 'y3
+//│       'y1 >:< Str => 3 <: 'res
 //│   'x3 <: Int | Str
 //│   'x3 >:< Str =>
 //│       'y3 <: Str
@@ -501,7 +494,8 @@ throughSame("a", 20)
 //│   'x <: Int | Str
 //│   'x >:< Str =>
 //│       'res1 <: 'res
-//│       Array & {0: 'x & Str, 1: 'x & Str} <: Array & {0: 'x1, 1: 'y}
+//│       'x & Str <: 'x1
+//│       'x & Str <: 'y
 //│       'x >:< Int => 4 <: 'res
 //│   'x1 <: Int | Str
 //│   'x1 >:< Str =>
@@ -512,7 +506,8 @@ throughSame("a", 20)
 //│       'y >:< Int => 1 <: 'res1
 //│   'x >:< Int =>
 //│       'res2 <: 'res
-//│       Array & {0: 'x & Int, 1: 'x & Int} <: Array & {0: 'x2, 1: 'y1}
+//│       'x & Int <: 'x2
+//│       'x & Int <: 'y1
 //│       'x >:< Str => 3 <: 'res
 //│   'x2 <: Int | Str
 //│   'x2 >:< Str =>

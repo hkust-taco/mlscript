@@ -124,14 +124,14 @@ fun _in(x) = if x is
   Nil then nil()
   Cons then cons(car(x), cdr(x))
 fun _out(x) = x.Ls#prim(() => new Nil(), (x, y) => new Cons(x, y))
-//│ Signature of _in: ['x, 'app, 'app1, 'A, 'res, 'p, 'q, 'B, 'A1, 'A2] -> ('x) -> 'res
+//│ Signature of _in: ['x, 'A, 'res, 'p, 'q, 'B, 'A1, 'A2] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Nil | Cons
 //│   'x >:< Cons =>
-//│       'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Ls['A] <: 'res
-//│       Array & {0: 'app, 1: 'app1} <: Array & {0: 'p, 1: 'q}
-//│       'B <: 'app1
-//│       'A1 <: 'app
+//│       'A1 <: ⊥ ∨ 'B <: ⊥ ∨
+//│           Ls['A] <: 'res
+//│           'A1 <: 'p
+//│           'B <: 'q
 //│       'x & Cons <: Cons[?, out 'B]
 //│       'x & Cons <: Cons[out 'A1]
 //│   'p <: ⊥ ∨ 'q <: ⊥ ∨
@@ -170,22 +170,25 @@ xs map(negate)
 fun map(xs, f) = if xs is
     Cons then cons(f(car(xs)), map(_out(cdr(xs)), f))
     Nil then nil()
-//│ Signature of map: ['xs, 'eff, 'A, 'res, 'eff1, 'eff2, 'app, 'app1, 'A1, 'p, 'q, 'f, 'app2, 'app3, 'R, 'A2, 'A3, 'B, 'B1, 'app4, 'A4] -> ('xs, 'f) ->{'eff} 'res
+//│ Signature of map: ['xs, 'eff, 'A, 'res, 'eff1, 'eff2, 'app, 'app1, 'A1, 'p, 'q, 'f, 'app2, 'R, 'A2, 'A3, 'B, 'B1, 'A4] -> ('xs, 'f) ->{'eff} 'res
 //│ Where:
 //│   'xs <: Cons | Nil
 //│   'xs >:< Nil => Ls['A] <: 'res
 //│   'xs >:< Cons =>
 //│       'eff1 | 'eff2 <: 'eff
-//│       'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Ls['A1] <: 'res
-//│       Array & {0: 'app, 1: 'app1} <: Array & {0: 'p, 1: 'q}
-//│       ('xs, 'f) ->{'eff} 'res <: ('app2, 'f) ->{'eff2} 'app1
-//│       'app3 <: ⊥ ∨ 'R <: 'app2
-//│       'app3 <: Ls[out 'A2]
-//│       'B1 <: 'app3
+//│       'app <: ⊥ ∨ 'app1 <: ⊥ ∨
+//│           Ls['A1] <: 'res
+//│           'app <: 'p
+//│           'app1 <: 'q
+//│       'f <: ⊥ ∨ 'app2 <: 'xs
+//│       'app2 <: ⊥ ∨ 'f <: ⊥ ∨
+//│           'res <: 'app1
+//│           'eff <: 'eff2
+//│       'B1 <: ⊥ ∨ 'R <: 'app2
+//│       'B1 <: Ls[out 'A2]
 //│       'xs & Cons <: Cons[?, out 'B1]
 //│       'A2 <: 'A3
-//│       'f <: ('app4) ->{'eff1} 'app
-//│       'A4 <: 'app4
+//│       'f <: ('A4) ->{'eff1} 'app
 //│       'xs & Cons <: Cons[out 'A4]
 //│   'p <: ⊥ ∨ 'q <: ⊥ ∨
 //│       'p <: 'A1
