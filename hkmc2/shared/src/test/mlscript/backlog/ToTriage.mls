@@ -373,6 +373,9 @@ fun ctor(x) = x
 :fixme
 :e
 x => if x is @compile ctor(3) then 1
-//│ /!!!\ Uncaught error: java.lang.Exception: Internal Error: Expected target symbol to be a Class-like Symbol, got TermSymbol
+//│ ╔══[COMPILATION ERROR] Cannot use this reference as a pattern.
+//│ ║  l.+1: 	x => if x is @compile ctor(3) then 1
+//│ ╙──      	                      ^^^^
+//│ = fun
 
 // ——— ——— ———
