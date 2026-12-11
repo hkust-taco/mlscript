@@ -340,9 +340,11 @@ object ScopeData:
           val initial = ancestor.get.children
             .filter:
               case ScopeNode(obj = f: ScopedObject.Func) if f.isMethod.isDefined => false
-              case _ => true
+              // A function lifted out of an object's method can name the enclosing singleton.
+              case ScopeNode(obj = c: ScopedObject.Class) if c.isObj => true
+              case n => n.obj isnt obj
             .collect:
-              case c @ ScopeNode(obj = t: ScopedObject.Referencable[?]) if !c.isLifted && !inModOrTopLevel && !(t is obj) => t
+              case c @ ScopeNode(obj = t: ScopedObject.Referencable[?]) if !c.isLifted && !inModOrTopLevel => t
           initial ::: ancestor.get.reqCaptureObjsImpl
       
       lazy val reqCaptureObjs: List[ScopedObject.Referencable[?]] = obj match
