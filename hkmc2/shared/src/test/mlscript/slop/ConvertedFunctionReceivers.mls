@@ -1,0 +1,161 @@
+:.
+
+// Function-to-class conversion follows the JavaScript receiver convention. These tests run
+// each scenario with and without `:ftc` and expect the same result from both.
+
+class Tagged(val tag: Str) {
+  fun show(suffix: Str): Str = tag + suffix
+  fun plain(suffix) = tag + suffix
+}
+class Slot(val tag: Str, val f: Str -> Str)
+class Lens(val tag: Str, val inner: Tagged) {
+  fun get = inner.show
+}
+fun suffixed(prefix: Str) = (suffix: Str) => prefix + suffix
+
+let tagged = new Tagged('tagged)
+//│ tagged = Tagged("tagged")
+
+:ftc
+class ConvertedLens(val tag: Str, val inner: Tagged) {
+  fun get = inner.show
+}
+fun convertedSuffixed(prefix: Str) = (suffix: Str) => prefix + suffix
+fun convertedJoin(x: Str, y: Str) = x + y
+
+
+// A method taken as a value has no receiver when it is called on its own.
+
+:re
+fun detached(t: Tagged): Str =
+  let method = t.show
+  method("!")
+detached(tagged)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'tag')
+
+:ftc
+:re
+fun convertedDetached(t: Tagged): Str =
+  let method = t.show
+  method("!")
+convertedDetached(tagged)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'tag')
+
+// FIXME: without `:ftc`, the block simplifier merges a method alias into a call that directly
+// follows it and whose result is returned unchanged, which turns the call into a method call
+// on the alias's qualifier. A result type annotation on the enclosing function prevents it.
+:breakme
+:re
+fun collapsed(t: Tagged) =
+  let method = t.plain
+  method("!")
+collapsed(tagged)
+//│ = "tagged!"
+
+:ftc
+:re
+fun convertedCollapsed(t: Tagged) =
+  let method = t.plain
+  method("!")
+convertedCollapsed(tagged)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'tag')
+
+
+// A function held in a field is called with the object that holds it.
+
+:expect ["slot!", "ab"]
+[new Slot('slot, tagged.show).f("!"), new Slot('slot, suffixed('a)).f('b)]
+//│ = ["slot!", "ab"]
+
+:ftc
+:expect ["slot!", "ab"]
+[new Slot('slot, tagged.show).f("!"), new Slot('slot, convertedSuffixed('a)).f('b)]
+//│ = ["slot!", "ab"]
+
+// A function returned by a getter is called with the getter's receiver.
+
+:expect "lens!"
+new Lens('lens, tagged).get("!")
+//│ = "lens!"
+
+:ftc
+:expect "lens!"
+new ConvertedLens('lens, tagged).get("!")
+//│ = "lens!"
+
+// The receiver of a call through a field is evaluated once.
+
+:ftc
+:expect "slot!"
+fun makeSlot() =
+  print('made)
+  new Slot('slot, tagged.show)
+makeSlot().f("!")
+//│ > made
+//│ = "slot!"
+
+// A field named `call` holds an ordinary function.
+
+:ftc
+:expect "ab"
+class Caller(val call: Str -> Str)
+new Caller(convertedSuffixed('a)).call('b)
+//│ = "ab"
+
+
+// Unconverted code calls a converted function like any other function.
+
+:ftc
+:expect [["a1", "a2"], true]
+[["1", "2"].map(convertedSuffixed('a)), convertedSuffixed('a) is Function]
+//│ = [["a1", "a2"], true]
+
+// A bound converted function keeps its receiver and leading arguments, including when the
+// bound function is itself called by converted code.
+
+:ftc
+:expect ["ab", "ab", "ab", ["a1", "a2"]]
+fun bindArguments(f: Function[[Str, Str], Str]) =
+  [f.bind(null, 'a)('b), f.bind(null)('a, 'b), f.bind(null, 'a, 'b)(), ["1", "2"].map(f.bind(null, 'a))]
+bindArguments(convertedJoin)
+//│ = ["ab", "ab", "ab", ["a1", "a2"]]
+
+:ftc
+:expect [["a!", "a?"], ["other!", "other?"]]
+fun bindReceiver(f: Function[[Str], Str], t: Tagged) = [f.bind(t)("!"), f.bind(t, "?")()]
+[bindReceiver(convertedSuffixed('a), tagged), bindReceiver(tagged.show, new Tagged('other))]
+//│ = [["a!", "a?"], ["other!", "other?"]]
+
+:expect [["a!", "a?"], ["other!", "other?"]]
+fun unconvertedBindReceiver(f: Function[[Str], Str], t: Tagged) = [f.bind(t)("!"), f.bind(t, "?")()]
+[unconvertedBindReceiver(suffixed('a), tagged), unconvertedBindReceiver(tagged.show, new Tagged('other))]
+//│ = [["a!", "a?"], ["other!", "other?"]]
+
+
+// FIXME: the lifter stores a captured variable that is reassigned in a capture object and calls
+// the function it holds as a method of that object, so the capture object becomes the receiver.
+
+:lift
+:breakme
+:re
+fun captured(t: Tagged) =
+  let method = t.show
+  fun call(suffix: Str): Str = method(suffix)
+  fun reset() = set method = t.show
+  reset()
+  call
+captured(tagged)("!")
+//│ = "undefined!"
+
+:ftc
+:lift
+:breakme
+:re
+fun convertedCaptured(t: Tagged) =
+  let method = t.show
+  fun call(suffix: Str): Str = method(suffix)
+  fun reset() = set method = t.show
+  reset()
+  call
+convertedCaptured(tagged)("!")
+//│ = "undefined!"
