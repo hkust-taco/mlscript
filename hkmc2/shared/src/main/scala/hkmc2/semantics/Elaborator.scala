@@ -1750,34 +1750,38 @@ extends Importer:
         error
       else op.withLocOf(tree)
     
-    /** Elaborate the parameters of a function type. Unlike other tuples, these may be marked optional,
-      * as in `(Int, Int?) -> Int`, in which case the parameter type also includes `null`,
-      * or droppable, as in `(Int, drop Int) -> Int`. */
+    def typeField(field: Tree): Elem = field match
+      case opt @ Optional(t) =>
+        Fld(FldFlags.empty.copy(opt = true), optionalType(term(t, Tpe), opt.toLoc), N)
+      case field => fld(field, Tpe)
+
+    def checkTypeFields(fields: Ls[Tree], elems: Ls[Elem], parameters: Bool): Unit =
+      fields.lazyZip(elems).foldLeft(ParameterOrder.empty):
+        case (order, (field, Fld(flags, _, _))) =>
+          order.checkFixed(flags.opt, field.toLoc, tuple = !parameters)
+          order.next(flags.opt, false)
+        case (order, (field, _: Spd)) =>
+          if parameters then order.checkVariadic(field.toLoc)
+          order.next(false, true)
+
+    /** Names and `drop` in an arrow signature describe its parameters. */
     def funTyParams(lhs: Tree): Term = lhs match
       case tree @ Tup(fields) =>
         val namedElems = fields.map:
           case PrefixApp(Keywrd(Keyword.`drop`), field) => fld(field, Tpe) match
             case f: Fld => f.copy(flags = f.flags.copy(droppable = true))
             case spd: Spd => spd.copy(droppable = true)
-          case opt @ Optional(t) =>
-            Fld(FldFlags.empty.copy(opt = true), optionalType(term(t, Tpe), opt.toLoc), N)
           // * Mirrors the elaboration of named fields in `fld`.
           case field @ InfixApp(Optional(id: Ident), Keywrd(Keyword.`:`), rhs) =>
             Fld(FldFlags.empty.copy(opt = true), Term.Lit(StrLit(id.name).withLocOf(id)), S(optionalType(arg(rhs, Tpe), field.toLoc)))
-          case field => fld(field, Tpe)
+          case field => typeField(field)
         // Parameter names label positions; they are not singleton string types.
         // Normalize named fields here so resolution, erasure, and other consumers
         // all read the parameter type from the same tuple element.
         val elems = namedElems.map:
           case f @ Fld(_, _, S(tpe)) => f.copy(term = tpe, asc = N)
           case elem => elem
-        fields.lazyZip(elems).foldLeft(ParameterOrder.empty):
-          case (order, (field, Fld(flags, _, _))) =>
-            order.checkFixed(flags.opt, field.toLoc)
-            order.next(flags.opt, false)
-          case (order, (field, _: Spd)) =>
-            order.checkVariadic(field.toLoc)
-            order.next(false, true)
+        checkTypeFields(fields, elems, parameters = true)
         withTypeBinders(Term.Tup(elems)(tree))
       case _ => subterm(lhs, Tpe)
     
@@ -2267,6 +2271,10 @@ extends Importer:
       tupleLiteral(new Term.CtxTup((f :: fs).map(fld(_, interp.elements)))(tree), interp)
     case Modified(kw @ Keywrd(Keyword.`mut`), tree @ Tup(fields)) =>
       Term.Mut(tupleLiteral(new Term.Tup(fields.map(fld(_, interp.elements)))(tree), interp)).mkLocWith(kw)
+    case tree @ Tup(fields) if interp.elements == Tpe && newResolution =>
+      val elems = fields.map(typeField)
+      checkTypeFields(fields, elems, parameters = false)
+      tupleLiteral(new Term.Tup(elems)(tree), interp)
     case tree @ Tup(fields) =>
       tupleLiteral(new Term.Tup(fields.map(fld(_, interp.elements)))(tree), interp)
       
@@ -2478,7 +2486,7 @@ extends Importer:
       raise(ErrorReport(msg"Illegal position for '${kw.name}' spread operator." -> kw.toLoc :: Nil))
       error
     case Optional(body) =>
-      raise(ErrorReport(msg"Illegal position for an optional marker '?': only parameters and function type parameters can be optional." -> tree.toLoc :: Nil))
+      raise(ErrorReport(msg"Illegal position for an optional marker '?': expected an optional parameter or tuple type element." -> tree.toLoc :: Nil))
       error
     case und: Under =>
       summon[UnderCtx].unders match
@@ -3852,8 +3860,7 @@ extends Importer:
       ps.copy(params = ps.params ::: v.trailing, variadic = N)(ps.toLoc)
     case N => ps
   
-  /** The type of an optional parameter or optional function type parameter annotated with `tpe`,
-    * where `loc` is the location of the optional parameter, which explains the `null` part. */
+  /** The type of a supplied optional slot includes explicit `null`. Its location identifies the optional marker. */
   def optionalType(tpe: Term, loc: Opt[Loc]): Term =
     Term.CompType(tpe, Term.Lit(Tree.UnitLit(true).withLoc(loc)), true)
   
@@ -4064,8 +4071,8 @@ extends Importer:
                 raise(ErrorReport(msg"Contextual parameters cannot be optional." -> hd.toLoc :: Nil))
               else if spd.isDefined then
                 raise(ErrorReport(msg"Variadic parameters cannot be optional." -> hd.toLoc :: Nil))
-              else order.checkFixed(true, hd.toLoc)
-            else if spd.isEmpty then order.checkFixed(false, hd.toLoc)
+              else order.checkFixed(true, hd.toLoc, tuple = false)
+            else if spd.isEmpty then order.checkFixed(false, hd.toLoc, tuple = false)
             spd.foreach(_ => order.checkVariadic(hd.toLoc))
             val nextOrder = order.next(p.flags.opt, spd.nonEmpty)
             val bindings = (p.sym.name -> p.sym) :: aliases.map(_ -> p.sym)
