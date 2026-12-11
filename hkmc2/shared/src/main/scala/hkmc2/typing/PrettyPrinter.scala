@@ -6,15 +6,24 @@ import hkmc2.utils.*, shorthands.*
 
 class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx):
   def print(ty: InfType)(using Raise): Unit =
-    val (body, bounds) = TypeSimplifier.forDisplay(TypeSimplifier.snapshot(ty))
-    render("Type", body, bounds, implications = true)
+    val (body, bounds) = TypeSimplifier.forDisplay(TypeSimplifier.snapshot(ty), projectBounds = true)
+    render("Type", body, bounds, implications = true, showUnit = false)(using printScope.nest)
 
   def printRaw(ty: InfType)(using Raise): Unit =
     val view = TypeSimplifier.snapshot(ty)
-    render("Raw type", view.body, DisplayBounds(view.bounds.map(_.c), Map.empty), implications = false)
+    render("Raw type", view.body, view.literalBounds, implications = false, showUnit = false)(using printScope.nest)
 
-  private def render(label: String, body: InfType, bounds: DisplayBounds, implications: Bool)(using Raise): Unit =
-    given names: Scope = printScope.nest
+  /** Show how simplification changes the block result. Shared names identify
+    * surviving variables, and each stage shows its own subtype obligations. */
+  def printStages(ty: InfType)(using Raise): Unit =
+    given Scope = printScope.nest
+    val raw = TypeSimplifier.snapshot(ty)
+    render("Raw type", raw.body, raw.literalBounds, implications = false, showUnit = true)
+    val (body, bounds) = TypeSimplifier.forDisplay(raw, projectBounds = false)
+    render("Simplified type", body, bounds, implications = false, showUnit = true)
+
+  private def render(label: String, body: InfType, bounds: DisplayBounds, implications: Bool, showUnit: Bool)
+      (using names: Scope)(using Raise): Unit =
     object Names extends BoundTraverser:
       override def visitVariable(v: InfVar): Unit =
         // The body and its Where clause must use the same names across binders.
@@ -26,7 +35,7 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
     Names.visitType(body)
     bounds.clauses.foreach(Names.visitBound)
     body.show match
-      case "()" =>
+      case "()" if !showUnit =>
       case tyStr => output(s"$label: $tyStr")
     if bounds.clauses.nonEmpty then
       output("Where:")

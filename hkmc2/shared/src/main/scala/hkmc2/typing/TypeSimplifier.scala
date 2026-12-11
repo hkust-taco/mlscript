@@ -13,7 +13,8 @@ private[logicsub] object TypeSimplifier:
   /** The owner identifies bounds that instantiation copies with a quantified
     * variable. Other obligations must be replayed in the caller's context. */
   final case class Bound(c: SubOr, owner: Opt[InfVar])
-  final case class Result(body: InfType, bounds: Ls[Bound])
+  final case class Result(body: InfType, bounds: Ls[Bound]):
+    def literalBounds: DisplayBounds = DisplayBounds(bounds.map(_.c), Map.empty)
 
   // False inside a disjunction. The solver diagnoses an unconditional failure.
   private val impossible = SubOr(Top, Bot)
@@ -273,9 +274,10 @@ private[logicsub] object TypeSimplifier:
     Collect.visitType(t)
     Result(t, bounds.iterator.map(Bound(_, None)).toList)
 
-  /** Simplifies the outermost inferred type for display and retains any
-    * variables that a nested quantifier can observe. */
-  def forDisplay(raw: Result)(using InfCtx): (InfType, DisplayBounds) =
+  /** Simplifies the outermost inferred type and retains variables observable
+    * by nested quantifiers. Projecting the result factors its bounds and can
+    * remove quantifiers whose only uses the printer can inline. */
+  def forDisplay(raw: Result, projectBounds: Bool)(using InfCtx): (InfType, DisplayBounds) =
     val (body, quantified, outerBinder) = raw.body match
       case p: PolyType => (p.body, Some(p.tvs.toSet), p.outer)
       case t => (t, None, None)
@@ -301,8 +303,10 @@ private[logicsub] object TypeSimplifier:
     val (inner, outer) = raw.bounds.partition(b => innerBounds(b.c))
     val scoped = simplify(view.copy(bounds = outer), eligible)
     val result = scoped.copy(bounds = scoped.bounds ::: inner)
-    val visible = variables(visitBody(result.body, true, _))
-    val bounds = DisplayBounds.project(result.bounds.iterator.map(_.c), eligible -- visible -- outerBinder)
+    val bounds = if projectBounds then
+      val visible = variables(visitBody(result.body, true, _))
+      DisplayBounds.project(result.bounds.iterator.map(_.c), eligible -- visible -- outerBinder)
+    else result.literalBounds
     val displayed = raw.body match
       case p: PolyType => bind(p, result, (live(result) ++ protectedVars) -- bounds.joins.keys)
       case _ => result.body

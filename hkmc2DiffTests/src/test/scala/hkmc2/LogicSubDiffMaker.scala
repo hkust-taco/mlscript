@@ -9,6 +9,8 @@ import utils.Scope
 
 abstract class LogicSubDiffMaker extends WasmDiffMaker:
 
+  val showSimplificationStages = NullaryCommand("ns")
+
   lazy val infctx =
     given Elaborator.Ctx = curCtx
     given Config = mkConfig
@@ -26,6 +28,8 @@ abstract class LogicSubDiffMaker extends WasmDiffMaker:
         given logicsub.InfCtx = infctx
         val ty = logicsub.Typer().typePurely(trm)
         val printer = logicsub.PrettyPrinter(output(_))
-        if debug.isSet then printer.printRaw(ty)
-        printer.print(ty)
+        if showSimplificationStages.isSet then printer.printStages(ty)
+        else
+          if debug.isSet then printer.printRaw(ty)
+          printer.print(ty)
 

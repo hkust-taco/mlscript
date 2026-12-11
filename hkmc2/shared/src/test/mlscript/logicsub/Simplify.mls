@@ -46,8 +46,12 @@ fun chain(x) = identity(identity(identity(x)))
 chain
 //│ Type: ['x] -> ('x) -> 'x
 
+:ns
 chain(1)
-//│ Type: 1
+//│ Raw type: 'app
+//│ Where:
+//│   1 <: 'app
+//│ Simplified type: 1
 
 chain("s")
 //│ Type: "s"
@@ -132,3 +136,39 @@ remaining(1)
 fun exhausted: (~Str & ~Int & (Int | Str)) -> Int
 exhausted
 //│ Type: (⊥) -> Int
+
+// Both views keep the fallthrough variable and the individual guarded bounds.
+:ns
+fun pick(x, y) = if x is Int and y is Str then x else 2
+pick
+//│ Raw type: ['x, 'reach, 'res, 'y] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨ 2 <: 'res
+//│   'x <: ¬Int ∨ 'y <: Str ∨ ⊤ <: 'reach
+//│   'x <: ¬Int ∨ 'y <: ¬Str ∨ 'x & Int <: 'res
+//│ Simplified type: ['x, 'reach, 'res, 'y] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨ 2 <: 'res
+//│   'x <: ¬Int ∨ 'y <: Str ∨ ⊤ <: 'reach
+//│   'x <: ¬Int ∨ 'y <: ¬Str ∨ 'x & Int <: 'res
+
+// Keep the exclusion on the side where it occurs in the simplified bound.
+:ns
+x => if x is Int then 0 else x
+//│ Raw type: ('x) ->{'eff} 'res
+//│ Where:
+//│   'x <: Int ∨ ⊥ <: 'eff
+//│   'x <: Int ∨ 'x & ¬Int <: 'res
+//│   'x <: ¬Int ∨ ⊥ <: 'eff
+//│   'x <: ¬Int ∨ 0 <: 'res
+//│ Simplified type: ('x) -> 'res
+//│ Where:
+//│   'x <: Int ∨ 'x & ¬Int <: 'res
+//│   'x <: ¬Int ∨ 0 <: 'res
+
+:ns
+()
+//│ Raw type: ()
+//│ Simplified type: ()

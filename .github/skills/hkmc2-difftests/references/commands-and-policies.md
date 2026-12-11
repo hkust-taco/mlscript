@@ -33,6 +33,7 @@
 - `:dp`: Debug parsing.
 - `:de`: Debug elaboration.
 - `:dr`: Debug resolution.
+- `:ns` shows the logic-subtyping block result before and after simplification, with ordinary type notation and unfactored subtype constraints in both views.
 - `:dl`: Debug lowering.
 - `:dopt`: Debug optimizations.
 - `:sir`: Show intermediate representation (IR).
