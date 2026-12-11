@@ -255,19 +255,21 @@ fun foldLeft(xs, y, f) = if xs is
 //│   'xs >:< Nil => 'y <: 'res
 
 fun all3(xs) = foldLeft(xs, tru, both)
-//│ Signature of all3: ['xs, 'eff, 'eff1, 'eff2, 'app, 'res, 'y, 'f, 'B, 'app1, 'A] -> ('xs) ->{'eff2} 'res
+//│ Signature of all3: ['xs, 'xs1, 'eff, 'eff1, 'eff2, 'app, 'res, 'y, 'f, 'B, 'app1, 'A] -> ('xs) ->{'eff2} 'res
 //│ Where:
-//│   'xs <: Nil | Cons
-//│   'xs >:< Cons =>
+//│   'xs <: ⊥ ∨ ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: ⊥ ∨
+//│       'xs <: 'xs1
+//│       Tru <: 'y
+//│       ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: 'f
+//│   'xs1 <: Nil | Cons
+//│   'xs1 >:< Cons =>
 //│       'eff | 'eff1 <: 'eff2
 //│       'app <: 'res
-//│       ('xs, 'y, 'f) ->{'eff2} 'res <: ('B, 'app1, 'f) ->{'eff1} 'app
+//│       ('xs1, 'y, 'f) ->{'eff2} 'res <: ('B, 'app1, 'f) ->{'eff1} 'app
 //│       'f <: ('y, 'A) ->{'eff} 'app1
-//│       'xs & Cons <: Cons[out 'A]
-//│       'xs & Cons <: Cons[?, out 'B]
-//│   Tru <: 'y
-//│   ((Fls, Tru | Fls) -> Fls) & ((Tru, Fls) -> Fls) & ((Tru, Tru) -> Tru) <: 'f
-//│   'xs >:< Nil => 'y <: 'res
+//│       'xs1 & Cons <: Cons[out 'A]
+//│       'xs1 & Cons <: Cons[?, out 'B]
+//│   'xs1 >:< Nil => 'y <: 'res
 
 all3 as Nil -> Tru
 //│ Type: (Nil) -> Tru

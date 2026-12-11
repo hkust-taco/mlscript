@@ -100,43 +100,46 @@ fun foorec(x, y, r) = if
 //│           'y & Int <: Bool
 
 fun foo(x, y) = foorec(x, y, foorec)
-//│ Signature of foo: ['x, 'r, 'x1, 'y, 'r1, 'app, 'eff, 'eff1, 'res, 'app1, 'eff2, 'eff3, 'res1, 'y1] -> ('x, 'y1) ->{'eff3} 'res1
+//│ Signature of foo: ['x, 'y, 'x1, 'y1, 'r, 'app, 'eff, 'eff1, 'res, 'x2, 'y2, 'r1, 'app1, 'eff2, 'eff3, 'res1] -> ('x, 'y) ->{'eff1} 'res
 //│ Where:
-//│   ('x1, 'y, 'r1) ->{'eff1} 'res <: 'r
-//│   'x1 <: Int | Str ∨ 'y <: Str
-//│   'y >:< Str =>
-//│       'x1 <: Int | Str ∨ 'r1 <: ('y & Str, 'x1 & ¬Int & ¬Str, 'r1) ->{'eff} 'app
-//│       'x1 >:< Int => 'r1 <: ('y & Str, 'x1 & Int, 'r1) ->{'eff} 'app
+//│   'x <: ⊥ ∨ 'y <: ⊥ ∨
+//│       'x <: 'x1
+//│       'y <: 'y1
+//│       ('x2, 'y2, 'r1) ->{'eff3} 'res1 <: 'r
+//│   'x1 <: Int | Str ∨ 'y1 <: Str
+//│   'y1 >:< Str =>
+//│       'x1 <: Int | Str ∨ 'r <: ('y1 & Str, 'x1 & ¬Int & ¬Str, 'r) ->{'eff} 'app
+//│       'x1 >:< Int => 'r <: ('y1 & Str, 'x1 & Int, 'r) ->{'eff} 'app
 //│   'x1 >:< Int =>
-//│       'y <: Int | Str
-//│       'y >:< Int => Int <: 'res
-//│   'x1 <: Str ∨ 'y <: ¬Str ∨
+//│       'y1 <: Int | Str
+//│       'y1 >:< Int => Int <: 'res
+//│   'x1 <: Str ∨ 'y1 <: ¬Str ∨
 //│       'eff <: 'eff1
 //│       'app <: 'res
 //│   'x1 >:< Str =>
-//│       'y <: Int ∨
-//│           Bool <: 'res
-//│           'y <: Bool | Int
-//│       'y >:< Int =>
-//│           Bool <: 'res
-//│           'y & Int <: Bool
-//│   'x <: Str ∨ 'y1 <: ¬Str ∨
-//│       'eff2 <: 'eff3
-//│       'app1 <: 'res1
-//│   'x <: Int | Str ∨ 'y1 <: Str
-//│   'x >:< Int =>
-//│       'y1 <: Int | Str
-//│       'y1 >:< Int => Int <: 'res1
-//│   'x >:< Str =>
 //│       'y1 <: Int ∨
-//│           Bool <: 'res1
+//│           Bool <: 'res
 //│           'y1 <: Bool | Int
 //│       'y1 >:< Int =>
-//│           Bool <: 'res1
+//│           Bool <: 'res
 //│           'y1 & Int <: Bool
-//│   'y1 >:< Str =>
-//│       'x <: Int | Str ∨ 'r <: ('y1 & Str, 'x & ¬Int & ¬Str, 'r) ->{'eff2} 'app1
-//│       'x >:< Int => 'r <: ('y1 & Str, 'x & Int, 'r) ->{'eff2} 'app1
+//│   'x2 <: Int | Str ∨ 'y2 <: Str
+//│   'y2 >:< Str =>
+//│       'x2 <: Int | Str ∨ 'r1 <: ('y2 & Str, 'x2 & ¬Int & ¬Str, 'r1) ->{'eff2} 'app1
+//│       'x2 >:< Int => 'r1 <: ('y2 & Str, 'x2 & Int, 'r1) ->{'eff2} 'app1
+//│   'x2 >:< Int =>
+//│       'y2 <: Int | Str
+//│       'y2 >:< Int => Int <: 'res1
+//│   'x2 <: Str ∨ 'y2 <: ¬Str ∨
+//│       'eff2 <: 'eff3
+//│       'app1 <: 'res1
+//│   'x2 >:< Str =>
+//│       'y2 <: Int ∨
+//│           Bool <: 'res1
+//│           'y2 <: Bool | Int
+//│       'y2 >:< Int =>
+//│           Bool <: 'res1
+//│           'y2 & Int <: Bool
 
 foo(true, "")
 //│ Type: Bool
@@ -163,14 +166,20 @@ foo(1, "")
 //│ ║        	^^^^^^^^^^
 //│ ╟── because: cannot constrain  Array & {0: 1, 1: ""}  <:  Array & {0: 'x, 1: 'y}
 //│ ╟── because: cannot constrain  ""  <:  'y
+//│ ╟── because: cannot constrain  ""  <:  ⊥
+//│ ╟── because: cannot constrain  ('x1, 'y1, 'r) ->{'eff} 'res  <:  'r1
+//│ ╟── because: cannot constrain  ('x1, 'y1, 'r) ->{'eff} 'res  <:  ('y2 & Str, 'x2 & Int, 'r1) ->{'eff1} 'app
+//│ ╟── because: cannot constrain  Array & {0: 'y2 & Str, 1: 'x2 & Int, 2: 'r1}  <:  Array & {0: 'x1, 1: 'y1, 2: 'r}
+//│ ╟── because: cannot constrain  Str & 'y2  <:  ⊥
+//│ ╟── because: cannot constrain  'y2  <:  ¬Str
 //│ ╟── because: cannot constrain  ""  <:  ¬Str
-//│ ╟── because: cannot constrain  'x  <:  ¬Int
+//│ ╟── because: cannot constrain  Int & 'x2  <:  ⊥
+//│ ╟── because: cannot constrain  'x2  <:  ¬Int
 //│ ╟── because: cannot constrain  1  <:  ¬Int
-//│ ╟── because: cannot constrain  'r  <:  ('y & Str, 'x & Int, 'r) ->{'eff} 'app
-//│ ╟── because: cannot constrain  ('x1, 'y1, 'r1) ->{'eff1} 'res  <:  ('y & Str, 'x & Int, 'r) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: 'y & Str, 1: 'x & Int, 2: 'r}  <:  Array & {0: 'x1, 1: 'y1, 2: 'r1}
-//│ ╟── because: cannot constrain  Int & 'x  <:  'y1
-//│ ╟── because: cannot constrain  'x  <:  ¬Int | 'y1
+//│ ╟── because: cannot constrain  'r1  <:  ⊥
+//│ ╟── because: cannot constrain  ('x1, 'y1, 'r) ->{'eff} 'res  <:  ⊥
+//│ ╟── because: cannot constrain  Int & 'x2  <:  'y1
+//│ ╟── because: cannot constrain  'x2  <:  ¬Int | 'y1
 //│ ╟── because: cannot constrain  1  <:  ¬Int | 'y1
 //│ ╟── because: cannot constrain  1  <:  'y1
 //│ ╟── because: cannot constrain  1  <:  ¬Int

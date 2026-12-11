@@ -60,6 +60,8 @@ f(id, strint)
 //│ ║  l.+1: 	f(id, strint)
 //│ ║        	^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Array & {0: ((Int) -> Int) & ((Str) -> Str), 1: Int | Str}  <:  Array & {0: 'x1, 1: 'x2}
+//│ ╟── because: cannot constrain  ((Str) -> Str) & ((Int) -> Int)  <:  ⊥
+//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
 //│ ╟── because: cannot constrain  Int | Str  <:  'x2
 //│ ╟── because: cannot constrain  Str  <:  'x2
 //│ ╙── because: cannot constrain  Str  <:  Int
@@ -67,12 +69,23 @@ f(id, strint)
 //│ ║  l.+1: 	f(id, strint)
 //│ ║        	^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Array & {0: ((Int) -> Int) & ((Str) -> Str), 1: Int | Str}  <:  Array & {0: 'x1, 1: 'x2}
+//│ ╟── because: cannot constrain  ((Str) -> Str) & ((Int) -> Int)  <:  ⊥
+//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
 //│ ╟── because: cannot constrain  Int | Str  <:  'x2
 //│ ╟── because: cannot constrain  Str  <:  'x2
 //│ ╟── because: cannot constrain  Str  <:  ¬Str
 //│ ╟── because: cannot constrain  Str  <:  'app
 //│ ╟── because: cannot constrain  Str  <:  Int
-//│ ╟── because: cannot constrain  Array & {0: 'app1, 1: 'x2}  <:  Array & {0: Str, 1: Str}
+//│ ╟── because: cannot constrain  'x1  <:  ('x2) ->{'eff} 'app1
+//│ ╟── because: cannot constrain  ((Str) -> Str) & ((Int) -> Int)  <:  ('x2) ->{'eff} 'app1
+//│ ╟── because: cannot constrain  Array & {0: 'x2}  <:  ¬(Array & {0: Str})
+//│ ╟── because: cannot constrain  Str & 'x2  <:  ⊥
+//│ ╟── because: cannot constrain  'x2  <:  ¬Str
+//│ ╟── because: cannot constrain  Str  <:  ¬Str
+//│ ╟── because: cannot constrain  Str  <:  'app1
+//│ ╟── because: cannot constrain  Str  <:  ⊥
+//│ ╟── because: cannot constrain  'x2  <:  ⊥
+//│ ╟── because: cannot constrain  Str  <:  ⊥
 //│ ╟── because: cannot constrain  'x2  <:  Str
 //│ ╙── because: cannot constrain  Int  <:  Str
 //│ Type: Int | Str
@@ -243,17 +256,19 @@ f(a, n)
 //│ ║        	^^^^^^^
 //│ ╟── because: cannot constrain  Array & {0: ((Int) -> Int | Bool) | Prod[Int, Int | Bool], 1: Int}  <:  Array & {0: 'a, 1: 'n}
 //│ ╟── because: cannot constrain  ((Int) -> Int | Bool) | Prod[Int, Int | Bool]  <:  'a
-//│ ╟── because: cannot constrain  Prod[Int, Int | Bool]  <:  'a
-//│ ╟── because: cannot constrain  Prod[Int, Int | Bool]  <:  ¬Prod
-//│ ╟── because: cannot constrain  Prod & 'a  <:  Prod[out 'A]
-//│ ╟── because: cannot constrain  'a  <:  ¬Prod | Prod[out 'A]
-//│ ╟── because: cannot constrain  Prod[Int, Int | Bool]  <:  ¬Prod | Prod[out 'A]
-//│ ╟── because: cannot constrain  Int  <:  'A
+//│ ╟── because: cannot constrain  (Int) -> Int | Bool  <:  'a
+//│ ╟── because: cannot constrain  (Int) -> Int | Bool  <:  Prod
+//│ ╟── because: cannot constrain  'a  <:  (('n) ->{'eff} 'app) | Prod
+//│ ╟── because: cannot constrain  'a  <:  Prod | (('n) ->{'eff} 'app)
+//│ ╟── because: cannot constrain  (Int) -> Int | Bool  <:  Prod | (('n) ->{'eff} 'app)
+//│ ╟── because: cannot constrain  Array & {0: 'n}  <:  ⊥
+//│ ╟── because: cannot constrain  'n  <:  ⊥
+//│ ╟── because: cannot constrain  Int  <:  ⊥
+//│ ╟── because: cannot constrain  Int | Bool  <:  'app
+//│ ╟── because: cannot constrain  Int  <:  'app
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
-//│ ╟── because: cannot constrain  'B  <:  ¬Int
-//│ ╟── because: cannot constrain  Int  <:  ¬Int
-//│ ╟── because: cannot constrain  Array & {0: 'A1, 1: 'B1}  <:  Array & {0: Int, 1: Int}
-//│ ╟── because: cannot constrain  'B1  <:  Int
+//│ ╟── because: cannot constrain  Array & {0: 'app1, 1: 42}  <:  Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  'app1  <:  Int
 //│ ╙── because: cannot constrain  Bool  <:  Int
 //│ Type: Bool | Int
 
@@ -303,9 +318,13 @@ f(a, n)
 //│ ╟── because: cannot constrain  'B  <:  ¬Int
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
 //│ ╟── because: cannot constrain  Array & {0: 'A1, 1: 'B1}  <:  Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  'A1  <:  ⊥
+//│ ╟── because: cannot constrain  Int  <:  ⊥
+//│ ╟── because: cannot constrain  'B1  <:  ⊥
+//│ ╟── because: cannot constrain  Bool  <:  ⊥
 //│ ╟── because: cannot constrain  'B1  <:  Int
 //│ ╙── because: cannot constrain  Bool  <:  Int
-//│ Type: Int | Bool
+//│ Type: Bool | Int
 
 
 
@@ -407,34 +426,37 @@ and_ as (~(Fls | Z), Fls | Z) -> Fls
 
 
 fun or_(x, y) = not_(x) and_(not_(y)) not_()
-//│ Signature of or_: ['x, 'res, 'app, 'app1, 'res1, 'app2, 'res2, 'app3, 'app4, 'x1, 'res3, 'app5, 'res4, 'y, 'res5] -> ('x, 'y) -> 'app3
+//│ Signature of or_: ['x, 'res, 'app, 'app1, 'res1, 'app2, 'res2, 'app3, 'x1, 'y, 'app4, 'x2, 'res3, 'app5, 'res4, 'y1, 'res5] -> ('x, 'y1) -> 'app3
 //│ Where:
 //│   'x <: ⊥ ∨ 'res <: 'app
-//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨ 'res1 <: 'app2
+//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨
+//│       'res1 <: 'app2
+//│       'app <: 'x1
+//│       'app1 <: 'y
 //│   'app2 <: ⊥ ∨ 'res2 <: 'app3
-//│   'x1 <: ⊥ ∨ 'res3 <: 'app5
-//│   'app5 <: ⊥ ∨ 'res4 <: 'app4
-//│   'y <: ⊥ ∨ 'res5 <: 'app1
-//│   'app2 <: Fls | Z ∨ Fls <: 'res2
-//│   'app2 >:< Z => Tru <: 'res2
-//│   'app2 >:< Fls => Tru <: 'res2
-//│   'app <: Fls | Z ∨
-//│       'app1 <: ⊥ ∨ 'app4 <: 'res1
-//│       'app1 <: 'x1
-//│       'x1 >:< Fls => Tru <: 'res3
-//│       'x1 >:< Z => Tru <: 'res3
-//│       'x1 <: Fls | Z ∨ Fls <: 'res3
+//│   'x1 <: Fls | Z ∨
+//│       'y <: ⊥ ∨ 'app4 <: 'res1
+//│       'y <: 'x2
+//│       'x2 >:< Fls => Tru <: 'res3
+//│       'x2 >:< Z => Tru <: 'res3
+//│       'x2 <: Fls | Z ∨ Fls <: 'res3
 //│       'app5 >:< Fls => Tru <: 'res4
 //│       'app5 >:< Z => Tru <: 'res4
 //│       'app5 <: Fls | Z ∨ Fls <: 'res4
-//│   'app >:< Z => Fls <: 'res1
-//│   'app >:< Fls => Fls <: 'res1
+//│   'x2 <: ⊥ ∨ 'res3 <: 'app5
+//│   'app5 <: ⊥ ∨ 'res4 <: 'app4
+//│   'x1 >:< Z => Fls <: 'res1
+//│   'x1 >:< Fls => Fls <: 'res1
+//│   'y1 <: ⊥ ∨ 'res5 <: 'app1
+//│   'app2 <: Fls | Z ∨ Fls <: 'res2
+//│   'app2 >:< Z => Tru <: 'res2
+//│   'app2 >:< Fls => Tru <: 'res2
 //│   'x <: Fls | Z ∨ Fls <: 'res
 //│   'x >:< Z => Tru <: 'res
 //│   'x >:< Fls => Tru <: 'res
-//│   'y <: Fls | Z ∨ Fls <: 'res5
-//│   'y >:< Z => Tru <: 'res5
-//│   'y >:< Fls => Tru <: 'res5
+//│   'y1 <: Fls | Z ∨ Fls <: 'res5
+//│   'y1 >:< Z => Tru <: 'res5
+//│   'y1 >:< Fls => Tru <: 'res5
 
 or_ as (~(Fls | Z), Any) -> Tru
 //│ Type: (¬Fls & ¬Z, ⊤) -> Tru
@@ -452,10 +474,13 @@ fun example14(input, extra) = if
   input is_int() and_(extra.fst is_int()) is Tru then input + extra.fst
   extra.fst is_int() is Tru then input strlen() + extra.fst
   else new Z()
-//│ Signature of example14: ['input, 'res, 'app, 'app1, 'res1, 'app2, 'app3, 'res2, 'app4, 'tmp, 'extra, 'tmp1, 'res3, 'tmp2, 'res4, 'x, 'tmp3, 'app5, 'x1, 'res5, 'app6, 'res6] -> ('input, 'extra) -> 'res2
+//│ Signature of example14: ['input, 'res, 'app, 'app1, 'res1, 'app2, 'app3, 'res2, 'app4, 'tmp, 'extra, 'tmp1, 'res3, 'tmp2, 'res4, 'x, 'tmp3, 'x1, 'y, 'app5, 'x2, 'res5, 'app6, 'res6] -> ('input, 'extra) -> 'res2
 //│ Where:
 //│   'input <: ⊥ ∨ 'res <: 'app
-//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨ 'res1 <: 'app2
+//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨
+//│       'res1 <: 'app2
+//│       'app <: 'x1
+//│       'app1 <: 'y
 //│   'app2 <: Tru ∨
 //│       'app3 <: Tru ∨ Z <: 'res2
 //│       'app3 >:< Tru =>
@@ -475,21 +500,21 @@ fun example14(input, extra) = if
 //│       'input <: ⊥ ∨ 'tmp3 <: ⊥ ∨ Int <: 'res2
 //│       Array & {0: 'input, 1: 'tmp3} <: Array & {0: Int, 1: Int}
 //│       'extra <: Object & {fst: 'tmp3}
-//│   'x1 <: ⊥ ∨ 'res5 <: 'app6
-//│   'app6 <: ⊥ ∨ 'res6 <: 'app5
-//│   'tmp1 <: Int ∨ Fls <: 'res3
-//│   'tmp1 >:< Int => Tru <: 'res3
-//│   'app <: Fls | Z ∨
-//│       'app1 <: ⊥ ∨ 'app5 <: 'res1
-//│       'app1 <: 'x1
-//│       'x1 >:< Fls => Tru <: 'res5
-//│       'x1 >:< Z => Tru <: 'res5
-//│       'x1 <: Fls | Z ∨ Fls <: 'res5
+//│   'x1 <: Fls | Z ∨
+//│       'y <: ⊥ ∨ 'app5 <: 'res1
+//│       'y <: 'x2
+//│       'x2 >:< Fls => Tru <: 'res5
+//│       'x2 >:< Z => Tru <: 'res5
+//│       'x2 <: Fls | Z ∨ Fls <: 'res5
 //│       'app6 >:< Fls => Tru <: 'res6
 //│       'app6 >:< Z => Tru <: 'res6
 //│       'app6 <: Fls | Z ∨ Fls <: 'res6
-//│   'app >:< Z => Fls <: 'res1
-//│   'app >:< Fls => Fls <: 'res1
+//│   'x2 <: ⊥ ∨ 'res5 <: 'app6
+//│   'app6 <: ⊥ ∨ 'res6 <: 'app5
+//│   'x1 >:< Z => Fls <: 'res1
+//│   'x1 >:< Fls => Fls <: 'res1
+//│   'tmp1 <: Int ∨ Fls <: 'res3
+//│   'tmp1 >:< Int => Tru <: 'res3
 //│   'input <: Int ∨ Fls <: 'res
 //│   'input >:< Int => Tru <: 'res
 
@@ -608,10 +633,13 @@ fun example6_wrong(x: Int | Str, y: Any) = if
 fun example6_ok(x, y) = if
   x is_int() and_(y is_string()) is Tru then x + strlen(y)
   else strlen(x)
-//│ Signature of example6_ok: ['x, 'res, 'app, 'app1, 'res1, 'app2, 'res2, 'app3, 'y, 'app4, 'x1, 'res3, 'app5, 'res4] -> ('x, 'y) -> 'res2
+//│ Signature of example6_ok: ['x, 'res, 'app, 'app1, 'res1, 'app2, 'res2, 'app3, 'y, 'x1, 'y1, 'app4, 'x2, 'res3, 'app5, 'res4] -> ('x, 'y) -> 'res2
 //│ Where:
 //│   'x <: ⊥ ∨ 'res <: 'app
-//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨ 'res1 <: 'app2
+//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨
+//│       'res1 <: 'app2
+//│       'app <: 'x1
+//│       'app1 <: 'y1
 //│   'app2 <: Tru ∨
 //│       'x <: ⊥ ∨ Int <: 'res2
 //│       'x <: Str
@@ -622,19 +650,19 @@ fun example6_ok(x, y) = if
 //│       'y <: Str
 //│   'y >:< Str => Tru <: 'app1
 //│   'y <: Str ∨ Fls <: 'app1
-//│   'x1 <: ⊥ ∨ 'res3 <: 'app5
-//│   'app5 <: ⊥ ∨ 'res4 <: 'app4
-//│   'app <: Fls | Z ∨
-//│       'app1 <: ⊥ ∨ 'app4 <: 'res1
-//│       'app1 <: 'x1
-//│       'x1 >:< Fls => Tru <: 'res3
-//│       'x1 >:< Z => Tru <: 'res3
-//│       'x1 <: Fls | Z ∨ Fls <: 'res3
+//│   'x1 <: Fls | Z ∨
+//│       'y1 <: ⊥ ∨ 'app4 <: 'res1
+//│       'y1 <: 'x2
+//│       'x2 >:< Fls => Tru <: 'res3
+//│       'x2 >:< Z => Tru <: 'res3
+//│       'x2 <: Fls | Z ∨ Fls <: 'res3
 //│       'app5 >:< Fls => Tru <: 'res4
 //│       'app5 >:< Z => Tru <: 'res4
 //│       'app5 <: Fls | Z ∨ Fls <: 'res4
-//│   'app >:< Z => Fls <: 'res1
-//│   'app >:< Fls => Fls <: 'res1
+//│   'x2 <: ⊥ ∨ 'res3 <: 'app5
+//│   'app5 <: ⊥ ∨ 'res4 <: 'app4
+//│   'x1 >:< Z => Fls <: 'res1
+//│   'x1 >:< Fls => Fls <: 'res1
 //│   'x <: Int ∨ Fls <: 'res
 //│   'x >:< Int => Tru <: 'res
 
@@ -661,6 +689,10 @@ fun detailed_ex(a: (Int -> (Int | Bool)) | Prod[Int, Int | Bool], n: Int) = if
 //│ ╟── because: cannot constrain  'B  <:  ¬Int
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
 //│ ╟── because: cannot constrain  Array & {0: 'A1, 1: 'B1}  <:  Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  'A1  <:  ⊥
+//│ ╟── because: cannot constrain  Int  <:  ⊥
+//│ ╟── because: cannot constrain  'B1  <:  ⊥
+//│ ╟── because: cannot constrain  Bool  <:  ⊥
 //│ ╟── because: cannot constrain  'B1  <:  Int
 //│ ╙── because: cannot constrain  Bool  <:  Int
 //│ ╔══[COMPILATION ERROR] Type error in application
@@ -690,6 +722,10 @@ fun detailed_ex(a: (Int -> (Int | Bool)) | Prod[Int, Int | Bool], n: Int) = if
 //│ ╟── because: cannot constrain  'B  <:  ¬Int
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
 //│ ╟── because: cannot constrain  Array & {0: 'A1, 1: 'B1}  <:  Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  'A1  <:  ⊥
+//│ ╟── because: cannot constrain  Int  <:  ⊥
+//│ ╟── because: cannot constrain  'B1  <:  ⊥
+//│ ╟── because: cannot constrain  Bool  <:  ⊥
 //│ ╟── because: cannot constrain  'B1  <:  Int
 //│ ╙── because: cannot constrain  Bool  <:  Int
 //│ Signature of detailed_ex: (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Bool | Int

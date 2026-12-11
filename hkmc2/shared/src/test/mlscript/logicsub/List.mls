@@ -49,8 +49,8 @@ c map(x => x)
 //│ Type: Nil | Cons['A, 'Tl]
 //│ Where:
 //│   1 <: 'A
-//│   Cons['A, 'Tl] <: 'Tl
 //│   Nil <: 'Tl
+//│   Cons['A, 'Tl] <: 'Tl
 
 :e
 cons(1, 2) map(x => x)
@@ -58,13 +58,9 @@ cons(1, 2) map(x => x)
 //│ ║  l.+1: 	cons(1, 2) map(x => x)
 //│ ║        	           ^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Array & {0: Cons['A, 'Tl], 1: ('x) -> 'x}  <:  Array & {0: 'xs, 1: 'f}
-//│ ╟── because: cannot constrain  Cons['A, 'Tl]  <:  'xs
-//│ ╟── because: cannot constrain  Cons['A, 'Tl]  <:  ¬Cons
-//│ ╟── because: cannot constrain  Cons & 'xs  <:  Cons[?, out 'Tl1]
-//│ ╟── because: cannot constrain  'xs  <:  ¬Cons | Cons[?, out 'Tl1]
-//│ ╟── because: cannot constrain  Cons['A, 'Tl]  <:  ¬Cons | Cons[?, out 'Tl1]
-//│ ╟── because: cannot constrain  'Tl  <:  'Tl1
-//│ ╟── because: cannot constrain  2  <:  'Tl1
+//│ ╟── because: cannot constrain  ('x) -> 'x  <:  'f
+//│ ╟── because: cannot constrain  ('x) -> 'x  <:  ⊥
+//│ ╟── because: cannot constrain  'Tl1  <:  'xs
 //│ ╟── because: cannot constrain  2  <:  'xs
 //│ ╙── because: cannot constrain  2  <:  Nil | Cons
 //│ Type: Cons['A1, 'Tl2]
@@ -79,8 +75,8 @@ cons(1, cons("", nil)) map(x => cons(x, true))
 //│   "" <: 'A1
 //│   1 <: 'A1
 //│   true <: 'Tl1
-//│   Cons['A, 'Tl] <: 'Tl
 //│   Nil <: 'Tl
+//│   Cons['A, 'Tl] <: 'Tl
 
 
 fun maprec(xs, f, r) =
@@ -101,31 +97,34 @@ fun map(xs, f) = maprec(xs, f, maprec)
 //│       'f <: ('A1) ->{'eff} 'app1
 //│       'xs & Cons <: Cons[out 'A1]
 //│   'xs >:< Nil => Nil <: 'res
-//│ Signature of map: ['xs, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'app, 'r, 'xs1, 'eff3, 'eff4, 'eff5, 'A1, 'Tl1, 'res1, 'app1, 'r1, 'Tl2, 'f, 'app2, 'A2, 'Tl3, 'app3, 'A3, 'f1] -> ('xs, 'f1) ->{'eff2} 'res
+//│ Signature of map: ['xs, 'f, 'xs1, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'app, 'r, 'Tl1, 'f1, 'app1, 'A1, 'xs2, 'eff3, 'eff4, 'eff5, 'A2, 'Tl2, 'res1, 'app2, 'r1, 'Tl3, 'f2, 'app3, 'A3] -> ('xs, 'f) ->{'eff2} 'res
 //│ Where:
-//│   ('xs1, 'f, 'r1) ->{'eff5} 'res1 <: 'r
+//│   'xs <: ⊥ ∨ 'f <: ⊥ ∨
+//│       'xs <: 'xs1
+//│       'f <: 'f1
+//│       ('xs2, 'f2, 'r1) ->{'eff5} 'res1 <: 'r
 //│   'xs1 <: Nil | Cons
 //│   'xs1 >:< Cons =>
-//│       'eff3 | 'eff4 <: 'eff5
-//│       Cons['A1, 'Tl1] <: 'res1
-//│       'app1 <: 'Tl1
-//│       'r1 <: ('Tl2, 'f, 'r1) ->{'eff4} 'app1
-//│       'xs1 & Cons <: Cons[?, out 'Tl2]
-//│       'app2 <: 'A1
-//│       'f <: ('A2) ->{'eff3} 'app2
-//│       'xs1 & Cons <: Cons[out 'A2]
-//│   'xs1 >:< Nil => Nil <: 'res1
-//│   'xs <: Nil | Cons
-//│   'xs >:< Cons =>
 //│       'eff | 'eff1 <: 'eff2
 //│       Cons['A, 'Tl] <: 'res
 //│       'app <: 'Tl
-//│       'r <: ('Tl3, 'f1, 'r) ->{'eff1} 'app
-//│       'xs & Cons <: Cons[?, out 'Tl3]
-//│       'app3 <: 'A
-//│       'f1 <: ('A3) ->{'eff} 'app3
-//│       'xs & Cons <: Cons[out 'A3]
-//│   'xs >:< Nil => Nil <: 'res
+//│       'r <: ('Tl1, 'f1, 'r) ->{'eff1} 'app
+//│       'xs1 & Cons <: Cons[?, out 'Tl1]
+//│       'app1 <: 'A
+//│       'f1 <: ('A1) ->{'eff} 'app1
+//│       'xs1 & Cons <: Cons[out 'A1]
+//│   'xs1 >:< Nil => Nil <: 'res
+//│   'xs2 <: Nil | Cons
+//│   'xs2 >:< Cons =>
+//│       'eff3 | 'eff4 <: 'eff5
+//│       Cons['A2, 'Tl2] <: 'res1
+//│       'app2 <: 'Tl2
+//│       'r1 <: ('Tl3, 'f2, 'r1) ->{'eff4} 'app2
+//│       'xs2 & Cons <: Cons[?, out 'Tl3]
+//│       'app3 <: 'A2
+//│       'f2 <: ('A3) ->{'eff3} 'app3
+//│       'xs2 & Cons <: Cons[out 'A3]
+//│   'xs2 >:< Nil => Nil <: 'res1
 
 
 nil map(x => x)
@@ -144,11 +143,17 @@ cons(1, 2) map(x => x)
 //│ ║  l.+1: 	cons(1, 2) map(x => x)
 //│ ║        	           ^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Array & {0: Cons['A, 'Tl], 1: ('x) -> 'x}  <:  Array & {0: 'xs, 1: 'f}
-//│ ╟── because: cannot constrain  Cons['A, 'Tl]  <:  'xs
-//│ ╟── because: cannot constrain  Cons['A, 'Tl]  <:  ¬Cons
-//│ ╟── because: cannot constrain  'r  <:  ('Tl1, 'f, 'r) ->{'eff} 'app
-//│ ╟── because: cannot constrain  ('xs1, 'f1, 'r1) ->{'eff1} 'res  <:  ('Tl1, 'f, 'r) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: 'Tl1, 1: 'f, 2: 'r}  <:  Array & {0: 'xs1, 1: 'f1, 2: 'r1}
+//│ ╟── because: cannot constrain  ('x) -> 'x  <:  'f
+//│ ╟── because: cannot constrain  ('x) -> 'x  <:  ⊥
+//│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  'r1
+//│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  ('Tl1, 'f2, 'r1) ->{'eff1} 'app
+//│ ╟── because: cannot constrain  Array & {0: 'Tl1, 1: 'f2, 2: 'r1}  <:  Array & {0: 'xs1, 1: 'f1, 2: 'r}
+//│ ╟── because: cannot constrain  'Tl1  <:  ⊥
+//│ ╟── because: cannot constrain  2  <:  ⊥
+//│ ╟── because: cannot constrain  'f2  <:  ⊥
+//│ ╟── because: cannot constrain  ('x) -> 'x  <:  ⊥
+//│ ╟── because: cannot constrain  'r1  <:  ⊥
+//│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  ⊥
 //│ ╟── because: cannot constrain  'Tl1  <:  'xs1
 //│ ╟── because: cannot constrain  2  <:  'xs1
 //│ ╙── because: cannot constrain  2  <:  Nil | Cons

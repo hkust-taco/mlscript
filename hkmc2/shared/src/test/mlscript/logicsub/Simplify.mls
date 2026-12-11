@@ -255,8 +255,9 @@ specialize()("s")
 y => pick(0, y)
 //│ Type: ('y) -> 'res
 //│ Where:
-//│   'y >:< Str => 0 <: 'res
-//│   'y <: Str ∨ 2 <: 'res
+//│   'y <: ⊥ ∨ 0 <: 'x
+//│   'x <: Int ∧ ('x <: ¬Int ∨ 'y <: Str) ∨ 2 <: 'res
+//│   'x >:< Int ∧ 'y >:< Str => 'x & Int <: 'res
 
 [pick(0, "s"), pick(false, "s")]
 //│ Type: Object & {0: 0, 1: 2}

@@ -98,6 +98,18 @@ inside a field stays a single test because all its members must be empty.
 The same decomposition applies when scheme simplification substitutes a
 product for a variable in an unselected alternative.
 
+For a record target with several fields, the source can satisfy every field
+comparison by being empty. In particular, checking `{x: A, y: B} <: {x: C, y: D}`
+requires `B <: ⊥ ∨ A <: C` and `A <: ⊥ ∨ B <: D`. Lean represents the target
+as an intersection of single-field records. Its negative normalization
+(`negNF` in `Definitions/Normalize.lean`) separates the two comparisons.
+The record rule in `Definitions/Decompose.lean` includes the unmatched sibling
+for each one. Scala keeps one disjunction of source emptiness checks with the
+conjunction of field comparisons at its end. The two formulas agree because
+an empty field already satisfies its own subtype comparison. With `n` distinct
+emptiness tests and `m` residual comparisons, the grouped constraint takes
+`O(n + m)` clause nodes and edges. The same rule handles tuple indices.
+
 For a union of record types, alternatives at the same label join their
 field types. For example, checking `{a: X} <: {a: Int} | {a: Str}` reduces
 to `X <: Int | Str`. Alternatives at distinct labels give a disjunction
@@ -330,11 +342,13 @@ conditional when the call occurs inside another arm.
 ## Solving under an empty-domain guard
 
 At generalization and when displaying an inferred type, the simplifier takes
-a snapshot of the bounds. In `y => t1(false,y) as false`, ordinary variable
-elimination leaves two clauses with the head `Y <: ⊥`. An inhabited `Y`
-requires both `false <: R` and `R <: false`. Only those
-consequences mention `R`, so the choice `R = false` satisfies them both.
-Every `Y` is admissible, giving `(⊤) -> false`.
+a snapshot of the bounds. If `Y <: ⊥` guards both `false <: R` and
+`R <: false`, and only those consequences mention `R`, choosing `R = false`
+satisfies both for every `Y`. Multi-argument calls can also leave guarded
+constraints on an instantiation's parameters. In `y => t1(false,y) as false`,
+`false <: X` is required only when `Y` is inhabited. Other clauses of the
+instantiated scheme mention `X`. The current group-local projection retains
+those clauses in the displayed signature.
 
 Each round groups identical leading emptiness tests and checks the conjunction
 under their common assumption. Further tests shared by all members can extend

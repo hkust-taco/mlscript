@@ -156,6 +156,7 @@ callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ║        	^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('f, 'x, 'y) ->{'eff} 'res  <:  ((Int, Int) -> Int, Int | Str, Int | Str) -> Int
 //│ ╟── because: cannot constrain  Array & {0: (Int, Int) -> Int, 1: Int | Str, 2: Int | Str}  <:  Array & {0: 'f, 1: 'x, 2: 'y}
+//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
 //│ ╟── because: cannot constrain  Int | Str  <:  'y
 //│ ╟── because: cannot constrain  Str  <:  'y
 //│ ╟── because: cannot constrain  Str  <:  Int
@@ -164,6 +165,12 @@ callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ╟── because: cannot constrain  'f  <:  ('x & Str, 'y & ¬Int) ->{'eff1} 'app
 //│ ╟── because: cannot constrain  (Int, Int) -> Int  <:  ('x & Str, 'y & ¬Int) ->{'eff1} 'app
 //│ ╟── because: cannot constrain  Array & {0: 'x & Str, 1: 'y & ¬Int}  <:  Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  Str & 'x  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  ¬Str
+//│ ╟── because: cannot constrain  Str  <:  ¬Str
+//│ ╟── because: cannot constrain  'y  <:  Int
+//│ ╟── because: cannot constrain  'y  <:  Int
+//│ ╟── because: cannot constrain  Str  <:  Int
 //│ ╟── because: cannot constrain  Str & 'x  <:  Int
 //│ ╟── because: cannot constrain  'x  <:  ¬Str
 //│ ╙── because: cannot constrain  Str  <:  ¬Str
@@ -172,6 +179,7 @@ callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ║        	^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('f, 'x, 'y) ->{'eff} 'res  <:  ((Int, Int) -> Int, Int | Str, Int | Str) -> Int
 //│ ╟── because: cannot constrain  Array & {0: (Int, Int) -> Int, 1: Int | Str, 2: Int | Str}  <:  Array & {0: 'f, 1: 'x, 2: 'y}
+//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
 //│ ╟── because: cannot constrain  Int | Str  <:  'y
 //│ ╟── because: cannot constrain  Str  <:  'y
 //│ ╟── because: cannot constrain  Str  <:  Int
@@ -180,6 +188,12 @@ callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ╟── because: cannot constrain  'f  <:  ('x & Str, 'y & ¬Int) ->{'eff1} 'app
 //│ ╟── because: cannot constrain  (Int, Int) -> Int  <:  ('x & Str, 'y & ¬Int) ->{'eff1} 'app
 //│ ╟── because: cannot constrain  Array & {0: 'x & Str, 1: 'y & ¬Int}  <:  Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  Str & 'x  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  ¬Str
+//│ ╟── because: cannot constrain  Str  <:  ¬Str
+//│ ╟── because: cannot constrain  'y  <:  Int
+//│ ╟── because: cannot constrain  'y  <:  Int
+//│ ╟── because: cannot constrain  Str  <:  Int
 //│ ╟── because: cannot constrain  'y  <:  Int
 //│ ╟── because: cannot constrain  'y  <:  Int
 //│ ╙── because: cannot constrain  Str  <:  Int
@@ -233,12 +247,19 @@ throughSame as ((Int | Str, Int | Str) -> Int)
 //│ ║        	^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('x, 'y) -> 'res  <:  (Int | Str, Int | Str) -> Int
 //│ ╟── because: cannot constrain  Array & {0: Int | Str, 1: Int | Str}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
 //│ ╟── because: cannot constrain  Int | Str  <:  'y
 //│ ╟── because: cannot constrain  Str  <:  'y
 //│ ╟── because: cannot constrain  Str  <:  Int
 //│ ╟── because: cannot constrain  'x  <:  ¬Str
 //│ ╟── because: cannot constrain  Str  <:  ¬Str
 //│ ╟── because: cannot constrain  Array & {0: 'x & Str, 1: 'y & ¬Int}  <:  Array & {0: 'x1, 1: 'y1}
+//│ ╟── because: cannot constrain  Str & 'x  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  ¬Str
+//│ ╟── because: cannot constrain  Str  <:  ¬Str
+//│ ╟── because: cannot constrain  'y  <:  Int
+//│ ╟── because: cannot constrain  'y  <:  Int
+//│ ╟── because: cannot constrain  Str  <:  Int
 //│ ╟── because: cannot constrain  Str & 'x  <:  'x1
 //│ ╟── because: cannot constrain  'x  <:  ¬Str | 'x1
 //│ ╟── because: cannot constrain  Str  <:  ¬Str | 'x1
@@ -251,12 +272,19 @@ throughSame as ((Int | Str, Int | Str) -> Int)
 //│ ║        	^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('x, 'y) -> 'res  <:  (Int | Str, Int | Str) -> Int
 //│ ╟── because: cannot constrain  Array & {0: Int | Str, 1: Int | Str}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
 //│ ╟── because: cannot constrain  Int | Str  <:  'y
 //│ ╟── because: cannot constrain  Str  <:  'y
 //│ ╟── because: cannot constrain  Str  <:  Int
 //│ ╟── because: cannot constrain  'x  <:  ¬Str
 //│ ╟── because: cannot constrain  Str  <:  ¬Str
 //│ ╟── because: cannot constrain  Array & {0: 'x & Str, 1: 'y & ¬Int}  <:  Array & {0: 'x1, 1: 'y1}
+//│ ╟── because: cannot constrain  Str & 'x  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  ¬Str
+//│ ╟── because: cannot constrain  Str  <:  ¬Str
+//│ ╟── because: cannot constrain  'y  <:  Int
+//│ ╟── because: cannot constrain  'y  <:  Int
+//│ ╟── because: cannot constrain  Str  <:  Int
 //│ ╟── because: cannot constrain  'y  <:  'y1 | Int
 //│ ╟── because: cannot constrain  'y  <:  Int | 'y1
 //│ ╟── because: cannot constrain  Str  <:  Int | 'y1
@@ -318,34 +346,37 @@ throughSame("a", 20)
 (x, y) => throughSame(x, y)
 //│ Type: ('x, 'y) ->{'eff} 'res
 //│ Where:
-//│   'x <: Int | Str ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & ¬Int & ¬Str, 'y) ->{'eff1} 'app
-//│   'x >:< Str => 'y <: Int ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & Str, 'y & ¬Int) ->{'eff1} 'app
-//│   'x >:< Int => 'y <: Str ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x & Int, 'y & ¬Str) ->{'eff1} 'app
-//│   'x <: Int | Str ∧ ('x <: ¬Str ∨ 'y <: Int) ∧ ('x <: ¬Int ∨ 'y <: Str) ∨
+//│   'x <: ⊥ ∨ 'y <: ⊥ ∨
+//│       'x <: 'x1
+//│       'y <: 'y1
+//│   'x1 <: Int | Str ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x1 & ¬Int & ¬Str, 'y1) ->{'eff1} 'app
+//│   'x1 >:< Str => 'y1 <: Int ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x1 & Str, 'y1 & ¬Int) ->{'eff1} 'app
+//│   'x1 >:< Int => 'y1 <: Str ∨ ((Int, Int) -> 1) & ((Str, Str) -> 2) <: ('x1 & Int, 'y1 & ¬Str) ->{'eff1} 'app
+//│   'x1 <: Int | Str ∧ ('x1 <: ¬Str ∨ 'y1 <: Int) ∧ ('x1 <: ¬Int ∨ 'y1 <: Str) ∨
 //│       'eff1 <: 'eff
 //│       'app <: 'res
-//│       Str <: 'x1
-//│       Str <: 'y1
+//│       Str <: 'x2
+//│       Str <: 'y2
 //│       'res1 <: 2
-//│       Int <: 'x2
-//│       Int <: 'y2
+//│       Int <: 'x3
+//│       Int <: 'y3
 //│       'res2 <: 1
-//│   'x1 <: Int | Str
-//│   'x1 >:< Str =>
-//│       'y1 <: Str
-//│       'y1 >:< Str => 2 <: 'res1
-//│   'x1 >:< Int =>
-//│       'y1 <: Int
-//│       'y1 >:< Int => 1 <: 'res1
 //│   'x2 <: Int | Str
 //│   'x2 >:< Str =>
 //│       'y2 <: Str
-//│       'y2 >:< Str => 2 <: 'res2
+//│       'y2 >:< Str => 2 <: 'res1
 //│   'x2 >:< Int =>
 //│       'y2 <: Int
-//│       'y2 >:< Int => 1 <: 'res2
-//│   'x >:< Str ∧ 'y >:< Int => 4 <: 'res
-//│   'x >:< Int ∧ 'y >:< Str => 3 <: 'res
+//│       'y2 >:< Int => 1 <: 'res1
+//│   'x3 <: Int | Str
+//│   'x3 >:< Str =>
+//│       'y3 <: Str
+//│       'y3 >:< Str => 2 <: 'res2
+//│   'x3 >:< Int =>
+//│       'y3 <: Int
+//│       'y3 >:< Int => 1 <: 'res2
+//│   'x1 >:< Str ∧ 'y1 >:< Int => 4 <: 'res
+//│   'x1 >:< Int ∧ 'y1 >:< Str => 3 <: 'res
 
 (x) => throughSame(x, x)
 //│ Type: ('x) ->{'eff} 'res
@@ -433,33 +464,36 @@ throughSame("a", 20)
 (x, y) => throughSame(x, y)
 //│ Type: ('x, 'y) -> 'res
 //│ Where:
-//│   'x <: Int | Str
-//│   'x >:< Str =>
-//│       'y <: Int | Str
-//│       'y >:< Str =>
-//│           'res1 <: 'res
-//│           Array & {0: 'x & Str, 1: 'y & Str} <: Array & {0: 'x1, 1: 'y1}
-//│       'y >:< Int => 4 <: 'res
-//│   'x >:< Int =>
-//│       'y <: Str | Int
-//│       'y >:< Int =>
-//│           'res2 <: 'res
-//│           Array & {0: 'x & Int, 1: 'y & Int} <: Array & {0: 'x2, 1: 'y2}
-//│       'y >:< Str => 3 <: 'res
+//│   'x <: ⊥ ∨ 'y <: ⊥ ∨
+//│       'x <: 'x1
+//│       'y <: 'y1
 //│   'x1 <: Int | Str
 //│   'x1 >:< Str =>
-//│       'y1 <: Str
-//│       'y1 >:< Str => 2 <: 'res1
+//│       'y1 <: Int | Str
+//│       'y1 >:< Str =>
+//│           'res1 <: 'res
+//│           Array & {0: 'x1 & Str, 1: 'y1 & Str} <: Array & {0: 'x2, 1: 'y2}
+//│       'y1 >:< Int => 4 <: 'res
 //│   'x1 >:< Int =>
-//│       'y1 <: Int
-//│       'y1 >:< Int => 1 <: 'res1
+//│       'y1 <: Str | Int
+//│       'y1 >:< Int =>
+//│           'res2 <: 'res
+//│           Array & {0: 'x1 & Int, 1: 'y1 & Int} <: Array & {0: 'x3, 1: 'y3}
+//│       'y1 >:< Str => 3 <: 'res
 //│   'x2 <: Int | Str
 //│   'x2 >:< Str =>
 //│       'y2 <: Str
-//│       'y2 >:< Str => 2 <: 'res2
+//│       'y2 >:< Str => 2 <: 'res1
 //│   'x2 >:< Int =>
 //│       'y2 <: Int
-//│       'y2 >:< Int => 1 <: 'res2
+//│       'y2 >:< Int => 1 <: 'res1
+//│   'x3 <: Int | Str
+//│   'x3 >:< Str =>
+//│       'y3 <: Str
+//│       'y3 >:< Str => 2 <: 'res2
+//│   'x3 >:< Int =>
+//│       'y3 <: Int
+//│       'y3 >:< Int => 1 <: 'res2
 
 (x) => throughSame(x, x)
 //│ Type: ('x) -> 'res

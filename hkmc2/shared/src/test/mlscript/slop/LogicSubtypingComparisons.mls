@@ -20,13 +20,48 @@ fun emptyArgument(x: (Int | Str) & ~Int & ~Str) = x as Nothing
 //│ Signature of emptyArgument: (⊥) -> ⊥
 
 // The same empty type makes the whole target argument tuple empty.
-:fixme
 fun restrictDomain(f: (Any, Str) -> Int) =
   f as (((Int | Str) & ~Int & ~Str, Int) -> Int)
-//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type ((Int | Str) & ¬Int & ¬Str, Int) -> Int
-//│ ║  l.+2: 	  f as (((Int | Str) & ~Int & ~Str, Int) -> Int)
-//│ ║        	  ^
-//│ ╟── because: cannot constrain  (⊤, Str) -> Int  <:  ((Int | Str) & ¬Int & ¬Str, Int) -> Int
-//│ ╟── because: cannot constrain  Array & {0: (Int | Str) & ¬Int & ¬Str, 1: Int}  <:  Array & {0: ⊤, 1: Str}
-//│ ╙── because: cannot constrain  Int  <:  Str
 //│ Signature of restrictDomain: ((⊤, Str) -> Int) -> (⊥, Int) -> Int
+
+// Empty siblings discharge an incompatible field in either position.
+// With both arguments inhabited, the mismatch must still be reported.
+fun restrictSwapped(f: (Str, Any) -> Int) =
+  f as ((Int, (Int | Str) & ~Int & ~Str) -> Int)
+//│ Signature of restrictSwapped: ((Str, ⊤) -> Int) -> (Int, ⊥) -> Int
+
+:e
+fun restrictLive(f: (Any, Str) -> Int) = f as ((Bool, Int) -> Int)
+//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type (Bool, Int) -> Int
+//│ ║  l.+1: 	fun restrictLive(f: (Any, Str) -> Int) = f as ((Bool, Int) -> Int)
+//│ ║        	                                         ^
+//│ ╟── because: cannot constrain  (⊤, Str) -> Int  <:  (Bool, Int) -> Int
+//│ ╟── because: cannot constrain  Array & {0: Bool, 1: Int}  <:  Array & {0: ⊤, 1: Str}
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Signature of restrictLive: ((⊤, Str) -> Int) -> (Bool, Int) -> Int
+
+// Defer the two checks together until the input pair is inhabited.
+fun twoFields: (Int, Str) -> Int
+fun forwardFields(x, y) = twoFields(x, y)
+fun empty: Nothing
+forwardFields(empty, 0)
+forwardFields("s", empty)
+forwardFields(1, "s")
+//│ Signature of forwardFields: ['x, 'y] -> ('x, 'y) -> Int
+//│ Where:
+//│   'x <: ⊥ ∨ 'y <: ⊥ ∨
+//│       'x <: Int
+//│       'y <: Str
+//│ Type: Int
+
+:e
+forwardFields(1, 0)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	forwardFields(1, 0)
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: 0}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  0  <:  'y
+//│ ╟── because: cannot constrain  0  <:  ⊥
+//│ ╟── because: cannot constrain  'y  <:  Str
+//│ ╙── because: cannot constrain  0  <:  Str
+//│ Type: Int

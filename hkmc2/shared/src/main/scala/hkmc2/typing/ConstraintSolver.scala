@@ -119,6 +119,36 @@ object ConstraintSolver:
       ctx.constrain(SubOr(in & pattern, domain))
       ctx.constrain(SubOr(in, ~pattern, Some(arrowPost(arrow, target))))
 
+  /** Decomposes compatible record tags into obligations on their fields and
+    * type arguments. An empty required source component satisfies the entire
+    * comparison. The source retains its own refinements, and `srcArgs` gives
+    * its arguments viewed at the target tag. */
+  private def recordObligations(src: ClassLikeType, srcArgs: Ls[TypeArg], dst: ClassLikeType, facts: StructuralFacts)
+      (using ctx: KCtx): Ls[SubOr] =
+    // A missing argument is unrestricted. Only target slots require a check.
+    val args = srcArgs.padTo(dst.args.length, Wildcard.empty)
+    val slots = args.lazyZip(dst.args).flatMap(ctx.subArg)
+    val fields = dst.refinement.iterator.map((l, y) => SubOr(src.fieldsByLabel(l), y))
+    val post = (slots.iterator ++ fields).filterNot(c => facts.below(c.x, c.y)).toList
+    if post.isEmpty then return Nil
+    // For a single comparison the compared field's own emptiness already
+    // implies the comparison. This is the common record-projection case.
+    val empty = emptyAlternatives(src.strictComponents)
+    if empty.isEmpty then return post
+    val guards = post match
+      case k :: Nil =>
+        val own = CallDomain.of(Iterator.single(k.x))
+        empty.filterNot(c => own.contains(c.x))
+      case _ => empty
+    guards match
+      case Nil => post
+      case first :: Nil =>
+        val (own, rest) = post.partition(_.x === first.x)
+        if rest.isEmpty then own else first.copy(cs = Some(rest)) :: own
+      // Attach the entire conjunction once. Copying the sibling tests onto
+      // individual field comparisons would use quadratic space for a wide row.
+      case _ => guards.foldRight(post)((test, rest) => test.copy(cs = Some(rest)) :: Nil)
+
   /** Exposes component bounds whose conjunction is equivalent to a guarded
     * comparison. Opaque or overlapping overloads remain a single comparison.
     * Unary argument products have identical labels, so their field types can
@@ -136,16 +166,7 @@ object ConstraintSolver:
         SubOr(in, src.args.head.negPart) :: SubOr(in, Bot, Some(arrowPost(src, dst))) :: Nil
       case (src: ClassLikeType, dst: ClassLikeType) if src.sym === dst.sym && src.sym != ctx.prim.fnSym &&
           dst.refinement.forall(f => src.fieldsByLabel.contains(f._1)) =>
-        val args = src.args.padTo(dst.args.length, Wildcard.empty)
-        // A missing target slot is unrestricted. Compare only the written slots.
-        val slots = args.lazyZip(dst.args).flatMap(ctx.subArg)
-        val fields = dst.refinement.map((l, y) => SubOr(src.fieldsByLabel(l), y))
-        val post = (slots ::: fields).filterNot(k => facts.below(k.x, k.y))
-        // An empty required component makes the entire product empty, even
-        // when some other field or a phantom type argument fails its check.
-        val empty = emptyAlternatives(src.strictComponents)
-        if empty.isEmpty || post.isEmpty || (empty.tail.isEmpty && post.forall(_.x === empty.head.x)) then post
-        else empty.init.foldRight(empty.last.copy(cs = Some(post)))(_.or(_)) :: Nil
+        recordObligations(src, src.args, dst, facts)
       case (_, dst: ClassLikeType) if isArrow(dst) && unary(dst).isDefined =>
         val in = unary(dst).get
         val seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
@@ -210,21 +231,10 @@ object ConstraintSolver:
           if isArrow(y) && xs.forall(x => isArrow(x) || bareFunction(x)) =>
         constrainArrows(xs.filterNot(bareFunction), y)
       case Conj(NF.Inter(x :: Nil), NF.Union(y :: Nil), N,N,_,_) =>
-        val xrm = x.fieldsByLabel
-        val yrm = y.fieldsByLabel
-        val sp = ctx.asSubcls(x,y.sym)
-        if sp.isEmpty || !yrm.keySet.subsetOf(xrm.keySet) then
-          requireAlternative(emptyAlternatives(x.strictComponents))
-        else
-          val x = sp.get
-          // Omitted slots are unknown. The source-level Function tag, for
-          // example, omits the internal effect slot present in arrow types.
-          val u = x.args.padTo(y.args.length, Wildcard.empty).lazyZip(y.args).flatMap(ctx.subArg)
-          val w = y.refinement.map:
-            case (a,b) => SubOr(xrm(a), b)
-          val ds = emptyAlternatives(x.refinement.iterator.collect { case (l, t) if !yrm.contains(l) => t })
-          (u++w).foreach: k =>
-            ctx.constrain(ds.foldRight(k)(_.or(_)))
+        ctx.asSubcls(x, y.sym) match
+          case Some(src) if y.refinement.forall((l, _) => x.fieldsByLabel.contains(l)) =>
+            recordObligations(x, src.args, y, cctx.cache.facts).foreach(ctx.constrain)
+          case _ => requireAlternative(emptyAlternatives(x.strictComponents))
       case Conj(NF.Inter(xs @ (x :: _)), NF.Union(y :: Nil), N,N,_,_) =>
         if x.sym === y.sym then
           val k = x.ov.get

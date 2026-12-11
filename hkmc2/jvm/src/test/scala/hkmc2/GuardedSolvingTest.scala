@@ -4,19 +4,22 @@ package typing.logicsub
 import org.scalatest.funsuite.AnyFunSuite
 
 import hkmc2.utils.*, shorthands.*
-import semantics.{Elaborator, InfVarSymbol, TempSymbol}
+import semantics.{Elaborator, InfVarSymbol, TempSymbol, Term}
+import syntax.Tree
+import scala.collection.mutable
 
-/** A diff test can observe the final scheme but cannot isolate one snapshot
-  * from the subsequent simplification for display. Check that a long dependency
-  * chain advances one round at a time and retains the unprocessed suffix. */
+/** Checks bounds on the work and storage of guarded inference. Diff tests
+  * exercise the inferred schemes but cannot count the stored graph or
+  * isolate a single simplification snapshot from subsequent display. */
 class GuardedSolvingTest extends AnyFunSuite:
+  private val compiler = TestFolders.compilerCtx(os.pwd)
+  private given DebugPrinter = new DebugPrinter()
+  private given TL = TraceLogger.silent
+  private given Raise = diagnostic => fail(diagnostic.theMsg)
+  private given Elaborator.Ctx = compiler.getPrelude(compiler.paths.preludeFile).ctx
+  private given Config = compiler.rootConfig
+
   test("a bounded snapshot retains the obligations beyond the sixteenth round"):
-    val compiler = TestFolders.compilerCtx(os.pwd)
-    given DebugPrinter = new DebugPrinter()
-    given TL = TraceLogger.silent
-    given Raise = diagnostic => fail(diagnostic.theMsg)
-    given Elaborator.Ctx = compiler.getPrelude(compiler.paths.preludeFile).ctx
-    given Config = compiler.rootConfig
     given Elaborator.State = new Elaborator.State
     given InfCtx = InfCtx.init
     val vars = List.tabulate(21)(i =>
@@ -27,3 +30,32 @@ class GuardedSolvingTest extends AnyFunSuite:
     val input = TypeSimplifier.Result(InfCtx.tupTy(vars), (seed :: links).map(TypeSimplifier.Bound(_, None)))
     val (_, output) = TypeSimplifier.forDisplay(input).view(false)
     assert(output.clauses.toSet == (vars.take(17).map(SubOr(_, Bot)) ::: links.drop(16)).toSet)
+
+  test("wide record comparisons share the emptiness tests across all target fields"):
+    given Elaborator.State = new Elaborator.State
+    given InfCtx = InfCtx.init
+    given Scope = Scope.empty(Scope.Cfg.default)
+    for width <- List(8, 32, 128) do
+      val fields = List.tabulate(width): i =>
+        val variable = InfVar(1, InfVarSymbol(TempSymbol(None, None, s"source$i")), isSkolem = false)
+        Tree.Ident(s"field$i") -> variable
+      val source = InfCtx.refinedObj(fields)
+      val targets = fields.indices.map(i => InfCtx.litTy(Tree.IntLit(i))).toList
+      val required = InfCtx.refinedObj(fields.lazyZip(targets).map((f, t) => f._1 -> t).reverse)
+      given CCtx = CCtx.init(Term.Lit(Tree.IntLit(0)), None)
+      summon[InfCtx].constrain(SubOr(source, required))
+
+      val visited = mutable.HashSet.empty[Identity[SubOr]]
+      val empty = mutable.HashSet.empty[Type]
+      val comparisons = mutable.HashSet.empty[(Type, Type)]
+      var edges = 0
+      def visit(c: SubOr): Unit = if visited.add(new Identity(c)) then
+        if c.y.toBasic == Bot then empty += c.x.toBasic
+        else comparisons += c.x.toBasic -> c.y.toBasic
+        c.cs.foreach(_.foreach: next =>
+          edges += 1
+          visit(next))
+      TypeSimplifier.snapshot(source).bounds.foreach(b => visit(b.c))
+      assert(empty.toSet == fields.iterator.map(_._2).toSet)
+      assert(comparisons.toSet == fields.lazyZip(targets).map((f, t) => f._2 -> t).toSet)
+      assert(visited.size + edges <= 4 * width)

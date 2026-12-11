@@ -89,22 +89,39 @@ fun t1(x, y) = if
 //│   'x >:< true ∧ 'y >:< true => true <: 'res
 //│   'x >:< true => 'y <: true ∨ Object & {0: 'x & true, 1: 'y & ¬true} <: Object & {0: 'tmp}
 
-// The two bounds on the private result share a live call domain.
+// :fixme The private instantiation bounds should simplify away for every y, giving (⊤) -> false.
 :ns
 y => t1(false,y) as false
-//│ Type: (⊤) -> false
+//│ Type: ('y) -> false
+//│ Where:
+//│   'y <: ⊥ ∨
+//│       'res <: false
+//│       false <: 'x
+//│   'x >:< true => 'y <: true ∨ Object & {0: 'x & true, 1: 'y & ¬true} <: Object & {0: 'tmp}
+//│   'x <: true ∨ Object & {0: 'x & ¬true, 1: 'y} <: Object & {0: 'tmp}
+//│   'x <: true ∧ ('x <: ¬true ∨ 'y <: true) ∨ 'tmp <: 'res
+//│   'x >:< true ∧ 'y >:< true => true <: 'res
 //│ Raw type: ('y) -> false
 //│ Where:
 //│   'y <: ⊥ ∨ 'res <: false
 //│   'y <: 'y1
-//│   'y1 <: ⊥ ∨ 'x & ¬true <: 'tmp
-//│   false <: 'x
-//│   'x <: ¬true ∨ 'y1 <: true ∨ ⊤ <: 'reach
-//│   ⊤ <: 'reach
-//│   'x <: ¬true ∨ 'y1 <: ¬true ∨ true <: 'res
-//│   'tmp <: 'res
 //│   'y1 <: true ∨ 'x <: ¬true ∨ Object & {0: 'x & true, 1: 'y1 & ¬true} <: Object & {0: 'tmp}
-//│ Simplified type: (⊤) -> false
+//│   'x <: true ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨ 'tmp <: 'res
+//│   'x <: ¬true ∨ 'y1 <: true ∨ ⊤ <: 'reach
+//│   'x <: true ∨ Object & {0: 'x & ¬true, 1: 'y1} <: Object & {0: 'tmp}
+//│   'x <: ¬true ∨ 'y1 <: ¬true ∨ true <: 'res
+//│   'y <: ⊥ ∨ false <: 'x
+//│ Simplified type: ('y) -> false
+//│ Where:
+//│   'y <: ⊥ ∨ 'res <: false
+//│   'y <: true ∨ 'x <: ¬true ∨ Object & {0: 'x & true, 1: 'y & ¬true} <: Object & {0: 'tmp}
+//│   'x <: true ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨ 'tmp <: 'res
+//│   'x <: ¬true ∨ 'y <: true ∨ ⊤ <: 'reach
+//│   'x <: true ∨ Object & {0: 'x & ¬true, 1: 'y} <: Object & {0: 'tmp}
+//│   'x <: ¬true ∨ 'y <: ¬true ∨ true <: 'res
+//│   'y <: ⊥ ∨ false <: 'x
 
 fun t2(x, y) = if
   x is true and y is true then true
@@ -119,5 +136,10 @@ fun t2(x, y) = if
 y => t2(false,y) as false
 //│ Type: ('y) -> false
 //│ Where:
-//│   'y <: ⊥ ∨ 'res <: false
-//│   false <: 'res
+//│   'y <: ⊥ ∨
+//│       'res <: false
+//│       false <: 'x
+//│   'x >:< true => 'y <: true ∨ Object & {0: 'x & true} <: Object & {0: 'tmp}
+//│   'x <: true ∨ Object & {0: 'x & ¬true} <: Object & {0: 'tmp}
+//│   'x <: true ∧ ('x <: ¬true ∨ 'y <: true) ∨ 'tmp <: 'res
+//│   'x >:< true ∧ 'y >:< true => true <: 'res

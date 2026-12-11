@@ -104,36 +104,45 @@ fun nil() = new Ls((n, _) => n())
 fun cons(p, q) = new Ls((n, r) => r(p, q))
 fun from(x) = x.Ls#prim(() => new Nil(), (x, y) => new Cons(x, from(y)))
 //│ Signature of nil: ['A] -> () -> Ls['A]
-//│ Signature of cons: ['A] -> ('A, Ls['A]) -> Ls['A]
-//│ Signature of from: ['x, 'A, 'A1, 'B, 'R] -> ('x) -> 'R
+//│ Signature of cons: ['p, 'q, 'A] -> ('p, 'q) -> Ls['A]
 //│ Where:
-//│   Ls['A] <: 'x
-//│   'A <: ⊥ ∨ Cons['A1, 'B] <: 'R
-//│   Nil <: 'B
-//│   Nil <: 'R
+//│   'p <: ⊥ ∨ 'q <: ⊥ ∨
+//│       'p <: 'A
+//│       'q <: Ls['A]
+//│ Signature of from: ['x, 'A, 'A1, 'B, 'R, 'y] -> ('x) -> 'R
+//│ Where:
 //│   'x <: Ls[out 'A]
-//│   'R <: 'B
+//│   'A <: ⊥ ∨
+//│       Cons['A1, 'B] <: 'R
+//│       Ls['A] <: 'y
+//│   Nil <: 'R
+//│   'y <: ⊥ ∨ 'R <: 'B
+//│   'y <: 'x
 //│   'A <: 'A1
 
 fun _in(x) = if x is
   Nil then nil()
   Cons then cons(car(x), cdr(x))
 fun _out(x) = x.Ls#prim(() => new Nil(), (x, y) => new Cons(x, y))
-//│ Signature of _in: ['x, 'app, 'app1, 'A, 'res, 'B, 'A1, 'A2] -> ('x) -> 'res
+//│ Signature of _in: ['x, 'app, 'app1, 'A, 'res, 'p, 'q, 'B, 'A1, 'A2] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Nil | Cons
 //│   'x >:< Cons =>
 //│       'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Ls['A] <: 'res
-//│       Array & {0: 'app, 1: 'app1} <: Array & {0: 'A, 1: Ls['A]}
+//│       Array & {0: 'app, 1: 'app1} <: Array & {0: 'p, 1: 'q}
 //│       'B <: 'app1
 //│       'A1 <: 'app
 //│       'x & Cons <: Cons[?, out 'B]
 //│       'x & Cons <: Cons[out 'A1]
+//│   'p <: ⊥ ∨ 'q <: ⊥ ∨
+//│       'p <: 'A
+//│       'q <: Ls['A]
 //│   'x >:< Nil => Ls['A2] <: 'res
 //│ Signature of _out: ['A, 'A1, 'B, 'R] -> (Ls[out 'A]) -> 'R
 //│ Where:
-//│   'A <: ⊥ ∨ Cons['A1, 'B] <: 'R
-//│   Ls['A] <: 'B
+//│   'A <: ⊥ ∨
+//│       Cons['A1, 'B] <: 'R
+//│       Ls['A] <: 'B
 //│   Nil <: 'R
 //│   'A <: 'A1
 
@@ -161,14 +170,14 @@ xs map(negate)
 fun map(xs, f) = if xs is
     Cons then cons(f(car(xs)), map(_out(cdr(xs)), f))
     Nil then nil()
-//│ Signature of map: ['xs, 'eff, 'A, 'res, 'eff1, 'eff2, 'app, 'app1, 'A1, 'f, 'app2, 'app3, 'R, 'A2, 'A3, 'B, 'B1, 'app4, 'A4] -> ('xs, 'f) ->{'eff} 'res
+//│ Signature of map: ['xs, 'eff, 'A, 'res, 'eff1, 'eff2, 'app, 'app1, 'A1, 'p, 'q, 'f, 'app2, 'app3, 'R, 'A2, 'A3, 'B, 'B1, 'app4, 'A4] -> ('xs, 'f) ->{'eff} 'res
 //│ Where:
 //│   'xs <: Cons | Nil
 //│   'xs >:< Nil => Ls['A] <: 'res
 //│   'xs >:< Cons =>
 //│       'eff1 | 'eff2 <: 'eff
 //│       'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Ls['A1] <: 'res
-//│       Array & {0: 'app, 1: 'app1} <: Array & {0: 'A1, 1: Ls['A1]}
+//│       Array & {0: 'app, 1: 'app1} <: Array & {0: 'p, 1: 'q}
 //│       ('xs, 'f) ->{'eff} 'res <: ('app2, 'f) ->{'eff2} 'app1
 //│       'app3 <: ⊥ ∨ 'R <: 'app2
 //│       'app3 <: Ls[out 'A2]
@@ -178,9 +187,13 @@ fun map(xs, f) = if xs is
 //│       'f <: ('app4) ->{'eff1} 'app
 //│       'A4 <: 'app4
 //│       'xs & Cons <: Cons[out 'A4]
+//│   'p <: ⊥ ∨ 'q <: ⊥ ∨
+//│       'p <: 'A1
+//│       'q <: Ls['A1]
 //│   Nil <: 'R
-//│   'A2 <: ⊥ ∨ Cons['A3, 'B] <: 'R
-//│   Ls['A2] <: 'B
+//│   'A2 <: ⊥ ∨
+//│       Cons['A3, 'B] <: 'R
+//│       Ls['A2] <: 'B
 
 :fixme
 fun reduce: [A, B] -> ((Cons[A, Ls[A]], B, (A, B) -> B) -> B) & ((Nil, B, Any) -> B)

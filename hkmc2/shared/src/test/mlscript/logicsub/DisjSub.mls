@@ -247,7 +247,11 @@ data class Ls[A](prim: [R] -> (() -> R, (A, Ls[A]) -> R) -> R)
 fun nil() = new Ls((n, _) => n())
 fun cons(x, y) = new Ls((n, r) => r(x, y))
 //│ Signature of nil: ['A] -> () -> Ls['A]
-//│ Signature of cons: ['A] -> ('A, Ls['A]) -> Ls['A]
+//│ Signature of cons: ['x, 'y, 'A] -> ('x, 'y) -> Ls['A]
+//│ Where:
+//│   'x <: ⊥ ∨ 'y <: ⊥ ∨
+//│       'x <: 'A
+//│       'y <: Ls['A]
 
 fun map: [A, B, E] -> Ls[out A] -> (A -> B) -> Ls[out B]
 
