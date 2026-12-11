@@ -293,7 +293,10 @@ object SpecializedSwitch:
     case _ => assign.rest
   
   def unapply(b: Block)(using PostCondAnalysis) = b match
-    // * A `MemberRef` (e.g., a top-level `val`) is never assigned, so it can only head non-fallthrough chains.
+    // * A `MemberRef` scrutinee denotes an immutable `val` or a function value, so reading it once in a `switch`
+    //   cannot change the outcome: mutable fields are read through selections, and parameterless `fun`s are called.
+    //   It also never heads a fallthrough chain: only locals are assignable, and a `val` defined in a case body
+    //   has its own symbol.
     case m @ Match(scrut = r: Value.Ref) =>
       val chain = findMatchChainRec(m, r, Nil)
       val SwitchLike(scrut, cases, dflt, rest) = matchChainToSwitch(chain)

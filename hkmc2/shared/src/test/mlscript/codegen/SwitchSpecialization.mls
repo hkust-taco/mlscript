@@ -382,3 +382,87 @@ h(0)
 h(1)
 //│ = "x = 1"
 
+// A fallthrough on a `MemberRef` scrutinee would need to assign it
+:e
+:sjs
+val v = 0
+fun f() =
+  if v is 0 do
+    set v = 1
+  if v is 1 do
+    return "A"
+  return "B"
+//│ ╔══[COMPILATION ERROR] Cannot assign to value 'v'
+//│ ║  l.+4: 	    set v = 1
+//│ ║        	        ^^^^^
+//│ ╟── Defined here:
+//│ ║  l.+1: 	val v = 0
+//│ ╙──      	^^^^^^^^^
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let f7, v1;
+//│ f7 = function f() {
+//│   switch (v1) {
+//│     case 0:
+//│       throw "This code cannot be run as its compilation yielded an error.";
+//│     case 1:
+//│       return "A";
+//│   }
+//│   return "B"
+//│ };
+//│ v1 = 0;
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ v = 0
+
+// A mutable field is read through a selection into a new temporary for each test, so the tests never share a scrutinee
+:sjs
+class Test {
+  mut val x = 0
+  fun lol = set x += 1
+  fun test() =
+    if x is 0 do
+      set x = 1
+      lol
+    if x is 1 do
+      return "A"
+    return "B"
+}
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let Test1;
+//│ (class Test {
+//│   static {
+//│     Test1 = this
+//│   }
+//│   constructor() {
+//│     this.#x = 0;
+//│   }
+//│   #x;
+//│   get x() { return this.#x; }
+//│   set x(value) { this.#x = value; }
+//│   get lol() {
+//│     let tmp;
+//│     tmp = this.x + 1;
+//│     this.x = tmp;
+//│     return runtime.Unit;
+//│   }
+//│   test() {
+//│     let scrut, scrut1;
+//│     scrut = this.x;
+//│     if (scrut === 0) {
+//│       this.x = 1;
+//│       this.lol;
+//│     }
+//│     scrut1 = this.x;
+//│     if (scrut1 === 1) {
+//│       return "A"
+//│     }
+//│     return "B";
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["class", "Test"];
+//│ });
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect "B"
+new Test().test()
+//│ = "B"
+
