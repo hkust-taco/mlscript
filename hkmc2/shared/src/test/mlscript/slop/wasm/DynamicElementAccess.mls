@@ -1,0 +1,25 @@
+:.
+
+// On Wasm, the dynamic index `xs![i]` is compiled like the checked `xs.[i]`, for reads and for writes: a negative
+// index counts from the end of the tuple, and an index outside of the tuple traps. In JavaScript, the read yields
+// `undefined` for such an index (see `../ElementReads.mls`), and the write throws
+// (see `../DynamicElementWrites.mls`).
+
+
+let m = mut [1, 2, 3]
+set m![-1] = 9
+m![2] * 10 + m![-3]
+//│ Wasm result:
+//│ = 91
+
+:re
+let m = mut [1, 2, 3]
+m![3]
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+:re
+let m = mut [1, 2, 3]
+set m![3] = 1
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds

@@ -1,0 +1,49 @@
+:.
+
+// Typed arrays whose class the erased type loses, on Wasm (see `../TypedArrayErasure.mls`). The Wasm type of a typed
+// array depends on its class, so the backend rejects an access to one whose class is not statically known.
+
+
+// TODO: allow? The diagnostic of the element read should name the source types, and be reported once.
+:e
+let t = [new mut Int32Array(1)]
+t.0.[0].value
+//│ ╔══[COMPILATION ERROR] Cannot cast a Wasm value of type `(ref null any)` to `i32` in a different type hierarchy
+//│ ║  l.+2: 	t.0.[0].value
+//│ ╙──      	   ^^^^^^^^^^
+
+:e
+class Box[T](val content: T)
+let b = new Box(new mut Int32Array(1))
+b.content.[0].value
+//│ ╔══[COMPILATION ERROR] Cannot cast a Wasm value of type `(ref null any)` to `i32` in a different type hierarchy
+//│ ║  l.+3: 	b.content.[0].value
+//│ ╙──      	         ^^^^^^^^^^
+
+:e
+let t = [new mut Int32Array(3)]
+t.0.length
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend requires the class of a typed array to be statically known
+//│ ║  l.+2: 	t.0.length
+//│ ╙──      	^^^^^^^^^^
+
+// A parameter type recovers the class.
+:noInline
+fun store(a: Int32Array) =
+  set a.[0] = Int32(3)
+  a.[0].value + a.length
+let t = [new mut Int32Array(1)]
+store(t.0)
+//│ Wasm result:
+//│ = 4
+
+// * Class patterns
+
+// TODO: allow?
+:e
+:noInline
+fun kind(x: Any) = if x is
+  Int32Array then 1
+  else 2
+kind(new mut Int32Array(2))
+//│ ═══[COMPILATION ERROR] Pattern matching against class `Int32Array`, which has no Wasm runtime type information, is not implemented yet

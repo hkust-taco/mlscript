@@ -1,0 +1,56 @@
+:.
+
+// The class of a typed array determines the representation of its elements. The erased type of a tuple element or
+// of a value of a type parameter is unknown, so a typed array read from one has no statically known class in the
+// lowered program, though resolution knows it. The Wasm counterpart is `wasm/TypedArrayErasure.mls`.
+
+
+// JavaScript reads the elements dynamically.
+let t = [new mut Int32Array(1)]
+t.0.[0].value
+//│ = 0
+//│ t = [Int32Array { "0": 0 }]
+
+class Box[T](val content: T)
+let b = new Box(new mut Int32Array(1))
+b.content.[0].value
+//│ = 0
+//│ b = Box(Int32Array { "0": 0 })
+
+// A write needs the type of the elements.
+// TODO: allow?
+:e
+set t.0.[0] = Int32(3)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	set t.0.[0] = Int32(3)
+//│ ╙──      	    ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A parameter type recovers the class.
+fun store(a: Int32Array) = set a.[0] = Int32(3)
+store(t.0)
+t.0.[0].value
+//│ = 3
+
+// * Class patterns
+
+fun kind(x: Any) = if x is
+  Int32Array then 1
+  TypedArray then 2
+  [a, b] then 3
+  else 4
+[kind(new mut Int32Array(2)), kind(new mut Float64Array(2)), kind([1, 2])]
+//│ = [1, 2, 3]
+
+// * Dynamic construction
+
+// `new` does not freeze a typed array whose class is statically known (see `TypedArrays.mls`). The class that a
+// dynamic construction instantiates is not, and JavaScript cannot freeze a typed array that has elements.
+:fixme
+fun make(cls: dyn) = new! cls(2)
+make(Int8Array)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot freeze array buffer views with elements
+
+fun makeMutable(cls: dyn) = new! mut cls(2)
+makeMutable(Int8Array)
+//│ = Int8Array { "0": 0, "1": 0 }

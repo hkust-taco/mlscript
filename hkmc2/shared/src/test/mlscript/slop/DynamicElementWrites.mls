@@ -1,0 +1,44 @@
+:.
+
+// `set xs![i] = v` is a checked element write: like `set xs.[i] = v`, it calls the runtime's `setArrayElement`, which
+// counts a negative index from the end of the array and throws when the index is outside of the array.
+// The read `xs![i]` is not checked (see `ElementReads.mls`): it yields `undefined` for an index outside of the array.
+// TODO: should the write be unchecked like the read? `set xs.(i) = v` is the plain JavaScript write.
+
+
+:sjs
+let m = mut [1, 2, 3]
+set m![-1] = 9
+m
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let m, tmp; m = [ 1, 2, 3 ]; tmp = m; runtime.setArrayElement(tmp, -1, 9); return m
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [1, 2, 9]
+//│ m = [1, 2, 9]
+
+:re
+set m![3] = 0
+//│ ═══[RUNTIME ERROR] RangeError: Index 3 is out of range for an array of length 3
+
+m![3] is unsafe.undefined
+//│ = true
+
+// Resolution points to `![...]` for a value whose type has no member interface. A write through it expects an array.
+fun put(x: Any, i: Int, v: Int) = set x![i] = v
+let n = mut [1, 2]
+put(n, 0, 5)
+n
+//│ = [5, 2]
+//│ n = [5, 2]
+
+:re
+put(new mut Map(), 0, 5)
+//│ ═══[RUNTIME ERROR] TypeError: An element access expects an array, but the indexed value has no length
+
+// The dynamic selection `x.(i)` writes the property of any object, and can grow an array.
+fun putProperty(x: Any, i: Int, v: Int) = set x.(i) = v
+let grown = mut [1, 2]
+putProperty(grown, 2, 5)
+grown
+//│ = [1, 2, 5]
+//│ grown = [1, 2, 5]
