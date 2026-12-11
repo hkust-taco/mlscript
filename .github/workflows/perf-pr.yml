@@ -15,14 +15,14 @@ on:
     workflows: [ Performance ]
     types: [ completed ]
 
-# Runs of the same PR append to the same pages, so they publish one at a time, in order.
-concurrency:
-  group: perf-pr-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
-  cancel-in-progress: false
-
 jobs:
   report:
     if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    # Reports from the same branch append to shared pages. Publish one at a time and keep up
+    # to 100 waiting reports; the default queue replaces its pending report on each arrival.
+    concurrency:
+      group: perf-pr-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+      queue: max
     runs-on: ubuntu-latest
     permissions:
       actions: read
