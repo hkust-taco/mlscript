@@ -235,7 +235,8 @@ object ConstraintSolver:
   def constrain(lhs: Type, rhs: Type)(using ctx: KCtx, cctx:CCtx)(using TL, Raise): Unit =
     val alternatives = rhs.disjuncts.toList
     val (ps, ts) = alternatives.partition(_.partialpattern)
-    if ts.lengthCompare(1) > 0 then
+    if ts.lengthCompare(1) > 0 && cctx.cache.facts.below(lhs, rhs) then ()
+    else if ts.lengthCompare(1) > 0 then
       val p = lhs.toDnf -> rhs
       if cctx.cached(p) then log(s"Cached!")
       else tl.trace(s"CONSTRAINT ${lhs.showDbg} <: ${rhs.showDbg}"):

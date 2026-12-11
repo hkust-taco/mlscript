@@ -1,0 +1,6 @@
+#config(language: Language(typeCheck: TypeChecking()))
+
+// Both alternatives have the same runtime tag. The first covers the source.
+class Box[A]()
+fun intoUnion(b: Box[1]) = b as (Box[1] | Box["s"])
+//│ Signature of intoUnion: (Box[1]) -> Box[1] | Box["s"]
