@@ -7,10 +7,11 @@ open annotations.{ tailcall }
 
 // The reference sits inside a nested getter, so resolution reaches `top` through `inner`.
 let count = 100000
-fun top = if count == 0 then 0 else
+fun top = if count == 0 then 0 else {
   set count -= 1
   fun inner = @tailcall top
   inner
+}
 //│ count = 100000
 
 :expect 0
@@ -19,12 +20,14 @@ top
 
 // Two getters that call each other.
 let steps = 100001
-fun even = if steps == 0 then true else
+fun even = if steps == 0 then true else {
   set steps -= 1
   @tailcall odd
-fun odd = if steps == 0 then false else
+}
+fun odd = if steps == 0 then false else {
   set steps -= 1
   @tailcall even
+}
 //│ steps = 100001
 
 :expect false
@@ -33,12 +36,14 @@ even
 
 // A getter defined inside a function.
 :lift
-fun countDown(start) =
+fun countDown(start) = {
   let n = start
-  fun loop = if n == 0 then 0 else
+  fun loop = if n == 0 then 0 else {
     set n -= 1
     @tailcall loop
+  }
   loop
+}
 
 :expect 0
 countDown(100000)
@@ -48,12 +53,14 @@ countDown(100000)
 // A nested function with a parameter list behaves the same way; `@tailrec` on it is rejected.
 :breakme
 :e
-fun unlifted(start) =
+fun unlifted(start) = {
   let n = start
-  fun loop = if n == 0 then 0 else
+  fun loop = if n == 0 then 0 else {
     set n -= 1
     @tailcall loop
+  }
   loop
+}
 unlifted(3)
 //│ = 0
 
