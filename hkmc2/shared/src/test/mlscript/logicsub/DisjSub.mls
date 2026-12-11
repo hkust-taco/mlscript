@@ -8,6 +8,9 @@ declare fun (+): (Int, Int) -> Int
 fun andt(x) = x && true
 fun k(f: Nothing -> Bool) = 1
 fun ap(f) = x => f(x)
+//│ Signature of andt: (Bool) -> Bool
+//│ Signature of k: ((⊥) -> Bool) -> 1
+//│ Signature of ap: ['x, 'app, 'eff] -> (('x) ->{'eff} 'app) -> ('x) ->{'eff} 'app
 
 k(andt)
 //│ Type: 1
@@ -60,6 +63,7 @@ x =>
 
 fun ap1(f)=f(1)
 ap1(idIB)
+//│ Signature of ap1: ['app, 'eff] -> ((1) ->{'eff} 'app) ->{'eff} 'app
 //│ Type: Int
 
 ap(idIB)(1)
@@ -74,6 +78,11 @@ x => idIB(x)
 
 fun forward(x) = idIB(x)
 forward
+//│ Signature of forward: ['x, 'app, 'eff] -> ('x) ->{'eff} 'app
+//│ Where:
+//│   'x >:< Int => (Int) -> Int <: Function[in Array & {0: Int} & Array & {0: 'x}, out 'app, out 'eff]
+//│   'x >:< Bool => (Bool) -> Bool <: Function[in Array & {0: Bool} & Array & {0: 'x}, out 'app, out 'eff]
+//│   'x <: Int | Bool
 //│ Type: ['x, 'app, 'eff] -> ('x) ->{'eff} 'app
 //│ Where:
 //│   'x >:< Int => (Int) -> Int <: Function[in Array & {0: Int} & Array & {0: 'x}, out 'app, out 'eff]
@@ -195,6 +204,7 @@ fun foo(x) = if x is
   [true, true] then 1
   [false, false] then 2
 //│ ═══[COMPILATION ERROR] Unsupported pattern
+//│ Signature of foo: (⊤) -> ⊥
 
 :fixme
 {x: 1, y:true}
@@ -213,6 +223,7 @@ k
 //│ ║        	  ^^^^^^^
 //│ ║  l.+3: 	  b: f(true)
 //│ ╙──      	^^^^^^^^^^^^
+//│ Signature of k: (⊤) -> ⊥
 //│ Type: (⊤) -> ⊥
 
 :fixme
@@ -232,6 +243,7 @@ k
 //│ ║        	  ^^^^^^^
 //│ ║  l.+3: 	  b: f(y)
 //│ ╙──      	^^^^^^^^^
+//│ Signature of k: (⊤) -> (⊤, ⊤) -> ⊥
 //│ Type: (⊤) -> (⊤, ⊤) -> ⊥
 
 :fixme
@@ -257,6 +269,8 @@ k(idIB)("true", 1)
 data class Ls[A](prim: [R] -> (() -> R, (A, Ls[A]) -> R) -> R)
 fun nil() = new Ls((n, _) => n())
 fun cons(x, y) = new Ls((n, r) => r(x, y))
+//│ Signature of nil: ['A] -> () -> Ls['A]
+//│ Signature of cons: ['A] -> ('A, Ls['A]) -> Ls['A]
 
 fun map: [A, B, E] -> Ls[out A] -> (A -> B) -> Ls[out B]
 
@@ -322,6 +336,10 @@ x => k(x, x)
 
 // Recursive functions and higher-rank ascription from the BbML worksheets.
 fun f(x) = f(x.a)
+//│ Signature of f: ['x, 'tmp] -> ('x) -> ⊥
+//│ Where:
+//│   'x <: Object & {a: 'tmp}
+//│   'tmp <: 'x
 
 f => (let g = x => f(x(x)) in g) as [A] -> A -> A
 //│ Type: (⊤) -> [outer, 'A] -> ('A) -> 'A

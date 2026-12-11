@@ -20,6 +20,8 @@ fun neg(x) = if x is
   Fls then tru
 fun car(x) = x.Cons#car
 fun cdr(x) = x.Cons#cdr
+//│ Signature of car: ['A] -> (Cons[out 'A]) -> 'A
+//│ Signature of cdr: ['B] -> (Cons[?, out 'B]) -> 'B
 
 
 
@@ -99,11 +101,40 @@ data class Ls[A](prim: [R] -> (() -> R, (A, Ls[A]) -> R) -> R)
 fun nil() = new Ls((n, _) => n())
 fun cons(p, q) = new Ls((n, r) => r(p, q))
 fun from(x) = x.Ls#prim(() => new Nil(), (x, y) => new Cons(x, from(y)))
+//│ Signature of nil: ['A] -> () -> Ls['A]
+//│ Signature of cons: ['A] -> ('A, Ls['A]) -> Ls['A]
+//│ Signature of from: ['x, 'A, 'A1, 'R, 'B] -> ('x) -> 'R
+//│ Where:
+//│   Ls['A] <: 'x
+//│   'A <: 'A1
+//│   'x <: Ls[out 'A]
+//│   Cons['A1, 'B] <: 'R
+//│   Nil <: 'B
+//│   Cons['A1, 'B] <: 'B
+//│   Nil <: 'R
+//│   'R | Nil | Cons['A1, 'B] <: 'B
 
 fun _in(x) = if x is
   Nil then nil()
   Cons then cons(car(x), cdr(x))
 fun _out(x) = x.Ls#prim(() => new Nil(), (x, y) => new Cons(x, y))
+//│ Signature of _in: ['x, 'eff, 'eff1, 'eff2, 'eff3, 'app, 'res, 'A, 'app1, 'app2, 'B, 'A1, 'eff4, 'app3, 'A2] -> ('x) ->{'eff3} 'res
+//│ Where:
+//│   'x <: Nil | Cons
+//│   'x >:< Cons =>
+//│       'eff | 'eff1 | 'eff2 <: 'eff3
+//│       'app <: 'res
+//│       ('A, Ls['A]) -> Ls['A] <: ('app1, 'app2) ->{'eff} 'app
+//│       (Cons[?, out 'B]) -> 'B <: ('x & Cons) ->{'eff2} 'app2
+//│       (Cons[out 'A1]) -> 'A1 <: ('x & Cons) ->{'eff1} 'app1
+//│   'x >:< Nil =>
+//│       'eff4 <: 'eff3
+//│       'app3 <: 'res
+//│       () -> Ls['A2] <: () ->{'eff4} 'app3
+//│ Signature of _out: ['A, 'A1, 'B] -> (Ls[out 'A]) -> Cons['A1, 'B] | Nil
+//│ Where:
+//│   'A <: 'A1
+//│   Ls['A] <: 'B
 
 fun map: [A, B] -> (Ls[A], A -> B) -> Ls[B]
 fun map(xs, f) =
@@ -129,6 +160,24 @@ xs map(negate)
 fun map(xs, f) = if xs is
     Cons then cons(f(car(xs)), map(_out(cdr(xs)), f))
     Nil then nil()
+//│ Signature of map: ['xs, 'eff, 'eff1, 'app, 'res, 'A, 'eff2, 'eff3, 'eff4, 'eff5, 'eff6, 'eff7, 'app1, 'A1, 'app2, 'app3, 'f, 'app4, 'A2, 'A3, 'B, 'app5, 'B1, 'app6, 'A4] -> ('xs, 'f) ->{'eff1} 'res
+//│ Where:
+//│   'xs <: Cons | Nil
+//│   'xs >:< Nil =>
+//│       'eff <: 'eff1
+//│       'app <: 'res
+//│       () -> Ls['A] <: () ->{'eff} 'app
+//│   'xs >:< Cons =>
+//│       'eff2 | 'eff3 | 'eff4 | 'eff5 | 'eff6 | 'eff7 <: 'eff1
+//│       'app1 <: 'res
+//│       ('A1, Ls['A1]) -> Ls['A1] <: ('app2, 'app3) ->{'eff2} 'app1
+//│       ('xs, 'f) ->{'eff1} 'res <: ('app4, 'f) ->{'eff5} 'app3
+//│       (Ls[out 'A2]) -> Cons['A3, 'B] | Nil <: ('app5) ->{'eff6} 'app4
+//│       (Cons[?, out 'B1]) -> 'B1 <: ('xs & Cons) ->{'eff7} 'app5
+//│       'f <: ('app6) ->{'eff3} 'app2
+//│       (Cons[out 'A4]) -> 'A4 <: ('xs & Cons) ->{'eff4} 'app6
+//│   'A2 <: 'A3
+//│   Ls['A2] <: 'B
 
 :fixme
 fun reduce: [A, B] -> ((Cons[A, Ls[A]], B, (A, B) -> B) -> B) & ((Nil, B, Any) -> B)

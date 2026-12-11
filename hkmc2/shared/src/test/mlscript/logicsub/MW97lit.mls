@@ -9,6 +9,14 @@ fun test(x, y) = if
   y is false then false
 test
 //│ = fun test
+//│ Signature of test: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: true | false ∨ 'y <: false
+//│   'x >:< true =>
+//│       'y <: true | false
+//│       'y >:< true => true <: 'res
+//│   'x <: false ∨ 'y <: ¬false ∨ false <: 'res
+//│   'x >:< false => false <: 'res
 //│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: true | false ∨ 'y <: false
@@ -26,6 +34,14 @@ fun test(x, y) = if
   y is false then y
 test
 //│ = fun test
+//│ Signature of test: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: true | false ∨ 'y <: false
+//│   'x >:< true =>
+//│       'y <: true | false
+//│       'y >:< true => 'x & true <: 'res
+//│   'x <: false ∨ 'y <: ¬false ∨ 'y & false <: 'res
+//│   'x >:< false => 'x & false <: 'res
 //│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: true | false ∨ 'y <: false
@@ -85,6 +101,16 @@ fun test(x, y) = if
   y is false then false
 test
 //│ = fun test
+//│ Signature of test: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: true | false ∨ 'y <: false
+//│   'x >:< false =>
+//│       'y <: true | false
+//│       'y >:< true => false <: 'res
+//│   'x >:< true =>
+//│       'y <: true | false
+//│       'y >:< true => true <: 'res
+//│   'x <: ⊥ ∨ 'y <: ¬false ∨ false <: 'res
 //│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: true | false ∨ 'y <: false
@@ -103,6 +129,16 @@ fun test(x, y) = if
   y is false then false
 test
 //│ = fun test
+//│ Signature of test: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: true | false ∨ 'y <: false
+//│   'x >:< false =>
+//│       'y <: true | false
+//│       'y >:< true => false <: 'res
+//│   'x >:< true =>
+//│       'y <: true | false
+//│       'y >:< true => true <: 'res
+//│   'x <: ⊥ ∨ 'y <: ¬false ∨ false <: 'res
 //│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: true | false ∨ 'y <: false

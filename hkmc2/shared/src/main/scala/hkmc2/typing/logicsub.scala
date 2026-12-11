@@ -22,6 +22,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   import tl.{trace, log}
   private val builtinOps = Elaborator.binaryOps ++ Elaborator.unaryOps ++ Elaborator.aliasOps.keySet
 
+  /** Observe an unannotated function at its definition site, while its original
+    * bounds are available and before subsequent statements can constrain captures. */
+  protected def onInferredSignature(sym: Symbol, signature: InferredSignature): Unit = ()
+
   private def error(msg: Ls[Message -> Opt[Loc]], extraInfo: => Opt[Any] = N) =
     raise(ErrorReport(msg, extraInfo = extraInfo))
     Bot // TODO: error type?
@@ -171,7 +175,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         {
           given CCtx = CCtx.init(lam, N)
           constrain(funTy, funTyV)
-          ctx += sym -> generalize(funTy, S(outer), ctx.lvl + 1)
+          val signature = generalize(funTy, S(outer), ctx.lvl + 1)
+          ctx += sym -> signature.scheme
+          onInferredSignature(sym, signature)
         }
     case _ =>
       error(msg"Function definition shape not yet supported for ${sym.nme}" -> lam.toLoc :: Nil)
@@ -234,7 +240,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** Quantifies the function's inference variables at its definition level.
     * Bounds and their fallbacks can mention variables absent from the function
     * type; each instantiation needs fresh copies of those variables as well. */
-  private def generalize(ty: Type, outer: Opt[InfVar], lvl: Int)(using ctx: InfCtx): PolyType =
+  private def generalize(ty: Type, outer: Opt[InfVar], lvl: Int)(using ctx: InfCtx): InferredSignature =
     val vars = List.newBuilder[InfVar]
     object Collect extends BoundTraverser:
       override def visitVariable(v: InfVar): Unit =

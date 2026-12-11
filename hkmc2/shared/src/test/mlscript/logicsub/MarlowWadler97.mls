@@ -34,6 +34,14 @@ test
 //│ >    x is Fls then fls⁰
 //│ >    y is Fls then fls⁰
 //│ = fun test
+//│ Signature of test: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Tru | Fls ∨ 'y <: Fls
+//│   'x >:< Tru =>
+//│       'y <: Tru | Fls
+//│       'y >:< Tru => Tru <: 'res
+//│   'x <: Fls ∨ 'y <: ¬Fls ∨ Fls <: 'res
+//│   'x >:< Fls => Fls <: 'res
 //│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: Tru | Fls ∨ 'y <: Fls
@@ -105,6 +113,16 @@ fun test(x, y) = if
   x is Fls and y is Tru then fls
   y is Fls then fls
 // test
+//│ Signature of test: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Tru | Fls ∨ 'y <: Fls
+//│   'x >:< Fls =>
+//│       'y <: Tru | Fls
+//│       'y >:< Tru => Fls <: 'res
+//│   'x >:< Tru =>
+//│       'y <: Tru | Fls
+//│       'y >:< Tru => Tru <: 'res
+//│   'x <: ⊥ ∨ 'y <: ¬Fls ∨ Fls <: 'res
 
 // * Note: and this one even larger
 
@@ -114,3 +132,13 @@ fun test(x, y) = if
   y is Fls then fls
   y is Fls then fls
 // test
+//│ Signature of test: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Tru | Fls ∨ 'y <: Fls
+//│   'x >:< Fls =>
+//│       'y <: Tru | Fls
+//│       'y >:< Tru => Fls <: 'res
+//│   'x >:< Tru =>
+//│       'y <: Tru | Fls
+//│       'y >:< Tru => Tru <: 'res
+//│   'x <: ⊥ ∨ 'y <: ¬Fls ∨ Fls <: 'res

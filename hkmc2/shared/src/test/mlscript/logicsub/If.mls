@@ -12,6 +12,11 @@ fun f(x) = if x is
   Int then 0
   Bool then x
 f
+//│ Signature of f: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int | Bool
+//│   'x >:< Bool => 'x & Bool <: 'res
+//│   'x >:< Int => 0 <: 'res
 //│ Type: ['x, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Int | Bool
@@ -46,6 +51,12 @@ fun f(x, y) = if
   x is Int then 1
   y is Str then ""
 f(1, "")
+//│ Signature of f: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int ∨
+//│       'y <: Str
+//│       'y >:< Str => "" <: 'res
+//│   'x >:< Int => 1 <: 'res
 //│ Type: 1
 
 f(1, sib)
@@ -55,6 +66,12 @@ fun f(x, y) = if
   y is Str then ""
   x is Int then 1
 f(1, "")
+//│ Signature of f: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'y <: Str ∨
+//│       'x <: Int
+//│       'x >:< Int => 1 <: 'res
+//│   'y >:< Str => "" <: 'res
 //│ Type: ""
 
 f(1, sib)
@@ -64,8 +81,55 @@ fun foorec(x, y, r) = if
   x is Int and y is Int then x + y
   x is Str then neg(y)
   y is Str then r(y, x, r)
+//│ Signature of foorec: ['x, 'y, 'r, 'app, 'eff, 'eff1, 'res] -> ('x, 'y, 'r) ->{'eff1} 'res
+//│ Where:
+//│   'x <: Int | Str ∨ 'y <: Str
+//│   'y >:< Str =>
+//│       'x <: Int | Str ∨ 'r <: ('y & Str, 'x & ¬Int & ¬Str, 'r) ->{'eff} 'app
+//│       'x >:< Int => 'r <: ('y & Str, 'x & Int, 'r) ->{'eff} 'app
+//│   'x >:< Int =>
+//│       'y <: Int | Str
+//│       'y >:< Int => Int <: 'res
+//│   'x <: Str ∨ 'y <: ¬Str ∨
+//│       'eff <: 'eff1
+//│       'app <: 'res
+//│   'x >:< Str =>
+//│       Bool <: 'res
+//│       'y <: Int ∨ 'y <: Bool | Int
+//│       'y >:< Int => 'y & Int <: Bool
 
 fun foo(x, y) = foorec(x, y, foorec)
+//│ Signature of foo: ['x, 'r, 'x1, 'y, 'r1, 'app, 'eff, 'eff1, 'res, 'app1, 'eff2, 'eff3, 'res1, 'y1] -> ('x, 'y1) ->{'eff3} 'res1
+//│ Where:
+//│   ('x1, 'y, 'r1) ->{'eff1} 'res <: 'r
+//│   'x1 <: Int | Str ∨ 'y <: Str
+//│   'y >:< Str =>
+//│       'x1 <: Int | Str ∨ 'r1 <: ('y & Str, 'x1 & ¬Int & ¬Str, 'r1) ->{'eff} 'app
+//│       'x1 >:< Int => 'r1 <: ('y & Str, 'x1 & Int, 'r1) ->{'eff} 'app
+//│   'x1 >:< Int =>
+//│       'y <: Int | Str
+//│       'y >:< Int => Int <: 'res
+//│   'x1 <: Str ∨ 'y <: ¬Str ∨
+//│       'eff <: 'eff1
+//│       'app <: 'res
+//│   'x1 >:< Str =>
+//│       Bool <: 'res
+//│       'y <: Int ∨ 'y <: Bool | Int
+//│       'y >:< Int => 'y & Int <: Bool
+//│   'x <: Str ∨ 'y1 <: ¬Str ∨
+//│       'eff2 <: 'eff3
+//│       'app1 <: 'res1
+//│   'x <: Int | Str ∨ 'y1 <: Str
+//│   'x >:< Int =>
+//│       'y1 <: Int | Str
+//│       'y1 >:< Int => Int <: 'res1
+//│   'x >:< Str =>
+//│       Bool <: 'res1
+//│       'y1 <: Int ∨ 'y1 <: Bool | Int
+//│       'y1 >:< Int => 'y1 & Int <: Bool
+//│   'y1 >:< Str =>
+//│       'x <: Int | Str ∨ 'r <: ('y1 & Str, 'x & ¬Int & ¬Str, 'r) ->{'eff2} 'app1
+//│       'x >:< Int => 'r <: ('y1 & Str, 'x & Int, 'r) ->{'eff2} 'app1
 
 foo(true, "")
 //│ Type: Bool
@@ -114,6 +178,12 @@ fun increv(x) = if x is
   else
     rev(x)
 increv
+//│ Signature of increv: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int ∨
+//│       Str <: 'res
+//│       'x <: Str | Int
+//│   'x >:< Int => Int <: 'res
 //│ Type: ['x, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Int ∨
@@ -125,6 +195,11 @@ fun increv'(x) = if x is
   Int then x + 1
   Str then rev(x)
 increv'
+//│ Signature of increv': ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int | Str
+//│   'x >:< Str => Str <: 'res
+//│   'x >:< Int => Int <: 'res
 //│ Type: ['x, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Int | Str
@@ -164,6 +239,15 @@ increv'(sib)
 fun f(x, y) = if
   x is Int and y is Int then 1
   x is Bool then y
+//│ Signature of f: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int | Bool
+//│   'x >:< Int =>
+//│       'y <: Int
+//│       'y >:< Int => 1 <: 'res
+//│   'x >:< Bool =>
+//│       'y <: Int ∨ 'y <: 'res | Int
+//│       'y >:< Int => 'y & Int <: 'res
 
 x => if x is
   true then 0
@@ -196,6 +280,13 @@ fun f(x) = if
   else
     neg(x)
 f
+//│ Signature of f: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int | Str ∨
+//│       Bool <: 'res
+//│       'x <: Bool | Int | Str
+//│   'x >:< Str => Str <: 'res
+//│   'x >:< Int => Int <: 'res
 //│ Type: ['x, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Int | Str ∨
@@ -221,6 +312,16 @@ fun f(x, y) = if
   else
     neg(x)
 f
+//│ Signature of f: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int | Str ∨ 'y <: Str ∨
+//│       Bool <: 'res
+//│       'x <: Bool | Int | Str
+//│   'x >:< Str => 'y <: Str ∨
+//│       Int <: 'res
+//│       'y <: Int | Str
+//│   'y >:< Str => 'x <: Int ∨ 1 <: 'res
+//│   'x >:< Int => 'y <: 'res
 //│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: Int | Str ∨ 'y <: Str ∨
@@ -245,6 +346,14 @@ fun f(x, y) = if
   x is Int then 1
   y is Int then neg(x)
 f
+//│ Signature of f: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int ∨
+//│       'y <: Int
+//│       'y >:< Int =>
+//│           Bool <: 'res
+//│           'x <: Bool | Int
+//│   'x >:< Int => 1 <: 'res
 //│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: Int ∨
@@ -261,6 +370,11 @@ f(ib, 1)
 fun capture(x) =
   fun choose(y) = if y is Int then x else y
   choose(1)
+//│ Signature of choose: ['y, 'res] -> ('y) -> 'res
+//│ Where:
+//│   'y <: Int ∨ 'y <: 'res | Int
+//│   'y >:< Int => 'x <: 'res
+//│ Signature of capture: ['x] -> ('x) -> 'x
 
 capture("s") as "s"
 //│ Type: "s"

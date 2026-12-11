@@ -21,11 +21,25 @@ cons
 //│   0 <: 'Tl
 
 fun cons(hd, tl) = new Cons(hd, tl)
+//│ Signature of cons: ['A, 'Tl] -> ('A, 'Tl) -> Cons['A, 'Tl]
 
 fun map(xs, f) =
   if xs is
     Nil then nil
     Cons then new Cons(f(xs.Cons#hd), map(xs.Cons#tl, f))
+//│ Signature of map: ['xs, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'app, 'f, 'Tl1, 'app1, 'A1] -> ('xs, 'f) ->{'eff2} 'res
+//│ Where:
+//│   'xs <: Nil | Cons
+//│   'xs >:< Cons =>
+//│       'eff | 'eff1 <: 'eff2
+//│       Cons['A, 'Tl] <: 'res
+//│       'app <: 'Tl
+//│       ('xs, 'f) ->{'eff2} 'res <: ('Tl1, 'f) ->{'eff1} 'app
+//│       'xs & Cons <: Cons[?, out 'Tl1]
+//│       'app1 <: 'A
+//│       'f <: ('A1) ->{'eff} 'app1
+//│       'xs & Cons <: Cons[out 'A1]
+//│   'xs >:< Nil => Nil <: 'res
 
 nil map(x => x)
 //│ Type: Nil
@@ -76,6 +90,44 @@ fun maprec(xs, f, r) =
     Nil then nil
     Cons then new Cons(f(xs.Cons#hd), r(xs.Cons#tl, f, r))
 fun map(xs, f) = maprec(xs, f, maprec)
+//│ Signature of maprec: ['xs, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'app, 'r, 'Tl1, 'f, 'app1, 'A1] -> ('xs, 'f, 'r) ->{'eff2} 'res
+//│ Where:
+//│   'xs <: Nil | Cons
+//│   'xs >:< Cons =>
+//│       'eff | 'eff1 <: 'eff2
+//│       Cons['A, 'Tl] <: 'res
+//│       'app <: 'Tl
+//│       'r <: ('Tl1, 'f, 'r) ->{'eff1} 'app
+//│       'xs & Cons <: Cons[?, out 'Tl1]
+//│       'app1 <: 'A
+//│       'f <: ('A1) ->{'eff} 'app1
+//│       'xs & Cons <: Cons[out 'A1]
+//│   'xs >:< Nil => Nil <: 'res
+//│ Signature of map: ['xs, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'app, 'r, 'xs1, 'eff3, 'eff4, 'eff5, 'A1, 'Tl1, 'res1, 'app1, 'r1, 'Tl2, 'f, 'app2, 'A2, 'Tl3, 'app3, 'A3, 'f1] -> ('xs, 'f1) ->{'eff2} 'res
+//│ Where:
+//│   ('xs1, 'f, 'r1) ->{'eff5} 'res1 <: 'r
+//│   'xs1 <: Nil | Cons
+//│   'xs1 >:< Cons =>
+//│       'eff3 | 'eff4 <: 'eff5
+//│       Cons['A1, 'Tl1] <: 'res1
+//│       'app1 <: 'Tl1
+//│       'r1 <: ('Tl2, 'f, 'r1) ->{'eff4} 'app1
+//│       'xs1 & Cons <: Cons[?, out 'Tl2]
+//│       'app2 <: 'A1
+//│       'f <: ('A2) ->{'eff3} 'app2
+//│       'xs1 & Cons <: Cons[out 'A2]
+//│   'xs1 >:< Nil => Nil <: 'res1
+//│   'xs <: Nil | Cons
+//│   'xs >:< Cons =>
+//│       'eff | 'eff1 <: 'eff2
+//│       Cons['A, 'Tl] <: 'res
+//│       'app <: 'Tl
+//│       'r <: ('Tl3, 'f1, 'r) ->{'eff1} 'app
+//│       'xs & Cons <: Cons[?, out 'Tl3]
+//│       'app3 <: 'A
+//│       'f1 <: ('A3) ->{'eff} 'app3
+//│       'xs & Cons <: Cons[out 'A3]
+//│   'xs >:< Nil => Nil <: 'res
 
 
 nil map(x => x)

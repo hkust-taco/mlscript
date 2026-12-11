@@ -14,6 +14,12 @@ declare fun (==): (Int, Int) -> Bool
 fun f(x) = if x is
   Int then x + 1  // x: Int
   else x.a        // x: ~Int
+//│ Signature of f: ['x, 'tmp, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int ∨
+//│       'tmp <: 'res
+//│       'x <: Object & {a: 'tmp} | Int
+//│   'x >:< Int => Int <: 'res
 
 // Union elimination rule and set-theoretic types can capture occurence typing
 // and the refinement can occur in any position
@@ -23,6 +29,18 @@ fun f(x1, x2) = if
   x1(x2) is Int then x2 + 1
   else
     concat(x1(x2), x2)
+//│ Signature of f: ['x1, 'x2, 'app, 'eff, 'eff1, 'res, 'app1] -> ('x1, 'x2) ->{'eff1} 'res
+//│ Where:
+//│   'x1 <: ('x2) ->{'eff1} 'app
+//│   'app <: Int ∨
+//│       'eff <: 'eff1
+//│       Str <: 'res
+//│       'x2 <: Str
+//│       'app1 <: Str
+//│       'x1 <: ('x2) ->{'eff} 'app1
+//│   'app >:< Int =>
+//│       Int <: 'res
+//│       'x2 <: Int
 
 fun id: (Int -> Int) & (Str -> Str)
 
@@ -68,6 +86,15 @@ fun f(x1, x2) = if x2 is
   Int then x2 + 1
   else
     concat(x1(x2), x2)
+//│ Signature of f: ['x1, 'x2, 'eff, 'eff1, 'res, 'app] -> ('x1, 'x2) ->{'eff1} 'res
+//│ Where:
+//│   'x2 <: Int ∨
+//│       'eff <: 'eff1
+//│       Str <: 'res
+//│       'x2 <: Str | Int
+//│       'app <: Str
+//│       'x1 <: ('x2 & ¬Int) ->{'eff} 'app
+//│   'x2 >:< Int => Int <: 'res
 
 f(id, strint)
 //│ Type: Int | Str
@@ -82,6 +109,7 @@ class
 let tru = new Tru()
 let fls = new Fls()
 fun prod(p, q) = new Prod(p, q)
+//│ Signature of prod: ['A, 'B] -> ('A, 'B) -> Prod['A, 'B]
 
 // Maximal Sharing Canonical Forms is used in type checking
 
@@ -185,6 +213,33 @@ fun f(a, n) = if
     else a.Prod#snd
   a(n) is Int then a(n) < 42
   else a(n)
+//│ Signature of f: ['a, 'app, 'eff, 'eff1, 'app1, 'res, 'n, 'eff2, 'app2, 'eff3, 'B, 'A, 'B1, 'B2, 'A1] -> ('a, 'n) ->{'eff1} 'res
+//│ Where:
+//│   'a <: Prod ∨
+//│       'app <: Int ∨
+//│           'eff <: 'eff1
+//│           'app1 <: 'res
+//│           'a <: (('n) ->{'eff} 'app1) | Prod
+//│       'app >:< Int =>
+//│           'eff2 <: 'eff1
+//│           Bool <: 'res
+//│           'app2 <: Int
+//│           'a <: (('n) ->{'eff2} 'app2) | Prod
+//│       'eff3 <: 'eff1
+//│       'a <: (('n) ->{'eff3} 'app) | Prod
+//│   'a >:< Prod =>
+//│       'A <: Int ∧ ('A <: ¬Int ∨ 'B1 <: Int) ∨
+//│           'B <: 'res
+//│           'a & Prod <: Prod[?, out 'B]
+//│       'A >:< Int =>
+//│           'B1 >:< Int =>
+//│               Bool <: 'res
+//│               'B2 <: Int
+//│               'a & Prod <: Prod[?, out 'B2]
+//│               'A1 <: Int
+//│               'a & Prod <: Prod[out 'A1]
+//│           'a & Prod <: Prod[?, out 'B1]
+//│       'a & Prod <: Prod[out 'A]
 
 // while a(n) is Int, in the then branch, a(n) still has type Int | Bool
 
@@ -218,6 +273,26 @@ fun f(a, n) = if
   let x = a(n)
   x is Int then x < 42
   else x
+//│ Signature of f: ['a, 'app, 'eff, 'res, 'eff1, 'n, 'B, 'A, 'B1, 'B2, 'A1] -> ('a, 'n) ->{'eff} 'res
+//│ Where:
+//│   'a <: Prod ∨
+//│       'app <: Int ∨ 'app <: 'res | Int
+//│       'app >:< Int => Bool <: 'res
+//│       'eff1 <: 'eff
+//│       'a <: (('n) ->{'eff1} 'app) | Prod
+//│   'a >:< Prod =>
+//│       'A <: Int ∧ ('A <: ¬Int ∨ 'B1 <: Int) ∨
+//│           'B <: 'res
+//│           'a & Prod <: Prod[?, out 'B]
+//│       'A >:< Int =>
+//│           'B1 >:< Int =>
+//│               Bool <: 'res
+//│               'B2 <: Int
+//│               'a & Prod <: Prod[?, out 'B2]
+//│               'A1 <: Int
+//│               'a & Prod <: Prod[out 'A1]
+//│           'a & Prod <: Prod[?, out 'B1]
+//│       'a & Prod <: Prod[out 'A]
 
 :fixme
 f(a, n)
@@ -244,6 +319,10 @@ f(a, n)
 
 fun is_int(x) =
   if x is Int then tru else fls
+//│ Signature of is_int: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int ∨ Fls <: 'res
+//│   'x >:< Int => Tru <: 'res
 
 is_int as Int -> Tru
 //│ Type: (Int) -> Tru
@@ -255,6 +334,11 @@ fun is_bool(x) = if x is
   Tru then tru
   Fls then tru
   else fls
+//│ Signature of is_bool: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Tru | Fls ∨ Fls <: 'res
+//│   'x >:< Fls => Tru <: 'res
+//│   'x >:< Tru => Tru <: 'res
 
 is_bool as (Tru | Fls) -> Tru
 //│ Type: (Tru | Fls) -> Tru
@@ -270,6 +354,11 @@ fun not_(x) = if x is
   Fls then tru
   Z then tru
   else fls
+//│ Signature of not_: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Fls | Z ∨ Fls <: 'res
+//│   'x >:< Z => Tru <: 'res
+//│   'x >:< Fls => Tru <: 'res
 
 not_ as (Fls | Z) -> Tru
 //│ Type: (Fls | Z) -> Tru
@@ -278,6 +367,14 @@ not_ as ~(Fls | Z) -> Fls
 //│ Type: (¬Fls & ¬Z) -> Fls
 
 fun to_bool(x) = x not_() not_()
+//│ Signature of to_bool: ['x, 'res, 'res1] -> ('x) -> 'res1
+//│ Where:
+//│   'x <: Fls | Z ∨ Fls <: 'res
+//│   'x >:< Z => Tru <: 'res
+//│   'x >:< Fls => Tru <: 'res
+//│   'res <: Fls | Z ∨ Fls <: 'res1
+//│   'res >:< Z => Tru <: 'res1
+//│   'res >:< Fls => Tru <: 'res1
 
 to_bool as (Fls | Z) -> Fls
 //│ Type: (Fls | Z) -> Fls
@@ -289,6 +386,20 @@ fun and_(x, y) = if x is
   Fls then fls
   Z then fls
   else to_bool(y)
+//│ Signature of and_: ['x, 'eff, 'eff1, 'app, 'res, 'x1, 'res1, 'y, 'res2] -> ('x, 'y) ->{'eff1} 'res
+//│ Where:
+//│   'x <: Fls | Z ∨
+//│       'eff <: 'eff1
+//│       'app <: 'res
+//│       ('x1) -> 'res1 <: ('y) ->{'eff} 'app
+//│       'res2 >:< Fls => Tru <: 'res1
+//│       'res2 >:< Z => Tru <: 'res1
+//│       'res2 <: Fls | Z ∨ Fls <: 'res1
+//│       'x1 >:< Fls => Tru <: 'res2
+//│       'x1 >:< Z => Tru <: 'res2
+//│       'x1 <: Fls | Z ∨ Fls <: 'res2
+//│   'x >:< Z => Fls <: 'res
+//│   'x >:< Fls => Fls <: 'res
 
 and_ as (Fls | Z, Any) -> Fls
 //│ Type: (Fls | Z, ⊤) -> Fls
@@ -301,6 +412,29 @@ and_ as (~(Fls | Z), Fls | Z) -> Fls
 
 
 fun or_(x, y) = not_(x) and_(not_(y)) not_()
+//│ Signature of or_: ['x, 'res, 'eff, 'eff1, 'app, 'res1, 'res2, 'x1, 'res3, 'res4, 'y, 'res5] -> ('x, 'y) ->{'eff1} 'res2
+//│ Where:
+//│   'x <: Fls | Z ∨ Fls <: 'res
+//│   'x >:< Z => Tru <: 'res
+//│   'x >:< Fls => Tru <: 'res
+//│   'res <: Fls | Z ∨
+//│       'eff <: 'eff1
+//│       'app <: 'res1
+//│       ('x1) -> 'res3 <: ('res5) ->{'eff} 'app
+//│       'res4 >:< Fls => Tru <: 'res3
+//│       'res4 >:< Z => Tru <: 'res3
+//│       'res4 <: Fls | Z ∨ Fls <: 'res3
+//│       'x1 >:< Fls => Tru <: 'res4
+//│       'x1 >:< Z => Tru <: 'res4
+//│       'x1 <: Fls | Z ∨ Fls <: 'res4
+//│   'res >:< Z => Fls <: 'res1
+//│   'res >:< Fls => Fls <: 'res1
+//│   'res1 <: Fls | Z ∨ Fls <: 'res2
+//│   'res1 >:< Z => Tru <: 'res2
+//│   'res1 >:< Fls => Tru <: 'res2
+//│   'y <: Fls | Z ∨ Fls <: 'res5
+//│   'y >:< Z => Tru <: 'res5
+//│   'y >:< Fls => Tru <: 'res5
 
 or_ as (~(Fls | Z), Any) -> Tru
 //│ Type: (¬Fls & ¬Z, ⊤) -> Tru
@@ -318,6 +452,42 @@ fun example14(input, extra) = if
   input is_int() and_(extra.fst is_int()) is Tru then input + extra.fst
   extra.fst is_int() is Tru then input strlen() + extra.fst
   else new Z()
+//│ Signature of example14: ['input, 'res, 'eff, 'eff1, 'app, 'res1, 'app1, 'res2, 'tmp, 'extra, 'tmp1, 'res3, 'eff2, 'x, 'res4, 'tmp2, 'tmp3, 'x1, 'res5, 'res6] -> ('input, 'extra) ->{'eff1} 'res2
+//│ Where:
+//│   'extra <: Object & {fst: 'tmp1}
+//│   'x <: Int ∨ Fls <: 'res4
+//│   'x >:< Int => Tru <: 'res4
+//│   'input <: Int ∨ Fls <: 'res
+//│   'input >:< Int => Tru <: 'res
+//│   'res <: Fls | Z ∨
+//│       'eff <: 'eff1
+//│       'app <: 'res1
+//│       ('x1) -> 'res5 <: ('res3) ->{'eff} 'app
+//│       'res6 >:< Fls => Tru <: 'res5
+//│       'res6 >:< Z => Tru <: 'res5
+//│       'res6 <: Fls | Z ∨ Fls <: 'res5
+//│       'x1 >:< Fls => Tru <: 'res6
+//│       'x1 >:< Z => Tru <: 'res6
+//│       'x1 <: Fls | Z ∨ Fls <: 'res6
+//│   'res >:< Z => Fls <: 'res1
+//│   'res >:< Fls => Fls <: 'res1
+//│   'res1 <: Tru ∨
+//│       'app1 <: Tru ∨ Z <: 'res2
+//│       'app1 >:< Tru =>
+//│           Int <: 'res2
+//│           'tmp <: Int
+//│           'extra <: Object & {fst: 'tmp}
+//│           'input <: Str
+//│       'eff2 <: 'eff1
+//│       ('x) -> 'res4 <: ('tmp2) ->{'eff2} 'app1
+//│       'extra <: Object & {fst: 'tmp2}
+//│   'res1 >:< Tru =>
+//│       Int <: 'res2
+//│       'tmp3 <: Int
+//│       'extra <: Object & {fst: 'tmp3}
+//│       'input <: Int
+//│   'tmp1 <: Int ∨ Fls <: 'res3
+//│   'tmp1 >:< Int => Tru <: 'res3
 
 :fixme
 example14 as (Int | Str, {fst: ~Int, snd: Any}) -> Z
@@ -347,6 +517,23 @@ fun example14_(input, extra) = if
   input is Int and extra.fst is Int then input + extra.fst
   extra.fst is Int then input strlen() + extra.fst
   else new Z()
+//│ Signature of example14_: ['input, 'tmp, 'res, 'tmp1, 'extra, 'tmp2, 'tmp3] -> ('input, 'extra) -> 'res
+//│ Where:
+//│   'input <: Int ∧ ('input <: ¬Int ∨ 'tmp2 <: Int) ∨
+//│       'tmp <: Int ∨ Z <: 'res
+//│       'tmp >:< Int =>
+//│           Int <: 'res
+//│           'tmp1 <: Int
+//│           'extra <: Object & {fst: 'tmp1}
+//│       'extra <: Object & {fst: 'tmp}
+//│   'tmp >:< Int => 'input <: Int ∨ 'input <: Str | Int
+//│   'input >:< Int =>
+//│       'tmp2 >:< Int =>
+//│           Int <: 'res
+//│           'tmp3 <: Int
+//│           'extra <: Object & {fst: 'tmp3}
+//│       'extra <: Object & {fst: 'tmp2}
+//│   'tmp >:< Int ∧ 'input >:< Int => 'tmp2 <: Int ∨ 'input & Int <: Str
 
 :fixme
 example14_ as (Int | Str, {fst: ~Int, snd: Any}) -> Z
@@ -395,6 +582,7 @@ fun example6_wrong(x: Int | Str, y: Any) = if
 //│ ╟── because: cannot constrain  'app  <:  Tru
 //│ ╟── because: cannot constrain  Fls  <:  Tru
 //│ ╙── because: cannot constrain  Int | Str  <:  Str
+//│ Signature of example6_wrong: (Int | Str, ⊤) -> Int
 
 :e
 fun example6_wrong(x: Int | Str, y: Any) = if
@@ -406,10 +594,34 @@ fun example6_wrong(x: Int | Str, y: Any) = if
 //│ ╟── because: cannot constrain  ⊤  <:  Str
 //│ ╟── because: cannot constrain  Int | Str  <:  ¬Int
 //│ ╙── because: cannot constrain  Int  <:  Str
+//│ Signature of example6_wrong: (Int | Str, ⊤) -> Int
 
 fun example6_ok(x, y) = if
   x is_int() and_(y is_string()) is Tru then x + strlen(y)
   else strlen(x)
+//│ Signature of example6_ok: ['x, 'res, 'eff, 'eff1, 'app, 'res1, 'res2, 'y, 'app1, 'eff2, 'x1, 'res3, 'res4] -> ('x, 'y) ->{'eff1 | 'eff2} 'res2
+//│ Where:
+//│   'y >:< Str => (Str) -> Tru <: Function[in Array & {0: Str} & Array & {0: 'y}, out 'app1, out 'eff2]
+//│   'y <: Str ∨ (¬Str) -> Fls <: Function[in Array & {0: ¬Str} & Array & {0: 'y}, out 'app1, out 'eff2]
+//│   'x <: Int ∨ Fls <: 'res
+//│   'x >:< Int => Tru <: 'res
+//│   'res <: Fls | Z ∨
+//│       'eff <: 'eff1
+//│       'app <: 'res1
+//│       ('x1) -> 'res3 <: ('app1) ->{'eff} 'app
+//│       'res4 >:< Fls => Tru <: 'res3
+//│       'res4 >:< Z => Tru <: 'res3
+//│       'res4 <: Fls | Z ∨ Fls <: 'res3
+//│       'x1 >:< Fls => Tru <: 'res4
+//│       'x1 >:< Z => Tru <: 'res4
+//│       'x1 <: Fls | Z ∨ Fls <: 'res4
+//│   'res >:< Z => Fls <: 'res1
+//│   'res >:< Fls => Fls <: 'res1
+//│   'res1 <: ⊥ ∨ Int <: 'res2
+//│   'res1 <: Tru ∨ 'x <: Str
+//│   'res1 >:< Tru =>
+//│       'y <: Str
+//│       'x <: Int
 
 example6_ok as (Str, Any) -> Int
 //│ Type: (Str, ⊤) -> Int
@@ -444,6 +656,7 @@ fun detailed_ex(a: (Int -> (Int | Bool)) | Prod[Int, Int | Bool], n: Int) = if
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
 //│ ╟── because: cannot constrain  'app1  <:  Int
 //│ ╙── because: cannot constrain  Bool  <:  Int
+//│ Signature of detailed_ex: (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Int | Bool
 
 :fixme
 fun detailed_ex(a: (Int -> (Int | Bool)) | Prod[Int, Int | Bool], n: Int) = if
@@ -462,6 +675,7 @@ fun detailed_ex(a: (Int -> (Int | Bool)) | Prod[Int, Int | Bool], n: Int) = if
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
 //│ ╟── because: cannot constrain  'B1  <:  Int
 //│ ╙── because: cannot constrain  Bool  <:  Int
+//│ Signature of detailed_ex: (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Bool | Int
 
 :fixme
 detailed_ex as ((Int -> (Int | Bool)) | Prod[Int, Int | Bool], Int) -> (Int | Bool)

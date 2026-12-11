@@ -56,6 +56,10 @@ object Wildcard:
   def out(ty: Type) = Wildcard(Bot, ty)
   def empty = Wildcard(Bot, Top)
 
+/** A function's quantified type before simplification and the scheme used by its callers.
+  * Each surviving quantified variable has a fresh counterpart in the stored scheme. */
+private[hkmc2] final case class InferredSignature(raw: PolyType, scheme: PolyType, freshened: Map[InfVar, InfVar])
+
 case class PolyType(tvs: Ls[InfVar], outer: Opt[InfVar], xbds: Ls[SubOr], body: InfType) extends InfType:
   lazy val lvl = (body :: tvs).map(_.lvl).max
   def show(using Scope, InfCtx, Raise) =

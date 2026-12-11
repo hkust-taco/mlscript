@@ -51,6 +51,7 @@ let rcd = { foo: 1, bar: "..." }
 //│ Type: ⊥
 
 fun id(x) = x
+//│ Signature of id: ['x] -> ('x) -> 'x
 
 :fixme
 id of (x: 1)
@@ -105,6 +106,7 @@ f of {a: 1, b: true}
 //│ ║        	  ^^^^^^
 //│ ║  l.+3: 	  y: x.b
 //│ ╙──      	^^^^^^^^
+//│ Signature of f: (⊤) -> ⊥
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+4: 	f of {a: 1, b: true}
 //│ ╙──      	      ^^^^^^^^^^^^^

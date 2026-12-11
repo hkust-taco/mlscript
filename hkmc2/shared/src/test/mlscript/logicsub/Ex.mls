@@ -6,6 +6,15 @@ declare fun (+): (Int, Int) -> Int
 fun addImpl(x, y) = if x is
   Int then x + y
   Str then x.Str#concat(y)
+//│ Signature of addImpl: ['x, 'res, 'y] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int | Str
+//│   'x >:< Str =>
+//│       Str <: 'res
+//│       'y <: Str
+//│   'x >:< Int =>
+//│       Int <: 'res
+//│       'y <: Int
 
 fun add: ((Int,Int) -> Int) & ((Str,Str) -> Str)
 fun add(x,y) = addImpl(x,y)
@@ -16,6 +25,26 @@ add(1, 2)
 // add("a", "b")
 
 fun test(a,b,c,d) = add(a,add(b,add(c,d)))
+//│ Signature of test: ['a, 'app, 'app1, 'eff, 'b, 'app2, 'eff1, 'c, 'd, 'eff2] -> ('a, 'b, 'c, 'd) ->{'eff | 'eff1 | 'eff2} 'app1
+//│ Where:
+//│   'a >:< Int => Int & 'app <: ⊥ ∨ (Int, Int) -> Int <: Function[in Array & {0: Int, 1: Int} & Array & {0: 'a, 1: 'app}, out 'app1, out 'eff]
+//│   'app <: Int | Str ∨ 'a <: ⊥
+//│   'app <: Int ∨ 'a <: Str
+//│   'a >:< Str => Str & 'app <: ⊥ ∨ (Str, Str) -> Str <: Function[in Array & {0: Str, 1: Str} & Array & {0: 'a, 1: 'app}, out 'app1, out 'eff]
+//│   'a <: Int ∨ 'app <: Str
+//│   'a <: Int | Str ∨ 'app <: ⊥
+//│   'b >:< Int => Int & 'app2 <: ⊥ ∨ (Int, Int) -> Int <: Function[in Array & {0: Int, 1: Int} & Array & {0: 'b, 1: 'app2}, out 'app, out 'eff1]
+//│   'app2 <: Int | Str ∨ 'b <: ⊥
+//│   'app2 <: Int ∨ 'b <: Str
+//│   'b >:< Str => Str & 'app2 <: ⊥ ∨ (Str, Str) -> Str <: Function[in Array & {0: Str, 1: Str} & Array & {0: 'b, 1: 'app2}, out 'app, out 'eff1]
+//│   'b <: Int ∨ 'app2 <: Str
+//│   'b <: Int | Str ∨ 'app2 <: ⊥
+//│   'c >:< Int => Int & 'd <: ⊥ ∨ (Int, Int) -> Int <: Function[in Array & {0: Int, 1: Int} & Array & {0: 'c, 1: 'd}, out 'app2, out 'eff2]
+//│   'd <: Int | Str ∨ 'c <: ⊥
+//│   'd <: Int ∨ 'c <: Str
+//│   'c >:< Str => Str & 'd <: ⊥ ∨ (Str, Str) -> Str <: Function[in Array & {0: Str, 1: Str} & Array & {0: 'c, 1: 'd}, out 'app2, out 'eff2]
+//│   'c <: Int ∨ 'd <: Str
+//│   'c <: Int | Str ∨ 'd <: ⊥
 
 test(0, 1, 2, 3)
 //│ Type: Int
@@ -26,6 +55,12 @@ test(0, 1, 2, 3)
 // test(0, 1, "oops", 3)
 
 fun selfAdd1(x) = add(x, x)
+//│ Signature of selfAdd1: ['x, 'app, 'eff] -> ('x) ->{'eff} 'app
+//│ Where:
+//│   'x >:< Int => Int & 'x <: ⊥ ∨ (Int, Int) -> Int <: Function[in Array & {0: Int, 1: Int} & Array & {0: 'x, 1: 'x}, out 'app, out 'eff]
+//│   'x >:< Str => Str & 'x <: ⊥ ∨ (Str, Str) -> Str <: Function[in Array & {0: Str, 1: Str} & Array & {0: 'x, 1: 'x}, out 'app, out 'eff]
+//│   'x <: Int ∨ 'x <: Str
+//│   'x <: Int | Str
 
 fun intstr: Int | Str
 
@@ -35,6 +70,17 @@ fun intstr: Int | Str
 fun selfAdd2(x) = if x is
   Int then add(x, x)
   Str then add(x, x)
+//│ Signature of selfAdd2: ['x, 'eff, 'eff1, 'app, 'res, 'eff2, 'app1] -> ('x) ->{'eff1} 'res
+//│ Where:
+//│   'x <: Int | Str
+//│   'x >:< Str =>
+//│       'eff <: 'eff1
+//│       'app <: 'res
+//│       ((Int, Int) -> Int) & ((Str, Str) -> Str) <: ('x & Str, 'x & Str) ->{'eff} 'app
+//│   'x >:< Int =>
+//│       'eff2 <: 'eff1
+//│       'app1 <: 'res
+//│       ((Int, Int) -> Int) & ((Str, Str) -> Str) <: ('x & Int, 'x & Int) ->{'eff2} 'app1
 
 // FIXME
 // selfAdd2(intstr)
@@ -87,6 +133,11 @@ fun negImpl(x) = if x is
   Tru then fls
   Fls then tru
 negImpl
+//│ Signature of negImpl: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Tru | Fls
+//│   'x >:< Fls => Tru <: 'res
+//│   'x >:< Tru => Fls <: 'res
 //│ Type: ['x, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Tru | Fls
@@ -101,6 +152,17 @@ fun bothImpl(x,y) = if
   x is Tru and y is Fls then fls
   x is Fls and y is Tru then fls
   x is Fls and y is Fls then fls
+//│ Signature of bothImpl: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Tru | Fls
+//│   'x >:< Fls =>
+//│       'y <: Tru | Fls
+//│       'y >:< Fls => Fls <: 'res
+//│       'y >:< Tru => Fls <: 'res
+//│   'x >:< Tru =>
+//│       'y <: Tru | Fls
+//│       'y >:< Fls => Fls <: 'res
+//│       'y >:< Tru => Tru <: 'res
 
 fun both: ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls)
 fun both(x, y) = bothImpl(x,y)
@@ -125,9 +187,21 @@ class
 fun all2(x) = if x is
   Nil then tru
   Cons then both(x.Cons#hd, all2(x.Cons#tl))
+//│ Signature of all2: ['x, 'eff, 'eff1, 'eff2, 'app, 'res, 'A, 'app1, 'B] -> ('x) ->{'eff2} 'res
+//│ Where:
+//│   'x <: Nil | Cons
+//│   'x >:< Cons =>
+//│       'eff | 'eff1 <: 'eff2
+//│       'app <: 'res
+//│       ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: ('A, 'app1) ->{'eff} 'app
+//│       ('x) ->{'eff2} 'res <: ('B) ->{'eff1} 'app1
+//│       'x & Cons <: Cons[?, out 'B]
+//│       'x & Cons <: Cons[out 'A]
+//│   'x >:< Nil => Tru <: 'res
 
 let nil = new Nil()
 fun cons(x,y) = new Cons(x,y)
+//│ Signature of cons: ['A, 'B] -> ('A, 'B) -> Cons['A, 'B]
 
 nil
 //│ Type: Nil
@@ -156,8 +230,32 @@ fun test(x) = all2(cons(tru, cons(x, nil)))
 fun foldLeft(xs, y, f) = if xs is
   Nil then y
   Cons then foldLeft(xs.Cons#tl, f(y,xs.Cons#hd), f)
+//│ Signature of foldLeft: ['xs, 'eff, 'eff1, 'eff2, 'app, 'res, 'y, 'f, 'B, 'app1, 'A] -> ('xs, 'y, 'f) ->{'eff2} 'res
+//│ Where:
+//│   'xs <: Nil | Cons
+//│   'xs >:< Cons =>
+//│       'eff | 'eff1 <: 'eff2
+//│       'app <: 'res
+//│       ('xs, 'y, 'f) ->{'eff2} 'res <: ('B, 'app1, 'f) ->{'eff} 'app
+//│       'f <: ('y, 'A) ->{'eff1} 'app1
+//│       'xs & Cons <: Cons[out 'A]
+//│       'xs & Cons <: Cons[?, out 'B]
+//│   'xs >:< Nil => 'y <: 'res
 
 fun all3(xs) = foldLeft(xs, tru, both)
+//│ Signature of all3: ['xs, 'eff, 'eff1, 'eff2, 'app, 'res, 'y, 'f, 'B, 'app1, 'A] -> ('xs) ->{'eff2} 'res
+//│ Where:
+//│   'xs <: Nil | Cons
+//│   'xs >:< Cons =>
+//│       'eff | 'eff1 <: 'eff2
+//│       'app <: 'res
+//│       ('xs, 'y, 'f) ->{'eff2} 'res <: ('B, 'app1, 'f) ->{'eff} 'app
+//│       'f <: ('y, 'A) ->{'eff1} 'app1
+//│       'xs & Cons <: Cons[out 'A]
+//│       'xs & Cons <: Cons[?, out 'B]
+//│   Tru <: 'y
+//│   ((Fls, Tru | Fls) -> Fls) & ((Tru, Fls) -> Fls) & ((Tru, Tru) -> Tru) <: 'f
+//│   'xs >:< Nil => 'y <: 'res
 
 all3 as Nil -> Tru
 //│ Type: (Nil) -> Tru
@@ -180,6 +278,14 @@ let none = new None()
 fun headOption(x) = if x is
   Nil then none
   Cons then new Some(x.Cons#hd)
+//│ Signature of headOption: ['x, 'A, 'res, 'A1] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Nil | Cons
+//│   'x >:< Cons =>
+//│       Some['A] <: 'res
+//│       'A1 <: 'A
+//│       'x & Cons <: Cons[out 'A1]
+//│   'x >:< Nil => None <: 'res
 
 headOption
 //│ Type: ['x, 'A, 'res, 'A1] -> ('x) -> 'res

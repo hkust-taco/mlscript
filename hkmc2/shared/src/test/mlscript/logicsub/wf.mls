@@ -186,6 +186,7 @@ class F(val f: (Int -> Int) & (Int -> Any))
 :breakme
 :e
 fun k(f)=f.F#f
+//│ Signature of k: (F) -> ((Int) -> Int) & ((Int) -> ⊤)
 
 // Class not disjoint with itself
 

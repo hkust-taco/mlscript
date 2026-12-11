@@ -26,8 +26,11 @@ abstract class LogicSubDiffMaker extends WasmDiffMaker:
         given Elaborator.Ctx = curCtx
         given codegen.Erasure = codegen.Erasure(trm, summon[Raise]) // FIXME: don't rerun erasure!
         given logicsub.InfCtx = infctx
-        val ty = logicsub.Typer().typePurely(trm)
         val printer = logicsub.PrettyPrinter(output(_))
+        val typer = new logicsub.Typer:
+          override protected def onInferredSignature(sym: Symbol, sig: logicsub.InferredSignature): Unit =
+            printer.printSignature(sym.nme, sig, showSimplificationStages.isSet)
+        val ty = typer.typePurely(trm)
         if showSimplificationStages.isSet then printer.printStages(ty)
         else
           if debug.isSet then printer.printRaw(ty)

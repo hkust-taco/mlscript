@@ -6,8 +6,11 @@ import hkmc2.utils.*, shorthands.*
 
 class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx):
   def print(ty: InfType)(using Raise): Unit =
-    val (body, bounds) = TypeSimplifier.forDisplay(TypeSimplifier.snapshot(ty), projectBounds = true)
-    render("Type", body, bounds, implications = true, showUnit = false)(using printScope.nest)
+    printProjected("Type", TypeSimplifier.forDisplay(TypeSimplifier.snapshot(ty)))
+
+  private def printProjected(label: Str, ty: TypeSimplifier.DisplayResult)(using Raise): Unit =
+    val (body, bounds) = ty.view(projectBounds = true)
+    render(label, body, bounds, implications = true, showUnit = false)(using printScope.nest)
 
   def printRaw(ty: InfType)(using Raise): Unit =
     val view = TypeSimplifier.snapshot(ty)
@@ -16,11 +19,28 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
   /** Show how simplification changes the block result. Shared names identify
     * surviving variables, and each stage shows its own subtype obligations. */
   def printStages(ty: InfType)(using Raise): Unit =
-    given Scope = printScope.nest
     val raw = TypeSimplifier.snapshot(ty)
-    render("Raw type", raw.body, raw.literalBounds, implications = false, showUnit = true)
-    val (body, bounds) = TypeSimplifier.forDisplay(raw, projectBounds = false)
-    render("Simplified type", body, bounds, implications = false, showUnit = true)
+    renderStages("type", raw, TypeSimplifier.forDisplay(raw), Map.empty)
+
+  /** Show a named function's simplified, formatted signature. When requested,
+    * append its raw and simplified forms with their literal subtype bounds. */
+  def printSignature(name: Str, sig: InferredSignature, showStages: Bool)(using Raise): Unit =
+    val stored = TypeSimplifier.forDisplay(TypeSimplifier.snapshot(sig.scheme))
+    printProjected(s"Signature of $name", stored)
+    if showStages then
+      renderStages(s"signature of $name", TypeSimplifier.snapshot(sig.raw), stored, sig.freshened)
+
+  private def renderStages(subject: Str, before: TypeSimplifier.Result, after: TypeSimplifier.DisplayResult,
+      freshened: Map[InfVar, InfVar])(using Raise): Unit =
+    val names = printScope.nest
+    render(s"Raw $subject", before.body, before.literalBounds, implications = false, showUnit = true)(using names)
+    // The scheme owns fresh copies of its binders. Preserve their printed names
+    // across the copy, including when an eliminated binder had the same hint.
+    val schemeNames = names.nest
+    freshened.foreach: (original, copy) =>
+      schemeNames.addToBindings(copy.sym, names.lookup_!(original.sym, N), shadow = true)
+    val (body, bounds) = after.view(projectBounds = false)
+    render(s"Simplified $subject", body, bounds, implications = false, showUnit = true)(using schemeNames)
 
   private def render(label: String, body: InfType, bounds: DisplayBounds, implications: Bool, showUnit: Bool)
       (using names: Scope)(using Raise): Unit =

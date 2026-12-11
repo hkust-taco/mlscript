@@ -78,6 +78,12 @@ fun singletons: (1 & Int) | (Str & "s") | (false & Bool) | (true & Str)
 fun t1(x, y) = if
   x is true and y is true then true
   else [x,y].0
+//│ Signature of t1: ['x, 'tmp, 'res, 'y] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: true ∨ Object & {0: 'x & ¬true, 1: 'y} <: Object & {0: 'tmp}
+//│   'x <: true ∧ ('x <: ¬true ∨ 'y <: true) ∨ 'tmp <: 'res
+//│   'x >:< true ∧ 'y >:< true => true <: 'res
+//│   'x >:< true => 'y <: true ∨ Object & {0: 'x & true, 1: 'y & ¬true} <: Object & {0: 'tmp}
 
 y => t1(false,y) as false
 //│ Type: ('y) -> false
@@ -87,6 +93,12 @@ y => t1(false,y) as false
 fun t2(x, y) = if
   x is true and y is true then true
   else [x].0
+//│ Signature of t2: ['x, 'tmp, 'res, 'y] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: true ∨ Object & {0: 'x & ¬true} <: Object & {0: 'tmp}
+//│   'x <: true ∧ ('x <: ¬true ∨ 'y <: true) ∨ 'tmp <: 'res
+//│   'x >:< true ∧ 'y >:< true => true <: 'res
+//│   'x >:< true => 'y <: true ∨ Object & {0: 'x & true} <: Object & {0: 'tmp}
 
 y => t2(false,y) as false
 //│ Type: (⊤) -> false

@@ -265,6 +265,18 @@ private[logicsub] object TypeSimplifier:
     if tvs.isEmpty && outer.isEmpty then view.body
     else PolyType(tvs, outer, Nil, view.body)
 
+  /** The simplified type and obligations shared by the literal and projected
+    * displays. Projection can inline joins and remove their quantifiers. */
+  final class DisplayResult private[TypeSimplifier](result: Result, binders: Opt[(PolyType, Set[InfVar])],
+      possibleJoins: Set[InfVar]):
+    def view(projectBounds: Bool): (InfType, DisplayBounds) =
+      val bounds = if projectBounds then
+        val visible = variables(visitBody(result.body, true, _))
+        DisplayBounds.project(result.bounds.iterator.map(_.c), possibleJoins -- visible)
+      else result.literalBounds
+      val body = binders.fold(result.body)((p, used) => bind(p, result, used -- bounds.joins.keys))
+      body -> bounds
+
   /** Collects the bounds of an inferred type without changing the live
     * constraint graph. The raw view also serves debug printing. */
   def snapshot(t: InfType)(using InfCtx): Result =
@@ -275,9 +287,8 @@ private[logicsub] object TypeSimplifier:
     Result(t, bounds.iterator.map(Bound(_, None)).toList)
 
   /** Simplifies the outermost inferred type and retains variables observable
-    * by nested quantifiers. Projecting the result factors its bounds and can
-    * remove quantifiers whose only uses the printer can inline. */
-  def forDisplay(raw: Result, projectBounds: Bool)(using InfCtx): (InfType, DisplayBounds) =
+    * by nested quantifiers. */
+  def forDisplay(raw: Result)(using InfCtx): DisplayResult =
     val (body, quantified, outerBinder) = raw.body match
       case p: PolyType => (p.body, Some(p.tvs.toSet), p.outer)
       case t => (t, None, None)
@@ -303,20 +314,16 @@ private[logicsub] object TypeSimplifier:
     val (inner, outer) = raw.bounds.partition(b => innerBounds(b.c))
     val scoped = simplify(view.copy(bounds = outer), eligible)
     val result = scoped.copy(bounds = scoped.bounds ::: inner)
-    val bounds = if projectBounds then
-      val visible = variables(visitBody(result.body, true, _))
-      DisplayBounds.project(result.bounds.iterator.map(_.c), eligible -- visible -- outerBinder)
-    else result.literalBounds
-    val displayed = raw.body match
-      case p: PolyType => bind(p, result, (live(result) ++ protectedVars) -- bounds.joins.keys)
-      case _ => result.body
-    displayed -> bounds
+    val binders = raw.body match
+      case p: PolyType => Some(p -> (live(result) ++ protectedVars))
+      case _ => None
+    new DisplayResult(result, binders, eligible -- outerBinder)
 
-  /** Builds a private template for an inferred function. Only its quantified
-    * flexible variables are candidates for elimination. Captured variables
-    * continue to denote the enclosing bindings at their original levels. */
+  /** Returns the original quantified signature and a private simplified scheme
+    * for calls. Only quantified flexible variables are eligible for elimination.
+    * Captured variables retain their enclosing bindings and levels. */
   def scheme(body: Type, tvs: Ls[InfVar], outer: Opt[InfVar], extruded: Ls[SubOr])
-      (using ctx: InfCtx, state: Elaborator.State): PolyType =
+      (using ctx: InfCtx, state: Elaborator.State): InferredSignature =
     require(tvs.forall(!_.isSkolem))
     val bounds = tvs.flatMap: v =>
       ctx.varSt.get(v.sym).toList.flatMap: st =>
@@ -341,4 +348,5 @@ private[logicsub] object TypeSimplifier:
           val st = ctx.varSt.getOrElseUpdate(v.sym, new InfVarState)
           st.lowerBounds = c.x :: st.lowerBounds
         case _ => extra += c
-    PolyType(vars.map(fresh), outer.filter(used), extra.result().reverse, rename.body(view.body))
+    val stored = PolyType(vars.map(fresh), outer.filter(used), extra.result().reverse, rename.body(view.body))
+    InferredSignature(PolyType(tvs, outer, extruded, body), stored, fresh)

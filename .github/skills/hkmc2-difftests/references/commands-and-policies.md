@@ -33,7 +33,8 @@
 - `:dp`: Debug parsing.
 - `:de`: Debug elaboration.
 - `:dr`: Debug resolution.
-- `:ns` shows the logic-subtyping block result before and after simplification, with ordinary type notation and unfactored subtype constraints in both views.
+- Logic-subtyping tests print the simplified, prettified signature of each function whose signature is inferred.
+- `:ns` also prints raw and simplified versions of each inferred signature with unfactored subtype constraints. The raw signature includes bounds before generalization simplifies them. For the block result, `:ns` prints the raw and simplified versions.
 - `:dl`: Debug lowering.
 - `:dopt`: Debug optimizations.
 - `:sir`: Show intermediate representation (IR).
