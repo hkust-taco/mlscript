@@ -1,5 +1,9 @@
-:.
 :staging
+:.
+
+// `:staging` precedes `:.`, whose imported directives start the JavaScript host:
+// the host loads the `Block` runtime module only if staging is already enabled.
+
 
 class C(mut val a)
 
@@ -10,4 +14,31 @@ staged module MutableConstruction {
 //│ ╔══[COMPILATION ERROR] Mutable instantiation is not supported in staged modules.
 //│ ║  l.+2: 	  fun make() = new mut C(1)
 //│ ╙──      	               ^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] ReferenceError: Block is not defined
+//│ > fun ctor_() = ()
+//│ ═══[RUNTIME ERROR] Error: MLscript call unexpectedly returned `undefined`, the forbidden value.
+
+// The error does not hide the other definitions of the module from later errors.
+:e
+staged module MutableLocal with
+  fun make() =
+    let c = new mut C(1)
+    c.a
+  fun other() = mut [1]
+//│ ╔══[COMPILATION ERROR] Mutable instantiation is not supported in staged modules.
+//│ ║  l.+3: 	    let c = new mut C(1)
+//│ ╙──      	            ^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Mutable tuples are not supported in staged modules.
+//│ ║  l.+5: 	  fun other() = mut [1]
+//│ ╙──      	                ^^^^^^^
+//│ > fun ctor_() = ()
+//│ ═══[RUNTIME ERROR] Error: MLscript call unexpectedly returned `undefined`, the forbidden value.
+
+:e
+staged module MutableTuple with
+  fun make() = mut [1, 2]
+//│ ╔══[COMPILATION ERROR] Mutable tuples are not supported in staged modules.
+//│ ║  l.+2: 	  fun make() = mut [1, 2]
+//│ ╙──      	               ^^^^^^^^^^
+//│ > fun ctor_() = ()
+//│ ═══[RUNTIME ERROR] Error: MLscript call unexpectedly returned `undefined`, the forbidden value.
+
