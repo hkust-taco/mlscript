@@ -48,7 +48,14 @@ fun nullary = 1
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define nullary⁰ as fun nullary¹() { return 1 }; end
 
+:w
 @special nullary
+//│ ╔══[WARNING] This annotation has no effect.
+//│ ║  l.+1: 	@special nullary
+//│ ║        	^^^^^^^^
+//│ ╟── This annotation is not supported on member reference terms.
+//│ ║  l.+1: 	@special nullary
+//│ ╙──      	         ^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ return @special nullary¹()
 

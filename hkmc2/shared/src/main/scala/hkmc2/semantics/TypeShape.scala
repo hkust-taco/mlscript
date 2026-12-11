@@ -55,9 +55,7 @@ object TypeShape:
     protected def sameValue(other: ValueKey): Bool = other match
       case that: Combined => formula == that.formula
       case _ => false
-  enum TupleFieldKind:
-    case Required, Optional, Spread
-  final case class TupleField(tpe: TypeResolution, kind: TupleFieldKind)
+  final case class TupleField(tpe: TypeResolution, spread: Bool)
   final case class Tuple(fields: Ls[TupleField]) extends TypeShape:
     protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), fields.hashCode)
     protected def sameValue(other: ValueKey): Bool = other match

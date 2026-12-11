@@ -7,25 +7,45 @@ is in fact likely to contain parts that are unintelligible to readers who lack s
 
 ## Suite inventory
 
-**20 of 1,091 tracked worksheets start in legacy mode.** Eleven others start
+**77 of 1,090 tracked worksheets start in legacy mode.** Twelve others start
 in 0.3.x and switch to legacy resolution for part of the worksheet.
 The counts follow `:.` and `:..` through directory configurations. The total
 excludes configuration files and the archived `ucs/staging/` worksheets.
+The counts describe the worksheet branch against `hkmc2` at `ea0f8030f`.
+With the compiler PRs listed below applied together, 20 of 1,092 worksheets
+start in legacy mode and 11 switch modes partway through. Only `apps/parsing/Lexer`
+starts in legacy mode among the 176 compilation fixtures in that configuration.
 Worksheet paths below are relative to [mlscript](../hkmc2/shared/src/test/mlscript) and omit the `.mls` extension.
 
 | Reason a worksheet starts in legacy mode | Count |
 | --- | ---: |
+| Compiler changes with a separate regression-test port (listed below) | 57 |
 | Interface, fixture, or design blockers listed below | 5 |
 | Implicit contextual arguments or instance lookup | 12 |
 | Explicit `using` arguments | 1 |
 | Deliberate legacy coverage (module-check switch or cross-version import) | 2 |
 
-**One of 177 compilation fixtures uses 0.2.x.** In `apps/parsing/Lexer`,
-`Token.space`, `Token.symbol`, and `Token.error` take a trailing contextual
-`LineLookupTable` argument. In 0.3.x those calls return functions where the
-lexer requires tokens. [Lexer](../hkmc2/shared/src/test/mlscript-compile/apps/parsing/Lexer.mls)
+**Three of 175 compilation fixtures use 0.2.x.** The quasiquote fixtures
+`CSP` and `QuoteExample1` need stage-aware resolution of quoted applications
+and lowering of imported members. In `apps/parsing/Lexer`, calls to
+`Token.space`, `Token.symbol`, and `Token.error` return functions where the
+lexer expects tokens because their trailing contextual `LineLookupTable`
+argument is missing. [Lexer](../hkmc2/shared/src/test/mlscript-compile/apps/parsing/Lexer.mls)
 and [LexerMigration](../hkmc2/shared/src/test/mlscript/newres/LexerMigration.mls)
-show the application and its minimal reproduction.
+
+### Worksheets accompanying compiler fixes
+
+| Compiler concern | Worksheets that start in legacy mode | Count |
+| --- | --- | ---: |
+| Resolved InvalML symbols, imports, regions and references ([#670](https://github.com/hkust-taco/mlscript/pull/670)) | `invalml/` and `slop/InvalMLSharedPrelude` | 47 |
+| Lexical singleton identity and forward reads across lifting ([#663](https://github.com/hkust-taco/mlscript/pull/663)) | `backlog/Lifter` | 1 |
+| Function-to-class calling convention ([#662](https://github.com/hkust-taco/mlscript/pull/662)) | `codegen/FirstClassFunctionTransform`, `block-staging/StageSymbols` | 2 |
+| Higher-order pattern arguments ([#664](https://github.com/hkust-taco/mlscript/pull/664)) | `ups/examples/ListPredicates` | 1 |
+| Quotation stages and imported references ([#665](https://github.com/hkust-taco/mlscript/pull/665)) | `codegen/Quasiquotes` | 1 |
+| Explicit module types in signatures ([#669](https://github.com/hkust-taco/mlscript/pull/669)) | `OverloadedModulesInSignatures` | 1 |
+| Function argument tuples and detached methods ([#667](https://github.com/hkust-taco/mlscript/pull/667)) | `codegen/PrivateMembers`, `codegen/ThisCallVariations` | 2 |
+| Call annotations on local getters ([#666](https://github.com/hkust-taco/mlscript/pull/666)) | `tailrec/Annots` | 1 |
+| Diagnostic for assigning to a receiver ([#668](https://github.com/hkust-taco/mlscript/pull/668)) | `basics/BadAssignments` | 1 |
 
 ## Failing tests by primary blocker
 
@@ -49,21 +69,6 @@ The classifications below identify the first independent failure. A later
 - **Pattern outputs.** Give named patterns an output interface that recursive uses can subscribe to. Conjunction produces both outputs; a constructor pattern that transforms a field must describe the rebuilt object's field. Reuse summaries per declaration and type context to bound recursive analysis. Runtime matcher sharing needs a separate criterion: independent transform occurrences must execute independently, including when two uses substitute the same pattern argument. Keep the allocation-identity and counter assertions for ordinary and compiled matches. [PatternIdentity](../hkmc2/shared/src/test/mlscript/ups/transformation/PatternIdentity.mls) and [TermIdentity](../hkmc2/shared/src/test/mlscript/ups/transformation/TermIdentity.mls)
 - **Ranges.** Decide whether range patterns guarantee an input type. Such a guarantee needs a corresponding runtime guard in each matcher. If the time example specifically requires numbers, express that requirement in its pattern and declare the JavaScript `Str.padStart` signature.
 
-### Coverage under 0.3.x
-
-- In parameter and result annotations, `module ClsMod` selects the module and plain `ClsMod` selects the companion class. The same distinction applies to a module and a type alias, including when the name is imported. The marker on a generic module selects the head of the annotation. Its type arguments use ordinary type lookup. [OverloadedModulesInSignatures](../hkmc2/shared/src/test/mlscript/OverloadedModulesInSignatures.mls)
-- `basics/BadModuleUses` and `basics/ModuleMethods` accept passing, storing and returning ordinary module values. They reject using a module as a constructor pattern, instantiating it with `new`, and passing an integer where a particular module is required.
-- `codegen/PrivateMembers` checks that an owner can call its private method through `id(this)` and that external access fails during resolution. When its getter returns `Function[[], Int]`, `y.call(f)` invokes the detached method with `f` as JavaScript’s `this` and zero ordinary arguments. `y.apply(new Foo(2), [])` supplies a different receiver and an empty argument tuple. Reading the private field succeeds on either `Foo` instance and fails on a record with a public `x`. For `Function[A, B]`, both methods return `B`. The resolver checks that `call` receives a receiver and that `apply` receives its argument tuple. Checking the exact length of a tuple-typed rest parameter in `call` remains open. `codegen/ThisCallVariations` exercises explicit receivers through different operator precedences. [PrivateMembers](../hkmc2/shared/src/test/mlscript/codegen/PrivateMembers.mls) and [Prelude](../hkmc2/shared/src/test/mlscript/decls/Prelude.mls)
-- Named functions, lambdas, arrow types, and partially applied functions and constructors conform to the prelude’s `Function[S, T]`. `S` describes the next argument tuple, including optional, rest, and trailing parameters. Written tuple types and inferred argument tuples share the same positional layout. In `[Str?, ...Array[Int], Bool]`, the final `Bool` is required. Supplying only that element omits the optional slot. Supplying a string or explicit `null` fills it and allows any number of intervening integers. A run of optional elements can be filled from the left. Supplying a tuple through `S` feeds its values to the receiver. `T` describes the result of that application, which can itself be a function. Each use of a generic receiver instantiates its signature. A bare `Function` annotation leaves both positions unknown. [BuiltinFunction](../hkmc2/shared/src/test/mlscript/newres/BuiltinFunction.mls)
-- The resolver handles `f.call(receiver, x)` and `f.apply(receiver, [x])` as ordinary method calls. The prelude declares the remaining arguments of `call` as `...args: A` and the packed argument of `apply` as `args: A`. Both methods return `B` from the receiver’s `Function[A, B]` interface. Function-to-class conversion rejects explicit `Function.call` and `Function.apply` because its wrapper uses `call` for ordinary arguments. [Functions](../hkmc2/shared/src/test/mlscript/newres/Functions.mls) and [FirstClassFunctionTransform](../hkmc2/shared/src/test/mlscript/codegen/FirstClassFunctionTransform.mls)
-- `ups/examples/EvaluationContext2` exercises beta reduction, including substitution under shadowing and avoidance of variable capture. In `ups/examples/HindleyMilner`, both unifiers and environment generalization run in 0.3.x. The worksheet switches to 0.2.x at `infer`, whose recursive calls depend on automatic insertion of `Gen`.
-- `basics/BadAssignments` checks the diagnostic for assigning to `globalThis`. `ups/examples/ListPredicates` executes the higher-order pattern argument `(Num as x) => x.toString().length`. `newres/PatternDefinitionBindings` also checks a forward-declared pattern and rejects an unguarded member read in its argument.
-- `basics/OpenIn`, `codegen/BadOpen` and `codegen/OpenWildcard` exercise builtin precedence, missing members and ambiguous wildcard imports. `basics/PrefixOps` and `codegen/RandomStuff` check calls on numeric results during resolution. [Open rules](reference.md#15-modules-imports-and-namespaces)
-- `basics/ValMemberSymbols` executes an unbound projection of a callable field. `codegen/NestedClasses` constructs through a known alias and reads an inherited field. `basics/CyclicModuleForwarders` distinguishes unrelated declared result types from a well-typed pair of getters that recurse when called.
-- `codegen/Modules`, `codegen/ModuleMethods`, `codegen/ThisCalls`, `codegen/ObjectMethodDebinding` and `codegen/SelfReferences` cover checked module calls, explicit JavaScript receivers, loss of the receiver on a detached method call, and module self identity.
-- `block-staging/StageSymbols` instantiates the raw JavaScript constructor retrieved from a staged instruction. `block-staging/SymbolRenaming`, `codegen/ConfigDirective` and `codegen/FirstClassFunctionTransform` give exported helpers their callback interfaces. The transformation distinguishes known tuple slots and fields from a direct call through an unknown dynamic selection.
-- `codegen/ScopedBlocksAndHandlers` and `slop/TailResumptiveHandlers` declare the operation interfaces while executing their scope and continuation checks. `ups/syntax/InterestingPatterns` uses the pattern's `apply` method and checks both subtree balance and height in one traversal.
-
 ### Contextual resolution and explicit arguments
 
 `ctx/ExplicitlySpec` exercises explicit `using` arguments at the call site.
@@ -82,15 +87,16 @@ Twelve further worksheets depend on contextual resolution.
 
 ### Deliberate legacy coverage
 
-`codegen/NoModuleCheck` compares the legacy module-use restriction with the same expressions under `:noModuleCheck`. The worksheet also keeps four legacy diagnostics for invalid or missing module annotations. In 0.3.x a written module type must name a module. Whether a marked parameter may omit its type, as in `fun f(module m)`, remains open. JavaScript 0.3.x accepts the ordinary module values and known constructor alias in both halves.
+`codegen/NoModuleCheck` compares the legacy module-use restriction with the same expressions under `:noModuleCheck`. The worksheet also keeps four legacy diagnostics for invalid or missing module annotations. Whether a marked parameter may omit its type, as in `fun f(module m)`, remains open. JavaScript 0.3.x accepts the ordinary module values and known constructor alias in both halves.
 
 `slop/strictres/ForeignOperationBase` uses 0.2.x so the 0.3.x consumer
 `slop/strictres/ForeignOperationOverrides` imports a base compiled without
 new-resolver exposure information.
 
-Eleven worksheets explicitly switch between resolver configurations within the same file.
+Twelve worksheets explicitly switch between resolver configurations within the same file.
 The ten comparison worksheets are `basics/NewlineOps`, `codegen/ConfigDirective`, `slop/BuiltinErasedSignatures`,
 `slop/ImmutableConstructorAndPatternParameters`, `slop/ImmutableParameters`,
 `slop/PlainFields`, `slop/PrivateValAssignments`, `slop/UnsafeFieldAssignments`,
 `slop/syntax/OperatorArguments`, and `slop/syntax/PrefixLambdas`.
-The eleventh, `ups/examples/HindleyMilner`, switches at the contextual inference section.
+`ups/examples/HindleyMilner` switches at the contextual inference section.
+`basics/DynamicSelection` switches for the dereference operation.

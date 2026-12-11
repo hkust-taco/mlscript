@@ -209,10 +209,8 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
       transformArgs(elems): xs =>
         tuple(xs.map(_._1)): codes =>
           blockCtor("Tuple", Ls(codes), "tup")(k)
-    case Instantiate(mut = true) =>
-      raise(ErrorReport(msg"Mutable instantiation is not supported in staged modules." -> r.toLoc :: Nil))
-      End()
-    case Instantiate(_, cls, argss) =>
+    case Instantiate(mut, cls, argss) =>
+      assert(!mut, "mutable instantiation not supported")
       argss match
         case Nil =>
           raise(ErrorReport(msg"Instantiate with no argument lists not supported in staged module." -> r.toLoc :: Nil))

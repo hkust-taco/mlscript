@@ -122,29 +122,17 @@ fun foo(x, y) =
 //│ ║  l.+3: 	  object M with
 //│ ╙──      	         ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let foo3, Capture$scope0;
-//│ define Capture$scope0 as class Capture$scope0¹ {
-//│   constructor Capture$scope0⁰(M$0) {
-//│     @js.plainField
-//│     define M$0⁰ as val M$0¹ = M$0;
-//│     end
-//│   }
-//│ };
-//│ define foo3 as fun foo3⁰(scope0$cap) {
-//│   return scope0$cap.M$0¹.foo2⁰()
+//│ let foo3;
+//│ define foo3 as fun foo3⁰(M) {
+//│   return M.foo2⁰()
 //│ };
 //│ define foo⁴ as fun foo⁵(x, y) {
-//│   let M, y1, scope0$cap;
-//│   set scope0$cap = new mut Capture$scope0¹(undefined);
+//│   let M, y1;
 //│   set y1 = y;
 //│   define M as object M¹ {
-//│     constructor() {
-//│       set scope0$cap.M$0¹ = M¹;
-//│       end
-//│     }
 //│     method foo2¹ = fun foo2⁰() { set y1 = 2; return +⁰(x, y1) }
 //│   };
-//│   return foo3⁰(scope0$cap)
+//│   return foo3⁰(M¹)
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

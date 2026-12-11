@@ -25,8 +25,7 @@ class FirstClassFunctionTransformer
     case alternatives: RecordFieldAlternativesSymbol => alternatives.fields.iterator.flatMap(structuralMethod).nextOption()
     case _ => N
 
-  /** Collect function definitions and report member selections whose JavaScript calling convention
-    * the generated function objects cannot preserve. */
+  /** Collect function definitions and check that member selections distinguish methods from function objects. */
   private def prepare(block: Block): Bool =
     var valid = true
     new BlockTraverser:
@@ -35,21 +34,12 @@ class FirstClassFunctionTransformer
         funDefns += (fun.sym -> fun)
         super.applyFunDefn(fun)
       override def applyPath(p: Path): Unit =
-        p.targetSymbol.foreach:
-          // A wrapper's call method takes the source parameters directly. JavaScript's call takes
-          // a receiver first, and its apply invokes the underlying function without entering the wrapper method.
-          case method: TermSymbol if method.owner.contains(ctx.builtins.Function) &&
-              (method.nme == "call" || method.nme == "apply") =>
-            valid = false
-            raise(ErrorReport(
-              msg"Function-to-class conversion does not support JavaScript's Function.${method.nme}." -> p.toLoc :: Nil,
-              source = Diagnostic.Source.Compilation))
-          case symbol => structuralMethod(symbol).foreach: field =>
-            valid = false
-            raise(ErrorReport(
-              msg"Function-to-class conversion cannot determine the calling convention of structural member '${field.nme}'." -> p.toLoc ::
-              msg"This signature can be implemented by a method or by a field holding a function." -> field.toLoc :: Nil,
-              source = Diagnostic.Source.Compilation))
+        p.targetSymbol.flatMap(structuralMethod).foreach: field =>
+          valid = false
+          raise(ErrorReport(
+            msg"Function-to-class conversion cannot determine the calling convention of structural member '${field.nme}'." -> p.toLoc ::
+            msg"This signature can be implemented by a method or by a field holding a function." -> field.toLoc :: Nil,
+            source = Diagnostic.Source.Compilation))
         super.applyPath(p)
     valid
 

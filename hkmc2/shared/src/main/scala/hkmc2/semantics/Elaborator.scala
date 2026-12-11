@@ -119,7 +119,6 @@ object Elaborator:
       mode: Mode,
       labels: Map[LabelSymbol, LabelBinding],
       wildcardOpens: Ls[Ctx.OpenSource],
-      quoteDepth: Int,
   ):
     
     override def toString: Str = s"${parent.fold("")(_.toString+"/")}${outer.showDbg}"
@@ -173,7 +172,7 @@ object Elaborator:
       )
     
     def nest(outerCtx: OuterCtx): Ctx =
-      Ctx(SrcScope(outerCtx, S(scope)), Some(this), Map.empty, mode, Map.empty, Nil, quoteDepth)
+      Ctx(SrcScope(outerCtx, S(scope)), Some(this), Map.empty, mode, Map.empty, Nil)
     def nestLocal(nameHint: Str, isTopLevel: Bool): Ctx = nest(OuterCtx.LocalScope(nameHint, isTopLevel))
     def nestInner(inner: InnerSymbol): Ctx = nest(OuterCtx.InnerScope(inner))
     
@@ -597,7 +596,7 @@ object Elaborator:
     given Conversion[RefSymbol, Elem] = RefElem(_)(N)
     val empty: Ctx =
       val outer = OuterCtx.LocalScope("top-level", isTopLevel = true)
-      Ctx(SrcScope(outer, N), N, Map.empty, Mode.Full, Map.empty, Nil, quoteDepth = 0)
+      Ctx(SrcScope(outer, N), N, Map.empty, Mode.Full, Map.empty, Nil)
     
   /** The interpretation required by the enclosing syntax. Class and pattern
     * targets are resolved by their enclosing construct; types must not request
@@ -605,9 +604,6 @@ object Elaborator:
     */
   enum Interpretation:
     case Trm, Ptrn, Tpe
-    /** The head of an explicitly module-marked parameter or result type. Its type arguments
-      * and the receiver of a qualified name keep their ordinary interpretations. */
-    case ModuleTpe
     /** The receiver of a selection. The root of a chain of selections of a value or a
       * pattern is `chained`: like the value or pattern head itself, it can name a member
       * of an implicit namespace (see NewResolver.unresolvedRef). The selections of types
@@ -633,7 +629,7 @@ object Elaborator:
       case Trm | Ptrn => true
       case Rcvr(chained) => chained
       case Clss(allowImplicitNamespaces) => allowImplicitNamespaces
-      case Tpe | ModuleTpe | Annt | Parent => false
+      case Tpe | Annt | Parent => false
 
     /** The interpretation of the receiver of a selection with this interpretation. */
     def selectionReceiver: Interpretation = Rcvr(implicitNamespacing)
@@ -643,12 +639,12 @@ object Elaborator:
       case Annt => Annt
       case _ => Trm
     
-    def isType: Bool = this == Tpe || this == ModuleTpe
-
     /** The interpretation of the elements of a tuple or record with this interpretation.
       * Elements are values, even when their aggregate is a receiver or a class operand.
       */
-    def elements: Interpretation = if isType then Tpe else Trm
+    def elements: Interpretation = this match
+      case Tpe => Tpe
+      case _ => Trm
 
   enum Mode:
     case Full
@@ -667,8 +663,6 @@ object Elaborator:
       assertFail: TermSymbol,
       checkVariadicArgs: TermSymbol,
       continue: ModuleOrObjectSymbol,
-      region: ClassSymbol,
-      ref: ClassSymbol,
       nonLocalReturn: ClassSymbol,
       toJsAsync: TermSymbol,
       tupleGet: TermSymbol,
@@ -733,8 +727,6 @@ object Elaborator:
         assertFail = term("assertFail"),
         checkVariadicArgs = term("checkVariadicArgs"),
         continue = modOrObj("Continue"),
-        region = cls("Region"),
-        ref = cls("Ref"),
         nonLocalReturn = cls("NonLocalReturn"),
         toJsAsync = term("toJsAsync"),
         tupleGet = moduleMember(tuple, "get"),
@@ -855,8 +847,6 @@ object Elaborator:
     def assertFailSymbol: TermSymbol = runtimeSymbols.assertFail
     def checkVariadicArgsSymbol: TermSymbol = runtimeSymbols.checkVariadicArgs
     def continueSymbol: ModuleOrObjectSymbol = runtimeSymbols.continue
-    def regionSymbol: ClassSymbol = runtimeSymbols.region
-    def refSymbol: ClassSymbol = runtimeSymbols.ref
     def nonLocalReturnSymbol: ClassSymbol = runtimeSymbols.nonLocalReturn
     def toJsAsyncSymbol: TermSymbol = runtimeSymbols.toJsAsync
     def tupleGetSymbol: TermSymbol = runtimeSymbols.tupleGet
@@ -956,7 +946,7 @@ end Elaborator
 
 
 import Elaborator.*
-import Elaborator.Interpretation.{Trm, Rcvr, Clss, Ptrn, Tpe, ModuleTpe, Annt}
+import Elaborator.Interpretation.{Trm, Rcvr, Clss, Ptrn, Tpe, Annt}
 
 
 class Elaborator(val tl: TraceLogger, val wd: io.Path, val prelude: Ctx)
@@ -1616,14 +1606,11 @@ extends Importer:
         if selected is sym then ref else Term.SimpleRef(selected)(ref.tree).withLocOf(ref)
       case _ => lt
     val res = withTypeBinders(new Term.App(appliedFun, rt)(tree, typ, resSym))
-    // A quoted call builds syntax. Applying the host's call constraints to it
-    // would call a splice as a function and feed syntax values to the callee.
-    // Unquotes resume elaboration at the enclosing stage.
-    if newResolution && ctx.quoteDepth == 0 then appliedFun match
+    if newResolution then appliedFun match
       // Builtin operators have no shapes of their own; see NewResolver.builtinApplication.
       case Term.SimpleRef(op: BuiltinSymbol) => builtinApplication(op, rt, res)
       case Term.Ref(op: BuiltinSymbol) => builtinApplication(op, rt, res)
-      case _ => resolveApplication(res)
+      case _ => listenTerm(appliedFun)(shape => appShape(shape, rt, res))
     res
   
   /** With the new underscore syntax, some operator operands delimit their own implicit lambdas:
@@ -1714,7 +1701,7 @@ extends Importer:
   /** Elaborate a tuple literal and give a lazy concatenation the result interface of its runtime constructor. */
   private def tupleLiteral[T <: Term.Tup | Term.CtxTup](tuple: T, interp: Interpretation)(using Ctx, UnderCtx): T =
     withTypeBinders(tuple)
-    if !interp.isType && tuple.hasLazySpread then
+    if interp != Tpe && tuple.hasLazySpread then
       if !newResolution then
         // New-resolution importers can observe values from units that recorded no constructor interface.
         tuple.currentShapes.add(UnknownValueShape.at(tuple))
@@ -1746,7 +1733,7 @@ extends Importer:
     if newResolution then interp match
       case Trm | Annt => requireTerm(ref)
       case Rcvr(_) => listenReceiver(ref)(_ => ())
-      case Tpe | ModuleTpe => ref.typeInterpretation = S(resolveType(ref, refersToModuleType = interp == ModuleTpe))
+      case Tpe => ref.typeInterpretation = S(typeResolution(ref))
       case _ => ()
     ref
 
@@ -1757,38 +1744,40 @@ extends Importer:
     
     def error = Term.Error().withLocOf(tree)
 
-    def typeField(field: Tree): Elem = field match
-      case opt @ Optional(t) =>
-        Fld(FldFlags.empty.copy(opt = true), optionalType(term(t, Tpe), opt.toLoc), N)
-      case field => fld(field, Tpe)
-
-    def checkTypeFields(fields: Ls[Tree], elems: Ls[Elem], parameters: Bool): Unit =
-      fields.lazyZip(elems).foldLeft(ParameterOrder.empty):
-        case (order, (field, Fld(flags, _, _))) =>
-          order.checkFixed(flags.opt, field.toLoc, tuple = !parameters)
-          order.next(flags.opt, false)
-        case (order, (field, _: Spd)) =>
-          if parameters then order.checkVariadic(field.toLoc)
-          order.next(false, true)
-
-    /** Names and `drop` in an arrow signature describe its parameters. */
+    def invalMLReference(op: => Term): Term =
+      if newResolution then
+        raise(ErrorReport(msg"InvalML region and reference operations require legacy resolution." -> tree.toLoc :: Nil))
+        error
+      else op.withLocOf(tree)
+    
+    /** Elaborate the parameters of a function type. Unlike other tuples, these may be marked optional,
+      * as in `(Int, Int?) -> Int`, in which case the parameter type also includes `null`,
+      * or droppable, as in `(Int, drop Int) -> Int`. */
     def funTyParams(lhs: Tree): Term = lhs match
       case tree @ Tup(fields) =>
         val namedElems = fields.map:
           case PrefixApp(Keywrd(Keyword.`drop`), field) => fld(field, Tpe) match
             case f: Fld => f.copy(flags = f.flags.copy(droppable = true))
             case spd: Spd => spd.copy(droppable = true)
+          case opt @ Optional(t) =>
+            Fld(FldFlags.empty.copy(opt = true), optionalType(term(t, Tpe), opt.toLoc), N)
           // * Mirrors the elaboration of named fields in `fld`.
           case field @ InfixApp(Optional(id: Ident), Keywrd(Keyword.`:`), rhs) =>
             Fld(FldFlags.empty.copy(opt = true), Term.Lit(StrLit(id.name).withLocOf(id)), S(optionalType(arg(rhs, Tpe), field.toLoc)))
-          case field => typeField(field)
+          case field => fld(field, Tpe)
         // Parameter names label positions; they are not singleton string types.
         // Normalize named fields here so resolution, erasure, and other consumers
         // all read the parameter type from the same tuple element.
         val elems = namedElems.map:
           case f @ Fld(_, _, S(tpe)) => f.copy(term = tpe, asc = N)
           case elem => elem
-        checkTypeFields(fields, elems, parameters = true)
+        fields.lazyZip(elems).foldLeft(ParameterOrder.empty):
+          case (order, (field, Fld(flags, _, _))) =>
+            order.checkFixed(flags.opt, field.toLoc)
+            order.next(flags.opt, false)
+          case (order, (field, _: Spd)) =>
+            order.checkVariadic(field.toLoc)
+            order.next(false, true)
         withTypeBinders(Term.Tup(elems)(tree))
       case _ => subterm(lhs, Tpe)
     
@@ -2113,10 +2102,10 @@ extends Importer:
       raise:
         ErrorReport(msg"Unexpected infix use of keyword '${kw.name}' here" -> tree.toLoc :: Nil)
       error
-    case OpApp(lhs, Ident(":="), rhs :: Nil) =>
-      Term.SetRef(subterm(lhs), subterm(rhs)).withLocOf(tree)
-    case App(Ident("!"), Tup(rhs :: Nil)) =>
-      Term.Deref(subterm(rhs)).withLocOf(tree)
+    case OpApp(lhs, Ident(":="), rhs :: Nil) => invalMLReference:
+      Term.SetRef(subterm(lhs), subterm(rhs))
+    case App(Ident("!"), Tup(rhs :: Nil)) => invalMLReference:
+      Term.Deref(subterm(rhs))
     case App(Ident("~"), Tup(rhs :: Nil)) =>
       Term.Neg(subterm(rhs, Tpe)).withLocOf(tree)
     case PrefixApp(Keywrd(Keyword.`|` | Keyword.`&`), rhs) =>
@@ -2278,10 +2267,6 @@ extends Importer:
       tupleLiteral(new Term.CtxTup((f :: fs).map(fld(_, interp.elements)))(tree), interp)
     case Modified(kw @ Keywrd(Keyword.`mut`), tree @ Tup(fields)) =>
       Term.Mut(tupleLiteral(new Term.Tup(fields.map(fld(_, interp.elements)))(tree), interp)).mkLocWith(kw)
-    case tree @ Tup(fields) if interp.isType && newResolution =>
-      val elems = fields.map(typeField)
-      checkTypeFields(fields, elems, parameters = false)
-      tupleLiteral(new Term.Tup(elems)(tree), interp)
     case tree @ Tup(fields) =>
       tupleLiteral(new Term.Tup(fields.map(fld(_, interp.elements)))(tree), interp)
       
@@ -2339,8 +2324,8 @@ extends Importer:
         IfLike(new Keywrd(Keyword.`if`).withLocOf(kw), Block(
           InfixApp(rhs, new Keywrd(Keyword.`then`), thno.getOrElse(Unt())) :: elsPart :: Nil))
       
-    case Quoted(body) => Term.Quoted(subterm(body)(using ctx.copy(quoteDepth = ctx.quoteDepth + 1)))
-    case Unquoted(body) => Term.Unquoted(subterm(body)(using ctx.copy(quoteDepth = (ctx.quoteDepth - 1).max(0))))
+    case Quoted(body) => Term.Quoted(subterm(body))
+    case Unquoted(body) => Term.Unquoted(subterm(body))
     case tree @ Case(kw, _) =>
       val scrut = VarSymbol(Ident("caseScrut"), mut = false)
       val body = caseSplit(scrut, tree)
@@ -2393,18 +2378,17 @@ extends Importer:
       Blk(subterm(body) :: Nil, unit).mkLocWith(kw)
     case PrefixApp(kw @ Keywrd(Keyword.`drop`), body) =>
       Term.Drop(subterm(body)).mkLocWith(kw)
-    case Region(name, body) =>
+    case Region(name, body) => invalMLReference:
       name match
         case id: Ident =>
           val sym = VarSymbol(id, erasedType = N, mut = true)
           given Ctx = ctx + (id.name -> sym)
-          if newResolution then publishParameter(sym, UnknownValueShape.at(syntheticLocalRef(sym).withLocOf(id)))
-          Term.Region(sym, subterm(body)).withLocOf(tree)
+          Term.Region(sym, subterm(body))
         case _ =>
           raise(ErrorReport(msg"Expected an identifier for the region name." -> name.toLoc :: Nil))
           error
-    case RegRef(reg, value) =>
-      Term.RegRef(subterm(reg), subterm(value)).withLocOf(tree)
+    case RegRef(reg, value) => invalMLReference:
+      Term.RegRef(subterm(reg), subterm(value))
     case Outer(S(_)) =>
       raise(ErrorReport(msg"Illegal outer binding." -> tree.toLoc :: Nil))
       error
@@ -2494,7 +2478,7 @@ extends Importer:
       raise(ErrorReport(msg"Illegal position for '${kw.name}' spread operator." -> kw.toLoc :: Nil))
       error
     case Optional(body) =>
-      raise(ErrorReport(msg"Illegal position for an optional marker '?': expected an optional parameter or tuple type element." -> tree.toLoc :: Nil))
+      raise(ErrorReport(msg"Illegal position for an optional marker '?': only parameters and function type parameters can be optional." -> tree.toLoc :: Nil))
       error
     case und: Under =>
       summon[UnderCtx].unders match
@@ -3203,10 +3187,13 @@ extends Importer:
                 res
               
               val resultTree = td.annotatedResultType
-              val sign = resultTree.filter(_ => resultLists.isEmpty).map(resultAnnotation(_)(using newCtx))
+              val resultTypeTree = resultTree.map:
+                case TypeDef(Mod, tpe, N) => tpe
+                case tpe => tpe
+              val sign = resultTypeTree.filter(_ => resultLists.isEmpty).map(term(_, Tpe)(using newCtx))
               // * A result annotation that follows parameter lists of the returned function declares the result of
               // * that function, not the result of this definition.
-              val returnedResultTree = resultTree.filter(_ => resultLists.nonEmpty)
+              val returnedResultTree = resultTypeTree.filter(_ => resultLists.nonEmpty)
               val signatureParams = separate match
                 case S(decl) => decl.signatureParams
                 case N if newResolution && (k is Fun) && pss.isEmpty =>
@@ -3831,7 +3818,7 @@ extends Importer:
             new Ident(base).withLocOf(id) -> (id.name :: Nil)
           case N =>
             id -> Nil
-        val writtenSig = sign.map(annotationType(_, refersToModuleType = Mod in modifiers))
+        val writtenSig = sign.map(term(_, Tpe))
         val mfn = Modulefulness.ofSign(writtenSig)(Mod in modifiers)
         // * The argument of an optional parameter may be omitted, in which case the parameter is `null`,
         // * so the annotation of `y?: T` denotes `T | null` both for callers and in the body.
@@ -3865,7 +3852,8 @@ extends Importer:
       ps.copy(params = ps.params ::: v.trailing, variadic = N)(ps.toLoc)
     case N => ps
   
-  /** The type of a supplied optional slot includes explicit `null`. Its location identifies the optional marker. */
+  /** The type of an optional parameter or optional function type parameter annotated with `tpe`,
+    * where `loc` is the location of the optional parameter, which explains the `null` part. */
   def optionalType(tpe: Term, loc: Opt[Loc]): Term =
     Term.CompType(tpe, Term.Lit(Tree.UnitLit(true).withLoc(loc)), true)
   
@@ -3982,17 +3970,6 @@ extends Importer:
       msg"A ${kind} cannot have parameter lists" -> tree.toLoc ::
       msg"A parenthesized function type declares a ${kind} that holds a function." -> N :: Nil))
   
-  private def annotationType(tree: Tree, refersToModuleType: Bool): Ctxl[Term] =
-    val sign = term(tree, if refersToModuleType then ModuleTpe else Tpe)
-    if newResolution && refersToModuleType then
-      sign.typeInterpretation = S(resolveType(sign, refersToModuleType = true))
-    sign
-
-  /** Elaborate a written return type in the scope of the function that declares it. */
-  private def resultAnnotation(tree: Tree): Ctxl[Term] = tree match
-    case TypeDef(Mod, tpe, N) => annotationType(tpe, refersToModuleType = true)
-    case tpe => term(tpe, Tpe)
-
   /** Elaborate the function whose parameter list is `params`. Its body `body` and the result type
     * `declaredResult` that it may declare (see `Term.Lam`) are elaborated in the context of the function,
     * which includes these parameters. */
@@ -4000,7 +3977,7 @@ extends Importer:
     ctx.nest(OuterCtx.LambdaOrHandlerBlock).givenIn:
       val (syms, nestCtx) = funParams(params)
       seedRestParameter(syms)
-      val result = declaredResult.map(resultAnnotation(_)(using nestCtx))
+      val result = declaredResult.map(term(_, Tpe)(using nestCtx))
       val bodyTerm = body(using nestCtx)
       if newResolution then result.foreach(checkDeclaredResult(bodyTerm, _))
       withTypeBinders(Term.Lam(syms, bodyTerm)(result))
@@ -4087,8 +4064,8 @@ extends Importer:
                 raise(ErrorReport(msg"Contextual parameters cannot be optional." -> hd.toLoc :: Nil))
               else if spd.isDefined then
                 raise(ErrorReport(msg"Variadic parameters cannot be optional." -> hd.toLoc :: Nil))
-              else order.checkFixed(true, hd.toLoc, tuple = false)
-            else if spd.isEmpty then order.checkFixed(false, hd.toLoc, tuple = false)
+              else order.checkFixed(true, hd.toLoc)
+            else if spd.isEmpty then order.checkFixed(false, hd.toLoc)
             spd.foreach(_ => order.checkVariadic(hd.toLoc))
             val nextOrder = order.next(p.flags.opt, spd.nonEmpty)
             val bindings = (p.sym.name -> p.sym) :: aliases.map(_ -> p.sym)
@@ -4115,7 +4092,7 @@ extends Importer:
   // Imported legacy signatures are also consumed by the new resolver. Keep
   // their lexical type captures even though legacy term lookup ignores scopes.
   def ident(id: Ident, interp: Interpretation)(using Ctx): Ctxl[Opt[Term]] =
-    ctx.get(id.name, newResolution || interp.isType) match
+    ctx.get(id.name, newResolution || interp == Tpe) match
       case candidate @ (S(_: Ctx.WildcardElem) | N) =>
         // An explicit alias keeps its stored lookup name and policy. Only an unbound
         // occurrence chooses its namespaces and considers implicit operator bindings here.

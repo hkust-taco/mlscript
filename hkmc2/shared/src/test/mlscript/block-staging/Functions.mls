@@ -272,16 +272,6 @@ staged module FieldAssignment {
 //│ ═══[RUNTIME ERROR] Error: MLscript call unexpectedly returned `undefined`, the forbidden value.
 
 :e
-staged module MutableConstruction {
-  fun make() = new mut C(1)
-}
-//│ ╔══[COMPILATION ERROR] Mutable instantiation is not supported in staged modules.
-//│ ║  l.+2: 	  fun make() = new mut C(1)
-//│ ╙──      	               ^^^^^^^^^^^^
-//│ > fun ctor_() = ()
-//│ ═══[RUNTIME ERROR] Error: MLscript call unexpectedly returned `undefined`, the forbidden value.
-
-:e
 staged module Records {
   fun make() = {1 : 2}
 }

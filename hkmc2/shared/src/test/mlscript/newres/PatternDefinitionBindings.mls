@@ -14,25 +14,6 @@ fun read(value) = if value is Upper(s) then s else "no"
 read("ab")
 //│ = "AB"
 
-// A forward reference must also check the transformation supplied to its pattern parameter.
-:expect true
-fun accepts(x) = x is ApplyLater((Str as s) => s.toUpperCase().length)
-pattern ApplyLater(pattern P) = P
-accepts("ab")
-//│ = true
-
-// The caller supplies a string, but the higher-order pattern chooses what input its argument sees.
-:e
-"ab" is ApplyLater((_ as input) => input.length)
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	"ab" is ApplyLater((_ as input) => input.length)
-//│ ║        	                                   ^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'length' of a value with unknown shape.
-//│ ╟── Pattern argument to 'ApplyLater' accepts values of unknown shape.
-//│ ║  l.+1: 	"ab" is ApplyLater((_ as input) => input.length)
-//│ ╙──      	                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-
 // Class declarations supply an interface even without local pattern callers.
 :expect 3
 class Box(val value: Str)

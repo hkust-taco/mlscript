@@ -1,9 +1,9 @@
-#lang(0.3.x)
+#lang(0.2.x)
 
 import "./Example.mls"
 import "./quotes/CSPNest.mls"
-open Example.{ * }
-open CSPNest.{ * }
+open Example
+open CSPNest
 
 module CSP with ...
 

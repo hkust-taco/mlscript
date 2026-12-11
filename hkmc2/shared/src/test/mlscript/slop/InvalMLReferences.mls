@@ -1,55 +1,41 @@
 :.
+:!js
 
-:expect 1
+:e
 region r in 1
-//│ = 1
+//│ ╔══[COMPILATION ERROR] InvalML region and reference operations require legacy resolution.
+//│ ║  l.+1: 	region r in 1
+//│ ╙──      	^^^^^^^^^^^^^
 
 :e
 region 1 in 1
-//│ ╔══[COMPILATION ERROR] Expected an identifier for the region name.
+//│ ╔══[COMPILATION ERROR] InvalML region and reference operations require legacy resolution.
 //│ ║  l.+1: 	region 1 in 1
-//│ ╙──      	       ^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ╙──      	^^^^^^^^^^^^^
 
+:e
 fun allocate(r) = r.ref 1
+//│ ╔══[COMPILATION ERROR] InvalML region and reference operations require legacy resolution.
+//│ ║  l.+1: 	fun allocate(r) = r.ref 1
+//│ ╙──      	                  ^^^^^^^
 
+:e
 private fun read(r) = !(r)
+//│ ╔══[COMPILATION ERROR] InvalML region and reference operations require legacy resolution.
+//│ ║  l.+1: 	private fun read(r) = !(r)
+//│ ╙──      	                      ^^^^
 
-fun write(r) = r := 2
+:e
+fun write(r) = r := 1
+//│ ╔══[COMPILATION ERROR] InvalML region and reference operations require legacy resolution.
+//│ ║  l.+1: 	fun write(r) = r := 1
+//│ ╙──      	               ^^^^^^
 
-:expect 2
-region r in
-  let cell = allocate(r)
-  write(cell)
-  read(cell)
-//│ = 2
+import "../../../test-fixtures/LegacyReference.mls"
 
-:expect 2
-region r in write(allocate(r))
-//│ = 2
-
-import "../../mlscript-compile/Reference.mls"
-
-:expect 42
-region r in Reference.read(r.ref 42)
-//│ = 42
-
-// Evaluate the target cell before the right-hand side redirects the reference.
-:expect 42
-region r in
-  let first = r.ref 0
-  let second = r.ref 1
-  let current = r.ref first
-  fun redirect() =
-    current := second
-    42
-  !(current) := redirect()
-  !(first)
-//│ = 42
-
-// The result of a write is the value stored, even when it came from the target.
-:expect 42
-region r in
-  let cell = r.ref (r.ref 42)
-  cell := !(!(cell))
-//│ = 42
+:e
+val result = LegacyReference.read({value: 1})
+//│ ╔══[COMPILATION ERROR] Resolution error in dereference
+//│ ║  l.XX: 	  fun read(r) = !(r)
+//│ ║        	                ^^^^
+//│ ╙── Cannot infer the result of a legacy InvalML region or reference operation.

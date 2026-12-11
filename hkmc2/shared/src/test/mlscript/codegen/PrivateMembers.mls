@@ -1,4 +1,3 @@
-:.
 :js
 
 
@@ -49,50 +48,32 @@ class Foo with
   private fun y() = 42
   print(id(this).y())
 
+:re
 new Foo
-//│ > 42
-//│ = Foo
+//│ ═══[RUNTIME ERROR] TypeError: this.y is not a function
 
 
-class Foo(a: Int) with
+class Foo(a) with
   private val x = a
   private fun y() = x + 1
   fun z = y() + 1
   fun oops = y
-  fun oops2: Function[[], Int] = this.y
+  fun oops2 = this.y
 
 let f = new Foo(1)
 //│ f = Foo(_)
 
-:e
+:re
 f.x
-//│ ╔══[COMPILATION ERROR] Cannot access private member 'x' outside its declaring owner
-//│ ║  l.+1: 	f.x
-//│ ║        	 ^^
-//│ ╟── private member declared here
-//│ ║  l.XX: 	  private val x = a
-//│ ╙──      	              ^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Error: Access to required field 'x' yielded 'undefined'
 
-:e
+:re
 f.y
-//│ ╔══[COMPILATION ERROR] Cannot access private member 'y' outside its declaring owner
-//│ ║  l.+1: 	f.y
-//│ ║        	 ^^
-//│ ╟── private member declared here
-//│ ║  l.XX: 	  private fun y() = x + 1
-//│ ╙──      	              ^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Error: Access to required field 'y' yielded 'undefined'
 
-:e
+:re
 f.y()
-//│ ╔══[COMPILATION ERROR] Cannot access private member 'y' outside its declaring owner
-//│ ║  l.+1: 	f.y()
-//│ ║        	 ^^
-//│ ╟── private member declared here
-//│ ║  l.XX: 	  private fun y() = x + 1
-//│ ╙──      	              ^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] TypeError: f.y is not a function
 
 :expect 3
 f.z
@@ -101,29 +82,18 @@ f.z
 let y = f.oops
 //│ y = fun #y
 
-// Reading the getter returns the private method without its receiver.
+// * This is actually a case of method debindng
 :re
 y()
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading '#x')
 
-:expect 2
-f |>. y()
-//│ = 2
-
-// The private method can read x on any Foo instance.
-:expect 3
-new Foo(2) |>. y()
-//│ = 3
-
-// An object with a public x does not carry Foo's private field.
-:re
-{x: 7} |>. y()
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read private member #x from an object whose class did not declare it
-
-// The inferred getter returns the private method. call supplies its receiver.
-:expect 2
 y.call(f)
 //│ = 2
+
+// * Privacy in JS is class-based, not instance-based, so this works
+:expect 3
+y.call(new Foo(2))
+//│ = 3
 
 let y = f.oops2
 //│ y = fun #y
@@ -132,14 +102,8 @@ let y = f.oops2
 y()
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading '#x')
 
-:expect 2
 y.call(f)
 //│ = 2
-
-
-:expect 3
-y.apply(new Foo(2), [])
-//│ = 3
 
 
 object PrivateObject with
@@ -165,7 +129,6 @@ PrivateObject.x
 //│ ╟── private member declared here
 //│ ║  l.XX: 	  private val x = 40
 //│ ╙──      	              ^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 PrivateObject.inc()
@@ -175,7 +138,7 @@ PrivateObject.inc()
 //│ ╟── private member declared here
 //│ ║  l.XX: 	  private fun inc() = x + 2
 //│ ╙──      	              ^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] TypeError: PrivateObject1[inc$accessorSymbol1] is not a function
 
 
 module Strange {
@@ -194,7 +157,6 @@ Strange.odd
 //│ ╟── private member declared here
 //│ ║  l.XX: 	  private public fun odd = 2
 //│ ╙──      	                     ^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // * The field compiles to a plain private property
@@ -218,9 +180,9 @@ object Example {
 //│   }
 //│   #x;
 //│   get test() {
-//│     let tmp4;
-//│     tmp4 = Example1.#x + 1;
-//│     Example1.#x = tmp4;
+//│     let tmp1;
+//│     tmp1 = Example1.#x + 1;
+//│     Example1.#x = tmp1;
 //│     return Example1.#x;
 //│   }
 //│   toString() { return runtime.render(this); }

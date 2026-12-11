@@ -1,4 +1,3 @@
-:.
 :invalml
 
 
@@ -13,7 +12,7 @@ fun f x = f
 
 :e
 f
-//│ ╔══[COMPILATION ERROR] No InvalML type for 'f'.
+//│ ╔══[COMPILATION ERROR] Variable not found: f
 //│ ║  l.+1: 	f
 //│ ╙──      	^
 //│ Type: ⊥
@@ -37,38 +36,30 @@ f
 
 :todo
 fun f(x) = f(x.a)
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ╔══[COMPILATION ERROR] Term shape not yet supported by InvalML: Sel(Ref(x),Ident(a))
 //│ ║  l.+1: 	fun f(x) = f(x.a)
-//│ ║        	             ^^^
-//│ ╟── Cannot resolve member 'a' of a value with unknown shape.
-//│ ╟── Parameter 'x' admits values of unknown shape.
-//│ ║  l.+1: 	fun f(x) = f(x.a)
-//│ ║        	      ^
-//│ ╟── 'f' is exposed by this compilation unit.
-//│ ║  l.+1: 	fun f(x) = f(x.a)
-//│ ╙──      	^^^^^^^^
+//│ ╙──      	             ^^^
 
 
 data class Foo[A](a: A)
 
+:todo proper error
 Foo(123)
-//│ Type: Foo['A]
-//│ Where:
-//│   Int <: 'A
+//│ ╔══[COMPILATION ERROR] Variable not found: Foo
+//│ ║  l.+1: 	Foo(123)
+//│ ╙──      	^^^
+//│ Type: ⊥
 
 new Foo(123)
 //│ Type: Foo['A]
 //│ Where:
 //│   Int <: 'A
 
-:e
+:todo proper error
 fun f(x) = f(Foo.a(x))
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ╔══[COMPILATION ERROR] Term shape not yet supported by InvalML: Sel(Ref(member:Foo),Ident(a))
 //│ ║  l.+1: 	fun f(x) = f(Foo.a(x))
-//│ ║        	             ^^^^^
-//│ ╟── Constructor of class 'Foo' does not contain member 'a'
-//│ ║  l.XX: 	data class Foo[A](a: A)
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙──      	             ^^^^^
 
 fun f(x) = f(x.Foo#a)
 f

@@ -150,53 +150,6 @@ object Pattern:
     self: Pattern.Constructor =>
     
     var resolvedTargets: Ls[DefinitionSymbol[?] | VarSymbol] = Nil
-
-    /** The resolved constructor and the expression a matcher must evaluate to test it.
-      * A stored constructor function carries its class in its `class` field. An explicit
-      * class value and a direct class reference already denote the runtime class.
-      */
-    def checkedHead(using codegen.Erasure, Raise, State)
-        : Opt[(VarSymbol | ClassSymbol | ModuleOrObjectSymbol | PatternSymbol, Term)] =
-      val head = target.withoutCaptures
-      // Imported patterns keep the reference representation of their defining unit.
-      // Legacy references carry the constructor choice on the term itself.
-      head.classHead match
-        case _: (Term.Ref | AnySel | Term.Resolved) if resolvedTargets.isEmpty && !isErroneous =>
-          return target.resolvedSym match
-            case S(v: VarSymbol) => S((v, target))
-            case symbol => symbol.flatMap(_.asClsLike) match
-              case S(cls) => S((cls, target))
-              case N =>
-                error(msg"Cannot use this ${head.describe} as a pattern." -> target.toLoc)
-                N
-        case _ => ()
-      val ambiguousReceiver = head match
-        case ref: Term.UnresolvedRef => ref.resolvedMembers.distinct.sizeCompare(1) > 0
-        case _ => false
-      val erroneousTarget = head match
-        case ref: NewResolvable => ref.isErroneous
-        case Term.Error() => true
-        case _ => false
-      val targets = resolvedTargets.distinct
-      if isErroneous || erroneousTarget then N
-      else if ambiguousReceiver || targets.sizeCompare(1) > 0 then
-        error(msg"Constructor pattern is ambiguous." -> toLoc)
-        N
-      else targets match
-        case (cls: ClassSymbol) :: Nil if target.resolvedSym.contains(cls) => S((cls, target))
-        case (sym: (ClassSymbol | ClassCtorSymbol)) :: Nil =>
-          // A matcher tests the class and may instantiate it to rebuild a transformed
-          // match. Give both operations the resolved class selection, preserving the
-          // receiver on which the constructor was found.
-          val cls = ClassValueShape.definitionOf(sym).sym
-          val selection = Term.NewSel(target, Ident("class"), N)(FlowSymbol.synthSel("class")).withLocOf(target)
-          selection.resolvedTargets = cls :: Nil
-          selection.shapes.add(ClassValueShape(sym, N))(using summon[State].newResolverState.context)
-          S((cls, selection))
-        case (sym: (VarSymbol | ModuleOrObjectSymbol | PatternSymbol)) :: Nil => S((sym, target))
-        case _ =>
-          error(msg"Cannot use this ${head.describe} as a pattern." -> toLoc)
-          N
   
   /** Add a mutable field to the `Alias` pattern to store the symbol for the
    *  variable. Note that NOT every `Alias` pattern has a symbol. */

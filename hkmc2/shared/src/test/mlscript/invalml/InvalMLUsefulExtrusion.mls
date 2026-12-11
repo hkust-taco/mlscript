@@ -1,4 +1,3 @@
-:.
 :invalml
 
 
@@ -106,7 +105,7 @@ region r in
 //│ ╟── because: cannot constrain  r  <:  ¬'R1
 //│ ╟── because: cannot constrain  'R1  <:  ¬r
 //│ ╙── because: cannot constrain  r  <:  ¬r
-//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type 'f
+//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type 'f
 //│ ║  l.+2: 	  foo(r, r, wield, wield)
 //│ ║        	            ^^^^^
 //│ ╟── because: cannot constrain  (Region[in ⊥ out 'R2]) ->{'R2} (())  <:  'f
@@ -116,7 +115,7 @@ region r in
 //│ ╟── because: cannot constrain  r  <:  ¬'R1
 //│ ╟── because: cannot constrain  'R1  <:  ¬r
 //│ ╙── because: cannot constrain  r  <:  ¬r
-//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type 'g
+//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type 'g
 //│ ║  l.+2: 	  foo(r, r, wield, wield)
 //│ ║        	                   ^^^^^
 //│ ╟── because: cannot constrain  (Region[in ⊥ out 'R3]) ->{'R3} (())  <:  'g
@@ -131,7 +130,7 @@ region r in
 region r in
   region s in
     foo(r, s, wield, wield)
-//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type 'f
+//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type 'f
 //│ ║  l.+3: 	    foo(r, s, wield, wield)
 //│ ║        	              ^^^^^
 //│ ╟── because: cannot constrain  (Region[in ⊥ out 'R]) ->{'R} (())  <:  'f
@@ -141,7 +140,7 @@ region r in
 //│ ╟── because: cannot constrain  s ∧ ¬r  <:  ¬'R1
 //│ ╟── because: cannot constrain  'R1  <:  ¬s ∨ r
 //│ ╙── because: cannot constrain  s ∧ ¬r  <:  ¬s ∨ r
-//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type 'g
+//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type 'g
 //│ ║  l.+3: 	    foo(r, s, wield, wield)
 //│ ║        	                     ^^^^^
 //│ ╟── because: cannot constrain  (Region[in ⊥ out 'R3]) ->{'R3} (())  <:  'g
@@ -174,6 +173,18 @@ fun foo[outer, R <: outer](r1: Region[R]) =
 //│ ╔══[COMPILATION ERROR] Name not found: R
 //│ ║  l.+1: 	fun foo[outer, R <: outer](r1: Region[R]) =
 //│ ╙──      	                                      ^
+//│ ╔══[COMPILATION ERROR] Expected a type, got a non-type ‹error›
+//│ ║  l.+1: 	fun foo[outer, R <: outer](r1: Region[R]) =
+//│ ╙──      	                                      ^
+//│ ╔══[COMPILATION ERROR] Expected a type, got ‹error›
+//│ ║  l.+1: 	fun foo[outer, R <: outer](r1: Region[R]) =
+//│ ╙──      	                                      ^
+//│ ╔══[COMPILATION ERROR] Expected a type, got a non-type ‹error›
+//│ ║  l.+1: 	fun foo[outer, R <: outer](r1: Region[R]) =
+//│ ╙──      	                                      ^
+//│ ╔══[COMPILATION ERROR] Expected a type, got a non-type ‹error›
+//│ ║  l.+1: 	fun foo[outer, R <: outer](r1: Region[R]) =
+//│ ╙──      	                                      ^
 //│ ╔══[COMPILATION ERROR] Invalid type
 //│ ║  l.+1: 	fun foo[outer, R <: outer](r1: Region[R]) =
 //│ ╙──      	                                      ^
@@ -181,6 +192,9 @@ fun foo[outer, R <: outer](r1: Region[R]) =
 :fixme
 fun foo: [outer, R <: outer] -> Region[R] -> ()
 //│ ╔══[COMPILATION ERROR] Illegal forall annotation.
+//│ ║  l.+1: 	fun foo: [outer, R <: outer] -> Region[R] -> ()
+//│ ╙──      	         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Expected a type, got ‹error›
 //│ ║  l.+1: 	fun foo: [outer, R <: outer] -> Region[R] -> ()
 //│ ╙──      	         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Invalid type

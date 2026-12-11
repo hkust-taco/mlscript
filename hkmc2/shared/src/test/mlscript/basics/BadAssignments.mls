@@ -1,4 +1,3 @@
-:.
 
 
 fun x = 1
@@ -39,10 +38,12 @@ mut val x = 1
 
 :ge
 set x = 0
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ╔══[COMPILATION ERROR] Cannot assign to symbol 'x'
 //│ ║  l.+1: 	set x = 0
-//│ ║        	    ^
-//│ ╙── Expected a term; got symbol 'x'
+//│ ║        	    ^^^^^
+//│ ╟── Defined here:
+//│ ║  l.XX: 	mut val x = 1
+//│ ╙──      	    ^^^^^^^^^
 
 
 :ge
@@ -63,10 +64,12 @@ fun foo() =
 //│ ╔══[COMPILATION ERROR] Mutable 'val' definitions are only valid as members of a module, object, or class definition
 //│ ║  l.+2: 	  mut val x = 1
 //│ ╙──      	      ^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ╔══[COMPILATION ERROR] Cannot assign to symbol 'x'
 //│ ║  l.+3: 	  set x = 2
-//│ ║        	      ^
-//│ ╙── Expected a term; got symbol 'x'
+//│ ║        	      ^^^^^
+//│ ╟── Defined here:
+//│ ║  l.+2: 	  mut val x = 1
+//│ ╙──      	      ^^^^^^^^^
 
 
 class X
@@ -86,8 +89,8 @@ set X = 2
 
 :ge
 set globalThis = 0
-//│ ╔══[COMPILATION ERROR] Unexpected left-hand side in assignment (receiver reference 'globalThis')
+//│ ╔══[COMPILATION ERROR] Cannot assign to symbol 'globalThis'
 //│ ║  l.+1: 	set globalThis = 0
-//│ ╙──      	    ^^^^^^^^^^
+//│ ╙──      	    ^^^^^^^^^^^^^^
 
 

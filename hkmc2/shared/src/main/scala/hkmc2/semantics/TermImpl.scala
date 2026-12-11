@@ -150,7 +150,6 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case Ref(sym) => "reference"
       case Capture(base, thru) => base.describe
       case SimpleRef(sym) => "reference"
-      case ref: SelfRef => s"receiver reference '${ref.tree.name}'"
       case MemberRef(sym) => "member reference"
       case ref: UnresolvedRef if ref.lookup is NameLookup.LeadingDot => "leading-dot selection"
       case UnresolvedRef(Nil, _) => "reference"

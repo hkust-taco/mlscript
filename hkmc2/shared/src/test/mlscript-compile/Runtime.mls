@@ -10,10 +10,6 @@ open annotations.{ pure }
 module Runtime with ...
 
 
-data class Region[R]
-data class Ref[A, R](reg: Region[R], value: A)
-
-
 object Unit with
   fun toString() = "()"
 

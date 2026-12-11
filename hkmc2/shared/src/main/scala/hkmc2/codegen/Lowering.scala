@@ -835,7 +835,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   
   private def isImplicitNullaryCall(defnSym: DefinitionSymbol[?]): Bool =
     defnSym.defn.exists:
-      case td: TermDefinition => (td.k is syntax.Fun) && td.physicalParams.isEmpty && td.hasDeclareModifier.isEmpty
+      case td: TermDefinition => (td.k is syntax.Fun) && td.physicalParams.isEmpty
       case _ => false
   
   /** Rejects a runtime property lookup when a known target requires a fixed-size number conversion.
@@ -1112,9 +1112,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         // * Functions defined in local scopes with no parameter lists are getters
         // * and are lowered to functions with an empty parameter list
         // * (non-local functions are compiled into getter methods selected on some prefix)
-        return k(Call(
-            bs.asMemberRef(td.tsym).withLocOf(ref), Nil ne_:: Nil
-          )(CallMetadata(isMlsFun = true, mayRaiseEffects = true, annots), ref.toLoc))
+        if isImplicitNullaryCall(td.tsym) then
+          return k(Call(
+              bs.asMemberRef(disamb.get).withLocOf(ref), Nil ne_:: Nil
+            )(CallMetadata(isMlsFun = true, mayRaiseEffects = true, annots), ref.toLoc))
       case S(td: TermDefinition) =>
         td.tsym.owner match
         case S(owner) =>
@@ -1192,8 +1193,6 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         )(Tree.DummyApp, N, FlowSymbol.app())
         extractAnnots(rewritten, acc)
       case st.Annotated(annot, trm) => extractAnnots(trm.instantiated, annot :: acc)
-      // A capture records a resolution boundary. Its underlying expression receives the call annotations.
-      case st.Capture(base, _) => extractAnnots(base.instantiated, acc)
       case _ => (acc, t)
     
     val insted = t.instantiated
@@ -1296,6 +1295,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case ref: UnresolvedRef =>
       openSelection(ref)((prefix, member, target) =>
         setupNamedSelection(prefix, memberIdent(ref.id, member), target, ref.keyAccess, ref.toLoc)(k))
+    case Capture(base, thru) =>
+      term(base, inStmtPos = inStmtPos)(k)
     case t @ st.Ref(sym) =>
       ref(t, annots, N, inStmtPos = inStmtPos)(k)
     case st.Resolved(t @ st.Ref(bsym), sym) =>
@@ -1685,7 +1686,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     
     case Quoted(body) => quote(body)(k)
     
-    // * Class projections and mutable references
+    // * InvalML-specific cases: t.Cls#field and mutable operations
     case sp @ SelProj(prefix, _, proj) =>
       setupSelection(prefix, proj, N, sp.toLoc)(k)
     case Resolved(sp @ SelProj(prefix, _, proj), sym) =>
@@ -1693,13 +1694,11 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case Resolved(inner, sym) => TODO(s"lowering for Resolved($inner)")
     case Region(reg, body) =>
       loweringCtx.collectScopedSym(reg)
-      Assign(reg, Instantiate(mut = true, State.runtimeSymbol.asSimpleRef.sel(State.regionSymbol), Nil :: Nil)(InstantiateMetadata.empty, trm.toLoc),
+      Assign(reg, Instantiate(mut = true, Select(State.globalThisSymbol.asThis, Tree.Ident("Region"))(N, trm.toLoc)(false), Nil :: Nil)(InstantiateMetadata.empty, trm.toLoc),
         term_nonTail(body)(k))
     case RegRef(reg, value) =>
-      stableSubTerm(reg): region =>
-        subTerm_nonTail(value): initial =>
-          val args = region.asArg :: initial.asArg :: Nil
-          k(Instantiate(mut = true, State.runtimeSymbol.asSimpleRef.sel(State.refSymbol), args :: Nil)(InstantiateMetadata.empty, trm.toLoc))
+      plainArgs(reg :: value :: Nil): args =>
+        k(Instantiate(mut = true, Select(State.globalThisSymbol.asThis, Tree.Ident("Ref"))(N, trm.toLoc)(false), args :: Nil)(InstantiateMetadata.empty, trm.toLoc))
     case Drop(ref) =>
       subTerm(ref): _ =>
         k(unit)
@@ -1707,10 +1706,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       subTerm(ref): r =>
         k(Select(r, Tree.Ident("value"))(N, trm.toLoc)(false))
     case SetRef(lhs, rhs) =>
-      // The RHS can redirect the target, and storing the value can change
-      // what an aliased RHS path reads. Evaluate each path before the write.
-      stableSubTerm(lhs): ref =>
-        stableSubTerm(rhs): value =>
+      subTerm(lhs): ref =>
+        subTerm_nonTail(rhs): value =>
           AssignField(ref, Tree.Ident("value"), value, k(value))(N)
     
     case Mut(Rcd(mut, stats)) => // TODO: warn when in statement position
@@ -1724,7 +1721,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         msg"Cannot compile ${t.describe} term that was not elaborated (maybe elaboration was one in 'lightweight' mode?)" ->
           t.toLoc :: Nil,
         source = Diagnostic.Source.Compilation)
-    case _: Term.DynTy | _: CompType | _: Neg | _: Term.FunTy | _: Term.Forall | _: Term.WildcardTy | _: Term.Unquoted | _: LeadingDotSel | _: Term.Constrained | _: Term.Annotated | _: Term.Capture
+    case _: Term.DynTy | _: CompType | _: Neg | _: Term.FunTy | _: Term.Forall | _: Term.WildcardTy | _: Term.Unquoted | _: LeadingDotSel | _: Term.Constrained | _: Term.Annotated
     => fail:
       ErrorReport(
         msg"Unexpected term form in expression position (${t.describe})" ->
@@ -1792,42 +1789,6 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     val state = summon[State]
     state.importSymbol.asSimpleRef.selSN("meta").selSN("url")
 
-  /** Reify a module member with the source file that generated code must import.
-    * The name denotes the selected declaration, including when an open renamed it.
-    */
-  private def quoteSelection(prefix: Term, name: Tree.Ident, site: Term)(k: Result => Block)(using LoweringCtx): Block =
-    def emit(sym: ValueSymbol, file: syntax.Literal): Block =
-      if config.qqEnabled then fail:
-        ErrorReport(
-          msg"Cross-stage reference to ${sym.nme}.${name.name} is only allowed in compiled files due to the lack of `import.meta` in REPL mode." ->
-            site.toLoc :: Nil,
-          source = Diagnostic.Source.Compilation)
-      else setupSymbol(sym): symbol =>
-        val module, receiver = loweringCtx.registerTempSymbol(N, erasedType = N)
-        Assign(module, symbol, setupTerm("CSRef", module.asSimpleRef :: setupFilename :: Value.Lit(file)(N) :: Nil): ref =>
-          Assign(receiver, ref, setupTerm("Sel", receiver.asSimpleRef :: Value.Lit(Tree.StrLit(name.name))(N) :: Nil)(k)))
-    def imported(sym: BlockMemberSymbol): Block = (site.toLoc, sym.toLoc) match
-      case (S(use), S(decl)) =>
-        val file = decl.origin.fileName
-        val path = file.relativeTo(use.origin.fileName.up).getOrElse(file)
-        emit(sym, Tree.StrLit(path.toString))
-      case _ => fail:
-        ErrorReport(msg"Cannot refer to imported module ${sym.nme} due to the lack of path." ->
-          site.toLoc :: Nil, source = Diagnostic.Source.Compilation)
-    // Generated imports bind only the default export of each source file.
-    def isExport(sym: BlockMemberSymbol): Bool =
-      sym.getState.externalModuleImport(sym, summon[State]).exists:
-        case _: Elaborator.ExternalModuleImport.Default => true
-        case _ => false
-    prefix.withoutCaptures match
-      case SelfRef(sym: ModuleOrObjectSymbol) if sym.bms.exists(isExport) => emit(sym, Tree.UnitLit(false))
-      case Ref(sym: ModuleOrObjectSymbol) => emit(sym, Tree.UnitLit(false))
-      case MemberRef(sym: BlockMemberSymbol) if isExport(sym) => imported(sym)
-      case Ref(sym: BlockMemberSymbol) => imported(sym)
-      case _ => fail:
-        ErrorReport(msg"Cannot quote member '${name.name}' through this receiver." -> site.toLoc :: Nil,
-          source = Diagnostic.Source.Compilation)
-
   def quote(t: st)(k: Result => Block)(using LoweringCtx): Block = t match
     case Lit(lit) =>
       setupTerm("Lit", Value.Lit(lit)(N) :: Nil)(k)
@@ -1842,13 +1803,34 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case Ref(sym: ValueSymbol) => k(loweringCtx(sym.asPath))
     case SimpleRef(sym: LocalVarSymbol) => k(loweringCtx(sym.asSimpleRef))
     case Ref(sym) => lastWords(s"Unexpected symbol kind ${sym.getClass.getSimpleName}: $sym")
-    case Capture(base, _) => quote(base)(k)
-    case ref: MemberRef => term(ref)(k)
-    case sel: NewSel => newSelection(sel): (prefix, name, _) =>
-      quoteSelection(prefix, name, sel)(k)
-    case ref: UnresolvedRef => openSelection(ref): (prefix, member, _) =>
-      quoteSelection(prefix, memberIdent(ref.id, member), ref)(k)
-    case SynthSel(prefix, name) => quoteSelection(prefix, name, t)(k)
+    case SynthSel(Ref(sym: ModuleOrObjectSymbol), name) => // Module/object cross-stage references
+      setupSymbol(sym): r1 =>
+        val l1, l2 = loweringCtx.registerTempSymbol(N, erasedType = N)
+        Assign(l1, r1, setupTerm("CSRef", l1.asSimpleRef :: setupFilename :: Value.Lit(syntax.Tree.UnitLit(false))(N) :: Nil)(r2 =>
+          Assign(l2, r2, setupTerm("Sel", l2.asSimpleRef :: Value.Lit(syntax.Tree.StrLit(name.name))(N) :: Nil)(k))
+        ))
+    case SynthSel(Ref(sym: BlockMemberSymbol), name) => // Multi-file cross-stage references
+      if config.qqEnabled then fail:
+        ErrorReport(
+            msg"Cross-stage reference to ${sym.nme}.${name.name} is only allowed in compiled files due to the lack of `import.meta` in REPL mode." ->
+            t.toLoc :: Nil,
+            source = Diagnostic.Source.Compilation
+          )
+      else (t.toLoc, sym.toLoc) match
+        case (S(Loc(_, _, Origin(base, _, _))), S(Loc(_, _, Origin(filename, _, _)))) => setupSymbol(sym): r1 =>
+          val l1, l2 = loweringCtx.registerTempSymbol(N, erasedType = N)
+          val basePath = base.up
+          val targetPath = filename
+          val relPath = targetPath.relativeTo(basePath).map(_.toString).getOrElse(targetPath.toString)
+          Assign(l1, r1, setupTerm("CSRef", l1.asSimpleRef :: setupFilename :: Value.Lit(syntax.Tree.StrLit(relPath))(N) :: Nil)(r2 =>
+            Assign(l2, r2, setupTerm("Sel", l2.asSimpleRef :: Value.Lit(syntax.Tree.StrLit(name.name))(N) :: Nil)(k))
+          ))
+        case _ => fail:
+          ErrorReport(
+            msg"Cannot refer to imported module ${sym.nme} due to the lack of path." ->
+            t.toLoc :: Nil,
+            source = Diagnostic.Source.Compilation
+          )
     case Lam(params, body) =>
       def rec(ps: Ls[VarSymbol], ds: Ls[Path])(k: Result => Block)(using LoweringCtx): Block = ps match
         case Nil => quote(body): r =>
@@ -2008,14 +1990,6 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           rec(as, ar :: asr)
     rec(ts, Nil)
   
-  /** Evaluate an operand once before a continuation that may change its value. */
-  private def stableSubTerm(t: st)(k: Path => Block)(using LoweringCtx): Block =
-    subTerm_nonTail(t): path =>
-      if path.isStable then k(path)
-      else
-        val saved = loweringCtx.registerTempSymbol(S(t), path.erasedType)
-        Assign(saved, path, k(saved.asSimpleRef))
-
   def subTerm_nonTail(t: st, inStmtPos: Bool = false)(k: Path => Block)(using LoweringCtx): Block =
     subTerm(t, inStmtPos = inStmtPos)(k)
   
@@ -2251,17 +2225,6 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           msg"This annotation has no effect." -> annot.toLoc ::
           message -> receiver.toLoc :: Nil)
     
-    if annotations.isEmpty then return
-
-    // An unqualified getter reference lowers to a zero-argument Call carrying the annotations.
-    // A property selection on an object lowers to a Select, even if its JS property is a getter.
-    val callsGetter = receiver match
-      case st.Resolved(_: st.Ref, sym) => isImplicitNullaryCall(sym)
-      case ref: st.MemberRef => ref.resolvedTargets match
-        case sym :: rest => isImplicitNullaryCall(sym) && rest.forall(_ is sym)
-        case _ => false
-      case _ => false
-
     annotations.foreach:
       case Annot.Untyped() => ()
       case a: Annot.Unsafe => receiver match
@@ -2270,12 +2233,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case annot: Annot.Trm => receiver match
         case st.App(BuiltinRef(_), _) => warn(annot)
         case st.App(_, _) | New(_, _, _) | DynNew(_, _) | Mut(_: New | _: DynNew) => ()
-        case _ if callsGetter => ()
+        case st.Resolved(_, defnSym) if isImplicitNullaryCall(defnSym) => ()
         case _ => warn(annot)
       case a @ Annot.TailCall() => receiver match
         case st.App(BuiltinRef(_), _) => warn(a, S(msg"The @tailcall annotation has no effect on calls to built-in symbols."))
         case st.App(_, _) => ()
-        case _ if callsGetter => ()
+        case st.Resolved(_, defnSym) if isImplicitNullaryCall(defnSym) => ()
         case _ => warn(a)
       // a lambda has a single parameter list, so only `@affine(0)` means anything on it
       case a @ Annot.Affine(0) => receiver match

@@ -1,4 +1,3 @@
-:.
 :js
 :invalml
 
@@ -44,16 +43,6 @@ new Error("message")
 :e
 :!js
 new Error("message", (), 3)
-//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
-//│ ║  l.+1: 	new Error("message", (), 3)
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Constructor of class 'Error' expected 0 to 2 arguments, but got 3
-//│ ║  in ../decls/Prelude.mls
-//│ ║  l.XX: 	declare class Error {
-//│ ║        	^^^^^^^^^^^^^^^^^^^
-//│ ╟── The constructor is declared here.
-//│ ║  l.XX: 	  constructor(message?, options?)
-//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] The number of parameters is incorrect
 //│ ║  l.+1: 	new Error("message", (), 3)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -86,9 +75,9 @@ class OptionalBox(val value?: Int)
 :e
 :!js
 (new OptionalBox()).OptionalBox#value + 1
-//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ╔══[COMPILATION ERROR] Type error in field selection with expected type Int
 //│ ║  l.+1: 	(new OptionalBox()).OptionalBox#value + 1
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  Int ∨ ()  <:  Int
 //│ Type: Int
 

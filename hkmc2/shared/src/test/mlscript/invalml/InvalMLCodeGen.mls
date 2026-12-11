@@ -1,4 +1,3 @@
-:.
 :js
 
 :global
@@ -59,7 +58,7 @@ false
 :sjs
 (x => x) as [T] -> T -> T
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let lambda; lambda = (undefined, function (x) { return x }); return lambda
+//│ let lambda1; lambda1 = (undefined, function (x) { return x }); return lambda1
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 //│ Type: ['T] -> ('T) ->{⊥} 'T
@@ -162,8 +161,8 @@ fun pow(x) = case
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let pow;
 //│ pow = function pow(x) {
-//│   let lambda1;
-//│   lambda1 = (undefined, function (caseScrut) {
+//│   let lambda2;
+//│   lambda2 = (undefined, function (caseScrut) {
 //│     let baseCall, tmp, tmp1;
 //│     if (caseScrut === 0) {
 //│       return 1
@@ -173,7 +172,7 @@ fun pow(x) = case
 //│     tmp1 = runtime.safeCall(baseCall(tmp));
 //│     return x /* as! Int */ * tmp1 /* as! Int */;
 //│   });
-//│   return lambda1
+//│   return lambda2
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
@@ -185,8 +184,8 @@ fun nott = case
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let nott;
 //│ nott = function nott() {
-//│   let lambda1;
-//│   lambda1 = (undefined, function (caseScrut) {
+//│   let lambda2;
+//│   lambda2 = (undefined, function (caseScrut) {
 //│     switch (caseScrut) {
 //│       case true:
 //│         return false;
@@ -195,7 +194,7 @@ fun nott = case
 //│     }
 //│     throw globalThis.Object.freeze(new globalThis.Error("match error"))
 //│   });
-//│   return lambda1
+//│   return lambda2
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
@@ -222,8 +221,8 @@ fun fact = case
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let fact;
 //│ fact = function fact() {
-//│   let lambda1;
-//│   lambda1 = (undefined, function (caseScrut) {
+//│   let lambda2;
+//│   lambda2 = (undefined, function (caseScrut) {
 //│     let tmp, tmp1, tmp2;
 //│     if (caseScrut === 0) {
 //│       return 1
@@ -233,7 +232,7 @@ fun fact = case
 //│     tmp2 = runtime.safeCall(tmp(tmp1));
 //│     return caseScrut /* as! Int */ * tmp2 /* as! Int */;
 //│   });
-//│   return lambda1
+//│   return lambda2
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
@@ -247,7 +246,7 @@ fact(3)
 :sjs
 region x in 42
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ new runtime.Region(); return 42
+//│ new globalThis.Region(); return 42
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
 //│ Type: Int
@@ -256,7 +255,7 @@ region x in 42
 :sjs
 region x in x
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ return new runtime.Region()
+//│ return new globalThis.Region()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = Region
 //│ Type: Region[?]
@@ -265,7 +264,7 @@ region x in x
 :sjs
 region x in x.ref 42
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let x; x = new runtime.Region(); return new runtime.Ref.class(x, 42)
+//│ let x; x = new globalThis.Region(); return new globalThis.Ref(x, 42)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = Ref(Region, 42)
 //│ Type: Ref[Int, ?]
@@ -274,7 +273,7 @@ region x in x.ref 42
 :sjs
 region x in let y = x.ref 42 in !(y)
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let x1, y; x1 = new runtime.Region(); y = new runtime.Ref.class(x1, 42); return y.value
+//│ let x1, y; x1 = new globalThis.Region(); y = new globalThis.Ref(x1, 42); return y.value
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
 //│ Type: Int
@@ -283,7 +282,7 @@ region x in let y = x.ref 42 in !(y)
 :sjs
 region x in let y = x.ref 42 in y := 0
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let x2, y1; x2 = new runtime.Region(); y1 = new runtime.Ref.class(x2, 42); y1.value = 0; return 0
+//│ let x2, y1; x2 = new globalThis.Region(); y1 = new globalThis.Ref(x2, 42); y1.value = 0; return 0
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 0
 //│ Type: Int
@@ -298,7 +297,7 @@ fun cons(x, y, z) = x.LsAlg#cons(y, z)
 data class Nil()
 data class Cons[A, B](val x: A,val y: B)
 
-fun mk() = new LsAlg(() => new Nil(), (x, y) => new Cons(x, y))
+fun mk() = new LsAlg(() => new Nil, (x, y) => new Cons(x, y))
 
 // fun xs: [E] -> LsAlg[in Int, E] -> E
 fun xs(x) = x cons(1, x nil())
@@ -310,7 +309,7 @@ fun zs: [E] -> LsAlg[in Int | E, E] -> E
 fun zs(x) = x cons(xs(x), x cons(ys(x),x nil()))
 
 mk() zs()
-//│ = Cons(Cons(1, Nil()), Cons(Nil(), Nil()))
+//│ = Cons(Cons(1, fun), Cons(fun, fun))
 //│ Type: Nil ∨ Cons['A, 'B]
 //│ Where:
 //│   ('E ∨ Cons['A, 'B]) ∨ Nil <: 'B

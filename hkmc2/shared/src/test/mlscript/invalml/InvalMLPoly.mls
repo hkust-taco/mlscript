@@ -1,4 +1,3 @@
-:.
 :invalml
 
 
@@ -25,7 +24,7 @@ id
 //│ ║  l.+1: 	(x => x + 1) as [A] -> A -> A
 //│ ║        	      ^
 //│ ╙── because: cannot constrain  A  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in application with expected type A
+//│ ╔══[COMPILATION ERROR] Type error in application of type Int with expected type A
 //│ ║  l.+1: 	(x => x + 1) as [A] -> A -> A
 //│ ║        	      ^^^^^
 //│ ╙── because: cannot constrain  Int  <:  A
@@ -129,7 +128,7 @@ new Some((x => x) as [A] -> A -> A)
 let s = new Some((x => x) as [A] -> A -> A) in let t = s.Some#value(42) in s.Some#value(false)
 //│ Type: Bool ∨ Int
 
-fun gen: Int -> ([A] -> A -> A)
+fun gen: Int -> [A] -> A -> A
 fun gen(x) =
   let t = x + 1 in ((y => y) as [A] -> A -> A)
 

@@ -22,7 +22,7 @@ fun parse(a: Int, r: Read, e: Emit, s: Stop): () =
   else
     s.stop()
 
-fun sum(action: Function[[Emit], ()]) =
+fun sum(action: Function[Emit, ()]) =
   let s = 0
   handle h = Emit with
     fun emit(e)(k) =
@@ -31,12 +31,12 @@ fun sum(action: Function[[Emit], ()]) =
   in action(h)
   s
 
-fun catch(action: Function[[Stop], ()]) =
+fun catch(action: Function[Stop, ()]) =
   handle h = Stop with
     fun stop()(_) = ()
   action(h)
 
-fun feed(n: Int, action: Function[[Read], ()], e: Emit, s: Stop) =
+fun feed(n: Int, action: Function[Read, ()], e: Emit, s: Stop) =
   let i = 0
   let j = 0
   handle h = Read with

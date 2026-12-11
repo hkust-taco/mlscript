@@ -1,8 +1,8 @@
-#lang(0.3.x)
+#lang(0.2.x)
 
 import "./Predef.mls"
 
-open Predef.{ id, == }
+open Predef
 
 module QuoteExample1 with
   fun foo() = `id`(`1) `== id(`2)

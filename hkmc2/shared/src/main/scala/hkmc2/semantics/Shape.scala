@@ -353,22 +353,7 @@ end MarkedShape
 sealed trait TermShape extends Shape, ShapeLike:
   // Cache all lookup outcomes per shape, without materializing all inherited members.
   final def getMember(name: MemberKey)(using state: ResolutionContext): MemberLookup =
-    val view = memberInterface(name)
-    state.state.membersCache.getOrElseUpdate((view, name), view.getMemberImpl(name))
-
-  /** The receiver whose declarations supply this value's members. A partially applied
-    * function or constructor has the Function prototype until its last argument list.
-    * Its original shape continues to describe direct calls and their results. */
-  protected def memberInterface(name: MemberKey)(using ResolutionContext): TermShape = this
-
-  private[semantics] def isFunctionValue: Bool = this match
-    case _: CallableTypeShape => true
-    case intro: IntroShape => intro.trm.isInstanceOf[Term.Lam]
-    case _: PartialFunctionMembers => !isSaturated
-    case MarkedShape(value, _) => value.isFunctionValue
-    case ContextualShape(value, _) => value.isFunctionValue
-    case SpecializedShape(value, _, _) => value.isFunctionValue
-    case _ => false
+    state.state.membersCache.getOrElseUpdate((this, name), getMemberImpl(name))
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup
   /** Lookup on this shape as reached through the receiver path `receiver`.
     * Shapes whose members are declared by a nominal class override this to
@@ -377,10 +362,7 @@ sealed trait TermShape extends Shape, ShapeLike:
     */
   def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup = receiver match
     case NoMarks => getMember(name)
-    case receiver: SomeMarks =>
-      val view = memberInterface(name)
-      if view is this then getMember(name).withMarks(receiver :: Nil)
-      else view.getMemberThrough(name, receiver)
+    case receiver: SomeMarks => getMember(name).withMarks(receiver :: Nil)
   
   /** Whether this value is an instance of the nominal class. A saturated class
     * value (e.g. a class without parameters) is still not an instance. */
@@ -586,22 +568,14 @@ class ErrShape(val err: ErrorReport) extends CoreHeadShape:
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup = MemberLookup.Missing
   def toLoc: Opt[Loc] = N
 
-/** The nominal Function interface of one callable receiver in the observing resolution context. */
-type FunctionInterface = TermShape => ResolutionContext ?=> NominalInstanceView
-
-/** An unapplied parameter list makes the runtime value a JavaScript function. */
-private[semantics] sealed trait PartialFunctionMembers(prototype: FunctionInterface) extends CoreShape:
-  override protected def memberInterface(name: MemberKey)(using ResolutionContext): TermShape =
-    if isSaturated then this else prototype(this)
-
-private[semantics] final class FunctionDefnShape(definition: TermDefinition, parent: Opt[TermShape], prototype: FunctionInterface)
-    extends DefnShape(definition, parent), PartialFunctionMembers(prototype)
-
-class AppShape(val receiver: CoreTermShape, val args: Term, val src: Term.App)(prototype: FunctionInterface)(using DebugPrinter)
-    extends CoreShape, PartialFunctionMembers(prototype):
+class AppShape(val receiver: CoreTermShape, val args: Term, val src: Term.App)(using DebugPrinter) extends CoreShape:
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
-    applicationHead match
-      case (ds: DefnShape, mss) => ds.getInstanceMember(name).withMarks(mss)
+    // An unsaturated term definition is just a concrete function shape
+    if !isSaturated then MemberLookup.Missing
+    else
+      applicationHead match
+      case (ds: DefnShape, mss) =>
+        ds.getInstanceMember(name).withMarks(mss)
       case _ => MemberLookup.Missing
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
     isSaturated && (applicationHead._1 match
@@ -619,11 +593,11 @@ class AppShape(val receiver: CoreTermShape, val args: Term, val src: Term.App)(p
   override def toString: String = s"AppShape($receiver, ${args.showDbg})"
 
 class NewShape(val receiver: DefnShape, val classTarget: ClassValueTarget, val clsMarks: Ls[Marks], val argss: Ls[Term], val src: Term.New,
-    val supplied: Opt[Ls[TypeArgument]])(prototype: FunctionInterface)(using DebugPrinter)
-    extends CoreShape, PartialFunctionMembers(prototype):
+    val supplied: Opt[Ls[TypeArgument]])(using DebugPrinter) extends CoreShape:
   def cls: BaseTypeSymbol = ClassValueShape.classSymbol(classTarget)
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
-    receiver.getInstanceMember(name).withMarks(clsMarks)
+    if isSaturated then receiver.getInstanceMember(name).withMarks(clsMarks)
+    else MemberLookup.Missing
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
     isSaturated && receiver.classExtends(cls)
   def describe: Str =
@@ -812,8 +786,6 @@ final case class SpecializedShape(declaration: DefnShape, arguments: Ls[TypeArgu
   def describe: Str = declaration.describe
   def toLoc: Opt[Loc] = declaration.toLoc
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup = declaration.getMember(name).instantiate(instances)
-  override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
-    declaration.getMemberThrough(name, receiver).instantiate(instances)
 
 /** An inference-event envelope, not a value interface. `publishActivated` saves
   * the current body's original-binder-to-instance map; `listen` checks agreement
@@ -922,8 +894,7 @@ final case class CallableDeclaration(definition: TermDefinition, remaining: Ls[P
   */
 final case class CallableTypeShape(source: Term, paramLists: NELs[DeclaredParams],
     result: Opt[DeclaredType], scheme: Opt[TypeScheme], supplied: Opt[Ls[TypeArgument]],
-    declaration: Opt[CallableDeclaration], wrappedResult: Opt[WrappedResult])(using members: FunctionInterface) extends CoreHeadShape:
-  override protected def memberInterface(name: MemberKey)(using ResolutionContext): TermShape = members(this)
+    declaration: Opt[CallableDeclaration], wrappedResult: Opt[WrappedResult]) extends CoreHeadShape:
   def tparams: Ls[DeclaredTypeParameter] = scheme.toList.flatMap(_.parameters)
   def describe: Str = declaration.fold("function with a declared signature")(d => s"function '${d.definition.bsym.nme}'")
   def toLoc: Opt[Loc] = declaration.fold(source.toLoc)(_.definition.signatureHeader.headerLoc)
@@ -1100,11 +1071,6 @@ final class TupleShape private (val source: Term, val elements: Ls[TupleShape.El
   lazy val segments: Ls[TupleShape.Segment] = sourceSegments.map:
     case field: TupleShape.Fixed => field.instantiate(instances)
     case TupleShape.Unknown(source, element) => TupleShape.Unknown(source, element.instantiate(instances))
-  lazy val minimumLength: Int = segments.count(_.isInstanceOf[TupleShape.Fixed])
-  lazy val variableSegments: Int = segments.length - minimumLength
-  /** Can this tuple have a length in the inclusive range? Each variable segment can be empty. */
-  def overlapsLengths(min: Int, max: Opt[Int]): Bool =
-    (variableSegments > 0 || minimumLength >= min) && max.forall(minimumLength <= _)
   /** Does this candidate already depend on the given producer in the given context?
     * `source` identifies the producer by syntax-node identity; `marks` distinguish
     * its spread contexts. Inspect the selected dependency tree, not flattened
@@ -1483,8 +1449,7 @@ object RecordShape:
 
 
 type IntroTerm = Term.Lit | Term.UnitVal | Term.Lam
-class IntroShape(val trm: IntroTerm, parent: Opt[NominalInstanceView]) extends CoreHeadShape:
-  def primitive(using ResolutionContext): Opt[NominalInstanceView] = parent
+class IntroShape(val trm: IntroTerm, val primitive: Opt[NominalInstanceView]) extends CoreHeadShape:
   def describe: Str = trm.describe
   // Literals have global primitive interfaces; lambdas capture their scopes.
   override def isSelfContained: Bool = !trm.isInstanceOf[Term.Lam]

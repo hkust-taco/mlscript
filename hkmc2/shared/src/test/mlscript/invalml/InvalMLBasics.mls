@@ -1,4 +1,3 @@
-:.
 :invalml
 
 
@@ -75,19 +74,21 @@ new Nothingness(0)
 //│ ╔══[COMPILATION ERROR] Name not found: Nothingness
 //│ ║  l.+1: 	new Nothingness(0)
 //│ ╙──      	    ^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Not a valid class: reference
+//│ ╔══[COMPILATION ERROR] Expected a statically known class; found ‹error›.
+//│ ║  l.+1: 	new Nothingness(0)
+//│ ║        	    ^^^^^^^^^^^
+//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
+//│ ╔══[COMPILATION ERROR] Not a valid class: ‹error›
 //│ ║  l.+1: 	new Nothingness(0)
 //│ ╙──      	    ^^^^^^^^^^^
 //│ Type: ⊥
 
 :e
 new 42
-//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ╔══[COMPILATION ERROR] Expected a statically known class; found integer literal.
 //│ ║  l.+1: 	new 42
-//│ ║        	^^^^^^
-//│ ╟── Invalid class expression: integer literal
-//│ ║  l.+1: 	new 42
-//│ ╙──      	    ^^
+//│ ║        	    ^^
+//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
 //│ ╔══[COMPILATION ERROR] Not a valid class: integer literal
 //│ ║  l.+1: 	new 42
 //│ ╙──      	    ^^
@@ -136,7 +137,7 @@ let t = new Some(true) in t.Some#value
 
 :e
 42.Some#value
-//│ ╔══[COMPILATION ERROR] Type error in selection
+//│ ╔══[COMPILATION ERROR] Type error in field selection
 //│ ║  l.+1: 	42.Some#value
 //│ ║        	^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  Int  <:  Some[in 'A out 'A]

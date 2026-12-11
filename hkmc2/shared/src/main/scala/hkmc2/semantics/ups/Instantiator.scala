@@ -74,50 +74,52 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
   
   /** Instantiate the given pattern with a substitution map. */
   def instantiate(pattern: SP)(using subst: Map[VarSymbol, Pat]): Pat = pattern match
-    case ctor @ SP.Constructor(arguments = arguments) => ctor.checkedHead match
+    case SP.Constructor(target, arguments) => target.resolvedSym match
       // Look up the corresponding pattern from the substitution.
-      case S((symbol: VarSymbol, _)) => subst(symbol)
+      case S(symbol: VarSymbol) => subst(symbol)
       // Recursively instantiate the arguments of constructor patterns.
-      case S((symbol: ClassSymbol, target)) =>
-        val head = ClassLikeHead(symbol, target)
-        val keyedArguments = symbol.defn.get.paramsOpt match
-          case S(ParamList(_, params, _)) => arguments match
-            case S(arguments) =>
-              if params.size != arguments.size then
-                error(msg"Class `${symbol.nme}` has ${params.size} parameters." -> Loc(params),
-                  msg"But ${arguments.size} arguments were provided." -> Loc(arguments))
-              S(params.iterator.zip(arguments).flatMap:
-                case (param, argument) if param.flags.isVal =>
-                  // The names are not from the source and are retrieved from
-                  // parameters in class definitions. Therefore, no `Loc`
-                  // should be attached.
-                  S(new Ident(param.sym.id.name) -> instantiate(argument))
-                case (param, argument) =>
-                  error(msg"Parameter `${param.sym.nme}` is not accessible." -> param.toLoc)
-                  N
-              .to(SeqMap))
-            case N => N // The class has parameters but no arguments are provided.
-          case N => arguments match
-            case N => N // No arguments are provided.
-            case S(arguments) =>
-              error(msg"Class `${symbol.nme}` has no parameters." -> Loc(arguments))
-              N
-        ClassLike(head, keyedArguments)
-      case S((symbol: ModuleOrObjectSymbol, target)) =>
-        val head = ClassLikeHead(symbol, target)
-        arguments match
-          case N => ClassLike(head, N)
-          case S(arguments) => error(
-            msg"`${symbol.nme}` is a module, thus it cannot have arguments." -> Loc(arguments))
-        ClassLike(head, N)
-      case S((symbol: PatternSymbol, _)) =>
-        // TODO(after we defined the semantics of pattern parameters): We need
-        // to partition the arguments into pattern arguments and extraction
-        // arguments here.
-        val patternArguments = arguments.getOrElse(Nil).map(instantiate(_))
-        val instantiation = Instantiation(symbol, patternArguments)(pattern.toLoc)
-        Synonym(schedule(instantiation))
-      case N => Never
+      case S(symbol) => symbol.asClsLike match
+        case S(symbol: ClassSymbol) =>
+          val head = ClassLikeHead(symbol, target)
+          val keyedArguments = symbol.defn.get.paramsOpt match
+            case S(ParamList(_, params, _)) => arguments match
+              case S(arguments) =>
+                if params.size != arguments.size then
+                  error(msg"Class `${symbol.nme}` has ${params.size} parameters." -> Loc(params),
+                    msg"But ${arguments.size} arguments were provided." -> Loc(arguments))
+                S(params.iterator.zip(arguments).flatMap:
+                  case (param, argument) if param.flags.isVal =>
+                    // The names are not from the source and are retrieved from
+                    // parameters in class definitions. Therefore, no `Loc`
+                    // should be attached.
+                    S(new Ident(param.sym.id.name) -> instantiate(argument))
+                  case (param, argument) =>
+                    error(msg"Parameter `${param.sym.nme}` is not accessible." -> param.toLoc)
+                    N
+                .to(SeqMap))
+              case N => N // The class has parameters but no arguments are provided.
+            case N => arguments match
+              case N => N // No arguments are provided.
+              case S(arguments) =>
+                error(msg"Class `${symbol.nme}` has no parameters." -> Loc(arguments))
+                N
+          ClassLike(head, keyedArguments)
+        case S(symbol: ModuleOrObjectSymbol) =>
+          val head = ClassLikeHead(symbol, target)
+          arguments match
+            case N => ClassLike(head, N)
+            case S(arguments) => error(
+              msg"`${symbol.nme}` is a module, thus it cannot have arguments." -> Loc(arguments))
+          ClassLike(head, N)
+        case S(symbol: PatternSymbol) =>
+          // TODO(after we defined the semantics of pattern parameters): We need
+          // to partition the arguments into pattern arguments and extraction
+          // arguments here.
+          val patternArguments = arguments.getOrElse(Nil).map(instantiate(_))
+          val instantiation = Instantiation(symbol, patternArguments)(pattern.toLoc)
+          Synonym(schedule(instantiation))
+        case N => lastWords(s"Expected target symbol to be a Class-like Symbol, got ${symbol.getClass.getSimpleName}")
+      case N => lastWords(s"Missing symbol for constructor pattern `${target.showAsTree}`")
     case SP.Composition(true, left, right) => instantiate(left) or instantiate(right)
     case SP.Composition(false, left, right) => instantiate(left) and instantiate(right)
     case SP.Negation(pattern) => Not(instantiate(pattern))

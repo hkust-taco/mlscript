@@ -1,0 +1,27 @@
+#lang(0.3.x)
+
+// A small worksheet, as a user of a live environment would write.
+// Its imports are the standard modules that a worksheet session loads.
+
+import "../../hkmc2/shared/src/test/mlscript-compile/Predef.mls"
+import "../../hkmc2/shared/src/test/mlscript-compile/Option.mls"
+import "../../hkmc2/shared/src/test/mlscript-compile/Stack.mls"
+import "../../hkmc2/shared/src/test/mlscript-compile/Iter.mls"
+
+open Predef
+open Option
+open Stack
+
+class Point(val x: Int, val y: Int)
+
+let p = Point(1, 2)
+
+fun findFirst(xs, f) = if xs is
+  Nil then None
+  Cons(x, xs') and
+    f(x) then Some(x)
+    else findFirst(xs', f)
+
+let nums = 1 :: 2 :: 3 :: 4 :: 5 :: Nil
+
+print(findFirst(nums, x => x > p.y))

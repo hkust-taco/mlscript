@@ -1,4 +1,3 @@
-:.
 :invalml
 
 fun f(y) =
@@ -71,7 +70,7 @@ f(g)(foo)
 
 :fixme // ???
 f(g)(bar)
-//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type 'A
+//│ ╔══[COMPILATION ERROR] Type error in reference of type C[‹not implemented›] with expected type 'A
 //│ ║  l.+1: 	f(g)(bar)
 //│ ║        	     ^^^
 //│ ╟── because: cannot constrain  C[Int]  <:  'A

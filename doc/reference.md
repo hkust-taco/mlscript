@@ -337,13 +337,6 @@ context parameters (`using`) and variadic parameters cannot.
 Direct calls must supply every required argument, and no more arguments than the function accepts.
 A function that receives extra arguments might ignore them at runtime (unspecified behavior).
 
-In `#lang(0.3.x)` a tuple type uses the same optional slots. For example,
-`[Int, Str?]` admits `[1]`, `[1, null]`, and `[1, "abc"]`. Omitting a
-slot shortens the tuple. Consecutive optional slots fill from left to right.
-In `[Str?, ...Array[Int], Bool]`, the last argument always supplies the
-`Bool`. The optional slot takes the first remaining argument, and the
-integer array takes the rest.
-
 ### Variadic Parameters
 
 A parameter prefixed with `...` collects any number of arguments into an array.

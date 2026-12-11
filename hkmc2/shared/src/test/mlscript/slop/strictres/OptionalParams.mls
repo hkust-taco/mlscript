@@ -239,28 +239,17 @@ fun bad(using x?: Int) = x
 
 :e
 let t = [1, 2?]
-//│ ╔══[COMPILATION ERROR] Illegal position for an optional marker '?': expected an optional parameter or tuple type element.
+//│ ╔══[COMPILATION ERROR] Illegal position for an optional marker '?': only parameters and function type parameters can be optional.
 //│ ║  l.+1: 	let t = [1, 2?]
 //│ ╙──      	            ^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ t = undefined
 
-:expect [1, 2, 3]
-fun first(t: [Int, Int?, Str?]) = t.0
-[first([1]), first([2, null]), first([3, 4, 'five])]
-//│ = [1, 2, 3]
-
 :e
-type BadOrder = [Int?, Str]
-//│ ╔══[COMPILATION ERROR] A required tuple element cannot follow an optional element before a spread.
-//│ ║  l.+1: 	type BadOrder = [Int?, Str]
-//│ ╙──      	                       ^^^
-
-:e
-type OptionalAfterSpread = [...Array[Int], Bool?]
-//│ ╔══[COMPILATION ERROR] An optional tuple element cannot follow a spread.
-//│ ║  l.+1: 	type OptionalAfterSpread = [...Array[Int], Bool?]
-//│ ╙──      	                                           ^^^^^
+fun first(t: [Int, Int?]) = t.0
+//│ ╔══[COMPILATION ERROR] Illegal position for an optional marker '?': only parameters and function type parameters can be optional.
+//│ ║  l.+1: 	fun first(t: [Int, Int?]) = t.0
+//│ ╙──      	                   ^^^^
 
 :e
 fun app(f: (Int?, Int) -> Int) = f(1, 2)

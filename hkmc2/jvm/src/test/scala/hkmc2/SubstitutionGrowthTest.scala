@@ -371,7 +371,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       val extra = h.instance(unused)
       val leaf = h.typeOf(a).instantiate(TypeSubstitution(a1 :: Nil))
       val tuple = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
-      tuple.publish(TypeShape.Tuple(TypeShape.TupleField(h.typeOf(a).resolution, TypeShape.TupleFieldKind.Required) :: Nil))
+      tuple.publish(TypeShape.Tuple(TypeShape.TupleField(h.typeOf(a).resolution, spread = false) :: Nil))
       val root = (1 to depth).foldLeft(leaf): (child, _) =>
         val output = if distinct then child.withPolarity(false) else child
         DeclaredType(tuple, Map(a -> TypeArgument(child, output)), TypeSubstitution.empty, true)(N)
@@ -402,7 +402,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
     val instances = TypeSubstitution(b1 :: c1 :: extra :: Nil)
     val original = late.instantiate(instances)
     assert(h.resolver.projectType(original) == original)
-    pending.publish(TypeShape.Tuple(TypeShape.TupleField(source.resolution, TypeShape.TupleFieldKind.Required) :: Nil))
+    pending.publish(TypeShape.Tuple(TypeShape.TupleField(source.resolution, spread = false) :: Nil))
     val expected = late.instantiate(TypeSubstitution(b1 :: c1 :: Nil))
     assert(h.resolver.projectType(original) == expected)
     val wrapped = DeclaredType.synthesized(pending, TypeShape.Contextual(ContextualType(late, Nil)))

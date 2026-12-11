@@ -1,6 +1,7 @@
-:.
 :js
 :noSanityCheck // * For some reason, these cause problems
+
+#lang(0.2.x)
 
 :global
 :invalml
@@ -13,13 +14,13 @@ fun test1() =
 //│ ╔══[COMPILATION ERROR] Function definition shape not yet supported for sayHi
 //│ ║  l.+2: 	  fun sayHi = print("Hi")
 //│ ╙──      	              ^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] No InvalML type for 'sayHi'.
+//│ ╔══[COMPILATION ERROR] Variable not found: sayHi
 //│ ║  l.+3: 	  sayHi, sayHi, sayHi
 //│ ╙──      	  ^^^^^
-//│ ╔══[COMPILATION ERROR] No InvalML type for 'sayHi'.
+//│ ╔══[COMPILATION ERROR] Variable not found: sayHi
 //│ ║  l.+3: 	  sayHi, sayHi, sayHi
 //│ ╙──      	         ^^^^^
-//│ ╔══[COMPILATION ERROR] No InvalML type for 'sayHi'.
+//│ ╔══[COMPILATION ERROR] Variable not found: sayHi
 //│ ║  l.+3: 	  sayHi, sayHi, sayHi
 //│ ╙──      	                ^^^^^
 
@@ -52,7 +53,7 @@ fun test2() =
   fun funny = case
     0 then 0
     n then funny(n - 1) + 1
-  x => funny(x)
+  funny(_)
 
 test2
 //│ = fun test2
@@ -70,7 +71,7 @@ test2()
 test2()(5)
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
 //│ let baseCall;
-//│ baseCall = test21(); block$res8 = runtime.safeCall(baseCall(5));
+//│ baseCall = test21(); block$res9 = runtime.safeCall(baseCall(5));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 5
 //│ Type: Int
@@ -94,15 +95,15 @@ fun test2() =
 //│ test22 = function test2() {
 //│   let funny;
 //│   funny = function funny() {
-//│     let lambda;
-//│     lambda = (undefined, function (caseScrut) {
+//│     let lambda1;
+//│     lambda1 = (undefined, function (caseScrut) {
 //│       let tmp, tmp1, tmp2;
 //│       tmp = funny();
 //│       tmp1 = caseScrut /* as! Int */ - 1;
 //│       tmp2 = runtime.safeCall(tmp(tmp1));
 //│       return tmp2 /* as! Int */ + 1
 //│     });
-//│     return lambda
+//│     return lambda1
 //│   };
 //│   return funny()
 //│ };
@@ -112,7 +113,7 @@ fun test2() =
 //│ ║        	         ^^^^^^^^
 //│ ║  l.+4: 	    case n then funny(n - 1) + 1
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] No InvalML type for 'funny'.
+//│ ╔══[COMPILATION ERROR] Variable not found: funny
 //│ ║  l.+5: 	  funny
 //│ ╙──      	  ^^^^^
 
