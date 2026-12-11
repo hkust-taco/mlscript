@@ -9,9 +9,12 @@ import hkmc2.utils.*, shorthands.*
 import utils.*
 import utils.Scope
 
-/** Subtype checks visited and fallbacks selected while solving one constraint.
-  * Later conjuncts in the same propagation can produce more bounds
-  * with an already discharged fallback. */
+/** Records visits and unconditional fallback selections for one root constraint
+  * and its recursive propagation. A visit includes the continuation because
+  * the same failed comparison can require different obligations there.
+  * A selected fallback is keyed by its owning scope so later conjuncts in
+  * this propagation can skip installing redundant parents in that scope.
+  * A fresh `CCtx.init` starts both sets empty. */
 final class Cache:
   val visited = mutable.HashSet.empty[(KCtx, (Type, Type))]
   private val forced = mutable.HashSet.empty[(ConstraintScope, Ls[SubOr])]

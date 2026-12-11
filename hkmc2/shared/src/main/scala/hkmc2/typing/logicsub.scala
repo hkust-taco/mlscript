@@ -200,8 +200,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         PolyFunType(args.map(subst(map)), subst(map)(ret), substMono(map)(eff))
       case x: Type => substMono(map)(x)
 
-  /** Gives fresh variables their own bounds and registers their guarded alternatives
-    * in the scope where the scheme is opened. */
+  /** Copies live scheme bounds onto fresh variables, preserving their order.
+    * Each copied upper bound gets its own entry in the caller's store, so
+    * selecting a fallback here leaves the frozen scheme available to other calls. */
   private def copyBounds(tvs: Ls[InfVar], map: Map[InfVarSymbol, InfVar])(using ctx: InfCtx, cc: CCtx): Unit =
     tvs.foreach: v =>
       ctx.varSt.get(v.sym).foreach: st =>

@@ -14,19 +14,28 @@ import syntax.*
 import Tree.*
 import utils.Scope
 
+/** A subtype constraint with an optional fallback. With no fallback the
+  * obligation is `x <: y`. With a fallback it is `(x <: y) ∨ (c₁ ∧ … ∧ cₙ)`.
+  * An empty conjunction is true, so `Some(Nil)` makes the whole clause vacuous. */
 final case class SubOr(x: Type, y: Type, cs: Opt[Ls[SubOr]] = N):
   def lvl: Int = x.lvl max y.lvl max cs.fold(0)(_.map(_.lvl).max)
   def or(k: SubOr): SubOr = cs match
     case N => SubOr(x, y, S(Ls(k)))
     case S(cs) => SubOr(x, y, S(cs.map(_.or(k))))
 
-/** Pending disjunctions at one generalization level. Selecting a fallback
-  * at this level replaces the clauses waiting on it with its obligations. */
+/** Owns the disjunctions eligible for retirement at one generalization level.
+  * If this scope requires D, every registered clause C ∨ D is redundant,
+  * including clauses on other variables. The reverse index groups their
+  * storage entries by the complete, structurally equal fallback D.
+  * See `doc/logic-subtyping-constraint-graph.md` for the propagation rules. */
 final class ConstraintScope:
+  /** Obligations involving deeper variables that cannot live on their outer
+    * endpoint. Generalization collects the live entries from this level. */
   val extruded = new StoredBounds
   private val pending = HashMap.empty[Ls[SubOr], Ls[StoredBounds#Entry]]
 
-  /** Installs a live bound and returns whether it needs propagation. */
+  /** Adds a bound to its destination and indexes its fallback, if present.
+    * Returns false if this propagation already selected the fallback here. */
   def store(c: SubOr, bounds: StoredBounds)(using cc: CCtx): Bool =
     if c.cs.exists(cc.cache.discharged(this, _)) then false
     else
@@ -34,11 +43,19 @@ final class ConstraintScope:
       c.cs.foreach(cs => pending.update(cs, entry :: pending.getOrElse(cs, Nil)))
       true
 
+  /** Retires all registered parents as soon as the caller selects this
+    * fallback. The caller then checks its obligations, which may report an error. */
   def discharge(cs: Ls[SubOr]): Unit = pending.remove(cs).foreach(_.foreach(_.retire()))
 
-/** Bounds in newest-first order. Propagation may insert or retire bounds while
-  * walking them. Each iterator sees its original list and skips retired entries. */
+/** Holds active constraints for one variable's upper bounds or one level's
+  * extruded obligations. Insertion returns a handle to that occurrence so a
+  * scope can remove it without searching the collection by value.
+  *
+  * Propagating one bound can recursively add or retire others. An iterator
+  * walks the list it started with. Later prepends are invisible to it, and
+  * it skips entries cleared before it reads them. */
 final class StoredBounds:
+  /** A handle into this collection. Its owner may retire it once. */
   final class Entry(private[StoredBounds] var bound: Opt[SubOr]):
     def retire(): Unit =
       bound = N
@@ -54,7 +71,9 @@ final class StoredBounds:
   private var size = 0
   private var retired = 0
 
+  /** Visits live bounds newest first, in propagation order. */
   def iterator: Iterator[SubOr] = entries.iterator.flatMap(_.bound)
+  /** Visits live bounds oldest first, preserving their order when copied by prepend. */
   def reverseIterator: Iterator[SubOr] = entries.reverseIterator.flatMap(_.bound)
 
   def prepend(c: SubOr): Entry =
@@ -180,8 +199,9 @@ object InfCtx:
   def refinedObj(r: Ls[Tree.Ident -> Type])(using ctx: InfCtx): ClassLikeType =
     ClassLikeType(ctx.prim.objSym, Nil, r, Nil, N)
 
-// A failed subtype check runs its suffix in cont. Both determine whether the solver
-// can reuse a visit, including when propagation reconstructs the same fallback.
+/** Supplies the alternative while the solver checks the head of a disjunction.
+  * Derived upper bounds inherit that alternative. A failed head passes all
+  * `suffix` obligations to `cont`. Both fields participate in the solver's visit key. */
 final case class SuffixCtx(suffix: Ls[SubOr], cont: KCtx)(using PrimCtx) extends KCtx:
   def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]] = N)(using CCtx, TL, Raise) = cs match
     case N => cont.addub(s, ub, S(suffix))
@@ -190,7 +210,9 @@ final case class SuffixCtx(suffix: Ls[SubOr], cont: KCtx)(using PrimCtx) extends
   def addlb(lb: Type, s: InfVar)(using CCtx, TL, Raise) = ???
   def err(parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])
       (using CCtx, TL, Raise, Scope) =
-    // Only an unguarded continuation takes this fallback on behalf of the whole scope.
+    // Selecting D under an outer alternative or an arm can establish D only
+    // conditionally. Only an unguarded continuation may retire its scope's
+    // C ∨ D entries. Retire them as soon as D is required, before checking D.
     cont match
       case ctx: InfCtx if ctx.arm.isEmpty => summon[CCtx].cache.discharge(ctx.constraintScope, suffix)
       case _ => ()
