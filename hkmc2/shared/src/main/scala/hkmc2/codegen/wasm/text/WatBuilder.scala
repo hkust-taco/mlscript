@@ -1499,6 +1499,12 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   private def hasClass(path: Path, cls: ClassSymbol): Bool = ctx.elabCtx.givenIn:
     ErasedType.hasClass(path.erasedType_!, cls)
 
+  /** Whether the static type of `path` is `UInt32`, whose values are held by the `i32` that has their bits. */
+  private def isUInt32(path: Path): Bool = ctx.elabCtx.givenIn:
+    path.erasedType_!.canonicalize match
+      case ErasedType.Primitive(PrimitiveType.UInt32) => true
+      case _ => false
+
   /** Whether the array `array` that a checked index reads or writes is a typed array, rather than a tuple. */
   private def isTypedArray(array: Path): Bool = hasClass(array, ctx.elabCtx.builtins.TypedArray)
 
@@ -1661,7 +1667,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       sliceRef,
     ).mergeAsBlock_!
 
-  /** Builds an i32 index for tuple indexing (supports negative indices; caches non-literals).
+  /** Builds an i32 index for tuple indexing (supports negative indices; caches non-literals). An index whose static
+    * type is `UInt32` is never negative, whatever the sign of the `i32` that holds its bits.
     */
   private def compileTupleIndex(
       fld: Path,
@@ -1690,20 +1697,26 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                 extraInfo = S(errExtra),
               )
 
-        val idxTmp = mkTempLocal("idx", erasedType = S(ErasedType.Primitive(PrimitiveType.Int32)))
+        // A `UInt32` at or above 2^31 has the bits of a negative `i32`. Counting it from the end of the array, as for
+        // a negative index of a signed type, would make `xs.[UInt32(4294967295)]` read the last element of `xs`, where
+        // the JS accessors of the runtime throw. The array instructions read their index operand as unsigned and trap
+        // when it is outside of the array, so they receive the bits of a `UInt32` index unchanged.
+        if isUInt32(fld) then _ => idxI32
+        else
+          val idxTmp = mkTempLocal("idx", erasedType = S(ErasedType.Primitive(PrimitiveType.Int32)))
 
-        tupleRef =>
-          val storeIdx = local.set(idxTmp, idxI32)
-          def idxVal: Expr = local.get(idxTmp, I32Type)
+          tupleRef =>
+            val storeIdx = local.set(idxTmp, idxI32)
+            def idxVal: Expr = local.get(idxTmp, I32Type)
 
-          val normalizedIdx = `if`(
-            condition = i32.lt_s(idxVal, i32.const(0)),
-            ifTrue = i32.add(idxVal, array.len(tupleRef)),
-            ifFalse = S(idxVal),
-            resultTypes = Seq(Result(I32Type)),
-          )
+            val normalizedIdx = `if`(
+              condition = i32.lt_s(idxVal, i32.const(0)),
+              ifTrue = i32.add(idxVal, array.len(tupleRef)),
+              ifFalse = S(idxVal),
+              resultTypes = Seq(Result(I32Type)),
+            )
 
-          Seq(storeIdx, normalizedIdx).mergeAsBlock_!
+            Seq(storeIdx, normalizedIdx).mergeAsBlock_!
 
   /** Reads the element of the array `xs` at `index`, which counts from the end of the array when it is negative. The
     * Wasm type of the array follows from the static type of `xs`: that of a typed array when it is one, and that of

@@ -1,0 +1,39 @@
+:.
+
+// The index of a checked element access can have a fixed-size integer type. The index is the number that its value
+// denotes: a negative `Int32` or `Int31` counts from the end of the array, and a `UInt32` is never negative.
+// The Wasm counterpart is `wasm/ElementIndexTypes.mls`.
+
+
+let t = mut [1, 2, 3]
+[t.[Int32(-1)], t.[Int31(-3)], t.[UInt32(1)]]
+//│ = [3, 1, 2]
+//│ t = [1, 2, 3]
+
+// A `UInt32` that has the bits of a negative `Int32` is past the end of the array.
+:re
+t.[UInt32(4294967295)]
+//│ ═══[RUNTIME ERROR] RangeError: Index 4294967295 is out of range for an array of length 3
+
+:re
+t.[UInt32(Int32(-1))]
+//│ ═══[RUNTIME ERROR] RangeError: Index 4294967295 is out of range for an array of length 3
+
+:re
+set t.[UInt32(4294967295)] = 0
+//│ ═══[RUNTIME ERROR] RangeError: Index 4294967295 is out of range for an array of length 3
+
+set t.[UInt32(2)] = 7
+t
+//│ = [1, 2, 7]
+
+// JavaScript represents an `Int64` and a `UInt64` as `BigInt`s, which are not the numbers of elements.
+// The Wasm backend rejects these indices when compiling.
+// TODO: allow?
+:re
+t.[Int64(1)]
+//│ ═══[RUNTIME ERROR] RangeError: Index 1 is out of range for an array of length 3
+
+:re
+t.[UInt64(1)]
+//│ ═══[RUNTIME ERROR] RangeError: Index 1 is out of range for an array of length 3

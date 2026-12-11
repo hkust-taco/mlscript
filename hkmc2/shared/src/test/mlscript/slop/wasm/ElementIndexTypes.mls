@@ -1,0 +1,92 @@
+:.
+
+// Indices of fixed-size integer types on Wasm (see `../ElementIndexTypes.mls`). An `i32` holds an `Int32` and the
+// bits of a `UInt32`: the static type of the index says whether a set sign bit makes it count from the end of the
+// array.
+
+
+:noInline
+fun signed(t: Array[Int], i: Int32) = t.[i]
+fun small(t: Array[Int], i: Int31) = t.[i]
+fun unsigned(t: Array[Int], i: UInt32) = t.[i]
+signed([1, 2, 3], Int32(-1)) * 100 + small([1, 2, 3], Int31(-2)) * 10 + unsigned([1, 2, 3], UInt32(0))
+//│ Wasm result:
+//│ = 321
+
+// A `UInt32` that has the bits of a negative `Int32` is past the end of the array.
+:re
+:noInline
+fun unsigned(t: Array[Int], i: UInt32) = t.[i]
+unsigned([1, 2, 3], UInt32(4294967295))
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+:re
+:noInline
+fun unsigned(t: Array[Int], i: UInt32) = t.[i]
+unsigned([1, 2, 3], UInt32(Int32(-1)))
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+:re
+let t = [1, 2, 3]
+t.[UInt32(2147483648)]
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+let t = mut [1, 2, 3]
+set t.[UInt32(1)] = 7
+t.[UInt32(1)] * 10 + t.[2]
+//│ Wasm result:
+//│ = 73
+
+:re
+let t = mut [1, 2, 3]
+set t.[UInt32(4294967294)] = 7
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+// * Typed arrays
+
+let a = new mut Int32Array(3)
+set a.[UInt32(2)] = Int32(5)
+a.[UInt32(2)].value * 10 + a.[Int32(-1)].value
+//│ Wasm result:
+//│ = 55
+
+:re
+let a = new mut Int32Array(3)
+set a.[UInt32(4294967295)] = Int32(5)
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+:re
+:noInline
+fun byte(a: Uint8Array, i: UInt32) = a.[i].value
+byte(new mut Uint8Array(2), UInt32(4294967295))
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+// * 64-bit indices
+
+// An `i64` holds an `Int64` or the bits of a `UInt64`. JavaScript rejects these indices when it runs the access.
+// TODO: allow?
+:e
+let t = [1, 2, 3]
+t.[Int64(1)]
+//│ ╔══[COMPILATION ERROR] WatBuilder::elementRead for tuple elements expects an integer index but found i64
+//│ ║  l.+2: 	t.[Int64(1)]
+//│ ╙──      	   ^^^^^^^^
+//│ ╔══[COMPILATION ERROR] WatBuilder::elementRead for tuple elements expects an integer index but found i64
+//│ ║  l.+2: 	t.[Int64(1)]
+//│ ╙──      	   ^^^^^^^^
+
+:e
+let t = [1, 2, 3]
+t.[UInt64(1)]
+//│ ╔══[COMPILATION ERROR] WatBuilder::elementRead for tuple elements expects an integer index but found i64
+//│ ║  l.+2: 	t.[UInt64(1)]
+//│ ╙──      	   ^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] WatBuilder::elementRead for tuple elements expects an integer index but found i64
+//│ ║  l.+2: 	t.[UInt64(1)]
+//│ ╙──      	   ^^^^^^^^^
