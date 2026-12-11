@@ -372,3 +372,149 @@ excludePair("s", 0)
 //│ ╟── because: cannot constrain  0  <:  'flag
 //│ ╙── because: cannot constrain  0  <:  ¬Int
 //│ Type: ⊥
+
+// Missing Int | Str also misses Int. The bound on the returned identity
+// survives for strings, even after the two bounds rule out every other tag.
+fun outsideUnion(tag) =
+  let identity = x => x
+  let check = if tag is (Int | Str) then () else identity("") as Str
+  let seed = if tag is Int then () else identity(1)
+  identity
+//│ Signature of outsideUnion: ['tag, 'x] -> ('tag) -> ('x) -> 'x
+//│ Where:
+//│   'tag <: Int ∨ 1 <: 'x
+//│   'tag <: Int | Str
+
+[outsideUnion(0)(true), outsideUnion("s")(true)]
+//│ Type: Object & {0: true, 1: true | 1}
+
+:e
+outsideUnion(false)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	outsideUnion(false)
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  false  <:  'tag
+//│ ╙── because: cannot constrain  false  <:  Int | Str
+//│ Type: ('x) -> 'x
+//│ Where:
+//│   1 <: 'x
+
+// Seeing 1 implies seeing Int. Seeing another integer only supplies the seed.
+fun insideSingleton(tag) =
+  let identity = x => x
+  let seed = if tag is Int then identity(1) else ()
+  let check = if tag is 1 then identity("") as Str else ()
+  identity
+//│ Signature of insideSingleton: ['tag, 'x] -> ('tag) -> ('x) -> 'x
+//│ Where:
+//│   'tag <: ¬1
+//│   'tag >:< Int => 1 <: 'x
+
+[insideSingleton(2)(true), insideSingleton(false)(true)]
+//│ Type: Object & {0: true | 1, 1: true}
+
+:e
+insideSingleton(1)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	insideSingleton(1)
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  1  <:  'tag
+//│ ╙── because: cannot constrain  1  <:  ¬1
+//│ Type: ('x) -> 'x
+//│ Where:
+//│   1 <: 'x
+
+// The bound for every integer already covers the weaker check on 1.
+fun redundantCheck(tag, value) =
+  let broad = if tag is Int then value as Str else ""
+  let narrow = if tag is 1 then value as (Str | Bool) else false
+  ()
+//│ Signature of redundantCheck: ['tag, 'value] -> ('tag, 'value) -> ()
+//│ Where:
+//│   'tag >:< Int => 'value <: Str
+
+[redundantCheck(2, "s"), redundantCheck(false, true)]
+//│ Type: Object & {0: (), 1: ()}
+
+:e
+redundantCheck(2, true)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	redundantCheck(2, true)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 2, 1: true}  <:  Array & {0: 'tag, 1: 'value}
+//│ ╟── because: cannot constrain  true  <:  'value
+//│ ╙── because: cannot constrain  true  <:  Str
+
+// The integer seed also needs the gate. Its consequence cannot be assumed
+// under the singleton test alone.
+fun conditionalSeed(tag, gate) =
+  let identity = x => x
+  let seed = if tag is Int and gate is Str then identity(1) else ()
+  let check = if tag is 1 then identity("") as Str else ()
+  identity
+//│ Signature of conditionalSeed: ['tag, 'x, 'gate] -> ('tag, 'gate) -> ('x) -> 'x
+//│ Where:
+//│   'tag >:< 1 =>
+//│       "" <: 'x
+//│       'x <: Str
+//│   'tag >:< Int ∧ 'gate >:< Str => 1 <: 'x
+
+conditionalSeed(1, false)("s")
+//│ Type: 'x
+//│ Where:
+//│   "s" <: 'x
+//│   "" <: 'x
+//│   'x <: Str
+
+:e
+conditionalSeed(1, "s")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	conditionalSeed(1, "s")
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: "s"}  <:  Array & {0: 'tag, 1: 'gate}
+//│ ╟── because: cannot constrain  "s"  <:  'gate
+//│ ╟── because: cannot constrain  "s"  <:  ¬Str
+//│ ╟── because: cannot constrain  1  <:  'x
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: ('x) -> 'x
+//│ Where:
+//│   1 <: 'x
+//│   "" <: 'x
+//│   'x <: Str
+
+// Both guard types and both result bounds agree up to union order. One
+// check can discharge the other, but the surviving clause still rejects 1.
+fun equivalentGuards(tag, value) =
+  let a = if tag is (Int | Str) then () else value as (Bool | Str)
+  let b = if tag is (Str | Int) then () else value as (Str | Bool)
+  ()
+//│ Signature of equivalentGuards: ['tag, 'value] -> ('tag, 'value) -> ()
+//│ Where:
+//│   'tag <: Int | Str ∨ 'value <: Bool | Str
+
+[equivalentGuards(false, true), equivalentGuards(0, 1)]
+//│ Type: Object & {0: (), 1: ()}
+
+:e
+equivalentGuards(false, 1)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	equivalentGuards(false, 1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: false, 1: 1}  <:  Array & {0: 'tag, 1: 'value}
+//│ ╟── because: cannot constrain  1  <:  'value
+//│ ╙── because: cannot constrain  1  <:  Bool | Str
+
+// With the same gate on both paths, the seed is available inside the
+// second guard. Only the combination of 1 and a string is ruled out.
+fun nestedImplication(tag, gate) =
+  let identity = x => x
+  let seed = if tag is Int and gate is Str then identity(1) else ()
+  let check = if tag is 1 and gate is Str then identity("") as Str else ()
+  identity
+//│ Signature of nestedImplication: ['tag, 'gate, 'x] -> ('tag, 'gate) -> ('x) -> 'x
+//│ Where:
+//│   'tag >:< 1 => 'gate <: ¬Str
+//│   'tag >:< Int ∧ 'gate >:< Str => 1 <: 'x
+
+[nestedImplication(1, false)(true), nestedImplication(2, "s")(true)]
+//│ Type: Object & {0: true, 1: true | 1}

@@ -371,6 +371,30 @@ establish a contradiction. A consequence from one round can therefore help
 another group on the next. The pass stops at a fixed point or after 16 rounds.
 Every outstanding obligation survives the cap.
 
+Guards on the same subject can also share premises in one direction. Given
+`(X <: S) ∨ B` and `(X <: T) ∨ D` with `S <: T`, a value witnessing the
+failure of `X <: T` witnesses the failure of `X <: S` too. The simplifier
+can therefore use `B` while checking `D`. In `outsideUnion`, the first
+clause is `(X <: Int) ∨ (1 <: R)`. Failure of `X <: Int | Str` activates
+`1 <: R`, which contradicts `R <: Str` in the second fallback. This forces
+`X <: Int | Str`. The first clause survives: a string argument still
+requires `1 <: R`. [Regression tests](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingDecomposition.mls)
+
+Each fallback has a read-only index of its direct bounds and guarded clauses.
+A premise inside another guard becomes available only on a path that also
+rules out that guard. The simplifier checks clauses against a snapshot and
+stops using a sibling's original premises as soon as it rewrites that sibling.
+Otherwise, equivalent guards could each justify dropping the other's last
+obligation. The next round indexes the replacements.
+
+Lookup uses the guard subject as its first key and the upper type as its
+second. Exact heads and the two operands of a union get direct lookups.
+The simplifier probes up to 16 additional heads on the same subject using
+structural subtyping. A path consults at most 16 premise conjunctions and
+uses endpoint indexes to retrieve their bounds. These limits keep a wide
+set of guards from requiring a comparison of every pair. A missed proof
+leaves the corresponding obligation in place.
+
 Local polarity elimination may project a variable whose uses are confined to
 one group's live path. Variables visible in the type, in either endpoint of
 its guard, in a different group, or outside the binder retain their meaning.

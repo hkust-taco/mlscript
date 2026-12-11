@@ -388,7 +388,58 @@ private[logicsub] object TypeSimplifier:
     if sub.isEmpty then view
     else rewrite(view, sub, c => definition(c).exists((v, t) => sub.contains(v) || dischargedEdge(t, v)))
 
-  /** Simplifies the consequences of identical subtype guards in one conjunction.
+  /** Read-only premises for simplifying a guarded RHS. Failure of X <: T makes
+    * the RHS of (X <: S) ∨ B available whenever S <: T. Each conjunction
+    * indexes its own guards and bounds, so B can retain nested alternatives. */
+  private[logicsub] final class GuardAssumptions(below: (Type, Type) => Bool):
+    private val budget = 16
+    private val cache = new java.util.IdentityHashMap[Ls[SubOr], Conjunction]
+    private def shared(cs: Ls[SubOr]): Conjunction = cache.computeIfAbsent(cs, new Conjunction(_))
+
+    final class Conjunction(clauses: Ls[SubOr]):
+      private lazy val direct = clauses.filter(_.cs.isEmpty)
+      private lazy val lower = direct.groupMap(_.y)(_.x)
+      private lazy val upper = direct.groupMap(_.x)(_.y)
+      def bounds(t: Type, fromBelow: Bool): Iterator[Type] =
+        (if fromBelow then lower else upper).get(t).iterator.flatten
+
+      private def fallbacks(group: Ls[SubOr]): Ls[Conjunction] = group match
+        case c :: Nil => shared(c.cs.get) :: Nil
+        case many =>
+          // Give individual bounds under an identical guard one endpoint
+          // index. Keep branching fallbacks shared with their other guards.
+          val (singles, blocks) = many.map(_.cs.get).partition(_.lengthIs == 1)
+          val parts = blocks.map(shared)
+          if singles.isEmpty then parts else new Conjunction(singles.map(_.head)) :: parts
+
+      private lazy val bySubject = clauses.filter(_.cs.isDefined).groupBy(_.x).view
+        .mapValues(_.groupBy(_.y).view.mapValues(fallbacks).toMap).toMap
+
+      /** Returns premises available after the test fails. Callers exclude
+        * the group being solved and any earlier group they have rewritten. */
+      def consequences(test: SubOr, available: Type => Bool): Iterator[Conjunction] =
+        bySubject.get(test.x).iterator.flatMap: limits =>
+          // Probe exact heads and union members by key even in a crowded
+          // bucket. Bound the remaining structural comparisons per subject.
+          val keys = test.y.toBasic match
+            case Union(l, r) => Iterator(test.y, l, r)
+            case _ => Iterator.single(test.y)
+          (keys ++ limits.keysIterator.take(budget)).distinct
+            .filter(s => available(s) && limits.contains(s) && below(s, test.y))
+            .flatMap(limits).take(budget)
+
+    type Path = Ls[Conjunction]
+    def enter(path: Path, test: SubOr, siblings: Iterator[Conjunction]): Path =
+      // Only a failed inner guard can activate a guarded premise inside B.
+      // Bound the number of shared conjunctions consulted at each node; a
+      // skipped premise leaves an obligation in place.
+      (siblings ++ path.iterator.flatMap(_.consequences(test, _ => true)) ++ path.iterator)
+        .distinct.take(budget).toList
+
+    def bounds(path: Path, t: Type, lower: Bool): Iterator[Type] =
+      path.iterator.flatMap(_.bounds(t, lower)).take(budget)
+
+  /** Simplifies the consequences of subtype guards in one conjunction.
     * If the consequences contradict one another, their common guard must hold.
     * An inconclusive comparison stays under the same guards. */
   private def solveGuarded(view: Result, eligible: Set[InfVar])(using ctx: InfCtx): Result =
@@ -397,6 +448,8 @@ private[logicsub] object TypeSimplifier:
     val facts = new StructuralFacts
 
     def round(bounds: Ls[Bound]): Ls[Bound] =
+      val assumptions = new GuardAssumptions(facts.below)
+      import assumptions.Path
       def guard(c: SubOr) = (c.x, c.y)
       if !bounds.exists(_.c.cs.isDefined) then return bounds
       val plain = bounds.filter(_.c.cs.isEmpty)
@@ -419,28 +472,43 @@ private[logicsub] object TypeSimplifier:
       // clauses, so a deduction that used a sibling never escapes its scope.
       val visited = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[SubOr, java.lang.Boolean])
 
-      def group(bs: Ls[Bound], nested: Bool): Ls[Bound] =
+      def established(path: Path, c: SubOr): Bool = path.nonEmpty && (
+        assumptions.bounds(path, c.x, lower = false).exists(facts.below(_, c.y)) ||
+        assumptions.bounds(path, c.y, lower = true).exists(facts.below(c.x, _)))
+
+      def contradicted(path: Path, c: SubOr): Bool = path.nonEmpty && (
+        assumptions.bounds(path, c.x, lower = true).exists(refutes(_, c.y)) ||
+        assumptions.bounds(path, c.y, lower = false).exists(refutes(c.x, _)))
+
+      def consequences(cs: Ls[SubOr]): Ls[SubOr] = cs match
+        case only :: Nil => only.cs.get // Reuse the suffix without hashing it at each prefix.
+        case _ => cs.iterator.flatMap(_.cs.get).distinct.toList
+
+      def group(bs: Ls[Bound], nested: Bool, live: Path): Ls[Bound] =
         if nested && !bs.forall(b => visited.add(b.c)) then return bs
+        var path = live
         val head = bs.head
         // Peel only shared leading tests. Keep a branching conjunction intact:
         // distributing it over an enclosing disjunction can enumerate paths.
-        def consequences(cs: Ls[SubOr]): Ls[SubOr] = cs match
-          case only :: Nil => only.cs.get // Reuse the suffix without hashing it at each prefix.
-          case _ => cs.iterator.flatMap(_.cs.get).distinct.toList
         var prefix = head.c :: Nil
+        var removedGuard = false
         var tail = consequences(bs.map(_.c))
         while tail.nonEmpty && tail.forall(c =>
             c.cs.isDefined && c.x === tail.head.x && c.y === tail.head.y) &&
             (!nested || tail.forall(visited.add)) do
-          prefix = tail.head :: prefix
+          val g = tail.head
+          if established(path, g) then return Nil
+          if contradicted(path, g) then removedGuard = true else prefix = g :: prefix
+          path = assumptions.enter(path, g, Iterator.empty)
           tail = consequences(tail)
         def conditional(post: Opt[Ls[SubOr]]): Bound =
           val inner = prefix.head.copy(cs = post)
           head.copy(c = prefix.tail.foldLeft(inner)((c, g) => g.copy(cs = Some(c :: Nil))))
         val children = if tail.exists(_.cs.isDefined) then
-          groups(tail.map(Bound(_, None)), nested = true).map(_.c)
+          groups(tail.map(Bound(_, None)), nested = true, path).map(_.c)
         else tail
-        val normalized = children.flatMap(c => ConstraintSolver.guardedComponents(c, facts))
+        val normalized = children.iterator.flatMap(c => ConstraintSolver.guardedComponents(c, facts))
+          .filterNot(established(path, _)).toList
         val direct = normalized.filter(_.cs.isEmpty)
         val localUpper = direct.groupMap(_.x)(_.y)
         val localLower = direct.groupMap(_.y)(_.x)
@@ -448,10 +516,11 @@ private[logicsub] object TypeSimplifier:
         // unknown endpoint has no inhabitant witness of its own. Limit the
         // search per comparison and keep every inconclusive comparison.
         def disproved(c: SubOr): Bool =
-          val ls = Iterator.single(c.x) ++ lowers.get(c.x).iterator.flatten ++ localLower.get(c.x).iterator.flatten
+          val ls = Iterator.single(c.x) ++ lowers.get(c.x).iterator.flatten ++
+            localLower.get(c.x).iterator.flatten ++ assumptions.bounds(path, c.x, lower = true)
           ls.take(16).exists: l =>
             val us = Iterator.single(c.y) ++ uppers.get(c.y).iterator.flatten.map(_.c.y) ++
-              localUpper.get(c.y).iterator.flatten
+              localUpper.get(c.y).iterator.flatten ++ assumptions.bounds(path, c.y, lower = false)
             us.take(16).exists(refutes(l, _))
         if direct.exists(disproved) then return conditional(None) :: Nil
 
@@ -459,7 +528,7 @@ private[logicsub] object TypeSimplifier:
         // fallback its siblings elsewhere in the graph may also constrain it.
         if nested then
           if normalized.isEmpty then return Nil
-          if normalized === tail then return bs
+          if !removedGuard && normalized === tail then return bs
           return conditional(Some(normalized)) :: Nil
 
         // The same private variable may occur in several clauses. Count
@@ -495,16 +564,29 @@ private[logicsub] object TypeSimplifier:
             case v: InfVar if witness(v) => true
             case _ => c.cs.exists(_.forall(holds)))
           if witness.nonEmpty && residual.forall(holds) then return residual.map(Bound(_, None))
-        if residual === tail then bs
+        if !removedGuard && residual === tail then bs
         else conditional(Some(residual)) :: Nil
 
-      def groups(scope: Ls[Bound], nested: Bool): Ls[Bound] =
+      def groups(scope: Ls[Bound], nested: Bool, path: Path): Ls[Bound] =
         val guarded = scope.filter(_.c.cs.isDefined)
         val byGuard = guarded.groupBy(b => guard(b.c))
+        lazy val siblings = new assumptions.Conjunction(guarded.map(_.c))
+        val rewritten = mutable.HashSet.empty[(Type, Type)]
         val changes = guarded.iterator.map(b => guard(b.c)).distinct.flatMap: g =>
           val bs = byGuard(g)
-          val solved = group(bs, nested)
-          Option.when(solved ne bs)(g -> solved)
+          val head = bs.head.c
+          val solved =
+            if established(path, head) then Nil
+            else if contradicted(path, head) then consequences(bs.map(_.c)).map(Bound(_, None))
+            else
+              val sources = if byGuard.size == 1 then Iterator.empty else
+                siblings.consequences(head, y => y != head.y && !rewritten((head.x, y)))
+              group(bs, nested, assumptions.enter(path, head, sources))
+          Option.when(solved ne bs):
+            // Later groups cannot borrow an original premise after rewriting
+            // it. Equivalent guards would otherwise erase each other's proofs.
+            rewritten += g
+            g -> solved
         .toMap
         if changes.isEmpty then scope else
           val emitted = mutable.HashSet.empty[(Type, Type)]
@@ -515,7 +597,7 @@ private[logicsub] object TypeSimplifier:
                 case Some(result) => if emitted.add(g) then result else Nil
                 case None => b :: Nil
 
-      groups(bounds, nested = false)
+      groups(bounds, nested = false, Nil)
 
     var current = view.bounds
     var i = 0

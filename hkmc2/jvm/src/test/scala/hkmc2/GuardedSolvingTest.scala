@@ -31,6 +31,27 @@ class GuardedSolvingTest extends AnyFunSuite:
     val (_, output) = TypeSimplifier.forDisplay(input).view(false)
     assert(output.clauses.toSet == (vars.take(17).map(SubOr(_, Bot)) ::: links.drop(16)).toSet)
 
+  test("guard implication lookup finds union members with linearly many probes on one subject"):
+    given Elaborator.State = new Elaborator.State
+    given InfCtx = InfCtx.init
+    val subject = InfVar(1, InfVarSymbol(TempSymbol(None, None, "subject")), isSkolem = true)
+    val result = InfVar(1, InfVarSymbol(TempSymbol(None, None, "result")), isSkolem = true)
+    for width <- List(32, 128, 512) do
+      val limits = Vector.tabulate(width)(i => InfCtx.litTy(Tree.IntLit(i)))
+      val facts = new StructuralFacts
+      var probes = 0
+      val assumptions = new TypeSimplifier.GuardAssumptions((a, b) =>
+        probes += 1
+        facts.below(a, b))
+      val scope = new assumptions.Conjunction(limits.iterator.map(t =>
+        SubOr(subject, t, Some(SubOr(t, result) :: Nil))).toList)
+      for i <- limits.indices do
+        val a = limits(i)
+        val b = limits((i + 1) % width)
+        val premises = scope.consequences(SubOr(subject, Union(a, b)), _ => true).toList
+        assert(assumptions.bounds(premises, result, lower = true).toSet == Set(a, b))
+      assert(probes <= width * 20)
+
   test("wide record comparisons share the emptiness tests across all target fields"):
     given Elaborator.State = new Elaborator.State
     given InfCtx = InfCtx.init
