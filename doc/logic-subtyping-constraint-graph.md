@@ -54,6 +54,26 @@ The Lean reference gives the following executable rules.
   input**. Such an entry remains inactive for propagation. Scala generalizes
   from its live graph and has no corresponding original-input exception.
 
+For a completed reference run with `PredOK` inputs, the two exports admit
+exactly the same substitutions **in every resolved use context**. Such a
+context has a consistency witness and recursively decides its stored
+predicates. The Lean theorem `SolverReconstruction.retained_holds_iff_active`
+in `Research/Unused/SolvedSchemeExport.lean` fixes both the context and
+the substitution in its equivalence. Its reverse direction reconstructs a
+retired disjunction from the processed tail.
+
+The distinction matters for ordinary subtyping in an unresolved context.
+Lean's proof of typing a definition uses its exported bounds as assumptions
+and derives the constraints emitted by its body. Retaining an original
+disjunction lets that proof use it directly as a hypothesis. The
+`Temp/FilteredExport/Obstruction.lean` example gives a completed run whose
+active output cannot derive such an original disjunction by ordinary
+subtyping, even though that output has a consistent use. This explains why
+the resolved-context equivalence alone cannot justify replacing the export
+in Lean's typing proof for closed definitions. Both results concern the
+reference solver. A proof about Scala's graph would additionally need to
+relate its scoped fallback selections to that solver's run.
+
 The reference revision is `2688085c7a` of the paper repository. Within its
 `logic-subtyping/` directory, see `sec/decltype.tex` for disjunction, and
 `fig/cons.tex`, `sec/algotype.tex`, and `fig/infer.tex` for closure, filtered
