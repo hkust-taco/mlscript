@@ -9,19 +9,17 @@ import hkmc2.utils.*, shorthands.*
 import utils.*
 import utils.Scope
 
-/** Subtype checks visited during one constraint and the fallbacks that it has
-  * enforced. Later conjuncts in the same propagation can produce more bounds
+/** Subtype checks visited and fallbacks selected while solving one constraint.
+  * Later conjuncts in the same propagation can produce more bounds
   * with an already discharged fallback. */
 final class Cache:
   val visited = mutable.HashSet.empty[(KCtx, (Type, Type))]
   private val forced = mutable.HashSet.empty[(ConstraintScope, Ls[SubOr])]
-  var reportedError = false
 
   def discharged(scope: ConstraintScope, suffix: Ls[SubOr]): Bool = forced.contains(scope -> suffix)
 
   def discharge(scope: ConstraintScope, suffix: Ls[SubOr]): Unit =
-    // A failing fallback has no residual proof. Keep its guard for error recovery.
-    if !reportedError && forced.add(scope -> suffix) then scope.discharge(suffix)
+    if forced.add(scope -> suffix) then scope.discharge(suffix)
 
 type ExtrudeCache = mutable.HashMap[(InfVarSymbol, Bool), InfVar]
 

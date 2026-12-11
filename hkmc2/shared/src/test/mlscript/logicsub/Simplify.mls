@@ -294,7 +294,7 @@ fun underGuard(y) =
 [underGuard(false)("s"), underGuard("s")("s")]
 //│ Type: Object & {0: "miss", 1: 1 | "miss"}
 
-// A failed fallback must report the error again at the next call.
+// Taking the fallback retires the guard even when the fallback reports an error.
 :e
 let onlyStrings = x => if x is Str then x
 let first = onlyStrings(0)
@@ -304,12 +304,6 @@ onlyStrings(1)
 //│ ║        	                        ^
 //│ ╟── because: cannot constrain  0  <:  'x
 //│ ╟── because: cannot constrain  0  <:  Str
-//│ ╙── because: cannot constrain  ⊤  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 'x
-//│ ║  l.+3: 	onlyStrings(1)
-//│ ║        	            ^
-//│ ╟── because: cannot constrain  1  <:  'x
-//│ ╟── because: cannot constrain  1  <:  Str
 //│ ╙── because: cannot constrain  ⊤  <:  ⊥
 //│ Type: ⊥
 

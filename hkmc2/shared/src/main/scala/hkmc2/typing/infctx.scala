@@ -20,8 +20,8 @@ final case class SubOr(x: Type, y: Type, cs: Opt[Ls[SubOr]] = N):
     case N => SubOr(x, y, S(Ls(k)))
     case S(cs) => SubOr(x, y, S(cs.map(_.or(k))))
 
-/** Pending disjunctions at one generalization level. A fallback enforced at this
-  * level subsumes each local clause that has the same fallback. */
+/** Pending disjunctions at one generalization level. Selecting a fallback
+  * at this level replaces the clauses waiting on it with its obligations. */
 final class ConstraintScope:
   val extruded = new StoredBounds
   private val pending = HashMap.empty[Ls[SubOr], Ls[StoredBounds#Entry]]
@@ -124,7 +124,6 @@ class InfCtx(
   def err(parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])
      (using CCtx, TL, Raise, Scope) = 
    given InfCtx = this
-   summon[CCtx].cache.reportedError = true
    raise(ErrorReport(
        msg"Type error in ${origin.describe}${exp match
            case S(ty) => msg" with expected type ${ty.show}"
@@ -191,11 +190,11 @@ final case class SuffixCtx(suffix: Ls[SubOr], cont: KCtx)(using PrimCtx) extends
   def addlb(lb: Type, s: InfVar)(using CCtx, TL, Raise) = ???
   def err(parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])
       (using CCtx, TL, Raise, Scope) =
-    suffix.foreach(cont.constrain)
-    // Under another suffix, these obligations have only been enforced conditionally.
+    // Only an unguarded continuation takes this fallback on behalf of the whole scope.
     cont match
       case ctx: InfCtx if ctx.arm.isEmpty => summon[CCtx].cache.discharge(ctx.constraintScope, suffix)
       case _ => ()
+    suffix.foreach(cont.constrain)
 
 /** A lexical scope in a conditional arm. Constraints use the joint condition
   * of the arm and keep the level and extruded bounds of their lexical scope. */
