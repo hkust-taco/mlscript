@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Publishes the results of a PR's performance run as a dashboard page, and writes its PR comment.
 
-    python3 perf/pr_page.py --pages <gh-pages checkout> --results <results dir> --repo <owner/name>
-        --head-owner <login> --head-branch <branch> --head-sha <sha> --run-url <url> --out <dir>
+    python3 perf/pr_page.py --pages <gh-pages checkout> --results <results dir>
+        --event <workflow_run event JSON> --out <dir>
 
 Finds the PR of the run with the GitHub API (needs GH_TOKEN), then writes, in the checkout of the
 `gh-pages` branch of mlscript-perf:
@@ -21,6 +21,7 @@ here and only ever handled as data.
 """
 
 import argparse
+import itertools
 import json
 import math
 import os
@@ -81,14 +82,53 @@ def api(path):
         return json.loads(resp.read().decode())
 
 
-def find_pr(pulls, repo, sha):
-    """The PR of a run on `sha`, among the PRs whose head is the run's branch: the one whose head
-    is `sha`, else the open one, else the latest. None if there is none into `repo`."""
-    pulls = [p for p in pulls if p["base"]["repo"]["full_name"] == repo]
-    for test in (lambda p: p["head"]["sha"] == sha, lambda p: p["state"] == "open", lambda p: True):
-        for p in pulls:
-            if test(p):
-                return p
+def api_pages(path, params):
+    """Yield all results of a paginated GitHub list endpoint."""
+    for page in itertools.count(1):
+        query = urllib.parse.urlencode({**params, "per_page": 100, "page": page})
+        items = api(f"{path}?{query}")
+        yield from items
+        if len(items) < 100:
+            return
+
+
+def find_pr(run):
+    """Return the PR identified by GitHub's workflow run, or None if its destination is uncertain."""
+    repo = run["repository"]
+    path = f"/repos/{repo['full_name']}"
+    if run["pull_requests"]:
+        associated = [p for p in run["pull_requests"] if p["base"]["repo"]["id"] == repo["id"]]
+        if len(associated) == 1:
+            return api(f"{path}/pulls/{associated[0]['number']}")
+        return None
+
+    # GitHub can omit the association for forks. Include closed PRs: the same branch can be
+    # reused or target several bases, and the run can finish after its original PR closes.
+    source = run["head_repository"]
+    if not source:
+        return None
+    head = f"{source['owner']['login']}:{run['head_branch']}"
+    pulls = api_pages(f"{path}/pulls", {"head": head, "state": "all", "sort": "created", "direction": "asc"})
+    pr = None
+    for candidate in pulls:
+        if candidate["created_at"] > run["created_at"]:
+            break
+        if candidate["closed_at"] and candidate["closed_at"] < run["created_at"]:
+            continue
+        if (candidate["head"]["repo"] or {}).get("id") != source["id"] or candidate["head"]["ref"] != run["head_branch"]:
+            continue
+        if pr is not None:
+            return None
+        pr = candidate
+    if pr is None:
+        return None
+    if pr["head"]["sha"] == run["head_sha"]:
+        return pr
+    # A push can advance the head while the benchmark runs. Require independent confirmation
+    # that the measured commit belongs to this PR before writing its page and comment.
+    commit_pulls = api_pages(f"{path}/commits/{run['head_sha']}/pulls", {})
+    if any(p["number"] == pr["number"] for p in commit_pulls):
+        return pr
     return None
 
 
@@ -142,19 +182,20 @@ def comment(results, base, base_commit, commit, page_url, run_url):
 
 def main():
     p = argparse.ArgumentParser()
-    for a in ("pages", "results", "repo", "head-owner", "head-branch", "head-sha", "run-url", "out"):
+    for a in ("pages", "results", "event", "out"):
         p.add_argument("--" + a, required=True)
     args = p.parse_args()
 
     results = validate(compare.load_results(args.results))
-    q = urllib.parse.urlencode({"head": f"{args.head_owner}:{args.head_branch}", "state": "all", "per_page": 100})
-    pr = find_pr(api(f"/repos/{args.repo}/pulls?{q}"), args.repo, args.head_sha)
+    with open(args.event) as f:
+        run = json.load(f)["workflow_run"]
+    pr = find_pr(run)
     if pr is None:
-        print(f"No PR of {args.head_owner}:{args.head_branch} into {args.repo}.", file=sys.stderr)
-        sys.exit(1)
-    c = api(f"/repos/{args.repo}/commits/{args.head_sha}")
+        sys.exit(f"Cannot identify a unique PR for {run['html_url']}.")
+    repo = run["repository"]["full_name"]
+    c = api(f"/repos/{repo}/commits/{run['head_sha']}")
     commit = {"id": c["sha"], "message": c["commit"]["message"], "timestamp": c["commit"]["committer"]["date"],
-              "url": f"https://github.com/{args.repo}/pull/{pr['number']}/commits/{c['sha']}"}
+              "url": f"https://github.com/{repo}/pull/{pr['number']}/commits/{c['sha']}"}
 
     data_js = os.path.join(args.pages, "dev", "bench", "data.js")
     history = None
@@ -186,7 +227,7 @@ def main():
     with open(os.path.join(args.out, "pr"), "w") as f:
         f.write(str(pr["number"]))
     with open(os.path.join(args.out, "comment.md"), "w") as f:
-        f.write(comment(results, base, base_commit, commit, page_url, args.run_url))
+        f.write(comment(results, base, base_commit, commit, page_url, run["html_url"]))
     with open(os.path.join(args.out, "summary.md"), "w") as f:
         f.write(f"### Performance of PR #{pr['number']} at `{commit['id'][:8]}`\n\n[Dashboard of this run]({page_url})\n\n"
                 + compare.table(results, base, base_commit))

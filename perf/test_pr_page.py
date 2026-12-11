@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import pr_page
 
@@ -30,19 +31,51 @@ class ValidateTests(unittest.TestCase):
 
 
 class FindPRTests(unittest.TestCase):
-    def pr(self, number, sha, state="open", repo="o/r"):
-        return {"number": number, "state": state, "head": {"sha": sha}, "base": {"repo": {"full_name": repo}}}
+    def setUp(self):
+        self.run = {"repository": {"id": 1, "full_name": "upstream/repo"}, "pull_requests": [],
+                    "head_repository": {"id": 2, "owner": {"login": "fork"}},
+                    "head_branch": "feature", "head_sha": "abc", "created_at": "2026-12-10T12:00:00Z"}
+        self.pr = {"number": 42, "base": {"repo": {"id": 1}, "ref": "main"},
+                   "head": {"repo": {"id": 2}, "ref": "feature", "sha": "abc"},
+                   "created_at": "2026-12-09T12:00:00Z", "closed_at": None}
+        api_patch = patch.object(pr_page, "api")
+        self.api = api_patch.start()
+        self.addCleanup(api_patch.stop)
 
-    def test_prefers_the_pr_whose_head_is_the_commit(self):
-        pulls = [self.pr(1, "b"), self.pr(2, "a", "closed")]
-        self.assertEqual(pr_page.find_pr(pulls, "o/r", "a")["number"], 2)
+    def test_recorded_pr_survives_branch_changes(self):
+        self.run["pull_requests"] = [{"number": 42, "base": {"repo": {"id": 1}}}]
+        self.pr["head"]["sha"] = "later"
+        self.api.return_value = self.pr
+        self.assertEqual(pr_page.find_pr(self.run), self.pr)
+        self.api.assert_called_once_with("/repos/upstream/repo/pulls/42")
 
-    def test_falls_back_to_the_open_pr(self):
-        pulls = [self.pr(1, "b", "closed"), self.pr(2, "c")]
-        self.assertEqual(pr_page.find_pr(pulls, "o/r", "a")["number"], 2)
+    def test_fork_without_recorded_pr(self):
+        self.api.return_value = [self.pr]
+        self.assertEqual(pr_page.find_pr(self.run), self.pr)
+        self.assertIn("head=fork%3Afeature&state=all", self.api.call_args.args[0])
 
-    def test_ignores_prs_into_other_repositories(self):
-        self.assertIsNone(pr_page.find_pr([self.pr(1, "a", repo="x/y")], "o/r", "a"))
+    def test_same_head_on_two_base_branches_is_ambiguous(self):
+        other = {**self.pr, "number": 43, "base": {"repo": {"id": 1}, "ref": "release"}}
+        self.api.return_value = [self.pr, other]
+        self.assertIsNone(pr_page.find_pr(self.run))
+        self.run["pull_requests"] = [self.pr, other]
+        self.assertIsNone(pr_page.find_pr(self.run))
+
+    def test_advanced_fork_head_requires_commit_association(self):
+        self.pr["head"]["sha"] = "later"
+        for associations, expected in [([{"number": 42}], self.pr), ([{"number": 43}], None)]:
+            self.api.side_effect = [[self.pr], associations]
+            self.assertEqual(pr_page.find_pr(self.run), expected)
+
+    def test_pr_created_after_the_run_cannot_receive_its_report(self):
+        self.pr["created_at"] = "2026-12-11T12:00:00Z"
+        self.api.return_value = [self.pr]
+        self.assertIsNone(pr_page.find_pr(self.run))
+
+    def test_reused_fork_branch_with_older_closed_prs(self):
+        old = {**self.pr, "number": 1, "closed_at": "2026-12-09T13:00:00Z"}
+        self.api.side_effect = [[old] * 100, [self.pr]]
+        self.assertEqual(pr_page.find_pr(self.run), self.pr)
 
 
 class CommentTests(unittest.TestCase):

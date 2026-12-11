@@ -59,14 +59,9 @@ jobs:
         if: steps.results.outputs.found
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
-          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          RUN_URL: ${{ github.event.workflow_run.html_url }}
         run: |
-          python3 perf/pr_page.py --pages pages --results "$RUNNER_TEMP/results" --repo "$GITHUB_REPOSITORY" \
-            --head-owner "$HEAD_OWNER" --head-branch "$HEAD_BRANCH" --head-sha "$HEAD_SHA" \
-            --run-url "$RUN_URL" --out "$RUNNER_TEMP/report"
+          python3 perf/pr_page.py --pages pages --results "$RUNNER_TEMP/results" \
+            --event "$GITHUB_EVENT_PATH" --out "$RUNNER_TEMP/report"
           cat "$RUNNER_TEMP/report/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish the pages

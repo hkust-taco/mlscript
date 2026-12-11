@@ -87,6 +87,9 @@ The `pull_request` runs of fork PRs get no secrets and a read-only token, so the
 nor comment. `perf-pr.yml` does both for every PR: as a `workflow_run` workflow, it runs the version
 of the workflow and of `perf/` on `hkmc2` with this repository's credentials, and takes only the
 results artifact from the PR's run, which `perf/pr_page.py` validates and handles as data.
+The publisher uses GitHub's PR association for the run. When GitHub omits it for a fork, the
+publisher checks the source branch, the PR dates and the measured commit. If several PRs could
+have triggered the run, publication stops and the measurement artifact remains available.
 
 ## Setting up the dashboard
 
