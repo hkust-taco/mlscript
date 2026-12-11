@@ -306,11 +306,25 @@ private[logicsub] object TypeSimplifier:
           Scan(positive)(t)
         case None => Scan(b.c)
 
-    val candidates = eligible -- blocked
+    val sub = mutable.HashMap.empty[InfVar, Type]
+    if !positive then
+      // V <: ⊥ fixes V even in invariant and shared positions. Propagate this
+      // equality backwards along unconditional variable bounds only.
+      val empty = mutable.ArrayDeque.from(defs.keysIterator.filter(v => defs(v).contains(Bot)))
+      if empty.nonEmpty then
+        val predecessors = defs.iterator.flatMap: (v, uppers) =>
+          uppers.iterator.collect { case u: InfVar => u -> v }
+        .toList.groupMap(_._1)(_._2)
+        while empty.nonEmpty do
+          val v = empty.removeHead()
+          if !sub.contains(v) then
+            sub += v -> Bot
+            predecessors.get(v).foreach(empty ++= _)
+
+    val candidates = eligible -- blocked -- sub.keysIterator
     val deps = candidates.iterator.map: v =>
       v -> variables(scan => defs.get(v).foreach(_.foreach(scan(positive)))).intersect(candidates)
     .toMap
-    val sub = mutable.HashMap.empty[InfVar, Type]
     val f = Rewrite(sub)
     // Process dependencies first. A compound replacement may move into one
     // use. Keeping a variable at a fan-out prevents a shared DAG expanding

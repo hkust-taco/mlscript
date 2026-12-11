@@ -379,3 +379,36 @@ exclusions
 //│ Type: (false, false, Int & ¬1) -> ()
 //│ Raw type: (false, false, Int & ¬1) -> ()
 //│ Simplified type: (false, false, Int & ¬1) -> ()
+
+// An exact argument can be replaced in both polarities once its upper bound is bottom.
+class Reg[R, E]
+fun freshReg: [E] -> () -> Reg[out Any, E]
+
+:ns
+fun emptyReg() =
+  let r = freshReg()
+  let check = r as Reg[out Any, out Nothing]
+  r
+emptyReg()
+//│ Signature of emptyReg: () -> Reg[?, ⊥]
+//│ Raw signature of emptyReg: [outer, 'E] -> () -> Reg[?, 'E]
+//│ Where:
+//│   'E <: ⊥
+//│ Simplified signature of emptyReg: () -> Reg[?, ⊥]
+//│ Type: Reg[?, ⊥]
+//│ Raw type: Reg[?, ⊥]
+//│ Simplified type: Reg[?, ⊥]
+
+// A bound imposed by one branch leaves the exact argument free on the other branch.
+fun maybeEmptyReg(flag) =
+  let r = freshReg()
+  let check = if flag is true then r as Reg[out Any, out Nothing] else r
+  r
+maybeEmptyReg(false)
+//│ Signature of maybeEmptyReg: ['flag, 'E] -> ('flag) -> Reg[?, 'E]
+//│ Where:
+//│   'flag >:< true => Reg[?, 'E] <: Reg[?, ⊥]
+//│ Type: Reg[?, 'E]
+
+maybeEmptyReg(true)
+//│ Type: Reg[?, ⊥]
