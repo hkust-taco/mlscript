@@ -1,0 +1,90 @@
+:.
+open annotations.{ tailcall }
+
+// An annotated reference to a local getter calls the getter, and the call carries the annotation.
+// Each recursion below would overflow the stack without the tail-call optimization.
+
+
+// The reference sits inside a nested getter, so resolution reaches `top` through `inner`.
+let count = 100000
+fun top = if count == 0 then 0 else
+  set count -= 1
+  fun inner = @tailcall top
+  inner
+//│ count = 100000
+
+:expect 0
+top
+//│ = 0
+
+// Two getters that call each other.
+let steps = 100001
+fun even = if steps == 0 then true else
+  set steps -= 1
+  @tailcall odd
+fun odd = if steps == 0 then false else
+  set steps -= 1
+  @tailcall even
+//│ steps = 100001
+
+:expect false
+even
+//│ = false
+
+// A getter defined inside a function.
+:lift
+fun countDown(start) =
+  let n = start
+  fun loop = if n == 0 then 0 else
+    set n -= 1
+    @tailcall loop
+  loop
+
+:expect 0
+countDown(100000)
+//│ = 0
+
+// FIXME: without lifting, the optimizer does not process a nested definition and ignores the annotation.
+// A nested function with a parameter list behaves the same way; `@tailrec` on it is rejected.
+:breakme
+:e
+fun unlifted(start) =
+  let n = start
+  fun loop = if n == 0 then 0 else
+    set n -= 1
+    @tailcall loop
+  loop
+unlifted(3)
+//│ = 0
+
+
+// A call to a getter that does not recurse through the caller is not optimized.
+:e
+fun one = 1
+fun callsOne = @tailcall one
+//│ ╔══[COMPILATION ERROR] This call is not optimized as it does not directly recurse through its parent function.
+//│ ║  l.+2: 	fun callsOne = @tailcall one
+//│ ╙──      	                         ^^^
+
+:e
+fun two = 2
+fun pair = [@tailcall two, 1]
+//│ ╔══[COMPILATION ERROR] This call is not in tail position.
+//│ ║  l.+2: 	fun pair = [@tailcall two, 1]
+//│ ╙──      	                      ^^^
+//│ ╔══[COMPILATION ERROR] This call is not optimized as it does not directly recurse through its parent function.
+//│ ║  l.+2: 	fun pair = [@tailcall two, 1]
+//│ ╙──      	                      ^^^
+
+// A declared getter is a property of `globalThis`, and reading it emits no call.
+declare fun declaredGetter: Int
+
+:w
+@tailcall declaredGetter
+//│ ╔══[WARNING] This annotation has no effect.
+//│ ║  l.+1: 	@tailcall declaredGetter
+//│ ║        	^^^^^^^^^
+//│ ╟── This annotation is not supported on member reference terms.
+//│ ║  l.+1: 	@tailcall declaredGetter
+//│ ╙──      	          ^^^^^^^^^^^^^^
+
