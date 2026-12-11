@@ -25,6 +25,8 @@ class NewResolver:
   import tl.*
   import ResolutionContext.Listener
   import ShapeObserver.{ValueListener, ProbeListener}
+
+  private given functionPrototype: FunctionInterface = value => functionInterface(value, N, Nil)
   
   private def appShapes(using rs: ResolutionContext) = rs.state.appShapes
   private def newShapes(using rs: ResolutionContext) = rs.state.newShapes
@@ -1352,9 +1354,9 @@ class NewResolver:
     * compiler bug. The scope is then unknown (N), which retains every binding.
     */
   private def lexicalBinders(term: Term)(using ResolutionContext): Binders =
-    val binders = rctx.lexicalBindersOf(term)
+    val binders = rctx.recordedTermScope(term)
     softAssert(binders.nonEmpty, s"${term.describe.capitalize} must record its enclosing type binders before it is observed")
-    binders
+    binders.flatten
 
   /** The type binders enclosing a definition, recorded by the elaborator before
     * its members (see Elaborator.recordDefinitionScope); N if missing, as above.
@@ -1487,8 +1489,12 @@ class NewResolver:
               case TypeShape.Nominal(defn) =>
                 val enclosing = lexicalBinders(defn.sym)
                 val captured = effectiveBindings(current).filter((param, _) => enclosing.forall(_(param)))
-                val arguments = variantArguments(current, args, defn.tparams, current.positive)
-                val bindings = captured ++ defn.tparams.lazyZip(arguments).iterator.map((param, arg) => param.sym -> arg)
+                // A bare Function annotation erases both positions. Keep it distinguishable from
+                // Function[S, T], including when S or T has not received any bounds yet.
+                val bindings = if args.arguments.isEmpty && (defn.sym is prelude.builtins.Function) then captured
+                  else
+                    val arguments = variantArguments(current, args, defn.tparams, current.positive)
+                    captured ++ defn.tparams.lazyZip(arguments).iterator.map((param, arg) => param.sym -> arg)
                 defn.ext match
                   case N => publish(NominalInstanceView(defn, bindings, implicitParent(defn))(S(source), ShapeProvenance.empty)(this))
                   case S(parent) =>
@@ -2224,14 +2230,17 @@ class NewResolver:
           // Erasing a callback's signature must not erase the obligation to
           // check its implementation. Its unannotated inputs can receive any
           // value, independently of the calls observed through Function.
-          listenTypeViews(tpe):
-            case Marked(nominal: NominalInstanceView, _) if nominal.isInstanceOfClass(prelude.builtins.Function.defn.get) =>
-              value.enter(captures) match
-                case actual: TermShape =>
-                  val provenance = ShapeProvenance(msg"The 'Function' type does not specify parameter types." -> N :: Nil)
-                    .withTypeOrigin(annotation)
-                  rctx.exposeValue(instantiateShape(actual, rctx.instances), provenance)
-                case NoShape => ()
+          def exposeErased()(using ResolutionContext): Unit = value.enter(captures) match
+            case actual: TermShape =>
+              val provenance = ShapeProvenance(msg"The 'Function' type does not specify parameter types." -> N :: Nil)
+                .withTypeOrigin(annotation)
+              rctx.exposeValue(instantiateShape(actual, rctx.instances), provenance)
+            case NoShape => ()
+          if cls.sym is prelude.builtins.Function then
+            if args.arguments.isEmpty then exposeErased()
+          else if cls.ext.nonEmpty then listenTypeViews(tpe):
+            case Marked(nominal: NominalInstanceView, _) if nominal.ancestor(prelude.builtins.Function.defn.get)
+                .exists(base => !base.bindings.contains(base.defn.tparams.head.sym)) => exposeErased()
             case _ => ()
           val arguments = variantArguments(tpe, args, cls.tparams, tpe.positive).map(_.map(transportType(_, captures)))
           def constrainNominal(value: TermShape)(using ResolutionContext): Unit =
@@ -2252,6 +2261,8 @@ class NewResolver:
                 case value: TermShape => constrainNominal(value)
                 case NoShape => ()
             head match
+              case _ if value.isFunctionValue && (cls.sym is prelude.builtins.Function) && args.arguments.nonEmpty =>
+                constrainNominal(functionInterface(value, site.orElse(S(annotation)), arguments))
               case _: UnknownValueShape =>
                 arguments.foreach: argument =>
                   inferTypeArguments(argument.output, value, marks, site)
@@ -2988,7 +2999,13 @@ class NewResolver:
         // Supplied arguments are outside the class; its parameter annotations
         // are inside. Enclosing binders keep their own lexical contexts and
         // enter the class through the annotation's explicit Capture nodes.
-        val transported = view.bindings.map: (symbol, bound) =>
+        val bindings = if (defn.sym is prelude.builtins.Function) && !view.bindings.contains(defn.tparams.head.sym) then
+          // The member declaration can mention the omitted formals even on an erased receiver.
+          // Scope these holes to the written annotation, as for other omitted class arguments.
+          val use = typeResolution(view.annotation.get)
+          view.bindings ++ defn.tparams.map(p => p.sym -> TypeArgument.invariant(omittedType(use, p.sym)))
+        else view.bindings
+        val transported = bindings.map: (symbol, bound) =>
           val argument = provenance match
             case NoMarks => bound
             case provenance: ExitMark => bound.map(transportType(_, provenance :: Nil))
@@ -3231,7 +3248,18 @@ class NewResolver:
   def zipArgs(mss: Ls[Marks], ps: ParamList, args: Term, src: Term, funSh: TermShape)(using ResolutionContext): Unit =
     zipArgsIn(mss, ps, args, src, funSh, rctx.instances)
 
-  private def zipArgsIn(mss: Ls[Marks], ps: ParamList, args: Term, src: Term, funSh: TermShape,
+  private type CallArguments = Term | FunctionArguments
+
+  extension (args: CallArguments)
+    private def writtenArguments: Term = args match
+      case term: Term => term
+      case projection: FunctionArguments => projection.call
+
+    private def observeArguments(receive: ValueListener)(using ResolutionContext): Unit = args match
+      case term: Term => listenTermViews(term)(receive)
+      case projection: FunctionArguments => listenValueHost(projection)(ShapeObserver.values(receive))
+
+  private def zipArgsIn(mss: Ls[Marks], ps: ParamList, args: CallArguments, src: Term, funSh: TermShape,
       instances: TypeSubstitution)(using ResolutionContext): Unit =
     val params = ps.allParams
     zipArgumentShapes(mss, Arity(ps), args, src, funSh)(
@@ -3299,7 +3327,7 @@ class NewResolver:
     * `arity.leading` denotes the variadic parameter and the following indices its trailing parameters,
     * as in `ParamList.allParams`. Optional parameters already include null at their declarations. */
   private def zipArgumentShapes(mss: Ls[Marks], arity: Arity,
-      args: Term, src: Term, funSh: TermShape)(publish: (Int, TermShape | NoShape) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
+      args: CallArguments, src: Term, funSh: TermShape)(publish: (Int, TermShape | NoShape) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
     checkArgumentArity(args, arity, src, funSh):
       case (tuple, marks) => zipTupleShapes(mss, arity, tuple, marks)(publish)
 
@@ -3365,10 +3393,10 @@ class NewResolver:
       val rest = if tuple.collection.isEmpty && remaining == tuple.segments then tuple else TupleShape.restView(tuple, remaining)(this)
       publish(expectedCount, rest.exit(marks).enter(mss))
   
-  private def checkArgumentArity(args: Term, arity: Arity, src: Term,
+  private def checkArgumentArity(args: CallArguments, arity: Arity, src: Term,
       callable: TermShape)(matched: ShapeListener[(TupleShape, Marks)])(using ResolutionContext): Unit =
     val reportKey = new Object
-    listenTermViews(args):
+    args.observeArguments:
       case Marked(tuple: TupleShape, marks) =>
         if !tuple.overlapsLengths(arity.required, Option.unless(arity.hasRest)(arity.leading)) then
           val known = tuple.minimumLength
@@ -3385,7 +3413,7 @@ class NewResolver:
             val count = if tuple.variableSegments > 0 then msg"at least ${known}" else msg"${known}"
             resolError(src, callable.arityDiagnostic(msg"${callable.describe.capitalize} expected ${arity.describe}, but got ${count}"))
         else matched((tuple, marks))
-      case _ => resolError(src, msg"Expected an argument tuple." -> args.toLoc :: Nil)
+      case _ => resolError(src, msg"Expected an argument tuple." -> args.writtenArguments.toLoc :: Nil)
   
   /** Resolve every constructor pattern through the same symbolic interpretation.
     * A class overload takes precedence over its term companion in this context.
@@ -3950,14 +3978,14 @@ class NewResolver:
                     .foreach(classes => produce(terms, BuiltinOperatorResults(op.nme, classes)))
       case _ => unknown()
 
-  def appShape(source: TermShape, args: Term, res: App)(using ResolutionContext): Unit =
-    applyShape(source, args, res, checked = true)
+  def resolveApplication(res: App)(using ResolutionContext): Unit =
+    listenTerm(res.lhs)(applyShape(_, res.rhs, res, checked = true))
 
-  private def applyShape(source: TermShape, args: Term, res: App, checked: Bool)(using ResolutionContext): Unit =
+  private def applyShape(source: TermShape, args: CallArguments, res: App, checked: Bool)(using ResolutionContext): Unit =
     // A call passes on the probe of its callee, without recording it as a callable target.
     ShapeObserver.dispatch(source)(applyValue(_, args, res, checked), probe => publishViewed(res, probe, rctx.instances))
 
-  private def applyValue(source: ShapeObserver.Value, args: Term, res: App, checked: Bool)(using ResolutionContext): Unit =
+  private def applyValue(source: ShapeObserver.Value, args: CallArguments, res: App, checked: Bool)(using ResolutionContext): Unit =
     val callerInstances = rctx.instances
     val ShapeParts(lhs, lexical, supplied) = shapeParts(source)
     val captured = callerInstances.withOverrides(lexical)
@@ -3990,18 +4018,28 @@ class NewResolver:
         return
       case _ => ()
     lhs match
-      case Marked(nominal: NominalInstanceView, _) if nominal.isInstanceOfClass(prelude.builtins.Function.defn.get) =>
+      case Marked(nominal: NominalInstanceView, context) if nominal.isInstanceOfClass(prelude.builtins.Function.defn.get) =>
         if checked then res.callableTargets.currentShapes.add(source)
-        // The builtin Function class guarantees callability, including through
-        // aliases and subclasses, but supplies neither an arity nor a result
-        // interface. Check the argument tuple and leave arity checks to runtime;
-        // the result must remain unknown rather than acquiring dynamic access.
-        if checked then checkArgumentArity(args, Arity(0, 0, true, 0), res, lhs)(_ => ())
-        // The call identifies the result in the flow graph, while the annotation
-        // explains its missing interface. Preserve that distinction so subsequent
-        // selections and applications both diagnose the restricting type once.
-        val provenance = ShapeProvenance(msg"The 'Function' type does not specify a return type." -> N :: Nil)
-        publish(UnknownValueShape(res, fromPublicInterface = false)(nominal.annotation.fold(provenance)(provenance.withTypeOrigin)))
+        def invoke(base: NominalInstanceView, path: Ls[Marks])(using ResolutionContext): Unit =
+          if !(base.defn.sym is prelude.builtins.Function) then
+            nominalParent(base).foreach:
+              case Marked(parent: NominalInstanceView, parentPath) => invoke(parent, parentPath :: path)
+              case _ => softAssert(false, "A nominal Function subclass must have a nominal parent")
+          else
+            val params = base.defn.tparams
+            base.bindings.get(params.head.sym) match
+              case S(domain) =>
+                if checked then args.observeArguments: tuple =>
+                  tuple.enter(path) match
+                    case argument: TermShape => inferTypeArguments(domain.input.instantiate(instances), argument, path, S(res))
+                    case NoShape => ()
+                val result = base.bindings(params.last.sym).output.instantiate(instances)
+                publish(instanceShape(transportType(result, path)))
+              case N =>
+                if checked then checkArgumentArity(args, Arity(0, 0, true, 0), res, lhs)(_ => ())
+                val provenance = ShapeProvenance(msg"The 'Function' type does not specify a return type." -> N :: Nil)
+                publish(UnknownValueShape(res, fromPublicInterface = false)(nominal.annotation.fold(provenance)(provenance.withTypeOrigin)))
+        invoke(nominal, context :: Nil)
         return
       case Marked(original: CallableTypeShape, context) =>
         if checked then res.callableTargets.currentShapes.add(source)
@@ -4010,6 +4048,9 @@ class NewResolver:
           case _ => lastWords("A callable view must remain callable")
         val callable = instantiateCallable(viewed, res.resSym, lexicalBinders(res), context :: Nil)
         val ps = callable.paramLists.head
+        args match
+          case projection: FunctionArguments => projection.describe(callable, context :: Nil)
+          case _ => ()
         if checked then
           zipArgumentShapes(context :: Nil, Arity(ps), args, res, lhs): (index, value) =>
             ps.allParams(index).tpe match
@@ -4030,8 +4071,8 @@ class NewResolver:
         return
       case _ => ()
     val sh = appShapes.getOrElseUpdate((ShapeIdentity.key(lhs), res.resSym), {
-      log(dbg"appShape: lhs = ${lhs.shwDbg}, args = ${args.showDbg}, res = ${res.showDbg}")
-      new AppShape(lhs, args, res)
+      log(dbg"appShape: lhs = ${lhs.shwDbg}, args = ${args.writtenArguments.showDbg}, res = ${res.showDbg}")
+      new AppShape(lhs, args.writtenArguments, res)(functionPrototype)
     })
     val (head, marks) = lhs.applicationHead
     val callPath = head match
@@ -4043,11 +4084,14 @@ class NewResolver:
     lhs.unappliedParams match
     case Nil => ()
     case (ps, _) :: _ =>
+      args match
+        case projection: FunctionArguments => projection.describe(ps, instances, callPath)
+        case _ => ()
       if checked then zipArgsIn(callPath, ps, args, res, lhs, instances)
       else
         // Protocol observations supply no arguments, so a rest parameter is empty.
         ps.variadic.foreach(v => constrainParameterIn(v.param,
-          TupleShape(args, Nil)(this), callPath, instances, N, S(lhs)))
+          TupleShape(args.writtenArguments, Nil)(this), callPath, instances, N, S(lhs)))
     log(dbg"appShape isSaturated? ${sh.isSaturated}; head? ${sh.applicationHead._1.shwDbg}, ${sh.applicationHead._2.map(_.showDbg)}")
     def register(using ResolutionContext) = publish(sh)
     log(dbg"lhs ${lhs.isSaturated} ${lhs.unappliedParams.map(_.mapFirst(_.showDbg).mapSecond(_.map(_.showDbg)))}")
@@ -4257,7 +4301,7 @@ class NewResolver:
           unknownMember(ref, ref.id.name, reason, fromPublicInterface, provenance)
 
         case _ => () // Completed references only route their selected members.
-      member(shape.getMember(ref.id.name).visibleFrom(scope.canAccessPrivatesOf, reportInaccessible = false),
+      member(readMember(shape, ref.id.name, ref).visibleFrom(scope.canAccessPrivatesOf, reportInaccessible = false),
         TypeSubstitution.empty)
 
   /** Flow requires the value of the reference of `probe` to have type `tpe` (see inferTypeArguments). */
@@ -4694,7 +4738,7 @@ class NewResolver:
       case _ => ()
     def select(shape: TermShape)(using ResolutionContext): Unit =
       log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
-      member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
+      member(visible(readMember(shape, sel.id.name, sel)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
     sel.cls match
       case N if sel.id.name == "class" =>
         classSelection(sel)(ref =>
@@ -4760,6 +4804,10 @@ class NewResolver:
         // A constructed receiver locates the implementation in its own class ancestry.
         projectedMember(receiver, cd, sel.id.name).map(visible).getOrElse(signature(N))
   
+  private def definitionShape(definition: Definition, parent: Opt[TermShape]): DefnShape = definition match
+    case td: TermDefinition => FunctionDefnShape(td, parent, functionPrototype)
+    case _ => DefnShape(definition, parent)
+
   /** Both constructor references and explicit `new` use the same definition and
     * parameter lists, including auxiliary constructor(...) lists. A partial `new`
     * therefore retains the same callable head and contexts as a partial C(...).
@@ -4771,7 +4819,7 @@ class NewResolver:
     val definition = symbol.defn.get
     val shape = defnShapes.getOrElseUpdate(symbol, {
       val base = if cls.ctorSym.isDefined then S(BaseShape(cls, ext)) else ext
-      DefnShape(definition, base)
+      definitionShape(definition, base)
     })
     softAssert(shape.defn is definition)
     if cls.ctorSym.isDefined then shape.ext match
@@ -4819,7 +4867,7 @@ class NewResolver:
         val instances = if ref.supplied.nonEmpty || (nw.args.isEmpty && dsh.unappliedParams.nonEmpty) then captured
           else instantiateDefinition(dsh, nw.resSym, lexicalBinders(nw), marks, captured, N)
         val sh = newShapes.getOrElseUpdate((ref.target, marks, nw.resSym, ref.supplied),
-          NewShape(dsh, ref.target, marks, nw.args, nw, ref.supplied))
+          NewShape(dsh, ref.target, marks, nw.args, nw, ref.supplied)(functionPrototype))
         if rctx.state.constructorApplications.add((sh, instances)) then
           // A class without parameter lists still accepts one empty argument tuple.
           // Zipping alone would silently ignore that tuple, and any lists supplied
@@ -5050,6 +5098,129 @@ class NewResolver:
   private lazy val objectShape = NominalInstanceView(prelude.builtins.Object.defn.get, Map.empty, N)(N, ShapeProvenance.empty)(this)
   private def implicitParent(defn: ClassLikeDef): Opt[TermShape] =
     if defn.sym is prelude.builtins.Object then N else S(objectShape)
+
+  private def readMember(value: TermShape, name: MemberKey, site: Term)(using ResolutionContext): MemberLookup =
+    if value.isFunctionValue then
+      val member = functionInterface(value, S(site), Nil).getMember(name)
+      // Function.bind returns a bare Function. Callers of the bound function can supply
+      // arguments to the original receiver beyond those observed at its direct calls.
+      if name == "bind" && member != MemberLookup.Missing then
+        val provenance = ShapeProvenance(msg"The bound function can receive arguments of unknown shape." -> site.toLoc :: Nil)
+        rctx.exposeValue(instantiateShape(value, rctx.instances), provenance)
+      member
+    else value.getMember(name)
+
+  private def functionView(arguments: TypeArgument, result: TypeArgument): NominalInstanceView =
+    val cls = prelude.builtins.Function.defn.get
+    val params = cls.tparams
+    assert(params.length == 2 && cls.ext.isEmpty, "The builtin Function must declare its argument tuple and result")
+    NominalInstanceView(cls, Map(params.head.sym -> arguments, params.last.sym -> result), implicitParent(cls))(
+      N, ShapeProvenance.empty)(this)
+
+  /** The nominal Function view at a use of a callable. Its input accepts the effective argument
+    * tuple at that use and its result observes one ordinary application of the receiver.
+    * The readable domain describes the remaining parameter list in the same instantiation. */
+  private def functionInterface(value: TermShape, site: Opt[Term], expected: Ls[TypeArgument])(using ResolutionContext): NominalInstanceView =
+    lazy val support = shapeSupport(value)
+    lazy val scope = site.flatMap(rctx.lexicalBindersOf).orElse(support)
+    val instances = if rctx.instances.isEmpty then TypeSubstitution.empty
+      else project(rctx.instances, union(scope, support), TypeSubstitution.empty)
+    val key = (ShapeIdentity.key(value), site, expected, instances)
+    rctx.state.callableInterfaces.get(key) match
+      case S(view) => view
+      case N =>
+        // This application belongs only to resolution. Its stable site instantiates generic
+        // parameters once for the domain, the receiver's body, and the observed result.
+        val tree = new Tree.App(Tree.Ident("Function"), Tree.Tup(Nil))
+        tree.withLoc(site.fold(value.toLoc)(_.toLoc))
+        val call = new App(Term.Missing, Term.Missing)(tree, N, FlowSymbol("Function signature")(using rctx.owner))
+        rctx.recordTermScope(call, scope)
+        val arguments = new FunctionArguments(call, scope)
+        val input = arguments.endpoint()
+        val result = arguments.endpoint()
+        val tuples = new TermShapeHost
+        input.publish(TypeShape.Hole(tuples.inferenceHost))
+        def bound(res: TypeResolution) = declaredType(res, Map.empty)
+        val view = functionView(TypeArgument(bound(input), bound(arguments.domain)), TypeArgument.invariant(bound(result)))
+        // Register before subscribing. A callback may return itself or contain a recursive signature.
+        rctx.state.callableInterfaces(key) = view
+        listenTerm(call)(v => result.publish(TypeShape.Inferred(v)))
+        tuples.listen(arguments.accept)
+        applyShape(value, arguments, call, checked = true)(using rctx.withInstances(instances))
+        view
+
+  /** The input of a receiver viewed as Function[S, T]. A call accepts tuples supplied through S
+    * and publishes its instantiated parameter list as the domain readers of S can observe. */
+  private final class FunctionArguments(val call: App, scope: Binders)(using ResolutionContext) extends ShapeHost:
+    def showDbg(using DebugPrinter): Str = "Function argument tuples"
+
+    /** Expand the argument tuple supplied through S. An Array of unknown length supplies
+      * its indexed element type. Other array-like objects may have an unrelated iterator. */
+    def accept(value: TermShape)(using ResolutionContext): Unit =
+      def elements(element: TermShape)(using ResolutionContext): Unit =
+        val segment = TupleShape.Unknown(call, TupleShape.ValueField(element, Nil))
+        publishActivated(this, TupleShape(call, segment :: Nil)(self))
+      listenInstanceViews(value):
+        case tuple @ Marked(_: TupleShape, _) => publishActivated(this, tuple)
+        case v @ Marked(_: DynShape | _: UnknownValueShape, _) => elements(v)
+        case Marked(opaque: OpaqueTypeShape, marks) =>
+          UnknownValueShape(opaque.source, fromPublicInterface = false)(opaque.provenance).exit(marks) match
+            case unknown: TermShape => elements(unknown)
+            case NoShape => ()
+        case Marked(intro: IntroShape, _) => intro.trm match
+          case Lit(_: Tree.UnitLit) | UnitVal() => publishActivated(this, TupleShape(call, Nil)(self))
+          case _ => elements(UnknownValueShape.at(call))
+        case v => if !listenArrayElements(v)(elements) then elements(UnknownValueShape.at(call))
+
+    def endpoint(): TypeResolution =
+      val res = new TypeResolution(call, messages => resolError(call, messages))
+      rctx.recordTemplateBinders(res, scope)
+      res
+    val domain = endpoint()
+
+    private def inferred(param: Param, instances: TypeSubstitution, variadic: Bool)(using ResolutionContext): DeclaredType =
+      val res = endpoint()
+      def observe(value: TermShape)(using ResolutionContext): Unit =
+        val actual = instantiateShape(value, instances)
+        if variadic then listenInstanceViews(actual): array =>
+          listenArrayElements(array)(v => res.publish(TypeShape.Inferred(v)))
+        else res.publish(TypeShape.Inferred(actual))
+      listenValueHost(param.sym)(observe)(using rctx.withInstances(instances))
+      val tpe = declaredType(res, Map.empty)
+      // A rest parameter accepts any number of arguments even before a call supplies elements.
+      if variadic then arrayType(TypeArgument.invariant(tpe)) else tpe
+
+    def describe(ps: ParamList, instances: TypeSubstitution, path: Ls[Marks])(using ResolutionContext): Unit =
+      def parameter(p: Param, variadic: Bool) =
+        parameterSignature(p).fold(inferred(p, instances, variadic))(_.instantiate(instances))
+      val rest = ps.variadic.map(r => Variadic(parameter(r.param, true), r.trailing.map(parameter(_, false))))
+      layout(ps.params.map(parameter(_, false)), rest, ps.leadingRequiredCount, path)
+
+    def describe(callable: CallableTypeShape, path: Ls[Marks])(using ResolutionContext): Unit =
+      val ps = callable.paramLists.head
+      // A full arrow signature supplies every position itself, even if its implementation
+      // accepts a different layout. Only a missing inline annotation reads a source parameter.
+      lazy val method = callable.declaration.getOrElse(lastWords("An unannotated parameter needs its source method"))
+      lazy val source = method.remaining.head.allParams.toVector
+      val count = ps.params.length
+      val types = ps.allParams.iterator.zipWithIndex.map: (param, i) =>
+        param.tpe.getOrElse(inferred(source(i), method.instances, i == count))
+      val (leading, variadic) = types.toList.splitAt(count)
+      val rest = variadic match
+        case head :: trailing => S(Variadic(head, trailing))
+        case Nil => N
+      layout(leading, rest, ps.leadingRequired, path)
+
+    private def layout(params: Ls[DeclaredType], rest: Opt[Variadic[DeclaredType]], required: Int,
+        path: Ls[Marks])(using ResolutionContext): Unit =
+      import TypeShape.TupleFieldKind.*
+      def field(tpe: DeclaredType, kind: TypeShape.TupleFieldKind): TypeShape.TupleField =
+        val res = endpoint()
+        res.publish(TypeShape.CapturedArgument(TypeArgument.invariant(transportType(tpe, path))))
+        TypeShape.TupleField(res, kind)
+      val (prefix, optional) = params.splitAt(required)
+      val suffix = rest.toList.flatMap(r => field(r.param, Spread) :: r.trailing.map(field(_, Required)))
+      domain.publish(TypeShape.Tuple(prefix.map(field(_, Required)) ::: optional.map(field(_, Optional)) ::: suffix))
 
   /** Register declaration edges even for unused classes. Parent lookup waits for forward
     * definitions and follows inherited members using the same shapes as ordinary selection.
@@ -5293,7 +5464,7 @@ class NewResolver:
             val cls = ccs.associatedCls.defn.get
             listenExt(cls, extsh => wrappedListener(constructorShape(cls, extsh)))
           case _ =>
-            wrappedListener(defnShapes.getOrElseUpdate(sym, DefnShape(d, N)))
+            wrappedListener(defnShapes.getOrElseUpdate(sym, definitionShape(d, N)))
         case S(d: ClassLikeDef) =>
           listenExt(d, extsh =>
             // defnShapes.get(sym).foreach: existing =>
@@ -5696,7 +5867,7 @@ class NewResolver:
           case sym: SymShape => sym.sym.onComplete: () =>
             valueTarget(sym.sym, false).flatMap(_.defn) match
               case S(td: TermDefinition) if isByName(td) =>
-                val definition = defnShapes.getOrElseUpdate(td.tsym, DefnShape(td, N))
+                val definition = defnShapes.getOrElseUpdate(td.tsym, definitionShape(td, N))
                 checkArity(definition, definitionBinders(td).length)
                 val arguments = args.map: arg =>
                   suppliedArgument(arg).map(transportType(_, inverseMarks(captures)))
@@ -5823,7 +5994,6 @@ class NewResolver:
         case Lit(_: Tree.DecLit) => S(prelude.builtins.Num)
         case Lit(_: Tree.BoolLit) => S(prelude.builtins.Bool)
         case Lit(Tree.MachineNumLit(num)) => S(prelude.builtins.machineNumClass(num.tpe))
-        case _: Lam => S(prelude.builtins.Function)
         case _ => N
       def publish(parent: Opt[NominalInstanceView])(using ResolutionContext): Unit =
         listener(introShapes.getOrElseUpdate(intro, {
@@ -5831,6 +6001,10 @@ class NewResolver:
           IntroShape(intro, parent)
         }))
       primitive match
+        case N if intro.isInstanceOf[Lam] =>
+          listener(introShapes.getOrElseUpdate(intro, new IntroShape(intro, N):
+            override def primitive(using ResolutionContext): Opt[NominalInstanceView] = S(functionPrototype(this))
+          ))
         case N => publish(N)
         case S(cls) =>
           val tpe = rctx.state.primitiveTypes.getOrElseUpdate(cls, primitiveType(cls, intro))

@@ -112,6 +112,7 @@ class CanonicalTypeTest extends AnyFunSuite:
       assert(bytes <= 4096L, s"Depth $depth comparisons allocated $bytes bytes")
 
   test("callable comparisons do not copy their parameter types"):
+    given FunctionInterface = _ => fail("Comparing callables must not look up members")
     val allocation = allocationCounter
     given owner: Elaborator.State = new Elaborator.State
     given context: ResolutionContext = owner.newResolverState.context
