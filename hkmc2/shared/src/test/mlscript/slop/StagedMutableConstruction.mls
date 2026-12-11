@@ -1,0 +1,13 @@
+:.
+:staging
+
+class C(mut val a)
+
+:e
+staged module MutableConstruction {
+  fun make() = new mut C(1)
+}
+//│ ╔══[COMPILATION ERROR] Mutable instantiation is not supported in staged modules.
+//│ ║  l.+2: 	  fun make() = new mut C(1)
+//│ ╙──      	               ^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] ReferenceError: Block is not defined
