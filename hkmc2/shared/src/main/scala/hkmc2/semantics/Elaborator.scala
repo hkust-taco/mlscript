@@ -3970,8 +3970,12 @@ extends Importer:
       msg"A ${kind} cannot have parameter lists" -> tree.toLoc ::
       msg"A parenthesized function type declares a ${kind} that holds a function." -> N :: Nil))
   
+  /** Elaborate the written type `tree` of a parameter or of a result. `refersToModuleType` tells whether
+    * the annotation is marked `module`, in which case its head must name a module declaration. */
   private def annotationType(tree: Tree, refersToModuleType: Bool): Ctxl[Term] =
     val sign = term(tree, if refersToModuleType then ModuleTpe else Tpe)
+    // `typeResolution` reads a type that has no stored interpretation as an unmarked one, which prefers a
+    // class to a module of the same name. Store the module reading before another consumer resolves `sign`.
     if newResolution && refersToModuleType then
       sign.typeInterpretation = S(resolveType(sign, refersToModuleType = true))
     sign
