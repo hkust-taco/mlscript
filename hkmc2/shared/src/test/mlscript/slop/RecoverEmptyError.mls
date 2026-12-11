@@ -1,0 +1,25 @@
+#config(language: Language(typeCheck: TypeChecking()))
+
+class Success[A](val value: A)
+class Failure[E](val error: E)
+
+fun recover(result, onError) = if result is
+  Success then result.Success#value
+  Failure then onError(result.Failure#error)
+//│ Signature of recover: ['result, 'eff, 'res, 'onError, 'E] -> ('result, 'onError) ->{'eff} 'res
+//│ Where:
+//│   'result <: Success | Failure
+//│   'result >:< Failure =>
+//│       'onError <: ('E) ->{'eff} 'res
+//│       'result & Failure <: Failure[out 'E]
+//│   'result >:< Success => 'result & Success <: Success[out 'res]
+
+fun logError: Str ->{Bool} Str
+
+// An infallible result has a value, but there is no error to pass to the logger.
+fun infallible(result: Success[Int] | Failure[Nothing]) = recover(result, logError)
+//│ Signature of infallible: (Success[Int] | Failure[⊥]) -> Int
+
+// An inhabited error type contributes both the logger's result and its effect.
+fun fallible(result: Success[Int] | Failure[Str]) = recover(result, logError)
+//│ Signature of fallible: (Success[Int] | Failure[Str]) ->{Bool} Str | Int
