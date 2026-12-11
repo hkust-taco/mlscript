@@ -42,6 +42,7 @@ nav.toc a{text-decoration:none;white-space:nowrap;flex:none}
 nav.toc a:hover{text-decoration:underline}
 .legend{display:flex;gap:16px;font-size:14px;color:var(--ink2);margin:-4px 0 8px;flex-wrap:wrap}
 .legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.legend i.pr{height:0;border-top:3px dashed var(--ink2);border-radius:0;background:none}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:10px}
 .card{border:1px solid var(--line);border-radius:10px;padding:10px 12px 6px}
 .card h3{font-size:14px;font-weight:600;margin:0;display:flex;justify-content:space-between;gap:8px}
@@ -59,7 +60,7 @@ footer{margin-top:32px;color:var(--ink2);font-size:13px}
 <body>
 <div class="wrap">
   <header>
-    <h1>MLscript compiler performance</h1>
+    <h1 id="title">MLscript compiler performance</h1>
     <div class="controls" role="group" aria-label="Commits shown">Commits shown:
       <button data-n="20">20</button><button data-n="50">50</button><button data-n="100">100</button><button data-n="0">All</button>
     </div>
@@ -95,17 +96,22 @@ const THRESHOLD = 0.05;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = id => document.getElementById(id);
 const data = window.BENCHMARK_DATA;
+// On the page of a PR (written by perf/pr_page.py), the data holds the latest hkmc2 commits, then
+// the measured commits of the PR, whose entries are marked with `pr: true`; `data.pr` describes the
+// PR. The PR's commits come last, are drawn dashed, and are compared with the latest hkmc2 commit.
+const PR = data && data.pr;
 
-// One row per commit, in order: {commit, values: {name: {value, unit, range, extra}}}.
+// One row per commit, in order: {commit, pr, values: {name: {value, unit, range, extra}}}.
 function commits() {
   const byId = new Map();
   for (const entries of Object.values(data.entries))
     for (const e of entries) {
-      let row = byId.get(e.commit.id);
-      if (!row) byId.set(e.commit.id, row = {commit: e.commit, date: e.date, values: {}});
+      const key = (e.pr ? 'pr:' : '') + e.commit.id;
+      let row = byId.get(key);
+      if (!row) byId.set(key, row = {commit: e.commit, date: e.date, pr: !!e.pr, values: {}});
       for (const b of e.benches) row.values[b.name] = b;
     }
-  return [...byId.values()].sort((a, b) => (a.date || 0) - (b.date || 0) || String(a.commit.timestamp).localeCompare(String(b.commit.timestamp)));
+  return [...byId.values()].sort((a, b) => a.pr - b.pr || (a.date || 0) - (b.date || 0) || String(a.commit.timestamp).localeCompare(String(b.commit.timestamp)));
 }
 
 function split(name) {
@@ -137,14 +143,22 @@ function render() {
   for (const b of document.querySelectorAll('.controls button')) b.setAttribute('aria-pressed', +b.dataset.n === N);
   const all = commits();
   if (!all.length) { $('meta').textContent = 'No results yet.'; return; }
-  const rows = N ? all.slice(-N) : all;
-  const last = rows[rows.length - 1], prev = rows[rows.length - 2], first = rows[0];
+  const hk = all.filter(r => !r.pr);
+  const rows = (N ? hk.slice(-N) : hk).concat(all.filter(r => r.pr));
+  // On a PR page, the latest commit of the PR is compared with the latest hkmc2 commit.
+  const last = rows[rows.length - 1], first = rows[0];
+  const prev = PR ? rows.filter(r => !r.pr).pop() : rows[rows.length - 2];
+  const prevLabel = PR ? 'vs hkmc2' : 'vs previous';
   const names = [...new Set(all.flatMap(r => Object.keys(r.values)))];
   const unitOf = n => (all.find(r => r.values[n]) || {values: {}}).values[n]?.unit || '';
   const val = (r, n) => r?.values[n]?.value;
 
-  $('meta').innerHTML = `Latest: <a href="${esc(last.commit.url)}">${esc(short(last.commit))}</a> ${esc(title(last.commit))} · ` +
-    `${esc(new Date(last.commit.timestamp).toLocaleString())} · ${rows.length} of ${all.length} commits shown`;
+  $('meta').innerHTML = (PR
+    ? `<a href="${esc(PR.url)}">${esc(PR.title)}</a> · this run: <a href="${esc(last.commit.url)}">${esc(short(last.commit))}</a> ${esc(title(last.commit))}` +
+      (prev ? ` · compared with hkmc2 at <a href="${esc(prev.commit.url)}">${esc(short(prev.commit))}</a>` : ' · no hkmc2 results to compare with') +
+      ` · <a href="${esc(PR.home)}">hkmc2 dashboard</a>`
+    : `Latest: <a href="${esc(last.commit.url)}">${esc(short(last.commit))}</a> ${esc(title(last.commit))}`) +
+    ` · ${esc(new Date(last.commit.timestamp).toLocaleString())} · ${rows.length} of ${all.length} commits shown`;
 
   // —— Summary ——
   const ratio = (n, a, b) => { const x = val(a, n), y = val(b, n); return x && y ? x / y : NaN; };
@@ -154,7 +168,7 @@ function render() {
     const lo = Math.min(...pts), hi = Math.max(...pts), w = 200, h = 34;
     const xy = series.map((v, i) => v == null || isNaN(v) ? null : [series.length > 1 ? i / (series.length - 1) * w : w / 2, hi > lo ? h - 3 - (v - lo) / (hi - lo) * (h - 6) : h / 2]).filter(Boolean);
     return `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${latest}${note ? ` <span class="k">${esc(note)}</span>` : ''}</div>
-      <div class="d">${prev ? `<span><span class="${cls(rPrev - 1)}">${pct(rPrev - 1)}</span> vs previous</span> · ` : ''}<span><span class="${cls(rFirst - 1)}">${pct(rFirst - 1)}</span> over ${rows.length}</span></div>
+      <div class="d">${prev ? `<span><span class="${cls(rPrev - 1)}">${pct(rPrev - 1)}</span> ${prevLabel}</span> · ` : ''}<span><span class="${cls(rFirst - 1)}">${pct(rFirst - 1)}</span> over ${rows.length}</span></div>
       <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--s0)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${xy.map(p => p.join(',')).join(' ')}"/></svg></div>`;
   };
   const tiles = [];
@@ -177,7 +191,7 @@ function render() {
   const tr = c => `<tr><td><a href="#${esc(sectionOf(c.n))}">${esc(c.n)}</a></td><td>${fmt(c.a, c.u)}</td><td>${fmt(c.b, c.u)}</td><td class="${cls(c.r)}">${isNaN(c.r) ? '–' : pct(c.r)}</td></tr>`;
   const head = `<tr><th>Metric</th><th>${prev ? esc(short(prev.commit)) : 'Previous'}</th><th>${esc(short(last.commit))}</th><th>Change</th></tr>`;
   $('summary').innerHTML = `<div class="tiles">${tiles.join('')}</div>
-    <h2 id="changes">Biggest changes at the latest commit</h2>
+    <h2 id="changes">${PR ? 'Biggest changes from hkmc2' : 'Biggest changes at the latest commit'}</h2>
     <div class="scroll"><table>${head}${changes.slice(0, 6).map(tr).join('')}</table></div>
     <details><summary>All ${changes.length} metrics</summary><div class="scroll"><table>${head}${changes.slice(6).map(tr).join('')}</table></div></details>`;
 
@@ -196,7 +210,8 @@ function render() {
   $('sections').innerHTML = present.map(s => {
     const charts = [...groups.get(s.id)];
     const apps = [...new Set(charts.flatMap(([, a]) => a))];
-    const legend = apps.length > 1 || apps[0] ? `<div class="legend">${apps.map(a => `<span><i style="background:${COLORS[a]}"></i>${esc(a || 'value')}</span>`).join('')}</div>` : '';
+    const prKey = PR ? `<span><i class="pr"></i>PR #${esc(PR.number)}</span>` : '';
+    const legend = apps.length > 1 || apps[0] || PR ? `<div class="legend">${apps.map(a => `<span><i style="background:${COLORS[a]}"></i>${esc(a || 'value')}</span>`).join('')}${prKey}</div>` : '';
     return `<h2 id="${s.id}">${esc(s.title)}</h2>${legend}<div class="grid">${charts.map(([metric, as]) =>
       `<div class="card"><h3>${esc(chartTitle(metric))}<span class="unit"></span></h3>
        <div class="fig" data-metric="${esc(metric)}" data-apps="${esc(as.join(','))}"><svg role="img" aria-label="${esc(metric)} over commits"></svg></div></div>`).join('')}</div>`;
@@ -228,12 +243,25 @@ function drawChart(fig, rows) {
     const tickLabel = t => (t * k).toFixed(digits);
     const ticks = [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi - (hi - lo) * 0.1];
     let s = ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${esc(tickLabel(t))}</text>`).join('');
+    // The commits of a PR (on a PR page) start at index `p` and sit on a shaded band.
+    const p = rows.findIndex(r => r.pr);
+    if (p >= 0) {
+      const x0 = p ? (x(p - 1) + x(p)) / 2 : L;
+      s = `<rect x="${x0}" y="${T}" width="${Math.max(0, W - R - x0)}" height="${H - T - B}" fill="var(--panel)"/>` + s;
+    }
     s += `<text x="${L}" y="${H - 4}">${esc(short(rows[0].commit))}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${esc(short(rows[rows.length - 1].commit))}</text>`;
     for (const a of apps) {
       const pts = rows.map((r, i) => r.values[key(a)] ? [x(i), y(r.values[key(a)].value)] : null);
-      const path = pts.map((p, i) => p ? (i && pts[i - 1] ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1) : '').join('');
-      s += `<path d="${path}" fill="none" stroke="${COLORS[a]}" stroke-width="2" stroke-linejoin="round"/>`;
-      if (rows.length <= 30) s += pts.filter(Boolean).map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${COLORS[a]}"/>`).join('');
+      const path = ps => ps.map((p, i) => p ? (i && ps[i - 1] ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1) : '').join('');
+      const hkPts = p >= 0 ? pts.slice(0, p) : pts;
+      s += `<path d="${path(hkPts)}" fill="none" stroke="${COLORS[a]}" stroke-width="2" stroke-linejoin="round"/>`;
+      if (rows.length <= 30) s += hkPts.filter(Boolean).map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${COLORS[a]}"/>`).join('');
+      if (p >= 0) {
+        // Dashed from the latest hkmc2 point through the PR's points, which are always marked.
+        const prPts = pts.slice(p), from = hkPts.filter(Boolean).pop();
+        s += `<path d="${path(from ? [from, ...prPts] : prPts)}" fill="none" stroke="${COLORS[a]}" stroke-width="2" stroke-dasharray="5 3" stroke-linejoin="round"/>`;
+        s += prPts.filter(Boolean).map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="var(--bg)" stroke="${COLORS[a]}" stroke-width="2"/>`).join('');
+      }
     }
     s += `<line class="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--ink2)" stroke-dasharray="3 3" visibility="hidden"/>`;
     svg.innerHTML = s;
@@ -243,7 +271,7 @@ function drawChart(fig, rows) {
       const r = rows[i], xh = svg.querySelector('.xh');
       xh.setAttribute('x1', x(i)); xh.setAttribute('x2', x(i)); xh.setAttribute('visibility', 'visible');
       const tip = $('tip');
-      tip.innerHTML = `<b>${esc(short(r.commit))}</b> <span class="m">${esc(new Date(r.commit.timestamp).toLocaleDateString())}</span><br>${esc(title(r.commit))}<br>` +
+      tip.innerHTML = `${r.pr ? `PR #${esc(PR.number)}: ` : ''}<b>${esc(short(r.commit))}</b> <span class="m">${esc(new Date(r.commit.timestamp).toLocaleDateString())}</span><br>${esc(title(r.commit))}<br>` +
         apps.map(a => { const b = r.values[key(a)]; return b ? `${a ? esc(a) + ': ' : ''}<b>${esc(fmt(b.value, b.unit))}</b>${b.range ? ` <span class="m">(${esc(b.range)})</span>` : ''}` : ''; }).filter(Boolean).join('<br>') +
         `<br><span class="m">Click to open the commit</span>`;
       tip.style.display = 'block';
@@ -258,6 +286,10 @@ function drawChart(fig, rows) {
   if (!fig._ro) { fig._ro = new ResizeObserver(draw); fig._ro.observe(fig); }
 }
 
+if (PR) {
+  document.title = `PR #${PR.number} · MLscript compiler performance`;
+  $('title').textContent = `MLscript compiler performance · PR #${PR.number}`;
+}
 for (const b of document.querySelectorAll('.controls button'))
   b.addEventListener('click', () => { N = +b.dataset.n; try { localStorage.setItem('perf-n', N); } catch (e) {} render(); });
 if (data) render(); else $('meta').textContent = 'No results yet.';

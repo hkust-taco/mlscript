@@ -1,0 +1,91 @@
+name: Performance of PRs
+
+# After each run of the Performance workflow (perf.yml) on a PR, publishes the results as a
+# dashboard page at https://hkust-taco.github.io/mlscript-perf/pr/<PR>/<commit>/ and posts a new
+# comment on the PR that summarizes them and links that page (see perf/pr_page.py).
+#
+# This is a separate workflow, triggered by `workflow_run`, because a `pull_request` run of a fork
+# PR gets neither the secrets needed to push to mlscript-perf nor a token that can comment. A
+# `workflow_run` workflow always runs the version of this file and of perf/ on the default branch,
+# never the PR's, with this repository's credentials. The only thing it takes from the PR's run is
+# the results artifact, which perf/pr_page.py validates and handles as data.
+
+on:
+  workflow_run:
+    workflows: [ Performance ]
+    types: [ completed ]
+
+# Runs of the same PR append to the same pages, so they publish one at a time, in order.
+concurrency:
+  group: perf-pr-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # The perf job is skipped for fork PRs without the `perf` label, and then there are no results.
+      - name: Download the results
+        id: results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          if [ -z "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[] | select(.name == "perf-results") | .id')" ]; then
+            echo "The run has no results."
+            exit 0
+          fi
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name perf-results --dir "$RUNNER_TEMP/results"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+        if: steps.results.outputs.found
+        with:
+          repository: hkust-taco/mlscript-perf
+          ref: gh-pages
+          token: ${{ secrets.PERF_DASHBOARD_TOKEN }}
+          path: pages
+
+      - name: Write the pages
+        if: steps.results.outputs.found
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          python3 perf/pr_page.py --pages pages --results "$RUNNER_TEMP/results" --repo "$GITHUB_REPOSITORY" \
+            --head-owner "$HEAD_OWNER" --head-branch "$HEAD_BRANCH" --head-sha "$HEAD_SHA" \
+            --run-url "$RUN_URL" --out "$RUNNER_TEMP/report"
+          cat "$RUNNER_TEMP/report/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the pages
+        if: steps.results.outputs.found
+        working-directory: pages
+        run: |
+          git add pr
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Add the results of PR #$(cat "$RUNNER_TEMP/report/pr") at ${{ github.event.workflow_run.head_sha }}"
+          # perf.yml pushes the results of hkmc2 to the same branch, possibly at the same time.
+          for i in 1 2 3 4 5; do
+            if git push origin gh-pages; then exit 0; fi
+            sleep $((i * 5))
+            git pull --rebase origin gh-pages
+          done
+          exit 1
+
+      - name: Comment on the PR
+        if: steps.results.outputs.found
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment "$(cat "$RUNNER_TEMP/report/pr")" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/report/comment.md"

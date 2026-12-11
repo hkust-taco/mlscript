@@ -2,7 +2,8 @@ name: Performance
 
 # Measures the time and memory of the compiler and of the code it emits on a dedicated self-hosted
 # macOS runner (see perf/README.md), and publishes the results of `hkmc2` to
-# https://hkust-taco.github.io/mlscript-perf/dev/bench/.
+# https://hkust-taco.github.io/mlscript-perf/dev/bench/. The results of PRs are published and
+# commented on by perf-pr.yml, which runs after this workflow.
 
 on:
   push:
@@ -66,13 +67,12 @@ jobs:
           path: perf/results
 
   # Only the measurements need dedicated hardware. Keep the write credentials on a fresh runner.
-  report:
+  publish:
     needs: perf
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/hkmc2'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hkmc2'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: write
     steps:
       - uses: actions/checkout@v5
         with:
@@ -82,10 +82,7 @@ jobs:
           name: perf-results
           path: perf/results
 
-      # —— hkmc2: publish ——
-
       - name: Publish times
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hkmc2'
         uses: benchmark-action/github-action-benchmark@v1
         with:
           name: Time
@@ -95,8 +92,10 @@ jobs:
           github-token: ${{ secrets.PERF_DASHBOARD_TOKEN }}
           auto-push: true
           max-items-in-chart: 200
+      # With `gh-repository`, the action clones mlscript-perf into ./benchmark-data-repository and
+      # leaves it there; its next use fails to clone into the same path unless the clone is removed.
+      - run: rm -rf benchmark-data-repository
       - name: Publish memory
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hkmc2'
         uses: benchmark-action/github-action-benchmark@v1
         with:
           name: Memory
@@ -110,14 +109,12 @@ jobs:
       # The action writes only the data (data.js) and creates a stock page if there is none;
       # this step keeps the dashboard page on gh-pages in sync with perf/dashboard/index.html.
       - uses: actions/checkout@v5
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hkmc2'
         with:
           repository: hkust-taco/mlscript-perf
           ref: gh-pages
           token: ${{ secrets.PERF_DASHBOARD_TOKEN }}
           path: dashboard
       - name: Publish the dashboard page
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hkmc2'
         run: |
           mkdir -p dashboard/dev/bench
           cp perf/dashboard/index.html dashboard/dev/bench/index.html
@@ -126,18 +123,11 @@ jobs:
           if ! git diff --cached --quiet; then
             git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -m "Update the dashboard page from ${GITHUB_SHA::8}"
-            git push origin gh-pages
+            # perf-pr.yml pushes the pages of PRs to the same branch, possibly at the same time.
+            for i in 1 2 3 4 5; do
+              if git push origin gh-pages; then exit 0; fi
+              sleep $((i * 5))
+              git pull --rebase origin gh-pages
+            done
+            exit 1
           fi
-
-      # —— PRs: compare with the latest results of hkmc2 ——
-
-      - name: Compare with hkmc2
-        if: github.event_name == 'pull_request'
-        run: python3 perf/compare.py perf/results > perf/results/comparison.md && cat perf/results/comparison.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Comment on the PR
-        # The token of a PR from a fork cannot comment.
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: python3 perf/compare.py --post "$PR" perf/results/comparison.md
