@@ -9,24 +9,36 @@ import hkmc2.utils.*, shorthands.*
 import utils.*
 import utils.Scope
 
-/** Subtype checks visited during one constraint, including the fallback to enforce on failure. */
-type Cache = mutable.HashSet[(KCtx, (Type, Type))]
+/** Subtype checks visited during one constraint and the fallbacks that it has
+  * enforced. Later conjuncts in the same propagation can produce more bounds
+  * with an already discharged fallback. */
+final class Cache:
+  val visited = mutable.HashSet.empty[(KCtx, (Type, Type))]
+  private val forced = mutable.HashSet.empty[(ConstraintScope, Ls[SubOr])]
+  var reportedError = false
+
+  def discharged(scope: ConstraintScope, suffix: Ls[SubOr]): Bool = forced.contains(scope -> suffix)
+
+  def discharge(scope: ConstraintScope, suffix: Ls[SubOr]): Unit =
+    // A failing fallback has no residual proof. Keep its guard for error recovery.
+    if !reportedError && forced.add(scope -> suffix) then scope.discharge(suffix)
+
 type ExtrudeCache = mutable.HashMap[(InfVarSymbol, Bool), InfVar]
 
 case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])(using Scope):
   def err(using ctx: KCtx)(using TL, Raise) = 
     given CCtx = this
     ctx.err(parents, origin, exp)
-  def cached(sub: (Type, Type))(using ctx: KCtx): Bool = cache.contains(ctx -> sub)
+  def cached(sub: (Type, Type))(using ctx: KCtx): Bool = cache.visited.contains(ctx -> sub)
   def nest(sub: (Type, Type))(using ctx: KCtx): CCtx =
-    cache += ctx -> sub
+    cache.visited += ctx -> sub
     copy(parents = parents match
       case `sub` :: _ => parents
       case _ =>  sub :: parents
     )
 object CCtx:
   inline def init(origin: Term, exp: Opt[InfType])(using Scope) =
-    CCtx(mutable.HashSet.empty, Nil, origin, exp)
+    CCtx(new Cache, Nil, origin, exp)
 
 object ConstraintSolver:
   private def log(msg: => Any, noIndent: Bool = false)(using tl: TL) = tl.log(msg, noIndent)

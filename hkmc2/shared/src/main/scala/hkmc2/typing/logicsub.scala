@@ -39,9 +39,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     val s = InfVarSymbol(sym)
     val state = new InfVarState
     ctx.varSt += s -> state
-    state.upperBounds = ctx.outRegAcc -> N :: Nil
+    val env = InfVar(ctx.lvl, s, false)
+    state.upperBounds.prepend(SubOr(env, ctx.outRegAcc))
     state.lowerBounds = ctx.outRegAcc :: Nil
-    InfVar(ctx.lvl, s, false)
+    env
 
   private def mono(ty: InfType)(using InfCtx): Opt[Type] = ty match
     case x: Type => S(x)
@@ -137,7 +138,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     bds.foreach:
       case (tv, QuantVar(_, ub, lb)) =>
         val v = ctx.varSt.getOrElseUpdate(tv.sym, new InfVarState)
-        ub.foreach(ub => v.upperBounds = typeMonoType(ub) -> N :: v.upperBounds)
+        ub.foreach(ub => v.upperBounds.prepend(SubOr(tv, typeMonoType(ub))))
         lb.foreach(lb => v.lowerBounds = typeMonoType(lb) :: v.lowerBounds)
         val lbty = ctx.lbs(tv.sym).foldLeft[Type](Bot)(_ | _)
         val ubty = ctx.ubs(tv.sym).foldLeft[Type](Top)(_ & _)
@@ -199,6 +200,17 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         PolyFunType(args.map(subst(map)), subst(map)(ret), substMono(map)(eff))
       case x: Type => substMono(map)(x)
 
+  /** Gives fresh variables their own bounds and registers their guarded alternatives
+    * in the scope where the scheme is opened. */
+  private def copyBounds(tvs: Ls[InfVar], map: Map[InfVarSymbol, InfVar])(using ctx: InfCtx, cc: CCtx): Unit =
+    tvs.foreach: v =>
+      ctx.varSt.get(v.sym).foreach: st =>
+        val ns = new InfVarState
+        ctx.varSt += map(v.sym).sym -> ns
+        st.upperBounds.reverseIterator.foreach: c =>
+          ctx.constraintScope.store(substMono(map)(c), ns.upperBounds)
+        ns.lowerBounds = st.lowerBounds.map(substMono(map))
+
   private def instantiate(x: PolyType)(using ctx: InfCtx, cctx: CCtx) =
     val PolyType(tvs, outer, xbds, body) = x
     val env = freshEnv(TempSymbol(N, N, "env"))
@@ -207,13 +219,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       tl.log(s"instantiate ${v.showDbg} ~> ${nv.showDbg}")
       v.sym -> nv
     )).toMap
-    tvs.foreach: v =>
-      ctx.varSt.get(v.sym).foreach: st =>
-        val ns = new InfVarState
-        ctx.varSt += map(v.sym).sym -> ns
-        ns.upperBounds = st.upperBounds.map: d =>
-          substMono(map)(d._1) -> d._2.map(_.map(substMono(map)))
-        ns.lowerBounds = st.lowerBounds.map(substMono(map))
+    copyBounds(tvs, map)
     // TODO bound scheme
     xbds.foreach(k => ctx.constrain(substMono(map)(k)))
     subst(map)(body)
@@ -227,13 +233,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       tl.log(s"skolemize ${v.showDbg} ~> ${sk.showDbg}")
       v.sym -> sk
     ).toMap
-    tvs.foreach: v =>
-      ctx.varSt.get(v.sym).foreach: st =>
-        val ns = new InfVarState
-        ctx.varSt += map(v.sym).sym -> ns
-        ns.upperBounds = st.upperBounds.map: d =>
-          substMono(map)(d._1) -> d._2.map(_.map(substMono(map)))
-        ns.lowerBounds = st.lowerBounds.map(substMono(map))
+    copyBounds(tvs, map)
     // xbds.foreach(k => ctx.constrain(substMono(map)(k)))
     subst(map)(body)
 
@@ -248,7 +248,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           vars += v
           super.visitVariable(v)
     Collect.visitType(ty)
-    val bounds = ctx.xbds.toList
+    val bounds = ctx.constraintScope.extruded.reverseIterator.toList
     bounds.foreach(Collect.visitBound)
     TypeSimplifier.scheme(ty, vars.result(), outer, bounds)
 

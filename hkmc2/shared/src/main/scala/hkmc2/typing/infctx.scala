@@ -2,8 +2,7 @@ package hkmc2
 package typing
 package logicsub
 
-import scala.collection.mutable.{HashSet, HashMap, ListBuffer}
-import scala.annotation.tailrec
+import scala.collection.mutable.HashMap
 
 import hkmc2.utils.*, shorthands.*
 import utils.*
@@ -14,7 +13,6 @@ import Elaborator.Ctx
 import syntax.*
 import Tree.*
 import utils.Scope
-import scala.collection.mutable
 
 final case class SubOr(x: Type, y: Type, cs: Opt[Ls[SubOr]] = N):
   def lvl: Int = x.lvl max y.lvl max cs.fold(0)(_.map(_.lvl).max)
@@ -22,9 +20,52 @@ final case class SubOr(x: Type, y: Type, cs: Opt[Ls[SubOr]] = N):
     case N => SubOr(x, y, S(Ls(k)))
     case S(cs) => SubOr(x, y, S(cs.map(_.or(k))))
 
+/** Pending disjunctions at one generalization level. A fallback enforced at this
+  * level subsumes each local clause that has the same fallback. */
+final class ConstraintScope:
+  val extruded = new StoredBounds
+  private val pending = HashMap.empty[Ls[SubOr], Ls[StoredBounds#Entry]]
+
+  /** Installs a live bound and returns whether it needs propagation. */
+  def store(c: SubOr, bounds: StoredBounds)(using cc: CCtx): Bool =
+    if c.cs.exists(cc.cache.discharged(this, _)) then false
+    else
+      val entry = bounds.prepend(c)
+      c.cs.foreach(cs => pending.update(cs, entry :: pending.getOrElse(cs, Nil)))
+      true
+
+  def discharge(cs: Ls[SubOr]): Unit = pending.remove(cs).foreach(_.foreach(_.retire()))
+
+/** Bounds in newest-first order. Propagation may insert or retire bounds while
+  * walking them. Each iterator sees its original list and skips retired entries. */
+final class StoredBounds:
+  final class Entry(private[StoredBounds] var bound: Opt[SubOr]):
+    def retire(): Unit =
+      bound = N
+      retired += 1
+      // Charge each compaction to the retired entries. Removing a batch of
+      // guards during propagation must not rescan the list once per guard.
+      if retired >= size - retired then
+        entries = entries.filter(_.bound.isDefined)
+        size -= retired
+        retired = 0
+
+  private var entries: Ls[Entry] = Nil
+  private var size = 0
+  private var retired = 0
+
+  def iterator: Iterator[SubOr] = entries.iterator.flatMap(_.bound)
+  def reverseIterator: Iterator[SubOr] = entries.reverseIterator.flatMap(_.bound)
+
+  def prepend(c: SubOr): Entry =
+    val e = new Entry(S(c))
+    entries = e :: entries
+    size += 1
+    e
+
 class InfVarState:
   var lowerBounds: Ls[Type] = Nil
-  var upperBounds: Ls[Type -> Opt[Ls[SubOr]]] = Nil
+  val upperBounds = new StoredBounds
 
 trait KCtx(using val prim: PrimCtx):
   def subArg(x: TypeArg, y: TypeArg): Ls[SubOr] =
@@ -44,42 +85,46 @@ trait KCtx(using val prim: PrimCtx):
     (using CCtx, TL, Raise, Scope): Unit
 
 class InfCtx(
-  val lvl: Int,
   val parent: Option[InfCtx],
   val env: HashMap[Symbol, InfType],
   val outRegAcc: Type,
-  val xbds: ListBuffer[SubOr]
+  val levelScopes: Vector[ConstraintScope]
 )(using
     val varSt: HashMap[InfVarSymbol, InfVarState],
     prim: PrimCtx,
     val ctx: Ctx,
     val cfg: Config
 ) extends KCtx:
+  val lvl: Int = levelScopes.length
+  def constraintScope: ConstraintScope = levelScopes.last
   def +=(p: Symbol -> InfType) = env += p
   def get(sym: Symbol): Opt[InfType] = env.get(sym) `orElse` parent.dlof(_.get(sym))(None)
   private[logicsub] def arm: Opt[MatchCtx.Arm] = N
   private[logicsub] def unguarded: InfCtx = this
-  def nest: InfCtx = InfCtx(lvl, Some(this), HashMap.empty, outRegAcc, xbds)
-  def nestWithOuter(outer: InfVar): InfCtx = InfCtx(lvl + 1, Some(this), HashMap.empty, outRegAcc | outer, ListBuffer.empty)
-  def nextLevel: InfCtx = InfCtx(lvl + 1, Some(this), HashMap.empty, outRegAcc, ListBuffer.empty)
+  def nest: InfCtx = InfCtx(Some(this), HashMap.empty, outRegAcc, levelScopes)
+  def nestWithOuter(outer: InfVar): InfCtx = InfCtx(Some(this), HashMap.empty, outRegAcc | outer, levelScopes :+ new ConstraintScope)
+  def nextLevel: InfCtx = InfCtx(Some(this), HashMap.empty, outRegAcc, levelScopes :+ new ConstraintScope)
 
-  def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]] = N)(using CCtx, TL, Raise) =
+  def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]] = N)(using CCtx, TL, Raise): Unit =
     val k = SubOr(s, ub, cs)
-    if s.lvl < k.lvl then xbds += k
+    if s.lvl < k.lvl then constraintScope.store(k, constraintScope.extruded)
     else
       val v = varSt.getOrElseUpdate(s.sym, new InfVarState)
-      v.upperBounds = ub -> cs :: v.upperBounds
-      v.lowerBounds.foreach(lb => constrain(SubOr(lb, ub, cs)))
-  def addlb(lb: Type, s: InfVar)(using CCtx, TL, Raise) =
+      // A bound on a captured variable outlives this level. Only a discharge
+      // at its owning level can retire it. Extrusions belong to this level.
+      if levelScopes(s.lvl - 1).store(k, v.upperBounds) then
+        v.lowerBounds.foreach(lb => constrain(SubOr(lb, ub, cs)))
+  def addlb(lb: Type, s: InfVar)(using CCtx, TL, Raise): Unit =
    val k = SubOr(lb, s, N)
-   if s.lvl < k.lvl then xbds += k
+   if s.lvl < k.lvl then constraintScope.extruded.prepend(k)
    else
      val v = varSt.getOrElseUpdate(s.sym, new InfVarState)
      v.lowerBounds = lb :: v.lowerBounds
-     v.upperBounds.foreach(p => constrain(SubOr(lb, p._1, p._2)))
+     v.upperBounds.iterator.foreach(p => constrain(SubOr(lb, p.y, p.cs)))
   def err(parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])
      (using CCtx, TL, Raise, Scope) = 
    given InfCtx = this
+   summon[CCtx].cache.reportedError = true
    raise(ErrorReport(
        msg"Type error in ${origin.describe}${exp match
            case S(ty) => msg" with expected type ${ty.show}"
@@ -91,7 +136,7 @@ class InfCtx(
        )
      ))
   // TODO
-  def ubs(s: InfVarSymbol): Ls[Type] = varSt.getOrElseUpdate(s, new InfVarState).upperBounds.map(_._1)
+  def ubs(s: InfVarSymbol): Ls[Type] = varSt.getOrElseUpdate(s, new InfVarState).upperBounds.iterator.map(_.y).toList
   def lbs(s: InfVarSymbol): Ls[Type] = varSt.getOrElseUpdate(s, new InfVarState).lowerBounds
   // def withPrefix(x: Type, y: Type) = ???
 
@@ -117,7 +162,7 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
 object InfCtx:
   def init(using st: Elaborator.State, ctx: Elaborator.Ctx, tl: TL, cfg: Config): InfCtx =
     given PrimCtx = new PrimCtx
-    InfCtx(1, N, HashMap.empty, Bot, ListBuffer.empty)(using HashMap.empty)
+    InfCtx(N, HashMap.empty, Bot, Vector.single(new ConstraintScope))(using HashMap.empty)
   def mkTag(s: ClsTag): ClassLikeType = ClassLikeType(s, Nil, Nil, Nil, N)
   def litTy(lit: Literal)(using ctx: InfCtx): ClassLikeType = mkTag(ctx.prim.litTag(lit))
   def funTy(args: Ls[Type], ret: Type, eff: Type)(using ctx: InfCtx): ClassLikeType =
@@ -147,12 +192,16 @@ final case class SuffixCtx(suffix: Ls[SubOr], cont: KCtx)(using PrimCtx) extends
   def err(parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])
       (using CCtx, TL, Raise, Scope) =
     suffix.foreach(cont.constrain)
+    // Under another suffix, these obligations have only been enforced conditionally.
+    cont match
+      case ctx: InfCtx if ctx.arm.isEmpty => summon[CCtx].cache.discharge(ctx.constraintScope, suffix)
+      case _ => ()
 
 /** A lexical scope in a conditional arm. Constraints use the joint condition
   * of the arm and keep the level and extruded bounds of their lexical scope. */
 private[logicsub] class ThenCtx(
   override val unguarded: InfCtx, enclosing: InfCtx, active: MatchCtx.Arm
-) extends InfCtx(unguarded.lvl, S(enclosing), HashMap.empty, unguarded.outRegAcc, unguarded.xbds)
+) extends InfCtx(S(enclosing), HashMap.empty, unguarded.outRegAcc, unguarded.levelScopes)
     (using unguarded.varSt, unguarded.prim, unguarded.ctx, unguarded.cfg):
   override def arm = S(active)
   override def nest: ThenCtx = ThenCtx(unguarded, this, active)

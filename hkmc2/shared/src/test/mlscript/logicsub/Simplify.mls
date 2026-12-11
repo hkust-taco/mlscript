@@ -223,3 +223,113 @@ fun inferred(x: Int) = signed(x)
 //│ Type: ()
 //│ Raw type: ()
 //│ Simplified type: ()
+
+// An integer call forces the positive arm. Later calls can still reach the other arm.
+:ns
+fun specialize() =
+  let choose = x => if x is Int then 1 else "miss"
+  let first = choose(0)
+  choose
+//│ Signature of specialize: ['x, 'res] -> () -> ('x) -> 'res
+//│ Where:
+//│   0 <: 'x
+//│   'x <: Int ∨ "miss" <: 'res
+//│   1 <: 'res
+//│ Raw signature of specialize: [outer, 'x, 'res, 'eff] -> () ->{'eff} ('x) ->{'eff} 'res
+//│ Where:
+//│   0 <: 'x
+//│   'x <: Int ∨ "miss" <: 'res
+//│   1 <: 'res
+//│ Simplified signature of specialize: ['x, 'res] -> () -> ('x) -> 'res
+//│ Where:
+//│   0 <: 'x
+//│   'x <: Int ∨ "miss" <: 'res
+//│   1 <: 'res
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
+
+specialize()("s")
+//│ Type: 1 | "miss"
+
+// Forcing one input of a two-input guard leaves the other input's test in force.
+y => pick(0, y)
+//│ Type: ('y) -> 'res
+//│ Where:
+//│   'y >:< Str => 0 <: 'res
+//│   'y <: Str ∨ 2 <: 'res
+
+[pick(0, "s"), pick(false, "s")]
+//│ Type: Object & {0: 0, 1: 2}
+
+// Register the guard after the integer lower bound already exists.
+:ns
+let identity = x => x
+let seeded = identity(0)
+let result = if seeded is Int then 1 else "miss"
+[seeded, result]
+//│ Type: Object & {0: 0, 1: 'res}
+//│ Where:
+//│   1 <: 'res
+//│ Raw type: Object & {0: 'x, 1: 'res}
+//│ Where:
+//│   0 <: 'x
+//│   'x <: Int ∨ "miss" <: 'res
+//│   1 <: 'res
+//│ Simplified type: Object & {0: 0, 1: 'res}
+//│ Where:
+//│   1 <: 'res
+
+// A call inside a conditional arm cannot force the captured function's guard outside it.
+fun underGuard(y) =
+  let choose = x => if x is Int then 1 else "miss"
+  let value = if y is Str then choose(0) else 0
+  choose
+//│ Signature of underGuard: ['y, 'res, 'x] -> ('y) -> ('x) -> 'res
+//│ Where:
+//│   'y >:< Str => 0 <: 'x
+//│   'x <: Int ∨ "miss" <: 'res
+//│   'x >:< Int => 1 <: 'res
+
+[underGuard(false)("s"), underGuard("s")("s")]
+//│ Type: Object & {0: "miss", 1: 1 | "miss"}
+
+// A failed fallback must report the error again at the next call.
+:e
+let onlyStrings = x => if x is Str then x
+let first = onlyStrings(0)
+onlyStrings(1)
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 'x
+//│ ║  l.+2: 	let first = onlyStrings(0)
+//│ ║        	                        ^
+//│ ╟── because: cannot constrain  0  <:  'x
+//│ ╟── because: cannot constrain  0  <:  Str
+//│ ╙── because: cannot constrain  ⊤  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 'x
+//│ ║  l.+3: 	onlyStrings(1)
+//│ ║        	            ^
+//│ ╟── because: cannot constrain  1  <:  'x
+//│ ╟── because: cannot constrain  1  <:  Str
+//│ ╙── because: cannot constrain  ⊤  <:  ⊥
+//│ Type: ⊥
+
+// The nested definition enforces the tuple bound at its own level.
+// The enclosing function needs its guard when the nested function is never called.
+let hold = input => input
+fun enclosing(y) =
+  let choose = x => if x is Int then hold([y]) else false
+  fun dormant() = choose(1)
+  choose
+//│ Signature of dormant: () ->{'eff} 'res
+//│ Where:
+//│   'input <: 'res
+//│   Object & {0: 'y} <: 'input
+//│ Signature of enclosing: ['y, 'x, 'res] -> ('y) -> ('x) -> 'res
+//│ Where:
+//│   1 <: 'x
+//│   'x <: Int ∨ false <: 'res
+//│   'input <: 'res
+//│   'x >:< Int => Object & {0: 'y} <: 'input
+
+enclosing("s")(1)
+//│ Type: Object & {0: "s"}

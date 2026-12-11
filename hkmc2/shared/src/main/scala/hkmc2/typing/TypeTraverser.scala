@@ -61,7 +61,7 @@ class BoundTraverser(using ctx: InfCtx) extends TypeTraverser:
   protected def visitVariable(v: InfVar): Unit =
     ctx.varSt.get(v.sym).foreach: st =>
       st.lowerBounds.foreach(lb => visitBound(SubOr(lb, v)))
-      st.upperBounds.foreach((ub, cs) => visitBound(SubOr(v, ub, cs)))
+      st.upperBounds.iterator.foreach(visitBound)
 
   final override def apply(pol: Bool)(t: Type): Unit = t.toBasic match
     case v: InfVar =>

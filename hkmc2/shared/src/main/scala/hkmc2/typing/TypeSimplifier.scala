@@ -328,7 +328,7 @@ private[logicsub] object TypeSimplifier:
     val bounds = tvs.flatMap: v =>
       ctx.varSt.get(v.sym).toList.flatMap: st =>
         st.lowerBounds.map(t => Bound(SubOr(t, v), Some(v))) :::
-          st.upperBounds.map((t, cs) => Bound(SubOr(v, t, cs), Some(v)))
+          st.upperBounds.iterator.map(Bound(_, Some(v))).toList
     val raw = Result(body, bounds ::: extruded.map(Bound(_, None)))
     val view = simplify(raw, tvs.toSet)
     val used = live(view)
@@ -343,7 +343,8 @@ private[logicsub] object TypeSimplifier:
       b.owner.flatMap(fresh.get) match
         case Some(v) if c.x === v =>
           val st = ctx.varSt.getOrElseUpdate(v.sym, new InfVarState)
-          st.upperBounds = (c.y -> c.cs) :: st.upperBounds
+          // The scheme is frozen. Each instantiation registers its own guarded bounds.
+          st.upperBounds.prepend(c)
         case Some(v) if c.y === v && c.cs.isEmpty =>
           val st = ctx.varSt.getOrElseUpdate(v.sym, new InfVarState)
           st.lowerBounds = c.x :: st.lowerBounds
