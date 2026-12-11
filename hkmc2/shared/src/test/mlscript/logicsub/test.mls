@@ -37,7 +37,7 @@ idt(nsb)
 //│ ║        	^^^^^^^^
 //│ ╟── because: cannot constrain  ((Str) -> Str) & ((Int) -> Int)  <:  (Int | Str | Bool) ->{'eff} 'app
 //│ ╟── because: cannot constrain  Array & {0: Int | Str | Bool}  <:  Array & {0: Str} | Array & {0: Int}
-//│ ╙── because: cannot constrain  Int & ¬Int & ¬Str | Str & ¬Int & ¬Str | Bool & ¬Int & ¬Str  <:  ⊥
+//│ ╙── because: cannot constrain  Int & ¬Int | Str & ¬Str | Bool  <:  ⊥
 //│ Type: Int | Str
 
 idt(1)
@@ -100,6 +100,3 @@ fun t2(x, y) = if
 
 y => t2(false,y) as false
 //│ Type: (⊤) -> false
-//│ Where:
-//│   false <: 'res
-//│   'res | false <: false

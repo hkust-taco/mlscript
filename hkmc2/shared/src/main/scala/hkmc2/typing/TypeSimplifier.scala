@@ -23,20 +23,17 @@ private[logicsub] object TypeSimplifier:
 
   // These are sufficient local proofs. In particular, a variable can denote
   // bottom, so distinct heads in two tests on a variable do not prove failure.
-  private def distinctTags(a: ClassLikeType, b: ClassLikeType): Bool =
-    a.sym != b.sym && !a.sym.isLiteralOf(b.sym) && !b.sym.isLiteralOf(a.sym)
-
   private def subtype(x: Type, y: Type): Bool = x === y || x === Bot || y === Top || ((x, y) match
     case (a: ClassLikeType, b: ClassLikeType) if plainTag(b) =>
       a.sym === b.sym || a.sym.isLiteralOf(b.sym)
-    case (a: ClassLikeType, Neg(b: ClassLikeType)) => distinctTags(a, b)
+    case (a: ClassLikeType, Neg(b: ClassLikeType)) => a.sym.isDisjointFrom(b.sym)
     case (Union(a, b), Union(c, d)) if a === d && b === c => true
     case (Inter(l, r), _) => l === y || r === y
     case (_, Union(l, r)) => x === l || x === r
     case _ => false)
 
   private def disjoint(x: Type, y: Type): Bool = (x, y) match
-    case (a: ClassLikeType, b: ClassLikeType) => distinctTags(a, b)
+    case (a: ClassLikeType, b: ClassLikeType) => a.sym.isDisjointFrom(b.sym)
     case (Neg(a), b) => subtype(b, a)
     case (a, Neg(b)) => subtype(a, b)
     case _ => false
@@ -146,6 +143,78 @@ private[logicsub] object TypeSimplifier:
     f(Scan)
     vs.result()
 
+  /** Prunes independently satisfied members of a subtype comparison. Residual
+    * members share the original fallback. Only unconditional facts whose two
+    * endpoints survive pruning can justify a rewrite of another bound. */
+  private class MemberCoverage(facts: Ls[(Type, Type)]):
+    private val stable = facts.filterNot((x, y) => x.isInstanceOf[Union] || y.isInstanceOf[Inter])
+    private val upper = stable.groupMap(_._1)(_._2)
+    private val lower = stable.groupMap(_._2)(_._1)
+
+    private def members(t: Type, union: Bool): Ls[Type] =
+      val seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
+      val parts = List.newBuilder[Type]
+      def collect(t: Type): Unit = if seen.add(t) then t match
+        case Union(l, r) if union =>
+          collect(l)
+          collect(r)
+        case Inter(l, r) if !union =>
+          collect(l)
+          collect(r)
+        case atom => parts += atom
+      collect(t)
+      parts.result()
+
+    private case class Witnesses(terms: Set[Type], tags: Set[ClsTag])
+    private val supers = new java.util.IdentityHashMap[Type, Witnesses]
+    private val subs = new java.util.IdentityHashMap[Type, Witnesses]
+
+    // A lower intersection is below each conjunct. An upper union admits
+    // each disjunct. Index witnesses so two wide unions can match members
+    // without comparing every disjunct of one with every disjunct of the other.
+    private def witnesses(t: Type, upwards: Bool): Witnesses =
+      val cache = if upwards then supers else subs
+      cache.computeIfAbsent(t, root =>
+        val parts = members(root, union = !upwards)
+        val terms = Set.newBuilder[Type]
+        val tags = Set.newBuilder[ClsTag]
+        parts.foreach: part =>
+          terms += part
+          part match
+            case a: ClassLikeType if upwards =>
+              tags += a.sym
+              terms += InfCtx.mkTag(a.sym)
+              a.sym match
+                case lit: LiteralTag => lit.base.foreach(cls => terms += InfCtx.mkTag(cls))
+                case _ => ()
+            case Neg(a: ClassLikeType) if !upwards => tags += a.sym
+            case _ => ()
+        Witnesses(terms.result(), tags.result()))
+
+    private def proves(x: Type, y: Type): Bool =
+      if subtype(x, y) then true
+      else if x.isInstanceOf[Inter] || y.isInstanceOf[Union] then
+        val xs = witnesses(x, true)
+        val ys = witnesses(y, false)
+        val common = if xs.terms.size <= ys.terms.size then xs.terms.exists(ys.terms)
+          else ys.terms.exists(xs.terms)
+        common || xs.tags.exists(a => ys.tags.exists(a.isDisjointFrom))
+      else false
+
+    def prune(lhs: Type, rhs: Type): (Type, Type) =
+      case class Member(tpe: Type, bounds: Ls[Type])
+      def established(l: Member, r: Member): Bool =
+        proves(l.tpe, r.tpe) || l.bounds.exists(proves(_, r.tpe)) || r.bounds.exists(proves(l.tpe, _))
+      // Look up each member's facts once. In particular, a wide upper union
+      // should not be rehashed for every disjunct of a wide lower union.
+      val ls = members(lhs, true).map(t => Member(t, upper.getOrElse(t, Nil)))
+      val rs = members(rhs, false).map(t => Member(t, lower.getOrElse(t, Nil)))
+      val keepL = if lhs.isInstanceOf[Union] then ls.filterNot(l => rs.forall(established(l, _))) else ls
+      val keepR = if rhs.isInstanceOf[Inter] then rs.filterNot(r => keepL.forall(established(_, r))) else rs
+      val x = if keepL eq ls then lhs else keepL.iterator.map(_.tpe).reduceOption[Type](Union.apply).getOrElse(Bot)
+      val y = if keepR eq rs then rhs else keepR.iterator.map(_.tpe).reduceOption[Type](Inter.apply).getOrElse(Top)
+      x -> y
+
   /** Simplifies A ∨ (B₁ ∧ … ∧ Bₙ). In the fallback we know A failed.
     * Only unconditional bounds from the enclosing conjunction supply facts
     * about other branches. No distribution or search is needed. */
@@ -153,9 +222,12 @@ private[logicsub] object TypeSimplifier:
     val facts = bounds.iterator.collect { case Bound(SubOr(x, y, None), _) => x -> y }.toList
     val upper = facts.groupMap(_._1)(_._2)
     val lower = facts.groupMap(_._2)(_._1)
+    lazy val coverage = new MemberCoverage(facts)
     type Failed = Map[Type, Ls[Type]]
     def go(c: SubOr, failed: Failed, nested: Bool): Ls[SubOr] =
-      val SubOr(x, y, suffix) = c
+      val SubOr(lhs, rhs, suffix) = c
+      val (x, y) = if lhs.isInstanceOf[Union] || rhs.isInstanceOf[Inter] then coverage.prune(lhs, rhs)
+        else lhs -> rhs
       // A top-level fact cannot justify removing itself.
       val implied = (nested || suffix.isDefined) && (
         upper.get(x).exists(_.exists(subtype(_, y))) || lower.get(y).exists(_.exists(subtype(x, _))))
@@ -167,7 +239,7 @@ private[logicsub] object TypeSimplifier:
           case (a: ClassLikeType, b: ClassLikeType) => plainTag(a) && disjoint(a, b)
           case _ => false)
         suffix match
-          case None => (if refuted then impossible else c) :: Nil
+          case None => (if refuted then impossible else SubOr(x, y)) :: Nil
           case Some(cs) =>
             val next = failed.updated(x, y :: failed.getOrElse(x, Nil))
             val tail = cs match

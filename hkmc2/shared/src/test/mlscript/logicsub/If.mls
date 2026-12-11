@@ -169,8 +169,8 @@ foo(1, "")
 //│ ╟── because: cannot constrain  1  <:  'y1
 //│ ╟── because: cannot constrain  1  <:  ¬Int
 //│ ╟── because: cannot constrain  Int & 'y1  <:  Bool
-//│ ╟── because: cannot constrain  'y1  <:  ¬Int | Bool
-//│ ╙── because: cannot constrain  1  <:  ¬Int | Bool
+//│ ╟── because: cannot constrain  'y1  <:  ¬Int
+//│ ╙── because: cannot constrain  1  <:  ¬Int
 //│ Type: Bool
 
 fun increv(x) = if x is

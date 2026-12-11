@@ -28,6 +28,15 @@ object NF:
       else if other.v.isEmpty then this
       else Union((v.iterator ++ other.v).distinct.toList)
 
+    /** Keeps the exclusions that can overlap the merged positive tag. */
+    def restrictTo(positive: Inter, previous: Inter): Union = positive.v match
+      // All positive overloads share a tag. Exclusions already filtered against
+      // that tag need another pass only if a merge narrows it (e.g. Bool to true).
+      case p :: _ if v.nonEmpty && !previous.v.headOption.exists(_.sym === p.sym) =>
+        val kept = v.filterNot(_.sym.isDisjointFrom(p.sym))
+        if kept eq v then this else Union(kept)
+      case _ => this
+
   object Inter:
     val empty = Inter(Nil)
   object Union:
@@ -51,7 +60,7 @@ final case class Conj(
     val ys = (y1 ++ y2).distinct
     if xs.intersect(ys).nonEmpty then N
     else i1.merge(i2).flatMap: i =>
-      val u = u1.merge(u2)
+      val u = u1.restrictTo(i, i1).merge(u2.restrictTo(i, i2))
       (v1.orElse(v2), w1.orElse(w2)) match
         case (S(v), S(w)) if v.sym === w.sym => N
         case (v,w) => S(Conj(i, u, v, w, xs, ys))

@@ -327,3 +327,57 @@ fun enclosing(y) =
 
 enclosing("s")(1)
 //│ Type: Object & {0: "s"}
+
+// Covered alternatives can be literals of a class anywhere in the upper union.
+fun mixed: 1 | 2 | Bool
+fun guardedUnion(flag) =
+  let v = if flag is true then mixed as (Int | Str | ()) else ()
+  ()
+//│ Signature of guardedUnion: ['flag] -> ('flag) -> ()
+//│ Where:
+//│   'flag >:< true => Bool <: Int | Str | ()
+
+guardedUnion(false)
+
+:e
+guardedUnion(true)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	guardedUnion(true)
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ('flag) -> ()  <:  (true) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: true}  <:  Array & {0: 'flag}
+//│ ╟── because: cannot constrain  true  <:  'flag
+//│ ╟── because: cannot constrain  true  <:  ¬true
+//│ ╙── because: cannot constrain  Bool  <:  Int | Str | ()
+
+// Both ascriptions constrain the conditional result. The first covers the whole source.
+fun nothing: Nothing
+fun guardedMeet(flag, source: Int | Str) =
+  let v = if flag is true then source else nothing
+  let a = v as (Int | Str)
+  let b = v as (Int | Bool)
+  ()
+//│ Signature of guardedMeet: ['flag] -> ('flag, Int | Str) -> ()
+//│ Where:
+//│   'flag >:< true => Str <: Int | Bool
+
+guardedMeet(false, "s")
+
+:e
+guardedMeet(true, "s")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	guardedMeet(true, "s")
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ('flag, Int | Str) -> ()  <:  (true, "s") ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: true, 1: "s"}  <:  Array & {0: 'flag, 1: Int | Str}
+//│ ╟── because: cannot constrain  true  <:  'flag
+//│ ╟── because: cannot constrain  true  <:  ¬true
+//│ ╙── because: cannot constrain  Str  <:  Int | Bool
+
+// Distinct singleton tags are disjoint. Excluding 1 from Int changes the type.
+:ns
+fun exclusions: (false & ~true, ~true & false, Int & ~1) -> ()
+exclusions
+//│ Type: (false, false, Int & ¬1) -> ()
+//│ Raw type: (false, false, Int & ¬1) -> ()
+//│ Simplified type: (false, false, Int & ¬1) -> ()

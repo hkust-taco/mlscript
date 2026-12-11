@@ -227,6 +227,11 @@ object Bot extends BasicType
 object Top extends BasicType
 case class Union(lhs: Type, rhs: Type) extends BasicType
 case class Inter(lhs: Type, rhs: Type) extends BasicType
+object Inter:
+  def apply(lhs: Type, rhs: Type): Type = (lhs, rhs) match
+    case (a: ClassLikeType, Neg(b: ClassLikeType)) if a.sym.isDisjointFrom(b.sym) => a
+    case (Neg(a: ClassLikeType), b: ClassLikeType) if a.sym.isDisjointFrom(b.sym) => b
+    case _ => new Inter(lhs, rhs)
 case class Neg(t: Type) extends BasicType
 case class ClassLikeType(
   sym: ClsTag, args: Ls[TypeArg],
@@ -260,6 +265,8 @@ extension (tag: ClsTag)
   def isLiteralOf(cls: ClsTag): Bool = tag match
     case lit: LiteralTag => lit.base.contains(cls)
     case _: TypeSymbol => false
+  def isDisjointFrom(that: ClsTag): Bool =
+    tag != that && !tag.isLiteralOf(that) && !that.isLiteralOf(tag)
 
 object Discriminator extends TypeMap:
   override def apply(pol: Bool)(t: Type) = t.simp match

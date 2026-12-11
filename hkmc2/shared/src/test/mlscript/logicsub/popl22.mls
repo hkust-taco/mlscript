@@ -677,28 +677,13 @@ fun detailed_ex(a: (Int -> (Int | Bool)) | Prod[Int, Int | Bool], n: Int) = if
 //│ ╙── because: cannot constrain  Bool  <:  Int
 //│ Signature of detailed_ex: (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Bool | Int
 
-:fixme
 detailed_ex as ((Int -> (Int | Bool)) | Prod[Int, Int | Bool], Int) -> (Int | Bool)
-//│ ╔══[COMPILATION ERROR] Type error in reference with expected type (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Int | Bool
-//│ ║  l.+1: 	detailed_ex as ((Int -> (Int | Bool)) | Prod[Int, Int | Bool], Int) -> (Int | Bool)
-//│ ║        	^^^^^^^^^^^
-//│ ╟── because: cannot constrain  (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Bool | Int  <:  (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Int | Bool
-//│ ╟── because: cannot constrain  Array & {0: ((Int) -> Int | Bool) | Prod[Int, Int | Bool], 1: Int}  <:  Array & {0: ((Int) -> Int | Bool) | Prod[Int, Int | Bool], 1: Int}
-//│ ╟── because: cannot constrain  ((Int) -> Int | Bool) | Prod[Int, Int | Bool]  <:  ((Int) -> Int | Bool) | Prod[Int, Int | Bool]
-//│ ╙── because: cannot constrain  ((Int) -> Int | Bool) | Prod[Int, Int | Bool]  <:  Function | Prod
 //│ Type: (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Int | Bool
 
 // TODO a.Prod#snd is not refined
 
 :fixme
 detailed_ex as ((Int -> (Int | Bool)) | Prod[Int, Int | Bool], Int) -> Bool
-//│ ╔══[COMPILATION ERROR] Type error in reference with expected type (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Bool
-//│ ║  l.+1: 	detailed_ex as ((Int -> (Int | Bool)) | Prod[Int, Int | Bool], Int) -> Bool
-//│ ║        	^^^^^^^^^^^
-//│ ╟── because: cannot constrain  (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Bool | Int  <:  (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Bool
-//│ ╟── because: cannot constrain  Array & {0: ((Int) -> Int | Bool) | Prod[Int, Int | Bool], 1: Int}  <:  Array & {0: ((Int) -> Int | Bool) | Prod[Int, Int | Bool], 1: Int}
-//│ ╟── because: cannot constrain  ((Int) -> Int | Bool) | Prod[Int, Int | Bool]  <:  ((Int) -> Int | Bool) | Prod[Int, Int | Bool]
-//│ ╙── because: cannot constrain  ((Int) -> Int | Bool) | Prod[Int, Int | Bool]  <:  Function | Prod
 //│ ╔══[COMPILATION ERROR] Type error in reference with expected type (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Bool
 //│ ║  l.+1: 	detailed_ex as ((Int -> (Int | Bool)) | Prod[Int, Int | Bool], Int) -> Bool
 //│ ║        	^^^^^^^^^^^

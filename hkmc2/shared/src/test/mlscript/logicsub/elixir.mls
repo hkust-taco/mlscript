@@ -112,7 +112,7 @@ fun from(x) = x.Ls#prim(() => new Nil(), (x, y) => new Cons(x, from(y)))
 //│   Nil <: 'B
 //│   Cons['A1, 'B] <: 'B
 //│   Nil <: 'R
-//│   'R | Nil | Cons['A1, 'B] <: 'B
+//│   'R <: 'B
 
 fun _in(x) = if x is
   Nil then nil()
