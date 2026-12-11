@@ -222,6 +222,24 @@ lazy val coreJVM = core.jvm
 lazy val coreJS = core.js
 
 
+/** Performance measurements of the compiler, run by `perf/bench.py` (see `perf/README.md`).
+  * The JVM build measures the JVM compiler; the JS build measures the Scala.js compiler under Node.js. */
+lazy val hkmc2Perf = crossProject(JSPlatform, JVMPlatform).in(file("hkmc2Perf"))
+  .settings(
+    scalaVersion := scala3Version,
+    publish / skip := true,
+  )
+  .jsSettings(
+    scalaJSLinkerConfig ~= {
+      _.withModuleKind(ModuleKind.ESModule)
+        .withOutputPatterns(OutputPatterns.fromJSFile("Perf.mjs"))
+    },
+  )
+  .dependsOn(hkmc2)
+
+lazy val hkmc2PerfJVM = hkmc2Perf.jvm
+lazy val hkmc2PerfJS = hkmc2Perf.js
+
 lazy val hkmc2Benchmarks = project.in(file("hkmc2Benchmarks"))
   .settings(
     name := "benchmark",
