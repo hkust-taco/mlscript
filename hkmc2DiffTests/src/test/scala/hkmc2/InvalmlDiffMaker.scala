@@ -17,23 +17,22 @@ abstract class InvalMLDiffMaker extends JSBackendDiffMaker:
       noSanityCheck.isGlobal = true
       noSanityCheck.set
       if file =/= invalPredefFile then
+        // InvalML supplies its own predefinitions, including the typed operators.
+        initCmd.unset
         curCtx = prelude
-        given Config = mkConfig
+        given Config = configModify(mkConfig)
         importFile(invalPredefFile, verbose = false, includeDirectives = false)
         // The JS backend recognizes InvalML's typed operator declarations in the builtin scope.
         // Extend this worksheet's prelude without recreating or changing the shared host symbols.
         curCtx = prelude.copy(env = prelude.env ++ curCtx.env)
   
   
-  override def init(): Unit =
-    super.init()
+  override def mkConfig: Config = super.mkConfig.copy(invalML = invalmlOpt.isSet)
 
-  lazy val invalCtx =
-    given Elaborator.Ctx = curCtx
-    given Config = mkConfig
-    invalml.InvalCtx.init(_ => die)
-  
-  var invalmlTyper: Opt[InvalTyper] = None
+  private lazy val typingState = InvalState()
+  private lazy val invalCtx =
+    given Config = configModify(mkConfig)
+    InvalCtx.init(curCtx)
   
   
   override def processTerm(trm: semantics.Term.Blk, inImport: Bool)(using Config, Raise): Unit =
@@ -43,10 +42,8 @@ abstract class InvalMLDiffMaker extends JSBackendDiffMaker:
       given Elaborator.Ctx = curCtx
       // Typing may lower patterns even when executable code generation is disabled.
       given codegen.Erasure = codegen.Erasure(trm, summon[Raise])
-      if invalmlTyper.isEmpty then
-        invalmlTyper = S(InvalTyper())
       given hkmc2.invalml.InvalCtx = invalCtx.copy(raise = summon)
-      val typer = invalmlTyper.get
+      val typer = InvalTyper(typingState)
       val ty = typer.typePurely(trm)
       val printer = PrettyPrinter((msg: String) => output(msg))
       if debug.isSet then printer.print(ty)

@@ -1,3 +1,4 @@
+:.
 :invalml
 
 
@@ -30,6 +31,9 @@ fun id(y) = y
 :e
 fun bar: Str -> Str
 fun bar(x) = let t = x + 1 in "aaa"
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+2: 	fun bar(x) = let t = x + 1 in "aaa"
+//│ ╙──      	                     ^
 //│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
 //│ ║  l.+2: 	fun bar(x) = let t = x + 1 in "aaa"
 //│ ║        	                     ^
@@ -55,7 +59,7 @@ add(1, 2) as Int
 
 :e
 add(0, 0) as Str
-//│ ╔══[COMPILATION ERROR] Type error in application of type ‹not implemented› with expected type Str
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str
 //│ ║  l.+1: 	add(0, 0) as Str
 //│ ║        	^^^^^^^^^
 //│ ╙── because: cannot constrain  Int  <:  Str
@@ -90,7 +94,7 @@ high(x => x + 1)
 //│ ║  l.+1: 	high(x => x + 1)
 //│ ║        	          ^
 //│ ╙── because: cannot constrain  A  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in application of type Int with expected type A
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type A
 //│ ║  l.+1: 	high(x => x + 1)
 //│ ║        	          ^^^^^
 //│ ╙── because: cannot constrain  Int  <:  A
@@ -104,17 +108,17 @@ high(x => x + 1)
 //│ Type: ['A] -> ('A) ->{⊥} 'A
 
 
-fun baz: Int -> (([A] -> A -> A), Int) -> Int
+fun baz: Int -> ((([A] -> A -> A), Int) -> Int)
 fun baz(z) =
   ((f, x) => f(x))
 
-fun baz: Int -> (([A] -> A -> A), Int) -> Int
+fun baz: Int -> ((([A] -> A -> A), Int) -> Int)
 fun baz(z) =
   ((f, x) => f(x)) as (([A] -> A -> A), Int) -> Int
 
 :e
 baz as Int -> (([A] -> A -> A), Int) -> Int
-//│ ╔══[COMPILATION ERROR] Cannot type non-function term Ref(member:baz) as (Int) ->{⊥} ([outer, 'A] -> ('A) ->{⊥} 'A, Int) ->{⊥} Int
+//│ ╔══[COMPILATION ERROR] Cannot type non-function term member reference as (Int) ->{⊥} ([outer, 'A] -> ('A) ->{⊥} 'A, Int) ->{⊥} Int
 //│ ║  l.+1: 	baz as Int -> (([A] -> A -> A), Int) -> Int
 //│ ╙──      	^^^
 //│ Type: ⊥
@@ -125,7 +129,7 @@ baz(42)
 
 :e
 baz(42) as (([A] -> A -> A), Int) -> Int
-//│ ╔══[COMPILATION ERROR] Cannot type non-function term App(Ref(member:baz),Tup(List(Fld(‹›,Lit(IntLit(42)),None)))) as ([outer, 'A] -> ('A) ->{⊥} 'A, Int) ->{⊥} Int
+//│ ╔══[COMPILATION ERROR] Cannot type non-function term application as ([outer, 'A] -> ('A) ->{⊥} 'A, Int) ->{⊥} Int
 //│ ║  l.+1: 	baz(42) as (([A] -> A -> A), Int) -> Int
 //│ ╙──      	^^^^^^^
 //│ Type: ⊥
@@ -146,10 +150,14 @@ id as [A] -> A -> A
 
 :e
 42 as Int | Num
+//│ ╔══[COMPILATION ERROR] Resolution error in alternation
+//│ ║  l.+1: 	42 as Int | Num
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╙── A type cannot be used as a runtime value.
 //│ ╔══[COMPILATION ERROR] Unexpected term form in expression position (alternation)
 //│ ║  l.+1: 	42 as Int | Num
 //│ ╙──      	^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Term shape not yet supported by InvalML: CompType(Asc(Lit(IntLit(42)),Ref(member:Int)),Ref(member:Num),true)
+//│ ╔══[COMPILATION ERROR] Term shape not yet supported by InvalML: alternation
 //│ ║  l.+1: 	42 as Int | Num
 //│ ╙──      	^^^^^^^^^^^^^^^
 //│ Type: ⊥

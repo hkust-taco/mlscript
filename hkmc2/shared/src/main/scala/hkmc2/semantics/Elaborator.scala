@@ -664,6 +664,8 @@ object Elaborator:
       assertFail: TermSymbol,
       checkVariadicArgs: TermSymbol,
       continue: ModuleOrObjectSymbol,
+      region: ClassSymbol,
+      ref: ClassSymbol,
       nonLocalReturn: ClassSymbol,
       toJsAsync: TermSymbol,
       tupleGet: TermSymbol,
@@ -728,6 +730,8 @@ object Elaborator:
         assertFail = term("assertFail"),
         checkVariadicArgs = term("checkVariadicArgs"),
         continue = modOrObj("Continue"),
+        region = cls("Region"),
+        ref = cls("Ref"),
         nonLocalReturn = cls("NonLocalReturn"),
         toJsAsync = term("toJsAsync"),
         tupleGet = moduleMember(tuple, "get"),
@@ -848,6 +852,8 @@ object Elaborator:
     def assertFailSymbol: TermSymbol = runtimeSymbols.assertFail
     def checkVariadicArgsSymbol: TermSymbol = runtimeSymbols.checkVariadicArgs
     def continueSymbol: ModuleOrObjectSymbol = runtimeSymbols.continue
+    def regionSymbol: ClassSymbol = runtimeSymbols.region
+    def refSymbol: ClassSymbol = runtimeSymbols.ref
     def nonLocalReturnSymbol: ClassSymbol = runtimeSymbols.nonLocalReturn
     def toJsAsyncSymbol: TermSymbol = runtimeSymbols.toJsAsync
     def tupleGetSymbol: TermSymbol = runtimeSymbols.tupleGet
@@ -1749,8 +1755,8 @@ extends Importer:
     def error = Term.Error().withLocOf(tree)
 
     def invalMLReference(op: => Term): Term =
-      if newResolution then
-        raise(ErrorReport(msg"InvalML region and reference operations require legacy resolution." -> tree.toLoc :: Nil))
+      if newResolution && !config.invalML then
+        raise(ErrorReport(msg"Region and reference operations require InvalML mode." -> tree.toLoc :: Nil))
         error
       else op.withLocOf(tree)
     
@@ -2387,6 +2393,7 @@ extends Importer:
         case id: Ident =>
           val sym = VarSymbol(id, erasedType = N, mut = true)
           given Ctx = ctx + (id.name -> sym)
+          if newResolution then publishParameter(sym, UnknownValueShape.at(syntheticLocalRef(sym).withLocOf(id)))
           Term.Region(sym, subterm(body))
         case _ =>
           raise(ErrorReport(msg"Expected an identifier for the region name." -> name.toLoc :: Nil))

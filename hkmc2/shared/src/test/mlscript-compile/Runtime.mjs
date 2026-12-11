@@ -149,6 +149,27 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
   static get stackResume() { return Runtime.#stackResume; }
   static set stackResume(value) { Runtime.#stackResume = value; }
   static {
+    (class Region {
+      static {
+        Runtime.Region = this
+      }
+      toString() { return runtime.render(this); }
+      static [definitionMetadata] = ["class", "Region"];
+    });
+    Runtime.Ref = function Ref(reg, value) {
+      return globalThis.Object.freeze(new Ref.class(reg, value));
+    };
+    (class Ref {
+      static {
+        Runtime.Ref.class = this
+      }
+      constructor(reg, value) {
+        this.reg = reg;
+        this.value = value;
+      }
+      toString() { return runtime.render(this); }
+      static [definitionMetadata] = ["class", "Ref", ["reg", "value"]];
+    });
     (class Unit {
       static {
         globalThis.Object.freeze(new this)
