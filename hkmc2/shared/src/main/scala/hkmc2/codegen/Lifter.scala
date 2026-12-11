@@ -1472,6 +1472,10 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     
   val usedVars = UsedVarAnalyzer(topLevelBlk, data)
   
+  /** For each lifted definition, the unlifted definitions of its enclosing scopes that its body
+    * uses and that lifting moves out of its reach. `objects` are the singletons it names: it reads
+    * each of them from a slot when it runs, because it can be created before the singleton is
+    * initialized. `byValue` are the other definitions, which it receives as arguments. */
   private val referencedNeighbours: Map[ScopedInfo, (objects: List[ScopedObject.Class], byValue: Set[LiftedSym])] =
     data.root.allChildNodes.iterator.filter(_.isLifted).map: n =>
       val accesses = usedVars.accessMap(n.obj.toInfo)

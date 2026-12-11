@@ -382,7 +382,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
               case ScopedObject.Func(_, S(MethodKind.ClsMethod | MethodKind.ObjMethod)) => return
               case _ => ()
             
-            val AccessInfo(accessed, muted, refd, _) = accessMapWithIgnored(called)
+            val AccessInfo(accessed = accessed, mutated = muted, refdDefns = refd) = accessMapWithIgnored(called)
             val muts = muted.filter(thisVars.contains)
             val reads = accessed.intersect(thisVars) -- muts
             val refdExcl = refd.filter: sym =>
@@ -426,7 +426,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
               case _ => false
             if isModOrObj then () //super.applyPath(p)
             else
-              val AccessInfo(accessed, muted, refd, _) = accessMapWithIgnored(s)
+              val AccessInfo(accessed = accessed, mutated = muted, refdDefns = refd) = accessMapWithIgnored(s)
               val muts = muted.filter(thisVars.contains)
               val reads = accessed.intersect(thisVars) -- muts
               // this is a naked reference, we assume things it mutates always needs a capture
