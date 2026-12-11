@@ -19,23 +19,26 @@ staged module MutableConstruction {
 
 // The error does not hide the other definitions of the module from later errors.
 :e
-staged module MutableLocal with
-  fun make() =
+staged module MutableLocal {
+  fun make() = {
     let c = new mut C(1)
     c.a
+  }
   fun other() = mut [1]
+}
 //│ ╔══[COMPILATION ERROR] Mutable instantiation is not supported in staged modules.
 //│ ║  l.+3: 	    let c = new mut C(1)
 //│ ╙──      	            ^^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Mutable tuples are not supported in staged modules.
-//│ ║  l.+5: 	  fun other() = mut [1]
+//│ ║  l.+6: 	  fun other() = mut [1]
 //│ ╙──      	                ^^^^^^^
 //│ > fun ctor_() = ()
 //│ ═══[RUNTIME ERROR] Error: MLscript call unexpectedly returned `undefined`, the forbidden value.
 
 :e
-staged module MutableTuple with
+staged module MutableTuple {
   fun make() = mut [1, 2]
+}
 //│ ╔══[COMPILATION ERROR] Mutable tuples are not supported in staged modules.
 //│ ║  l.+2: 	  fun make() = mut [1, 2]
 //│ ╙──      	               ^^^^^^^^^^

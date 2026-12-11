@@ -92,11 +92,10 @@ set globalThis = 0
 
 
 :ge
-class Receiver with
-  fun reset() = set this = 0
+class Receiver { fun reset() = set this = 0 }
 //│ ╔══[COMPILATION ERROR] Unexpected left-hand side in assignment (receiver reference 'this')
-//│ ║  l.+2: 	  fun reset() = set this = 0
-//│ ╙──      	                    ^^^^
+//│ ║  l.+1: 	class Receiver { fun reset() = set this = 0 }
+//│ ╙──      	                                   ^^^^
 
 
 :ge
