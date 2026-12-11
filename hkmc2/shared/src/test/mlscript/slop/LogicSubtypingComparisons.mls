@@ -14,3 +14,19 @@ recover(0)
 
 fun remaining(b: Bool & ~true) = b as false
 //│ Signature of remaining: (Bool & ¬true) -> false
+
+// The solver can prove this emptiness comparison directly.
+fun emptyArgument(x: (Int | Str) & ~Int & ~Str) = x as Nothing
+//│ Signature of emptyArgument: (⊥) -> ⊥
+
+// The same empty type makes the whole target argument tuple empty.
+:fixme
+fun restrictDomain(f: (Any, Str) -> Int) =
+  f as (((Int | Str) & ~Int & ~Str, Int) -> Int)
+//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type ((Int | Str) & ¬Int & ¬Str, Int) -> Int
+//│ ║  l.+2: 	  f as (((Int | Str) & ~Int & ~Str, Int) -> Int)
+//│ ║        	  ^
+//│ ╟── because: cannot constrain  (⊤, Str) -> Int  <:  ((Int | Str) & ¬Int & ¬Str, Int) -> Int
+//│ ╟── because: cannot constrain  Array & {0: (Int | Str) & ¬Int & ¬Str, 1: Int}  <:  Array & {0: ⊤, 1: Str}
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Signature of restrictDomain: ((⊤, Str) -> Int) -> (⊥, Int) -> Int
