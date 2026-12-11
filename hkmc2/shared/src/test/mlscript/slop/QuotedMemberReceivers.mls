@@ -1,0 +1,50 @@
+:qq
+:.
+
+// Generated code reaches a quoted member by importing the file that defines it, and an import binds
+// only the default export of that file. A quoted reference to a member of anything else is rejected:
+// the generated import would bind the default export under the name of the receiver.
+// The definitions below are not the default export of a file.
+
+
+:e
+module Helper with
+  fun h(x) = x
+  fun quoted() = `h`(`1)
+//│ ╔══[COMPILATION ERROR] Cannot quote this reference to member 'h'
+//│ ║  l.+3: 	  fun quoted() = `h`(`1)
+//│ ║        	                  ^
+//│ ╙── Generated code can only import the default export of a file, so a quoted member must belong to it.
+
+:e
+module Outer with
+  module Inner with
+    fun deep(x) = x
+    fun quoted() = `deep`(`1)
+//│ ╔══[COMPILATION ERROR] Cannot quote this reference to member 'deep'
+//│ ║  l.+4: 	    fun quoted() = `deep`(`1)
+//│ ║        	                    ^^^^
+//│ ╙── Generated code can only import the default export of a file, so a quoted member must belong to it.
+
+:e
+class Receiver with
+  fun method(x) = x
+  fun quoted() = `method`(`1)
+//│ ╔══[COMPILATION ERROR] Cannot quote this reference to member 'method'
+//│ ║  l.+3: 	  fun quoted() = `method`(`1)
+//│ ║        	                  ^^^^^^
+//│ ╙── Generated code can only import the default export of a file, so a quoted member must belong to it.
+
+module Opened with
+  fun member(x) = x
+
+open Opened.{ member }
+
+:e
+`member`(`1)
+//│ ╔══[COMPILATION ERROR] Cannot quote this reference to member 'member'
+//│ ║  l.+1: 	`member`(`1)
+//│ ║        	 ^^^^^^
+//│ ╙── Generated code can only import the default export of a file, so a quoted member must belong to it.
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+

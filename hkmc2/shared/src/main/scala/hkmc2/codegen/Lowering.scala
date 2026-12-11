@@ -1822,7 +1822,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case MemberRef(sym: BlockMemberSymbol) if isExport(sym) => imported(sym)
       case Ref(sym: BlockMemberSymbol) => imported(sym)
       case _ => fail:
-        ErrorReport(msg"Cannot quote member '${name.name}' through this receiver." -> site.toLoc :: Nil,
+        ErrorReport(
+          msg"Cannot quote this reference to member '${name.name}'" -> site.toLoc ::
+            msg"Generated code can only import the default export of a file, so a quoted member must belong to it." -> N ::
+            Nil,
           source = Diagnostic.Source.Compilation)
 
   def quote(t: st)(k: Result => Block)(using LoweringCtx): Block = t match
