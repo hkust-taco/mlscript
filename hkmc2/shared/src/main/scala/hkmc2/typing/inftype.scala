@@ -286,6 +286,15 @@ case class ClassLikeType(
   congr: Ls[Bool], ov: Opt[Int]
 ) extends BasicType:
   lazy val fieldsByLabel = refinement.toMap
+  private lazy val arity = args.length
+  /** Checks nominal inclusion, the two endpoints of each argument, and the
+    * fields required by the target. The caller supplies the component test. */
+  private[logicsub] def belowClass(that: ClassLikeType)(below: (Type, Type) => Bool): Bool =
+    (sym === that.sym || sym.isLiteralOf(that.sym)) &&
+      (that.args.isEmpty || arity === that.arity && args.lazyZip(that.args).forall((x, y) =>
+        below(x.posPart, y.posPart) && below(y.negPart, x.negPart))) &&
+      that.refinement.forall((l, r) => fieldsByLabel.get(l).exists(below(_, r)))
+
   /** Components that must all have inhabitants for this refined tag to have one.
     * An ordinary type parameter, including a covariant phantom parameter, need
     * not describe a value stored in the object. Only congruent slots count. */

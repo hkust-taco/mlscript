@@ -231,11 +231,7 @@ all2(cons(tru, cons(tru, nil)))
 //│   'app <: Tru | Fls
 
 all2(cons(tru, cons(fls, nil)))
-//│ Type: 'res
-//│ Where:
-//│   Fls <: 'res
-//│   Tru <: 'res
-//│   'res <: Tru | Fls
+//│ Type: Fls | Tru
 
 fun test: Tru -> Tru
 fun test(x) = all2(cons(tru, cons(x, nil)))

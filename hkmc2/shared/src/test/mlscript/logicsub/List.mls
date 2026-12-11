@@ -46,14 +46,11 @@ nil map(x => x)
 
 let c = cons(1, nil)
 c map(x => x)
-//│ Type: 'res
+//│ Type: Nil | Cons['A, 'Tl]
 //│ Where:
-//│   Nil <: 'res
-//│   Cons['A, 'Tl] <: 'res
 //│   1 <: 'A
 //│   Cons['A, 'Tl] <: 'Tl
 //│   Nil <: 'Tl
-//│   'res <: 'Tl
 
 :e
 cons(1, 2) map(x => x)
@@ -70,25 +67,20 @@ cons(1, 2) map(x => x)
 //│ ╟── because: cannot constrain  2  <:  'Tl1
 //│ ╟── because: cannot constrain  2  <:  'xs
 //│ ╙── because: cannot constrain  2  <:  Nil | Cons
-//│ Type: 'res
+//│ Type: Cons['A1, 'Tl2]
 //│ Where:
-//│   Cons['A1, 'Tl2] <: 'res
 //│   1 <: 'A1
 //│   Cons['A1, 'Tl2] <: 'Tl2
-//│   'res <: 'Tl2
 
 cons(1, cons("", nil)) map(x => cons(x, true))
-//│ Type: 'res
+//│ Type: Nil | Cons['A, 'Tl]
 //│ Where:
-//│   Nil <: 'res
-//│   Cons['A, 'Tl] <: 'res
 //│   Cons['A1, 'Tl1] <: 'A
 //│   "" <: 'A1
 //│   1 <: 'A1
 //│   true <: 'Tl1
 //│   Cons['A, 'Tl] <: 'Tl
 //│   Nil <: 'Tl
-//│   'res <: 'Tl
 
 
 fun maprec(xs, f, r) =

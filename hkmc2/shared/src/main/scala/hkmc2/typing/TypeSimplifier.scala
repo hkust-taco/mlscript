@@ -277,6 +277,26 @@ private[logicsub] object TypeSimplifier:
     val bounds = view.bounds.iterator.filterNot(b => removed(b.c)).map(b => b.copy(c = f(b.c))).toList
     Result(f.body(view.body), simplifyGuards(bounds))
 
+  /** Checks whether an independent direct bound covers this member of a
+    * proposed substitution. A lower bound needs a supertype witness, an
+    * upper bound a subtype witness. Failure leaves the use in place. */
+  private def coveredMember(t: Type, witnesses: collection.Set[Identity[Type]], source: InfVar, positive: Bool): Bool =
+    if t != source && witnesses.contains(new Identity(t)) then true else
+      // Bound all candidate probes and recursive component comparisons together.
+      // A wide target or a deeply shared argument must not turn use counting
+      // into a search of every pair of subterms. Boolean terms are opaque.
+      var remaining = 32
+      def below(a: Type, b: Type): Bool =
+        if remaining == 0 then false else
+          remaining -= 1
+          (a eq b) || ((a, b) match
+            case (Bot, _) | (_, Top) => true
+            case (x: InfVar, y: InfVar) => x.sym === y.sym
+            case (x: ClassLikeType, y: ClassLikeType) => x.belowClass(y)(below)
+            case _ => false)
+      witnesses.iterator.takeWhile(_ => remaining > 0).map(_.value).exists(w =>
+        w != source && (if positive then below(t, w) else below(w, t)))
+
   /** Eliminates one polarity at a time. For a positive variable the least
     * solution is its union of lower bounds, provided every other occurrence
     * prefers a smaller type. The dual uses the intersection of upper bounds.
@@ -307,41 +327,60 @@ private[logicsub] object TypeSimplifier:
         case None => Scan(b.c)
 
     val sub = mutable.HashMap.empty[InfVar, Type]
-    if !positive then
-      // V <: ⊥ fixes V even in invariant and shared positions. Propagate this
-      // equality backwards along unconditional variable bounds only.
-      val empty = mutable.ArrayDeque.from(defs.keysIterator.filter(v => defs(v).contains(Bot)))
-      if empty.nonEmpty then
-        val predecessors = defs.iterator.flatMap: (v, uppers) =>
-          uppers.iterator.collect { case u: InfVar => u -> v }
-        .toList.groupMap(_._1)(_._2)
-        while empty.nonEmpty do
-          val v = empty.removeHead()
-          if !sub.contains(v) then
-            sub += v -> Bot
-            predecessors.get(v).foreach(empty ++= _)
+    lazy val dependents = defs.iterator.flatMap: (v, bounds) =>
+      bounds.iterator.collect { case u: InfVar => u -> v }
+    .toList.groupMap(_._1)(_._2)
+    // ⊤ <: V and V <: ⊥ fix V even in invariant and shared positions.
+    // Propagate each equality through unconditional bounds in its direction.
+    val extremum = if positive then Top else Bot
+    val fixed = mutable.ArrayDeque.from(defs.keysIterator.filter(v => defs(v).contains(extremum)))
+    while fixed.nonEmpty do
+      val v = fixed.removeHead()
+      if !sub.contains(v) then
+        sub += v -> extremum
+        dependents.get(v).foreach(fixed ++= _)
 
     val candidates = eligible -- blocked -- sub.keysIterator
     val deps = candidates.iterator.map: v =>
       v -> variables(scan => defs.get(v).foreach(_.foreach(scan(positive)))).intersect(candidates)
     .toMap
     val f = Rewrite(sub)
+    val discharged = mutable.HashMap.empty[InfVar, InfVar]
+    // Index each queried target once. Structural hashing here would traverse
+    // a shared type as a tree before the bounded component check even starts.
+    val witnessSets = mutable.HashMap.empty[InfVar, mutable.LinkedHashSet[Identity[Type]]]
+    def covers(target: InfVar, source: InfVar): Bool =
+      val witnesses = witnessSets.getOrElseUpdate(target,
+        mutable.LinkedHashSet.from(defs(target).iterator.map(new Identity(_))))
+      defs(source).forall(coveredMember(_, witnesses, source, positive))
+    def dischargedEdge(t: Type, target: InfVar): Bool = t match
+      case v: InfVar => discharged.get(v).contains(target)
+      case _ => false
     // Process dependencies first. A compound replacement may move into one
     // use. Keeping a variable at a fan-out prevents a shared DAG expanding
     // exponentially in the printed type or a stored scheme.
     SccAnalysis.sccsFrom(deps, candidates).foreach:
       case v :: Nil if !deps(v)(v) =>
-        val ts = defs.get(v).iterator.flatMap(_.iterator)
+        val ts = defs.get(v).iterator.flatMap(_.iterator).filterNot(dischargedEdge(_, v))
         val replacement = if positive then ts.map(f(positive)).foldLeft[Type](Bot)(union)
           else intersectBounds(ts)(f(positive))
         val atomic = replacement match
           case _: InfVar | Bot | Top => true
           case t: ClassLikeType => plainTag(t)
           case _ => false
-        if atomic || uses.getOrElse(v, 0) <= 1 then sub += v -> replacement
+        val count = uses.getOrElse(v, 0)
+        if atomic || count <= 1 then sub += v -> replacement
+        else if count == 2 then dependents.get(v) match
+          // Substituting at the ordinary use costs one copy. The edge costs
+          // none if its target independently covers every defining member.
+          // Omit it from both the target's substitution and the retained bounds.
+          case Some(w :: Nil) if covers(w, v) =>
+            sub += v -> replacement
+            discharged += v -> w
+          case _ => ()
       case _ => () // A structural recursive bound has no finite unfolding here.
     if sub.isEmpty then view
-    else rewrite(view, sub, c => definition(c).exists(p => sub.contains(p._1)))
+    else rewrite(view, sub, c => definition(c).exists((v, t) => sub.contains(v) || dischargedEdge(t, v)))
 
   private def simplify(raw: Result, eligible: Set[InfVar]): Result =
     val clean = rewrite(raw, Map.empty, _ => false)

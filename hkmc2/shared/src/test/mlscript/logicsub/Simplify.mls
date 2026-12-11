@@ -412,3 +412,61 @@ maybeEmptyReg(false)
 
 maybeEmptyReg(true)
 //│ Type: Reg[?, ⊥]
+
+// A top lower bound fixes an exact argument in the stored scheme.
+:ns
+fun fullReg() =
+  let r = freshReg()
+  let check = r as Reg[out Any, in Any]
+  r
+fullReg()
+//│ Signature of fullReg: () -> Reg[?, ⊤]
+//│ Raw signature of fullReg: [outer, 'E] -> () -> Reg[?, 'E]
+//│ Where:
+//│   ⊤ <: 'E
+//│ Simplified signature of fullReg: () -> Reg[?, ⊤]
+//│ Type: Reg[?, ⊤]
+//│ Raw type: Reg[?, ⊤]
+//│ Simplified type: Reg[?, ⊤]
+
+fun maybeFullReg(flag) =
+  let r = freshReg()
+  let check = if flag is true then r as Reg[out Any, in Any] else r
+  r
+maybeFullReg(false)
+//│ Signature of maybeFullReg: ['flag, 'E] -> ('flag) -> Reg[?, 'E]
+//│ Where:
+//│   'flag >:< true => Reg[?, 'E] <: Reg[?, ⊤]
+//│ Type: Reg[?, 'E]
+
+maybeFullReg(true)
+//│ Type: Reg[?, ⊤]
+
+fun linkRegs: [A] -> (Reg[out Any, A], Reg[out Any, in A]) -> ()
+fun sinkReg: [A] -> Reg[out Any, A] -> (A -> ())
+
+// The narrow endpoint already satisfies the wide endpoint's structural upper bound.
+fun structuralCover() =
+  let wide = freshReg()
+  let narrow = freshReg()
+  let wc = wide as Reg[out Any, out Reg[out Any, out Int]]
+  let nc = narrow as Reg[out Any, out Reg[out Any, out 1]]
+  let link = linkRegs(narrow, wide)
+  [sinkReg(wide), narrow]
+//│ Signature of structuralCover: ['E] -> () -> Object & {0: (Reg[?, out Int]) -> (), 1: Reg[?, 'E]}
+//│ Where:
+//│   'E <: Reg[?, out 1]
+
+// Exact arguments also require Int <: 1, so the edge must survive.
+fun invariantCover() =
+  let wide = freshReg()
+  let narrow = freshReg()
+  let wc = wide as Reg[out Any, out Reg[out Any, Int]]
+  let nc = narrow as Reg[out Any, out Reg[out Any, 1]]
+  let link = linkRegs(narrow, wide)
+  [sinkReg(wide), narrow]
+//│ Signature of invariantCover: ['E, 'E1] -> () -> Object & {0: ('E) -> (), 1: Reg[?, 'E1]}
+//│ Where:
+//│   'E <: Reg[?, Int]
+//│   'E1 <: Reg[?, 1]
+//│   'E1 <: 'E

@@ -44,11 +44,7 @@ private[logicsub] final class StructuralFacts:
       case (Inter(l, r), _) => below(l, b) || below(r, b)
       case (_, Union(l, r)) => below(a, l) || below(a, r)
       case (_, Neg(t)) => apart(a, t)
-      case (x: ClassLikeType, y: ClassLikeType) =>
-        (x.sym === y.sym || x.sym.isLiteralOf(y.sym)) &&
-          (y.args.isEmpty || x.args.length === y.args.length &&
-            x.args.lazyZip(y.args).forall((l, r) => below(l.posPart, r.posPart) && below(r.negPart, l.negPart))) &&
-          y.refinement.forall((l, r) => x.fieldsByLabel.get(l).exists(below(_, r)))
+      case (x: ClassLikeType, y: ClassLikeType) => x.belowClass(y)(below)
       case _ => false)
 
   def apart(a: Type, b: Type): Bool = cached(disjoint, a, b):
