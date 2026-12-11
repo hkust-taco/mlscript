@@ -65,3 +65,13 @@ forwardFields(1, 0)
 //│ ╟── because: cannot constrain  'y  <:  Str
 //│ ╙── because: cannot constrain  0  <:  Str
 //│ Type: Int
+
+fun invokeFields(f: (Int, Str) -> Int) = f(1, "")
+invokeFields(forwardFields)
+//│ Signature of invokeFields: ((Int, Str) -> Int) -> Int
+//│ Type: Int
+
+// Aborting argument evaluation skips the call and preserves the abort effect.
+fun abort: () ->{Bool} Nothing
+fun abortForward() = forwardFields(abort(), 0)
+//│ Signature of abortForward: () ->{Bool} ⊥
