@@ -257,10 +257,32 @@ fun map = x => f => x.Ls#prim(() => nil(), (a, b) => cons(f(a), map(b)(f)))
 // fun map = x => f => new Ls((n, r) => x.Ls#prim(n, (a, b) => r(f(a), map(b)(f))))
 
 x => map(x)(idIB)
-//│ Type: ('x) -> Ls['B]
+//│ Type: (Ls['A]) -> Ls['B]
 //│ Where:
-//│   'x <: ⊥ ∨ ((Int) -> Int) & ((Bool) -> Bool) <: ('A) -> 'B
-//│   'x <: Ls['A]
+//│   'A <: Int | Bool
+//│   'A >:< Int => Int <: 'B
+//│   'A >:< Bool => Bool <: 'B
+
+// A later call must enforce the same overload coverage as the displayed lambda.
+fun mapped(x) = map(x)(idIB)
+mapped(cons(1, nil())) as Ls[Int]
+//│ Signature of mapped: ['A, 'B] -> (Ls['A]) -> Ls['B]
+//│ Where:
+//│   'A <: Int | Bool
+//│   'A >:< Int => Int <: 'B
+//│   'A >:< Bool => Bool <: 'B
+//│ Type: Ls[Int]
+
+:e
+mapped(cons("s", nil()))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	mapped(cons("s", nil()))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Ls['A]  <:  Ls['A1]
+//│ ╟── because: cannot constrain  'A  <:  'A1
+//│ ╟── because: cannot constrain  "s"  <:  'A1
+//│ ╙── because: cannot constrain  "s"  <:  Int | Bool
+//│ Type: Ls['B]
 
 map(nil())(idIB)
 //│ Type: Ls['B]

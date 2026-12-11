@@ -690,6 +690,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         // Only its returned value and latent effects can use this assumption.
         val live = CallDomain.of(tvs.iterator.flatMap(mono))
         val (bodyTy, eff) = finish(synthesize(body), live, body)
+        val inferred = params.lazyZip(tvs).collect { case (p, v: InfVar) if p.sign.isEmpty => p -> v }.toList
+        val empty = TypeSimplifier.emptyParameters(inferred.map(_._2))
+        inferred.foreach: (param, v) =>
+          if empty(v) then raise(WarningReport(
+            msg"No value can satisfy the inferred type of parameter ${param.sym.nme}." -> param.toLoc ::
+            msg"This function body is unreachable." -> body.toLoc :: Nil))
         (PolyFunType(tvs, bodyTy, eff), Bot)
       case Term.New(cls, args, N) => newobj(cls, args)
       case Term.Asc(term, ty) =>

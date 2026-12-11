@@ -152,8 +152,23 @@ fun manyConstants(x) =
 //│ Signature of manyConstants: (⊤) -> Int
 
 // An ascription observes the result inside the body. It forces X to be empty.
+:ns
+:w
 fun needsEmpty(x) = constantInt(x) as Str
+//│ ╔══[WARNING] No value can satisfy the inferred type of parameter x.
+//│ ║  l.+1: 	fun needsEmpty(x) = constantInt(x) as Str
+//│ ║        	               ^
+//│ ╟── This function body is unreachable.
+//│ ║  l.+1: 	fun needsEmpty(x) = constantInt(x) as Str
+//│ ╙──      	                    ^^^^^^^^^^^^^^^^^^^^^
 //│ Signature of needsEmpty: (⊥) -> Str
+//│ Raw signature of needsEmpty: [outer, 'x] -> ('x) -> Str
+//│ Where:
+//│   'x <: ⊥ ∨ Int <: Str
+//│ Simplified signature of needsEmpty: (⊥) -> Str
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
 
 :e
 needsEmpty(0)
@@ -199,4 +214,61 @@ x => giveConsumer(x.0)
 //│   'tmp <: ⊥ ∨ (([outer, 'A] -> ('A) -> 'A) -> Int) <: 'res
 
 giveConsumer(1)(x => x)
+//│ Type: Int
+
+// Incompatible uses of one parameter rule out every call to this body.
+:w
+x => [x as Int, x as Str]
+//│ ╔══[WARNING] No value can satisfy the inferred type of parameter x.
+//│ ║  l.+1: 	x => [x as Int, x as Str]
+//│ ║        	^
+//│ ╟── This function body is unreachable.
+//│ ║  l.+1: 	x => [x as Int, x as Str]
+//│ ╙──      	     ^^^^^^^^^^^^^^^^^^^^
+//│ Type: (⊥) -> Object & {0: Int, 1: Str}
+
+// An empty specialization is valid and cannot retroactively make the definition dead.
+fun guardedIdentity(x) = x
+fun fromEmpty(x: Nothing) = guardedIdentity(x)
+//│ Signature of guardedIdentity: ['x] -> ('x) -> 'x
+//│ Signature of fromEmpty: (⊥) -> ⊥
+
+// Both an empty gate and a compatible live argument satisfy the stored scheme.
+fun first: [A] -> (A, Any) -> A
+fun demand(gate, observed) = first(observed, gate) as Int
+demand(unreachableArgument, "s")
+demand(0, 1)
+//│ Signature of demand: ['gate, 'observed] -> ('gate, 'observed) -> Int
+//│ Where:
+//│   'gate <: ⊥ ∨ 'observed <: Int
+//│ Type: Int
+
+:e
+demand(0, "s")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	demand(0, "s")
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 0, 1: "s"}  <:  Array & {0: 'gate, 1: 'observed}
+//│ ╟── because: cannot constrain  "s"  <:  'observed
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int
+
+// Either empty factor bypasses the same obligation on the observed argument.
+fun firstOfThree: [A] -> (A, Any, Any) -> A
+fun demandBoth(x, y, value) = firstOfThree(value, x, y) as Int
+demandBoth(1, unreachableArgument, "s")
+demandBoth(unreachableArgument, 1, "s")
+//│ Signature of demandBoth: ['x, 'y, 'value] -> ('x, 'y, 'value) -> Int
+//│ Where:
+//│   'x <: ⊥ ∨ 'y <: ⊥ ∨ 'value <: Int
+//│ Type: ⊥
+
+:e
+demandBoth(1, 2, "s")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	demandBoth(1, 2, "s")
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: 2, 2: "s"}  <:  Array & {0: 'x, 1: 'y, 2: 'value}
+//│ ╟── because: cannot constrain  "s"  <:  'value
+//│ ╙── because: cannot constrain  "s"  <:  Int
 //│ Type: Int

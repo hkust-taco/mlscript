@@ -101,6 +101,9 @@ object ConstraintSolver:
       val unmatched = x.refinement.iterator.collect { case (l, t) if !matches.contains(l) => t }
       Some(emptyAlternatives(unmatched) ::: guards ::: general)
 
+  private def arrowPost(arrow: ClassLikeType, target: ClassLikeType): Ls[SubOr] =
+    arrow.args.tail.lazyZip(target.args.tail).map((a, b) => SubOr(a.posPart, b.posPart))
+
   // D-Fun. Coverage and domain comparisons apply even if the result is never
   // observed. A result or effect comparison applies only on that arrow's domain.
   private def constrainArrows(arrows: Ls[ClassLikeType], target: ClassLikeType)
@@ -114,8 +117,57 @@ object ConstraintSolver:
       ctx.constrain(SubOr(in, cases.iterator.map(_._1).foldLeft[Type](Bot)(_ | _)))
     cases.foreach: (pattern, domain, arrow) =>
       ctx.constrain(SubOr(in & pattern, domain))
-      val post = arrow.args.tail.lazyZip(target.args.tail).map((a, b) => SubOr(a.posPart, b.posPart))
-      ctx.constrain(SubOr(in, ~pattern, Some(post)))
+      ctx.constrain(SubOr(in, ~pattern, Some(arrowPost(arrow, target))))
+
+  /** Exposes component bounds whose conjunction is equivalent to a guarded
+    * comparison. Opaque or overlapping overloads remain a single comparison.
+    * Unary argument products have identical labels, so their field types can
+    * serve directly as the domains in the arrow rule. */
+  private[logicsub] def guardedComponents(c: SubOr, facts: StructuralFacts)(using ctx: InfCtx): Ls[SubOr] =
+    def unary(fn: ClassLikeType): Opt[Type] = fn.args.head.negPart.toBasic match
+      case ClassLikeType(sym = a, args = Nil, refinement = (label, in) :: Nil)
+          if a === ctx.prim.arrSym && label.name === "0" => Some(in)
+      case _ => None
+    if c.cs.isDefined then return c :: Nil
+    if facts.below(c.x, c.y) then return Nil
+    (c.x.toBasic, c.y.toBasic) match
+      case (src: ClassLikeType, dst: ClassLikeType) if isArrow(src) && isArrow(dst) =>
+        val in = dst.args.head.negPart
+        SubOr(in, src.args.head.negPart) :: SubOr(in, Bot, Some(arrowPost(src, dst))) :: Nil
+      case (src: ClassLikeType, dst: ClassLikeType) if src.sym === dst.sym && src.sym != ctx.prim.fnSym &&
+          dst.refinement.forall(f => src.fieldsByLabel.contains(f._1)) =>
+        val args = src.args.padTo(dst.args.length, Wildcard.empty)
+        // A missing target slot is unrestricted. Compare only the written slots.
+        val slots = args.lazyZip(dst.args).flatMap(ctx.subArg)
+        val fields = dst.refinement.map((l, y) => SubOr(src.fieldsByLabel(l), y))
+        val post = (slots ::: fields).filterNot(k => facts.below(k.x, k.y))
+        // An empty required component makes the entire product empty, even
+        // when some other field or a phantom type argument fails its check.
+        val empty = emptyAlternatives(src.strictComponents)
+        if empty.isEmpty || post.isEmpty || (empty.tail.isEmpty && post.forall(_.x === empty.head.x)) then post
+        else empty.init.foldRight(empty.last.copy(cs = Some(post)))(_.or(_)) :: Nil
+      case (_, dst: ClassLikeType) if isArrow(dst) && unary(dst).isDefined =>
+        val in = unary(dst).get
+        val seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
+        val branches = List.newBuilder[(Type, ClassLikeType)]
+        def collect(t: Type): Bool = !seen.add(t) || (t.toBasic match
+          case Inter(l, r) => collect(l) && collect(r)
+          case a: ClassLikeType if isArrow(a) => unary(a).exists: domain =>
+            branches += domain -> a
+            true
+          case _ => false)
+        if !collect(c.x) then return c :: Nil
+        val cases = branches.result()
+        // For disjoint domains the covering branch is unique. For
+        // overlapping domains only the meet of their results is required.
+        // Bound the pairwise disjointness check on unusually wide overloads.
+        if cases.lengthCompare(16) > 0 || !cases.tails.forall {
+            case (d, _) :: rest => rest.forall(r => facts.apart(d, r._1))
+            case Nil => true
+          } then return c :: Nil
+        val coverage = SubOr(in, cases.iterator.map(_._1).reduceLeft[Type](Union.apply))
+        coverage :: cases.map((d, a) => SubOr(in, Neg(d), Some(arrowPost(a, dst))))
+      case _ => c :: Nil
 
   private def constrainConj(conj: Conj)(using ctx: KCtx, cctx:CCtx)(using TL, Raise): Unit =
   tl.trace(s"Constraining ${conj.showDbg}"):

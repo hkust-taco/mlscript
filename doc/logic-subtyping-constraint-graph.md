@@ -327,6 +327,43 @@ the raw signature. `underGuard` shows the corresponding result staying
 conditional when the call occurs inside another arm.
 [Generalization and calls](../hkmc2/shared/src/main/scala/hkmc2/typing/logicsub.scala) · [Scheme simplification](../hkmc2/shared/src/main/scala/hkmc2/typing/TypeSimplifier.scala) · [Signature examples](../hkmc2/shared/src/test/mlscript/logicsub/Simplify.mls)
 
+## Solving under an empty-domain guard
+
+At generalization and when displaying an inferred type, the simplifier takes
+a snapshot of the bounds. In `y => t1(false,y) as false`, ordinary variable
+elimination leaves two clauses with the head `Y <: ⊥`. An inhabited `Y`
+requires both `false <: R` and `R <: false`. Only those
+consequences mention `R`, so the choice `R = false` satisfies them both.
+Every `Y` is admissible, giving `(⊤) -> false`.
+
+Each round groups identical leading emptiness tests and checks the conjunction
+under their common assumption. Further tests shared by all members can extend
+the prefix. A branching fallthrough keeps its existing representation.
+Unconditional bounds from the snapshot and direct bounds in the conjunction
+can supply a witness of contradiction. For example, with `1 <: A` and
+`A <: Str` on the live path, a single guard `D <: ⊥` must hold. For multiple
+guards the disjunction of all their emptiness tests survives. Committing such
+a consequence can help another group on the next round. The pass stops at a
+fixed point or after 16 rounds. Every outstanding obligation survives the cap.
+
+Local polarity elimination may project a variable whose uses are confined to
+one group's live path. Variables visible in the type, in a different group,
+or outside the binder retain their meaning. A remaining consequence can also
+become unconditional if the simplifier exhibits a solution for the bypassed
+path. In `map(x)(idIB)`, the input element variable `A` occurs in the live
+overload comparison and in `X <: Ls[A]`. When `X` is empty, that upper bound
+allows any `A`. Choosing `A = ⊥` satisfies overload coverage and bypasses
+both result comparisons for every observable output type. This permits the
+three overload bounds to stand on their own. If a consequence constrains an
+observable argument even when the gate is empty, its guard stays in the scheme.
+
+The pass uses sufficient structural proofs and leaves other comparisons in
+place. It never interprets an error from speculative inference as a dead-code
+proof. At the end of an inferred function body, a proven empty parameter
+domain produces a warning at the parameter and body. Warning checks belong to
+that definition. Instantiating its scheme can constrain a caller without
+issuing a new warning about the original body.
+
 ## Costs and limits
 
 Propagation scans the opposite bounds of the variable it just updated. A

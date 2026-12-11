@@ -89,12 +89,22 @@ fun t1(x, y) = if
 //│   'x >:< true ∧ 'y >:< true => true <: 'res
 //│   'x >:< true => 'y <: true ∨ Object & {0: 'x & true, 1: 'y & ¬true} <: Object & {0: 'tmp}
 
+// The two bounds on the private result share a live call domain.
+:ns
 y => t1(false,y) as false
-//│ Type: ('y) -> false
+//│ Type: (⊤) -> false
+//│ Raw type: ('y) -> false
 //│ Where:
-//│   'y <: ⊥ ∨
-//│       'res <: false
-//│       false <: 'res
+//│   'y <: ⊥ ∨ 'res <: false
+//│   'y <: 'y1
+//│   'y1 <: ⊥ ∨ 'x & ¬true <: 'tmp
+//│   false <: 'x
+//│   'x <: ¬true ∨ 'y1 <: true ∨ ⊤ <: 'reach
+//│   ⊤ <: 'reach
+//│   'x <: ¬true ∨ 'y1 <: ¬true ∨ true <: 'res
+//│   'tmp <: 'res
+//│   'y1 <: true ∨ 'x <: ¬true ∨ Object & {0: 'x & true, 1: 'y1 & ¬true} <: Object & {0: 'tmp}
+//│ Simplified type: (⊤) -> false
 
 fun t2(x, y) = if
   x is true and y is true then true

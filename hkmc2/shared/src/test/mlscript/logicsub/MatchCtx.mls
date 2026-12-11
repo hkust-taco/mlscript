@@ -277,8 +277,12 @@ fun throughSame(x, y) = if
 //│   'x <: Int | Str ∧ ('x <: ¬Str ∨ 'y <: Int) ∧ ('x <: ¬Int ∨ 'y <: Str) ∨
 //│       'eff <: 'eff1
 //│       'app <: 'res
-//│       ('x1, 'y1) -> 'res1 <: (Str, Str) -> 2
-//│       ('x2, 'y2) -> 'res2 <: (Int, Int) -> 1
+//│       Str <: 'x1
+//│       Str <: 'y1
+//│       'res1 <: 2
+//│       Int <: 'x2
+//│       Int <: 'y2
+//│       'res2 <: 1
 //│   'x1 <: Int | Str
 //│   'x1 >:< Str =>
 //│       'y1 <: Str
@@ -320,8 +324,12 @@ throughSame("a", 20)
 //│   'x <: Int | Str ∧ ('x <: ¬Str ∨ 'y <: Int) ∧ ('x <: ¬Int ∨ 'y <: Str) ∨
 //│       'eff1 <: 'eff
 //│       'app <: 'res
-//│       ('x1, 'y1) -> 'res1 <: (Str, Str) -> 2
-//│       ('x2, 'y2) -> 'res2 <: (Int, Int) -> 1
+//│       Str <: 'x1
+//│       Str <: 'y1
+//│       'res1 <: 2
+//│       Int <: 'x2
+//│       Int <: 'y2
+//│       'res2 <: 1
 //│   'x1 <: Int | Str
 //│   'x1 >:< Str =>
 //│       'y1 <: Str
@@ -347,8 +355,12 @@ throughSame("a", 20)
 //│   'x <: ⊥ ∨
 //│       'eff1 <: 'eff
 //│       'app <: 'res
-//│       ('x1, 'y) -> 'res1 <: (Str, Str) -> 2
-//│       ('x2, 'y1) -> 'res2 <: (Int, Int) -> 1
+//│       Str <: 'x1
+//│       Str <: 'y
+//│       'res1 <: 2
+//│       Int <: 'x2
+//│       Int <: 'y1
+//│       'res2 <: 1
 //│   'x1 <: Int | Str
 //│   'x1 >:< Str =>
 //│       'y <: Str
