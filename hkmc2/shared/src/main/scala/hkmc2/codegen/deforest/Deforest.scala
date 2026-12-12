@@ -50,8 +50,8 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
     * Returns `N` when its class or tuple length does not determine the answer.
     */
   private def matches(ctor: CtorCls, cse: Case): Opt[Bool] = (ctor, cse) match
-    case (cls: TypeSymbol, Case.Cls(expected: TypeSymbol, _)) => ErasedType.isSubtypeOf(cls, expected)
-    case (_: Int, Case.Cls(expected: TypeSymbol, _)) => ErasedType.isSubtypeOf(summon[Elaborator.Ctx].builtins.Array, expected)
+    case (cls: TypeSymbol, Case.Cls(cls = expected: TypeSymbol, scoped = false)) => ErasedType.isSubtypeOf(cls, expected)
+    case (_: Int, Case.Cls(cls = expected: TypeSymbol, scoped = false)) => ErasedType.isSubtypeOf(summon[Elaborator.Ctx].builtins.Array, expected)
     case (length: Int, Case.Tup(expected, inf)) => S(if inf then length >= expected else length == expected)
     // Objects and tuples cannot satisfy a primitive literal case.
     case (_, Case.Lit(_)) => S(false)

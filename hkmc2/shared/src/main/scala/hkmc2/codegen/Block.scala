@@ -1113,7 +1113,9 @@ case class Unreachable(cause: Str) extends BlockTail with ProductWithTail
 
 enum Case:
   case Lit(lit: Literal)
-  case Cls(cls: ClassLikeSymbol, path: Path)
+  /** A scoped test also depends on the enclosing instance or local activation.
+    * A nominal type alone cannot prove that such a test succeeds. */
+  case Cls(cls: ClassLikeSymbol, path: Path, scoped: Bool)
   case Tup(len: Int, inf: Bool)
   /** checks field existence
     * @param safe true will omit the instanceof Object check
@@ -1122,13 +1124,13 @@ enum Case:
   
   def showDbg(using DebugPrinter): Str = this match
     case Lit(lit) => lit.idStr
-    case Cls(cls, path) => s"Cls(${cls.showDbg}, ${path.showDbg})"
+    case Cls(cls, path, _) => s"Cls(${cls.showDbg}, ${path.showDbg})"
     case Tup(len, inf) => s"Tup($len, $inf)"
     case Field(name, safe) => s"Field(${name.showDbg}, $safe)"
   
   lazy val freeVars: Set[FreeSymbol] = this match
     case Lit(_) => Set.empty
-    case Cls(_, path) => path.freeVars
+    case Cls(_, path, _) => path.freeVars
     case Tup(_, _) => Set.empty
     case Field(_, _) => Set.empty
 

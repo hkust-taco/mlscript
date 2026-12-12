@@ -234,7 +234,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
         case _ => super.applyPath(p)
       override def applyCase(cse: Case): Unit =
         cse match
-          case Case.Cls(cls: (ClassSymbol | ModuleOrObjectSymbol), _) =>
+          case Case.Cls(cls: (ClassSymbol | ModuleOrObjectSymbol), _, _) =>
             if nestedScopes.contains(cls) && !ignored.contains(cls) && !data.getNode(cls).inModOrTopLevel then // don't generate a warning if it's already ignored
               raise(WarningReport(
                 msg"Cannot yet lift class/module `${cls.nme}` as it is used in an instance check." -> N :: Nil,

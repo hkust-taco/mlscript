@@ -620,7 +620,7 @@ class FlowPreAnalyzer(val pgrm: Program)(using
       val mergedBranchUsage = MutMap.empty[Symbol, Int].withDefaultValue(0)
       for (cse, body) <- arms do
         val cseCls = cse match
-          case Case.Cls(cls, _) => S(cls)
+          case Case.Cls(cls, _, _) => S(cls)
           case Case.Tup(n, false) => S(n)
           case _ => N
         currentAffinityCount = MutMap.empty[Symbol, Int].withDefaultValue(0)
@@ -1369,7 +1369,7 @@ class FlowConstraintsCollector(
     case Match(scrut, arms, dflt, rest) =>
       val scrutStrat = processResult(scrut)
       cc.constrain(scrutStrat, new Dtor(scrut.uid, instId))
-      for case (Case.Cls(cls, path), _) <- arms do
+      for case (Case.Cls(cls, path, _), _) <- arms do
         cc.constrain(processResult(path), UnknownCons)
       (arms.map(_._2) ++ dflt).foreach(processBlock)
       processBlock(rest)
