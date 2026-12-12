@@ -1,8 +1,51 @@
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import bench
 import confirm
+
+
+class CheckoutBaseTests(unittest.TestCase):
+    def test_only_reuses_the_dedicated_baseline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "head"
+            root.mkdir()
+            with patch.object(bench, "ROOT", str(root)):
+                confirm.git("init")
+                confirm.git("remote", "add", "origin", ".")
+                for message in ("first", "second"):
+                    confirm.git("-c", "user.name=Test", "-c", "user.email=test@example.org",
+                                "commit", "--allow-empty", "-m", message)
+                head = confirm.git("rev-parse", "HEAD").strip()
+                base = confirm.git("rev-parse", "HEAD^").strip()
+                (root / "node_modules").mkdir()
+                directory = root.parent / "baseline"
+                confirm.checkout_base(base, directory)
+                confirm.checkout_base(head, directory)
+                self.assertEqual(confirm.git("-C", directory, "rev-parse", "HEAD").strip(), head)
+
+                unrelated = root.parent / "notes"
+                unrelated.mkdir()
+                another = root.parent / "other-worktree"
+                confirm.git("worktree", "add", "--detach", another, head)
+                for occupied in (unrelated, another, root):
+                    with self.subTest(path=occupied):
+                        note = occupied / "local.txt"
+                        note.write_text("keep")
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            confirm.checkout_base(base, occupied)
+                        self.assertEqual(note.read_text(), "keep")
+                self.assertEqual(confirm.git("-C", another, "rev-parse", "HEAD").strip(), head)
+                self.assertEqual(confirm.git("rev-parse", "HEAD").strip(), head)
+
+                directory.rename(root.parent / "moved-baseline")
+                another.rename(directory)
+                with self.assertRaises(SystemExit):
+                    confirm.checkout_base(base, directory)
+                self.assertEqual((directory / "local.txt").read_text(), "keep")
 
 
 class MeasureAgainTests(unittest.TestCase):

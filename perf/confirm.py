@@ -17,6 +17,7 @@ most of that drift, so a change that this does not reproduce is noise.
 import argparse
 import json
 import os
+from pathlib import Path
 import statistics
 import subprocess
 
@@ -33,18 +34,27 @@ def git(*args):
 
 def checkout_base(sha, directory):
     """A worktree of this repository at `sha`, kept between jobs so that sbt compiles incrementally."""
+    directory = Path(directory).resolve()
     git("fetch", "--no-tags", "--depth=1", "origin", sha)
-    valid = subprocess.run(["git", "-C", directory, "rev-parse", "--is-inside-work-tree"],
-                           capture_output=True).returncode == 0 if os.path.isdir(directory) else False
-    if valid:
+    # The lock identifies checkouts created for this cache. Only that detached worktree can
+    # discard generated files when switching baselines. Git refuses to add one over an occupied path.
+    reason = "MLscript performance baseline"
+    records = git("worktree", "list", "--porcelain", "-z").split("\0\0")
+    owned = any({f"worktree {directory}", "detached", f"locked {reason}"}
+                <= set(record.split("\0")) for record in records)
+    if owned:
+        # The cache directory may have been moved or replaced since Git registered it.
+        location = git("-C", directory, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+        common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+        # A different linked checkout of the same repository shares the common directory.
+        lock = Path(git("-C", directory, "rev-parse", "--path-format=absolute", "--git-path", "locked").rstrip("\n"))
+        if (location != f"{directory}\n{common}" or directory == Path(bench.ROOT).resolve()
+                or not lock.is_file() or lock.read_text().rstrip("\n") != reason):
+            raise SystemExit(f"Baseline worktree no longer matches its registration: {directory}")
         subprocess.run(["git", "-C", directory, "checkout", "--force", "--detach", sha], check=True)
         subprocess.run(["git", "-C", directory, "clean", "-ffdq", "-e", "target/", "-e", "node_modules"], check=True)
     else:
-        # A worktree whose repository was cloned again since it was created cannot be reused.
-        if os.path.exists(directory):
-            subprocess.run(["rm", "-rf", directory], check=True)
-        git("worktree", "prune")
-        git("worktree", "add", "--detach", directory, sha)
+        git("worktree", "add", "--detach", "--lock", "--reason", reason, directory, sha)
     modules = os.path.join(directory, "node_modules")
     if not os.path.exists(modules):
         os.symlink(os.path.join(bench.ROOT, "node_modules"), modules)
