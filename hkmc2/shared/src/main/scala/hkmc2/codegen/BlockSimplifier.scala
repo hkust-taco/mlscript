@@ -1101,7 +1101,8 @@ class BlockSimplifier
             case Case.Lit(lit) if !lit.comparesStructurally => true
             case Case.Lit(lit) =>
               shapes.contains(lit) && { shapes -= lit; true } || regChange("Impossible literal")
-            case Case.Cls(sym, _) =>
+            case Case.Cls(scoped = true) => true
+            case Case.Cls(sym, _, _) =>
               
               // FIXME: take inheritance into account
               // FIXME: take lit <: virual-cls into account (such as true <: Bool)
@@ -1309,7 +1310,7 @@ class BlockSimplifier
     def matches(cse: Case, shape: Shape): Opt[Bool] = (cse, shape) match
       case (Case.Lit(expected), actual: Literal) => Literal.sameValue(expected, actual)
       case (Case.Lit(_), _: ClassLikeSymbol) => S(false)
-      case (Case.Cls(expected: TypeSymbol, _), actual: TypeSymbol) => ErasedType.isSubtypeOf(actual, expected)
+      case (Case.Cls(cls = expected: TypeSymbol, scoped = false), actual: TypeSymbol) => ErasedType.isSubtypeOf(actual, expected)
       case _ => N
     
     def select(shape: Shape, arms: Ls[Case -> Block], dflt: Opt[Block]): Opt[Selected] =

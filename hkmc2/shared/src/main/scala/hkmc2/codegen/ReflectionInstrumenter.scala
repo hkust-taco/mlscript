@@ -278,7 +278,7 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
 
   def transformCase(cse: Case)(using Context)(k: Path => Block): Block = cse match
     case Case.Lit(lit) => blockCtor("Lit", Ls(Value.Lit(lit)(N)))(k)
-    case Case.Cls(cls, path) =>
+    case Case.Cls(cls, path, _) =>
       transformSymbol(cls): cls =>
         transformPath(path): path =>
           blockCtor("Cls", Ls(cls, path))(k)

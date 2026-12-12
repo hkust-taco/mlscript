@@ -886,7 +886,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
         case _ => sd
       def cond(cse: Case) = cse match
         case Case.Lit(lit) => doc"$sd === ${literal(lit)}"
-        case Case.Cls(cls, pth) => cls match
+        case Case.Cls(cls, pth, _) => cls match
           // case _: semantics.ModuleSymbol => doc"=== ${result(pth)}"
           // [invariant:0] If the class represented by `cls` does not exist at
           // runtime, then `pth` is a dummy value and should be discarded.

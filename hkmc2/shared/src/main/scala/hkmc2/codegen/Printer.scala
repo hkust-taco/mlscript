@@ -73,7 +73,7 @@ class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
     case Match(scrut, arms, dflt, rest) =>
       def case_doc(c: Case) = c match
         case Case.Lit(lit) => doc"${lit.idStr}"
-        case Case.Cls(cls, path) => doc"${print(cls)}"
+        case Case.Cls(cls, path, _) => doc"${print(cls)}"
         case Case.Tup(len, inf) => doc"Array($len${if inf then "+" else ""})"
         case Case.Field(name, safe) => doc"${if safe then "" else "Object "}{ ${name.name} }"
       val docCases = arms

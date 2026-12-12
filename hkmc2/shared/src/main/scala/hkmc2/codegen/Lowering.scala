@@ -39,14 +39,17 @@ object Thrw extends TailOp(transfersControl = true):
 class LoweringCtx(
   val localVals: Map[TermSymbol, VarSymbol],
   val classBindings: Map[ClassSymbol, BlockMemberSymbol],
+  val localClasses: Set[BlockMemberSymbol],
   val symbolsToPreserve: Set[ScopedSymbol],
   val mayRet: Bool, // For rewriting while loop into tail recursive function, represent whether an explicit return is legal in the current block
   private val definedSymsDuringLowering: collection.mutable.Set[ScopedSymbol], // used to create Scoped blocks
   val returnType: Opt[ErasedValueType], // the declared return type of the enclosing function, used to coerce `return`s
   val superBases: Map[InnerSymbol, Path], // evaluated parents of the enclosing class definitions
 ):
-  def withBindings(syms: IterableOnce[TermSymbol -> VarSymbol], classes: IterableOnce[ClassSymbol -> BlockMemberSymbol]): LoweringCtx =
-    LoweringCtx(localVals ++ syms, classBindings ++ classes, symbolsToPreserve, mayRet, definedSymsDuringLowering, returnType, superBases)
+  def withBindings(syms: IterableOnce[TermSymbol -> VarSymbol], classes: Iterator[ClassSymbol -> BlockMemberSymbol],
+      locals: Iterator[BlockMemberSymbol]): LoweringCtx =
+    LoweringCtx(localVals ++ syms, classBindings ++ classes, localClasses ++ locals,
+      symbolsToPreserve, mayRet, definedSymsDuringLowering, returnType, superBases)
   def collectScopedSym(s: ScopedSymbol) = definedSymsDuringLowering.add(s)
   def collectScopedSyms(s: ScopedSymbol*) = definedSymsDuringLowering.addAll(s)
   def registerTempSymbol(trm: Option[Term], erasedType: Opt[ErasedValueType], dbgNme: Str = "tmp")(using State) =
@@ -63,14 +66,14 @@ class LoweringCtx(
 object LoweringCtx:
   def loweringCtx(using sub: LoweringCtx): LoweringCtx = sub
   def empty(symbolsToPreserve: Set[ScopedSymbol]) =
-    LoweringCtx(Map.empty, Map.empty, symbolsToPreserve, mayRet = false, collection.mutable.Set.empty, returnType = N,
+    LoweringCtx(Map.empty, Map.empty, Set.empty, symbolsToPreserve, mayRet = false, collection.mutable.Set.empty, returnType = N,
       superBases = Map.empty)
   def nestFunc(returnType: Opt[ErasedValueType])(using sub: LoweringCtx): LoweringCtx =
-    LoweringCtx(sub.localVals, sub.classBindings, sub.symbolsToPreserve, mayRet = true, sub.definedSymsDuringLowering, returnType, sub.superBases)
+    LoweringCtx(sub.localVals, sub.classBindings, sub.localClasses, sub.symbolsToPreserve, mayRet = true, sub.definedSymsDuringLowering, returnType, sub.superBases)
   def nestScoped(using sub: LoweringCtx): LoweringCtx =
-    LoweringCtx(sub.localVals, sub.classBindings, sub.symbolsToPreserve, sub.mayRet, collection.mutable.Set.empty, sub.returnType, sub.superBases)
+    LoweringCtx(sub.localVals, sub.classBindings, sub.localClasses, sub.symbolsToPreserve, sub.mayRet, collection.mutable.Set.empty, sub.returnType, sub.superBases)
   def withSuperBase(owner: InnerSymbol, parent: Path)(using sub: LoweringCtx): LoweringCtx =
-    LoweringCtx(sub.localVals, sub.classBindings, sub.symbolsToPreserve, sub.mayRet, sub.definedSymsDuringLowering, sub.returnType, sub.superBases + (owner -> parent))
+    LoweringCtx(sub.localVals, sub.classBindings, sub.localClasses, sub.symbolsToPreserve, sub.mayRet, sub.definedSymsDuringLowering, sub.returnType, sub.superBases + (owner -> parent))
 end LoweringCtx
 
 import LoweringCtx.loweringCtx
@@ -541,7 +544,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         case td: TypeDef => // * Type definitions are erased
           continueBlock(stats, res)
     
-    continueBlock(imps ::: funs ::: rest, res)(using loweringCtx.withBindings(localVals, classes))
+    val localClasses = stats.iterator.collect:
+      case cls: ClassLikeDef if cls.owner.isEmpty && !loweringCtx.symbolsToPreserve(cls.bsym) => cls.bsym
+    continueBlock(imps ::: funs ::: rest, res)(using loweringCtx.withBindings(localVals, classes, localClasses))
     var prefixes: Ls[Block] = Nil
     while next.isDefined do
       val lowerNext = next.get
@@ -2106,12 +2111,14 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     
     // * File-level values participate in the compilation unit's default export and private ABI.
     // * Only values inside local blocks can be replaced by fresh variables without breaking that linkage.
-    inline def topLevelVals = rest.iterator.collect:
-        case obj: ClassDef.Singleton => obj.bsym
+    // Class patterns need to distinguish file-level bindings from those
+    // re-created on each entry to a local scope.
+    inline def topLevelBindings = rest.iterator.collect:
+        case cls: ClassLikeDef => cls.bsym
         case td: TermDefinition if td.k.isInstanceOf[syntax.Val] => td.sym
     
     val blk =
-      inScopedBlockExcept(symbolsToPreserve)(using LoweringCtx.empty(symbolsToPreserve ++ topLevelVals)):
+      inScopedBlockExcept(symbolsToPreserve)(using LoweringCtx.empty(symbolsToPreserve ++ topLevelBindings)):
         block(funs ::: rest, R(main.res))(ImplctRet)
     
     Program(

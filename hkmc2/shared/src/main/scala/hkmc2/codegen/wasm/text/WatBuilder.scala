@@ -2607,7 +2607,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                       resultTypes = Seq.empty,
                     ))
 
-                  case Case.Cls(cls, _) =>
+                  case Case.Cls(cls, _, _) =>
                     val isStructCompatible = ref.test(getScrutExpr, baseObjectRefType(nullable = false))
                     def isArrayCompatible = ref.test(getScrutExpr, RefType(HeapType.Array, nullable = false))
 

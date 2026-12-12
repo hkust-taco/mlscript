@@ -144,7 +144,7 @@ class BlockTraverser:
   
   def applyCase(cse: Case): Unit = cse match
     case Case.Lit(lit) => ()
-    case Case.Cls(cls, path) =>
+    case Case.Cls(cls, path, _) =>
       cls.traverse
       applyPath(path)
     case Case.Tup(len, inf) => ()

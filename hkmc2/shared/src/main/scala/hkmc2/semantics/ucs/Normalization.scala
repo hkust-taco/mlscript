@@ -46,7 +46,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
         // while resolution selected different class-like definitions.
         // Merging also reuses positional field reads. A bare constructor test
         // has no bindings for a later destructuring pattern on the same value.
-        (lhs.symbol is rhs.symbol) && lhs.arguments.getOrElse(Nil).length >= rhs.arguments.getOrElse(Nil).length
+        (lhs.symbol is rhs.symbol) && sameReceiver(lhs, rhs) && lhs.arguments.getOrElse(Nil).length >= rhs.arguments.getOrElse(Nil).length
       case (FlatPattern.Lit(l1), FlatPattern.Lit(l2)) => Literal.sameValue(l1, l2).contains(true)
       case (FlatPattern.Tuple(n1, b1), FlatPattern.Tuple(n2, b2)) => n1 === n2 && b1 === b2
       case (FlatPattern.Record(ls1), FlatPattern.Record(ls2)) =>
@@ -358,7 +358,8 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
             for args <- argsOpt; (arg, _) <- args do LoweringCtx.loweringCtx.collectScopedSym(arg)
             /** Make a continuation that creates the match. */
             def k(ctorSym: ClassLikeSymbol, clsParams: Opt[Ls[TermSymbol]])(st: Path): Block =
-              mkMatch(Case.Cls(ctorSym, st) -> bindArgs(ctorSym, clsParams.getOrElse(Nil), argsOpt.getOrElse(Nil)))
+              val scoped = perInstance(symbol) || symbol.defn.exists(d => LoweringCtx.loweringCtx.localClasses(d.bsym))
+              mkMatch(Case.Cls(ctorSym, st, scoped) -> bindArgs(ctorSym, clsParams.getOrElse(Nil), argsOpt.getOrElse(Nil)))
             symbol match
               case cls: ClassSymbol if ctx.builtins.virtualClasses contains cls =>
                 // [invariant:0] Some classes (e.g., `Int`) from `Prelude` do
@@ -378,7 +379,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
             for (_, s) <- entries do LoweringCtx.loweringCtx.collectScopedSym(s)
             val objectSym = ctx.builtins.Object
             mkMatch( // checking that we have an object
-              Case.Cls(objectSym, State.globalThisSymbol.asThis.sel(objectSym)),
+              Case.Cls(objectSym, State.globalThisSymbol.asThis.sel(objectSym), scoped = false),
               entries.foldRight(lowerSplit(tail, cont)):
                 case ((fieldName, fieldSymbol), blk) =>
                   mkMatch(
@@ -651,6 +652,20 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
 end Normalization
 
 object Normalization:
+  private def perInstance(cls: BaseTypeSymbol): Bool =
+    cls.defn.flatMap(_.owner).exists(_.asDefnSym.asMod.isEmpty)
+
+  /** Tests of an instance member can share a result only when they select
+    * from the same stable receiver. Different references can alias. */
+  private def sameReceiver(lhs: FlatPattern.ClassLike, rhs: FlatPattern.ClassLike): Bool =
+    def receiver(pat: FlatPattern.ClassLike): Opt[Symbol] = pat.constructor match
+      case Term.NewSel(Term.SimpleRef(sym: LocalVarSymbol), _, _) if !sym.mut => S(sym)
+      case Term.NewSel(Term.SelfRef(sym), _, _) => S(sym)
+      case Term.MemberRef(_) => pat.symbol.defn.flatMap(_.owner)
+      case _ => N
+    !perInstance(rhs.symbol) || receiver(lhs).exists: sym =>
+      receiver(rhs).contains(sym)
+
   /**
     * Subtyping relations used in normalization and coverage checking.
     */
@@ -672,8 +687,9 @@ object Normalization:
     // classes such as `Int <: Num`, whose relationship is declared in Prelude.
     // `Int31` deliberately does not extend `Num`: converting it to a `Num`
     // needs to know how the value should be sign-extended.
-    case (ClassLike(_, lhsSym, _, _), ClassLike(_, rhsSym, _, _)) =>
-      isSubclassOf(lhsSym, rhsSym)
+    case (a: ClassLike, b: ClassLike) =>
+      if perInstance(b.symbol) then (a.symbol is b.symbol) && sameReceiver(a, b)
+      else isSubclassOf(a.symbol, b.symbol)
     case (_: FlatPattern, _: FlatPattern) => false
   
   /**
@@ -698,11 +714,10 @@ object Normalization:
     // Under the single-inheritance restriction, two classes where neither is a
     // subclass of the other are provably disjoint. When we add matchable
     // class-like things with multiple inheritance (e.g., interfaces), this check
-    // will need to be refined. `compareCasePattern` includes reflexive
-    // subtyping, so two occurrences of the same class are not considered
-    // disjoint.
+    // will need to be refined. Use nominal subtyping here. Two receivers
+    // whose equality we cannot prove may nevertheless be the same instance.
     case (ClassLike(_, lhsSym, _, _), ClassLike(_, rhsSym, _, _)) =>
-      !compareCasePattern(lhs, rhs) && !compareCasePattern(rhs, lhs)
+      !isSubclassOf(lhsSym, rhsSym) && !isSubclassOf(rhsSym, lhsSym)
     case _ => false
   
   /** Check if `child` is a subclass of `parent` by traversing the class hierarchy.

@@ -360,10 +360,10 @@ class BlockTransformer(subst: SymbolSubst):
   
   def applyCase(cse: Case)(k: Case => Block): Block = cse match
     case Case.Lit(lit) => k(cse)
-    case Case.Cls(cls, path) =>
+    case Case.Cls(cls, path, scoped) =>
       val cls2 = cls.subst
       applyPath(path): path2 =>
-        k(if (cls2 is cls) && (path2 is path) then cse else Case.Cls(cls2, path2))
+        k(if (cls2 is cls) && (path2 is path) then cse else Case.Cls(cls2, path2, scoped))
     case Case.Tup(len, inf) => k(cse)
     case Case.Field(name, safe) => k(cse)
   

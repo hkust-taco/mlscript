@@ -1,0 +1,37 @@
+:.
+:js
+:noInline
+
+// A declaration has a different constructor for each instance of its owner.
+class Owner {
+  class Inner
+  object Token
+}
+
+:expect [1, 2, 0, 1, 2, 0]
+fun classify(a: Owner, b: Owner, x: Any) = if x is
+  a.Inner then 1
+  b.Inner then 2
+  else 0
+fun token(a: Owner, b: Owner, x: Any) = if x is
+  a.Token then 1
+  b.Token then 2
+  else 0
+let a = new Owner
+let b = new Owner
+[classify(a, b, new a.Inner), classify(a, b, new b.Inner), classify(a, b, b.Token),
+ token(a, b, a.Token), token(a, b, b.Token), token(a, b, new a.Inner)]
+//│ = [1, 2, 0, 1, 2, 0]
+//│ a = Owner { Inner: class Inner, Token: Token }
+//│ b = Owner { Inner: class Inner, Token: Token }
+
+// Two different expressions can denote the same receiver.
+:expect [true, false, false]
+fun both(a: Owner, b: Owner, x: Any) = x is a.Inner and x is b.Inner
+[both(a, a, new a.Inner), both(a, b, new a.Inner), both(a, b, new b.Inner)]
+//│ = [true, false, false]
+
+// Knowing the allocation's nominal type does not establish the receiver.
+:expect [false, true, false, true]
+[new a.Inner is b.Inner, new a.Inner is a.Inner, b.Token is a.Token, b.Token is b.Token]
+//│ = [false, true, false, true]
