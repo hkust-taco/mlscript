@@ -885,6 +885,9 @@ object Elaborator:
       "globalThis" -> globalThisSymbol,
     ))
     val superSymbol = builtinOpsMap("super")
+    /** Associate the original instance with its class when publishing a singleton.
+      * An optional second operand identifies the destination for checked initialization. */
+    val bindClassSymbol = BuiltinSymbol("bindClass", BuiltinSymbol.Arity.Variadic, isPure = false)
   transparent inline def State(using state: State): State = state
   
   /** Extracts all parameter lists from a `constructor(...)...` declaration.

@@ -10,7 +10,7 @@ object A with
   val y = 2
   print(A, "|", B)
   print(x, y)
-//│ > A { x: 1, B: B {} } | B {}
+//│ > A { x: 1, B: B } | B
 //│ > 1 undefined
 //│ > A { x: 1, B: B, y: 2 } | B
 //│ > 1 2

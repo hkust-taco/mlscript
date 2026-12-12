@@ -371,6 +371,9 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
                 k(cls, cls.destructuredFields)(unreachableFn.withLoc(ctor.toLoc))
               case cls: ClassSymbol =>
                 subTerm_nonTail(ctor)(k(cls, cls.destructuredFields))
+              case mod: ModuleOrObjectSymbol if mod.asObj.isDefined =>
+                if LoweringCtx.loweringCtx.localVals.contains(mod) then k(mod, N)(mod.bms.get.asMemberRef(mod))
+                else subTerm_nonTail(ctor)(p => k(mod, N)(ClassOf(p)(ctor.toLoc)))
               case mod: ModuleOrObjectSymbol =>
                 subTerm_nonTail(ctor)(k(mod, N))
           case FlatPattern.Tuple(len, inf) => mkMatch(Case.Tup(len, inf) -> lowerSplit(tail, cont))

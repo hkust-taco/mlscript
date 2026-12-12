@@ -120,7 +120,7 @@ object Inheritance:
     nested(member).map(_.sym.toLoc).orElse(member.asTrm.map(_.toLoc)).getOrElse(member.toLoc)
 
   /** Report the member that the object `obj` defines or inherits under the name of the property in which
-    * the JavaScript code of an object stores the class of the object (see `codegen.ObjectClass`).
+    * the JavaScript code of an object stores the class of the object.
     *
     * The JavaScript constructor of an object defines that property on the object, and the generated code
     * reads it to match against the object and to extend or instantiate its class. A member of the same name
@@ -132,7 +132,7 @@ object Inheritance:
     * `parentOf` gives the class-like definition that a definition extends, when resolution found one.
     */
   def validateClassProperty(obj: ModuleOrObjectDef, target: CompilationTarget.JS, parentOf: ClassLikeDef => Opt[ClassLikeDef])(using Raise): Unit =
-    val name = codegen.ObjectClass.propertyName
+    val name = "class"
     val reason = msg"when compiled to ${target.displayName}: a property of that name holds its class"
     // Source aliases and symbol-keyed methods do not occupy the string property. A nested class-like
     // declaration still uses its named binding when it has a function companion.

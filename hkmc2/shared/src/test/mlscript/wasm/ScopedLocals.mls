@@ -139,8 +139,7 @@ new Foo(42, 1).Foo#a
 //│       (local.get $this)
 //│       (local.get $b))
 //│     (return
-//│       (ref.cast (ref $Foo)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Foo_ctor (export "Foo_ctor") (type $Foo_ctor) (param $a (ref null any)) (param $b (ref null any)) (result (ref $Foo))
 //│     (local $this (ref $Foo))
 //│     (local.set $this

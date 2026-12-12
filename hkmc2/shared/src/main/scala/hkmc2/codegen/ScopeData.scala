@@ -245,6 +245,11 @@ object ScopeData:
         case Some(par) => par.obj match
           case _: ScopedObject.Companion => true
           case _: ScopedObject.Top => true
+          // A module initializer's outer block merely scopes the locals of that initializer.
+          case ScopedObject.ScopedBlock(_, block) if obj.isInstanceOf[ScopedObject.Class] =>
+            par.ancestor.exists(_.obj match
+              case ScopedObject.Companion(body, _) => body.ctor is block
+              case _ => false)
           case _ => false
         case None => true
       
@@ -340,11 +345,9 @@ object ScopeData:
           val initial = ancestor.get.children
             .filter:
               case ScopeNode(obj = f: ScopedObject.Func) if f.isMethod.isDefined => false
-              // A function lifted out of an object's method can name the enclosing singleton.
-              case ScopeNode(obj = c: ScopedObject.Class) if c.isObj => true
-              case n => n.obj isnt obj
+              case _ => true
             .collect:
-              case c @ ScopeNode(obj = t: ScopedObject.Referencable[?]) if !c.isLifted && !inModOrTopLevel => t
+              case c @ ScopeNode(obj = t: ScopedObject.Referencable[?]) if !c.isLifted && !inModOrTopLevel && !(t is obj) => t
           initial ::: ancestor.get.reqCaptureObjsImpl
       
       lazy val reqCaptureObjs: List[ScopedObject.Referencable[?]] = obj match

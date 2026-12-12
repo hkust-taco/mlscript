@@ -5,7 +5,6 @@
 // These tests give that scope several shapes. Each result is the one unlifted code produces.
 
 // Each loop iteration and each call defines its own singleton.
-:w
 :expect [[0, 1, 2], 123, [1, 2]]
 fun loopObjects() = {
   let readers = mut []
@@ -28,20 +27,10 @@ fun inLambda() = {
   [make(1)(), make(2)()]
 }
 [loopObjects(), recursive(3), inLambda()]
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+17: 	    object Made { val value = n }
-//│ ╙──       	           ^^^^
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+11: 	  object Level { val depth = n }
-//│ ╙──       	         ^^^^^
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+5: 	    object Current { val index = i }
-//│ ╙──      	           ^^^^^^^
 //│ = [[0, 1, 2], 123, [1, 2]]
 
 // Two singletons with the same name in nested scopes keep separate slots, and two singletons
 // of one scope can read each other.
-:w
 :expect [[1, 2], [true, true]]
 fun shadowed() = {
   object Named { val value = 1 }
@@ -58,23 +47,10 @@ fun mutual() = {
   [Left.other() === Right, Right.other() === Left]
 }
 [shadowed(), mutual()]
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+12: 	  object Right { fun other() = (() => Left)() }
-//│ ╙──       	         ^^^^^
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+11: 	  object Left { fun other() = (() => Right)() }
-//│ ╙──       	         ^^^^
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object Named { val value = 1 }
-//│ ╙──      	         ^^^^^
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+5: 	    object Named { val value = 2 }
-//│ ╙──      	           ^^^^^
 //│ = [[1, 2], [true, true]]
 
 // A singleton's field initializer reads the singleton through a lifted function, and one capture
 // holds both a singleton and a reassigned local.
-:w
 :expect [[true, true], [11, 12, 2]]
 fun selfInitialized() = {
   object Self {
@@ -94,17 +70,10 @@ fun mixedCapture() = {
   [bump(), bump(), count]
 }
 [selfInitialized(), mixedCapture()]
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+11: 	  object Base { val value = 10 }
-//│ ╙──       	         ^^^^
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object Self {
-//│ ╙──      	         ^^^^
 //│ = [[true, true], [11, 12, 2]]
 
 // A member singleton is read through its owner, including from a method of a nested class and
 // from a singleton nested in another one.
-:w
 :expect [16, [false, true, true]]
 class Host(val n: Int) {
   object Inner { val m = 5 }
@@ -128,13 +97,15 @@ fun twoLevels() = {
   Outer.Middle.reader()()
 }
 [new Host(1).nested(10).reader()(), twoLevels()]
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object Inner { val m = 5 }
-//│ ╙──      	         ^^^^^
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+12: 	  object Outer {
-//│ ╙──       	         ^^^^^
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+13: 	    object Middle {
-//│ ╙──       	           ^^^^^^
 //│ = [16, [false, true, true]]
+
+// Returning a class exposes its original constructor to the caller.
+:w
+:expect false
+fun escapingClass() = {
+  object Local
+  Local.class
+}
+escapingClass() === escapingClass()
+//│ ═══[WARNING] Cannot yet lift class `Local` as it is used as a first-class class.
+//│ = false

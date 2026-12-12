@@ -184,6 +184,8 @@ class BlockTransformer(subst: SymbolSubst):
     case p: Path => applyPath(p)(k)
   
   def applyPath(p: Path)(k: Path => Block): Block = p match
+    case c @ ClassOf(obj) =>
+      applyPath(obj)(p => k(if obj is p then c else ClassOf(p)(c.toLoc)))
     case p @ SuperSelect(qual, base, key) =>
       applyPath(qual): qual2 =>
         applyPath(base): base2 =>

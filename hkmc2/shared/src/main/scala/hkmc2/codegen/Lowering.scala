@@ -37,15 +37,17 @@ object Thrw extends TailOp(transfersControl = true):
 
 
 class LoweringCtx(
-  val localVals: Map[TermSymbol, VarSymbol],
+  val localVals: Map[TermSymbol | ModuleOrObjectSymbol, VarSymbol],
+  val objectClasses: Map[ModuleOrObjectSymbol, BlockMemberSymbol],
   val symbolsToPreserve: Set[ScopedSymbol],
   val mayRet: Bool, // For rewriting while loop into tail recursive function, represent whether an explicit return is legal in the current block
   private val definedSymsDuringLowering: collection.mutable.Set[ScopedSymbol], // used to create Scoped blocks
   val returnType: Opt[ErasedValueType], // the declared return type of the enclosing function, used to coerce `return`s
   val superBases: Map[InnerSymbol, Path], // evaluated parents of the enclosing class definitions
 ):
-  def withLocalVals(syms: IterableOnce[TermSymbol -> VarSymbol]): LoweringCtx =
-    LoweringCtx(localVals ++ syms, symbolsToPreserve, mayRet, definedSymsDuringLowering, returnType, superBases)
+  def withLocalVals(syms: IterableOnce[(TermSymbol | ModuleOrObjectSymbol) -> VarSymbol],
+      classes: IterableOnce[ModuleOrObjectSymbol -> BlockMemberSymbol]): LoweringCtx =
+    LoweringCtx(localVals ++ syms, objectClasses ++ classes, symbolsToPreserve, mayRet, definedSymsDuringLowering, returnType, superBases)
   def collectScopedSym(s: ScopedSymbol) = definedSymsDuringLowering.add(s)
   def collectScopedSyms(s: ScopedSymbol*) = definedSymsDuringLowering.addAll(s)
   def registerTempSymbol(trm: Option[Term], erasedType: Opt[ErasedValueType], dbgNme: Str = "tmp")(using State) =
@@ -54,20 +56,20 @@ class LoweringCtx(
     tmp
   def getCollectedSym: collection.Set[ScopedSymbol] = definedSymsDuringLowering
   def apply(v: Value): Value = v match
-    case Value.MemberRef(_, sym: TermSymbol) =>
+    case Value.MemberRef(_, sym: (TermSymbol | ModuleOrObjectSymbol)) =>
       localVals.get(sym).fold(v)(_.asSimpleRef.withLocOf(v))
     case _ => v
 object LoweringCtx:
   def loweringCtx(using sub: LoweringCtx): LoweringCtx = sub
   def empty(symbolsToPreserve: Set[ScopedSymbol]) =
-    LoweringCtx(Map.empty, symbolsToPreserve, mayRet = false, collection.mutable.Set.empty, returnType = N,
+    LoweringCtx(Map.empty, Map.empty, symbolsToPreserve, mayRet = false, collection.mutable.Set.empty, returnType = N,
       superBases = Map.empty)
   def nestFunc(returnType: Opt[ErasedValueType])(using sub: LoweringCtx): LoweringCtx =
-    LoweringCtx(sub.localVals, sub.symbolsToPreserve, mayRet = true, sub.definedSymsDuringLowering, returnType, sub.superBases)
+    LoweringCtx(sub.localVals, sub.objectClasses, sub.symbolsToPreserve, mayRet = true, sub.definedSymsDuringLowering, returnType, sub.superBases)
   def nestScoped(using sub: LoweringCtx): LoweringCtx =
-    LoweringCtx(sub.localVals, sub.symbolsToPreserve, sub.mayRet, collection.mutable.Set.empty, sub.returnType, sub.superBases)
+    LoweringCtx(sub.localVals, sub.objectClasses, sub.symbolsToPreserve, sub.mayRet, collection.mutable.Set.empty, sub.returnType, sub.superBases)
   def withSuperBase(owner: InnerSymbol, parent: Path)(using sub: LoweringCtx): LoweringCtx =
-    LoweringCtx(sub.localVals, sub.symbolsToPreserve, sub.mayRet, sub.definedSymsDuringLowering, sub.returnType, sub.superBases + (owner -> parent))
+    LoweringCtx(sub.localVals, sub.objectClasses, sub.symbolsToPreserve, sub.mayRet, sub.definedSymsDuringLowering, sub.returnType, sub.superBases + (owner -> parent))
 end LoweringCtx
 
 import LoweringCtx.loweringCtx
@@ -122,7 +124,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     def stableDefinition(sym: DefinitionSymbol[?]): Bool =
       sym.isInstanceOf[ClassSymbol] || sym.asObj.isDefined
     parent match
-    case ObjectClass(obj) => withClassParent(obj)(saved => k(ObjectClass(saved)))
+    case ClassOf(obj) => withClassParent(obj)(saved => k(ClassOf(saved)(parent.toLoc)))
     case Value.MemberRef(_, sym) if stableDefinition(sym) => k(parent)
     case Value.SimpleRef(_: TempSymbol) => k(parent)
     case sel: Select if sel.symbol.exists(stableDefinition) =>
@@ -272,13 +274,26 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     // * refer to them before their definitions are lowered, even if an early return skips their initialization.
     // * Keep preserved definitions on their original symbols for imports and subsequent REPL blocks,
     // * which refer to those symbols through a fresh lowering context.
-    val localVals = stats.collect:
+    val localVals: Ls[(TermSymbol | ModuleOrObjectSymbol) -> VarSymbol] = stats.collect:
       case td: TermDefinition if td.k.isInstanceOf[syntax.Val] && td.owner.isEmpty && td.body.isDefined
           && td.hasDeclareModifier.isEmpty && !loweringCtx.symbolsToPreserve(td.sym) =>
         val newSym = new VarSymbol(td.tsym.id, erasedType = td.tsym.sourceErasedType, mut = td.k is syntax.MutVal)
         loweringCtx.collectScopedSym(newSym)
         td.tsym -> newSym
+      case obj: ModuleOrObjectDef if (obj.kind is syntax.Obj) && obj.owner.isEmpty &&
+          obj.hasDeclareModifier.isEmpty && !loweringCtx.symbolsToPreserve(obj.bsym) =>
+        // The class keeps its definition symbol. The instance is a separate lexical
+        // binding that the constructor initializes, possibly after a reader escapes.
+        val instance = VarSymbol(obj.sym.id, obj.sym.erasedType, mut = true)
+        loweringCtx.collectScopedSym(instance)
+        obj.sym -> instance
     
+    val objectClasses = stats.collect:
+      case obj: ModuleOrObjectDef if (obj.kind is syntax.Obj) && obj.hasDeclareModifier.isEmpty && obj.owner.isEmpty =>
+        val binding = if loweringCtx.symbolsToPreserve(obj.bsym) then BlockMemberSymbol(obj.sym.nme, Nil) else obj.bsym
+        loweringCtx.collectScopedSym(binding)
+        obj.sym -> binding
+
     // Statement lowering is in CPS, so directly lowering the rest from its continuation
     // retains every earlier statement's lowering frames. Large module initializers can
     // then exhaust the JavaScript stack. Finish each prefix before lowering its successor;
@@ -505,20 +520,25 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                     mtds, privateFlds, publicFlds, pctor, ctor, mod, bufferable, defn.bsym.asTrm, classKeys)(cfgOverride, defn.annotations)
                 })
                 define(clsDef)
+          def emit(cls: ClsLikeDefn): Block =
+            val rest = continueBlock(stats, res)
+            defn match
+            case obj: ModuleOrObjectDef if obj.kind is syntax.Obj => ObjectLowering(obj, cls, rest)
+            case _ => Define(cls, rest)
           defn.ext match
           case N =>
             debugLoweringThen[ClsLikeDefn](defn.extraAnnotations)(lowerClass(N, ConstructorParams(Nil, false)))
-              (Define(_, continueBlock(stats, res)))
+              (emit)
           case S(ext) =>
             assert(k isnt syntax.Mod) // modules can't extend things and can't have super calls
             debugLoweringThen[ClsLikeDefn](defn.extraAnnotations)(define =>
               classOf(ext.cls, ext): (clsp, params) =>
                 withClassParent(clsp)(parent => lowerClass(S(parent), params)(define))
-            )(Define(_, continueBlock(stats, res)))
+            )(emit)
         case td: TypeDef => // * Type definitions are erased
           continueBlock(stats, res)
     
-    continueBlock(imps ::: funs ::: rest, res)(using loweringCtx.withLocalVals(localVals))
+    continueBlock(imps ::: funs ::: rest, res)(using loweringCtx.withLocalVals(localVals, objectClasses))
     var prefixes: Ls[Block] = Nil
     while next.isDefined do
       val lowerNext = next.get
@@ -536,7 +556,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
             val cls = ClassValueShape.definitionOf(target)
             subTerm(trm): value =>
               val classPath = target match
-                case _: ClassCtorSymbol => value.selSN("class")
+                case _: ClassCtorSymbol => ClassOf(value)(trm.toLoc)
                 case _ => value
               // Read a stored class before evaluating arguments or building a
               // partial constructor, even if its binding is assigned later.
@@ -563,7 +583,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
               // `Obj.class` already evaluates to the class, which a reference to `Obj` stores in a property.
               case sel: NewSel => sel.isClassValue
               case _ => false
-            subTerm(resl)(p => k(if isClass then p else ObjectClass(p), classParamLists(obj)))
+            loweringCtx.objectClasses.get(obj.sym) match
+            case S(binding) => k(binding.asMemberRef(obj.sym).withLocOf(resl), classParamLists(obj))
+            case N => subTerm(resl)(p => k(if isClass then p else ClassOf(p)(p.toLoc), classParamLists(obj)))
           case S(clsDef: ClassLikeDef) =>
             subTerm(resl)(p => k(p, classParamLists(clsDef)))
           case _ => classValue
@@ -1916,6 +1938,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         sym
       case td: TermDefinition if td.tsym.isPrivate =>
         td.tsym
+      case obj: ModuleOrObjectDef if (obj.kind is syntax.Obj) && MemberStorage.sourcePrivateDefinition(obj.sym).isDefined =>
+        obj.sym.privateInstanceField
     val ctor =
       inScopedBlock:
         term_nonTail(Blk(clsBody.nonMethods, clsBody.blk.res), inStmtPos = true)(Assign.discard(_, End()))
@@ -2087,6 +2111,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     // * File-level values participate in the compilation unit's default export and private ABI.
     // * Only values inside local blocks can be replaced by fresh variables without breaking that linkage.
     inline def topLevelVals = rest.iterator.collect:
+        case obj: ModuleOrObjectDef if obj.kind is syntax.Obj => obj.bsym
         case td: TermDefinition if td.k.isInstanceOf[syntax.Val] => td.sym
     
     val blk =

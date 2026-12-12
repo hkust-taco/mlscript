@@ -869,6 +869,11 @@ class ModuleOrObjectSymbol(val tree: Tree.TypeDef, val id: Tree.Ident)(using Sta
     with InnerSymbol
     with NamedSymbol:
 
+  /** A private member instance belongs to the declaring receiver even when its
+    * class moves outside the receiver during lifting. */
+  lazy val privateInstanceField: TermSymbol =
+    TermSymbol(syntax.LetBind, defn.get.owner, id, erasure = erasedType)
+
   /** The [[ErasedValueType]] of this module or object. */
   val erasedType: Opt[ErasedValueType] = S(ErasedType.ValueLike(rsc = S(false), this))
   

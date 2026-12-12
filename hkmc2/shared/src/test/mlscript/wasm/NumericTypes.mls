@@ -261,8 +261,7 @@ wasm.f64.add(Boxed(wasm.i64.const(1), wasm.f64.const(1.5)).f, wasm.f64.const(0.2
 //│       (local.get $this)
 //│       (local.get $f))
 //│     (return
-//│       (ref.cast (ref $Boxed)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Boxed_ctor (export "Boxed_ctor") (type $Boxed_ctor) (param $i i64) (param $f f64) (result (ref $Boxed))
 //│     (local $this (ref $Boxed))
 //│     (local.set $this

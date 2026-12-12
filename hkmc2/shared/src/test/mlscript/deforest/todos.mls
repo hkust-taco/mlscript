@@ -158,12 +158,12 @@ test(p) + f(p) + test(AA(AA(AA(10)))) + test(B)
 //│ set tmp3 = f¹(p⁰);
 //│ set tmp4 = +⁰(tmp2, tmp3);
 //│ set AA_x = 10;
-//│ set tmp8 = test$arg$AA$0$_AA¹(AA_x);
-//│ set AA_x1 = tmp8;
-//│ set tmp9 = test$arg$AA$0$_AA⁰(AA_x1);
-//│ set AA_x2 = tmp9;
-//│ set tmp10 = test$x_AA⁰(AA_x2);
-//│ set tmp5 = test$test⁰(tmp10);
+//│ set tmp9 = test$arg$AA$0$_AA¹(AA_x);
+//│ set AA_x1 = tmp9;
+//│ set tmp10 = test$arg$AA$0$_AA⁰(AA_x1);
+//│ set AA_x2 = tmp10;
+//│ set tmp8 = test$x_AA⁰(AA_x2);
+//│ set tmp5 = test$test⁰(tmp8);
 //│ set tmp6 = +⁰(tmp4, tmp5);
 //│ set deforest$lam = test$x_B⁰();
 //│ set tmp7 = test$test¹(deforest$lam);
@@ -218,26 +218,20 @@ data class D(x)
 //│ deforest > >>> fusing >>>
 //│ deforest > <<< fusing <<<
 
-// TODO: objects are not lifted, so fusing copies a nested definition, which deforestation does not support
-:todo
+// The fused arm must construct its local singleton with the destructured field.
+:expect 1
 fun f(d) = if d is
   D(x) then
     object O with
       val v = x
     O.v
 f(D(1))
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+3: 	    object O with
-//│ ╙──      	           ^
 //│ deforest > >>> fusing >>>
 //│ deforest > D⁰(1) ->
 //│ deforest > 	match: d⁰
 //│ deforest > 	fields: d⁰.x³
 //│ deforest > <<< fusing <<<
-//│ ╔══[INTERNAL ERROR] Compiler reached an unexpected state at 'Rewrite.scala:266': deforestation copying the definition O
-//│ ╟── The compilation result may be incorrect.
-//│ ╙── This is a compiler bug; please report it to the maintainers.
-//│ /!!!\ Uncaught error: java.lang.AssertionError: assertion failed: BlockMemberSymbol member:O for ClsLikeDefn is a free variable for this block
+//│ = 1
 
 
 // TODO: a top-level class defined after a fused top-level match is copied into the extracted rest,

@@ -117,7 +117,18 @@ object Derived extends Outer.Inner1(11)
 //│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   object Derived⁰::Derived¹ extends new Outer⁰^Derived¹.Inner1⁰(11) {  }
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define Derived⁰ as object Derived¹ extends Outer⁰.Inner1⁰ {}; end
+//│ let Derived;
+//│ define Derived as class Derived⁰ extends Outer⁰.Inner1⁰ {
+//│   constructor() {
+//│     do super⁰(11);
+//│     end;
+//│     do bindClass⁰(Derived⁰.this, Derived⁰);
+//│     define Derived¹ as val Derived² = Derived⁰.this;
+//│     end
+//│   }
+//│ };
+//│ do new Derived⁰();
+//│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :expect 11
@@ -139,7 +150,18 @@ object Derived extends Outer.Inner2(12)
 //│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   object Derived²::Derived³ extends new Outer⁰^Derived³.Inner2⁰(12) {  }
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define Derived² as object Derived³ extends Outer⁰.Inner2⁰ {}; end
+//│ let Derived;
+//│ define Derived as class Derived³ extends Outer⁰.Inner2⁰ {
+//│   constructor() {
+//│     do super⁰(12);
+//│     end;
+//│     do bindClass⁰(Derived³.this, Derived³);
+//│     define Derived⁴ as val Derived⁵ = Derived³.this;
+//│     end
+//│   }
+//│ };
+//│ do new Derived³();
+//│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 Derived.x

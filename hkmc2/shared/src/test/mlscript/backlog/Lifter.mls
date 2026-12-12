@@ -103,7 +103,6 @@ A(2).getA()
 //│ = 2
 
 // Calling the getters on Foo itself makes both this and the name Foo refer to the singleton.
-:w
 :expect [true, true, 2]
 fun foo(x) = {
   object Foo {
@@ -114,14 +113,9 @@ fun foo(x) = {
   [Foo.self1 === Foo, Foo.self2 === Foo, Foo.self2.captured]
 }
 foo(2)
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object Foo {
-//│ ╙──      	         ^^^
 //│ = [true, true, 2]
 
 // On a Bar instance, self1 should return that instance (this) and self2 should return the singleton (Foo).
-// The lifter used to turn `Foo` into `Foo.this`.
-:w
 :sir
 fun localInstances() = {
   object Foo {
@@ -135,52 +129,74 @@ fun localInstances() = {
   class Bar extends Foo
   { child: new Bar, singleton: Foo }
 }
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object Foo {
-//│ ╙──      	         ^^^
-//│ ═══[WARNING] Cannot yet lift definition `Bar` as it extends an unliftable class.
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let read, Capture$scope0, read$;
-//│ @inline
-//│ define read$ as fun read$⁰(scope0$cap, Foo)() {
-//│   return read⁰(scope0$cap, Foo)
+//│ let read, Bar, Foo, Capture$scope0, read$;
+//│ define Capture$scope0 as class Capture$scope0¹ {
+//│   constructor Capture$scope0⁰(Foo$0, pending$1) {
+//│     @js.plainField
+//│     define pending$1⁰ as val pending$1¹ = pending$1;
+//│     @js.plainField
+//│     define Foo$0⁰ as val Foo$0¹ = Foo$0;
+//│     end
+//│   }
 //│ };
-//│ define read as fun read⁰(scope0$cap, Foo) {
+//│ @inline
+//│ define read$ as fun read$⁰(scope0$cap, Foo1)() {
+//│   return read⁰(scope0$cap, Foo1)
+//│ };
+//│ define read as fun read⁰(scope0$cap, Foo1) {
 //│   let receiver, singleton;
-//│   set receiver = Foo;
-//│   set singleton = scope0$cap.Foo$0⁰;
+//│   set receiver = Foo1;
+//│   set singleton = scope0$cap.Foo$0¹;
 //│   return { "receiver": receiver, "singleton": singleton }
 //│ };
-//│ define Capture$scope0 as class Capture$scope0¹ {
-//│   constructor Capture$scope0⁰(Foo$0) {
-//│     @js.plainField
-//│     define Foo$0¹ as val Foo$0⁰ = Foo$0;
+//│ define Foo as class Foo⁰ {
+//│   private val scope0$cap⁰;
+//│   constructor(scope0$cap) {
+//│     let singleton;
+//│     set Foo⁰.this.scope0$cap⁰ = scope0$cap;
+//│     set singleton = Foo⁰.this.scope0$cap⁰.pending$1¹;
+//│     match singleton
+//│       true =>
+//│         set Foo⁰.this.scope0$cap⁰.pending$1¹ = false;
+//│         end
+//│     match singleton
+//│       true =>
+//│         do bindClass⁰(Foo⁰.this);
+//│         set Foo⁰.this.scope0$cap⁰.Foo$0¹ = Foo⁰.this;
+//│         end
+//│       else
+//│         end
+//│     end
+//│   }
+//│   method self1⁰ = fun self1¹ {
+//│     return Foo⁰.this
+//│   }
+//│   method self2⁰ = fun self2¹ {
+//│     return Foo⁰.this.scope0$cap⁰.Foo$0¹
+//│   }
+//│   method later⁰ = fun later¹() {
+//│     let read$here;
+//│     set read$here = read$⁰(Foo⁰.this.scope0$cap⁰, Foo⁰.this);
+//│     return read$here
+//│   }
+//│ };
+//│ define Bar as class Bar⁰ extends Foo⁰ {
+//│   private val scope0$cap¹;
+//│   constructor(scope0$cap) {
+//│     do super⁰(scope0$cap);
+//│     end;
+//│     set Bar⁰.this.scope0$cap¹ = scope0$cap;
 //│     end
 //│   }
 //│ };
 //│ define localInstances⁰ as fun localInstances¹() {
-//│   let Bar, Foo, child, singleton, scope0$cap;
-//│   set scope0$cap = new mut Capture$scope0¹(undefined);
-//│   define Foo as object Foo⁰ {
-//│     constructor() {
-//│       set scope0$cap.Foo$0⁰ = Foo⁰;
-//│       end
-//│     }
-//│     method self1⁰ = fun self1¹ {
-//│       return Foo⁰.this
-//│     }
-//│     method self2⁰ = fun self2¹ {
-//│       return Foo⁰
-//│     }
-//│     method later⁰ = fun later¹() {
-//│       let read$here;
-//│       set read$here = read$⁰(scope0$cap, Foo⁰.this);
-//│       return read$here
-//│     }
-//│   };
-//│   define Bar as class Bar⁰ extends Foo⁰.class﹖ {};
-//│   set child = new Bar⁰();
-//│   set singleton = Foo⁰;
+//│   let child, singleton, Foo1, pending, scope0$cap;
+//│   set scope0$cap = new mut Capture$scope0¹(Foo1, pending);
+//│   set scope0$cap.pending$1¹ = true;
+//│   do new Foo⁰(scope0$cap);
+//│   set child = new Bar⁰(scope0$cap);
+//│   set singleton = scope0$cap.Foo$0¹;
 //│   return { "child": child, "singleton": singleton }
 //│ };
 //│ end
@@ -209,7 +225,6 @@ let readOther = other.child.later()
 //│ readOther = fun
 
 // Both readers escape through Early before Late exists. Late calls the saved function from its first field.
-:w
 fun forwardSingleton() = {
   fun read() = Late
   class Reader { fun get() = Late }
@@ -220,12 +235,6 @@ fun forwardSingleton() = {
   object Late { val published = Early.saved() === this }
   { saved: Early.saved, reader: Early.reader, late: Late }
 }
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+8: 	  object Late { val published = Early.saved() === this }
-//│ ╙──      	         ^^^^
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+4: 	  object Early {
-//│ ╙──      	         ^^^^^
 
 :expect [true, true, true, true, true]
 let first = forwardSingleton()

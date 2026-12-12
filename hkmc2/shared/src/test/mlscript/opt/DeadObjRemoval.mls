@@ -25,53 +25,68 @@ fun f() =
   42
 f()
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let A;
+//│ let A, A1;
 //│ define f² as fun f³() {
-//│   let A1;
-//│   define A1 as object A⁰ {
+//│   let A2, A3;
+//│   define A2 as class A⁰ {
 //│     constructor() {
+//│       do bindClass⁰(A⁰.this, A3);
+//│       set A3 = A⁰.this;
 //│       do Predef⁰.print⁰("Hello");
 //│       end
 //│     }
 //│   };
+//│   do new A⁰();
 //│   return 42
 //│ };
-//│ define A as object A¹ { constructor() { do Predef⁰.print⁰("Hello"); end } };
+//│ define A as class A¹ {
+//│   constructor() {
+//│     do bindClass⁰(A¹.this, A1);
+//│     set A1 = A¹.this;
+//│     do Predef⁰.print⁰("Hello");
+//│     end
+//│   }
+//│ };
+//│ do new A¹();
 //│ return 42
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let f1, A2;
+//│ let f1, A2, A3;
 //│ f1 = function f() {
-//│   let A3;
+//│   let A4, A5;
 //│   (class A {
 //│     static {
-//│       globalThis.Object.freeze(new this)
+//│       A4 = this
 //│     }
 //│     constructor() {
-//│       A3 = this;
+//│       if (A5 !== void 0) throw globalThis.Error("Object 'A' has already been initialized.");
 //│       Object.defineProperty(this, "class", {
 //│         value: A
 //│       });
+//│       A5 = this;
 //│       Predef.print("Hello");
 //│     }
 //│     toString() { return runtime.render(this); }
 //│     static [definitionMetadata] = ["object", "A"];
 //│   });
+//│   globalThis.Object.freeze(new A4());
 //│   return 42
 //│ };
 //│ (class A1 {
 //│   static {
-//│     globalThis.Object.freeze(new this)
+//│     A2 = this
 //│   }
 //│   constructor() {
-//│     A2 = this;
+//│     if (A3 !== void 0) throw globalThis.Error("Object 'A' has already been initialized.");
 //│     Object.defineProperty(this, "class", {
 //│       value: A1
 //│     });
+//│     A3 = this;
 //│     Predef.print("Hello");
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "A"];
 //│ });
+//│ globalThis.Object.freeze(new A2());
 //│ return 42
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > Hello

@@ -165,6 +165,9 @@ class BlockSimplifier
     val definedVars = MutSet.empty[ScopedSymbol]
     val localVars = MutSet.empty[ScopedSymbol]
     val usedVars = MutSet.empty[ScopedSymbol]
+    val reusedVars = MutSet.empty[ScopedSymbol]
+    def noteUse(sym: ScopedSymbol): Unit =
+      if !usedVars.add(sym) then reusedVars += sym
     val privateVars = MutSet.empty[TermSymbol]
     val usedPrivateFields = MutSet.empty[TermSymbol]
     lazy val privateFieldsToRemove: Set[TermSymbol] =
@@ -181,14 +184,14 @@ class BlockSimplifier
         override def applyPath(p: Path): Unit =
           p match
             case sel: Select =>
-              sel.symbol.foreach:
+              sel.symbol.map(MemberStorage.symbol).foreach:
                 case ts: TermSymbol =>
                   usedPrivateFields += ts
                 case _ =>
             case Value.SimpleRef(loc: LocalVarSymbol) =>
-              usedVars += loc
+              noteUse(loc)
             case Value.MemberRef(loc, _) =>
-              usedVars += loc
+              noteUse(loc)
             case Cast(_, target, _) => markCastTarget(target)
             case _ =>
           super.applyPath(p)
@@ -206,8 +209,8 @@ class BlockSimplifier
         def markCastTarget(target: ErasedValueType): Unit =
           target.canonicalize match
             case ErasedType.AnyRef(_, tpeSym) =>
-              usedVars += tpeSym.bms.getOrElse:
-                lastWords(s"Missing binding for cast target '${tpeSym.nme}'")
+              noteUse(tpeSym.bms.getOrElse:
+                lastWords(s"Missing binding for cast target '${tpeSym.nme}'"))
             case _ =>
 
         override def applyResult(r: Result): Unit =
@@ -320,6 +323,15 @@ class BlockSimplifier
       case Define(defn: ValDefn, rest) if privateFieldsToRemove(defn.tsym) =>
         Assign.discard(defn.rhs, applyBlock(rest))
       
+      // A trivial local singleton may read its own slot for a checked write.
+      // Neither that read nor its sole allocation makes the pair observable.
+      case Define(cls: ClsLikeDefn, Assign(NoSymbol, Instantiate(_, Value.MemberRef(binding, _), Nil :: Nil), rest))
+          if (binding is cls.sym) && !reusedVars(binding) && !symbolsToPreserve(binding)
+          && cls.isPure && cls.parentPath.isEmpty && cls.preCtor.isEmpty
+          && ObjectLowering.unusedPublication(cls.ctor, usedVars, reusedVars, symbolsToPreserve) =>
+        registerChange(s"rm unused singleton ${binding.showDbg}")
+        applyBlock(rest)
+
       // * Remove local pure definitions that are never read (and are not preserved)
       case Define(defn, rest) =>
         val defnSym = defn.sym
@@ -1742,6 +1754,7 @@ class BlockSimplifier
             // receiver, as in `(x => x).apply(...)`, is not dead.
             fun match
               case Select(qual, _) => applyPath(qual)
+              case ClassOf(obj) => applyPath(obj)
               case SuperSelect(qual, base, key) => applyPath(qual); applyPath(base); applyPath(key)
               case DynSelect(qual, key, _) => applyPath(qual); applyPath(key)
               // Otherwise, `fun` is a direct `Value.MemberRef` to `ts`: the call target itself,

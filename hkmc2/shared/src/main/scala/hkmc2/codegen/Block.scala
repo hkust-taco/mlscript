@@ -1152,6 +1152,7 @@ sealed abstract class Result extends Located:
     case Value.This(sym) => s"this[${sym.showDbg}]"
     case Value.Lit(lit) => lit.idStr
     case Select(q, n) => s"Select(${q.showDbg}, ${n.showDbg})"
+    case ClassOf(obj) => s"ClassOf(${obj.showDbg})"
     case SuperSelect(q, base, n) => s"SuperSelect(${q.showDbg}, ${base.showDbg}, ${n.showDbg})"
     case DynSelect(q, fld, kind) => s"DynSelect(${q.showDbg}, ${fld.showDbg}, ${kind.showDbg})"
     case Call(fun, argss) => s"Call(${fun.showDbg}, [${
@@ -1182,6 +1183,7 @@ sealed abstract class Result extends Located:
     case sel @ Select(q, n) =>
       q.isPure && sel.symbol.exists(_.isAccessPure)
     case DynSelect(q, fld, DynSelectKind.Member(sym)) => q.isPure && fld.isPure && sym.isAccessPure
+    case ClassOf(obj) => obj.isPure
     case sel @ SuperSelect(q, base, key) => q.isPure && base.isPure && key.isPure && sel.symbol.isAccessPure
     case c @ Call(fun, ass) if c.isKnownUnsaturatedCall =>
       fun.isPure && ass.forall(_.forall(a => a.spread.isEmpty && a.value.isPure))
@@ -1200,6 +1202,7 @@ sealed abstract class Result extends Located:
     case Instantiate(mut, cls, argss) => argss.flatten.flatMap(_.value.subBlocks)
     case Select(qual, name) => qual.subBlocks
     case DynSelect(qual, fld, _) => qual.subBlocks ::: fld.subBlocks
+    case ClassOf(obj) => obj.subBlocks
     case SuperSelect(qual, base, key) => qual.subBlocks ::: base.subBlocks ::: key.subBlocks
     case Lambda(params, body) => body :: Nil
     case Cast(value, _, _) => value.subBlocks
@@ -1211,6 +1214,7 @@ sealed abstract class Result extends Located:
     case Instantiate(mut, cls, argss) => cls.freeVars ++ argss.iterator.flatten.flatMap(_.value.freeVars).toSet
     case Cast(value, _, _) => value.freeVars
     case Select(qual, name) => qual.freeVars
+    case ClassOf(obj) => obj.freeVars
     case SuperSelect(qual, base, key) => qual.freeVars ++ base.freeVars ++ key.freeVars
     case Lambda(params, body) => body.freeVars -- params.paramSyms
     case Tuple(mut, elems) => elems.iterator.flatMap(_.value.freeVars).toSet
@@ -1227,6 +1231,7 @@ sealed abstract class Result extends Located:
     case Instantiate(mut, cls, argss) => cls.size + argss.iterator.flatten.map(_.value.size).sum
     case Cast(value, _, _) => value.size
     case Select(qual, name) => qual.size
+    case ClassOf(obj) => obj.size
     case SuperSelect(qual, base, key) => qual.size + base.size + key.size
     case Lambda(params, body) => 1 + body.size
     case Tuple(mut, elems) => elems.iterator.map(_.value.size).sum
@@ -1247,6 +1252,7 @@ sealed abstract class Result extends Located:
     // `SimpleRef` covers locals and builtins. A `val` or `fun` is a block member, so its unqualified
     // references use `MemberRef`. Its declared type lives on the associated `TermSymbol`. A resolved
     // selection such as `this.field` uses the same symbol to find the field's type.
+    case _: ClassOf => S(ErasedType.Unknown)
     case path @ (_: Value.MemberRef | _: Select | _: SuperSelect | _: DynSelect) => path.targetSymbol match
       case S(term: TermSymbol) => term.erasedType
       case S(mod: ModuleOrObjectSymbol) => mod.erasedType
@@ -1675,10 +1681,15 @@ sealed abstract class Path extends TrivialResult:
   def asArg = Arg(spread = N, this)
   /** The nominal class of a constructor or parent operand, when statically known. */
   def classSymbol: Opt[BaseTypeSymbol] = this match
-    case ObjectClass(obj) => obj.targetSymbol.flatMap(_.asObj)
+    case ClassOf(obj) => obj.targetSymbol.flatMap:
+      case ctor: ClassCtorSymbol => S(ctor.associatedCls)
+      case sym => sym.asObj
     case _ => targetSymbol.flatMap:
       case ctor: ClassCtorSymbol => S(ctor.associatedCls)
-      case sym => sym.asCls
+      case sym => sym.asCls.orElse:
+        this match
+          case Value.MemberRef(binding, _) => sym.asObj.filter(_.irClsLikeDefn.exists(_.sym is binding))
+          case _ => N
   def targetSymbol: Opt[DefinitionSymbol[?]] = this match
     case ref: Value.MemberRef => S(ref.disamb)
     case sel: Select => sel.symbol
@@ -1693,17 +1704,10 @@ case class Select(qual: Path, name: Tree.Ident)(val symbol: Opt[DefinitionSymbol
   def withLoc(loc: Opt[Loc]): Select = if loc == toLoc then this else copy()(symbol, loc)(sanitize)
   def extraInfo(using DebugPrinter): Str = symbol.map(s => s"sym=${s.showAsPlain}").mkString
 
-/** The class stored on an object's instance. Keep the selection explicit so that saving or
-  * substituting the object path preserves the distinction between the instance and its class.
-  * The object declaration belongs to the qualifier, including for a private nested object.
-  */
-object ObjectClass:
-  /** The name of the property of an object that holds the class of the object. */
-  val propertyName: Str = "class"
-  def apply(obj: Path): Path = obj.selSN(propertyName)
-  def unapply(path: Path): Opt[Path] = path match
-    case sel @ Select(obj, id) if id.name == propertyName && sel.symbol.isEmpty && obj.targetSymbol.exists(_.asObj.isDefined) => S(obj)
-    case _ => N
+/** The class associated with a singleton or constructor value. A backend
+  * can resolve this projection statically when the declaration is known. */
+final case class ClassOf(value: Path)(val toLoc: Opt[Loc]) extends Path:
+  def withLoc(loc: Opt[Loc]): ClassOf = if loc == toLoc then this else ClassOf(value)(loc)
 
 /** A read of the `value` field of the class of a fixed-size number type, as in `x.value` where `x` has type `Int32`.
   *

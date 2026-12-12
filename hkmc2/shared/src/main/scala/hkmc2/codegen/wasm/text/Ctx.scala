@@ -349,7 +349,7 @@ object FunctionCtx:
   */
 class FunctionCtx(
     _params: Ls[LoweredParamList],
-    thisSym: Opt[InnerSymbol],
+    val thisSym: Opt[InnerSymbol],
     val resultType: Opt[ValType],
     val loc: Opt[Loc],
     paramTypes: Opt[Seq[ValType]] = N,

@@ -231,6 +231,7 @@ class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
     case DynSelectKind.Unknown => doc"${print(qual)}!${print(fld)}"
   
   def print(path: Path)(using Scope): Document = path match
+    case ClassOf(obj) => doc"classOf(${print(obj)})"
     case sel @ SuperSelect(qual, base, key) =>
       doc"super[${print(base)}](${print(qual)}).[${print(key)}]"
     case sel @ Select(qual, name) =>
