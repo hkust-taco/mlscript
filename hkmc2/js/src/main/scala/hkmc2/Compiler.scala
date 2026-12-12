@@ -16,7 +16,7 @@ import scala.collection.mutable.{ArrayBuffer, Buffer}
 @JSExportTopLevel("Compiler")
 class Compiler(using cctx: CompilerCtx):
   
-  private var pathDiagnosticsMap = MutMap.empty[Str, (Int, Buffer[Diagnostic])]
+  private val pathDiagnosticsMap = MutMap.empty[Str, (Int, Buffer[Diagnostic])]
   
   private def mkRaise(path: io.Path): Raise = d =>
     pathDiagnosticsMap.getOrElseUpdate(path.toString, (pathDiagnosticsMap.size, Buffer.empty))._2 += d
@@ -56,12 +56,13 @@ class Compiler(using cctx: CompilerCtx):
   
   @JSExport
   def compile(filePath: Str): CompilationResult =
-    val written = compiler.compileModule(Path(filePath))
-    val perFileDiagnostics = collectDiagnostics()
-    pathDiagnosticsMap = MutMap.empty
-    new CompilationResult:
-      val compiled = written
-      val diagnostics = perFileDiagnostics
+    try
+      val written = compiler.compileModule(Path(filePath))
+      val perFileDiagnostics = collectDiagnostics()
+      new CompilationResult:
+        val compiled = written
+        val diagnostics = perFileDiagnostics
+    finally pathDiagnosticsMap.clear()
 
 /** The result of [[Compiler.compile]], a plain JavaScript object. */
 trait CompilationResult extends js.Object:
@@ -71,6 +72,17 @@ trait CompilationResult extends js.Object:
   val compiled: Bool
   /** The diagnostics reported by this request, grouped by file, in the order in which the files first reported one. */
   val diagnostics: js.Array[js.Dynamic]
+
+/** Compile sources from a host-provided filesystem using the supplied library paths.
+  * Reuse one instance to cache unchanged dependencies across requests. */
+@JSExportTopLevel("BrowserCompiler")
+class BrowserCompiler(fs: DummyFileSystem, paths: MLsCompiler.Paths):
+  private given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(Path("/")))
+  private val compiler = new Compiler
+
+  @JSExport
+  def compile(filePath: Str): CompilationResult =
+    compiler.compile(filePath)
 
 @JSExportTopLevel("Paths")
 final class Paths(prelude: Str, runtime: Str, runtimeSource: Str, term: Str, std: Str = "/std") extends MLsCompiler.Paths:
