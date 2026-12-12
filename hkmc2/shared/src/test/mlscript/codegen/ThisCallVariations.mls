@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -22,7 +23,7 @@ oops.call(Example, 2)
 
 
 // * We could use that syntax as a shorthand:
-fun (.!.) call(receiver, f)(arg) = f.call(receiver, arg)
+fun (.!.) call[A, B](receiver, f: Function[[A], B])(arg: A) = f.call(receiver, arg)
 
 
 // * Notice how it parses with the correct precedence:
@@ -39,7 +40,7 @@ Example .!. oops(2)
 //│   rhs = Tup of Ls of
 //│     IntLit of 2
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let f; f = oops; return runtime.safeCall(f.call(Example1, 2))
+//│ let f; f = oops /* as! Function */; return runtime.safeCall(f.call(Example1, 2))
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [2, 1]
 
@@ -55,41 +56,44 @@ id(Example) .!. oops(2)
 
 
 :e
-data class Example2(val a) with
+data class Duplicate(val a) with
   val a = 1
-  fun f(inc) = Example2(a + inc)
 //│ ╔══[COMPILATION ERROR] Duplicate definition of member named 'a'.
 //│ ╟── Defined at: 
-//│ ║  l.+1: 	data class Example2(val a) with
-//│ ║        	                    ^^^^^
+//│ ║  l.+1: 	data class Duplicate(val a) with
+//│ ║        	                     ^^^^^
 //│ ╟── Defined at: 
 //│ ║  l.+2: 	  val a = 1
 //│ ╙──      	  ^^^^^^^^^
+
+data class Example2(a: Int) {
+  fun f(inc: Int) = Example2(a + inc)
+}
 
 let oops2 = Example2(0).("f")
 //│ oops2 = fun f
 
 Example2(1) .!. oops2(2) .!. oops2(2)
-//│ = Example2(1)
+//│ = Example2(5)
 
 Example2(1).!. oops2(2).!. oops2(2)
-//│ = Example2(1)
+//│ = Example2(5)
 
 (new Example2(1)) .!. oops2(2)
-//│ = Example2(1)
+//│ = Example2(3)
 
 new Example2(1)
   .!. oops2(2)
-//│ = Example2(1)
+//│ = Example2(3)
 
 new Example2(1)
   .!. oops2(2)
   .!. oops2(2)
-//│ = Example2(1)
+//│ = Example2(5)
 
 
 // * Alternative syntax – precedence is now inappropriate
-fun (.>) call(receiver, f)(arg) = f.call(receiver, arg)
+fun (.>) call[A, B](receiver, f: Function[[A], B])(arg: A) = f.call(receiver, arg)
 
 :pt
 :sjs
@@ -105,7 +109,7 @@ Example .> oops(2)
 //│       rhs = Tup of Ls of
 //│         IntLit of 2
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let tmp6; tmp6 = runtime.safeCall(oops(2)); return call1(Example1, tmp6)
+//│ let tmp6; tmp6 = runtime.safeCall(oops(2)); return call1(Example1, tmp6 /* as! Function */)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'a')
 
@@ -119,19 +123,19 @@ oops(2)
 //│ = [2, 1]
 
 
-// * Another alternative syntax – currently adopted in Predef
-fun (|>.) call(receiver, f)(arg) = f.call(receiver, arg)
+// The prelude defines the same operation with the |>. spelling.
 
 Example |>. oops(2)
 //│ = [2, 1]
 
 Example2(1) |>. oops2(2) |>. oops2(2)
-//│ = Example2(1)
+//│ = Example2(5)
 
+:expect 5
 (Example2(1)
   |>. oops2(2)
   |>. oops2(2)
 ).a
-//│ = 1
+//│ = 5
 
 
