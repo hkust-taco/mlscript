@@ -64,6 +64,10 @@ class CompilerCtx(
     * Keep the artifact itself: its symbols, rather than a second path lookup, own the import. */
   private[hkmc2] def recordSourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc]): Unit =
     dependencyRecorder.foreach(_.sourceImports += SourceImport(sym, path, artifact, loc))
+
+  /** Invalidate this unit and its importers if a missing source becomes available. */
+  private[hkmc2] def recordMissingSource(path: io.Path): Unit =
+    dependencyRecorder.foreach(_.noteMissing(path))
   
   /** Elaborate (and, when compiler paths are set, lower) a compilation unit, caching the result.
     *
@@ -245,7 +249,10 @@ class CompilerCtx(
           catch case _: io.FileSystem.FileNotFoundException => false
         (art.ctx is prelude)
           && sourceIsCurrent(cachedFile, art.lastChangedTimestamp)
-          && art.dependencies.forall(dep => sourceIsCurrent(dep.path, dep.lastChangedTimestamp)),
+          && art.dependencies.forall {
+            case SourceDependency.Present(path, timestamp) => sourceIsCurrent(path, timestamp)
+            case SourceDependency.Missing(path) => !fs.exists(path)
+          },
       create = mk,
     )
     dependencyRecorder.foreach(_.note(file, artifact))
@@ -333,8 +340,11 @@ object CompilerCtx:
     private val dependencies = MutSet.empty[SourceDependency]
 
     def note(path: io.Path, artifact: Artifact): Unit =
-      dependencies += SourceDependency(path, artifact.lastChangedTimestamp)
+      dependencies += SourceDependency.Present(path, artifact.lastChangedTimestamp)
       dependencies ++= artifact.dependencies
+
+    def noteMissing(path: io.Path): Unit =
+      dependencies += SourceDependency.Missing(path)
 
     def result: Set[SourceDependency] = dependencies.toSet
   
@@ -407,8 +417,10 @@ object CompilerCache:
   /** @param loc The location of the import statement in the importing unit. */
   final case class SourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc])
 
-  /** The version of one transitive source dependency observed while building an artifact. */
-  final case class SourceDependency(path: io.Path, lastChangedTimestamp: Long)
+  /** The version or absence of one transitive source observed while building an artifact. */
+  enum SourceDependency:
+    case Present(path: io.Path, lastChangedTimestamp: Long)
+    case Missing(path: io.Path)
 
   class PreludeArtifact(
     val tree: syntax.Tree.Block,

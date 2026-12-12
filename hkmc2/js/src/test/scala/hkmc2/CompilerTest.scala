@@ -70,6 +70,20 @@ class CompilerTest extends AnyFunSuite:
     assert(fs.readCount(a) == 2 && fs.readCount(b) == 2)
     assert(fs.read(Path("/B.wat")) != before, "Inlined dependency changes must regenerate the importer")
   
+  test("creating a missing standard library source invalidates transitive importers"):
+    // A worksheet cannot add a source between requests to the same compiler cache.
+    val (fs, compiler) = createCompiler()
+    val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+    fs.write("/Main.mls", wasm + "import \"./Middle.mls\"\nfun Main() = Middle()")
+    fs.write("/Middle.mls", wasm + "import \"std/Added.mls\"\nfun Middle() = Added()")
+    val missing = compiler.compile("/Main.mls")
+    assert(!missing.compiled && missing.diagnostics.nonEmpty, js.JSON.stringify(missing))
+
+    fs.write("/std/Added.mls", wasm + "fun Added() = 42")
+    val repaired = compiler.compile("/Main.mls")
+    assert(repaired.compiled && repaired.diagnostics.isEmpty, js.JSON.stringify(repaired))
+    assert(fs.exists(Path("/std/Added.wat")))
+
   test("compiler can compile a simple program"):
     val (fs, compiler) = createCompiler()
     

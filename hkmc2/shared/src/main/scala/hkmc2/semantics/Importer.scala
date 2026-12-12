@@ -15,7 +15,7 @@ class Importer extends NewResolver:
 
 
   def importPath(rawPath: StrLit, alias: Opt[Ident])(loc: Opt[Loc])
-        (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): Import =
+        (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): Opt[Import] =
     val path = rawPath.value
     val resolved = cctx.moduleResolver.tryResolveModulePath(path, wd).getOrElse:
       val file = io.Path.resolve(wd, path)
@@ -33,7 +33,7 @@ class Importer extends NewResolver:
       if newResolution then sym.currentShapes.add(DynShape())
       Import(sym, specifier, file)(loc)
 
-    resolved match
+    val stmt = resolved match
     case ModuleResolver.ResolvedModule.Verbatim(specifier, name) =>
       dynamicImport(wd / io.RelPath(name), specifier)
 
@@ -44,6 +44,11 @@ class Importer extends NewResolver:
       
       case "mjs" | "js" => dynamicImport(file, target.toString)
         
+      case "mls" if !cctx.fs.exists(file) =>
+        cctx.recordMissingSource(file)
+        raise(ErrorReport(msg"Cannot resolve the import path $path" -> rawPath.toLoc :: Nil))
+        return N
+
       case "mls" =>
         def reportCycle(files: Ls[io.Path]): Import =
           raise:
@@ -82,3 +87,5 @@ class Importer extends NewResolver:
       case _ =>
         raise(ErrorReport(msg"Unsupported file extension: ${file.ext}" -> rawPath.toLoc :: Nil))
         Import(sym, path, file)(loc)
+
+    S(stmt)
