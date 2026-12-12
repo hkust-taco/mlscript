@@ -1,0 +1,20 @@
+:.
+
+// Exercise the emitted consumer, including its own binding with the same name.
+:silent
+import "../../mlscript-compile/slop/CaptureClient.mjs"
+
+:expect [42, 43, 100]
+CaptureClient()
+//│ = [42, 43, 100]
+
+// The imported function captures a compiler-generated temporary for its debug metadata.
+import "../../mlscript-compile/slop/WithHandlerDebug.mls"
+
+:sjs
+:expect 42
+WithHandlerDebug(() => 41)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let lambda; lambda = (undefined, function () { return 41 }); return WithHandlerDebug(lambda)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42

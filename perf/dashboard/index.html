@@ -19,7 +19,7 @@ header{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-con
 h1{font-size:26px;line-height:1.1;margin:0}
 h2{font-size:19px;margin:28px 0 10px;scroll-margin-top:60px}
 .meta{color:var(--ink2);font-size:14px}
-.controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:14px;color:var(--ink2)}
+.controls{display:flex;gap:6px 16px;align-items:center;flex-wrap:wrap;font-size:14px;color:var(--ink2)}
 .controls button{font:inherit;font-size:14px;padding:5px 10px;min-height:32px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;cursor:pointer}
 .controls button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:16px}
@@ -61,8 +61,13 @@ footer{margin-top:32px;color:var(--ink2);font-size:13px}
 <div class="wrap">
   <header>
     <h1 id="title">MLscript compiler performance</h1>
+    <div class="controls">
     <div class="controls" role="group" aria-label="Commits shown">Commits shown:
       <button data-n="20">20</button><button data-n="50">50</button><button data-n="100">100</button><button data-n="0">All</button>
+    </div>
+    <div class="controls" role="group" aria-label="Y axes">Y axes:
+      <button data-zero="1">From 0</button><button data-zero="0">Zoomed</button>
+    </div>
     </div>
   </header>
   <p class="meta" id="meta">Loading…</p>
@@ -79,8 +84,8 @@ const APPS = ['parsing', 'nofib'];
 const COLORS = {parsing: 'var(--s1)', nofib: 'var(--s2)', '': 'var(--s0)'};
 // Sections, in order; a metric goes to the first section whose test matches its name (app prefix removed).
 const SECTIONS = [
-  {id: 'time', short: 'Time', title: 'Time: compiling (JVM and Scala.js) and running the emitted JS', test: m => /^(compile|run) \//.test(m) && !/RSS/.test(m)},
-  {id: 'memory', short: 'Memory', title: 'Memory: peak RSS while compiling and running', test: m => /^(compile|run) \//.test(m)},
+  {id: 'time', short: 'Time', title: 'Time: compiling (JVM and Scala.js) and running the emitted JS', test: (m, unit) => /^(compile|run) \//.test(m) && unit === 'ms'},
+  {id: 'memory', short: 'Memory', title: 'Memory: allocation, retained heap and peak RSS while compiling and running', test: m => /^(compile|run) \//.test(m)},
   {id: 'worksheet', short: 'Worksheet session', title: 'Worksheet session: load time and retained memory', test: m => /^worksheet/.test(m)},
   {id: 'other', short: 'Other', title: 'Other', test: () => true},
 ];
@@ -91,7 +96,13 @@ const HEADLINES = [
   ['Compile time, Scala.js warm', 'compile / JS warm', APPS],
   ['Run time, emitted JS', 'run / JS', APPS],
 ];
+// The rule of perf/compare.py: a change is marked only if it is larger than THRESHOLD and the new
+// value lies outside the range of the metric over the last NOISE_WINDOW hkmc2 commits up to the
+// compared one. RSS metrics vary a lot between runs of the same code, so they are never marked and
+// are left out of the geometric means.
 const THRESHOLD = 0.05;
+const NOISE_WINDOW = 20;
+const informational = n => /RSS/.test(n);
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = id => document.getElementById(id);
@@ -131,16 +142,40 @@ const fmt = (v, unit) => {
   return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + unit;
 };
 const pct = r => (r > 0 ? '+' : r < 0 ? '−' : '±') + Math.abs(r * 100).toFixed(1) + '%';
-const cls = r => r > THRESHOLD ? 'worse' : r < -THRESHOLD ? 'better' : 'same';
+// Allow for floating-point rounding of samples exactly at the threshold, as in compare.py.
+const exceedsThreshold = r => Math.abs(r) > THRESHOLD + Number.EPSILON;
+const cls = r => exceedsThreshold(r) ? (r > 0 ? 'worse' : 'better') : 'same';
 const short = c => c.id.slice(0, 7);
 const title = c => (c.message || '').split('\n')[0];
 const geomean = xs => xs.length ? Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length) : NaN;
 
+function noiseRanges(prev) {
+  // PR pages contain bounded chart history. Their publisher has the full history used for
+  // the PR comment, including samples before a baseline that lies outside the chart window.
+  if (PR?.noiseRanges) return new Map(Object.entries(PR.noiseRanges));
+  const ranges = new Map();
+  if (prev) for (const series of Object.values(data.entries)) {
+    const end = series.findIndex(e => !e.pr && e.commit.id === prev.commit.id) + 1;
+    for (const e of series.slice(Math.max(0, end - NOISE_WINDOW), end)) {
+      for (const {name, value} of e.benches) {
+        const [lo, hi] = ranges.get(name) || [value, value];
+        ranges.set(name, [Math.min(lo, value), Math.max(hi, value)]);
+      }
+    }
+  }
+  return ranges;
+}
+
 let N = 50;
 try { N = +(localStorage.getItem('perf-n') ?? 50); } catch (e) {}
+// Whether the y axes of the charts start at 0, which shows changes in proportion to the values,
+// or zoom in on the range of the values, which shows small changes and noise.
+let ZERO = true;
+try { ZERO = (localStorage.getItem('perf-zero') ?? '1') === '1'; } catch (e) {}
 
 function render() {
-  for (const b of document.querySelectorAll('.controls button')) b.setAttribute('aria-pressed', +b.dataset.n === N);
+  for (const b of document.querySelectorAll('.controls button[data-n]')) b.setAttribute('aria-pressed', +b.dataset.n === N);
+  for (const b of document.querySelectorAll('.controls button[data-zero]')) b.setAttribute('aria-pressed', (b.dataset.zero === '1') === ZERO);
   const all = commits();
   if (!all.length) { $('meta').textContent = 'No results yet.'; return; }
   const hk = all.filter(r => !r.pr);
@@ -153,6 +188,13 @@ function render() {
   const names = [...new Set(all.flatMap(r => Object.keys(r.values)))];
   const unitOf = n => (all.find(r => r.values[n]) || {values: {}}).values[n]?.unit || '';
   const val = (r, n) => r?.values[n]?.value;
+  const ranges = noiseRanges(prev);
+  // The class of the change of metric `n` from `a`, its value at `prev`, to `b`.
+  const flag = ({n, a, b, r}) => {
+    if (informational(n) || !exceedsThreshold(r)) return 'same';
+    const [lo, hi] = ranges.get(n) || [a, a];
+    return b > a ? (b > hi ? 'worse' : 'same') : (b < lo ? 'better' : 'same');
+  };
 
   $('meta').innerHTML = (PR
     ? `<a href="${esc(PR.url)}">${esc(PR.title)}</a> · this run: <a href="${esc(last.commit.url)}">${esc(short(last.commit))}</a> ${esc(title(last.commit))}` +
@@ -163,33 +205,36 @@ function render() {
 
   // —— Summary ——
   const ratio = (n, a, b) => { const x = val(a, n), y = val(b, n); return x && y ? x / y : NaN; };
-  const index = (unit, base) => geomean(names.filter(n => unitOf(n) === unit).map(n => ratio(n, last, base)).filter(x => x > 0));
-  const tile = (k, latest, rPrev, rFirst, series, note = '') => {
+  const counted = unit => names.filter(n => unitOf(n) === unit && !informational(n));
+  const index = (unit, base) => geomean(counted(unit).map(n => ratio(n, last, base)).filter(x => x > 0));
+  const tile = (k, latest, rPrev, rFirst, series, changeClass, note = '') => {
     const pts = series.filter(v => v != null && !isNaN(v));
     const lo = Math.min(...pts), hi = Math.max(...pts), w = 200, h = 34;
     const xy = series.map((v, i) => v == null || isNaN(v) ? null : [series.length > 1 ? i / (series.length - 1) * w : w / 2, hi > lo ? h - 3 - (v - lo) / (hi - lo) * (h - 6) : h / 2]).filter(Boolean);
     return `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${latest}${note ? ` <span class="k">${esc(note)}</span>` : ''}</div>
-      <div class="d">${prev ? `<span><span class="${cls(rPrev - 1)}">${pct(rPrev - 1)}</span> ${prevLabel}</span> · ` : ''}<span><span class="${cls(rFirst - 1)}">${pct(rFirst - 1)}</span> over ${rows.length}</span></div>
+      <div class="d">${prev ? `<span><span class="${changeClass(rPrev - 1)}">${pct(rPrev - 1)}</span> ${prevLabel}</span> · ` : ''}<span><span class="${changeClass(rFirst - 1)}">${pct(rFirst - 1)}</span> over ${rows.length}</span></div>
       <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--s0)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${xy.map(p => p.join(',')).join(' ')}"/></svg></div>`;
   };
   const tiles = [];
   for (const unit of ['ms', 'MB']) {
-    const label = unit === 'ms' ? 'All times, geometric mean' : 'All memory, geometric mean';
-    const series = rows.map(r => geomean(names.filter(n => unitOf(n) === unit).map(n => (val(r, n) && val(first, n)) ? val(r, n) / val(first, n) : NaN).filter(x => x > 0)) * 100);
+    if (!counted(unit).length) continue;
+    const label = unit === 'ms' ? 'All times, geometric mean' : 'All memory but RSS, geometric mean';
+    const series = rows.map(r => geomean(counted(unit).map(n => (val(r, n) && val(first, n)) ? val(r, n) / val(first, n) : NaN).filter(x => x > 0)) * 100);
     const rp = prev ? index(unit, prev) : 1, rf = index(unit, first);
-    tiles.push(tile(label, (rf * 100).toFixed(1), rp, rf, series, 'first shown = 100'));
+    tiles.push(tile(label, (rf * 100).toFixed(1), rp, rf, series, cls, 'first shown = 100'));
   }
   for (const [label, metric, apps] of HEADLINES) {
     const ns = apps.map(a => a ? `${a} / ${metric}` : metric).filter(n => names.includes(n));
     if (!ns.length) continue;
     const unit = unitOf(ns[0]);
     const agg = r => geomean(ns.map(n => val(r, n)).filter(x => x > 0));
-    tiles.push(tile(label + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), prev ? agg(last) / agg(prev) : 1, agg(last) / agg(first), rows.map(agg)));
+    tiles.push(tile(label + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), prev ? agg(last) / agg(prev) : 1, agg(last) / agg(first), rows.map(agg),
+      informational(metric) ? () => 'same' : cls));
   }
   const changes = names.map(n => ({n, a: val(prev, n), b: val(last, n), u: unitOf(n)}))
-    .map(c => ({...c, r: c.a && c.b ? c.b / c.a - 1 : NaN}))
+    .map(c => ({...c, r: c.a && c.b != null ? (c.b - c.a) / c.a : NaN}))
     .sort((x, y) => (Math.abs(y.r) || 0) - (Math.abs(x.r) || 0));
-  const tr = c => `<tr><td><a href="#${esc(sectionOf(c.n))}">${esc(c.n)}</a></td><td>${fmt(c.a, c.u)}</td><td>${fmt(c.b, c.u)}</td><td class="${cls(c.r)}">${isNaN(c.r) ? '–' : pct(c.r)}</td></tr>`;
+  const tr = c => `<tr><td><a href="#${esc(sectionOf(c.n).id)}">${esc(c.n)}</a></td><td>${fmt(c.a, c.u)}</td><td>${fmt(c.b, c.u)}</td><td class="${flag(c)}">${isNaN(c.r) ? '–' : pct(c.r)}</td></tr>`;
   const head = `<tr><th>Metric</th><th>${prev ? esc(short(prev.commit)) : 'Previous'}</th><th>${esc(short(last.commit))}</th><th>Change</th></tr>`;
   $('summary').innerHTML = `<div class="tiles">${tiles.join('')}</div>
     <h2 id="changes">${PR ? 'Biggest changes from hkmc2' : 'Biggest changes at the latest commit'}</h2>
@@ -200,7 +245,7 @@ function render() {
   const groups = new Map();
   for (const n of names) {
     const [app, metric] = split(n);
-    const s = SECTIONS.find(s => s.test(metric));
+    const s = sectionOf(n);
     if (!groups.has(s.id)) groups.set(s.id, new Map());
     const charts = groups.get(s.id);
     if (!charts.has(metric)) charts.set(metric, []);
@@ -217,7 +262,10 @@ function render() {
       `<div class="card"><h3>${esc(chartTitle(metric))}<span class="unit"></span></h3>
        <div class="fig" data-metric="${esc(metric)}" data-apps="${esc(as.join(','))}"><svg role="img" aria-label="${esc(metric)} over commits"></svg></div></div>`).join('')}</div>`;
   }).join('');
-  function sectionOf(n) { return SECTIONS.find(s => s.test(split(n)[1])).id; }
+  function sectionOf(n) {
+    const metric = split(n)[1], unit = unitOf(n);
+    return SECTIONS.find(s => s.test(metric, unit));
+  }
 
   const baselineIndex = PR ? rows.indexOf(prev) : -1;
   for (const fig of document.querySelectorAll('.fig')) drawChart(fig, rows, baselineIndex);
@@ -233,9 +281,13 @@ function drawChart(fig, rows, baselineIndex) {
     if (!vals.length) { svg.innerHTML = ''; return; }
     const unit = rows.map(r => r.values[key(apps[0])]?.unit).find(Boolean) || '';
     let lo = Math.min(...vals), hi = Math.max(...vals);
-    // The axis spans at least 10% of the values, so that noise of a fraction of a percent looks flat.
-    const span = Math.max(hi - lo, (hi + lo) / 2 * 0.1), mid = (hi + lo) / 2;
-    lo = Math.max(0, mid - span * 0.6); hi = mid + span * 0.6;
+    if (ZERO || hi === 0) {
+      lo = 0; hi = hi * 1.1 || 1;
+    } else {
+      // The axis spans at least 10% of the values, so that noise of a fraction of a percent looks flat.
+      const span = Math.max(hi - lo, (hi + lo) / 2 * 0.1), mid = (hi + lo) / 2;
+      lo = Math.max(0, mid - span * 0.6); hi = mid + span * 0.6;
+    }
     const x = i => L + (rows.length > 1 ? i / (rows.length - 1) * (W - L - R) : (W - L - R) / 2);
     const y = v => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
     const [dUnit, k] = scaleFor(unit, Math.max(...vals));
@@ -243,7 +295,7 @@ function drawChart(fig, rows, baselineIndex) {
     // Enough decimals to tell the ticks apart, which are 40% of the axis range apart.
     const digits = Math.min(3, Math.max(0, Math.ceil(-Math.log10((hi - lo) * k * 0.4))));
     const tickLabel = t => (t * k).toFixed(digits);
-    const ticks = [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi - (hi - lo) * 0.1];
+    const ticks = ZERO ? [0, hi / 2, hi - hi * 0.1] : [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi - (hi - lo) * 0.1];
     let s = ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${esc(tickLabel(t))}</text>`).join('');
     // The commits of a PR (on a PR page) start at index `p` and sit on a shaded band.
     const p = rows.findIndex(r => r.pr);
@@ -292,8 +344,10 @@ if (PR) {
   document.title = `PR #${PR.number} · MLscript compiler performance`;
   $('title').textContent = `MLscript compiler performance · PR #${PR.number}`;
 }
-for (const b of document.querySelectorAll('.controls button'))
+for (const b of document.querySelectorAll('.controls button[data-n]'))
   b.addEventListener('click', () => { N = +b.dataset.n; try { localStorage.setItem('perf-n', N); } catch (e) {} render(); });
+for (const b of document.querySelectorAll('.controls button[data-zero]'))
+  b.addEventListener('click', () => { ZERO = b.dataset.zero === '1'; try { localStorage.setItem('perf-zero', b.dataset.zero); } catch (e) {} render(); });
 if (data) render(); else $('meta').textContent = 'No results yet.';
 }
 </script>
