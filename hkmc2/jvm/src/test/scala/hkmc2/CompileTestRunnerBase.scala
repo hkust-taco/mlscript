@@ -23,6 +23,7 @@ abstract class CompileTestRunnerBase(
   given CompilerCtx = cctx
   
   protected def cctx: CompilerCtx
+  protected def contextFor(file: os.Path): CompilerCtx = cctx
   
   private val inParallel = isInstanceOf[ParallelTestExecution]
   
@@ -53,7 +54,7 @@ abstract class CompileTestRunnerBase(
         // Synchronize diagnostic output to avoid interleaving since the compiler tests run in parallel.
         val wrap: (=> Unit) => Unit = body => this.synchronized(body)
         val report = ReportFormatter(System.out.println, mainTestDir, colorize = true, wrap = Some(wrap))
-        val compiler = MLsCompiler(mkRaise = report.mkRaise)
+        val compiler = MLsCompiler(mkRaise = report.mkRaise)(using contextFor(file))
         val compiled = compiler.compileModule(file)
         
         if report.hasDiagnostics then

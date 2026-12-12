@@ -37,8 +37,8 @@ class Watcher(dirs: Ls[File]):
   // * Pinned to the same root configuration the compile path below uses, so that compilation units
   // * cached in this long-lived context do not depend on which watched file first imported them.
   private val watcherWorkingDir = os.pwd/os.up
-  given cctx: CompilerCtx = CompilerCtx.fresh(FileSystem.default,
-    TestFolders.compilerPaths(watcherWorkingDir), Config.default(TestFolders.mainTestDir(watcherWorkingDir)))
+  given cctx: CompilerCtx = TestFolders.compilerCtx(watcherWorkingDir)
+  private val contexts = new TestFolders.TestContexts(watcherWorkingDir, cctx)
   
   val watcher: DirectoryWatcher = DirectoryWatcher.builder()
     .logger(org.slf4j.helpers.NOPLogger.NOP_LOGGER)
@@ -108,14 +108,15 @@ class Watcher(dirs: Ls[File]):
       val preludePath = testBasePath/"mlscript"/"decls"/"Prelude.mls"
       val predefPath = testBasePath/"mlscript-compile"/"Predef.mls"
       val isModuleFile = path.segments.contains("mlscript-compile")
+      val session = contexts.forFile(path)
       if isModuleFile
       then
         MLsCompiler(
           mkRaise = ReportFormatter(System.out.println, rootPath, colorize = true).mkRaise
-        ).compileModule(path)
+        )(using session).compileModule(path)
       else
         val dm = new MainDiffMaker(rootPath.toString, path, preludePath, predefPath, relativeName):
-          def cctx = Watcher.this.cctx
+          def cctx = session
           override def unhandled(blockLineNum: Int, exc: Throwable): Unit =
             exc.printStackTrace()
             super.unhandled(blockLineNum, exc)
