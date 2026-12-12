@@ -656,6 +656,7 @@ object Elaborator:
   
   final case class RuntimeSymbols(
       module: BlockMemberSymbol,
+      callable: TermSymbol,
       loopEnd: ModuleOrObjectSymbol,
       tuple: ModuleOrObjectSymbol,
       str: ModuleOrObjectSymbol,
@@ -720,6 +721,7 @@ object Elaborator:
       val pattern = cls("Pattern")
       RuntimeSymbols(
         module = module,
+        callable = term("Callable"),
         loopEnd = modOrObj("LoopEnd"),
         tuple = tuple,
         str = str,
@@ -818,6 +820,7 @@ object Elaborator:
       cachedRuntimeSymbols.getOrElse:
         lastWords("Runtime symbols have not been initialized from Runtime.mls.")
     def runtimeModuleSymbol: BlockMemberSymbol = runtimeSymbols.module
+    def callableSymbol: TermSymbol = runtimeSymbols.callable
     def loopEndSymbol: ModuleOrObjectSymbol = runtimeSymbols.loopEnd
     def tupleSymbol: ModuleOrObjectSymbol = runtimeSymbols.tuple
     def strSymbol: ModuleOrObjectSymbol = runtimeSymbols.str

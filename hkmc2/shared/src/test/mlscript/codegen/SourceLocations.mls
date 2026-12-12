@@ -32,12 +32,11 @@ fun abstractFunction()
 //│ ║  l.+1: 	@inline
 //│ ╙──      	^^^^^^^
 
-// This error is emitted from lowered IR after the prefix has become a temporary.
+// JS emission reports the whole intrinsic call after lowering its argument to a temporary.
 :ftc
+:noInline
 :ge
-let index = 0
-[(x => x)].(index)(1)
-//│ ╔══[COMPILATION ERROR] Cannot determine if the dynamic selection is a function object.
-//│ ║  l.+2: 	[(x => x)].(index)(1)
-//│ ╙──      	^^^^^^^^^^^^^^^^^
-//│ index = 0
+fun located(index: Int) = wasm.i32.const([(x => x)].(index)(1))
+//│ ╔══[COMPILATION ERROR] WebAssembly intrinsics are not available when targeting JavaScript
+//│ ║  l.+1: 	fun located(index: Int) = wasm.i32.const([(x => x)].(index)(1))
+//│ ╙──      	                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

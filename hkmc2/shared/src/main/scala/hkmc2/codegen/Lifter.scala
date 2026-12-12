@@ -277,6 +277,10 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
             case None => ()
             case Some(ParentDefn(s)) =>
               if nestedScopes.contains(s) then inheritanceTree += (s -> isym)
+            // An immutable runtime export is initialized before the compilation unit.
+            // A class extending it has no local parent definition to move or capture.
+            case Some(sel @ Select(Value.SimpleRef(runtime), _)) if (runtime is State.runtimeSymbol)
+              && sel.symbol.exists(_.asTrm.exists(_.k is syntax.ImmutVal)) => ()
             case _ if !ignored.contains(isym) =>
               raise(WarningReport(
                 msg"Cannot yet lift definition `${sym.nme}` as it extends an expression." -> N :: Nil,

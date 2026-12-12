@@ -74,7 +74,7 @@ staged module LiftedLambda with
 //│   return +⁰(x, y)
 //│ };
 //│ @staged
-//│ define Function$ as staged class Function$⁰ extends globalThis⁰.Function⁰ {
+//│ define Function$ as staged class Function$⁰ extends runtime⁰.Callable⁰ {
 //│   private val x⁰;
 //│   constructor(x) {
 //│     do super⁰();
@@ -82,7 +82,7 @@ staged module LiftedLambda with
 //│     set Function$⁰.this.x⁰ = x;
 //│     end
 //│   }
-//│   method call⁰ = fun call¹(y) {
+//│   method call⁰ = fun call¹(thisArg, y) {
 //│     return lambda⁰(Function$⁰.this.x⁰, y)
 //│   }
 //│ };
@@ -157,7 +157,7 @@ staged module LiftedMultParams with
 //│   return +⁰(x, y)
 //│ };
 //│ @staged
-//│ define Function$ as staged class Function$¹ extends globalThis⁰.Function⁰ {
+//│ define Function$ as staged class Function$¹ extends runtime⁰.Callable⁰ {
 //│   private val x¹;
 //│   constructor(x) {
 //│     do super⁰();
@@ -165,7 +165,7 @@ staged module LiftedMultParams with
 //│     set Function$¹.this.x¹ = x;
 //│     end
 //│   }
-//│   method call² = fun call³(y) {
+//│   method call² = fun call³(thisArg, y) {
 //│     return lambda$⁰(Function$¹.this.x¹, y)
 //│   }
 //│ };
