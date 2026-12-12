@@ -20,8 +20,7 @@ class Importer extends NewResolver:
     val resolved = cctx.moduleResolver.tryResolveModulePath(path, wd).getOrElse:
       val file = io.Path.resolve(wd, path)
       if path.startsWith(".") || path.startsWith("/") then
-        val target = cctx.moduleResolver.targetPathForSource(file).getOrElse(file)
-        ModuleResolver.ResolvedModule.File(file, target, file.baseName)
+        cctx.moduleResolver.resolveFile(file)
       else ModuleResolver.ResolvedModule.Verbatim(path, file.baseName)
 
     val nme = resolved.moduleName
@@ -74,6 +73,8 @@ class Importer extends NewResolver:
               source = Diagnostic.Source.Compilation))
 
             val jsPath = artifact.compilationUnit.modulePath
+            softAssert(target === file || target.toString === jsPath,
+              s"Import '$path' resolves to '$target' but the compiler emits '$jsPath'")
 
             // Alias only the lexical binding. Both resolution and WASM linking follow the
             // original definition, even when two aliases refer to the same source.

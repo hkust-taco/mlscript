@@ -39,6 +39,47 @@ class CompilerTest extends AnyFunSuite:
     given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
     (fs, new Compiler)
 
+  private def compilerWithResolver(fs: InMemoryFileSystem, resolver: ModuleResolver): Compiler =
+    val sessionPaths = new MLsCompiler.Paths:
+      export paths.{preludeFile, runtimeFile, runtimeSourceFile, termFile}
+      def moduleResolver(using io.FileSystem): ModuleResolver = resolver
+    given CompilerCtx = CompilerCtx.fresh(fs, sessionPaths, Config.default(Path("/")))
+    new Compiler
+
+  test("relocated standard library imports share the source cache and use deployed JavaScript paths"):
+    // Worksheets cannot relocate modules or count reads of a source reached by two specifiers.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver.StandardLibrary(Path("/lib")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/lib/Library.mls" => S(Path("/dist/vendor/lib.mjs"))
+        case "/lib/value.js" => S(Path("/dist/vendor/data.js"))
+        case "/src/Main.mls" => S(Path("/dist/main.mjs"))
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    fs.write("/lib/value.js", "export default 42;")
+    fs.write("/lib/Library.mls", """#lang(0.3.x)
+                                   |import "std/value.js"
+                                   |fun helper() = "This body is deliberately too large for automatic inlining."
+                                   |module Library {
+                                   |  fun read() = helper() + value
+                                   |}
+                                   |""".stripMargin)
+    fs.write("/src/Main.mls", """#lang(0.3.x)
+                                |import "std/Library.mls"
+                                |import "../lib/Library.mls" as Other
+                                |Library.read() + Other.read()
+                                |""".stripMargin)
+
+    for file <- "/src/Main.mls" :: "/lib/Library.mls" :: Nil do
+      val result = compiler.compile(file)
+      assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    assert(fs.readCount(Path("/lib/Library.mls")) == 1)
+    val library = fs.read("/dist/vendor/lib.mjs")
+    val main = fs.read("/dist/main.mjs")
+    assert(library.contains("from \"./data.js\""))
+    assert(main.contains("from \"./vendor/data.js\""))
+    assert(main.linesIterator.exists(line => line.contains("modulePrivate") && line.contains("./vendor/lib.mjs")), main)
+
   test("compiler parses each compilation unit only once"):
     val fs = new CountingFileSystem(loadStandardLibrary())
     given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
