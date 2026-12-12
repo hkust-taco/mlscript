@@ -6,7 +6,7 @@ fun f = print(A)
 object A with
   f // A is not fully initialized yet but can still be accessed
   val x = 1
-//│ > A {}
+//│ > A
 
 // * By contrast:
 fun f = print(A)
@@ -30,8 +30,8 @@ object A with
   f
   val x = 1
   f
-//│ > A5 {} undefined
-//│ > A5 { x: 1 } 1
+//│ > A undefined
+//│ > A { x: 1 } 1
 
 f
 //│ > A { x: 1 } 1

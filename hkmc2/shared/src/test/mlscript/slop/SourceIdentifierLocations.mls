@@ -56,6 +56,7 @@ if Box(42) is Box(x) then x else 0
 //│             path = MemberRef{disamb=class:Box²} loc[1:15-1:18]:
 //│               bms = member:Box¹
 //│               disamb = class:Box²
+//│             scoped = false
 //│           _2 = Assign:
 //│             lhs = tmp:arg$Box$0$⁰
 //│             rhs = Select{sym=term:Box²/value⁰} loc[1:19-1:20]:

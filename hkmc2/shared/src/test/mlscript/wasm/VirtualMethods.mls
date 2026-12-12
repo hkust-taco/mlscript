@@ -48,8 +48,7 @@ callF(B())
 //│     (ref.func $B_f)))
 //│   (func $A_init (export "A_init") (type $A_init) (param $this (ref $A)) (result (ref $A))
 //│     (return
-//│       (ref.cast (ref $A)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $A_ctor (export "A_ctor") (type $A_ctor) (result (ref $A))
 //│     (local $this (ref $A))
 //│     (local.set $this
@@ -71,8 +70,7 @@ callF(B())
 //│       (call $A_init
 //│         (local.get $this)))
 //│     (return
-//│       (ref.cast (ref $B)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $B_ctor (export "B_ctor") (type $B_ctor) (result (ref $B))
 //│     (local $this (ref $B))
 //│     (local.set $this
@@ -196,8 +194,7 @@ callPrim(W())
 //│   (global $n32 (export "n32") (mut i32) (i32.const 0))
 //│   (func $V_init (export "V_init") (type $V_init) (param $this (ref $V)) (result (ref $V))
 //│     (return
-//│       (ref.cast (ref $V)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $V_ctor (export "V_ctor") (type $V_ctor) (result (ref $V))
 //│     (local $this (ref $V))
 //│     (local.set $this
@@ -216,8 +213,7 @@ callPrim(W())
 //│       (call $V_init
 //│         (local.get $this)))
 //│     (return
-//│       (ref.cast (ref $W)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $W_ctor (export "W_ctor") (type $W_ctor) (result (ref $W))
 //│     (local $this (ref $W))
 //│     (local.set $this
@@ -372,8 +368,7 @@ readChild(new Child())
 //│     (ref.func $Child_get)))
 //│   (func $Parent_init (export "Parent_init") (type $Parent_init) (param $this (ref $Parent)) (result (ref $Parent))
 //│     (return
-//│       (ref.cast (ref $Parent)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Parent_ctor (export "Parent_ctor") (type $Parent_ctor) (result (ref $Parent))
 //│     (local $this (ref $Parent))
 //│     (local.set $this
@@ -392,8 +387,7 @@ readChild(new Child())
 //│       (call $Parent_init
 //│         (local.get $this)))
 //│     (return
-//│       (ref.cast (ref $Child)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Child_ctor (export "Child_ctor") (type $Child_ctor) (result (ref $Child))
 //│     (local $this (ref $Child))
 //│     (local.set $this

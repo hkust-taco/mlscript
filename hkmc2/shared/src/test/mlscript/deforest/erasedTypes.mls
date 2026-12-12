@@ -285,7 +285,7 @@ isO(O)
 //│ deforest > 	match: x⁰
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let $x_O, $x_rest, deforest$lam: Function⁰;
+//│ let O, $x_O, $x_rest, deforest$lam: Function⁰;
 //│ @affine(1) @private
 //│ define $x_O as fun $x_O⁰()(): Int⁰ {
 //│   return 1
@@ -298,7 +298,13 @@ isO(O)
 //│ define isO⁰ as fun isO¹(x: Function⁰): Int⁰ {
 //│   return (x() as! Int⁰)
 //│ };
-//│ define O¹ as object O⁰;
+//│ define O as class O² {
+//│   constructor() {
+//│     define O¹ as val O⁰: O² = O².this;
+//│     end
+//│   }
+//│ };
+//│ do new O²();
 //│ set deforest$lam = $x_O⁰();
 //│ return isO¹(deforest$lam)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -480,7 +486,7 @@ get(idpoly(Box(42))) + idpoly(Box(1)).v
 //│ deforest > 	select: v
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Int⁰, get$b_Box, get$b_rest, get$get, tmp1: Function⁰, tmp2: Function⁰, tmp3: Int⁰, tmp4: Int⁰, idpoly$idpoly, idpoly$idpoly1, Box_v: Int⁰, Box_v1: Int⁰;
+//│ let tmp: Int⁰, get$b_Box, get$b_rest, get$get, tmp1: Function⁰, tmp2: Int⁰, tmp3: Function⁰, tmp4: Int⁰, idpoly$idpoly, idpoly$idpoly1, Box_v: Int⁰, Box_v1: Int⁰;
 //│ @private @private
 //│ define get$get as fun get$get¹(b: Function⁰): Int⁰ {
 //│   let v: Int⁰, arg$Box$0$: Int⁰;
@@ -521,13 +527,13 @@ get(idpoly(Box(42))) + idpoly(Box(1)).v
 //│   end
 //│ };
 //│ set Box_v = 42;
-//│ set tmp2 = get$b_Box¹(Box_v);
-//│ set tmp1 = idpoly$idpoly¹(tmp2);
+//│ set tmp3 = get$b_Box¹(Box_v);
+//│ set tmp1 = idpoly$idpoly¹(tmp3);
 //│ set tmp = get$get¹(tmp1);
 //│ set Box_v1 = 1;
 //│ set tmp4 = Box_v1;
-//│ set tmp3 = idpoly$idpoly²(tmp4);
-//│ return +⁰(tmp, tmp3)
+//│ set tmp2 = idpoly$idpoly²(tmp4);
+//│ return +⁰(tmp, tmp2)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 43
 
@@ -614,7 +620,7 @@ data class O(b: Object)
 private fun get(h) = h.O#b
 get(O(Box(42)))
 //│ deforest > >>> fusing >>>
-//│ deforest > O²(tmp⁰) ->
+//│ deforest > O³(tmp⁰) ->
 //│ deforest > 	select: b
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -624,13 +630,13 @@ get(O(Box(42)))
 //│   return h
 //│ };
 //│ @private
-//│ define get¹⁰ as fun get¹¹(h: O³): Object⁰ {
+//│ define get¹⁰ as fun get¹¹(h: O⁴): Object⁰ {
 //│   return h.b¹¹
 //│ };
 //│ @data
-//│ define O⁴ as class O³ {
+//│ define O⁵ as class O⁴ {
 //│   val b¹²: Object⁰;
-//│   constructor O²(b: Object⁰) {
+//│   constructor O³(b: Object⁰) {
 //│     define b¹² as val b¹¹: Object⁰ = b;
 //│     end
 //│   }
@@ -789,9 +795,9 @@ private fun test(c, d) =
     1
 test(false, true)
 //│ deforest > >>> fusing >>>
-//│ deforest > O⁵(tmp¹) ->
+//│ deforest > O⁶(tmp¹) ->
 //│ deforest > 	select: b
-//│ deforest > O⁵(tmp¹) ->
+//│ deforest > O⁶(tmp¹) ->
 //│ deforest > 	select: b
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -840,7 +846,7 @@ test(false, true)
 //│   return x
 //│ };
 //│ @private
-//│ define get¹² as fun get¹³(h: O⁶): A⁰ {
+//│ define get¹² as fun get¹³(h: O⁷): A⁰ {
 //│   return h.b¹³
 //│ };
 //│ @private
@@ -879,9 +885,9 @@ test(false, true)
 //│   }
 //│ };
 //│ @data
-//│ define O⁷ as class O⁶ {
+//│ define O⁸ as class O⁷ {
 //│   val b¹⁴: A⁰;
-//│   constructor O⁵(b: A⁰) { define b¹⁴ as val b¹³: A⁰ = b; end }
+//│   constructor O⁶(b: A⁰) { define b¹⁴ as val b¹³: A⁰ = b; end }
 //│ };
 //│ return test$test¹(false, true)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -901,9 +907,9 @@ f(A, A)
 //│ deforest > 	match: b¹⁵
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let f$b_A, f$b_rest, f$a_rest, f$f, deforest$lam: Function⁰;
+//│ let A, f$b_A, f$b_rest, f$a_rest, f$f, deforest$lam: Function⁰;
 //│ @private @private
-//│ define f$f as fun f$f⁰(a: A³, b: Function⁰): Int⁰ {
+//│ define f$f as fun f$f⁰(a: A⁴, b: Function⁰): Int⁰ {
 //│   match a
 //│     AA⁰ =>
 //│       return f$f⁰(a, undefined)
@@ -924,25 +930,31 @@ f(A, A)
 //│   return null
 //│ };
 //│ @private
-//│ define f⁰ as fun f¹(a: A³, b: A³): Int⁰ {
+//│ define f⁰ as fun f¹(a: A⁴, b: A⁴): Int⁰ {
 //│   match a
 //│     AA⁰ =>
 //│       return f¹(a, a.x²)
 //│     else
 //│       match b
-//│         A³ =>
+//│         A⁴ =>
 //│           return 0
 //│         else
 //│           throw new globalThis⁰.Error⁰("match error")
 //│       end
 //│   end
 //│ };
-//│ define A⁴ as object A³;
+//│ define A as class A⁴ {
+//│   constructor() {
+//│     define A⁵ as val A³: A⁴ = A⁴.this;
+//│     end
+//│   }
+//│ };
+//│ do new A⁴();
 //│ @data
 //│ define AA¹ as class AA⁰ {
-//│   val x³: A³;
-//│   constructor AA²(x: A³) {
-//│     define x³ as val x²: A³ = x;
+//│   val x³: A⁴;
+//│   constructor AA²(x: A⁴) {
+//│     define x³ as val x²: A⁴ = x;
 //│     end
 //│   }
 //│ };
@@ -963,13 +975,13 @@ private fun g(c) = if c then A else fail()
 private fun f(a) = if a is A then 0 else 1
 [f(g(true)), f(g(false))]
 //│ deforest > >>> fusing >>>
-//│ deforest > A⁵ ->
+//│ deforest > A⁶ ->
 //│ deforest > 	match: a²
-//│ deforest > A⁵ ->
+//│ deforest > A⁶ ->
 //│ deforest > 	match: a²
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Int⁰, tmp1: Int⁰, f$a_A, f$a_rest, f$a_A1, f$a_rest1, g$g, tmp2: Function⁰, tmp3: Function⁰, f$f, g$g1, f$f1;
+//│ let A, tmp: Int⁰, tmp1: Int⁰, f$a_A, f$a_rest, f$a_A1, f$a_rest1, g$g, tmp2: Function⁰, tmp3: Function⁰, f$f, g$g1, f$f1;
 //│ @private @private
 //│ define g$g as fun g$g⁰(c: Bool⁰): Function⁰ {
 //│   match c
@@ -1015,32 +1027,38 @@ private fun f(a) = if a is A then 0 else 1
 //│   return null
 //│ };
 //│ @private
-//│ define fail¹ as fun fail⁰(): A⁵ {
+//│ define fail¹ as fun fail⁰(): A⁷ {
 //│   throw globalThis⁰.Error¹("error")
 //│ };
 //│ @private
-//│ define g⁴ as fun g⁵(c: Bool⁰): A⁵ {
+//│ define g⁴ as fun g⁵(c: Bool⁰): A⁷ {
 //│   match c
 //│     true =>
-//│       return A⁵
+//│       return A⁶
 //│     else
 //│       return fail⁰()
 //│   end
 //│ };
 //│ @private
-//│ define f² as fun f³(a: A⁵): Int⁰ {
+//│ define f² as fun f³(a: A⁷): Int⁰ {
 //│   match a
-//│     A⁵ =>
+//│     A⁷ =>
 //│       return 0
 //│     else
 //│       return 1
 //│   end
 //│ };
-//│ define A⁶ as object A⁵;
-//│ set tmp2 = g$g⁰(true);
-//│ set tmp = f$f¹(tmp2);
-//│ set tmp3 = g$g¹(false);
-//│ set tmp1 = f$f²(tmp3);
+//│ define A as class A⁷ {
+//│   constructor() {
+//│     define A⁸ as val A⁶: A⁷ = A⁷.this;
+//│     end
+//│   }
+//│ };
+//│ do new A⁷();
+//│ set tmp3 = g$g⁰(true);
+//│ set tmp = f$f¹(tmp3);
+//│ set tmp2 = g$g¹(false);
+//│ set tmp1 = f$f²(tmp2);
 //│ return [tmp, tmp1]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] Error: error

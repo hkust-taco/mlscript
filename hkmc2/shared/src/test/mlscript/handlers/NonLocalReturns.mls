@@ -109,12 +109,6 @@ fun f() =
     return 100
   4
 f()
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object A with
-//│ ╙──      	         ^
-//│ ╔══[INTERNAL ERROR] Unexpected nested class: lambdas may not function correctly.
-//│ ║  l.+2: 	  object A with
-//│ ╙──      	         ^
 //│ ═══[RUNTIME ERROR] Error: Effect $_non$_local$_return$_effect$_18 is raised in a constructor
 //│ ═══[RUNTIME ERROR] Expected: '100', got: 'undefined'
 
@@ -136,12 +130,6 @@ fun f() =
     (() => return 100)()
   4
 f()
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object A with
-//│ ╙──      	         ^
-//│ ╔══[INTERNAL ERROR] Unexpected nested class: lambdas may not function correctly.
-//│ ║  l.+2: 	  object A with
-//│ ╙──      	         ^
 //│ ═══[RUNTIME ERROR] Error: Effect $_non$_local$_return$_effect$_22 is raised in a constructor
 //│ ═══[RUNTIME ERROR] Expected: '100', got: 'undefined'
 

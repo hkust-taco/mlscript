@@ -14,7 +14,7 @@ class Foo(a) with
 //│ const a$accessorSymbol = globalThis.Symbol("a");
 //│ const y$accessorSymbol = globalThis.Symbol("y");
 //│ let Foo1, lambda, lambda1, lambda$, lambda$1;
-//│ lambda$1 = (undefined, function (Foo2) {
+//│ lambda$ = (undefined, function (Foo2) {
 //│   return (x) => {
 //│     return lambda1(Foo2, x)
 //│   }
@@ -25,7 +25,7 @@ class Foo(a) with
 //│   tmp1 = tmp + Foo2[a$accessorSymbol];
 //│   return tmp1 + x
 //│ });
-//│ lambda$ = (undefined, function (Foo2) {
+//│ lambda$1 = (undefined, function (Foo2) {
 //│   return (x) => {
 //│     return lambda(Foo2, x)
 //│   }
@@ -48,7 +48,7 @@ class Foo(a) with
 //│     this.#a = a;
 //│     tmp = this.#a + 1;
 //│     this.#b = tmp;
-//│     lambda$here = lambda$(this);
+//│     lambda$here = lambda$1(this);
 //│     this.f = lambda$here;
 //│   }
 //│   #a;
@@ -60,7 +60,7 @@ class Foo(a) with
 //│     return this.#a + this.#b
 //│   }
 //│   g() {
-//│     return lambda$1(this)
+//│     return lambda$(this)
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["class", "Foo", [null]];

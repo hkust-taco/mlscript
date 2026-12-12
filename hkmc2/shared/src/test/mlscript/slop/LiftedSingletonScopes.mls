@@ -1,0 +1,113 @@
+:.
+:lift
+
+// A lifted function reads a local singleton from the capture of the scope that defines it.
+// These tests give that scope several shapes. Each result is the one unlifted code produces.
+
+// Each loop iteration and each call defines its own singleton.
+:expect [[0, 1, 2], 123, [1, 2]]
+fun loopObjects() = {
+  let readers = mut []
+  let i = 0
+  while i < 3 do
+    object Current { val index = i }
+    readers.push(() => Current.index)
+    set i += 1
+  readers.map(read => read())
+}
+fun recursive(n) = {
+  object Level { val depth = n }
+  fun get() = Level.depth
+  if n == 0 then get() else recursive(n - 1) * 10 + get()
+}
+fun inLambda() = {
+  let make = n =>
+    object Made { val value = n }
+    () => Made.value
+  [make(1)(), make(2)()]
+}
+[loopObjects(), recursive(3), inLambda()]
+//│ = [[0, 1, 2], 123, [1, 2]]
+
+// Two singletons with the same name in nested scopes keep separate slots, and two singletons
+// of one scope can read each other.
+:expect [[1, 2], [true, true]]
+fun shadowed() = {
+  object Named { val value = 1 }
+  fun outerRead() = Named.value
+  fun inner() = {
+    object Named { val value = 2 }
+    () => Named.value
+  }
+  [outerRead(), inner()()]
+}
+fun mutual() = {
+  object Left { fun other() = (() => Right)() }
+  object Right { fun other() = (() => Left)() }
+  [Left.other() === Right, Right.other() === Left]
+}
+[shadowed(), mutual()]
+//│ = [[1, 2], [true, true]]
+
+// A singleton's field initializer reads the singleton through a lifted function, and one capture
+// holds both a singleton and a reassigned local.
+:expect [[true, true], [11, 12, 2]]
+fun selfInitialized() = {
+  object Self {
+    val byName = () => Self
+    val named = byName()
+    val received = (() => this)()
+  }
+  [Self.named === Self, Self.received === Self]
+}
+fun mixedCapture() = {
+  let count = 0
+  object Base { val value = 10 }
+  fun bump() = {
+    set count += 1
+    Base.value + count
+  }
+  [bump(), bump(), count]
+}
+[selfInitialized(), mixedCapture()]
+//│ = [[true, true], [11, 12, 2]]
+
+// A member singleton is read through its owner, including from a method of a nested class and
+// from a singleton nested in another one.
+:expect [16, [false, true, true]]
+class Host(val n: Int) {
+  object Inner { val m = 5 }
+  class Nested(val k: Int) {
+    fun reader() = {
+      fun read() = Inner.m + k + n
+      read
+    }
+  }
+  fun nested(k) = new Nested(k)
+}
+fun twoLevels() = {
+  object Outer {
+    object Middle {
+      fun reader() = {
+        fun read() = [Outer === this, Middle === this, Outer.Middle === Middle]
+        read
+      }
+    }
+  }
+  Outer.Middle.reader()()
+}
+[new Host(1).nested(10).reader()(), twoLevels()]
+//│ = [16, [false, true, true]]
+
+// Returning a class exposes its original constructor to the caller.
+:w
+:expect false
+fun escapingClass() = {
+  object Local
+  Local.class
+}
+escapingClass() === escapingClass()
+//│ ╔══[WARNING] Cannot yet lift class `Local` as it is used as a first-class class.
+//│ ║  l.+3: 	  Local.class
+//│ ╙──      	  ^^^^^^^^^^^
+//│ = false

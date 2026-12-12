@@ -19,6 +19,16 @@ let o2 = Owner(2)
 //│ o1 = Owner(1)
 //│ o2 = Owner(2)
 
+// Saving the selected class preserves its owner. Its instances read that owner's singleton.
+:expect [true, false, true, false]
+let savedUnit = o1.Unit.class
+let freshUnit = new savedUnit
+[savedUnit === o1.Unit.class, savedUnit === o2.Unit.class,
+ freshUnit.seen === o1.Unit, freshUnit === o1.Unit]
+//│ = [true, false, true, false]
+//│ freshUnit = Unit { seen: Unit { seen: ref'1 } as ref'1 }
+//│ savedUnit = object Unit
+
 :expect 12
 class OwnerChild extends o2.Unit with
   override fun size = super.size + 10
@@ -120,15 +130,15 @@ open object Observed extends Observer with
   val seenByChild = bound()
 if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let Observer1, Observed1, scrut, scrut1;
+//│ let Observer1, Observed1, scrut, scrut1, Observed2, pending1;
 //│ (class Observer {
 //│   static {
 //│     Observer1 = this
 //│   }
 //│   constructor() {
-//│     let tmp18;
-//│     tmp18 = this.bound();
-//│     this.seenByParent = tmp18;
+//│     let tmp24;
+//│     tmp24 = this.bound();
+//│     this.seenByParent = tmp24;
 //│   }
 //│   bound() {
 //│     return false
@@ -136,24 +146,27 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["class", "Observer"];
 //│ });
+//│ pending1 = true;
 //│ (class Observed extends Observer1 {
-//│   static #pending$Observed = true;
 //│   static {
-//│     globalThis.Object.freeze(new this)
+//│     Observed2 = this
 //│   }
 //│   constructor() {
-//│     const singleton = Observed.#pending$Observed;
-//│     if (singleton) Observed.#pending$Observed = false;
+//│     let singleton;
+//│     singleton = pending1;
+//│     if (singleton === true) {
+//│       pending1 = false;
+//│     }
 //│     super();
-//│     if (singleton) {
-//│       Observed1 = this;
+//│     if (singleton === true) {
 //│       Object.defineProperty(this, "class", {
 //│         value: Observed
 //│       });
+//│       Observed1 = this;
 //│     }
-//│     let tmp18;
-//│     tmp18 = this.bound();
-//│     this.seenByChild = tmp18;
+//│     let tmp24;
+//│     tmp24 = this.bound();
+//│     this.seenByChild = tmp24;
 //│   }
 //│   bound() {
 //│     return this === Observed1
@@ -161,6 +174,7 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "Observed"];
 //│ });
+//│ globalThis.Object.freeze(new Observed2());
 //│ scrut = ! Observed1.seenByParent;
 //│ if (scrut === true) {
 //│   scrut1 = Observed1.seenByChild;

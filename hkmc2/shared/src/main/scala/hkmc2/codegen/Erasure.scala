@@ -21,6 +21,11 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
   private given Erasure = this
   private given reporter: Diagnostic.Reporter = new Diagnostic.Reporter(report)
 
+  private val extendedObjects = mutable.Set.empty[ClassSymbol]
+
+  /** Includes parents selected through aliases, independently of declaration order. */
+  def isExtended(obj: ClassSymbol): Bool = extendedObjects(obj)
+
   private val declarations = new SourceDeclarations(root)
   // A spread copies the stored value without conversion. The declaration and its writable copies
   // therefore need one representation, although resolution tracks assignments to each field separately.
@@ -61,7 +66,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     // The class of an object is no instance of the object's type.
     case value: ClassValueShape if value.ofObject => S(ErasedType.Unknown)
     case definition: DefnShape => S(definition.defn match
-      case module: ModuleOrObjectDef => nominalType(module)
+      case module: (ModuleDef | ClassDef.Singleton) => nominalType(module)
       case _: TermDefinition => ErasedType.Function(S(false))
       // A class value denotes the constructor object, not an instance of that class.
       case _ => ErasedType.Unknown)
@@ -85,7 +90,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       lastWords("Erasure inputs must filter namespace probes before completion")
 
   private def nominalType(definition: ClassLikeDef): ErasedValueType = definition.sym match
-    case symbol: (ClassSymbol | ModuleOrObjectSymbol) => ErasedType.ValueLike(S(false), symbol)
+    case symbol: (ClassSymbol | ModuleSymbol) => ErasedType.ValueLike(S(false), symbol)
     case _ => ErasedType.Unknown
 
   /** The observations that constrain a slot. Erasure checks parameters before results, so an
@@ -142,7 +147,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       val next = seen + resolution
       resolution.shapes.toList match
         case Nominal(defn) :: Nil => defn.sym match
-          case symbol: (ClassSymbol | ModuleOrObjectSymbol) => ErasedType.ValueLike(S(false), symbol)
+          case symbol: (ClassSymbol | ModuleSymbol) => ErasedType.ValueLike(S(false), symbol)
           case _ => ErasedType.Unknown
         case Alias(_, rhs) :: Nil => rhs.fold(ErasedType.Unknown)(erase(_, next))
         case Union(left, right) :: Nil => ErasedType.union(erase(left, next), erase(right, next))
@@ -343,14 +348,16 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     statements.foreach:
       case cls: ClassLikeDef =>
         cls.ext.foreach: extension =>
-          parentClasses(extension).foreach(Inheritance.validateParent(cls, _, extension))
+          parentClasses(extension).foreach: parent =>
+            Inheritance.validateParent(cls, parent, extension)
+            parent.sym.asObjectClass.foreach(extendedObjects += _)
         cls.sym match
           case sym: ClassLikeSymbol if sym.irClassHeader.isEmpty =>
             val parent = cls.ext match
               case N => ClassHeader.Parent.Root
               case S(parent) => parentClass(parent).flatMap(_.sym.asClsOrMod)
                 .fold(ClassHeader.Parent.Unknown)(ClassHeader.Parent.Known(_))
-            val termCompanion = if cls.hasDeclareModifier.isDefined then N else cls.bsym.asTrm
+            val termCompanion = if cls.hasDeclareModifier.isDefined then N else cls.termCompanion
             sym.irClassHeader = S(ClassHeader(parent, N, termCompanion))
           case _ => ()
       case _ => ()
@@ -385,7 +392,8 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
                 (Right(method.member.nme): ImplementationKey) -> method.term
             case _ => Nil
           inherited ++ generated ++ cls.body.members.toList.flatMap: (name, member) =>
-            member.asTrm.map: symbol =>
+            // A nested object cannot implement an inherited field.
+            member.asTrm.filterNot(_.isInstanceOf[ObjectSymbol]).map: symbol =>
               val key: ImplementationKey = if symbol.isPrivate then Left(symbol) else Right(MemberKey.symbol(member).getOrElse(name))
               key -> symbol
       )
@@ -395,7 +403,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         Inheritance.validateNestedDefinitions(cls, _.ext.flatMap(parentClass))
         // The code generated for JavaScript defines a property on each object to hold the class of the object.
         (cls, config.target) match
-          case (obj: ModuleOrObjectDef, target: CompilationTarget.JS) if obj.kind is syntax.Obj =>
+          case (obj: ClassDef.Singleton, target: CompilationTarget.JS) =>
             Inheritance.validateClassProperty(obj, target, _.ext.flatMap(parentClass))
           case _ => ()
       case _ => ()

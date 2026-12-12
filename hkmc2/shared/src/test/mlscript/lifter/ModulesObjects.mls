@@ -6,8 +6,6 @@
 
 // * Lifting an object may require it to gain some mutable fields
 
-:todo
-:w
 fun foo(x, y) =
   let =y
   object M with
@@ -16,9 +14,6 @@ fun foo(x, y) =
       set y = 2
       x + y + test
   M.foo()
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+3: 	  object M with
-//│ ╙──      	         ^
 
 :expect 14
 foo(10, 0)
@@ -88,17 +83,12 @@ c1.x
 
 // * Objects should remain non-`new mut`
 
-:todo
-:w
 fun foo(y) =
   let =y
   object O with
     fun foo() =
       set y = 2
   O
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+3: 	  object O with
-//│ ╙──      	         ^
 
 let o = foo(10) as dyn
 //│ o = O
@@ -108,8 +98,6 @@ set o.x = 1
 o.x
 //│ ═══[RUNTIME ERROR] Error: Access to required field 'x' yielded 'undefined'
 
-:todo
-:w
 :sir
 fun foo(x, y) =
   let =y
@@ -119,21 +107,41 @@ fun foo(x, y) =
       x + y
   fun foo3 = M.foo2()
   foo3
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+3: 	  object M with
-//│ ╙──      	         ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let foo3;
-//│ define foo3 as fun foo3⁰(M) {
-//│   return M.foo2⁰()
+//│ let M, foo3, Capture$scope0;
+//│ define Capture$scope0 as class Capture$scope0¹ {
+//│   val M$0⁰;
+//│   constructor Capture$scope0⁰(M$0) {
+//│     @js.plainField
+//│     define M$0⁰ as val M$0¹ = M$0;
+//│     end
+//│   }
+//│ };
+//│ define foo3 as fun foo3⁰(scope0$cap) {
+//│   return scope0$cap.M$0¹.foo2⁰()
+//│ };
+//│ define M as class M¹ {
+//│   private val scope0$cap⁰;
+//│   private val x⁰;
+//│   private val y¹;
+//│   constructor(scope0$cap, x, y) {
+//│     set M¹.this.scope0$cap⁰ = scope0$cap;
+//│     set M¹.this.x⁰ = x;
+//│     set M¹.this.y¹ = y;
+//│     set M¹.this.scope0$cap⁰.M$0¹ = M¹.this;
+//│     end
+//│   }
+//│   method foo2¹ = fun foo2⁰() {
+//│     set M¹.this.y¹ = 2;
+//│     return +⁰(M¹.this.x⁰, M¹.this.y¹)
+//│   }
 //│ };
 //│ define foo⁴ as fun foo⁵(x, y) {
-//│   let M, y1;
+//│   let y1, M1, scope0$cap;
+//│   set scope0$cap = new mut Capture$scope0¹(M1);
 //│   set y1 = y;
-//│   define M as object M¹ {
-//│     method foo2¹ = fun foo2⁰() { set y1 = 2; return +⁰(x, y1) }
-//│   };
-//│   return foo3⁰(M¹)
+//│   do new M¹(scope0$cap, x, y1);
+//│   return foo3⁰(scope0$cap)
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -142,17 +150,12 @@ fun foo(x, y) =
 foo(10, 0)
 //│ = 12
 
-:todo
-:w
 data class A(x) with
   object M with
     fun getB() = x
   fun getA() =
     fun bar = M.getB()
     bar
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object M with
-//│ ╙──      	         ^
 
 :expect 2
 A(2).getA()
@@ -196,9 +199,8 @@ object M with
 M.f()()
 //│ = 2
 
-// unlifted objects
+// The instance check requires a local class identity.
 :lift
-:w
 :expect 2
 fun f =
   object A with
@@ -207,9 +209,6 @@ fun f =
   fun foo = A
   foo
 f.a
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object A with
-//│ ╙──      	         ^
 //│ = 2
 
 :sir
@@ -222,13 +221,13 @@ M.A().get
 //│ let tmp;
 //│ define M² as class M³
 //│ module M⁴ {
-//│   val x⁰;
+//│   val x¹;
 //│   constructor {
 //│     let scrut, tmp1;
 //│     define A⁰ as class A² {
 //│       constructor A¹
 //│       method get⁰ = fun get¹ {
-//│         return +⁰(M⁴.this.x¹, M⁴.this.x¹)
+//│         return +⁰(M⁴.this.x², M⁴.this.x²)
 //│       }
 //│     };
 //│     set scrut = M⁴.this.A¹();
@@ -239,7 +238,7 @@ M.A().get
 //│       else
 //│         set tmp1 = 3;
 //│         end
-//│     define x⁰ as val x¹ = tmp1;
+//│     define x¹ as val x² = tmp1;
 //│     end
 //│   }
 //│ };
@@ -278,8 +277,6 @@ module M with
   object B extends A
 
 
-:todo
-:w
 :lift
 fun foo(x) =
   let =x
@@ -287,9 +284,6 @@ fun foo(x) =
     fun bar = x
     val baz = x
   [x === O.bar, set x += 1 in [x === O.bar, x === O.baz], x === O.bar]
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+3: 	  object O with
-//│ ╙──      	         ^
 
 foo(123)
 //│ = [true, [true, false], true]
@@ -328,23 +322,12 @@ A.mtd
 //│ = 1
 
 // nested objects
-:todo
-:w
 fun f =
   object A with
     object B with
       object C
   A.B.C
 f
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object A with
-//│ ╙──      	         ^
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+3: 	    object B with
-//│ ╙──      	           ^
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+4: 	      object C
-//│ ╙──      	             ^
 //│ = C
 
 :todo
@@ -358,9 +341,6 @@ f
 //│ ╔══[WARNING] Modules are not yet lifted.
 //│ ║  l.+2: 	  module A with
 //│ ╙──      	         ^
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+4: 	      object C
-//│ ╙──      	             ^
 //│ = C
 
 :todo
@@ -388,7 +368,6 @@ module X with
   f
 
 // The constructor code that follows an object definition can use the variables of an enclosing function.
-:w
 fun objectThenUse(x) =
   class C with
     object O with
@@ -396,7 +375,4 @@ fun objectThenUse(x) =
     val y = x + O.g
   new C().y
 objectThenUse(1)
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+3: 	    object O with
-//│ ╙──      	           ^
 //│ = 2

@@ -37,7 +37,7 @@ object UsedVarAnalyzer:
   *
   * Assumes the input trees have no lambdas.
   */
-class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
+class UsedVarAnalyzer(b: Block, scopeData: ScopeData, identityKey: ClassLikeDefSymbol => Opt[LocalOrReceiverSymbol])(using State):
   import UsedVarAnalyzer.*
   
   object SDSym:
@@ -82,6 +82,10 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
         
         case _ => super.applyBlock(b)
       
+      override def applyCase(cse: Case): Unit = cse match
+        case Case.Cls(cls: BaseTypeSymbol, _, _) if identityKey(cls).isDefined => ()
+        case _ => super.applyCase(cse)
+
       override def applyPath(p: Path): Unit = p match
         case Value.SimpleRef(_: BuiltinSymbol) => super.applyPath(p)
         case RefOfDefn(SDSym(dSym), _) =>
@@ -102,8 +106,12 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
               super.applyPath(p)
             case ScopedObject.ValDef(_) =>
               accessed.refdDefns.add(node.obj.toInfo)
-            case _ if node.isLifted && !isObj(node) => accessed.refdDefns.add(node.obj.toInfo)
-            case ScopedObject.ClassCtor(cls) if scopeData.getNode(cls).isLifted => accessed.refdDefns.add(node.obj.toInfo)
+            case ScopedObject.ClassCtor(cls) if scopeData.getNode(cls).isLifted =>
+              accessed.refdDefns.add(node.obj.toInfo)
+              super.applyPath(p)
+            case _ if node.isLifted && !isObj(node) =>
+              accessed.refdDefns.add(node.obj.toInfo)
+              if node.obj.isInstanceOf[ScopedObject.Class] then super.applyPath(p)
             case _ => p match
               case _: Value.Ref => node.obj match
                 case c: ScopedObject.Class if c.isObj =>
@@ -145,7 +153,12 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
         // arbitrary ways, which includes calling any of this class's methods.
         val res = blkAccessesShallow(c.preCtor) ++ blkAccessesShallow(c.ctor)
         val parentClsSym = getParentCls(c)
-        res.copy(refdDefns = res.refdDefns ++ c.methods.map(_.dSym) ++ parentClsSym.toSet)
+        // Lowering saves a computed parent receiver in a local at the
+        // definition site. A lifted super call also needs that saved value.
+        val receiver = c.parentPath.collect:
+          case Select(Value.RefLike(outer: LocalOrReceiverSymbol), _) if parentClsSym.exists(s => scopeData.getNode(s).isLifted) => outer
+        res.copy(accessed = res.accessed ++ identityKey(c.isym) ++ receiver,
+          refdDefns = res.refdDefns ++ c.methods.map(_.dSym) ++ parentClsSym.toSet)
       case ScopedObject.ClassCtor(cls) =>
         // Recall that we interpret the ctor as just another function in the same scope
         // as the corresponding class, and initializes the class.
@@ -453,7 +466,12 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
             argss.foreach(_.foreach(super.applyArg(_)))
             superClass.foreach: d =>
               handleCalledScope(d)
-          case Call(RefOfDefn(SDSym(d), _), argss) =>
+          case Call(fun @ RefOfDefn(SDSym(d), _), argss) =>
+            // Calling a method reads its receiver even when its definition
+            // contributes no free variables in this scope.
+            fun match
+              case Select(qual, _) => applyPath(qual)
+              case _ => ()
             argss.foreach(_.foreach(super.applyArg(_)))
             val numArgLists = scopeData.getNode(d).obj match
               case ScopedObject.Func(fun, _) => fun.params.size.min(1)
@@ -472,6 +490,9 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
           case _ => super.applyResult(r)
         
         override def applyPath(p: Path): Unit = p match
+          case sel @ Select(qual, _) =>
+            applyPath(qual)
+            sel.symbol.collect { case SDSym(d) => handleScopeRef(d) }
           case RefOfDefn(SDSym(d), _) => handleScopeRef(d)
           case Value.RefLike(sym: LocalOrReceiverSymbol) => sym match
             case l: LocalVarSymbol => if hasMutator.contains(l) then reqCapture += l

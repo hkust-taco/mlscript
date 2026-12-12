@@ -75,6 +75,7 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│     (global.get $Observer_typeinfo)
 //│     (ref.func $Observed_bound)))
 //│   (global $Observed$inst (export "Observed$inst") (mut (ref null $Observed)) (ref.null $Observed))
+//│   (global $pending (export "pending") (mut (ref null i31)) (ref.null i31))
 //│   (func $Observer_init (export "Observer_init") (type $Observer_init) (param $this (ref $Observer)) (result (ref $Observer))
 //│     (local $tmp (ref null i31))
 //│     (local $receiver (ref null any))
@@ -94,8 +95,7 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│       (local.get $this)
 //│       (local.get $tmp))
 //│     (return
-//│       (ref.cast (ref $Observer)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Observer_ctor (export "Observer_ctor") (type $Observer_ctor) (result (ref $Observer))
 //│     (local $this (ref $Observer))
 //│     (local.set $this
@@ -112,10 +112,68 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│       (ref.i31
 //│         (i32.const 0))))
 //│   (func $Observed_init (export "Observed_init") (type $Observed_init) (param $this (ref $Observed)) (result (ref $Observed))
+//│     (local $singleton (ref null i31))
+//│     (local $tmp (ref null i31))
+//│     (local $receiver (ref null any))
+//│     (local.set $singleton
+//│       (global.get $pending))
+//│     (block $match
+//│       (if
+//│         (if (result i32)
+//│           (ref.test (ref i31)
+//│             (local.get $singleton))
+//│           (then
+//│             (i32.eq
+//│               (i31.get_s
+//│                 (ref.cast (ref i31)
+//│                   (local.get $singleton)))
+//│               (i32.const 1)))
+//│           (else
+//│             (i32.const 0)))
+//│         (then
+//│           (block $arm
+//│             (global.set $pending
+//│               (ref.i31
+//│                 (i32.const 0)))
+//│             (br $match)))))
+//│     (drop
+//│       (call $Observer_init
+//│         (local.get $this)))
+//│     (block $match
+//│       (if
+//│         (if (result i32)
+//│           (ref.test (ref i31)
+//│             (local.get $singleton))
+//│           (then
+//│             (i32.eq
+//│               (i31.get_s
+//│                 (ref.cast (ref i31)
+//│                   (local.get $singleton)))
+//│               (i32.const 1)))
+//│           (else
+//│             (i32.const 0)))
+//│         (then
+//│           (block $arm
+//│             (global.set $Observed$inst
+//│               (local.get $this))
+//│             (br $match)))))
+//│     (local.set $tmp
+//│       (block (result (ref null i31))
+//│         (local.set $receiver
+//│           (local.get $this))
+//│         (call_ref $virtual1
+//│           (ref.cast (ref $Observer)
+//│             (local.get $receiver))
+//│           (struct.get $Observed_typeinfo $slot0@2
+//│             (ref.cast (ref $Observed_typeinfo)
+//│               (struct.get $Object $typeinfo@0
+//│                 (ref.cast (ref $Object)
+//│                   (local.get $receiver))))))))
+//│     (struct.set $Observed $seenByChild@2
+//│       (local.get $this)
+//│       (local.get $tmp))
 //│     (return
-//│       (call $Observed_initFields
-//│         (call $Observed_initParent
-//│           (local.get $this)))))
+//│       (local.get $this)))
 //│   (func $Observed_ctor (export "Observed_ctor") (type $Observed_ctor) (result (ref $Observed))
 //│     (local $this (ref $Observed))
 //│     (local.set $this
@@ -135,46 +193,14 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│           (ref.cast (ref $Observed)
 //│             (local.get $this))
 //│           (global.get $Observed$inst)))))
-//│   (func $Observed_initParent (export "Observed_initParent") (type $Observed_init) (param $this (ref $Observed)) (result (ref $Observed))
-//│     (drop
-//│       (call $Observer_init
-//│         (local.get $this)))
-//│     (return
-//│       (local.get $this)))
-//│   (func $Observed_initFields (export "Observed_initFields") (type $Observed_init) (param $this (ref $Observed)) (result (ref $Observed))
-//│     (local $tmp (ref null i31))
-//│     (local $receiver (ref null any))
-//│     (local.set $tmp
-//│       (block (result (ref null i31))
-//│         (local.set $receiver
-//│           (local.get $this))
-//│         (call_ref $virtual1
-//│           (ref.cast (ref $Observer)
-//│             (local.get $receiver))
-//│           (struct.get $Observed_typeinfo $slot0@2
-//│             (ref.cast (ref $Observed_typeinfo)
-//│               (struct.get $Object $typeinfo@0
-//│                 (ref.cast (ref $Object)
-//│                   (local.get $receiver))))))))
-//│     (struct.set $Observed $seenByChild@2
-//│       (local.get $this)
-//│       (local.get $tmp))
-//│     (return
-//│       (local.get $this)))
 //│   (func $entry (export "entry") (type $entry) (result (ref null i31))
 //│     (local $scrut (ref null any))
 //│     (local $scrut1 (ref null any))
-//│     (block
-//│       (global.set $Observed$inst
-//│         (call $Observed_initParent
-//│           (struct.new $Observed
-//│             (global.get $Observed_typeinfo)
-//│             (ref.null i31)
-//│             (ref.null any))))
-//│       (drop
-//│         (call $Observed_initFields
-//│           (ref.cast (ref $Observed)
-//│             (global.get $Observed$inst)))))
+//│     (global.set $pending
+//│       (ref.i31
+//│         (i32.const 1)))
+//│     (drop
+//│       (call $Observed_ctor))
 //│     (local.set $scrut
 //│       (call $not_impl
 //│         (struct.get $Observed $seenByParent@1
@@ -229,8 +255,6 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│   (elem $Observed_init declare func $Observed_init)
 //│   (elem $Observed_ctor declare func $Observed_ctor)
 //│   (elem $Observed_bound declare func $Observed_bound)
-//│   (elem $Observed_initParent declare func $Observed_initParent)
-//│   (elem $Observed_initFields declare func $Observed_initFields)
 //│   (elem $entry declare func $entry))
 //│ Wasm result:
 //│ = 1
@@ -282,8 +306,8 @@ if stored === WithClassValue.class then new stored else WithClassValue
 //│ ║  l.+1: 	let stored = WithClassValue.class
 //│ ╙──      	             ^^^^^^^^^^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] The WebAssembly backend does not support using a class as a value
+//│ ║  l.+1: 	let stored = WithClassValue.class
+//│ ╙──      	             ^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend does not support using a class as a value
 //│ ║  l.+2: 	if stored === WithClassValue.class then new stored else WithClassValue
 //│ ╙──      	              ^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] The WebAssembly backend requires a statically known class for construction
-//│ ║  l.+2: 	if stored === WithClassValue.class then new stored else WithClassValue
-//│ ╙──      	                                        ^^^^^^^^^^

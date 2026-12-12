@@ -104,7 +104,7 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
                 error(msg"Class `${symbol.nme}` has no parameters." -> Loc(arguments))
                 N
           ClassLike(head, keyedArguments)
-        case S(symbol: ModuleOrObjectSymbol) =>
+        case S(symbol: ModuleSymbol) =>
           val head = ClassLikeHead(symbol, target)
           arguments match
             case N => ClassLike(head, N)

@@ -284,6 +284,7 @@ fun counter(x: Int) =
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let bump, Capture$scope0;
 //│ define Capture$scope0 as class Capture$scope0¹ {
+//│   val n$0⁰: Int⁰;
 //│   constructor Capture$scope0⁰(n$0: Int⁰) {
 //│     @js.plainField
 //│     define n$0⁰ as val n$0¹: Int⁰ = n$0;
@@ -318,6 +319,7 @@ resetCounter(41)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let reset, Capture$scope0;
 //│ define Capture$scope0 as class Capture$scope0³ {
+//│   val x$0⁰: Int⁰;
 //│   constructor Capture$scope0²(x$0: Int⁰) {
 //│     @js.plainField
 //│     define x$0⁰ as val x$0¹: Int⁰ = x$0;
@@ -1319,35 +1321,47 @@ class Box(content: Int) with
 //│ end
 
 
-// The same holds for a local `object` reached by name: the lifted function receives the object's symbol as an
-// auxiliary parameter, typed with the object's own type.
-:w
+// The lifted function reads Tag from a capture field whose erased type is Tag.
 :lift
 fun tagged(x: Int) =
   object Tag with
     fun label() = "tag"
   fun describe() = Tag.label()
   describe()
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object Tag with
-//│ ╙──      	         ^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let describe;
-//│ define describe as fun describe⁰(Tag: Tag⁰): Str⁰ {
-//│   return Tag.label⁰()
+//│ let Tag, describe, Capture$scope0;
+//│ define Capture$scope0 as class Capture$scope0⁵ {
+//│   val Tag$0⁰: Tag⁰;
+//│   constructor Capture$scope0⁴(Tag$0: Tag⁰) {
+//│     @js.plainField
+//│     define Tag$0⁰ as val Tag$0¹: Tag⁰ = Tag$0;
+//│     end
+//│   }
+//│ };
+//│ define describe as fun describe⁰(scope0$cap: Capture$scope0⁵): Str⁰ {
+//│   return scope0$cap.Tag$0¹.label⁰()
+//│ };
+//│ define Tag as class Tag⁰ {
+//│   private val scope0$cap⁰: Capture$scope0⁵;
+//│   constructor(scope0$cap: Capture$scope0⁵) {
+//│     set Tag⁰.this.scope0$cap⁰ = scope0$cap;
+//│     set Tag⁰.this.scope0$cap⁰.Tag$0¹ = Tag⁰.this;
+//│     end
+//│   }
+//│   method label¹ = fun label⁰(): Str⁰ {
+//│     return "tag"
+//│   }
 //│ };
 //│ define tagged⁰ as fun tagged¹(x: Int⁰): Str⁰ {
-//│   let Tag;
-//│   define Tag as object Tag⁰ {
-//│     method label¹ = fun label⁰(): Str⁰ { return "tag" }
-//│   };
-//│   return describe⁰(Tag⁰)
+//│   let Tag1: Tag⁰, scope0$cap: Capture$scope0⁵;
+//│   set scope0$cap = new mut Capture$scope0⁵(Tag1);
+//│   do new Tag⁰(scope0$cap);
+//│   return describe⁰(scope0$cap)
 //│ };
 //│ end
 
 
-// A lifted *class* takes its passed locals as constructor parameters and private fields, which are typed the same way.
-:w
+// Holder's constructor parameter and private field both carry the type of the capture holding Tag.
 :lift
 fun mk() =
   object Tag with
@@ -1355,27 +1369,42 @@ fun mk() =
   class Holder with
     fun get() = Tag.label()
   new Holder
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object Tag with
-//│ ╙──      	         ^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let Holder;
+//│ let Holder, Tag, Capture$scope0;
+//│ define Capture$scope0 as class Capture$scope0⁷ {
+//│   val Tag$0²: Tag¹;
+//│   constructor Capture$scope0⁶(Tag$0: Tag¹) {
+//│     @js.plainField
+//│     define Tag$0² as val Tag$0³: Tag¹ = Tag$0;
+//│     end
+//│   }
+//│ };
+//│ define Tag as class Tag¹ {
+//│   private val scope0$cap¹: Capture$scope0⁷;
+//│   constructor(scope0$cap: Capture$scope0⁷) {
+//│     set Tag¹.this.scope0$cap¹ = scope0$cap;
+//│     set Tag¹.this.scope0$cap¹.Tag$0³ = Tag¹.this;
+//│     end
+//│   }
+//│   method label² = fun label³(): Str⁰ {
+//│     return "tag"
+//│   }
+//│ };
 //│ define Holder as class Holder⁰ {
-//│   private val Tag¹: Tag²;
-//│   constructor(Tag: Tag²) {
-//│     set Holder⁰.this.Tag¹ = Tag;
+//│   private val scope0$cap²: Capture$scope0⁷;
+//│   constructor(scope0$cap: Capture$scope0⁷) {
+//│     set Holder⁰.this.scope0$cap² = scope0$cap;
 //│     end
 //│   }
 //│   method get³ = fun get⁴(): Str⁰ {
-//│     return Holder⁰.this.Tag¹.label²()
+//│     return Holder⁰.this.scope0$cap².Tag$0³.label³()
 //│   }
 //│ };
 //│ define mk⁴ as fun mk⁵(): Holder⁰ {
-//│   let Tag;
-//│   define Tag as object Tag² {
-//│     method label³ = fun label²(): Str⁰ { return "tag" }
-//│   };
-//│   return new Holder⁰(Tag²)
+//│   let Tag1: Tag¹, scope0$cap: Capture$scope0⁷;
+//│   set scope0$cap = new mut Capture$scope0⁷(Tag1);
+//│   do new Tag¹(scope0$cap);
+//│   return new Holder⁰(scope0$cap)
 //│ };
 //│ end
 

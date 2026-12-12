@@ -43,7 +43,7 @@ final case class AbiClass(
   */
 final case class AbiNamespace(
     sym: BlockMemberSymbol,
-    module: ModuleOrObjectSymbol,
+    module: ModuleSymbol,
     members: Map[Str, BlockMemberSymbol],
     storage: Map[TermSymbol, ScopedSymbol],
     methods: Map[TermSymbol, BlockMemberSymbol],

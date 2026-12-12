@@ -177,7 +177,7 @@ export default loaded.defaultExport;
     def global(name: Str): Str = s"""{ kind: "global", name: ${makeStringLiteral(name)} }"""
     def value(sym: ValueSymbol): Str =
       // The default export is a binding; exported classes are identified by their definitions.
-      val singleton = abi.classes.find(_.sym.bms.contains(sym)).flatMap(_.singleton).flatMap { case (idx, _) =>
+      val singleton = abi.classes.find(_.sym.defn.exists(_.bsym is sym)).flatMap(_.singleton).flatMap { case (idx, _) =>
         abi.globals.find(_.index == idx).map(g => global(g.name))
       }
       singleton.getOrElse:

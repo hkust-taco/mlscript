@@ -31,8 +31,7 @@ useBox(id(new Box(42)))
 //│       (local.get $this)
 //│       (local.get $v))
 //│     (return
-//│       (ref.cast (ref $Box)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Box_ctor (export "Box_ctor") (type $Box_ctor) (param $v (ref null i31)) (result (ref $Box))
 //│     (local $this (ref $Box))
 //│     (local.set $this

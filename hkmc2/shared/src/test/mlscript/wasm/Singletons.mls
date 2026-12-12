@@ -30,13 +30,14 @@ Bar.y
 //│     (ref.null $TypeInfoBase)))
 //│   (global $Bar$inst (export "Bar$inst") (mut (ref null $Bar)) (ref.null $Bar))
 //│   (func $Foo_init (export "Foo_init") (type $Foo_init) (param $this (ref $Foo)) (result (ref $Foo))
+//│     (global.set $Foo$inst
+//│       (local.get $this))
 //│     (struct.set $Foo $x@1
 //│       (local.get $this)
 //│       (ref.i31
 //│         (i32.const 1)))
 //│     (return
-//│       (ref.cast (ref $Foo)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Foo_ctor (export "Foo_ctor") (type $Foo_ctor) (result (ref $Foo))
 //│     (local $this (ref $Foo))
 //│     (local.set $this
@@ -49,13 +50,14 @@ Bar.y
 //│     (return
 //│       (local.get $this)))
 //│   (func $Bar_init (export "Bar_init") (type $Bar_init) (param $this (ref $Bar)) (result (ref $Bar))
+//│     (global.set $Bar$inst
+//│       (local.get $this))
 //│     (struct.set $Bar $y@1
 //│       (local.get $this)
 //│       (ref.i31
 //│         (i32.const 2)))
 //│     (return
-//│       (ref.cast (ref $Bar)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Bar_ctor (export "Bar_ctor") (type $Bar_ctor) (result (ref $Bar))
 //│     (local $this (ref $Bar))
 //│     (local.set $this
@@ -68,24 +70,10 @@ Bar.y
 //│     (return
 //│       (local.get $this)))
 //│   (func $entry (export "entry") (type $entry) (result (ref null i31))
-//│     (block
-//│       (global.set $Foo$inst
-//│         (struct.new $Foo
-//│           (global.get $Foo_typeinfo)
-//│           (ref.null i31)))
-//│       (drop
-//│         (call $Foo_init
-//│           (ref.cast (ref $Foo)
-//│             (global.get $Foo$inst)))))
-//│     (block
-//│       (global.set $Bar$inst
-//│         (struct.new $Bar
-//│           (global.get $Bar_typeinfo)
-//│           (ref.null i31)))
-//│       (drop
-//│         (call $Bar_init
-//│           (ref.cast (ref $Bar)
-//│             (global.get $Bar$inst)))))
+//│     (drop
+//│       (call $Foo_ctor))
+//│     (drop
+//│       (call $Bar_ctor))
 //│     (return
 //│       (struct.get $Bar $y@1
 //│         (global.get $Bar$inst))))

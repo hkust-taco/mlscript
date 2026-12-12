@@ -1,0 +1,15 @@
+:.
+
+// The lifted increment and its caller share a mutable local.
+:lift
+:noInline
+:expect 42
+fun countFrom(start: Int) = {
+  let count = start
+  fun increment() = set count += 1
+  increment()
+  count
+}
+countFrom(41)
+//│ Wasm result:
+//│ = 42

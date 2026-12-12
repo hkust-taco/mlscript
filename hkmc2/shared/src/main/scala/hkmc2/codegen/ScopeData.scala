@@ -245,6 +245,11 @@ object ScopeData:
         case Some(par) => par.obj match
           case _: ScopedObject.Companion => true
           case _: ScopedObject.Top => true
+          // A module initializer's outer block merely scopes the locals of that initializer.
+          case ScopedObject.ScopedBlock(_, block) if obj.isInstanceOf[ScopedObject.Class] =>
+            par.ancestor.exists(_.obj match
+              case ScopedObject.Companion(body, _) => body.ctor is block
+              case _ => false)
           case _ => false
         case None => true
       

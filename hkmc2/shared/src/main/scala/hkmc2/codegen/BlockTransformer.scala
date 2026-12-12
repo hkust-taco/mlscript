@@ -299,7 +299,7 @@ class BlockTransformer(subst: SymbolSubst):
     val own2 = own.mapConserve(_.subst)
     val isym2: ClassLikeDefSymbol = isym match
       case sym: ClassSymbol => sym.subst
-      case sym: ModuleOrObjectSymbol => sym.subst
+      case sym: ModuleSymbol => sym.subst
       case sym: PatternSymbol => sym.subst
     val sym2 = sym.subst
     val ctorSym2 = ctorSym.mapConserve(_.subst)
@@ -360,10 +360,10 @@ class BlockTransformer(subst: SymbolSubst):
   
   def applyCase(cse: Case)(k: Case => Block): Block = cse match
     case Case.Lit(lit) => k(cse)
-    case Case.Cls(cls, path) =>
+    case Case.Cls(cls, path, scoped) =>
       val cls2 = cls.subst
       applyPath(path): path2 =>
-        k(if (cls2 is cls) && (path2 is path) then cse else Case.Cls(cls2, path2))
+        k(if (cls2 is cls) && (path2 is path) then cse else Case.Cls(cls2, path2, scoped))
     case Case.Tup(len, inf) => k(cse)
     case Case.Field(name, safe) => k(cse)
   

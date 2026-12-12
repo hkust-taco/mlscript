@@ -350,7 +350,7 @@ arrived(route(true, true, 1))
 //│ deforest > 	match: a⁰
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let $s_Step, $s_rest, $c_rest, $σ_rest, $d_rest, $a_Away, $a_rest, tmp: Function⁰;
+//│ let Away, $s_Step, $s_rest, $c_rest, $σ_rest, $d_rest, $a_Away, $a_rest, tmp: Function⁰;
 //│ @affine(1) @private
 //│ define $s_Step as fun $s_Step⁰(Step_x: Int⁰)(fv_arg$Step$0$: Int⁰, fv_x: Int⁰, fv_scrut: Bool⁰): Nothing {
 //│   set fv_arg$Step$0$ = Step_x;
@@ -390,11 +390,11 @@ arrived(route(true, true, 1))
 //│   return null
 //│ };
 //│ @private
-//│ define stop¹ as fun stop⁰(): Away⁰ {
+//│ define stop¹ as fun stop⁰(): Away¹ {
 //│   throw globalThis⁰.Error⁰("stop")
 //│ };
 //│ @private
-//│ define halt¹ as fun halt⁰(): Away⁰ {
+//│ define halt¹ as fun halt⁰(): Away¹ {
 //│   throw globalThis⁰.Error⁰("halt")
 //│ };
 //│ @private
@@ -422,7 +422,13 @@ arrived(route(true, true, 1))
 //│ define arrived⁰ as fun arrived¹(a: Function⁰): Int⁰ {
 //│   return (a() as! Int⁰)
 //│ };
-//│ define Away¹ as object Away⁰;
+//│ define Away as class Away¹ {
+//│   constructor() {
+//│     define Away² as val Away⁰: Away¹ = Away¹.this;
+//│     end
+//│   }
+//│ };
+//│ do new Away¹();
 //│ @data
 //│ define Step¹ as class Step² {
 //│   val x²: Int⁰;
@@ -518,7 +524,7 @@ nested(1)
 //│ };
 //│ @private
 //│ define nested⁰ as fun nested¹(n: Int⁰): Int⁰ {
-//│   let x: Int⁰, y: Int⁰, arg$Box$0$: Int⁰, tmp: Int⁰, arg$Box$0$1: Int⁰, a: Function⁰, b: Function⁰, Box_v: Int⁰;
+//│   let x: Int⁰, y: Int⁰, arg$Box$0$: Int⁰, tmp: Int⁰, arg$Box$0$1: Int⁰, b: Function⁰, a: Function⁰, Box_v: Int⁰;
 //│   set Box_v = n;
 //│   set a = $a_Box⁰(Box_v);
 //│   return (a(arg$Box$0$, x, tmp, b, arg$Box$0$1, y) as! Int⁰)

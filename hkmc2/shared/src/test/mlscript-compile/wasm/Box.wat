@@ -20,8 +20,7 @@
       (local.get $this)
       (local.get $value))
     (return
-      (ref.cast (ref $Box)
-        (local.get $this))))
+      (local.get $this)))
   (func $Box_ctor (export "Box_ctor") (type $Box_ctor) (param $value (ref null any)) (result (ref $Box))
     (local $this (ref $Box))
     (local.set $this

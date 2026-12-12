@@ -115,6 +115,8 @@ f().foo()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let Bad, Good, tmp, Capture$scope0;
 //│ define Capture$scope0 as class Capture$scope0¹ {
+//│   val z$0⁰;
+//│   val w$1⁰;
 //│   constructor Capture$scope0⁰(z$0, w$1) {
 //│     @js.plainField
 //│     define w$1⁰ as val w$1¹ = w$1;
@@ -212,7 +214,9 @@ fun f(x) =
   let foo = Test
   foo
 (new! (f(2))).get()
-//│ ═══[WARNING] Cannot yet lift class `Test` as it is used as a first-class class.
+//│ ╔══[WARNING] Cannot yet lift class `Test` as it is used as a first-class class.
+//│ ║  l.+6: 	  let foo = Test
+//│ ╙──      	            ^^^^
 //│ = 2
 
 :expect 2
@@ -440,6 +444,7 @@ fun f(x, y, z) =
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let C, D, Capture$scope0;
 //│ define Capture$scope0 as class Capture$scope0³ {
+//│   val y$0⁰;
 //│   constructor Capture$scope0²(y$0) {
 //│     @js.plainField
 //│     define y$0⁰ as val y$0¹ = y$0;
@@ -525,10 +530,13 @@ fun f(x, y, z) =
   class D extends C(y)
   let x = D // force D unlifted
   [new C(0), new D]
-//│ ═══[WARNING] Cannot yet lift class `D` as it is used as a first-class class.
+//│ ╔══[WARNING] Cannot yet lift class `D` as it is used as a first-class class.
+//│ ║  l.+8: 	  let x = D // force D unlifted
+//│ ╙──      	          ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let C, Capture$scope0;
 //│ define Capture$scope0 as class Capture$scope0⁵ {
+//│   val y$0²;
 //│   constructor Capture$scope0⁴(y$0) {
 //│     @js.plainField
 //│     define y$0² as val y$0³ = y$0;
@@ -582,17 +590,22 @@ let d = res.1
 //│ d = D { a: 2 }
 //│ res = [C(0), D { a: 2 }]
 
+// Passing the base class as a value keeps the inheritance chain local.
 :w
 fun f(x, y, z) =
   let =y
-  data class C(a) with
+  class Base
+  data class C(a) extends Base with
     fun getX = x
     fun getY = y
     fun setY = set y += 1
   class D extends C(y)
-  if x is C do print("a") // force C unlifted
-  [new C(0), new D]
-//│ ═══[WARNING] Cannot yet lift class/module `C` as it is used in an instance check.
+  if x is C do print("a")
+  [new C(0), new D, Base]
+//│ ╔══[WARNING] Cannot yet lift class `Base` as it is used as a first-class class.
+//│ ║  l.+10: 	  [new C(0), new D, Base]
+//│ ╙──       	                    ^^^^
+//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an unliftable class.
 //│ ═══[WARNING] Cannot yet lift definition `D` as it extends an unliftable class.
 
 :expect [2, (), 3, 2]
@@ -603,7 +616,7 @@ let d = res.1
 //│ = [2, (), 3, 2]
 //│ c = C(0)
 //│ d = D { a: 2 }
-//│ res = [C(0), D { a: 2 }]
+//│ res = [C(0), D { a: 2 }, class Base]
 
 
 :expect 3

@@ -5,7 +5,7 @@ import RuntimeJS from "./RuntimeJS.mjs";
 import Rendering from "./Rendering.mjs";
 import LazyArray from "./LazyArray.mjs";
 import Iter from "./Iter.mjs";
-let continuation, Runtime1, lambda, lambda1, lambda2, lambda3, lambda4, lambda5, lambda6, lambda$, lambda$1, lambda$2, Capture$scope341, lambda$3, Capture$scope361, lambda$4, lambda$5, continuation$;
+let continuation, Runtime1, lambda, lambda1, lambda2, lambda3, lambda4, lambda5, lambda6, lambda$, lambda$1, lambda$2, lambda$3, lambda$4, continuation$, lambda$5, Capture$scope341, Capture$scope361;
 continuation$ = function continuation$(Runtime2, resume) {
   return (value) => {
     return continuation(Runtime2, resume, value)
@@ -21,7 +21,7 @@ continuation = function continuation(Runtime2, resume, value) {
   }
   return r;
 };
-lambda$5 = (undefined, function (Runtime2, promise) {
+lambda$4 = (undefined, function (Runtime2, promise) {
   return (resume) => {
     let continuation$here;
     continuation$here = continuation$(Runtime2, resume);
@@ -43,7 +43,7 @@ lambda3 = (undefined, function (Runtime2, promise, resume) {
   toString() { return runtime.render(this); }
   static [definitionMetadata] = ["class", "Capture$scope36"];
 });
-lambda$4 = (undefined, function (scope36$cap, cont) {
+lambda$3 = (undefined, function (scope36$cap, cont) {
   return (m, marker, ..._) => {
     return lambda2(scope36$cap, cont, m, marker, ..._)
   }
@@ -69,7 +69,7 @@ lambda2 = (undefined, function (scope36$cap, cont, m, marker, ..._) {
   toString() { return runtime.render(this); }
   static [definitionMetadata] = ["class", "Capture$scope34"];
 });
-lambda$3 = (undefined, function (scope34$cap, cont) {
+lambda$2 = (undefined, function (scope34$cap, cont) {
   return (m, marker, ..._) => {
     return lambda1(scope34$cap, cont, m, marker, ..._)
   }
@@ -91,7 +91,7 @@ lambda = (undefined, function (l, ..._) {
   tmp1 = runtime.safeCall(Rendering.render(l.value));
   return tmp + tmp1
 });
-lambda$2 = (undefined, function (Runtime2) {
+lambda$5 = (undefined, function (Runtime2) {
   return (k) => {
     Runtime2.stackResume = k;
     return runtime.Unit
@@ -149,15 +149,16 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
   static get stackResume() { return Runtime.#stackResume; }
   static set stackResume(value) { Runtime.#stackResume = value; }
   static {
+    let Unit1, Continue1, LoopEnd1, FatalEffect1, PrintStackEffect1, AsyncEffectMarker1, StackDelayHandler1;
     (class Unit {
       static {
-        globalThis.Object.freeze(new this)
+        Unit1 = this
       }
       constructor() {
-        Runtime.Unit = this;
         Object.defineProperty(this, "class", {
           value: Unit
         });
+        Runtime.Unit = this;
       }
       toString() {
         return "()"
@@ -165,32 +166,35 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
       [prettyPrint]() { return this.toString(); }
       static [definitionMetadata] = ["object", "Unit"];
     });
+    globalThis.Object.freeze(new Unit1());
     (class Continue {
       static {
-        globalThis.Object.freeze(new this)
+        Continue1 = this
       }
       constructor() {
-        Runtime.Continue = this;
         Object.defineProperty(this, "class", {
           value: Continue
         });
+        Runtime.Continue = this;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "Continue"];
     });
+    globalThis.Object.freeze(new Continue1());
     (class LoopEnd {
       static {
-        globalThis.Object.freeze(new this)
+        LoopEnd1 = this
       }
       constructor() {
-        Runtime.LoopEnd = this;
         Object.defineProperty(this, "class", {
           value: LoopEnd
         });
+        Runtime.LoopEnd = this;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "LoopEnd"];
     });
+    globalThis.Object.freeze(new LoopEnd1());
     Runtime.short_and = RuntimeJS.short_and;
     Runtime.short_or = RuntimeJS.short_or;
     Runtime.bitand = RuntimeJS.bitand;
@@ -393,30 +397,32 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     Runtime.#resumePc = -1;
     (class FatalEffect {
       static {
-        globalThis.Object.freeze(new this)
+        FatalEffect1 = this
       }
       constructor() {
-        Runtime.FatalEffect = this;
         Object.defineProperty(this, "class", {
           value: FatalEffect
         });
+        Runtime.FatalEffect = this;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "FatalEffect"];
     });
+    globalThis.Object.freeze(new FatalEffect1());
     (class PrintStackEffect {
       static {
-        globalThis.Object.freeze(new this)
+        PrintStackEffect1 = this
       }
       constructor() {
-        Runtime.PrintStackEffect = this;
         Object.defineProperty(this, "class", {
           value: PrintStackEffect
         });
+        Runtime.PrintStackEffect = this;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "PrintStackEffect"];
     });
+    globalThis.Object.freeze(new PrintStackEffect1());
     Runtime.FunctionContFrame = function FunctionContFrame(next, saved) {
       return globalThis.Object.freeze(new FunctionContFrame.class(next, saved));
     };
@@ -623,39 +629,41 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     });
     (class AsyncEffectMarker {
       static {
-        globalThis.Object.freeze(new this)
+        AsyncEffectMarker1 = this
       }
       constructor() {
-        Runtime.AsyncEffectMarker = this;
         Object.defineProperty(this, "class", {
           value: AsyncEffectMarker
         });
+        Runtime.AsyncEffectMarker = this;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "AsyncEffectMarker"];
     });
+    globalThis.Object.freeze(new AsyncEffectMarker1());
     Runtime.#stackLimit = 0;
     Runtime.#stackDepth = 0;
     Runtime.#stackHandler = null;
     Runtime.#stackResume = null;
     (class StackDelayHandler {
       static {
-        globalThis.Object.freeze(new this)
+        StackDelayHandler1 = this
       }
       constructor() {
-        Runtime.StackDelayHandler = this;
         Object.defineProperty(this, "class", {
           value: StackDelayHandler
         });
+        Runtime.StackDelayHandler = this;
       }
       delay() {
         let lambda$here;
-        lambda$here = lambda$2(Runtime);
+        lambda$here = lambda$5(Runtime);
         return Runtime.mkEffect(this, lambda$here)
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "StackDelayHandler"];
     });
+    globalThis.Object.freeze(new StackDelayHandler1());
     Runtime.Int31 = function Int31(v) {
       return globalThis.Object.freeze(new Int31.class(v));
     };
@@ -894,7 +902,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
       frame = cont;
       tmp = frame["constructor"]["name"] + "(pc=";
       scope34$cap.result$0 = tmp + frame.saved.at(1);
-      lambda$here = lambda$3(scope34$cap, cont);
+      lambda$here = lambda$2(scope34$cap, cont);
       runtime.safeCall(hl.forEach(lambda$here));
       scrut = runtime.safeCall(vis.has(cont));
       if (scrut === true) {
@@ -926,7 +934,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     if (cont instanceof Runtime.HandlerContFrame.class) {
       frame = cont;
       scope36$cap.result$0 = frame.handler["constructor"]["name"];
-      lambda$here = lambda$4(scope36$cap, cont);
+      lambda$here = lambda$3(scope36$cap, cont);
       runtime.safeCall(hl.forEach(lambda$here));
       scrut = runtime.safeCall(vis.has(cont));
       if (scrut === true) {
@@ -1202,7 +1210,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
   }
   static await(promise) {
     let lambda$here;
-    lambda$here = lambda$5(Runtime, promise);
+    lambda$here = lambda$4(Runtime, promise);
     return Runtime.mkEffect(Runtime.AsyncEffectMarker, lambda$here)
   }
   static toJsAsync(thunk) {
@@ -1289,10 +1297,10 @@ export { lambda6 as _$_modulePrivate_$_lambda6 };
 export { lambda$ as _$_modulePrivate_$_lambda$ };
 export { lambda$1 as _$_modulePrivate_$_lambda$1 };
 export { lambda$2 as _$_modulePrivate_$_lambda$2 };
-export { Capture$scope341 as _$_modulePrivate_$_Capture$scope34 };
 export { lambda$3 as _$_modulePrivate_$_lambda$3 };
-export { Capture$scope361 as _$_modulePrivate_$_Capture$scope36 };
 export { lambda$4 as _$_modulePrivate_$_lambda$4 };
-export { lambda$5 as _$_modulePrivate_$_lambda$5 };
 export { continuation$ as _$_modulePrivate_$_continuation$ };
+export { lambda$5 as _$_modulePrivate_$_lambda$5 };
+export { Capture$scope341 as _$_modulePrivate_$_Capture$scope34 };
+export { Capture$scope361 as _$_modulePrivate_$_Capture$scope36 };
 export default Runtime1;
