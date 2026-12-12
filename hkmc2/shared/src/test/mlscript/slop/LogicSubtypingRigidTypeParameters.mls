@@ -1,0 +1,10 @@
+#config(language: Language(typeCheck: TypeChecking()))
+
+// Each caller chooses A. Returning 1 also has to work when the caller chooses Str.
+:breakme
+:e
+fun constantOne: [A] -> (A -> A)
+fun constantOne(x) = 1
+
+constantOne('sample) as Str
+//│ Type: Str
