@@ -1928,7 +1928,7 @@ class NewResolver:
       receiverMarks: Ls[Marks], specialization: Opt[(FlowSymbol, Ls[TypeArgument])])(listener: Listener)(using ResolutionContext): Unit =
     member.onComplete: () =>
       valueTarget(member, receiver) match
-        case S(symbol: TermSymbol) if !symbol.isInstanceOf[ClassCtorSymbol] =>
+        case S(symbol: TermSymbol) if !symbol.isInstanceOf[ClassCtorSymbol | ObjectSymbol] =>
           selected(symbol)
           val td = symbol.defn.get
           val crossesValueScope = !(td.k is syntax.RecordField) && !td.tsym.decl.exists(_.isInstanceOf[Param])

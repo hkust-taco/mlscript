@@ -19,6 +19,12 @@ let o2 = Owner(2)
 //│ o1 = Owner(1)
 //│ o2 = Owner(2)
 
+// A declared receiver type exposes the nested object's members through its singleton.
+:expect 2
+fun unitSize(owner: Owner) = owner.Unit.size
+unitSize(o2)
+//│ = 2
+
 // Saving the selected class preserves its owner. Its instances read that owner's singleton.
 :expect [true, false, true, false]
 let savedUnit = o1.Unit.class
