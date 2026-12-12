@@ -594,7 +594,7 @@ class AppShape(val receiver: CoreTermShape, val args: Term, val src: Term.App)(u
 
 class NewShape(val receiver: DefnShape, val classTarget: ClassValueTarget, val clsMarks: Ls[Marks], val argss: Ls[Term], val src: Term.New,
     val supplied: Opt[Ls[TypeArgument]])(using DebugPrinter) extends CoreShape:
-  def cls: BaseTypeSymbol = ClassValueShape.classSymbol(classTarget)
+  def cls: ClassSymbol = ClassValueShape.classSymbol(classTarget)
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     if isSaturated then receiver.getInstanceMember(name).withMarks(clsMarks)
     else MemberLookup.Missing

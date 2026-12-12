@@ -4505,15 +4505,6 @@ class NewResolver:
                   msg"This ${witnessKind(namespace.witness)} selects '${module.nme}.${name}'." -> namespace.witness.toLoc,
               source = Diagnostic.Source.Compilation))
 
-  /** Inspect an overload set only once its definitions have all been published.
-    * As a class operand, objects and classes both select their nominal class. */
-  private def completedClass(shape: SymShape)(selected: ShapeListener[ClassSymbol],
-      absent: () => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
-    shape.sym.onComplete: () =>
-      shape.sym.asCls match
-        case S(cls) => selected(cls)
-        case N => absent()
-
   /** Class interpretations wait for completed overload sets, independently of term
     * companions. Aliases can supply constructor shapes; applied instances cannot.
     * Capture marks are retained for subsequent instance-member lookup. */
@@ -4528,23 +4519,16 @@ class NewResolver:
   // is an ordinary instance, which goes to `reject`, unlike the stored class value of an object.
   private def listenClass(trm: Term, recordTargets: Bool)(selected: ShapeListener[ClassReference], reject: ValueListener,
       probe: ProbeListener)(using ResolutionContext): Unit =
-    def select(ref: ClassReference)(using ResolutionContext): Unit =
-      if recordTargets then recordValueTarget(trm.classHead, ref.definition.sym)
-      selected(ref)
+    def record(sym: DefinitionSymbol[?])(using ResolutionContext): Unit =
+      if recordTargets then recordValueTarget(trm, sym)
     def value(sh: ShapeObserver.Value)(using ResolutionContext): Unit =
       val ShapeParts(source, instances, supplied) = shapeParts(sh)
       val marks = source.applicationHead._2
       source match
-        case Marked(ds: DefnShape, _) => ds.clsDef match
-          case S(_: ClassDef.Singleton) if !ds.isInstanceOf[ClassValueShape] => reject(sh)
-          case S(cls: ClassDef) =>
-            val target: ClassValueTarget = ds.defn match
-              case td: TermDefinition => td.tsym match
-                case ctor: ClassCtorSymbol => ctor
-                case _ => lastWords("Class shape without a class or constructor definition")
-              case _: ClassDef => cls.sym
-              case _ => lastWords("Class shape without a class or constructor definition")
-            selected(ClassReference(target, marks, instances, supplied))
+        case Marked(ds: DefnShape, _) => ds.defn match
+          case _: ClassDef.Singleton if !ds.isInstanceOf[ClassValueShape] => reject(sh)
+          case cls: ClassDef => selected(ClassReference(cls.sym, marks, instances, supplied))
+          case TermDefinition(tsym = ctor: ClassCtorSymbol) => selected(ClassReference(ctor, marks, instances, supplied))
           case _ => reject(sh)
         case _ => reject(sh)
     trm match
@@ -4568,14 +4552,17 @@ class NewResolver:
         listenClass(base, recordTargets)(ref => selected(ref.copy(marks =
           ref.marks ::: EntryMark(ResolutionBoundary(thru), N, NoMarks) :: Nil)), reject, probe)
       case _ => listen(trm, discardMarks = false):
-        case sh: SymShape =>
-          completedClass(sh)(cls => select(ClassReference(cls,
-            ExitMark(ResolutionBoundary(cls), S(sh.resSym), NoMarks) :: sh.markss,
-            sh match
-              case contextual: ContextualSymShape => contextual.instances
-              case _ => TypeSubstitution.empty
-            , N)),
-            () => fromSymbol(sh, ShapeObserver(value, probe), trm, sym => if recordTargets then recordValueTarget(trm, sym), false))
+        // Wait for all overloads before choosing the nominal class of a class or object declaration.
+        case sh: SymShape => sh.sym.onComplete: () =>
+          sh.sym.asCls match
+            case S(cls) =>
+              record(cls)
+              val instances = sh match
+                case contextual: ContextualSymShape => contextual.instances
+                case _ => TypeSubstitution.empty
+              val marks = ExitMark(ResolutionBoundary(cls), S(sh.resSym), NoMarks) :: sh.markss
+              selected(ClassReference(cls, marks, instances, N))
+            case N => fromSymbol(sh, ShapeObserver(value, probe), trm, record, false)
         case sh: TermShape => ShapeObserver.dispatch(sh)(value, probe)
 
   /** Locate a projected declaration in the actual receiver's class ancestry.
