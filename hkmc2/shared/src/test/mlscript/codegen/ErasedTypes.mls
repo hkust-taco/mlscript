@@ -284,6 +284,7 @@ fun counter(x: Int) =
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let bump, Capture$scope0;
 //│ define Capture$scope0 as class Capture$scope0¹ {
+//│   val n$0⁰: Int⁰;
 //│   constructor Capture$scope0⁰(n$0: Int⁰) {
 //│     @js.plainField
 //│     define n$0⁰ as val n$0¹: Int⁰ = n$0;
@@ -318,6 +319,7 @@ resetCounter(41)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let reset, Capture$scope0;
 //│ define Capture$scope0 as class Capture$scope0³ {
+//│   val x$0⁰: Int⁰;
 //│   constructor Capture$scope0²(x$0: Int⁰) {
 //│     @js.plainField
 //│     define x$0⁰ as val x$0¹: Int⁰ = x$0;
@@ -1329,6 +1331,7 @@ fun tagged(x: Int) =
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let Tag, describe, Capture$scope0;
 //│ define Capture$scope0 as class Capture$scope0⁵ {
+//│   val Tag$0⁰: Tag⁰;
 //│   constructor Capture$scope0⁴(Tag$0: Tag⁰) {
 //│     @js.plainField
 //│     define Tag$0⁰ as val Tag$0¹: Tag⁰ = Tag$0;
@@ -1370,6 +1373,7 @@ fun mk() =
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let Holder, Tag, Capture$scope0;
 //│ define Capture$scope0 as class Capture$scope0⁷ {
+//│   val Tag$0²: Tag¹;
 //│   constructor Capture$scope0⁶(Tag$0: Tag¹) {
 //│     @js.plainField
 //│     define Tag$0² as val Tag$0³: Tag¹ = Tag$0;

@@ -16,12 +16,10 @@ A(1).getA()
 /// The following are related to first-class classes, instance checks, and private fields. ///
 
 
-:w
 fun foo1(x, n) =
   class C()
   let res = if x is C then "Y" else "N"
   if n > 0 then res + foo1(C(), n - 1) else ""
-//│ ═══[WARNING] Cannot yet lift class/module `C` as it is used in an instance check.
 
 fun foo2() =
   class C()
@@ -32,14 +30,15 @@ fun foo3() =
   class C
   fun f = new C
   C
-//│ ═══[WARNING] Cannot yet lift class `C` as it is used as a first-class class.
+//│ ╔══[WARNING] Cannot yet lift class `C` as it is used as a first-class class.
+//│ ║  l.+4: 	  C
+//│ ╙──      	  ^
 
 :expect "NN"
 foo1(0, 2)
 //│ = "NN"
 
-// Since B extends A and A is not lifted, B cannot access A's BlockMemberSymbol. We can't lift B.
-:w
+// B forwards the scope ID and x to the lifted parent.
 :expect 2
 fun test(x) =
   class A with
@@ -48,8 +47,6 @@ fun test(x) =
   0 is A
   B().get
 test(2)
-//│ ═══[WARNING] Cannot yet lift class/module `A` as it is used in an instance check.
-//│ ═══[WARNING] Cannot yet lift definition `B` as it extends an unliftable class.
 //│ = 2
 
 /// The following are related to modules and objects. ///
@@ -130,8 +127,10 @@ fun localInstances() = {
   { child: new Bar, singleton: Foo }
 }
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let read, Bar, Foo, Capture$scope0, read$;
+//│ let read, Bar, Foo, read$, Capture$scope0;
 //│ define Capture$scope0 as class Capture$scope0¹ {
+//│   val Foo$0⁰;
+//│   val pending$1⁰;
 //│   constructor Capture$scope0⁰(Foo$0, pending$1) {
 //│     @js.plainField
 //│     define pending$1⁰ as val pending$1¹ = pending$1;

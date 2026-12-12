@@ -749,16 +749,13 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     case cls: BaseTypeSymbol => cls
     case other => lastWords(s"Wasm class `${defn.sym.nme}` is not defined by a class or object symbol: $other")
 
-  /** Returns the elaborated semantic class definition for this lowered class. */
-  private def semanticClassDef(defn: ClsLikeDefn)(using Raise): hkmc2.semantics.ClassLikeDef =
-    defn.isym.defn match
-      case S(clsDef: hkmc2.semantics.ClassLikeDef) => clsDef
-      case _ =>
-        lastWords(s"Expected definition of class `${defn.sym}` to be present")
-
-  /** Returns the elaborated source methods for this class. */
+  /** Synthetic field-only classes have a layout but no source methods. */
   private def semanticMethodDefs(defn: ClsLikeDefn)(using Raise): List[TermDefinition] =
-    semanticClassDef(defn).body.methods
+    defn.isym.defn match
+      case S(clsDef: hkmc2.semantics.ClassLikeDef) => clsDef.body.methods
+      case _ =>
+        assert(defn.methods.isEmpty, "Missing semantic methods for a class with dispatch slots")
+        Nil
 
   /** Resolves the exact overridden parent method symbol for `methodDef`, if any. */
   private def overriddenParentMethodSym(
@@ -2851,7 +2848,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
           predeclareTopLevelFun(fd.sym, fd.dSym, fd.params.head)
         // Slot types may mention classes from this module. Resolve them only after all
         // class identities and layouts are available, just like function signatures.
-        val shared = sortedClasses.iterator.flatMap(_.freeVars).collect { case l: LocalVarSymbol => l }.toSet
+        val shared = (sortedClasses.iterator ++ funs.iterator).flatMap(_.freeVars)
+          .collect { case l: LocalVarSymbol => l }.toSet
         collectPreservedBindings(p.main, preserved ++ shared).toVector.sortBy(_.uid).foreach(registerGlobal)
         namespaces.valuesIterator.filter(ns => localNamespaces(ns.module)).foreach: ns =>
           ns.storage.values.foreach(registerGlobal)

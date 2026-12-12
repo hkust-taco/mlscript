@@ -34,8 +34,9 @@ fun f(x) =
     fun getX() = x
   [new A(x + 1)(x + 2), A, A(x + 1), A(x + 1)(x + 2)]
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let A, Capture$scope0, A$;
+//│ let A, A$, Capture$scope0;
 //│ define Capture$scope0 as class Capture$scope0¹ {
+//│   val x$0⁰;
 //│   constructor Capture$scope0⁰(x$0) {
 //│     @js.plainField
 //│     define x$0⁰ as val x$0¹ = x$0;

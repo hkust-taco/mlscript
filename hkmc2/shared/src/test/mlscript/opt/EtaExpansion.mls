@@ -423,7 +423,6 @@ f(k1, 1) + f(k2, 5)
 :flowBasedOpt poly
 :soir
 :noInline
-:w
 :expect 13
 @affine(1) fun k1(a)(b) = a + b
 fun k2(a)(b) = a * b
@@ -434,9 +433,8 @@ private fun f(k, x) =
   let h = g(get(new C(x)))
   h(2)
 f(k1, 1) + f(k2, 5)
-//│ ═══[WARNING] Cannot yet lift class/module `C` as it is used in an instance check.
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let g, get, tmp, tmp1, f_g$g, f$f;
+//│ let C, g, get, tmp, tmp1, scopeCounter, f_g$g, f$f;
 //│ @private
 //│ define f_g$g as fun f_g$g⁰(k, y)(eta$0$0) {
 //│   let eta$res;
@@ -445,29 +443,39 @@ f(k1, 1) + f(k2, 5)
 //│ };
 //│ @private @private
 //│ define f$f as fun f$f¹(k, x) {
-//│   let C, tmp2, tmp3;
-//│   define C as class C¹ {
-//│     val x⁰;
-//│     constructor C⁰(x1) {
-//│       define x⁰ as val x¹ = x1;
-//│       end
-//│     }
-//│   };
-//│   set tmp2 = new C¹(x);
-//│   set tmp3 = get⁰(C¹, tmp2);
+//│   let tmp2, tmp3, scopeId;
+//│   set scopeCounter = +⁰(scopeCounter, 1);
+//│   set scopeId = scopeCounter;
+//│   set tmp2 = new C⁰(x, scopeId);
+//│   set tmp3 = get⁰(scopeId, tmp2);
 //│   return f_g$g⁰(k, tmp3)(2)
 //│ };
-//│ define get as fun get⁰(C$, o) {
+//│ define get as fun get⁰(scopeId, o) {
 //│   match o
-//│     C² =>
-//│       return o.x²
-//│     else
-//│       throw new globalThis⁰.Error⁰("match error")
-//│   end
+//│     C⁰ =>
+//│       let sameScope;
+//│       set sameScope = ===⁰(o.scopeId⁰, scopeId);
+//│       match sameScope
+//│         true =>
+//│           return o.x⁰
+//│         else
+//│           end
+//│       end
+//│   throw new globalThis⁰.Error⁰("match error")
 //│ };
 //│ define g as fun g⁹(k, y) {
 //│   return (k(y) as!! Function⁰)
 //│ };
+//│ define C as class C⁰ {
+//│   private val scopeId⁰;
+//│   val x¹;
+//│   constructor C¹(x, scopeId) {
+//│     set C⁰.this.scopeId⁰ = scopeId;
+//│     define x¹ as val x⁰ = x;
+//│     end
+//│   }
+//│ };
+//│ set scopeCounter = 0;
 //│ @affine(1)
 //│ define k1⁴ as fun k1⁵(a)(b) {
 //│   return +⁰(a, b)
@@ -477,16 +485,11 @@ f(k1, 1) + f(k2, 5)
 //│ };
 //│ @private
 //│ define f¹² as fun f¹³(k, x) {
-//│   let C, h, tmp2, tmp3;
-//│   define C as class C² {
-//│     val x³;
-//│     constructor C³(x1) {
-//│       define x³ as val x² = x1;
-//│       end
-//│     }
-//│   };
-//│   set tmp2 = new C²(x);
-//│   set tmp3 = get⁰(C², tmp2);
+//│   let h, tmp2, tmp3, scopeId;
+//│   set scopeCounter = +⁰(scopeCounter, 1);
+//│   set scopeId = scopeCounter;
+//│   set tmp2 = new C⁰(x, scopeId);
+//│   set tmp3 = get⁰(scopeId, tmp2);
 //│   set h = g⁹(k, tmp3);
 //│   return h(2)
 //│ };

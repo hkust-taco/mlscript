@@ -838,7 +838,7 @@ class TailRecOpt(checkAnnotations: Bool)(using Config, State, TL, Raise, Ctx):
       // IgnoredScoes can be an empty set, since that information is only relevant for lifting
       given IgnoredScopes = IgnoredScopes(S(Set.empty))
       val scopeData = ScopeData(b)
-      val analyzer = new UsedVarAnalyzer(b, scopeData)
+      val analyzer = new UsedVarAnalyzer(b, scopeData, _ => N)
       (scopeData, analyzer.accessMapWithIgnored)
     
     val defns = b.gatherDefns()

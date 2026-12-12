@@ -110,6 +110,7 @@ fun foo(x, y) =
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let M, foo3, Capture$scope0;
 //│ define Capture$scope0 as class Capture$scope0¹ {
+//│   val M$0⁰;
 //│   constructor Capture$scope0⁰(M$0) {
 //│     @js.plainField
 //│     define M$0⁰ as val M$0¹ = M$0;
@@ -201,7 +202,6 @@ M.f()()
 
 // The instance check requires a local class identity.
 :lift
-:w
 :expect 2
 fun f =
   object A with
@@ -210,7 +210,6 @@ fun f =
   fun foo = A
   foo
 f.a
-//│ ═══[WARNING] Cannot yet lift class/module `A` as it is used in an instance check.
 //│ = 2
 
 :sir

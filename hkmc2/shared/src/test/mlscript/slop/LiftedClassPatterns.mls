@@ -1,0 +1,144 @@
+:.
+:lift
+:noInline
+
+// The nominal class test succeeds for both owners. A failed receiver
+// comparison must continue to the next arm even when the symbols agree.
+:expect [1, 2, 0, 1, 2, 0]
+class Owner {
+  class Inner
+  object Token
+}
+fun classify(a: Owner, b: Owner, x: Any) = if x is
+  a.Inner then 1
+  b.Inner then 2
+  else 0
+fun token(a: Owner, b: Owner, x: Any) = if x is
+  a.Token then 1
+  b.Token then 2
+  else 0
+let a = new Owner
+let b = new Owner
+[classify(a, b, new a.Inner), classify(a, b, new b.Inner), classify(a, b, b.Token),
+ token(a, b, a.Token), token(a, b, b.Token), token(a, b, new a.Inner)]
+//│ = [1, 2, 0, 1, 2, 0]
+//│ a = Owner { Token: Token }
+//│ b = Owner { Token: Token }
+
+// Empty closures and closures sharing mutable state need the same scope test.
+:expect [true, false, true, false, 2]
+fun factory() = {
+  class C
+  class D extends C
+  fun accepts(x: Any) = x is C
+  { value: new D, accepts: accepts }
+}
+fun counted() = {
+  let n = 0
+  object O
+  fun accepts(x: Any) = {
+    set n += 1
+    x is O
+  }
+  { value: O, accepts: accepts, count: () => n }
+}
+let left = factory()
+let right = factory()
+let first = counted()
+let second = counted()
+[left.accepts(left.value), left.accepts(right.value),
+ first.accepts(first.value), first.accepts(second.value), first.count()]
+//│ = [true, false, true, false, 2]
+//│ first = {value: O, accepts: fun, count: fun}
+//│ left = {value: D, accepts: fun}
+//│ right = {value: D, accepts: fun}
+//│ second = {value: O, accepts: fun, count: fun}
+
+// A loop body introduces a fresh local class even without captured state.
+:expect [true, false, false, true]
+fun loop() = {
+  let entries = mut []
+  let i = 0
+  while i < 2 do
+    class Entry
+    fun check(x: Any) = x is Entry
+    entries.push({ value: new Entry, check: check })
+    set i += 1
+  let one = entries.at(0)
+  let two = entries.at(1)
+  [one.check(one.value), one.check(two.value), two.check(one.value), two.check(two.value)]
+}
+loop()
+//│ = [true, false, false, true]
+
+// Constructors and matches inside lifted closures must use the selected receiver.
+:expect [4, 9, 0]
+class Box(val n: Int) {
+  class Part(val i: Int) { fun total = n + i }
+}
+fun access(b: Box) = {
+  fun create(i) = new b.Part(i)
+  fun read(x: b.Part) = if x is b.Part then x.total else 0
+  { create: create, read: read }
+}
+let p = access(Box(3))
+let q = access(Box(7))
+[p.read(p.create(1)), q.read(q.create(2)), p.read(q.create(1))]
+//│ = [4, 9, 0]
+//│ p = {create: fun, read: fun}
+//│ q = {create: fun, read: fun}
+
+// A subclass must remember the parent receiver chosen by its definition.
+:expect [4, true, false]
+class Library(val n: Int) {
+  class Base { open fun value: Int = n }
+}
+fun derive(lib: Library) = {
+  class Child extends lib.Base {
+    override fun value = super.value + 1
+  }
+  new Child
+}
+fun recognizes(lib: Library, x: Any) = x is lib.Base
+let l = Library(3)
+let r = Library(7)
+let child = derive(l)
+[child.value, recognizes(l, child), recognizes(r, child)]
+//│ = [4, true, false]
+//│ child = Child
+//│ l = Library(3)
+//│ r = Library(7)
+
+// A first-class selection keeps the member constructor local even when
+// the constructor is also used in a pattern in a different function.
+:w
+:expect [false, true, false]
+class Space { class Local }
+fun exported(space: Space) = space.Local
+fun test(space: Space, x: Any) = x is space.Local
+let one = new Space
+let two = new Space
+[exported(one) === exported(two), test(one, new one.Local), test(two, new one.Local)]
+//│ ╔══[WARNING] Cannot yet lift class `Local` as it is used as a first-class class.
+//│ ║  l.+2: 	fun exported(space: Space) = space.Local
+//│ ╙──      	                             ^^^^^^^^^^^
+//│ = [false, true, false]
+//│ one = Space { Local: class Local }
+//│ two = Space { Local: class Local }
+
+// The parent calls test before the child can initialize its scope field.
+// The type system should reject a read captured by a function that can run
+// this early, including when the parent invokes it indirectly.
+:fixme
+:expect true
+class Parent(test: Any -> Bool) {
+  val seen = test(this)
+}
+fun early() = {
+  fun test(x: Any) = x is Child
+  class Child extends Parent(test)
+  new Child().seen
+}
+early()
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read private member #scopeId from an object whose class did not declare it
+//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'undefined'

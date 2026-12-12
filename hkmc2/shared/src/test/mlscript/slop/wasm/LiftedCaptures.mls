@@ -1,10 +1,8 @@
 :.
 
-// The lifted increment and its caller share a mutable local. Wasm looks for a source
-// class definition when building the virtual table of the synthetic capture class.
+// The lifted increment and its caller share a mutable local.
 :lift
 :noInline
-:fixme
 :expect 42
 fun countFrom(start: Int) = {
   let count = start
@@ -13,4 +11,5 @@ fun countFrom(start: Int) = {
   count
 }
 countFrom(41)
-//│ /!!!\ Uncaught error: java.lang.Exception: Internal Error: Expected definition of class `member:Capture$scope0` to be present
+//│ Wasm result:
+//│ = 42

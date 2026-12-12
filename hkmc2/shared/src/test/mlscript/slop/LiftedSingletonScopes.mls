@@ -107,5 +107,7 @@ fun escapingClass() = {
   Local.class
 }
 escapingClass() === escapingClass()
-//│ ═══[WARNING] Cannot yet lift class `Local` as it is used as a first-class class.
+//│ ╔══[WARNING] Cannot yet lift class `Local` as it is used as a first-class class.
+//│ ║  l.+3: 	  Local.class
+//│ ╙──      	  ^^^^^^^^^^^
 //│ = false

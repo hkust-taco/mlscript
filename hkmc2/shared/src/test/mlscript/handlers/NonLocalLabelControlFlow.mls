@@ -68,7 +68,7 @@ fun continueFromNestedFunctionWithEffects() =
     loop()
 continueFromNestedFunctionWithEffects()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let loop, handleBlock$, NonLocalLabelEffectbreak, NonLocalLabelEffectcontinue, NonLocalLabelEffect, Capture$scope0, handleBlock$$, NonLocalLabelEffectbreak$, tmp;
+//│ let loop, handleBlock$, NonLocalLabelEffectbreak, NonLocalLabelEffectcontinue, NonLocalLabelEffect, handleBlock$$, NonLocalLabelEffectbreak$, Capture$scope0, tmp;
 //│ do runtime⁰.resetEffects﹖();
 //│ define NonLocalLabelEffectcontinue as fun NonLocalLabelEffectcontinue⁰(resume) {
 //│   return runtime⁰.Continue⁰
@@ -143,6 +143,7 @@ continueFromNestedFunctionWithEffects()
 //│   return loop⁰(scope0$cap, nonLocalHandler$root)
 //│ };
 //│ define Capture$scope0 as class Capture$scope0¹ {
+//│   val i$0¹;
 //│   constructor Capture$scope0⁰(i$0) {
 //│     @js.plainField
 //│     define i$0¹ as val i$0⁰ = i$0;

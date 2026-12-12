@@ -1,0 +1,32 @@
+:.
+:lift
+:noInline
+
+// Recursive calls construct the same nominal class in distinct activations.
+:expect 2
+fun check(previous: Any, n: Int): Int = {
+  class Local
+  let own = new Local
+  if previous is Local then 99
+  else if n === 0 then 0
+  else if own is Local then 1 + check(own, n - 1)
+  else 98
+}
+check(0, 2)
+//│ Wasm result:
+//│ = 2
+
+// The local object needs both its scope ID and the capture containing n.
+:expect 42
+fun captured(start: Int): Int = {
+  let n = start
+  object Local { fun get(): Int = n }
+  fun observe(x: Any): Int = {
+    set n += 1
+    if x is Local then Local.get() else 0
+  }
+  observe(Local)
+}
+captured(41)
+//│ Wasm result:
+//│ = 42
