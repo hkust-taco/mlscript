@@ -1020,7 +1020,6 @@ end ObjBody
 enum ImportKind:
   case Default
   case Namespace
-  case Named(importedName: Str)
 
 /** A source import keeps the defining file and symbol for resolution and WASM linking.
   * `str` is the possibly relocated JS specifier. Runtime-only imports have no source file. */

@@ -7,12 +7,23 @@ open Source.{ inc as plusOne }
 plusOne(41)
 //│ = 42
 
-:!js
+:expect 42
+import "../../mlscript-compile/Example.mls".{ inc as addOne }
+addOne(41)
+//│ = 42
+
+// Selecting a member leaves the intermediate module out of the lexical scope.
 :e
-import "../../mlscript-compile/Example.mls" { inc as addOne }
-//│ ╔══[COMPILATION ERROR] Named imports from MLscript sources currently support only the default module name 'Example'
-//│ ║  l.+1: 	import "../../mlscript-compile/Example.mls" { inc as addOne }
-//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Example.inc(41)
+//│ ╔══[COMPILATION ERROR] Name not found: Example
+//│ ║  l.+1: 	Example.inc(41)
+//│ ╙──      	^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect 42
+open "../../mlscript-compile/Example.mls".inc as alsoAddOne
+alsoAddOne(41)
+//│ = 42
 
 // Compare opening the default export with opening the JavaScript module namespace.
 :js
@@ -21,59 +32,48 @@ import "../../js/ImportBindings.mjs" as Lib
 import "../../js/ImportBindings.mjs/*" as NS
 open Lib.{ greet as fromDefault }
 open NS.{ greet as fromNamespace }
-import "../../js/ImportBindings.mjs" { greet as fromList }
+import "../../js/ImportBindings.mjs".{ greet as fromList }
 [fromDefault, fromNamespace, fromList]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ import Lib from "./../../js/ImportBindings.mjs";
 //│ import * as NS from "./../../js/ImportBindings.mjs";
-//│ import { greet as fromList } from "./../../js/ImportBindings.mjs";
-//│ return globalThis.Object.freeze([ Lib.greet, NS.greet, fromList ])
+//│ return globalThis.Object.freeze([ Lib.greet, NS.greet, Lib.greet ])
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = ["default member", "named export", "named export"]
-
-// The dotted list parses, but import reports a missing string literal on the entire selection.
-:fixme
-import "../../js/ImportBindings.mjs".{ greet as hello }
-//│ ╔══[COMPILATION ERROR] Expected string literal after 'import' keyword
-//│ ║  l.+1: 	import "../../js/ImportBindings.mjs".{ greet as hello }
-//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ = ["default member", "named export", "default member"]
 
 
 // A named export can have the same spelling as the file stem and a different value from the default.
-:fixme
 :expect ["same name", "same name"]
-import "../../js/ImportBindings.mjs" { ImportBindings as sameName }
+import "../../js/ImportBindings.mjs/*".{ ImportBindings as sameName }
 [sameName, NS.ImportBindings]
-//│ ═══[RUNTIME ERROR] Expected: '["same name", "same name"]', got: '[{greet: "default member"}, "same name"]'
-//│ = [{greet: "default member"}, "same name"]
+//│ = ["same name", "same name"]
 
 
-// A named import should observe the same updates as a read through the namespace.
-:fixme
+// A selection should observe the same updates as a read through the namespace.
 :expect [1, 1]
-import "../../js/ImportBindings.mjs" { count, increment }
+import "../../js/ImportBindings.mjs/*".{ count, increment }
 increment()
 [count, NS.count]
-//│ ═══[RUNTIME ERROR] Expected: '[1, 1]', got: '[0, 1]'
-//│ = [0, 1]
+//│ = [1, 1]
 
 
 // Importing a promise should preserve its identity without awaiting its result.
-:fixme
 :expect true
-import "../../js/ImportBindings.mjs" { ready }
+import "../../js/ImportBindings.mjs/*".{ ready }
 ready === NS.ready
-//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
-//│ = false
+//│ = true
 
 
-// Static JavaScript imports fail at link time even when the missing binding goes unused.
-:breakme
-:re
+// A dynamic member follows the same rules as an ordinary selection. Only a read can fail.
+:expect 42
 :sjs
-import "../../js/Test.mjs" { missing }
+import "../../js/Test.mjs".{ missing }
 42
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ import { missing as missing } from "./../../js/Test.mjs"; return 42
+//│ import Test from "./../../js/Test.mjs"; return 42
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
+
+:re
+missing
+//│ ═══[RUNTIME ERROR] Error: Access to required field 'missing' yielded 'undefined'

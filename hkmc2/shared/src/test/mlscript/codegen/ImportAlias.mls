@@ -39,7 +39,7 @@ import "../../mlscript-compile/Example.mls" as
 
 :e
 import "../../mlscript-compile/Example.mls" as "Examle"
-//│ ╔══[COMPILATION ERROR] Expected identifier after 'as' in import statement
+//│ ╔══[COMPILATION ERROR] Expected an identifier or '_' after 'as' in 'import'.
 //│ ║  l.+1: 	import "../../mlscript-compile/Example.mls" as "Examle"
 //│ ╙──      	                                               ^^^^^^^^
 

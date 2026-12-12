@@ -118,7 +118,9 @@ class CompilerCtx(
       val dtl = new PhaseTraceLogger(debug):
         protected def phaseEnabled(config: Config.Debug): Bool = config.optimizations
 
-      given Elaborator.Ctx = prelude
+      // An import can shadow a prelude name such as `fs`, but cannot displace a
+      // definition in the importing file. Keep the two lexical scopes distinct.
+      given Elaborator.Ctx = prelude.nestLocal(file.baseName, isTopLevel = true)
       val artifactCtx = derive(parse.origin.fileName, dependencies)
       val elab =
         given CompilerCtx = artifactCtx

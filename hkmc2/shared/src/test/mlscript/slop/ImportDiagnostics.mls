@@ -2,26 +2,49 @@
 :!js
 
 // A path needs validation once per statement, even with no bindings.
-:breakme
 :e
 :sir
-import "./Missing.mjs" {}
+import "./Missing.mjs".{}
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path ./Missing.mjs
+//│ ║  l.+1: 	import "./Missing.mjs".{}
+//│ ╙──      	       ^^^^^^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ end
+//│ import "..." as Missing; end
 
 :e
-import "./Missing.mjs" { first, second }
+import "./Missing.mjs".{ first, second }
 //│ ╔══[COMPILATION ERROR] Cannot resolve the import path ./Missing.mjs
-//│ ║  l.+1: 	import "./Missing.mjs" { first, second }
-//│ ╙──      	       ^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot resolve the import path ./Missing.mjs
-//│ ║  l.+1: 	import "./Missing.mjs" { first, second }
+//│ ║  l.+1: 	import "./Missing.mjs".{ first, second }
 //│ ╙──      	       ^^^^^^^^^^^^^^^
 
 
 // The alias is valid. The imported name must be an identifier.
 :e
-import "../../js/Test.mjs" { 42 as answer }
-//│ ╔══[COMPILATION ERROR] Expected identifier after 'as' in import statement
-//│ ║  l.+1: 	import "../../js/Test.mjs" { 42 as answer }
-//│ ╙──      	                                   ^^^^^^
+import "../../js/Test.mjs".{ 42 as answer }
+//│ ╔══[COMPILATION ERROR] Illegal 'import' statement base.
+//│ ║  l.+1: 	import "../../js/Test.mjs".{ 42 as answer }
+//│ ╙──      	                             ^^
+
+// A file path can only occur at the root.
+:e
+import "../../mlscript-compile/Example.mls".{ "../../js/Test.mjs".greet }
+//│ ╔══[COMPILATION ERROR] Illegal 'import' statement base.
+//│ ║  l.+1: 	import "../../mlscript-compile/Example.mls".{ "../../js/Test.mjs".greet }
+//│ ╙──      	                                              ^^^^^^^^^^^^^^^^^^^
+
+// Validate every source selection even if no later expression uses the alias.
+:e
+import "../../mlscript-compile/Example.mls".{ absent as unused }
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	import "../../mlscript-compile/Example.mls".{ absent as unused }
+//│ ║        	                                              ^^^^^^
+//│ ╟── Module 'Example' does not contain member 'absent'
+//│ ║  in ../../mlscript-compile/Example.mls
+//│ ║  l.XX: 	module Example with ...
+//│ ╙──      	^^^^^^^^^^^^^^
+
+:w
+import "../../mlscript-compile/Example.mls" { inc as deprecated }
+//│ ╔══[WARNING] Selective 'import' without a dot is deprecated; add '.' after this path.
+//│ ║  l.+1: 	import "../../mlscript-compile/Example.mls" { inc as deprecated }
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

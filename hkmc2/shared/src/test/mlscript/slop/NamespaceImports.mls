@@ -1,24 +1,30 @@
 :.
 
+:expect true
 :sjs
 import "../../mlscript-compile/Example.mls" as Alias
-import "../../mlscript-compile/Example.mls" { Example as SourceAlias }
-import "../../mlscript-compile/Example.mjs" { Example as JsAlias }
+import "../../mlscript-compile/Example.mls" as SourceAlias
+import "../../mlscript-compile/Example.mjs" as JsAlias
 import "../../mlscript-compile/Example.mls/*" as SourceNamespace
 import "../../mlscript-compile/Example.mjs/*" as JsNamespace
+SourceAlias === Alias and JsAlias === Alias
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ import Example from "./../../mlscript-compile/Example.mjs";
 //│ import * as SourceNamespace from "./../../mlscript-compile/Example.mjs";
-//│ 
+//│ let scrut, scrut1;
+//│ scrut = Example === Example;
+//│ if (scrut === true) {
+//│   scrut1 = Example === Example;
+//│   if (scrut1 === true) { return true }
+//│   return false;
+//│ }
+//│ return false;
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = true
 
 :expect 42
 Alias.inc(41)
 //│ = 42
-
-:expect true
-SourceAlias === Alias and JsAlias === Alias
-//│ = true
 
 :expect 42
 SourceNamespace.'default.inc(41)
@@ -28,21 +34,19 @@ SourceNamespace.'default.inc(41)
 JsNamespace.'default === Alias
 //│ = true
 
+:expect true
 :sjs
 import "../../js/Test.mjs/*" as TestNamespace
-import "../../js/Test.mjs" { greet as sayHello }
+import "../../js/Test.mjs".{ greet as sayHello }
+TestNamespace.greet === sayHello
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ import * as TestNamespace from "./../../js/Test.mjs";
-//│ import { greet as sayHello } from "./../../js/Test.mjs";
-//│ 
+//│ import Test from "./../../js/Test.mjs";
+//│ return TestNamespace.greet === Test.greet
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-
-:expect true
-TestNamespace.greet === sayHello
 //│ = true
 
-:e
-import "../../js/Test.mjs/*" { greet }
-//│ ╔══[COMPILATION ERROR] A namespace import cannot have a member list
-//│ ║  l.+1: 	import "../../js/Test.mjs/*" { greet }
-//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^
+:expect true
+open "../../js/Test.mjs/*".{ greet as sayFromNamespace }
+TestNamespace.greet === sayFromNamespace
+//│ = true

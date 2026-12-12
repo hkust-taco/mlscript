@@ -1056,9 +1056,6 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       imp.kind match
       case ImportKind.Default => doc"import $name from $path;"
       case ImportKind.Namespace => doc"import * as $name from $path;"
-      case ImportKind.Named(member) =>
-        val exported = if isValidIdentifier(member) then member else makeStringLiteral(member)
-        doc"import { $exported as $name } from $path;"
     val privateImps = imports.privates.map: (sym, path) =>
       val relPath = escapeStringCharacters(relativeImportPath(path, wd))
       doc"""import { ${modulePrivateExportName(sym)} as ${scope.lookup_!(sym, N)} } from "${relPath}";"""
@@ -1088,7 +1085,6 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
         imp.kind match
         case ImportKind.Default => load :: doc".then(m => m.default ?? m);"
         case ImportKind.Namespace => load :: doc";"
-        case ImportKind.Named(member) => load :: doc".then(m => m[${makeStringLiteral(member)}]);"
       ::: imports.privates.map: (sym, path) =>
         doc"""${scope.lookup_!(sym, N)} = await import(${makeStringLiteral(path)}).then(m => m.${modulePrivateExportName(sym)});"""
     p.main match

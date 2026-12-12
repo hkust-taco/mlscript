@@ -10,43 +10,24 @@ import hkmc2.syntax.Tree.{Ident, StrLit}
 import Elaborator.*
 
 
-enum ImportSelection(val alias: Opt[Ident]):
-  case Default(override val alias: Opt[Ident]) extends ImportSelection(alias)
-  case Named(imported: Ident, override val alias: Opt[Ident]) extends ImportSelection(alias)
-
 object ImportSelection:
-  /** Split an import argument into its path and the bindings it introduces.
-    * All members of a braced import refer to one file. Invalid bindings report
-    * diagnostics and introduce no names. */
-  private[hkmc2] def parse(arg: Tree)(using Raise): (Tree, Ls[ImportSelection]) =
-    import syntax.Tree.*
-    def importMember(tree: Tree): Opt[ImportSelection] = tree match
-      case id: Ident => S(ImportSelection.Named(id, N))
-      case InfixApp(imported: Ident, Keywrd(Keyword.`as`), alias: Ident) =>
-        S(ImportSelection.Named(imported, S(alias)))
-      case InfixApp(imported: Ident, Keywrd(Keyword.`as`), Error()) => N
-      case InfixApp(_, Keywrd(Keyword.`as`), badAlias) =>
-        raise(ErrorReport(
-          msg"Expected identifier after 'as' in import statement" ->
-          badAlias.toLoc :: Nil))
-        N
-      case badMember =>
-        raise(ErrorReport(
-          msg"Expected identifier in import member list" ->
-          badMember.toLoc :: Nil))
-        N
-    arg match
-      case Reft(path, Block(members)) =>
-        (path, members.flatMap(importMember))
-      case InfixApp(path, Keywrd(Keyword.`as`), alias: Ident) =>
-        (path, Default(S(alias)) :: Nil)
-      case InfixApp(path, Keywrd(Keyword.`as`), Error()) => (path, Nil)
-      case InfixApp(path, Keywrd(Keyword.`as`), badAlias) =>
-        raise(ErrorReport(
-          msg"Expected identifier after 'as' in import statement" ->
-          badAlias.toLoc :: Nil))
-        (path, Nil)
-      case path => (path, Default(N) :: Nil)
+  /** Recognize either spelling of a selector statement after desugaring declaration modifiers. */
+  def unapply(tree: Tree): Opt[(Keyword, Tree)] = tree match
+    case Tree.Open(body) => S(Keyword.`open` -> body)
+    case Tree.PrefixApp(Tree.Keywrd(Keyword.`import`), body) => S(Keyword.`import` -> body)
+    case _ => N
+
+  /** The file at the root of a selector, if any. A nested group selects relative to
+    * its enclosing path, so its elements cannot introduce file dependencies. */
+  @scala.annotation.tailrec
+  def fileRoot(tree: Tree): Opt[StrLit] = tree match
+    case path: StrLit => S(path)
+    case Tree.Sel(prefix, _) => fileRoot(prefix)
+    case Tree.OpenIn(prefix, _) => fileRoot(prefix)
+    case Tree.Reft(prefix, _) => fileRoot(prefix)
+    case Tree.Jux(prefix, _: Tree.Block) => fileRoot(prefix)
+    case Tree.InfixApp(prefix, Tree.Keywrd(Keyword.`as`), _) => fileRoot(prefix)
+    case _ => N
 
 
 class Importer extends NewResolver:
@@ -54,7 +35,9 @@ class Importer extends NewResolver:
   import tl.*
 
 
-  def importPath(rawPath: StrLit, selection: ImportSelection)(loc: Opt[Loc])
+  /** Load a selector's file once. The alias controls the local name of a dynamic
+    * binding. A source module retains its definition for resolution and WASM linking. */
+  def importPath(rawPath: StrLit, alias: Opt[Ident])(loc: Opt[Loc])
         (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): Import =
     // The namespace marker belongs to the import clause. Strip it before resolving
     // vendor prefixes, URLs and source paths so all forms share one cache key.
@@ -66,13 +49,8 @@ class Importer extends NewResolver:
       ModuleResolver.ResolvedModule.File(file, target, file.baseName)
 
     val nme = resolved.moduleName
-    val (id, kind) = selection match
-      case ImportSelection.Default(alias) =>
-        (alias.getOrElse(new Ident(nme)), if namespace then ImportKind.Namespace else ImportKind.Default)
-      case ImportSelection.Named(imported, alias) =>
-        if namespace then raise(ErrorReport(
-          msg"A namespace import cannot have a member list" -> rawPath.toLoc :: Nil))
-        (alias.getOrElse(imported), if imported.name === nme then ImportKind.Default else ImportKind.Named(imported.name))
+    val id = alias.getOrElse(new Ident(nme).withLocOf(rawPath))
+    val kind = if namespace then ImportKind.Namespace else ImportKind.Default
 
     lazy val sym = VarSymbol(id, erasedType = N, mut = false)
 
@@ -139,12 +117,6 @@ class Importer extends NewResolver:
             case ImportKind.Namespace =>
               // A JavaScript namespace is a dynamic object, including for .mls output.
               // It cannot stand in for a source symbol in the WASM linker.
-              dynamicImport(file, jsPath)
-
-            case ImportKind.Named(_) =>
-              raise(ErrorReport(
-                msg"Named imports from MLscript sources currently support only the default module name '$nme'" ->
-                  rawPath.toLoc :: Nil))
               dynamicImport(file, jsPath)
 
       case _ =>

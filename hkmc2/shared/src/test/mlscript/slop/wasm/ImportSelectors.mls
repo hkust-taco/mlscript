@@ -1,0 +1,9 @@
+:.
+:noInline
+
+// Both members link through the same source module, even without a lexical binding for Numbers.
+:expect 82
+import "../../../mlscript-compile/wasm/modules/Numbers.mls".{ value, answer as read }
+value + read()
+//│ Wasm result:
+//│ = 82
