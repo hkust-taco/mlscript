@@ -70,6 +70,17 @@ Closed()
 //│ ╙──      	^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+// The class of the object is no constructor function either.
+:e
+Closed.class()
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	Closed.class()
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── Class of object 'Closed' cannot be called like a function.
+//│ ║  l.XX: 	object Closed
+//│ ╙──      	^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 // Plain class values require new, including when passed through a parameter.
 :e
 class Plain

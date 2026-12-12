@@ -99,6 +99,16 @@ class HiddenChild extends privateOwner.Hidden
 //│ ╙──      	                      ^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+:e
+privateOwner.Hidden
+//│ ╔══[COMPILATION ERROR] Cannot access private object 'Hidden' outside its declaring owner
+//│ ║  l.+1: 	privateOwner.Hidden
+//│ ║        	            ^^^^^^^
+//│ ╟── private object declared here
+//│ ║  l.XX: 	  private open object Hidden with
+//│ ╙──      	                      ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 module Namespace with
   open object Inner with
     val seen = Inner

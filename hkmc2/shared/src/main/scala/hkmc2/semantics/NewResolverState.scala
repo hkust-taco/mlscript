@@ -622,6 +622,7 @@ final class ResolutionContext private[semantics] (
       codegen.MemberStorage.sourcePrivateDefinition(target).map: definition =>
         val kind = target match
           case ctor: ClassCtorSymbol => ctor.associatedCls.describeKind
+          case obj: ObjectSymbol => obj.describeKind
           case _: TermSymbol => "member"
           case _ => target.describeKind
         kind -> definition
@@ -655,6 +656,8 @@ final class ResolutionContext private[semantics] (
       case ref: NewResolvable => ref.resolvedTargets.distinct.flatMap:
         case ctor: ClassCtorSymbol => ctor.associatedCls.defn.toList.flatMap: cls =>
           checkPrivate("class", cls, cls.owner) ::: checkConstructor(cls)
+        // The value of an object is a term whose declaration is that of the object.
+        case obj: ObjectSymbol => obj.defn.toList.flatMap(checkPrivate(obj.describeKind, _, obj.owner))
         case member: TermSymbol => member.defn.toList.flatMap(checkPrivate("member", _, member.owner))
         case member: InnerSymbol => member.asDefnSym.defn.toList.flatMap: definition =>
           checkPrivate(member.asDefnSym.describeKind, definition, definition.owner)
