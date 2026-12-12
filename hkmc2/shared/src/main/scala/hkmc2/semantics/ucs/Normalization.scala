@@ -370,12 +370,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
                 // located at `ctor` for the diagnostics of backends that cannot test `cls`.
                 k(cls, cls.destructuredFields)(unreachableFn.withLoc(ctor.toLoc))
               case cls: ClassSymbol =>
-                subTerm_nonTail(ctor): path =>
-                  // A declaration reference selects the class directly. A local alias
-                  // stores the singleton, so the pattern must read its class at runtime.
-                  val target = if cls.asObjectClass.isDefined && !path.targetSymbol.contains(cls)
-                    then path.selSN("class").withLocOf(ctor) else path
-                  k(cls, cls.destructuredFields)(target)
+                subTerm_nonTail(ctor)(k(cls, cls.destructuredFields))
               case mod: ModuleSymbol =>
                 subTerm_nonTail(ctor)(k(mod, N))
           case FlatPattern.Tuple(len, inf) => mkMatch(Case.Tup(len, inf) -> lowerSplit(tail, cont))
