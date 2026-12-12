@@ -286,13 +286,28 @@ case class ClassLikeType(
   congr: Ls[Bool], ov: Opt[Int]
 ) extends BasicType:
   lazy val fieldsByLabel = refinement.toMap
-  private lazy val arity = args.length
+  /** The same inputs as seen by the ancestor declaration. Empty slots describe
+    * unrestricted arguments, including erasure-only class patterns. */
+  def atAncestor(tag: ClsTag): Opt[ClassLikeType] =
+    if sym === tag then S(this)
+    else if !sym.isStrictSubtagOf(tag) then N
+    else
+      var result = this
+      while result.sym != tag do
+        val next = result.sym.parent.get
+        val inherited = (result.sym, next) match
+          case (child: NominalTag, base: NominalTag) => child.argumentsAtParent(result.args, base)
+          case _ => Nil
+        result = ClassLikeType(next, inherited, refinement, inherited.map(_ => false), N)
+      S(result)
   /** Checks nominal inclusion, the two endpoints of each argument, and the
     * fields required by the target. The caller supplies the component test. */
   private[logicsub] def belowClass(that: ClassLikeType)(below: (Type, Type) => Bool): Bool =
-    (sym === that.sym || sym.isStrictSubtagOf(that.sym)) &&
-      (that.args.isEmpty || arity === that.arity && args.lazyZip(that.args).forall((x, y) =>
-        below(x.posPart, y.posPart) && below(y.negPart, x.negPart))) &&
+    (if that.args.isEmpty then sym.isSubtagOf(that.sym)
+     else atAncestor(that.sym).exists: view =>
+       val slots = view.args.padTo(that.args.length, Wildcard.empty)
+       slots.length === that.args.length && slots.lazyZip(that.args).forall((x, y) =>
+         below(x.posPart, y.posPart) && below(y.negPart, x.negPart))) &&
       that.refinement.forall((l, r) => fieldsByLabel.get(l).exists(below(_, r)))
 
   /** Components that must all have inhabitants for this refined tag to have one.
@@ -303,42 +318,34 @@ case class ClassLikeType(
     refinement.iterator.map(_._2) ++ args.iterator.zip(congr.iterator).collect:
       case (arg, true) => arg.posPart
 
-  private def merge(u: Ls[TypeArg], r: Ls[Tree.Ident -> Type]) =
-    val targs = args.lazyZip(u).map(_ & _)
-    val rmap = mergeMap(refinement, r)(_ & _)
-    val lbl = (refinement.iterator ++ r.iterator).map(_._1).distinct.toList
-    val refine = lbl.zip(lbl.map(rmap)).toList
-    ClassLikeType(sym, targs, refine, congr, ov)
-  def merge(cs: Ls[ClassLikeType]): Opt[Ls[ClassLikeType]] = cs match
-    case Nil => S(Ls(this))
-    case x :: xs if x.sym === sym && x.ov.isDefined =>
-      S(this :: x :: xs)
-    // Keep the narrower tag and intersect the refinements from both operands.
-    case x :: _ if x.sym === sym || sym.isStrictSubtagOf(x.sym) =>
-      S(cs.foldLeft(this)((x, y) => x.merge(y.args, y.refinement)) :: Nil)
-    case x :: Nil if x.sym.isStrictSubtagOf(sym) =>
-      S(x.merge(args, refinement) :: Nil)
-    case _ => N
+  /** Intersects two views at the same declaration. Missing trailing slots are
+    * unrestricted. Each input accepted by either view must remain writable,
+    * and each output must satisfy both views' read bounds. */
+  private[logicsub] def intersectView(that: ClassLikeType): ClassLikeType =
+    require(sym === that.sym)
+    val count = args.length.max(that.args.length)
+    val left = args.padTo(count, Wildcard.empty)
+    val right = that.args.padTo(count, Wildcard.empty)
+    val slots = left.lazyZip(right).map: (a, b) =>
+      if a === b then a else Wildcard(a.negPart | b.negPart, a.posPart & b.posPart)
+    val fields = mergeMap(refinement, that.refinement)(_ & _)
+    val labels = (refinement.iterator ++ that.refinement.iterator).map(_._1).distinct
+    val flags = congr.padTo(count, false).lazyZip(that.congr.padTo(count, false)).map(_ || _)
+    ClassLikeType(sym, slots, labels.map(l => l -> fields(l)).toList, flags, ov.orElse(that.ov))
 
-/** A primitive class whose values also carry its parent's tag, such as Int31 within Int. */
-final case class PrimitiveSubtag(sym: TypeSymbol, parent: TypeSymbol)
-/** A singleton literal and the narrowest primitive class known to contain it. */
-final case class LiteralTag(sym: LitSymbol, base: Opt[PrimitiveSubtag | TypeSymbol])
-type ClsTag = LiteralTag | PrimitiveSubtag | TypeSymbol
-extension (tag: ClsTag)
-  def nme: Str = tag match
-    case lit: LiteralTag => lit.sym.nme
-    case sub: PrimitiveSubtag => sub.sym.nme
-    case cls: TypeSymbol => cls.nme
-  def parentTag: Opt[ClsTag] = tag match
-    case lit: LiteralTag => lit.base
-    case sub: PrimitiveSubtag => S(sub.parent)
-    case _: TypeSymbol => N
-  def isStrictSubtagOf(cls: ClsTag): Bool = tag.parentTag match
-    case Some(p) => p === cls || p.isStrictSubtagOf(cls)
-    case None => false
-  def isDisjointFrom(that: ClsTag): Bool =
-    tag != that && !tag.isStrictSubtagOf(that) && !that.isStrictSubtagOf(tag)
+  def merge(cs: Ls[ClassLikeType]): Opt[Ls[ClassLikeType]] =
+    if cs.exists(_.sym.isDisjointFrom(sym)) then N
+    else if cs.contains(this) then S(cs)
+    else if cs.exists(c => c.sym === sym && c.ov.isDefined) then S(this :: cs)
+    else if cs.exists(_.sym === sym) then
+      S(cs.map(c => if c.sym === sym then intersectView(c) else c))
+    else
+      // A bare ancestor adds no restriction to its descendant. Argument slots
+      // of different declarations have distinct meanings (e.g. Parent[Y,X]).
+      // Keep constrained ancestor views as separate intersection factors.
+      def bare(c: ClassLikeType) = c.args.forall(_ === Wildcard.empty) && c.refinement.isEmpty
+      if bare(this) && cs.exists(_.sym.isStrictSubtagOf(sym)) then S(cs)
+      else S(this :: cs.filterNot(c => bare(c) && sym.isStrictSubtagOf(c.sym)))
 
 object Discriminator extends TypeMap:
   override def apply(pol: Bool)(t: Type) = t.simp match

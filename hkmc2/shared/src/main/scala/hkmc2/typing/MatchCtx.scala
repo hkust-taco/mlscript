@@ -48,7 +48,17 @@ private[logicsub] enum MatchCtx:
     * each value has a most specific matching tag or misses every test. */
   def partition(s: MatchCtx.Subject)(using ctx: InfCtx): Ls[(Type, MatchCtx)] =
     val patterns = tests.iterator.collect { case Test(`s`, p, _) => p }.distinct.toVector
-    def sub(p: ClassLikeType, q: ClassLikeType) = ctx.asSubcls(p, q.sym).isDefined
+    def sub(p: ClassLikeType, q: ClassLikeType) = p.sym.isSubtagOf(q.sym)
+    // If incomplete declarations leave two tests' overlap unknown, all paths
+    // consistent with the other scrutinees must remain possible.
+    if patterns.indices.exists(i => patterns.iterator.take(i).exists(q =>
+        !sub(patterns(i), q) && !sub(q, patterns(i)) && !patterns(i).sym.isDisjointFrom(q.sym))) then
+      def forget(path: MatchCtx): MatchCtx = path match
+        case Test(`s`, _, _) => Always
+        case Both(l, r) => forget(l).and(forget(r))
+        case Either(l, r) => forget(l).or(forget(r))
+        case other => other
+      return (Top -> forget(this)) :: Nil
     val parts = mutable.LinkedHashMap.empty[MatchCtx, Type]
     def add(r: Type, rest: MatchCtx): Unit = if rest != Never then
       parts.update(rest, parts.getOrElse(rest, Bot) | r)

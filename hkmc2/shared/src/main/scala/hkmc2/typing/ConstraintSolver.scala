@@ -79,7 +79,7 @@ object ConstraintSolver:
     val rows = alternatives.iterator
     while rows.hasNext do rows.next().toBasic match
       case y: ClassLikeType if x.sym.isDisjointFrom(y.sym) => ()
-      case y: ClassLikeType if y.args.isEmpty && ctx.asSubcls(x, y.sym).isDefined =>
+      case y: ClassLikeType if y.args.isEmpty && x.sym.isSubtagOf(y.sym) =>
         if y.refinement.forall(f => x.fieldsByLabel.contains(f._1)) then
           val fields = y.refinement.iterator.filterNot((l, t) => cctx.cache.facts.below(x.fieldsByLabel(l), t))
           if !fields.hasNext then return Some(SubOr(Bot, Top) :: Nil)
@@ -225,18 +225,37 @@ object ConstraintSolver:
         log(s"New bound: ${v.showDbg} :> ${c.showDbg}")
         cctx.nest(c -> v.toDnf) givenIn:
           ctx.addlb(c, v)
+      case Conj(NF.Inter(xs @ (first :: rest)), excluded, N, N, _, _) if rest.exists(_.sym != first.sym) =>
+        // Each nominal factor holds on the same value. Combine their views at
+        // the requested declaration before comparing slots. A constraint on
+        // Parent[Y,X] cannot be transferred to the child's slots by position.
+        def requireEmpty() = requireAlternative(emptyAlternatives(xs.iterator.flatMap(_.strictComponents)))
+        if !excluded.v.exists(y => xs.exists(cctx.cache.facts.below(_, y))) then excluded.v match
+          case y :: Nil =>
+            val views = xs.flatMap(_.atAncestor(y.sym))
+            if views.exists(_.ov.isDefined) then
+              // Each overload promises its result only within its own input
+              // domain. Intersecting their result slots would lose that guard.
+              if isArrow(y) && views.forall(v => isArrow(v) || bareFunction(v)) then
+                constrainArrows(views.filterNot(bareFunction), y)
+              else requireEmpty()
+            else views.reduceOption(_.intersectView(_)) match
+              case Some(v) if y.refinement.forall((l, _) => v.fieldsByLabel.contains(l)) =>
+                recordObligations(v, v.args, y, cctx.cache.facts).foreach(ctx.constrain)
+              case _ => requireEmpty()
+          case _ => requireEmpty()
       case Conj(NF.Inter(x :: Nil), NF.Union(Nil), N,N,_,_) =>
         requireAlternative(emptyAlternatives(x.strictComponents))
       case Conj(NF.Inter(xs @ (_ :: _)), NF.Union(y :: Nil), N,N,_,_)
           if isArrow(y) && xs.forall(x => isArrow(x) || bareFunction(x)) =>
         constrainArrows(xs.filterNot(bareFunction), y)
       case Conj(NF.Inter(x :: Nil), NF.Union(y :: Nil), N,N,_,_) =>
-        ctx.asSubcls(x, y.sym) match
+        x.atAncestor(y.sym) match
           case Some(src) if y.refinement.forall((l, _) => x.fieldsByLabel.contains(l)) =>
             recordObligations(x, src.args, y, cctx.cache.facts).foreach(ctx.constrain)
           case _ => requireAlternative(emptyAlternatives(x.strictComponents))
       case Conj(NF.Inter(xs @ (x :: _)), NF.Union(y :: Nil), N,N,_,_) =>
-        if x.sym === y.sym then
+        if x.sym === y.sym && x.ov.exists(k => y.args.isDefinedAt(k) && xs.forall(_.args.isDefinedAt(k))) then
           val k = x.ov.get
           val u = xs.map(_.args(k).negPart.discriminator)
           val w = u.reduce[Type](_|_)
@@ -265,7 +284,7 @@ object ConstraintSolver:
               (args ++ fields).toList
             // A value with this tag cannot inhabit unrelated union alternatives.
             // Keeping them can send the identical conjunction back into this rule.
-            val (ps,t) = ys.filter(y => ctx.asSubcls(x, y.sym).isDefined).partition(_.partialpattern)
+            val (ps,t) = ys.filter(y => x.sym.isSubtagOf(y.sym)).partition(_.partialpattern)
             val xrs = x.refinement.keys.toSet
             val qs = ps.filter: p =>
               p.refinement.keys.forall(xrs.contains)

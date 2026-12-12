@@ -122,10 +122,6 @@ trait KCtx(using val prim: PrimCtx):
     case SubOr(x,y,N) => ConstraintSolver.constrain(x,y)(using this)
     case SubOr(x,y,S(Nil)) =>
     case SubOr(x,y,S(cs)) => ConstraintSolver.constrain(x,y)(using SuffixCtx(cs, this))
-  def asSubcls(x: ClassLikeType, y: ClsTag): Opt[ClassLikeType] =
-    if x.sym === y then S(x)
-    else if x.sym.isStrictSubtagOf(y) then S(InfCtx.mkTag(y))
-    else N
 
   def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]] = N)(using CCtx, TL, Raise): Unit
   def addlb(lb: Type, s: InfVar)(using CCtx, TL, Raise): Unit
@@ -207,19 +203,30 @@ class InfCtx(
   // def withPrefix(x: Type, y: Type) = ???
 
 class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
-  lazy val unitTy: ClassLikeType = InfCtx.mkTag(ctx.builtins.Unit)
-  val objSym: ClsTag = ctx.get("Object").get.symbol.get.asTpe.get
-  private lazy val int31Tag = PrimitiveSubtag(ctx.builtins.Int31, ctx.builtins.Int)
-  /** The nominal tag used by both annotations and pattern tests for this declaration. */
-  def classTag(sym: TypeSymbol): ClsTag =
-    if sym === ctx.builtins.Int31 then int31Tag else sym
-  private val strSym = ctx.get("Str").get.symbol.get.asTpe.get
-  private val boolSym = ctx.get("Bool").get.symbol.get.asTpe.get
+  private val tags = HashMap.empty[TypeSymbol, NominalTag]
+  val builtins = ctx.builtins
+  /** An interned tag shares the resolved parent chain across occurrences. */
+  def classTag(sym: TypeSymbol): NominalTag = tags.getOrElseUpdate(sym, new NominalTag(sym, this))
+  lazy val unitTy: ClassLikeType = InfCtx.mkTag(classTag(builtins.Unit))
+  val objSym = classTag(builtins.Object)
+  val errSym = classTag(builtins.Error)
+  val fnSym = classTag(builtins.Function)
+  val arrSym = classTag(builtins.Array)
   lazy val boolCases = InfCtx.mkTag(litTag(BoolLit(true))) :: InfCtx.mkTag(litTag(BoolLit(false))) :: Nil
-  def isBool(t: ClassLikeType): Bool = t.sym === boolSym && t.args.isEmpty && t.refinement.isEmpty
-  val errSym: ClsTag = ctx.get("Error").get.symbol.get.asTpe.get
-  val fnSym: ClsTag = ctx.get("Function").get.symbol.get.asTpe.get
-  val arrSym: ClsTag = ctx.get("Array").get.symbol.get.asTpe.get
+  def isBool(t: ClassLikeType): Bool = t.sym === classTag(builtins.Bool) && t.args.isEmpty && t.refinement.isEmpty
+  def functionType(args: Ls[Type], ret: Type, eff: Type): ClassLikeType =
+    val u = tupTy(args)
+    val w = Ls(Wildcard.in(u), Wildcard.out(ret), Wildcard.out(eff))
+    val i = Ls(true, false, false)
+    ClassLikeType(fnSym, w, Nil, i, S(0))
+  // def arrayTy(elem: Type)(using ctx: InfCtx) = ClassLikeType(arrSym, Ls(elem), Nil, Nil)
+  def tupTy(e: Ls[Type]): ClassLikeType =
+    // val refine = (Tree.Ident("size"): Tree.Ident, litTy(IntLit(e.length))) :: e.zipWithIndex.map:
+    //   case (elemTy, idx) => (Tree.Ident(idx.toString): Tree.Ident, elemTy)
+    // ClassLikeType(arrSym, Ls(e.foldLeft[Type](Bot)(_ | _)), refine, Ls(true), N)
+    val refine = e.zipWithIndex.map:
+      case (elemTy, idx) => (Tree.Ident(idx.toString): Tree.Ident, elemTy)
+    ClassLikeType(arrSym, Nil, refine, Nil, N)
   def litTag(lit: syntax.Literal): LiteralTag =
     // Int31 uses the boxed integer representation. Its literal and the corresponding
     // ordinary integer denote the same value.
@@ -228,13 +235,14 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
       case other => other
     val base = value match
       // A signed 31-bit integer has at most 30 non-sign bits.
-      case IntLit(n) if n.bitLength <= 30 => S(int31Tag)
-      case _: IntLit => S(ctx.builtins.Int)
-      case _: StrLit => S(strSym)
-      case _: BoolLit => S(boolSym)
-      case MachineNumLit(num) => S(ctx.builtins.machineNumClass(num.tpe))
-      case _: DecLit | _: UnitLit => N
-    LiteralTag(LitSymbol(value), base)
+      case IntLit(n) if n.bitLength <= 30 => S(builtins.Int31)
+      case _: IntLit => S(builtins.Int)
+      case _: StrLit => S(builtins.Str)
+      case _: BoolLit => S(builtins.Bool)
+      case MachineNumLit(num) => S(builtins.machineNumClass(num.tpe))
+      case _: DecLit => S(builtins.Num)
+      case _: UnitLit => N
+    LiteralTag(LitSymbol(value), base.map(classTag))
 
 object InfCtx:
   def init(using st: Elaborator.State, ctx: Elaborator.Ctx, tl: TL, cfg: Config): InfCtx =
@@ -243,18 +251,8 @@ object InfCtx:
   def mkTag(s: ClsTag): ClassLikeType = ClassLikeType(s, Nil, Nil, Nil, N)
   def litTy(lit: Literal)(using ctx: InfCtx): ClassLikeType = mkTag(ctx.prim.litTag(lit))
   def funTy(args: Ls[Type], ret: Type, eff: Type)(using ctx: InfCtx): ClassLikeType =
-    val u = tupTy(args)
-    val w = Ls(Wildcard.in(u), Wildcard.out(ret), Wildcard.out(eff))
-    val i = Ls(true, false, false)
-    ClassLikeType(ctx.prim.fnSym, w, Nil, i, S(0))
-  // def arrayTy(elem: Type)(using ctx: InfCtx) = ClassLikeType(ctx.prim.arrSym, Ls(elem), Nil, Nil)
-  def tupTy(e: Ls[Type])(using ctx: InfCtx): ClassLikeType =
-    // val refine = (Tree.Ident("size"): Tree.Ident, litTy(IntLit(e.length))) :: e.zipWithIndex.map:
-    //   case (elemTy, idx) => (Tree.Ident(idx.toString): Tree.Ident, elemTy)
-    // ClassLikeType(ctx.prim.arrSym, Ls(e.foldLeft[Type](Bot)(_ | _)), refine, Ls(true), N)
-    val refine = e.zipWithIndex.map:
-      case (elemTy, idx) => (Tree.Ident(idx.toString): Tree.Ident, elemTy)
-    ClassLikeType(ctx.prim.arrSym, Nil, refine, Nil, N)
+    ctx.prim.functionType(args, ret, eff)
+  def tupTy(e: Ls[Type])(using ctx: InfCtx): ClassLikeType = ctx.prim.tupTy(e)
   def refinedObj(r: Ls[Tree.Ident -> Type])(using ctx: InfCtx): ClassLikeType =
     ClassLikeType(ctx.prim.objSym, Nil, r, Nil, N)
 

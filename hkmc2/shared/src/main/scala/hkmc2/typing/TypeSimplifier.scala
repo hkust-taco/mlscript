@@ -25,7 +25,7 @@ private[logicsub] object TypeSimplifier:
   // bottom, so distinct heads in two tests on a variable do not prove failure.
   private def subtype(x: Type, y: Type): Bool = x === y || x === Bot || y === Top || ((x, y) match
     case (a: ClassLikeType, b: ClassLikeType) if plainTag(b) =>
-      a.sym === b.sym || a.sym.isStrictSubtagOf(b.sym)
+      a.sym.isSubtagOf(b.sym)
     case (a: ClassLikeType, Neg(b: ClassLikeType)) => a.sym.isDisjointFrom(b.sym)
     case (Union(a, b), Union(c, d)) if a === d && b === c => true
     case (Inter(l, r), _) => l === y || r === y
@@ -191,10 +191,7 @@ private[logicsub] object TypeSimplifier:
             case a: ClassLikeType if upwards =>
               tags += a.sym
               terms += InfCtx.mkTag(a.sym)
-              var parent = a.sym.parentTag
-              while parent.nonEmpty do
-                terms += InfCtx.mkTag(parent.get)
-                parent = parent.get.parentTag
+              a.sym.ancestors.foreach(p => terms += InfCtx.mkTag(p))
             case Neg(a: ClassLikeType) if !upwards => tags += a.sym
             case _ => ()
         Witnesses(terms.result(), tags.result()))
