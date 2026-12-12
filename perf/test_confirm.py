@@ -47,6 +47,28 @@ class CheckoutBaseTests(unittest.TestCase):
                     confirm.checkout_base(base, directory)
                 self.assertEqual((directory / "local.txt").read_text(), "keep")
 
+    def test_adopts_the_unlocked_baseline_of_the_first_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "head"
+            root.mkdir()
+            with patch.object(bench, "ROOT", str(root)):
+                confirm.git("init")
+                for message in ("first", "second"):
+                    confirm.git("-c", "user.name=Test", "-c", "user.email=test@example.org",
+                                "commit", "--allow-empty", "-m", message)
+                head = confirm.git("rev-parse", "HEAD").strip()
+                base = confirm.git("rev-parse", "HEAD^").strip()
+                (root / "node_modules").mkdir()
+                directory = root.parent / "perf-base"
+                # What the first version left: an unlocked detached worktree linking to the head's modules.
+                confirm.git("worktree", "add", "--detach", directory, head)
+                os.symlink(os.path.join(bench.ROOT, "node_modules"), directory / "node_modules")
+                (directory / "target").mkdir()
+                confirm.checkout_base(base, directory)
+                self.assertEqual(confirm.git("-C", directory, "rev-parse", "HEAD").strip(), base)
+                self.assertTrue((directory / "target").is_dir())
+                self.assertIn(f"locked {confirm.REASON}", confirm.git("worktree", "list", "--porcelain"))
+
     def test_fetching_a_missing_baseline_preserves_full_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             upstream = Path(tmp) / "upstream"

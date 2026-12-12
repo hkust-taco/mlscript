@@ -24,12 +24,31 @@ import subprocess
 import bench
 import compare
 
+# Locks the baseline worktree, and identifies it as the one this script may reset and clean.
+REASON = "MLscript performance baseline"
 # The PR comment lists at most this many flagged metrics, so only those are measured again.
 MAX_METRICS = 5
 
 
 def git(*args):
-    return subprocess.run(["git", "-C", bench.ROOT, *args], check=True, capture_output=True, text=True).stdout
+    proc = subprocess.run(["git", "-C", bench.ROOT, *args], capture_output=True, text=True)
+    if proc.returncode:
+        # The job log shows only the exit status of a CalledProcessError, not Git's explanation.
+        bench.log(proc.stderr.rstrip())
+        proc.check_returncode()
+    return proc.stdout
+
+
+def is_legacy_baseline(directory, records):
+    """Whether `directory` is a baseline worktree created by the first version of this script,
+    which registered it unlocked and linked its `node_modules` to this checkout's. The runner
+    keeps such a worktree between jobs; `checkout_base` locks it so that it can be reused."""
+    fields = [set(record.split("\0")) for record in records]
+    registered = any({f"worktree {directory}", "detached"} <= f and not any(x.startswith("locked") for x in f)
+                     for f in fields)
+    link = directory / "node_modules"
+    return (registered and link.is_symlink()
+            and os.readlink(link) == os.path.join(bench.ROOT, "node_modules"))
 
 
 def checkout_base(sha, directory):
@@ -43,9 +62,11 @@ def checkout_base(sha, directory):
         git("fetch", "--no-tags", *depth, "origin", sha)
     # The lock identifies checkouts created for this cache. Only that detached worktree can
     # discard generated files when switching baselines. Git refuses to add one over an occupied path.
-    reason = "MLscript performance baseline"
     records = git("worktree", "list", "--porcelain", "-z").split("\0\0")
-    owned = any({f"worktree {directory}", "detached", f"locked {reason}"}
+    if is_legacy_baseline(directory, records):
+        git("worktree", "lock", "--reason", REASON, directory)
+        records = git("worktree", "list", "--porcelain", "-z").split("\0\0")
+    owned = any({f"worktree {directory}", "detached", f"locked {REASON}"}
                 <= set(record.split("\0")) for record in records)
     if owned:
         # The cache directory may have been moved or replaced since Git registered it.
@@ -54,12 +75,12 @@ def checkout_base(sha, directory):
         # A different linked checkout of the same repository shares the common directory.
         lock = Path(git("-C", directory, "rev-parse", "--path-format=absolute", "--git-path", "locked").rstrip("\n"))
         if (location != f"{directory}\n{common}" or directory == Path(bench.ROOT).resolve()
-                or not lock.is_file() or lock.read_text().rstrip("\n") != reason):
+                or not lock.is_file() or lock.read_text().rstrip("\n") != REASON):
             raise SystemExit(f"Baseline worktree no longer matches its registration: {directory}")
         subprocess.run(["git", "-C", directory, "checkout", "--force", "--detach", sha], check=True)
         subprocess.run(["git", "-C", directory, "clean", "-ffdq", "-e", "target/", "-e", "node_modules"], check=True)
     else:
-        git("worktree", "add", "--detach", "--lock", "--reason", reason, directory, sha)
+        git("worktree", "add", "--detach", "--lock", "--reason", REASON, directory, sha)
 
 
 def install_base_dependencies(directory):
