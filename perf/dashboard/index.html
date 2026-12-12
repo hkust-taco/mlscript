@@ -281,7 +281,7 @@ function drawChart(fig, rows, baselineIndex) {
     if (!vals.length) { svg.innerHTML = ''; return; }
     const unit = rows.map(r => r.values[key(apps[0])]?.unit).find(Boolean) || '';
     let lo = Math.min(...vals), hi = Math.max(...vals);
-    if (ZERO) {
+    if (ZERO || hi === 0) {
       lo = 0; hi = hi * 1.1 || 1;
     } else {
       // The axis spans at least 10% of the values, so that noise of a fraction of a percent looks flat.

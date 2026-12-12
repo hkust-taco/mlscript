@@ -116,3 +116,31 @@ test('Allocation and retained heap charts and summary links use the memory secti
     assert.ok(summary.innerHTML.includes(`href="#memory">parsing / ${metric}</a>`));
   }
 });
+
+test('Charts start at zero, zoom to the data, and keep a finite scale for zero samples', () => {
+  const time = entry('first', 1, 'latency', 100, 'ms');
+  const svg = {}, unit = {}, elements = {};
+  const fig = {dataset: {metric: 'latency', apps: ''}, clientWidth: 200, clientHeight: 150,
+               querySelector: () => svg, parentNode: {querySelector: () => unit}};
+  const buttons = ['1', '0'].map(zero => ({
+    dataset: {zero}, setAttribute(name, value) { this[name] = value; },
+    addEventListener(event, handler) { this[event] = handler; },
+  }));
+  const document = {getElementById: id => elements[id] ??= {},
+    querySelectorAll: selector => selector === '.fig' ? [fig] : selector.includes('[data-zero]') ? buttons : []};
+  const store = new Map();
+  runInNewContext(script, {window: {BENCHMARK_DATA: {entries: {Time: [time]}}}, document,
+    localStorage: {getItem: key => store.get(key), setItem: (key, value) => store.set(key, value)},
+    ResizeObserver: class { observe() {} }});
+  const firstTick = () => Number(svg.innerHTML.match(/text-anchor="end">([^<]+)<\/text>/)[1]);
+  assert.equal(firstTick(), 0);
+  assert.equal(buttons[0]['aria-pressed'], true);
+  buttons[1].click();
+  assert.ok(firstTick() > 0 && firstTick() < 100);
+  assert.equal(store.get('perf-zero'), '0');
+  time.benches[0].value = 0;
+  buttons[1].click();
+  assert.doesNotMatch(svg.innerHTML, /NaN|Infinity/);
+  buttons[0].click();
+  assert.equal(firstTick(), 0);
+});
