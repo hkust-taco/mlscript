@@ -10,6 +10,14 @@ function entry(id, date, name, value, unit) {
   return {commit: {id, url: '/' + id}, date, benches: [{name, value, unit}]};
 }
 
+function renderData(data) {
+  const elements = {};
+  // Capture the generated sections and comparison table. The chart layout needs a browser.
+  const document = {getElementById: id => elements[id] ??= {}, querySelectorAll: () => []};
+  runInNewContext(script, {window: {BENCHMARK_DATA: data}, document, localStorage: {getItem: () => '20'}});
+  return elements;
+}
+
 function render(base) {
   const time = [entry('complete', 1, 'latency', 10, 'ms')];
   // Even the shortest dashboard history setting (20 commits) can hide the complete baseline.
@@ -18,11 +26,7 @@ function render(base) {
   const memory = [entry('complete', 1, 'heap', 30, 'MB'),
                   {...entry('feature', 22, 'heap', 30, 'MB'), pr: true}];
   const data = {pr: {base, number: 1, title: 'Feature'}, entries: {Time: time, Memory: memory}};
-  const elements = {};
-  // Capture the generated header and comparison table. The chart layout needs a browser.
-  const document = {getElementById: id => elements[id] ??= {}, querySelectorAll: () => []};
-  runInNewContext(script, {window: {BENCHMARK_DATA: data}, document, localStorage: {getItem: () => '20'}});
-  return elements;
+  return renderData(data);
 }
 
 test('PR comparisons use the recorded baseline even outside the visible history', () => {
@@ -43,10 +47,7 @@ function renderHistory(history, prValues) {
   const memory = history.map((v, i) => entry('h' + i, i, 'run / peak RSS', 100, 'MB'));
   memory.push({...entry('feature', history.length, 'run / peak RSS', prValues.rss, 'MB'), pr: true});
   const data = {pr: {base: 'h' + (history.length - 1), number: 1, title: 'Feature'}, entries: {Time: time, Memory: memory}};
-  const elements = {};
-  const document = {getElementById: id => elements[id] ??= {}, querySelectorAll: () => []};
-  runInNewContext(script, {window: {BENCHMARK_DATA: data}, document, localStorage: {getItem: () => '20'}});
-  return elements.summary.innerHTML;
+  return renderData(data).summary.innerHTML;
 }
 
 test('Changes within the recent range of hkmc2 are not marked', () => {
@@ -64,10 +65,23 @@ test('RSS changes are never marked', () => {
 test('The memory tile is omitted when only RSS memory metrics exist', () => {
   const time = [entry('h0', 0, 'latency', 100, 'ms')];
   const memory = [entry('h0', 0, 'run / peak RSS', 100, 'MB')];
-  const elements = {};
-  const document = {getElementById: id => elements[id] ??= {}, querySelectorAll: () => []};
-  runInNewContext(script, {window: {BENCHMARK_DATA: {entries: {Time: time, Memory: memory}}}, document, localStorage: {getItem: () => '20'}});
+  const elements = renderData({entries: {Time: time, Memory: memory}});
   assert.match(elements.summary.innerHTML, /All times, geometric mean/);
   assert.doesNotMatch(elements.summary.innerHTML, /All memory/);
   assert.doesNotMatch(elements.summary.innerHTML, /NaN/);
+});
+
+test('Allocation and retained heap charts and summary links use the memory section', () => {
+  const latency = 'parsing / compile / JVM warm';
+  const metrics = ['compile / JVM allocated', 'compile / JVM retained heap', 'compile / JS retained heap'];
+  const {sections, summary} = renderData({entries: {
+    Time: [entry('h', 1, latency, 10, 'ms')],
+    Memory: metrics.map(metric => entry('h', 1, 'parsing / ' + metric, 12, 'MB')),
+  }});
+  const [time, memory] = sections.innerHTML.split('<h2 id="memory">');
+  assert.match(time, /data-metric="compile \/ JVM warm"/);
+  for (const metric of metrics) {
+    assert.ok(memory.includes(`data-metric="${metric}"`));
+    assert.ok(summary.innerHTML.includes(`href="#memory">parsing / ${metric}</a>`));
+  }
 });
