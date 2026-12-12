@@ -35,9 +35,12 @@ open NS.{ greet as fromNamespace }
 import "../../js/ImportBindings.mjs".{ greet as fromList }
 [fromDefault, fromNamespace, fromList]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ import Lib from "./../../js/ImportBindings.mjs";
-//│ import * as NS from "./../../js/ImportBindings.mjs";
-//│ return globalThis.Object.freeze([ Lib.greet, NS.greet, Lib.greet ])
+//│ import * as Lib from "./../../js/ImportBindings.mjs";
+//│ return globalThis.Object.freeze([
+//│   ("default" in Lib ? Lib.default : Lib).greet,
+//│   Lib.greet,
+//│   ("default" in Lib ? Lib.default : Lib).greet
+//│ ])
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = ["default member", "named export", "default member"]
 
@@ -70,7 +73,7 @@ ready === NS.ready
 import "../../js/Test.mjs".{ missing }
 42
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ import Test from "./../../js/Test.mjs"; return 42
+//│ import * as Test from "./../../js/Test.mjs"; return 42
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
 

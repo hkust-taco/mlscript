@@ -2311,6 +2311,20 @@ import "./Stack.mls"
 import "../../mlscript-compile/Iter.mls"
 ```
 
+For a JavaScript module, the root denotes its default export if present, even
+when that value is `null` or `undefined`. Without a default, the root denotes the
+module namespace. Append `/*` inside the path to request the namespace explicitly.
+
+```mlscript
+import "./Foo.js".{ greet as hello }
+import "./Foo.js/*".{ greet as namedGreeting }
+```
+
+If `Foo.js` exports both a default object and a named `greet`, `hello` selects
+the object's `greet` and `namedGreeting` selects the named export. Each selection
+uses ordinary member lookup on its receiver. An absent member of the default
+object does not trigger a second lookup in the namespace.
+
 ### Selecting Members
 
 For compatibility, `open` is a synonym for `import` in selector statements.

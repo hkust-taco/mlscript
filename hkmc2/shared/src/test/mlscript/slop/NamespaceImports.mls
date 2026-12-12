@@ -10,11 +10,11 @@ import "../../mlscript-compile/Example.mjs/*" as JsNamespace
 SourceAlias === Alias and JsAlias === Alias
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ import Example from "./../../mlscript-compile/Example.mjs";
-//│ import * as SourceNamespace from "./../../mlscript-compile/Example.mjs";
+//│ import * as JsAlias from "./../../mlscript-compile/Example.mjs";
 //│ let scrut, scrut1;
 //│ scrut = Example === Example;
 //│ if (scrut === true) {
-//│   scrut1 = Example === Example;
+//│   scrut1 = ("default" in JsAlias ? JsAlias.default : JsAlias) === Example;
 //│   if (scrut1 === true) { return true }
 //│   return false;
 //│ }
@@ -41,8 +41,7 @@ import "../../js/Test.mjs".{ greet as sayHello }
 TestNamespace.greet === sayHello
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ import * as TestNamespace from "./../../js/Test.mjs";
-//│ import Test from "./../../js/Test.mjs";
-//│ return TestNamespace.greet === Test.greet
+//│ return TestNamespace.greet === ("default" in TestNamespace ? TestNamespace.default : TestNamespace).greet
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = true
 

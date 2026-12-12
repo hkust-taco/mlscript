@@ -50,7 +50,7 @@ class Importer extends NewResolver:
 
     val nme = resolved.moduleName
     val id = alias.getOrElse(new Ident(nme).withLocOf(rawPath))
-    val kind = if namespace then ImportKind.Namespace else ImportKind.Default
+    val kind = if namespace then ImportKind.Namespace else ImportKind.DefaultOrNamespace
 
     lazy val sym = VarSymbol(id, erasedType = N, mut = false)
 
@@ -103,8 +103,7 @@ class Importer extends NewResolver:
 
             val jsPath = artifact.compilationUnit.modulePath
 
-            kind match
-            case ImportKind.Default =>
+            if !namespace then
               // Alias only the lexical binding. Both resolution and WASM linking follow the
               // original definition, even when two aliases refer to the same source.
               val importedSym = artifact.compilationUnit.defaultExport.getOrElse:
@@ -112,9 +111,9 @@ class Importer extends NewResolver:
                 BlockMemberSymbol(nme, Nil)
 
               cctx.recordSourceImport(importedSym, file, artifact, loc)
-              Import(importedSym, jsPath, file, kind)(loc)
+              Import(importedSym, jsPath, file, ImportKind.Default)(loc)
 
-            case ImportKind.Namespace =>
+            else
               // A JavaScript namespace is a dynamic object, including for .mls output.
               // It cannot stand in for a source symbol in the WASM linker.
               dynamicImport(file, jsPath)

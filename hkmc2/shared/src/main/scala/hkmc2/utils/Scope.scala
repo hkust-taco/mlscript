@@ -26,7 +26,7 @@ import hkmc2.codegen.js.JSBuilder
   * to a known receiver (e.g., class, module, or the global object).
   * Note: I made `Scope` a case class just so that it can benefit from `printAsTree`. */
 case class Scope
-    (val parentOrCfg: Cfg \/ Scope, val curThis: Opt[Opt[ThisSymbol]], private val bindings: MutMap[Symbol, Str],
+    (val parentOrCfg: Cfg \/ Scope, val curThis: Opt[Opt[ThisSymbol]], private val bindings: MutMap[Symbol, Binding],
       private val importBindings: MutMap[(Str, ImportKind), Str])
     (using State):
   
@@ -73,7 +73,7 @@ case class Scope
     fullName
   
   def getBindings: Iterator[(Symbol, String)] =
-    bindings.iterator
+    bindings.iterator.map((sym, binding) => sym -> bindingName(binding))
   
   def findThis_!(thisSym: ThisSymbol)(using Raise): Str =
     // println(s"findThis_! $thisSym")
@@ -115,12 +115,19 @@ case class Scope
   def reverseLookup(name: Str): Opt[Symbol] =
     existingNames.get(name).orElse(parent.flatMap(_.reverseLookup(name)))
   
-  def lookup(l: Symbol): Opt[Str] =
+  private def lookupBinding(l: Symbol): Opt[Binding] =
     // curThis.filter(_ is l).map(_ => thisProxy) orElse
-    bindings.get(l).orElse(parent.flatMap(_.lookup(l)))
+    bindings.get(l).orElse(parent.flatMap(_.lookupBinding(l)))
+
+  def lookup(l: Symbol): Opt[Str] =
+    lookupBinding(l).map(bindingName)
   
   def lookup_!(l: Symbol, loc: Opt[Loc])(using Raise): Str =
-    lookup(l).getOrElse:
+    bindingName(lookupBinding_!(l, loc))
+
+  /** Resolve a reference, preserving how to read the allocated JavaScript binding. */
+  def lookupBinding_!(l: Symbol, loc: Opt[Loc])(using Raise): Binding =
+    lookupBinding(l).getOrElse:
       // * Prevent long-winded error messages which quote the entire definition.
       val extraLoc = l match
         case sym: semantics.BlockMemberSymbol =>
@@ -140,19 +147,22 @@ case class Scope
   /** Reuse the JS name when two symbols denote the same export, including references
     * inlined from cached IR. Different exports and the namespace need distinct names. */
   def bindImport(l: Symbol, path: Str, kind: ImportKind)(using Raise): Bool =
-    val key = (path, kind)
+    // Both host forms bind the namespace. Each symbol retains its own read rule.
+    val key = (path, if kind == ImportKind.DefaultOrNamespace then ImportKind.Namespace else kind)
     lookup(l) match
     case S(name) =>
       if lookupImport(key).isEmpty then importBindings(key) = name
       false
     case N =>
-      lookupImport(key) match
-      case S(name) =>
-        addToBindings(l, name, shadow = true)
-        false
-      case N =>
-        importBindings(key) = allocateName(l)
-        true
+      val previous = lookupImport(key)
+      val name = previous match
+        case S(name) => addToBindings(l, name, shadow = true)
+        case N =>
+          val fresh = allocateName(l)
+          importBindings(key) = fresh
+          fresh
+      if kind == ImportKind.DefaultOrNamespace then bindings(l) = DefaultOrNamespace(name)
+      previous.isEmpty
   
   // * Note: it is sound for an existing name to have been allocated with a different prefix (which is only cosmetic)
   def allocateOrGetName(l: Symbol, prefix: Str = "")(using Raise): Str =
@@ -207,6 +217,14 @@ case class Scope
 
 
 object Scope:
+  /** A plain name denotes its value directly. A host import may require selecting
+    * the default export from the namespace that the name denotes. */
+  type Binding = Str | DefaultOrNamespace
+  final case class DefaultOrNamespace(name: Str)
+
+  private def bindingName(binding: Binding): Str = binding match
+    case name: Str => name
+    case DefaultOrNamespace(name) => name
   
   case class Cfg(escapeChars: Bool, useSuperscripts: Bool, includeZero: Bool, defaultName: Str)
   object Cfg:

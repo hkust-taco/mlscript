@@ -339,7 +339,12 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       else scope.lookup_!(bms, r.toLoc)
     case Value.SimpleRef(l: BuiltinSymbol) =>
       errExpr(msg"Illegal reference to builtin symbol '${l.nme}'")
-    case Value.SimpleRef(l) => scope.lookup_!(l, r.toLoc)
+    case Value.SimpleRef(l) => scope.lookupBinding_!(l, r.toLoc) match
+      case name: Str => name
+      case Scope.DefaultOrNamespace(name) =>
+        // Read the export at the use site. A module in a cycle may not have initialized
+        // it when its importer starts, and an explicit null or undefined is a valid default.
+        doc"""("default" in $name ? $name.default : $name)"""
     case Cast(value, target, check) =>
       val valueDoc = result(value)
       config.target match
@@ -1055,7 +1060,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       val name = scope.lookup_!(imp.local, N)
       imp.kind match
       case ImportKind.Default => doc"import $name from $path;"
-      case ImportKind.Namespace => doc"import * as $name from $path;"
+      case ImportKind.Namespace | ImportKind.DefaultOrNamespace => doc"import * as $name from $path;"
     val privateImps = imports.privates.map: (sym, path) =>
       val relPath = escapeStringCharacters(relativeImportPath(path, wd))
       doc"""import { ${modulePrivateExportName(sym)} as ${scope.lookup_!(sym, N)} } from "${relPath}";"""
@@ -1081,12 +1086,13 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       imports.symbols.map(sym => sym -> scope.lookup_!(sym, N))
     val imps =
       imports.bindings.map: imp =>
-        val load = doc"${scope.lookup_!(imp.local, N)} = await import(${makeStringLiteral(imp.specifier)})"
+        val name = scope.lookup_!(imp.local, N)
+        val load = doc"await import(${makeStringLiteral(imp.specifier)})"
         imp.kind match
-        case ImportKind.Default => load :: doc".then(m => m.default ?? m);"
-        case ImportKind.Namespace => load :: doc";"
+        case ImportKind.Default => doc"$name = ($load).default;"
+        case ImportKind.Namespace | ImportKind.DefaultOrNamespace => doc"$name = $load;"
       ::: imports.privates.map: (sym, path) =>
-        doc"""${scope.lookup_!(sym, N)} = await import(${makeStringLiteral(path)}).then(m => m.${modulePrivateExportName(sym)});"""
+        doc"""${scope.lookup_!(sym, N)} = (await import(${makeStringLiteral(path)})).${modulePrivateExportName(sym)};"""
     p.main match
     case Scoped(syms, body) =>
       val fvs = body.freeVars

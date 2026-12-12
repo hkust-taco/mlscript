@@ -1017,8 +1017,11 @@ case class ObjBody(blk: Term.Blk):
 end ObjBody
 
 
+/** A source file supplies its known default export. For a host module the
+  * presence of a default export is known only to the JavaScript loader. */
 enum ImportKind:
   case Default
+  case DefaultOrNamespace
   case Namespace
 
 /** A source import keeps the defining file and symbol for resolution and WASM linking.

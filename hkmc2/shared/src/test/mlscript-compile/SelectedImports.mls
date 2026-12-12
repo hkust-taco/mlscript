@@ -1,0 +1,11 @@
+#lang(0.3.x)
+
+import "../js/Test.mjs".{ greet as fromModule }
+import "../js/Test.mjs/*" as TestNamespace
+import "../js/ImportBindings.mjs".{ greet as fromDefault }
+import "../js/ImportBindings.mjs/*".{ greet as fromNamespace }
+import "../js/NullDefault.mjs" as nothing
+
+module SelectedImports {
+  fun read() = [fromModule === TestNamespace.greet, fromDefault, fromNamespace, nothing]
+}
