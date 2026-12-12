@@ -17,3 +17,11 @@ import "./Missing.mjs" { first, second }
 //│ ╔══[COMPILATION ERROR] Cannot resolve the import path ./Missing.mjs
 //│ ║  l.+1: 	import "./Missing.mjs" { first, second }
 //│ ╙──      	       ^^^^^^^^^^^^^^^
+
+
+// The alias is valid. The imported name must be an identifier.
+:e
+import "../../js/Test.mjs" { 42 as answer }
+//│ ╔══[COMPILATION ERROR] Expected identifier after 'as' in import statement
+//│ ║  l.+1: 	import "../../js/Test.mjs" { 42 as answer }
+//│ ╙──      	                                   ^^^^^^
