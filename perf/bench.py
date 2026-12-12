@@ -104,7 +104,7 @@ class Checkout:
     """A built checkout of the compiler, whose processes run from its root."""
 
     def __init__(self, root=ROOT):
-        self.root = root
+        self.root = os.path.abspath(root)
         self._java = None
 
     @property

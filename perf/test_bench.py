@@ -1,10 +1,24 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
 import bench
+
+
+class CheckoutTests(unittest.TestCase):
+    def test_relative_baseline_directory_resolves_the_js_bundle_once(self):
+        with tempfile.TemporaryDirectory(dir=bench.ROOT) as tmp:
+            root = Path(tmp) / "baselines" / "compiler"
+            bundle = root / bench.JS_BUNDLE
+            bundle.parent.mkdir(parents=True)
+            bundle.write_text("export function timeCompile() { return [12]; }")
+            checkout = bench.Checkout(os.path.relpath(root))
+            output = subprocess.check_output(["node", bench.RUN_JS, "compile", checkout.js_bundle, "1"],
+                                             cwd=checkout.root)
+            self.assertEqual(json.loads(output)["times_ms"], [12])
 
 
 class CompilationSampleTests(unittest.TestCase):
