@@ -33,8 +33,30 @@ object ModuleResolver:
       if path.startsWith("std/") then
         val file = root / io.RelPath(path.drop(4))
         S(ResolvedModule.File(file, file, file.baseName))
-      else N
+      else path match
+        // These standard-library dependencies are provided by the host when
+        // compiling outside a package or a local Node.js installation.
+        case "binaryen" | "benchmark" | "fs" | "node:fs/promises" =>
+          S(ResolvedModule.Verbatim(path, path.split('/').last))
+        case _ => tryResolveUrl(path)
 
+  def isUrlModuleSpecifier(path: Str): Bool =
+    path.startsWith("https://") || path.startsWith("http://")
+  
+  def urlModuleName(path: Str): Str =
+    val withoutFragment = path.takeWhile(ch => ch =/= '#' && ch =/= '?').stripSuffix("/")
+    val lastSegment = withoutFragment.split('/').lastOption.getOrElse("module")
+    val sanitized = lastSegment.map:
+      case ch if ch.isLetterOrDigit || ch === '_' || ch === '$' => ch
+      case _ => '_'
+    val nonEmpty = if sanitized.isEmpty then "module" else sanitized
+    if nonEmpty.headOption.exists(_.isDigit) then "_" + nonEmpty else nonEmpty
+  
+  def tryResolveUrl(path: Str): Opt[ResolvedModule.Verbatim] =
+    // For URLs, we just return the path as-is.
+    if isUrlModuleSpecifier(path) then S(ResolvedModule.Verbatim(path, urlModuleName(path)))
+    else N
+  
   /** The result of module resolution. */
   enum ResolvedModule:
     /** The module's name, to be used as the identifier. */
