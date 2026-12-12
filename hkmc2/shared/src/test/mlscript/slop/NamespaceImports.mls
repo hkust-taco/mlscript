@@ -1,0 +1,48 @@
+:.
+
+:sjs
+import "../../mlscript-compile/Example.mls" as Alias
+import "../../mlscript-compile/Example.mls" { Example as SourceAlias }
+import "../../mlscript-compile/Example.mjs" { Example as JsAlias }
+import "../../mlscript-compile/Example.mls/*" as SourceNamespace
+import "../../mlscript-compile/Example.mjs/*" as JsNamespace
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ import Example from "./../../mlscript-compile/Example.mjs";
+//│ import * as SourceNamespace from "./../../mlscript-compile/Example.mjs";
+//│ 
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect 42
+Alias.inc(41)
+//│ = 42
+
+:expect true
+SourceAlias === Alias and JsAlias === Alias
+//│ = true
+
+:expect 42
+SourceNamespace.'default.inc(41)
+//│ = 42
+
+:expect true
+JsNamespace.'default === Alias
+//│ = true
+
+:sjs
+import "../../js/Test.mjs/*" as TestNamespace
+import "../../js/Test.mjs" { greet as sayHello }
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ import * as TestNamespace from "./../../js/Test.mjs";
+//│ import { greet as sayHello } from "./../../js/Test.mjs";
+//│ 
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect true
+TestNamespace.greet === sayHello
+//│ = true
+
+:e
+import "../../js/Test.mjs/*" { greet }
+//│ ╔══[COMPILATION ERROR] A namespace import cannot have a member list
+//│ ║  l.+1: 	import "../../js/Test.mjs/*" { greet }
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^

@@ -283,7 +283,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       (header ++ cls.ext.iterator ++ Iterator.single(cls.body.blk) ++ cls.annotations.iterator.flatMap(_.subTerms)).toVector
     case td: TypeDef =>
       td.rhs.toVector ++ td.annotations.flatMap(_.subTerms).toVector
-    case Import(sym, str, pth) => Vector.empty
+    case _: Import => Vector.empty
     case Try(body, finallyDo) => Vector.single(body) ++ Vector.single(finallyDo)
     case Handle(lhs, rhs, args, derivedClsSym, defs, bod) => (rhs +: args.toVector) ++ defs.flatMap(_.td.subTerms).toVector :+ bod
     case Neg(e) => Vector.single(e)
@@ -596,7 +596,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       s"${cls.kind} ${cls.sym.showDbg}${
         cls.tparams.map(_.showDbg).mkStringOr(", ", "[", "]")}${
         cls.paramsOpt.fold("")(_.showDbg)} ${cls.body.blk.showDbg}"
-    case Import(sym, str, file) => s"import $str from ${file}"
+    case Import(str = str, file = file) => s"import $str from ${file}"
     case Annotated(ann, target) => s"@${ann.showAsPlain} ${target.showDbg}"
     case Throw(res) => s"throw ${res.showDbg}"
     case Label(label, _, body, _) => s"do ${label.nme}: ${body.showDbg}"

@@ -751,13 +751,13 @@ object Elaborator:
     modulePath: Str,
     defaultExport: Opt[BlockMemberSymbol],
     config: Config,
-    importedModulePaths: Map[ImportSymbol, Str],
+    importedModulePaths: Map[ImportSymbol, (Str, ImportKind)],
   ):
     def externalImport(sym: ImportSymbol, isForeign: Bool): Opt[ExternalModuleImport] =
       importedModulePaths.get(sym) match
-      case S(path) => S(ExternalModuleImport.Default(sym, path))
+      case S((path, kind)) => S(ExternalModuleImport.Public(sym, path, kind))
       case N if defaultExport.contains(sym) =>
-        S(ExternalModuleImport.Default(sym, modulePath))
+        S(ExternalModuleImport.Public(sym, modulePath, ImportKind.Default))
       case N => sym match
         case sym: BlockMemberSymbol if isForeign =>
           S(ExternalModuleImport.Private(sym, modulePath))
@@ -771,7 +771,7 @@ object Elaborator:
   )
   
   enum ExternalModuleImport:
-    case Default(sym: ImportSymbol, modulePath: Str)
+    case Public(sym: ImportSymbol, modulePath: Str, kind: ImportKind)
     case Private(sym: BlockMemberSymbol, modulePath: Str)
   
   class State:
@@ -2981,27 +2981,18 @@ extends Importer:
           go(sts, Nil, acc)(N)
       case (m @ PrefixApp(Keywrd(Keyword.`import`), arg)) :: sts =>
         reportUnusedAnnotations
-        val pathAndAlias: Opt[(Tree, Opt[Ident])] = arg match
-          case InfixApp(pathArg, Keywrd(Keyword.`as`), alias: Ident) => S((pathArg, S(alias)))
-          case InfixApp(pathArg, Keywrd(Keyword.`as`), Error()) => N
-          case InfixApp(_, Keywrd(Keyword.`as`), badAlias) =>
-            raise(ErrorReport(
-              msg"Expected identifier after 'as' in import statement" ->
-              badAlias.toLoc :: Nil))
-            N
-          case pathArg => S((pathArg, N))
-        val (newCtx, newAcc) = pathAndAlias match
-          case S((path: StrLit, alias)) =>
-            val stmt = importPath(path, alias)(statementLoc)
-            (ctx + (alias.fold(stmt.sym.nme)(_.name) -> stmt.sym),
-              stmt :: acc)
-          case S((pathArg, _)) =>
-            raise(ErrorReport(
-              msg"Expected string literal after 'import' keyword" ->
-              pathArg.toLoc :: Nil))
-            (ctx, acc)
-          case N => // errors have been reported above.
-            (ctx, acc)
+        val (pathArg, selections) = ImportSelection.parse(arg)
+        val (newCtx, newAcc) = selections.foldLeft(ctx -> acc):
+          case ((nextCtx, nextAcc), selection) => pathArg match
+            case path: StrLit =>
+              val stmt = importPath(path, selection)(statementLoc)
+              (nextCtx + (selection.alias.fold(stmt.sym.nme)(_.name) -> stmt.sym),
+                stmt :: nextAcc)
+            case _ =>
+              raise(ErrorReport(
+                msg"Expected string literal after 'import' keyword" ->
+                pathArg.toLoc :: Nil))
+              (nextCtx, nextAcc)
         newCtx.givenIn:
           go(sts, Nil, newAcc)(N)
       

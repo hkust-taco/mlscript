@@ -268,11 +268,11 @@ class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
       } }"
     case x: Path => print(x)
   
-  def print(imports: Ls[ImportSymbol -> Str])(using Scope): Document =
-    imports.map: (local, path) =>
+  def print(imports: Ls[ImportSpec])(using Scope): Document =
+    imports.map: imp =>
         // Source imports retain their definition's identity, including aliases and repeated worksheet imports,
         // so `scope.allocateName` could crash, here.
-        val docLocal = scope.allocateOrGetName(local)
+        val docLocal = scope.allocateOrGetName(imp.local)
         doc"""import "..." as ${docLocal}; # """
       .mkDocument()
   
