@@ -1,0 +1,13 @@
+#lang(0.3.x)
+
+/*
+import "./MissingFromComment.mls"
+*/
+val sample = """
+import "./MissingFromString.mls"
+"""
+
+// Package discovery must follow this import even with an intervening comment.
+import /* library */ "../Example.mls" { Example as E }
+
+fun VendorImports(x) = E.inc(x)
