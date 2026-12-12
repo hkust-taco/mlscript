@@ -1,0 +1,7 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+// Opening the outer scheme must preserve the inner binder for the second call.
+:fixme
+fun applyTwice(f: [A] -> Int -> ([B] -> Int -> Int)) = f(0)(1)
+//│ /!!!\ Uncaught error: scala.NotImplementedError: an implementation is missing
