@@ -1,0 +1,743 @@
+package hkmc2
+package typing
+package logicsub
+
+import scala.collection.mutable
+import hkmc2.utils.*, shorthands.*
+import semantics.{Elaborator, InfVarSymbol}
+
+/** Simplifies inferred types together with the subtype obligations that give
+  * their variables meaning. All rewrites operate on a snapshot. A bound in a
+  * disjunction can disappear only when the remaining formula is equivalent. */
+private[logicsub] object TypeSimplifier:
+  /** The owner identifies bounds that instantiation copies with a quantified
+    * variable. Other obligations must be replayed in the caller's context. */
+  final case class Bound(c: SubOr, owner: Opt[InfVar])
+  final case class Result(body: InfType, bounds: Ls[Bound]):
+    def literalBounds: DisplayBounds = DisplayBounds(bounds.map(_.c), Map.empty)
+
+  // False inside a disjunction. The solver diagnoses an unconditional failure.
+  private val impossible = SubOr(Top, Bot)
+
+  private def plainTag(t: ClassLikeType): Bool = t.args.isEmpty && t.refinement.isEmpty
+
+  // These are sufficient local proofs. In particular, a variable can denote
+  // bottom, so distinct heads in two tests on a variable do not prove failure.
+  private def subtype(x: Type, y: Type): Bool = x === y || x === Bot || y === Top || ((x, y) match
+    case (a: ClassLikeType, b: ClassLikeType) if plainTag(b) =>
+      a.sym.isSubtagOf(b.sym)
+    case (a: ClassLikeType, Neg(b: ClassLikeType)) => a.sym.isDisjointFrom(b.sym)
+    case (Union(a, b), Union(c, d)) if a === d && b === c => true
+    case (Inter(l, r), _) => l === y || r === y
+    case (_, Union(l, r)) => x === l || x === r
+    case _ => false)
+
+  private def disjoint(x: Type, y: Type): Bool = (x, y) match
+    case (a: ClassLikeType, b: ClassLikeType) => a.sym.isDisjointFrom(b.sym)
+    case (Neg(a), b) => subtype(b, a)
+    case (a, Neg(b)) => subtype(a, b)
+    case _ => false
+
+  private def union(x: Type, y: Type): Type =
+    if subtype(x, y) then y else if subtype(y, x) then x
+    else (x, y) match
+      case (Neg(a), b) if subtype(a, b) => Top
+      case (a, Neg(b)) if subtype(b, a) => Top
+      case _ => Union(x, y)
+
+  private def inter(x: Type, y: Type): Type =
+    if subtype(x, y) then x else if subtype(y, x) then y
+    else if disjoint(x, y) then Bot else Inter(x, y)
+
+  /** Rewrites the conjuncts of upper bounds and intersects them. An exclusion
+    * removes matching union members and continues to restrict the survivors. */
+  private def intersectBounds(types: Iterator[Type])(rewrite: Type => Type): Type =
+    if !types.hasNext then return Top
+    val first = types.next()
+    if !types.hasNext && !first.toBasic.isInstanceOf[Inter] then return rewrite(first)
+    val positive = mutable.LinkedHashSet.empty[Type]
+    val negative = mutable.LinkedHashSet.empty[Type]
+    val excluded = mutable.HashSet.empty[Type]
+    // Flatten a shared intersection once, even if several parents contain it.
+    val seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
+    def exclude(t: Type): Unit = t.toBasic match
+      case Union(l, r) =>
+        exclude(l)
+        exclude(r)
+      case t => excluded += t
+    def collect(t: Type): Unit = if seen.add(t) then t.toBasic match
+      case Inter(l, r) =>
+        collect(l)
+        collect(r)
+      case atom => rewrite(atom) match
+        case neg @ Neg(n) => if negative.add(neg) then exclude(n)
+        case other => positive += other
+    collect(first)
+    types.foreach(collect)
+    def prune(t: Type): Type = t.toBasic match
+      case Union(l, r) => union(prune(l), prune(r))
+      case t => if excluded(t) then Bot else t
+    val terms = if excluded.isEmpty then positive.iterator else positive.iterator.map(prune)
+    (terms ++ negative.iterator).foldLeft[Type](Top)(inter)
+
+  /** Conjoins bounds with the same subject and fallback using
+    * (X <: A ∨ K) ∧ (X <: B ∨ K) ≡ X <: A & B ∨ K. */
+  private def mergeUpperBounds(bounds: Ls[Bound]): Ls[Bound] = bounds match
+    case Nil | _ :: Nil => bounds
+    case _ =>
+      // An owner determines where instantiation will find this obligation.
+      def key(b: Bound) = (b.c.x, b.c.cs, b.owner)
+      val groups = bounds.groupMap(key)(_.c.y)
+      // Keep independent bounds when their meet is a residual intersection.
+      // The solver's DNF for an intersection of unions can take exponential space.
+      val merged = groups.iterator.collect { case (k, ys @ (_ :: _ :: _)) =>
+        k -> intersectBounds(ys.iterator)(identity)
+      }.filterNot(_._2.isInstanceOf[Inter]).toMap
+      if merged.isEmpty then bounds else
+        val emitted = mutable.HashSet.empty[(Type, Opt[Ls[SubOr]], Opt[InfVar])]
+        bounds.flatMap: b =>
+          val k = key(b)
+          merged.get(k) match
+            case None => b :: Nil
+            case Some(y) if emitted.add(k) => b.copy(c = b.c.copy(y = y)) :: Nil
+            case _ => Nil
+
+  private class Rewrite(sub: collection.Map[InfVar, Type]) extends TypeMap:
+    override def applyArg(pol: Bool)(a: TypeArg): TypeArg = a match
+      case t: Type => apply(pol)(t)
+      case Wildcard(in, out) if in eq out =>
+        // Substitution is independent of polarity. Preserve the shared operand.
+        val t = apply(pol)(in)
+        Wildcard(t, t)
+      case w: Wildcard => super.applyArg(pol)(w)
+    override def apply(pol: Bool)(t: Type): Type = t.toBasic match
+      case v: InfVar => sub.getOrElse(v, v)
+      case Union(l, r) => union(apply(pol)(l), apply(pol)(r))
+      case i: Inter => intersectBounds(Iterator.single(i))(apply(pol))
+      case Neg(n) => apply(!pol)(n) match
+        case Top => Bot
+        case Bot => Top
+        case Neg(v) => v
+        case v => Neg(v)
+      case t => super.apply(pol)(t)
+    def body(t: InfType): InfType = t match
+      case w: WhenInhabited[InfType] => WhenInhabited.mapped(w, apply(true), body(w.value))
+      case t: Type => apply(true)(t)
+      case PolyFunType(args, ret, eff) => PolyFunType(args.map(body), body(ret), apply(true)(eff))
+      case p: PolyType => p // Nested quantifiers have their own scope.
+
+  private def visitBody(t: InfType, pol: Bool, scan: TypeTraverser): Unit = t match
+    case w: WhenInhabited[InfType] =>
+      w.domain.types.foreach(scan(pol))
+      visitBody(w.value, pol, scan)
+    case t: Type => scan(pol)(t)
+    case PolyFunType(args, ret, eff) =>
+      args.foreach(visitBody(_, !pol, scan))
+      visitBody(ret, pol, scan)
+      scan(pol)(eff)
+    case _: PolyType => ()
+
+  private def variables(f: TypeTraverser => Unit): Set[InfVar] =
+    val vs = Set.newBuilder[InfVar]
+    object Scan extends TypeTraverser:
+      private val seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
+      private val clauses = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[SubOr, java.lang.Boolean])
+      override def apply(c: SubOr): Unit = if clauses.add(c) then super.apply(c)
+      override protected def invariant(pol: Bool, t: Type): Unit = apply(pol)(t)
+      override def apply(pol: Bool)(t: Type): Unit = if seen.add(t) then t.toBasic match
+        case v: InfVar => vs += v
+        case _ => super.apply(pol)(t)
+    f(Scan)
+    vs.result()
+
+  /** Prunes independently satisfied members of a subtype comparison. Residual
+    * members share the original fallback. Only unconditional facts whose two
+    * endpoints survive pruning can justify a rewrite of another bound. */
+  private class MemberCoverage(facts: Ls[(Type, Type)]):
+    private val stable = facts.filterNot((x, y) => x.isInstanceOf[Union] || y.isInstanceOf[Inter])
+    private val upper = stable.groupMap(_._1)(_._2)
+    private val lower = stable.groupMap(_._2)(_._1)
+
+    private def members(t: Type, union: Bool): Ls[Type] =
+      val seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
+      val parts = List.newBuilder[Type]
+      def collect(t: Type): Unit = if seen.add(t) then t match
+        case Union(l, r) if union =>
+          collect(l)
+          collect(r)
+        case Inter(l, r) if !union =>
+          collect(l)
+          collect(r)
+        case atom => parts += atom
+      collect(t)
+      parts.result()
+
+    private case class Witnesses(terms: Set[Type], tags: Set[ClsTag])
+    private val supers = new java.util.IdentityHashMap[Type, Witnesses]
+    private val subs = new java.util.IdentityHashMap[Type, Witnesses]
+
+    // A lower intersection is below each conjunct. An upper union admits
+    // each disjunct. Index witnesses so two wide unions can match members
+    // without comparing every disjunct of one with every disjunct of the other.
+    private def witnesses(t: Type, upwards: Bool): Witnesses =
+      val cache = if upwards then supers else subs
+      cache.computeIfAbsent(t, root =>
+        val parts = members(root, union = !upwards)
+        val terms = Set.newBuilder[Type]
+        val tags = Set.newBuilder[ClsTag]
+        parts.foreach: part =>
+          terms += part
+          part match
+            case a: ClassLikeType if upwards =>
+              tags += a.sym
+              terms += InfCtx.mkTag(a.sym)
+              a.sym.ancestors.foreach(p => terms += InfCtx.mkTag(p))
+            case Neg(a: ClassLikeType) if !upwards => tags += a.sym
+            case _ => ()
+        Witnesses(terms.result(), tags.result()))
+
+    private def proves(x: Type, y: Type): Bool =
+      if subtype(x, y) then true
+      else if x.isInstanceOf[Inter] || y.isInstanceOf[Union] then
+        val xs = witnesses(x, true)
+        val ys = witnesses(y, false)
+        val common = if xs.terms.size <= ys.terms.size then xs.terms.exists(ys.terms)
+          else ys.terms.exists(xs.terms)
+        common || xs.tags.exists(a => ys.tags.exists(a.isDisjointFrom))
+      else false
+
+    def prune(lhs: Type, rhs: Type): (Type, Type) =
+      case class Member(tpe: Type, bounds: Ls[Type])
+      def established(l: Member, r: Member): Bool =
+        proves(l.tpe, r.tpe) || l.bounds.exists(proves(_, r.tpe)) || r.bounds.exists(proves(l.tpe, _))
+      // Look up each member's facts once. In particular, a wide upper union
+      // should not be rehashed for every disjunct of a wide lower union.
+      val ls = members(lhs, true).map(t => Member(t, upper.getOrElse(t, Nil)))
+      val rs = members(rhs, false).map(t => Member(t, lower.getOrElse(t, Nil)))
+      val keepL = if lhs.isInstanceOf[Union] then ls.filterNot(l => rs.forall(established(l, _))) else ls
+      val keepR = if rhs.isInstanceOf[Inter] then rs.filterNot(r => keepL.forall(established(_, r))) else rs
+      val x = if keepL eq ls then lhs else keepL.iterator.map(_.tpe).reduceOption[Type](Union.apply).getOrElse(Bot)
+      val y = if keepR eq rs then rhs else keepR.iterator.map(_.tpe).reduceOption[Type](Inter.apply).getOrElse(Top)
+      x -> y
+
+  /** Simplifies A ∨ (B₁ ∧ … ∧ Bₙ). In the fallback we know A failed.
+    * Only unconditional bounds from the enclosing conjunction supply facts
+    * about other branches. No distribution or search is needed. */
+  private def simplifyGuards(bounds: Ls[Bound])(using ctx: InfCtx): Ls[Bound] =
+    val facts = bounds.iterator.collect { case Bound(SubOr(x, y, None), _) => x -> y }.toList
+    val upper = facts.groupMap(_._1)(_._2)
+    val lower = facts.groupMap(_._2)(_._1)
+    lazy val coverage = new MemberCoverage(facts)
+    val structural = new StructuralFacts
+    type Failed = Map[Type, Ls[Type]]
+    def go(original: SubOr, failed: Failed, nested: Bool): Ls[SubOr] =
+      // Substitution can put a product in a previously variable emptiness
+      // test. Attach its inherited conjunction once, at the end of the chain.
+      val c = (original.x, original.y) match
+        case (p: ClassLikeType, Bot) =>
+          ConstraintSolver.emptyAlternatives(p.strictComponents) match
+            case Nil => original.copy(x = Top)
+            case arms => arms.init.foldRight(arms.last.copy(cs = original.cs))(_.or(_))
+        case _ => original
+      val SubOr(lhs, rhs, suffix) = c
+      val (x, y) = if lhs.isInstanceOf[Union] || rhs.isInstanceOf[Inter] then coverage.prune(lhs, rhs)
+        else lhs -> rhs
+      // A top-level fact cannot justify removing itself.
+      val implied = (nested || suffix.isDefined) && (
+        upper.get(x).exists(_.exists(subtype(_, y))) || lower.get(y).exists(_.exists(subtype(x, _))))
+      val boolCovered = x match
+        case b: ClassLikeType if ctx.prim.isBool(b) => ctx.prim.boolCases.forall(structural.below(_, y))
+        case _ => false
+      if structural.below(x, Bot) || subtype(x, y) || boolCovered || implied then Nil
+      else
+        // Failure of A <: P witnesses a value in A & ¬P. A strict
+        // call on that refined argument therefore needs no emptiness guard.
+        // Compare complements structurally without distributing negation.
+        def overlap(a: Type, b: Type): Bool = failed.get(a).exists(_.exists: excluded =>
+          (excluded.toBasic, b.toBasic) match
+            case (Neg(included), _) => structural.below(included, b)
+            case (_, Neg(n)) => structural.below(n, excluded)
+            case _ => false)
+        val refuted = failed.get(x).exists(_.exists(subtype(y, _))) || ((x, y) match
+          case (Inter(a, b), Bot) => overlap(a, b) || overlap(b, a)
+          case (Top, Bot) => true
+          case (a: ClassLikeType, Bot) => plainTag(a)
+          case (a: ClassLikeType, b: ClassLikeType) => plainTag(a) && disjoint(a, b)
+          case _ => false)
+        suffix match
+          case None => (if refuted then impossible else SubOr(x, y)) :: Nil
+          case Some(cs) =>
+            val next = failed.updated(x, y :: failed.getOrElse(x, Nil))
+            val tail = cs match
+              case k :: Nil => go(k, next, true)
+              case ks => mergeUpperBounds(ks.flatMap(go(_, next, true)).distinct.map(Bound(_, None))).map(_.c)
+            if tail.contains(impossible) then (if refuted then impossible else SubOr(x, y)) :: Nil
+            else if refuted || tail.isEmpty then tail
+            else SubOr(x, y, Some(tail)) :: Nil
+    mergeUpperBounds(bounds.flatMap(b => go(b.c, Map.empty, false).map(c => b.copy(c = c))).distinct)
+
+  private def rewrite(view: Result, sub: collection.Map[InfVar, Type], removed: SubOr => Bool)(using ctx: InfCtx): Result =
+    val f = Rewrite(sub)
+    val bounds = view.bounds.iterator.filterNot(b => removed(b.c)).map(b => b.copy(c = f(b.c))).toList
+    Result(f.body(view.body), simplifyGuards(bounds))
+
+  /** Checks whether an independent direct bound covers this member of a
+    * proposed substitution. A lower bound needs a supertype witness, an
+    * upper bound a subtype witness. Failure leaves the use in place. */
+  private def coveredMember(t: Type, witnesses: collection.Set[Identity[Type]], source: InfVar, positive: Bool): Bool =
+    if t != source && witnesses.contains(new Identity(t)) then true else
+      // Bound all candidate probes and recursive component comparisons together.
+      // A wide target or a deeply shared argument must not turn use counting
+      // into a search of every pair of subterms. Boolean terms are opaque.
+      var remaining = 32
+      def below(a: Type, b: Type): Bool =
+        if remaining == 0 then false else
+          remaining -= 1
+          (a eq b) || ((a, b) match
+            case (Bot, _) | (_, Top) => true
+            case (x: InfVar, y: InfVar) => x.sym === y.sym
+            case (x: ClassLikeType, y: ClassLikeType) => x.belowClass(y)(below)
+            case _ => false)
+      witnesses.iterator.takeWhile(_ => remaining > 0).map(_.value).exists(w =>
+        w != source && (if positive then below(t, w) else below(w, t)))
+
+  /** Eliminates one polarity at a time. For a positive variable the least
+    * solution is its union of lower bounds, provided every other occurrence
+    * prefers a smaller type. The dual uses the intersection of upper bounds.
+    * An operand inside a fallback is a use, never a defining bound. */
+  private def eliminate(view: Result, eligible: Set[InfVar], positive: Bool)(using ctx: InfCtx): Result =
+    val blocked = mutable.HashSet.empty[InfVar]
+    val uses = mutable.HashMap.empty[InfVar, Int]
+    val defs = mutable.LinkedHashMap.empty[InfVar, mutable.LinkedHashSet[Type]]
+    object Scan extends TypeTraverser:
+      override protected def invariant(pol: Bool, t: Type): Unit =
+        blocked ++= variables(_(pol)(t))
+      override def apply(pol: Bool)(t: Type): Unit = t.toBasic match
+        case v: InfVar if eligible(v) =>
+          if pol != positive then blocked += v
+          else uses.update(v, uses.getOrElse(v, 0) + 1)
+        case _ => super.apply(pol)(t)
+    visitBody(view.body, true, Scan)
+    def definition(c: SubOr): Opt[(InfVar, Type)] =
+      val (v, t) = if positive then (c.y, c.x) else (c.x, c.y)
+      v match
+        case v: InfVar if c.cs.isEmpty && eligible(v) => Some(v -> t)
+        case _ => None
+    view.bounds.foreach: b =>
+      definition(b.c) match
+        case Some((v, t)) =>
+          defs.getOrElseUpdate(v, mutable.LinkedHashSet.empty) += t
+          Scan(positive)(t)
+        case None => Scan(b.c)
+
+    val sub = mutable.HashMap.empty[InfVar, Type]
+    lazy val dependents = defs.iterator.flatMap: (v, bounds) =>
+      bounds.iterator.collect { case u: InfVar => u -> v }
+    .toList.groupMap(_._1)(_._2)
+    // ⊤ <: V and V <: ⊥ fix V even in invariant and shared positions.
+    // Propagate each equality through unconditional bounds in its direction.
+    val extremum = if positive then Top else Bot
+    val fixed = mutable.ArrayDeque.from(defs.keysIterator.filter(v => defs(v).contains(extremum)))
+    while fixed.nonEmpty do
+      val v = fixed.removeHead()
+      if !sub.contains(v) then
+        sub += v -> extremum
+        dependents.get(v).foreach(fixed ++= _)
+
+    val candidates = eligible -- blocked -- sub.keysIterator
+    val deps = candidates.iterator.map: v =>
+      v -> variables(scan => defs.get(v).foreach(_.foreach(scan(positive)))).intersect(candidates)
+    .toMap
+    val f = Rewrite(sub)
+    val discharged = mutable.HashMap.empty[InfVar, InfVar]
+    // Index each queried target once. Structural hashing here would traverse
+    // a shared type as a tree before the bounded component check even starts.
+    val witnessSets = mutable.HashMap.empty[InfVar, mutable.LinkedHashSet[Identity[Type]]]
+    def covers(target: InfVar, source: InfVar): Bool =
+      val witnesses = witnessSets.getOrElseUpdate(target,
+        mutable.LinkedHashSet.from(defs(target).iterator.map(new Identity(_))))
+      defs(source).forall(coveredMember(_, witnesses, source, positive))
+    def dischargedEdge(t: Type, target: InfVar): Bool = t match
+      case v: InfVar => discharged.get(v).contains(target)
+      case _ => false
+    // Process dependencies first. A compound replacement may move into one
+    // use. Keeping a variable at a fan-out prevents a shared DAG expanding
+    // exponentially in the printed type or a stored scheme.
+    SccAnalysis.sccsFrom(deps, candidates).foreach:
+      case v :: Nil if !deps(v)(v) =>
+        val ts = defs.get(v).iterator.flatMap(_.iterator).filterNot(dischargedEdge(_, v))
+        val replacement = if positive then ts.map(f(positive)).foldLeft[Type](Bot)(union)
+          else intersectBounds(ts)(f(positive))
+        val atomic = replacement match
+          case _: InfVar | Bot | Top => true
+          case t: ClassLikeType => plainTag(t)
+          case _ => false
+        val count = uses.getOrElse(v, 0)
+        if atomic || count <= 1 then sub += v -> replacement
+        else if count == 2 then dependents.get(v) match
+          // Substituting at the ordinary use costs one copy. The edge costs
+          // none if its target independently covers every defining member.
+          // Omit it from both the target's substitution and the retained bounds.
+          case Some(w :: Nil) if covers(w, v) =>
+            sub += v -> replacement
+            discharged += v -> w
+          case _ => ()
+      case _ => () // A structural recursive bound has no finite unfolding here.
+    if sub.isEmpty then view
+    else rewrite(view, sub, c => definition(c).exists((v, t) => sub.contains(v) || dischargedEdge(t, v)))
+
+  /** Read-only premises for simplifying a guarded RHS. Failure of X <: T makes
+    * the RHS of (X <: S) ∨ B available whenever S <: T. Each conjunction
+    * indexes its own guards and bounds, so B can retain nested alternatives. */
+  private[logicsub] final class GuardAssumptions(below: (Type, Type) => Bool):
+    private val budget = 16
+    private val cache = new java.util.IdentityHashMap[Ls[SubOr], Conjunction]
+    private def shared(cs: Ls[SubOr]): Conjunction = cache.computeIfAbsent(cs, new Conjunction(_))
+
+    final class Conjunction(clauses: Ls[SubOr]):
+      private lazy val direct = clauses.filter(_.cs.isEmpty)
+      private lazy val lower = direct.groupMap(_.y)(_.x)
+      private lazy val upper = direct.groupMap(_.x)(_.y)
+      def bounds(t: Type, fromBelow: Bool): Iterator[Type] =
+        (if fromBelow then lower else upper).get(t).iterator.flatten
+
+      private def fallbacks(group: Ls[SubOr]): Ls[Conjunction] = group match
+        case c :: Nil => shared(c.cs.get) :: Nil
+        case many =>
+          // Give individual bounds under an identical guard one endpoint
+          // index. Keep branching fallbacks shared with their other guards.
+          val (singles, blocks) = many.map(_.cs.get).partition(_.lengthIs == 1)
+          val parts = blocks.map(shared)
+          if singles.isEmpty then parts else new Conjunction(singles.map(_.head)) :: parts
+
+      private lazy val bySubject = clauses.filter(_.cs.isDefined).groupBy(_.x).view
+        .mapValues(_.groupBy(_.y).view.mapValues(fallbacks).toMap).toMap
+
+      /** Returns premises available after the test fails. Callers exclude
+        * the group being solved and any earlier group they have rewritten. */
+      def consequences(test: SubOr, available: Type => Bool): Iterator[Conjunction] =
+        bySubject.get(test.x).iterator.flatMap: limits =>
+          // Probe exact heads and union members by key even in a crowded
+          // bucket. Bound the remaining structural comparisons per subject.
+          val keys = test.y.toBasic match
+            case Union(l, r) => Iterator(test.y, l, r)
+            case _ => Iterator.single(test.y)
+          (keys ++ limits.keysIterator.take(budget)).distinct
+            .filter(s => available(s) && limits.contains(s) && below(s, test.y))
+            .flatMap(limits).take(budget)
+
+    type Path = Ls[Conjunction]
+    def enter(path: Path, test: SubOr, siblings: Iterator[Conjunction]): Path =
+      // Only a failed inner guard can activate a guarded premise inside B.
+      // Bound the number of shared conjunctions consulted at each node; a
+      // skipped premise leaves an obligation in place.
+      (siblings ++ path.iterator.flatMap(_.consequences(test, _ => true)) ++ path.iterator)
+        .distinct.take(budget).toList
+
+    def bounds(path: Path, t: Type, lower: Bool): Iterator[Type] =
+      path.iterator.flatMap(_.bounds(t, lower)).take(budget)
+
+  /** Simplifies the consequences of subtype guards in one conjunction.
+    * If the consequences contradict one another, their common guard must hold.
+    * An inconclusive comparison stays under the same guards. */
+  private def solveGuarded(view: Result, eligible: Set[InfVar])(using ctx: InfCtx): Result =
+    if !view.bounds.exists(_.c.cs.isDefined) then return view
+    val visible = variables(visitBody(view.body, true, _))
+    val facts = new StructuralFacts
+
+    def round(bounds: Ls[Bound]): Ls[Bound] =
+      val assumptions = new GuardAssumptions(facts.below)
+      import assumptions.Path
+      def guard(c: SubOr) = (c.x, c.y)
+      if !bounds.exists(_.c.cs.isDefined) then return bounds
+      val plain = bounds.filter(_.c.cs.isEmpty)
+      val uppers = plain.groupBy(_.c.x)
+      val lowers = plain.groupMap(_.c.y)(_.c.x)
+      val uses = mutable.HashMap.empty[InfVar, Int]
+      val mentioned = new java.util.IdentityHashMap[Bound, Set[InfVar]]
+      bounds.foreach: b =>
+        val vs = variables(_(b.c))
+        vs.foreach(v => uses.update(v, uses.getOrElse(v, 0) + 1))
+        mentioned.put(b, vs)
+
+      def refutes(x: Type, y: Type): Bool = x.toBasic match
+        case Top => facts.below(y, Bot)
+        case a: ClassLikeType if plainTag(a) => facts.apart(a, y)
+        case _ => false
+
+      // Several paths can reach the same fallback graph. Descend through each
+      // nested guard at most once per round. Another path keeps its original
+      // clauses, so a deduction that used a sibling never escapes its scope.
+      val visited = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[SubOr, java.lang.Boolean])
+
+      def established(path: Path, c: SubOr): Bool = path.nonEmpty && (
+        assumptions.bounds(path, c.x, lower = false).exists(facts.below(_, c.y)) ||
+        assumptions.bounds(path, c.y, lower = true).exists(facts.below(c.x, _)))
+
+      def contradicted(path: Path, c: SubOr): Bool = path.nonEmpty && (
+        assumptions.bounds(path, c.x, lower = true).exists(refutes(_, c.y)) ||
+        assumptions.bounds(path, c.y, lower = false).exists(refutes(c.x, _)))
+
+      def consequences(cs: Ls[SubOr]): Ls[SubOr] = cs match
+        case only :: Nil => only.cs.get // Reuse the suffix without hashing it at each prefix.
+        case _ => cs.iterator.flatMap(_.cs.get).distinct.toList
+
+      def group(bs: Ls[Bound], nested: Bool, live: Path): Ls[Bound] =
+        if nested && !bs.forall(b => visited.add(b.c)) then return bs
+        var path = live
+        val head = bs.head
+        // Peel only shared leading tests. Keep a branching conjunction intact:
+        // distributing it over an enclosing disjunction can enumerate paths.
+        var prefix = head.c :: Nil
+        var removedGuard = false
+        var tail = consequences(bs.map(_.c))
+        while tail.nonEmpty && tail.forall(c =>
+            c.cs.isDefined && c.x === tail.head.x && c.y === tail.head.y) &&
+            (!nested || tail.forall(visited.add)) do
+          val g = tail.head
+          if established(path, g) then return Nil
+          if contradicted(path, g) then removedGuard = true else prefix = g :: prefix
+          path = assumptions.enter(path, g, Iterator.empty)
+          tail = consequences(tail)
+        def conditional(post: Opt[Ls[SubOr]]): Bound =
+          val inner = prefix.head.copy(cs = post)
+          head.copy(c = prefix.tail.foldLeft(inner)((c, g) => g.copy(cs = Some(c :: Nil))))
+        val children = if tail.exists(_.cs.isDefined) then
+          groups(tail.map(Bound(_, None)), nested = true, path).map(_.c)
+        else tail
+        val normalized = children.iterator.flatMap(c => ConstraintSolver.guardedComponents(c, facts))
+          .filterNot(established(path, _)).toList
+        val direct = normalized.filter(_.cs.isEmpty)
+        val localUpper = direct.groupMap(_.x)(_.y)
+        val localLower = direct.groupMap(_.y)(_.x)
+        // Independent ambient bounds can refute a live alternative, but an
+        // unknown endpoint has no inhabitant witness of its own. Limit the
+        // search per comparison and keep every inconclusive comparison.
+        def disproved(c: SubOr): Bool =
+          val ls = Iterator.single(c.x) ++ lowers.get(c.x).iterator.flatten ++
+            localLower.get(c.x).iterator.flatten ++ assumptions.bounds(path, c.x, lower = true)
+          ls.take(16).exists: l =>
+            val us = Iterator.single(c.y) ++ uppers.get(c.y).iterator.flatten.map(_.c.y) ++
+              localUpper.get(c.y).iterator.flatten ++ assumptions.bounds(path, c.y, lower = false)
+            us.take(16).exists(refutes(l, _))
+        if direct.exists(disproved) then return conditional(None) :: Nil
+
+        // Only the outer snapshot indexes all uses of each variable. Inside a
+        // fallback its siblings elsewhere in the graph may also constrain it.
+        if nested then
+          if normalized.isEmpty then return Nil
+          if !removedGuard && normalized === tail then return bs
+          return conditional(Some(normalized)) :: Nil
+
+        // The same private variable may occur in several clauses. Count
+        // distinct roots, so another prefix or a capture prevents projection.
+        val counts = mutable.HashMap.empty[InfVar, Int]
+        def count(b: Bound): Unit = mentioned.get(b).foreach(v => counts.update(v, counts.getOrElse(v, 0) + 1))
+        bs.foreach(count)
+        val guardVars = variables: scan =>
+          prefix.foreach: g =>
+            scan(true)(g.x)
+            scan(false)(g.y)
+        def privateHere(v: InfVar) = eligible(v) && !visible(v) && !guardVars(v) && uses(v) === counts(v)
+        val local = counts.keysIterator.filter(privateHere).toSet
+
+        val reduced = simplifyGuards(normalized.map(Bound(_, None)))
+        val body = Result(Top, reduced)
+        val projected = if local.isEmpty then body else
+          eliminate(eliminate(body, local, true), local, false)
+        val residual = projected.bounds.map(_.c)
+        if residual.isEmpty then return Nil
+        if residual.contains(impossible) then return conditional(None) :: Nil
+
+        // Hoisting also has to preserve solutions where the domain is empty.
+        // In that case all unconditional D <: T constraints are vacuous. A
+        // private variable occurring only there and in this group can take
+        // bottom as a witness without changing any observable type or bound.
+        // Only a single emptiness guard guarantees that these ambient
+        // bounds are vacuous on every bypassed path.
+        if prefix.forall(_.y === Bot) then
+          if prefix.tail.isEmpty then uppers.get(head.c.x).foreach(_.foreach(count))
+          val witness = counts.keysIterator.filter(privateHere).toSet
+          def holds(c: SubOr): Bool = facts.below(c.x, c.y) || (c.x match
+            case v: InfVar if witness(v) => true
+            case _ => c.cs.exists(_.forall(holds)))
+          if witness.nonEmpty && residual.forall(holds) then return residual.map(Bound(_, None))
+        if !removedGuard && residual === tail then bs
+        else conditional(Some(residual)) :: Nil
+
+      def groups(scope: Ls[Bound], nested: Bool, path: Path): Ls[Bound] =
+        val guarded = scope.filter(_.c.cs.isDefined)
+        val byGuard = guarded.groupBy(b => guard(b.c))
+        lazy val siblings = new assumptions.Conjunction(guarded.map(_.c))
+        val rewritten = mutable.HashSet.empty[(Type, Type)]
+        val changes = guarded.iterator.map(b => guard(b.c)).distinct.flatMap: g =>
+          val bs = byGuard(g)
+          val head = bs.head.c
+          val solved =
+            if established(path, head) then Nil
+            else if contradicted(path, head) then consequences(bs.map(_.c)).map(Bound(_, None))
+            else
+              val sources = if byGuard.size == 1 then Iterator.empty else
+                siblings.consequences(head, y => y != head.y && !rewritten((head.x, y)))
+              group(bs, nested, assumptions.enter(path, head, sources))
+          Option.when(solved ne bs):
+            // Later groups cannot borrow an original premise after rewriting
+            // it. Equivalent guards would otherwise erase each other's proofs.
+            rewritten += g
+            g -> solved
+        .toMap
+        if changes.isEmpty then scope else
+          val emitted = mutable.HashSet.empty[(Type, Type)]
+          scope.flatMap: b =>
+            if b.c.cs.isEmpty then b :: Nil else
+              val g = guard(b.c)
+              changes.get(g) match
+                case Some(result) => if emitted.add(g) then result else Nil
+                case None => b :: Nil
+
+      groups(bounds, nested = false, Nil)
+
+    var current = view.bounds
+    var i = 0
+    while i < 16 do
+      val next = round(current)
+      if next === current then return view.copy(bounds = current)
+      current = simplifyGuards(next)
+      i += 1
+    view.copy(bounds = current)
+
+  private def simplify(raw: Result, eligible: Set[InfVar])(using ctx: InfCtx): Result =
+    val clean = rewrite(raw, Map.empty, _ => false)
+    // Mutual unconditional subtype edges prove equality, even for variables
+    // that occur in both polarities. A guarded edge gives no such equality.
+    val edges = clean.bounds.iterator.collect:
+      case Bound(SubOr(a: InfVar, b: InfVar, None), _) if eligible(a) && eligible(b) && a.lvl === b.lvl => a -> b
+    .toList.groupMap(_._1)(_._2)
+    val aliases = SccAnalysis.sccsFrom((v: InfVar) => edges.getOrElse(v, Nil), edges.keys)
+      .iterator.flatMap: group =>
+        val repr = group.minBy(_.sym.uid)
+        group.iterator.filterNot(_ === repr).map(_ -> repr)
+    .toMap
+    val merged = if aliases.isEmpty then clean else rewrite(clean, aliases, _ => false)
+    val local = eligible -- aliases.keys
+    def project(v: Result): Result =
+      val lower = eliminate(v, local.intersect(live(v)), true)
+      eliminate(lower, local.intersect(live(lower)), false)
+    val compact = project(merged)
+    val solved = solveGuarded(compact, local)
+    val result = if solved.bounds === compact.bounds then compact else project(solved)
+    // Error recovery can retain both 1 <: v and v <: Str after reporting the
+    // failed check. Keep the conflicting bounds as evidence for that error.
+    if result.bounds.exists(_.c === impossible) then raw else result
+
+  /** Checks inferred parameter domains at the end of their own function body.
+    * Only unconditional upper bounds can establish emptiness. Guarded bounds
+    * may contribute if their live alternative is provably inconsistent. */
+  def emptyParameters(params: Ls[InfVar])(using ctx: InfCtx): Set[InfVar] =
+    val direct = params.flatMap(v => ctx.varSt.get(v.sym).iterator.flatMap(_.upperBounds.iterator))
+    val uppers = if direct.exists(_.cs.isDefined) then
+      val raw = snapshot(InfCtx.tupTy(params))
+      solveGuarded(rewrite(raw, Map.empty, _ => false), Set.empty).bounds.map(_.c)
+    else direct
+    val limits = uppers.iterator.filter(_.cs.isEmpty).toList.groupMap(_.x)(_.y)
+    val facts = new StructuralFacts
+    params.iterator.filter(v => limits.get(v).exists(ts =>
+      facts.below(intersectBounds(ts.iterator)(identity), Bot))).toSet
+
+  private def live(view: Result): Set[InfVar] = variables: scan =>
+    visitBody(view.body, true, scan)
+    view.bounds.foreach(b => scan(b.c))
+
+  private def bind(p: PolyType, view: Result, used: Set[InfVar]): InfType =
+    val tvs = p.tvs.filter(used)
+    val outer = p.outer.filter(used)
+    if tvs.isEmpty && outer.isEmpty then view.body
+    else PolyType(tvs, outer, Nil, view.body)
+
+  /** The simplified type and obligations shared by the literal and projected
+    * displays. Projection can inline joins and remove their quantifiers. */
+  final class DisplayResult private[TypeSimplifier](result: Result, binders: Opt[(PolyType, Set[InfVar])],
+      possibleJoins: Set[InfVar]):
+    def view(projectBounds: Bool): (InfType, DisplayBounds) =
+      val bounds = if projectBounds then
+        val visible = variables(visitBody(result.body, true, _))
+        DisplayBounds.project(result.bounds.iterator.map(_.c), possibleJoins -- visible)
+      else result.literalBounds
+      val body = binders.fold(result.body)((p, used) => bind(p, result, used -- bounds.joins.keys))
+      body -> bounds
+
+  /** Collects the bounds of an inferred type without changing the live
+    * constraint graph. The raw view also serves debug printing. */
+  def snapshot(t: InfType)(using InfCtx): Result =
+    val bounds = mutable.LinkedHashSet.empty[SubOr]
+    object Collect extends BoundTraverser:
+      override def visitBound(c: SubOr): Unit = if bounds.add(c) then super.visitBound(c)
+    Collect.visitType(t)
+    Result(t, bounds.iterator.map(Bound(_, None)).toList)
+
+  /** Simplifies the outermost inferred type and retains variables observable
+    * by nested quantifiers. */
+  def forDisplay(raw: Result)(using InfCtx): DisplayResult =
+    val (body, quantified, outerBinder) = raw.body match
+      case p: PolyType => (p.body, Some(p.tvs.toSet), p.outer)
+      case t => (t, None, None)
+    val view = raw.copy(body = body)
+    // A nested scheme may capture variables from this type at either polarity.
+    // Keep its whole reachable graph opaque to elimination in this scope.
+    val protectedVars = mutable.HashSet.empty[InfVar]
+    val innerBounds = mutable.HashSet.empty[SubOr]
+    object Protect extends BoundTraverser:
+      override def visitBound(c: SubOr): Unit = if innerBounds.add(c) then super.visitBound(c)
+      override def visitVariable(v: InfVar): Unit =
+        protectedVars += v
+        super.visitVariable(v)
+    def nested(t: InfType): Unit = t match
+      case w: WhenInhabited[InfType] => nested(w.value)
+      case p: PolyType => Protect.visitType(p)
+      case PolyFunType(args, ret, _) =>
+        args.foreach(nested)
+        nested(ret)
+      case _: Type => ()
+    nested(body)
+    val eligible = quantified.getOrElse(live(view)).filterNot(v => v.isSkolem || protectedVars(v))
+    // A nested forall's bounds cannot justify erasing guards outside its binder.
+    val (inner, outer) = raw.bounds.partition(b => innerBounds(b.c))
+    val scoped = simplify(view.copy(bounds = outer), eligible)
+    val result = scoped.copy(bounds = scoped.bounds ::: inner)
+    val binders = raw.body match
+      case p: PolyType => Some(p -> (live(result) ++ protectedVars))
+      case _ => None
+    new DisplayResult(result, binders, eligible -- outerBinder)
+
+  /** Returns the original quantified signature and a private simplified scheme
+    * for calls. Only quantified flexible variables are eligible for elimination.
+    * Captured variables retain their enclosing bindings and levels. */
+  def scheme(body: Type, tvs: Ls[InfVar], outer: Opt[InfVar], extruded: Ls[SubOr])
+      (using ctx: InfCtx, state: Elaborator.State): InferredSignature =
+    require(tvs.forall(!_.isSkolem))
+    val bounds = tvs.flatMap: v =>
+      ctx.varSt.get(v.sym).toList.flatMap: st =>
+        st.lowerBounds.map(t => Bound(SubOr(t, v), Some(v))) :::
+          st.upperBounds.iterator.map(Bound(_, Some(v))).toList
+    val raw = Result(body, bounds ::: extruded.map(Bound(_, None)))
+    val view = simplify(raw, tvs.toSet)
+    val used = live(view)
+    val vars = tvs.filter(used)
+    val fresh = vars.iterator.map(v => v -> InfVar(v.lvl, InfVarSymbol(v.sym.origin, v.sym.hint), v.isSkolem)).toMap
+    val rename = Rewrite(fresh)
+    val extra = List.newBuilder[SubOr]
+    // A rewrite can remove the endpoint that originally owned a bound.
+    // Replay such obligations on instantiation, like the extruded constraints.
+    view.bounds.reverseIterator.foreach: b =>
+      val c = rename(b.c)
+      b.owner.flatMap(fresh.get) match
+        case Some(v) if c.x === v =>
+          val st = ctx.varSt.getOrElseUpdate(v.sym, new InfVarState)
+          // The scheme is frozen. Each instantiation registers its own guarded bounds.
+          st.upperBounds.prepend(c)
+        case Some(v) if c.y === v && c.cs.isEmpty =>
+          val st = ctx.varSt.getOrElseUpdate(v.sym, new InfVarState)
+          st.lowerBounds = c.x :: st.lowerBounds
+        case _ => extra += c
+    val stored = PolyType(vars.map(fresh), outer.filter(used), extra.result().reverse, rename.body(view.body))
+    InferredSignature(PolyType(tvs, outer, extruded, body), stored, fresh)

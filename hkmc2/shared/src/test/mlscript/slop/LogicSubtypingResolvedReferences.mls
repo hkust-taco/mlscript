@@ -1,0 +1,23 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+// A top-level call must find the function whose signature was just inferred.
+:fixme
+fun identity(x) = x
+identity(1)
+//│ Signature of identity: ['x] -> ('x) -> 'x
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this member reference.
+//│ ║  l.+2: 	identity(1)
+//│ ╙──      	^^^^^^^^
+//│ Type: ⊥
+
+// Both occurrences of A refer to the binder in the separate signature.
+:fixme
+fun polymorphicIdentity: [A] -> (A -> A)
+fun polymorphicIdentity(x) = x
+//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ║  l.+1: 	fun polymorphicIdentity: [A] -> (A -> A)
+//│ ╙──      	                                 ^
+//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ║  l.+1: 	fun polymorphicIdentity: [A] -> (A -> A)
+//│ ╙──      	                                      ^

@@ -1,0 +1,432 @@
+# The logic-subtyping constraint graph
+
+When the MLscript checker learns `L <: α`, it looks up the upper bounds of
+`α` and propagates `L` through each one. An upper bound can be conditional.
+For example, `(α <: ¬Int) ∨ (1 <: β)` says that admitting an integer as an
+input makes `1` a possible result. Learning `0 <: α` forces `1 <: β`.
+The solver can then remove the disjunction from the bounds of `α`.
+
+Two indices answer different questions. The variable graph answers **what
+must I check when this variable gets a new bound?** The reverse index of
+fallbacks answers **which stored clauses became redundant when this fallback
+became unconditional?** Both operate during inference, before a scheme is
+generalized or its bounds are simplified for display.
+
+## The reference algorithm
+
+In *Effective Type Inference through Logic Subtyping*, a disjunction has a
+subtyping head and a right-hand constraint, called its *tail*. Either side
+suffices. A head involving an unknown variable can stay in the inferred
+scheme. Different calls can then resolve the same disjunction differently.
+
+The paper's “Constraint Solving” figure uses the state `⟨Σₕ, K | Ξ⟩`.
+`Σₕ` is the append-only history of processed bounds, `Ξ` is the worklist,
+and `K` contains every constraint that has entered the worklist, including
+pending work. Initially the history is empty and both other components
+contain the input. `Simp` normalizes and decomposes a constraint, `Skip`
+recognizes a bound already in the history, and `Next` records a new bound and
+enqueues its interactions with complementary bounds on the same variable.
+For example, pairing `L <: α` with `(α <: U) ∨ D` yields `(L <: U) ∨ D`.
+
+The paper defines `active_K(Σₕ)` by filtering out disjunctive bounds whose
+tail is in `K`. This filters **all parents with that tail**. Their heads
+can differ. The test is whether the tail has been scheduled, so retirement
+can precede the result of solving it. The graph implementation changes how
+the checker finds and removes those parents.
+
+The Lean reference gives the following executable rules.
+
+- **Propagation.** `NF.SolverGate.candidateTail` recognizes a canonical
+  disjunctive bound. `inactive` tests membership of that tail in `seen`.
+  `activeHistory` filters the history for closure. The executable `step?`
+  uses `SelectiveClosure.close`, which checks candidate partners for a
+  matching variable before testing their activity. An already inactive
+  incoming bound emits no closure constraints.
+- **Failure of a head.** Lean's `NF.simpSubOr` emits the tail for a
+  decomposition error only when the right operand of the head passes
+  `emOKRQ`. A stuck normalization or an ineligible decomposition error
+  fails the check. Scala dispatches solver failures through the current
+  `KCtx.err` method. In a `SuffixCtx` this selects the tail. Consequently
+  the cases that call `err` under a suffix matter for correctness.
+- **Scheme export.** The paper's `DefPlain` rule exports `active_K(Σₕ)`.
+  In the accompanying Lean checkout, `inferCore` uses `schemeOutput`, which
+  **also retains an inactive history entry if that bound was in the original
+  input**. Such an entry remains inactive for propagation. Scala generalizes
+  from its live graph and has no corresponding original-input exception.
+
+For a completed reference run with `PredOK` inputs, the two exports admit
+exactly the same substitutions **in every resolved use context**. Such a
+context has a consistency witness and recursively decides its stored
+predicates. The Lean theorem `SolverReconstruction.retained_holds_iff_active`
+in `Research/Unused/SolvedSchemeExport.lean` fixes both the context and
+the substitution in its equivalence. Its reverse direction reconstructs a
+retired disjunction from the processed tail.
+
+The distinction matters for ordinary subtyping in an unresolved context.
+Lean's proof of typing a definition uses its exported bounds as assumptions
+and derives the constraints emitted by its body. Retaining an original
+disjunction lets that proof use it directly as a hypothesis. A closed
+definition already distinguishes the two exports for this purpose.
+
+```mlscript
+let witness =
+  fun helper(x) = a => b => [b, x, [a]].3
+  helper(true)
+```
+
+The projection requests the absent fourth field. In the reference solver,
+both exports give the same scheme for `helper`. Its use copies the clause
+`'x <: ⊥ ∨ {0: 'a} <: ⊥ ∨ 'b <: ⊥`. The argument `true` forces the
+solver to process its tail. The active export contains the residue
+`'a <: ⊥ ∨ 'b <: ⊥`. Even with the other bounds on `'x` and the call
+result, ordinary subtyping cannot derive the copied clause. The retained
+export can. The proof is `FilteredExport.Closed.active_only_counterexample`
+in `new/LogicSubtyping/Temp/FilteredExport/Closed.lean` (paper commit
+`b050789f`). Whether a different typing derivation suffices remains open.
+Scala also reduces the nested record's emptiness test. Its helper orders
+the alternatives as `'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥`, and the specialized
+result displays `'b <: ⊥ ∨ 'a <: ⊥`. Transferring the formal result to
+Scala would require relating its scoped fallback selections to the reference run.
+
+### Structural decomposition
+
+Scala interprets a tuple as a tagged product of required fields. In
+`[b, x, [a]] <: ⊥`, an empty field suffices at either nesting level.
+`ConstraintSolver.emptyAlternatives` descends through required fields and
+congruent argument slots, visiting each shared subproduct once. A union
+inside a field stays a single test because all its members must be empty.
+The same decomposition applies when scheme simplification substitutes a
+product for a variable in an unselected alternative.
+
+For a record target with several fields, the source can satisfy every field
+comparison by being empty. In particular, checking `{x: A, y: B} <: {x: C, y: D}`
+requires `B <: ⊥ ∨ A <: C` and `A <: ⊥ ∨ B <: D`. Lean represents the target
+as an intersection of single-field records. Its negative normalization
+(`negNF` in `Definitions/Normalize.lean`) separates the two comparisons.
+The record rule in `Definitions/Decompose.lean` includes the unmatched sibling
+for each one. Scala keeps one disjunction of source emptiness checks with the
+conjunction of field comparisons at its end. The two formulas agree because
+an empty field already satisfies its own subtype comparison. With `n` distinct
+emptiness tests and `m` residual comparisons, the grouped constraint takes
+`O(n + m)` clause nodes and edges. The same rule handles tuple indices.
+
+For a union of record types, alternatives at the same label join their
+field types. For example, checking `{a: X} <: {a: Int} | {a: Str}` reduces
+to `X <: Int | Str`. Alternatives at distinct labels give a disjunction
+of field comparisons. An unmatched required field on the left can make
+the whole product empty. A right-hand alternative with two outstanding
+field comparisons keeps both together. This preserves correlations such
+as those in `(Int, Str) | (Str, Int)`. Joins beyond the single exposed
+variable of the normal form, and multiple general field comparisons that
+could need guarded lower bounds, go through Scala's discriminator rule.
+
+An overloaded function must cover the target domain. On each live
+overload the solver checks the portion of that domain matching its
+discriminator. An inhabited portion requires both the return and effect
+comparisons. For an empty target domain, neither supplies a bound.
+The preliminary emptiness check uses structural inclusion and
+disjointness on the shared type nodes. It can miss contradictions that
+would require distributing a nested intersection of unions.
+
+For an application whose callee has one known arrow, checking its arguments
+against the input type suffices to obtain the declared result and latent
+effect. Either is observable only when the callee and its arguments have
+values. The typer carries that condition with the synthesized result.
+Checking the result against an upper bound `U` then requires
+`D <: ⊥ ∨ R <: U`, where `D` is the argument domain and `R` the result on
+a live call. Effects produced while evaluating the callee or arguments
+belong to the enclosing expression even when the call cannot take place.
+
+An enclosing arrow can discharge its own input factors from the result
+and latent effect. For example, `x => constantInt(x)` returns `Int` on every
+call. An ascription inside the body observes the result earlier.
+`x => constantInt(x) as Str` requires `x <: ⊥`. A fresh, unrestricted
+parameter occurring only covariantly in a postcondition can stand for the
+actual argument's least type. For identity its result already requires
+that very parameter to be inhabited. For a pair of copies, the fields
+can share the parameter as a name for the argument. Neither body needs
+an extra guarded application variable. When a conditional value feeds
+both a parameter check and a subsequent call's domain, a single name
+can share its lower bound across the two uses.
+
+If the result is a function that takes a polymorphic argument, it cannot
+appear as an endpoint in the monomorphic constraint graph. The typer keeps
+the conditional result until it is consumed. To display it, the printer
+introduces a local result name and gives it the guarded lower bound
+`D <: ⊥ ∨ R <: 'res` in the `Where` clause. The name occurs covariantly,
+so its least solution is `R` when the domain is inhabited and `⊥` otherwise.
+[Known-call regressions](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingDecomposition.mls)
+
+The reference revision is `2688085c7a` of the paper repository. Within its
+`logic-subtyping/` directory, see `sec/decltype.tex` for disjunction, and
+`fig/cons.tex`, `sec/algotype.tex`, and `fig/infer.tex` for closure, filtered
+output, and generalization. Under `new/LogicSubtyping/Definitions/`,
+`Cons.lean` defines `simpSubOr` and the closure operations, `SolverGate.lean`
+defines activity and export, `SolverExec.lean` defines `step?`, and
+`Inference/Algorithm.lean` selects the store for a definition. The paper's
+proofs concern the formal system and its Lean implementation. The
+correspondences below describe the Scala prototype.
+
+## Variables, edges, and propagation
+
+| Scala representation | Meaning |
+| --- | --- |
+| `InfCtx.varSt(α.sym)` | The state of one inference variable, shared by lexical contexts that refer to that variable. Variables mentioned inside a type or fallback can lead to other variable states. |
+| `InfVarState.lowerBounds` | A list of types `L`, each representing the unconditional bound `L <: α`. |
+| `InfVarState.upperBounds` | A `StoredBounds` collection of clauses with head `α <: U`, each with its own optional fallback. |
+| `ConstraintScope.extruded` | The current level's collection of obligations too deep to attach to their variable. These are additional roots when generalizing. |
+| `ConstraintScope.pending` | A map from a whole fallback to handles for the live, registered parent occurrences in that scope. Those occurrences can reside in different collections. |
+
+The constraint language is recursive. `SubOr(x, y, None)` means `x <: y`.
+`SubOr(x, y, Some(List(d1, d2)))` means `(x <: y) ∨ (d1 ∧ d2)`. Each
+element of the list can itself be a `SubOr`. The empty conjunction is true,
+so `Some(Nil)` makes the clause vacuous. A type union `U | V` is a single
+operand of a subtype check. Constraint disjunction `∨` connects obligations.
+[Constraint and storage definitions](../hkmc2/shared/src/main/scala/hkmc2/typing/infctx.scala)
+
+`ConstraintSolver.constrainImpl` checks `X <: Y` by requiring every
+conjunction in the disjunctive normal form of `X & ¬Y` to be empty.
+`constrainConj` isolates a variable when possible and passes a lower or
+upper bound to the context. For example, the paper can keep the companions
+in `I & α <: J` and `L <: α | U` until closure. For complementable companions
+these read as `α <: ¬I | J` and `L & ¬U <: α`. This is why Scala can store a
+type at a lower endpoint and a subtype clause at an upper endpoint. With
+structural heads the solver decomposes comparisons into further obligations,
+including checks on fields and function branches.
+[Solver](../hkmc2/shared/src/main/scala/hkmc2/typing/ConstraintSolver.scala) · [Normal forms](../hkmc2/shared/src/main/scala/hkmc2/typing/NormalForm.scala)
+
+Both insertion orders have to work. `InfCtx.addub` registers an upper bound
+**before** propagating it against existing lowers, since the first pairing
+can already force its fallback. `addlb` prepends a lower bound and scans
+the live uppers. In either order a pairing submits the new head with the
+original fallback. These recursive calls perform the work represented by
+the paper's worklist. A bound that mentions a variable deeper than its
+chosen endpoint goes into the current scope's extruded collection for
+generalization and replay.
+
+## Taking a fallback
+
+Suppose two variables in the same scope have the following upper bounds.
+The labels identify particular stored occurrences.
+
+```text
+D  =  (1 <: β)
+e₁ in α.upperBounds     (α <: ¬Int) ∨ D
+e₂ in γ.upperBounds     (γ <: Str)  ∨ D
+pending[D]              [e₂, e₁]
+```
+
+1. Adding `0 <: α` produces `(0 <: ¬Int) ∨ D`. `KCtx.constrain` checks
+   the head with a `SuffixCtx` containing the obligations for `D` and the
+   continuation that should enforce them.
+2. The head fails. If its continuation is an unguarded `InfCtx` in the
+   owning scope, `SuffixCtx.err` first records the fallback selection.
+   `ConstraintScope.discharge` removes the bucket for `D` and retires
+   both handles. There is no reason to inspect `γ`. Once `D` is required,
+   the conjunction `D ∧ ((γ <: Str) ∨ D)` has exactly the solutions of `D`.
+3. `SuffixCtx.err` submits each obligation in the fallback to the
+   continuation. Here the new lower bound is `1 <: β`. If an existing bound
+   requires `β <: Str`, propagation reports the resulting type error. The
+   two parents have already been removed.
+
+`SuffixCtx` carries the tail through derived checks, even when decomposition
+or propagation has changed the head. It can therefore look up the parents
+from the tail alone. The lookup uses structural equality of the complete,
+ordered list of `SubOr` values. A reconstructed equal tail finds the same
+bucket. Logical equivalence under reordering or simplification does not
+enter into the lookup.
+
+An upper bound derived while checking the head can already have its own
+fallback. For example, if decomposition produces `B ∨ (P ∧ Q)` and the
+inherited alternative is `D`, the resulting upper bound is
+`B ∨ ((P ∨ D) ∧ (Q ∨ D))`. `SuffixCtx.addub` uses `SubOr.appendResidual`
+to attach the same `D` to each leaf. If a comparison already occurs on
+the inherited disjunction's spine, the residual can omit its duplicate.
+A conjunction in `D` stays shared. The corresponding
+`SuffixCtx.addlb` operation is unimplemented.
+
+**An outer guard changes what the solver can remove.** Under another
+alternative `E`, refuting `A` in `A ∨ D ∨ E` only forces `D ∨ E`. Similarly,
+forcing `D` within a conditional arm can leave it optional outside the arm.
+`SuffixCtx.err` passes the obligations through the enclosing continuation in
+both cases. It calls scope-wide discharge only when the immediate continuation
+is an `InfCtx` with no active arm. Levels also limit which entries it can
+retire. An upper bound on a captured variable is registered at its owning
+level, while an extrusion belongs to the current level. A discharge consults
+only the selected scope's index. [Conditional and level regressions](../hkmc2/shared/src/test/mlscript/logicsub/Simplify.mls)
+
+## Storage during recursive propagation
+
+`StoredBounds.prepend` allocates an `Entry(Some(clause))`, adds it to the
+front of an immutable list, and returns the entry. A guarded insertion via
+`ConstraintScope.store` registers that handle in one fallback bucket.
+Unconditional bounds need no handle in the index. A frozen scheme can also
+use plain `prepend` because calls register their own copies.
+
+Consider a lower-bound scan that begins with entries `[a, b, c]`. While it
+processes `a`, recursive propagation prepends `d` and retires `b`. The
+outer iterator retains its original list and reads each entry's current
+contents as it advances. It skips `b`, visits `c` if live, and never picks
+up `d`. The insertion of `d` itself propagates against the lowers already
+present. Replacing a collection's current list during compaction preserves
+the entry objects that older iterators can still reach.
+
+`Entry.retire` clears the clause reference and increments the collection's
+retired count. **Each entry can be retired once.** The scope removes the
+entire bucket before walking it, and a registered occurrence belongs to a
+single bucket. When dead entries reach at least half the backing list,
+`StoredBounds` filters the list once and resets its counters. Prepending
+takes constant time. A compaction of `n` entries costs `O(n)` and removes
+at least `n/2` dead entries, so collection maintenance costs amortized
+`O(1)` per retirement. Iterators in progress can retain older list cells
+until traversal ends. `reverseIterator` walks oldest first, which preserves
+order when rebuilding a store by repeated prepends.
+
+Two per-propagation caches complement the longer-lived collections.
+
+- `Cache.visited` keys a subtype comparison by its two operands and its
+  `KCtx`. The same failed head under `D₁` and under `D₂` has different
+  obligations to enforce. `CCtx.nest` shares the cache across
+  recursive checks, including revisits through cyclic variable bounds.
+- `Cache.forced` keys a selected fallback by `(ConstraintScope, suffix)`.
+  If a later conjunct tries to install another parent with that key in
+  the same propagation, `store` skips it. This set suppresses redundant
+  parents. The caller still submits the fallback obligations when it takes
+  the fallback.
+
+Retirement of an existing entry persists. The memory of a **selection**
+lasts only until a fresh `CCtx.init` starts another propagation. In the
+paper and Lean, `K` or `seen` grows throughout a complete solver run and
+includes every scheduled constraint. Scala records explicit fallback
+selections, so it can retain or later register a logically redundant parent
+that the reference's membership test would filter.
+
+## From a conditional to a polymorphic call
+
+In `fun pick(x, y) = if x is Int and y is Str then x else 2`, the else arm
+can be reached by failing either test. `typeSplit` checks each arm once under
+its joint path condition. `MatchCtx` represents conjunctions and disjunctions
+of tests on the original scrutinees. Partitioning one subject keeps the
+conditions on the other subjects attached to each partition. This preserves
+which pairs of values can reach the same arm.
+
+When several alternatives reach a join, `SplitTyping.guard` can name it
+with a fresh `reach` variable. Each incoming alternative contributes an
+obligation that forces `⊤ <: reach` when that path is possible. A downstream
+obligation `C` can then use `(reach <: ⊥) ∨ C`. Several consumers can reuse
+that one variable. This shares a path condition across consumers, whereas
+`pending[D]` groups existing clauses that have the same consequence. The
+four-pair `probe` fixture exercises sixteen ways to reach one else expression.
+[Match contexts](../hkmc2/shared/src/main/scala/hkmc2/typing/MatchCtx.scala) · [Join regressions](../hkmc2/shared/src/test/mlscript/logicsub/MatchCtx.mls)
+
+At generalization, the checker starts from the function type and the level's
+live extruded obligations. It follows the bounds of flexible variables at
+the definition level, including occurrences in effects and nested fallbacks.
+`BoundTraverser` visits each variable's state once, including cycles.
+`TypeSimplifier.scheme` simplifies a snapshot and writes the surviving
+quantified variables' bounds onto private, fresh variable states. Captures
+keep their outer identities. A surviving obligation without an appropriate
+quantified endpoint goes into the scheme's explicit `PolyType.xbds` list.
+An empty `xbds` is therefore compatible with a scheme carrying guarded bounds.
+
+At a call, `instantiate` allocates fresh quantified variables. `copyBounds`
+renames the bounds, registers the copied uppers with fresh entries in the
+caller's scope, and copies the lowers. The caller then enforces the renamed
+`xbds`. A call can retire its own entries while the frozen scheme retains
+its conditional information for the next call. For a concrete trace,
+`specialize` in the diff tests shows the forced result `1 <: 'res` even in
+the raw signature. `underGuard` shows the corresponding result staying
+conditional when the call occurs inside another arm.
+[Generalization and calls](../hkmc2/shared/src/main/scala/hkmc2/typing/logicsub.scala) · [Scheme simplification](../hkmc2/shared/src/main/scala/hkmc2/typing/TypeSimplifier.scala) · [Signature examples](../hkmc2/shared/src/test/mlscript/logicsub/Simplify.mls)
+
+## Solving under a shared guard
+
+At generalization and when displaying an inferred type, the simplifier takes
+a snapshot of the bounds. If `Y <: ⊥` guards both `false <: R` and
+`R <: false`, and only those consequences mention `R`, choosing `R = false`
+satisfies both for every `Y`. Multi-argument calls can also leave guarded
+constraints on an instantiation's parameters. In `y => t1(false,y) as false`,
+`false <: X` is required only when `Y` is inhabited. Other clauses of the
+instantiated scheme mention `X`. The current group-local projection retains
+those clauses in the displayed signature.
+
+Each round groups clauses with the same leading comparison in the current
+conjunction. For example, `(G ∨ P) ∧ (G ∨ Q)` requires both `P` and `Q` when
+`G` fails. Both endpoints of `G` must match. A single `G ∨ P` also goes
+through structural decomposition. For example, `maybeEmptyReg` simplifies
+its single guarded comparison of two `Reg` types to a guard on `E <: ⊥`.
+Further comparisons shared by all the consequences can extend the prefix.
+At a branch, each fallback conjunction groups its own clauses. The pass
+never distributes a prefix over its branches. A suffix already visited
+through another nested group in the same round can keep its original
+obligations. A nested quantifier has its own scope.
+
+Suppose `X <: ¬Int` guards both `1 <: A` and `A <: Str`. Those bounds together
+would require `1 <: Str`, so the group reduces to `X <: ¬Int`. If one bound
+has guard `X <: ¬Str` instead, the two bounds belong to different groups.
+Failure of `X <: ¬Int` witnesses an integer in `X`. Other members of `X` can
+have any type. When a whole prefix guards a contradiction, its disjunction
+survives. An unconditional bound from the enclosing snapshot can also
+establish a contradiction. A consequence from one round can therefore help
+another group on the next. The pass stops at a fixed point or after 16 rounds.
+Every outstanding obligation survives the cap.
+
+Guards on the same subject can also share premises in one direction. Given
+`(X <: S) ∨ B` and `(X <: T) ∨ D` with `S <: T`, a value witnessing the
+failure of `X <: T` witnesses the failure of `X <: S` too. The simplifier
+can therefore use `B` while checking `D`. In `outsideUnion`, the first
+clause is `(X <: Int) ∨ (1 <: R)`. Failure of `X <: Int | Str` activates
+`1 <: R`, which contradicts `R <: Str` in the second fallback. This forces
+`X <: Int | Str`. The first clause survives: a string argument still
+requires `1 <: R`. [Regression tests](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingDecomposition.mls)
+
+Each fallback has a read-only index of its direct bounds and guarded clauses.
+A premise inside another guard becomes available only on a path that also
+rules out that guard. The simplifier checks clauses against a snapshot and
+stops using a sibling's original premises as soon as it rewrites that sibling.
+Otherwise, equivalent guards could each justify dropping the other's last
+obligation. The next round indexes the replacements.
+
+Lookup uses the guard subject as its first key and the upper type as its
+second. Exact heads and the two operands of a union get direct lookups.
+The simplifier probes up to 16 additional heads on the same subject using
+structural subtyping. A path consults at most 16 premise conjunctions and
+uses endpoint indexes to retrieve their bounds. These limits keep a wide
+set of guards from requiring a comparison of every pair. A missed proof
+leaves the corresponding obligation in place.
+
+Local polarity elimination may project a variable whose uses are confined to
+one group's live path. Variables visible in the type, in either endpoint of
+its guard, in a different group, or outside the binder retain their meaning.
+A remaining consequence can become unconditional if the simplifier exhibits
+a solution for the bypassed path. In `map(x)(idIB)`, the input element
+variable `A` occurs in the live overload comparison and in `X <: Ls[A]`.
+When `X` is empty, that upper bound
+allows any `A`. Choosing `A = ⊥` satisfies overload coverage and bypasses
+both result comparisons for every observable output type. This permits the
+three overload bounds to stand on their own. If a consequence constrains an
+observable argument even when the gate is empty, its guard stays in the scheme.
+
+The pass uses sufficient structural proofs and leaves other comparisons in
+place. It never interprets an error from speculative inference as a dead-code
+proof. At the end of an inferred function body, a proven empty parameter
+domain produces a warning at the parameter and body. Warning checks belong to
+that definition. Instantiating its scheme can constrain a caller without
+issuing a new warning about the original body.
+
+## Costs and limits
+
+Propagation scans the opposite bounds of the variable it just updated. A
+variable with `l` distinct lowers and `u` live uppers can still require
+`l × u` pairings. For a selected tail with `k` registered parents, the
+reverse index finds one bucket and visits `k` handles, plus amortized
+compaction. Hash-table lookup also pays for hashing and comparing the
+structured keys. The index stores one handle per registered guarded
+occurrence. Scope storage, the per-propagation caches, the recursion stack,
+and the types and suffixes themselves all contribute to space use.
+
+These bounds describe the local operations. Distributive normal form can
+produce a cross product, composing nested suffixes can expand them, and
+closure can generate more obligations. Sharing the continuation in `probe`
+avoids duplicating that arm per incoming path. It gives no polynomial bound
+on the size of an arbitrary inferred scheme or on the whole solver.

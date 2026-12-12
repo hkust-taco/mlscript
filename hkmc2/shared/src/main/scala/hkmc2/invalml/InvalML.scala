@@ -708,7 +708,7 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
         goStats(stats)
         val (ty, eff) = typeCheck(res)
         (ty, effBuff.foldLeft(eff)((res, e) => res | e))
-      case UnitVal() => (InvalCtx.unitTy, Bot)
+      case UnitVal() | OmittedResult() => (InvalCtx.unitTy, Bot)
       case Lit(lit) => (InvalCtx.litTy(lit), Bot)
       case Lam(PlainParamList(params), body) =>
         val nestCtx = ctx.nest

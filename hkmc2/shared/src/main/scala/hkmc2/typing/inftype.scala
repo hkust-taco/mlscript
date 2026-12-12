@@ -1,0 +1,361 @@
+package hkmc2
+package typing
+package logicsub
+
+import hkmc2.utils.*, shorthands.*
+import syntax.*
+import semantics.*, semantics.Term.*
+import utils.*
+import scala.collection.mutable.{Set => MutSet}
+import utils.Scope, Scope.scope
+import Elaborator.State
+
+
+sealed abstract class InfType:
+  def lvl: Int
+  def show(using Scope, InfCtx, Raise): Str
+  def showDbg: Str
+
+/** A synthesized value (or latent effect) available when its domain is
+  * inhabited. It occurs only in positive, synthesized positions. A consumer
+  * checking an upper bound can observe it directly as a guarded comparison.
+  * A consumer requiring an ordinary type can name it by its least upper
+  * approximation, exactly as for an application through an unknown function. */
+private[logicsub] final case class WhenInhabited[+A <: InfType](domain: CallDomain, value: A) extends InfType:
+  def lvl: Int = domain.types.foldLeft(value.lvl)((l, t) => l.max(t.lvl))
+  private def render(showType: Type => Str, post: Str): Str =
+    val ds = domain.types.map(showType).toList
+    val inputs = if ds.lengthIs == 1 then ds.head else ds.mkString("(", ", ", ")")
+    s"whenInhabited($inputs, $post)"
+  def show(using Scope, InfCtx, Raise): Str =
+    val (body, clauses) = PrettyPrinter.guardedText(this)
+    s"$body where ${clauses.mkString(" ∧ ")}"
+  def showDbg: Str = render(_.showDbg, value.showDbg)
+
+  def assuming(live: CallDomain): WhenInhabited[A] =
+    if domain.isEmpty || live.isEmpty then this else copy(domain = domain.assuming(live))
+
+private[logicsub] object WhenInhabited:
+  def always[A <: InfType](value: A): WhenInhabited[A] = WhenInhabited(CallDomain.always, value)
+
+  def result[A >: Bot.type <: InfType](domain: CallDomain, value: A): WhenInhabited[A] =
+    if domain.isEmpty || value == Bot then always(value)
+    else if domain.contains(Bot) then always(Bot)
+    else value match
+      // Whenever the result itself has a value, its required components do
+      // too. This includes whenInhabited(X, X) and products containing X.
+      case t: Type => WhenInhabited(domain, value).assuming(CallDomain.of(Iterator.single(t)))
+      case _ => WhenInhabited(domain, value)
+
+
+  /** Discharge statically known guards after renaming or simplifying a
+    * higher-rank result kept outside the monomorphic constraint graph. */
+  def mapped(w: WhenInhabited[InfType], domain: Type => Type, value: InfType): InfType =
+    val res = result(CallDomain.of(w.domain.types.map(domain)), value)
+    if res.domain.isEmpty then res.value else res
+
+sealed trait TypeArg:
+  def lvl: Int
+  def show(using Scope, InfCtx, Raise): Str
+  def showDbg: Str
+  def & (that: TypeArg): TypeArg = (this, that) match
+    case (Wildcard(in1, out1), Wildcard(in2, out2)) => Wildcard(in1 | in2, out1 & out2)
+    case (ty: Type, Wildcard(in2, out2)) => Wildcard(ty | in2, ty & out2)
+    case (Wildcard(in1, out1), ty: Type) => Wildcard(in1 | ty, out1 & ty)
+    case (ty1: Type, ty2: Type) => ty1 & ty2
+  def | (that: TypeArg): TypeArg = (this, that) match
+    case (Wildcard(in1, out1), Wildcard(in2, out2)) => Wildcard(in1 & in2, out1 | out2)
+    case (ty: Type, Wildcard(in2, out2)) => Wildcard(ty & in2, ty | out2)
+    case (Wildcard(in1, out1), ty: Type) => Wildcard(in1 & ty, out1 | ty)
+    case (ty1: Type, ty2: Type) => ty1 | ty2
+  def posPart: Type = this match
+    case Wildcard(_, out) => out
+    case ty: Type => ty
+  def negPart: Type = this match
+    case Wildcard(in, _) => in
+    case ty: Type => ty
+
+case class Wildcard(in: Type, out: Type) extends TypeArg:
+  lazy val lvl = in.lvl.max(out.lvl)
+  def show(using Scope, InfCtx, Raise): Str = in match
+    case `out` => in.show
+    case Bot =>
+      out match
+        case Top => "?"
+        case _ => s"out ${out.show}"
+    case _ =>
+      out match
+        case Top => s"in ${in.show}"
+        case _ => s"in ${in.show} out ${out.show}"
+  def showDbg: Str = s"in ${in.showDbg} out ${out.showDbg}"
+
+object Wildcard:
+  def in(ty: Type) = Wildcard(ty, Top)
+  def out(ty: Type) = Wildcard(Bot, ty)
+  def empty = Wildcard(Bot, Top)
+
+/** A function's quantified type before simplification and the scheme used by its callers.
+  * Each surviving quantified variable has a fresh counterpart in the stored scheme. */
+private[hkmc2] final case class InferredSignature(raw: PolyType, scheme: PolyType, freshened: Map[InfVar, InfVar])
+
+case class PolyType(tvs: Ls[InfVar], outer: Opt[InfVar], xbds: Ls[SubOr], body: InfType) extends InfType:
+  lazy val lvl = (body :: tvs).map(_.lvl).max
+  def show(using Scope, InfCtx, Raise) = quantify((body.show, Nil))
+  private[logicsub] def quantify(renderBody: Scope ?=> (Str, Ls[Str]))(using Scope, InfCtx, Raise): Str =
+    given Scope = scope.nest
+    val lst = (outer match {
+      case S(outer) =>
+        val op = outer.show
+        (if op === "outer" then op else s"outer $op") :: Nil
+      case N => Nil
+    }) ++ tvs.map(_.show)
+    val (rendered, extra) = renderBody
+    s"[${(lst ::: extra).mkString(", ")}] -> $rendered"
+  def showDbg = s"[${(outer.toList ++ tvs).map(_.showDbg).mkString(", ")}] -> ${body.showDbg}"
+
+case class PolyFunType(args: Ls[InfType], ret: InfType, eff: Type) extends InfType:
+  lazy val lvl = (ret :: eff :: args).iterator.map(_.lvl).max
+  def show(using Scope, InfCtx, Raise) =
+    showArrow(args.iterator.map(_.show), ret.show, eff)
+  def showDbg = s"(${args.map(_.showDbg).mkString(", ")}) ->{${eff.showDbg}} ${ret.showDbg}"
+
+private[logicsub] def showArrow(args: Iterator[Str], ret: => Str, eff: Type)(using Scope, InfCtx, Raise): Str =
+  val params = args.mkString("(", ", ", ")")
+  val effect = if eff.toBasic === Bot then "" else s"{${eff.show}}"
+  s"$params ->$effect $ret"
+
+private enum TypePrecedence:
+  case Arrow, Union, Inter, Neg, Atom
+
+sealed abstract class Type extends InfType with TypeArg:
+  lazy val lvl = toBasic match
+    case ClassLikeType(name, targs, refinement, _,_) =>
+      val args = targs.iterator
+      val refine = refinement.iterator.map(_._2)
+      (args ++ refine).map(_.lvl).maxOption.getOrElse(0)
+    case InfVar(lvl, _, _) => lvl
+    case Top | Bot => 0
+    case Union(lhs, rhs) => lhs.lvl.max(rhs.lvl)
+    case Inter(lhs, rhs) => lhs.lvl.max(rhs.lvl)
+    case Neg(ty) => ty.lvl
+  def show(using Scope, InfCtx, Raise): Str =
+    val out = new StringBuilder
+    def append(t: Type, enclosing: TypePrecedence): Unit =
+      def group(prec: TypePrecedence)(write: => Unit): Unit =
+        val parens = prec.ordinal < enclosing.ordinal
+        if parens then out += '('
+        write
+        if parens then out += ')'
+      def infix(l: Type, op: Str, r: Type, prec: TypePrecedence): Unit = group(prec):
+        append(l, prec)
+        out ++= op
+        append(r, prec)
+      t.toBasic match
+        case Union(l, r) => infix(l, " | ", r, TypePrecedence.Union)
+        case Inter(l, r) => infix(l, " & ", r, TypePrecedence.Inter)
+        case Neg(n) =>
+          out += '¬'
+          append(n, TypePrecedence.Neg)
+        // Arrow notation expresses the input's lower bound and the result's and
+        // effect's upper bounds. Other intervals need explicit Function arguments.
+        case ClassLikeType(sym = f, refinement = Nil,
+            args = Wildcard(ClassLikeType(sym = a, args = Nil, refinement = fields), Top) ::
+              Wildcard(Bot, ret) :: Wildcard(Bot, eff) :: Nil)
+            if f === summon[InfCtx].prim.fnSym && a === summon[InfCtx].prim.arrSym &&
+              fields.iterator.zipWithIndex.forall((field, i) => field._1.name === i.toString) =>
+          group(TypePrecedence.Arrow):
+            out ++= showArrow(fields.iterator.map(_._2.show), ret.show, eff)
+        case ClassLikeType(sym = name, args = args, refinement = fields) =>
+          // A refinement prints as an intersection, including under negation.
+          group(if fields.isEmpty then TypePrecedence.Atom else TypePrecedence.Inter):
+            out ++= name.nme
+            val unknown = Wildcard.empty
+            val visibleCount = args.lastIndexWhere(_ != unknown) + 1
+            if visibleCount > 0 then args.iterator.take(visibleCount).map(_.show).addString(out, "[", ", ", "]")
+            if fields.nonEmpty then
+              out ++= fields.iterator.map((l, ty) => s"${l.name}: ${ty.show}").mkString(" & {", ", ", "}")
+        case v: InfVar =>
+          if !v.isSkolem then out += '\''
+          out ++= scope.lookup(v.sym).getOrElse(scope.allocateName(v.sym, v.sym.hint))
+        case Top => out += '⊤'
+        case Bot => out += '⊥'
+    append(this, TypePrecedence.Arrow)
+    out.result()
+  def showDbg: Str = toBasic match
+    case ClassLikeType(name, targs, refinement, _,_) =>
+      val cls = if targs.isEmpty then s"${name.nme}" else s"${name.nme}[${targs.map(_.showDbg).mkString(", ")}]"
+      val r = refinement.map { case (l,t) => s"${l.name}: ${t.showDbg}" }.mkString(", ")
+      cls ++ (if refinement.isEmpty then "" else s" & {$r}")
+    case v @ InfVar(lvl, sym, isSkolem) =>
+      val name = if sym.hint.isEmpty then s"${sym.nme}" else s"${sym.nme}(${sym.hint})"
+      if isSkolem then s"${name}${sym.uid}_${lvl}" else s"'${name}${sym.uid}_${lvl}"
+    case Union(lhs, rhs) => s"${lhs.parenDbg} | ${rhs.parenDbg}"
+    case Inter(lhs, rhs) => s"${lhs.parenDbg} & ${rhs.parenDbg}"
+    case Neg(ty) => s"¬${ty.parenDbg}"
+    case Top => "⊤"
+    case Bot => "⊥"
+
+  protected[logicsub] def parenDbg: Str = toBasic match
+    case _: InfVar | _: ClassLikeType | _: Neg | Top | Bot => showDbg
+    case _ => s"($showDbg)"
+
+  lazy val toBasic: BasicType
+  /** Whether Boolean normalization can expose a variable outside a class or field. */
+  lazy val hasSpineVariable: Bool = toBasic match
+    case _: InfVar => true
+    case Union(a, b) => a.hasSpineVariable || b.hasSpineVariable
+    case Inter(a, b) => a.hasSpineVariable || b.hasSpineVariable
+    case Neg(t) => t.hasSpineVariable
+    case _ => false
+  lazy val discriminator = Discriminator(true)(this).simp
+  lazy val partialpattern: Bool = simp match
+    case v: InfVar => v.isSkolem
+    case Top | Bot => true
+    case ClassLikeType(s, args, refine,congr,_) =>
+      val p = args.iterator.zip(congr).forall:
+        case (t, true) => t.negPart === Bot && t.posPart.partialpattern
+        case (t, false) => t === Wildcard.empty
+      p && refine.values.forall(_.partialpattern)
+    case Union(x,y) => x.partialpattern && y.partialpattern
+    case Inter(x,y) => x.partialpattern && y.partialpattern
+    case Neg(x) => x.partialpattern
+
+  lazy val simp: BasicType = (toBasic match
+    case Union(x,y) => x.simp | y.simp
+    case Inter(x,y) => x.simp & y.simp
+    case Neg(Union(x,y)) => Neg(x).simp & Neg(y).simp
+    case Neg(Inter(x,y)) => Neg(x).simp | Neg(y).simp
+    case Neg(Neg(x)) => x.simp
+    case Neg(x) => ~x
+    case x => x).toBasic
+
+  def disjuncts: Ite[Type] = simp match
+    case Union(x,y) => x.disjuncts ++ y.disjuncts
+    case x => Ite(x)
+  def conjuncts: Ite[Type] = simp match
+    case Inter(x,y) => x.conjuncts ++ y.conjuncts
+    case x => Ite(x)
+
+  var _dnf: Disj = null
+  def toDnf(using TL) = 
+    if _dnf eq null then _dnf = NormalForm.dnf(this)
+    _dnf
+
+  def |(that: Type): Type = this match
+    case Top => Top
+    case Bot => that
+    case _ => that match
+      case Top => Top
+      case Bot => this
+      case Union(l, r) => this | l | r
+      case _ => if this === that then this else Union(this, that)
+  def &(that: Type): Type = this match
+    case Top => that
+    case Bot => Bot
+    case _ => that match
+      case Top => this
+      case Bot => Bot
+      case Inter(l, h) => this & l & h
+      case _ => if this === that then this else Inter(this, that)
+  def unary_~ : Type = toBasic match
+    case Top => Bot
+    case Bot => Top
+    case Inter(x,y) => ~x | ~y
+    case Union(x,y) => ~x & ~y
+    case Neg(x) => x
+    case _ => Neg(this)
+
+abstract class TypeExt extends Type
+
+sealed abstract class BasicType extends Type:
+  lazy val toBasic = this
+final case class InfVar(vlvl: Int, sym: InfVarSymbol, isSkolem: Bool) extends BasicType
+object Bot extends BasicType
+object Top extends BasicType
+case class Union(lhs: Type, rhs: Type) extends BasicType
+case class Inter(lhs: Type, rhs: Type) extends BasicType
+object Inter:
+  def apply(lhs: Type, rhs: Type): Type = (lhs, rhs) match
+    case (a: ClassLikeType, Neg(b: ClassLikeType)) if a.sym.isDisjointFrom(b.sym) => a
+    case (Neg(a: ClassLikeType), b: ClassLikeType) if a.sym.isDisjointFrom(b.sym) => b
+    case _ => new Inter(lhs, rhs)
+case class Neg(t: Type) extends BasicType
+case class ClassLikeType(
+  sym: ClsTag, args: Ls[TypeArg],
+  refinement: Ls[(Tree.Ident, Type)],
+  congr: Ls[Bool], ov: Opt[Int]
+) extends BasicType:
+  lazy val fieldsByLabel = refinement.toMap
+  /** The same inputs as seen by the ancestor declaration. Empty slots describe
+    * unrestricted arguments, including erasure-only class patterns. */
+  def atAncestor(tag: ClsTag): Opt[ClassLikeType] =
+    if sym === tag then S(this)
+    else if !sym.isStrictSubtagOf(tag) then N
+    else
+      var result = this
+      while result.sym != tag do
+        val next = result.sym.parent.get
+        val inherited = (result.sym, next) match
+          case (child: NominalTag, base: NominalTag) => child.argumentsAtParent(result.args, base)
+          case _ => Nil
+        result = ClassLikeType(next, inherited, refinement, inherited.map(_ => false), N)
+      S(result)
+  /** Checks nominal inclusion, the two endpoints of each argument, and the
+    * fields required by the target. The caller supplies the component test. */
+  private[logicsub] def belowClass(that: ClassLikeType)(below: (Type, Type) => Bool): Bool =
+    (if that.args.isEmpty then sym.isSubtagOf(that.sym)
+     else atAncestor(that.sym).exists: view =>
+       val slots = view.args.padTo(that.args.length, Wildcard.empty)
+       slots.length === that.args.length && slots.lazyZip(that.args).forall((x, y) =>
+         below(x.posPart, y.posPart) && below(y.negPart, x.negPart))) &&
+      that.refinement.forall((l, r) => fieldsByLabel.get(l).exists(below(_, r)))
+
+  /** Components that must all have inhabitants for this refined tag to have one.
+    * An ordinary type parameter, including a covariant phantom parameter, need
+    * not describe a value stored in the object. Only congruent slots count. */
+  def strictComponents: Iterator[Type] =
+    require(args.length === congr.length)
+    refinement.iterator.map(_._2) ++ args.iterator.zip(congr.iterator).collect:
+      case (arg, true) => arg.posPart
+
+  /** Intersects two views at the same declaration. Missing trailing slots are
+    * unrestricted. Each input accepted by either view must remain writable,
+    * and each output must satisfy both views' read bounds. */
+  private[logicsub] def intersectView(that: ClassLikeType): ClassLikeType =
+    require(sym === that.sym)
+    val count = args.length.max(that.args.length)
+    val left = args.padTo(count, Wildcard.empty)
+    val right = that.args.padTo(count, Wildcard.empty)
+    val slots = left.lazyZip(right).map: (a, b) =>
+      if a === b then a else Wildcard(a.negPart | b.negPart, a.posPart & b.posPart)
+    val fields = mergeMap(refinement, that.refinement)(_ & _)
+    val labels = (refinement.iterator ++ that.refinement.iterator).map(_._1).distinct
+    val flags = congr.padTo(count, false).lazyZip(that.congr.padTo(count, false)).map(_ || _)
+    ClassLikeType(sym, slots, labels.map(l => l -> fields(l)).toList, flags, ov.orElse(that.ov))
+
+  def merge(cs: Ls[ClassLikeType]): Opt[Ls[ClassLikeType]] =
+    if cs.exists(_.sym.isDisjointFrom(sym)) then N
+    else if cs.contains(this) then S(cs)
+    else if cs.exists(c => c.sym === sym && c.ov.isDefined) then S(this :: cs)
+    else if cs.exists(_.sym === sym) then
+      S(cs.map(c => if c.sym === sym then intersectView(c) else c))
+    else
+      // A bare ancestor adds no restriction to its descendant. Argument slots
+      // of different declarations have distinct meanings (e.g. Parent[Y,X]).
+      // Keep constrained ancestor views as separate intersection factors.
+      def bare(c: ClassLikeType) = c.args.forall(_ === Wildcard.empty) && c.refinement.isEmpty
+      if bare(this) && cs.exists(_.sym.isStrictSubtagOf(sym)) then S(cs)
+      else S(this :: cs.filterNot(c => bare(c) && sym.isStrictSubtagOf(c.sym)))
+
+object Discriminator extends TypeMap:
+  override def apply(pol: Bool)(t: Type) = t.simp match
+    case _: InfVar => Top
+    case c @ ClassLikeType(sym = _: LiteralTag) => c
+    case c @ ClassLikeType(s, args, refine,congr,ov) =>
+      // TODO use the declared variance of nominal type parameters
+      val a = args.iterator.zip(congr).map:
+        case (t, true) => Wildcard.out(apply(pol)(t.posPart)) // TODO
+        case _ => Wildcard.empty
+      ClassLikeType(s, a.toList, refine.mapValues(apply(pol)), congr,ov)
+    case t @ Neg(ClassLikeType(_, _, refine, _,_)) => if refine.isEmpty then t else Top
+    case t => super.apply(pol)(t)

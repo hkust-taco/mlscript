@@ -1,0 +1,349 @@
+package hkmc2
+package typing
+package logicsub
+
+import scala.collection.mutable
+import syntax.*
+import semantics.*
+import hkmc2.utils.*, shorthands.*
+import utils.*
+import utils.Scope
+
+/** Records visits and unconditional fallback selections for one root constraint
+  * and its recursive propagation. A visit includes the continuation because
+  * the same failed comparison can require different obligations there.
+  * A selected fallback is keyed by its owning scope so later conjuncts in
+  * this propagation can skip installing redundant parents in that scope.
+  * A fresh `CCtx.init` starts both sets empty. */
+final class Cache:
+  val visited = mutable.HashSet.empty[(KCtx, (Type, Type))]
+  private[logicsub] val facts = new StructuralFacts
+  private val forced = mutable.HashSet.empty[(ConstraintScope, Ls[SubOr])]
+
+  def discharged(scope: ConstraintScope, suffix: Ls[SubOr]): Bool = forced.contains(scope -> suffix)
+
+  def discharge(scope: ConstraintScope, suffix: Ls[SubOr]): Unit =
+    if forced.add(scope -> suffix) then scope.discharge(suffix)
+
+type ExtrudeCache = mutable.HashMap[(InfVarSymbol, Bool), InfVar]
+
+case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])(using Scope):
+  def err(using ctx: KCtx)(using TL, Raise) = 
+    given CCtx = this
+    ctx.err(parents, origin, exp)
+  def cached(sub: (Type, Type))(using ctx: KCtx): Bool = cache.visited.contains(ctx -> sub)
+  def nest(sub: (Type, Type))(using ctx: KCtx): CCtx =
+    cache.visited += ctx -> sub
+    copy(parents = parents match
+      case `sub` :: _ => parents
+      case _ =>  sub :: parents
+    )
+object CCtx:
+  inline def init(origin: Term, exp: Opt[InfType])(using Scope) =
+    CCtx(new Cache, Nil, origin, exp)
+
+object ConstraintSolver:
+  private def log(msg: => Any, noIndent: Bool = false)(using tl: TL) = tl.log(msg, noIndent)
+
+  /** A product is empty if any required component is empty. Descend through
+    * nested products before building the disjunction, since an unselected
+    * alternative can survive in the inferred scheme. Shared subproducts
+    * contribute their leaves once. Unions stay intact: both sides of a
+    * union must be empty for the union to be empty. */
+  private[logicsub] def emptyAlternatives(components: Iterator[Type]): Ls[SubOr] =
+    val leaves = List.newBuilder[SubOr]
+    CallDomain.foreachFactor(components)(t => leaves += SubOr(t, Bot))
+    leaves.result()
+
+  private def requireAlternative(choices: Ls[SubOr])(using ctx: KCtx, cctx: CCtx, tl: TL, raise: Raise): Unit =
+    choices.reduceRightOption(_.or(_)) match
+      case Some(c) => ctx.constrain(c)
+      case None => cctx.err
+
+  private def isArrow(t: ClassLikeType)(using ctx: KCtx): Bool =
+    t.sym === ctx.prim.fnSym && t.refinement.isEmpty && (t.args match
+      case Wildcard(_, Top) :: Wildcard(Bot, _) :: Wildcard(Bot, _) :: Nil => true
+      case _ => false)
+
+  private def bareFunction(t: ClassLikeType)(using ctx: KCtx): Bool =
+    t.sym === ctx.prim.fnSym && t.refinement.isEmpty && t.args.forall(_ === Wildcard.empty)
+
+  /** Decomposes a union of record alternatives against a known product row.
+    * Each alternative may have one outstanding field comparison after fields
+    * already guaranteed by the row have been removed. More than one such field
+    * in the same alternative must stay correlated in the general union rule. */
+  private def recordAlternatives(x: ClassLikeType, alternatives: Ls[Type])
+      (using ctx: KCtx, cctx: CCtx): Opt[Ls[SubOr]] =
+    if x.args.nonEmpty then return None
+    val matches = mutable.LinkedHashMap.empty[Tree.Ident, Type]
+    val rows = alternatives.iterator
+    while rows.hasNext do rows.next().toBasic match
+      case y: ClassLikeType if x.sym.isDisjointFrom(y.sym) => ()
+      case y: ClassLikeType if y.args.isEmpty && x.sym.isSubtagOf(y.sym) =>
+        if y.refinement.forall(f => x.fieldsByLabel.contains(f._1)) then
+          val fields = y.refinement.iterator.filterNot((l, t) => cctx.cache.facts.below(x.fieldsByLabel(l), t))
+          if !fields.hasNext then return Some(SubOr(Bot, Top) :: Nil)
+          val (label, field) = fields.next()
+          if fields.hasNext then return None
+          matches.get(label) match
+            // The normal form has one exposed variable slot per side. Let
+            // the discriminator rule handle joins outside Lean's safe fold.
+            case Some(prev) if prev.hasSpineVariable && !field.partialpattern ||
+                field.hasSpineVariable && !prev.partialpattern => return None
+            case prev => matches.update(label, prev.fold(field)(_ | field))
+      case _ => return None
+    val choices = matches.iterator.map((l, t) => SubOr(x.fieldsByLabel(l), t)).toList
+    // A general comparison can produce a lower bound on a variable. The graph
+    // can store this as the final obligation. Earlier alternatives must be
+    // checkable under a suffix, including after later instantiation.
+    val (guards, general) = choices.partition(m => m.y.partialpattern || m.x.lvl === 0 && m.y.lvl === 0)
+    if general.lengthCompare(1) > 0 then None else
+      val unmatched = x.refinement.iterator.collect { case (l, t) if !matches.contains(l) => t }
+      Some(emptyAlternatives(unmatched) ::: guards ::: general)
+
+  private def arrowPost(arrow: ClassLikeType, target: ClassLikeType): Ls[SubOr] =
+    arrow.args.tail.lazyZip(target.args.tail).map((a, b) => SubOr(a.posPart, b.posPart))
+
+  // D-Fun. Coverage and domain comparisons apply even if the result is never
+  // observed. A result or effect comparison applies only on that arrow's domain.
+  private def constrainArrows(arrows: Ls[ClassLikeType], target: ClassLikeType)
+      (using ctx: KCtx, cctx: CCtx, tl: TL, raise: Raise): Unit =
+    val in = target.args.head.negPart
+    val live = arrows.filterNot(a => cctx.cache.facts.below(a.args.head.negPart, Bot))
+    val cases = live.map: arrow =>
+      val domain = arrow.args.head.negPart
+      (if arrows.tail.isEmpty then Top else domain.discriminator, domain, arrow)
+    if cases.isEmpty || arrows.tail.nonEmpty then
+      ctx.constrain(SubOr(in, cases.iterator.map(_._1).foldLeft[Type](Bot)(_ | _)))
+    cases.foreach: (pattern, domain, arrow) =>
+      ctx.constrain(SubOr(in & pattern, domain))
+      ctx.constrain(SubOr(in, ~pattern, Some(arrowPost(arrow, target))))
+
+  /** Decomposes compatible record tags into obligations on their fields and
+    * type arguments. An empty required source component satisfies the entire
+    * comparison. The source retains its own refinements, and `srcArgs` gives
+    * its arguments viewed at the target tag. */
+  private def recordObligations(src: ClassLikeType, srcArgs: Ls[TypeArg], dst: ClassLikeType, facts: StructuralFacts)
+      (using ctx: KCtx): Ls[SubOr] =
+    // A missing argument is unrestricted. Only target slots require a check.
+    val args = srcArgs.padTo(dst.args.length, Wildcard.empty)
+    val slots = args.lazyZip(dst.args).flatMap(ctx.subArg)
+    val fields = dst.refinement.iterator.map((l, y) => SubOr(src.fieldsByLabel(l), y))
+    val post = (slots.iterator ++ fields).filterNot(c => facts.below(c.x, c.y)).toList
+    if post.isEmpty then return Nil
+    // For a single comparison the compared field's own emptiness already
+    // implies the comparison. This is the common record-projection case.
+    val empty = emptyAlternatives(src.strictComponents)
+    if empty.isEmpty then return post
+    val guards = post match
+      case k :: Nil =>
+        val own = CallDomain.of(Iterator.single(k.x))
+        empty.filterNot(c => own.contains(c.x))
+      case _ => empty
+    guards match
+      case Nil => post
+      case first :: Nil =>
+        val (own, rest) = post.partition(_.x === first.x)
+        if rest.isEmpty then own else first.copy(cs = Some(rest)) :: own
+      // Attach the entire conjunction once. Copying the sibling tests onto
+      // individual field comparisons would use quadratic space for a wide row.
+      case _ => guards.foldRight(post)((test, rest) => test.copy(cs = Some(rest)) :: Nil)
+
+  /** Exposes component bounds whose conjunction is equivalent to a guarded
+    * comparison. Opaque or overlapping overloads remain a single comparison.
+    * Unary argument products have identical labels, so their field types can
+    * serve directly as the domains in the arrow rule. */
+  private[logicsub] def guardedComponents(c: SubOr, facts: StructuralFacts)(using ctx: InfCtx): Ls[SubOr] =
+    def unary(fn: ClassLikeType): Opt[Type] = fn.args.head.negPart.toBasic match
+      case ClassLikeType(sym = a, args = Nil, refinement = (label, in) :: Nil)
+          if a === ctx.prim.arrSym && label.name === "0" => Some(in)
+      case _ => None
+    if c.cs.isDefined then return c :: Nil
+    if facts.below(c.x, c.y) then return Nil
+    (c.x.toBasic, c.y.toBasic) match
+      case (src: ClassLikeType, dst: ClassLikeType) if isArrow(src) && isArrow(dst) =>
+        val in = dst.args.head.negPart
+        SubOr(in, src.args.head.negPart) :: SubOr(in, Bot, Some(arrowPost(src, dst))) :: Nil
+      case (src: ClassLikeType, dst: ClassLikeType) if src.sym === dst.sym && src.sym != ctx.prim.fnSym &&
+          dst.refinement.forall(f => src.fieldsByLabel.contains(f._1)) =>
+        recordObligations(src, src.args, dst, facts)
+      case (_, dst: ClassLikeType) if isArrow(dst) && unary(dst).isDefined =>
+        val in = unary(dst).get
+        val seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
+        val branches = List.newBuilder[(Type, ClassLikeType)]
+        def collect(t: Type): Bool = !seen.add(t) || (t.toBasic match
+          case Inter(l, r) => collect(l) && collect(r)
+          case a: ClassLikeType if isArrow(a) => unary(a).exists: domain =>
+            branches += domain -> a
+            true
+          case _ => false)
+        if !collect(c.x) then return c :: Nil
+        val cases = branches.result()
+        // For disjoint domains the covering branch is unique. For
+        // overlapping domains only the meet of their results is required.
+        // Bound the pairwise disjointness check on unusually wide overloads.
+        if cases.lengthCompare(16) > 0 || !cases.tails.forall {
+            case (d, _) :: rest => rest.forall(r => facts.apart(d, r._1))
+            case Nil => true
+          } then return c :: Nil
+        val coverage = SubOr(in, cases.iterator.map(_._1).reduceLeft[Type](Union.apply))
+        coverage :: cases.map((d, a) => SubOr(in, Neg(d), Some(arrowPost(a, dst))))
+      case _ => c :: Nil
+
+  private def constrainConj(conj: Conj)(using ctx: KCtx, cctx:CCtx)(using TL, Raise): Unit =
+  tl.trace(s"Constraining ${conj.showDbg}"):
+    conj match
+      // Split the finite Bool tag when a literal exclusion distinguishes its
+      // inhabitants. Plain bounds on variables can keep the compact Bool tag.
+      case Conj(i = NF.Inter(b :: Nil), u = excluded) if ctx.prim.isBool(b) &&
+          excluded.v.exists(_.sym.isStrictSubtagOf(b.sym)) =>
+        ctx.prim.boolCases.foreach: lit =>
+          if !excluded.v.exists(cctx.cache.facts.below(lit, _)) then
+            val i = NF.Inter(lit :: Nil)
+            constrainConj(conj.copy(i = i, u = excluded.restrictTo(i, conj.i)))
+      case Conj(i = NF.Inter(f :: _), u = excluded) if f.sym === ctx.prim.fnSym &&
+          excluded.v.exists(y => bareFunction(y) || isArrow(y) && cctx.cache.facts.below(y.args.head.negPart, Bot)) => ()
+      // An empty positive row discharges the entire comparison, including a
+      // variable on either side. No bound on that variable is needed.
+      case Conj(i = NF.Inter(x :: Nil), u = excluded) if cctx.cache.facts.below(x, Bot) ||
+          excluded.v.exists(y => y.args.isEmpty && cctx.cache.facts.below(x, y)) => ()
+      case Conj(v1 = S(v), v2 = S(w)) if w.lvl > v.lvl =>
+        val rest = conj.copy(v2 = N).withinLevel(w.lvl)
+        val nc = rest.toDnf // always cache the normal form to avoid unexpected cache misses
+        log(s"New bound: ${v.showDbg} >: ${nc.showDbg}")
+        cctx.nest(nc -> w.toDnf) givenIn:
+          ctx.addlb(nc, w)
+      case Conj(v1 = S(v)) =>
+        val rest = conj.copy(v1 = N).withinLevel(v.lvl)
+        val nc = (~rest).toDnf // always cache the normal form to avoid unexpected cache misses
+        log(s"New bound: ${v.showDbg} <: ${nc.showDbg}")
+        cctx.nest(v.toDnf -> nc) givenIn:
+          ctx.addub(v, nc)
+      case Conj(v2 = S(v)) =>
+        val rest = conj.copy(v2 = N).withinLevel(v.lvl)
+        val c = rest.toDnf // always cache the normal form to avoid unexpected cache misses
+        log(s"New bound: ${v.showDbg} :> ${c.showDbg}")
+        cctx.nest(c -> v.toDnf) givenIn:
+          ctx.addlb(c, v)
+      case Conj(NF.Inter(xs @ (first :: rest)), excluded, N, N, _, _) if rest.exists(_.sym != first.sym) =>
+        // Each nominal factor holds on the same value. Combine their views at
+        // the requested declaration before comparing slots. A constraint on
+        // Parent[Y,X] cannot be transferred to the child's slots by position.
+        def requireEmpty() = requireAlternative(emptyAlternatives(xs.iterator.flatMap(_.strictComponents)))
+        if !excluded.v.exists(y => xs.exists(cctx.cache.facts.below(_, y))) then excluded.v match
+          case y :: Nil =>
+            val views = xs.flatMap(_.atAncestor(y.sym))
+            if views.exists(_.ov.isDefined) then
+              // Each overload promises its result only within its own input
+              // domain. Intersecting their result slots would lose that guard.
+              if isArrow(y) && views.forall(v => isArrow(v) || bareFunction(v)) then
+                constrainArrows(views.filterNot(bareFunction), y)
+              else requireEmpty()
+            else views.reduceOption(_.intersectView(_)) match
+              case Some(v) if y.refinement.forall((l, _) => v.fieldsByLabel.contains(l)) =>
+                recordObligations(v, v.args, y, cctx.cache.facts).foreach(ctx.constrain)
+              case _ => requireEmpty()
+          case _ => requireEmpty()
+      case Conj(NF.Inter(x :: Nil), NF.Union(Nil), N,N,_,_) =>
+        requireAlternative(emptyAlternatives(x.strictComponents))
+      case Conj(NF.Inter(xs @ (_ :: _)), NF.Union(y :: Nil), N,N,_,_)
+          if isArrow(y) && xs.forall(x => isArrow(x) || bareFunction(x)) =>
+        constrainArrows(xs.filterNot(bareFunction), y)
+      case Conj(NF.Inter(x :: Nil), NF.Union(y :: Nil), N,N,_,_) =>
+        x.atAncestor(y.sym) match
+          case Some(src) if y.refinement.forall((l, _) => x.fieldsByLabel.contains(l)) =>
+            recordObligations(x, src.args, y, cctx.cache.facts).foreach(ctx.constrain)
+          case _ => requireAlternative(emptyAlternatives(x.strictComponents))
+      case Conj(NF.Inter(xs @ (x :: _)), NF.Union(y :: Nil), N,N,_,_) =>
+        if x.sym === y.sym && x.ov.exists(k => y.args.isDefinedAt(k) && xs.forall(_.args.isDefinedAt(k))) then
+          val k = x.ov.get
+          val u = xs.map(_.args(k).negPart.discriminator)
+          val w = u.reduce[Type](_|_)
+          val in = y.args(k)
+          ctx.constrain(SubOr(in.negPart, w))
+          u.lazyZip(xs).foreach: (p, c) =>
+            val d = SubOr(in.negPart, ~p)
+            val r = y.copy(args = y.args.updated(k, Wildcard(p & in.negPart, in.posPart)))
+            val s = SubOr(c, r)
+            ctx.constrain(d.or(s))
+        else cctx.err
+      case Conj(k @ NF.Inter(x :: xs), NF.Union(ys @ (_ :: _)), N,N,ws,zs) =>
+        val choices = if xs.isEmpty && x.refinement.nonEmpty && ys.exists(_.refinement.nonEmpty)
+          then recordAlternatives(x, ys) else None
+        choices match
+          case Some(cs) => requireAlternative(cs)
+          case None =>
+            def h(y: ClassLikeType) =
+              val wildcards = y.args.map(_ => Wildcard.empty)
+              require(y.args.length === y.congr.length)
+              val args = y.args.iterator.zip(y.congr).zipWithIndex.collect:
+                case ((arg, true), i) =>
+                  y.copy(args = wildcards.updated(i, Wildcard.out(~arg.posPart)), refinement = Nil)
+              val fields = y.refinement.iterator.map: (label, ty) =>
+                y.copy(args = wildcards, refinement = (label, ~ty) :: Nil)
+              (args ++ fields).toList
+            // A value with this tag cannot inhabit unrelated union alternatives.
+            // Keeping them can send the identical conjunction back into this rule.
+            val (ps,t) = ys.filter(y => x.sym.isSubtagOf(y.sym)).partition(_.partialpattern)
+            val xrs = x.refinement.keys.toSet
+            val qs = ps.filter: p =>
+              p.refinement.keys.forall(xrs.contains)
+            val ks = qs.foldLeft(Ls(k)): (ks, y) =>
+              val excluded = h(y)
+              ks.flatMap(k => excluded.flatMap(c => k.merge(NF.Inter(c :: Nil))))
+            if t.length === ys.length then cctx.err
+            else ks.foreach(k => constrainConj(Conj(k, NF.Union(t),N,N,ws,zs)))
+      case _ =>
+        // The caller may be trying this constraint as one alternative of a guard.
+        // Report the subtype error only after its fallbacks have failed.
+        cctx.err
+
+  /** Add the declared consequences of the rigid atoms in this conjunction.
+    * A positive occurrence implies every upper bound; a negative occurrence
+    * excludes every lower bound. Keep the atoms themselves so dependent bounds
+    * can cancel their opposites. Each branch expands a cyclic bound once. */
+  private def constrainRigid(c: Conj, positive: Set[InfVar], negative: Set[InfVar])
+      (using ctx: KCtx, cc: CCtx, tl: TL, raise: Raise): Unit =
+    val pos = c.ps.filterNot(positive)
+    val neg = c.ns.filterNot(negative)
+    val implied = pos.iterator.flatMap(ctx.skolemBounds(_, true)) ++
+      neg.iterator.flatMap(v => ctx.skolemBounds(v, false).map(~_))
+    if !implied.hasNext then constrainConj(c)
+    else
+      val seenPos = positive ++ pos
+      val seenNeg = negative ++ neg
+      implied.foldLeft[Type](Top)(_ & _).toDnf.cs.foreach: extra =>
+        c.merge(extra).foreach(constrainRigid(_, seenPos, seenNeg))
+
+  def constrainImpl(lhs: Type, rhs: Type)
+      (using ctx: KCtx, cctx:CCtx)(using TL, Raise)
+      : Unit =
+    val p = lhs.toDnf -> rhs.toDnf
+    if cctx.cached(p) then log(s"Cached!")
+    else tl.trace(s"CONSTRAINT ${lhs.showDbg} <: ${rhs.showDbg}"):
+      cctx.nest(p) givenIn:
+        (lhs & ~rhs).toDnf.cs.foreach: c =>
+          if c.ps.isEmpty && c.ns.isEmpty then constrainConj(c)
+          else constrainRigid(c, Set.empty, Set.empty)
+
+  def constrain(lhs: Type, rhs: Type)(using ctx: KCtx, cctx:CCtx)(using TL, Raise): Unit =
+    val alternatives = rhs.disjuncts.toList
+    val (ps, ts) = alternatives.partition(_.partialpattern)
+    if ts.lengthCompare(1) > 0 && cctx.cache.facts.below(lhs, rhs) then ()
+    else if ts.lengthCompare(1) > 0 then
+      val p = lhs.toDnf -> rhs
+      if cctx.cached(p) then log(s"Cached!")
+      else tl.trace(s"CONSTRAINT ${lhs.showDbg} <: ${rhs.showDbg}"):
+        cctx.nest(p) givenIn:
+          val choices = lhs.toBasic match
+            case x: ClassLikeType if x.refinement.nonEmpty => recordAlternatives(x, alternatives)
+            case _ => None
+          choices match
+            case Some(cs) => requireAlternative(cs)
+            case None =>
+              val u = ps.foldLeft(lhs)((x, y) => x & ~y)
+              val qs = ts.map(_.discriminator)
+              constrainImpl(u, qs.reduce(_ | _))
+              qs.lazyZip(ts).foreach((q, y) => constrainImpl(q & u, y))
+    else
+      constrainImpl(lhs, rhs)

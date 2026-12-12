@@ -1,0 +1,381 @@
+:.
+
+declare fun (+): (Int, Int) -> Int
+
+fun ib: Int | Bool
+fun si: Str | Int
+fun sib: Str | Int | Bool
+fun rev: Str -> Str
+fun neg: Bool -> Bool
+
+fun f(x) = if x is
+  Int then 0
+  Bool then x
+f
+//│ Signature of f: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int | Bool
+//│   'x >:< Bool => 'x & Bool <: 'res
+//│   'x >:< Int => 0 <: 'res
+//│ Type: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int | Bool
+//│   'x >:< Bool => 'x & Bool <: 'res
+//│   'x >:< Int => 0 <: 'res
+
+f(ib) as (Int | Bool)
+//│ Type: Int | Bool
+
+f(f(ib)) as (Int | Bool)
+//│ Type: Int | Bool
+
+f(f(ib))
+//│ Type: 0 | Bool
+
+:e
+f(si)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	f(si)
+//│ ║        	^^^^^
+//│ ╟── because: cannot constrain  Str | Int  <:  'x
+//│ ╟── because: cannot constrain  Str  <:  'x
+//│ ╙── because: cannot constrain  Str  <:  Int | Bool
+//│ Type: 0
+
+
+// order-dependent (expected)
+
+fun f(x, y) = if
+  x is Int then 1
+  y is Str then ""
+f(1, "")
+//│ Signature of f: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int ∨
+//│       'y <: Str
+//│       'y >:< Str => "" <: 'res
+//│   'x >:< Int => 1 <: 'res
+//│ Type: 1
+
+f(1, sib)
+//│ Type: 1
+
+fun f(x, y) = if
+  y is Str then ""
+  x is Int then 1
+f(1, "")
+//│ Signature of f: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'y <: Str ∨
+//│       'x <: Int
+//│       'x >:< Int => 1 <: 'res
+//│   'y >:< Str => "" <: 'res
+//│ Type: ""
+
+f(1, sib)
+//│ Type: "" | 1
+
+fun foorec(x, y, r) = if
+  x is Int and y is Int then x + y
+  x is Str then neg(y)
+  y is Str then r(y, x, r)
+//│ Signature of foorec: ['x, 'y, 'r, 'app, 'eff, 'eff1, 'res] -> ('x, 'y, 'r) ->{'eff1} 'res
+//│ Where:
+//│   'x <: Int | Str ∨ 'y <: Str
+//│   'y >:< Str =>
+//│       'x <: Int | Str ∨ 'r <: ('y & Str, 'x & ¬Int & ¬Str, 'r) ->{'eff} 'app
+//│       'x >:< Int => 'r <: ('y & Str, 'x & Int, 'r) ->{'eff} 'app
+//│   'x >:< Int =>
+//│       'y <: Int | Str
+//│       'y >:< Int => Int <: 'res
+//│   'x <: Str ∨ 'y <: ¬Str ∨
+//│       'eff <: 'eff1
+//│       'app <: 'res
+//│   'x >:< Str =>
+//│       'y <: ⊥ ∨ Bool <: 'res
+//│       'y <: Int ∨ 'y <: Bool | Int
+//│       'y >:< Int => 'y & Int <: Bool
+
+fun foo(x, y) = foorec(x, y, foorec)
+//│ Signature of foo: ['x, 'y, 'x1, 'y1, 'r, 'app, 'eff, 'eff1, 'res, 'x2, 'y2, 'r1, 'app1, 'eff2, 'eff3, 'res1] -> ('x, 'y) ->{'eff1} 'res
+//│ Where:
+//│   'x <: ⊥ ∨ 'y <: ⊥ ∨
+//│       'x <: 'x1
+//│       'y <: 'y1
+//│       ('x2, 'y2, 'r1) ->{'eff3} 'res1 <: 'r
+//│   'x1 <: Int | Str ∨ 'y1 <: Str
+//│   'y1 >:< Str =>
+//│       'x1 <: Int | Str ∨ 'r <: ('y1 & Str, 'x1 & ¬Int & ¬Str, 'r) ->{'eff} 'app
+//│       'x1 >:< Int => 'r <: ('y1 & Str, 'x1 & Int, 'r) ->{'eff} 'app
+//│   'x1 >:< Int =>
+//│       'y1 <: Int | Str
+//│       'y1 >:< Int => Int <: 'res
+//│   'x1 <: Str ∨ 'y1 <: ¬Str ∨
+//│       'eff <: 'eff1
+//│       'app <: 'res
+//│   'x1 >:< Str =>
+//│       'y1 <: ⊥ ∨ Bool <: 'res
+//│       'y1 <: Int ∨ 'y1 <: Bool | Int
+//│       'y1 >:< Int => 'y1 & Int <: Bool
+//│   'x2 <: Int | Str ∨ 'y2 <: Str
+//│   'y2 >:< Str =>
+//│       'x2 <: Int | Str ∨ 'r1 <: ('y2 & Str, 'x2 & ¬Int & ¬Str, 'r1) ->{'eff2} 'app1
+//│       'x2 >:< Int => 'r1 <: ('y2 & Str, 'x2 & Int, 'r1) ->{'eff2} 'app1
+//│   'x2 >:< Int =>
+//│       'y2 <: Int | Str
+//│       'y2 >:< Int => Int <: 'res1
+//│   'x2 <: Str ∨ 'y2 <: ¬Str ∨
+//│       'eff2 <: 'eff3
+//│       'app1 <: 'res1
+//│   'x2 >:< Str =>
+//│       'y2 <: ⊥ ∨ Bool <: 'res1
+//│       'y2 <: Int ∨ 'y2 <: Bool | Int
+//│       'y2 >:< Int => 'y2 & Int <: Bool
+
+foo(true, "")
+//│ Type: Bool
+
+foo(1, 2)
+//│ Type: Int
+
+foo as (Int, Int) -> Int
+//│ Type: (Int, Int) -> Int
+
+foo as (Str, Bool) -> Bool
+//│ Type: (Str, Bool) -> Bool
+
+(x => foo(x, true)) as Str -> Bool
+//│ Type: (Str) -> Bool
+
+(x => foo(x, "")) as Bool -> Bool
+//│ Type: (Bool) -> Bool
+
+:e
+foo(1, "")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	foo(1, "")
+//│ ║        	^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: ""}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  ""  <:  'y
+//│ ╟── because: cannot constrain  ""  <:  ⊥
+//│ ╟── because: cannot constrain  ('x1, 'y1, 'r) ->{'eff} 'res  <:  'r1
+//│ ╟── because: cannot constrain  ('x1, 'y1, 'r) ->{'eff} 'res  <:  ('y2 & Str, 'x2 & Int, 'r1) ->{'eff1} 'app
+//│ ╟── because: cannot constrain  Array & {0: 'y2 & Str, 1: 'x2 & Int, 2: 'r1}  <:  Array & {0: 'x1, 1: 'y1, 2: 'r}
+//│ ╟── because: cannot constrain  Str & 'y2  <:  ⊥
+//│ ╟── because: cannot constrain  'y2  <:  ¬Str
+//│ ╟── because: cannot constrain  ""  <:  ¬Str
+//│ ╟── because: cannot constrain  Int & 'x2  <:  ⊥
+//│ ╟── because: cannot constrain  'x2  <:  ¬Int
+//│ ╟── because: cannot constrain  1  <:  ¬Int
+//│ ╟── because: cannot constrain  'r1  <:  ⊥
+//│ ╟── because: cannot constrain  ('x1, 'y1, 'r) ->{'eff} 'res  <:  ⊥
+//│ ╟── because: cannot constrain  Int & 'x2  <:  'y1
+//│ ╟── because: cannot constrain  'x2  <:  ¬Int | 'y1
+//│ ╟── because: cannot constrain  1  <:  ¬Int | 'y1
+//│ ╟── because: cannot constrain  1  <:  'y1
+//│ ╟── because: cannot constrain  1  <:  ¬Int
+//│ ╟── because: cannot constrain  Int & 'y1  <:  Bool
+//│ ╟── because: cannot constrain  'y1  <:  ¬Int
+//│ ╙── because: cannot constrain  1  <:  ¬Int
+//│ Type: Bool
+
+fun increv(x) = if x is
+  Int then x + 1
+  else
+    rev(x)
+increv
+//│ Signature of increv: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int ∨
+//│       Str <: 'res
+//│       'x <: Str | Int
+//│   'x >:< Int => Int <: 'res
+//│ Type: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int ∨
+//│       Str <: 'res
+//│       'x <: Str | Int
+//│   'x >:< Int => Int <: 'res
+
+fun increv'(x) = if x is
+  Int then x + 1
+  Str then rev(x)
+increv'
+//│ Signature of increv': ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int | Str
+//│   'x >:< Str => Str <: 'res
+//│   'x >:< Int => Int <: 'res
+//│ Type: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int | Str
+//│   'x >:< Str => Str <: 'res
+//│   'x >:< Int => Int <: 'res
+
+increv(si)
+//│ Type: Str | Int
+
+:e
+increv(sib)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	increv(sib)
+//│ ║        	^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Str | Int | Bool  <:  'x
+//│ ╟── because: cannot constrain  Bool  <:  'x
+//│ ╙── because: cannot constrain  Bool  <:  Int | Str
+//│ Type: Str | Int
+
+increv'(si)
+//│ Type: Str | Int
+
+:e
+increv'(sib)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	increv'(sib)
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Str | Int | Bool  <:  'x
+//│ ╟── because: cannot constrain  Bool  <:  'x
+//│ ╙── because: cannot constrain  Bool  <:  Int | Str
+//│ Type: Str | Int
+
+fun f(x, y) = if
+  x is Int and y is Int then 1
+  x is Bool then y
+//│ Signature of f: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int | Bool
+//│   'x >:< Int =>
+//│       'y <: Int
+//│       'y >:< Int => 1 <: 'res
+//│   'x >:< Bool =>
+//│       'y <: Int ∨ 'y <: 'res | Int
+//│       'y >:< Int => 'y & Int <: 'res
+
+x => if x is
+  true then 0
+  false then 0
+//│ Type: ('x) -> 'res
+//│ Where:
+//│   'x <: true | false
+//│   'x >:< false => 0 <: 'res
+//│   'x >:< true => 0 <: 'res
+
+// The two singleton cases exhaust Bool.
+(x => if x is
+  true then 0
+  false then 0) as Bool -> 0
+//│ Type: (Bool) -> 0
+
+fun f(x) = if
+  x is Int then x + 2
+  x is Str then rev(x)
+  else
+    neg(x)
+f
+//│ Signature of f: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int | Str ∨
+//│       'x <: Int | Str ∨ Bool <: 'res
+//│       'x <: Bool | Int | Str
+//│   'x >:< Str => Str <: 'res
+//│   'x >:< Int => Int <: 'res
+//│ Type: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Int | Str ∨
+//│       'x <: Int | Str ∨ Bool <: 'res
+//│       'x <: Bool | Int | Str
+//│   'x >:< Str => Str <: 'res
+//│   'x >:< Int => Int <: 'res
+
+fun x:Int
+x
+//│ Type: Int
+
+f(x)
+//│ Type: Int
+
+f(sib)
+//│ Type: Str | Int | Bool
+
+fun f(x, y) = if
+  x is Int then y
+  y is Str then 1
+  x is Str then y + 1
+  else
+    neg(x)
+f
+//│ Signature of f: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int | Str ∨ 'y <: Str ∨
+//│       'x <: Int | Str ∨ Bool <: 'res
+//│       'x <: Bool | Int | Str
+//│   'x >:< Str => 'y <: Str ∨
+//│       Int <: 'res
+//│       'y <: Int | Str
+//│   'y >:< Str => 'x <: Int ∨ 1 <: 'res
+//│   'x >:< Int => 'y <: 'res
+//│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int | Str ∨ 'y <: Str ∨
+//│       'x <: Int | Str ∨ Bool <: 'res
+//│       'x <: Bool | Int | Str
+//│   'x >:< Str => 'y <: Str ∨
+//│       Int <: 'res
+//│       'y <: Int | Str
+//│   'y >:< Str => 'x <: Int ∨ 1 <: 'res
+//│   'x >:< Int => 'y <: 'res
+
+f(ib, sib)
+//│ Type: 1 | Str | Bool | Int
+
+f(ib, ib)
+//│ Type: Bool | Int
+
+f(ib, ib) as (Int | Bool)
+//│ Type: Int | Bool
+
+fun f(x, y) = if
+  x is Int then 1
+  y is Int then neg(x)
+f
+//│ Signature of f: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int ∨
+//│       'y <: Int
+//│       'y >:< Int =>
+//│           Bool <: 'res
+//│           'x <: Bool | Int
+//│   'x >:< Int => 1 <: 'res
+//│ Type: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int ∨
+//│       'y <: Int
+//│       'y >:< Int =>
+//│           Bool <: 'res
+//│           'x <: Bool | Int
+//│   'x >:< Int => 1 <: 'res
+
+f(ib, 1)
+//│ Type: 1 | Bool
+
+// Instantiating the local function must preserve the type of its captured argument.
+fun capture(x) =
+  fun choose(y) = if y is Int then x else y
+  choose(1)
+//│ Signature of choose: ['y, 'res] -> ('y) -> 'res
+//│ Where:
+//│   'y <: Int ∨ 'y <: 'res | Int
+//│   'y >:< Int => 'x <: 'res
+//│ Signature of capture: ['x] -> ('x) -> 'x
+
+capture("s") as "s"
+//│ Type: "s"
+
+:e
+capture("s") as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	capture("s") as Int
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int

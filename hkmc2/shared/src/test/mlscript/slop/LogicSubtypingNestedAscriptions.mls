@@ -1,0 +1,39 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+// Only the innermost ascription fails. Diagnose the literal once.
+:e
+fun nested: () -> 1
+fun nested() = (((2 as 1) as 1) as 1)
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
+//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  2  <:  1
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
+//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  2  <:  1
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
+//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  2  <:  1
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
+//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  2  <:  1
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
+//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  2  <:  1
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
+//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  2  <:  1
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
+//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  2  <:  1
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
+//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  2  <:  1

@@ -1,0 +1,310 @@
+:.
+
+declare class Str(length: Int, concat: Str -> Str)
+declare fun (+): (Int, Int) -> Int
+
+fun addImpl(x, y) = if x is
+  Int then x + y
+  Str then x.Str#concat(y)
+//│ Signature of addImpl: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int | Str
+//│   'x >:< Str =>
+//│       'y <: ⊥ ∨ Str <: 'res
+//│       'y <: Str
+//│   'x >:< Int =>
+//│       'y <: ⊥ ∨ Int <: 'res
+//│       'y <: Int
+
+fun add: ((Int,Int) -> Int) & ((Str,Str) -> Str)
+fun add(x,y) = addImpl(x,y)
+
+add(1, 2)
+//│ Type: Int
+
+// add("a", "b")
+
+fun test(a,b,c,d) = add(a,add(b,add(c,d)))
+//│ Signature of test: ['a, 'app, 'app1, 'b, 'app2, 'c, 'd] -> ('a, 'b, 'c, 'd) -> 'app1
+//│ Where:
+//│   'a >:< Int => Int & 'app <: ⊥ ∨ Int <: 'app1
+//│   'app <: Int | Str ∨ 'a <: ⊥
+//│   'app <: Int ∨ 'a <: Str
+//│   'a >:< Str => Str & 'app <: ⊥ ∨ Str <: 'app1
+//│   'a <: Int ∨ 'app <: Str
+//│   'a <: Int | Str ∨ 'app <: ⊥
+//│   'b >:< Int => Int & 'app2 <: ⊥ ∨ Int <: 'app
+//│   'app2 <: Int | Str ∨ 'b <: ⊥
+//│   'app2 <: Int ∨ 'b <: Str
+//│   'b >:< Str => Str & 'app2 <: ⊥ ∨ Str <: 'app
+//│   'b <: Int ∨ 'app2 <: Str
+//│   'b <: Int | Str ∨ 'app2 <: ⊥
+//│   'c >:< Int => Int & 'd <: ⊥ ∨ Int <: 'app2
+//│   'd <: Int | Str ∨ 'c <: ⊥
+//│   'd <: Int ∨ 'c <: Str
+//│   'c >:< Str => Str & 'd <: ⊥ ∨ Str <: 'app2
+//│   'c <: Int ∨ 'd <: Str
+//│   'c <: Int | Str ∨ 'd <: ⊥
+
+test(0, 1, 2, 3)
+//│ Type: Int
+
+// test("A", "B", "C", "D")
+
+// Expected type errors:
+// test(0, 1, "oops", 3)
+
+fun selfAdd1(x) = add(x, x)
+//│ Signature of selfAdd1: ['x, 'app] -> ('x) -> 'app
+//│ Where:
+//│   'x >:< Int => Int <: 'app
+//│   'x >:< Str => Str <: 'app
+//│   'x <: Int ∨ 'x <: Str
+//│   'x <: Int | Str
+
+fun intstr: Int | Str
+
+// Expected type errors:
+// selfAdd1(intstr)
+
+fun selfAdd2(x) = if x is
+  Int then add(x, x)
+  Str then add(x, x)
+//│ Signature of selfAdd2: ['x, 'eff, 'res] -> ('x) ->{'eff} 'res
+//│ Where:
+//│   'x <: Int | Str
+//│   'x >:< Str => ((Int, Int) -> Int) & ((Str, Str) -> Str) <: ('x & Str, 'x & Str) ->{'eff} 'res
+//│   'x >:< Int => ((Int, Int) -> Int) & ((Str, Str) -> Str) <: ('x & Int, 'x & Int) ->{'eff} 'res
+
+// FIXME
+// selfAdd2(intstr)
+
+fun selfAdd3: (Int -> Int) & (Str -> Str)
+fun selfAdd3(x) = selfAdd1(x)
+selfAdd3(intstr)
+//│ Type: Int | Str
+
+// fun selfAdd4:  (Int | Str) -> (Int | Str)
+// fun selfAdd4(x) = selfAdd1(x)
+
+fun selfAdd5: (Int | Str) -> (Int | Str)
+fun selfAdd5(x) = selfAdd3(x)
+
+fun cast : ((Int -> Int) & (Str -> Str)) -> (Int | Str) -> (Int | Str)
+fun cast(f) = f
+
+// cast(selfAdd1)
+
+
+
+class
+  A()
+  B()
+
+// fun useTagged ( x : ([ kind : A , a : Int ] | [ kind : B , b : Str ])) =
+//   if x.kind is
+//     A then x.a + 1
+//     B then x.b.Str#length
+
+// fun test (k , a , b) = useTagged ({ kind : k , a : a , b : b })
+
+fun test : ((A, Int, Any) -> Int) & ((B, Any, Str) -> Int)
+
+test as (A | B, Int, Str) -> Int
+//│ Type: (A | B, Int, Str) -> Int
+
+
+
+class
+  Tru()
+  Fls()
+
+let
+  tru = new Tru()
+  fls = new Fls()
+
+fun negImpl(x) = if x is
+  Tru then fls
+  Fls then tru
+negImpl
+//│ Signature of negImpl: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Tru | Fls
+//│   'x >:< Fls => Tru <: 'res
+//│   'x >:< Tru => Fls <: 'res
+//│ Type: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Tru | Fls
+//│   'x >:< Fls => Tru <: 'res
+//│   'x >:< Tru => Fls <: 'res
+
+fun negate: (Tru -> Fls) & (Fls -> Tru)
+fun negate(x) = negImpl(x)
+
+fun bothImpl(x,y) = if
+  x is Tru and y is Tru then tru
+  x is Tru and y is Fls then fls
+  x is Fls and y is Tru then fls
+  x is Fls and y is Fls then fls
+//│ Signature of bothImpl: ['x, 'y, 'res] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Tru | Fls
+//│   'x >:< Fls =>
+//│       'y <: Tru | Fls
+//│       'y >:< Fls => Fls <: 'res
+//│       'y >:< Tru => Fls <: 'res
+//│   'x >:< Tru =>
+//│       'y <: Tru | Fls
+//│       'y >:< Fls => Fls <: 'res
+//│       'y >:< Tru => Tru <: 'res
+
+fun both: ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls)
+fun both(x, y) = bothImpl(x,y)
+
+
+class Ls[A]()
+
+fun foldLeft: [A,B] -> (Ls[A], B, (B, A) -> B) -> B
+
+// FIXME
+// fun all(xs) = foldLeft(xs, tru, both)
+// all
+
+// FIXME
+// all as Ls[Tru] -> Tru
+// all as Ls[Fls] -> Tru | Fls
+
+class
+  Nil()
+  Cons[out A, out B](val hd : A, val tl: B)
+
+fun all2(x) = if x is
+  Nil then tru
+  Cons then both(x.Cons#hd, all2(x.Cons#tl))
+//│ Signature of all2: ['x, 'eff, 'eff1, 'eff2, 'res, 'A, 'app, 'B] -> ('x) ->{'eff2} 'res
+//│ Where:
+//│   'x <: Nil | Cons
+//│   'x >:< Cons =>
+//│       'eff | 'eff1 <: 'eff2
+//│       ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: ('A, 'app) ->{'eff1} 'res
+//│       'B <: 'x
+//│       'B <: ⊥ ∨
+//│           'res <: 'app
+//│           'eff2 <: 'eff
+//│       'x & Cons <: Cons[?, out 'B]
+//│       'x & Cons <: Cons[out 'A]
+//│   'x >:< Nil => Tru <: 'res
+
+let nil = new Nil()
+fun cons(x,y) = new Cons(x,y)
+//│ Signature of cons: ['A, 'B] -> ('A, 'B) -> Cons['A, 'B]
+
+nil
+//│ Type: Nil
+
+cons
+//│ Type: ['A, 'B] -> ('A, 'B) -> Cons['A, 'B]
+
+all2(nil)
+//│ Type: Tru
+
+all2(cons(tru, nil))
+//│ Type: 'res
+//│ Where:
+//│   Tru <: 'res
+//│   'res <: 'app
+//│   Tru <: 'app
+//│   'app >:< Fls => Fls <: 'res
+//│   'app <: Tru | Fls
+
+all2(cons(tru, cons(tru, nil)))
+//│ Type: 'res
+//│ Where:
+//│   Tru <: 'res
+//│   'res <: 'app
+//│   Tru <: 'app
+//│   'app >:< Fls => Fls <: 'res
+//│   'app <: Tru | Fls
+
+all2(cons(tru, cons(fls, nil)))
+//│ Type: Fls | Tru
+
+fun test: Tru -> Tru
+fun test(x) = all2(cons(tru, cons(x, nil)))
+
+fun test: Fls -> Tru | Fls
+fun test(x) = all2(cons(tru, cons(x, nil)))
+
+fun foldLeft(xs, y, f) = if xs is
+  Nil then y
+  Cons then foldLeft(xs.Cons#tl, f(y,xs.Cons#hd), f)
+//│ Signature of foldLeft: ['xs, 'eff, 'eff1, 'eff2, 'res, 'y, 'f, 'B, 'app, 'A] -> ('xs, 'y, 'f) ->{'eff2} 'res
+//│ Where:
+//│   'xs <: Nil | Cons
+//│   'xs >:< Cons =>
+//│       'eff | 'eff1 <: 'eff2
+//│       'B <: ⊥ ∨ 'app <: ⊥ ∨ 'f <: ⊥ ∨
+//│           'B <: 'xs
+//│           'app <: 'y
+//│           'eff2 <: 'eff1
+//│       'f <: ('y, 'A) ->{'eff} 'app
+//│       'xs & Cons <: Cons[out 'A]
+//│       'xs & Cons <: Cons[?, out 'B]
+//│   'xs >:< Nil => 'y <: 'res
+
+fun all3(xs) = foldLeft(xs, tru, both)
+//│ Signature of all3: ['xs, 'xs1, 'eff, 'eff1, 'eff2, 'B, 'app, 'f, 'y, 'A, 'res] -> ('xs) ->{'eff2} 'res
+//│ Where:
+//│   'xs <: ⊥ ∨ ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: ⊥ ∨
+//│       'xs <: 'xs1
+//│       Tru <: 'y
+//│       ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: 'f
+//│   'xs1 <: Nil | Cons
+//│   'xs1 >:< Cons =>
+//│       'eff | 'eff1 <: 'eff2
+//│       'B <: ⊥ ∨ 'app <: ⊥ ∨ 'f <: ⊥ ∨
+//│           'B <: 'xs1
+//│           'app <: 'y
+//│           'eff2 <: 'eff1
+//│       'f <: ('y, 'A) ->{'eff} 'app
+//│       'xs1 & Cons <: Cons[out 'A]
+//│       'xs1 & Cons <: Cons[?, out 'B]
+//│   'xs1 >:< Nil => 'y <: 'res
+
+all3 as Nil -> Tru
+//│ Type: (Nil) -> Tru
+
+// FIXME
+// all3 as Cons[Tru,Nil] -> Tru
+// all3 as Cons[Tru|Fls,Nil] -> Tru | Fls
+
+fun test: (Tru -> Tru) & (Fls -> Tru | Fls)
+fun test(x) = all3(cons(tru, cons(x, nil)))
+
+
+
+class
+  None()
+  Some[out A](val x: A)
+
+let none = new None()
+
+fun headOption(x) = if x is
+  Nil then none
+  Cons then new Some(x.Cons#hd)
+//│ Signature of headOption: ['x, 'A, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Nil | Cons
+//│   'x >:< Cons =>
+//│       Some['A] <: 'res
+//│       'x & Cons <: Cons[out 'A]
+//│   'x >:< Nil => None <: 'res
+
+headOption
+//│ Type: ['x, 'A, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Nil | Cons
+//│   'x >:< Cons =>
+//│       Some['A] <: 'res
+//│       'x & Cons <: Cons[out 'A]
+//│   'x >:< Nil => None <: 'res

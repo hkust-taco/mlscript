@@ -1,0 +1,180 @@
+:.
+
+class
+  Nil()
+  Cons[A, Tl](val hd: A, val tl: Tl)
+
+let nil = new Nil()
+
+let cons(hd, tl) = new Cons(hd, tl)
+
+cons(0, 0)
+//│ Type: Cons['A, 'Tl]
+//│ Where:
+//│   0 <: 'A
+//│   0 <: 'Tl
+
+cons
+//│ Type: ('A, 'Tl) -> Cons['A, 'Tl]
+//│ Where:
+//│   0 <: 'A
+//│   0 <: 'Tl
+
+fun cons(hd, tl) = new Cons(hd, tl)
+//│ Signature of cons: ['A, 'Tl] -> ('A, 'Tl) -> Cons['A, 'Tl]
+
+fun map(xs, f) =
+  if xs is
+    Nil then nil
+    Cons then new Cons(f(xs.Cons#hd), map(xs.Cons#tl, f))
+//│ Signature of map: ['xs, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'f, 'Tl1, 'A1] -> ('xs, 'f) ->{'eff2} 'res
+//│ Where:
+//│   'xs <: Nil | Cons
+//│   'xs >:< Cons =>
+//│       'eff | 'eff1 <: 'eff2
+//│       Cons['A, 'Tl] <: 'res
+//│       'f <: ⊥ ∨ 'Tl1 <: 'xs
+//│       'Tl1 <: ⊥ ∨ 'f <: ⊥ ∨
+//│           'res <: 'Tl
+//│           'eff2 <: 'eff1
+//│       'xs & Cons <: Cons[?, out 'Tl1]
+//│       'f <: ('A1) ->{'eff} 'A
+//│       'xs & Cons <: Cons[out 'A1]
+//│   'xs >:< Nil => Nil <: 'res
+
+nil map(x => x)
+//│ Type: Nil
+
+let c = cons(1, nil)
+c map(x => x)
+//│ Type: Nil | Cons['A, 'Tl]
+//│ Where:
+//│   1 <: 'A
+//│   Nil <: 'Tl
+//│   Cons['A, 'Tl] <: 'Tl
+
+:e
+cons(1, 2) map(x => x)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	cons(1, 2) map(x => x)
+//│ ║        	           ^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: Cons['A, 'Tl], 1: ('x) -> 'x}  <:  Array & {0: 'xs, 1: 'f}
+//│ ╟── because: cannot constrain  ('x) -> 'x  <:  'f
+//│ ╟── because: cannot constrain  ('x) -> 'x  <:  ⊥
+//│ ╟── because: cannot constrain  'Tl1  <:  'xs
+//│ ╟── because: cannot constrain  2  <:  'xs
+//│ ╙── because: cannot constrain  2  <:  Nil | Cons
+//│ Type: Cons['A1, 'Tl2]
+//│ Where:
+//│   1 <: 'A1
+//│   Cons['A1, 'Tl2] <: 'Tl2
+
+cons(1, cons("", nil)) map(x => cons(x, true))
+//│ Type: Nil | Cons['A, 'Tl]
+//│ Where:
+//│   Cons['A1, 'Tl1] <: 'A
+//│   "" <: 'A1
+//│   1 <: 'A1
+//│   true <: 'Tl1
+//│   Nil <: 'Tl
+//│   Cons['A, 'Tl] <: 'Tl
+
+
+fun maprec(xs, f, r) =
+  if xs is
+    Nil then nil
+    Cons then new Cons(f(xs.Cons#hd), r(xs.Cons#tl, f, r))
+fun map(xs, f) = maprec(xs, f, maprec)
+//│ Signature of maprec: ['xs, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'r, 'Tl1, 'f, 'A1] -> ('xs, 'f, 'r) ->{'eff2} 'res
+//│ Where:
+//│   'xs <: Nil | Cons
+//│   'xs >:< Cons =>
+//│       'eff | 'eff1 <: 'eff2
+//│       Cons['A, 'Tl] <: 'res
+//│       'r <: ('Tl1, 'f, 'r) ->{'eff1} 'Tl
+//│       'xs & Cons <: Cons[?, out 'Tl1]
+//│       'f <: ('A1) ->{'eff} 'A
+//│       'xs & Cons <: Cons[out 'A1]
+//│   'xs >:< Nil => Nil <: 'res
+//│ Signature of map: ['xs, 'f, 'xs1, 'eff, 'eff1, 'eff2, 'A, 'Tl, 'res, 'r, 'Tl1, 'f1, 'A1, 'xs2, 'eff3, 'eff4, 'eff5, 'A2, 'Tl2, 'res1, 'r1, 'Tl3, 'f2, 'A3] -> ('xs, 'f) ->{'eff2} 'res
+//│ Where:
+//│   'xs <: ⊥ ∨ 'f <: ⊥ ∨
+//│       'xs <: 'xs1
+//│       'f <: 'f1
+//│       ('xs2, 'f2, 'r1) ->{'eff5} 'res1 <: 'r
+//│   'xs1 <: Nil | Cons
+//│   'xs1 >:< Cons =>
+//│       'eff | 'eff1 <: 'eff2
+//│       Cons['A, 'Tl] <: 'res
+//│       'r <: ('Tl1, 'f1, 'r) ->{'eff1} 'Tl
+//│       'xs1 & Cons <: Cons[?, out 'Tl1]
+//│       'f1 <: ('A1) ->{'eff} 'A
+//│       'xs1 & Cons <: Cons[out 'A1]
+//│   'xs1 >:< Nil => Nil <: 'res
+//│   'xs2 <: Nil | Cons
+//│   'xs2 >:< Cons =>
+//│       'eff3 | 'eff4 <: 'eff5
+//│       Cons['A2, 'Tl2] <: 'res1
+//│       'r1 <: ('Tl3, 'f2, 'r1) ->{'eff4} 'Tl2
+//│       'xs2 & Cons <: Cons[?, out 'Tl3]
+//│       'f2 <: ('A3) ->{'eff3} 'A2
+//│       'xs2 & Cons <: Cons[out 'A3]
+//│   'xs2 >:< Nil => Nil <: 'res1
+
+
+nil map(x => x)
+//│ Type: Nil
+
+let c = cons(1, nil)
+c map(x => x)
+//│ Type: Cons['A, 'Tl]
+//│ Where:
+//│   1 <: 'A
+//│   Nil <: 'Tl
+
+:e
+cons(1, 2) map(x => x)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	cons(1, 2) map(x => x)
+//│ ║        	           ^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: Cons['A, 'Tl], 1: ('x) -> 'x}  <:  Array & {0: 'xs, 1: 'f}
+//│ ╟── because: cannot constrain  ('x) -> 'x  <:  'f
+//│ ╟── because: cannot constrain  ('x) -> 'x  <:  ⊥
+//│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  'r1
+//│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  ('Tl1, 'f2, 'r1) ->{'eff1} 'Tl2
+//│ ╟── because: cannot constrain  Array & {0: 'Tl1, 1: 'f2, 2: 'r1}  <:  Array & {0: 'xs1, 1: 'f1, 2: 'r}
+//│ ╟── because: cannot constrain  'Tl1  <:  ⊥
+//│ ╟── because: cannot constrain  2  <:  ⊥
+//│ ╟── because: cannot constrain  'f2  <:  ⊥
+//│ ╟── because: cannot constrain  ('x) -> 'x  <:  ⊥
+//│ ╟── because: cannot constrain  'r1  <:  ⊥
+//│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  ⊥
+//│ ╟── because: cannot constrain  'Tl1  <:  'xs1
+//│ ╟── because: cannot constrain  2  <:  'xs1
+//│ ╙── because: cannot constrain  2  <:  Nil | Cons
+//│ Type: Cons['A1, 'Tl2]
+//│ Where:
+//│   1 <: 'A1
+
+:fixme
+let c = cons(nil, nil)
+c map(x => x map(x => (a: x)))
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
+//│ ║  l.+2: 	c map(x => x map(x => (a: x)))
+//│ ╙──      	                       ^^^^
+//│ Type: Cons['A, 'Tl]
+//│ Where:
+//│   Nil <: 'A
+//│   Nil <: 'Tl
+
+:fixme
+let c = cons(cons(nil, nil), nil)
+c map(x => x map(x => (a: x)))
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
+//│ ║  l.+2: 	c map(x => x map(x => (a: x)))
+//│ ╙──      	                       ^^^^
+//│ Type: Cons['A, 'Tl]
+//│ Where:
+//│   Cons['A1, 'Tl1] <: 'A
+//│   Nil <: 'Tl1
+//│   Nil <: 'Tl

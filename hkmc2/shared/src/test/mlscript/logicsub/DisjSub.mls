@@ -1,0 +1,360 @@
+:.
+
+declare fun (&&): (Bool, Bool) -> Bool
+declare fun (+): (Int, Int) -> Int
+
+
+
+fun andt(x) = x && true
+fun k(f: Nothing -> Bool) = 1
+fun ap(f) = x => f(x)
+//│ Signature of andt: (Bool) -> Bool
+//│ Signature of k: ((⊥) -> Bool) -> 1
+//│ Signature of ap: ['x, 'app, 'eff] -> (('x) ->{'eff} 'app) -> ('x) ->{'eff} 'app
+
+k(andt)
+//│ Type: 1
+
+k(ap(andt))
+//│ Type: 1
+
+k(k)
+//│ Type: 1
+
+fun idIB: (Int -> Int) & (Bool -> Bool)
+
+idIB(1)
+//│ Type: Int
+
+idIB(true)
+//│ Type: Bool
+
+idIB(if true then 1 else true)
+//│ Type: Int
+
+x =>
+  let y = x+1
+  idIB(x)
+//│ Type: ('x) -> 'app
+//│ Where:
+//│   'x >:< Int => Int <: 'app
+//│   'x <: Int
+
+(x: Int) =>
+  let y = x + 1
+  idIB(x)
+//│ Type: (Int) -> Int
+
+(x: Bool) =>
+  idIB(x)
+//│ Type: (Bool) -> Bool
+
+(x: Bool) =>
+  idIB(idIB(x))
+//│ Type: (Bool) -> Bool
+
+fun ap1(f)=f(1)
+ap1(idIB)
+//│ Signature of ap1: ['app, 'eff] -> ((1) ->{'eff} 'app) ->{'eff} 'app
+//│ Type: Int
+
+ap(idIB)(1)
+//│ Type: Int
+
+x => idIB(x)
+//│ Type: ('x) -> 'app
+//│ Where:
+//│   'x >:< Int => Int <: 'app
+//│   'x >:< Bool => Bool <: 'app
+//│   'x <: Bool | Int
+
+fun forward(x) = idIB(x)
+forward
+//│ Signature of forward: ['x, 'app] -> ('x) -> 'app
+//│ Where:
+//│   'x >:< Int => Int <: 'app
+//│   'x >:< Bool => Bool <: 'app
+//│   'x <: Bool | Int
+//│ Type: ['x, 'app] -> ('x) -> 'app
+//│ Where:
+//│   'x >:< Int => Int <: 'app
+//│   'x >:< Bool => Bool <: 'app
+//│   'x <: Bool | Int
+
+forward(1)
+//│ Type: Int
+
+forward(true)
+//│ Type: Bool
+
+
+:fixme
+fun idIIBB: (([Int, Int]) -> Int) & (([Bool, Bool]) -> Bool)
+//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ║  l.+1: 	fun idIIBB: (([Int, Int]) -> Int) & (([Bool, Bool]) -> Bool)
+//│ ╙──      	              ^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ║  l.+1: 	fun idIIBB: (([Int, Int]) -> Int) & (([Bool, Bool]) -> Bool)
+//│ ╙──      	                                      ^^^^^^^^^^^^
+
+:fixme
+idIIBB([1, 2])
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	idIIBB([1, 2])
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((⊥) -> Bool) & ((⊥) -> Int)  <:  (Object & {0: 1, 1: 2}) ->{'eff} 'app
+//│ ╙── because: cannot constrain  Array & {0: Object & {0: 1, 1: 2}}  <:  ⊥
+//│ Type: ⊥
+
+class Pair[out A, out B](fst: A, snd: B)
+
+new Pair(1, 2)
+//│ Type: Pair['A, 'B]
+//│ Where:
+//│   1 <: 'A
+//│   2 <: 'B
+
+// WF check on intersection types
+// :fixme The overload declaration needs a well-formedness check.
+:breakme
+:e
+fun idIIBB: (Pair[Int, Int] -> Int) & (Pair[Bool, Bool] -> Bool)
+
+:e
+idIIBB(new Pair(1, 2))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	idIIBB(new Pair(1, 2))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Pair[out Bool, out Bool]) -> Bool) & ((Pair[out Int, out Int]) -> Int)  <:  (Pair['A, 'B]) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: Pair & Pair['A, 'B]}  <:  Array & {0: Pair[out Bool, out Bool]}
+//│ ╟── because: cannot constrain  Pair['A, 'B]  <:  Pair[out Bool, out Bool]
+//│ ╟── because: cannot constrain  'A  <:  Bool
+//│ ╙── because: cannot constrain  1  <:  Bool
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	idIIBB(new Pair(1, 2))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Pair[out Bool, out Bool]) -> Bool) & ((Pair[out Int, out Int]) -> Int)  <:  (Pair['A, 'B]) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: Pair & Pair['A, 'B]}  <:  Array & {0: Pair[out Bool, out Bool]}
+//│ ╟── because: cannot constrain  Pair['A, 'B]  <:  Pair[out Bool, out Bool]
+//│ ╟── because: cannot constrain  'B  <:  Bool
+//│ ╙── because: cannot constrain  2  <:  Bool
+//│ Type: Int | Bool
+
+:e
+idIIBB(new Pair(1, true))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	idIIBB(new Pair(1, true))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Pair[out Bool, out Bool]) -> Bool) & ((Pair[out Int, out Int]) -> Int)  <:  (Pair['A, 'B]) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: Pair & Pair['A, 'B]}  <:  Array & {0: Pair[out Bool, out Bool]}
+//│ ╟── because: cannot constrain  Pair['A, 'B]  <:  Pair[out Bool, out Bool]
+//│ ╟── because: cannot constrain  'A  <:  Bool
+//│ ╙── because: cannot constrain  1  <:  Bool
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	idIIBB(new Pair(1, true))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Pair[out Bool, out Bool]) -> Bool) & ((Pair[out Int, out Int]) -> Int)  <:  (Pair['A, 'B]) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: Pair & Pair['A, 'B]}  <:  Array & {0: Pair[out Int, out Int]}
+//│ ╟── because: cannot constrain  Pair['A, 'B]  <:  Pair[out Int, out Int]
+//│ ╟── because: cannot constrain  'B  <:  Int
+//│ ╙── because: cannot constrain  true  <:  Int
+//│ Type: Int | Bool
+
+
+
+
+:fixme
+fun foo: {"x": Int, "y": Int}
+//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ║  l.+1: 	fun foo: {"x": Int, "y": Int}
+//│ ╙──      	          ^^^^^^^^^^^^^^^^^^
+
+:fixme
+foo as {x: Int, y: Int}
+//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ║  l.+1: 	foo as {x: Int, y: Int}
+//│ ╙──      	        ^^^^^^^^^^^^^^
+//│ Type: ⊥
+
+:fixme
+fun foo(x) = if x is
+  [true, true] then 1
+  [false, false] then 2
+//│ ╔══[COMPILATION ERROR] Unsupported pattern
+//│ ║  l.+2: 	  [true, true] then 1
+//│ ╙──      	  ^^^^^^^^^^^^
+//│ Signature of foo: (⊤) -> ⊥
+
+:fixme
+{x: 1, y:true}
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
+//│ ║  l.+1: 	{x: 1, y:true}
+//│ ╙──      	 ^^^^^^^^^^^^
+//│ Type: ⊥
+
+:fixme
+fun k(f) =
+  a: f(0)
+  b: f(true)
+k
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
+//│ ║  l.+2: 	  a: f(0)
+//│ ║        	  ^^^^^^^
+//│ ║  l.+3: 	  b: f(true)
+//│ ╙──      	^^^^^^^^^^^^
+//│ Signature of k: (⊤) -> ⊥
+//│ Type: (⊤) -> ⊥
+
+:fixme
+k(idIB) as {a: Int, b: Bool}
+//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ║  l.+1: 	k(idIB) as {a: Int, b: Bool}
+//│ ╙──      	            ^^^^^^^^^^^^^^^
+//│ Type: ⊥
+
+:fixme
+fun k(f) = (x, y) =>
+  a: f(x)
+  b: f(y)
+k
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
+//│ ║  l.+2: 	  a: f(x)
+//│ ║        	  ^^^^^^^
+//│ ║  l.+3: 	  b: f(y)
+//│ ╙──      	^^^^^^^^^
+//│ Signature of k: (⊤) -> (⊤, ⊤) -> ⊥
+//│ Type: (⊤) -> (⊤, ⊤) -> ⊥
+
+:fixme
+k(idIB)(true, 1) as {a: Bool, b: Int}
+//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ║  l.+1: 	k(idIB)(true, 1) as {a: Bool, b: Int}
+//│ ╙──      	                     ^^^^^^^^^^^^^^^
+//│ Type: ⊥
+
+// :fixme The record-building function should reject this argument.
+:breakme
+:e
+k(idIB)("true", 1)
+//│ Type: ⊥
+
+:fixme
+(x => x.x + idIB(x.y)) of {x: 0, y: 1}
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
+//│ ║  l.+1: 	(x => x.x + idIB(x.y)) of {x: 0, y: 1}
+//│ ╙──      	                           ^^^^^^^^^^
+//│ Type: ⊥
+
+data class Ls[A](prim: [R] -> (() -> R, (A, Ls[A]) -> R) -> R)
+fun nil() = new Ls((n, _) => n())
+fun cons(x, y) = new Ls((n, r) => r(x, y))
+//│ Signature of nil: ['A] -> () -> Ls['A]
+//│ Signature of cons: ['x, 'y, 'A] -> ('x, 'y) -> Ls['A]
+//│ Where:
+//│   'x <: ⊥ ∨ 'y <: ⊥ ∨
+//│       'x <: 'A
+//│       'y <: Ls['A]
+
+fun map: [A, B, E] -> Ls[out A] -> (A -> B) -> Ls[out B]
+
+fun map: [A, B, E] -> Ls[A] -> (A -> B) -> Ls[B]
+fun map = x => f => x.Ls#prim(() => nil(), (a, b) => cons(f(a), map(b)(f)))
+
+// fun map = x => f => new Ls((n, r) => x.Ls#prim(n, (a, b) => r(f(a), map(b)(f))))
+
+x => map(x)(idIB)
+//│ Type: (Ls['A]) -> Ls['B]
+//│ Where:
+//│   'A <: Int | Bool
+//│   'A >:< Int => Int <: 'B
+//│   'A >:< Bool => Bool <: 'B
+
+// A later call must enforce the same overload coverage as the displayed lambda.
+fun mapped(x) = map(x)(idIB)
+mapped(cons(1, nil())) as Ls[Int]
+//│ Signature of mapped: ['A, 'B] -> (Ls['A]) -> Ls['B]
+//│ Where:
+//│   'A <: Int | Bool
+//│   'A >:< Int => Int <: 'B
+//│   'A >:< Bool => Bool <: 'B
+//│ Type: Ls[Int]
+
+:e
+mapped(cons("s", nil()))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	mapped(cons("s", nil()))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Ls['A]  <:  Ls['A1]
+//│ ╟── because: cannot constrain  'A  <:  'A1
+//│ ╟── because: cannot constrain  "s"  <:  'A1
+//│ ╙── because: cannot constrain  "s"  <:  Int | Bool
+//│ Type: Ls['B]
+
+map(nil())(idIB)
+//│ Type: Ls['B]
+
+map(nil())(idIB) as Ls[Str]
+//│ Type: Ls[Str]
+
+map(cons(1, nil()))(idIB)
+//│ Type: Ls['B]
+//│ Where:
+//│   Int <: 'B
+
+map(cons(1, cons(true, nil())))(idIB)
+//│ Type: Ls['B]
+//│ Where:
+//│   Int <: 'B
+//│   Bool <: 'B
+
+:e
+let x = cons(1, cons(true, nil())) in
+  map(cons(x, x))(idIB)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+2: 	  map(cons(x, x))(idIB)
+//│ ║        	  ^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Bool) -> Bool) & ((Int) -> Int)  <:  ('A) -> 'B
+//│ ╟── because: cannot constrain  Array & {0: 'A}  <:  Array & {0: Bool} | Array & {0: Int}
+//│ ╟── because: cannot constrain  'A  <:  Bool | Int
+//│ ╙── because: cannot constrain  Ls['A1]  <:  Bool | Int
+//│ Type: Ls['B]
+//│ Where:
+//│   Int <: 'B
+//│   Bool <: 'B
+
+fun k: ((Int | Str, Int) -> Int) & ((Bool | Str, Bool) -> Bool)
+
+k("", if true then 1 else true)
+//│ Type: Int
+
+fun k: ((Int, Int) -> Int) & ((Bool, Bool) -> Bool)
+
+x => k(x, x)
+//│ Type: ('x) -> 'app
+//│ Where:
+//│   'x >:< Int => Int <: 'app
+//│   'x >:< Bool => Bool <: 'app
+//│   'x <: Int ∨ 'x <: Bool
+//│   'x <: Int | Bool
+
+// Recursive functions and higher-rank ascription from the BbML worksheets.
+fun f(x) = f(x.a)
+//│ Signature of f: ['x, 'tmp] -> ('x) -> ⊥
+//│ Where:
+//│   'x <: Object & {a: 'tmp}
+//│   'tmp <: 'x
+
+// A caller can choose an A whose values cannot be applied to themselves.
+:e
+f => (let g = x => f(x(x)) in g) as [A] -> A -> A
+//│ ╔══[COMPILATION ERROR] Type error in block with expected type (A) -> A
+//│ ║  l.+1: 	f => (let g = x => f(x(x)) in g) as [A] -> A -> A
+//│ ║        	              ^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ('x) ->{'eff | 'eff1} 'app  <:  (A) -> A
+//│ ╟── because: cannot constrain  Array & {0: A}  <:  Array & {0: 'x}
+//│ ╟── because: cannot constrain  A  <:  'x
+//│ ╙── because: cannot constrain  A  <:  ('x) ->{'eff} 'app1
+//│ ╔══[COMPILATION ERROR] Checking this polymorphic signature would constrain a captured value using a type local to the body.
+//│ ║  l.+1: 	f => (let g = x => f(x(x)) in g) as [A] -> A -> A
+//│ ╙──      	              ^^^^^^^^^^^^^^^^^
+//│ Type: (⊤) -> [outer, 'A1] -> ('A1) -> 'A1

@@ -1,0 +1,10 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+// Opening the outer scheme must preserve the inner binder for the second call.
+fun applyTwice(f: [A] -> Int -> ([B] -> Int -> Int)) = f(0)(1)
+//│ Signature of applyTwice: ([outer, 'A] -> (Int) -> [outer outer1, 'B] -> (Int) -> Int) -> Int
+
+// The returned value itself remains polymorphic when the second call is made elsewhere.
+fun applyOnce(f: [A] -> Int -> ([B] -> Int -> Int)) = f(0)
+//│ Signature of applyOnce: ([outer, 'A] -> (Int) -> [outer outer1, 'B] -> (Int) -> Int) -> [outer outer2, 'B1] -> (Int) -> Int

@@ -1,0 +1,819 @@
+package hkmc2
+package typing
+package logicsub
+
+
+import scala.collection.mutable.{HashSet, HashMap, ListBuffer}
+import scala.annotation.tailrec
+
+import hkmc2.utils.*, shorthands.*
+import utils.*
+
+import Message.MessageContext
+import semantics.*, Term.*, ucs.FlatPattern
+import Elaborator.Ctx
+import syntax.*
+import Tree.*
+import utils.Scope
+import hkmc2.syntax.Keyword.out
+
+
+class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, Config):
+  import tl.{trace, log}
+  private val builtinOps = Elaborator.binaryOps ++ Elaborator.unaryOps ++ Elaborator.aliasOps.keySet
+
+  /** Observe an unannotated function at its definition site, while its original
+    * bounds are available and before subsequent statements can constrain captures. */
+  protected def onInferredSignature(sym: Symbol, signature: InferredSignature): Unit = ()
+
+  private def error(msg: Ls[Message -> Opt[Loc]], extraInfo: => Opt[Any] = N) =
+    raise(ErrorReport(msg, extraInfo = extraInfo))
+    Bot // TODO: error type?
+
+  private def freshVar(origin: Symbol | Term, hint: Str = "")(using ctx: InfCtx) =
+    InfVar(ctx.lvl, InfVarSymbol(origin, hint), false)
+  private def freshWildcard(s: Symbol)(using InfCtx) = Wildcard(freshVar(s),freshVar(s))
+  private def freshOuter(sym: Symbol)(using ctx: InfCtx): InfVar =
+    InfVar(ctx.lvl + 1, InfVarSymbol(sym), true)
+  private def freshEnv(sym: Symbol)(using ctx: InfCtx): InfVar =
+    val s = InfVarSymbol(sym)
+    val state = new InfVarState
+    ctx.varSt += s -> state
+    val env = InfVar(ctx.lvl, s, false)
+    state.upperBounds.prepend(SubOr(env, ctx.outRegAcc))
+    state.lowerBounds = ctx.outRegAcc :: Nil
+    env
+
+  private def mono(ty: InfType)(using InfCtx): Opt[Type] = ty match
+    case x: Type => S(x)
+    case PolyFunType(args, ret, eff) =>
+      val a = args.map(mono)
+      val r = mono(ret)
+      if (r::a).exists(_.isEmpty) then N
+      else S(InfCtx.funTy(a.flatten, r.get, eff))
+    case _ => N
+
+  private def monoOrErr(ty: InfType, sc: Located)(using InfCtx): Type =
+    mono(ty).getOrElse(error(msg"General type is not allowed here." -> sc.toLoc :: Nil))
+
+  private def tryMkMono(ty: InfType, sc: Located)(using InfCtx, CCtx, Scope): Type = ty match
+    case w: WhenInhabited[InfType] =>
+      nameResult(w.domain, tryMkMono(w.value, sc), summon[CCtx].origin, "app")
+    case pt: PolyType => tryMkMono(instantiate(pt), sc)
+    case ft: PolyFunType =>
+      mono(ft).getOrElse:
+        error(msg"Expected a monomorphic type or an instantiable type here, but ${ty.show} found" -> sc.toLoc :: Nil)
+    case ty: Type => ty
+
+  private def typeAndSubstType(ty: Term, pol: Bool)
+      (using map: Map[LocalSymbol, TypeArg], ctx: InfCtx, cctx: CCtx)
+    : InfType =
+    def mono(ty: Term, pol: Bool): Type = monoOrErr(typeAndSubstType(ty, pol), ty)
+    def typeSymbol(t: Term): Opt[TypeSymbol] =
+      t.symbol.flatMap(_.asTpe).orElse(t.resolvedSym.flatMap(_.asTpe))
+    trace[InfType](s"${ctx.lvl}. Typing type ${ty.showDbg}", r => s"~> ${r.showDbg}"):
+      ty match
+        case Ref(sym: LocalSymbol) =>
+          log(s"Type lookup: ${sym.nme} ${sym.uid} ${map.keySet}")
+          map.get(sym) match
+            case S(Wildcard(in, out)) => if pol then out else in
+            case S(ty: Type) => ty
+            case N => ctx.get(sym) match
+              case S(WhenInhabited(d, ty)) if d.isEmpty => ty
+              case _ => error(msg"Variable not found: ${sym.nme}" -> ty.toLoc :: Nil)
+        case Term.TyApp(cls, targs) =>
+          // log(s"Type application: ${cls.nme} with ${targs}")
+          typeSymbol(cls) match
+            case S(tpeSym) =>
+              if tpeSym.nme === "Any" then Top // FIXME hygiene
+              else if tpeSym.nme === "Nothing" then Bot // FIXME hygiene
+              else
+                val defn = tpeSym.defn.get
+                if targs.length != defn.tparams.length then
+                  error(msg"Type arguments do not match class definition" -> ty.toLoc :: Nil)
+                val ts = defn.tparams.lazyZip(targs).map: (tp, t) =>
+                  t match
+                  case Term.WildcardTy(in, out) => Wildcard(
+                      in.fold(Bot)(t => mono(t, !pol)),
+                      out.fold(Top)(t => mono(t, pol))
+                    )
+                  case _ =>
+                    val ta = mono(t, pol)
+                    tp.vce match
+                      case S(false) => Wildcard.in(ta)
+                      case S(true) => Wildcard.out(ta)
+                      case N => ta
+                val fs = ts.map(_ => false) // TODO
+                ClassLikeType(ctx.prim.classTag(tpeSym), ts, Nil, fs, N)
+            case N => error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil)
+        case FunTy(Term.Tup(params), ret, eff) =>
+          val p = params.map {
+            case Fld(_, p, _) => typeAndSubstType(p, !pol)
+            case spd: Spd => lastWords(s"unexpected spread in function type parameters: $spd")
+          }
+          val e = eff.fold(Bot): e =>
+            typeAndSubstType(e, pol) match
+              case t: Type => t
+              case _ => error(msg"Effect cannot be polymorphic." -> ty.toLoc :: Nil)
+          PolyFunType(p, typeAndSubstType(ret, pol), e)
+        case f @ Forall(tvs, outer, body) =>
+          val outsym = outer.getOrElse(TempSymbol(S(f), N, "outer"))
+          val outVar = freshOuter(outsym)(using ctx)
+          val nestCtx = ctx.nestWithOuter(outVar)
+          outer.foreach(sym => nestCtx += sym -> outVar)
+          given InfCtx = nestCtx
+          genPolyType(tvs, outVar, typeAndSubstType(body, pol))
+        case Neg(t) => ~mono(t, !pol)
+        case CompType(lhs, rhs, pol) =>
+          if pol then mono(lhs, pol) | mono(rhs, pol) else mono(lhs, pol) & mono(rhs, pol)
+        case UnitVal() => ctx.prim.unitTy
+        case Lit(x) => InfCtx.litTy(x)
+        case _ => typeSymbol(ty) match
+          case S(cls: (ClassSymbol | TypeAliasSymbol)) => typeAndSubstType(Term.TyApp(ty, Nil)(N), pol)
+          case _ => error(msg"Invalid type" -> ty.toLoc :: Nil, S(ty)) // TODO
+
+  private def genPolyType(tvs: Ls[QuantVar], outer: InfVar, body: => InfType)
+      (using ctx: InfCtx, cctx: CCtx) =
+    val bds = tvs.map:
+      case qv @ QuantVar(sym, ub, lb) =>
+        val tv = freshVar(sym)
+        ctx += sym -> tv // TODO: a type var symbol may be better...
+        tv -> qv
+    bds.foreach:
+      case (tv, QuantVar(_, ub, lb)) =>
+        val v = ctx.varSt.getOrElseUpdate(tv.sym, new InfVarState)
+        ub.foreach(ub => v.upperBounds.prepend(SubOr(tv, typeMonoType(ub))))
+        lb.foreach(lb => v.lowerBounds = typeMonoType(lb) :: v.lowerBounds)
+        val lbty = ctx.lbs(tv.sym).foldLeft[Type](Bot)(_ | _)
+        val ubty = ctx.ubs(tv.sym).foldLeft[Type](Top)(_ & _)
+        constrain(lbty, ubty)
+    PolyType(bds.map(_._1), S(outer), Nil, body)
+
+  private def typeType(ty: Term)(using ctx: InfCtx, cctx: CCtx): InfType =
+    typeAndSubstType(ty, true)(using Map.empty)
+  private def typeMonoType(ty: Term)(using InfCtx, CCtx) = monoOrErr(typeType(ty), ty)
+
+  def typePurely(t: Term)(using InfCtx, Scope) =
+    given CCtx = CCtx.init(t, N)
+    val s = synthesize(t)
+    s.effects.foreach(e => summon[InfCtx].constrain(e.domain.guard(SubOr(e.value, Bot))))
+    observe(s.result, t)
+
+  private def constrain(x: Type, y: Type)(using ctx: InfCtx, cctx: CCtx): Unit =
+    ctx.constrain(SubOr(x,y,N)) // TODO
+
+  /** An inline annotation supplies the expected type of the returned expression.
+    * The enclosing lambda retains its parameter types and inferred effects. */
+  private def annotatedBody(lam: Term.Lam): Term =
+    lam.declaredResult.fold(lam.body)(sign => Term.Asc(lam.body, sign))
+
+  private def fundef(td: TermDefinition, lam: Term)
+      (using ctx: InfCtx, cctx: CCtx, scope: Scope) = lam match
+    case fn @ Term.Lam(PlainParamList(params), body) =>
+      val sym = td.sym
+      val signature = td.fullSignature match
+        case S(_) => S(ctx.get(sym).get.value)
+        case N if td.params.isEmpty => td.writtenType.map(typeType)
+        case N => N
+      signature match
+      case S(sigTy) =>
+        ctx += sym -> sigTy
+        ascribe(lam, sigTy)
+        ()
+      case N =>
+        val outer = freshOuter(TempSymbol(S(lam), N, "outer"))(using ctx)
+        given InfCtx = ctx.nestWithOuter(outer)
+        val locals = summon[InfCtx].nest
+        given CCtx = CCtx.init(fn, N)
+        val args = bindParams(params)(using locals)
+        val funTy =
+          if args.exists(mono(_).isEmpty) then
+            // Recursive calls must check higher-rank arguments against their
+            // declared binders. Such an arrow cannot be a monomorphic bound.
+            val ret = freshVar(body, "ret")
+            val eff = freshVar(body, "eff")
+            val self = new RecursiveBinding(PolyFunType(args, ret, eff))
+            locals.env.update(sym, self)
+            val inferred = inferLambda(fn, params, args)(using locals)
+            if self.wasRead then
+              constrain(recursiveResult(inferred.ret, body), ret)
+              constrain(inferred.eff, eff)
+            inferred
+          else
+            val funTyV = freshVar(sym)
+            val self = new RecursiveBinding(funTyV)
+            locals.env.update(sym, self)
+            val inferred = inferLambda(fn, params, args)(using locals)
+            mono(inferred) match
+              case S(t) =>
+                constrain(t, funTyV)
+                t
+              case N =>
+                if self.wasRead then
+                  val ret = recursiveResult(inferred.ret, body)
+                  constrain(InfCtx.funTy(args.map(monoOrErr(_, fn)), ret, inferred.eff), funTyV)
+                inferred
+        val signature = generalize(funTy, S(outer), ctx.lvl + 1)
+        ctx += sym -> signature.scheme
+        onInferredSignature(sym, signature)
+    case _ =>
+      error(msg"Function definition shape not yet supported for ${td.sym.nme}" -> lam.toLoc :: Nil)
+
+  /** Recursive calls in an inferred definition share a monomorphic recursion
+    * variable. An outer forall can supply an instance for that variable, but
+    * a binder under an arrow requires a declared recursive signature. */
+  private def recursiveResult(ty: InfType, body: Term)(using InfCtx, CCtx, Scope): Type = ty match
+    case p: PolyType => recursiveResult(instantiate(p), body)
+    case w: WhenInhabited[InfType] => nameResult(w.domain, recursiveResult(w.value, body), body, "app")
+    case t => mono(t).getOrElse:
+      error(msg"Provide a function signature for this recursive definition. Its result contains a polymorphic function type." -> body.toLoc :: Nil)
+
+  /** Renames a scheme's body and bounds together, preserving shared type nodes.
+    * Symbol renaming is independent of polarity. In particular an invariant
+    * argument's two endpoints share the same copy even in deeply nested types. */
+  private class SchemeRenaming(val names: Map[InfVarSymbol, InfVar], nestedLevel: Int) extends TypeMap:
+    private val types = new java.util.IdentityHashMap[Type, Type]
+    private val clauses = new java.util.IdentityHashMap[SubOr, SubOr]
+    private val general = new java.util.IdentityHashMap[InfType, InfType]
+
+    override def apply(pol: Bool)(t: Type): Type =
+      val prior = types.get(t)
+      if prior != null then prior else
+        val result = t.toBasic match
+          case v: InfVar => names.getOrElse(v.sym, v)
+          case other => super.apply(pol)(other)
+        types.put(t, result)
+        result
+
+    override def apply(c: SubOr): SubOr =
+      val prior = clauses.get(c)
+      if prior != null then prior else
+        val result = super.apply(c)
+        clauses.put(c, result)
+        result
+
+    def body(t: InfType)(using InfCtx, CCtx): InfType =
+      val prior = general.get(t)
+      if prior != null then prior else
+        val result = t match
+          case mono: Type => apply(true)(mono)
+          case w: WhenInhabited[InfType] => WhenInhabited.mapped(w, apply(true), body(w.value))
+          case p: PolyType => copyScheme(p, names, nestedLevel)._1
+          case PolyFunType(args, ret, eff) => PolyFunType(args.map(body), body(ret), apply(true)(eff))
+        general.put(t, result)
+        result
+
+  /** Copies a quantified value without opening it. A nested binder owns its
+    * own variables and their bounds, which can also refer to enclosing binders. */
+  private def copyScheme(p: PolyType, enclosing: Map[InfVarSymbol, InfVar], level: Int)
+      (using InfCtx, CCtx): (PolyType, Map[InfVar, InfVar]) =
+    val fresh = (p.tvs.iterator ++ p.outer).map: v =>
+      v -> InfVar(level, InfVarSymbol(v.sym.origin, v.sym.hint), v.isSkolem)
+    .toMap
+    val map = enclosing ++ fresh.iterator.map((v, copy) => v.sym -> copy)
+    val rename = SchemeRenaming(map, level + 1)
+    copyBounds(p.tvs, rename, N)
+    PolyType(p.tvs.map(fresh), p.outer.map(fresh), p.xbds.map(rename.apply), rename.body(p.body)) -> fresh
+
+  /** Copies live scheme bounds onto fresh variables, preserving their order.
+    * An open instance registers its guarded bounds in the caller's scope.
+    * A frozen scheme keeps private entries until a caller opens it. */
+  private def copyBounds(tvs: Ls[InfVar], rename: SchemeRenaming, active: Opt[ConstraintScope])
+      (using ctx: InfCtx, cc: CCtx): Unit =
+    tvs.foreach: v =>
+      ctx.varSt.get(v.sym).foreach: st =>
+        val ns = new InfVarState
+        ctx.varSt += rename.names(v.sym).sym -> ns
+        st.upperBounds.reverseIterator.foreach: c =>
+          val bound = rename(c)
+          active match
+            case S(scope) => scope.store(bound, ns.upperBounds)
+            case N => ns.upperBounds.prepend(bound)
+        ns.lowerBounds = st.lowerBounds.map(rename(true))
+
+  private def openScheme(x: PolyType)(using ctx: InfCtx, cctx: CCtx) =
+    val PolyType(tvs, outer, xbds, body) = x
+    val env = freshEnv(TempSymbol(N, N, "env"))
+    val map = (outer.map(_.sym -> env).toList ++ tvs.map(v =>
+      val nv = InfVar(ctx.lvl, InfVarSymbol(InstSymbol(v.sym), v.sym.hint), false)
+      tl.log(s"instantiate ${v.showDbg} ~> ${nv.showDbg}")
+      v.sym -> nv
+    )).toMap
+    val rename = SchemeRenaming(map, ctx.lvl + 1)
+    copyBounds(tvs, rename, S(ctx.constraintScope))
+    // TODO bound scheme
+    xbds.foreach(k => ctx.constrain(rename(k)))
+    (rename.body(body), map)
+
+  private def instantiate(x: PolyType)(using InfCtx, CCtx) = openScheme(x)._1
+
+  private def skolemize(x: PolyType, outerBinding: Opt[(InfVarSymbol, InfVar)])(using ctx: InfCtx, cctx: CCtx) =
+    val PolyType(tvs, outer, xbds, body) = x
+    // * Note that by this point, the state is supposed to be frozen/treated as immutable
+    val map = tvs.map(v =>
+      val sk = InfVar(ctx.lvl, InfVarSymbol(InstSymbol(v.sym), v.sym.hint), true)
+      tl.log(s"skolemize ${v.showDbg} ~> ${sk.showDbg}")
+      v.sym -> sk
+    ).toMap ++ outerBinding
+    val rename = SchemeRenaming(map, ctx.lvl + 1)
+    copyBounds(tvs, rename, S(ctx.constraintScope))
+    // xbds.foreach(k => ctx.constrain(rename(k)))
+    rename.body(body)
+
+  /** Quantifies the function's inference variables at its definition level.
+    * Bounds and their fallbacks can mention variables absent from the function
+    * type; each instantiation needs fresh copies of those variables as well. */
+  private def generalize(ty: InfType, outer: Opt[InfVar], lvl: Int)(using ctx: InfCtx, cc: CCtx): InferredSignature =
+    val vars = List.newBuilder[InfVar]
+    object Collect extends BoundTraverser:
+      private val bound = HashSet.empty[InfVar]
+      override def visitType(t: InfType): Unit = t match
+        case p: PolyType =>
+          bound ++= p.tvs
+          bound ++= p.outer
+          super.visitType(p)
+        case t => super.visitType(t)
+      override def visitVariable(v: InfVar): Unit =
+        if bound(v) then super.visitVariable(v)
+        else if v.lvl === lvl && !v.isSkolem then
+          vars += v
+          super.visitVariable(v)
+    Collect.visitType(ty)
+    val bounds = ctx.constraintScope.extruded.reverseIterator.toList
+    bounds.foreach(Collect.visitBound)
+    val quantified = vars.result()
+    ty match
+      case t: Type => TypeSimplifier.scheme(t, quantified, outer, bounds)
+      case _ =>
+        // The monomorphic simplifier cannot eliminate an outer variable using
+        // facts local to a nested forall. Freeze the original scoped graph.
+        val raw = PolyType(quantified, outer, bounds, ty)
+        val (scheme, fresh) = copyScheme(raw, Map.empty, lvl)
+        InferredSignature(raw, scheme, fresh)
+
+  private type Effects = Vector[WhenInhabited[Type]]
+  private case class Synthesis private (result: WhenInhabited[InfType], effects: Effects)
+  private object Synthesis:
+    @tailrec def apply(result: WhenInhabited[InfType], effects: Effects): Synthesis = result.value match
+      case inner: WhenInhabited[InfType] => apply(WhenInhabited(result.domain ++ inner.domain, inner.value), effects)
+      case _ => new Synthesis(result, effects)
+
+  private def effects(t: Type): Effects =
+    if t === Bot then Vector.empty else Vector(WhenInhabited.always(t))
+
+  private def nameResult(domain: CallDomain, value: Type, term: Term, hint: Str)
+      (using ctx: InfCtx, cc: CCtx): Type =
+    if domain.isEmpty then value else
+      val v = freshVar(TempSymbol(Some(term), None, hint))
+      ctx.constrain(domain.guard(SubOr(value, v)))
+      v
+
+  private def observe(result: WhenInhabited[InfType], term: Term)(using InfCtx, CCtx, Scope): InfType =
+    if result.domain.isEmpty then result.value else result.value match
+      case p: PolyType if mono(p.body).isDefined =>
+        // Each use opens the returned forall independently. Put the guarded
+        // body in that scheme so observing the value cannot instantiate it.
+        val level = p.tvs.headOption.orElse(p.outer).fold(summon[InfCtx].lvl + 1)(_.lvl)
+        val v = InfVar(level, InfVarSymbol(TempSymbol(Some(term), None, "app")), false)
+        p.copy(tvs = v :: p.tvs, xbds = result.domain.guard(SubOr(monoOrErr(p.body, term), v)) :: p.xbds, body = v)
+      case value if mono(value).isEmpty =>
+        // A higher-rank arrow cannot be the lower endpoint of a monomorphic
+        // subtype bound. Preserve its binder and guard until the next use.
+        result
+      case value => nameResult(result.domain, monoOrErr(value, term), term, "app")
+
+  private def observeEffects(es: Effects, live: CallDomain, term: Term)(using InfCtx, CCtx, Scope): Type =
+    es.foldLeft[Type](Bot)((sum, e) => sum | nameResult(e.assuming(live).domain, e.value, term, "eff"))
+
+  private def finish(s: Synthesis, live: CallDomain, term: Term)(using InfCtx, CCtx, Scope): (InfType, Type) =
+    (observe(s.result.assuming(live), term), observeEffects(s.effects, live, term))
+
+  /** Keep the synthesized value when checking it against a wider type.
+    * Subsuming Nothing at a polymorphic parameter leaves the call unreachable. */
+  private case class Checked(ascribed: InfType, actual: WhenInhabited[InfType], effect: Type)
+  private def checkedValue(value: InfType, effect: Type): Checked =
+    Checked(value, WhenInhabited.always(value), effect)
+
+  private def checkResult(term: Term, expected: Type)(using ctx: InfCtx, cc: CCtx, scope: Scope): Checked =
+    val s = synthesize(term)
+    val check = SubOr(tryMkMono(s.result.value, term), expected)
+    if s.result.domain.isEmpty || !cc.cache.facts.below(check.x, check.y) then
+      ctx.constrain(s.result.domain.guard(check))
+    Checked(expected, s.result, observeEffects(s.effects, CallDomain.always, term))
+
+  private case class Argument(term: Term, domain: CallDomain, value: Type):
+    def named(using InfCtx, CCtx): Type = nameResult(domain, value, term, "app")
+
+  private case class KnownArrow(params: Type, result: InfType, effect: Type):
+    def accepts(as: Ls[Type])(using ctx: InfCtx): SubOr = (as, params) match
+      case (a :: Nil, ClassLikeType(sym = arr, args = Nil, refinement = (label, p) :: Nil))
+          if arr === ctx.prim.arrSym && label.name === "0" => SubOr(a, p)
+      case _ => SubOr(InfCtx.tupTy(as), params)
+
+  private def app(lhs: Synthesis, rhs: Ls[Elem], t: Term)
+      (using ctx: InfCtx, cctx: CCtx, scope: Scope): Synthesis =
+    val (callee, fresh) = lhs.result.value match
+      case p: PolyType =>
+        val (body, renaming) = openScheme(p)
+        val free = p.xbds.isEmpty && p.tvs.forall(v => ctx.varSt.get(v.sym).forall(st =>
+          st.lowerBounds.isEmpty && !st.upperBounds.iterator.hasNext))
+        (body, if free then p.tvs.iterator.map(v => renaming(v.sym)).toSet else Set.empty[InfVar])
+      case ty => (ty, Set.empty[InfVar])
+    val fields = rhs.map:
+      case f: Fld => f.term
+      case spd: Spd => TODO(s"spread arguments: $spd")
+    callee match
+      case PolyFunType(params, _, _) if params.length != fields.length =>
+        Synthesis(WhenInhabited.always(error(msg"Incorrect number of arguments" -> t.toLoc :: Nil)), lhs.effects)
+      // A polymorphic parameter needs bidirectional checking of its argument.
+      case PolyFunType(params, ret, eff) if params.exists(mono(_).isEmpty) =>
+        var domain = lhs.result.domain
+        val es = Vector.newBuilder[WhenInhabited[Type]]
+        es ++= lhs.effects
+        fields.lazyZip(params).foreach: (f, p) =>
+          val arg = checked(f, p)
+          domain = domain ++ arg.actual.domain ++ CallDomain.of(mono(arg.actual.value).iterator)
+          es ++= effects(arg.effect)
+        es += WhenInhabited.result(domain, eff)
+        Synthesis(WhenInhabited.result(domain, ret), es.result())
+      case _ =>
+        val evaluated = Vector.newBuilder[WhenInhabited[Type]]
+        evaluated ++= lhs.effects
+        val args = fields.map: f =>
+          val s = synthesize(f)
+          evaluated ++= s.effects
+          Argument(f, s.result.domain, tryMkMono(s.result.value, f))
+        val previous = evaluated.result()
+        val arrow = callee match
+          case PolyFunType(params, ret, eff) =>
+            Some(KnownArrow(InfCtx.tupTy(params.map(monoOrErr(_, t))), ret, eff))
+          case ClassLikeType(sym = f, refinement = Nil,
+              args = Wildcard(params, Top) :: Wildcard(Bot, ret) :: Wildcard(Bot, eff) :: Nil)
+              if f === ctx.prim.fnSym => Some(KnownArrow(params, ret, eff))
+          case _ => None
+        arrow match
+          case Some(fn) => knownCall(fn, fresh, args, lhs.result.domain, previous)
+          case None =>
+            val as = args.map(_.named)
+            val ret = freshVar(TempSymbol(Some(t), None, "app"))
+            val eff = freshVar(TempSymbol(Some(t), None, "eff"))
+            ctx.constrain(lhs.result.domain.guard(SubOr(tryMkMono(callee, t), InfCtx.funTy(as, ret, eff))))
+            Synthesis(WhenInhabited.always(ret), previous ++ effects(eff))
+
+  /** Check a known arrow's input once and keep its result and latent effect
+    * conditional on reaching the call. */
+  private def knownCall(arrow: KnownArrow, fresh: Set[InfVar], args: Ls[Argument],
+      calleeDomain: CallDomain, previous: Effects)(using ctx: InfCtx, cctx: CCtx): Synthesis =
+    val liveArgs = args.map(_.value)
+    val check = arrow.accepts(liveArgs)
+    val needsCheck = !cctx.cache.facts.below(check.x, check.y)
+    // If an argument's conditional value reaches both the parameter
+    // check and the next call's domain, name it once. Repeating its
+    // whole history at each subsequent comparison would be quadratic.
+    lazy val inputFactors = CallDomain.of(liveArgs.iterator)
+    val share = args.exists(_.domain.nonEmpty) &&
+      (needsCheck || arrow.effect != Bot && inputFactors.nonEmpty)
+    val as = if share then args.map(_.named) else liveArgs
+    val inherited = if share then calleeDomain else args.foldLeft(calleeDomain)(_ ++ _.domain)
+    if needsCheck then ctx.constrain(inherited.guard(if share then arrow.accepts(as) else check))
+    val strict = strictParameters(arrow, fresh, as.length)
+    lazy val full = inherited ++ (if share then CallDomain.of(as.iterator) else inputFactors)
+    def post[A >: Bot.type <: InfType](value: A): WhenInhabited[A] =
+      if value === Bot then WhenInhabited.always(value)
+      else if strict.isEmpty then WhenInhabited.result(full, value)
+      else
+        val guaranteed = value match
+          case v: Type => CallDomain.of(Iterator.single(v))
+          case _ => CallDomain.always
+        val needed = as.iterator.zipWithIndex.collect {
+          case (a, index) if !strict.get(index).exists(guaranteed.contains) => a
+        }
+        WhenInhabited.result(inherited ++ CallDomain.of(needed), value)
+    val latent = post(arrow.effect)
+    Synthesis(post(arrow.result), if latent.value === Bot then previous else previous :+ latent)
+
+  /** Finds parameter variables that can stand for the actual argument's
+    * least type. They must be fresh, free of scheme bounds and used only
+    * covariantly beyond their single parameter slot. If a postcondition
+    * requires that variable to be inhabited, it already observes the
+    * argument's existence. Keeping the parameter as a name lets several
+    * result fields share a compound argument without unfolding it. */
+  private def strictParameters(arrow: KnownArrow, fresh: Set[InfVar], arity: Int)
+      (using ctx: InfCtx): Map[Int, InfVar] = (arrow.params, arrow.result) match
+    case (row: ClassLikeType, result: Type) if fresh.nonEmpty && row.sym === ctx.prim.arrSym &&
+        row.refinement.length === arity =>
+      val choices = HashMap.empty[InfVar, Int]
+      val blocked = HashSet.empty[InfVar]
+      object Scan extends TypeTraverser:
+        private def seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
+        private val positive = seen
+        private val negative = seen
+        override def apply(pol: Bool)(t: Type): Unit = if (if pol then positive else negative).add(t) then
+          t.toBasic match
+            case v: InfVar => if !pol then blocked += v
+            case _ => super.apply(pol)(t)
+      row.refinement.iterator.zipWithIndex.foreach:
+        case ((label, v: InfVar), i) if fresh(v) && label.name === i.toString =>
+          if choices.contains(v) then blocked += v else choices += v -> i
+        case ((_, other), _) =>
+          Scan(false)(other)
+          Scan(true)(other)
+      Scan(true)(result)
+      Scan(true)(arrow.effect)
+      choices.iterator.collect { case (v, i) if !blocked(v) => i -> v }.toMap
+    case _ => Map.empty
+
+
+  private def selproj(t: Term, cls: Term, field: Tree.Ident)(using InfCtx, CCtx, Scope)
+    : (InfType, Type) =
+    val (ty, eff) = typeCheck(t)
+    cls.symbol.flatMap(_.asCls.flatMap(sym => sym.defn.map(sym -> _))) match
+      case S(clsSym -> clsDfn) =>
+        val map = HashMap[LocalSymbol, TypeArg]()
+        val targs = clsDfn.tparams.map {
+          case TyParam(_, _, targ) =>
+            val ty = freshWildcard(targ)
+            map += targ -> ty
+            ty
+        }
+        val fs = targs.map(_ => false) // TODO
+        constrain(tryMkMono(ty, t), ClassLikeType(summon[InfCtx].prim.classTag(clsSym), targs, Nil, fs, N))
+        require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
+        (clsDfn.paramsOpt.fold(Nil)(_.params).map {
+          case Param(sym = sym, sign = sign) =>
+            if sym.nme === field.name then sign else N
+        }.filter(_.isDefined)) match
+          case S(res) :: Nil => (typeAndSubstType(res, pol = true)(using map.toMap), eff)
+          case _ => (error(msg"${field.name} is not a valid member in class ${clsSym.nme}" -> t.toLoc :: Nil), Bot)
+      case N => 
+        (error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil), Bot)
+
+  private def newobj(cls: Term, args: Ls[Term])(using InfCtx, CCtx, Scope) =
+    cls.symbol.flatMap(_.asCls.flatMap(_.defn)) match
+    case S(clsDfn: ClassDef.Parameterized) =>
+      require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
+      val argsList = args match
+        case Nil => Nil
+        case Term.Tup(elems) :: Nil => elems.map:
+          case PlainFld(term) => term
+          case _ => ???
+        case _ => ???
+      if argsList.length != clsDfn.params.params.length then
+        (error(msg"The number of parameters is incorrect" -> cls.toLoc :: Nil), Bot)
+      else
+        val map = HashMap[LocalSymbol, TypeArg]()
+        val targs = clsDfn.tparams.map {
+          case TyParam(_, S(_), targ) =>
+            val ty = freshVar(targ)
+            map += targ -> ty
+            ty
+          case TyParam(_, N, targ) =>
+            // val ty = freshWildcard // FIXME probably not correct
+            val ty = freshVar(targ)
+            map += targ -> ty
+            ty
+        }
+        val effBuff = ListBuffer.empty[Type]
+        require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
+        argsList.iterator.zip(clsDfn.params.params).foreach {
+          case (arg, Param(sign = S(sign))) =>
+            val (ty, eff) = ascribe(arg, typeAndSubstType(sign, pol = true)(using map.toMap))
+            effBuff += eff
+          case _ => ???
+        }
+        val fs = targs.map(_ => false) // TOOD
+        (ClassLikeType(summon[InfCtx].prim.classTag(clsDfn.sym), targs, Nil, fs, N), effBuff.foldLeft[Type](Bot)((res, e) => res | e))
+    case S(clsDfn: ClassDef.Plain) => ??? // TODO
+    case N => 
+      (error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil), Bot)
+
+  private def typeSplit
+      (split: Split, sign: Opt[InfType])(using ctx: InfCtx, cc: CCtx, scope: Scope)
+      : (InfType, Type) =
+    import MatchCtx.*
+    val res = sign.getOrElse(freshVar(new TempSymbol(N, N, "res")))
+    val eff = freshVar(new TempSymbol(N, N, "eff"))
+    val matching = ctx.arm.fold(new SplitTyping)(_.split)
+    val incoming = ctx.arm.fold[MatchCtx](Always)(_.path)
+
+    // Return the condition for falling off this subtree, relative to its
+    // entry. The enclosing alternative receives both ways the branch can
+    // fail, even when the consequent contains more scrutinees or bindings.
+    def visit(split: Split, entry: MatchCtx)(using lexical: InfCtx): MatchCtx = split match
+      case Split.Cons(Branch(ref, pat, cons), alts) =>
+        val pattern = pat match
+          case cp: FlatPattern.ClassLike =>
+            val sym = cp.symbol
+            val params = sym.defn.get.tparams
+            ClassLikeType(ctx.prim.classTag(sym), params.map(_ => Wildcard.empty), Nil, params.map(_ => false), N) :: Nil
+          case FlatPattern.Lit(literal) =>
+            // Floating-point patterns compare numerically. Both signed zeros take the
+            // same branch even though their signs are observable in arithmetic.
+            val other = literal match
+              case MachineNumLit(MachineNum.Float32(n)) if n == 0 => S(MachineNumLit(MachineNum.Float32(-n)))
+              case MachineNumLit(MachineNum.Float64(n)) if n == 0 => S(MachineNumLit(MachineNum.Float64(-n)))
+              case _ => N
+            InfCtx.litTy(literal) :: other.map(InfCtx.litTy).toList
+          case _ => Nil
+        pattern match
+          case p :: rest =>
+            val s = matching.subject(ref, matching.under(entry, lexical).givenIn:
+              tryMkMono(typeCheck(ref)._1, ref))
+            val hit = rest.foldLeft[MatchCtx](Test(s, p, true))((r, alt) => r.or(Test(s, alt, true)))
+            val miss = rest.foldLeft[MatchCtx](Test(s, p, false))((r, alt) => r.and(Test(s, alt, false)))
+            val residual = visit(cons, entry.and(hit))
+            // miss ∨ (hit ∧ residual) is equivalent to miss ∨ residual.
+            val next = miss.or(residual)
+            next.and(visit(alts, entry.and(next)))
+          case Nil =>
+            error(msg"Unsupported pattern" -> pat.toLoc :: Nil)
+            Never
+      case Split.Else(e) =>
+        matching.under(entry, lexical).givenIn:
+          constrain(ascribe(e, res)._2, eff)
+        Never
+      case Split.Let(name, term, tail) =>
+        val nested = matching.under(entry, lexical).nest
+        nested.givenIn:
+          val (termTy, termEff) = typeCheck(term)
+          constrain(termEff, eff)
+          nested += name -> termTy
+        visit(tail, entry)(using nested)
+      case Split.End => Always
+      case _ => ???
+
+    val uncovered = incoming.and(visit(split, incoming))
+    if uncovered != Never then matching.under(uncovered, ctx).constrain(SubOr(Top, Bot))
+    (res, eff)
+
+  def ascribe(lhs: Term, rhs: InfType)(using InfCtx, Scope): (InfType, Type) =
+    val c = checked(lhs, rhs)
+    (c.ascribed, c.effect)
+
+  private def checked(lhs: Term, rhs: InfType)(using ctx: InfCtx, scope: Scope): Checked =
+  trace[Checked](s"${ctx.lvl}. Ascribing ${lhs.showDbg} : ${rhs.showDbg}", res => s"! ${res.effect.showDbg}"):
+    given CCtx = CCtx.init(lhs, S(rhs))
+    (lhs, rhs) match
+    case (lam @ Term.Lam(PlainParamList(params), body), ft @ PolyFunType(args, ret, eff)) => // * annoted functions
+      if params.length != args.length then
+        checkedValue(error(msg"Cannot type this ${lhs.describe} as ${rhs.show}" -> lhs.toLoc :: Nil), Bot)
+      else
+        val nestCtx = ctx.nest
+        params.lazyZip(args).foreach((param, ty) => nestCtx += param.sym -> ty)
+        given InfCtx = nestCtx
+        val (_, effTy) = ascribe(annotatedBody(lam), ret)
+        constrain(effTy, eff)
+        checkedValue(ft, Bot)
+    case (Term.Lam(params, body), ft @ ClassLikeType(fn, (args: ClassLikeType)::ret::eff::Nil, _,_,_))
+        if fn === ctx.prim.fnSym =>
+      checked(lhs, PolyFunType(args.refinement.values.toList, ret.posPart, eff.posPart))
+    case (term, pt @ PolyType(_, outer, _, _)) => // * generalize
+      val outerBinding = outer.map(v => v.sym -> freshOuter(v.sym)(using ctx))
+      val nextCtx = outerBinding.fold(ctx.nextLevel)(binding => ctx.nestWithOuter(binding._2))
+      given InfCtx = nextCtx
+      val inner = checked(term, skolemize(pt, outerBinding))
+      constrain(inner.effect, Bot) // * never generalize terms with effects
+      // Checking a written forall has no inferred scheme in which to retain
+      // residual constraints. A captured value cannot silently acquire a type
+      // that depends on the caller's private choice of a type argument.
+      if nextCtx.constraintScope.extruded.iterator.hasNext then
+        error(msg"Checking this polymorphic signature would constrain a captured value using a type local to the body."
+          -> term.toLoc :: Nil)
+      Checked(pt, inner.actual, Bot)
+    case (Term.IfLike(_, IfLikeForm.ReturningIf, split), ty) => // * propagate
+      val (value, eff) = typeSplit(split.getExpandedSplit, S(ty))
+      checkedValue(value, eff)
+    case (Term.Asc(term, ty), rhs) =>
+      ascribe(term, typeType(ty))
+      checked(term, rhs)
+    case (lhs, rhs: Type) => rhs.conjuncts.toList match
+      case rhs :: Nil =>
+        checkResult(lhs, monoOrErr(rhs, lhs))
+      case cs =>
+        val e = cs.map(c => ascribe(lhs, c)._2).reduce(_|_)
+        checkedValue(rhs, e)
+    case _ =>
+      rhs match
+        case pf: PolyFunType if mono(pf).isEmpty =>
+          val s = synthesize(lhs)
+          val bad = error(msg"Cannot check this ${lhs.describe} against ${rhs.show}" -> lhs.toLoc :: Nil)
+          Checked(bad, s.result, observeEffects(s.effects, CallDomain.always, lhs))
+        case _ =>
+          checkResult(lhs, monoOrErr(rhs, lhs)).copy(ascribed = rhs)
+
+  def typeCheck(t: Term)(using ctx: InfCtx, scope: Scope): (InfType, Type) =
+    given CCtx = CCtx.init(t, N)
+    finish(synthesize(t), CallDomain.always, t)
+
+  private def synthesize(t: Term)(using ctx: InfCtx, scope: Scope): Synthesis =
+    given CCtx = CCtx.init(t, N)
+    t match
+      case r: (Ref | SimpleRef) =>
+        val result = ctx.get(r.sym).getOrElse(WhenInhabited.always(error(msg"Variable not found: ${r.sym.nme}" -> t.toLoc :: Nil)))
+        Synthesis(result, Vector.empty)
+      case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesize(lhs), rhs, t)
+      case Blk(stats, res) =>
+        val effBuff = Vector.newBuilder[WhenInhabited[Type]]
+        def goStats(stats: Ls[Statement]): Unit = stats match
+          case Nil => ()
+          case (term: Term) :: stats =>
+            effBuff ++= synthesize(term).effects
+            goStats(stats)
+          case LetDecl(sym, _) :: DefineVar(sym2, rhs) :: stats =>
+            require(sym2 is sym)
+            val s = synthesize(rhs)
+            effBuff ++= s.effects
+            ctx.env.update(sym, s.result)
+            goStats(stats)
+          case (td @ TermDefinition(k = Fun, params = ps :: Nil, body = S(body))) :: stats =>
+            fundef(td, Term.Lam(ps, body)(td.writtenType.filter(_ => td.flags.hasResultAnnotation)))
+            goStats(stats)
+          case (td @ TermDefinition(k = Fun, params = Nil, body = S(body))) :: stats =>
+            fundef(td, body)  // * may be a case expressions
+            goStats(stats)
+          case (td @ TermDefinition(k = Fun, writtenType = S(sig), body = None)) :: stats =>
+            ctx += td.sym -> typeType(sig)
+            goStats(stats)
+          case (clsDef: ClassDef) :: stats =>
+            // typeNames.add(clsDef.sym.nme)
+            // clsDef.ext match
+            //   case S(Term.New(ty, _, N)) => createADTCtor(clsDef, ty)
+            //   case _ => ()
+            goStats(stats)
+          case (modDef: ModuleOrObjectDef) :: stats =>
+            // typeNames.add(modDef.sym.nme)
+            goStats(stats)
+          case Import(sym, str, pth) :: stats =>
+            goStats(stats) // TODO:
+          case (_: SetConfig) :: stats =>
+            goStats(stats)
+          case stat :: _ =>
+            TODO(stat)
+        // Mutually recursive bodies share the types of their separate signatures.
+        stats.foreach:
+          case td @ TermDefinition(k = Fun, body = S(_)) =>
+            td.fullSignature.foreach(sig => ctx += td.sym -> typeType(sig))
+          case _ => ()
+        goStats(stats)
+        val s = synthesize(res)
+        Synthesis(s.result, effBuff.result() ++ s.effects)
+      case _ =>
+        val (value, eff) = typeTerm(t)
+        Synthesis(WhenInhabited.always(value), effects(eff))
+
+  private def bindParams(params: Ls[Param])(using ctx: InfCtx, cc: CCtx): Ls[InfType] =
+    params.map: param =>
+      val ty = param.sign.map(typeType).getOrElse(freshVar(param.sym))
+      ctx += param.sym -> ty
+      ty
+
+  private def inferLambda(lam: Term.Lam, params: Ls[Param], tvs: Ls[InfType])
+      (using InfCtx, CCtx, Scope): PolyFunType =
+    // A callable arrow already witnesses every component of its domain.
+    // Only its returned value and latent effects can use this assumption.
+    val live = CallDomain.of(tvs.iterator.flatMap(mono))
+    val (bodyTy, eff) = finish(synthesize(annotatedBody(lam)), live, lam.body)
+    val inferred = params.lazyZip(tvs).collect { case (p, v: InfVar) if p.sign.isEmpty => p -> v }.toList
+    val empty = TypeSimplifier.emptyParameters(inferred.map(_._2))
+    inferred.foreach: (param, v) =>
+      if empty(v) then raise(WarningReport(
+        msg"No value can satisfy the inferred type of parameter ${param.sym.nme}." -> param.toLoc ::
+        msg"This function body is unreachable." -> lam.body.toLoc :: Nil))
+    PolyFunType(tvs, bodyTy, eff)
+
+  private def typeTerm(t: Term)(using ctx: InfCtx, scope: Scope): (InfType, Type) =
+  trace[(InfType, Type)](s"${ctx.lvl}. Typing ${t.showDbg}", r => s": (${r._1.showDbg}, ${r._2.showDbg})"):
+    given CCtx = CCtx.init(t, N)
+    t match
+      case Term.Error() => (Bot, Bot) // TODO: error type?
+      case UnitVal() | OmittedResult() => (ctx.prim.unitTy, Bot)
+      case Lit(lit) => (InfCtx.litTy(lit), Bot)
+      case trm @ Term.Sel(t, l) =>
+        val (ty, eff) = typeCheck(t)
+        val r = freshVar(trm, "")
+        constrain(tryMkMono(ty, t) , InfCtx.refinedObj(Ls(l -> r)))
+        (r, eff)
+      case sel @ Term.SynthSel(Ref(_: TopLevelSymbol), nme) if sel.symbol.isDefined =>
+        typeCheck(Ref(sel.symbol.get)(sel.nme, N))
+      case Term.SelProj(term, cls, field) => selproj(term, cls, field)
+      case Term.Tup(fields) => // TODO tup type
+        var eff: Type = Bot
+        val fs = fields.zipWithIndex.map:
+          case (f: Fld, i) =>
+            val (ty, ef) = typeCheck(f.term)
+            eff |= ef
+            (Tree.Ident(i.toString): Tree.Ident, tryMkMono(ty, f))
+          case (spd: Spd, _) => TODO(s"spread arguments: $spd")
+        (InfCtx.refinedObj(fs), eff)
+      case Term.IfLike(_, IfLikeForm.ReturningIf, split) =>
+        typeSplit(split.getExpandedSplit, N)
+      case lam @ Lam(PlainParamList(params), _) =>
+        given InfCtx = ctx.nest
+        (inferLambda(lam, params, bindParams(params)), Bot)
+      case Term.New(cls, args, N) => newobj(cls, args)
+      case Term.Asc(term, ty) =>
+        val res = typeType(ty)(using ctx)
+        ascribe(term, res)
+      case Term.Annotated(Annot.Untyped, _) => (Bot, Bot)
+      case _ =>
+        (error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil), Bot)

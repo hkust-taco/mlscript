@@ -1,0 +1,46 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+fun one: Int32(1) -> Int32(1)
+fun one(x) = x
+
+:e
+fun wrong: Int32(1) -> Int32(1)
+fun wrong(x) = Int32(2)
+//│ ╔══[COMPILATION ERROR] Type error in Int32 literal with expected type Int32(1)
+//│ ║  l.+2: 	fun wrong(x) = Int32(2)
+//│ ║        	               ^^^^^^^^
+//│ ╙── because: cannot constrain  Int32(2)  <:  Int32(1)
+
+Int32(42) as Int32
+//│ Type: Int32
+
+Int31(5) as 5
+//│ Type: 5
+
+5 as Int31(5)
+//│ Type: 5
+
+Float64(-0)
+//│ Type: Float64(-0.0)
+
+fun matchZero: Float64(-0) -> true
+fun matchZero(x) = if x is Float64(0) then true else false
+
+Int31(-1073741824) as Int
+//│ Type: Int
+
+1073741823 as Int31
+//│ Type: Int31
+
+:e
+1073741824 as Int31
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Int31
+//│ ║  l.+1: 	1073741824 as Int31
+//│ ║        	^^^^^^^^^^
+//│ ╙── because: cannot constrain  1073741824  <:  Int31
+//│ Type: Int31
+
+
+fun boxedPattern: 5 -> true
+fun boxedPattern(x) = if x is Int31(5) then true else false

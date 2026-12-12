@@ -1,0 +1,74 @@
+#config(language: Language(typeCheck: TypeChecking()))
+
+// Each caller chooses A. Returning 1 also has to work when the caller chooses Str.
+:e
+fun constantOne: [A] -> (A -> A)
+fun constantOne(x) = 1
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type A
+//│ ║  l.+2: 	fun constantOne(x) = 1
+//│ ║        	                     ^
+//│ ╙── because: cannot constrain  1  <:  A
+
+constantOne('sample) as Str
+//│ Type: Str
+
+// The body may use either declared bound, including a bound on another binder.
+fun widen: [A extends Int] -> A -> Int
+fun widen(x) = x
+
+fun inject: [A restricts Int] -> Int -> A
+fun inject(x) = x
+
+fun transitive: [A extends B, B extends C, C] -> A -> C
+fun transitive(x) = x
+
+:e
+fun narrow: [A] -> A -> Int
+fun narrow(x) = x
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+2: 	fun narrow(x) = x
+//│ ║        	                ^
+//│ ╙── because: cannot constrain  A  <:  Int
+
+:e
+fun distinct: [A, B] -> A -> B
+fun distinct(x) = x
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type B
+//│ ║  l.+2: 	fun distinct(x) = x
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  A  <:  B
+
+fun cycle: [A extends B, B extends A] -> A -> B
+fun cycle(x) = x
+
+// An inferred local type can stand for the rigid A, in either direction.
+fun throughLocal: [A] -> A -> A
+fun throughLocal(x) = {
+  fun keep(y) = y
+  keep(x)
+}
+//│ Signature of keep: ['y] -> ('y) -> 'y
+
+class Container[T](val value: T)
+
+// The type of a captured container cannot depend on the caller's choice of element type.
+:e
+fun capture(container) = (() => container) as [A] -> (() -> Container[A])
+//│ ╔══[COMPILATION ERROR] Checking this polymorphic signature would constrain a captured value using a type local to the body.
+//│ ║  l.+1: 	fun capture(container) = (() => container) as [A] -> (() -> Container[A])
+//│ ╙──      	                          ^^^^^^^^^^^^^^^
+//│ Signature of capture: (⊤) -> [outer, 'A] -> () -> Container['A]
+
+// Token has no fields, so Token[Nothing] can have ordinary values. Its read
+// bound suffices for every A the caller may choose for the returned function.
+class Token[T]()
+
+:fixme
+fun captureReadOnly(x) = (() => x) as [A] -> (() -> Token[out A])
+//│ ╔══[COMPILATION ERROR] Checking this polymorphic signature would constrain a captured value using a type local to the body.
+//│ ║  l.+1: 	fun captureReadOnly(x) = (() => x) as [A] -> (() -> Token[out A])
+//│ ╙──      	                          ^^^^^^^
+//│ Signature of captureReadOnly: (⊤) -> [outer, 'A] -> () -> Token[out 'A]
+
+fun knownReadOnly(x: Token[out Nothing]) = (() => x) as [A] -> (() -> Token[out A])
+//│ Signature of knownReadOnly: (Token[⊥]) -> [outer, 'A] -> () -> Token[out 'A]

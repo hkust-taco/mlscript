@@ -1,0 +1,77 @@
+#config(language: Language(typeCheck: TypeChecking()))
+
+// Both alternatives have the same runtime tag. The first covers the source.
+class Box[A]()
+fun intoUnion(b: Box[1]) = b as (Box[1] | Box["s"])
+//│ Signature of intoUnion: (Box[1]) -> Box[1] | Box["s"]
+
+fun giveBool: Any -> Bool
+fun giveBool(x) = true
+fun recover(x) = giveBool(x) as (true | false)
+recover(0)
+//│ Signature of recover: (⊤) -> true | false
+//│ Type: true | false
+
+fun remaining(b: Bool & ~true) = b as false
+//│ Signature of remaining: (Bool & ¬true) -> false
+
+// The solver can prove this emptiness comparison directly.
+fun emptyArgument(x: (Int | Str) & ~Int & ~Str) = x as Nothing
+//│ Signature of emptyArgument: (⊥) -> ⊥
+
+// The same empty type makes the whole target argument tuple empty.
+fun restrictDomain(f: (Any, Str) -> Int) =
+  f as (((Int | Str) & ~Int & ~Str, Int) -> Int)
+//│ Signature of restrictDomain: ((⊤, Str) -> Int) -> (⊥, Int) -> Int
+
+// Empty siblings discharge an incompatible field in either position.
+// With both arguments inhabited, the mismatch must still be reported.
+fun restrictSwapped(f: (Str, Any) -> Int) =
+  f as ((Int, (Int | Str) & ~Int & ~Str) -> Int)
+//│ Signature of restrictSwapped: ((Str, ⊤) -> Int) -> (Int, ⊥) -> Int
+
+:e
+fun restrictLive(f: (Any, Str) -> Int) = f as ((Bool, Int) -> Int)
+//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type (Bool, Int) -> Int
+//│ ║  l.+1: 	fun restrictLive(f: (Any, Str) -> Int) = f as ((Bool, Int) -> Int)
+//│ ║        	                                         ^
+//│ ╟── because: cannot constrain  (⊤, Str) -> Int  <:  (Bool, Int) -> Int
+//│ ╟── because: cannot constrain  Array & {0: Bool, 1: Int}  <:  Array & {0: ⊤, 1: Str}
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Signature of restrictLive: ((⊤, Str) -> Int) -> (Bool, Int) -> Int
+
+// Defer the two checks together until the input pair is inhabited.
+fun twoFields: (Int, Str) -> Int
+fun forwardFields(x, y) = twoFields(x, y)
+fun empty: Nothing
+forwardFields(empty, 0)
+forwardFields("s", empty)
+forwardFields(1, "s")
+//│ Signature of forwardFields: ['x, 'y] -> ('x, 'y) -> Int
+//│ Where:
+//│   'x <: ⊥ ∨ 'y <: ⊥ ∨
+//│       'x <: Int
+//│       'y <: Str
+//│ Type: Int
+
+:e
+forwardFields(1, 0)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	forwardFields(1, 0)
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: 0}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  0  <:  'y
+//│ ╟── because: cannot constrain  0  <:  ⊥
+//│ ╟── because: cannot constrain  'y  <:  Str
+//│ ╙── because: cannot constrain  0  <:  Str
+//│ Type: Int
+
+fun invokeFields(f: (Int, Str) -> Int) = f(1, "")
+invokeFields(forwardFields)
+//│ Signature of invokeFields: ((Int, Str) -> Int) -> Int
+//│ Type: Int
+
+// Aborting argument evaluation skips the call and preserves the abort effect.
+fun abort: () ->{Bool} Nothing
+fun abortForward() = forwardFields(abort(), 0)
+//│ Signature of abortForward: () ->{Bool} ⊥

@@ -147,7 +147,90 @@ let t = new Some(true) in t.Some#value
 data class Printer[T](f: T -> Str)
 
 fun foofoo(x) =
+  if x is Int then
+    let t = x + 1 in "foo"
+foofoo
+//│ Type: (¬Int ∨ Int) -> Str
+
+fun foofoo(x) =
   let t = x + 1 in "foo"
+
+:d
+foofoo
+//│ Elab: { member:foofoo⁰ }
+//│ 1. Typing { member:foofoo⁰‹509› }
+//│ | 1. Typing member:foofoo⁰‹509›
+//│ | : ([outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str, ⊥)
+//│ : ([outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str, ⊥)
+//│ CONSTRAINT ⊥ <: ⊥
+//│ Type: [outer, 'x] -> 'x -> Str
+//│ Where:
+//│   'x <: Int
+//│ simplifyStructure(D( Int ))
+//│ | simplifyStructure(Int)
+//│ | = Int
+//│ | simplifyStructure(¬⊥)
+//│ | | simplifyStructure(⊥)
+//│ | | = ⊥
+//│ | = ⊤
+//│ = Int
+//│ simplifyStructure('x38_2 ->{⊥} Str)
+//│ | simplifyStructure('x38_2)
+//│ | = 'x38_2
+//│ | simplifyStructure(Str)
+//│ | = Str
+//│ | simplifyStructure(⊥)
+//│ | = ⊥
+//│ = 'x38_2 ->{⊥} Str
+//│ Simplifying type [outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str
+//│ | Analyse[+] [outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str  []
+//│ | | Analyse[+] 'x38_2 ->{⊥} Str  []
+//│ | | | Analyse[-] 'x38_2  []
+//│ | | | | Analyse[-] Int  ['x38_2]
+//│ | | | | | Level is < 0
+//│ | | | Analyse[+] Str  []
+//│ | | | | Level is < 0
+//│ | | | Analyse[+] ⊥  []
+//│ | | | | Level is < 0
+//│ Unif-pre: HashMap()
+//│ Occ#: TreeMap(InfVar(2,38,<>,false) -> 1)
+//│ Pos: TreeSet(InfVar(2,36,<>,true))
+//│ Neg: TreeSet(InfVar(2,36,<>,true), InfVar(2,38,<>,false))
+//│ Rec: TreeSet()
+//│ Unif: TreeMap()
+//│ subst([outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str)
+//│ | subst('x38_2 ->{⊥} Str)
+//│ | | subst('x38_2)
+//│ | | | Repr: 'x38_2
+//│ | | | subst(Int)
+//│ | | | = Int
+//│ | | = Int
+//│ | | subst(Str)
+//│ | | = Str
+//│ | | subst(⊥)
+//│ | | = ⊥
+//│ | = Int ->{⊥} Str
+//│ = [outer36_2, 'x38_2] -> Int ->{⊥} Str
+//│ Type: Int -> Str
+
+fun f() = new Printer(foofoo)
+f
+//│ Type: ['T] -> () -> Printer['T]
+//│ Where:
+//│   'T <: Int
+
+f().Printer#f(42)
+//│ Type: Str
+
+:e
+f().Printer#f("oops")
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type 'T
+//│ ║  l.+1: 	f().Printer#f("oops")
+//│ ║        	              ^^^^^^
+//│ ╟── because: cannot constrain  Str  <:  'T
+//│ ╟── because: cannot constrain  Str  <:  'T1
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Type: Str
 
 new Printer(foofoo)
 //│ Type: Printer['T]

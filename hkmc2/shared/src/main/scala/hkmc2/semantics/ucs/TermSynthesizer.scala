@@ -101,7 +101,7 @@ trait TermSynthesizer(using State):
     * class in diagnostics. */
   protected final def newSubclass(parent: Term, methods: ClassSymbol => Ls[TermDefinition], loc: Opt[Loc]): Term.New =
     val symbol = new ClassSymbol(Tree.DummyTypeDef(syntax.Cls), Ident("$anon"))
-    val body = ObjBody(Term.Blk(methods(symbol), Term.Lit(UnitLit(false))))
+    val body = ObjBody(Term.Blk(methods(symbol), Term.OmittedResult()))
     // The declaration of the class is the one that the elaborator builds for a written refinement, which
     // lowering reads to define the class and the cloner reads to copy the term (see `Elaborator.mkNew`).
     val extension = new Term.New(parent, Nil, N)(FlowSymbol.neww(), N)

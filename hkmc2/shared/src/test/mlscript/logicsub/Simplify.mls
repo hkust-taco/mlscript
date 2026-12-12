@@ -1,0 +1,465 @@
+:.
+
+fun integer: Int -> Int
+
+// The unconditional input bound rules out the string arm.
+fun restricted(x) =
+  let n = integer(x)
+  if x is Str then "unreachable" else n
+restricted
+//│ Signature of restricted: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Str ∨ Int <: 'res
+//│   'x <: Int
+//│ Type: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Str ∨ Int <: 'res
+//│   'x <: Int
+
+restricted(1)
+//│ Type: Int
+
+:e
+restricted("s")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	restricted("s")
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  "s"  <:  'x
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: ⊥
+
+// A failed check can leave inconsistent bounds in the diagnostic's recovery type.
+:e
+let n = (x => x)(1) in
+  let bad = n as Str in n
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Str
+//│ ║  l.+2: 	  let bad = n as Str in n
+//│ ║        	            ^
+//│ ╟── because: cannot constrain  'x  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: 'x
+//│ Where:
+//│   1 <: 'x
+//│   'x <: Str
+
+// A chain of identity calls has one variable shared between input and result.
+fun identity(x) = x
+fun chain(x) = identity(identity(identity(x)))
+chain
+//│ Signature of identity: ['x] -> ('x) -> 'x
+//│ Signature of chain: ['x] -> ('x) -> 'x
+//│ Type: ['x] -> ('x) -> 'x
+
+:ns
+chain(1)
+//│ Type: 1
+//│ Raw type: 'x
+//│ Where:
+//│   1 <: 'x
+//│ Simplified type: 1
+
+chain("s")
+//│ Type: "s"
+
+:e
+chain("s") as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	chain("s") as Int
+//│ ║        	^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int
+
+// A nested pair uses the same component twice at each level.
+fun pair(x) = [x, x]
+fun nested(x) = pair(pair(pair(pair(x))))
+nested
+//│ Signature of pair: ['x] -> ('x) -> Object & {0: 'x, 1: 'x}
+//│ Signature of nested: ['x, 'x1, 'x2, 'x3] -> ('x) -> Object & {0: 'x1, 1: 'x1}
+//│ Where:
+//│   Object & {0: 'x2, 1: 'x2} <: 'x1
+//│   Object & {0: 'x3, 1: 'x3} <: 'x2
+//│   Object & {0: 'x, 1: 'x} <: 'x3
+//│ Type: ['x, 'x1, 'x2, 'x3] -> ('x) -> Object & {0: 'x1, 1: 'x1}
+//│ Where:
+//│   Object & {0: 'x2, 1: 'x2} <: 'x1
+//│   Object & {0: 'x3, 1: 'x3} <: 'x2
+//│   Object & {0: 'x, 1: 'x} <: 'x3
+
+// A union inside an intersection and an arrow under negation both need parentheses.
+fun grouped: [A, B, C] -> ((A | B) & C, ~(Int -> Str)) -> (A | (B & C))
+grouped
+//│ Type: ['A, 'B, 'C] -> (('A | 'B) & 'C, ¬((Int) -> Str)) -> 'A | 'B & 'C
+
+fun finish(x) =
+  let y = x
+finish
+//│ Signature of finish: (⊤) -> ()
+//│ Type: (⊤) -> ()
+
+[finish(1) as (), (), unsafe.undefined, null]
+//│ Type: Object & {0: (), 1: (), 2: undefined, 3: null}
+
+:e
+unsafe.undefined as ()
+//│ ╔══[COMPILATION ERROR] Type error in undefined literal with expected type ()
+//│ ║  l.+1: 	unsafe.undefined as ()
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  undefined  <:  ()
+
+// A disjointness requirement with no fallback is an unconditional bound.
+fun noStrings: ~Str -> Int
+fun keep(x) =
+  let n = noStrings(x)
+  x
+keep
+//│ Signature of keep: ['x] -> ('x) -> 'x
+//│ Where:
+//│   'x <: ¬Str
+//│ Type: ['x] -> ('x) -> 'x
+//│ Where:
+//│   'x <: ¬Str
+
+// Both exclusions restrict the same union. Bool remains available to callers.
+fun oneOfThree: (Int | Str | Bool) -> ()
+fun noInts: ~Int -> ()
+fun remaining(x) =
+  let a = noInts(x)
+  let b = oneOfThree(x)
+  let c = noStrings(x)
+  x
+remaining
+//│ Signature of remaining: ['x] -> ('x) -> 'x
+//│ Where:
+//│   'x <: Bool
+//│ Type: ['x] -> ('x) -> 'x
+//│ Where:
+//│   'x <: Bool
+
+remaining(true)
+//│ Type: true
+
+:e
+remaining(1)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	remaining(1)
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  1  <:  'x
+//│ ╙── because: cannot constrain  1  <:  Bool
+//│ Type: 'x
+//│ Where:
+//│   1 <: 'x
+//│   'x <: Bool
+
+// The same exclusions exhaust a two-member union in a single type expression.
+fun exhausted: (~Str & ~Int & (Int | Str)) -> Int
+exhausted
+//│ Type: (⊥) -> Int
+
+// The ordinary signature inlines the fallthrough. Both diagnostic views keep its guarded bounds.
+:ns
+fun pick(x, y) = if x is Int and y is Str then x else 2
+//│ Signature of pick: ['x, 'res, 'y] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int ∧ ('x <: ¬Int ∨ 'y <: Str) ∨ 2 <: 'res
+//│   'x >:< Int ∧ 'y >:< Str => 'x & Int <: 'res
+//│ Raw signature of pick: [outer, 'x, 'reach, 'eff, 'res, 'y] -> ('x, 'y) ->{'eff} 'res
+//│ Where:
+//│   'x <: Int ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨ ⊥ <: 'eff
+//│   'reach <: ⊥ ∨ 2 <: 'res
+//│   'x <: ¬Int ∨ 'y <: Str ∨ ⊤ <: 'reach
+//│   'x <: ¬Int ∨ 'y <: ¬Str ∨ ⊥ <: 'eff
+//│   'x <: ¬Int ∨ 'y <: ¬Str ∨ 'x & Int <: 'res
+//│ Simplified signature of pick: ['x, 'reach, 'res, 'y] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨ 2 <: 'res
+//│   'x <: ¬Int ∨ 'y <: Str ∨ ⊤ <: 'reach
+//│   'x <: ¬Int ∨ 'y <: ¬Str ∨ 'x & Int <: 'res
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
+
+pick
+//│ Type: ['x, 'res, 'y] -> ('x, 'y) -> 'res
+//│ Where:
+//│   'x <: Int ∧ ('x <: ¬Int ∨ 'y <: Str) ∨ 2 <: 'res
+//│   'x >:< Int ∧ 'y >:< Str => 'x & Int <: 'res
+
+// Keep the exclusion on the side where it occurs in the simplified bound.
+:ns
+x => if x is Int then 0 else x
+//│ Type: ('x) -> 'res
+//│ Where:
+//│   'x <: Int ∨ 'x <: 'res | Int
+//│   'x >:< Int => 0 <: 'res
+//│ Raw type: ('x) ->{'eff} 'res
+//│ Where:
+//│   'x <: Int ∨ ⊥ <: 'eff
+//│   'x <: Int ∨ 'x & ¬Int <: 'res
+//│   'x <: ¬Int ∨ ⊥ <: 'eff
+//│   'x <: ¬Int ∨ 0 <: 'res
+//│ Simplified type: ('x) -> 'res
+//│ Where:
+//│   'x <: Int ∨ 'x & ¬Int <: 'res
+//│   'x <: ¬Int ∨ 0 <: 'res
+
+:ns
+()
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
+
+// A parameter annotation leaves the function's result to inference.
+:ns
+fun signed: Int -> Int
+fun signed(x) = x
+fun inferred(x: Int) = signed(x)
+//│ Signature of inferred: (Int) -> Int
+//│ Raw signature of inferred: [outer] -> (Int) -> Int
+//│ Simplified signature of inferred: (Int) -> Int
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
+
+// An integer call forces the positive arm. Later calls can still reach the other arm.
+:ns
+fun specialize() =
+  let choose = x => if x is Int then 1 else "miss"
+  let first = choose(0)
+  choose
+//│ Signature of specialize: ['x, 'res] -> () -> ('x) -> 'res
+//│ Where:
+//│   0 <: 'x
+//│   'x <: Int ∨ "miss" <: 'res
+//│   1 <: 'res
+//│ Raw signature of specialize: [outer, 'x, 'res, 'eff] -> () ->{'eff} ('x) ->{'eff} 'res
+//│ Where:
+//│   0 <: 'x
+//│   'x <: Int ∨ "miss" <: 'res
+//│   1 <: 'res
+//│ Simplified signature of specialize: ['x, 'res] -> () -> ('x) -> 'res
+//│ Where:
+//│   0 <: 'x
+//│   'x <: Int ∨ "miss" <: 'res
+//│   1 <: 'res
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
+
+specialize()("s")
+//│ Type: "miss" | 1
+
+// Forcing one input of a two-input guard leaves the other input's test in force.
+y => pick(0, y)
+//│ Type: ('y) -> 'res
+//│ Where:
+//│   'y <: ⊥ ∨ 0 <: 'x
+//│   'x <: Int ∧ ('x <: ¬Int ∨ 'y <: Str) ∨ 2 <: 'res
+//│   'x >:< Int ∧ 'y >:< Str => 'x & Int <: 'res
+
+[pick(0, "s"), pick(false, "s")]
+//│ Type: Object & {0: 0, 1: 2}
+
+// Register the guard after the integer lower bound already exists.
+:ns
+let identity = x => x
+let seeded = identity(0)
+let result = if seeded is Int then 1 else "miss"
+[seeded, result]
+//│ Type: Object & {0: 0, 1: 'res}
+//│ Where:
+//│   1 <: 'res
+//│ Raw type: Object & {0: 'x, 1: 'res}
+//│ Where:
+//│   0 <: 'x
+//│   'x <: Int ∨ "miss" <: 'res
+//│   1 <: 'res
+//│ Simplified type: Object & {0: 0, 1: 'res}
+//│ Where:
+//│   1 <: 'res
+
+// A call inside a conditional arm cannot force the captured function's guard outside it.
+fun underGuard(y) =
+  let choose = x => if x is Int then 1 else "miss"
+  let value = if y is Str then choose(0) else 0
+  choose
+//│ Signature of underGuard: ['y, 'res, 'x] -> ('y) -> ('x) -> 'res
+//│ Where:
+//│   'y >:< Str => 0 <: 'x
+//│   'x <: Int ∨ "miss" <: 'res
+//│   'x >:< Int => 1 <: 'res
+
+[underGuard(false)("s"), underGuard("s")("s")]
+//│ Type: Object & {0: "miss", 1: "miss" | 1}
+
+// Taking the fallback retires the guard even when the fallback reports an error.
+:e
+let onlyStrings = x => if x is Str then x
+let first = onlyStrings(0)
+onlyStrings(1)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+2: 	let first = onlyStrings(0)
+//│ ║        	            ^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  0  <:  'x
+//│ ╟── because: cannot constrain  0  <:  Str
+//│ ╙── because: cannot constrain  ⊤  <:  ⊥
+//│ Type: ⊥
+
+// The nested definition enforces the tuple bound at its own level.
+// The enclosing function needs its guard when the nested function is never called.
+let hold = input => input
+fun enclosing(y) =
+  let choose = x => if x is Int then hold([y]) else false
+  fun dormant() = choose(1)
+  choose
+//│ Signature of dormant: () ->{'eff} 'res
+//│ Where:
+//│   Object & {0: 'y} <: 'input
+//│   'y <: ⊥ ∨ 'input <: 'res
+//│ Signature of enclosing: ['y, 'res, 'x] -> ('y) -> ('x) -> 'res
+//│ Where:
+//│   'y <: ⊥ ∨ 'input <: 'res
+//│   1 <: 'x
+//│   'x <: Int ∨ false <: 'res
+//│   'x >:< Int =>
+//│       'y <: ⊥ ∨ 'input <: 'res
+//│       Object & {0: 'y} <: 'input
+
+enclosing("s")(1)
+//│ Type: Object & {0: "s"}
+
+// Covered alternatives can be literals of a class anywhere in the upper union.
+fun mixed: 1 | 2 | Bool
+fun guardedUnion(flag) =
+  let v = if flag is true then mixed as (Int | Str | ()) else ()
+  ()
+//│ Signature of guardedUnion: (¬true) -> ()
+
+guardedUnion(false)
+
+:e
+guardedUnion(true)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	guardedUnion(true)
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  true  <:  ¬true
+
+// Both ascriptions constrain the conditional result. The first covers the whole source.
+fun nothing: Nothing
+fun guardedMeet(flag, source: Int | Str) =
+  let v = if flag is true then source else nothing
+  let a = v as (Int | Str)
+  let b = v as (Int | Bool)
+  ()
+//│ Signature of guardedMeet: (¬true, Int | Str) -> ()
+
+guardedMeet(false, "s")
+
+:e
+guardedMeet(true, "s")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	guardedMeet(true, "s")
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: true, 1: "s"}  <:  Array & {0: ¬true, 1: Int | Str}
+//│ ╙── because: cannot constrain  true  <:  ¬true
+
+// Distinct singleton tags are disjoint. Excluding 1 from Int changes the type.
+:ns
+fun exclusions: (false & ~true, ~true & false, Int & ~1) -> ()
+exclusions
+//│ Type: (false, false, Int & ¬1) -> ()
+//│ Raw type: (false, false, Int & ¬1) -> ()
+//│ Simplified type: (false, false, Int & ¬1) -> ()
+
+// An exact argument can be replaced in both polarities once its upper bound is bottom.
+class Reg[R, E]
+fun freshReg: [E] -> () -> Reg[out Any, E]
+
+:ns
+fun emptyReg() =
+  let r = freshReg()
+  let check = r as Reg[out Any, out Nothing]
+  r
+emptyReg()
+//│ Signature of emptyReg: () -> Reg[?, ⊥]
+//│ Raw signature of emptyReg: [outer, 'E] -> () -> Reg[?, 'E]
+//│ Where:
+//│   'E <: ⊥
+//│ Simplified signature of emptyReg: () -> Reg[?, ⊥]
+//│ Type: Reg[?, ⊥]
+//│ Raw type: Reg[?, ⊥]
+//│ Simplified type: Reg[?, ⊥]
+
+// A bound imposed by one branch leaves the exact argument free on the other branch.
+fun maybeEmptyReg(flag) =
+  let r = freshReg()
+  let check = if flag is true then r as Reg[out Any, out Nothing] else r
+  r
+maybeEmptyReg(false)
+//│ Signature of maybeEmptyReg: ['flag, 'E] -> ('flag) -> Reg[?, 'E]
+//│ Where:
+//│   'flag >:< true => 'E <: ⊥
+//│ Type: Reg[?, 'E]
+
+maybeEmptyReg(true)
+//│ Type: Reg[?, ⊥]
+
+// A top lower bound fixes an exact argument in the stored scheme.
+:ns
+fun fullReg() =
+  let r = freshReg()
+  let check = r as Reg[out Any, in Any]
+  r
+fullReg()
+//│ Signature of fullReg: () -> Reg[?, ⊤]
+//│ Raw signature of fullReg: [outer, 'E] -> () -> Reg[?, 'E]
+//│ Where:
+//│   ⊤ <: 'E
+//│ Simplified signature of fullReg: () -> Reg[?, ⊤]
+//│ Type: Reg[?, ⊤]
+//│ Raw type: Reg[?, ⊤]
+//│ Simplified type: Reg[?, ⊤]
+
+fun maybeFullReg(flag) =
+  let r = freshReg()
+  let check = if flag is true then r as Reg[out Any, in Any] else r
+  r
+maybeFullReg(false)
+//│ Signature of maybeFullReg: ['flag, 'E] -> ('flag) -> Reg[?, 'E]
+//│ Where:
+//│   'flag >:< true => ⊤ <: 'E
+//│ Type: Reg[?, 'E]
+
+maybeFullReg(true)
+//│ Type: Reg[?, ⊤]
+
+fun linkRegs: [A] -> (Reg[out Any, A], Reg[out Any, in A]) -> ()
+fun sinkReg: [A] -> Reg[out Any, A] -> (A -> ())
+
+// The narrow endpoint already satisfies the wide endpoint's structural upper bound.
+fun structuralCover() =
+  let wide = freshReg()
+  let narrow = freshReg()
+  let wc = wide as Reg[out Any, out Reg[out Any, out Int]]
+  let nc = narrow as Reg[out Any, out Reg[out Any, out 1]]
+  let link = linkRegs(narrow, wide)
+  [sinkReg(wide), narrow]
+//│ Signature of structuralCover: ['E] -> () -> Object & {0: (Reg[?, out Int]) -> (), 1: Reg[?, 'E]}
+//│ Where:
+//│   'E <: Reg[?, out 1]
+
+// Exact arguments also require Int <: 1, so the edge must survive.
+fun invariantCover() =
+  let wide = freshReg()
+  let narrow = freshReg()
+  let wc = wide as Reg[out Any, out Reg[out Any, Int]]
+  let nc = narrow as Reg[out Any, out Reg[out Any, 1]]
+  let link = linkRegs(narrow, wide)
+  [sinkReg(wide), narrow]
+//│ Signature of invariantCover: ['E, 'E1] -> () -> Object & {0: ('E) -> (), 1: Reg[?, 'E1]}
+//│ Where:
+//│   'E <: Reg[?, Int]
+//│   'E1 <: Reg[?, 1]
+//│   'E1 <: 'E

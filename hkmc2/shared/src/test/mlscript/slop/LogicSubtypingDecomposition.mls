@@ -1,0 +1,639 @@
+#config(language: Language(typeCheck: TypeChecking()))
+
+// Projecting the absent fourth field makes at least one component empty.
+// Its nested field must simplify even when an earlier alternative stays unresolved.
+:ns
+let witness =
+  fun helper(x) = a => b => [b, x, [a]].3
+  helper(true)
+witness
+//│ Signature of helper: ['x, 'a, 'b] -> ('x) -> ('a) -> ('b) -> ⊥
+//│ Where:
+//│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
+//│ Raw signature of helper: [outer, 'x, 'a, 'b, 'tmp] -> ('x) -> ('a) -> ('b) -> 'tmp
+//│ Where:
+//│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
+//│ Simplified signature of helper: ['x, 'a, 'b] -> ('x) -> ('a) -> ('b) -> ⊥
+//│ Where:
+//│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
+//│ Type: ('a) -> ('b) -> ⊥
+//│ Where:
+//│   'b <: ⊥ ∨ 'a <: ⊥
+//│ Raw type: ('a) -> ('b) -> ⊥
+//│ Where:
+//│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
+//│   true <: 'x
+//│ Simplified type: ('a) -> ('b) -> ⊥
+//│ Where:
+//│   'b <: ⊥ ∨ 'a <: ⊥
+
+// Both fields of a shared nested product contribute to the disjunction, once each.
+fun shared(a, b) =
+  let pair = [a, b]
+  [pair, pair].2
+//│ Signature of shared: ['a, 'b] -> ('a, 'b) -> ⊥
+//│ Where:
+//│   'a <: ⊥ ∨ 'b <: ⊥
+
+// A union in a field is empty only when both alternatives are empty.
+:e
+fun unionField(x: Int | Str) = [x].1
+//│ ╔══[COMPILATION ERROR] Type error in selection
+//│ ║  l.+1: 	fun unionField(x: Int | Str) = [x].1
+//│ ║        	                               ^^^^^
+//│ ╟── because: cannot constrain  Object & {0: Int | Str}  <:  Object & {1: 'tmp}
+//│ ╙── because: cannot constrain  Int | Str  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in selection
+//│ ║  l.+1: 	fun unionField(x: Int | Str) = [x].1
+//│ ║        	                               ^^^^^
+//│ ╟── because: cannot constrain  Object & {0: Int | Str}  <:  Object & {1: 'tmp}
+//│ ╙── because: cannot constrain  Int | Str  <:  ⊥
+//│ Signature of unionField: (Int | Str) -> ⊥
+
+// Only the live overload contributes a result and a latent effect.
+fun deadAndLive: (Nothing ->{Str} Str) & (Int ->{Bool} Int)
+x => deadAndLive(x)
+//│ Type: ('x) ->{'eff} 'app
+//│ Where:
+//│   'x >:< Int =>
+//│       Int <: 'app
+//│       Bool <: 'eff
+//│   'x <: Int
+
+// An empty target domain discharges both comparisons. A live domain
+// observes both the result and the effect of the source.
+fun effectful: Int ->{Str} Int
+effectful as (Nothing -> Bool)
+//│ Type: (⊥) -> Bool
+
+:e
+effectful as (Int -> Int)
+//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type (Int) -> Int
+//│ ║  l.+1: 	effectful as (Int -> Int)
+//│ ║        	^^^^^^^^^
+//│ ╟── because: cannot constrain  (Int) ->{Str} Int  <:  (Int) -> Int
+//│ ╟── because: cannot constrain  Array & {0: Int}  <:  ⊥
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+//│ Type: (Int) -> Int
+
+// Field joins preserve correlations between two multi-field alternatives.
+fun correlated: ((Int, Str) -> 1) & ((Str, Int) -> 2)
+correlated(1, "")
+//│ Type: 1
+
+:e
+correlated(1, 1)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	correlated(1, 1)
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Int) -> 2) & ((Int, Str) -> 1)  <:  (1, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: 1}  <:  Array & {0: Str, 1: Int} | Array & {0: Int, 1: Str}
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: ⊥
+
+// After the common fields are discharged the two alternatives test different labels.
+fun eitherField: ((Int, Any) -> 1) & ((Any, Str) -> 2)
+(x, y) => eitherField(x, y)
+//│ Type: ('x, 'y) -> 'app
+//│ Where:
+//│   'x >:< Int => 'y <: ⊥ ∨ 1 <: 'app
+//│   'y <: Str ∨ 'x <: Int
+//│   'x <: ⊥ ∨ Str & 'y <: ⊥ ∨ 2 <: 'app
+
+eitherField(false, "")
+//│ Type: 2
+
+:e
+eitherField(false, false)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	eitherField(false, false)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((⊤, Str) -> 2) & ((Int, ⊤) -> 1)  <:  (false, false) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: false, 1: false}  <:  Array & {0: ⊤, 1: Str} | Array & {0: Int, 1: ⊤}
+//│ ╟── because: cannot constrain  false  <:  Str
+//│ ╙── because: cannot constrain  false  <:  Int
+//│ Type: ⊥
+
+// Contradictory fields make the row empty before it can contribute a lower bound.
+fun impossible: Int & Str
+(x => x)([impossible])
+//│ Type: ⊥
+
+// Knowing only the function tag suffices for an arrow with an empty domain.
+fun unknownFunction: Function[out Any, out Any]
+unknownFunction as (Nothing -> Str)
+//│ Type: (⊥) -> Str
+
+:e
+unknownFunction as (Int -> Str)
+//│ ╔══[COMPILATION ERROR] Type error in reference of type Function[‹not implemented›, ‹not implemented›] with expected type (Int) -> Str
+//│ ║  l.+1: 	unknownFunction as (Int -> Str)
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Function  <:  (Int) -> Str
+//│ ╙── because: cannot constrain  Array & {0: Int}  <:  ⊥
+//│ Type: (Int) -> Str
+
+// Chaining known calls must preserve the identity signature at any depth.
+fun identity(x) = x
+fun manyIdentities(x) =
+  let twice = identity(identity(x))
+  let eight = identity(identity(identity(identity(identity(identity(twice))))))
+  identity(identity(identity(identity(identity(identity(identity(identity(eight))))))))
+//│ Signature of identity: ['x] -> ('x) -> 'x
+//│ Signature of manyIdentities: ['x] -> ('x) -> 'x
+
+// The enclosing arrow supplies an argument whenever its result is observed.
+fun constantInt: Any -> Int
+fun forwardConstant(x) = constantInt(x)
+fun manyConstants(x) =
+  let a = forwardConstant(forwardConstant(x))
+  forwardConstant(forwardConstant(forwardConstant(forwardConstant(a))))
+//│ Signature of forwardConstant: (⊤) -> Int
+//│ Signature of manyConstants: (⊤) -> Int
+
+// An ascription observes the result inside the body. It forces X to be empty.
+:ns
+:w
+fun needsEmpty(x) = constantInt(x) as Str
+//│ ╔══[WARNING] No value can satisfy the inferred type of parameter x.
+//│ ║  l.+1: 	fun needsEmpty(x) = constantInt(x) as Str
+//│ ║        	               ^
+//│ ╟── This function body is unreachable.
+//│ ║  l.+1: 	fun needsEmpty(x) = constantInt(x) as Str
+//│ ╙──      	                    ^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of needsEmpty: (⊥) -> Str
+//│ Raw signature of needsEmpty: [outer, 'x] -> ('x) -> Str
+//│ Where:
+//│   'x <: ⊥ ∨ Int <: Str
+//│ Simplified signature of needsEmpty: (⊥) -> Str
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
+
+:e
+needsEmpty(0)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	needsEmpty(0)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  0  <:  ⊥
+//│ Type: Str
+
+// Only the invoked function's latent effect is conditional on its arguments.
+fun latent: Any ->{Str} Int
+fun stop: () ->{Bool} Nothing
+fun evaluateArgument() = latent(stop())
+fun forwardLatent(x) = latent(x)
+//│ Signature of evaluateArgument: () ->{Bool} ⊥
+//│ Signature of forwardLatent: (⊤) ->{Str} Int
+
+// An empty argument can also occupy a contextually checked polymorphic slot.
+fun takesIdentity: ([A] -> (A -> A), Any) ->{Str} Int
+fun unreachableArgument: Nothing
+fun skipHigherRank() = takesIdentity(unreachableArgument, 1)
+fun useHigherRank() = takesIdentity(x => x, 1)
+//│ Signature of skipHigherRank: () -> ⊥
+//│ Signature of useHigherRank: () ->{Str} Int
+
+// A shared type parameter cannot identify one argument's existence with another's.
+fun same: [A] -> (A, A) -> A
+fun skipShared() = same(unreachableArgument, true)
+//│ Signature of skipShared: () -> ⊥
+
+// Observing a conditional result that is itself polymorphic preserves its binder.
+fun giveIdentity: Any -> ([A] -> A -> A)
+x => giveIdentity(x.0)
+//│ Type: (Object & {0: 'tmp}) -> [outer, 'app, 'A] -> 'app
+//│ Where:
+//│   'tmp <: ⊥ ∨ ('A) -> 'A <: 'app
+
+// The returned function itself requires a polymorphic argument.
+fun giveConsumer: Any -> (([A] -> A -> A) -> Int)
+x => giveConsumer(x.0)
+//│ Type: (Object & {0: 'tmp}) -> 'res
+//│ Where:
+//│   'tmp <: ⊥ ∨ (([outer, 'A] -> ('A) -> 'A) -> Int) <: 'res
+
+giveConsumer(1)(x => x)
+//│ Type: Int
+
+// Incompatible uses of one parameter rule out every call to this body.
+:w
+x => [x as Int, x as Str]
+//│ ╔══[WARNING] No value can satisfy the inferred type of parameter x.
+//│ ║  l.+1: 	x => [x as Int, x as Str]
+//│ ║        	^
+//│ ╟── This function body is unreachable.
+//│ ║  l.+1: 	x => [x as Int, x as Str]
+//│ ╙──      	     ^^^^^^^^^^^^^^^^^^^^
+//│ Type: (⊥) -> Object & {0: Int, 1: Str}
+
+// An empty specialization is valid and cannot retroactively make the definition dead.
+fun guardedIdentity(x) = x
+fun fromEmpty(x: Nothing) = guardedIdentity(x)
+//│ Signature of guardedIdentity: ['x] -> ('x) -> 'x
+//│ Signature of fromEmpty: (⊥) -> ⊥
+
+// Both an empty gate and a compatible live argument satisfy the stored scheme.
+fun first: [A] -> (A, Any) -> A
+fun demand(gate, observed) = first(observed, gate) as Int
+demand(unreachableArgument, "s")
+demand(0, 1)
+//│ Signature of demand: ['gate, 'observed] -> ('gate, 'observed) -> Int
+//│ Where:
+//│   'gate <: ⊥ ∨ 'observed <: Int
+//│ Type: Int
+
+:e
+demand(0, "s")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	demand(0, "s")
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 0, 1: "s"}  <:  Array & {0: 'gate, 1: 'observed}
+//│ ╟── because: cannot constrain  "s"  <:  'observed
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int
+
+// Either empty factor bypasses the same obligation on the observed argument.
+fun firstOfThree: [A] -> (A, Any, Any) -> A
+fun demandBoth(x, y, value) = firstOfThree(value, x, y) as Int
+demandBoth(1, unreachableArgument, "s")
+demandBoth(unreachableArgument, 1, "s")
+//│ Signature of demandBoth: ['x, 'y, 'value] -> ('x, 'y, 'value) -> Int
+//│ Where:
+//│   'x <: ⊥ ∨ 'y <: ⊥ ∨ 'value <: Int
+//│ Type: ⊥
+
+:e
+demandBoth(1, 2, "s")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	demandBoth(1, 2, "s")
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: 2, 2: "s"}  <:  Array & {0: 'x, 1: 'y, 2: 'value}
+//│ ╟── because: cannot constrain  "s"  <:  'value
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int
+
+// These two constraints on the local identity share the same pattern guard.
+// Their contradiction rules out the Int arm for every call.
+:ns
+fun excludeInt(flag) =
+  let identity = x => x
+  if flag is Int then identity(1) as Str else "ok"
+//│ Signature of excludeInt: ['flag, 'res] -> ('flag) -> 'res
+//│ Where:
+//│   'flag <: Int ∨ "ok" <: 'res
+//│   'flag <: ¬Int
+//│ Raw signature of excludeInt: [outer, 'flag, 'eff, 'res, 'x] -> ('flag) ->{'eff} 'res
+//│ Where:
+//│   'flag <: Int ∨ ⊥ <: 'eff
+//│   'flag <: Int ∨ "ok" <: 'res
+//│   'flag <: ¬Int ∨ ⊥ <: 'eff
+//│   'flag <: ¬Int ∨ 'x <: 'res
+//│   'flag <: ¬Int ∨ 1 <: 'x
+//│   'flag <: ¬Int ∨ 'x <: Str
+//│ Simplified signature of excludeInt: ['flag, 'res] -> ('flag) -> 'res
+//│ Where:
+//│   'flag <: Int ∨ "ok" <: 'res
+//│   'flag <: ¬Int
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
+
+excludeInt("s")
+//│ Type: "ok"
+
+:e
+excludeInt(0)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	excludeInt(0)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  0  <:  'flag
+//│ ╙── because: cannot constrain  0  <:  ¬Int
+//│ Type: ⊥
+
+// The same inner guard occurs under different outer guards. The identity
+// can take 1 on one path and a string on the other.
+fun distinctGuards(tag, flag) =
+  let identity = x => x
+  if
+    tag is Str then (if flag is Int then identity(1) else 0)
+    else (if flag is Int then identity("") as Str else "")
+//│ Signature of distinctGuards: ['tag, 'flag, 'res, 'x] -> ('tag, 'flag) -> 'res
+//│ Where:
+//│   'tag <: Str ∨
+//│       'flag <: Int ∨ "" <: 'res
+//│       'flag >:< Int =>
+//│           "" <: 'x
+//│           'x <: Str
+//│   'flag >:< Int => 'tag <: ⊥ ∨ 'x <: 'res
+//│   'tag >:< Str =>
+//│       'flag <: Int ∨ 0 <: 'res
+//│       'flag >:< Int => 1 <: 'x
+
+[distinctGuards("s", 0), distinctGuards(false, 0)]
+//│ Type: Object & {0: 1, 1: ""}
+
+// Both alternatives force their guards. Together these exclude every flag.
+:w
+fun emptyPattern(flag) =
+  let first = x => x
+  let second = x => x
+  if flag is Int then first(1) as Str else second(2) as Str
+//│ ╔══[WARNING] No value can satisfy the inferred type of parameter flag.
+//│ ║  l.+1: 	fun emptyPattern(flag) =
+//│ ║        	                 ^^^^
+//│ ╟── This function body is unreachable.
+//│ ║  l.+2: 	  let first = x => x
+//│ ║        	              ^^^^^^
+//│ ║  l.+3: 	  let second = x => x
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	  if flag is Int then first(1) as Str else second(2) as Str
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of emptyPattern: (⊥) -> ⊥
+
+// A contradiction behind two pattern tests excludes only their combination.
+fun excludePair(tag, flag) =
+  let identity = x => x
+  if tag is Str and flag is Int then identity(1) as Str else "ok"
+//│ Signature of excludePair: ['tag, 'res, 'flag] -> ('tag, 'flag) -> 'res
+//│ Where:
+//│   'tag <: Str ∧ ('tag <: ¬Str ∨ 'flag <: Int) ∨ "ok" <: 'res
+//│   'tag >:< Str => 'flag <: ¬Int
+
+[excludePair("s", false), excludePair(false, 0)]
+//│ Type: Object & {0: "ok", 1: "ok"}
+
+:e
+excludePair("s", 0)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	excludePair("s", 0)
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: "s", 1: 0}  <:  Array & {0: 'tag, 1: 'flag}
+//│ ╟── because: cannot constrain  0  <:  'flag
+//│ ╙── because: cannot constrain  0  <:  ¬Int
+//│ Type: ⊥
+
+// Missing Int | Str also misses Int. The bound on the returned identity
+// survives for strings, even after the two bounds rule out every other tag.
+fun outsideUnion(tag) =
+  let identity = x => x
+  let check = if tag is (Int | Str) then () else identity("") as Str
+  let seed = if tag is Int then () else identity(1)
+  identity
+//│ Signature of outsideUnion: ['tag, 'x] -> ('tag) -> ('x) -> 'x
+//│ Where:
+//│   'tag <: Int ∨ 1 <: 'x
+//│   'tag <: Int | Str
+
+[outsideUnion(0)(true), outsideUnion("s")(true)]
+//│ Type: Object & {0: true, 1: true | 1}
+
+:e
+outsideUnion(false)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	outsideUnion(false)
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  false  <:  'tag
+//│ ╙── because: cannot constrain  false  <:  Int | Str
+//│ Type: ('x) -> 'x
+//│ Where:
+//│   1 <: 'x
+
+// Seeing 1 implies seeing Int. Seeing another integer only supplies the seed.
+fun insideSingleton(tag) =
+  let identity = x => x
+  let seed = if tag is Int then identity(1) else ()
+  let check = if tag is 1 then identity("") as Str else ()
+  identity
+//│ Signature of insideSingleton: ['tag, 'x] -> ('tag) -> ('x) -> 'x
+//│ Where:
+//│   'tag <: ¬1
+//│   'tag >:< Int => 1 <: 'x
+
+[insideSingleton(2)(true), insideSingleton(false)(true)]
+//│ Type: Object & {0: true | 1, 1: true}
+
+:e
+insideSingleton(1)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	insideSingleton(1)
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  1  <:  'tag
+//│ ╙── because: cannot constrain  1  <:  ¬1
+//│ Type: ('x) -> 'x
+//│ Where:
+//│   1 <: 'x
+
+// The bound for every integer already covers the weaker check on 1.
+fun redundantCheck(tag, value) =
+  let broad = if tag is Int then value as Str else ""
+  let narrow = if tag is 1 then value as (Str | Bool) else false
+  ()
+//│ Signature of redundantCheck: ['tag, 'value] -> ('tag, 'value) -> ()
+//│ Where:
+//│   'tag >:< Int => 'value <: Str
+
+[redundantCheck(2, "s"), redundantCheck(false, true)]
+//│ Type: Object & {0: (), 1: ()}
+
+:e
+redundantCheck(2, true)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	redundantCheck(2, true)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 2, 1: true}  <:  Array & {0: 'tag, 1: 'value}
+//│ ╟── because: cannot constrain  true  <:  'value
+//│ ╙── because: cannot constrain  true  <:  Str
+
+// The integer seed also needs the gate. Its consequence cannot be assumed
+// under the singleton test alone.
+fun conditionalSeed(tag, gate) =
+  let identity = x => x
+  let seed = if tag is Int and gate is Str then identity(1) else ()
+  let check = if tag is 1 then identity("") as Str else ()
+  identity
+//│ Signature of conditionalSeed: ['tag, 'x, 'gate] -> ('tag, 'gate) -> ('x) -> 'x
+//│ Where:
+//│   'tag >:< 1 =>
+//│       "" <: 'x
+//│       'x <: Str
+//│   'tag >:< Int ∧ 'gate >:< Str => 1 <: 'x
+
+conditionalSeed(1, false)("s")
+//│ Type: 'x
+//│ Where:
+//│   "s" <: 'x
+//│   "" <: 'x
+//│   'x <: Str
+
+:e
+conditionalSeed(1, "s")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	conditionalSeed(1, "s")
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: "s"}  <:  Array & {0: 'tag, 1: 'gate}
+//│ ╟── because: cannot constrain  "s"  <:  'gate
+//│ ╟── because: cannot constrain  "s"  <:  ¬Str
+//│ ╟── because: cannot constrain  1  <:  'x
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: ('x) -> 'x
+//│ Where:
+//│   1 <: 'x
+//│   "" <: 'x
+//│   'x <: Str
+
+// Both guard types and both result bounds agree up to union order. One
+// check can discharge the other, but the surviving clause still rejects 1.
+fun equivalentGuards(tag, value) =
+  let a = if tag is (Int | Str) then () else value as (Bool | Str)
+  let b = if tag is (Str | Int) then () else value as (Str | Bool)
+  ()
+//│ Signature of equivalentGuards: ['tag, 'value] -> ('tag, 'value) -> ()
+//│ Where:
+//│   'tag <: Int | Str ∨ 'value <: Bool | Str
+
+[equivalentGuards(false, true), equivalentGuards(0, 1)]
+//│ Type: Object & {0: (), 1: ()}
+
+:e
+equivalentGuards(false, 1)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	equivalentGuards(false, 1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: false, 1: 1}  <:  Array & {0: 'tag, 1: 'value}
+//│ ╟── because: cannot constrain  1  <:  'value
+//│ ╙── because: cannot constrain  1  <:  Bool | Str
+
+// With the same gate on both paths, the seed is available inside the
+// second guard. Only the combination of 1 and a string is ruled out.
+fun nestedImplication(tag, gate) =
+  let identity = x => x
+  let seed = if tag is Int and gate is Str then identity(1) else ()
+  let check = if tag is 1 and gate is Str then identity("") as Str else ()
+  identity
+//│ Signature of nestedImplication: ['tag, 'gate, 'x] -> ('tag, 'gate) -> ('x) -> 'x
+//│ Where:
+//│   'tag >:< 1 => 'gate <: ¬Str
+//│   'tag >:< Int ∧ 'gate >:< Str => 1 <: 'x
+
+[nestedImplication(1, false)(true), nestedImplication(2, "s")(true)]
+//│ Type: Object & {0: true, 1: true | 1}
+
+// Each returned forall captures its own outer argument, including in its bounds.
+class InvariantWitness[T]()
+fun oneWitness: InvariantWitness[1]
+fun wordWitness: InvariantWitness['word]
+fun bounded: [A] -> InvariantWitness[A] -> ([B extends A] -> B -> B)
+let forOne = bounded(oneWitness)
+let forWord = bounded(wordWitness)
+
+forOne(1)
+//│ Type: 1
+
+forWord('word)
+//│ Type: "word"
+
+:e
+forOne('word)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	forOne('word)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  "word"  <:  'B
+//│ ╟── because: cannot constrain  "word"  <:  'A
+//│ ╙── because: cannot constrain  "word"  <:  1
+//│ Type: 'B
+//│ Where:
+//│   "word" <: 'B
+//│   'B <: 'A
+//│   "word" <: 'A
+//│   1 <: 'A
+//│   'A <: 1
+
+fun keepFirst: [A] -> A -> ([B] -> B -> A)
+let keepOne = keepFirst(1)
+let keepWord = keepFirst('word)
+
+keepOne('word) as 1
+//│ Type: 1
+
+keepWord(1) as 'word
+//│ Type: "word"
+
+:e
+keepOne(2) as 'word
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type "word"
+//│ ║  l.+1: 	keepOne(2) as 'word
+//│ ║        	^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  "word"
+//│ ╙── because: cannot constrain  1  <:  "word"
+//│ Type: "word"
+
+// Checking the returned lambda opens the inner binder while keeping A rigid.
+fun chooseFirst: [A] -> A -> ([B] -> B -> A)
+fun chooseFirst(x) = y => x
+
+:e
+fun chooseSecond: [A] -> A -> ([B] -> B -> A)
+fun chooseSecond(x) = y => y
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type A
+//│ ║  l.+2: 	fun chooseSecond(x) = y => y
+//│ ║        	                           ^
+//│ ╙── because: cannot constrain  B  <:  A
+
+// An inferred arrow with a higher-rank parameter may return a scheme that captures x.
+fun applyFirst(f: [A] -> A -> ([B] -> B -> A), x) = f(x)
+let selectedOne = applyFirst(a => b => a, 1)
+let selectedWord = applyFirst(a => b => a, 'word)
+//│ Signature of applyFirst: ['A] -> ([outer, 'A1] -> ('A1) -> [outer outer1, 'B] -> ('B) -> 'A1, 'A) -> [outer outer2, 'B1] -> ('B1) -> 'A
+
+selectedOne(true) as 1
+//│ Type: 1
+
+selectedWord(false) as 'word
+//│ Type: "word"
+
+:e
+selectedWord(1) as 1
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type 1
+//│ ║  l.+1: 	selectedWord(1) as 1
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  1
+//│ ╙── because: cannot constrain  "word"  <:  1
+//│ Type: 1
+
+// Recursive calls check the declared polymorphic parameter before generalization.
+fun recur(f: [A] -> A -> A, ready: Bool) =
+  if ready is true then f(1) else recur(x => x, true)
+//│ Signature of recur: ([outer, 'A] -> ('A) -> 'A, Bool) -> 1
+
+recur(x => x, false) as 1
+//│ Type: 1
+
+:e
+fun badRec(f: [A] -> A -> A, ready: Bool) =
+  if ready is true then f(1) else badRec(x => 2, true)
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type A
+//│ ║  l.+2: 	  if ready is true then f(1) else badRec(x => 2, true)
+//│ ║        	                                              ^
+//│ ╟── because: cannot constrain  Bool  <:  true
+//│ ╙── because: cannot constrain  2  <:  A
+//│ Signature of badRec: ([outer, 'A1] -> ('A1) -> 'A1, Bool) -> 1
+
+// A returned arrow can require a polymorphic argument. A recursive reference needs
+// a declared signature when the inferred result cannot enter its monomorphic bound.
+fun makeConsumer() = (f: [A] -> A -> A) => f(1)
+makeConsumer()(x => x) as 1
+//│ Signature of makeConsumer: () -> ([outer, 'A] -> ('A) -> 'A) -> 1
+//│ Type: 1
+
+:e
+fun makeRecursive() = (f: [A] -> A -> A) => f(makeRecursive()(f))
+//│ ╔══[COMPILATION ERROR] Provide a function signature for this recursive definition. Its result contains a polymorphic function type.
+//│ ║  l.+1: 	fun makeRecursive() = (f: [A] -> A -> A) => f(makeRecursive()(f))
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of makeRecursive: () -> ([outer, 'A] -> ('A) -> 'A) -> ⊥
+
+fun signedConsumer: () -> (([A] -> A -> A) -> 1)
+fun signedConsumer() = f => f(signedConsumer()(f))
+signedConsumer()(x => x) as 1
+//│ Type: 1
