@@ -36,3 +36,10 @@ class FlaggedTests(unittest.TestCase):
         results = {"time": [{"name": "t", "unit": "ms", "value": 110}], "memory": [{"name": "m", "unit": "MB", "value": 115}]}
         names, commit, _ = confirm.flagged_metrics(results, data)
         self.assertEqual((names, commit["id"]), (["t"], "c"))
+
+
+class CompleteMetricsTests(unittest.TestCase):
+    def test_drops_metrics_missing_a_round(self):
+        samples = {"base": {"a": [1, 1], "b": [1]}, "head": {"a": [2, 2], "b": [2, 2]}}
+        self.assertEqual(confirm.complete_metrics(["a", "b"], {"a": "ms", "b": "ms"}, samples, 2),
+                         [{"name": "a", "unit": "ms", "base": [1, 1], "head": [2, 2]}])

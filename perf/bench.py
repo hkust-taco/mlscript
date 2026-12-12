@@ -51,14 +51,18 @@ def maxrss_bytes(ru):
 
 
 def iterations(quick):
+    # Each process of the warm JVM and JS steps compiles the app as many times as the single process
+    # that measured them before these steps used several processes, so that the medians and the
+    # peak RSS stay comparable with the earlier results on the dashboard. Fewer compilations per
+    # process lower the peak RSS (by up to 16% for JS) and drop the fastest, latest compilations.
     return dict(
         jvm_cold=1 if quick else 3,      # fresh JVM processes, each compiling the app once
         jvm_warm_procs=1 if quick else 3,  # JVM processes, each compiling the app repeatedly
-        jvm_warm=2 if quick else 4,      # measured compilations in each, after `warmup` dropped ones
+        jvm_warm=2 if quick else 8,      # measured compilations in each, after `warmup` dropped ones
         warmup=1 if quick else 3,
         retain=1 if quick else 2,        # processes measuring the heap retained after a compilation
         js_procs=1 if quick else 3,      # Node.js processes, each compiling the app repeatedly
-        js_compile=2 if quick else 3,    # compilations in each; the first one is the cold one
+        js_compile=2 if quick else 4,    # compilations in each; the first one is the cold one
         run_procs=1 if quick else 5,     # Node.js processes running the emitted code
         run_warmup=1 if quick else 3,
         run=2 if quick else 10,

@@ -121,10 +121,28 @@ class CommentTests(unittest.TestCase):
             {"name": "t", "unit": "ms", "base": [100, 101, 99], "head": [100, 102, 98]},
             {"name": "u", "unit": "ms", "base": [100, 101, 99], "head": [130, 129, 131]}]}
         text = self.comment(results, {"t": 100, "u": 100}, confirmation=confirmation)
-        self.assertIn("Each was measured again 3 times, alternating with `hkmc2` in the same job; "
+        self.assertIn("All were measured again 3 times, alternating with `hkmc2` in the same job; "
                       "1 of 2 reproduced the change.", text)
         self.assertIn("| t | 100.0 ms | 120.0 ms | +20.0% | +0.0% (not reproduced) |", text)
         self.assertIn("| u | 100.0 ms | 130.0 ms | +30.0% ⚠️ | +30.0% (reproduced) |", text)
+
+    def test_counts_only_the_metrics_measured_again(self):
+        # perf/confirm.py measures only the COMMENT_CHANGES largest flagged changes.
+        results = {"time": [bench(f"t{i}", 110 + i) for i in range(7)], "memory": []}
+        shown = [f"t{i}" for i in range(2, 7)]
+        confirmation = {"base": self.base_commit["id"], "rounds": 2, "metrics": [
+            {"name": name, "unit": "ms", "base": [100, 100], "head": [120, 120]} for name in shown]}
+        text = self.comment(results, {f"t{i}": 100 for i in range(7)}, confirmation=confirmation)
+        self.assertIn("7 metrics changed", text)
+        self.assertIn("The 5 largest were measured again 2 times, alternating with `hkmc2` in the same job; "
+                      "5 of 5 reproduced the change.", text)
+
+    def test_single_change_measured_again(self):
+        confirmation = {"base": self.base_commit["id"], "rounds": 5, "metrics": [
+            {"name": "t", "unit": "ms", "base": [1500] * 5, "head": [1495] * 5}]}
+        text = self.comment({"time": [bench("t", 1498)], "memory": []}, {"t": 1417}, confirmation=confirmation)
+        self.assertIn("It was measured again 5 times", text)
+        self.assertIn("| t | 1417.0 ms | 1498.0 ms | +5.7% | -0.3% (not reproduced) |", text)
 
     def test_ignores_measurements_against_another_baseline(self):
         confirmation = {"base": "0" * 40, "rounds": 3,
@@ -139,12 +157,12 @@ class CommentTests(unittest.TestCase):
 
 
 class ConfirmationTests(unittest.TestCase):
-    valid = {"base": "a" * 40, "rounds": 5, "other": 1,
+    valid = {"base": "a" * 40, "rounds": 1, "other": 1,
              "metrics": [{"name": "nofib / run / JS", "unit": "ms", "base": [1.5], "head": [2], "x": 0}]}
 
     def test_keeps_the_known_fields(self):
         self.assertEqual(pr_page.validate_confirmation(self.valid),
-                         {"base": "a" * 40, "rounds": 5,
+                         {"base": "a" * 40, "rounds": 1,
                           "metrics": [{"name": "nofib / run / JS", "unit": "ms", "base": [1.5], "head": [2]}]})
 
     def test_rejects_malformed_input(self):
@@ -152,7 +170,9 @@ class ConfirmationTests(unittest.TestCase):
         for bad in ({**self.valid, "base": "<b>"}, {**self.valid, "rounds": True},
                     {**self.valid, "metrics": [{**metric, "name": "a | b"}]},
                     {**self.valid, "metrics": [{**metric, "head": []}]},
-                    {**self.valid, "metrics": [{**metric, "base": [float("nan")]}]}):
+                    {**self.valid, "metrics": [{**metric, "base": [float("nan")]}]},
+                    # Fewer samples than rounds, after a failed step.
+                    {**self.valid, "rounds": 2}):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 pr_page.validate_confirmation(bad)
 

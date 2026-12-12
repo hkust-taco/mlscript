@@ -190,6 +190,7 @@ function render() {
   };
   const tiles = [];
   for (const unit of ['ms', 'MB']) {
+    if (!counted(unit).length) continue;
     const label = unit === 'ms' ? 'All times, geometric mean' : 'All memory but RSS, geometric mean';
     const series = rows.map(r => geomean(counted(unit).map(n => (val(r, n) && val(first, n)) ? val(r, n) / val(first, n) : NaN).filter(x => x > 0)) * 100);
     const rp = prev ? index(unit, prev) : 1, rf = index(unit, first);

@@ -100,7 +100,8 @@ def validate_confirmation(confirmation):
     for m in confirmation["metrics"]:
         if not (isinstance(m, dict) and isinstance(m.get("name"), str) and NAME.fullmatch(m["name"])
                 and isinstance(m.get("unit"), str) and UNIT.fullmatch(m["unit"])
-                and samples(m.get("base")) and samples(m.get("head"))):
+                and samples(m.get("base")) and samples(m.get("head"))
+                and len(m["base"]) == len(m["head"]) == rounds):
             raise ValueError(f"confirm.json: invalid metric {str(m)[:200]!r}")
         metrics.append({k: m[k] for k in ("name", "unit", "base", "head")})
     return {"base": confirmation["base"], "rounds": rounds, "metrics": metrics}
@@ -226,17 +227,20 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
             shown = big[:COMMENT_CHANGES]
             lines.append(f"{len(big)} metric{'s' if len(big) > 1 else ''} changed {criterion}"
                          + (f"; the {len(shown)} largest:" if len(big) > len(shown) else ":"))
-            if again:
-                reproduced = sum(1 for c in big if again.get(c[0]["name"], (0, False))[1])
-                lines += ["", f"Each was measured again {confirmation['rounds']} times, alternating with `hkmc2` "
-                          f"in the same job; {reproduced} of {len(big)} reproduced the change."]
+            measured = [again[c[0]["name"]] for c in shown if c[0]["name"] in again]
+            if measured:
+                reproduced = sum(1 for _, confirmed in measured if confirmed)
+                which = "It was" if len(big) == 1 else "All were" if len(measured) == len(big) else \
+                    f"The {len(measured)} largest were" if len(measured) == len(shown) else f"{len(measured)} of them were"
+                lines += ["", f"{which} measured again {confirmation['rounds']} times, alternating with `hkmc2` "
+                          f"in the same job; {reproduced} of {len(measured)} reproduced the change."]
                 lines += ["", "| Metric | hkmc2 | This PR | Change | Measured again |", "|---|---:|---:|---:|---:|"]
             else:
                 lines += ["", "| Metric | hkmc2 | This PR | Change |", "|---|---:|---:|---:|"]
             for bench, old, change, _ in shown:
                 u = bench["unit"]
                 row = f"| {bench['name']} | {old:.1f} {u} | {bench['value']:.1f} {u} |"
-                if not again:
+                if not measured:
                     lines.append(f"{row} {change:+.1%}{compare.mark(change, True)} |")
                 elif bench["name"] in again:
                     ab, confirmed = again[bench["name"]]

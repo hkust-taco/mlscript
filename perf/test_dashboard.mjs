@@ -60,3 +60,14 @@ test('RSS changes are never marked', () => {
   const summary = renderHistory([100], {latency: 100, rss: 143});
   assert.match(summary, /run \/ peak RSS<\/a><\/td><td>100 MB<\/td><td>143 MB<\/td><td class="same">\+43\.0%/);
 });
+
+test('The memory tile is omitted when only RSS memory metrics exist', () => {
+  const time = [entry('h0', 0, 'latency', 100, 'ms')];
+  const memory = [entry('h0', 0, 'run / peak RSS', 100, 'MB')];
+  const elements = {};
+  const document = {getElementById: id => elements[id] ??= {}, querySelectorAll: () => []};
+  runInNewContext(script, {window: {BENCHMARK_DATA: {entries: {Time: time, Memory: memory}}}, document, localStorage: {getItem: () => '20'}});
+  assert.match(elements.summary.innerHTML, /All times, geometric mean/);
+  assert.doesNotMatch(elements.summary.innerHTML, /All memory/);
+  assert.doesNotMatch(elements.summary.innerHTML, /NaN/);
+});

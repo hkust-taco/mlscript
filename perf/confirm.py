@@ -85,6 +85,14 @@ def measure_again(names, checkouts, rounds, n):
     return samples
 
 
+def complete_metrics(names, units, samples, rounds):
+    """The entries of confirm.json: the metrics of `names` measured in every round on both sides.
+    A metric whose step failed in some round has fewer samples, which would weaken the requirement
+    of compare.remeasured that every head sample lie on the same side of every base sample."""
+    return [{"name": name, "unit": units[name], "base": samples["base"][name], "head": samples["head"][name]}
+            for name in names if len(samples["base"][name]) == len(samples["head"][name]) == rounds]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--results", required=True)
@@ -103,8 +111,7 @@ def main():
     bench.build(args.base_dir)
     samples = measure_again(names, {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()},
                             args.rounds, bench.iterations(False))
-    metrics = [{"name": name, "unit": units[name], "base": samples["base"][name], "head": samples["head"][name]}
-               for name in names if samples["base"][name] and samples["head"][name]]
+    metrics = complete_metrics(names, units, samples, args.rounds)
     with open(os.path.join(args.results, "confirm.json"), "w") as f:
         json.dump({"base": commit["id"], "rounds": args.rounds, "metrics": metrics}, f, indent=2)
     for m in metrics:
