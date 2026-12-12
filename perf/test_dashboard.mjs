@@ -79,6 +79,16 @@ test('The memory tile is omitted when only RSS memory metrics exist', () => {
   assert.doesNotMatch(elements.summary.innerHTML, /NaN/);
 });
 
+test('The worksheet RSS headline shows both changes in neutral colors', () => {
+  const metric = 'worksheet / JS retained RSS';
+  const {summary} = renderData({entries: {Memory: [
+    entry('first', 1, metric, 100, 'MB'), entry('previous', 2, metric, 200, 'MB'),
+    entry('last', 3, metric, 150, 'MB'),
+  ]}});
+  assert.match(summary.innerHTML, /<span class="same">−25\.0%<\/span> vs previous/);
+  assert.match(summary.innerHTML, /<span class="same">\+50\.0%<\/span> over 3/);
+});
+
 test('Allocation and retained heap charts and summary links use the memory section', () => {
   const latency = 'parsing / compile / JVM warm';
   const metrics = ['compile / JVM allocated', 'compile / JVM retained heap', 'compile / JS retained heap'];

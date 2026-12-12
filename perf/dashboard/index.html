@@ -205,12 +205,12 @@ function render() {
   const ratio = (n, a, b) => { const x = val(a, n), y = val(b, n); return x && y ? x / y : NaN; };
   const counted = unit => names.filter(n => unitOf(n) === unit && !informational(n));
   const index = (unit, base) => geomean(counted(unit).map(n => ratio(n, last, base)).filter(x => x > 0));
-  const tile = (k, latest, rPrev, rFirst, series, note = '') => {
+  const tile = (k, latest, rPrev, rFirst, series, changeClass, note = '') => {
     const pts = series.filter(v => v != null && !isNaN(v));
     const lo = Math.min(...pts), hi = Math.max(...pts), w = 200, h = 34;
     const xy = series.map((v, i) => v == null || isNaN(v) ? null : [series.length > 1 ? i / (series.length - 1) * w : w / 2, hi > lo ? h - 3 - (v - lo) / (hi - lo) * (h - 6) : h / 2]).filter(Boolean);
     return `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${latest}${note ? ` <span class="k">${esc(note)}</span>` : ''}</div>
-      <div class="d">${prev ? `<span><span class="${cls(rPrev - 1)}">${pct(rPrev - 1)}</span> ${prevLabel}</span> · ` : ''}<span><span class="${cls(rFirst - 1)}">${pct(rFirst - 1)}</span> over ${rows.length}</span></div>
+      <div class="d">${prev ? `<span><span class="${changeClass(rPrev - 1)}">${pct(rPrev - 1)}</span> ${prevLabel}</span> · ` : ''}<span><span class="${changeClass(rFirst - 1)}">${pct(rFirst - 1)}</span> over ${rows.length}</span></div>
       <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--s0)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${xy.map(p => p.join(',')).join(' ')}"/></svg></div>`;
   };
   const tiles = [];
@@ -219,14 +219,15 @@ function render() {
     const label = unit === 'ms' ? 'All times, geometric mean' : 'All memory but RSS, geometric mean';
     const series = rows.map(r => geomean(counted(unit).map(n => (val(r, n) && val(first, n)) ? val(r, n) / val(first, n) : NaN).filter(x => x > 0)) * 100);
     const rp = prev ? index(unit, prev) : 1, rf = index(unit, first);
-    tiles.push(tile(label, (rf * 100).toFixed(1), rp, rf, series, 'first shown = 100'));
+    tiles.push(tile(label, (rf * 100).toFixed(1), rp, rf, series, cls, 'first shown = 100'));
   }
   for (const [label, metric, apps] of HEADLINES) {
     const ns = apps.map(a => a ? `${a} / ${metric}` : metric).filter(n => names.includes(n));
     if (!ns.length) continue;
     const unit = unitOf(ns[0]);
     const agg = r => geomean(ns.map(n => val(r, n)).filter(x => x > 0));
-    tiles.push(tile(label + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), prev ? agg(last) / agg(prev) : 1, agg(last) / agg(first), rows.map(agg)));
+    tiles.push(tile(label + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), prev ? agg(last) / agg(prev) : 1, agg(last) / agg(first), rows.map(agg),
+      informational(metric) ? () => 'same' : cls));
   }
   const changes = names.map(n => ({n, a: val(prev, n), b: val(last, n), u: unitOf(n)}))
     .map(c => ({...c, r: c.a && c.b ? c.b / c.a - 1 : NaN}))
