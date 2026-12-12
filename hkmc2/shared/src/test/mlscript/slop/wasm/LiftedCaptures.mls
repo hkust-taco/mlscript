@@ -1,0 +1,16 @@
+:.
+
+// The lifted increment and its caller share a mutable local. Wasm looks for a source
+// class definition when building the virtual table of the synthetic capture class.
+:lift
+:noInline
+:fixme
+:expect 42
+fun countFrom(start: Int) = {
+  let count = start
+  fun increment() = set count += 1
+  increment()
+  count
+}
+countFrom(41)
+//│ /!!!\ Uncaught error: java.lang.Exception: Internal Error: Expected definition of class `member:Capture$scope0` to be present
