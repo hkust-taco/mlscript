@@ -7,3 +7,10 @@ import "../../../mlscript-compile/wasm/modules/Numbers.mls".{ value, answer as r
 value + read()
 //│ Wasm result:
 //│ = 82
+
+// An explicit namespace requests the JavaScript object, even for an MLscript file.
+:ge
+import "../../../mlscript-compile/wasm/modules/Numbers.mls/*".{ answer as hostAnswer }
+//│ ╔══[COMPILATION ERROR] Import of symbol `../../../mlscript-compile/wasm/modules/Numbers.mjs` not implemented yet
+//│ ║  l.+1: 	import "../../../mlscript-compile/wasm/modules/Numbers.mls/*".{ answer as hostAnswer }
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
