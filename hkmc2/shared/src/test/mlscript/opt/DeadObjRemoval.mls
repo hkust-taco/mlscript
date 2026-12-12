@@ -25,13 +25,11 @@ fun f() =
   42
 f()
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let A, A1;
+//│ let A;
 //│ define f² as fun f³() {
-//│   let A2, A3;
-//│   define A2 as class A⁰ {
+//│   let A1;
+//│   define A1 as class A⁰ {
 //│     constructor() {
-//│       do bindClass⁰(A⁰.this, A3);
-//│       set A3 = A⁰.this;
 //│       do Predef⁰.print⁰("Hello");
 //│       end
 //│     }
@@ -39,36 +37,24 @@ f()
 //│   do new A⁰();
 //│   return 42
 //│ };
-//│ define A as class A¹ {
-//│   constructor() {
-//│     do bindClass⁰(A¹.this, A1);
-//│     set A1 = A¹.this;
-//│     do Predef⁰.print⁰("Hello");
-//│     end
-//│   }
-//│ };
+//│ define A as class A¹ { constructor() { do Predef⁰.print⁰("Hello"); end } };
 //│ do new A¹();
 //│ return 42
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let f1, A2, A3;
+//│ let f1, A2;
 //│ f1 = function f() {
-//│   let A4, A5;
+//│   let A3;
 //│   (class A {
 //│     static {
-//│       A4 = this
+//│       A3 = this
 //│     }
 //│     constructor() {
-//│       if (A5 !== void 0) throw globalThis.Error("Object 'A' has already been initialized.");
-//│       Object.defineProperty(this, "class", {
-//│         value: A
-//│       });
-//│       A5 = this;
 //│       Predef.print("Hello");
 //│     }
 //│     toString() { return runtime.render(this); }
 //│     static [definitionMetadata] = ["object", "A"];
 //│   });
-//│   globalThis.Object.freeze(new A4());
+//│   globalThis.Object.freeze(new A3());
 //│   return 42
 //│ };
 //│ (class A1 {
@@ -76,11 +62,6 @@ f()
 //│     A2 = this
 //│   }
 //│   constructor() {
-//│     if (A3 !== void 0) throw globalThis.Error("Object 'A' has already been initialized.");
-//│     Object.defineProperty(this, "class", {
-//│       value: A1
-//│     });
-//│     A3 = this;
 //│     Predef.print("Hello");
 //│   }
 //│   toString() { return runtime.render(this); }

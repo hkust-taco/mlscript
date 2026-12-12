@@ -37,7 +37,6 @@ object Bar extends Foo
 //│   }
 //│   constructor() {
 //│     super();
-//│     if (Bar1 !== void 0) throw globalThis.Error("Object 'Bar' has already been initialized.");
 //│     Object.defineProperty(this, "class", {
 //│       value: Bar
 //│     });
@@ -48,7 +47,7 @@ object Bar extends Foo
 //│ });
 //│ globalThis.Object.freeze(new Bar2());
 //│ tmp = Bar1 === Foo1;
-//│ if (Bar1 instanceof Foo1.class) {
+//│ if (Bar1 instanceof Foo2) {
 //│   return globalThis.Object.freeze([ tmp, true ])
 //│ }
 //│ return globalThis.Object.freeze([ tmp, false ]);
@@ -315,7 +314,6 @@ let SharedClass = Shared.class
 //│     Sealed2 = this
 //│   }
 //│   constructor() {
-//│     if (Sealed1 !== void 0) throw globalThis.Error("Object 'Sealed' has already been initialized.");
 //│     Object.defineProperty(this, "class", {
 //│       value: Sealed
 //│     });

@@ -40,7 +40,7 @@ class TypeRelationTest extends AnyFunSuite:
     def forwarding(name: Str, argument: DeclaredType): DeclaredType =
       val (formal, body) = parameter(s"${name}Parameter")
       val moduleName: Tree.Ident = Tree.Ident(s"${name}Namespace")
-      val module = ModuleOrObjectSymbol(Tree.TypeDef(syntax.Mod, moduleName, N), moduleName)
+      val module = ModuleSymbol(Tree.TypeDef(syntax.Mod, moduleName, N), moduleName)
       val symbol = TypeAliasSymbol(Tree.Ident(name))
       symbol.defn = S(TypeDef(S(module), symbol, BlockMemberSymbol(name, Nil),
         List(TyParam(FldFlags.empty, N, formal)(N)), S(body.resolution.source), N, Nil)(N, N))

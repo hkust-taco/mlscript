@@ -14,8 +14,6 @@ object MemberStorage:
   
   def symbol(sym: AnyDefinitionSymbol): AnyDefinitionSymbol = sym match
     case ctor: ClassCtorSymbol => symbol(ctor.associatedCls)
-    case obj: ModuleOrObjectSymbol if obj.asObj.isDefined && sourcePrivateDefinition(obj).isDefined =>
-      obj.privateInstanceField
     case cls: BaseTypeSymbol => cls.irTermCompanion match
       case S(_: ClassCtorSymbol) | N => cls.irClassContainer.asDefnSym
       case S(term) => term

@@ -20,10 +20,9 @@ module Ex with
 //│ ——————————————| Resolved tree |—————————————————————————————————————————————————————————————————————
 //│ Blk:
 //│   stats = Ls of
-//│     ModuleOrObjectDef:
+//│     ModuleDef:
 //│       sym = module:Ex⁰
 //│       bsym = member:Ex¹
-//│       kind = Mod
 //│       body = ObjBody of Blk:
 //│         stats = Ls of
 //│           TermDefinition:

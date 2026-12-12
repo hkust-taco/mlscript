@@ -86,14 +86,12 @@ module Space with
   open object Member with
     open fun rank: Int = 1
 
-:w
 :expect 3
 fun memberChild(x) =
   class C extends Space.Member with
     override fun rank = super.rank + x
   new C().rank
 memberChild(2)
-//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an expression.
 //│ = 3
 
 :w
@@ -105,7 +103,7 @@ class Owner(val n: Int) {
       override fun size = super.size + x
     new C().size
 }
-//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an expression.
+//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an unliftable class.
 
 :expect 3
 Owner(1).child(2)
@@ -152,7 +150,7 @@ ClassOwner(1).child(2)
 //│ ╔══[INTERNAL ERROR] Receiver for 'ClassOwner' is not in scope
 //│ ║  l.+1: 	class ClassOwner(val n: Int) {
 //│ ╙──      	      ^^^^^^^^^^
-//│ > let C21, ClassOwner1, tmp14;try { globalThis.Object.freeze(class C20 extends ‹MISSING_THIS›.Member {   static {     C21 = this   }   constructor(ClassOwner2, x1) {     super(ClassOwner2);     this.#ClassOwner = ClassOwner2;     this.#x = x1;   }   #ClassOwner;   #x;   get size() {     return Reflect.get(this.#ClassOwner.Member.prototype, "size", this) + this.#x /* as! Int */;   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["class", "C"]; }); ClassOwner1 = function ClassOwner(n) {   return globalThis.Object.freeze(new ClassOwner.class(n)); }; globalThis.Object.freeze(class ClassOwner {   static {     ClassOwner1.class = this   }   constructor(n) {     this.n = n;   }   get child$__checkNotMethod() { runtime.deboundMethod("child", "ClassOwner"); }   child(x1) {     runtime.checkArgs("child", 1, arguments.length);     let tmp15;     tmp15 = globalThis.Object.freeze(new C21(this, x1));     return tmp15.size   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["class", "ClassOwner", ["n"]]; }); tmp14 = runtime.checkCall(ClassOwner1(1)); block$res15 = runtime.checkCall(tmp14.child(2));; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
+//│ > let C20, ClassOwner1, tmp14;try { globalThis.Object.freeze(class C19 extends ‹MISSING_THIS›.Member {   static {     C20 = this   }   constructor(ClassOwner2, x) {     super(ClassOwner2);     this.#ClassOwner = ClassOwner2;     this.#x = x;   }   #ClassOwner;   #x;   get size() {     return Reflect.get(this.#ClassOwner.Member.prototype, "size", this) + this.#x /* as! Int */;   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["class", "C"]; }); ClassOwner1 = function ClassOwner(n) {   return globalThis.Object.freeze(new ClassOwner.class(n)); }; globalThis.Object.freeze(class ClassOwner {   static {     ClassOwner1.class = this   }   constructor(n) {     this.n = n;   }   get child$__checkNotMethod() { runtime.deboundMethod("child", "ClassOwner"); }   child(x) {     runtime.checkArgs("child", 1, arguments.length);     let tmp15;     tmp15 = globalThis.Object.freeze(new C20(this, x));     return tmp15.size   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["class", "ClassOwner", ["n"]]; }); tmp14 = runtime.checkCall(ClassOwner1(1)); block$res15 = runtime.checkCall(tmp14.child(2));; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
 //│ ═══[COMPILATION ERROR] [Uncaught SyntaxError] Invalid or unexpected token
 //│ ═══[RUNTIME ERROR] Expected: '3', got: 'undefined'
 

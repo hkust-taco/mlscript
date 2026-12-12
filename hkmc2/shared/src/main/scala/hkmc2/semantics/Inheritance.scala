@@ -23,7 +23,7 @@ object Inheritance:
     case _ => false
 
   def isAbstract(d: TermDefinition): Bool =
-    d.body.isEmpty && !isExternal(d) && !d.tsym.isInstanceOf[ClassCtorSymbol]
+    d.body.isEmpty && !isExternal(d) && !d.tsym.isInstanceOf[ClassCtorSymbol | ObjectSymbol]
 
   /** A foreign declaration also supplies the implementation of its nested declarations. */
   def isExternal(d: Definition): Bool = d.hasDeclareModifier.nonEmpty || d.match
@@ -38,7 +38,7 @@ object Inheritance:
     */
   def isExtensible(cls: ClassLikeDef): Bool = cls match
     case _: ClassDef => hasModifier(cls, Keyword.`open`) || hasModifier(cls, Keyword.`abstract`)
-    case _: ModuleOrObjectDef => (cls.kind is syntax.Obj) && hasModifier(cls, Keyword.`open`)
+    case _: ModuleDef => false
     case _: PatternDef => false
   
   /** Symbol states identify compilation units, including all blocks of a worksheet. Source
@@ -131,7 +131,7 @@ object Inheritance:
     *
     * `parentOf` gives the class-like definition that a definition extends, when resolution found one.
     */
-  def validateClassProperty(obj: ModuleOrObjectDef, target: CompilationTarget.JS, parentOf: ClassLikeDef => Opt[ClassLikeDef])(using Raise): Unit =
+  def validateClassProperty(obj: ClassDef.Singleton, target: CompilationTarget.JS, parentOf: ClassLikeDef => Opt[ClassLikeDef])(using Raise): Unit =
     val name = "class"
     val reason = msg"when compiled to ${target.displayName}: a property of that name holds its class"
     // Source aliases and symbol-keyed methods do not occupy the string property. A nested class-like

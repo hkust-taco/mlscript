@@ -63,7 +63,7 @@ abstract class Symbol(using ownerState: State) extends MaybeSymbol with Located:
   def refsNumber: Int = directRefs.size
   
   def existsNonModuleful: Bool = this match
-    case mod: ModuleOrObjectSymbol => !(mod.tree.k is Mod)
+    case _: ModuleSymbol => false
     case mem: BlockMemberSymbol =>
       // Some block member symbols do not correspond to a definition
       // Tree, e.g., val definitions of a data class. So, it is supposed
@@ -77,7 +77,7 @@ abstract class Symbol(using ownerState: State) extends MaybeSymbol with Located:
   
   def existsModuleful: Bool = 
     this match
-    case mod: ModuleOrObjectSymbol => (mod.tree.k is Mod)
+    case _: ModuleSymbol => true
     case mem: BlockMemberSymbol => 
       mem.trees.exists:
         case t @ Tree.TypeDef(k = Mod) => true
@@ -94,13 +94,13 @@ abstract class Symbol(using ownerState: State) extends MaybeSymbol with Located:
     case cls: ClassSymbol => S(cls)
     case mem: BlockMemberSymbol => mem.clsTree.flatMap(_.symbol.asCls)
     case _ => N
-  def asModOrObj: Opt[ModuleOrObjectSymbol] = this match
-    case mod: ModuleOrObjectSymbol => S(mod)
-    case mem: BlockMemberSymbol => mem.modOrObjTree.flatMap(_.symbol.asModOrObj)
+  def asMod: Opt[ModuleSymbol] = this match
+    case mod: ModuleSymbol => S(mod)
+    case mem: BlockMemberSymbol => mem.modTree.flatMap(_.symbol.asMod)
     case _ => N
-  def asMod: Opt[ModuleOrObjectSymbol] = asModOrObj.filter(_.tree.k is Mod)
-  def asObj: Opt[ModuleOrObjectSymbol] = asModOrObj.filter(_.tree.k is Obj)
-  def asClsOrMod: Opt[ClassSymbol | ModuleOrObjectSymbol] = asCls orElse asModOrObj
+  def asObjectClass: Opt[ClassSymbol] = asCls.filter(_.tree.k is Obj)
+  def asObject: Opt[ObjectSymbol] = asTrm.collect { case obj: ObjectSymbol => obj }
+  def asClsOrMod: Opt[BaseTypeSymbol] = asCls orElse asMod
   
   // * This is a hack for that `TermDef` currently doesn't have a symbol. 
   // * So, the symbol is from the `TermDefinition`. 
@@ -117,17 +117,15 @@ abstract class Symbol(using ownerState: State) extends MaybeSymbol with Located:
     case mem: BlockMemberSymbol => mem.alsTree.flatMap(_.symbol.asAls)
     case _ => N
   
-  def asClsLike: Opt[ClassSymbol | ModuleOrObjectSymbol | PatternSymbol] =
-    (asCls: Opt[ClassSymbol | ModuleOrObjectSymbol | PatternSymbol]) orElse asModOrObj orElse asPat
+  def asClsLike: Opt[ClassSymbol | ModuleSymbol | PatternSymbol] =
+    (asCls: Opt[ClassSymbol | ModuleSymbol | PatternSymbol]) orElse asMod orElse asPat
   /** The type of the values that this pattern matches (see `PatternDef.matchedType`). */
   private[semantics] def asMatchedType: Opt[TypeAliasSymbol] = asPat.flatMap(_.defn).flatMap(_.matchedType).map(_.sym)
   def asTpe: Opt[TypeSymbol] = asCls
-    .orElse[TypeSymbol](asObj)
     .orElse[TypeSymbol](asAls)
     .orElse[TypeSymbol](asMatchedType)
     .orElse[TypeSymbol](asMod)
   def asNonModTpe: Opt[TypeSymbol] = asCls
-    .orElse[TypeSymbol](asObj)
     .orElse[TypeSymbol](asAls)
   
   def asBlkMember: Opt[BlockMemberSymbol] = this match
@@ -138,11 +136,10 @@ abstract class Symbol(using ownerState: State) extends MaybeSymbol with Located:
   /** Get the symbol corresponding to the "representative" of a set of overloaded definitions,
     * or the sole definition, if it is not overloaded.
     * We should consider the ordering terms > classes/objects/types > modules, for this purpose. */
-  def asPrincipal: Opt[TermSymbol | ClassSymbol | ModuleOrObjectSymbol | TypeAliasSymbol | PatternSymbol] =
-    val asTrm: Opt[TermSymbol | ClassSymbol | ModuleOrObjectSymbol | TypeAliasSymbol | PatternSymbol] = this.asTrm
+  def asPrincipal: Opt[TermSymbol | ClassSymbol | ModuleSymbol | TypeAliasSymbol | PatternSymbol] =
+    val asTrm: Opt[TermSymbol | ClassSymbol | ModuleSymbol | TypeAliasSymbol | PatternSymbol] = this.asTrm
     asTrm orElse
     asCls orElse
-    asObj orElse
     asAls orElse
     asPat orElse
     asMod
@@ -406,14 +403,14 @@ class BlockMemberSymbol(val nme: Str, val trees: Ls[TypeOrTermDef], val nameIsMe
   def describe: Str =
     // A pattern and the type of its matched values come from one source definition, so the description
     // lists the declared symbols only.
-    declaredSymbols match
+    declaredSymbols.filterNot(_.isInstanceOf[ObjectSymbol]) match
     case Nil => s"symbol"
     case sym :: Nil => s"${sym.describeKind}"
     case sym1 :: sym2 :: Nil => s"overloaded ${sym1.describeKind} and ${sym2.describeKind}"
     case declared => s"overloaded ${enumerate(declared.map(_.describeKind).ne_!, "and")}"
   
   def clsTree: Opt[Tree.TypeDef] = trees.collectFirst:
-    case t: Tree.TypeDef if t.k is Cls => t
+    case t: Tree.TypeDef if (t.k is Cls) || (t.k is Obj) => t
   def modOrObjTree: Opt[Tree.TypeDef] = modTree orElse objTree
   def objTree: Opt[Tree.TypeDef] = trees.collectFirst:
     case t: Tree.TypeDef if (t.k is Obj) => t
@@ -581,6 +578,13 @@ object TermSymbol:
     case N => ErasedResult.Direct(N)
 
 
+/** The immutable value introduced by an object declaration. Its class owns the
+  * instance members and the receiver of each constructor invocation. Reading
+  * this symbol always denotes the original instance, even in a subclass. */
+final class ObjectSymbol(owner: Opt[InnerSymbol], val associatedCls: ClassSymbol)(using State)
+    extends TermSymbol(ImmutVal, owner, associatedCls.id, S(ErasedType.ValueLike(S(false), associatedCls))):
+  override def prefix: Str = "object:"
+
 /** Represents the companion constructor function of parameterized classes,
   * which is the one that is accessed on plain `C` references for a definition like `class C(...)`.
   * Note that the owner of this function is NOT the class; it is the same as the class's own owner. */
@@ -689,7 +693,7 @@ object LitSymbol:
 
 
 /** A TypeSymbol that is not an alias. */
-type BaseTypeSymbol = ClassSymbol | ModuleOrObjectSymbol
+type BaseTypeSymbol = ClassSymbol | ModuleSymbol
 
 type TypeSymbol = BaseTypeSymbol | TypeAliasSymbol
 
@@ -704,7 +708,7 @@ case class ErrorSymbol(val nme: Str, tree: Tree)(using State) extends MemberSymb
   override def prefix: Str = "error:"
 
 sealed trait ClassLikeSymbol extends IdentifiedSymbol:
-  self: MemberSymbol & DefinitionSymbol[? <: ClassDef | ModuleOrObjectDef] =>
+  self: MemberSymbol & DefinitionSymbol[? <: ClassDef | ModuleDef] =>
   def defn: Opt[ClassLikeDef]
   val tree: Tree.TypeDef
   def subst(using sub: SymbolSubst): ClassLikeSymbol
@@ -728,7 +732,7 @@ sealed trait ClassLikeSymbol extends IdentifiedSymbol:
 type AnyDefinitionSymbol = DefinitionSymbol[?]
 
 /** Symbols that own a class, module, object, or pattern body; excludes the synthetic top-level receiver. */
-type ClassLikeDefSymbol = ClassSymbol | ModuleOrObjectSymbol | PatternSymbol
+type ClassLikeDefSymbol = ClassSymbol | ModuleSymbol | PatternSymbol
 
 /**
  * A symbol for entities with a definition.
@@ -782,7 +786,7 @@ sealed trait DefinitionSymbol[Defn <: Definition] extends MemberSymbol:
   /** Whether we know it's pure when selected (eg getters are not always pure). */
   def isAccessPure: Bool =
     this match
-    case _: ModuleOrObjectSymbol => true
+    case _: ModuleSymbol => true
     case _ =>
       defn.exists:
         case d: ClassDef => true
@@ -796,8 +800,9 @@ sealed trait DefinitionSymbol[Defn <: Definition] extends MemberSymbol:
   
   def describeKind: Str =
     this match
-    case sym: ClassSymbol => s"class"
-    case sym: ModuleOrObjectSymbol => if sym.tree.k is Mod then "module" else "object"
+    case sym: ClassSymbol => if sym.tree.k is Obj then "object" else "class"
+    case _: ObjectSymbol => "object"
+    case _: ModuleSymbol => "module"
     case sym: TypeAliasSymbol => "type alias"
     case sym: PatternSymbol => "pattern"
     case sym: TermSymbol => sym.k.desc
@@ -857,34 +862,27 @@ class ClassSymbol(val tree: Tree.TypeDef, val id: Tree.Ident)(using State)
   lazy val destructuredFields: Opt[Ls[TermSymbol]] =
     defn.getOrElse(lastWords(s"Pattern matching requires the elaborated definition of $nme")) match
       case cls: ClassDef.Parameterized => S(cls.primaryFields)
-      case _: ClassDef.Plain => N
+      case _: (ClassDef.Plain | ClassDef.Singleton) => N
   
   override def subst(using sub: SymbolSubst): ClassSymbol = sub.mapClsSym(this)
 
-class ModuleOrObjectSymbol(val tree: Tree.TypeDef, val id: Tree.Ident)(using State)
+class ModuleSymbol(val tree: Tree.TypeDef, val id: Tree.Ident)(using State)
     extends MemberSymbol
     with ClassLikeSymbol
     with CtorSymbol
-    with DefinitionSymbol[ModuleOrObjectDef]
+    with DefinitionSymbol[ModuleDef]
     with InnerSymbol
     with NamedSymbol:
 
-  /** A private member instance belongs to the declaring receiver even when its
-    * class moves outside the receiver during lifting. */
-  lazy val privateInstanceField: TermSymbol =
-    TermSymbol(syntax.LetBind, defn.get.owner, id, erasure = erasedType)
-
-  /** The [[ErasedValueType]] of this module or object. */
+  /** The [[ErasedValueType]] of this module. */
   val erasedType: Opt[ErasedValueType] = S(ErasedType.ValueLike(rsc = S(false), this))
   
   def name: Str = nme
   def nme = id.name
   def toLoc: Option[Loc] = id.toLoc // TODO track source tree of module here
-  override def prefix: Str =
-    if tree.k is Obj then "object:"
-    else "module:"
+  override def prefix: Str = "module:"
 
-  override def subst(using sub: SymbolSubst): ModuleOrObjectSymbol = sub.mapModuleSym(this)
+  override def subst(using sub: SymbolSubst): ModuleSymbol = sub.mapModuleSym(this)
 
 class TypeAliasSymbol(val id: Tree.Ident)(using State)
     extends MemberSymbol

@@ -7,22 +7,17 @@ object special
 object static
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let special, static1;
-//│ define special as class special⁰ {
+//│ define special as class special² {
 //│   constructor() {
-//│     do bindClass⁰(special⁰.this, special⁰);
-//│     define special¹ as val special² = special⁰.this;
+//│     define special⁰ as val special¹ = special².this;
 //│     end
 //│   }
 //│ };
-//│ do new special⁰();
-//│ define static1 as class static⁰ {
-//│   constructor() {
-//│     do bindClass⁰(static⁰.this, static⁰);
-//│     define static¹ as val static² = static⁰.this;
-//│     end
-//│   }
+//│ do new special²();
+//│ define static1 as class static² {
+//│   constructor() { define static⁰ as val static¹ = static².this; end }
 //│ };
-//│ do new static⁰();
+//│ do new static²();
 //│ end
 
 

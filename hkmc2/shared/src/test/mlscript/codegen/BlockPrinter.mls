@@ -242,15 +242,14 @@ object A with
   fun f = 42
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let A;
-//│ define A as class A⁸ {
+//│ define A as class A¹⁰ {
 //│   constructor() {
-//│     do bindClass⁰(A⁸.this, A⁸);
-//│     define A⁹ as val A¹⁰ = A⁸.this;
+//│     define A⁸ as val A⁹ = A¹⁰.this;
 //│     end
 //│   }
 //│   method f⁶ = fun f⁷ { return 42 }
 //│ };
-//│ do new A⁸();
+//│ do new A¹⁰();
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 

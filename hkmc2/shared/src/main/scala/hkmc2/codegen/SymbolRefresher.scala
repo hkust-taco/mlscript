@@ -29,7 +29,9 @@ class SymbolRefresherWalker(mapping: MutMap[Symbol, Symbol])(using State) extend
   private def refreshLabelSymbol(s: LabelSymbol) =
     assertUpdate(s, new LabelSymbol(s.trm, s.nme))
 
-  private def refreshTermSymbol(s: TermSymbol, erasure: Opt[ErasedValueType | ErasedCallableSignature]) =
+  private def refreshTermSymbol(s: TermSymbol, erasure: Opt[ErasedValueType | ErasedCallableSignature]): Unit =
+    // Refresh a singleton with its class, even if its storage appears first.
+    if s.isInstanceOf[ObjectSymbol] then return
     // Inner symbol (if present) must be traversed at this point.
     val ns = SymbolRefresher.copyTermSymbol(s,
       s.owner.map(o => mapping.getOrElse(o, o).asInstanceOf[InnerSymbol]), erasure)
@@ -43,8 +45,8 @@ class SymbolRefresherWalker(mapping: MutMap[Symbol, Symbol])(using State) extend
     case s @ S(_) => ns.defn = s
     case N =>
 
-  private def refreshModuleOrObjectSymbol(s: ModuleOrObjectSymbol) =
-    assertUpdate(s, new ModuleOrObjectSymbol(s.tree, s.id))
+  private def refreshModuleSymbol(s: ModuleSymbol) =
+    assertUpdate(s, new ModuleSymbol(s.tree, s.id))
 
   private def refreshPatternSymbol(s: PatternSymbol) =
     assertUpdate(s, new PatternSymbol(s.id, s.params, s.body))
@@ -100,9 +102,16 @@ class SymbolRefresherWalker(mapping: MutMap[Symbol, Symbol])(using State) extend
     assert(mapping.isDefinedAt(sym), s"BlockMemberSymbol ${sym} for ClsLikeDefn is a free variable for this block")
     isym match
       case s: ClassSymbol => refreshClassSymbol(s)
-      case s: ModuleOrObjectSymbol => refreshModuleOrObjectSymbol(s)
+      case s: ModuleSymbol => refreshModuleSymbol(s)
       case s: PatternSymbol => refreshPatternSymbol(s)
     ctorSym.foreach(refreshClassCtorSymbol)
+    termCompanion.foreach:
+      case obj: ObjectSymbol =>
+        given SymbolSubst = SymbolRefresher.initSymbolSubst(mapping)
+        val copied = ObjectSymbol(obj.owner.map(_.subst), obj.associatedCls.subst)
+        copied.defn = S(obj.defn.get)
+        assertUpdate(obj, copied)
+      case _ => ()
     paramsOpt.foreach(refreshParamList)
     auxParams.foreach(refreshParamList)
     methods.foreach: mtd =>
@@ -122,7 +131,7 @@ class SymbolRefresherWalker(mapping: MutMap[Symbol, Symbol])(using State) extend
     val ClsLikeBody(
       isym, methods, privateFields, publicFields, ctor, annotations, _
     ) = b
-    refreshModuleOrObjectSymbol(isym)
+    refreshModuleSymbol(isym)
     methods.foreach: mtd =>
       // For methods, the BlockMemberSymbol is owned by the class itself
       refreshBlockMemberSymbol(mtd.sym)
@@ -140,6 +149,7 @@ object SymbolRefresher:
   def copyVarSymbol(s: VarSymbol, erasedType: Opt[ErasedValueType])(using State): VarSymbol =
     val ns = new VarSymbol(s.id, erasedType, mut = s.mut)
     ns.sourceAliases = s.sourceAliases
+    ns.decl = s.decl
     ns
   
   def copyTempSymbol(s: TempSymbol, erasedType: Opt[ErasedValueType])(using State): TempSymbol =
@@ -148,6 +158,7 @@ object SymbolRefresher:
   def copyTermSymbol(s: TermSymbol, owner: Opt[InnerSymbol], erasure: Opt[ErasedValueType | ErasedCallableSignature])(using State): TermSymbol =
     val ns = new TermSymbol(s.k, owner, s.id, erasure)
     ns.sourceAliases = s.sourceAliases
+    ns.decl = s.decl
     ns
   
   def initSymbolSubst(m: collection.Map[Symbol, Symbol]) =
@@ -158,7 +169,7 @@ object SymbolRefresher:
       override def mapTermSym(s: TermSymbol): TermSymbol = m.getOrElse(s, s).asInstanceOf[TermSymbol]
       override def mapClassCtorSym(s: ClassCtorSymbol): ClassCtorSymbol = m.getOrElse(s, s).asInstanceOf[ClassCtorSymbol]
       override def mapClsSym(s: ClassSymbol): ClassSymbol = m.getOrElse(s, s).asInstanceOf[ClassSymbol]
-      override def mapModuleSym(s: ModuleOrObjectSymbol): ModuleOrObjectSymbol = m.getOrElse(s, s).asInstanceOf[ModuleOrObjectSymbol]
+      override def mapModuleSym(s: ModuleSymbol): ModuleSymbol = m.getOrElse(s, s).asInstanceOf[ModuleSymbol]
       override def mapPatSym(s: PatternSymbol): PatternSymbol = m.getOrElse(s, s).asInstanceOf[PatternSymbol]
       override def mapTopLevelSym(s: TopLevelSymbol): TopLevelSymbol = m.getOrElse(s, s).asInstanceOf[TopLevelSymbol]
       override def mapLabelSym(s: LabelSymbol): LabelSymbol = m.getOrElse(s, s).asInstanceOf[LabelSymbol]

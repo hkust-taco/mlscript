@@ -20,7 +20,6 @@ object Bar with
 //│     Bar2 = this
 //│   }
 //│   constructor() {
-//│     if (Bar1 !== void 0) throw globalThis.Error("Object 'Bar' has already been initialized.");
 //│     Object.defineProperty(this, "class", {
 //│       value: Bar
 //│     });

@@ -67,22 +67,16 @@ object Lifter:
 
   object RefOfDefn:
     def unapply(p: Path): Opt[(Opt[LiftedSym], Bool)] = p match
-      case Value.MemberRef(binding, cls: ClassLikeDefSymbol) if cls.irClsLikeDefn.exists(_.sym isnt binding) => N
       case Value.MemberRef(_, disamb: LiftedSym) => S(S(disamb), false)
       case s @ Select(_, _) => s.symbol match
-        case Some(value: ClassLikeDefSymbol) if value.asObj.isDefined => N
         case Some(value: LiftedSym) => S(S(value), true)
         case _ => N
       case _ => N
   
-  /** The definition that the parent path of a class names: a class, or an object that the path
-    * references directly, whose class is then the parent (see `ClassOf`). Other parent paths are
-    * expressions, whose value the lifter does not know. Among them is the class of an object selected from
-    * a receiver, as in `this.Obj.class`: the receiver is not in scope where a lifted class is defined. */
+  /** A computed parent can depend on values outside the lifted class's new scope. */
   object ParentDefn:
-    def unapply(p: Path): Opt[ClassSymbol | ModuleOrObjectSymbol] = p match
-      case ClassOf(Value.MemberRef(_, obj: ModuleOrObjectSymbol)) => S(obj)
-      case RefOfDefn(S(parent: (ClassSymbol | ModuleOrObjectSymbol)), _) => S(parent)
+    def unapply(p: Path): Opt[ClassSymbol] = p match
+      case RefOfDefn(S(parent: ClassSymbol), _) => S(parent)
       case _ => N
   
   def modOrObj(d: Defn) = d match
@@ -170,12 +164,11 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     
     def asArg(using ctx: LifterCtxNew) = read.asArg
   
-  type ClsLikeSym = DefinitionSymbol[? <: ClassDef | ModuleOrObjectDef]
+  type ClsLikeSym = DefinitionSymbol[? <: ClassDef | ModuleDef]
   type ClsSym = DefinitionSymbol[? <: ClassLikeDef]
-  type ModuleOrObjSym = DefinitionSymbol[? <: ModuleOrObjectDef]
   
   case class LifterMetadata(
-    unliftable: Set[ClsSym | ModuleOrObjSym],
+    unliftable: Set[ClsSym],
   ):
     def ++(that: LifterMetadata) =
       LifterMetadata(unliftable ++ that.unliftable)
@@ -185,7 +178,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
   // s is a top-level definition
   // returns (ignored classes, modules)
   private def createMetadata(s: ScopeNode): LifterMetadata =
-    var ignored: Set[ClsSym | ModuleOrObjSym] = Set.empty
+    var ignored: Set[ClsSym] = Set.empty
     val nestedScopes: Set[ScopedInfo] = s.allChildNodes.map(_.obj.toInfo).toSet - s.obj.toInfo
     
     // hack: ClassLikeSymbol does not extend DefinitionSymbol directly, so we must
@@ -226,24 +219,10 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           applyPath(qual)
           cls.traverse
           sel.symbol.traverse
-        case sel @ SuperSelect(qual, ClassOf(value), key) =>
-          applyPath(key)
-          applyPath(qual)
-          applyPath(value)
-          sel.symbol.traverse
-        case projection @ ClassOf(value) =>
-          for cls <- projection.classSymbol if nestedScopes.contains(cls) do
-            if !data.getNode(cls).inModOrTopLevel then
-              raise(WarningReport(
-                msg"Cannot yet lift class `${cls.nme}` as it is used as a first-class class." -> projection.toLoc :: Nil,
-                N, Diagnostic.Source.Compilation
-              ))
-            ignored += cls
-          applyPath(value)
         case _ => super.applyPath(p)
       override def applyCase(cse: Case): Unit =
         cse match
-          case Case.Cls(cls: (ClassSymbol | ModuleOrObjectSymbol), _) =>
+          case Case.Cls(cls: (ClassSymbol | ModuleSymbol), _) =>
             if nestedScopes.contains(cls) && !ignored.contains(cls) && !data.getNode(cls).inModOrTopLevel then // don't generate a warning if it's already ignored
               raise(WarningReport(
                 msg"Cannot yet lift class/module `${cls.nme}` as it is used in an instance check." -> N :: Nil,
@@ -254,10 +233,6 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       
       override def applyResult(r: Result): Unit = r match
         // do not search the ref to the class
-        case Instantiate(_, projection @ ClassOf(value), argss) =>
-          projection.classSymbol.filter(nestedScopes).foreach(ignored += _)
-          applyPath(value)
-          argss.flatten.foreach(applyArg)
         case Instantiate(mut, RefOfDefn(S(d), _), argss) =>
           argss.flatten.foreach(applyArg)
         // for class constructors
@@ -277,7 +252,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           assert(k isnt syntax.Obj, "Unlowered object in lifter")
           // An exported member constructor can be called from another unit, where
           // the caller cannot supply extra arguments for this scope's captures.
-          if isym.asObj.exists(_.defn.exists(d => d.owner.isDefined && Inheritance.isExtensible(d))) then
+          if isym.asObjectClass.exists(_.defn.exists(d => d.owner.isDefined && Inheritance.isExtensible(d))) then
             ignored += isym
           own.foreach(_.traverse)
           isym.traverse
@@ -627,6 +602,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
         val varSym = VarSymbol(ident, erasedType = capturedType, mut = false)
         val fldSym = BlockMemberSymbol(nme, Nil)
         val tSym = TermSymbol(syntax.MutVal, S(clsSym), ident, erasure = capturedType)
+        tSym.decl = sym.decl
         
         val p = Param(FldFlags.empty.copy(isVal = true), varSym, N, Modulefulness.none, Nil)(varSym.toLoc)
         varSym.decl = S(p) // * Currently this is only accessed to create the class' toString method
@@ -923,7 +899,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     /** Type of a neighbouring definition passed as a value, rather than as a receiver. */
     protected def reqDefnErasedType(s: LiftedSym): Opt[ErasedValueType] = s match
       case t: TermSymbol => t.erasedType
-      case m: ModuleOrObjectSymbol => m.erasedType
+      case m: ModuleSymbol => m.erasedType
       case _: (ClassSymbol | PatternSymbol) => S(ErasedType.Unknown)
   
   /* MIXINS */
@@ -1490,7 +1466,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
   val data = ScopeData(topLevelBlk)
   val metadata = data.root.children.foldLeft(LifterMetadata.empty)(_ ++ createMetadata(_))
   
-  def asDSym(s: ClsSym | ModuleOrObjSym): DefinitionSymbol[?] = s
+  def asDSym(s: ClsSym): DefinitionSymbol[?] = s
   val ignored: Set[ScopedInfo] = metadata.unliftable.map(asDSym)
   ignoredScopes.ignored = S(ignored)
     

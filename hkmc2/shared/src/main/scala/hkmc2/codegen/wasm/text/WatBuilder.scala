@@ -96,7 +96,7 @@ extension (sym: WasmSlotSymbol)
       sym match
         case l: LocalVarSymbol => l.erasedType.flatMap(_.wasmType).getOrElse(RefType.anyref)
         case cls: ClassSymbol => CanonicalErasedValueType(rsc = S(false), cls).wasmType.getOrElse(RefType.anyref)
-        case mod: ModuleOrObjectSymbol => mod.erasedType.flatMap(_.wasmType).getOrElse(RefType.anyref)
+        case mod: ModuleSymbol => mod.erasedType.flatMap(_.wasmType).getOrElse(RefType.anyref)
         case _: (PatternSymbol | TopLevelSymbol | BlockMemberSymbol) => RefType.anyref
 
 /** The declared Wasm value type of the parameter slot for `sym` at position `idx`, honoring an optional per-position
@@ -306,8 +306,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   given elabCtx: Elaborator.Ctx = ctx.elabCtx
 
   // These tables carry per-file linkage metadata without adding it to cached MIR symbols.
-  private val namespaces = LinkedHashMap.empty[ModuleOrObjectSymbol, AbiNamespace]
-  private val localNamespaces = scala.collection.mutable.Set.empty[ModuleOrObjectSymbol]
+  private val namespaces = LinkedHashMap.empty[ModuleSymbol, AbiNamespace]
+  private val localNamespaces = scala.collection.mutable.Set.empty[ModuleSymbol]
   private val staticBindings = LinkedHashMap.empty[TermSymbol, ScopedSymbol]
 
   def fileModule(p: Program, exprt: Opt[BlockMemberSymbol], wd: io.Path)(using Raise): CompiledWasmFile =
@@ -356,8 +356,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
   /** The module namespace that `path` denotes, if any. */
   private def namespace(path: Path): Opt[AbiNamespace] = path match
-    case Value.MemberRef(disamb = mod: ModuleOrObjectSymbol) => namespaces.get(mod)
-    case Value.This(mod: ModuleOrObjectSymbol) => namespaces.get(mod)
+    case Value.MemberRef(disamb = mod: ModuleSymbol) => namespaces.get(mod)
+    case Value.This(mod: ModuleSymbol) => namespaces.get(mod)
     case _ => N
 
   /** The global or function that holds the static module member selected by `sel`, if any. */
@@ -601,7 +601,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   /** Static module members have no enclosing instance to capture, so their classes
     * use the same representation as top-level classes. Instance-owned classes do not. */
   private def hasStaticOwner(defn: ClsLikeDefn): Bool = defn.owner.forall:
-    case mod: ModuleOrObjectSymbol => namespaces.contains(mod)
+    case mod: ModuleSymbol => namespaces.contains(mod)
     case _ => false
 
   /** True if this statically owned class can be declared as a Wasm struct type. */
@@ -618,14 +618,13 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   private def singletonGlobalGet(info: SingletonInfo): Expr =
     global.get(GlobalIdx(SymIdx(info.globalName)), info.globalTy)
 
-  /** The object symbol that identifies the singleton defined by `clsLikeDefn`. */
-  private def singletonSym(clsLikeDefn: ClsLikeDefn): ModuleOrObjectSymbol = clsLikeDefn.isym match
-    case obj: ModuleOrObjectSymbol => obj
-    case other => lastWords(s"Singleton `${clsLikeDefn.sym.nme}` is not defined by an object symbol: $other")
+  private def initializeSingleton(obj: ObjectSymbol, value: hkmc2.codegen.Result)(using FunctionCtx, Raise): Expr =
+    val info = ctx.getSingletonInfo(obj.associatedCls).getOrElse(lastWords("Missing singleton storage"))
+    global.set(GlobalIdx(SymIdx(info.globalName)), result(value))
 
   /** Declares the singleton global so forward references can read it before its initializer runs. */
   private def registerSingletonInit(
-      obj: ModuleOrObjectSymbol,
+      obj: ClassSymbol,
       name: Str,
       typeref: TypeIdx,
   )(using Raise): Unit =
@@ -1100,10 +1099,10 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     predeclareClassConstructor(sym, defn.sym.nme, params)
     predeclareClassMethods(defn)
     predeclareClassTypeInfoGlobal(sym, defn.sym, parent)
-    if defn.isym.asObj.isDefined then
+    defn.isym.asObjectClass.foreach: obj =>
       // Use the symbolic type reference (e.g. `$Foo`) in emitted WAT for readability.
       // Numeric indices are only needed for `$tag` values.
-      registerSingletonInit(singletonSym(defn), defn.sym.nme, ctx.getType_!(sym))
+      registerSingletonInit(obj, defn.sym.nme, ctx.getType_!(sym))
 
   /** Registers a placeholder for a top-level function.
     *
@@ -1836,11 +1835,11 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     case r: Path if namespace(r).nonEmpty =>
       errExpr(Ls(msg"First-class module values are not supported by the WASM backend" -> r.toLoc))
     // A parameterized class has a separate constructor function, which uses its own function reference.
-    case p: Path if p.targetSymbol.exists(_.isInstanceOf[ClassSymbol]) || p.isInstanceOf[ClassOf] =>
+    case p: Path if p.targetSymbol.exists(_.isInstanceOf[ClassSymbol]) =>
       errExpr(Ls(msg"The WebAssembly backend does not support using a class as a value" -> p.toLoc))
     case Value.MemberRef(bms, disamb) =>
       val singleton = disamb match
-        case obj: ModuleOrObjectSymbol => singletonInfoFor(obj)
+        case obj: ObjectSymbol => singletonInfoFor(obj.associatedCls)
         case _ => N
       singleton match
         case S(info) => singletonGlobalGet(info)
@@ -1990,8 +1989,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
     case sel @ Select(qual, id) =>
       sel.symbol match
-        case S(selObj: ModuleOrObjectSymbol) =>
-          singletonInfoFor(selObj) match
+        case S(selObj: ObjectSymbol) =>
+          singletonInfoFor(selObj.associatedCls) match
             case S(info) => singletonGlobalGet(info)
             case N =>
               errExpr(
@@ -2102,7 +2101,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       end match
       // The constructed class, which identifies both its constructor function and its struct type.
       val ctorClsSymOpt = cls match
-        case _: (Value.MemberRef | Select | ClassOf) => cls.classSymbol
+        case _: (Value.MemberRef | Select) => cls.classSymbol
         case _ => N
       val ctorClsSym = ctorClsSymOpt match
         case S(sym) => sym
@@ -2233,9 +2232,6 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
   def returningTerm(t: Block)(using FunctionCtx, Raise): Vector[Expr] =
     t match
-      case Assign(NoSymbol, Call(Value.SimpleRef(State.bindClassSymbol), _), rst) =>
-        // The receiver already carries its typeinfo at allocation.
-        returningTerm(rst)
       case Assign(NoSymbol, Call(Value.SimpleRef(State.superSymbol), argss), rst) =>
         val sym = funcCtx.thisSym.getOrElse(lastWords("Missing receiver of super call"))
         val cls = sym.asDefnSym.irClsLikeDefn.getOrElse(lastWords("Missing subclass definition"))
@@ -2257,14 +2253,12 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         val rstBlk = returningTerm(rst)
         assignExpr +: rstBlk
 
-      case assign @ AssignField(lhs, nme, rhs, rst) if assign.symbol.exists(_.asObj.isDefined) && namespace(lhs).nonEmpty =>
-        val info = ctx.getSingletonInfo(assign.symbol.get.asObj.get).get
-        global.set(GlobalIdx(SymIdx(info.globalName)), result(rhs)) +: returningTerm(rst)
       case assign @ AssignField(lhs, nme, rhs, rst) if namespace(lhs).nonEmpty =>
-        val storage = namespace(lhs).flatMap(ns => assign.symbol.flatMap(staticMember(ns, _)))
-        val expr = storage match
-          case S(sym) => setVar(sym, rhs, rhs.toLoc)
-          case N => errExpr(Ls(msg"Unknown WASM module field '${nme.name}'" -> nme.toLoc))
+        val expr = assign.symbol.flatMap(_.asObject) match
+          case S(obj) => initializeSingleton(obj, rhs)
+          case N => namespace(lhs).flatMap(ns => assign.symbol.flatMap(staticMember(ns, _))) match
+            case S(sym) => setVar(sym, rhs, rhs.toLoc)
+            case N => errExpr(Ls(msg"Unknown WASM module field '${nme.name}'" -> nme.toLoc))
         expr +: returningTerm(rst)
 
       case assign @ AssignField(lhs, nme, rhs, rst) =>
@@ -2328,9 +2322,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       case Define(defn, rst) =>
         def mkThis(sym: InnerSymbol): Expr = result(sym.asThis)
         defn match
-          case ValDefn(_, sym, p @ Value.This(obj: ModuleOrObjectSymbol)) if obj.defn.exists(_.bsym is sym) =>
-            val info = ctx.getSingletonInfo(obj).get
-            global.set(GlobalIdx(SymIdx(info.globalName)), result(p)) +: returningTerm(rst)
+          case ValDefn(obj: ObjectSymbol, _, p) =>
+            initializeSingleton(obj, p) +: returningTerm(rst)
           case ValDefn(tsym, sym, p) if staticBindings.contains(tsym) =>
             setVar(staticBindings(tsym), p, p.toLoc) +: returningTerm(rst)
           case ValDefn(tsym, sym, p) =>
@@ -2813,7 +2806,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         ctx.registerVirtualTable(cls.sym, cls.virtualTable.copy(slots = cls.virtualTable.slots.map(slot =>
           slot.copy(paramTypes = slot.paramTypes.map(relocate.value), resultType = relocate.value(slot.resultType)))))
         (cls.sym, cls.singleton) match
-          case (obj: ModuleOrObjectSymbol, S((index, ty))) =>
+          case (obj: ClassSymbol, S((index, ty))) =>
             lazy val info =
               val GlobalIdx(SymIdx(name)) = globals(index).runtimeChecked
               SingletonInfo(name, relocate.reference(ty))

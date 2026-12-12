@@ -15,28 +15,27 @@ object Foo with
     state
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let Foo;
-//│ define Foo as class Foo⁰ {
+//│ define Foo as class Foo² {
 //│   private val state⁰;
 //│   constructor() {
-//│     do bindClass⁰(Foo⁰.this, Foo⁰);
-//│     define Foo¹ as val Foo² = Foo⁰.this;
-//│     set Foo⁰.this.state⁰ = 1;
+//│     define Foo⁰ as val Foo¹ = Foo².this;
+//│     set Foo².this.state⁰ = 1;
 //│     end
 //│   }
 //│   method test1⁰ = fun test1¹ {
 //│     let res, tmp;
-//│     set res = Foo⁰.this.state⁰;
-//│     set tmp = +⁰(Foo⁰.this.state⁰, 1);
-//│     set Foo⁰.this.state⁰ = tmp;
+//│     set res = Foo².this.state⁰;
+//│     set tmp = +⁰(Foo².this.state⁰, 1);
+//│     set Foo².this.state⁰ = tmp;
 //│     return res
 //│   }
 //│   method test2⁰ = fun test2¹ {
-//│     set Foo⁰.this.state⁰ = 0;
-//│     do Foo⁰.this.test1¹;
-//│     return Foo⁰.this.state⁰
+//│     set Foo².this.state⁰ = 0;
+//│     do Foo².this.test1¹;
+//│     return Foo².this.state⁰
 //│   }
 //│ };
-//│ do new Foo⁰();
+//│ do new Foo²();
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
@@ -112,20 +111,19 @@ module UnusedModulePrivate with
   fun get = used
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let UnusedObjectPrivate;
-//│ define UnusedObjectPrivate as class UnusedObjectPrivate⁰ {
+//│ define UnusedObjectPrivate as class UnusedObjectPrivate² {
 //│   private val used⁰;
 //│   constructor() {
-//│     do bindClass⁰(UnusedObjectPrivate⁰.this, UnusedObjectPrivate⁰);
-//│     define UnusedObjectPrivate¹ as val UnusedObjectPrivate² = UnusedObjectPrivate⁰.this;
-//│     set UnusedObjectPrivate⁰.this.used⁰ = Predef⁰.print⁰(1);
+//│     define UnusedObjectPrivate⁰ as val UnusedObjectPrivate¹ = UnusedObjectPrivate².this;
+//│     set UnusedObjectPrivate².this.used⁰ = Predef⁰.print⁰(1);
 //│     do Predef⁰.print⁰(2);
 //│     end
 //│   }
 //│   method get⁰ = fun get¹ {
-//│     return UnusedObjectPrivate⁰.this.used⁰
+//│     return UnusedObjectPrivate².this.used⁰
 //│   }
 //│ };
-//│ do new UnusedObjectPrivate⁰();
+//│ do new UnusedObjectPrivate²();
 //│ define UnusedModulePrivate⁰ as class UnusedModulePrivate¹
 //│ module UnusedModulePrivate² {
 //│   private val used¹;

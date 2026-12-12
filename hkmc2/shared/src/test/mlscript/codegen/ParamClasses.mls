@@ -29,18 +29,17 @@ object Foo with
   print(C)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let Foo;
-//│ define Foo as class Foo³ {
+//│ define Foo as class Foo⁵ {
 //│   constructor() {
-//│     do bindClass⁰(Foo³.this, Foo³);
-//│     define Foo⁴ as val Foo⁵ = Foo³.this;
+//│     define Foo³ as val Foo⁴ = Foo⁵.this;
 //│     define C⁰ as class C² {
 //│       constructor C¹
 //│     };
-//│     do Predef⁰.print⁰(Foo³.this.C¹);
+//│     do Predef⁰.print⁰(Foo⁵.this.C¹);
 //│     end
 //│   }
 //│ };
-//│ do new Foo³();
+//│ do new Foo⁵();
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > fun C { class: class C }
@@ -50,10 +49,10 @@ object Foo with
 Foo.C
 //│ —————————————| Lowered IR Tree |————————————————————————————————————————————————————————————————————
 //│ Program:
-//│   main = Return of Select{sym=term:Foo³/C¹}:
-//│     qual = MemberRef{disamb=object:Foo³}:
-//│       bms = member:Foo⁴
-//│       disamb = object:Foo³
+//│   main = Return of Select{sym=term:Foo⁵/C¹}:
+//│     qual = MemberRef{disamb=term:Foo⁴}:
+//│       bms = member:Foo³
+//│       disamb = term:Foo⁴
 //│     name = Ident of "C"
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun C { class: class C }

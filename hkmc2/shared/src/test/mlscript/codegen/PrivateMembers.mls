@@ -172,7 +172,6 @@ object Example {
 //│     Example2 = this
 //│   }
 //│   constructor() {
-//│     if (Example1 !== void 0) throw globalThis.Error("Object 'Example' has already been initialized.");
 //│     Object.defineProperty(this, "class", {
 //│       value: Example
 //│     });
