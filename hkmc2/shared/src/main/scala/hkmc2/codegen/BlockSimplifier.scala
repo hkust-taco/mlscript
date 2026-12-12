@@ -1543,7 +1543,10 @@ class BlockSimplifier
         // free variables exclude parameters and include writes and nested closures.
         private lazy val capturesUnimportableLocal = defn.freeVars.exists:
           case sym: VarSymbol => sym.getState.externalModuleImport(sym, State).isEmpty
-          case _: TempSymbol => true
+          case sym: TempSymbol =>
+            // Wasm identifies intrinsics such as wasm.i64.const by their defining state's
+            // namespace symbol. The emitted instruction needs no lexical binding for it.
+            (config.target isnt CompilationTarget.Wasm) || (sym isnt sym.getState.wasmSymbol)
           case _ => false
         
         inline def isLoopBreaker = _isLoopBreaker
