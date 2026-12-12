@@ -30,3 +30,10 @@ import "../../js/ImportBindings.mjs" { greet as fromList }
 //│ return globalThis.Object.freeze([ Lib.greet, NS.greet, fromList ])
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = ["default member", "named export", "named export"]
+
+// The dotted list parses, but import reports a missing string literal on the entire selection.
+:fixme
+import "../../js/ImportBindings.mjs".{ greet as hello }
+//│ ╔══[COMPILATION ERROR] Expected string literal after 'import' keyword
+//│ ║  l.+1: 	import "../../js/ImportBindings.mjs".{ greet as hello }
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
