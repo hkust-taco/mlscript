@@ -3,12 +3,7 @@
 import "../filesystem/fs.mls"
 import "../common/JS.mls"
 
-open JS.{ Absent }
-
-fun escapeHtml(text) =
-  let div = document.createElement("div")
-  set div.textContent = text
-  div.innerHTML
+open JS.{ Absent, escapeHtml }
 
 type SearchResult = {
   file: Str

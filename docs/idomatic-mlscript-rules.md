@@ -20,7 +20,7 @@
 - [x] Prefer `not` over `is false`
 - [x] Use `do` instead of `then ... else ()`
 - [x] Prefer quoted identifiers for symbol-like fields and values
-- [x] Prefer quoted field selection for keyword-like fields
+- [x] Prefer quoted field selection for identifier names
 - [x] Drop braces from multiline object literals
 - [x] Drop unnecessary end-of-line commas
 - [x] Drop unnecessary parentheses around selections
@@ -299,7 +299,7 @@ Before:
 ```mlscript
   fun fromMaybe(x) = if x is
     Some(value) then value
-    ~Some(_) then default
+    ~Some then default
 ```
 
 After:
@@ -506,10 +506,10 @@ After:
     unsubscribe()
 ```
 
-#### Prefer quoted field selection for keyword-like fields
+#### Prefer quoted field selection for identifier names
 
-When selecting a field whose name is keyword-like, prefer quoted field selection
-over string-indexed selection.
+Use quoted field selection when the name is a single identifier, including
+keywords. Use string indexing for names containing spaces or punctuation.
 
 Before:
 

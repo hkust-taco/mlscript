@@ -5,7 +5,7 @@ import "./PanelPersistence.mls"
 import "../common/JS.mls"
 import "../common/SettingsStore.mls"
 
-open JS.{ Absent }
+open JS.{ Absent, escapeHtml }
 
 type DiagnosticEntry = {
   filePath: Str
@@ -476,10 +476,5 @@ class DiagnosticsInspector extends HTMLElement with
 
   fun capitalize(text: Str) =
     text.charAt(0).toUpperCase() + text.slice(1)
-
-  fun escapeHtml(text) =
-    let div = document.createElement("div")
-    set div.textContent = text
-    div.innerHTML
 
 customElements.define("diagnostics-inspector", DiagnosticsInspector)

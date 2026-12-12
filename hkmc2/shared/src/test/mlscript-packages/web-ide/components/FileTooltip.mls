@@ -5,30 +5,12 @@ import "../common/JS.mls"
 import "../common/Logger.mls"
 import "https://esm.sh/@floating-ui/dom" { computePosition, shift, offset }
 
-open JS.{ Absent }
+open JS.{ Absent, escapeHtml }
 
 module fileTooltip with...
 
 fun textOf(value) =
   String(value)
-
-fun escapeChar(ch) = if ch is
-  "&" then "&amp;"
-  "<" then "&lt;"
-  ">" then "&gt;"
-  "\"" then "&quot;"
-  "'" then "&#39;"
-  else ch
-
-fun escapeHtml(value) =
-  let
-    text = textOf(value)
-    result = ""
-    i = 0
-  while i < text.length do
-    set result += escapeChar(text.charAt(i))
-    set i += 1
-  result
 
 fun attrFallback(value) = if
   value is Absent then "-"
@@ -111,7 +93,7 @@ class FileTooltip extends HTMLElement with
     Object.keys(attrs).length === 0 then "-"
     else Object.entries(attrs)
       .map((entry, ...) =>
-        entry.at(0) + ": " + escapeHtml(attrFallback(entry.at(1)))
+        escapeHtml(entry.at(0)) + ": " + escapeHtml(attrFallback(entry.at(1)))
       )
       .join(", ")
   

@@ -63,32 +63,41 @@ val zip = Function("""
     fromArrayBuffer(buffer) {
       return new Uint8Array(buffer);
     },
-    // Walks local file headers sequentially. Returns `[{ path, content }]`.
-    // Throws if any entry uses a compression method other than 0 (stored).
+    // Validate the complete archive before the switcher creates a project.
+    // A truncated download may contain a valid manifest and only some sources.
     parse(bytes) {
       const entries = [];
-      const decoder = new TextDecoder();
+      const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
       let offset = 0;
       const read16 = (i) => bytes[i] | (bytes[i + 1] << 8);
       const read32 = (i) => (bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24)) >>> 0;
-      while (offset + 30 <= bytes.length) {
-        const sig = read32(offset);
-        // Local file header
-        if (sig !== 0x04034b50) break;
+      // IDE exports use a single disk and an end record without an archive comment.
+      const end = bytes.length - 22;
+      if (end < 0 || read32(end) !== 0x06054b50) throw new Error("Missing ZIP end record");
+      const directory = read32(end + 16);
+      if (directory + read32(end + 12) !== end) throw new Error("Invalid ZIP directory size");
+      while (offset < directory) {
+        if (offset + 30 > directory || read32(offset) !== 0x04034b50) throw new Error("Invalid ZIP entry");
         const method = read16(offset + 8);
         const compressedSize = read32(offset + 18);
         const nameLen = read16(offset + 26);
         const extraLen = read16(offset + 28);
         const nameStart = offset + 30;
         const dataStart = nameStart + nameLen + extraLen;
+        const dataEnd = dataStart + compressedSize;
+        if (dataEnd > directory) throw new Error("Incomplete ZIP entry");
         const name = decoder.decode(bytes.subarray(nameStart, nameStart + nameLen));
         if (method !== 0) {
           throw new Error("Unsupported ZIP compression method " + method + " for entry " + JSON.stringify(name) + ". Re-export from the IDE without compression.");
         }
-        const content = decoder.decode(bytes.subarray(dataStart, dataStart + compressedSize));
-        entries.push({ path: name, content });
-        offset = dataStart + compressedSize;
+        const data = bytes.subarray(dataStart, dataEnd);
+        if (read32(offset + 22) !== data.length || read32(offset + 14) !== this.crc32(data)) {
+          throw new Error("Damaged ZIP entry " + JSON.stringify(name));
+        }
+        entries.push({ path: name, content: decoder.decode(data) });
+        offset = dataEnd;
       }
+      if (entries.length !== read16(end + 10)) throw new Error("Missing ZIP entries");
       return entries;
     }
   };
@@ -128,7 +137,7 @@ fun entryBytes(path: Str, content, offset) =
     localHeader = concat([
       u32(0x04034b50)
       u16(20)
-      u16(0)
+      u16(0x0800) // UTF-8 file names
       u16(0)
       u16(0)
       u16(0)
@@ -143,7 +152,7 @@ fun entryBytes(path: Str, content, offset) =
       u32(0x02014b50)
       u16(20)
       u16(20)
-      u16(0)
+      u16(0x0800)
       u16(0)
       u16(0)
       u16(0)

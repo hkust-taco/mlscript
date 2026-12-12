@@ -9,18 +9,13 @@ import "../common/Zip.mls"
 import "../common/DialogHelpers.mls"
 import "../editor/editor.mls"
 
-open JS.{ Absent }
+open JS.{ Absent, escapeHtml }
 
 // Format shared with the Share dialog. Both buttons emit a ZIP archive that
 // contains `manifest.json` at the root plus the project files at their
 // original paths (with the leading "/" stripped, as is conventional for zip).
 val EXPORT_MANIFEST_PATH = "manifest.json"
 val EXPORT_SCHEMA = "mlscript-project/v2"
-
-fun escapeHtml(text) =
-  let div = document.createElement("div")
-  set div.textContent = text
-  div.innerHTML
 
 fun closeOnBackdropClick(dialogEl) =
   dialogEl.addEventListener of "click", (event: dyn) =>
@@ -709,7 +704,7 @@ class ProjectSwitcher extends HTMLElement with
   // file does. Timestamps default to "now" so the freshly-imported tree has
   // sensible mtimes; the manifest's modifiedAt fills in the project meta.
   fun filePayloadFor(content) =
-    let now = new Date().toISOString()
+    let now = Date.now()
     mut
       content: content
       readonly: false
@@ -730,7 +725,9 @@ class ProjectSwitcher extends HTMLElement with
       manifest = null
       fileEntries = mut []
     entries.forEach of (entry, ...) =>
-      if isManifestEntry(entry) then
+      // Both exporters put the project metadata first. A later manifest.json
+      // belongs to the user's project and must survive a round trip.
+      if manifest is null and isManifestEntry(entry) then
         js.try_catch(
           () =>
             let parsed = JSON.parse(entry.content)

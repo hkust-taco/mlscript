@@ -2,12 +2,7 @@
 
 import "../common/JS.mls"
 
-open JS.{ Absent }
-
-fun escapeHtml(text) =
-  let div = document.createElement("div")
-  set div.textContent = text
-  div.innerHTML
+open JS.{ Absent, escapeHtml }
 
 class EditorWorkbench extends HTMLElement with
   let

@@ -6,12 +6,7 @@ import "../common/JS.mls"
 import "../common/Zip.mls"
 import "../common/DialogHelpers.mls"
 
-open JS.{ Absent }
-
-fun escapeHtml(text) =
-  let div = document.createElement("div")
-  set div.textContent = text
-  div.innerHTML
+open JS.{ Absent, escapeHtml }
 
 // Shared with the project switcher's Export button — every archive we emit
 // carries a manifest at this path so consumers know which project produced

@@ -4,12 +4,7 @@ import "../mockWorkbenchData.mls"
 import "../filesystem/fs.mls"
 import "../common/JS.mls"
 
-open JS.{ Absent }
-
-fun escapeHtml(text) =
-  let div = document.createElement("div")
-  set div.textContent = text
-  div.innerHTML
+open JS.{ Absent, escapeHtml }
 
 fun panelHeader(title, detail) =
   let detailHtml = if detail === "" then "" else """<span>""" + detail + """</span>"""

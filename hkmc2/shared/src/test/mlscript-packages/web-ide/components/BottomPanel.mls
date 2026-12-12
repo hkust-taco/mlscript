@@ -7,7 +7,7 @@ import "../common/JS.mls"
 import "../common/Logger.mls"
 import "../common/SettingsStore.mls"
 
-open JS.{ Absent }
+open JS.{ Absent, escapeHtml }
 
 class BottomPanel extends HTMLElement with
   let
@@ -646,10 +646,5 @@ class BottomPanel extends HTMLElement with
         event.preventDefault()
         if form.querySelector(".terminal-input") is ~null as input do
           panel.runTerminalCommand(input.value)
-
-  fun escapeHtml(text) =
-    let div = document.createElement("div")
-    set div.textContent = text
-    div.innerHTML
 
 customElements.define("bottom-panel", BottomPanel)

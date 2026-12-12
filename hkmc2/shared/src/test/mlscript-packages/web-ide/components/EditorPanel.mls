@@ -8,7 +8,7 @@ import "../common/SettingsStore.mls"
 import "../common/JS.mls"
 import "../common/Logger.mls"
 
-open JS.{ Absent }
+open JS.{ Absent, escapeHtml }
 
 type Tab = {
   mut name: Str
@@ -425,10 +425,10 @@ class EditorPanel extends HTMLElement with
 
   fun switchTab(tabId) =
     Array.from(this.openTabs.values()).forEach of (tab: Tab, ...) =>
-      tab.editorDiv.classList.remove("active")
+      tab.editorDiv.classList.remove('active)
     let selectedTab = this.openTabs.get(tabId)
     if selectedTab is ~Absent as tab do
-      tab.editorDiv.classList.add("active")
+      tab.editorDiv.classList.add('active)
       set this.activeTabId = tabId
       tab.editorView.focus()
       editor.dispatchCursorPosition(tab.editorView.state, tab.path)
@@ -444,11 +444,10 @@ class EditorPanel extends HTMLElement with
       this.openTabs.delete(tabId)
       if this.activeTabId === tabId do
         let remainingTabs = Array.from(this.openTabs.keys())
-        if
-          remainingTabs.length > 0 then this.switchTab(remainingTabs.at(remainingTabs.length - 1))
-          else
-            set this.activeTabId = null
-            this.notifyActiveTabChange(null)
+        if remainingTabs.length > 0 then this.switchTab(remainingTabs.at(remainingTabs.length - 1))
+        else
+          set this.activeTabId = null
+          this.notifyActiveTabChange(null)
     this.updateDisplay()
     this.emitOpenFilesChange()
 
@@ -479,18 +478,18 @@ class EditorPanel extends HTMLElement with
         let
           baseName = tabName.substring(0, lastDot)
           extension = tabName.substring(lastDot)
-        """<span class="tab-basename">""" + baseName + """</span><span class="tab-extension">""" + extension + """</span>"""
-      else """<span class="tab-basename">""" + tabName + """</span>"""
+        """<span class="tab-basename">""" + escapeHtml(baseName) + """</span><span class="tab-extension">""" + escapeHtml(extension) + """</span>"""
+      else """<span class="tab-basename">""" + escapeHtml(tabName) + """</span>"""
 
   fun tabHtml(tabId, tab: Tab) =
     let
       isActive = tabId === this.activeTabId
-      activeClass = if isActive then "active" else ""
+      activeClass = if isActive then 'active else ""
       lockHtml = if tab.readonly then """<i class="tab-lock icon-lock"></i>""" else ""
       lastDot = tab.name.lastIndexOf(".")
       nameHtml = baseNameHtml(tab.name, lastDot)
     """
-          <div class="tab """ + activeClass + """" data-tab-id="""" + tabId + """" data-path="""" + tab.path + """">
+          <div class="tab """ + activeClass + """" data-tab-id="""" + tabId + """" data-path="""" + escapeHtml(tab.path) + """">
             <span class="tab-name">
               """ + lockHtml + """
               <span class="tab-name-text">""" + nameHtml + """</span>
