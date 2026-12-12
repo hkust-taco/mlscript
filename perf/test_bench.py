@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 import bench
+import pr_page
 
 
 class CheckoutTests(unittest.TestCase):
@@ -19,6 +20,14 @@ class CheckoutTests(unittest.TestCase):
             output = subprocess.check_output(["node", bench.RUN_JS, "compile", checkout.js_bundle, "1"],
                                              cwd=checkout.root)
             self.assertEqual(json.loads(output)["times_ms"], [12])
+
+
+class ResultsTests(unittest.TestCase):
+    def test_new_measurement_invalidates_previous_confirmation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "confirm.json").write_text(json.dumps({"base": "a" * 40, "rounds": 1, "metrics": []}))
+            bench.write(bench.Results(), tmp, bench.iterations(True))
+            self.assertIsNone(pr_page.load_confirmation(tmp))
 
 
 class CompilationSampleTests(unittest.TestCase):

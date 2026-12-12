@@ -16,6 +16,7 @@ to measure some metrics again, alternately on this checkout and on another one.
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 import statistics
 import subprocess
@@ -315,6 +316,9 @@ def write(results, out, n):
         "platform": sys.platform,
         "iterations": n,
     }
+    # A confirmation belongs to one measurement, even when consecutive runs compare
+    # against the same baseline and write their results to the same directory.
+    Path(out, "confirm.json").unlink(missing_ok=True)
     with open(os.path.join(out, "time.json"), "w") as f:
         json.dump(results.time, f, indent=2)
     with open(os.path.join(out, "memory.json"), "w") as f:
