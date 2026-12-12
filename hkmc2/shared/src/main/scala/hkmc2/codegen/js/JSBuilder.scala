@@ -32,7 +32,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
   
   val freeze = if !config.noFreeze then "globalThis.Object.freeze" else ""
   lazy val freezeDefns = if freezeDefinitions && !config.noFreeze then "globalThis.Object.freeze" else ""
-  /** The objects whose class the program reads, which it can then extend or instantiate. */
+  /** An object class can be instantiated again through a saved reference. */
   private val objectsWithClassUses = collection.mutable.Set.empty[InnerSymbol]
   private val privateAccessorSymbols = LinkedHashMap.empty[DefinitionSymbol[?], semantics.TempSymbol]
   
@@ -130,10 +130,9 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     new BlockTraverser:
       applyBlock(p.main)
       override def applyPath(p: Path): Unit = p match
+        case Value.MemberRef(_, cls: ClassSymbol) => cls.asObjectClass.foreach(objectsWithClassUses += _)
         case sel @ Select(qual, _) =>
-          p match
-            case ObjectClass(obj) => obj.targetSymbol.flatMap(_.asObj).foreach(objectsWithClassUses += _)
-            case _ => ()
+          sel.symbol.flatMap(_.asObjectClass).foreach(objectsWithClassUses += _)
           applyPath(qual)
           note(sel.symbol)
         case _ => super.applyPath(p)
@@ -328,12 +327,12 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     case _ => false
 
   def result(r: Result)(using Raise, Scope): Document = r match
-    case Value.This(ts: semantics.ModuleOrObjectSymbol) if ts.asMod.isDefined =>
+    case Value.This(ts: semantics.ModuleSymbol) =>
       // * Module self-references use the module name itself instead of `this`
       scope.lookup_!(ts, r.toLoc)
     case Value.This(sym) => scope.findThis_!(sym)
     case Value.Lit(Tree.StrLit(value)) => makeStringLiteral(value)
-    case Value.MemberRef(_, Elaborator.ctx.builtins.Unit) => unitValue
+    case Value.MemberRef(_, obj: ObjectSymbol) if obj.associatedCls is Elaborator.ctx.builtins.Unit => unitValue
     case Value.Lit(lit) => literal(lit)
     case Value.MemberRef(bms, disamb) =>
       if disamb.shouldBeLifted then doc"${scope.lookup_!(bms, bms.toLoc)}.class"
@@ -559,7 +558,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
           val thisDoc = mkThis(owner)
           val nme = sym.nme
           owner match 
-          case mod: ModuleOrObjectSymbol if (mod.tree.k is syntax.Mod) && (nme == "name" || nme == "length") =>
+          case _: ModuleSymbol if nme == "name" || nme == "length" =>
             // * JavaScript class constructors have built-in non-writable `name` and `length` properties.
             // * Use Object.defineProperty to override them in module/class static contexts.
             doc"Object.defineProperty(${thisDoc}, ${nme.escaped}, { configurable: true, enumerable: true, writable: true, value: ${result(p)} });${returningTerm(rst, endSemi)}"
@@ -620,7 +619,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
             // Parameterized classes have a generated constructor function; bare classes can
             // instead have an explicit function companion. Both own their `.class` property.
             // Invalid parameterized objects can still reach this point without a constructor.
-            softTODO(sourceParamsOpt.isEmpty || isym.shouldBeLifted,
+            softTODO(sourceParamsOpt.isEmpty || ctorSym.isDefined,
               s"Missing constructor function for parameterized class ${isym.nme}")
 
             // A private nested class is a field of its enclosing receiver, just like a private val.
@@ -748,7 +747,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
               // and a subclass declared in the object's body extends it.
               val bind =
                 (if isSingleton then doc" # $binding = this;" else doc"") ::
-                (if kind is syntax.Obj then doc" # ${defineProperty(doc"this", ObjectClass.propertyName, doc"$className")};" else doc"")
+                (if kind is syntax.Obj then doc" # ${defineProperty(doc"this", "class", doc"$className")};" else doc"")
               val (flag, ctorCode) =
                 if reusable then
                   // The static block makes the first instance, which is the singleton. Later instances and
@@ -916,13 +915,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
             locatedErrExpr(
               msg"Pattern matching against class '${cls.nme}' is not supported when targeting JavaScript",
               pth.toLoc)
-          case modOrObj: ModuleOrObjectSymbol =>
-            if modOrObj.tree.k is syntax.Mod then
-              // * A module value is the module's singleton binding, so the test is identity rather than `instanceof`
-              // * (`M.class` does not exist for modules).
-              doc"$sd === ${result(pth)}"
-            else
-              doc"$sd instanceof ${result(pth)}.class"
+          case _: ModuleSymbol => doc"$sd === ${result(pth)}"
           case _ => doc"$sd instanceof ${result(pth)}"
         case Case.Tup(len, inf) => doc"$runtimeVar.Tuple.isArrayLike($sd) && $sdProp.length ${if inf then ">=" else "==="} ${len}"
         case Case.Field(name = n, safe = false) =>
@@ -1036,16 +1029,20 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
   // *    Currently, it may raise if the IR is invalid (symbol not defined).
   // *    Instead, run an IR well-formedness checking pass before the backend codegen.
   def program(exprt: Opt[BlockMemberSymbol], modulePath: io.Path)(using Raise, Scope): Document =
+    // Only a worksheet has a caller to receive the final expression. A module
+    // evaluates it for effects, leaving returns inside functions untouched.
+    val main = p.main.mapReturn:
+      case Return(res) => Assign(NoSymbol, res, End())
     scope.allocateName(State.definitionMetadataSymbol)
     scope.allocateName(State.prettyPrintSymbol)
     doc"""const ${scope.lookup_!(State.definitionMetadataSymbol, N)} = globalThis.Symbol.for("mlscript.definitionMetadata");"""
       :/: doc"""const ${scope.lookup_!(State.prettyPrintSymbol, N)} = globalThis.Symbol.for("mlscript.prettyPrint");"""
-      :/: programBodyImpl(exprt, modulePath.up, exportPrivates = true)
+      :/: programBodyImpl(main, exprt, modulePath.up, exportPrivates = true)
   
   def programBody(exprt: Opt[BlockMemberSymbol], wd: io.Path)(using Raise, Scope): Document =
-    programBodyImpl(exprt, wd, exportPrivates = false)
+    programBodyImpl(p.main, exprt, wd, exportPrivates = false)
 
-  private def programBodyImpl(exprt: Opt[BlockMemberSymbol], wd: io.Path, exportPrivates: Bool)
+  private def programBodyImpl(main: Block, exprt: Opt[BlockMemberSymbol], wd: io.Path, exportPrivates: Bool)
       (using Raise, Scope): Document =
     allocatePrivateAccessorNames()
     reserveNames()
@@ -1057,7 +1054,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     val privateImps = imports.privates.map: (sym, path) =>
       val relPath = relativeImportPath(path, wd)
       doc"""import { ${modulePrivateExportName(sym)} as ${scope.lookup_!(sym, N)} } from "${relPath}";"""
-    val bodyDoc = nonNestedScoped(p.main)(block(_, endSemi = false)).stripBreaks
+    val bodyDoc = nonNestedScoped(main)(block(_, endSemi = false)).stripBreaks
     val privateExports = (if exportPrivates then ownCompilationUnitSymbols else Nil).map: sym =>
       doc"""export { ${scope.lookup_!(sym, sym.toLoc)} as ${modulePrivateExportName(sym)} };"""
     withPrivateAccessorDecls((imps ::: privateImps).mkDocument(doc" # "))
@@ -1266,15 +1263,8 @@ object JSBuilder:
     }.mkString
   
   extension (dsym: DefinitionSymbol[?])
-    /** In JS, when a class is overloaded with a term (either explicitly, or because it has a primary parameter list),
-      * then its class value is stored in a `.class` property of the term.
-      * 
-      * This helper is used at reference sites (MemberRef, Select) to decide whether to append `.class`
-      * when accessing a class value. It returns true only for class/module/object symbols,
-      * not for term symbols — so constructor calls like `Foo(args)` which resolve to the term
-      * symbol are not affected. Elaboration rejects arbitrary values and parameterless
-      * functions as companions: the class property belongs to a compiler-created function,
-      * never to an existing value. Foreign declarations use their native binding instead. */
+    /** JavaScript stores an overloaded class on its companion value. The
+      * symbol of the class requests the property, the term symbol the value. */
     def shouldBeLifted: Bool =
       dsym.asClsOrMod.exists(_.irTermCompanion.isDefined)
   

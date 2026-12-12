@@ -299,7 +299,7 @@ class BlockTransformer(subst: SymbolSubst):
     val own2 = own.mapConserve(_.subst)
     val isym2: ClassLikeDefSymbol = isym match
       case sym: ClassSymbol => sym.subst
-      case sym: ModuleOrObjectSymbol => sym.subst
+      case sym: ModuleSymbol => sym.subst
       case sym: PatternSymbol => sym.subst
     val sym2 = sym.subst
     val ctorSym2 = ctorSym.mapConserve(_.subst)

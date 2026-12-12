@@ -372,7 +372,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
                 k(cls, cls.destructuredFields)(unreachableFn.withLoc(ctor.toLoc))
               case cls: ClassSymbol =>
                 subTerm_nonTail(ctor)(k(cls, cls.destructuredFields))
-              case mod: ModuleOrObjectSymbol =>
+              case mod: ModuleSymbol =>
                 subTerm_nonTail(ctor)(k(mod, N))
           case FlatPattern.Tuple(len, inf) => mkMatch(Case.Tup(len, inf) -> lowerSplit(tail, cont))
           case FlatPattern.Record(entries) =>
@@ -724,11 +724,11 @@ object Normalization:
     * Uses a visited set to avoid infinite loops in case of cyclic inheritance.
     * TODO: Cache the subclasses set!! */
   private def isSubclassOf(
-      child: ClassSymbol | ModuleOrObjectSymbol,
-      parent: ClassSymbol | ModuleOrObjectSymbol
+      child: ClassSymbol | ModuleSymbol,
+      parent: ClassSymbol | ModuleSymbol
   ): Bool =
-    def go(sym: ClassSymbol | ModuleOrObjectSymbol,
-        visited: Set[ClassSymbol | ModuleOrObjectSymbol]): Bool =
+    def go(sym: ClassSymbol | ModuleSymbol,
+        visited: Set[ClassSymbol | ModuleSymbol]): Bool =
       !visited.contains(sym) && (sym.irClassHeader.flatMap(_.parent.knownSymbol).flatMap(_.asClsOrMod) match
         case S(parentSym) =>
           (parentSym is parent) || go(parentSym, visited + sym)

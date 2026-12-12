@@ -269,12 +269,33 @@ marks, while the `finally` clause runs for effects. `throw` and `continue` suppl
 no normal result. `newres/ControlFlowResults.mls` checks these contracts, including
 backtracking assignment and independent calls through cleanup blocks.
 
+For example, `try read() finally close()` returns the result of `read()`
+when both calls succeed. The JavaScript backend also runs `close()` when
+`read()` throws or the protected body returns early. A cleanup that throws
+replaces any pending result or exception. Enclosing cleanup blocks then
+run from innermost to outermost. See `slop/SourceFinally.mls` for executable
+examples using the source syntax.
+
 ## Overloads, foreign declarations, and lowering
 
 Ordinary values select function/constructor overloads; selection receivers select
 companion modules. Preserve this distinction through nested captures and opens.
 `newres/OverloadedCalls.mls` covers direct, generic, stored-function, module-member,
 and captured uses.
+
+An `object O` introduces two definitions under the same block member.
+Its `ClassSymbol` owns the instance members and identifies the class for
+`new O`, `extends O`, `O.class`, and patterns. Its `ObjectSymbol` denotes the
+original instance, including when a subclass inherits code that refers to
+`O`. A class with primary parameters similarly pairs a `ClassSymbol` with
+a `ClassCtorSymbol` for the constructor function. Modules have a separate
+`ModuleSymbol`.
+
+MIR references and selections carry the chosen definition symbol. For a
+direct reference, only the JavaScript backend needs to know where the
+companion stores the class. A stored constructor function can also expose
+its class through the JavaScript `.class` property. An ordinary field named
+`class` on an instance remains a field selection.
 
 Bare classes can share their name with a function definition that has a parameter
 list. The generated function owns the class reference, so JS uses the existing

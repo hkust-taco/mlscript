@@ -19,7 +19,7 @@ import scala.collection.mutable.ListBuffer
   
 /** Values whose lexical access can be lost by lifting. Neighbouring definitions are tracked separately
   * by their definition symbols; the synthetic top-level receiver is available in every scope. */
-type LocalOrReceiverSymbol = LocalVarSymbol | ClassLikeDefSymbol
+type LocalOrReceiverSymbol = LocalVarSymbol | ClassLikeDefSymbol | ObjectSymbol
 
 
 object Lifter:
@@ -73,14 +73,10 @@ object Lifter:
         case _ => N
       case _ => N
   
-  /** The definition that the parent path of a class names: a class, or an object that the path
-    * references directly, whose class is then the parent (see `ObjectClass`). Other parent paths are
-    * expressions, whose value the lifter does not know. Among them is the class of an object selected from
-    * a receiver, as in `this.Obj.class`: the receiver is not in scope where a lifted class is defined. */
+  /** A computed parent can depend on values outside the lifted class's new scope. */
   object ParentDefn:
-    def unapply(p: Path): Opt[ClassSymbol | ModuleOrObjectSymbol] = p match
-      case ObjectClass(Value.MemberRef(_, obj: ModuleOrObjectSymbol)) => S(obj)
-      case RefOfDefn(S(parent: (ClassSymbol | ModuleOrObjectSymbol)), _) => S(parent)
+    def unapply(p: Path): Opt[ClassSymbol] = p match
+      case RefOfDefn(S(parent: ClassSymbol), _) => S(parent)
       case _ => N
   
   def modOrObj(d: Defn) = d match
@@ -168,12 +164,11 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     
     def asArg(using ctx: LifterCtxNew) = read.asArg
   
-  type ClsLikeSym = DefinitionSymbol[? <: ClassDef | ModuleOrObjectDef]
+  type ClsLikeSym = DefinitionSymbol[? <: ClassDef | ModuleDef]
   type ClsSym = DefinitionSymbol[? <: ClassLikeDef]
-  type ModuleOrObjSym = DefinitionSymbol[? <: ModuleOrObjectDef]
   
   case class LifterMetadata(
-    unliftable: Set[ClsSym | ModuleOrObjSym],
+    unliftable: Set[ClsSym],
   ):
     def ++(that: LifterMetadata) =
       LifterMetadata(unliftable ++ that.unliftable)
@@ -183,7 +178,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
   // s is a top-level definition
   // returns (ignored classes, modules)
   private def createMetadata(s: ScopeNode): LifterMetadata =
-    var ignored: Set[ClsSym | ModuleOrObjSym] = Set.empty
+    var ignored: Set[ClsSym] = Set.empty
     val nestedScopes: Set[ScopedInfo] = s.allChildNodes.map(_.obj.toInfo).toSet - s.obj.toInfo
     
     // hack: ClassLikeSymbol does not extend DefinitionSymbol directly, so we must
@@ -234,7 +229,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
         case _ => super.applyPath(p)
       override def applyCase(cse: Case): Unit =
         cse match
-          case Case.Cls(cls: (ClassSymbol | ModuleOrObjectSymbol), _, _) =>
+          case Case.Cls(cls: (ClassSymbol | ModuleSymbol), _, _) =>
             if nestedScopes.contains(cls) && !ignored.contains(cls) && !data.getNode(cls).inModOrTopLevel then // don't generate a warning if it's already ignored
               raise(WarningReport(
                 msg"Cannot yet lift class/module `${cls.nme}` as it is used in an instance check." -> N :: Nil,
@@ -373,7 +368,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           ctx.defnsMap.get(d) match
           case Some(defnRef) => S(defnRef.read) // Found reference to unlifted definition
           case None => r.obj match
-            case c: ScopedObject.Class if c.isObj =>
+            case c: ScopedObject.Class if c.cls.k is syntax.Pat =>
               ctx.symbolsMap.get(c.cls.isym).map(_.read) // Reference to an unlifted object
             case c: ScopedObject.Companion =>
               ctx.symbolsMap.get(c.clsBody.isym).map(_.read) // Reference to an unlifted module
@@ -562,6 +557,9 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     
     override def applyPath(p: Path)(k: Path => Block): Block = p match
       // This rewrites naked references to locals,
+      case Value.MemberRef(_, obj: ObjectSymbol) => ctx.symbolsMap.get(obj) match
+        case Some(value) => k(value.read)
+        case _ => super.applyPath(p)(k)
       case r: Value.RefLike => ctx.symbolsMap.get(r.symbol) match
         case Some(value) => k(value.read)
         case _ => super.applyPath(p)(k)
@@ -572,7 +570,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
   case class LifterCtxNew(
     liftedScopes: MutMap[LiftedSym, LiftedScope[?]] = MutMap.empty,
     rewrittenScopes: MutMap[ScopedInfo, RewrittenScope[?]] = MutMap.empty,
-    var symbolsMap: Map[ValueSymbol, LocalPath] = Map.empty,
+    var symbolsMap: Map[ValueSymbol | ObjectSymbol, LocalPath] = Map.empty,
     var defnsMap: Map[DefinitionSymbol[?], DefnRef] = Map.empty,
     var capturesMap: Map[ScopedInfo, Path] = Map.empty
   )
@@ -756,6 +754,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           s match
             case s: LocalVarSymbol => s -> s.asLocalPath
             case s: ClassLikeDefSymbol => s -> LocalPath.ThisPath(s)
+            case _: ObjectSymbol => lastWords("Singleton bindings belong to the enclosing scope")
         .toMap
       // Locals introduced by this object that are inside this object's capture
       val fromCap: Map[LocalOrReceiverSymbol, LocalPath] = thisCapturedLocals
@@ -769,9 +768,9 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           case ScopeNode(obj = c: ScopedObject.Companion) =>
             c.clsBody.isym -> LocalPath.BmsRef(c.bsym, c.clsBody.isym)
           case ScopeNode(obj = c: ScopedObject.Class) if c.isObj =>
-            c.cls.isym -> (liftedObjsMap.get(c.cls.isym) match
+            c.singleton -> (liftedObjsMap.get(c.cls.isym) match
               case Some(value) => value // lifted
-              case None => LocalPath.BmsRef(c.bsym, c.cls.isym) // not lifted
+              case None => LocalPath.BmsRef(c.bsym, c.singleton) // not lifted
             )
           
         .toMap
@@ -824,7 +823,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           case l: LocalVarSymbol => usedVars.capturesMap.get(l) match
             case Some(info) => R((l, info))
             case None => L(l)
-          case s: ClassLikeDefSymbol => L(s)
+          case s: (ClassLikeDefSymbol | ObjectSymbol) => L(s)
     
     /** Locals that are directly passed to this object, i.e. not via a capture. */
     final val passedSyms: Set[LocalOrReceiverSymbol] = reqPassedSymbols
@@ -895,16 +894,17 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     protected def reqPassedSymErasedType(s: LocalOrReceiverSymbol): Opt[ErasedValueType] = s match
       case l: LocalVarSymbol => l.erasedType
       case cls: ClassLikeDefSymbol => cls.asThis.erasedType
+      case obj: ObjectSymbol => obj.erasedType
 
     /** Receiver bindings are fixed; only passed locals can be reassigned by the lifted body. */
     protected def reqPassedSymMutated(s: LocalOrReceiverSymbol): Bool = s match
       case l: LocalVarSymbol => usedVars.accessMapWithIgnored(obj.toInfo).mutated(l)
-      case _: ClassLikeDefSymbol => false
+      case _: ClassLikeDefSymbol | _: ObjectSymbol => false
 
     /** Type of a neighbouring definition passed as a value, rather than as a receiver. */
     protected def reqDefnErasedType(s: LiftedSym): Opt[ErasedValueType] = s match
       case t: TermSymbol => t.erasedType
-      case m: ModuleOrObjectSymbol => m.erasedType
+      case m: ModuleSymbol => m.erasedType
       case _: (ClassSymbol | PatternSymbol) => S(ErasedType.Unknown)
   
   /* MIXINS */
@@ -1471,7 +1471,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
   val data = ScopeData(topLevelBlk)
   val metadata = data.root.children.foldLeft(LifterMetadata.empty)(_ ++ createMetadata(_))
   
-  def asDSym(s: ClsSym | ModuleOrObjSym): DefinitionSymbol[?] = s
+  def asDSym(s: ClsSym): DefinitionSymbol[?] = s
   val ignored: Set[ScopedInfo] = metadata.unliftable.map(asDSym)
   ignoredScopes.ignored = S(ignored)
     

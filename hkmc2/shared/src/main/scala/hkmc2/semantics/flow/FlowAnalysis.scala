@@ -82,7 +82,7 @@ class FlowAnalysis(using tl: TraceLogger)(using Raise, State, Ctx):
       val _ = typeProd(trm) // * Discard the base producer because it's already resolved and `sym` is the real one
       sym match
       case cls: ClassSymbol => P.Ctor(cls, Nil)(t)
-      case cls: ModuleOrObjectSymbol => P.Ctor(cls, Nil)(t)
+      case cls: ModuleSymbol => P.Ctor(cls, Nil)(t)
       case ts: TermSymbol => getFlowSymOrType(ts.bms.get)
       case _ => lastWords(s"Unexpected resolved symbol in producer position: $sym")
     
@@ -90,7 +90,7 @@ class FlowAnalysis(using tl: TraceLogger)(using Raise, State, Ctx):
       sym match
       case sym: VarSymbol => P.Flow(sym)
       case cls: ClassSymbol => P.Ctor(cls, Nil)(t)
-      case cls: ModuleOrObjectSymbol => P.Ctor(cls, Nil)(t)
+      case cls: ModuleSymbol => P.Ctor(cls, Nil)(t)
       case ts: TermSymbol => die
       case bs: BuiltinSymbol =>
         bs.signature
@@ -146,7 +146,7 @@ class FlowAnalysis(using tl: TraceLogger)(using Raise, State, Ctx):
           
           constrain(prod, C.Flow(cd.bsym.flow))
           
-        case md: ModuleOrObjectDef =>
+        case md: ModuleDef =>
           // TODO
           log(dbg"Module: ${md.path}")
           typeBody(md.body)
@@ -321,7 +321,7 @@ class FlowAnalysis(using tl: TraceLogger)(using Raise, State, Ctx):
             case CompanionMember(_, sym) => msg"companion member ${sym.nme}" -> sym.toLoc
 
   def getCompanionMember(name: Str, oc: Opt[SrcScope], sym: Symbol): Opt[(Term, BlockMemberSymbol)] = sym match
-    case ms: ModuleOrObjectSymbol => ms.defn.flatMap: d =>
+    case ms: ModuleSymbol => ms.defn.flatMap: d =>
       d.body.members.get(name) match
       case S(memb: BlockMemberSymbol) =>
         oc

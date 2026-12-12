@@ -798,7 +798,7 @@ class Resolver(tl: TraceLogger)
       // If it is expecting a class or module specifically, cast the symbol.
       case _: Module => bms.asMod
       case _: Class => bms.asCls
-      case _: Selectable => bms.asModOrObj orElse bms.asTrm
+      case _: Selectable => bms.asMod orElse bms.asTrm
       // If it is expecting a generic symbol, use asPrinciple for the "default interpretation".
       case _: (Any.type | NonModule) if sign =>
         bms.asTpe
@@ -806,7 +806,6 @@ class Resolver(tl: TraceLogger)
         bms.asPrincipal
       case _: PatternConstructor =>
         bms.asCls orElse
-        bms.asObj orElse
         bms.asAls orElse
         bms.asPat orElse
         bms.asMod orElse
@@ -911,7 +910,7 @@ class Resolver(tl: TraceLogger)
                 log(dbg"Resolved symbol for ${t}: ${bms}")
               case N =>
                 defn match
-                  case defn: ModuleOrObjectDef =>
+                  case defn: (ModuleDef | ClassDef.Singleton) =>
                     t.expand(S(t.withSym(ErrorSymbol(id.name, Tree.Dummy))))
                     raise:
                       ErrorReport(
@@ -953,7 +952,7 @@ class Resolver(tl: TraceLogger)
       def disambSym(bms: BlockMemberSymbol): Opt[DefinitionSymbol[?]] = prefer match
         case _: Module => bms.asMod
         case _: Class => bms.asCls
-        case _: Selectable => bms.asModOrObj orElse bms.asTrm
+        case _: Selectable => bms.asMod orElse bms.asTrm
         case _: (Any.type | NonModule) => bms.asPrincipal
         case _: PatternConstructor => TODO("disambSym for PatternConstructor")
       
@@ -979,13 +978,15 @@ class Resolver(tl: TraceLogger)
           case _ => N
         log(dbg"Declaration: ${decl}")
         decl match
+        case S(TermDefinition(tsym = obj: ObjectSymbol)) if ass.isEmpty =>
+          t.expand(S(t.withTyp(Type.Ref(obj.associatedCls, Nil))))
         case S(defn: TermDefinition) if defn.params.length === ass.length =>
           val ty = defn.sign.map(resolveSign(_, expect = Expect.fromModulefulness(defn.modulefulness)))
           ty.foreach(ty => t.expand(S(t.withTyp(ty))))
         case S(defn: Param) if ass.isEmpty =>
           val ty = defn.sign.map(resolveSign(_, expect = Expect.fromModulefulness(defn.modulefulness)))
           ty.foreach(ty => t.expand(S(t.withTyp(ty))))
-        case S(defn: ModuleOrObjectDef) if ass.isEmpty =>
+        case S(defn: ModuleDef) if ass.isEmpty =>
           val ty = Type.Ref(defn.sym, Nil)
           t.expand(S(t.withTyp(ty)))
         case S(defn: ClassDef) => base match
@@ -1223,8 +1224,7 @@ object ModuleChecker:
     def checkDecl(decl: Declaration): Bool = decl match
       /* Type Declaration / Defintiions */
       // A type is not moduleful if it is not a module. (obvious!)
-      case ModuleOrObjectDef(kind = Mod) => true
-      // Objects use ModuleDef but is not moduleful.
+      case _: ModuleDef => true
       case _: TypeLikeDef => false
       
       /* Term Declarationis / Definitions */
