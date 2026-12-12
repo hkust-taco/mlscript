@@ -17,7 +17,7 @@ const RuntimeJS = {
   },
   try_finally(computation, onFinally) {
     try { return computation() }
-    finally { return onFinally() }
+    finally { onFinally() }
   },
   symbols: {
     definitionMetadata: Symbol.for("mlscript.definitionMetadata"),

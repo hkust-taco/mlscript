@@ -1,0 +1,24 @@
+:.
+
+:silent
+import "../../mlscript-compile/RuntimeJS.mjs"
+
+// A normally completing cleanup preserves both kinds of completion.
+:expect [42, 1]
+let cleanups = mut []
+let answer = RuntimeJS.try_finally(() => 42, () => cleanups.push('normal))
+[answer, cleanups.length]
+//│ = [42, 1]
+//│ answer = 42
+//│ cleanups = ["normal"]
+
+:expect [true, 2]
+let failure = Error("failed computation")
+let caught = RuntimeJS.try_catch(
+  () => RuntimeJS.try_finally(() => throw failure, () => cleanups.push('error))
+  error => error
+)
+[caught === failure, cleanups.length]
+//│ = [true, 2]
+//│ caught = Error: failed computation
+//│ failure = Error: failed computation
