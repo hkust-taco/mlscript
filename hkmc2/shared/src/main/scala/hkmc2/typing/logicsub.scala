@@ -172,7 +172,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     case fn @ Term.Lam(PlainParamList(params), body) =>
       val sym = td.sym
       val signature = td.fullSignature match
-        case S(_) => S(ctx.env(sym).value)
+        case S(_) => S(ctx.get(sym).get.value)
         case N if td.params.isEmpty => td.writtenType.map(typeType)
         case N => N
       signature match
@@ -192,22 +192,26 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             // declared binders. Such an arrow cannot be a monomorphic bound.
             val ret = freshVar(body, "ret")
             val eff = freshVar(body, "eff")
-            ctx += sym -> PolyFunType(args, ret, eff)
+            val self = new RecursiveBinding(PolyFunType(args, ret, eff))
+            locals.env.update(sym, self)
             val inferred = inferLambda(fn, params, args)(using locals)
-            constrain(recursiveResult(inferred.ret, body), ret)
-            constrain(inferred.eff, eff)
+            if self.wasRead then
+              constrain(recursiveResult(inferred.ret, body), ret)
+              constrain(inferred.eff, eff)
             inferred
           else
             val funTyV = freshVar(sym)
-            ctx += sym -> funTyV // for recursive functions
+            val self = new RecursiveBinding(funTyV)
+            locals.env.update(sym, self)
             val inferred = inferLambda(fn, params, args)(using locals)
             mono(inferred) match
               case S(t) =>
                 constrain(t, funTyV)
                 t
               case N =>
-                val ret = recursiveResult(inferred.ret, body)
-                constrain(InfCtx.funTy(args.map(monoOrErr(_, fn)), ret, inferred.eff), funTyV)
+                if self.wasRead then
+                  val ret = recursiveResult(inferred.ret, body)
+                  constrain(InfCtx.funTy(args.map(monoOrErr(_, fn)), ret, inferred.eff), funTyV)
                 inferred
         val signature = generalize(funTy, S(outer), ctx.lvl + 1)
         ctx += sym -> signature.scheme
@@ -215,13 +219,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     case _ =>
       error(msg"Function definition shape not yet supported for ${td.sym.nme}" -> lam.toLoc :: Nil)
 
-  /** A monomorphic result that recursive calls may observe before a definition
-    * is generalized. The published arrow retains the result's full binders. */
-  private def recursiveResult(ty: InfType, term: Term)(using InfCtx, CCtx, Scope): Type = ty match
-    case p: PolyType => recursiveResult(instantiate(p), term)
-    case w: WhenInhabited[InfType] =>
-      nameResult(w.domain, recursiveResult(w.value, term), term, "app")
-    case t => mono(t).getOrElse(Top)
+  /** Recursive calls in an inferred definition share a monomorphic recursion
+    * variable. An outer forall can supply an instance for that variable, but
+    * a binder under an arrow requires a declared recursive signature. */
+  private def recursiveResult(ty: InfType, body: Term)(using InfCtx, CCtx, Scope): Type = ty match
+    case p: PolyType => recursiveResult(instantiate(p), body)
+    case w: WhenInhabited[InfType] => nameResult(w.domain, recursiveResult(w.value, body), body, "app")
+    case t => mono(t).getOrElse:
+      error(msg"Provide a function signature for this recursive definition. Its result contains a polymorphic function type." -> body.toLoc :: Nil)
 
   /** Renames a scheme's body and bounds together, preserving shared type nodes.
     * Symbol renaming is independent of polarity. In particular an invariant

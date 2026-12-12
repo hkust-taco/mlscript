@@ -132,9 +132,19 @@ trait KCtx(using val prim: PrimCtx):
   def err(parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])
     (using CCtx, TL, Raise, Scope): Unit
 
+/** The provisional type available inside the body of a function under inference.
+  * Only a body that reads its own binding needs to tie the inferred arrow
+  * back to the monomorphic recursion variable. */
+final class RecursiveBinding(value: InfType):
+  private var used = false
+  def wasRead: Bool = used
+  def read(): WhenInhabited[InfType] =
+    used = true
+    WhenInhabited.always(value)
+
 class InfCtx(
   val parent: Option[InfCtx],
-  val env: HashMap[Symbol, WhenInhabited[InfType]],
+  val env: HashMap[Symbol, WhenInhabited[InfType] | RecursiveBinding],
   val outRegAcc: Type,
   val levelScopes: Vector[ConstraintScope]
 )(using
@@ -152,7 +162,10 @@ class InfCtx(
   val lvl: Int = levelScopes.length
   def constraintScope: ConstraintScope = levelScopes.last
   def +=(p: Symbol -> InfType) = env.update(p._1, WhenInhabited.always(p._2))
-  def get(sym: Symbol): Opt[WhenInhabited[InfType]] = env.get(sym) `orElse` parent.dlof(_.get(sym))(None)
+  def get(sym: Symbol): Opt[WhenInhabited[InfType]] = env.get(sym) match
+    case Some(b: RecursiveBinding) => Some(b.read())
+    case Some(b: WhenInhabited[InfType]) => Some(b)
+    case None => parent.flatMap(_.get(sym))
   private[logicsub] def arm: Opt[MatchCtx.Arm] = N
   private[logicsub] def unguarded: InfCtx = this
   def nest: InfCtx = InfCtx(Some(this), HashMap.empty, outRegAcc, levelScopes)

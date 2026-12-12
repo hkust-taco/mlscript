@@ -618,3 +618,22 @@ fun badRec(f: [A] -> A -> A, ready: Bool) =
 //│ ╟── because: cannot constrain  Bool  <:  true
 //│ ╙── because: cannot constrain  2  <:  A
 //│ Signature of badRec: ([outer, 'A1] -> ('A1) -> 'A1, Bool) -> 1
+
+// A returned arrow can require a polymorphic argument. A recursive reference needs
+// a declared signature when the inferred result cannot enter its monomorphic bound.
+fun makeConsumer() = (f: [A] -> A -> A) => f(1)
+makeConsumer()(x => x) as 1
+//│ Signature of makeConsumer: () -> ([outer, 'A] -> ('A) -> 'A) -> 1
+//│ Type: 1
+
+:e
+fun makeRecursive() = (f: [A] -> A -> A) => f(makeRecursive()(f))
+//│ ╔══[COMPILATION ERROR] Provide a function signature for this recursive definition. Its result contains a polymorphic function type.
+//│ ║  l.+1: 	fun makeRecursive() = (f: [A] -> A -> A) => f(makeRecursive()(f))
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of makeRecursive: () -> ([outer, 'A] -> ('A) -> 'A) -> ⊥
+
+fun signedConsumer: () -> (([A] -> A -> A) -> 1)
+fun signedConsumer() = f => f(signedConsumer()(f))
+signedConsumer()(x => x) as 1
+//│ Type: 1
