@@ -17,6 +17,7 @@ class CompilerCtx(
     val importing: Opt[(io.Path, CompilerCtx)],
     val beingCompiled: Set[io.Path],
     val fs: io.FileSystem,
+    val moduleResolver: ModuleResolver,
     cache: CompilerCache,
     /** Build-local sink for artifacts requested while elaborating the caller, if any. */
     private val dependencyRecorder: Opt[CompilerCtx.DependencyRecorder],
@@ -57,7 +58,7 @@ class CompilerCtx(
     case N => request
   
   private def derive(newFile: io.Path, recorder: CompilerCtx.DependencyRecorder): CompilerCtx =
-    CompilerCtx(S(newFile, this), beingCompiled + newFile, fs, cache, S(recorder), paths, rootConfig)
+    CompilerCtx(S(newFile, this), beingCompiled + newFile, fs, moduleResolver, cache, S(recorder), paths, rootConfig)
 
   /** Record explicit source imports separately from internal runtime/cache dependencies.
     * Keep the artifact itself: its symbols, rather than a second path lookup, own the import. */
@@ -88,7 +89,7 @@ class CompilerCtx(
     def mk =
       given reporter: Diagnostic.Reporter = new Diagnostic.Reporter(report)
       val dependencies = new CompilerCtx.DependencyRecorder(report)
-      val modulePath = (file.up / io.RelPath(file.baseName + ".mjs")).toString
+      val modulePath = moduleResolver.jsTarget(file).toString
       val debug = new DebugContext
       val state = new Elaborator.State
       given Elaborator.State = state
@@ -320,7 +321,7 @@ object CompilerCtx:
     paths
 
   def fresh(fs: io.FileSystem, paths: MLsCompiler.Paths, rootConfig: Config): CompilerCtx =
-    CompilerCtx(N, Set.empty, fs, new PlatformCompilerCache, N, paths, rootConfig)
+    CompilerCtx(N, Set.empty, fs, paths.moduleResolver(using fs), new PlatformCompilerCache, N, paths, rootConfig)
 
   /** @param report The `Raise` of the outermost request, to which the artifacts requested while
     *   building the recorder's artifact report their diagnostics. */

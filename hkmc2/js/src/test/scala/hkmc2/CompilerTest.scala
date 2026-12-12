@@ -74,8 +74,8 @@ class CompilerTest extends AnyFunSuite:
     val (fs, compiler) = createCompiler()
     
     // Write test program to the file system
-    val code = """|import "./std/Option.mls"
-                  |import "./std/Stack.mls"
+    val code = """|import "/std/Option.mls"
+                  |import "std/Stack.mls"
                   |import "./std/Predef.mls"
                   |
                   |open Stack

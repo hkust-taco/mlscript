@@ -2991,7 +2991,7 @@ extends Importer:
             N
           case pathArg => S((pathArg, N))
         val (newCtx, newAcc) = pathAndAlias match
-          case S((StrLit(path), alias)) =>
+          case S((path: StrLit, alias)) =>
             val stmt = importPath(path, alias)(statementLoc)
             (ctx + (alias.fold(stmt.sym.nme)(_.name) -> stmt.sym),
               stmt :: acc)

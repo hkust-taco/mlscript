@@ -73,8 +73,9 @@ trait CompilationResult extends js.Object:
   val diagnostics: js.Array[js.Dynamic]
 
 @JSExportTopLevel("Paths")
-final class Paths(prelude: Str, runtime: Str, runtimeSource: Str, term: Str) extends MLsCompiler.Paths:
+final class Paths(prelude: Str, runtime: Str, runtimeSource: Str, term: Str, std: Str = "/std") extends MLsCompiler.Paths:
   val preludeFile = Path(prelude)
   val runtimeFile = Path(runtime)
   val runtimeSourceFile = Path(runtimeSource)
   val termFile = Path(term)
+  def moduleResolver(using io.FileSystem): ModuleResolver = new ModuleResolver.StandardLibrary(Path(std))

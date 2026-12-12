@@ -37,6 +37,8 @@ object TestFolders:
       val runtimeFile: io.Path = compileTestDir(wd)/"Runtime.mjs"
       val runtimeSourceFile: io.Path = compileTestDir(wd)/"Runtime.mls"
       val termFile: io.Path = compileTestDir(wd)/"Term.mjs"
+      def moduleResolver(using io.FileSystem): ModuleResolver =
+        new ModuleResolver.StandardLibrary(compileTestDir(wd))
 
   /** A fresh context for compile tests. Its root configuration is fixed because cached
     * compilation units are shared between tests and must not depend on test order. */
