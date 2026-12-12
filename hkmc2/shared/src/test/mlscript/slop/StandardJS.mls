@@ -1,0 +1,17 @@
+:.
+
+// Exercise these declarations in the ordinary session without browser globals.
+:expect [true, "x", "007", true]
+let parsed = JSON.parse("{\"x\":7}")
+[Number.isFinite(parsed.x), Object.keys(parsed).at(0), "7".padStart(3, "0"), Number.isFinite(new Date().getTime())]
+//│ = [true, "x", "007", true]
+//│ parsed = {x: 7}
+
+:expect [1, 2]
+let values = mut []
+let numbers = new Set([1, 2])
+numbers.forEach(n => values.push(n))
+values
+//│ = [1, 2]
+//│ numbers = Set(2) {1, 2}
+//│ values = [1, 2]
