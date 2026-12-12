@@ -90,7 +90,7 @@ object Conj:
 final case class Inter(v: Opt[ClassLikeType | FunType]) extends NormalForm:
   def isTop: Bool = v.isEmpty
   def merge(other: Inter): Option[Inter] = (v, other.v) match
-    case (S(ClassLikeType(cls1, targs1)), S(ClassLikeType(cls2, targs2))) if cls1.uid === cls2.uid =>
+    case (S(ClassLikeType(cls1, targs1)), S(ClassLikeType(cls2, targs2))) if cls1 is cls2 =>
       S(Inter(S(ClassLikeType(cls1, targs1.lazyZip(targs2).map(_ & _)))))
     case (S(_: ClassLikeType), S(_: ClassLikeType)) => N
     case (S(FunType(a1, r1, e1)), S(FunType(a2, r2, e2))) =>
@@ -119,14 +119,18 @@ extends NormalForm with CachedBasicType:
     case (S(f), N) => S(f)
     case (N, S(f)) => S(f)
     case (N, N) => N
-  }, (cls ++ other.cls).sortWith { // * Merge the same classes
-    case (cls1, cls2) => cls1.name.uid <= cls2.name.uid
-  }.foldLeft[Ls[ClassLikeType]](Nil)((res, cls) => (res, cls) match {
-    case (Nil, cls) => cls :: Nil
-    case (ClassLikeType(cls1, targs1) :: tail, ClassLikeType(cls2, targs2)) if cls1.uid === cls2.uid => 
-      ClassLikeType(cls1, targs1.lazyZip(targs2).map(_ | _)) :: tail
-    case (head :: tail, cls) => cls :: head :: tail
-  }))
+  }, if cls.isEmpty then other.cls else if other.cls.isEmpty then cls else {
+    // Different files reuse symbol IDs. Identity hashing avoids clustering
+    // declarations at the same position while preserving first-occurrence order.
+    val merged = scala.collection.mutable.LinkedHashMap.empty[Identity[TypeSymbol], ClassLikeType]
+    (cls.iterator ++ other.cls.iterator).foreach: current =>
+      merged.updateWith(new Identity(current.name)):
+        case S(previous) =>
+          assert(previous.targs.length == current.targs.length)
+          S(ClassLikeType(current.name, previous.targs.lazyZip(current.targs).map(_ | _)))
+        case N => S(current)
+    merged.valuesIterator.toList
+  })
   def mkBasic: BasicType =
     BasicType.union(fun.toList ::: cls)
   def toDnf(using TL): Disj = NormalForm.neg(this)

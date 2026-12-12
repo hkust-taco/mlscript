@@ -1685,7 +1685,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     
     case Quoted(body) => quote(body)(k)
     
-    // * InvalML-specific cases: t.Cls#field and mutable operations
+    // * Class projections and mutable references
     case sp @ SelProj(prefix, _, proj) =>
       setupSelection(prefix, proj, N, sp.toLoc)(k)
     case Resolved(sp @ SelProj(prefix, _, proj), sym) =>
@@ -1693,11 +1693,13 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case Resolved(inner, sym) => TODO(s"lowering for Resolved($inner)")
     case Region(reg, body) =>
       loweringCtx.collectScopedSym(reg)
-      Assign(reg, Instantiate(mut = true, Select(State.globalThisSymbol.asThis, Tree.Ident("Region"))(N, trm.toLoc)(false), Nil :: Nil)(InstantiateMetadata.empty, trm.toLoc),
+      Assign(reg, Instantiate(mut = true, State.runtimeSymbol.asSimpleRef.sel(State.regionSymbol), Nil :: Nil)(InstantiateMetadata.empty, trm.toLoc),
         term_nonTail(body)(k))
     case RegRef(reg, value) =>
-      plainArgs(reg :: value :: Nil): args =>
-        k(Instantiate(mut = true, Select(State.globalThisSymbol.asThis, Tree.Ident("Ref"))(N, trm.toLoc)(false), args :: Nil)(InstantiateMetadata.empty, trm.toLoc))
+      stableSubTerm(reg): region =>
+        subTerm_nonTail(value): initial =>
+          val args = region.asArg :: initial.asArg :: Nil
+          k(Instantiate(mut = true, State.runtimeSymbol.asSimpleRef.sel(State.refSymbol), args :: Nil)(InstantiateMetadata.empty, trm.toLoc))
     case Drop(ref) =>
       subTerm(ref): _ =>
         k(unit)
@@ -1705,8 +1707,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       subTerm(ref): r =>
         k(Select(r, Tree.Ident("value"))(N, trm.toLoc)(false))
     case SetRef(lhs, rhs) =>
-      subTerm(lhs): ref =>
-        subTerm_nonTail(rhs): value =>
+      // The RHS can redirect the target, and storing the value can change
+      // what an aliased RHS path reads. Evaluate each path before the write.
+      stableSubTerm(lhs): ref =>
+        stableSubTerm(rhs): value =>
           AssignField(ref, Tree.Ident("value"), value, k(value))(N)
     
     case Mut(Rcd(mut, stats)) => // TODO: warn when in statement position
@@ -1788,6 +1792,42 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     val state = summon[State]
     state.importSymbol.asSimpleRef.selSN("meta").selSN("url")
 
+  /** Reify a module member with the source file that generated code must import.
+    * The name denotes the selected declaration, including when an open renamed it.
+    */
+  private def quoteSelection(prefix: Term, name: Tree.Ident, site: Term)(k: Result => Block)(using LoweringCtx): Block =
+    def emit(sym: ValueSymbol, file: syntax.Literal): Block =
+      if config.qqEnabled then fail:
+        ErrorReport(
+          msg"Cross-stage reference to ${sym.nme}.${name.name} is only allowed in compiled files due to the lack of `import.meta` in REPL mode." ->
+            site.toLoc :: Nil,
+          source = Diagnostic.Source.Compilation)
+      else setupSymbol(sym): symbol =>
+        val module, receiver = loweringCtx.registerTempSymbol(N, erasedType = N)
+        Assign(module, symbol, setupTerm("CSRef", module.asSimpleRef :: setupFilename :: Value.Lit(file)(N) :: Nil): ref =>
+          Assign(receiver, ref, setupTerm("Sel", receiver.asSimpleRef :: Value.Lit(Tree.StrLit(name.name))(N) :: Nil)(k)))
+    def imported(sym: BlockMemberSymbol): Block = (site.toLoc, sym.toLoc) match
+      case (S(use), S(decl)) =>
+        val file = decl.origin.fileName
+        val path = file.relativeTo(use.origin.fileName.up).getOrElse(file)
+        emit(sym, Tree.StrLit(path.toString))
+      case _ => fail:
+        ErrorReport(msg"Cannot refer to imported module ${sym.nme} due to the lack of path." ->
+          site.toLoc :: Nil, source = Diagnostic.Source.Compilation)
+    // Generated imports bind only the default export of each source file.
+    def isExport(sym: BlockMemberSymbol): Bool =
+      sym.getState.externalModuleImport(sym, summon[State]).exists:
+        case _: Elaborator.ExternalModuleImport.Default => true
+        case _ => false
+    prefix.withoutCaptures match
+      case SelfRef(sym: ModuleOrObjectSymbol) if sym.bms.exists(isExport) => emit(sym, Tree.UnitLit(false))
+      case Ref(sym: ModuleOrObjectSymbol) => emit(sym, Tree.UnitLit(false))
+      case MemberRef(sym: BlockMemberSymbol) if isExport(sym) => imported(sym)
+      case Ref(sym: BlockMemberSymbol) => imported(sym)
+      case _ => fail:
+        ErrorReport(msg"Cannot quote member '${name.name}' through this receiver." -> site.toLoc :: Nil,
+          source = Diagnostic.Source.Compilation)
+
   def quote(t: st)(k: Result => Block)(using LoweringCtx): Block = t match
     case Lit(lit) =>
       setupTerm("Lit", Value.Lit(lit)(N) :: Nil)(k)
@@ -1802,34 +1842,13 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case Ref(sym: ValueSymbol) => k(loweringCtx(sym.asPath))
     case SimpleRef(sym: LocalVarSymbol) => k(loweringCtx(sym.asSimpleRef))
     case Ref(sym) => lastWords(s"Unexpected symbol kind ${sym.getClass.getSimpleName}: $sym")
-    case SynthSel(Ref(sym: ModuleOrObjectSymbol), name) => // Module/object cross-stage references
-      setupSymbol(sym): r1 =>
-        val l1, l2 = loweringCtx.registerTempSymbol(N, erasedType = N)
-        Assign(l1, r1, setupTerm("CSRef", l1.asSimpleRef :: setupFilename :: Value.Lit(syntax.Tree.UnitLit(false))(N) :: Nil)(r2 =>
-          Assign(l2, r2, setupTerm("Sel", l2.asSimpleRef :: Value.Lit(syntax.Tree.StrLit(name.name))(N) :: Nil)(k))
-        ))
-    case SynthSel(Ref(sym: BlockMemberSymbol), name) => // Multi-file cross-stage references
-      if config.qqEnabled then fail:
-        ErrorReport(
-            msg"Cross-stage reference to ${sym.nme}.${name.name} is only allowed in compiled files due to the lack of `import.meta` in REPL mode." ->
-            t.toLoc :: Nil,
-            source = Diagnostic.Source.Compilation
-          )
-      else (t.toLoc, sym.toLoc) match
-        case (S(Loc(_, _, Origin(base, _, _))), S(Loc(_, _, Origin(filename, _, _)))) => setupSymbol(sym): r1 =>
-          val l1, l2 = loweringCtx.registerTempSymbol(N, erasedType = N)
-          val basePath = base.up
-          val targetPath = filename
-          val relPath = targetPath.relativeTo(basePath).map(_.toString).getOrElse(targetPath.toString)
-          Assign(l1, r1, setupTerm("CSRef", l1.asSimpleRef :: setupFilename :: Value.Lit(syntax.Tree.StrLit(relPath))(N) :: Nil)(r2 =>
-            Assign(l2, r2, setupTerm("Sel", l2.asSimpleRef :: Value.Lit(syntax.Tree.StrLit(name.name))(N) :: Nil)(k))
-          ))
-        case _ => fail:
-          ErrorReport(
-            msg"Cannot refer to imported module ${sym.nme} due to the lack of path." ->
-            t.toLoc :: Nil,
-            source = Diagnostic.Source.Compilation
-          )
+    case Capture(base, _) => quote(base)(k)
+    case ref: MemberRef => term(ref)(k)
+    case sel: NewSel => newSelection(sel): (prefix, name, _) =>
+      quoteSelection(prefix, name, sel)(k)
+    case ref: UnresolvedRef => openSelection(ref): (prefix, member, _) =>
+      quoteSelection(prefix, memberIdent(ref.id, member), ref)(k)
+    case SynthSel(prefix, name) => quoteSelection(prefix, name, t)(k)
     case Lam(params, body) =>
       def rec(ps: Ls[VarSymbol], ds: Ls[Path])(k: Result => Block)(using LoweringCtx): Block = ps match
         case Nil => quote(body): r =>
@@ -1989,6 +2008,14 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           rec(as, ar :: asr)
     rec(ts, Nil)
   
+  /** Evaluate an operand once before a continuation that may change its value. */
+  private def stableSubTerm(t: st)(k: Path => Block)(using LoweringCtx): Block =
+    subTerm_nonTail(t): path =>
+      if path.isStable then k(path)
+      else
+        val saved = loweringCtx.registerTempSymbol(S(t), path.erasedType)
+        Assign(saved, path, k(saved.asSimpleRef))
+
   def subTerm_nonTail(t: st, inStmtPos: Bool = false)(k: Path => Block)(using LoweringCtx): Block =
     subTerm(t, inStmtPos = inStmtPos)(k)
   

@@ -119,6 +119,7 @@ object Elaborator:
       mode: Mode,
       labels: Map[LabelSymbol, LabelBinding],
       wildcardOpens: Ls[Ctx.OpenSource],
+      quoteDepth: Int,
   ):
     
     override def toString: Str = s"${parent.fold("")(_.toString+"/")}${outer.showDbg}"
@@ -172,7 +173,7 @@ object Elaborator:
       )
     
     def nest(outerCtx: OuterCtx): Ctx =
-      Ctx(SrcScope(outerCtx, S(scope)), Some(this), Map.empty, mode, Map.empty, Nil)
+      Ctx(SrcScope(outerCtx, S(scope)), Some(this), Map.empty, mode, Map.empty, Nil, quoteDepth)
     def nestLocal(nameHint: Str, isTopLevel: Bool): Ctx = nest(OuterCtx.LocalScope(nameHint, isTopLevel))
     def nestInner(inner: InnerSymbol): Ctx = nest(OuterCtx.InnerScope(inner))
     
@@ -596,7 +597,7 @@ object Elaborator:
     given Conversion[RefSymbol, Elem] = RefElem(_)(N)
     val empty: Ctx =
       val outer = OuterCtx.LocalScope("top-level", isTopLevel = true)
-      Ctx(SrcScope(outer, N), N, Map.empty, Mode.Full, Map.empty, Nil)
+      Ctx(SrcScope(outer, N), N, Map.empty, Mode.Full, Map.empty, Nil, quoteDepth = 0)
     
   /** The interpretation required by the enclosing syntax. Class and pattern
     * targets are resolved by their enclosing construct; types must not request
@@ -663,6 +664,8 @@ object Elaborator:
       assertFail: TermSymbol,
       checkVariadicArgs: TermSymbol,
       continue: ModuleOrObjectSymbol,
+      region: ClassSymbol,
+      ref: ClassSymbol,
       nonLocalReturn: ClassSymbol,
       toJsAsync: TermSymbol,
       tupleGet: TermSymbol,
@@ -727,6 +730,8 @@ object Elaborator:
         assertFail = term("assertFail"),
         checkVariadicArgs = term("checkVariadicArgs"),
         continue = modOrObj("Continue"),
+        region = cls("Region"),
+        ref = cls("Ref"),
         nonLocalReturn = cls("NonLocalReturn"),
         toJsAsync = term("toJsAsync"),
         tupleGet = moduleMember(tuple, "get"),
@@ -847,6 +852,8 @@ object Elaborator:
     def assertFailSymbol: TermSymbol = runtimeSymbols.assertFail
     def checkVariadicArgsSymbol: TermSymbol = runtimeSymbols.checkVariadicArgs
     def continueSymbol: ModuleOrObjectSymbol = runtimeSymbols.continue
+    def regionSymbol: ClassSymbol = runtimeSymbols.region
+    def refSymbol: ClassSymbol = runtimeSymbols.ref
     def nonLocalReturnSymbol: ClassSymbol = runtimeSymbols.nonLocalReturn
     def toJsAsyncSymbol: TermSymbol = runtimeSymbols.toJsAsync
     def tupleGetSymbol: TermSymbol = runtimeSymbols.tupleGet
@@ -1606,7 +1613,10 @@ extends Importer:
         if selected is sym then ref else Term.SimpleRef(selected)(ref.tree).withLocOf(ref)
       case _ => lt
     val res = withTypeBinders(new Term.App(appliedFun, rt)(tree, typ, resSym))
-    if newResolution then appliedFun match
+    // A quoted call builds syntax. Applying the host's call constraints to it
+    // would call a splice as a function and feed syntax values to the callee.
+    // Unquotes resume elaboration at the enclosing stage.
+    if newResolution && ctx.quoteDepth == 0 then appliedFun match
       // Builtin operators have no shapes of their own; see NewResolver.builtinApplication.
       case Term.SimpleRef(op: BuiltinSymbol) => builtinApplication(op, rt, res)
       case Term.Ref(op: BuiltinSymbol) => builtinApplication(op, rt, res)
@@ -1744,12 +1754,6 @@ extends Importer:
     
     def error = Term.Error().withLocOf(tree)
 
-    def invalMLReference(op: => Term): Term =
-      if newResolution then
-        raise(ErrorReport(msg"InvalML region and reference operations require legacy resolution." -> tree.toLoc :: Nil))
-        error
-      else op.withLocOf(tree)
-    
     /** Elaborate the parameters of a function type. Unlike other tuples, these may be marked optional,
       * as in `(Int, Int?) -> Int`, in which case the parameter type also includes `null`,
       * or droppable, as in `(Int, drop Int) -> Int`. */
@@ -2102,10 +2106,10 @@ extends Importer:
       raise:
         ErrorReport(msg"Unexpected infix use of keyword '${kw.name}' here" -> tree.toLoc :: Nil)
       error
-    case OpApp(lhs, Ident(":="), rhs :: Nil) => invalMLReference:
-      Term.SetRef(subterm(lhs), subterm(rhs))
-    case App(Ident("!"), Tup(rhs :: Nil)) => invalMLReference:
-      Term.Deref(subterm(rhs))
+    case OpApp(lhs, Ident(":="), rhs :: Nil) =>
+      Term.SetRef(subterm(lhs), subterm(rhs)).withLocOf(tree)
+    case App(Ident("!"), Tup(rhs :: Nil)) =>
+      Term.Deref(subterm(rhs)).withLocOf(tree)
     case App(Ident("~"), Tup(rhs :: Nil)) =>
       Term.Neg(subterm(rhs, Tpe)).withLocOf(tree)
     case PrefixApp(Keywrd(Keyword.`|` | Keyword.`&`), rhs) =>
@@ -2324,8 +2328,8 @@ extends Importer:
         IfLike(new Keywrd(Keyword.`if`).withLocOf(kw), Block(
           InfixApp(rhs, new Keywrd(Keyword.`then`), thno.getOrElse(Unt())) :: elsPart :: Nil))
       
-    case Quoted(body) => Term.Quoted(subterm(body))
-    case Unquoted(body) => Term.Unquoted(subterm(body))
+    case Quoted(body) => Term.Quoted(subterm(body)(using ctx.copy(quoteDepth = ctx.quoteDepth + 1)))
+    case Unquoted(body) => Term.Unquoted(subterm(body)(using ctx.copy(quoteDepth = (ctx.quoteDepth - 1).max(0))))
     case tree @ Case(kw, _) =>
       val scrut = VarSymbol(Ident("caseScrut"), mut = false)
       val body = caseSplit(scrut, tree)
@@ -2378,17 +2382,18 @@ extends Importer:
       Blk(subterm(body) :: Nil, unit).mkLocWith(kw)
     case PrefixApp(kw @ Keywrd(Keyword.`drop`), body) =>
       Term.Drop(subterm(body)).mkLocWith(kw)
-    case Region(name, body) => invalMLReference:
+    case Region(name, body) =>
       name match
         case id: Ident =>
           val sym = VarSymbol(id, erasedType = N, mut = true)
           given Ctx = ctx + (id.name -> sym)
-          Term.Region(sym, subterm(body))
+          if newResolution then publishParameter(sym, UnknownValueShape.at(syntheticLocalRef(sym).withLocOf(id)))
+          Term.Region(sym, subterm(body)).withLocOf(tree)
         case _ =>
           raise(ErrorReport(msg"Expected an identifier for the region name." -> name.toLoc :: Nil))
           error
-    case RegRef(reg, value) => invalMLReference:
-      Term.RegRef(subterm(reg), subterm(value))
+    case RegRef(reg, value) =>
+      Term.RegRef(subterm(reg), subterm(value)).withLocOf(tree)
     case Outer(S(_)) =>
       raise(ErrorReport(msg"Illegal outer binding." -> tree.toLoc :: Nil))
       error

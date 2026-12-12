@@ -1,0 +1,142 @@
+:.
+
+// Regions and references in an ordinary program: `region r in body`, `r.ref init`, `!(cell)`
+// and `cell := value`. No type checker runs here, so these tests pin what resolution and
+// code generation do with operands that are or are not references.
+
+
+// A closure keeps the reference it captures, with and without lifting.
+
+:expect 2
+region r in
+  let cell = r.ref 0
+  let bump = () => cell := !(cell) + 1
+  bump()
+  bump()
+  !(cell)
+//│ = 2
+
+:lift
+:expect 3
+fun lifted() =
+  region r in
+    let cell = r.ref 1
+    fun bump() = cell := !(cell) + 1
+    bump()
+    bump()
+    !(cell)
+lifted()
+//│ = 3
+
+// Each evaluation of a region expression makes its own region and its own cells.
+:expect [0, 1, 7]
+fun cells() = {
+  let i = 0
+  let made = mut []
+  while i < 3 do
+    region r in made.push(r.ref i)
+    set i += 1
+  made.2 := 7
+  made.map((cell, ...) => !(cell))
+}
+cells()
+//│ = [0, 1, 7]
+
+// A reference outlives its region. Only the InvalML type checker restricts such a use.
+:expect 7
+let escaped = region r in r.ref 1
+escaped := 7
+!(escaped)
+//│ = 7
+//│ escaped = Ref(Region, 7)
+
+// The region, the initial value, the target and the stored value are evaluated in that order.
+:expect ["region", "initial", "target", "stored"]
+fun order() = {
+  let log = mut []
+  region r in
+    let cell = (log.push("region"); r).ref (log.push("initial"); 1)
+    (log.push("target"); cell) := (log.push("stored"); 2)
+    log
+}
+order()
+//│ = ["region", "initial", "target", "stored"]
+
+// Assignments associate to the left: the first cell receives the second cell.
+:expect [5, 5]
+region r in
+  let first = r.ref 1
+  let second = r.ref 2
+  first := second := 5
+  [!(!(first)), !(second)]
+//│ = [5, 5]
+
+
+// The value read from a reference has unknown shape, whatever the reference was created with.
+
+class Box(val item: Int)
+
+:e
+region r in
+  let cell = r.ref Box(1)
+  !(cell).item
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+3: 	  !(cell).item
+//│ ║        	  ^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'item' of a value with unknown shape.
+//│ ╟── The shape of this value is unknown.
+//│ ║  l.+3: 	  !(cell).item
+//│ ╙──      	  ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect 1
+region r in
+  let cell = r.ref Box(1)
+  (!(cell) as Box).item
+//│ = 1
+
+
+// `!` and `:=` are not restricted to references. They read and write the `value` member
+// of any operand.
+
+class Holder(val value: Int) {
+  fun ref(x) = x + value
+}
+class Computed {
+  fun value = 42
+}
+
+:expect [1, 3, 42]
+let holder = new Holder(1)
+[!(holder), !({value: 3}), !(new Computed)]
+//│ = [1, 3, 42]
+//│ holder = Holder(1)
+
+// FIXME: the write to the immutable field is dropped without a diagnostic.
+// `set holder.value = 5` is rejected with "Cannot assign to immutable field 'value'".
+:breakme
+:e
+:expect [5, 1]
+[holder := 5, holder.value]
+//│ = [5, 1]
+
+// A literal target is parenthesized in the generated assignment, as `1.value = 2` is not valid
+// JavaScript. FIXME: this write is dropped too.
+:breakme
+:e
+:sjs
+:expect 2
+1 := 2
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ (1).value = 2; return 2
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 2
+
+// An application by juxtaposition of a member named `ref` makes a reference whose region
+// is the receiver. The method of the same name needs parentheses.
+// TODO: restrict `.ref` to regions?
+:expect [3, 2]
+let made = holder.ref 2
+[holder.ref(2), !(made)]
+//│ = [3, 2]
+//│ made = Ref(Holder(1), 2)
