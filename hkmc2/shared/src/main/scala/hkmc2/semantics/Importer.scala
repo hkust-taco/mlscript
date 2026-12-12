@@ -4,6 +4,7 @@ package semantics
 import hkmc2.utils.*, shorthands.*
 import hkmc2.Message.MessageContext
 import hkmc2.io
+import hkmc2.syntax.{Keyword, Tree}
 import hkmc2.syntax.Tree.{Ident, StrLit}
 
 import Elaborator.*
@@ -12,6 +13,40 @@ import Elaborator.*
 enum ImportSelection(val alias: Opt[Ident]):
   case Default(override val alias: Opt[Ident]) extends ImportSelection(alias)
   case Named(imported: Ident, override val alias: Opt[Ident]) extends ImportSelection(alias)
+
+object ImportSelection:
+  /** Split an import argument into its path and the bindings it introduces.
+    * All members of a braced import refer to one file. Invalid bindings report
+    * diagnostics and introduce no names. */
+  private[hkmc2] def parse(arg: Tree)(using Raise): (Tree, Ls[ImportSelection]) =
+    import syntax.Tree.*
+    def importMember(tree: Tree): Opt[ImportSelection] = tree match
+      case id: Ident => S(ImportSelection.Named(id, N))
+      case InfixApp(imported: Ident, Keywrd(Keyword.`as`), alias: Ident) =>
+        S(ImportSelection.Named(imported, S(alias)))
+      case InfixApp(imported: Ident, Keywrd(Keyword.`as`), Error()) => N
+      case InfixApp(_, Keywrd(Keyword.`as`), badAlias) =>
+        raise(ErrorReport(
+          msg"Expected identifier after 'as' in import statement" ->
+          badAlias.toLoc :: Nil))
+        N
+      case badMember =>
+        raise(ErrorReport(
+          msg"Expected identifier in import member list" ->
+          badMember.toLoc :: Nil))
+        N
+    arg match
+      case Reft(path, Block(members)) =>
+        (path, members.flatMap(importMember))
+      case InfixApp(path, Keywrd(Keyword.`as`), alias: Ident) =>
+        (path, Default(S(alias)) :: Nil)
+      case InfixApp(path, Keywrd(Keyword.`as`), Error()) => (path, Nil)
+      case InfixApp(path, Keywrd(Keyword.`as`), badAlias) =>
+        raise(ErrorReport(
+          msg"Expected identifier after 'as' in import statement" ->
+          badAlias.toLoc :: Nil))
+        (path, Nil)
+      case path => (path, Default(N) :: Nil)
 
 
 class Importer extends NewResolver:

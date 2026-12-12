@@ -120,7 +120,7 @@ class PackageModuleResolver(
     
     while pendingMls.nonEmpty do
       val source = pendingMls.dequeue()
-      importLiterals(source).foreach: rawImport =>
+      foreachImport(source): rawImport =>
         resolveSourceImport(source, rawImport.stripSuffix("/*")).foreach(include)
     
     uniqueVendorRoots.foreach: vendor =>
@@ -167,12 +167,23 @@ class PackageModuleResolver(
         !os.exists(file / os.up / s"${file.baseName}.mls")
     .toList
   
-  /** Extract MLscript import string literals for rudimentary closure tracking. */
-  private def importLiterals(file: os.Path): Ls[Str] =
-    // TODO: This regex is deliberately rudimentary. Reuse the parsed/elaborated
-    // trees cached by CompilerCtx instead, so vendoring follows real imports.
-    val ImportLiteral = "(?m)^\\s*import\\s+\"([^\"]+)\"".r
-    ImportLiteral.findAllMatchIn(os.read(file)).map(_.group(1)).toList
+  /** Visit each top-level import once, even if it binds several names. */
+  private def foreachImport(file: os.Path)(visit: Str => Unit): Unit =
+    import syntax.{Keyword, Tree}
+    import syntax.Tree.*
+    // The resolver needs its source-to-target map before compilation starts.
+    // Parse each queued source in isolation and let compilation report diagnostics
+    // with the rest of the source's errors once its imports can be resolved.
+    given semantics.Elaborator.State = new semantics.Elaborator.State
+    given Raise = _ => ()
+    def walk(node: Tree): Unit = node match
+      case Annotated(_, target) => walk(target)
+      case PrefixApp(Keywrd(Keyword.`import`), arg) =>
+        semantics.ImportSelection.parse(arg) match
+          case (StrLit(path), _ :: _) => visit(path)
+          case _ => ()
+      case _ => ()
+    ModuleParser(file, fs.read(file)).result.foreach(walk)
   
   /** Resolve an import seen while scanning a vendored source file. */
   private def resolveSourceImport(currentFile: os.Path, rawPath: Str): Opt[os.Path] =
