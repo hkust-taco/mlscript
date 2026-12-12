@@ -1405,7 +1405,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
             def wasmIntrinsicSubterm(owner: Opt[InnerSymbol]): Path = owner match
               case S(mod: ModuleOrObjectSymbol) =>
                 if mod is ctx.builtins.wasm.module then
-                  State.wasmSymbol.asSimpleRef
+                  ctx.builtins.wasm.bms.asMemberRef(mod)
                 else
                   wasmIntrinsicSubterm(mod.defn.flatMap(_.owner)).sel(mod)
               case _ => lastWords(s"Unexpected owner '$owner' while traversing wasm intrinsic path")

@@ -324,7 +324,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
   @tailrec
   private def isWasmIntrinsic(path: Path): Bool = path match
     case Select(qual, _) => isWasmIntrinsic(qual)
-    case Value.SimpleRef(sym) => sym is State.wasmSymbol
+    case Value.MemberRef(_, Elaborator.ctx.builtins.wasm.module) => true
     case _ => false
 
   def result(r: Result)(using Raise, Scope): Document = r match
