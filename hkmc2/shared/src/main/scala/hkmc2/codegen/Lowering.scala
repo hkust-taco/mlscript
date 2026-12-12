@@ -119,12 +119,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     def save(path: Path)(k: Path => Block): Block =
       val saved = loweringCtx.registerTempSymbol(N, erasedType = N, "superBase")
       Assign(saved, path, k(saved.asSimpleRef))
-    def stableDefinition(sym: DefinitionSymbol[?]): Bool =
-      sym.isInstanceOf[ClassSymbol]
     parent match
-    case Value.MemberRef(_, sym) if stableDefinition(sym) => k(parent)
+    case Value.MemberRef(_, _: ClassSymbol) => k(parent)
     case Value.SimpleRef(_: TempSymbol) => k(parent)
-    case sel: Select if sel.symbol.exists(stableDefinition) =>
+    case sel: Select if sel.symbol.exists(_.isInstanceOf[ClassSymbol]) =>
       // The selected class declaration is immutable, but its receiver might be a variable.
       // Save that receiver while retaining the class symbol for nominal IR analyses.
       sel.qual match
@@ -1399,7 +1397,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
             def wasmIntrinsicSubterm(owner: Opt[InnerSymbol]): Path = owner match
               case S(mod: ModuleSymbol) =>
                 if mod is ctx.builtins.wasm.module then
-                  State.wasmSymbol.asSimpleRef
+                  ctx.builtins.wasm.bms.asMemberRef(mod)
                 else
                   wasmIntrinsicSubterm(mod.defn.flatMap(_.owner)).sel(mod)
               case _ => lastWords(s"Unexpected owner '$owner' while traversing wasm intrinsic path")

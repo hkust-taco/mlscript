@@ -450,15 +450,31 @@ fun ownedSizes() =
 ownedSizes()
 //│ = [1, 1, 0, 0]
 
-// A stored singleton supplies the class for a pattern and the members of the matched value.
-:expect [1, 1, 0]
+// A let captures the selected instance. Only the declaration supplies an object pattern.
+:e
 fun sizesViaAlias() = {
   let Saved = o1.Unit
   fun sizeOf(v) = if v is Saved as unit then unit.size else 0
-  [sizeOf(o1.Unit), sizeOf(new o1.Unit), sizeOf(0)]
+  sizeOf(o1.Unit)
 }
-sizesViaAlias()
-//│ = [1, 1, 0]
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
+//│ ║  l.+3: 	  fun sizeOf(v) = if v is Saved as unit then unit.size else 0
+//│ ║        	                          ^^^^^
+//│ ╟── Object 'Unit' cannot be used as a constructor pattern.
+//│ ║  l.XX: 	  open object Unit with
+//│ ╙──      	  ^^^^^^^^^^^^^^^^
+
+:e
+fun matchesStored(v) = {
+  val Stored = Named
+  v is Stored
+}
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
+//│ ║  l.+3: 	  v is Stored
+//│ ║        	       ^^^^^^
+//│ ╟── Object 'Named' cannot be used as a constructor pattern.
+//│ ║  l.XX: 	open object Named with
+//│ ╙──      	^^^^^^^^^^^^^^^^^
 
 // The pattern of an object matches the object while the object's own fields are initialized.
 

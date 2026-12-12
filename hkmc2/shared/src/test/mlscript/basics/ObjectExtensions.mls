@@ -414,7 +414,7 @@ let unchecked = new! KeptClass
 Sealed::get(Sealed)
 //│ = 1
 
-// The pattern of an object reads the class from the object, so it takes the object and not the class.
+// The pattern names the object declaration directly. A stored reference to its class is invalid here.
 :e // TODO: allow?
 fun isSealed(v) = if v is SealedClass then 1 else 0
 //│ ╔══[COMPILATION ERROR] Resolution error in constructor

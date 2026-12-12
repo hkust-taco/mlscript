@@ -1,0 +1,12 @@
+#lang(0.3.x)
+
+let messages = mut [42]
+
+module CapturedLocal {
+  fun first() = messages.at(0)
+  fun reader() = () => messages.at(0)
+
+  // The captured binding occurs only as an assignment destination.
+  @annotations.inline
+  fun replace(value: Int) = set messages = mut [value]
+}

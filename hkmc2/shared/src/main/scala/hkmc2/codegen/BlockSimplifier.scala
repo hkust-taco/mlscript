@@ -1539,6 +1539,14 @@ class BlockSimplifier
       ):
         def isPrivate = !symbolsToPreserve.contains(defn.sym)
         private lazy val hasPrivateMemberAccesses = accessesPrivateMembers(defn.body)
+
+        // A copied body can refer to another unit's imports and exported block members,
+        // but a file-level let or temporary has no binding in the caller. The definition's
+        // free variables exclude parameters and include writes and nested closures.
+        private lazy val capturesUnimportableLocal = defn.freeVars.exists:
+          case sym: VarSymbol => sym.getState.externalModuleImport(sym, State).isEmpty
+          case _: TempSymbol => true
+          case _ => false
         
         inline def isLoopBreaker = _isLoopBreaker
         
@@ -1584,7 +1592,7 @@ class BlockSimplifier
           // definition and its out-of-owner references within one emitted module.
           // There is deliberately no cross-module accessor ABI, so keep such accesses
           // in the compilation unit that defines them.
-          if (defn.dSym.getState isnt State) && hasPrivateMemberAccesses
+          if (defn.dSym.getState isnt State) && (capturesUnimportableLocal || hasPrivateMemberAccesses)
           then return N
           // `import.meta.url` denotes the file containing the generated code.
           // Moving it into a caller would silently change its meaning.
