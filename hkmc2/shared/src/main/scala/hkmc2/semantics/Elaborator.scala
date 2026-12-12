@@ -2990,10 +2990,10 @@ extends Importer:
             N
           case pathArg => S((pathArg, N))
         val (newCtx, newAcc) = pathAndAlias match
-          case S((StrLit(path), alias)) =>
-            val stmt = importPath(path, alias)(statementLoc)
-            (ctx + (alias.fold(stmt.sym.nme)(_.name) -> stmt.sym),
-              stmt :: acc)
+          case S((path: StrLit, alias)) =>
+            importPath(path, alias)(statementLoc) match
+            case S((name, stmt)) => (ctx + (name -> stmt.sym), stmt :: acc)
+            case N => (ctx, acc)
           case S((pathArg, _)) =>
             raise(ErrorReport(
               msg"Expected string literal after 'import' keyword" ->

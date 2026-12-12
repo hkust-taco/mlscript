@@ -1,0 +1,12 @@
+:.
+
+:expect 42
+import "std//Example.mls" as Library
+Library.inc(41)
+//│ = 42
+
+:e
+import "std/MissingModule.mls"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path std/MissingModule.mls
+//│ ║  l.+1: 	import "std/MissingModule.mls"
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^

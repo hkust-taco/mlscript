@@ -44,6 +44,7 @@ object MLsCompiler:
     def runtimeFile: io.Path
     def runtimeSourceFile: io.Path
     def termFile: io.Path
+    def moduleResolver(using io.FileSystem): ModuleResolver
 
 /**
   * Compiles an MLscript source module using its configured JavaScript or WASM target.
@@ -101,7 +102,7 @@ class MLsCompiler
     // * Having `module id"import" with ...` in `prelude.mls` will generate `globalThis.import` that is undefined.
     baseScp.addToBindings(Elaborator.State.importSymbol, "import", shadow = false)
     val nestedScp = baseScp.nest
-    val out = file.up / io.RelPath(file.baseName + ".mjs")
+    val out = cctx.moduleResolver.jsTarget(file)
     val je = nestedScp.givenIn:
       jsb.program(exportedSymbol, out)
     val jsStr = je.stripBreaks.mkString(100)
