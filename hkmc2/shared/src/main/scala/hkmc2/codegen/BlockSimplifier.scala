@@ -1958,6 +1958,7 @@ class BlockSimplifier
                     val resSym = TempSymbol(
                       N,
                       initErasedType = if extraArgss.isEmpty then call.erasedType else N,
+                      mut = false,
                       "inlinedVal",
                     )
                     val copier = Copier(resSym, mapping, boundReceivers)

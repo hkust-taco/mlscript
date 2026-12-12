@@ -33,6 +33,18 @@ BufferableTransform and ReflectionInstrumenter temporarily wrap constructor bloc
 function-processing code. These wrappers do not appear as executable functions; any emitted function
 must satisfy the explicit-return invariant.
 
+Lowering only puts stable paths in the nested positions of the IR: the arguments and callees of calls, operands,
+the prefixes and keys of selections, the elements of tuples and records, and the scrutinees of matches.
+A stable path yields the same value wherever the code that follows evaluates it (see `Lowering.isStable`).
+Lowering reads the other paths, such as the variables that the program assigns with `set` and mutable fields,
+into temporaries where the source program evaluates them, so the IR evaluates subexpressions in source order.
+There are two exceptions. A selection `p.m` in callee position stays on the call when `m` can be a method of a
+foreign object, which needs its receiver: a member that resolution did not identify, or a record field. The
+call reads `m` when it applies it, and only `p` is stable. A record field written with an identifier, as in
+`x: e`, declares a variable of the record's block, which the record reads once the block has run
+(see `RcdField`). A pass that moves or duplicates a nested path must preserve the value that it yields.
+Intrinsic selections name instructions and must stay on their calls so the backend can recognize them.
+
 While the IR is mostly immutable, for easier manipulation and to enable some optimizations,
 we do assume that each DefinitionSymbol coming from the source program is "owned" by at most one IR definition;
 this is implemented by making the `Define` and `ClsLikeDefn` constructors
@@ -506,9 +518,10 @@ object Assign:
       case NoSymbol =>
         if rhs.isPure then rest else new Assign(lhs, rhs, rest)
       case _ => new Assign(lhs, rhs, rest)
-  def discard(res: Result, rest: Block)(using State): Block =
+  def discard(res: Result, rest: Block)(using Ctx, State): Block =
     res match
     case _: Value | _: Lambda => rest
+    case MachineNumValueRead(_, qual) => discard(qual, rest)
     case p: Path if p.isPure => rest
     case r => Assign(NoSymbol, r, rest)
 object AssignField:
@@ -621,7 +634,7 @@ object HandleBlock:
           N, sym, LoweredParamList.plain(Param.simple(handler.resumeSym) :: Nil)(N) :: Nil,
           N, handler.body
           )(N, annotations = Nil)
-        val rSym = TempSymbol(N, initErasedType = N, "suspendRes")
+        val rSym = TempSymbol(N, initErasedType = N, mut = false, "suspendRes")
         Scoped(Set(sym, rSym), Define(
           fDef,
           Return(suspend(cls.asThis, sym.asMemberRef(fDef.dSym)))))
@@ -1648,8 +1661,10 @@ sealed abstract class Path extends TrivialResult:
     this match
     case _: Value.This | _: Value.Lit => true
     case Value.SimpleRef(_: BuiltinSymbol) => true
+    case Value.SimpleRef(sym: VarSymbol) if sym.getState.isLiveImport(sym) => false
     case Value.SimpleRef(sym: LocalVarSymbol) => !sym.mut
     case Value.MemberRef(_, disamb) => stableMember(disamb)
+    case ObjectClass(obj) => obj.isStable
     case sel: Select => sel.qual.isStable && sel.symbol.exists(stableMember)
     case CastPath(path, _, false) => path.isStable
     case _ => false
@@ -1710,8 +1725,7 @@ object ObjectClass:
   * The values of these types are not objects, so this selection does not load a stored field: it converts the number
   * to the `Int` or `Num` that the field declares (see [[sem.Elaborator.Ctx.builtins]]'s `machineNumValueField`).
   * The backends implement the conversion; on Wasm, it traps when the number is outside the range of `Int`.
-  * Like other field reads, this read counts as pure (see `Path.isPure`), so the compiler can remove it when its
-  * result is unused, along with its trap.
+  * [[Assign.discard]] drops an unused conversion, including its trap, while preserving the evaluation of its operand.
   */
 object MachineNumValueRead:
   def unapply(sel: Select)(using Ctx): Opt[(syntax.MachineNumType, Path)] = sel.symbol match

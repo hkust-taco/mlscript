@@ -213,6 +213,21 @@ unused(Int32(1073741824))
 //│ Wasm result:
 //│ = 0
 
+// Discarding a conversion must evaluate the expression that produced its operand exactly once.
+:expect 1
+let operandCalls = 0
+fun nextOperand(): Int32 = {
+  set operandCalls += 1
+  Int32(1073741824)
+}
+fun discardNext() = {
+  let ignored = nextOperand().value
+  operandCalls
+}
+discardNext()
+//│ Wasm result:
+//│ = 1
+
 // Destructuring the values binds their converted `value`.
 fun destruct(x: Int32) = if x is Int32(v) then v + 1 else 0
 destruct(Int32(7))

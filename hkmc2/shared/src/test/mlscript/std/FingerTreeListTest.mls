@@ -100,13 +100,14 @@ let xs = FingerTreeList.mk(1, 2, 3)
 if xs is
   [a, ...ls] then [a, ls]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let element0$;
-//│ if (runtime.Tuple.isArrayLike(xs2) && xs2.length >= 1) {
-//│   let xs3, inlinedVal27, tmp16;
-//│   element0$ = runtime.Tuple.get(xs2, 0);
-//│   xs3 = xs2;
-//│   tmp16 = xs3.length - 0;
-//│   inlinedVal27 = runtime.safeCall(xs3.slice(1, tmp16));
+//│ let scrut, element0$;
+//│ scrut = xs1;
+//│ if (runtime.Tuple.isArrayLike(scrut) && scrut.length >= 1) {
+//│   let inlinedVal27, tmp59, tmp60;
+//│   element0$ = runtime.Tuple.get(scrut, 0);
+//│   tmp59 = scrut.length;
+//│   tmp60 = tmp59 - 0;
+//│   inlinedVal27 = runtime.safeCall(scrut.slice(1, tmp60));
 //│   return globalThis.Object.freeze([
 //│     element0$,
 //│     inlinedVal27
@@ -140,19 +141,19 @@ fun popByIndex(start, end, acc, lft: Indexable) =
 //│ let popByIndex;
 //│ popByIndex = function popByIndex(start, end, acc, lft) {
 //│   loopLabel: while (true) {
-//│     let scrut, tmp16, tmp17, tmp18;
-//│     scrut = start >= end;
-//│     if (scrut === true) {
+//│     let scrut1, tmp60, tmp61, tmp62;
+//│     scrut1 = start >= end;
+//│     if (scrut1 === true) {
 //│       return acc
 //│     }
-//│     tmp16 = start + 1;
-//│     tmp17 = runtime.safeCall(lft.at(start /* as! Int */));
-//│     tmp18 = globalThis.Object.freeze([
+//│     tmp60 = start + 1;
+//│     tmp61 = runtime.safeCall(lft.at(start /* as! Int */));
+//│     tmp62 = globalThis.Object.freeze([
 //│       ...acc,
-//│       tmp17
+//│       tmp61
 //│     ]);
-//│     start = tmp16;
-//│     acc = tmp18;
+//│     start = tmp60;
+//│     acc = tmp62;
 //│     continue loopLabel;
 //│   }
 //│ };

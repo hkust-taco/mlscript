@@ -189,7 +189,7 @@ object WatBuilder:
 
   private def declareIntrinsicType(name: Str)(using Ctx, Raise, State): TypeIdx =
     summon[Ctx].addType(TypeInfo(
-      sym = TempSymbol(N, initErasedType = N, name),
+      sym = TempSymbol(N, initErasedType = N, mut = false, name),
       compType = FunctionType(
         params = intrinsicParamSuffixes(name).map(nme => WasmParam(SymIdx(nme), RefType.anyref)),
         results = Seq(Result(RefType.anyref)),
@@ -201,7 +201,7 @@ object WatBuilder:
     */
   private def mkIntrinsicParams(suffixes: Ls[Str])(using State): Ls[TempSymbol -> SymIdx] =
     suffixes.map: suffix =>
-      val sym = TempSymbol(N, initErasedType = N, suffix)
+      val sym = TempSymbol(N, initErasedType = N, mut = false, suffix)
       sym -> SymIdx(suffix)
 
   /** Allocates the Wasm type and function definition for an intrinsic with the given signature.
@@ -213,7 +213,7 @@ object WatBuilder:
   )(using Ctx, Raise, State): FuncIdx =
     val funcTy = WatBuilder.declareIntrinsicType(name)
     val funcInfo = FuncInfo(
-      sym = TempSymbol(N, initErasedType = N, name),
+      sym = TempSymbol(N, initErasedType = N, mut = false, name),
       typeUse = TypeUse(funcTy),
       params = params.map(_.resolvedParam),
       locals = Seq.empty,
@@ -391,7 +391,9 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
           // Private fields have no scoped binding in typed IR. Allocate backend-owned slots
           // carrying their erased types; public fields retain their originating block members.
           val storage = body.publicFields.map((bms, ts) => ts -> (bms: ScopedSymbol)) ++
-            body.privateFields.map(ts => ts -> (TempSymbol(N, ts.erasedType, ts.nme): ScopedSymbol))
+            body.privateFields.map: ts =>
+              val mut = (ts.k is syntax.MutVal) || (ts.k is syntax.LetBind)
+              ts -> (TempSymbol(N, ts.erasedType, mut = mut, ts.nme): ScopedSymbol)
           val methods = body.methods.map(m => m.dSym -> m.sym)
           registerNamespace(AbiNamespace(cls.sym, body.isym, members.toMap, storage.toMap, methods.toMap))
           localNamespaces += body.isym
@@ -912,7 +914,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       thisType: Opt[ValType],
   )(using Raise): TypeIdx =
     ctx.addType(TypeInfo(
-      sym = TempSymbol(N, initErasedType = N, className),
+      sym = TempSymbol(N, initErasedType = N, mut = false, className),
       FunctionType(
         params = params.zipWithIndex.map: (p, idx) =>
           WasmParam(p._2, resolveParamType(p._1, idx, thisType.map(Seq(_)))),
@@ -964,7 +966,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   )(using Raise): TypeIdx =
     ctx.getOrCreateWasmIntrinsicType(WasmIntrinsicType.VirtualMethod(baseSym, paramTypes.toList, resultType)):
       ctx.addType(TypeInfo(
-        sym = TempSymbol(N, initErasedType = N, s"virtual${paramTypes.size + 1}"),
+        sym = TempSymbol(N, initErasedType = N, mut = false, s"virtual${paramTypes.size + 1}"),
         compType = virtualMethodSignature(baseSym, paramTypes, resultType),
         objectTag = N,
       ))
@@ -1118,7 +1120,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     val params = ps.paramSyms.map(p => p -> SymIdx(p.nme))
     val resultTypes = Seq(Result(declaredResultType(dSym)))
     val funcTy = ctx.addType(TypeInfo(
-      sym = TempSymbol(N, initErasedType = N, sym.nme),
+      sym = TempSymbol(N, initErasedType = N, mut = false, sym.nme),
       compType = FunctionType(
         params = params.map((p, idx) => WasmParam(idx, p.paramType)),
         results = resultTypes,
@@ -1212,7 +1214,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       )
 
     val typeInfoType = ctx.addType(TypeInfo(
-      sym = TempSymbol(N, initErasedType = N, name),
+      sym = TempSymbol(N, initErasedType = N, mut = false, name),
       compType = StructType(fields = inheritedFields ++ newSlotFields, parents = Seq(parentTypeInfoIdx)),
       objectTag = N,
       wrapId = N -> S("typeinfo"),
@@ -1297,7 +1299,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
   /** Gets (and caches) the exception tag used for MLX `throw`, creating it with `create` from its type and symbol. */
   private def exnTag(create: (TypeUse, TempSymbol) => TagIdx)(using Raise): TagIdx =
-    val sym = TempSymbol(N, initErasedType = N, "mlx_exn")
+    val sym = TempSymbol(N, initErasedType = N, mut = false, "mlx_exn")
     ctx.getOrCreateWasmIntrinsicTag("mlx_exn", {
       val ty = TypeUse(ctx.addType(TypeInfo(sym,
         FunctionType(params = Seq(WasmParam(SymIdx("ex"), RefType.anyref)), results = Seq.empty), N)))
@@ -1345,7 +1347,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       module = ExternIntrinsics.SystemModule,
       name = ExternIntrinsics.StringFromUtf16ImportName,
     ):
-      val importTySym = TempSymbol(N, initErasedType = N, ExternIntrinsics.StringFromUtf16ImportName)
+      val importTySym = TempSymbol(N, initErasedType = N, mut = false, ExternIntrinsics.StringFromUtf16ImportName)
       val importTy = ctx.addType(TypeInfo(
         sym = importTySym,
         compType = FunctionType(
@@ -1377,10 +1379,10 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         objectTag = N,
       ))
 
-  /** Allocates a fresh temp local (typed `anyref`) and returns its `LocalIdx`.
+  /** Allocates a function-scoped scratch local. Instructions in loops can write it on each iteration.
     */
   private def mkTempLocal(base: Str, erasedType: Opt[ErasedValueType])(using FunctionCtx, Raise): LocalIdx =
-    funcCtx.addLocal(TempSymbol(N, erasedType, base))
+    funcCtx.addLocal(TempSymbol(N, erasedType, mut = true, base))
 
   /** Binds constructor self (`thisSym`) to the Wasm local name `this` in the current function context.
     */
@@ -2298,7 +2300,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       name,
       ExternType.Func(
         TypeUse(typeIdx),
-        TempSymbol(N, initErasedType = N, name),
+        TempSymbol(N, initErasedType = N, mut = false, name),
         wrapId = N -> N,
       ),
     ))
@@ -2858,7 +2860,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     val sym = BlockMemberSymbol("entry", Nil)
     val results = Vector(Result(resultType))
     val ty = ctx.addType(TypeInfo(
-      sym = TempSymbol(N, initErasedType = N, sym.nme),
+      sym = TempSymbol(N, initErasedType = N, mut = false, sym.nme),
       FunctionType(params = Vector.empty, results = results),
       objectTag = N,
     ))
@@ -2964,6 +2966,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
               sym = TempSymbol(
                 N,
                 initErasedType = S(ErasedType.Str),
+                mut = false,
                 s.take(WatBuilder.StringConstantIdentMaxLength),
               ),
             ))

@@ -457,6 +457,12 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
     case Capture(base, _) => base.withoutCaptures
     case _ => this
 
+  /** The local binding read by a direct reference. */
+  def localReference: Opt[LocalVarSymbol] = this match
+    case SimpleRef(sym: LocalVarSymbol) => S(sym)
+    case Ref(sym: LocalVarSymbol) => S(sym)
+    case _ => N
+
   /** Class target validation looks through wrappers with no runtime representation.
     * Shape propagation still processes captures to retain their provenance.
     */
@@ -695,8 +701,15 @@ final case class LetDecl(sym: LocalVarSymbol | TermSymbol, annotations: Ls[Annot
   * written with `mut`. Whether it can be assigned also depends on its record: see `tsym.mutable`.
   * Resolution also creates the fields that a record or a record type derives from others
   * (see RecordFieldSymbol). Such a field is no statement of any record literal.
+  *
+  * `declaresVariable` tells whether a record literal writes the field with an identifier, as in `x: e`.
+  * Such a field declares the variable `x` in the block of its record, with `e` as its initial value, and
+  * `rhs` is a reference to that variable. The statements that follow the field can assign the variable, and
+  * the record takes the value that the variable holds once the block has run. The value of any other field
+  * is the value of `rhs` where the field is written.
   */
-final case class RcdField(field: Term, rhs: Term, sym: BlockMemberSymbol)(val mut: Bool, val key: Opt[MemberKey]) extends Statement, AutoLocated:
+final case class RcdField(field: Term, rhs: Term, sym: BlockMemberSymbol)
+    (val mut: Bool, val key: Opt[MemberKey], val declaresVariable: Bool) extends Statement, AutoLocated:
   // Fresh fields have a completed member definition. Lowering clones reuse its symbols.
   val tsym: RecordFieldSymbol = sym.tsym match
     case S(tsym: RecordFieldSymbol) => tsym
@@ -710,12 +723,13 @@ object RcdField:
   /** Construct a generated value field of an immutable record, whose symbol does not participate in source erasure. */
   def apply(field: Term, rhs: Term)(using State): RcdField =
     make(field, rhs, signature = N, signatureParams = Nil, initializer = S(rhs), source = false, mut = false,
-      mutable = false, symbol = N)
+      mutable = false, symbol = N, declaresVariable = false)
   /** Construct a field that a record literal declares with the value `rhs`. It is written with `mut` if `mut`,
-    * and its record is written with `mut` if `mutableRecord`. */
-  def source(field: Term, rhs: Term, mut: Bool, mutableRecord: Bool)(using State): RcdField =
+    * and its record is written with `mut` if `mutableRecord`. When `declaresVariable` holds, `rhs` refers to
+    * the variable that the field declares (see RcdField). */
+  def source(field: Term, rhs: Term, mut: Bool, mutableRecord: Bool, declaresVariable: Bool)(using State): RcdField =
     make(field, rhs, signature = N, signatureParams = Nil, initializer = S(rhs), source = true, mut = mut,
-      mutable = mut || mutableRecord, symbol = N)
+      mutable = mut || mutableRecord, symbol = N, declaresVariable = declaresVariable)
   /** Declare a structural field with the given type or bounds. Its term symbol carries the
     * read type for erasure. The field retains the written bounds for reads and assignments.
     * A method field has the parameter lists `signatureParams`, which its type spells out
@@ -727,7 +741,7 @@ object RcdField:
         output.getOrElse(ctx.builtins.Any.ref(new Tree.Ident("Any").withLocOf(bounds)))
       case tpe => tpe
     make(field, bounds, signature = S(readType), signatureParams = signatureParams, initializer = N, source = true,
-      mut = mut, mutable = mut || mutableRecord, symbol = symbol)
+      mut = mut, mutable = mut || mutableRecord, symbol = symbol, declaresVariable = false)
   /** Create the field that `spread` copies from `origin`. The field name retains its declaration site.
     * The spread identifies the copy in the receiving record, whose mutability determines whether it can be assigned.
     * Resolution reads its initial value through the field's `root`, so its definition has no body. */
@@ -735,7 +749,7 @@ object RcdField:
     val definition = origin.tsym.defn.get
     val tsym = derivedSymbol(origin.sym.nme, RecordFieldSymbol.Origin.Copied(origin.tsym)(spread.toLoc), mutableRecord,
       definition.sign, definition.annotations, origin.tsym.toLoc)
-    RcdField(origin.field, origin.rhs, tsym.member)(false, origin.key)
+    RcdField(origin.field, origin.rhs, tsym.member)(false, origin.key, origin.declaresVariable)
   /** Create the shared property of record types that declare the same runtime key. Its bounds come from
     * all the declarations. A symbol key retains its runtime access path even if the source names differ. */
   def mergedSymbol(key: MemberKey, declarations: Ls[RecordFieldSymbol], source: Term)(using State): RecordFieldSymbol =
@@ -763,9 +777,10 @@ object RcdField:
     * `source` indicates that source erasure will assign the symbol's representation.
     * `mut` tells whether the field is written with `mut`, and `mutable` whether it can be assigned.
     * `symbol` supplies the property key for an `@jsSymbol` field.
+    * `declaresVariable` tells whether `rhs` refers to the variable that the field declares (see RcdField).
     */
   private def make(field: Term, rhs: Term, signature: Opt[Term], signatureParams: Ls[ParamList], initializer: Opt[Term],
-      source: Bool, mut: Bool, mutable: Bool, symbol: Opt[SymbolKey])(using State): RcdField =
+      source: Bool, mut: Bool, mutable: Bool, symbol: Opt[SymbolKey], declaresVariable: Bool)(using State): RcdField =
     val name = field match
       case Term.Lit(Tree.StrLit(name)) => name
       case _ => "computed field"
@@ -784,7 +799,7 @@ object RcdField:
     sym.complete()
     RcdField(field, rhs, sym)(mut, symbol.orElse(field match
       case Term.Lit(Tree.StrLit(name)) => S(name)
-      case _ => N))
+      case _ => N), declaresVariable)
 final case class RcdSpread(rcd: Term) extends Statement, AutoLocated
 
 final case class DefineVar(sym: LocalSymbol | TermSymbol, rhs: Term)(val toLoc: Opt[Loc]) extends Statement

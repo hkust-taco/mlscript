@@ -92,11 +92,12 @@ let missing = new Box(...makeArgs(false))
 let supplied = new Box(...makeArgs(true))
 [missing.value is null, supplied.value is null, count]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let scrut: Unknown, scrut1: Unknown, tmp: Array⁰, constructorArgs: Array⁰, constructorArg: Int⁰, constructorArg1: Unknown, tmp1: Array⁰, constructorArgs1: Array⁰, constructorArg2: Int⁰, constructorArg3: Unknown, tmp2: Bool⁰, tmp3: Bool⁰;
+//│ let scrut: Unknown, scrut1: Unknown, tmp: Array⁰, constructorArgs: Array⁰, constructorArg: Int⁰, constructorArg1: Unknown, tmp1: Array⁰, constructorArgs1: Array⁰, constructorArg2: Int⁰, constructorArg3: Unknown, tmp2: Box⁰, tmp3: Bool⁰, tmp4: Box⁰, tmp5: Bool⁰, tmp6: Int⁰;
 //│ define makeArgs⁰ as fun makeArgs¹(present: Unknown): Array⁰ {
-//│   let tmp4: Int⁰;
-//│   set tmp4 = +⁰(count⁰, 1);
-//│   set count⁰ = tmp4;
+//│   let tmp7: Int⁰, tmp8: Int⁰;
+//│   set tmp7 = count⁰;
+//│   set tmp8 = +⁰(tmp7, 1);
+//│   set count⁰ = tmp8;
 //│   match present
 //│     true =>
 //│       return [1, ()]
@@ -104,10 +105,10 @@ let supplied = new Box(...makeArgs(true))
 //│       return [1]
 //│   end
 //│ };
-//│ define Box⁰ as class Box² {
+//│ define Box¹ as class Box⁰ {
 //│   val required⁰: Int⁰;
 //│   val value⁰: Unknown;
-//│   constructor Box¹(required: Int⁰, value?: Unknown) {
+//│   constructor Box²(required: Int⁰, value?: Unknown) {
 //│     define required⁰ as val required¹: Int⁰ = required;
 //│     define value⁰ as val value¹: Unknown = value;
 //│     end
@@ -124,7 +125,7 @@ let supplied = new Box(...makeArgs(true))
 //│   else
 //│     set constructorArg1 = null;
 //│     end
-//│ set missing⁰ = new Box²(constructorArg, constructorArg1);
+//│ set missing⁰ = new Box⁰(constructorArg, constructorArg1);
 //│ set tmp1 = makeArgs¹(true);
 //│ set constructorArgs1 = [...tmp1];
 //│ set constructorArg2 = (constructorArgs1.0 as! Int⁰);
@@ -135,24 +136,27 @@ let supplied = new Box(...makeArgs(true))
 //│   else
 //│     set constructorArg3 = null;
 //│     end
-//│ set supplied⁰ = new Box²(constructorArg2, constructorArg3);
-//│ set scrut = missing⁰.value¹;
+//│ set supplied⁰ = new Box⁰(constructorArg2, constructorArg3);
+//│ set tmp2 = missing⁰;
+//│ set scrut = tmp2.value¹;
 //│ match scrut
 //│   null =>
-//│     set tmp2 = true;
-//│     end
-//│   else
-//│     set tmp2 = false;
-//│     end
-//│ set scrut1 = supplied⁰.value¹;
-//│ match scrut1
-//│   null =>
 //│     set tmp3 = true;
-//│     return [tmp2, tmp3, count⁰]
+//│     end
 //│   else
 //│     set tmp3 = false;
-//│     return [tmp2, tmp3, count⁰]
-//│ end
+//│     end
+//│ set tmp4 = supplied⁰;
+//│ set scrut1 = tmp4.value¹;
+//│ match scrut1
+//│   null =>
+//│     set tmp5 = true;
+//│     end
+//│   else
+//│     set tmp5 = false;
+//│     end
+//│ set tmp6 = count⁰;
+//│ return [tmp3, tmp5, tmp6]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [true, false, 2]
 //│ count = 2
@@ -232,18 +236,20 @@ fun argument(): Int =
   23
 [(new Box(1, argument())).value, evaluated]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Int⁰, optionalArg: Int⁰, tmp1: Box²;
+//│ let tmp: Int⁰, optionalArg: Int⁰, tmp1: Box⁰, tmp2: Int⁰;
 //│ define argument⁰ as fun argument¹(): Int⁰ {
-//│   let tmp2: Int⁰;
-//│   set tmp2 = +⁰(evaluated⁰, 1);
-//│   set evaluated⁰ = tmp2;
+//│   let tmp3: Int⁰, tmp4: Int⁰;
+//│   set tmp3 = evaluated⁰;
+//│   set tmp4 = +⁰(tmp3, 1);
+//│   set evaluated⁰ = tmp4;
 //│   return 23
 //│ };
 //│ set evaluated⁰ = 0;
 //│ set tmp = argument¹();
 //│ set optionalArg = tmp;
-//│ set tmp1 = new Box²(1, optionalArg);
-//│ return [tmp1.value¹, evaluated⁰]
+//│ set tmp1 = new Box⁰(1, optionalArg);
+//│ set tmp2 = evaluated⁰;
+//│ return [tmp1.value¹, tmp2]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [23, 1]
 //│ evaluated = 1

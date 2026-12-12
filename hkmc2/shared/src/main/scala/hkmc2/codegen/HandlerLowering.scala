@@ -141,7 +141,7 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
   val debugEnabled = opt.exists(_.debug)
   val stackSafety = opt.flatMap(_.stackSafety)
   
-  private def freshTmp(erasedType: Opt[ErasedValueType], dbgNme: Str = "tmp") = new TempSymbol(N, erasedType, dbgNme)
+  private def freshTmp(erasedType: Opt[ErasedValueType], mut: Bool, dbgNme: Str) = new TempSymbol(N, erasedType, mut = mut, dbgNme)
   private def freshLabel(nme: Str) = new LabelSymbol(N, nme)
   
   private def rtThrowMsg(msg: Str) = Throw.error(msg)
@@ -158,7 +158,7 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
       case _ => N
   
   object StateTransition:
-    private val transitionSymbol = freshTmp(erasedType = N, "transition")
+    private val transitionSymbol = freshTmp(erasedType = N, mut = false, "transition")
     def apply(uid: StateId) =
       Return(PureCall(transitionSymbol.asSimpleRef, List(Value.Lit(Tree.IntLit(uid))(N))))
     def unapply(blk: Block) = blk match
@@ -167,7 +167,7 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
       case _ => N
 
   object Unwind:
-    private val unwindSymbol = freshTmp(erasedType = N, "unwind")
+    private val unwindSymbol = freshTmp(erasedType = N, mut = false, "unwind")
     def apply(uid: StateId, loc: Value) =
       Return(PureCall(unwindSymbol.asSimpleRef, List(Value.Lit(Tree.IntLit(uid))(N), loc)))
     def unapply(blk: Block) = blk match
@@ -572,13 +572,13 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
         .flatMap: (sym, idx) =>
           List(intLit(idx), Value.Lit(Tree.StrLit(sym.nme))(N))
         .map(_.asArg)
-      val debugInfoSym = freshTmp(erasedType = S(ErasedType.Array), s"$debugNme$$debugInfo")
+      val debugInfoSym = freshTmp(erasedType = S(ErasedType.Array), mut = false, s"$debugNme$$debugInfo")
       val rtArgLists = fun.params.map: pl =>
         val args = pl.params.map(_.sym.asSimpleRef.asArg)
         pl.restParam match
         case N => SavedArgList(intLit(pl.params.length), args, N)
         case S(rest) =>
-          val length = freshTmp(erasedType = S(ErasedType.Int), "argCount")
+          val length = freshTmp(erasedType = S(ErasedType.Int), mut = false, "argCount")
           val restLength = rest.sym.asSimpleRef.selSN("length").coerceTo(ErasedType.Int, rest.toLoc)
           SavedArgList(length.asSimpleRef, args :+ Arg(S(syntax.SpreadKind.Eager), rest.sym.asSimpleRef),
             S(length -> Call(State.builtinOpsMap("+").asSimpleRef,
@@ -663,8 +663,8 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
       return b
     val vars = if debugEnabled then ctx.resumeInfo.currentLocals else computeRestoreList(parts)
 
-    val pcVar = freshTmp(erasedType = S(ErasedType.Int), "pc")
-    val curDepth = freshTmp(erasedType = S(ErasedType.Int), "curDepth")
+    val pcVar = freshTmp(erasedType = S(ErasedType.Int), mut = true, "pc")
+    val curDepth = freshTmp(erasedType = S(ErasedType.Int), mut = false, "curDepth")
     val mainLoopLbl = freshLabel("main")
 
     val edges = computeEdges(parts)
@@ -738,7 +738,7 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
           case (acc, f) => f(acc)
         Label(mainLoopLbl, true, matches, End())
         
-    val getSavedTmp = freshTmp(erasedType = S(ErasedType.Int), "saveOffset")
+    val getSavedTmp = freshTmp(erasedType = S(ErasedType.Int), mut = true, "saveOffset")
     // Runtime fields and the saved-local array carry unknown references. Restore
     // their representations before assigning the control state and each local.
     val resumeArrIndexed = DynSelect(paths.runtimePath.selSN("resumeArr"), getSavedTmp.asSimpleRef, DynSelectKind.ArrayIdx)(N)
@@ -772,9 +772,35 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
     val argCountVars = ctx.resumeInfo.argLists.flatMap(_.lengthDefn.map(_._1))
     val extraVars = (if needsStackSafety then Set(pcVar, curDepth) else Set.single(pcVar)) ++ argCountVars
 
-    Scoped(
-      scopedVars ++ extraVars,
-      mainBody)
+    val machine = Scoped(scopedVars ++ extraVars, mainBody)
+    rebindLoopTemps(b, machine)
+
+  /** Gives iteration-local temporaries mutable storage when a state machine hoists their bindings.
+    * An immutable temporary inside a source loop has a fresh binding on each entry. The machine
+    * declares one slot for the whole function, so subsequent iterations can overwrite that slot.
+    */
+  private def rebindLoopTemps(original: Block, machine: Block): Block =
+    val slots = mutable.Map.empty[TempSymbol, TempSymbol]
+    new BlockTraverserShallow:
+      private var insideLoop = false
+      override def applyBlock(b: Block): Unit = b match
+        case Label(_, true, body, rest) if !insideLoop =>
+          insideLoop = true
+          applyBlock(body)
+          insideLoop = false
+          applyBlock(rest)
+        case Scoped(syms, body) if insideLoop =>
+          syms.foreach:
+            case s: TempSymbol if !s.mut => slots(s) = TempSymbol(s.trm, s.erasedType, mut = true, s.nme)
+            case _ => ()
+          applyBlock(body)
+        case _ => super.applyBlock(b)
+      applyBlock(original)
+    if slots.isEmpty then machine
+    else
+      val subst = new SymbolSubst:
+        override def mapTempSym(s: TempSymbol): TempSymbol = slots.getOrElse(s, s)
+      new BlockTransformer(subst).applyBlock(machine)
   
   private def translateCtorLike(b: Block, thisPath: Path, isModCtor: Bool)(using h: HandlerCtx): Block =
     translateBlock(b, if isModCtor then HandlerCtx.ModCtor(h.currentBlockIsTrulyNested) else HandlerCtx.Ctor, Set.empty)
@@ -820,13 +846,16 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
     val topLevelPostTransform = new BlockTransformerShallow(SymbolSubst.Id):
       override def applyBlock(b: Block) = b match
         case Assign(lhs, r @ EffectfulResult(), rest) =>
-          // Optimization to reuse lhs instead of fresh local
-          effectCheck(lhs, r, applyBlock(rest))
+          // An effect can replace the provisional call result. Initialize an immutable destination
+          // only after the handler has supplied the final value.
+          lhs match
+          case sym: LocalVarSymbol if !sym.mut => super.applyBlock(b)
+          case _ => effectCheck(lhs, r, applyBlock(rest))
         case _ => super.applyBlock(b)
       override def applyResult(r: Result)(k: Result => Block) = r match
         case r @ EffectfulResult() =>
           // Fallback case, this may lead to unnecessary assignments if it is assign-like
-          val l = freshTmp(erasedType = r.erasedType)
+          val l = freshTmp(erasedType = r.erasedType, mut = true, "tmp")
           Scoped(Set(l), effectCheck(l, r, k(l.asSimpleRef)))
         case _ => super.applyResult(r)(k)
     topLevelPostTransform.applyBlock(b)

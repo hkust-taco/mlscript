@@ -25,19 +25,23 @@ let x = 1
 x + 1
 //│ —————————————| Lowered IR Tree |————————————————————————————————————————————————————————————————————
 //│ Program:
-//│   main = Assign:
-//│     lhs = x⁰
-//│     rhs = Lit of IntLit of 1
-//│     rest = Return of Call:
-//│       fun = SimpleRef of builtin:+⁰
-//│       argss = Ls of
-//│         Ls of
-//│           Arg:
-//│             value = SimpleRef of x⁰
-//│           Arg:
-//│             value = Lit of IntLit of 1
+//│   main = Scoped(syms = {tmp:tmp⁰}):
+//│     body = Assign:
+//│       lhs = x⁰
+//│       rhs = Lit of IntLit of 1
+//│       rest = Assign: \
+//│       lhs = tmp:tmp⁰
+//│       rhs = SimpleRef of x⁰
+//│       rest = Return of Call:
+//│         fun = SimpleRef of builtin:+⁰
+//│         argss = Ls of
+//│           Ls of
+//│             Arg:
+//│               value = SimpleRef of tmp:tmp⁰
+//│             Arg:
+//│               value = Lit of IntLit of 1
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ set x⁰ = 1; return +⁰(x⁰, 1)
+//│ let tmp; set x⁰ = 1; set tmp = x⁰; return +⁰(tmp, 1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 2
 //│ x = 1
@@ -51,7 +55,7 @@ x
 let x = 1
 x + 1
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ set x¹ = 1; return +⁰(x¹, 1)
+//│ let tmp; set x¹ = 1; set tmp = x¹; return +⁰(tmp, 1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 2
 //│ x = 1
@@ -126,18 +130,20 @@ let x = 1
 let x = if x == 0 then 1 else 0
 let x = x + 1
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let x, x1, scrut, tmp;
+//│ let x, x1, scrut, tmp, tmp1, tmp2;
 //│ set x = 1;
-//│ set scrut = Predef⁰.equals⁰(x, 0);
+//│ set tmp = x;
+//│ set scrut = Predef⁰.equals⁰(tmp, 0);
 //│ match scrut
 //│   true =>
-//│     set tmp = 1;
+//│     set tmp1 = 1;
 //│     end
 //│   else
-//│     set tmp = 0;
+//│     set tmp1 = 0;
 //│     end
-//│ set x1 = tmp;
-//│ set x⁴ = +⁰(x1, 1);
+//│ set x1 = tmp1;
+//│ set tmp2 = x1;
+//│ set x⁴ = +⁰(tmp2, 1);
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ x = 1
@@ -247,7 +253,7 @@ object A with
 let x = [1, 2, 3]
 x.0
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ set x¹⁵ = [1, 2, 3]; return x¹⁵.0
+//│ let tmp; set x¹⁵ = [1, 2, 3]; set tmp = x¹⁵; return tmp.0
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
 //│ x = [1, 2, 3]
@@ -255,7 +261,7 @@ x.0
 let y = { x: 2 }
 y!x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let x; set x = 2; set y³ = { "x": x }; return y³!"x"
+//│ let x, tmp; set x = 2; set y³ = { "x": x }; set tmp = y³; return tmp!"x"
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 2
 //│ y = {x: 2}

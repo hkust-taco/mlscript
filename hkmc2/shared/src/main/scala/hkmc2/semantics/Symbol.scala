@@ -249,7 +249,9 @@ sealed abstract class LocalVarSymbol(name: Str)(using State) extends FlowSymbol(
   def mut: Bool
   def subst(using s: SymbolSubst): LocalVarSymbol
 
-/** A temporary variable introduced by elaboration or lowering.
+/** A compiler-generated local. When `mut` is false, each execution of the binding's scope
+  * initializes it at most once. Mutually exclusive branches can initialize the same result
+  * temporary. A binding that carries changing state across loop iterations requires `mut`.
   *
   * An initially unknown `erasedType` may be refined once, in two places:
   * - A temp holding a branching term's result is named before those branches are lowered, so
@@ -258,14 +260,13 @@ sealed abstract class LocalVarSymbol(name: Str)(using State) extends FlowSymbol(
   * - For a temp bound by `LetDecl` or `SimpleSplit.Head.Let`, erasure infers the representation
   *   from the values flowing into the binding (see `SourceDeclarations`).
   */
-class TempSymbol(val trm: Opt[Term], initErasedType: Opt[ErasedValueType], dbgNme: Str = "tmp")(using State)
+class TempSymbol(val trm: Opt[Term], initErasedType: Opt[ErasedValueType], val mut: Bool, dbgNme: Str = "tmp")(using State)
     extends LocalVarSymbol(dbgNme):
   // val nameHints: MutSet[Str] = MutSet.empty // * May be useful later?
   private var _erasedType: Opt[ErasedValueType] = initErasedType
   
   override def toLoc: Option[Loc] = trm.flatMap(_.toLoc)
   override def prefix: Str = "tmp:"
-  def mut: Bool = true // TODO: support immutable temporary variables (currently the UPS assigns some)
   override def subst(using s: SymbolSubst): TempSymbol = s.mapTempSym(this)
   
   def erasedType: Opt[ErasedValueType] = _erasedType
@@ -825,7 +826,7 @@ sealed trait InnerSymbol(using State) extends ThisSymbol, ShapePublisher:
   def irClassContainer: InnerSymbol =
     asClsOrMod.flatMap(_.irClassHeader.flatMap(_.companionClass)).getOrElse(this)
   // TODO(Derppening): Can we meaningfully infer the erased type of `this` from the definition?
-  val thisProxy: TempSymbol = TempSymbol(N, initErasedType = N, s"this$$$nme")
+  val thisProxy: TempSymbol = TempSymbol(N, initErasedType = N, mut = false, s"this$$$nme")
   def subst(using SymbolSubst): InnerSymbol
   /** Provided by [[DefinitionSymbol.bms]], which the self type does not expose to clients. */
   def bms: Opt[BlockMemberSymbol]

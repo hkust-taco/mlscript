@@ -25,6 +25,31 @@ class OwnerChild extends o2.Unit with
 new OwnerChild().size
 //│ = 12
 
+// Both the method and its escaping helper use the open object's class selected at the extends clause.
+// As in newres/Overrides.mls, the resolver caches only one parent shape for this class.
+:fixme
+fun changeOwner() = {
+  let owner = Owner(1)
+  class Child extends owner.Unit {
+    fun direct() = super.size
+    fun reader() = {
+      @annotations.noInline fun read() = super.size
+      read
+    }
+  }
+  let child = new Child()
+  let read = child.reader()
+  set owner = Owner(2)
+  [child.direct(), read(), owner.Unit.size]
+}
+//│ ╔══[INTERNAL ERROR] Compiler reached an unexpected state at 'NewResolver.scala:4763'
+//│ ╟── The compilation result may be incorrect.
+//│ ╙── This is a compiler bug; please report it to the maintainers.
+
+:expect [1, 1, 2]
+changeOwner()
+//│ = [1, 1, 2]
+
 class Box(val v: Int)
 
 :expect [[1, 1, 2, false], [10, 10, 11, false]]
@@ -126,9 +151,9 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│     Observer1 = this
 //│   }
 //│   constructor() {
-//│     let tmp18;
-//│     tmp18 = this.bound();
-//│     this.seenByParent = tmp18;
+//│     let tmp38;
+//│     tmp38 = this.bound();
+//│     this.seenByParent = tmp38;
 //│   }
 //│   bound() {
 //│     return false
@@ -151,9 +176,9 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│         value: Observed
 //│       });
 //│     }
-//│     let tmp18;
-//│     tmp18 = this.bound();
-//│     this.seenByChild = tmp18;
+//│     let tmp38;
+//│     tmp38 = this.bound();
+//│     this.seenByChild = tmp38;
 //│   }
 //│   bound() {
 //│     return this === Observed1

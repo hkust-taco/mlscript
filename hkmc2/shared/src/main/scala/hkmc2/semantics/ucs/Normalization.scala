@@ -44,13 +44,11 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
       case (lhs: FlatPattern.ClassLike, rhs: FlatPattern.ClassLike) =>
         // Constructor terms may carry the same preliminary overload-set symbol
         // while resolution selected different class-like definitions.
-        // Merging also reuses positional field reads. A bare constructor test
-        // has no bindings for a later destructuring pattern on the same value.
-        (lhs.symbol is rhs.symbol) && lhs.arguments.getOrElse(Nil).length >= rhs.arguments.getOrElse(Nil).length
+        // Each requested binding must already hold this occurrence's value. Mutable fields
+        // receive distinct symbols, even when both branches test the same constructor.
+        (lhs.symbol is rhs.symbol) && lhs.arguments.getOrElse(Nil).view.map(_._1)
+          .startsWith(rhs.arguments.getOrElse(Nil).view.map(_._1))
       case (FlatPattern.Lit(l1), FlatPattern.Lit(l2)) => Literal.sameValue(l1, l2).contains(true)
-      case (FlatPattern.Tuple(n1, b1), FlatPattern.Tuple(n2, b2)) => n1 === n2 && b1 === b2
-      case (FlatPattern.Record(ls1), FlatPattern.Record(ls2)) =>
-        ls1 === ls2
       case (_: FlatPattern.ClassLike, _) | (_: FlatPattern.Lit, _) |
         (_: FlatPattern.Tuple, _) | (_: FlatPattern.Record, _) => false
     /** Checks if `lhs` can be subsumed under `rhs`. */
@@ -84,10 +82,10 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
       case Split.LetSplit(_, tail) => tail.referencesScrutinee(scrutinee)
       case Split.UseSplit(_) => false
 
-    /** Check if a split is trivial (not worth creating a join point for). */
+    /** Whether duplicating this fallback copies only a jump or a single value. */
     private def isTrivial: Bool = split match
-      case Split.End => true
-      case Split.UseSplit(_) => true
+      case Split.End | Split.UseSplit(_) => true
+      case Split.Else(term) => term.size <= 1
       case _ => false
 
     /** Specialize this split under the given assumption, falling back to the
@@ -104,11 +102,45 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
     case Split.LetSplit(s, tail) => Split.LetSplit(s, inlineUseSplit(tail, sym, body))
     case Split.UseSplit(s) => if s eq sym then body.duplicate else split
 
+  /** Normalize a branch whose success and failure leave the same fallback available.
+    * Failures within compound patterns can already point at that fallback. Route them
+    * through the same join as failures that fall off the end of the consequent.
+    */
+  private def withSharedAlternative(head: Branch, alternative: Split)(using VarSet): Split =
+    val normalizedAlternative = normalize(alternative)
+    val symbol = new SplitSymbol(normalizedAlternative, "σ")
+    val use = Split.UseSplit(symbol)
+    // Only a complete alternative commits to its outcome. An End inside the consequent
+    // belongs to its nearest enclosing branch and must retain that fallthrough.
+    val consequent = if alternative.isFull && !alternative.isTrivial then
+      // Compound patterns may share tails by object identity. Preserve that sharing while
+      // replacing this particular fallback; identical-looking tests can denote different reads.
+      object redirect extends codegen.CachedAnalysis[Split, Split]:
+        def analyzeUncached(split: Split): Split = split match
+          case _ if split is alternative => use
+          case Split.Cons(branch, tail) =>
+            Split.Cons(branch.copy(continuation = branch.continuation.analyze), tail.analyze)
+          case split @ Split.Let(_, _, tail) => split.copy(tail = tail.analyze)
+          case Split.LetSplit(sym, tail) => Split.LetSplit(sym, tail.analyze)
+          case Split.Else(_) | Split.End | Split.UseSplit(_) => split
+      redirect.analyze(head.continuation)
+    else head.continuation
+    val whenTrue = normalize(consequent ++ use)
+    if !whenTrue.uses(symbol) then head.copy(continuation = whenTrue) ~: normalizedAlternative
+    else if config.patMatConsequentSharingThreshold.exists(normalizedAlternative.size.toLong * 2 > _) then
+      Split.LetSplit(symbol, head.copy(continuation = whenTrue) ~: use)
+    else
+      head.copy(continuation = inlineUseSplit(whenTrue, symbol, normalizedAlternative)) ~: normalizedAlternative
+
   /** Workhorse of `normalize`. Returns the normalized split. Whether a
     * candidate join point survives normalization is decided by inspecting
     * `freeSplitSyms` of the recursive result. */
   private def normalizeImpl(split: Split)(using vs: VarSet): Split = split match
-    case Split.Cons(Branch(scrutinee, pattern, consequent), alternative) =>
+    // Both the length of an array and the presence of a structural field can change.
+    // Neither outcome of such a test supplies a fact about a later pattern.
+    case Split.Cons(head @ Branch(pattern = _: (FlatPattern.Tuple | FlatPattern.Record)), alternative) =>
+      withSharedAlternative(head, alternative)
+    case Split.Cons(head @ Branch(scrutinee, pattern, consequent), alternative) =>
       log(dbg"MATCH: ${scrutinee.showDbg} is ${pattern.showDbg}")
       val specializedConsequent = consequent.specialized(+, scrutinee, pattern)
       if specializedConsequent.isFull then
@@ -120,28 +152,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
         Branch(scrutinee, pattern, normalize(specializedConsequent)) ~: normalize(negativeAlternative)
       else (specialize(alternative, +, scrutinee, pattern), specialize(alternative, -, scrutinee, pattern)) match
         case (N, N) =>
-          // Both ± specializations leave the alternative unchanged, so the
-          // positive fallback and the negative branch normalize to the same
-          // split. Bind that split as a join point and let `freeSplitSyms`
-          // decide whether the `UseSplit` survives.
-          log("SHARE?: alternative unchanged by ± specialization")
-          val normalizedAlternative = normalize(alternative)
-          val splitSymbol = new SplitSymbol(normalizedAlternative, "σ")
-          val useSplit = Split.UseSplit(splitSymbol)
-          val whenTrue = normalize(specializedConsequent ++ useSplit)
-          if whenTrue.freeSplitSyms.contains(splitSymbol) then
-            val shouldShare = config.patMatConsequentSharingThreshold match
-              case S(threshold) => normalizedAlternative.size * 2 > threshold
-              case N => false
-            if shouldShare then
-              log(dbg"SHARE: let-split ${splitSymbol.nme}, body size ${normalizedAlternative.size}")
-              Split.LetSplit(splitSymbol, Branch(scrutinee, pattern, whenTrue) ~: useSplit)
-            else
-              log(dbg"INLINE: body size ${normalizedAlternative.size} below threshold")
-              Branch(scrutinee, pattern, inlineUseSplit(whenTrue, splitSymbol, normalizedAlternative)) ~: normalizedAlternative
-          else
-            log(dbg"ABSORB: positive consequent absorbed $$${splitSymbol.nme}, no sharing")
-            Branch(scrutinee, pattern, whenTrue) ~: normalizedAlternative
+          withSharedAlternative(head.copy(continuation = specializedConsequent), alternative)
         case (S(positiveAlternative), S(negativeAlternative)) =>
           log("DUP: pos≠, neg≠")
           Branch(scrutinee, pattern, normalize(specializedConsequent ++ positiveAlternative)) ~: normalize(negativeAlternative)
@@ -174,11 +185,10 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
     * `UseSplit` reference is preserved to maintain join-point sharing.
     *
     * In mode `+` (positive), keeps branches consistent with the assumption:
-    *   - Case 1.1.1: Same test with the required bindings → merge continuation and tail via alias bindings.
+    *   - Case 1.1.1: Same test with the required bindings → merge continuation and tail.
     *   - Case 1.1.2: Branch pattern is more specific (`thatPattern <:< pattern`) → keep as-is,
     *     mark the specializing pattern as refined, and recurse into the tail so remaining
     *     branches on the same scrutinee are simplified with the known assumption.
-    *   - Case 1.1.4: Both patterns are records → reuse field reads with the same bindings.
     *   - Case 1.1.5: Specializing pattern is more specific (`pattern <:< thatPattern`) → keep as-is
     *     (the branch always matches when the assumption holds).
     *   - Case 1.1.6: Patterns are unrelated — if provably disjoint (e.g., different literals,
@@ -213,21 +223,12 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
             log(dbg"Case 1.1: $scrutinee === $thatScrutinee")
             if pattern.canReuseFor(thatPattern) then
               log(dbg"Case 1.1.1: $pattern =:= $thatPattern")
-              S(aliasBindings(pattern, thatPattern)(rec(continuation).getOrElse(continuation) ++ rec(tail).getOrElse(tail)))
+              S(rec(continuation).getOrElse(continuation) ++ rec(tail).getOrElse(tail))
             else if thatPattern <:< pattern then
               log(dbg"Case 1.1.2: $pattern <:< $thatPattern")
               pattern.markAsRefined
               rec(tail).map(newTail => split.copy(tail = newTail))
-            else (thatPattern, pattern) match
-            case (record: FlatPattern.Record, known: FlatPattern.Record) =>
-              // A successful record test also binds its field values. Reuse a read only
-              // when the earlier test initialized the same symbol for that field.
-              val pending = record.entries.filterNot(known.entries.contains)
-              if pending.isEmpty then
-                S(rec(continuation).getOrElse(continuation) ++ rec(tail).getOrElse(tail))
-              else if pending.length == record.entries.length then N
-              else S(Branch(thatScrutinee, FlatPattern.Record(pending), continuation) ~: tail)
-            case _ =>
+            else
               if pattern <:< thatPattern then
                 // TODO: the warning will be useful when we have inheritance information
                 // raiseDesugaringWarning(
@@ -281,14 +282,6 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
     end rec
     rec(split)(using mode, summon)
   
-  private def aliasBindings(p: FlatPattern, q: FlatPattern): Split => Split = (p, q) match
-    case (FlatPattern.ClassLike(_, _, S(ss1), _), FlatPattern.ClassLike(_, _, S(ss2), _)) =>
-      // canReuseFor ensures ss1 provides every position of ss2; the branch needs only that prefix.
-      ss1.iterator.zip(ss2.iterator).foldLeft(identity[Split]):
-        case (acc, (l, r)) if l._1 === r._1 => acc
-        case (acc, (l, r)) => innermost => Split.Let(r._1, l._1.safeRef, acc(innermost))
-    case (_, _) => identity
-  
   import codegen.*, lowering.{term_nonTail, subTerm_nonTail, unreachableFn}
   
   /** The terms that the lowering of one normalized split has reached, which tells the occurrences of a term
@@ -329,6 +322,13 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
           // Such values have the declared representation by construction.
           case sym: TempSymbol => bind(r.coerceToKnown(sym.erasedType.getOrElse(ErasedType.Unknown), trm.toLoc))
           case _ => lowering.castTo(r, sym.erasedType, trm.toLoc)(bind)
+    case Split.Cons(head @ Branch(pattern = record: FlatPattern.Record), rest)
+      if record.entries.nonEmpty && !rest.isTrivial =>
+      // The object test and each field-presence test can fail independently. Compile their
+      // fallback once, or a sequence of record alternatives duplicates the remaining matches
+      // at each failure edge even when the normalized split has linear size.
+      val fallback = new SplitSymbol(rest, "σ")
+      lowerSplit(Split.LetSplit(fallback, head ~: Split.UseSplit(fallback)), cont)
     case Split.Cons(Branch(scrut, pat, tail), restSplit) =>
       subTerm_nonTail(scrut): sr =>
         tl.log(dbg"Binding scrut $scrut to $sr (${summon[LoweringCtx].localVals})")
@@ -405,12 +405,24 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
         // unconditionally; passing them through preserves tail-call position.
         val bodyBlock = lowerSplit(sym.body, cont)
         Label(joinLabel, false, lowerSplit(tail, cont), bodyBlock)
+      else if form is IfLikeForm.While then
+        // The continuation of a loop starts the next iteration, so no result has to reach the code after the
+        // split. A path that matches nothing falls through instead (see `Split.End`), and falling out of the
+        // lowered split is what leaves the loop. In the tail, such a path would fall into the join's body and
+        // run an alternative that the path did not select, so it jumps past the body. Running `cont` after
+        // the join, as the next case does, would start another iteration on these paths and never leave the loop.
+        val bodyBlock = lowerSplit(sym.body, cont)
+        val tailBlock = lowerSplit(tail, cont)
+        if tailBlock.isAbortive then Label(joinLabel, false, tailBlock, bodyBlock)
+        else
+          val exitLabel = new LabelSymbol(N, sym.nme + "$x")
+          Label(exitLabel, false, Label(joinLabel, false, Begin(tailBlock, Break(exitLabel)), bodyBlock), End())
       else
         // Other continuations (including ImplctRet, which generates `expr;` without `return`) can fall through
         // the Label body into the rest. Wrap with an exit label and temp variable so every path stores its
         // result, breaks to exitLabel, then the original cont runs once.
         val exitLabel = new LabelSymbol(N, sym.nme + "$x")
-        val tmp = new TempSymbol(N, initErasedType = N)
+        val tmp = new TempSymbol(N, initErasedType = N, mut = false)
         LoweringCtx.loweringCtx.collectScopedSym(tmp)
         // The representations of the results stored into `tmp`, recorded as each path is lowered. As with the
         // `if`-result temp below, `tmp` is named before those paths are lowered, so the join can only be
@@ -545,7 +557,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
       // 3. The term is a `while` and the result is used.
       lazy val l =
         usesResTmp = true
-        val res = new TempSymbol(t, initErasedType = N)
+        val res = new TempSymbol(t, initErasedType = N, mut = false)
         outerCtx.collectScopedSym(res)
         res
       // The symbol for the loop label if the term is a `while`.
@@ -610,8 +622,8 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
           // NOTE: `shouldRewriteWhile` is not the same as `config.rewriteWhileLoops`
           // as shouldRewriteWhile is always true when effect handler lowering is on
           if config.shouldRewriteWhile then
-            val loopResult = TempSymbol(N, initErasedType = N)
-            val isReturned = TempSymbol(N, initErasedType = S(ErasedType.Bool))
+            val loopResult = TempSymbol(N, initErasedType = N, mut = false)
+            val isReturned = TempSymbol(N, initErasedType = S(ErasedType.Bool), mut = false)
             outerCtx.collectScopedSym(loopResult)
             outerCtx.collectScopedSym(isReturned)
             val loopEnd: Path =

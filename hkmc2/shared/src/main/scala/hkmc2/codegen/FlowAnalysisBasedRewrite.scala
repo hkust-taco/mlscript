@@ -16,7 +16,7 @@ class FlowAnalysisBasedRewrite(
   val deadParamElimSolver: DeadParamElimResult,
   val etaExpansionSolver: EtaExpansionResult,
   val deadConstructorElimSolver: DeadConstructorElimResult,
-)(using Raise) extends PolyInstantiationRewrite(constraintSolver):
+)(using Raise, Elaborator.Ctx) extends PolyInstantiationRewrite(constraintSolver):
 
   private case class EtaParamList(params: LoweredParamList):
     def args: Ls[Arg] = params.params.map(p => Arg(N, p.sym.asSimpleRef)) :::
@@ -167,7 +167,7 @@ class FlowAnalysisBasedRewrite(
                 mayRaiseEffects = true,
                 annotations = c.metadata.annotations.filterNot(_.isInstanceOf[Annot.Pure])), c.toLoc))
           case _ =>
-            val tmp = TempSymbol(N, initErasedType = N, "eta$res")
+            val tmp = TempSymbol(N, initErasedType = N, mut = false, "eta$res")
             Scoped(
               Set.single(tmp),
               Assign(tmp, res2, Return(etaCall(tmp.asPath).withLocOf(res2))))
@@ -188,7 +188,7 @@ class FlowAnalysisBasedRewrite(
             case arg :: tl =>
               applyArg(arg): arg2 =>
                 if idx < lastImpureEliminableIdx then
-                  val tmp = TempSymbol(N, initErasedType = arg2.value.erasedType, "arg")
+                  val tmp = TempSymbol(N, initErasedType = arg2.value.erasedType, mut = false, "arg")
                   Scoped(
                     Set.single(tmp),
                     Assign(tmp, arg2.value, rec(tl, idx + 1, true, arg2.copy(value = tmp.asPath) :: accRev)))

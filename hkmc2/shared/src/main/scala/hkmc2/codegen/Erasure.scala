@@ -16,8 +16,10 @@ import hkmc2.Message.MessageContext
   *
   * Inferred representations bind their slots as declared ones do: lowering rejects unrelated
   * values and slots whose observed values have no common representation.
+  *
+  * @param sharedLocals local bindings that code outside this compilation unit can assign
   */
-final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
+final class Erasure(root: Statement, report: Raise, sharedLocals: Set[LocalVarSymbol])(using Config, Ctx, State):
   private given Erasure = this
   private given reporter: Diagnostic.Reporter = new Diagnostic.Reporter(report)
 
@@ -33,6 +35,42 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     * be lowered with those recovery representations.
     */
   def hasErrors: Bool = reporter.hasErrors
+
+  // Match the resolved l-values used by assignment lowering, including writes inside closures.
+  private lazy val unstableLocals = sharedLocals ++ declarations.statements.iterator.collect:
+    case Assgn(lhs, _) =>
+      val target = lhs.withoutCaptures.expanded match
+        case Resolved(inner, _) => inner
+        case target => target
+      target.localReference
+  .flatten
+
+  /** Whether successive reads of the local return its initialized value throughout this unit. */
+  def isStableLocal(sym: LocalVarSymbol): Bool = sym match
+    // Pattern compilation creates assignments to its state variables after source erasure.
+    case tmp: TempSymbol => !tmp.mut
+    case sym: VarSymbol => !sym.mut || !unstableLocals(sym)
+
+  /** Whether a reference to `sym`, or its selection from a stable prefix, always yields the same value.
+    * Classes, modules, objects, patterns, functions with parameter lists, and immutable values do.
+    *
+    * An assignment can still reach an immutable value: `@unsafe set` skips the check, and so does a write
+    * through a receiver that also has a mutable candidate for the field. Such an
+    * assignment initializes the value, and reading the value before its last assignment is undefined behavior,
+    * like reading a variable before its initialization.
+    *
+    * `let` bindings and `mut val`s can be reassigned, a getter runs on each access, foreign code can modify the
+    * fields of foreign (`declare`d) definitions, and a read-only record field can alias a mutable one.
+    */
+  def isStableMember(sym: DefinitionSymbol[?]): Bool = sym match
+    case _: (ClassLikeSymbol | PatternSymbol) => true
+    case sym: TermSymbol => sym.k match
+      case syntax.ImmutVal => sym.defn.forall(!Inheritance.isExternal(_))
+      case syntax.Ins | syntax.ParamBind => true
+      // Functions that lowering generates have no source definition, and they all take parameters.
+      case syntax.Fun => sym.defn.forall(_.physicalParams.nonEmpty)
+      case _ => false
+    case _: TypeAliasSymbol => false
 
   /** Checks that lowering uses the same source root whose signatures this instance initialized. */
   def requireCompleted(statement: Statement): Unit =

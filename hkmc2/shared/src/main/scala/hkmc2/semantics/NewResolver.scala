@@ -4621,14 +4621,17 @@ class NewResolver:
       case _ =>
         rctx.markError(sup)
         resolError(sup, msg"No inherited member '${sup.id.name}' is available through 'super'" -> sup.toLoc :: Nil)
+    // The outermost Capture wraps the reference at its use. MemberLookup.withMarks expects
+    // crossings from the receiver's definition to that use, entering the enclosing method first.
+    @tailrec def captures(term: Term, path: Ls[Marks]): Ls[Marks] = term match
+      case Capture(base, thru) => captures(base, EntryMark(ResolutionBoundary(thru), N, NoMarks) :: path)
+      case _ => path
+    val receiverPath = captures(sup.receiver, Nil)
     def completed(defn: ClassLikeDef)(using ResolutionContext): Unit =
       listenInheritedMember(defn, sup.id.name): info =>
-        def captures(term: Term): Ls[Marks] = term match
-          case Capture(base, thru) => EntryMark(ResolutionBoundary(thru), N, NoMarks) :: captures(base)
-          case _ => Nil
         // Like in JavaScript, private members are not available through `super`, even where they are accessible:
         // `super` looks up the members inherited by the parent class (see also Lowering.superReference).
-        receive(info.withMarks(captures(sup.receiver)).visibleFrom(_ => false, reportInaccessible = false),
+        receive(info.withMarks(receiverPath).visibleFrom(_ => false, reportInaccessible = false),
           TypeSubstitution.empty)
     sup.owner.asDefnSym.whenDefined(completed)
 
@@ -5701,7 +5704,7 @@ class NewResolver:
           val record = defining.state.namedTupleRecords.getOrElseUpdate(tuple, {
             val record: Rcd = Rcd(false, fields.map((key, value) =>
               // Like the record they are packed into at run time, named tuple fields are immutable.
-              val field = RcdField.source(key, value, mut = false, mutableRecord = false)(using rctx.owner)
+              val field = RcdField.source(key, value, mut = false, mutableRecord = false, declaresVariable = false)(using rctx.owner)
               lexicalBinders(tuple).foreach(binders => rctx.state.lexicalTypeBinders(field.tsym) = binders)
               rctx.state.discoveredFields.add(field.tsym)
               field))
