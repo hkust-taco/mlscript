@@ -86,16 +86,18 @@ class FindPRTests(unittest.TestCase):
 
 class CommentTests(unittest.TestCase):
     commit = {"id": "0123456789abcdef", "url": "https://example.com/c"}
-    base_commit = {"id": "fedcba9876543210", "url": "https://example.com/b"}
+    base_commit = {"id": "fedcba9876543210" * 2 + "fedcba98", "url": "https://example.com/b"}
 
-    def comment(self, results, base):
-        return pr_page.comment(results, base, self.base_commit, self.commit, "https://example.com/page", "https://example.com/run")
+    def comment(self, results, base, ranges=None, confirmation=None):
+        return pr_page.comment(results, base, self.base_commit, ranges or {}, confirmation, self.commit,
+                               "https://example.com/page", "https://example.com/run")
 
     def test_lists_the_largest_changes_over_the_threshold(self):
         results = {"time": [bench(f"t{i}", 100 + 10 * i) for i in range(8)], "memory": [bench("m", 100, "MB")]}
         base = {**{f"t{i}": 100 for i in range(8)}, "m": 100}
         text = self.comment(results, base)
-        self.assertIn("7 metrics changed by more than 5%; the 5 largest:", text)
+        self.assertIn("7 metrics changed by more than 5% and beyond its range over the last 20 `hkmc2` commits; "
+                      "the 5 largest:", text)
         self.assertIn("| t7 | 100.0 ms | 170.0 ms | +70.0% ⚠️ |", text)
         self.assertNotIn("| t2 |", text)
         self.assertIn("memory +0.0%", text)
@@ -103,12 +105,56 @@ class CommentTests(unittest.TestCase):
 
     def test_says_when_nothing_changed(self):
         text = self.comment({"time": [bench("t", 101)], "memory": []}, {"t": 100})
-        self.assertIn("No metric changed by more than 5%.", text)
+        self.assertIn("No metric changed by more than 5%", text)
         self.assertNotIn("memory", text)
 
+    def test_ignores_changes_within_the_recent_range_and_rss(self):
+        results = {"time": [bench("t", 110)], "memory": [bench("nofib / run / peak RSS", 313, "MB")]}
+        text = self.comment(results, {"t": 100, "nofib / run / peak RSS": 218}, {"t": (95, 112)})
+        self.assertIn("No metric changed", text)
+        # RSS is left out of the geometric mean of memory, which then has no metric.
+        self.assertNotIn("memory", text)
+
+    def test_reports_the_alternating_measurements(self):
+        results = {"time": [bench("t", 120), bench("u", 130)], "memory": []}
+        confirmation = {"base": self.base_commit["id"], "rounds": 3, "metrics": [
+            {"name": "t", "unit": "ms", "base": [100, 101, 99], "head": [100, 102, 98]},
+            {"name": "u", "unit": "ms", "base": [100, 101, 99], "head": [130, 129, 131]}]}
+        text = self.comment(results, {"t": 100, "u": 100}, confirmation=confirmation)
+        self.assertIn("Each was measured again 3 times, alternating with `hkmc2` in the same job; "
+                      "1 of 2 reproduced the change.", text)
+        self.assertIn("| t | 100.0 ms | 120.0 ms | +20.0% | +0.0% (not reproduced) |", text)
+        self.assertIn("| u | 100.0 ms | 130.0 ms | +30.0% ⚠️ | +30.0% (reproduced) |", text)
+
+    def test_ignores_measurements_against_another_baseline(self):
+        confirmation = {"base": "0" * 40, "rounds": 3,
+                        "metrics": [{"name": "t", "unit": "ms", "base": [100], "head": [100]}]}
+        text = self.comment({"time": [bench("t", 120)], "memory": []}, {"t": 100}, confirmation=confirmation)
+        self.assertIn("| t | 100.0 ms | 120.0 ms | +20.0% ⚠️ |", text)
+        self.assertNotIn("measured again", text)
+
     def test_without_baseline(self):
-        text = pr_page.comment({"time": [bench("t", 1)], "memory": []}, {}, None, self.commit, "p", "r")
+        text = pr_page.comment({"time": [bench("t", 1)], "memory": []}, {}, None, {}, None, self.commit, "p", "r")
         self.assertIn("No `hkmc2` results are available to compare with yet.", text)
+
+
+class ConfirmationTests(unittest.TestCase):
+    valid = {"base": "a" * 40, "rounds": 5, "other": 1,
+             "metrics": [{"name": "nofib / run / JS", "unit": "ms", "base": [1.5], "head": [2], "x": 0}]}
+
+    def test_keeps_the_known_fields(self):
+        self.assertEqual(pr_page.validate_confirmation(self.valid),
+                         {"base": "a" * 40, "rounds": 5,
+                          "metrics": [{"name": "nofib / run / JS", "unit": "ms", "base": [1.5], "head": [2]}]})
+
+    def test_rejects_malformed_input(self):
+        metric = self.valid["metrics"][0]
+        for bad in ({**self.valid, "base": "<b>"}, {**self.valid, "rounds": True},
+                    {**self.valid, "metrics": [{**metric, "name": "a | b"}]},
+                    {**self.valid, "metrics": [{**metric, "head": []}]},
+                    {**self.valid, "metrics": [{**metric, "base": [float("nan")]}]}):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                pr_page.validate_confirmation(bad)
 
 
 class DataTests(unittest.TestCase):

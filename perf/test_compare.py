@@ -16,3 +16,26 @@ class BaselineTests(unittest.TestCase):
         data = ("window.BENCHMARK_DATA = " + json.dumps({"entries": entries}) + ";").encode()
         with patch("urllib.request.urlopen", return_value=io.BytesIO(data)):
             self.assertEqual(compare.baseline(compare.fetch_data()), ({"latency": 8, "rss": 20}, {"id": "a"}))
+
+
+class NoiseTests(unittest.TestCase):
+    def test_ranges_cover_the_window_up_to_the_baseline(self):
+        def entry(commit, value):
+            return {"commit": {"id": commit}, "benches": [{"name": "t", "value": value}]}
+
+        series = [entry(str(i), i) for i in range(30)]
+        data = {"entries": {"Time": series, "Memory": []}}
+        self.assertEqual(compare.noise_ranges(data, {"id": "25"}), {"t": (6, 25)})
+        self.assertEqual(compare.noise_ranges(data, {"id": "missing"}), {})
+
+    def test_significance(self):
+        self.assertTrue(compare.significant("t", 110, 100, None))
+        self.assertFalse(compare.significant("t", 104, 100, None))
+        self.assertFalse(compare.significant("t", 110, 100, (95, 112)))
+        self.assertTrue(compare.significant("t", 90, 100, (95, 112)))
+        self.assertFalse(compare.significant("nofib / run / peak RSS", 143, 100, None))
+
+    def test_remeasured_requires_separated_samples(self):
+        self.assertEqual(compare.remeasured({"base": [100, 100], "head": [110, 111]}), (0.10499999999999998, True))
+        self.assertFalse(compare.remeasured({"base": [100, 112], "head": [110, 111]})[1])
+        self.assertFalse(compare.remeasured({"base": [100], "head": [102]})[1])

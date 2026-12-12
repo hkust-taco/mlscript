@@ -9,7 +9,8 @@ It writes, in the output directory:
   - time.json and memory.json, in the format of github-action-benchmark ("customSmallerIsBetter"),
   - raw.json, with every sample, for inspection.
 
-See perf/README.md for what each measurement means.
+See perf/README.md for what each measurement means. perf/confirm.py reuses the steps defined here
+to measure some metrics again, alternately on this checkout and on another one.
 """
 
 import argparse
@@ -22,8 +23,10 @@ import sys
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+# Relative to the checkout being measured, which for perf/confirm.py may not be ROOT.
 JS_BUNDLE = "hkmc2Perf/js/target/scala-3.8.4/hkmc2perf-opt/Perf.mjs"
-RUN_JS = "perf/run-js.mjs"
+# Always this checkout's harness, so that both sides of a comparison are measured the same way.
+RUN_JS = os.path.join(ROOT, "perf", "run-js.mjs")
 
 # The sample applications: a driver module whose `run()` the execution benchmark calls.
 APPS = {
@@ -47,45 +50,20 @@ def maxrss_bytes(ru):
     return ru.ru_maxrss if sys.platform == "darwin" else ru.ru_maxrss * 1024
 
 
-def measure(cmd):
-    """Runs `cmd` from the repository root. Returns its wall time in ms, its peak RSS in bytes,
-    and the JSON object on the last line of its standard output."""
-    out_path = os.path.join(ROOT, "perf", ".out.txt")
-    err_path = os.path.join(ROOT, "perf", ".err.txt")
-    with open(out_path, "w") as out_f, open(err_path, "w") as err_f:
-        start = time.perf_counter()
-        proc = subprocess.Popen(cmd, cwd=ROOT, stdout=out_f, stderr=err_f)
-        _, status, ru = os.wait4(proc.pid, 0)
-        wall = (time.perf_counter() - start) * 1000
-    proc.returncode = os.waitstatus_to_exitcode(status)
-    out = open(out_path).read()
-    err = open(err_path).read()
-    os.remove(out_path)
-    os.remove(err_path)
-    if proc.returncode != 0:
-        log(out[-4000:])
-        log(err[-4000:])
-        raise SystemExit(f"command failed with exit code {proc.returncode}: {' '.join(cmd)}")
-    last = [line for line in out.splitlines() if line.startswith("{")][-1]
-    return wall, maxrss_bytes(ru), json.loads(last)
-
-
-def closure(files):
-    """The MLscript sources that `files` import, transitively, including themselves.
-    An import of a `.mjs` file counts when the `.mls` file it is compiled from exists."""
-    seen, stack = [], list(files)
-    while stack:
-        f = os.path.normpath(stack.pop())
-        if f in seen:
-            continue
-        seen.append(f)
-        with open(os.path.join(ROOT, f)) as src:
-            text = src.read()
-        for m in re.finditer(r'^\s*import\s+"(\.[^"]+)\.m(?:ls|js)"', text, re.M):
-            dep = os.path.normpath(os.path.join(os.path.dirname(f), m.group(1) + ".mls"))
-            if os.path.exists(os.path.join(ROOT, dep)):
-                stack.append(dep)
-    return sorted(seen)
+def iterations(quick):
+    return dict(
+        jvm_cold=1 if quick else 3,      # fresh JVM processes, each compiling the app once
+        jvm_warm_procs=1 if quick else 3,  # JVM processes, each compiling the app repeatedly
+        jvm_warm=2 if quick else 4,      # measured compilations in each, after `warmup` dropped ones
+        warmup=1 if quick else 3,
+        retain=1 if quick else 2,        # processes measuring the heap retained after a compilation
+        js_procs=1 if quick else 3,      # Node.js processes, each compiling the app repeatedly
+        js_compile=2 if quick else 3,    # compilations in each; the first one is the cold one
+        run_procs=1 if quick else 5,     # Node.js processes running the emitted code
+        run_warmup=1 if quick else 3,
+        run=2 if quick else 10,
+        worksheet=1 if quick else 3,
+    )
 
 
 def java_major():
@@ -94,11 +72,11 @@ def java_major():
     return int(m.group(1)) if m else 0
 
 
-def build():
-    log("Building the JVM and Scala.js compilers...")
+def build(root=ROOT):
+    log(f"Building the JVM and Scala.js compilers in {root}...")
     subprocess.run(
         ["sbt", "-batch", "hkmc2PerfJVM/compile", "hkmc2PerfJS/fullLinkJS"],
-        cwd=ROOT, check=True, stdout=sys.stderr)
+        cwd=root, check=True, stdout=sys.stderr)
 
 
 # Terminal control sequences, such as the `ESC[0J` that some sbt launchers print on stdout to clear
@@ -106,11 +84,11 @@ def build():
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
-def jvm_classpath():
+def jvm_classpath(root=ROOT):
     out = subprocess.run(
         ["sbt", "-batch", "-error", "-Dsbt.supershell=false", "-Dsbt.color=false",
          "export hkmc2PerfJVM/Runtime/fullClasspath"],
-        cwd=ROOT, check=True, capture_output=True, text=True).stdout
+        cwd=root, check=True, capture_output=True, text=True).stdout
     lines = [ANSI_ESCAPE.sub("", line).strip() for line in out.splitlines()]
     lines = [line for line in lines if line]
     if not lines:
@@ -118,8 +96,227 @@ def jvm_classpath():
     return lines[-1]
 
 
-def median(xs):
-    return statistics.median(xs)
+class Checkout:
+    """A built checkout of the compiler, whose processes run from its root."""
+
+    def __init__(self, root=ROOT):
+        self.root = root
+        self._java = None
+
+    @property
+    def java(self):
+        if self._java is None:
+            java = ["java", "-Xss8M", "-Xmx4G"]
+            if java_major() >= 24:
+                java.append("--sun-misc-unsafe-memory-access=allow")
+            self._java = java + ["-cp", jvm_classpath(self.root), "hkmc2.perf.PerfMain"]
+        return self._java
+
+    @property
+    def js_bundle(self):
+        return os.path.join(self.root, JS_BUNDLE)
+
+    def measure(self, cmd):
+        """Runs `cmd` from the root. Returns its wall time in ms, its peak RSS in bytes,
+        and the JSON object on the last line of its standard output."""
+        out_path = os.path.join(ROOT, "perf", ".out.txt")
+        err_path = os.path.join(ROOT, "perf", ".err.txt")
+        with open(out_path, "w") as out_f, open(err_path, "w") as err_f:
+            start = time.perf_counter()
+            proc = subprocess.Popen(cmd, cwd=self.root, stdout=out_f, stderr=err_f)
+            _, status, ru = os.wait4(proc.pid, 0)
+            wall = (time.perf_counter() - start) * 1000
+        proc.returncode = os.waitstatus_to_exitcode(status)
+        out = open(out_path).read()
+        err = open(err_path).read()
+        os.remove(out_path)
+        os.remove(err_path)
+        if proc.returncode != 0:
+            log(out[-4000:])
+            log(err[-4000:])
+            raise SystemExit(f"command failed with exit code {proc.returncode}: {' '.join(cmd)}")
+        last = [line for line in out.splitlines() if line.startswith("{")][-1]
+        return wall, maxrss_bytes(ru), json.loads(last)
+
+
+def closure(files, root=ROOT):
+    """The MLscript sources that `files` import, transitively, including themselves.
+    An import of a `.mjs` file counts when the `.mls` file it is compiled from exists."""
+    seen, stack = [], list(files)
+    while stack:
+        f = os.path.normpath(stack.pop())
+        if f in seen:
+            continue
+        seen.append(f)
+        with open(os.path.join(root, f)) as src:
+            text = src.read()
+        for m in re.finditer(r'^\s*import\s+"(\.[^"]+)\.m(?:ls|js)"', text, re.M):
+            dep = os.path.normpath(os.path.join(os.path.dirname(f), m.group(1) + ".mls"))
+            if os.path.exists(os.path.join(root, dep)):
+                stack.append(dep)
+    return sorted(seen)
+
+
+class Results:
+    """The metrics of a run: `add` records the samples of a metric under its name."""
+
+    def __init__(self):
+        self.time, self.memory, self.samples = [], [], {}
+
+    def add(self, name, unit, samples, extra=""):
+        value = statistics.median(samples)
+        entry = {"name": name, "unit": unit, "value": round(value, 2)}
+        if len(samples) > 1:
+            entry["range"] = f"{round(min(samples), 2)} .. {round(max(samples), 2)}"
+        if extra:
+            entry["extra"] = extra
+        (self.time if unit == "ms" else self.memory).append(entry)
+        self.samples[name] = samples
+        log(f"  {name}: {entry['value']} {unit}")
+
+    def ms(self, name, samples, extra=""):
+        self.add(name, "ms", samples, extra)
+
+    def mb(self, name, samples, extra=""):
+        self.add(name, "MB", [s / MB for s in samples], extra)
+
+
+# Each step measures some metrics of an application (or of the worksheet, with app None) and
+# lists the names of those metrics, without the application's prefix, so that perf/confirm.py
+# can run only the steps of the metrics it re-measures.
+
+def jvm_cold(c, r, app, files, n):
+    """A fresh JVM per compilation, as a user running the compiler once."""
+    walls, compiles, rss = [], [], []
+    for _ in range(n["jvm_cold"]):
+        wall, peak, res = c.measure(c.java + ["compile", "1"] + files)
+        walls.append(wall)
+        compiles.append(res["times_ms"][0])
+        rss.append(peak)
+    r.ms(f"{app} / compile / JVM cold (process)", walls, "fresh JVM, including startup")
+    r.ms(f"{app} / compile / JVM cold", compiles, "first compilation in a fresh JVM")
+    r.mb(f"{app} / compile / JVM cold peak RSS", rss)
+
+
+def jvm_warm(c, r, app, files, n):
+    """Repeated compilations in one JVM, each in a fresh compiler context, in several JVMs."""
+    times, allocated, rss = [], [], []
+    for _ in range(n["jvm_warm_procs"]):
+        _, peak, res = c.measure(c.java + ["compile", str(n["warmup"] + n["jvm_warm"])] + files)
+        times += res["times_ms"][n["warmup"]:]
+        # Older versions of PerfMain, measured as a baseline by perf/confirm.py, do not report it.
+        allocated += res.get("allocated_bytes", [])[n["warmup"]:]
+        rss.append(peak)
+    r.ms(f"{app} / compile / JVM warm", times, f"after {n['warmup']} warm-up compilations")
+    if allocated:
+        r.mb(f"{app} / compile / JVM allocated", allocated, "bytes allocated by a warm compilation")
+    r.mb(f"{app} / compile / JVM warm peak RSS", rss)
+
+
+def jvm_retain(c, r, app, files, n):
+    heap = [c.measure(c.java + ["retain"] + files)[2]["retained_heap_bytes"] for _ in range(n["retain"])]
+    r.mb(f"{app} / compile / JVM retained heap", heap, "heap held by a compilation's context, after GC")
+
+
+def js_compile(c, r, app, files, n):
+    """The Scala.js compiler under Node.js, as used by in-browser tools."""
+    cold, warm, rss = [], [], []
+    for _ in range(n["js_procs"]):
+        _, peak, res = c.measure(NODE + [RUN_JS, "compile", c.js_bundle, str(n["js_compile"])] + files)
+        cold += res["times_ms"][:1]
+        warm += res["times_ms"][1:]
+        rss.append(peak)
+    r.ms(f"{app} / compile / JS cold", cold, "first compilation after loading the compiler")
+    r.ms(f"{app} / compile / JS warm", warm)
+    r.mb(f"{app} / compile / JS peak RSS", rss)
+
+
+def js_retain(c, r, app, files, n):
+    cmd = NODE + ["--expose-gc", RUN_JS, "retain", c.js_bundle] + files
+    heap = [c.measure(cmd)[2]["retained_heap_bytes"] for _ in range(n["retain"])]
+    r.mb(f"{app} / compile / JS retained heap", heap, "heap held by a compilation's context, after GC")
+
+
+def run(c, r, app, files, n):
+    """The emitted JavaScript, which the compilations of the other steps wrote next to the sources."""
+    module = os.path.splitext(APPS[app])[0] + ".mjs"
+    times, rss = [], []
+    for _ in range(n["run_procs"]):
+        _, peak, res = c.measure(NODE + [RUN_JS, "run", module, str(n["run_warmup"]), str(n["run"])])
+        times += res["times_ms"]
+        rss.append(peak)
+    r.ms(f"{app} / run / JS", times, f"after {n['run_warmup']} warm-up runs")
+    r.mb(f"{app} / run / peak RSS", rss)
+
+
+def worksheet(c, r, app, files, n):
+    """Worksheet sessions: the memory retained once the Prelude, Predef and a few modules are loaded."""
+    jvm_time, jvm_heap, jvm_rss = [], [], []
+    js_time, js_heap, js_session_heap, js_rss, js_peak = [], [], [], [], []
+    for _ in range(n["worksheet"]):
+        _, peak, res = c.measure(c.java + ["worksheet"])
+        jvm_time.append(res["time_ms"])
+        jvm_heap.append(res["session_heap_bytes"])
+        jvm_rss.append(peak)
+        _, peak, res = c.measure(NODE + ["--expose-gc", RUN_JS, "worksheet", c.js_bundle])
+        js_time.append(res["load_ms"] + res["session_ms"])
+        js_heap.append(res["worksheet_heap_bytes"])
+        js_session_heap.append(res["session_heap_bytes"])
+        js_rss.append(res["worksheet_rss_bytes"])
+        js_peak.append(peak)
+    r.ms("worksheet / load / JVM", jvm_time)
+    r.ms("worksheet / load / JS", js_time, "loading the compiler and the session")
+    r.mb("worksheet / JVM retained heap", jvm_heap, "heap after GC, minus the heap before loading")
+    r.mb("worksheet / JVM peak RSS", jvm_rss)
+    r.mb("worksheet / JS retained heap", js_heap, "compiler code and session, heap after GC")
+    r.mb("worksheet / JS session heap", js_session_heap, "session only, excluding the compiler's code")
+    r.mb("worksheet / JS retained RSS", js_rss, "RSS increase over an empty Node.js process")
+    r.mb("worksheet / JS peak RSS", js_peak)
+
+
+# In the order of a full run: `run` executes the modules written by the compilations before it.
+APP_STEPS = [
+    (jvm_cold, ["compile / JVM cold (process)", "compile / JVM cold", "compile / JVM cold peak RSS"]),
+    (jvm_warm, ["compile / JVM warm", "compile / JVM allocated", "compile / JVM warm peak RSS"]),
+    (jvm_retain, ["compile / JVM retained heap"]),
+    (js_compile, ["compile / JS cold", "compile / JS warm", "compile / JS peak RSS"]),
+    (js_retain, ["compile / JS retained heap"]),
+    (run, ["run / JS", "run / peak RSS"]),
+]
+WORKSHEET_METRICS = [
+    "worksheet / load / JVM", "worksheet / load / JS", "worksheet / JVM retained heap", "worksheet / JVM peak RSS",
+    "worksheet / JS retained heap", "worksheet / JS session heap", "worksheet / JS retained RSS",
+    "worksheet / JS peak RSS",
+]
+
+
+def steps():
+    """Every step of a full run: `(step, app or None, names of the metrics it measures)`."""
+    for app in APPS:
+        for step, metrics in APP_STEPS:
+            yield step, app, [f"{app} / {m}" for m in metrics]
+    yield worksheet, None, WORKSHEET_METRICS
+
+
+def run_step(checkout, results, step, app, n):
+    files = closure([APPS[app]], checkout.root) if app else []
+    step(checkout, results, app, files, n)
+
+
+def write(results, out, n):
+    os.makedirs(out, exist_ok=True)
+    meta = {
+        "java": subprocess.run(["java", "-version"], capture_output=True, text=True).stderr.splitlines()[0],
+        "node": subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip(),
+        "platform": sys.platform,
+        "iterations": n,
+    }
+    with open(os.path.join(out, "time.json"), "w") as f:
+        json.dump(results.time, f, indent=2)
+    with open(os.path.join(out, "memory.json"), "w") as f:
+        json.dump(results.memory, f, indent=2)
+    with open(os.path.join(out, "raw.json"), "w") as f:
+        json.dump({"meta": meta, "samples": results.samples}, f, indent=2)
 
 
 def main():
@@ -132,112 +329,16 @@ def main():
     if args.build:
         build()
 
-    q = args.quick
-    n = dict(
-        jvm_cold=1 if q else 3,      # fresh JVM processes, each compiling the app once
-        jvm_warm=2 if q else 8,      # compilations in one JVM; the first `warmup` ones are dropped
-        js_compile=2 if q else 4,    # compilations in one Node.js process; the first one is the cold one
-        warmup=1 if q else 3,
-        run_warmup=1 if q else 3,
-        run=2 if q else 10,
-        worksheet=1 if q else 3,
-    )
+    n = iterations(args.quick)
+    checkout, results = Checkout(), Results()
+    current = object()
+    for step, app, _ in steps():
+        if app != current:
+            current = app
+            log(app or "worksheet")
+        run_step(checkout, results, step, app, n)
 
-    cp = jvm_classpath()
-    java = ["java", "-Xss8M", "-Xmx4G"]
-    if java_major() >= 24:
-        java.append("--sun-misc-unsafe-memory-access=allow")
-    java += ["-cp", cp, "hkmc2.perf.PerfMain"]
-
-    time_results, mem_results, raw = [], [], {}
-
-    def add(results, name, unit, samples, extra=""):
-        value = median(samples)
-        entry = {"name": name, "unit": unit, "value": round(value, 2)}
-        if len(samples) > 1:
-            entry["range"] = f"{round(min(samples), 2)} .. {round(max(samples), 2)}"
-        if extra:
-            entry["extra"] = extra
-        results.append(entry)
-        raw[name] = samples
-        log(f"  {name}: {entry['value']} {unit}")
-
-    def ms(name, samples, extra=""):
-        add(time_results, name, "ms", samples, extra)
-
-    def mb(name, samples, extra=""):
-        add(mem_results, name, "MB", [s / MB for s in samples], extra)
-
-    for app, driver in APPS.items():
-        files = closure([driver])
-        log(f"{app}: {len(files)} modules")
-
-        # JVM, cold: a fresh JVM per compilation, as a user running the compiler once.
-        walls, compiles, rss = [], [], []
-        for _ in range(n["jvm_cold"]):
-            wall, peak, res = measure(java + ["compile", "1"] + files)
-            walls.append(wall)
-            compiles.append(res["times_ms"][0])
-            rss.append(peak)
-        ms(f"{app} / compile / JVM cold (process)", walls, "fresh JVM, including startup")
-        ms(f"{app} / compile / JVM cold", compiles, "first compilation in a fresh JVM")
-        mb(f"{app} / compile / JVM cold peak RSS", rss)
-
-        # JVM, warm: repeated compilations in one JVM, each in a fresh compiler context.
-        _, peak, res = measure(java + ["compile", str(n["warmup"] + n["jvm_warm"])] + files)
-        ms(f"{app} / compile / JVM warm", res["times_ms"][n["warmup"]:], f"after {n['warmup']} warm-up compilations")
-        mb(f"{app} / compile / JVM warm peak RSS", [peak])
-
-        # Scala.js compiler under Node.js, as used by in-browser tools.
-        _, peak, res = measure(NODE + [RUN_JS, "compile", JS_BUNDLE, str(n["js_compile"])] + files)
-        ms(f"{app} / compile / JS cold", res["times_ms"][:1], "first compilation after loading the compiler")
-        ms(f"{app} / compile / JS warm", res["times_ms"][1:])
-        mb(f"{app} / compile / JS peak RSS", [peak])
-
-        # The emitted JavaScript. The modules were written by the compilations above.
-        module = os.path.splitext(driver)[0] + ".mjs"
-        _, peak, res = measure(NODE + [RUN_JS, "run", module, str(n["run_warmup"]), str(n["run"])])
-        ms(f"{app} / run / JS", res["times_ms"], f"after {n['run_warmup']} warm-up runs")
-        mb(f"{app} / run / peak RSS", [peak])
-
-    # Worksheet sessions: the memory retained once the Prelude, Predef and a few modules are loaded.
-    log("worksheet")
-    jvm_time, jvm_heap, jvm_rss = [], [], []
-    js_time, js_heap, js_session_heap, js_rss, js_peak = [], [], [], [], []
-    for _ in range(n["worksheet"]):
-        _, peak, res = measure(java + ["worksheet"])
-        jvm_time.append(res["time_ms"])
-        jvm_heap.append(res["session_heap_bytes"])
-        jvm_rss.append(peak)
-        _, peak, res = measure(NODE + ["--expose-gc", RUN_JS, "worksheet", JS_BUNDLE])
-        js_time.append(res["load_ms"] + res["session_ms"])
-        js_heap.append(res["worksheet_heap_bytes"])
-        js_session_heap.append(res["session_heap_bytes"])
-        js_rss.append(res["worksheet_rss_bytes"])
-        js_peak.append(peak)
-    ms("worksheet / load / JVM", jvm_time)
-    ms("worksheet / load / JS", js_time, "loading the compiler and the session")
-    mb("worksheet / JVM retained heap", jvm_heap, "heap after GC, minus the heap before loading")
-    mb("worksheet / JVM peak RSS", jvm_rss)
-    mb("worksheet / JS retained heap", js_heap, "compiler code and session, heap after GC")
-    mb("worksheet / JS session heap", js_session_heap, "session only, excluding the compiler's code")
-    mb("worksheet / JS retained RSS", js_rss, "RSS increase over an empty Node.js process")
-    mb("worksheet / JS peak RSS", js_peak)
-
-    out = os.path.join(ROOT, args.out)
-    os.makedirs(out, exist_ok=True)
-    meta = {
-        "java": subprocess.run(["java", "-version"], capture_output=True, text=True).stderr.splitlines()[0],
-        "node": subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip(),
-        "platform": sys.platform,
-        "iterations": n,
-    }
-    with open(os.path.join(out, "time.json"), "w") as f:
-        json.dump(time_results, f, indent=2)
-    with open(os.path.join(out, "memory.json"), "w") as f:
-        json.dump(mem_results, f, indent=2)
-    with open(os.path.join(out, "raw.json"), "w") as f:
-        json.dump({"meta": meta, "samples": raw}, f, indent=2)
+    write(results, os.path.join(ROOT, args.out), n)
     log(f"Results written to {args.out}")
 
 

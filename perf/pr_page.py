@@ -78,6 +78,43 @@ def validate(results):
     return clean
 
 
+SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def validate_confirmation(confirmation):
+    """Checks the `confirm.json` that perf/confirm.py writes, and drops any other field."""
+    if not isinstance(confirmation, dict) or not isinstance(confirmation.get("base"), str) \
+            or not SHA.fullmatch(confirmation["base"]) or not isinstance(confirmation.get("metrics"), list) \
+            or len(confirmation["metrics"]) > 500:
+        raise ValueError("confirm.json: expected a base commit and a list of metrics")
+    rounds = confirmation.get("rounds")
+    if not isinstance(rounds, int) or isinstance(rounds, bool) or not 0 < rounds <= 100:
+        raise ValueError("confirm.json: expected a number of rounds")
+
+    def samples(xs):
+        return (isinstance(xs, list) and 0 < len(xs) <= 100
+                and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x >= 0
+                        for x in xs))
+
+    metrics = []
+    for m in confirmation["metrics"]:
+        if not (isinstance(m, dict) and isinstance(m.get("name"), str) and NAME.fullmatch(m["name"])
+                and isinstance(m.get("unit"), str) and UNIT.fullmatch(m["unit"])
+                and samples(m.get("base")) and samples(m.get("head"))):
+            raise ValueError(f"confirm.json: invalid metric {str(m)[:200]!r}")
+        metrics.append({k: m[k] for k in ("name", "unit", "base", "head")})
+    return {"base": confirmation["base"], "rounds": rounds, "metrics": metrics}
+
+
+def load_confirmation(results_dir):
+    """The validated `confirm.json` of a run, or None if the run re-measured nothing."""
+    path = os.path.join(results_dir, "confirm.json")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        return validate_confirmation(json.load(f))
+
+
 def api(path):
     req = urllib.request.Request(
         "https://api.github.com" + path,
@@ -163,35 +200,55 @@ def write_page(directory, data):
         f.write("window.BENCHMARK_DATA = " + json.dumps(data, separators=(",", ":"), ensure_ascii=False) + ";\n")
 
 
-def comment(results, base, base_commit, commit, page_url, run_url):
-    """A short Markdown summary of the run, linking its page."""
+def comment(results, base, base_commit, ranges, confirmation, commit, page_url, run_url):
+    """A short Markdown summary of the run, linking its page. `ranges` are the noise ranges of the
+    metrics on hkmc2 (see compare.noise_ranges), and `confirmation` is the validated output of
+    perf/confirm.py, or None."""
     lines = [f"### Performance of [`{commit['id'][:8]}`]({commit['url']})", ""]
     if not base_commit:
         lines.append("No `hkmc2` results are available to compare with yet.")
     else:
         means = compare.geomean_changes(results, base)
-        parts = [f"{label} {means[kind]:+.1%}{compare.mark(means[kind])}"
-                 for kind, label in (("time", "times"), ("memory", "memory")) if means[kind] is not None]
+        parts = [f"{label} {means[kind]:+.1%}" for kind, label in (("time", "times"), ("memory", "memory"))
+                 if means[kind] is not None]
         lines.append(f"Compared with `hkmc2` at [`{base_commit['id'][:8]}`]({base_commit['url']}): "
-                     + ", ".join(parts) + " (geometric means; lower is better).")
-        big = sorted((c for c in compare.changes(results, base) if c[2] is not None and abs(c[2]) > compare.THRESHOLD),
-                     key=lambda c: -abs(c[2]))
+                     + ", ".join(parts) + " (geometric means without RSS; lower is better).")
+        big = sorted((c for c in compare.changes(results, base, ranges) if c[3]), key=lambda c: -abs(c[2]))
+        # The re-measurements apply to this baseline only: a newer hkmc2 baseline may have been published since.
+        again = {}
+        if confirmation and confirmation["base"] == base_commit["id"]:
+            again = {m["name"]: compare.remeasured(m) for m in confirmation["metrics"]}
         lines.append("")
+        criterion = f"by more than {compare.THRESHOLD:.0%} and beyond its range over the last {compare.NOISE_WINDOW} `hkmc2` commits"
         if not big:
-            lines.append(f"No metric changed by more than {compare.THRESHOLD:.0%}.")
+            lines.append(f"No metric changed {criterion}.")
         else:
             shown = big[:COMMENT_CHANGES]
-            lines.append(f"{len(big)} metric{'s' if len(big) > 1 else ''} changed by more than {compare.THRESHOLD:.0%}"
+            lines.append(f"{len(big)} metric{'s' if len(big) > 1 else ''} changed {criterion}"
                          + (f"; the {len(shown)} largest:" if len(big) > len(shown) else ":"))
-            lines += ["", "| Metric | hkmc2 | This PR | Change |", "|---|---:|---:|---:|"]
-            for bench, old, change in shown:
+            if again:
+                reproduced = sum(1 for c in big if again.get(c[0]["name"], (0, False))[1])
+                lines += ["", f"Each was measured again {confirmation['rounds']} times, alternating with `hkmc2` "
+                          f"in the same job; {reproduced} of {len(big)} reproduced the change."]
+                lines += ["", "| Metric | hkmc2 | This PR | Change | Measured again |", "|---|---:|---:|---:|---:|"]
+            else:
+                lines += ["", "| Metric | hkmc2 | This PR | Change |", "|---|---:|---:|---:|"]
+            for bench, old, change, _ in shown:
                 u = bench["unit"]
-                lines.append(f"| {bench['name']} | {old:.1f} {u} | {bench['value']:.1f} {u} | {change:+.1%}{compare.mark(change)} |")
+                row = f"| {bench['name']} | {old:.1f} {u} | {bench['value']:.1f} {u} |"
+                if not again:
+                    lines.append(f"{row} {change:+.1%}{compare.mark(change, True)} |")
+                elif bench["name"] in again:
+                    ab, confirmed = again[bench["name"]]
+                    lines.append(f"{row} {change:+.1%}{compare.mark(change, confirmed)} | "
+                                 f"{ab:+.1%} ({'reproduced' if confirmed else 'not reproduced'}) |")
+                else:
+                    lines.append(f"{row} {change:+.1%}{compare.mark(change, True)} | |")
     lines += ["", f"**[Dashboard of this run]({page_url})** · [Measurement run]({run_url})"]
     return "\n".join(lines) + "\n"
 
 
-def write_report(pages, out, results, run, pr, commit):
+def write_report(pages, out, results, confirmation, run, pr, commit):
     """Write the PR pages, comment and summary against the history in this gh-pages checkout."""
     data_js = os.path.join(pages, "dev", "bench", "data.js")
     history = None
@@ -199,6 +256,7 @@ def write_report(pages, out, results, run, pr, commit):
         with open(data_js) as f:
             history = compare.parse_data(f.read())
     base, base_commit = compare.baseline(history)
+    ranges = compare.noise_ranges(history, base_commit)
 
     pr_dir = os.path.join(pages, "pr", str(pr["number"]))
     runs_json = os.path.join(pr_dir, "runs.json")
@@ -223,10 +281,10 @@ def write_report(pages, out, results, run, pr, commit):
     with open(os.path.join(out, "pr"), "w") as f:
         f.write(str(pr["number"]))
     with open(os.path.join(out, "comment.md"), "w") as f:
-        f.write(comment(results, base, base_commit, commit, page_url, run["html_url"]))
+        f.write(comment(results, base, base_commit, ranges, confirmation, commit, page_url, run["html_url"]))
     with open(os.path.join(out, "summary.md"), "w") as f:
         f.write(f"### Performance of PR #{pr['number']} at `{commit['id'][:8]}`\n\n[Dashboard of this run]({page_url})\n\n"
-                + compare.table(results, base, base_commit))
+                + compare.table(results, base, base_commit, ranges))
 
 
 def main():
@@ -237,6 +295,7 @@ def main():
     args = p.parse_args()
 
     results = validate(compare.load_results(args.results))
+    confirmation = load_confirmation(args.results)
     with open(args.event) as f:
         run = json.load(f)["workflow_run"]
     pr = find_pr(run)
@@ -255,7 +314,7 @@ def main():
             time.sleep(attempt * 5)
             subprocess.run([*git, "fetch", "origin", "refs/heads/gh-pages"], check=True)
             subprocess.run([*git, "checkout", "--detach", "FETCH_HEAD"], check=True)
-        write_report(args.pages, args.out, results, run, pr, commit)
+        write_report(args.pages, args.out, results, confirmation, run, pr, commit)
         if not args.publish:
             return
         subprocess.run([*git, "add", "pr"], check=True)

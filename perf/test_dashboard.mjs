@@ -36,3 +36,27 @@ test('PR pages with no recorded baseline omit comparisons with hkmc2', () => {
   assert.match(meta.innerHTML, /no hkmc2 results to compare with/);
   assert.doesNotMatch(summary.innerHTML, /vs hkmc2/);
 });
+
+function renderHistory(history, prValues) {
+  const time = history.map((v, i) => entry('h' + i, i, 'latency', v, 'ms'));
+  time.push({...entry('feature', history.length, 'latency', prValues.latency, 'ms'), pr: true});
+  const memory = history.map((v, i) => entry('h' + i, i, 'run / peak RSS', 100, 'MB'));
+  memory.push({...entry('feature', history.length, 'run / peak RSS', prValues.rss, 'MB'), pr: true});
+  const data = {pr: {base: 'h' + (history.length - 1), number: 1, title: 'Feature'}, entries: {Time: time, Memory: memory}};
+  const elements = {};
+  const document = {getElementById: id => elements[id] ??= {}, querySelectorAll: () => []};
+  runInNewContext(script, {window: {BENCHMARK_DATA: data}, document, localStorage: {getItem: () => '20'}});
+  return elements.summary.innerHTML;
+}
+
+test('Changes within the recent range of hkmc2 are not marked', () => {
+  // The baseline is 100, but hkmc2 measured up to 112 recently.
+  const summary = renderHistory([112, 95, 100], {latency: 110, rss: 100});
+  assert.match(summary, /latency<\/a><\/td><td>100 ms<\/td><td>110 ms<\/td><td class="same">\+10\.0%/);
+  assert.match(renderHistory([112, 95, 100], {latency: 115, rss: 100}), /<td class="worse">\+15\.0%/);
+});
+
+test('RSS changes are never marked', () => {
+  const summary = renderHistory([100], {latency: 100, rss: 143});
+  assert.match(summary, /run \/ peak RSS<\/a><\/td><td>100 MB<\/td><td>143 MB<\/td><td class="same">\+43\.0%/);
+});

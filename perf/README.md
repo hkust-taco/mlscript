@@ -27,8 +27,10 @@ For each application:
 | `compile / JVM cold (process)` | Wall time of a fresh JVM that compiles the app once, startup included |
 | `compile / JVM cold` | The compilation alone, in that fresh JVM |
 | `compile / JVM warm` | Median compilation time after warm-up compilations, each in a fresh compiler context |
+| `compile / JVM allocated` | Bytes allocated by a warm compilation (the compiler runs on one thread) |
+| `compile / JVM retained heap`, `JS retained heap` | Heap held by the compiler context of a compilation, after GC, excluding what a first compilation initializes |
 | `compile / JS cold`, `JS warm` | The same with the Scala.js build of the compiler, under Node.js |
-| `... peak RSS` | Peak resident memory of the process |
+| `... peak RSS` | Peak resident memory of the process (median of several processes) |
 | `run / JS` | Median time of the app's `run()` in the emitted JavaScript, after warm-up runs |
 
 And a worksheet session, which is what a live environment such as Recho keeps in memory:
@@ -44,6 +46,26 @@ compiling `hkmc2Perf/bench/Worksheet.mls`.
 
 Times are medians; the dashboard shows the range of the samples in each point's tooltip.
 
+## Noise
+
+Peak RSS depends on when the garbage collectors of the JVM and of V8 run and grow their heaps, so
+it varies by 10-40% between runs of the same code. For example, the peak RSS of running the nofib
+app alternates between about 219 MB and 313 MB. RSS metrics are therefore shown but never flagged,
+and are left out of the geometric means. The allocated and retained heap metrics track the memory
+use of the compiler without that noise.
+
+The PR comments and the dashboards flag a change of a metric only if it is larger than 5% relative
+to the baseline *and* the new value lies outside the range of that metric over the last 20 `hkmc2`
+commits up to the baseline. A metric that varies by 10% between runs of `hkmc2` is thus flagged only
+when it leaves that range (see `compare.significant`).
+
+When a PR's run flags some metrics, `perf/confirm.py` checks out the `hkmc2` baseline in a worktree
+next to the repository (`../perf-base`, kept between jobs so that sbt compiles incrementally),
+builds it, and measures the flagged metrics again on both commits, 5 times, alternating the order
+(base, head, head, base, ...). This cancels the drift of the machine between the day of the
+baseline and the day of the PR. The PR comment reports the change measured this way and counts it
+as reproduced only if every head sample lies on the same side of every base sample.
+
 ## Running it locally
 
 From the repository root, install the Node dependencies with `npm ci`. The benchmark compiles
@@ -56,7 +78,8 @@ python3 perf/bench.py --build --quick  # few iterations, to check that everythin
 ```
 
 Results go to `perf/results/` (`time.json`, `memory.json` and every sample in `raw.json`).
-`python3 perf/compare.py perf/results` compares them with the dashboard.
+`python3 perf/compare.py perf/results` compares them with the dashboard, and
+`python3 perf/confirm.py --results perf/results` measures the flagged metrics again (see above).
 `python3 -m unittest discover -s perf` tests the scripts (the benchmark test needs a build).
 `node --test perf/test_dashboard.mjs` tests the comparisons shown on PR dashboards.
 
