@@ -876,20 +876,32 @@ class TailRecOpt(checkAnnotations: Bool)(using Config, State, TL, Raise, Ctx):
         case (acc, f) => Define(f, acc))
     
     if checkAnnotations then
-      // Report @tailrec on functions that weren't processed by the optimization above,
-      // e.g. nested functions or functions with @config(tailRecOpt: false).
-      // Class/module methods are handled separately by optClasses and are skipped here.
-      val tailRecFunSyms = optF.map(_.dSym).toSet
-      new BlockTraverser:
+      // Report @tailrec on functions the optimizer skipped, for example an unlifted local
+      // function or one with @config(tailRecOpt: false). Report @tailcall in skipped bodies too.
+      // optFunctions and optClasses already checked calls directly in the functions and methods
+      // listed below. Walk those bodies too, since they can contain local functions and lambdas
+      // whose calls still need checking.
+      val checkedFunctions = fMap.keySet ++ clses.iterator.flatMap: cls =>
+        cls.methods.iterator.map(_.dSym) ++ cls.companion.iterator.flatMap(_.methods.iterator.map(_.dSym))
+      class CheckAnnotations(reportSkippedCalls: Bool) extends BlockTraverser:
         override def applyFunDefn(fun: FunDefn): Unit =
-          if fun.tailRec && !tailRecFunSyms.contains(fun.dSym) then
-            raise(ErrorReport(
-              msg"This @tailrec function was not processed by the tail-call optimizer." -> fun.dSym.toLoc :: Nil))
-          super.applyFunDefn(fun)
+          if checkedFunctions.contains(fun.dSym) then inCheckedBody.applyBlock(fun.body)
+          else
+            if fun.tailRec then
+              raise(ErrorReport(
+                msg"This @tailrec function was not processed by the tail-call optimizer." -> fun.dSym.toLoc :: Nil))
+            inSkippedBody.applyBlock(fun.body)
+        override def applyLam(lam: Lambda): Unit = inSkippedBody.applyBlock(lam.body)
         override def applyDefn(defn: Defn): Unit = defn match
-          case _: ClsLikeDefn => ()
+          case cls: ClsLikeDefn => inSkippedBody.applyClsLikeDefn(cls)
           case _ => super.applyDefn(defn)
-      .applyBlock(result)
+        override def applyResult(r: Result): Unit = r match
+          case c: Call if reportSkippedCalls && c.metadata.explicitTailCall =>
+            raise(ErrorReport(msg"The tail-call optimizer does not process the body containing this @tailcall." -> c.toLoc :: Nil))
+          case _ => super.applyResult(r)
+      object inCheckedBody extends CheckAnnotations(reportSkippedCalls = false)
+      object inSkippedBody extends CheckAnnotations(reportSkippedCalls = true)
+      inSkippedBody.applyBlock(b)
     
     if result is b
     then prog
