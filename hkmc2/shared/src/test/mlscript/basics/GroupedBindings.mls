@@ -106,14 +106,16 @@ in sx + sy
 //│   },
 //│   [ result⁰, sx⁰, sy⁰ ]
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let old, old1, tmp, tmp1;
+//│ let old, old1, tmp, tmp1, tmp2, tmp3;
 //│ set old = sx⁰;
 //│ try
 //│   set sx⁰ = 10;
 //│   set old1 = sy⁰;
 //│   try
-//│     set sy⁰ = 23;
-//│     set tmp1 = 33;
+//│     set tmp2 = +⁰(sx⁰, 13);
+//│     set sy⁰ = tmp2;
+//│     set tmp3 = +⁰(sx⁰, sy⁰);
+//│     set tmp1 = tmp3;
 //│     end
 //│   finally
 //│     set sy⁰ = old1;
@@ -124,7 +126,7 @@ in sx + sy
 //│   set sx⁰ = old;
 //│   end;
 //│   set result⁰ = tmp;
-//│ return [tmp, old, sy⁰]
+//│ return [tmp, sx⁰, sy⁰]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [33, 1, 2]
 //│ result = 33

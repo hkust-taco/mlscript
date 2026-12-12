@@ -180,7 +180,9 @@ foo as {x: Int, y: Int}
 fun foo(x) = if x is
   [true, true] then 1
   [false, false] then 2
-//│ ═══[COMPILATION ERROR] Unsupported pattern
+//│ ╔══[COMPILATION ERROR] Unsupported pattern
+//│ ║  l.+2: 	  [true, true] then 1
+//│ ╙──      	  ^^^^^^^^^^^^
 //│ Signature of foo: (⊤) -> ⊥
 
 :fixme

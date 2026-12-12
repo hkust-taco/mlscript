@@ -61,8 +61,9 @@ object Elaborator:
     
     /** Functions and instantiated class bodies cross lexical resolution boundaries.
       * Function's NonReturnContext already supplies its boundary, so Function must
-      * not introduce it again. Modules/objects have no per-instance boundary;
-      * type aliases substitute types without entering any value activation.
+      * not introduce it again. Modules have no per-instance boundary. Type aliases
+      * substitute types without entering any value activation.
+      * An object and its subclasses each run the object's body on their own receiver.
       * In C's method, referring to the outer C constructor crosses the old instance
       * boundary too. That capture cancels the old instance exit when the method's
       * result is consumed; the fresh constructor exit belongs to the new instance.
@@ -71,6 +72,7 @@ object Elaborator:
       case NonReturnContext(S(_: TypeAliasSymbol)) => N
       case NonReturnContext(sym) => sym
       case InnerScope(sym: ClassSymbol) => S(sym)
+      case InnerScope(sym: ModuleOrObjectSymbol) if sym.tree.k is syntax.Obj => S(sym)
       case _ => N
     
     def inner: Opt[InnerSymbol] = this match
@@ -317,6 +319,27 @@ object Elaborator:
       val Num = assumeBuiltinCls("Num")
       val Float32 = assumeBuiltinCls("Float32")
       val Float64 = assumeBuiltinCls("Float64")
+      /** The class declaring the fixed-size number type `tpe`, whose applications denote the type's literals. */
+      def machineNumClass(tpe: MachineNumType): ClassSymbol = tpe match
+        case MachineNumType.Int31 => Int31
+        case MachineNumType.Int32 => Int32
+        case MachineNumType.Int64 => Int64
+        case MachineNumType.Float32 => Float32
+        case MachineNumType.Float64 => Float64
+      private val machineNumTypes = MachineNumType.values.iterator.map(tpe => machineNumClass(tpe) -> tpe).toMap
+      /** The fixed-size number type that `cls` declares, if any. */
+      def machineNumType(cls: ClassSymbol): Opt[MachineNumType] = machineNumTypes.get(cls)
+      /** The `value` field of the class of each fixed-size number type, mapped to the type. The values of these
+        * types are not objects, so these fields store nothing: reading one converts the number to the `Int` or `Num`
+        * that the field declares. The fields are only known once the classes are elaborated, hence the laziness. */
+      private lazy val machineNumValueFields: Map[TermSymbol, MachineNumType] =
+        machineNumTypes.iterator.map: (cls, tpe) =>
+          cls.destructuredFields match
+            case S(field :: Nil) => field -> tpe
+            case fields => lastWords(s"The class of ${tpe.name} must declare a single `value` field, not $fields")
+        .toMap
+      /** The fixed-size number type whose `value` field `field` is, if any (see `machineNumValueFields`). */
+      def machineNumValueField(field: TermSymbol): Opt[MachineNumType] = machineNumValueFields.get(field)
       val Str = assumeBuiltinCls("Str")
       val BigInt = assumeBuiltinCls("BigInt")
       val Function = assumeBuiltinCls("Function")
@@ -328,6 +351,7 @@ object Elaborator:
       val Error = assumeBuiltinCls("Error")
       val Bool = assumeBuiltinCls("Bool")
       val Object = assumeBuiltinCls("Object")
+      lazy val Unit = assumeBuiltinObj("()")
       val Array = assumeBuiltinCls("Array")
       val TypedArray = assumeBuiltinCls("TypedArray")
       lazy val Symbol = assumeBuiltinCls("Symbol")
@@ -449,8 +473,10 @@ object Elaborator:
       object BuiltInOpIdent:
         def unapply(id: Ident): Opt[Str] =
           getBuiltinOp(id.name)
-      /** Classes that do not use `instanceof` in pattern matching. */
-      val virtualClasses = Set(Int, Num, Str, Bool, TypedArray)
+      /** Classes that have no runtime class value: they cannot be used as terms,
+        * and pattern matching does not test their instances with `instanceof`. */
+      val virtualClasses: Set[ClassSymbol] =
+        Set(Int, Num, Str, Bool, TypedArray) ++ machineNumTypes.keysIterator
       /** Classes whose values are represented as host primitives, and which are therefore siblings of
         * `Object` rather than its descendants.
         *
@@ -584,11 +610,15 @@ object Elaborator:
       * and annotations are paths through explicit bindings and wildcard opens only.
       */
     case Rcvr(chained: Bool)
-    /** A class operand. The class `instantiated` by `new` can name a member of an implicit
-      * namespace. Other class operands, such as those of `extends` clauses, are needed
-      * while their class is elaborated, before flow can reveal a namespace (see newOf).
+    /** Interprets a class operand, such as `P` in `new P(args)`. With `allowImplicitNamespaces`,
+      * the expected type of the instance can supply a namespace for an unbound capitalized name.
+      * For `extends P(args)`, `Parent` marks the synthetic construction. Its operand `P` gets
+      * `Clss(allowImplicitNamespaces = false)` because inheritance checks need the parent during elaboration.
       */
-    case Clss(instantiated: Bool)
+    case Clss(allowImplicitNamespaces: Bool)
+    /** Marks the `new P(args)` that elaboration generates for `extends P(args)`. Parent construction
+      * permits a subclass to extend a sealed object in its defining compilation unit. */
+    case Parent
     /** An annotation, which is interpreted as soon as it is elaborated (see annotationSymbol),
       * before flow can reveal implicit namespaces. Otherwise as Trm. */
     case Annt
@@ -598,8 +628,8 @@ object Elaborator:
     def implicitNamespacing: Bool = this match
       case Trm | Ptrn => true
       case Rcvr(chained) => chained
-      case Clss(instantiated) => instantiated
-      case Tpe | Annt => false
+      case Clss(allowImplicitNamespaces) => allowImplicitNamespaces
+      case Tpe | Annt | Parent => false
 
     /** The interpretation of the receiver of a selection with this interpretation. */
     def selectionReceiver: Interpretation = Rcvr(implicitNamespacing)
@@ -626,7 +656,6 @@ object Elaborator:
   
   final case class RuntimeSymbols(
       module: BlockMemberSymbol,
-      unit: ModuleOrObjectSymbol,
       loopEnd: ModuleOrObjectSymbol,
       tuple: ModuleOrObjectSymbol,
       str: ModuleOrObjectSymbol,
@@ -648,6 +677,10 @@ object Elaborator:
       matchSuccessTrm: TermSymbol,
       matchFailureCls: ClassSymbol,
       matchFailureTrm: TermSymbol,
+      /** The interface of pattern objects (see `Pattern` in Runtime.mls), with its two matching methods. */
+      patternCls: ClassSymbol,
+      patternUnapply: TermSymbol,
+      patternUnapplyStringPrefix: TermSymbol,
   )
 
   object RuntimeSymbols:
@@ -676,11 +709,17 @@ object Elaborator:
           .flatMap(_.asTrm)
           .getOrElse(lastWords(s"Runtime.mls module '${module.nme}' does not define term '$memberName'."))
 
+      def classMember(cls: ClassSymbol, memberName: Str): TermSymbol =
+        cls.defn
+          .flatMap(_.body.members.get(memberName))
+          .flatMap(_.asTrm)
+          .getOrElse(lastWords(s"Runtime.mls class '${cls.nme}' does not define term '$memberName'."))
+
       val tuple = modOrObj("Tuple")
       val str = modOrObj("StrOps")
+      val pattern = cls("Pattern")
       RuntimeSymbols(
         module = module,
-        unit = modOrObj("Unit"),
         loopEnd = modOrObj("LoopEnd"),
         tuple = tuple,
         str = str,
@@ -702,6 +741,9 @@ object Elaborator:
         matchSuccessTrm = term("MatchSuccess"),
         matchFailureCls = cls("MatchFailure"),
         matchFailureTrm = term("MatchFailure"),
+        patternCls = pattern,
+        patternUnapply = classMember(pattern, "unapply"),
+        patternUnapplyStringPrefix = classMember(pattern, "unapplyStringPrefix"),
       )
 
   /** Immutable semantic metadata published before a compilation unit is optimized. */
@@ -776,7 +818,6 @@ object Elaborator:
       cachedRuntimeSymbols.getOrElse:
         lastWords("Runtime symbols have not been initialized from Runtime.mls.")
     def runtimeModuleSymbol: BlockMemberSymbol = runtimeSymbols.module
-    def unitSymbol: ModuleOrObjectSymbol = runtimeSymbols.unit
     def loopEndSymbol: ModuleOrObjectSymbol = runtimeSymbols.loopEnd
     def tupleSymbol: ModuleOrObjectSymbol = runtimeSymbols.tuple
     def strSymbol: ModuleOrObjectSymbol = runtimeSymbols.str
@@ -820,6 +861,9 @@ object Elaborator:
     def matchSuccessTrmSymbol: TermSymbol = runtimeSymbols.matchSuccessTrm
     def matchFailureClsSymbol: ClassSymbol = runtimeSymbols.matchFailureCls
     def matchFailureTrmSymbol: TermSymbol = runtimeSymbols.matchFailureTrm
+    def patternClsSymbol: ClassSymbol = runtimeSymbols.patternCls
+    def patternUnapplySymbol: TermSymbol = runtimeSymbols.patternUnapply
+    def patternUnapplyStringPrefixSymbol: TermSymbol = runtimeSymbols.patternUnapplyStringPrefix
     val builtinOpsByArity: Map[(Str, BuiltinSymbol.Arity), BuiltinSymbol] =
       import BuiltinSymbol.Arity.*
       List(Unary -> unaryOps, Binary -> binaryOps, Variadic -> anyOps).flatMap: (arity, ops) =>
@@ -945,6 +989,36 @@ extends Importer:
         N
     case _ => N
   
+  /** Recognizes the application of the class of a fixed-size number type to a single numeric literal, possibly
+    * negated, as in `Int32(42)` or `Float64(-1.5)`. Such an application denotes a literal of the type, both as a
+    * term and as a pattern, as the values of these types are not instances that the class could construct or
+    * destructure. The classes keep their constructors private, so that no other application of them is valid.
+    *
+    * The callee is recognized by looking its name up, without elaborating it: in a term, a reference to the class
+    * would access its private constructor.
+    *
+    * @return the value or a diagnostic for an invalid literal, or `N` for an ordinary application.
+    */
+  private def machineNumLiteralApp(callee: Tree, args: Ls[Tree]): Ctxl[Opt[Either[Message, MachineNum]]] =
+    if !newResolution then N else (callee, args) match
+      case (id: Ident, arg :: Nil) =>
+        def read(lit: IntLit | DecLit, negative: Bool): Opt[Either[Message, MachineNum]] =
+          ctx.get(id.name).flatMap(_.symbol).flatMap(_.asCls).flatMap(ctx.builtins.machineNumType)
+            .map(_.fromLiteral(lit, negative))
+        arg match
+          case lit @ (_: IntLit | _: DecLit) => read(lit, negative = false)
+          case PrefixOpApp(Ident("-"), lit @ (_: IntLit | _: DecLit)) => read(lit, negative = true)
+          case _ => N
+      case _ => N
+  
+  /** Locates a fixed-size number literal at its application, reporting any conversion error there. */
+  private def machineNumLit(number: Either[Message, MachineNum], loc: Opt[Loc]): Opt[syntax.Literal] =
+    number match
+    case Right(num) => S(MachineNumLit(num).withLoc(loc))
+    case Left(message) =>
+      raise(ErrorReport(message -> loc :: Nil))
+      N
+  
   def annot(tree: Tree): Ctxl[Opt[Annot]] = tree match
     case Keywrd(kw @ (
       Keyword.`abstract`
@@ -1008,7 +1082,19 @@ extends Importer:
             return S(Annot.Pure()(tree.toLoc))
           case _ => ()
         case _ => ()
-        S(Annot.Trm(trm)(tree.toLoc))
+        S(Annot.Trm(trm)(if newResolution then symbol else legacyAnnotSymbol(trm), tree.toLoc))
+  
+  private def legacyAnnotSymbol(trm: Term): Opt[Symbol] = trm.withoutCaptures match
+    case Term.App(base, _) => legacyAnnotSymbol(base)
+    case Term.TyApp(base, _) => legacyAnnotSymbol(base)
+    case t => t.symbol
+  
+  /** The identity used to diagnose a repeated annotation across a split definition. */
+  private def annotationKey(a: Annot): Opt[Symbol | Annot | Int] = a match
+    case t: Annot.Trm => t.symbol
+    // These annotations configure one property even when their arguments differ.
+    case _: Annot.Config | _: Annot.Debug | _: Annot.JsSymbol => S(a.ordinal)
+    case _ => S(a)
   
   private final case class EffectHandlerMethodSpec(
       methodName: Str,
@@ -1029,9 +1115,14 @@ extends Importer:
   /** Give the synthetic import the same module shape as an ordinary import alias,
     * so compiler-inserted selections use normal member resolution and lowering. */
   private def runtimeMember(symbol: DefinitionSymbol[?])(using Ctx): Term =
+    interpretRef(runtimeMemberRef(symbol), Trm)
+  
+  /** The selection of the member `symbol` of the runtime module, which its user interprets: as a term
+    * (see `runtimeMember`), or as the class that a definition extends (see `parentOf`). */
+  private def runtimeMemberRef(symbol: DefinitionSymbol[?])(using Ctx): Term =
     if newResolution then
       pipeTerm(Ctx.RefElem(State.runtimeModuleSymbol)(N).ref(N), State.runtimeSymbol)
-      interpretRef(Ctx.SelElem(State.runtimeSymbol, Ident(symbol.nme), symbol.bms).ref(N), Trm)
+      Ctx.SelElem(State.runtimeSymbol, Ident(symbol.nme), symbol.bms).ref(N)
     else State.runtimeSymbol.ref().synthSel(symbol)
   
   /** Build an effect handler around `body` for non-local control flow. */
@@ -1054,6 +1145,7 @@ extends Importer:
         mtdSym,
         tsym,
         PlainParamList(valueSym.fold(Nil)(sym => Param.simple(sym) :: Nil))(N) :: Nil,
+        Nil,
         N,
         N,
         S(spec.methodBody(valueSym)),
@@ -1438,7 +1530,7 @@ extends Importer:
     if unders.isEmpty && !alwaysLambda then st
     else
       val params = unders.iterator.map(Param.simple).toList
-      withTypeBinders(Term.Lam(PlainParamList(params)(N), st))
+      withTypeBinders(Term.Lam(PlainParamList(params)(N), st)(N))
   
   /** Record the explicit type binders in scope where `term` is written, for
     * new resolution's binder-support analysis (see NewResolver.shapeSupport).
@@ -1543,7 +1635,7 @@ extends Importer:
   
   /** Preserve operator-specific placeholder boundaries before exposing the argument list to `\`.
     * Infix operands also inherit an enclosing underscore lambda when their operator does not delimit one;
-    * embedding their elaborated terms keeps ordinary call-argument elaboration from resetting that scope.
+    * embedding their elaborated terms preserves that scope even with legacy call-argument delimiters.
     * Non-delimiting prefix operands stay as syntax for the unary type and dereference interpretations. */
   private def operatorApp(tree: PrefixOpApp | OpApp)(using Ctx, UnderCtx): Tree.App =
     def operand(arg: Tree, delimits: Bool): Tree = mapArgumentValue(arg): value =>
@@ -1704,14 +1796,17 @@ extends Importer:
         def captured(term: Term): Term = if newResolution then Term.Capture(term, symbol) else term
         val parent = withTypeBinders(
           new Term.New(captured(cls), args.map(captured), N)(FlowSymbol.neww(), typ).withLocOf(tree))
-        if newResolution then resolveNew(parent)
+        if newResolution then resolveNew(parent, asParent = true)
         // The header of an anonymous class is its instantiation, `new C(args)`, without the refinement body.
         val headerLoc = tree.toLoc.map(_.left ++ Loc(cls :: args))
         val definition = ClassDef.Plain(ctx.getOuter, syntax.Cls, symbol,
           BlockMemberSymbol(symbol.nme, Nil), Nil, S(parent), body, N, Nil, Nil, N, ctorAnnotations = Nil)(tree.toLoc, headerLoc, N)
         symbol.defn = S(definition)
         registerInheritance(definition)
-      if newResolution then resolveNew(res)
+      // In `(new C()).class`, elaborateSelection gives the receiver `new C()` the Clss interpretation.
+      // The selection can read an instance field named `class`. Constructing the receiver requires
+      // the usual direct-construction checks, including that C must be open if it names an object.
+      if newResolution then resolveNew(res, asParent = interp == Interpretation.Parent || rft.nonEmpty)
       res
     
     def elaborateProjection(prefix: Term, cls: Term, name: Ident): Term =
@@ -1734,7 +1829,7 @@ extends Importer:
       // `.class` chooses the class overload before requesting a receiver value.
       // Interpreting C as a receiver first would also select its companion.
       val preTrm = subterm(tree.prefix,
-        if newResolution && tree.name.name == "class" then Clss(instantiated = false) else interp.selectionReceiver)
+        if newResolution && tree.name.name == "class" then Clss(allowImplicitNamespaces = false) else interp.selectionReceiver)
       // Virtual modules have no runtime object. Recognize their literal members
       // before constructing a runtime selection, in either resolution mode.
       // Compare symbols so user-defined bindings named `source` or `unsafe` stay ordinary.
@@ -1839,7 +1934,7 @@ extends Importer:
       val derivedClsSym = ClassSymbol(Tree.DummyTypeDef(syntax.Cls), Tree.Ident(s"Handler$$${id.name}$$"))
       recordDefinitionScope(derivedClsSym)
       val Apps(base, argss) = c
-      val cp = subterm(base, Clss(instantiated = false))
+      val cp = subterm(base, Clss(allowImplicitNamespaces = false))
       // A handler always constructs its parent; omitting arguments invokes its
       // first parameter list with no arguments, including optional defaults.
       val args = argss match
@@ -1854,7 +1949,7 @@ extends Importer:
           Term.Capture(cp, derivedClsSym), args.map(Term.Capture(_, derivedClsSym)), N
         )(FlowSymbol.neww(), N).withLocOf(c))
         rctx.recordAccessSite(instance, ctx.scope)
-        resolveNew(instance)
+        resolveNew(instance, asParent = true)
         S(instance)
       else N
       derivedClsSym.defn = S(ClassDef(
@@ -1872,13 +1967,13 @@ extends Importer:
       case trm => raise(WarningReport(msg"Terms in handler block do nothing" -> trm.toLoc :: Nil))
       
       val tds = elabed.stats.map {
-          case td @ TermDefinition(Fun, sym, tsym, params, tparams, sign, body, flags, mf, annotations, comp) =>
-            params.reverse match
+          case td @ TermDefinition(k = Fun) =>
+            td.params.reverse match
               case ParamList(_, value :: Nil, _) :: newParams =>
                 if newParams.isEmpty then
                   raise(ErrorReport(msg"Handler function must have a parameter list before its continuation parameter list" -> td.toLoc :: Nil))
-                val newTd = TermDefinition(Fun, sym, tsym, newParams.reverse, tparams, sign, body, flags, mf, Nil, comp)(td.toLoc, td.headerLoc, td.scope)
-                S(HandlerTermDefinition(value.sym, newTd, annotations))
+                val newTd = td.copy(params = newParams.reverse, annotations = Nil)(td.toLoc, td.headerLoc, td.scope)
+                S(HandlerTermDefinition(value.sym, newTd, td.annotations))
               case _ =>
                 raise(ErrorReport(msg"Handler function is missing resumption parameter" -> td.toLoc :: Nil))
                 None
@@ -1961,11 +2056,7 @@ extends Importer:
       Term.FunTy(funTyParams(lhs), subterm(rhs, Tpe), N)
     case InfixApp(lhs, Keywrd(Keyword.`=>`), rhs) =>
       lhs match
-      case Tup(_) =>
-        ctx.nest(OuterCtx.LambdaOrHandlerBlock).givenIn:
-          val (syms, nestCtx) = funParams(lhs)
-          seedRestParameter(syms)
-          withTypeBinders(Term.Lam(syms, term(rhs, Trm)(using nestCtx)))
+      case Tup(_) => lambda(lhs, N)(term(rhs, Trm))
       case TyTup(tys) =>
         val constraints = tys.flatMap(maybeConstraint)
         val body = term(rhs, interp)
@@ -1986,7 +2077,7 @@ extends Importer:
     case tree @ InfixApp(lhs, Keywrd(Keyword.`is` | Keyword.`and` | Keyword.`or`), rhs) =>
       ifLike(Keyword.`if`, IfLikeForm.ReturningIf, shorthandSplit(tree), tree.toLoc)
     case InfixApp(Sel(pre, idn: Ident), Keywrd(Keyword.`#`), idp: Ident) =>
-      val c = subterm(idn, Clss(instantiated = false))
+      val c = subterm(idn, Clss(allowImplicitNamespaces = false))
       if newResolution then
         elaborateProjection(subterm(pre), c, idp)
       else
@@ -2025,7 +2116,9 @@ extends Importer:
           rhs.splitOn(acc)
       subterm(tree, interp)
     case tree @ App(sel @ Sel(labelId @ Ident(labelName), nme @ Ident("break")), Tup(args)) =>
-      val value = args match
+      // Only a label break needs this value. An ordinary method call elaborates its own
+      // arguments, so visiting them here as well would bind each placeholder twice.
+      def breakValue: Opt[Term] = args match
         case Nil => N
         case arg :: Nil => S(subterm(arg))
         case _ =>
@@ -2033,7 +2126,7 @@ extends Importer:
           N
       ctx.lookupLabel(labelName) match
       case LabelLookup.Found(binding) =>
-        Term.Break(binding.labelSymbol, binding.resultSymbol, value)
+        Term.Break(binding.labelSymbol, binding.resultSymbol, breakValue)
       case LabelLookup.AcrossBoundary(binding) =>
         if !ctx.potentiallyInstrumented then
           mkNonLabelSelectionApp(tree, sel, args)
@@ -2045,7 +2138,7 @@ extends Importer:
             "break",
             nme,
             args,
-            value.getOrElse(unit) :: Nil,
+            breakValue.getOrElse(unit) :: Nil,
           )
       case LabelLookup.NotFound =>
         mkNonLabelSelectionApp(tree, sel, args)
@@ -2069,10 +2162,17 @@ extends Importer:
         mkNonLabelSelectionApp(tree, sel, args)
     case prefix: PrefixOpApp => subterm(operatorApp(prefix), interp)
     case tree @ App(lhs, rhs) =>
-      val sym = FlowSymbol.app()
-      val lt = subterm(lhs, interp.applicationHead)
-      val rt = subterm(rhs)
-      app(lt, rt)(tree, N, sym)
+      val literal = rhs match
+        case Tup(args) => machineNumLiteralApp(lhs, args)
+        case _ => N
+      literal match
+      case S(number) =>
+        machineNumLit(number, tree.toLoc).fold(Term.Error().withLocOf(tree))(Term.Lit(_))
+      case N =>
+        val sym = FlowSymbol.app()
+        val lt = subterm(lhs, interp.applicationHead)
+        val rt = subterm(rhs)
+        app(lt, rt)(tree, N, sym)
     case tree: OpApp => subterm(operatorApp(tree), interp)
     // Under new resolution, a leading-dot selection only consults the implicit namespace
     // that flow requires of its value, or that of its scrutinee's type in a pattern, as a
@@ -2131,7 +2231,7 @@ extends Importer:
     case sel @ Sel(pre, nme) =>
       elaborateSelection(sel)
     case MemberProj(ct, nme) =>
-      val c = subterm(ct, Clss(instantiated = false))
+      val c = subterm(ct, Clss(allowImplicitNamespaces = false))
       val f = if newResolution then N else c.symbol.flatMap(_.asCls) match
         case S(cls: ClassSymbol) =>
           cls.tree.allSymbols.get(nme.name) match
@@ -2162,7 +2262,7 @@ extends Importer:
           syntheticLocalRef(args))(
           App(nme, Tup(Nil)) // FIXME
           , N, rs)
-      ))
+      )(N))
     case tree @ Tup(TermDef(Ins, f, N) :: fs) =>
       tupleLiteral(new Term.CtxTup((f :: fs).map(fld(_, interp.elements)))(tree), interp)
     case Modified(kw @ Keywrd(Keyword.`mut`), tree @ Tup(fields)) =>
@@ -2195,8 +2295,7 @@ extends Importer:
           case c => (false, c)
         val inner = mkNew(
           // * Note: we'll catch bad `new` targets during type checking
-          // The instantiation of a parent class is a class operand itself (see newOf).
-          subterm(c2, Clss(instantiated = !interp.isInstanceOf[Clss])),
+          subterm(c2, Clss(allowImplicitNamespaces = interp != Interpretation.Parent && !interp.isInstanceOf[Clss])),
           args.map(subterm(_)),
           bodo
         )(N)
@@ -2231,7 +2330,7 @@ extends Importer:
       val scrut = VarSymbol(Ident("caseScrut"), mut = false)
       val body = caseSplit(scrut, tree)
       val params = Param.simple(scrut) :: Nil
-      withTypeBinders(Term.Lam(PlainParamList(params)(N), body)).mkLocWith(kw)
+      withTypeBinders(Term.Lam(PlainParamList(params)(N), body)(N)).mkLocWith(kw)
     case PrefixApp(kw @ Keywrd(Keyword.`return`), body) =>
       ctx.getRetHandler match
       case ReturnHandler.Required(sym) =>
@@ -2418,9 +2517,11 @@ extends Importer:
       raise(ErrorReport(msg"Unsupported term in this position (${tree.describe})." -> tree.toLoc :: Nil))
       error
   
-  def arg(tree: Tree, interp: Interpretation)(using UnderCtx): Ctxl[Term] = tree match
-    case u: Under => subterm(tree, interp) // Note: currently `f(a, _, c)` is treated the same as `f of a, _, c`
-    case _ => term(tree, interp)
+  def arg(tree: Tree, interp: Interpretation)(using UnderCtx): Ctxl[Term] =
+    // In the legacy syntax only a bare `_` argument, as in `f(a, _, c)` or `f of a, _, c`,
+    // inherits the enclosing placeholder scope. In the new syntax every argument inherits it.
+    if lang.newUnderscoreAndApplicationSyntax || tree.isInstanceOf[Under] then subterm(tree, interp)
+    else term(tree, interp)
   def fld(tree: Tree, interp: Interpretation)(using UnderCtx): Ctxl[Elem] = tree match
     case InfixApp(id: Ident, Keywrd(Keyword.`:`), rhs) =>
       Fld(FldFlags.empty, Term.Lit(StrLit(id.name).withLocOf(id)), S(arg(rhs, interp)))
@@ -2580,10 +2681,146 @@ extends Importer:
   val notYetSupportedOverloadings: Set[(OuterKind, OuterKind)] = Set(
     Fun -> Cls,
     Fun -> Mod,
-    Pat -> Mod,
     ImmutVal -> Mod,
     MutVal -> Mod,
   )
+  
+  /** The method `apply` of the object of pattern `patSym`, a definition with pattern parameters,
+    * which uses the pattern as a partial function (see `PatternDef.applyMethod`). Its parameters
+    * are a pattern object for each parameter in `patternParams`, followed by the value to match.
+    *
+    * The context must be the pattern's own scope without the pattern's parameters: the method
+    * declares its own matcher parameters, and its body refers to the pattern by name. */
+  private def patternApplyMethod(patSym: PatternSymbol, patternParams: Ls[Param], loc: Opt[Loc], headerLoc: Opt[Loc])
+      (using Ctx): TermDefinition =
+    val name = patSym.id
+    val member = BlockMemberSymbol("apply", Nil)
+    val method = TermSymbol(Fun, S(patSym), new Ident("apply").withLocOf(name))
+    rctx.state.lexicalTypeBinders(method) = ctx.typeBinders
+    val matchers = patternParams.map: p =>
+      val sym = VarSymbol(p.sym.id, mut = false)
+      sym.sourceAliases = p.sym.sourceAliases
+      val param = p.copy(sym = sym)(p.toLoc)
+      sym.decl = S(param)
+      param
+    val input = VarSymbol(new Ident("input").withLocOf(name), mut = false)
+    val params = PlainParamList(matchers :+ Param.simple(input))(headerLoc)
+    val body = if ctx.mode is Mode.Light then Term.Missing else
+      ctx.nest(OuterCtx.NonReturnContext(S(method))).givenIn:
+        // The body is `if input is P(matchers...) as output then output`, built from symbols.
+        // Elaborating a syntax tree would let a matcher parameter named `input` or `output`
+        // capture these references, and would parse a pattern named `~` as a negation.
+        // The head refers to the pattern by name, as a written test does: the resolver only
+        // accepts the receiver of the method (`this`) as a value to compare the input with.
+        val args = matchers.map(p => constructor(syntheticLocalRef(p.sym), N, p.sym.id))
+        val head = constructor(term(name, Ptrn), S(args), name)
+        val output = VarSymbol(new Ident("output").withLocOf(name), mut = false)
+        val matched = head binds output.id
+        matched.symbol = output
+        val branch = mkMatch(syntheticLocalRef(input), matched, Else(syntheticLocalRef(output))(N))
+        ifLike(Keyword.`if`, IfLikeForm.ReturningIf, branch ~: End, name.toLoc)
+    // The owner is the pattern's object, so the flags are those of an object member.
+    val defn = TermDefinition(Fun, member, method, params :: Nil, Nil, N, N, S(body),
+      TermDefFlags.empty, Modulefulness.none, Nil, N)(loc, headerLoc, S(ctx.scope))
+    member.tsym = S(method)
+    method.defn = S(defn)
+    member.complete()
+    defn
+  
+  private def reportLateDeclaration(name: Str, decl: TermDef, impl: TermDef): Unit =
+    raise:
+      ErrorReport:
+        // * A declaration of another shape is no separate signature wherever it is written, so the message does
+        // * not suggest moving it.
+        if decl.isSeparateSignature then
+          msg"The signature of '$name' must be written before its definition" -> decl.toLoc
+          :: msg"defined here" -> impl.toLoc
+          :: Nil
+        else
+          msg"A declaration of '$name' cannot follow its definition" -> decl.toLoc
+          :: msg"defined here" -> impl.toLoc
+          :: msg"Only a signature without parameter lists (`fun f: T`) can be written apart from a definition"
+            -> N
+          :: Nil
+  
+  /** Check the member kind and symbolic name shared by the two headers. */
+  private def checkSeparateSignature(name: Str, sig: TermDef, impl: TermDef): Unit =
+    if sig.k isnt impl.k then raise:
+      ErrorReport:
+        msg"The signature and the definition of '$name' must be of the same kind" -> N
+        :: msg"${sig.k.desc.capitalize} signature here" -> sig.toLoc
+        :: msg"${impl.k.desc.capitalize} definition here" -> impl.toLoc
+        :: Nil
+    // * Like a modifier, a symbolic name belongs on the signature, which declares how callers refer to the member.
+    // * `definedSymbols` registers the symbolic names of both sides, so differing ones would both resolve.
+    (sig.symbName, impl.symbName) match
+    case (S(R(sigName)), S(R(implName))) if sigName.name =/= implName.name => raise:
+      ErrorReport:
+        msg"The signature and the definition of '$name' must have the same symbolic name" -> N
+        :: msg"signature's symbolic name" -> sigName.toLoc
+        :: msg"definition's symbolic name" -> implName.toLoc
+        :: Nil
+    case (N, S(R(implName))) => raise:
+      WarningReport:
+        msg"This symbolic name belongs on the signature of '$name', not on its definition" -> implName.toLoc
+        :: msg"signature here" -> sig.toLoc
+        :: Nil
+    case _ => ()
+  
+  /** Combines the annotations in source order so the definition's `@config` and `@dbg` settings take precedence.
+    * Reports misplaced annotations at their source and preserves their effect on the member. */
+  private def mergeSignatureAnnotations(sig: TermDefinition, annotations: Ls[Annot], statementLoc: Opt[Loc]): Ls[Annot] =
+    val name = sig.sym.nme
+    def warn(annot: Annot, problem: Message, other: Message -> Opt[Loc]): Unit =
+      raise(WarningReport(problem -> annot.toLoc :: other :: Nil))
+    // Keep the first occurrence for diagnostic locations.
+    val onDefinition = annotations.reverseIterator.flatMap(a => annotationKey(a).map(_ -> a)).toMap
+    val inherited = sig.annotations.filter:
+      case a @ Annot.Modifier(Keyword.`declare`) =>
+        raise(ErrorReport(msg"A 'declare'd signature cannot have a definition" -> a.toLoc
+          :: msg"definition here" -> statementLoc :: Nil))
+        false
+      case _: Annot.Modifier => true
+      case a =>
+        if Annot.Placement.of(a) is Annot.Placement.Definition then
+          warn(a, msg"This annotation belongs on the definition of '$name', not on its signature",
+            msg"definition here" -> statementLoc)
+        annotationKey(a).flatMap(onDefinition.get).foreach: other =>
+          a match
+          // * The member is installed under only one key.
+          case _: Annot.JsSymbol => raise:
+            ErrorReport:
+              msg"This annotation must be written only on the signature of '$name'" -> other.toLoc
+              :: msg"signature's annotation here" -> a.toLoc
+              :: Nil
+          case _ =>
+            warn(a, msg"This annotation is written on both the signature and the definition of '$name'",
+              msg"also written here" -> other.toLoc)
+        true
+    val sigVisibility = Visibility.written(sig.annotations)
+    val sigModifiers = sig.annotations.iterator.collect { case Annot.Modifier(mod) => mod }.toSet
+    val extras = annotations.filter:
+      case Annot.Modifier(Keyword.`private` | Keyword.`public`) if sigVisibility.nonEmpty => false
+      case Annot.Modifier(mod) if sigModifiers(mod) => false
+      case Annot.Modifier(Keyword.`declare` | Keyword.`staged`) => true
+      case m: Annot.Modifier =>
+        warn(m, msg"This modifier belongs on the signature of '$name', not on its definition",
+          msg"signature here" -> sig.toLoc)
+        true
+      case a =>
+        if Annot.Placement.of(a) is Annot.Placement.Signature then
+          warn(a, msg"This annotation belongs on the signature of '$name', not on its definition",
+            msg"signature here" -> sig.toLoc)
+        true
+    (sigVisibility, Visibility.written(annotations)) match
+      case (S(sigVis), S(defnVis)) if sigVis isnt defnVis => raise:
+        ErrorReport:
+          msg"The signature and the definition of '$name' must have the same visibility" -> N
+          :: msg"signature here" -> sig.toLoc
+          :: msg"definition here" -> statementLoc
+          :: Nil
+      case _ => ()
+    inherited ::: extras
   
   // * Some blocks do not have a meaningful result,
   // * e.g., constructor blocks or top-level blocks (in MLscript files and diff-tests);
@@ -2603,13 +2840,9 @@ extends Importer:
     def completeIfReady(member: BlockMemberSymbol): Unit =
       if member.trees.forall:
           case td: Tree.TypeDef => td.symbol.defn.nonEmpty
-          case _: Tree.TermDef => member.asTrm.flatMap(_.defn).exists: defn =>
-            // A separate signature is elaborated before the implementation;
-            // listeners must observe the final symbol and body together.
-            member.trmImplTree.isEmpty || defn.body.nonEmpty
+          case td: Tree.TermDef => member.asTrm.flatMap(_.defn).exists(defn => td.rhs.isEmpty || defn.body.nonEmpty)
       then member.complete()
     val fieldInterpretation = resultInterp.elements
-    val newSignatureTrees = mutable.Map.empty[Str, Tree] // * Store trees of signatures
     
     // * Check for double/incompatible definitions and declarations
     blk.definedSymbols.foreach: (name, sym) =>
@@ -2674,13 +2907,18 @@ extends Importer:
         if decls.length > 1 then
           raise(ErrorReport(msg"Multiple declarations of symbol '$name'" -> N ::
             decls.map(msg"declared here" -> _.toLoc)))
-        val sig = decls.collectFirst:
-          case td
-            if td.annotatedResultType.isDefined
-            && td.paramLists.isEmpty
-            => td.annotatedResultType.get
-        sig.foreach: sig =>
-          newSignatureTrees += name -> sig
+        
+        // * A pattern is an object that shares its name with nothing else. The check of definitions above
+        // * rejects its overloads with other definitions, but not those with a declaration, such as the
+        // * signature `fun P: T`. Code generation stores the object of a class-like definition in the value
+        // * of the term of the same name, which a declaration alone never defines.
+        sym.patTree.foreach: pat =>
+          decls.foreach: decl =>
+            raise:
+              ErrorReport:
+                msg"Illegal overloading of ${pat.k.desc} '$name'" -> pat.toLoc
+                :: msg"with ${decl.k.desc} of the same name" -> decl.toLoc
+                :: Nil
     
     // TODO extract this into a separate method
     // * @param funs:
@@ -2766,34 +3004,41 @@ extends Importer:
         newCtx.givenIn:
           go(sts, Nil, newAcc)(N)
       
-      case Spread(Keywrd(Keyword.`...`), S(body)) :: sts =>
+      case (spread @ Spread(Keywrd(Keyword.`...`), S(body))) :: sts =>
         reportUnusedAnnotations
-        go(sts, Nil, RcdSpread(term(body, fieldInterpretation)) :: acc)(N)
+        go(sts, Nil, RcdSpread(term(body, fieldInterpretation)).withLocOf(spread) :: acc)(N)
       case InfixApp(key, Keywrd(Keyword.`:`), rhs) :: sts =>
         val (lhs, fieldMut) = key match
           case Modified(Keywrd(Keyword.`mut`), name) => (name, true)
           case name => (name, false)
         var newCtx = ctx
-        val (rlhs, rhs_t) = rhs match
-          case _: Under => (lhs, subterm(rhs, fieldInterpretation))
+        // A record type field whose type spells out parameter lists is a method (see TermDefinition).
+        val (rlhs, rhs_t, fieldParams) = rhs match
+          case _: Under => (lhs, subterm(rhs, fieldInterpretation), Nil)
           case _ =>
             lhs match
             case Apps(base, tups) =>
               val rrhs = tups.foldRight(rhs):
                 InfixApp(_, Keywrd(Keyword.`=>`), _)
               val bounds = if (mutableRecord || fieldMut) && fieldInterpretation == Tpe then wildcardType(rrhs) else N
-              (base, bounds.getOrElse(term(rrhs, fieldInterpretation)))
+              val rhs_t = bounds.getOrElse(term(rrhs, fieldInterpretation))
+              val fieldParams = if newResolution && fieldInterpretation == Tpe && bounds.isEmpty
+                then recordFieldParamLists(rrhs, rhs_t, mutableRecord || fieldMut)
+                else Nil
+              (base, rhs_t, fieldParams)
         val newAcc = rlhs match
           case id: Ident if fieldInterpretation == Tpe =>
             // Record type fields declare interfaces, not local value bindings.
             // Keep their types directly so lookup never follows initializer flow.
             reportUnused(annotations.filterNot(_.isInstanceOf[Annot.JsSymbol]))
             val field = Term.Lit(StrLit(id.name)).withLocOf(id)
-            recordFieldScope(RcdField.signature(field, rhs_t, fieldMut, MemberKey.symbol(annotations))) :: acc
+            recordFieldScope(RcdField.signature(field, rhs_t, fieldParams, fieldMut, mutableRecord,
+              MemberKey.symbol(annotations))) :: acc
           case id: Ident =>
             val sym = new VarSymbol(id, mut = true)
             newCtx += id.name -> sym
-            recordFieldScope(RcdField.source(Term.Lit(StrLit(id.name)).withLocOf(id), Ctx.RefElem(sym)(N).ref(S(id)), fieldMut))
+            recordFieldScope(RcdField.source(Term.Lit(StrLit(id.name)).withLocOf(id), Ctx.RefElem(sym)(N).ref(S(id)),
+                fieldMut, mutableRecord))
               :: defineVar(sym, rhs_t)(Loc(rlhs, rhs))
               :: LetDecl(sym, annotations)(id.toLoc)
               :: acc
@@ -2801,17 +3046,17 @@ extends Importer:
             reportUnusedAnnotations
             val field = Term.Lit(lit).withLocOf(lit)
             recordFieldScope(if fieldInterpretation == Tpe
-              then RcdField.signature(field, rhs_t, fieldMut, N)
-              else RcdField.source(field, rhs_t, fieldMut)
+              then RcdField.signature(field, rhs_t, fieldParams, fieldMut, mutableRecord, N)
+              else RcdField.source(field, rhs_t, fieldMut, mutableRecord)
             ) :: acc
           case Bra(Round, inner) =>
             reportUnusedAnnotations
             val key = term(inner, Trm)
-            recordFieldScope(if fieldInterpretation == Tpe then RcdField.signature(key, rhs_t, fieldMut, N)
-              else RcdField.source(key, rhs_t, fieldMut)) :: acc
+            recordFieldScope(if fieldInterpretation == Tpe then RcdField.signature(key, rhs_t, fieldParams, fieldMut, mutableRecord, N)
+              else RcdField.source(key, rhs_t, fieldMut, mutableRecord)) :: acc
           case _ =>
             raise(ErrorReport(msg"Unexpected record key shape." -> rlhs.toLoc :: Nil))
-            recordFieldScope(RcdField.source(Term.Error().withLocOf(rlhs), rhs_t, fieldMut)) :: acc
+            recordFieldScope(RcdField.source(Term.Error().withLocOf(rlhs), rhs_t, fieldMut, mutableRecord)) :: acc
         newCtx.givenIn:
           go(sts, Nil, newAcc)(N)
       case (hd @ LetLike(kw @ Keywrd(`let`), Apps(id: Ident, tups), rhso, N)) :: sts
@@ -2880,17 +3125,26 @@ extends Importer:
         td.name match
           case R(id) =>
             val sym = members.getOrElse(id.name, die)
-            val owner =
-              // * Instance declarations are not meant to be exported as externally-available members,
-              // * even when declared within some class or module.
-              if (k is Ins) then N else ctx.outer.inner
-            if (k is MutVal) && owner.isEmpty then
+            val signatureFor = if rhs.nonEmpty then N else sym.trmImplTree match
+              case S(impl) if sym.trees.iterator.takeWhile(_ isnt td).exists(_ is impl) =>
+                reportLateDeclaration(id.name, td, impl)
+                return go(sts, Nil, acc)(N)
+              case impl => impl.filter(_ => td.isSeparateSignature)
+            // Multiple declarations have already been diagnosed. Only the first supplies the signature.
+            val separate = sym.tsym.filter(_.defn.isEmpty).flatMap(_.termDeclaration)
+            if rhs.isEmpty && separate.isDefined then return go(sts, Nil, acc)(N)
+            signatureFor.foreach(checkSeparateSignature(id.name, td, _))
+            val defnAnnotations = separate.fold(annotations)(mergeSignatureAnnotations(_, annotations, statementLoc))
+            val definition = signatureFor.getOrElse(td)
+            // Instances are local even inside a class or module.
+            val owner = if definition.k is Ins then N else ctx.outer.inner
+            if signatureFor.isEmpty && (k is MutVal) && owner.isEmpty then
               raise:
                 ErrorReport:
                   msg"Mutable 'val' definitions are only valid as members of a module, object, or class definition" -> statementLoc
                   :: Nil
               return go(sts, Nil, acc)(N)
-            if owner.isDefined && !identifierPattern.matches(id.name) then
+            if signatureFor.isEmpty && owner.isDefined && !identifierPattern.matches(id.name) then
               raise:
                 ErrorReport:
                   msg"Illegal ${k.desc} member name: '${id.name}'" -> nme.toLoc
@@ -2906,88 +3160,138 @@ extends Importer:
               case pss => pss
             val isMethod = owner.exists(_.isInstanceOf[ClassSymbol])
             
-            val tsym = TermSymbol(k, owner, id) // TODO?
+            val tsym = separate.map(_.tsym).getOrElse:
+              val tsym = TermSymbol(definition.k, owner, definition.name.getOrElse(die))
+              rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
+              tsym
             val bindingScope = ctx.scope
-            // Recorded before the definition's own type parameters enter scope.
-            rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
             
-            val elaborateDefinition: Ctx ?=> TermDefinition = newCtx ?=>
+            val headerCtx = ctx.nest(OuterCtx.NonReturnContext(S(tsym)))
+            val newAcc = debugElaboration(defnAnnotations):
+              given Ctx = headerCtx
               
               log(dbg"Processing term definition $nme")
-              // * Add type parameters to context
-              val (tps, newCtx1) = td.typeParams match
-                case S(t) =>
-                  val (tps, ctx) = typeParams(t)
-                  (S(tps), ctx)
-                case N => (N, ctx)
-              if newResolution then tps.foreach(ps => registerTypeParameters(tsym, ps.map(_.sym)))
-              // * Add parameters to context
-              var newCtx = newCtx1
-              val pss = paramLists.map: ps =>
+              val tps = td.typeParams.map(typeParams)
+              val own = tps.iterator.flatten.map(_.sym).toList
+              if newResolution then registerTypeParameters(tsym, own)
+              var newCtx = headerCtx ++ own.iterator.map(p => p.name -> p)
+              // Lists beyond the public method's last arrow belong to its returned function.
+              // Elaborating them as lambdas also puts their parameters in the lambda's lexical scope.
+              val (methodLists, resultLists) = separate match
+                case S(decl) if newResolution && (k is Fun) => paramLists.splitAt(decl.signatureParams.length)
+                case _ => (paramLists, Nil)
+              val pss = methodLists.map: ps =>
                 val (res, newCtx2) = funParams(ps)(using newCtx)
                 newCtx = newCtx2
                 res
               
-              // * Elaborate signature
-              val st = td.annotatedResultType.orElse(newSignatureTrees.get(id.name)) // FIXME: may elaborate external sig twice!!
-              val s = st.map:
-                // unwrap possible module modifier
-                // e.g, `fun f: module M`
-                //              ^^^^^^
-                case TypeDef(Mod, st, N) => term(st, Tpe)(using newCtx)
-                case st => term(st, Tpe)(using newCtx)
-              
-              if td.annotatedResultType.isEmpty then
-                s.foreach: sign =>
-                  if newResolution then registerParameterSignature(pss, sign)
-                  else checkSignatureOptionality(pss, sign)
-              pss.foreach(seedRestParameter)
+              val resultTree = td.annotatedResultType
+              val resultTypeTree = resultTree.map:
+                case TypeDef(Mod, tpe, N) => tpe
+                case tpe => tpe
+              val sign = resultTypeTree.filter(_ => resultLists.isEmpty).map(term(_, Tpe)(using newCtx))
+              // * A result annotation that follows parameter lists of the returned function declares the result of
+              // * that function, not the result of this definition.
+              val returnedResultTree = resultTypeTree.filter(_ => resultLists.nonEmpty)
+              val signatureParams = separate match
+                case S(decl) => decl.signatureParams
+                case N if newResolution && (k is Fun) && pss.isEmpty =>
+                  sign.toList.flatMap(signatureParamLists(resultTree.get, _))
+                case _ => Nil
+              if newResolution && k.isInstanceOf[Val] then resultTree.foreach(rejectParamLists(_, k.desc))
+              val missingLists = signatureParams.length - pss.length
+              val literal = rhs.filter(_ => missingLists > 0).flatMap(literalParamLists(_, missingLists))
+              val literalPss = literal.fold(Nil)(_.params).map: ps =>
+                val (res, newCtx2) = funParams(ps)(using newCtx)
+                newCtx = newCtx2
+                res
+              // * The scrutinee of a `case` function is its parameter. The parameters of an implicit lambda are its
+              // * placeholders, which elaborating its body determines.
+              val caseParams = literal.flatMap(_.last).collect:
+                case _: Case => PlainParamList(Param.simple(VarSymbol(Ident("caseScrut"), mut = false)) :: Nil)(N)
+              val placeholders = literal.flatMap(_.last).collect:
+                case _: PrefixApp => mutable.ArrayBuffer.empty[VarSymbol]
+              softTODO(placeholders.isEmpty || (ctx.mode is Mode.Full),
+                "Lightweight elaboration cannot determine the parameters of an implicit lambda without its body")
+              val writtenBeforeBody = pss ::: literalPss ::: caseParams.toList
+              def register(lists: Ls[ParamList]): Unit =
+                if newResolution then separate.flatMap(_.writtenType).orElse(sign).foreach: publicType =>
+                  registerDefinitionSignature(tsym, lists, own, signatureParams, publicType,
+                    definitionHeaderLoc(td, annotations, statementLoc))
+                else separate.flatMap(_.writtenType).foreach(checkSignatureOptionality(lists, _))
+              if placeholders.isEmpty && (rhs.nonEmpty || signatureFor.isEmpty && (k is MutVal)) then register(writtenBeforeBody)
+              writtenBeforeBody.foreach(seedRestParameter)
               
               val body: Opt[Term] = rhs match
                 case N => N
                 case _ if ctx.mode is Mode.Light => S(Term.Missing)
                 case S(rhs) => S:
-                  val nonLocalRetHandler = TempSymbol(N, initErasedType = N, s"nonLocalRetHandler$$${id.name}")
-                  val hasGeneratorAnnotation = annotations.exists(_.isInstanceOf[Annot.Generator])
-                  val hasAsyncAnnotation = annotations.exists(_.isInstanceOf[Annot.Async])
-                  if pss.isEmpty && hasGeneratorAnnotation then
+                  val hasGeneratorAnnotation = defnAnnotations.exists(_.isInstanceOf[Annot.Generator])
+                  val hasAsyncAnnotation = defnAnnotations.exists(_.isInstanceOf[Annot.Async])
+                  val hasParamLists = writtenBeforeBody.nonEmpty || placeholders.nonEmpty
+                  if !hasParamLists && hasGeneratorAnnotation then
                     raise(ErrorReport(msg"Generators are not supported on functions without a parameter list" -> statementLoc :: Nil))
-                  newCtx.nest(OuterCtx.Function(nonLocalRetHandler, S(tsym))(pss.nonEmpty && hasGeneratorAnnotation, hasAsyncAnnotation)).givenIn: newCtx ?=>
-                    val b = term(rhs, Trm)(using newCtx)
-                    if nonLocalRetHandler.directRefs.isEmpty then b else
-                      mkEffectHandleAbortive(
-                        nonLocalRetHandler,
-                        "‹non-local return effect›",
-                        EffectHandlerMethodSpec("ret", S("value"), requireEffectMethodValue("ret", _)) :: Nil,
-                        b,
-                      )
-              val r = FlowSymbol(s"‹result of ${sym}›")
+                  // * Elaborate a function body with `elaborate`, in a context where an explicit `return` returns from
+                  // * that function. A `return` in a lambda nested in the body reaches the function through the
+                  // * handler that the body then installs.
+                  def functionBody(isGenerator: Bool, isAsync: Bool)(elaborate: Ctxl[Term])(using Ctx): Term =
+                    val nonLocalRetHandler = TempSymbol(N, initErasedType = N, s"nonLocalRetHandler$$${id.name}")
+                    ctx.nest(OuterCtx.Function(nonLocalRetHandler, S(tsym))(isGenerator, isAsync)).givenIn:
+                      val b = elaborate
+                      if nonLocalRetHandler.directRefs.isEmpty then b else
+                        mkEffectHandleAbortive(
+                          nonLocalRetHandler,
+                          "‹non-local return effect›",
+                          EffectHandlerMethodSpec("ret", S("value"), requireEffectMethodValue("ret", _)) :: Nil,
+                          b,
+                        )
+                  // * The function that takes the parameter list `params` and then the lists `rest`, which the
+                  // * definition writes after those of its signature. The last list binds the parameters of the
+                  // * written body, so that body is the body of the function that takes this list: a `return` in
+                  // * `fun f(x)(y) = ...` returns from the application to `y` even when `f` itself only takes `x`.
+                  // * Leaving the body in the enclosing definition would make that `return` a non-local one, to a
+                  // * call of `f` that has already returned.
+                  // * A result annotation follows the last list, so it declares the result of the same function.
+                  def returnedFunction(params: Tree, rest: Ls[Tree])(using Ctx): Term = rest match
+                    case next :: rest => lambda(params, N)(returnedFunction(next, rest))
+                    case Nil => lambda(params, returnedResultTree):
+                      functionBody(isGenerator = false, isAsync = false)(term(rhs, Trm))
+                  functionBody(hasParamLists && hasGeneratorAnnotation, hasAsyncAnnotation)(literal match
+                    case S(FunctionLiteral(_, caseTree: Case, S(_))) => caseSplit(caseParams.get.params.head.sym, caseTree)
+                    case S(FunctionLiteral(_, PrefixApp(_, body), S(_))) =>
+                      given UnderCtx = UnderCtx(placeholders)
+                      subterm(body, Trm)
+                    case S(FunctionLiteral(_, body, _)) => term(body, Trm)
+                    case N => resultLists match
+                      case Nil => term(rhs, Trm)
+                      case params :: rest => returnedFunction(params, rest)
+                  )(using newCtx)
               
-              val mfn = st match
-                // st.isModified(Mod) indicates if the function marks
-                // its result as "module". e.g, `fun f: module M`
-                //                                      ^^^^^^
-                case S(st) if st.isModified(Mod) =>
-                  Modulefulness.ofSign(s)(true)
-                case _ =>
-                  Modulefulness.none
+              val mfn = if sign.nonEmpty && resultTree.exists(_.isModified(Mod)) then Modulefulness.ofSign(sign)(true) else Modulefulness.none
               
-              // Retain the source signature's meaning; Erasure decides which arrows are physical parameters.
-              if newResolution then s.foreach(registerSignature)
-              val tdf = TermDefinition(k, sym, tsym, pss, tps, s, body, 
-                TermDefFlags.empty.copy(isMethod = isMethod, hasResultAnnotation = td.annotatedResultType.isDefined), mfn, annotations, N)(
+              val placeholderParams = placeholders.map(ps => PlainParamList(ps.iterator.map(Param.simple).toList)(N))
+              placeholderParams.foreach: ps =>
+                register(writtenBeforeBody ::: ps :: Nil)
+                seedRestParameter(ps)
+              
+              val tdf = TermDefinition(definition.k, sym, tsym, writtenBeforeBody ::: placeholderParams.toList,
+                if separate.isEmpty then signatureParams else Nil, tps, sign, body,
+                TermDefFlags.empty.copy(isMethod = isMethod, hasResultAnnotation = signatureFor.isEmpty &&
+                  sign.isDefined && (separate.nonEmpty || signatureParams.isEmpty)), mfn, defnAnnotations, N)(
                 statementLoc, definitionHeaderLoc(td, annotations, statementLoc), S(bindingScope))
-              sym.tsym = S(tsym)
-              tsym.defn = S(tdf)
-              if newResolution then registerResultSignature(tdf)
               
-              tdf
+              sym.tsym = S(tsym)
+              if newResolution then sign.foreach(registerSignature)
+              if signatureFor.nonEmpty then
+                tsym.decl = S(tdf)
+                acc
+              else
+                val r = FlowSymbol(s"‹result of ${sym}›")
+                tsym.defn = S(tdf)
+                completeIfReady(sym)
+                tdf :: acc
             
-            val tdf = debugElaboration(annotations):
-              ctx.nest(OuterCtx.NonReturnContext(S(tsym))).givenIn(elaborateDefinition)
-            
-            completeIfReady(sym)
-            go(sts, Nil, tdf :: acc)(N)
+            go(sts, Nil, newAcc)(N)
           case L(d) =>
             reportUnusedAnnotations
             raise(d)
@@ -3052,6 +3356,8 @@ extends Importer:
         
         newCtx ++= tps.map(tp => tp.sym.name -> tp.sym) // TODO: correct ++?
         if newResolution && (k isnt Als) then registerTypeParameters(td.symbol, tps.map(_.sym))
+        // The definition's own scope, in which its value parameters are not bound.
+        val unparameterizedCtx = newCtx
         
         val isDataClass = annotations.exists:
           case Annot.Modifier(Keyword.`data`) => true
@@ -3086,7 +3392,7 @@ extends Importer:
               tsym.k,
               fsym,
               tsym,
-              Nil, N, N,
+              Nil, Nil, N, N,
               if newResolution
                 then S(Term.Capture(Term.SimpleRef(p.sym)(N), tsym))
                 else S(p.sym.ref())
@@ -3173,6 +3479,15 @@ extends Importer:
               msg"Illegal body of ${k.desc} definition (should be a block; found ${t.describe})." -> t.toLoc :: Nil))
             (new Blk(Nil, Term.OmittedResult()), ctx)
         
+        // `open` permits extending a class and overriding a function or a value. A pattern can
+        // be neither extended nor overridden (see `Inheritance.validateNestedDefinitions`).
+        if k is Pat then annotations.foreach:
+          case modifier @ Annot.Modifier(Keyword.`open`) => raise(ErrorReport(
+            msg"Pattern '${nme.name}' cannot be 'open', as it can be neither extended nor overridden" ->
+              modifier.toLoc :: Nil,
+            source = Diagnostic.Source.Compilation))
+          case _ => ()
+        
         val defn = debugElaboration(annotations)(k match
         case Als =>
           val alsSym = td.symbol.asInstanceOf[TypeAliasSymbol] // TODO improve `asInstanceOf`
@@ -3218,28 +3533,58 @@ extends Importer:
               raise(ErrorReport(msg"Pattern definitions must have a body." -> statementLoc :: Nil))
               Tree.Under()
             // Elaborate the pattern body with the pattern parameters.
-            val pat = pattern(rhs, extractionParams.map(p => p.sym.name -> p.sym).toMap)(
+            val extractionBindings = extractionParams.iterator.map(p => p.sym.name -> p.sym).toMap
+            val pat = pattern(rhs, extractionBindings)(
               using ctx ++ patternParams.iterator.map(p => p.sym.name -> p.sym))
             // Report all invalid variables we found in the top-level pattern.
             pat.variables.report
+            extractionParams.foreach: param =>
+              val name = param.sym.name
+              val visible = extractionBindings(name)
+              if visible isnt param.sym then
+                raise(ErrorReport(msg"Extraction parameter '$name' has no binding because a later parameter shadows it." ->
+                  param.sym.toLoc :: msg"The later parameter is declared here." -> visible.toLoc :: Nil))
+              // An inconsistent or negated binding already has a diagnostic at the offending sub-pattern.
+              else if !pat.variables.varMap.contains(name) && !pat.variables.invalidVars.exists(_._1.id.name == name) then
+                raise(ErrorReport(msg"Pattern '${patSym.nme}' does not bind extraction parameter '$name'." ->
+                  param.sym.toLoc :: Nil))
             // Pair the remaining variables with the extraction parameters.
             // Guarded aliases already use these symbols so their elaborated
-            // references remain valid. We only report warnings for unbound variables
-            // because they are harmless. Variables used in guard conditions
-            // (from `where` clauses) are not considered useless.
+            // references remain valid. Extra bindings are harmless and only warrant a warning
+            // when no guard (`where` clause) uses them.
             val guardedNames = pat.varNamesUsedInGuards
             pat.variables.varMap.foreach: (name, aliases) =>
-              extractionParams.find(_.sym.name == name) match
-                case S(param) => aliases.foreach(_.symbol = param.sym)
+              extractionBindings.get(name) match
+                case S(symbol) => aliases.foreach(_.symbol = symbol)
                 case N if !guardedNames.contains(name) =>
                   raise(WarningReport(msg"Unused pattern binding: $name." -> aliases.head.toLoc :: Nil))
                 case _ => ()
             scoped("ucs:ups")(log(dbg"elaborated pattern body: ${pat.showDbg}"))
             scoped("ucs:ups:tree")(log(dbg"elaborated pattern body: ${pat.showAsTree}"))
+            // A definition without pattern parameters defines a pattern object (see `PatternDef.isPatternObject`):
+            // its class extends the `Pattern` class of the runtime, from which it inherits the method `apply`.
+            // The methods of any other definition also take pattern objects, so it has its own `apply`.
+            val (ext, applyMethod) =
+              if patternParams.isEmpty then
+                (parentOf(S(Tree.Trm(runtimeMemberRef(State.patternClsSymbol)))), N)
+              else (N, S:
+                patternApplyMethod(patSym, patternParams, statementLoc, headerLoc)(using unparameterizedCtx))
+            // The name of the pattern is also the type of the values that it matches (see
+            // `PatternDef.matchedType`). An abstract type declaration gives the name the lookup of a type
+            // name and an unknown representation. It takes the visibility of the pattern, since the two are
+            // one member for users.
+            val matchedType = Option.when(newResolution):
+              val typeSym = TypeAliasSymbol(nme)
+              recordDefinitionScope(typeSym)(using outerCtx)
+              val visibility = annotations.collect:
+                case modifier @ Annot.Modifier(Keyword.`private` | Keyword.`public`) => modifier
+              val declaration = semantics.TypeDef(owner, typeSym, sym, tps, N, N, visibility)(statementLoc, headerLoc)
+              typeSym.defn = S(declaration)
+              declaration
             // `paramsOpt` is set to `N` because we don't want parameters to
             // appear in the generated class's constructor.
             val pd = PatternDef(owner, patSym, sym, tps, allParams,
-              patternParams, extractionParams, pat, annotations)(statementLoc, headerLoc)
+              patternParams, extractionParams, pat, ext, applyMethod, matchedType, annotations)(statementLoc, headerLoc)
             patSym.defn = S(pd)
             if newResolution then checkPatternDefinition(pd)
             pd
@@ -3300,6 +3645,7 @@ extends Importer:
                     sym,
                     ctsym,
                     allCtorPss,
+                    Nil,
                     S(tps.map(tp => Param(FldFlags.empty, tp.sym, N, Modulefulness.none, Nil)(tp.toLoc))),
                     S(resultType),
                     N,
@@ -3324,7 +3670,11 @@ extends Importer:
         case Trt | Mxn => lastWords(s"Unexpected type definition kind here: $k")
         )
         completeIfReady(sym)
-        go(sts, Nil, defn :: acc)(N)
+        // The type that a pattern declares is a definition of the same block (see `PatternDef.matchedType`).
+        val defns = defn match
+          case PatternDef(matchedType = S(declaration)) => defn :: declaration :: acc
+          case _ => defn :: acc
+        go(sts, Nil, defns)(N)
       case Annotated(annotation, target) :: sts =>
         go(target :: sts, annotations ++ annot(annotation), acc)(statementLoc)
       // * With tight right precedence, `#config(args)` is parsed as `App(Directive(config, Tup()), Tup(args))`.
@@ -3434,12 +3784,15 @@ extends Importer:
         else Term.OmittedResult()
     )
   
-  def newOf(td: TypeDef): Ctxl[Opt[Term.New]] =
-    td.extension
+  def newOf(td: TypeDef): Ctxl[Opt[Term.New]] = parentOf(td.extension)
+  
+  /** The instantiation of its parent class that a definition performs, where `extension` is the class of
+    * its extension clause with the arguments of that class, if any. */
+  private def parentOf(extension: Opt[Tree]): Ctxl[Opt[Term.New]] =
+    extension
     match
-    // Inheritance checks need the parent class while this class is elaborated, so the
-    // instantiation of the parent is a class operand rather than a value.
-    case S(ext) => S(term(ProperNew(S(ext), N), Clss(instantiated = false)))
+    // Inheritance checks need the parent class while this definition is elaborated.
+    case S(ext) => S(term(ProperNew(S(ext), N), Interpretation.Parent))
     case N => N
     match
     case S(n: Term.New) => S(n)
@@ -3518,6 +3871,115 @@ extends Importer:
         case _ => ()
       checkSignatureOptionality(pss, rhs)
     case _ => ()
+  
+  /** The number of parameter lists that the function signature `tree` spells out: one for each
+    * unparenthesized arrow, including the arrows of its result, as in `Int -> Int -> Int`. A quantifier,
+    * as in `[A] -> A -> A`, spells out no list. Parentheses, aliases, and other type operators end the
+    * lists: `Int -> (Int -> Int)` has a single list and returns a function value. */
+  private def spelledParamListCount(tree: Tree): Int = tree match
+    case InfixApp(TyTup(_), Keywrd(Keyword.`->`), body) => spelledParamListCount(body)
+    case InfixApp(_, Keywrd(Keyword.`->`), Effectful(_, result)) => 1 + spelledParamListCount(result)
+    case InfixApp(_, Keywrd(Keyword.`->`), result) => 1 + spelledParamListCount(result)
+    case _ => 0
+  
+  /** The parameter lists that the function signature `tree`, elaborated as `sign`, spells out (see
+    * [[spelledParamListCount]]) in source order.
+    * In new resolution, these make `fun f: (Int, Int) -> Int` a method with an `(Int, Int)` parameter list.
+    * Each parameter retains the corresponding domain type in the signature's scope.
+    */
+  private def signatureParamLists(tree: Tree, sign: Term)(using State): Ls[ParamList] = (tree, sign) match
+    case (InfixApp(TyTup(_), Keywrd(Keyword.`->`), body), Term.Forall(_, _, bodyTerm)) =>
+      signatureParamLists(body, bodyTerm)
+    case (InfixApp(domain, Keywrd(Keyword.`->`), result), Term.FunTy(domainTerm, resultTerm, _)) =>
+      val resultTree = result match
+        case Effectful(_, result) => result
+        case result => result
+      signatureParamList(domain, domainTerm) :: signatureParamLists(resultTree, resultTerm)
+    case _ =>
+      softAssert(spelledParamListCount(tree) == 0 || sign.isInstanceOf[Term.Error],
+        "An elaborated signature must retain the arrows that its tree spells out")
+      Nil
+  
+  /** A body written as an immediate function literal, which writes parameter lists of the definition (see
+    * [[literalParamLists]]): the parameter lists of its leading lambdas, followed by its rest `body`. When `last`
+    * is defined, `body` is a `case` function or an implicit lambda `=> ...`, which writes the last list. */
+  private case class FunctionLiteral(params: Ls[Tup], body: Tree, last: Opt[Case | PrefixApp])
+  
+  /** The `count` parameter lists that the definition body `body` writes as an immediate function literal, or `N`
+    * if it is no such literal. A literal writes the parameter lists of its leading `=>` lambdas, as in `x => y => x`,
+    * and those of the `case` function or implicit lambda (`=> _ + _`) that may end them. The literal or any of its
+    * nested lambdas can stand on an indented line of its own or in braces. A parenthesized literal is an ordinary
+    * expression, which writes no list: `fun f: Int -> Int = (x => x)` is an error. */
+  private def literalParamLists(body: Tree, count: Int): Opt[FunctionLiteral] = body match
+    case _ if count == 0 => S(FunctionLiteral(Nil, body, N))
+    // A body on an indented line of its own or in braces is a block of one statement, which evaluates to that
+    // statement.
+    case Block(literal :: Nil) => literalParamLists(literal, count)
+    case InfixApp(params: Tup, Keywrd(Keyword.`=>`), rest) =>
+      literalParamLists(rest, count - 1).map(literal => literal.copy(params = params :: literal.params))
+    case last: Case if count == 1 => S(FunctionLiteral(Nil, last, S(last)))
+    case last @ PrefixApp(Keywrd(Keyword.`=>`), _) if count == 1 && lang.newUnderscoreAndApplicationSyntax =>
+      S(FunctionLiteral(Nil, last, S(last)))
+    case _ => N
+  
+  /** The parameter list described by the domain `domain` of a function type, elaborated as `domainTerm`
+    * by `funTyParams`. A labeled parameter type, as in `(x: Int) -> Int`, names its parameter; the others
+    * have the empty name, which no source name can be, and diagnostics refer to them by their positions. */
+  private def signatureParamList(domain: Tree, domainTerm: Term)(using State): ParamList =
+    def label(field: Tree): Opt[Ident] = field match
+      case PrefixApp(Keywrd(Keyword.`drop`), field) => label(field)
+      case InfixApp(Optional(id: Ident), Keywrd(Keyword.`:`), _) => S(id)
+      case InfixApp(id: Ident, Keywrd(Keyword.`:`), _) => S(id)
+      case _ => N
+    def param(flags: FldFlags, field: Tree, tpe: Term): Param =
+      val id = label(field).getOrElse(new Ident("").withLocOf(field))
+      val sym = VarSymbol(id, mut = false)
+      val p = Param(flags, sym, S(tpe), Modulefulness.none, Nil)(field.toLoc)
+      sym.decl = S(p)
+      p
+    (domain, domainTerm) match
+    case (Tup(fields), Term.Tup(elems)) =>
+      // `funTyParams` elaborates each field into one element.
+      softAssert(fields.sizeCompare(elems) == 0, "A function type domain has one element per field")
+      val params = fields.lazyZip(elems).map:
+        case (field, Fld(flags, tpe, _)) => L(param(flags, field, tpe))
+        case (field, spd: Spd) => R(param(FldFlags.empty.copy(droppable = spd.droppable), field, spd.term))
+      // `funTyParams` reports any spread after the first one; such a spread is kept as a trailing parameter.
+      val (leading, rest) = params.span(_.isLeft)
+      val variadic = rest match
+        case R(rest) :: trailing => S(Variadic(rest, trailing.map(_.merge)))
+        case _ => N
+      ParamList(ParamListFlags.empty, leading.map(_.merge), variadic)(domain.toLoc)
+    case _ => ParamList(ParamListFlags.empty, param(FldFlags.empty, domain, domainTerm) :: Nil, N)(domain.toLoc)
+  
+  /** The parameter lists of a record type field whose type is `tree`, elaborated as `tpe`. A field whose
+    * type spells out parameter lists is a method (see TermDefinition). A method cannot be assigned, so
+    * a `mutable` field must parenthesize its function type to hold a function value.
+    */
+  private def recordFieldParamLists(tree: Tree, tpe: Term, mutable: Bool)(using State): Ls[ParamList] =
+    if mutable then
+      rejectParamLists(tree, "mutable record field")
+      Nil
+    else signatureParamLists(tree, tpe)
+  
+  /** Report the parameter lists that the type `tree` of a `kind`, such as a `val` definition or a mutable record
+    * field, spells out: values cannot have parameter lists, so their function types must be parenthesized. */
+  private def rejectParamLists(tree: Tree, kind: Str): Unit =
+    if spelledParamListCount(tree) > 0 then raise(ErrorReport(
+      msg"A ${kind} cannot have parameter lists" -> tree.toLoc ::
+      msg"A parenthesized function type declares a ${kind} that holds a function." -> N :: Nil))
+  
+  /** Elaborate the function whose parameter list is `params`. Its body `body` and the result type
+    * `declaredResult` that it may declare (see `Term.Lam`) are elaborated in the context of the function,
+    * which includes these parameters. */
+  private def lambda(params: Tree, declaredResult: Opt[Tree])(body: Ctxl[Term]): Ctxl[Term] =
+    ctx.nest(OuterCtx.LambdaOrHandlerBlock).givenIn:
+      val (syms, nestCtx) = funParams(params)
+      seedRestParameter(syms)
+      val result = declaredResult.map(term(_, Tpe)(using nestCtx))
+      val bodyTerm = body(using nestCtx)
+      if newResolution then result.foreach(checkDeclaredResult(bodyTerm, _))
+      withTypeBinders(Term.Lam(syms, bodyTerm)(result))
   
   def funParams(t: Tree): Ctxl[(ParamList, Ctx)] =
     val ps_ctx = params(t, inDataClass = false, inPattern = false, inFunction = true, inConstructor = false)
@@ -3652,13 +4114,25 @@ extends Importer:
   
   def pattern(t: Tree): Ctxl[Pattern] = pattern(t, Map.empty)
 
+  /** The constructor pattern that tests a value against `target`, which refers to a class, an
+    * object, a pattern, or a pattern parameter. `arguments` are the patterns written in its
+    * parameter list, if any, and `source` is the tree that locates the pattern in diagnostics. */
+  private def constructor(target: Term, arguments: Opt[Ls[Pattern]], source: Tree)(using Ctx): Pattern.Constructor =
+    // Constructor tests synthesize nominal interfaces with omitted type
+    // arguments. Record the lexical scope of their bounds before
+    // constructorPattern registers resolution listeners.
+    val res = new Pattern.Constructor(withTypeBinders(target), arguments)
+    if newResolution then res.withLocOf(source)
+    constructorPattern(res)
+    res
+
   private def bareUndefined(tree: Tree): Literal =
     raise(WarningReport(msg"Direct use of 'undefined' is discouraged; use 'unsafe.undefined' for JavaScript interoperation."
       -> tree.toLoc :: Nil))
     UnitLit(false).withLocOf(tree)
 
   private def pattern(t: Tree, extractionBindings: Map[Str, VarSymbol]): Ctxl[Pattern] =
-    import ucs.{Ctor, unapply, error}, ucs.extractors.*, Keyword.*, Pattern.*, InvalidReason.*
+    import ucs.{Ctor, unapply, error}, ucs.extractors.*, Keyword.{constructor as _, *}, Pattern.*, InvalidReason.*
     /** String range bounds must be single characters. */
     def isInvalidStringBounds(lo: StrLit, hi: StrLit)(using Raise): Bool =
       val ds = collection.mutable.Buffer.empty[(Message, Option[Loc])]
@@ -3690,14 +4164,6 @@ extends Importer:
         state.builtinOpsMap.get(id.name) match
         case S(bi) => S(bi.ref(id))
         case N => N
-    def constructor(target: Term, arguments: Opt[Ls[Pattern]], source: Tree): Pattern.Constructor =
-      // Constructor tests synthesize nominal interfaces with omitted type
-      // arguments. Record the lexical scope of their bounds before
-      // constructorPattern registers resolution listeners.
-      val res = new Constructor(withTypeBinders(target), arguments)
-      if newResolution then res.withLocOf(source)
-      constructorPattern(res)
-      res
     /** Elaborate arrow patterns like `p => t`. Meanwhile, report all invalid
      *  variables we found in `p`. */
     def arrow(lhs: Tree, rhs: Tree): Ctxl[Pattern] =
@@ -3778,9 +4244,9 @@ extends Importer:
         go(target).annotate(term(annotation, Trm), t.toLoc)
       // Brackets.
       case Bra(BracketKind.Round | BracketKind.Curly, t) => go(t)
-      // Tuple patterns like `[p1, p2, ...ps, pn]`.
-      case TyTup(ps) => tuple(ps)
-      case Tup(ps) => tuple(ps)
+      // Tuple patterns like `[p1, p2, ...ps, pn]`. Their location spans the brackets, which no sub-pattern covers.
+      case TyTup(ps) => tuple(ps).withLocOf(t)
+      case Tup(ps) => tuple(ps).withLocOf(t)
       case t: syntax.Literal => Literal(t)
       case Keywrd(Keyword.`undefined`) => Literal(bareUndefined(t))
       // Negation patterns: `~p`
@@ -3797,7 +4263,11 @@ extends Importer:
         Composition(op is Keyword.`|`, go(lhs), go(rhs))
       // Constructor patterns with pattern arguments and arguments.
       case App(ctor: Ctor, Tup(argTrees)) => // TODO: rm this weird `: Ctor` guard
-        constructor(term(ctor, Ptrn), S(argTrees.map(go(_))), t)
+        // A literal of a fixed-size number type, as in `Int32(42)`, matches the value it denotes.
+        machineNumLiteralApp(ctor, argTrees) match
+        case S(number) =>
+          machineNumLit(number, t.toLoc).fold(Pattern.Wildcard())(Literal(_))
+        case N => constructor(term(ctor, Ptrn), S(argTrees.map(go(_))), t)
       // `[p1, p2, ...ps, pn] => term`: All patterns are in the `TyTup`.
       case (lhs: TyTup) `=>` rhs => arrow(lhs, rhs)
       // `pattern => term`: Note that `pattern` is wrapped in a `Tup`.
@@ -3847,6 +4317,10 @@ extends Importer:
       // pattern compilation. We elaborate them to keep the consistency with the
       // pattern translation.
       case OpApp(lhs, Ident("~"), rhs :: Nil) => Pattern.Concatenation(go(lhs), go(rhs))
+      // Chain patterns: `p >> q` matches the output of `p` against `q`. As an operator, `>>` binds
+      // tighter than `|`, `&` and `as`, so `Step >> Steps | _` chains before it offers the alternative.
+      // `p as q` denotes the same chain when `q` is not a variable to bind.
+      case OpApp(lhs, Ident(">>"), rhs :: Nil) => Chain(go(lhs), go(rhs))
       // Constructor patterns can be written in the infix form.
       case OpApp(lhs, op, rhss) => constructor(term(op, Ptrn), S(go(lhs) :: rhss.map(go)), t)
       // Constructor patterns without arguments
@@ -3868,29 +4342,20 @@ extends Importer:
         Pattern.Wildcard()
     go(t)
   
-  def typeParams(t: Tree): Ctxl[(Ls[Param], Ctx)] = t match
-    case TyTup(ps) =>
-      val vs = ps.flatMap:
-        case id: Ident =>
-          val sym = VarSymbol(id, erasedType = N, mut = false)
-          sym.decl = S(TyParam(FldFlags.empty, N, sym)(id.toLoc))
-          Param.simple(sym) :: Nil
-        case t =>
-          raise(ErrorReport(msg"Unsupported type parameter shape: ${t.describe}" -> t.toLoc :: Nil))
-          Nil
-      (vs, ctx ++ vs.map(p => p.sym.name -> p.sym))
-    case _ =>
-      raise:
-        ErrorReport:
-          msg"Expected a type parameter list (a tuple of identifiers), but found ${t.describe}" -> t.toLoc :: Nil
-      (Nil, ctx)
+  private def typeParams(t: TyTup): Ls[Param] = t.tys.flatMap:
+    case id: Ident =>
+      val sym = VarSymbol(id, erasedType = N, mut = false)
+      sym.decl = S(TyParam(FldFlags.empty, N, sym)(id.toLoc))
+      Param.simple(sym) :: Nil
+    case t =>
+      raise(ErrorReport(msg"Unsupported type parameter shape: ${t.describe}" -> t.toLoc :: Nil))
+      Nil
   
   def importFrom(sts: Block, exports: Ls[BlockMemberSymbol]): Ctxl[(Blk, Ctx)] =
     given UnderCtx = UnderCtx.none
     val (res, newCtx) = block(sts, hasResult = false, resultInterp = Trm)
     // TODO handle name clashes
-    if newResolution then
-      prepareErasure(res)
+    if newResolution then rctx.state.resolvedValues.observeBlock(res, this):
       settleUnboundReferences()
       InterfaceExposure(this).check(exports, Nil)
     rctx.completeBlock(res)
@@ -3899,8 +4364,7 @@ extends Importer:
   def topLevel(sts: Block): Ctxl[(Blk, Ctx)] =
     given UnderCtx = UnderCtx.none
     val (res, ctx) = block(sts, hasResult = false, resultInterp = Trm)
-    if newResolution then
-      prepareErasure(res)
+    if newResolution then rctx.state.resolvedValues.observeBlock(res, this):
       settleUnboundReferences()
       val exports = res.stats.collect:
         case d: Definition if InterfaceExposure.isPublic(d) => d.bsym

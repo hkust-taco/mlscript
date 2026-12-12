@@ -67,12 +67,12 @@ final case class FileImport(name: Str, interface: FileInterface)
 final case class FileCompilation(imports: Vector[FileImport], sourceImports: Set[ImportSymbol])
 
 /** One export namespace, independent of internal WAT scopes and state-local UIDs. */
-final class FileExportNames(using State):
+final class FileExportNames(using State, Elaborator.Ctx):
   private val scope = utils.Scope.empty(utils.Scope.Cfg.default)
   private val names = mutable.Map.empty[(ValueSymbol, Str, Opt[Str] -> Opt[Str]), Str]
   def apply(sym: WasmSymbol, kind: Str, wrap: Opt[Str] -> Opt[Str])(using Raise): Str =
     names.getOrElseUpdate((sym, kind, wrap),
-      scope.allocateName(TempSymbol(N, initErasedType = N, wrap._1.fold("")(_ + "_") + sym.nme + wrap._2.fold("")("_" + _))))
+      scope.allocateName(TempSymbol(N, initErasedType = N, wasmName(sym, wrap))))
 
 /** Relocation is deliberately exhaustive over the WASM type algebra. New ABI-bearing type
   * forms must extend this traversal rather than accidentally retaining an exporting index. */

@@ -72,10 +72,7 @@ g(new A)
 //│ };
 //│ set n⁰ = 0;
 //│ define A⁰ as class A¹ {
-//│   method bump¹ = fun bump⁰ {
-//│     set n⁰ = 1;
-//│     return runtime⁰.Unit⁰
-//│   }
+//│   method bump¹ = fun bump⁰ { set n⁰ = 1; return () }
 //│ };
 //│ set tmp = new A¹();
 //│ return g⁵(tmp)

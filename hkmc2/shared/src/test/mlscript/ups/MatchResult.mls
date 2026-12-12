@@ -26,7 +26,7 @@ open annotations.{ compile }
 
 pattern Cross = "X"
 
-pattern Id(x) = _
+pattern Id(x) = x
 
 data class Pair(left, right)
 

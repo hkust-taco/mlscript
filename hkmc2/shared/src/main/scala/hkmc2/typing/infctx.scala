@@ -122,7 +122,7 @@ trait KCtx(using val prim: PrimCtx):
     case SubOr(x,y,S(cs)) => ConstraintSolver.constrain(x,y)(using SuffixCtx(cs, this))
   def asSubcls(x: ClassLikeType, y: ClsTag): Opt[ClassLikeType] =
     if x.sym === y then S(x)
-    else if x.sym.isLiteralOf(y) then S(InfCtx.mkTag(y))
+    else if x.sym.isStrictSubtagOf(y) then S(InfCtx.mkTag(y))
     else N
 
   def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]] = N)(using CCtx, TL, Raise): Unit
@@ -186,11 +186,12 @@ class InfCtx(
   // def withPrefix(x: Type, y: Type) = ???
 
 class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
-  lazy val unitTy: ClassLikeType = InfCtx.mkTag(st.unitSymbol)
-  def tagName(tag: ClsTag): Str =
-    if st.runtimeSymbolsInitialized && tag === st.unitSymbol then "()" else tag.nme
+  lazy val unitTy: ClassLikeType = InfCtx.mkTag(ctx.builtins.Unit)
   val objSym: ClsTag = ctx.get("Object").get.symbol.get.asTpe.get
-  private val intSym = ctx.get("Int").get.symbol.get.asTpe.get
+  private lazy val int31Tag = PrimitiveSubtag(ctx.builtins.Int31, ctx.builtins.Int)
+  /** The nominal tag used by both annotations and pattern tests for this declaration. */
+  def classTag(sym: TypeSymbol): ClsTag =
+    if sym === ctx.builtins.Int31 then int31Tag else sym
   private val strSym = ctx.get("Str").get.symbol.get.asTpe.get
   private val boolSym = ctx.get("Bool").get.symbol.get.asTpe.get
   lazy val boolCases = InfCtx.mkTag(litTag(BoolLit(true))) :: InfCtx.mkTag(litTag(BoolLit(false))) :: Nil
@@ -199,12 +200,20 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
   val fnSym: ClsTag = ctx.get("Function").get.symbol.get.asTpe.get
   val arrSym: ClsTag = ctx.get("Array").get.symbol.get.asTpe.get
   def litTag(lit: syntax.Literal): LiteralTag =
-    val base = lit match
-      case _: IntLit => S(intSym)
+    // Int31 uses the boxed integer representation. Its literal and the corresponding
+    // ordinary integer denote the same value.
+    val value = lit match
+      case MachineNumLit(MachineNum.Int31(n)) => IntLit(BigInt(n)).withLoc(lit.toLoc)
+      case other => other
+    val base = value match
+      // A signed 31-bit integer has at most 30 non-sign bits.
+      case IntLit(n) if n.bitLength <= 30 => S(int31Tag)
+      case _: IntLit => S(ctx.builtins.Int)
       case _: StrLit => S(strSym)
       case _: BoolLit => S(boolSym)
+      case MachineNumLit(num) => S(ctx.builtins.machineNumClass(num.tpe))
       case _: DecLit | _: UnitLit => N
-    LiteralTag(LitSymbol(lit), base)
+    LiteralTag(LitSymbol(value), base)
 
 object InfCtx:
   def init(using st: Elaborator.State, ctx: Elaborator.Ctx, tl: TL, cfg: Config): InfCtx =

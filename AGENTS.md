@@ -73,7 +73,7 @@ Authorization to fix compiler behavior does not by itself authorize introducing
 annotations, changing member naming or dispatch rules, or extending public APIs.
 
 **Ask before making major design changes**, including removing or replacing a
-core abstraction. Explain which invariants the existing design protects and how
+core abstraction. Explain which invariants the existing design maintains and how
 the proposed change would preserve them. Obtain the user's approval before
 implementing the change unless they have already approved that specific design.
 
@@ -117,6 +117,8 @@ the logic for handling cases that ought to be similar should be centralized.
 Long positional patterns containing `_, _, _, ...` are a code smell.
 Use named field patterns when matching a few fields of a case class or extractor,
 and preserve named patterns when refactoring the representation they match.
+
+When writing MLscript code, including diff tests, follow the style guide in `doc/mlscript-style-guide.md`.
 
 
 ## Comments and Documentation
@@ -164,6 +166,12 @@ and use clear language and terminology.
 algorithm. Compare the proposed approach with the existing one and avoid
 asymptotic regressions, especially exponential blowups. Account for repeated
 visits to shared subproblems and for the size of intermediate and final results.
+
+Also be mindful of the constant factors, and especially memory usage:
+avoid allocating objects and closures needlessly and creating redundant graph structures.
+
+Use pattern matching directly rather than chains of `map`/`flatMap`/`filter`
+unless the latter make the code significantly clearer or shorter.
 
 Be careful not to materialize intermediate collections needlessly:
 instead of `someCollection.toList.map(...).filter(...)` or `someList.map(...).filter(...)`,

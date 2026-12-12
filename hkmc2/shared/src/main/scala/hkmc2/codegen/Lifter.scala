@@ -73,8 +73,18 @@ object Lifter:
         case _ => N
       case _ => N
   
+  /** The definition that the parent path of a class names: a class, or an object that the path
+    * references directly, whose class is then the parent (see `ObjectClass`). Other parent paths are
+    * expressions, whose value the lifter does not know. Among them is the class of an object selected from
+    * a receiver, as in `this.Obj.class`: the receiver is not in scope where a lifted class is defined. */
+  object ParentDefn:
+    def unapply(p: Path): Opt[ClassSymbol | ModuleOrObjectSymbol] = p match
+      case ObjectClass(Value.MemberRef(_, obj: ModuleOrObjectSymbol)) => S(obj)
+      case RefOfDefn(S(parent: (ClassSymbol | ModuleOrObjectSymbol)), _) => S(parent)
+      case _ => N
+  
   def modOrObj(d: Defn) = d match
-    case c: ClsLikeDefn => (c.companion.isDefined) || (c.k is syntax.Obj)
+    case c: ClsLikeDefn => c.companion.isDefined || c.isSingleton
     case _ => false
 
 /**
@@ -187,7 +197,16 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       m match
         case c: ScopedObject.Class =>
           ignored += c.cls.isym
-          raise(WarningReport(
+          // Neither an object nor a pattern is lifted: its definition creates the object in its scope, and
+          // lifting it as a class would leave that scope without the object. An unlifted object gets a
+          // warning. An unlifted pattern is rejected, so that no code that relies on lifted definitions
+          // contains one.
+          if c.cls.k is syntax.Pat then raise(ErrorReport(
+            msg"Cannot yet lift pattern `${c.cls.isym.nme}`." -> c.cls.isym.toLoc ::
+              msg"Definition lifting only supports the patterns defined at the top level or in a module." -> N :: Nil,
+            N, Diagnostic.Source.Compilation
+          ))
+          else raise(WarningReport(
             msg"Objects are not yet lifted." -> c.cls.isym.toLoc :: Nil,
             N, Diagnostic.Source.Compilation
           ))
@@ -256,7 +275,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           // If B extends A, then A -> B is an edge
           parentPath match
             case None => ()
-            case Some(RefOfDefn(S(s: (ClassSymbol | ModuleOrObjectSymbol)), _)) =>
+            case Some(ParentDefn(s)) =>
               if nestedScopes.contains(s) then inheritanceTree += (s -> isym)
             case _ if !ignored.contains(isym) =>
               raise(WarningReport(
@@ -533,7 +552,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
             path.assign(rhs2, applySubBlock(rest))
           case _ => super.applyBlock(rewritten)
         // rewrite object definitions, assigning to the saved symbol
-        case Define(d @ ClsLikeDefn(k = syntax.Obj), rest: Block) => ctx.liftedScopes.get(d.isym) match
+        case Define(d: ClsLikeDefn, rest: Block) if d.isSingleton => ctx.liftedScopes.get(d.isym) match
           case Some(l: LiftedClass) if l.obj.isObj =>
             ctx.symbolsMap(l.cls.isym).assign(l.instObject, applySubBlock(rest))
           case _ => super.applyBlock(rewritten)
@@ -886,8 +905,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
     protected def reqDefnErasedType(s: LiftedSym): Opt[ErasedValueType] = s match
       case t: TermSymbol => t.erasedType
       case m: ModuleOrObjectSymbol => m.erasedType
-      // * Class objects and pattern objects have no known erased representation.
-      case _: (ClassSymbol | PatternSymbol) => N
+      case _: (ClassSymbol | PatternSymbol) => S(ErasedType.Unknown)
   
   /* MIXINS */
   
@@ -1475,7 +1493,44 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       case b => (Set.empty, b)
     
     val transformed = topLevelRewriter.applyBlock(top)
-    val newSyms = syms ++ topLevelRewriter.extraDefns.map(_.sym)
-    val withDefns = topLevelRewriter.extraDefns.foldLeft(transformed):
-      case (acc, d) => Define(d, acc)
+    val lifted = topLevelRewriter.extraDefns.toList
+    val newSyms = syms ++ lifted.iterator.map(_.sym)
+    // The lifted definitions come first in the program, before the statements that use them. The
+    // definition of a class reads its parent, though, and a parent that a top-level statement of this
+    // program defines does not exist before that statement. A lifted class with such a parent is defined
+    // right after that statement, and so is a lifted class whose parent is a lifted class defined there.
+    // A parent that this program does not define (an imported class, for instance) exists from the start
+    // of the program.
+    // FIXME: The statement that defines the parent can itself run code that uses the lifted class: the body
+    // of an object or of a companion module can call a function that instantiates the class, which is not
+    // defined at that point. The definition of the lifted class belongs inside the definition of the
+    // parent, between the creation of the parent class and the execution of that body.
+    // See [test:lifted-subclass-in-parent-initializer].
+    //  * The fix is to refactor module initialization so it can be separated from the class' static block
+    //  * (see branch `LPTK/module-init-ctors`)
+    // FIXME: A parent that is a member of a module is defined by a statement of the module's body, where
+    // `placer` does not look for it. A lifted class with such a parent is defined at the start of the
+    // program, before the module. See [test:lifted-subclass-of-module-member].
+    val liftedClasses: Map[Symbol, ClsLikeDefn] = lifted.iterator.collect:
+        case cls: ClsLikeDefn => cls.isym -> cls
+      .toMap
+    def topLevelAncestor(cls: ClsLikeDefn): Opt[Symbol] = cls.parentPath match
+      case S(ParentDefn(parent)) => liftedClasses.get(parent).fold(S(parent))(topLevelAncestor)
+      case _ => N
+    val following: MutMap[Symbol, List[ClsLikeDefn]] = MutMap.empty
+    // `withDefns` defines the later elements of `lifted` first. Prepending here, then nesting from
+    // the right in `placer`, keeps that order among the classes that follow one statement.
+    for case cls: ClsLikeDefn <- lifted; ancestor <- topLevelAncestor(cls) do
+      following(ancestor) = cls :: following.getOrElse(ancestor, Nil)
+    val placed: MutSet[Symbol] = MutSet.empty
+    val placer = new BlockTransformerShallow(SymbolSubst.Id):
+      override def applyBlock(b: Block): Block = b match
+        case Define(parent: ClsLikeDefn, rest) if following.contains(parent.isym) =>
+          val subclasses = following(parent.isym)
+          placed ++= subclasses.iterator.map(_.sym)
+          Define(parent, subclasses.foldRight(applyBlock(rest))(Define(_, _)))
+        case _ => super.applyBlock(b)
+    val withSubclasses = if following.isEmpty then transformed else placer.applyBlock(transformed)
+    val withDefns = lifted.foldLeft(withSubclasses):
+      case (acc, d) => if placed.contains(d.sym) then acc else Define(d, acc)
     Scoped(newSyms, withDefns)

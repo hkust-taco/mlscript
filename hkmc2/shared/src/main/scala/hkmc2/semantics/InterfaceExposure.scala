@@ -32,7 +32,6 @@ object InterfaceExposure:
   /** The write admitted by a mutable field before any annotation restricts its representation. */
   def fieldInput(field: TermSymbol, source: Term, path: ShapeProvenance): UnknownValueShape =
     UnknownValueShape(source, fromPublicInterface = true)(path.via(
-      // A mutable copy can also make an immutable record literal's field assignable.
       msg"Field '${field.nme}' admits assigned values of unknown shape." -> field.toLoc))
 
   def isPublic(definition: Definition): Bool =
@@ -121,7 +120,7 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
 
   private def signature(td: TermDefinition, path: Path)(using ResolutionContext): Unit =
     resolver.writtenSignature(td).foreach(annotation(_, path))
-    td.params.foreach(_.allParams.foreach(_.sign.foreach(annotation(_, path))))
+    td.signatureHeader.params.foreach(_.allParams.foreach(_.sign.foreach(annotation(_, path))))
 
   /** Expose a member through its declaring class. Without a written result type, a caller
     * can obtain any value returned by the member or an override.
@@ -165,10 +164,11 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
 
   private def parameter(param: Param, rest: Bool, marks: Ls[Marks], path: Path, method: Opt[TermDefinition])(using ResolutionContext): Unit =
     if !rctx.state.isOwnedSym(param.sym) then return
-    param.sign.foreach(annotation(_, path))
     // An inherited signature can arrive after this walk. Its listener only needs the resolver.
     val resolver = this.resolver
-    if resolver.parameterSignature(param).isEmpty then
+    resolver.parameterSignature(param) match
+    case S(tpe) => exposeType(tpe.resolution, path)
+    case N =>
       val (unknown, input) = externalArguments.getOrElseUpdate(param.sym,
         InterfaceExposure.parameterInput(param, rest, path)(resolver))
       resolver.listenInheritedParameterType(method, param, marks):
@@ -246,9 +246,7 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
     if rctx.state.isOwnedSym(field.tsym) && resolver.writtenSignature(field).isEmpty then
       val resolver = this.resolver
       val unknown = InterfaceExposure.fieldInput(field.tsym, source(field.bsym), path)
-      resolver.resolveFieldWrite(target)((field, marks) => resolver.writeField(field, unknown, marks),
-        // `RecordShape.foreachReadableField` only reports a field as assignable with a mutable lookup.
-        _ => lastWords("A record field that clients can assign must have a mutable lookup"))(
+      resolver.resolveFieldWrite(target)((field, marks) => resolver.writeField(field, unknown, marks))(
         resolver.exposeTypeHoles(_, unknown))
 
   /** Expose the types that an application supplies for a formal parameter. A wildcard can
@@ -332,10 +330,10 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
           case _ => parameters(shape.unappliedParams, path, N)
         ds.clsDef.foreach(exposeClassInterface)
       case intro: IntroShape => intro.trm match
-        case Lam(_, body) =>
+        case lam @ Lam(_, body) =>
           parameters(shape.unappliedParams, path, N)
           watch((body, marks, instances, "result"))(
-            listener => resolver.listenResult(body)(listener)(using rctx.withInstances(instances))): shape =>
+            listener => resolver.listenLambdaResult(lam)(listener)(using rctx.withInstances(instances))): shape =>
               emit(resolver.instantiateShape(shape, instances).exit(marks),
                 path.via(msg"This value is returned here." -> body.toLoc))
         case _ => ()
@@ -345,13 +343,19 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
         val field = segment.element
         watch((tuple, field, marks))(resolver.listenTupleField(field)): shape =>
           emit(shape.exit(marks), path.via(msg"This value is stored in this tuple." -> tuple.source.toLoc))
-      case record: RecordShape => record.foreachReadableField(marks, instances): (member, writable, context, bindings) =>
+      case record: RecordShape => record.foreachReadableField(marks, instances): (member, context, bindings) =>
         val field = member.field
         val lookup = MemberLookup.Found(member, context)
-        watch((field.tsym, member.mutable, context, bindings))(resolver.listenMemberValue(lookup,
+        watch((member, context, bindings))(resolver.listenMemberValue(lookup,
           rctx.fieldProjectionSite(field.sym), field.rhs, bindings, () => ())): value =>
           emit(value, path.via(msg"This value is stored in this record field." -> field.toLoc))
-        if writable then field.tsym.defn.foreach(exposeWrite(_, lookup.instantiate(bindings), path))
+        if member.mutable then field.tsym.defn.foreach: td =>
+          // A mutable copy admits writes even when its source field is immutable.
+          val writePath = field.tsym.origin match
+            case copy: RecordFieldSymbol.Origin.Copied =>
+              path.via(msg"This spread creates a writable copy of the field." -> copy.spreadLoc)
+            case _ => path
+          exposeWrite(td, lookup.instantiate(bindings), writePath)
       case base: BaseShape => exposeClassInterface(base.defn)
       case callable: CallableTypeShape =>
         callable.declaration.filter(origin => rctx.state.isOwnedSym(origin.definition.tsym)).foreach: origin =>

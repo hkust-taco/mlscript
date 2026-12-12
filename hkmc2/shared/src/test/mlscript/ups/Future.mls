@@ -42,6 +42,12 @@ pattern Rep0(pattern A, B, C)(head) =
 //│ ╟── The variable is missing from this sub-pattern.
 //│ ║  l.+2: 	  "" | (A as head) ~ Rep0[A]
 //│ ╙──      	  ^^
+//│ ╔══[COMPILATION ERROR] Pattern 'Rep0' does not bind extraction parameter 'B'.
+//│ ║  l.+1: 	pattern Rep0(pattern A, B, C)(head) =
+//│ ╙──      	                        ^
+//│ ╔══[COMPILATION ERROR] Pattern 'Rep0' does not bind extraction parameter 'C'.
+//│ ║  l.+1: 	pattern Rep0(pattern A, B, C)(head) =
+//│ ╙──      	                           ^
 
 pattern Identifier = ("a" ..= "z") ~ (Identifier | "")
 
@@ -56,6 +62,9 @@ pattern GreaterThan(value) = case
 //│ ╔══[COMPILATION ERROR] Unrecognized pattern (case).
 //│ ║  l.+2: 	  n and n > value then n
 //│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Pattern 'GreaterThan' does not bind extraction parameter 'value'.
+//│ ║  l.+1: 	pattern GreaterThan(value) = case
+//│ ╙──      	                    ^^^^^
 
 :e
 // Hypothetical syntax (very unlikely to implement): normal view patterns
@@ -116,6 +125,7 @@ Test.unapply("foobar")
 //│ = MatchSuccess(["foo", "bar"], null)
 
 :pt
+:e
 // TODO: We cannot distinguish between `...` and `undefined` in the `Elaborator` now.
 pattern Email(name, domain) = ...
 //│ ———————————————| Parsed tree |——————————————————————————————————————————————————————————————————————
@@ -128,6 +138,12 @@ pattern Email(name, domain) = ...
 //│       Ident of "domain"
 //│   rhs = S of Block of Ls of
 //│     UnitLit of false
+//│ ╔══[COMPILATION ERROR] Pattern 'Email' does not bind extraction parameter 'name'.
+//│ ║  l.+1: 	pattern Email(name, domain) = ...
+//│ ╙──      	              ^^^^
+//│ ╔══[COMPILATION ERROR] Pattern 'Email' does not bind extraction parameter 'domain'.
+//│ ║  l.+1: 	pattern Email(name, domain) = ...
+//│ ╙──      	                    ^^^^^^
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 

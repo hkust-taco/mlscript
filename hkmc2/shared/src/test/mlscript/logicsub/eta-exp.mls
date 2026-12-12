@@ -3,7 +3,7 @@
 
 :fixme
 fun foo(x)(y) = [x as Int, y as Str]
-//│ /!!!\ Uncaught error: scala.NotImplementedError: TermDefinition(Fun,member:foo,term:foo,List(ParamList(‹›,List(Param(‹›,x,None,Modulefulness(None),List())),None), ParamList(‹›,List(Param(‹›,y,None,Modulefulness(None),List())),None)),None,None,Some(Tup(List(Fld(‹›,Asc(Ref(x),Capture(Ref(member:Int),term:foo)),None), Fld(‹›,Asc(Ref(y),Capture(Ref(member:Str),term:foo)),None)))),‹›,Modulefulness(None),List(),None) (of class TermDefinition)
+//│ /!!!\ Uncaught error: scala.NotImplementedError: TermDefinition(Fun,member:foo,term:foo,List(ParamList(‹›,List(Param(‹›,x,None,Modulefulness(None),List())),None), ParamList(‹›,List(Param(‹›,y,None,Modulefulness(None),List())),None)),List(),None,None,Some(Tup(List(Fld(‹›,Asc(Ref(x),Capture(Ref(member:Int),term:foo)),None), Fld(‹›,Asc(Ref(y),Capture(Ref(member:Str),term:foo)),None)))),‹›,Modulefulness(None),List(),None) (of class TermDefinition)
 
 fun foo(x) = y => [x as Int, y as Str]
 //│ Signature of foo: (Int) -> (Str) -> Object & {0: Int, 1: Str}

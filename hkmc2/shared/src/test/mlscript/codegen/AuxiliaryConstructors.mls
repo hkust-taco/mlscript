@@ -165,6 +165,7 @@ class D extends C(0)
 //│ ╟── Class value expected 0 arguments, but got 1
 //│ ║  l.XX: 	class C
 //│ ╙──      	^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 new A(1)(2) with

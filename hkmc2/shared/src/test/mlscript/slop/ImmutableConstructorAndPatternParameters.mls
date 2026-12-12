@@ -163,8 +163,6 @@ new ReadOnly(42).x
 
 // Pattern inputs and declared extraction parameters cannot be overwritten in guards.
 :ge
-// FIXME: the IR checker finds shared parameter symbols in generated pattern methods.
-:fixme
 pattern WritePattern(pattern P) = P where {set P = P, true}
 //│ ╔══[COMPILATION ERROR] Cannot assign to immutable parameter 'P'
 //│ ║  l.+1: 	pattern WritePattern(pattern P) = P where {set P = P, true}
@@ -176,9 +174,6 @@ pattern WritePattern(pattern P) = P where {set P = P, true}
 //│ ║  l.+1: 	pattern WritePattern(pattern P) = P where {set P = P, true}
 //│ ║        	                                               ^^^^^
 //│ ╟── Defined here:
-//│ ║  l.+1: 	pattern WritePattern(pattern P) = P where {set P = P, true}
-//│ ╙──      	                             ^
-//│ ╔══[INTERNAL ERROR] [BlockChecker] Invalid IR: symbol P⁰ is bound more than once
 //│ ║  l.+1: 	pattern WritePattern(pattern P) = P where {set P = P, true}
 //│ ╙──      	                             ^
 

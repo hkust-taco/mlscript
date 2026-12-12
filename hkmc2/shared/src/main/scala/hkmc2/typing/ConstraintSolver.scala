@@ -196,7 +196,7 @@ object ConstraintSolver:
       // Split the finite Bool tag when a literal exclusion distinguishes its
       // inhabitants. Plain bounds on variables can keep the compact Bool tag.
       case Conj(i = NF.Inter(b :: Nil), u = excluded) if ctx.prim.isBool(b) &&
-          excluded.v.exists(_.sym.isLiteralOf(b.sym)) =>
+          excluded.v.exists(_.sym.isStrictSubtagOf(b.sym)) =>
         ctx.prim.boolCases.foreach: lit =>
           if !excluded.v.exists(cctx.cache.facts.below(lit, _)) then
             val i = NF.Inter(lit :: Nil)

@@ -69,6 +69,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       (using map: Map[LocalSymbol, TypeArg], ctx: InfCtx, cctx: CCtx)
     : InfType =
     def mono(ty: Term, pol: Bool): Type = monoOrErr(typeAndSubstType(ty, pol), ty)
+    def typeSymbol(t: Term): Opt[TypeSymbol] =
+      t.symbol.flatMap(_.asTpe).orElse(t.resolvedSym.flatMap(_.asTpe))
     trace[InfType](s"${ctx.lvl}. Typing type ${ty.showDbg}", r => s"~> ${r.showDbg}"):
       ty match
         case Ref(sym: LocalSymbol) =>
@@ -81,7 +83,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               case _ => error(msg"Variable not found: ${sym.nme}" -> ty.toLoc :: Nil)
         case Term.TyApp(cls, targs) =>
           // log(s"Type application: ${cls.nme} with ${targs}")
-          cls.symbol.flatMap(_.asTpe) match
+          typeSymbol(cls) match
             case S(tpeSym) =>
               if tpeSym.nme === "Any" then Top // FIXME hygiene
               else if tpeSym.nme === "Nothing" then Bot // FIXME hygiene
@@ -102,7 +104,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                       case S(true) => Wildcard.out(ta)
                       case N => ta
                 val fs = ts.map(_ => false) // TODO
-                ClassLikeType(tpeSym, ts, Nil, fs, N)
+                ClassLikeType(ctx.prim.classTag(tpeSym), ts, Nil, fs, N)
             case N => error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil)
         case FunTy(Term.Tup(params), ret, eff) =>
           val p = params.map {
@@ -126,7 +128,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           if pol then mono(lhs, pol) | mono(rhs, pol) else mono(lhs, pol) & mono(rhs, pol)
         case UnitVal() => ctx.prim.unitTy
         case Lit(x) => InfCtx.litTy(x)
-        case _ => ty.symbol.flatMap(_.asTpe) match
+        case _ => typeSymbol(ty) match
           case S(cls: (ClassSymbol | TypeAliasSymbol)) => typeAndSubstType(Term.TyApp(ty, Nil)(N), pol)
           case _ => error(msg"Invalid type" -> ty.toLoc :: Nil, S(ty)) // TODO
 
@@ -160,11 +162,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def constrain(x: Type, y: Type)(using ctx: InfCtx, cctx: CCtx): Unit =
     ctx.constrain(SubOr(x,y,N)) // TODO
 
-  private def fundef(sym: Symbol, lam: Term, sig: Opt[Term])
+  private def fundef(td: TermDefinition, lam: Term)
       (using ctx: InfCtx, cctx: CCtx, scope: Scope) = lam match
-    case Term.Lam(params, body) => sig match
-      case S(sig) =>
-        val sigTy = typeType(sig)
+    case Term.Lam(params, body) =>
+      val sym = td.sym
+      val signature = td.fullSignature match
+        case S(_) => S(ctx.env(sym).value)
+        case N => td.writtenType.map(typeType)
+      signature match
+      case S(sigTy) =>
         ctx += sym -> sigTy
         ascribe(lam, sigTy)
         ()
@@ -183,7 +189,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           onInferredSignature(sym, signature)
         }
     case _ =>
-      error(msg"Function definition shape not yet supported for ${sym.nme}" -> lam.toLoc :: Nil)
+      error(msg"Function definition shape not yet supported for ${td.sym.nme}" -> lam.toLoc :: Nil)
 
   private class Subst(map: Map[InfVarSymbol, InfVar]) extends TypeMap:
     override def apply(pol: Bool)(t: Type) = t.toBasic match
@@ -444,7 +450,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             ty
         }
         val fs = targs.map(_ => false) // TODO
-        constrain(tryMkMono(ty, t), ClassLikeType(clsSym, targs, Nil, fs, N))
+        constrain(tryMkMono(ty, t), ClassLikeType(summon[InfCtx].prim.classTag(clsSym), targs, Nil, fs, N))
         require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
         (clsDfn.paramsOpt.fold(Nil)(_.params).map {
           case Param(sym = sym, sign = sign) =>
@@ -489,7 +495,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case _ => ???
         }
         val fs = targs.map(_ => false) // TOOD
-        (ClassLikeType(clsDfn.sym, targs, Nil, fs, N), effBuff.foldLeft[Type](Bot)((res, e) => res | e))
+        (ClassLikeType(summon[InfCtx].prim.classTag(clsDfn.sym), targs, Nil, fs, N), effBuff.foldLeft[Type](Bot)((res, e) => res | e))
     case S(clsDfn: ClassDef.Plain) => ??? // TODO
     case N => 
       (error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil), Bot)
@@ -510,22 +516,29 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case Split.Cons(Branch(ref, pat, cons), alts) =>
         val pattern = pat match
           case cp: FlatPattern.ClassLike =>
-            val sym = cp.constructor.symbol.get.asCls.get
+            val sym = cp.symbol
             val params = sym.defn.get.tparams
-            S(ClassLikeType(sym, params.map(_ => Wildcard.empty), Nil, params.map(_ => false), N))
-          case FlatPattern.Lit(literal) => S(InfCtx.litTy(literal))
-          case _ => N
+            ClassLikeType(ctx.prim.classTag(sym), params.map(_ => Wildcard.empty), Nil, params.map(_ => false), N) :: Nil
+          case FlatPattern.Lit(literal) =>
+            // Floating-point patterns compare numerically. Both signed zeros take the
+            // same branch even though their signs are observable in arithmetic.
+            val other = literal match
+              case MachineNumLit(MachineNum.Float32(n)) if n == 0 => S(MachineNumLit(MachineNum.Float32(-n)))
+              case MachineNumLit(MachineNum.Float64(n)) if n == 0 => S(MachineNumLit(MachineNum.Float64(-n)))
+              case _ => N
+            InfCtx.litTy(literal) :: other.map(InfCtx.litTy).toList
+          case _ => Nil
         pattern match
-          case S(p) =>
+          case p :: rest =>
             val s = matching.subject(ref, matching.under(entry, lexical).givenIn:
               tryMkMono(typeCheck(ref)._1, ref))
-            val hit = Test(s, p, true)
-            val miss = Test(s, p, false)
+            val hit = rest.foldLeft[MatchCtx](Test(s, p, true))((r, alt) => r.or(Test(s, alt, true)))
+            val miss = rest.foldLeft[MatchCtx](Test(s, p, false))((r, alt) => r.and(Test(s, alt, false)))
             val residual = visit(cons, entry.and(hit))
             // miss ∨ (hit ∧ residual) is equivalent to miss ∨ residual.
             val next = miss.or(residual)
             next.and(visit(alts, entry.and(next)))
-          case N =>
+          case Nil =>
             error(msg"Unsupported pattern" -> pat.toLoc :: Nil)
             Never
       case Split.Else(e) =>
@@ -620,15 +633,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             effBuff ++= s.effects
             ctx.env.update(sym, s.result)
             goStats(stats)
-          case (td @ TermDefinition(k = Fun, params = ps :: Nil, sign = sig, body = S(body))) :: stats =>
-            fundef(td.sym, Term.Lam(ps, body), sig)
+          case (td @ TermDefinition(k = Fun, params = ps :: Nil, body = S(body))) :: stats =>
+            fundef(td, Term.Lam(ps, body)(N))
             goStats(stats)
-          case (td @ TermDefinition(k = Fun, params = Nil, sign = sig, body = S(body))) :: stats =>
-            fundef(td.sym, body, sig)  // * may be a case expressions
+          case (td @ TermDefinition(k = Fun, params = Nil, body = S(body))) :: stats =>
+            fundef(td, body)  // * may be a case expressions
             goStats(stats)
-          case (td1 @ TermDefinition(k = Fun, sign = S(sig), body = None)) :: (td2 @ TermDefinition(k = Fun, body = S(body))) :: stats
-           if td1.sym === td2.sym => goStats(td2 :: stats) // * avoid type check signatures twice
-          case (td @ TermDefinition(k = Fun, sign = S(sig), body = None)) :: stats =>
+          case (td @ TermDefinition(k = Fun, writtenType = S(sig), body = None)) :: stats =>
             ctx += td.sym -> typeType(sig)
             goStats(stats)
           case (clsDef: ClassDef) :: stats =>
@@ -645,6 +656,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case (_: SetConfig) :: _ =>
           case stat :: _ =>
             TODO(stat)
+        // Mutually recursive bodies share the types of their separate signatures.
+        stats.foreach:
+          case td @ TermDefinition(k = Fun, body = S(_)) =>
+            td.fullSignature.foreach(sig => ctx += td.sym -> typeType(sig))
+          case _ => ()
         goStats(stats)
         val s = synthesize(res)
         Synthesis(s.result, effBuff.result() ++ s.effects)

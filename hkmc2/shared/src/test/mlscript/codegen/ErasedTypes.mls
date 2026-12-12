@@ -20,7 +20,7 @@ fun main =
   let t = [i, s]
   let r = {x: i, y: s}
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define main⁰ as fun main¹(): Unit⁰ {
+//│ define main⁰ as fun main¹(): () {
 //│   let i: Int⁰, f: Num⁰, s: Str⁰, b: Bool⁰, t: Array⁰, r: Unknown, x: Int⁰, y: Str⁰;
 //│   set i = 1;
 //│   set f = 1.5;
@@ -30,9 +30,19 @@ fun main =
 //│   set x = i;
 //│   set y = s;
 //│   set r = { "x": x, "y": y };
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ end
+
+
+// Reading a field directly binds the record literal to a temporary with the record's erased type.
+:js
+:expect null
+{value: null}.value
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let value: Unknown, tmp: Unknown; set value = null; set tmp = { "value": value }; return tmp.value⁰
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = null
 
 
 // Explicit annotations fix the representations of these `val` slots. The temporary holding the array literal
@@ -119,19 +129,19 @@ takeInt(vi)
 //│ return takeInt¹(vi¹)
 
 
-// A written `()` erases to `Unit` in every position - parameter, result and argument alike. The unit value
-// lowers to `runtime.Unit`, which is itself typed, so passing it into a `()` slot takes no coercion.
+// The unit value and a written `()` annotation have the same representation in argument, parameter,
+// and result positions. Passing the value through these slots takes no coercion.
 fun retUnit(): () = ()
 fun takesUnit(u: ()): () = u
 fun passUnit(): () = takesUnit(())
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define retUnit⁰ as fun retUnit¹(): Unit⁰ {
-//│   return runtime⁰.Unit⁰
+//│ define retUnit⁰ as fun retUnit¹(): () {
+//│   return ()
 //│ };
-//│ define takesUnit⁰ as fun takesUnit¹(u: Unit⁰): Unit⁰ {
+//│ define takesUnit⁰ as fun takesUnit¹(u: ()): () {
 //│   return u
 //│ };
-//│ define passUnit⁰ as fun passUnit¹(): Unit⁰ { return takesUnit¹(runtime⁰.Unit⁰) };
+//│ define passUnit⁰ as fun passUnit¹(): () { return takesUnit¹(()) };
 //│ end
 
 
@@ -143,11 +153,11 @@ fun main =
   let foo = new Foo(123)
   let bar = new Bar("hi")
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define main² as fun main³(): Unit⁰ {
+//│ define main² as fun main³(): () {
 //│   let foo: Foo⁰, bar: Bar⁰;
 //│   set foo = new Foo⁰(123);
 //│   set bar = new Bar⁰("hi");
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ define Foo¹ as class Foo⁰ {
 //│   private val x⁰: Int⁰;
@@ -242,9 +252,9 @@ class Cell(mut val v: Int) with
 //│     define v² as val v³: Int⁰ = v;
 //│     end
 //│   }
-//│   method put⁰ = fun put¹(x: Unknown): Unit⁰ {
+//│   method put⁰ = fun put¹(x: Unknown): () {
 //│     set Cell².this.v³ = (x as! Int⁰);
-//│     return runtime⁰.Unit⁰
+//│     return ()
 //│   }
 //│   method get⁰ = fun get¹(): Int⁰ {
 //│     return Cell².this.v³
@@ -280,11 +290,11 @@ fun counter(x: Int) =
 //│     end
 //│   }
 //│ };
-//│ define bump as fun bump⁰(scope0$cap: Capture$scope0¹, x: Int⁰): Unit⁰ {
+//│ define bump as fun bump⁰(scope0$cap: Capture$scope0¹, x: Int⁰): () {
 //│   let tmp: Int⁰;
 //│   set tmp = +⁰(scope0$cap.n$0¹, x);
 //│   set scope0$cap.n$0¹ = tmp;
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ define counter⁰ as fun counter¹(x: Int⁰): Int⁰ {
 //│   let n: Int⁰, scope0$cap: Capture$scope0¹;
@@ -314,11 +324,11 @@ resetCounter(41)
 //│     end
 //│   }
 //│ };
-//│ define reset as fun reset⁰(scope0$cap: Capture$scope0³): Unit⁰ {
+//│ define reset as fun reset⁰(scope0$cap: Capture$scope0³): () {
 //│   let tmp: Int⁰;
 //│   set tmp = +⁰(scope0$cap.x$0¹, 1);
 //│   set scope0$cap.x$0¹ = tmp;
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ define resetCounter⁰ as fun resetCounter¹(x: Int⁰): Int⁰ {
 //│   let x1: Int⁰, scope0$cap: Capture$scope0³;
@@ -374,7 +384,7 @@ fun f(o: Object, i: Int, x: Int32) =
 // Similar to the above test case, but passing `Int32` into `Anything` instead of `Object`.
 fun id(x: Anything) = ()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define id⁰ as fun id¹(x: Unknown): Unit⁰ { return runtime⁰.Unit⁰ }; end
+//│ define id⁰ as fun id¹(x: Unknown): () { return () }; end
 
 :ge
 fun f(x: Int32) = id(x)
@@ -382,7 +392,7 @@ fun f(x: Int32) = id(x)
 //│ ║  l.+1: 	fun f(x: Int32) = id(x)
 //│ ╙──      	                     ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define f⁴ as fun f⁵(x: Int32): Unit⁰ {
+//│ define f⁴ as fun f⁵(x: Int32): () {
 //│   throw "This code cannot be run as its compilation yielded an error."
 //│ };
 //│ end
@@ -395,10 +405,10 @@ fun f1(x: Int31) = id(x)
 fun f2(x: Int) = id(x)
 fun f3(x: Anything): Anything = x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define f1⁰ as fun f1¹(x: Int31⁰): Unit⁰ {
+//│ define f1⁰ as fun f1¹(x: Int31⁰): () {
 //│   return id¹(x)
 //│ };
-//│ define f2⁰ as fun f2¹(x: Int⁰): Unit⁰ {
+//│ define f2⁰ as fun f2¹(x: Int⁰): () {
 //│   return id¹(x)
 //│ };
 //│ define f3⁰ as fun f3¹(x: Unknown): Unknown { return x };
@@ -540,25 +550,25 @@ fun unionIntoSubtype(x: A | B) = takesSubtype(x)
 //│ define threeOf⁰ as fun threeOf¹(x: Base⁰): Int⁰ {
 //│   return 0
 //│ };
-//│ define takesBase⁰ as fun takesBase¹(b: Base⁰): Unit⁰ {
-//│   return runtime⁰.Unit⁰
+//│ define takesBase⁰ as fun takesBase¹(b: Base⁰): () {
+//│   return ()
 //│ };
-//│ define takesUnion⁰ as fun takesUnion¹(u: Base⁰): Unit⁰ {
-//│   return runtime⁰.Unit⁰
+//│ define takesUnion⁰ as fun takesUnion¹(u: Base⁰): () {
+//│   return ()
 //│ };
-//│ define takesSubtype⁰ as fun takesSubtype¹(a: A⁰): Unit⁰ {
-//│   return runtime⁰.Unit⁰
+//│ define takesSubtype⁰ as fun takesSubtype¹(a: A⁰): () {
+//│   return ()
 //│ };
-//│ define unionIntoBase⁰ as fun unionIntoBase¹(x: Base⁰): Unit⁰ {
+//│ define unionIntoBase⁰ as fun unionIntoBase¹(x: Base⁰): () {
 //│   return takesBase¹(x)
 //│ };
-//│ define memberIntoUnion⁰ as fun memberIntoUnion¹(a: A⁰): Unit⁰ {
+//│ define memberIntoUnion⁰ as fun memberIntoUnion¹(a: A⁰): () {
 //│   return takesUnion¹(a)
 //│ };
-//│ define baseIntoUnion⁰ as fun baseIntoUnion¹(b: Base⁰): Unit⁰ {
+//│ define baseIntoUnion⁰ as fun baseIntoUnion¹(b: Base⁰): () {
 //│   return takesUnion¹(b)
 //│ };
-//│ define unionIntoSubtype⁰ as fun unionIntoSubtype¹(x: Base⁰): Unit⁰ {
+//│ define unionIntoSubtype⁰ as fun unionIntoSubtype¹(x: Base⁰): () {
 //│   return takesSubtype¹((x as! A⁰))
 //│ };
 //│ define Base¹ as class Base⁰;
@@ -668,16 +678,16 @@ private fun annotHelper(n) = if n <= 0 then () else annotLoop(n - 1)
 annotHelper(100000)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ @tailrec
-//│ define annotLoop⁰ as fun annotLoop¹(n: Int⁰): Unit⁰ {
+//│ define annotLoop⁰ as fun annotLoop¹(n: Int⁰): () {
 //│   return annotHelper⁰(n)
 //│ };
 //│ @private
-//│ define annotHelper¹ as fun annotHelper⁰(n: Int⁰): Unit⁰ {
+//│ define annotHelper¹ as fun annotHelper⁰(n: Int⁰): () {
 //│   let scrut: Bool⁰, tmp: Int⁰;
 //│   set scrut = <=⁰(n, 0);
 //│   match scrut
 //│     true =>
-//│       return runtime⁰.Unit⁰
+//│       return ()
 //│     else
 //│       set tmp = -⁰(n, 1);
 //│       return annotLoop¹(tmp)
@@ -687,7 +697,7 @@ annotHelper(100000)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let annotLoop_annotHelper;
 //│ @private
-//│ define annotLoop_annotHelper as fun annotLoop_annotHelper⁰(id: Int⁰, param0: ?): Unit⁰ {
+//│ define annotLoop_annotHelper as fun annotLoop_annotHelper⁰(id: Int⁰, param0: ?): () {
 //│   loop loopLabel:
 //│     match id
 //│       0 =>
@@ -698,7 +708,7 @@ annotHelper(100000)
 //│         set scrut = <=⁰(param0, 0);
 //│         match scrut
 //│           true =>
-//│             return runtime⁰.Unit⁰
+//│             return ()
 //│           else
 //│             set tmp = -⁰(param0, 1);
 //│             set param0 = tmp;
@@ -711,11 +721,11 @@ annotHelper(100000)
 //│   unreachable /* Rest of abortive labelled block */
 //│ };
 //│ @inline @tailrec
-//│ define annotLoop⁰ as fun annotLoop¹(n: Int⁰): Unit⁰ {
+//│ define annotLoop⁰ as fun annotLoop¹(n: Int⁰): () {
 //│   return annotLoop_annotHelper⁰(0, n)
 //│ };
 //│ @inline @private
-//│ define annotHelper¹ as fun annotHelper⁰(n: Int⁰): Unit⁰ {
+//│ define annotHelper¹ as fun annotHelper⁰(n: Int⁰): () {
 //│   return annotLoop_annotHelper⁰(1, n)
 //│ };
 //│ return annotLoop_annotHelper⁰(1, 100000)
@@ -922,11 +932,12 @@ fun test: Function = new Object()
 
 // A written arrow type erases to `Function` in every position it can be written - parameter, result and `val`
 // alike - and the parameter and result shapes erase away with it. A lambda already has the `Function`
-// representation and needs no cast when flowing into such a slot.
+// representation and needs no cast when flowing into such a slot. The result type of `mk` is parenthesized:
+// otherwise, its arrow would spell out a parameter list of `mk`.
 fun applyF(f: Int -> Int): Int = f(1)
 applyF((x: Int) => x)
-fun mk: Int -> Int = (x: Int) => x
-val g: Int -> Int = (x: Int) => x
+fun mk: (Int -> Int) = (x: Int) => x
+val g: (Int -> Int) = (x: Int) => x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda, lambda1;
 //│ define applyF⁰ as fun applyF¹(f: Function⁰): Int⁰ {
@@ -971,14 +982,26 @@ fun useStr(s: Str) = s
 
 
 // A `declare`d function is never auto-invoked - `Lowering.ref` lowers the reference to a `globalThis`
-// selection. Its parameter lists are its written ones: with none, the arrows of its type describe the
-// function value that the selection yields, so a call applies that value, whose result is not erased.
+// selection. The unparenthesized arrow of its signature spells out its parameter list, so a call is typed
+// by the result of that list.
 declare fun addInts: (Int, Int) -> Int
 fun useAdd() = useInt(addInts(1, 2))
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define useAdd⁰ as fun useAdd¹(): Int⁰ {
-//│   let tmp: ?;
+//│   let tmp: Int⁰;
 //│   set tmp = globalThis⁰.addInts⁰(1, 2);
+//│   return useInt¹(tmp)
+//│ };
+//│ end
+
+// With a parenthesized type, the selection yields a function value, so a call applies that value, whose result
+// is not erased.
+declare fun addFn: ((Int, Int) -> Int)
+fun useAddFn() = useInt(addFn(1, 2))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useAddFn⁰ as fun useAddFn¹(): Int⁰ {
+//│   let tmp: ?;
+//│   set tmp = globalThis⁰.addFn⁰(1, 2);
 //│   return useInt¹((tmp as! Int⁰))
 //│ };
 //│ end
@@ -1034,9 +1057,10 @@ fun badParse() = useStr(parseIt("1", 10))
 //│ end
 
 
-// A *non*-`declare`d `fun` writing no parameter lists is a getter: referencing it calls it, so its arrows
-// are the *result*. Reading them as parameters would type `getFn` as `Int` when it yields a function.
-fun getFn: Int -> Int
+// A *non*-`declare`d `fun` without parameter lists is a getter: referencing it calls it, so the arrows of its
+// parenthesized type are the *result*. Reading them as parameters would type `getFn` as `Int` when it yields a
+// function.
+fun getFn: (Int -> Int)
 fun useGetFn() = useFn(getFn)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define useGetFn⁰ as fun useGetFn¹(): Unknown {
@@ -1075,7 +1099,7 @@ fun viaTyped(s, radix): Str = parseIt(s, radix)
 // A member is reached by *selection*, which - unlike a bare reference - is never auto-invoked, so its
 // signature is its own type.
 module Plain with
-  fun f: Int -> Int = (x: Int) => x
+  fun f: (Int -> Int) = (x: Int) => x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Plain⁰ as class Plain¹
 //│ module Plain² {
@@ -1089,7 +1113,7 @@ module Plain with
 //│ end
 
 declare module Ext with
-  fun member: Int -> Int
+  fun member: (Int -> Int)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ end
 

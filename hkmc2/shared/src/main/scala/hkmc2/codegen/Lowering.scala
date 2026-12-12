@@ -119,14 +119,23 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     def save(path: Path)(k: Path => Block): Block =
       val saved = loweringCtx.registerTempSymbol(N, erasedType = N, "superBase")
       Assign(saved, path, k(saved.asSimpleRef))
+    def stableDefinition(sym: DefinitionSymbol[?]): Bool =
+      sym.isInstanceOf[ClassSymbol] || sym.asObj.isDefined
     parent match
-    case Value.MemberRef(_, _: ClassSymbol) | Value.SimpleRef(_: TempSymbol) => k(parent)
-    case sel: Select if sel.symbol.exists(_.isInstanceOf[ClassSymbol]) =>
+    case ObjectClass(obj) => withClassParent(obj)(saved => k(ObjectClass(saved)))
+    case Value.MemberRef(_, sym) if stableDefinition(sym) => k(parent)
+    case Value.SimpleRef(_: TempSymbol) => k(parent)
+    case sel: Select if sel.symbol.exists(stableDefinition) =>
       // The selected class declaration is immutable, but its receiver might be a variable.
       // Save that receiver while retaining the class symbol for nominal IR analyses.
       sel.qual match
+      case Value.SimpleRef(sym: LocalVarSymbol) if !sym.mut => k(sel)
       case _: Value.This | Value.MemberRef(_, _: ClassSymbol | _: ModuleOrObjectSymbol)
-        | Value.SimpleRef(_: TempSymbol) => k(sel)
+        | Value.SimpleRef(_: TempSymbol) // FIXME: remove special-case when we properly track the mutability of temporaries
+        => k(sel)
+      // The runtime module is bound once, before the code of the compilation unit runs. Its classes
+      // are the parents of compiler-generated classes, such as those of pattern objects.
+      case Value.SimpleRef(sym) if sym is State.runtimeSymbol => k(sel)
       case qual => save(qual)(p => k(sel.copy(qual = p)(sel.symbol, sel.toLoc)(sel.sanitize)))
     case _ => save(parent)(k)
   
@@ -197,8 +206,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   lazy val unreachableFn =
     State.runtimeSymbol.asSimpleRef.sel(State.unreachableSymbol)
   
-  def unit: Path =
-    State.runtimeSymbol.asSimpleRef.sel(State.unitSymbol)
+  def unit: Value.MemberRef =
+    val obj = ctx.builtins.Unit
+    obj.bms.get.asMemberRef(obj)
   
   /** MIR property names may differ from source aliases. Reuse an actual matching
     * token; a renamed property has no written identifier. The selection carries its use-site location. */
@@ -448,14 +458,27 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                       // UCS splits that backtrack without any optimizations.
                       val compiler = new ups.SplitCompiler
                       val methods = compiler.compilePattern(pd)
-                      // We only need `owner`, `sym`, `params` and `body`
+                      // Each method is defined under the symbols that the matches against the pattern select
+                      // (see `PatternSymbol.Method`), with the signature that erasure assigned to them. Each
+                      // leaf of its split returns a `MatchSuccess` or a `MatchFailure` (see `compilePattern`).
                       val mtds = methods.map:
-                        case (sym, params, split) =>
-                          val paramLists = LoweredParamList.fixed(params) :: Nil
-                          val bodyBlock = inScopedBlock(ucs.Normalization(this)(split)(Ret))
-                          FunDefn.withFreshSymbol(N, sym, paramLists, N, bodyBlock)(configOverride = N, annotations = Nil)
-                      // The return type is intended to be consistent with `gatherMembers`
-                      (mtds, Nil, Nil, End())
+                        case (method, params, split) =>
+                          val sourceParams = LoweredParamList.fixed(params)
+                          val sourceBody = inScopedBlock(ucs.Normalization(this)(split)(Ret))
+                          // The methods of the definition all take its pattern parameters, and the code of each
+                          // refers to the symbols of these parameters. A symbol is bound by one definition, so
+                          // each method binds its own copies of them.
+                          val bindings = collection.mutable.Map.empty[Symbol, Symbol]
+                          new SymbolRefresherWalker(bindings).refreshParamList(sourceParams)
+                          val rebinding = new SymbolMapTransformer(bindings)
+                          val paramLists = rebinding.applyParamList(sourceParams) :: Nil
+                          FunDefn(S(pd.sym), method.member, method.term,
+                            FunDefn.Signature.fromLowering(paramLists, method.term),
+                            rebinding.applyBlock(sourceBody))(configOverride = N, annotations = Nil)
+                      // The body of a definition with pattern parameters declares its `apply` method,
+                      // which is lowered like the method of an object.
+                      val (declaredMtds, publicFlds, privateFlds, ctor) = gatherMembers(pd.body)
+                      (mtds ::: declaredMtds, publicFlds, privateFlds, ctor)
                     case _ => gatherMembers(defn.body)
                   val mod = defn.companion match
                     case S(sym) =>
@@ -535,6 +558,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         resl.resolvedTargets.distinct match
         case cls :: Nil =>
           cls.defn match
+          case S(obj: ModuleOrObjectDef) if obj.kind is syntax.Obj =>
+            val isClass = resl match
+              // `Obj.class` already evaluates to the class, which a reference to `Obj` stores in a property.
+              case sel: NewSel => sel.isClassValue
+              case _ => false
+            subTerm(resl)(p => k(if isClass then p else ObjectClass(p), classParamLists(obj)))
           case S(clsDef: ClassLikeDef) =>
             subTerm(resl)(p => k(p, classParamLists(clsDef)))
           case _ => classValue
@@ -622,7 +651,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case S(fs: TermSymbol) =>
       fs.defn match
       case S(td: TermDefinition) =>
-        zipArgs(td.params, args, Nil, fs.mayRaiseEffects)
+        zipArgs(td.publicParams, args, Nil, fs.mayRaiseEffects)
       case _ => zipArgs(Nil, args, Nil, fs.mayRaiseEffects)
     case _ => zipArgs(Nil, args, Nil, true)
   
@@ -751,6 +780,19 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         source = Diagnostic.Source.Compilation)
 
   private def cannotAssign(target: Symbol, diagnostic: Symbol, loco: Opt[Loc])(using LoweringCtx): Block =
+    def defined(symbol: Symbol) = symbol.toLoc match
+      case loc @ S(_) => (msg"Defined here:" -> loc) :: Nil
+      case N => Nil
+    val definition = diagnostic match
+      case field: RecordFieldSymbol => field.origin match
+        // The spread explains why this copy is read-only even when the original field is mutable.
+        case copy: RecordFieldSymbol.Origin.Copied =>
+          (msg"This spread copies the field as read-only:" -> copy.spreadLoc) ::
+            (msg"The copied field is defined here:" -> field.toLoc) :: Nil
+        // The components of an intersection of record types each declare the field.
+        case RecordFieldSymbol.Origin.Merged(fields) => fields.flatMap(defined)
+        case RecordFieldSymbol.Origin.Declared => defined(field)
+      case _ => defined(diagnostic)
     fail:
       ErrorReport(
         (diagnostic match
@@ -761,12 +803,11 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
               case sym: LocalVarSymbol if sym.decl.exists(_.isInstanceOf[Param]) => "immutable parameter"
               // Constructor fields retain their Param declaration, but writes target the field.
               case sym: TermSymbol if (sym.k is syntax.ImmutVal) || (sym.k is syntax.RecordField) => "immutable field"
+              case sym: TermSymbol if (sym.k is syntax.Fun) && sym.owner.isDefined => "method"
               case sym: TermSymbol if (sym.k is syntax.ParamBind) || sym.decl.exists(_.isInstanceOf[Param]) => "immutable parameter"
               case sym => "symbol"
             } '${diagnostic.nme}'") -> loco
-          :: diagnostic.toLoc.match
-            case s @ S(_) => msg"Defined here:" -> s :: Nil
-            case N => Nil,
+          :: definition,
         source = Diagnostic.Source.Compilation,
         extraInfo = S(target.getClass))
 
@@ -794,9 +835,27 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   
   private def isImplicitNullaryCall(defnSym: DefinitionSymbol[?]): Bool =
     defnSym.defn.exists:
-      case td: TermDefinition => (td.k is syntax.Fun) && td.params.isEmpty
+      case td: TermDefinition => (td.k is syntax.Fun) && td.physicalParams.isEmpty && td.hasDeclareModifier.isEmpty
       case _ => false
   
+  /** Rejects a runtime property lookup when a known target requires a fixed-size number conversion.
+    * A fixed-size number has no stored `value` property. Its field symbol tells the backend which conversion
+    * to emit, and falling back to a selection without a target would lose that information.
+    */
+  private def dynamicSelection(ref: NewSel | UnresolvedRef)(fallback: => Block): Block =
+    val conversion = ref.resolvedTargets.find:
+      case field: TermSymbol => ctx.builtins.machineNumValueField(field).isDefined
+      case _ => false
+    conversion match
+      case N => fallback
+      case S(field) => fail:
+        ErrorReport(
+          msg"Cannot select '${field.nme}' dynamically because it may require a fixed-size number conversion" -> ref.toLoc ::
+          (msg"This field converts a fixed-size number" -> field.toLoc) ::
+          ref.resolvedTargets.iterator.filterNot(_ is field).distinct.map(target =>
+            msg"Other candidate '${target.nme}' declared here" -> target.toLoc).toList,
+          source = Diagnostic.Source.Compilation)
+
   /** Consume wildcard lookup results, retaining the receiver selected by resolution. */
   private def openSelection(ref: UnresolvedRef)(k: (Term, Opt[BlockMemberSymbol], Opt[DefinitionSymbol[?]]) => Block)(using LoweringCtx): Block =
     // A dynamic candidate also covers known fields on the same receiver. Keep
@@ -805,14 +864,20 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     val candidates = ref.resolvedMembers.distinct.filterNot((prefix, _) => dynamic.contains(prefix))
       .map((prefix, member) => prefix -> S(member)) ::: dynamic.map(_ -> N)
     if erroneousRef(ref) then compError else candidates match
-      case (prefix, N) :: Nil => k(prefix, N, N)
-      case (prefix, member @ S(_)) :: Nil => ref.resolvedTargets.distinct match
-        case target :: Nil => k(prefix, member, S(target))
-        case targets if targets.nonEmpty && !strictResolution => k(prefix, member, N)
-        case targets => fail:
-          ErrorReport(msg"Wildcard-open reference '${ref.id.name}' requires one resolved definition" -> ref.toLoc ::
-            targets.map(target => msg"target: ${target.describeKind}" -> target.toLoc),
-            source = Diagnostic.Source.Compilation)
+      case (prefix, N) :: Nil => dynamicSelection(ref)(k(prefix, N, N))
+      // The name must identify one receiver. The members that it finds there under one name are then the
+      // targets of a selection of that name on the receiver (see `newSelection`): the receiver can have a
+      // record field or a copy of it, or the fields of several intersections of record types.
+      case (prefix, member @ S(first)) :: rest if rest.forall((other, alternative) =>
+          (other is prefix) && alternative.exists(m => ref.keyAccess.nonEmpty || m.nme == first.nme)) =>
+        val targets = ref.resolvedTargets.distinct
+        Inheritance.commonMember(targets) match
+          case S(target) => k(prefix, member, S(target))
+          case N if targets.nonEmpty && !strictResolution => dynamicSelection(ref)(k(prefix, member, N))
+          case N => fail:
+            ErrorReport(msg"Wildcard-open reference '${ref.id.name}' requires one resolved definition" -> ref.toLoc ::
+              targets.map(target => msg"target: ${target.describeKind}" -> target.toLoc),
+              source = Diagnostic.Source.Compilation)
       case Nil => fail:
         ErrorReport(msg"Name not found in wildcard opens: ${ref.id.name}" -> ref.toLoc :: Nil,
           source = Diagnostic.Source.Compilation)
@@ -832,11 +897,13 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     else if sel.tupleIndex.nonEmpty && sel.resolvedTargets.nonEmpty then fail:
       ErrorReport(msg"This selection has both tuple and nominal member targets" -> sel.toLoc :: Nil,
         source = Diagnostic.Source.Compilation)
-    else if sel.hasDynamicTarget || sel.tupleIndex.nonEmpty then k(prefix, memberIdent(id, N), N)
+    else if sel.hasDynamicTarget || sel.tupleIndex.nonEmpty then dynamicSelection(sel)(k(prefix, memberIdent(id, N), N))
     else Inheritance.commonMember(sel.resolvedTargets).fold(sel.resolvedTargets.distinct)(_ :: Nil) match
       case Nil => fail:
         ErrorReport(msg"This selection of member '${id.name}' has no resolved target" -> sel.toLoc :: Nil,
           source = Diagnostic.Source.Compilation)
+      // A common symbol key identifies the runtime property even when its declarations have different names.
+      case target :: Nil if sel.keyAccess.nonEmpty => k(prefix, id, S(target))
       case target :: Nil =>
         // For `r = {make: C}`, the pattern head `r.make` resolves to class C,
         // but the generated property read must use `make`. resolvedMembers holds
@@ -853,12 +920,20 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         if strictResolution then fail:
           ErrorReport(
             msg"This selection of member '${id.name}' is ambiguous, as it has multiple resolved targets" -> sel.toLoc ::
-            targets.map: target =>
+            targets.flatMap: target =>
               val owner = target.asTrm.flatMap(_.owner).fold("")(o => s" in ${o.asBlkMember.get.describe} '${o.nme}'")
-              msg"target: ${target.describeKind} '${target.nme}'${owner}" -> target.toLoc
+              val label = msg"target: ${target.describeKind} '${target.nme}'${owner}"
+              target match
+                // A single spread can copy unrelated fields. Point at the declarations of each candidate.
+                case field: RecordFieldSymbol => field.root.origin match
+                  // Alternatives can share a declaration even when none is common to the whole union.
+                  case RecordFieldSymbol.Origin.Merged(first :: rest) =>
+                    (label -> first.toLoc) :: rest.map(d => msg"This target also includes this declaration." -> d.toLoc)
+                  case _ => (label -> field.toLoc) :: Nil
+                case _ => (label -> target.toLoc) :: Nil
             ,
             source = Diagnostic.Source.Compilation)
-        else k(prefix, memberIdent(id, N), N)
+        else dynamicSelection(sel)(k(prefix, memberIdent(id, N), N))
 
   /** Computed method names are evaluated where the class is defined, so the
     * annotation's ordinary resolved expression already has the right scope.
@@ -883,21 +958,30 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           "A symbol-keyed selection requires its resolved access path")
         k(Select(prefix, name)(target, loc)(sanitize))
 
+  // * TODO: in the future, store lists of targets in IR Select nodes (rather than an option);
+  // * then, there will be no need to have both parameters `target` and `candidates` here.
   private def assignNamedField(prefix: Path, name: Tree.Ident, value: Path, rest: Block,
       keyAccess: Opt[Term], unsafe: Bool)(target: Opt[DefinitionSymbol[?]],
-      candidates: Ls[DefinitionSymbol[?]], readOnlyFields: Ls[TermSymbol], dynamic: Bool)
-      (using LoweringCtx): Block =
-    // Lenient and dynamic lookup can omit the single IR target while retaining known candidates.
-    // A candidate does not permit the write if it is an immutable field of a class, or a record
-    // field that the assignment cannot reach (see NewResolvableImpl.readOnlyFields).
-    def targets = target.iterator.++(candidates).collect:
+      candidates: Ls[DefinitionSymbol[?]], dynamic: Bool)(using LoweringCtx): Block =
+    // The candidates are the fields that the write reaches. Lenient and dynamic lookup can omit the
+    // single IR target while retaining them, and several of them can share `target` as their common
+    // member without reaching it (see `newSelection`). Without candidates, the write reaches `target`.
+    // Resolution prepends the candidates that it finds, so the first one found is reported.
+    def reached = (if candidates.isEmpty then target.iterator else candidates.reverseIterator).collect:
       case sym: TermSymbol => sym
-    val immutable = targets.find(_.k is syntax.ImmutVal).orElse(readOnlyFields.lastOption)
+    // A record field tells whether the record that has it makes it mutable (see RecordFieldSymbol).
+    def mutable(sym: TermSymbol): Bool = sym match
+      case field: RecordFieldSymbol => field.mutable
+      case _ => sym.k is syntax.MutVal
+    // A method is no field: resolution gives the assigned value to no selection of the method, and whether the
+    // write succeeds at run time depends on whether the receiver is frozen.
+    def immutable(sym: TermSymbol): Bool = sym match
+      case field: RecordFieldSymbol => !field.mutable
+      case _ => (sym.k is syntax.ImmutVal) || (sym.k is syntax.Fun)
     // Eager resolution requires every candidate to permit the write. Otherwise one that does
     // suffices, as does a `dynamic` receiver, like a selection that only some receivers resolve.
-    def permitted = dynamic || targets.exists: sym =>
-      ((sym.k is syntax.MutVal) || (sym.k is syntax.RecordField)) && !readOnlyFields.contains(sym)
-    immutable match
+    def permitted = dynamic || reached.exists(mutable)
+    reached.find(immutable) match
     case S(sym) if !unsafe && (eagerResolution || !permitted) => cannotAssign(sym, sym, name.toLoc)
     case _ => namedSelection(prefix, name, target, keyAccess, name.toLoc, false):
       case DynSelect(_, key, kind) => AssignDynField(prefix, key, kind, value, rest)
@@ -1028,10 +1112,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         // * Functions defined in local scopes with no parameter lists are getters
         // * and are lowered to functions with an empty parameter list
         // * (non-local functions are compiled into getter methods selected on some prefix)
-        if isImplicitNullaryCall(td.tsym) then
-          return k(Call(
-              bs.asMemberRef(disamb.get).withLocOf(ref), Nil ne_:: Nil
-            )(CallMetadata(isMlsFun = true, mayRaiseEffects = true, annots), ref.toLoc))
+        return k(Call(
+            bs.asMemberRef(td.tsym).withLocOf(ref), Nil ne_:: Nil
+          )(CallMetadata(isMlsFun = true, mayRaiseEffects = true, annots), ref.toLoc))
       case S(td: TermDefinition) =>
         td.tsym.owner match
         case S(owner) =>
@@ -1090,6 +1173,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           bms,
           dsym,
           sem.ParamList(sem.ParamListFlags.empty, Nil, N)(N) :: Nil,
+          Nil,
           N,
           N,
           S(trm),
@@ -1108,6 +1192,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         )(Tree.DummyApp, N, FlowSymbol.app())
         extractAnnots(rewritten, acc)
       case st.Annotated(annot, trm) => extractAnnots(trm.instantiated, annot :: acc)
+      // A capture records a resolution boundary. Its underlying expression receives the call annotations.
+      case st.Capture(base, _) => extractAnnots(base.instantiated, acc)
       case _ => (acc, t)
     
     val insted = t.instantiated
@@ -1126,7 +1212,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         Assign(l, r, k0(l.asSimpleRef))
     
     trm match
-    case st.UnitVal() => k(unit)
+    case st.UnitVal() => k(unit.withLocOf(trm))
     case st.OmittedResult() => k(Value.Lit(Tree.UnitLit(false))(trm.toLoc))
     case st.Lit(lit) =>
       if lit =/= Tree.UnitLit(false) then warnStmt
@@ -1211,8 +1297,6 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case ref: UnresolvedRef =>
       openSelection(ref)((prefix, member, target) =>
         setupNamedSelection(prefix, memberIdent(ref.id, member), target, ref.keyAccess, ref.toLoc)(k))
-    case Capture(base, thru) =>
-      term(base, inStmtPos = inStmtPos)(k)
     case t @ st.Ref(sym) =>
       ref(t, annots, N, inStmtPos = inStmtPos)(k)
     case st.Resolved(t @ st.Ref(bsym), sym) =>
@@ -1230,14 +1314,14 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           ErrorReport(
             msg"Builtin '${sym.nme}' is not a unary operator" -> t.toLoc :: Nil, S(arg),
             source = Diagnostic.Source.Compilation)
-        subTerm(arg): ar =>
+        builtinOperand(arg): ar =>
           k(Call(sym.asSimpleRef.withLocOf(ref), (Arg(N, ar) :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, trm.toLoc))
       case st.Tup(Fld(FldFlags.benign(), arg1, N) :: Fld(FldFlags.benign(), arg2, N) :: Nil) =>
         if !sym.binary then raise:
           ErrorReport(
             msg"Builtin '${sym.nme}' is not a binary operator" -> t.toLoc :: Nil, S(arg),
             source = Diagnostic.Source.Compilation)
-        subTerm(arg1): ar1 =>
+        builtinOperand(arg1): ar1 =>
           def mkBooleanMatch(isAnd: Bool): Block =
             val posLit = Tree.BoolLit(isAnd)
             val negLit = Tree.BoolLit(!isAnd)
@@ -1253,7 +1337,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
               val ts = loweringCtx.registerTempSymbol(N, erasedType = S(ErasedType.Bool))
               Match(
                 ar1,
-                (Case.Lit(posLit) -> term_nonTail(arg2)(Assign(ts, _, End()))) :: Nil,
+                // * As with the other operands of builtin operators (see `builtinOperand`), the right operand,
+                // * which becomes the result, must have a reference representation.
+                (Case.Lit(posLit) -> term_nonTail(arg2)(castTo(_, N, arg2.toLoc)(Assign(ts, _, End())))) :: Nil,
                 S(Assign(ts, Value.Lit(negLit)(trm.toLoc), End())),
                 k(ts.asSimpleRef),
               )
@@ -1261,7 +1347,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           case State.andSymbol => mkBooleanMatch(true)
           case State.orSymbol => mkBooleanMatch(false)
           case _ =>
-            subTerm_nonTail(arg2): ar2 =>
+            builtinOperand(arg2): ar2 =>
               k(Call(sym.asSimpleRef.withLocOf(ref), (Arg(N, ar1) :: Arg(N, ar2) :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, trm.toLoc))
       case _ => fail:
         ErrorReport(
@@ -1361,7 +1447,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       // * Due to whacky JS semantics, we need to make sure that selections leading to a call
       // * are preserved in the call and not moved to a temporary variable.
       case sup: st.Super => superReference(sup)(conclude)
-      case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => conclude(p))
+      case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => conclude(p.withLocOf(sel)))
       case sel: NewSel => newSelection(sel): (prefix, name, target) =>
         subTerm_nonTail(prefix): p =>
           selectionPath(sel, p, name, target)(conclude)
@@ -1424,6 +1510,16 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       val (target, resolvedSelectionSymbol) = lhs.withoutCaptures.instantiated match
         case Resolved(inner, sym) => inner -> S(sym)
         case target => target -> N
+      def assignSelected(prefix: Term, name: Tree.Ident, ref: NewSel | UnresolvedRef,
+          target: Opt[DefinitionSymbol[?]], dynamic: Bool): Block =
+        val fields = ref.resolvedTargets.collect { case field: TermSymbol => field }
+        if fields.sizeCompare(ref.resolvedTargets) != 0 then fail:
+          ErrorReport(msg"Assignment requires a term member" -> ref.toLoc :: Nil,
+            source = Diagnostic.Source.Compilation)
+        else subTerm_nonTail(prefix): p =>
+          subTerm_nonTail(rhs): r =>
+            castForFieldWrite(r, fields, ref.toLoc): value =>
+              assignNamedField(p, name, value, k(unit), ref.keyAccess, unsafe)(target, fields, dynamic)
       target match
       case SimpleRef(sym) =>
         subTerm(rhs): r =>
@@ -1441,42 +1537,14 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
               source = Diagnostic.Source.Compilation)
       case ref: UnresolvedRef =>
         openSelection(ref): (prefix, member, target) =>
-          target match
-            case S(sym: TermSymbol) =>
-              subTerm_nonTail(prefix): p =>
-                subTerm_nonTail(rhs): r =>
-                  castPathTo(r, sym.sourceErasedType, ref.toLoc): value =>
-                    assignNamedField(p, memberIdent(ref.id, member), value,
-                      k(unit), ref.keyAccess, unsafe)(
-                      S(sym), ref.resolvedTargets, ref.readOnlyFields, ref.dynamicPrefixes.nonEmpty)
-            case N if ref.resolvedTargets.forall(_.isInstanceOf[TermSymbol]) =>
-              subTerm_nonTail(prefix): p =>
-                subTerm_nonTail(rhs): r =>
-                  assignNamedField(p, memberIdent(ref.id, member), r, k(unit), ref.keyAccess, unsafe)(
-                    N, ref.resolvedTargets, ref.readOnlyFields, ref.dynamicPrefixes.nonEmpty)
-            case _ => fail:
-              ErrorReport(msg"Assignment requires a term member" -> ref.toLoc :: Nil,
-                source = Diagnostic.Source.Compilation)
+          assignSelected(prefix, memberIdent(ref.id, member), ref, target, ref.dynamicPrefixes.nonEmpty)
       case sel: NewSel => newSelection(sel): (prefix, name, target) =>
-        target match
-          case N if sel.tupleIndex.nonEmpty =>
+        sel.tupleIndex match
+          case S(index) =>
             subTerm_nonTail(prefix): p =>
               subTerm_nonTail(rhs): r =>
-                AssignDynField(p, Value.Lit(Tree.IntLit(BigInt(sel.tupleIndex.get)))(trm.toLoc), DynSelectKind.ArrayIdx, r, k(unit))
-          case S(sym: TermSymbol) =>
-            subTerm_nonTail(prefix): p =>
-              subTerm_nonTail(rhs): r =>
-                castPathTo(r, sym.sourceErasedType, sel.toLoc): value =>
-                  assignNamedField(p, name, value, k(unit), sel.keyAccess, unsafe)(
-                    S(sym), sel.resolvedTargets, sel.readOnlyFields, sel.hasDynamicTarget)
-          case N if sel.resolvedTargets.forall(_.isInstanceOf[TermSymbol]) =>
-            subTerm_nonTail(prefix): p =>
-              subTerm_nonTail(rhs): r =>
-                assignNamedField(p, name, r, k(unit), sel.keyAccess, unsafe)(
-                  N, sel.resolvedTargets, sel.readOnlyFields, sel.hasDynamicTarget)
-          case _ => fail:
-            ErrorReport(msg"Assignment requires a term member" -> sel.toLoc :: Nil,
-              source = Diagnostic.Source.Compilation)
+                AssignDynField(p, Value.Lit(Tree.IntLit(BigInt(index)))(trm.toLoc), DynSelectKind.ArrayIdx, r, k(unit))
+          case N => assignSelected(prefix, name, sel, target, sel.hasDynamicTarget)
       case sel @ Sel(prefix, nme) =>
         subTerm(prefix): p =>
           subTerm_nonTail(rhs): r =>
@@ -1488,7 +1556,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                 k(unit),
                 N,
                 unsafe,
-              )(resolvedSelectionSymbol, Nil, Nil, false)
+              )(resolvedSelectionSymbol, Nil, false)
       case sel @ SynthSel(prefix, nme) =>
         // * See the doc in the `term` case for `SynthSel` for why we fall back to `sel.sym` here
         val sym = resolvedSelectionSymbol match
@@ -1500,7 +1568,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         subTerm(prefix): p =>
           subTerm_nonTail(rhs): r =>
             castPathTo(r, fieldErasedType(sym), sel.toLoc): value =>
-              assignNamedField(p, memberIdent(nme, sel.sym), value, k(unit), N, unsafe)(sym, Nil, Nil, false)
+              assignNamedField(p, memberIdent(nme, sel.sym), value, k(unit), N, unsafe)(sym, Nil, false)
       case sel @ DynSel(prefix, fld, ai, _) =>
         subTerm(prefix): p =>
           subTerm_nonTail(fld): f =>
@@ -1517,7 +1585,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                 k(unit),
                 N,
                 unsafe,
-              )(resolvedSelectionSymbol, Nil, Nil, false)
+              )(resolvedSelectionSymbol, Nil, false)
       case _ => fail:
         ErrorReport(
           msg"Unexpected left-hand side in assignment (${lhs.describe})" -> lhs.toLoc :: Nil, S(lhs),
@@ -1546,7 +1614,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
 
     case whltrm: st.SynthWhile => ucs.Normalization(this)(whltrm)(k)
       
-    case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => k(p))
+    case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => k(p.withLocOf(sel)))
     case sup: st.Super => superReference(sup)(k)
     case sel: NewSel => newSelection(sel): (prefix, name, target) =>
       if sel.tupleIndex.nonEmpty then subTerm_nonTail(prefix)(p => selectionPath(sel, p, name, target)(k))
@@ -1653,7 +1721,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         msg"Cannot compile ${t.describe} term that was not elaborated (maybe elaboration was one in 'lightweight' mode?)" ->
           t.toLoc :: Nil,
         source = Diagnostic.Source.Compilation)
-    case _: Term.DynTy | _: CompType | _: Neg | _: Term.FunTy | _: Term.Forall | _: Term.WildcardTy | _: Term.Unquoted | _: LeadingDotSel | _: Term.Constrained | _: Term.Annotated
+    case _: Term.DynTy | _: CompType | _: Neg | _: Term.FunTy | _: Term.Forall | _: Term.WildcardTy | _: Term.Unquoted | _: LeadingDotSel | _: Term.Constrained | _: Term.Annotated | _: Term.Capture
     => fail:
       ErrorReport(
         msg"Unexpected term form in expression position (${t.describe})" ->
@@ -1962,6 +2030,38 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   def castPathTo(p: Path, expected: Opt[ErasedValueType], loc: Opt[Loc])(k: Path => Block): Block =
     p.tryCoerceTo(expected.getOrElse(ErasedType.Unknown), loc.orElse(p.toLoc)).fold(compError)(k)
 
+  /** Lowers an operand of a builtin operator, such as `+` or `!`.
+    *
+    * The backends implement these operators on values of any reference representation, so an operand flows into a
+    * slot of unknown representation, as an argument to an unannotated parameter does. An operand of an unboxed type,
+    * such as `Int32`, is therefore reported as a compile-time error.
+    */
+  private def builtinOperand(operand: st)(k: Path => Block)(using LoweringCtx): Block =
+    subTerm_nonTail(operand)(castPathTo(_, N, operand.toLoc)(k))
+  
+  /** Coerce a value for a single store that can reach any of the resolved fields. A dynamic selection
+    * can have no known fields, in which case there is no destination representation to check. */
+  private def castForFieldWrite(value: Path, fields: Ls[TermSymbol], loc: Opt[Loc])(store: Path => Block): Block =
+    fields match
+      case Nil => store(value)
+      case field :: Nil => castPathTo(value, field.sourceErasedType, loc)(store)
+      case _ =>
+        val slots = fields.reverseIterator.map(_.sourceErasedType.getOrElse(ErasedType.Unknown).canonicalize).distinct.toList
+        val actual = value.erasedType_!.canonicalize
+        def fitsAll(tpe: CanonicalErasedValueType): Bool = slots.forall(ErasedType.needsCast(tpe, _).contains(false))
+        slots.find(ErasedType.needsCast(actual, _).isEmpty) match
+          case S(rejected) => castPathTo(value, S(rejected), loc)(store)
+          case N if fitsAll(actual) => store(value)
+          // With single inheritance, a value narrowed for several fields can use their most specific slot.
+          // Disjoint slots have no such slot. Casting an ordinary value to their intersection, Nothing,
+          // would let it through because Nothing fits every representation.
+          case N => slots.find(fitsAll) match
+            case S(slot) => castPathTo(value, S(slot), loc)(store)
+            case N => fail:
+              val types = slots.iterator.map(_.describe).mkString("'", "', '", "'")
+              ErrorReport(msg"Cannot write a value of type '${actual.describe}' to all possible destinations of this field (${types})." ->
+                loc :: Nil, source = Diagnostic.Source.Compilation)
+
   /** The declared erased type of the field a selection resolves to, if it is an annotated `TermSymbol`. */
   private def fieldErasedType(s: Opt[Symbol]): Opt[ErasedValueType] =
     s.collect { case t: TermSymbol => t.sourceErasedType }.flatten
@@ -2078,7 +2178,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         case N => WarningReport(msg"This annotation has no effect." -> annot.toLoc :: Nil)
     annotations.foreach:
       case Annot.Untyped() => ()
-      case a @ (Annot.TailRec() | Annot.Inline() | Annot.NoInline() | Annot.Generator() | Annot.Async() | Annot.RaiseEffects()) =>
+      case a: Annot.RequiresFunctionBody =>
         warn(a, S(msg"This annotation has no effect on handler methods."))
       case annot => warn(annot)
   
@@ -2089,17 +2189,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         case N => WarningReport(msg"This annotation has no effect." -> annot.toLoc :: Nil)
     annotations.foreach:
       case Annot.Untyped() => ()
-      case a @ (Annot.TailRec() | Annot.Inline() | Annot.NoInline() | Annot.Generator() | Annot.Async() | Annot.RaiseEffects()) =>
-        val annot = a match
-          case Annot.TailRec() => "@tailrec"
-          case Annot.Inline() => "@inline"
-          case Annot.NoInline() => "@noInline"
-          case Annot.Generator() => "@generator"
-          case Annot.Async() => "@async"
-          case Annot.RaiseEffects() => "@raiseEffects"
+      case a: Annot.RequiresFunctionBody =>
         target match
           case TermDefinition(body = S(bod), k = syntax.Fun) => ()
-          case TermDefinition(k = syntax.Fun) => warn(a, S(msg"Only functions with a body may be marked as $annot."))
+          case TermDefinition(k = syntax.Fun) => warn(a, S(msg"Only functions with a body may be marked as ${a.spelling}."))
           case _ => warn(a)
       case Annot.Modifier(syntax.Keyword.`public` | syntax.Keyword.`private` | syntax.Keyword.`virtual`) => ()
       case Annot.Modifier(syntax.Keyword("staged")) => ()
@@ -2133,6 +2226,17 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           msg"This annotation has no effect." -> annot.toLoc ::
           message -> receiver.toLoc :: Nil)
     
+    if annotations.isEmpty then return
+
+    // An unqualified getter reference lowers to a zero-argument Call carrying the annotations.
+    // A property selection on an object lowers to a Select, even if its JS property is a getter.
+    val callsGetter = receiver match
+      case st.Resolved(_: st.Ref, sym) => isImplicitNullaryCall(sym)
+      case ref: st.MemberRef => ref.resolvedTargets match
+        case sym :: rest => isImplicitNullaryCall(sym) && rest.forall(_ is sym)
+        case _ => false
+      case _ => false
+
     annotations.foreach:
       case Annot.Untyped() => ()
       case a: Annot.Unsafe => receiver match
@@ -2141,12 +2245,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case annot: Annot.Trm => receiver match
         case st.App(BuiltinRef(_), _) => warn(annot)
         case st.App(_, _) | New(_, _, _) | DynNew(_, _) | Mut(_: New | _: DynNew) => ()
-        case st.Resolved(_, defnSym) if isImplicitNullaryCall(defnSym) => ()
+        case _ if callsGetter => ()
         case _ => warn(annot)
       case a @ Annot.TailCall() => receiver match
         case st.App(BuiltinRef(_), _) => warn(a, S(msg"The @tailcall annotation has no effect on calls to built-in symbols."))
         case st.App(_, _) => ()
-        case st.Resolved(_, defnSym) if isImplicitNullaryCall(defnSym) => ()
+        case _ if callsGetter => ()
         case _ => warn(a)
       // a lambda has a single parameter list, so only `@affine(0)` means anything on it
       case a @ Annot.Affine(0) => receiver match

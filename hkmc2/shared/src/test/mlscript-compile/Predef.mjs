@@ -57,16 +57,15 @@ lambda = (undefined, function (Predef2, a, b, field) {
   static {
     (class Symbols {
       static {
-        new this
+        globalThis.Object.freeze(new this)
       }
       constructor() {
         Predef.Symbols = this;
-        this.prettyPrint = RuntimeJS.symbols.prettyPrint;
-        this.definitionMetadata = RuntimeJS.symbols.definitionMetadata;
         Object.defineProperty(this, "class", {
           value: Symbols
         });
-        globalThis.Object.freeze(this);
+        this.prettyPrint = RuntimeJS.symbols.prettyPrint;
+        this.definitionMetadata = RuntimeJS.symbols.definitionMetadata;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "Symbols"];
@@ -90,7 +89,7 @@ lambda = (undefined, function (Predef2, a, b, field) {
     });
     (class Refl extends Predef.Eq {
       static {
-        new this
+        globalThis.Object.freeze(new this)
       }
       constructor() {
         super();
@@ -98,7 +97,6 @@ lambda = (undefined, function (Predef2, a, b, field) {
         Object.defineProperty(this, "class", {
           value: Refl
         });
-        globalThis.Object.freeze(this);
       }
       apply(x) {
         return x
@@ -182,7 +180,7 @@ lambda = (undefined, function (Predef2, a, b, field) {
     }
   }
   static equals(a, b) {
-    let scrut, a1, b1, scrut1, scrut2, ac, scrut3, md, scrut4, scrut5, scrut6, scrut7, scrut8, scrut9, lambda$here, lambda$here1;
+    let scrut, a1, b1, scrut1, scrut2, ac, scrut3, md, scrut4, scrut5, scrut6, scrut7, scrut8, scrut9, scrut10, lambda$here, lambda$here1;
     scrut = a === b;
     if (scrut === true) {
       return true
@@ -200,24 +198,28 @@ lambda = (undefined, function (Predef2, a, b, field) {
     }
     scrut2 = a !== undefined;
     if (scrut2 === true) {
-      scrut9 = a !== null;
-      if (scrut9 === true) {
-        scrut8 = b !== undefined;
-        if (scrut8 === true) {
-          scrut7 = b !== null;
-          if (scrut7 === true) {
+      scrut10 = a !== null;
+      if (scrut10 === true) {
+        scrut9 = b !== undefined;
+        if (scrut9 === true) {
+          scrut8 = b !== null;
+          if (scrut8 === true) {
             ac = a["constructor"];
             scrut3 = ac !== undefined;
             if (scrut3 === true) {
-              scrut6 = ac === b["constructor"];
-              if (scrut6 === true) {
+              scrut7 = ac === b["constructor"];
+              if (scrut7 === true) {
                 md = ac[Predef.Symbols.definitionMetadata];
                 scrut4 = md !== undefined;
                 if (scrut4 === true) {
-                  lambda$here1 = lambda$(Predef, a, b);
-                  scrut5 = runtime.safeCall(md[2].every(lambda$here1));
-                  if (scrut5 === true) {
-                    return true
+                  scrut6 = md[2] !== undefined;
+                  if (scrut6 === true) {
+                    lambda$here1 = lambda$(Predef, a, b);
+                    scrut5 = runtime.safeCall(md[2].every(lambda$here1));
+                    if (scrut5 === true) {
+                      return true
+                    }
+                    return false;
                   }
                   return false;
                 }

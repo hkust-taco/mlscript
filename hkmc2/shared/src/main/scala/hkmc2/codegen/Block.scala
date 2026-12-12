@@ -1041,7 +1041,7 @@ final case class ClsLikeDefn(
     case sym: ClassLikeSymbol =>
       val parent = parentPath match
         case N => ClassHeader.Parent.Root
-        case S(parent) => parent.targetSymbol.flatMap(_.asTpe)
+        case S(parent) => parent.classSymbol
           .fold(ClassHeader.Parent.Unknown)(ClassHeader.Parent.Known(_))
       sym.irClassHeader = S(ClassHeader(parent, N, termCompanion))
     case _ => ()
@@ -1052,6 +1052,9 @@ final case class ClsLikeDefn(
     c.methods.foreach: m =>
       m.dSym.irDefn = S(m)
   val defnSym = S(isym)
+  /** Whether the definition creates an instance and binds its name to that instance. An open
+    * object's class can also have other instances, which do not replace this binding. */
+  def isSingleton: Bool = (k is syntax.Obj) || (k is syntax.Pat)
   override def equals(obj: Any): Bool = obj match
     case that: ClsLikeDefn => productIterator.sameElements(that.productIterator) &&
       configOverride == that.configOverride && annotations == that.annotations
@@ -1233,28 +1236,31 @@ sealed abstract class Result extends Located:
     case Value.Lit(lit) => 0
     case DynSelect(qual, fld, _) => qual.size + fld.size
 
-  /** The erased type of the value produced by this result. */
+  /** The erased type of the value produced by this node, when the IR can supply one.
+    * A node known to use the general reference representation supplies `S(ErasedType.Unknown)`.
+    * An unresolved property read has no recorded value type and supplies `N`.
+    */
   lazy val erasedType: Opt[ErasedValueType] = this match
     case Value.SimpleRef(sym) => sym match
       case l: LocalVarSymbol => l.erasedType
       case sym: BuiltinSymbol => S(sym.erasedType)
-    // * A reference to a class is the class *object* (a `Class`).
-    case Value.MemberRef(_, _: ClassSymbol) => N
-    case Value.MemberRef(_, disamb: ModuleOrObjectSymbol) => disamb.erasedType
-    case Value.MemberRef(bms, disamb: TypeAliasSymbol) =>
-      // * This is not supposed to happen, but could still be reached in ill-formed programs
-      N
-    // * A `val` or `fun` is a block *member*, so its references are `MemberRef`s rather than `SimpleRef`s, and
-    // * its declared type lives on the associated `TermSymbol` - the same shape `Select` reads below.
-    case Value.MemberRef(_, disamb: TermSymbol) => disamb.erasedType
+    // `SimpleRef` covers locals and builtins. A `val` or `fun` is a block member, so its unqualified
+    // references use `MemberRef`. Its declared type lives on the associated `TermSymbol`. A resolved
+    // selection such as `this.field` uses the same symbol to find the field's type.
+    case path @ (_: Value.MemberRef | _: Select | _: SuperSelect | _: DynSelect) => path.targetSymbol match
+      case S(term: TermSymbol) => term.erasedType
+      case S(mod: ModuleOrObjectSymbol) => mod.erasedType
+      // A reference to a class denotes the class object (a `Class`). Class objects and pattern
+      // singletons have no nominal erased type of their own.
+      case S(_: ClassSymbol | _: PatternSymbol) => S(ErasedType.Unknown)
+      // Only an ill-formed program can refer to a type alias as a value. An unresolved
+      // selection (dynamic field access) has no member declaration to supply a type.
+      case S(_: TypeAliasSymbol) | N => N
     case Value.This(cls: ClassSymbol) => S(ErasedType.ValueLike(rsc = S(false), cls))
     case Value.This(mod: ModuleOrObjectSymbol) => mod.erasedType
-    case Value.Lit(_: Tree.IntLit) => S(ErasedType.Int)
-    case Value.Lit(_: Tree.DecLit) => S(ErasedType.Num)
-    case Value.Lit(_: Tree.StrLit) => S(ErasedType.Str)
-    case Value.Lit(_: Tree.BoolLit) => S(ErasedType.Bool)
-    case Value.Lit(Tree.UnitLit(false)) => S(ErasedType.Nothing)
-    // * `null` stays untyped; it does not denote a `Unit` value.
+    // A pattern receiver is its singleton. The host supplies the dynamic global receiver.
+    case Value.This(_: PatternSymbol | _: TopLevelSymbol) => S(ErasedType.Unknown)
+    case Value.Lit(lit) => S(ErasedType.ofLiteral(lit))
     // * WORKAROUND (see `semantics.BuiltinOperatorResults`): dynamic arithmetic signatures do not
     // * express operand-dependent results, which resolution approximates from their representations.
     case Call(Value.SimpleRef(op: BuiltinSymbol), args :: Nil) if args.forall(_.spread.isEmpty) =>
@@ -1275,30 +1281,16 @@ sealed abstract class Result extends Located:
           // * signature is oblivious about.
           case _ => N
         case N => N
-    // * A resolved selection has the type of the member it refers to (e.g. `this.field`); an
-    // * unresolved selection (dynamic field access) stays unknown.
-    case sel: SuperSelect => sel.symbol.erasedType
-    case DynSelect(_, _, DynSelectKind.Member(sym)) => sym.erasedType
-    case sel @ Select(_, _) => sel.symbol match
-      case S(ts: TermSymbol) => ts.erasedType
-      // * A class reference is the class object, so it stays unknown.
-      case S(_: ClassSymbol) => N
-      case S(d: ModuleOrObjectSymbol) => d.erasedType
-      // * A type alias is not a value; this can only occur in ill-formed programs.
-      case S(_: TypeAliasSymbol) => N
-      case _ => N
     case Cast(_, target, _) => S(target)
     // * `Instantiate` always yields an instance of the class, since the constructor is guaranteed to be fully-applied
     // * after lowering.
     case Instantiate(_, cls, _) =>
-      val clsSym = cls.targetSymbol.flatMap:
-        case ctor: ClassCtorSymbol => S(ctor.associatedCls)
-        case sym => sym.asCls
-      clsSym.map(sym => ErasedType.ValueLike(rsc = S(false), sym))
+      cls.classSymbol.map(sym => ErasedType.ValueLike(rsc = S(false), sym))
     // A lazy spread calls Tuple.lazyConcat, which constructs a lazy collection.
     case tuple: Tuple => S(if tuple.hasLazySpread then ErasedType.Unknown else ErasedType.Array)
+    // The whole record has the same reference representation regardless of its fields.
+    case _: Record => S(ErasedType.Unknown)
     case _: Lambda => S(ErasedType.Function(rsc = S(false)))
-    case _ => N
 
   /** `undefined` is an unspecified value of any representation, including unboxed primitives.
     * The Cast smart constructor preserves the literal, whose Nothing type leaves the representation unconstrained.
@@ -1484,8 +1476,12 @@ object Call:
     case ("*", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.IntLit(v1 * v2))(toLoc))
     // * For "/", should check for 0 and return a DecLit.
     case ("%", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) if v2 =/= 0 => k(Lit(Tree.IntLit(v1 % v2))(toLoc))
-    case ("===", Lit(l1), Lit(l2)) => k(Lit(Tree.BoolLit(l1 == l2))(toLoc))
-    case ("!==", Lit(l1), Lit(l2)) => k(Lit(Tree.BoolLit(l1 != l2))(toLoc))
+    case ("===", Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2) match
+      case S(same) => k(Lit(Tree.BoolLit(same))(toLoc))
+      case N =>
+    case ("!==", Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2) match
+      case S(same) => k(Lit(Tree.BoolLit(!same))(toLoc))
+      case N =>
     case ("<", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 < v2))(toLoc))
     case ("<=", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 <= v2))(toLoc))
     case (">", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 > v2))(toLoc))
@@ -1677,6 +1673,12 @@ sealed abstract class Path extends TrivialResult:
   def sel(sym: DefinitionSymbol[?]): Select = Select(this, Tree.Ident(sym.nme))(S(sym), N)(false)
   def selSN(id: Str): Path = selN(new Tree.Ident(id))
   def asArg = Arg(spread = N, this)
+  /** The nominal class of a constructor or parent operand, when statically known. */
+  def classSymbol: Opt[BaseTypeSymbol] = this match
+    case ObjectClass(obj) => obj.targetSymbol.flatMap(_.asObj)
+    case _ => targetSymbol.flatMap:
+      case ctor: ClassCtorSymbol => S(ctor.associatedCls)
+      case sym => sym.asCls
   def targetSymbol: Opt[DefinitionSymbol[?]] = this match
     case ref: Value.MemberRef => S(ref.disamb)
     case sel: Select => sel.symbol
@@ -1690,6 +1692,33 @@ sealed abstract class Path extends TrivialResult:
 case class Select(qual: Path, name: Tree.Ident)(val symbol: Opt[DefinitionSymbol[?]], val toLoc: Opt[Loc])(val sanitize: Boolean) extends Path with ProductWithExtraInfo:
   def withLoc(loc: Opt[Loc]): Select = if loc == toLoc then this else copy()(symbol, loc)(sanitize)
   def extraInfo(using DebugPrinter): Str = symbol.map(s => s"sym=${s.showAsPlain}").mkString
+
+/** The class stored on an object's instance. Keep the selection explicit so that saving or
+  * substituting the object path preserves the distinction between the instance and its class.
+  * The object declaration belongs to the qualifier, including for a private nested object.
+  */
+object ObjectClass:
+  /** The name of the property of an object that holds the class of the object. */
+  val propertyName: Str = "class"
+  def apply(obj: Path): Path = obj.selSN(propertyName)
+  def unapply(path: Path): Opt[Path] = path match
+    case sel @ Select(obj, id) if id.name == propertyName && sel.symbol.isEmpty && obj.targetSymbol.exists(_.asObj.isDefined) => S(obj)
+    case _ => N
+
+/** A read of the `value` field of the class of a fixed-size number type, as in `x.value` where `x` has type `Int32`.
+  *
+  * The values of these types are not objects, so this selection does not load a stored field: it converts the number
+  * to the `Int` or `Num` that the field declares (see [[sem.Elaborator.Ctx.builtins]]'s `machineNumValueField`).
+  * The backends implement the conversion; on Wasm, it traps when the number is outside the range of `Int`.
+  * Like other field reads, this read counts as pure (see `Path.isPure`), so the compiler can remove it when its
+  * result is unused, along with its trap.
+  */
+object MachineNumValueRead:
+  def unapply(sel: Select)(using Ctx): Opt[(syntax.MachineNumType, Path)] = sel.symbol match
+    case S(field: TermSymbol) => sem.Elaborator.ctx.builtins.machineNumValueField(field) match
+      case S(tpe) => S(tpe -> sel.qual)
+      case N => N
+    case _ => N
 
 /** Direct lookup on the lexical parent's prototype, with the original receiver as `this`.
   * `base` is the same stable parent operand used by the class definition: a direct class

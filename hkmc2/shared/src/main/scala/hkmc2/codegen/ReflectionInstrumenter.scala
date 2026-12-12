@@ -104,8 +104,6 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
       val (paramsOpt, auxParams) = (baseSym.defn, defnMap.get(baseSym)) match
         case (S(defn), _) => (defn.paramsOpt.map(LoweredParamList.fixed), defn.auxParams.map(LoweredParamList.fixed))
         case (_, S(defn: ClsLikeDefn)) => (defn.paramsOpt, defn.auxParams)
-        // FIXME: hack to patch in staging for returning the object Unit.
-        case _ if baseSym == State.unitSymbol => (N, Nil)
         case _ =>
           raise(ErrorReport(msg"Unable to infer parameters from symbol in staged module, which are necessary to reconstruct class instances: ${sym.toString()}" -> baseSym.toLoc :: Nil))
           return End()

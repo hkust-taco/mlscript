@@ -62,6 +62,25 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
     if i < length && pred(bytes(i)) then takeWhile(i + 1, bytes(i) :: cur)(pred)
     else (cur.reverseIterator.mkString, i)
 
+  /** Reads a nested block comment and returns its contents and the offset after its closing delimiter.
+    * At end of input, reports the innermost unclosed comment and returns the remaining contents. */
+  private def blockComment(start: Int): (Str, Int) =
+    val src = origin.fph.blockStr
+    val bodyStart = start + 2
+    // Consume both characters of each delimiter so the opening and closing delimiters cannot overlap in `/*/`.
+    @tailrec def scan(pos: Int, opening: Int, parents: Ls[Int]): (Str, Int) =
+      if pos >= length - 1 then
+        raise(ErrorReport(msg"This comment is never closed: `*/` is missing." -> S(loc(opening, opening + 2)) :: Nil,
+          source = Lexing))
+        (src.substring(bodyStart), length)
+      else bytes(pos) match
+        case '/' if bytes(pos + 1) === '*' => scan(pos + 2, pos, opening :: parents)
+        case '*' if bytes(pos + 1) === '/' => parents match
+          case parent :: rest => scan(pos + 2, parent, rest)
+          case Nil => (src.substring(bodyStart, pos), pos + 2)
+        case _ => scan(pos + 1, opening, parents)
+    scan(bodyStart, start, Nil)
+
   /** Take an alphanumeric identifier, including a Scala-style symbolic suffix after `_`.
     * Dots are excluded from suffixes so that, for example, `foo_.bar` remains a selection.
     */
@@ -286,6 +305,24 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
     
     inline def go(j: Int, tok: Token)(using qqList: Ls[BracketKind]) = lex(j, ind, (tok, loc(i, j)) :: acc)
     
+    def isEscapedIdentStart(j: Int): Bool =
+      j + 2 < length && bytes(j) === 'i' && bytes(j + 1) === 'd' && bytes(j + 2) === '"'
+    
+    /** Scans the escaped identifier `id"..."` that starts at `j`, returning the token that `mk` makes of its name,
+      * along with the index after the identifier. */
+    def escapedIdent(j: Int)(mk: Str => Token): (Token, Int) =
+      // Escaped identifiers accept string contents, including spaces and escape sequences.
+      // Reuse string scanning so unterminated names stop safely at a newline or end of input.
+      val (n, k) = str(j + 3, false)(using false)
+      val l = closeStr(k, false)
+      val tok =
+        if l === k then ERROR
+        else if n.nonEmpty then mk(n)
+        else
+          raise(ErrorReport(msg"unexpected identifier escape" -> S(loc(j, j + 1)) :: Nil, source = Lexing))
+          ERROR
+      (tok, l)
+    
     c match
       case ' ' =>
         val (_, j) = takeWhile(i)(_ === ' ')
@@ -311,16 +348,9 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
             IDENT(n, false),
             loc(i + 1, j)
           ) :: Nil)(loc(i, j)))
-      case 'i' if i + 2 < length && bytes(i + 1) === 'd' && bytes(i + 2) === '"' =>
-        // Escaped identifiers accept string contents, including spaces and escape sequences.
-        // Reuse string scanning so unterminated names stop safely at a newline or end of input.
-        val (n, j) = str(i + 3, false)(using false)
-        val k = closeStr(j, false)
-        go(k,
-          if k === j then ERROR
-          else if n.nonEmpty then ESC_IDENT(n)
-          else { pe(msg"unexpected identifier escape"); ERROR }
-        )
+      case 'i' if isEscapedIdentStart(i) =>
+        val (tok, j) = escapedIdent(i)(ESC_IDENT(_))
+        go(j, tok)
       case ';' =>
         val j = i + 1
         // lex(j, ind, next(j, SEMI))
@@ -346,15 +376,8 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
           takeWhile(j)(c => c =/= '\n')
         go(k, COMMENT(txt))
       case '/' if bytes.lift(i + 1).contains('*') => // multiple-line comment
-        val j = i + 2
-        var prev1 = '/'; var prev2 = '*'
-        val (txt, k) =
-          takeWhile(j)(c => {
-            val res = prev1 =/= '*' || prev2 =/= '/'
-            prev1 = prev2; prev2 = c
-            res
-          })
-        go(k, COMMENT(txt.dropRight(2)))
+        val (txt, k) = blockComment(i)
+        go(k, COMMENT(txt))
       case BracketKind(Left(k)) => go(i + 1, OPEN_BRACKET(k))
       case BracketKind(Right(k)) => go(i + 1, CLOSE_BRACKET(k))
       case '\n' =>
@@ -389,7 +412,11 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
         then
           inline def mkSelect(str: Str) = SELECT(str, n === "!")
           val nc = bytes(j)
-          if isIdentFirstChar(nc) then
+          // An escaped name can be selected, as in `xs.id"with"(...)`, which calls the JS method `with`.
+          if isEscapedIdentStart(j) then
+            val (tok, k) = escapedIdent(j)(mkSelect(_))
+            go(k, tok)
+          else if isIdentFirstChar(nc) then
             val (name, k) = takeIdent(j)
             go(k, mkSelect(name))
           else if
@@ -475,7 +502,7 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
               go(rest, false, stack, swallowedInd, oldAcc)
             case ((k0, l0), oldAcc) :: stack =>
               if k0 =/= k1 && !(k0 === Unquote && k1 === Curly) then
-                raise(ErrorReport(msg"Mistmatched closing ${k1.name}" -> S(l1) ::
+                raise(ErrorReport(msg"Mismatched closing ${k1.name}" -> S(l1) ::
                   msg"does not correspond to opening ${k0.name}" -> S(l0) :: Nil,
                   source = Parsing))
               val contents = acc.reverse.dropWhile(_._1 === SPACE)

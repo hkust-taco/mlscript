@@ -37,6 +37,9 @@ x => x
 
 :e
 114 + "514"
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	114 + "514"
+//│ ╙──      	      ^^^^^
 //│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
 //│ ║  l.+1: 	114 + "514"
 //│ ║        	      ^^^^^
@@ -55,6 +58,9 @@ let x = 1 in let y = 2 in x + y
 
 :e
 let x = 0 in x + "1"
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	let x = 0 in x + "1"
+//│ ╙──      	                 ^^^
 //│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
 //│ ║  l.+1: 	let x = 0 in x + "1"
 //│ ║        	                 ^^^
@@ -152,10 +158,10 @@ fun foofoo(x) =
 :d
 foofoo
 //│ Elab: { member:foofoo⁰ }
-//│ 1. Typing { member:foofoo⁰‹472› }
-//│ | 1. Typing member:foofoo⁰‹472›
-//│ | : ([outer41_2, 'x43_2] -> 'x43_2 ->{⊥} Str, ⊥)
-//│ : ([outer41_2, 'x43_2] -> 'x43_2 ->{⊥} Str, ⊥)
+//│ 1. Typing { member:foofoo⁰‹509› }
+//│ | 1. Typing member:foofoo⁰‹509›
+//│ | : ([outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str, ⊥)
+//│ : ([outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str, ⊥)
 //│ CONSTRAINT ⊥ <: ⊥
 //│ Type: [outer, 'x] -> 'x -> Str
 //│ Where:
@@ -168,34 +174,34 @@ foofoo
 //│ | | = ⊥
 //│ | = ⊤
 //│ = Int
-//│ simplifyStructure('x43_2 ->{⊥} Str)
-//│ | simplifyStructure('x43_2)
-//│ | = 'x43_2
+//│ simplifyStructure('x38_2 ->{⊥} Str)
+//│ | simplifyStructure('x38_2)
+//│ | = 'x38_2
 //│ | simplifyStructure(Str)
 //│ | = Str
 //│ | simplifyStructure(⊥)
 //│ | = ⊥
-//│ = 'x43_2 ->{⊥} Str
-//│ Simplifying type [outer41_2, 'x43_2] -> 'x43_2 ->{⊥} Str
-//│ | Analyse[+] [outer41_2, 'x43_2] -> 'x43_2 ->{⊥} Str  []
-//│ | | Analyse[+] 'x43_2 ->{⊥} Str  []
-//│ | | | Analyse[-] 'x43_2  []
-//│ | | | | Analyse[-] Int  ['x43_2]
+//│ = 'x38_2 ->{⊥} Str
+//│ Simplifying type [outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str
+//│ | Analyse[+] [outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str  []
+//│ | | Analyse[+] 'x38_2 ->{⊥} Str  []
+//│ | | | Analyse[-] 'x38_2  []
+//│ | | | | Analyse[-] Int  ['x38_2]
 //│ | | | | | Level is < 0
 //│ | | | Analyse[+] Str  []
 //│ | | | | Level is < 0
 //│ | | | Analyse[+] ⊥  []
 //│ | | | | Level is < 0
 //│ Unif-pre: HashMap()
-//│ Occ#: TreeMap(InfVar(2,43,<>,false) -> 1)
-//│ Pos: TreeSet(InfVar(2,41,<>,true))
-//│ Neg: TreeSet(InfVar(2,41,<>,true), InfVar(2,43,<>,false))
+//│ Occ#: TreeMap(InfVar(2,38,<>,false) -> 1)
+//│ Pos: TreeSet(InfVar(2,36,<>,true))
+//│ Neg: TreeSet(InfVar(2,36,<>,true), InfVar(2,38,<>,false))
 //│ Rec: TreeSet()
 //│ Unif: TreeMap()
-//│ subst([outer41_2, 'x43_2] -> 'x43_2 ->{⊥} Str)
-//│ | subst('x43_2 ->{⊥} Str)
-//│ | | subst('x43_2)
-//│ | | | Repr: 'x43_2
+//│ subst([outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str)
+//│ | subst('x38_2 ->{⊥} Str)
+//│ | | subst('x38_2)
+//│ | | | Repr: 'x38_2
 //│ | | | subst(Int)
 //│ | | | = Int
 //│ | | = Int
@@ -204,7 +210,7 @@ foofoo
 //│ | | subst(⊥)
 //│ | | = ⊥
 //│ | = Int ->{⊥} Str
-//│ = [outer41_2, 'x43_2] -> Int ->{⊥} Str
+//│ = [outer36_2, 'x38_2] -> Int ->{⊥} Str
 //│ Type: Int -> Str
 
 fun f() = new Printer(foofoo)

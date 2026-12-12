@@ -29,12 +29,18 @@ abstract class TraceLogger(
   private val noPostTrace: Any => DebugPrinter ?=> Str = _ => ""
   
   private var indent = 0
-  final def trace[T](pre: DebugPrinter ?=> Str, post: T => DebugPrinter ?=> Str = noPostTrace)(thunk: => T): T =
-    log(pre)
-    val indentTrace = indentWhenDisabled || isTracing
+  /** Evaluates `thunk` and returns its result. When tracing is enabled, logs `pre` before the
+    * body and the optional `post` message after a successful return. Recursive compiler passes
+    * can trace each level without increasing their call depth when tracing is disabled. */
+  final inline def trace[T](inline pre: DebugPrinter ?=> Str, inline post: T => DebugPrinter ?=> Str = noPostTrace)
+      (inline thunk: => T): T =
+    val enabled = isTracing
+    val finish = if enabled then post else noPostTrace
+    if enabled then log(pre)
+    val indentTrace = enabled || indentWhenDisabled
     if indentTrace then enter()
     val res = try thunk finally if indentTrace then exit()
-    if post isnt noPostTrace then log(post(res))
+    if finish ne noPostTrace then log(finish(res))
     res
   inline def traceNot[T](pre: DebugPrinter ?=> Str, post: T => DebugPrinter ?=> Str = noPostTrace)(thunk: => T): T =
     thunk

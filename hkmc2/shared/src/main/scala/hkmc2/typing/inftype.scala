@@ -168,7 +168,7 @@ sealed abstract class Type extends InfType with TypeArg:
         case ClassLikeType(sym = name, args = args, refinement = fields) =>
           // A refinement prints as an intersection, including under negation.
           group(if fields.isEmpty then TypePrecedence.Atom else TypePrecedence.Inter):
-            out ++= summon[InfCtx].prim.tagName(name)
+            out ++= name.nme
             val unknown = Wildcard.empty
             val visibleCount = args.lastIndexWhere(_ != unknown) + 1
             if visibleCount > 0 then args.iterator.take(visibleCount).map(_.show).addString(out, "[", ", ", "]")
@@ -290,7 +290,7 @@ case class ClassLikeType(
   /** Checks nominal inclusion, the two endpoints of each argument, and the
     * fields required by the target. The caller supplies the component test. */
   private[logicsub] def belowClass(that: ClassLikeType)(below: (Type, Type) => Bool): Bool =
-    (sym === that.sym || sym.isLiteralOf(that.sym)) &&
+    (sym === that.sym || sym.isStrictSubtagOf(that.sym)) &&
       (that.args.isEmpty || arity === that.arity && args.lazyZip(that.args).forall((x, y) =>
         below(x.posPart, y.posPart) && below(y.negPart, x.negPart))) &&
       that.refinement.forall((l, r) => fieldsByLabel.get(l).exists(below(_, r)))
@@ -314,31 +314,38 @@ case class ClassLikeType(
     case x :: xs if x.sym === sym && x.ov.isDefined =>
       S(this :: x :: xs)
     // Keep the narrower tag and intersect the refinements from both operands.
-    case x :: _ if x.sym === sym || sym.isLiteralOf(x.sym) =>
+    case x :: _ if x.sym === sym || sym.isStrictSubtagOf(x.sym) =>
       S(cs.foldLeft(this)((x, y) => x.merge(y.args, y.refinement)) :: Nil)
-    case x :: Nil if x.sym.isLiteralOf(sym) =>
+    case x :: Nil if x.sym.isStrictSubtagOf(sym) =>
       S(x.merge(args, refinement) :: Nil)
     case _ => N
 
-/** A singleton literal and the primitive class that contains it, when known. */
-final case class LiteralTag(sym: LitSymbol, base: Opt[TypeSymbol])
-type ClsTag = LiteralTag | TypeSymbol
+/** A primitive class whose values also carry its parent's tag, such as Int31 within Int. */
+final case class PrimitiveSubtag(sym: TypeSymbol, parent: TypeSymbol)
+/** A singleton literal and the narrowest primitive class known to contain it. */
+final case class LiteralTag(sym: LitSymbol, base: Opt[PrimitiveSubtag | TypeSymbol])
+type ClsTag = LiteralTag | PrimitiveSubtag | TypeSymbol
 extension (tag: ClsTag)
   def nme: Str = tag match
     case lit: LiteralTag => lit.sym.nme
+    case sub: PrimitiveSubtag => sub.sym.nme
     case cls: TypeSymbol => cls.nme
-  def isLiteralOf(cls: ClsTag): Bool = tag match
-    case lit: LiteralTag => lit.base.contains(cls)
-    case _: TypeSymbol => false
+  def parentTag: Opt[ClsTag] = tag match
+    case lit: LiteralTag => lit.base
+    case sub: PrimitiveSubtag => S(sub.parent)
+    case _: TypeSymbol => N
+  def isStrictSubtagOf(cls: ClsTag): Bool = tag.parentTag match
+    case Some(p) => p === cls || p.isStrictSubtagOf(cls)
+    case None => false
   def isDisjointFrom(that: ClsTag): Bool =
-    tag != that && !tag.isLiteralOf(that) && !that.isLiteralOf(tag)
+    tag != that && !tag.isStrictSubtagOf(that) && !that.isStrictSubtagOf(tag)
 
 object Discriminator extends TypeMap:
   override def apply(pol: Bool)(t: Type) = t.simp match
     case _: InfVar => Top
     case c @ ClassLikeType(sym = _: LiteralTag) => c
-    case c @ ClassLikeType(s: (TypeSymbol | ModuleOrObjectSymbol), args, refine,congr,ov) =>
-      // TODO flags in `s.defn.get.tparams`
+    case c @ ClassLikeType(s, args, refine,congr,ov) =>
+      // TODO use the declared variance of nominal type parameters
       val a = args.iterator.zip(congr).map:
         case (t, true) => Wildcard.out(apply(pol)(t.posPart)) // TODO
         case _ => Wildcard.empty

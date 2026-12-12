@@ -77,7 +77,7 @@ triple.4
 
 // * Array hacking (taken from Anto's original port of nofib, which was slightly deranged)
 
-set Array.prototype.toString =
+@unsafe set Array.prototype.toString =
   globalThis.eval("(function() { return '(' + Array.prototype.join.call(this, ',') + ')'; })")
 
 [1, 2, 3]

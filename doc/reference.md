@@ -79,7 +79,8 @@ Some of the other available commands are documented in
 // This is a regular comment (source code)
 ```
 
-Multi-line comments are not supported; use consecutive `//` lines.
+Block comments begin with `/*` and end with `*/`. They can span lines and nest.
+Each `*/` closes the most recent open block comment.
 
 MLscript is **indentation-sensitive**. An indented block creates a continuation of the enclosing expression. Explicit blocks use `{}`. Semicolons `;` sequence *expressions* (not statements) on one line:
 
@@ -117,6 +118,19 @@ false       // Boolean literal
 null        // Null
 undefined   // Undefined: an unspecified value (see Runtime Representations)
 ```
+
+**Fixed-size number literals** apply the class of a fixed-size number type to a numeric literal
+(see Runtime Representations):
+```mlscript
+Int32(42)       // an `Int32`; `Int31`, `Int64`, `Float32`, and `Float64` work the same way
+Int32(-1)       // the numeric literal can be negated
+Float64(1.5e3)
+```
+An integer literal must be within the range of its type. A float literal is rounded to the precision
+of its type and must not round to an infinity. These classes have private constructors, so they cannot
+be applied to anything else, nor instantiated with `new`.
+On the JavaScript backend, `Int64` literals are `BigInt`s and the others are numbers;
+on the Wasm backend, `Int31` literals are `i31ref`s and the others are unboxed constants.
 
 **String escape sequences:**
 ```mlscript
@@ -239,6 +253,25 @@ fun foo() =
 
 Type annotations can require a particular runtime representation, including the unboxed
 Wasm types `Int32`, `Int64`, `Float32`, and `Float64`.
+
+A value of an unboxed type can only be used at its own type (see Inferred Runtime Representations).
+In particular, the builtin operators, such as `+`, take boxed operands, so `Int32(1) + Int32(2)` is a
+compilation error; use the `wasm` instructions of the type instead, as in `wasm.i32.add(Int32(1), Int32(2))`.
+Pattern matching uses this to decide statically whether a value of an unboxed type, or a pattern of an
+unboxed type, matches, and warns about such redundant matches: `x is Int32` holds exactly when `x` has
+type `Int32`, and a value of an unboxed type matches no pattern of another type.
+Only a literal pattern of the scrutinee's own unboxed type, as in `x is Int32(42)` where `x` has type `Int32`,
+is tested at runtime.
+
+The `value` field of the fixed-size number types converts a number to an `Int`, or a `Num` for
+`Float32` and `Float64`: `(x: Int32) => x.value` and `case Int32(v) then v` both produce an `Int`.
+On the Wasm backend, `Int` values are 31-bit, so converting an `Int32` or `Int64` outside their range traps,
+and converting a `Float32` or `Float64` is not implemented yet.
+On the JavaScript backend, converting an `Int64` is inexact beyond 2^53.
+
+The compiler must know when a `value` selection requires this conversion. For example, if `Box` stores
+a field named `value`, then `x.value` is a compilation error for `x: Int31 | Box` or `x: Int31 | dyn`,
+even with lenient resolution. The same restriction applies to `value` accessed through a wildcard open.
 
 `undefined` denotes an unspecified value of any representation. It can be stored in or passed
 to any slot, but reading it back is undefined behavior: the JavaScript backend produces JS
@@ -487,6 +520,45 @@ getValue(...)
 fun foo: Int -> Int         // declares signature only
 declare fun parseInt(str: Str, radix: Int): Int
 ```
+
+### Function Signatures
+
+A signature written without parameter lists, as in `fun f: (Int, Int) -> Int`, spells out the
+parameter lists of `f`: each unparenthesized arrow, including the arrows of its result, is a
+parameter list, while a quantifier such as `[A] ->` is not. Parentheses end the lists, and so do
+type aliases and other type operators, such as unions:
+
+```mlscript
+fun add: (Int, Int) -> Int         // a method with one `(Int, Int)` parameter list
+fun curried: Int -> Int -> Int     // two parameter lists, as in `fun curried(x)(y)`
+fun adder: Int -> (Int -> Int)     // one parameter list, returning a function
+fun binary: ((Int, Int) -> Int)    // no parameter list: `binary` is a function value
+fun id: [A] -> A -> A              // a generic method with one parameter list
+```
+
+An implementation must write the parameter lists that its signature spells out. Its body can write
+them as an immediate function literal: `fun add: (Int, Int) -> Int = (x, y) => x + y` is
+`fun add(x, y) = x + y`, and so is `fun add = (x, y) => x + y` following a separate
+`fun add: (Int, Int) -> Int`. Curried lambdas, implicit lambdas (`=> _ + _`), and `case` functions
+write lists in the same way, and the literal can stand on an indented line of its own or in braces,
+as in `fun inc: Int -> Int = { x => x + 1 }`. A parenthesized literal is an ordinary expression,
+which writes no list. Any other body is an error unless the function type is parenthesized,
+as in `fun adder: (Int -> Int) = ...`, which returns the function value that its body computes.
+A split definition can write additional parameter lists as shorthand for returned lambdas.
+For example, given `type Unary = Int -> Int`, both `fun f(x) = x` and `fun f = x => x`
+implement `fun f: Unary` as a getter. Likewise, after `fun f: Int -> (Int -> Int)`,
+`fun f(x)(y) = x + y` means `fun f(x) = y => x + y`. Overrides see one method parameter list.
+A `return` in the body of such a definition returns from the application of its last written list.
+A result annotation on such a definition, as in `fun f(x)(y): Int = x + y`, declares the result of
+that application: the values that the body returns, including those of its `return`s, must have this type.
+Without the annotation, the result of the returned function is inferred from its body and is not
+checked against the function type that the signature declares, as for any other function value.
+A result annotation following written parameter lists is the type of their result:
+`fun f(x): Int -> Int` takes one parameter list and returns a function.
+A value cannot have parameter lists, so the function type of a `val` must be parenthesized,
+as in `val inc: (Int -> Int) = x => x + 1`.
+These rules apply under new resolution; the legacy 0.2.x language reads arrows in signatures as
+the types of function values.
 
 ### Operator Functions
 
@@ -763,8 +835,9 @@ be omitted only when this leaves the other parameters' bindings unchanged. Addit
 parameters are permitted only when they cannot consume arguments belonging to inherited parameters.
 Equal parameter counts alone do not establish compatibility: moving a trailing parameter or changing
 where a rest slice begins can change which argument a parameter receives. A member's parameter lists
-are the ones it writes: an abstract or `declare`d `fun f: (Int) -> Int` has none and holds a function
-value, so only a member without parameter lists can override it, while `fun f(x: Int): Int` has one.
+come from its public signature when it has one (see Function Signatures). An
+abstract or `declare`d `fun f: (Int) -> Int` and `fun f(x: Int): Int` both have one, so either can
+override the other, while an abstract `fun f: ((Int) -> Int)` has none and holds a function value.
 
 An override must accept the runtime representations of the inherited parameters, and its results
 must fit the inherited result representation. Unannotated parameters inherit their representations;
@@ -786,6 +859,27 @@ signature, which an override inherits unchanged without refining it. Other membe
 annotations. This exemption includes members of private and local classes that remain unexposed;
 an exported function can expose such a class by returning its constructor.
 Private members cannot be overridden at all, so marking one `open` causes a warning.
+
+Only functions and values can be overridden. A class, an object or a pattern that a class defines
+for its instances cannot be redefined by a subclass, and cannot be given the name of an inherited
+function, value or parameter, since the code of the parent class would then run with a definition
+that it was not compiled against. A subclass cannot define a function, a value or a parameter
+under the name of an inherited class, object or pattern either. Private members and type aliases
+are not concerned: a private member is distinct from the members of the same name in other
+classes, and a type alias does not exist at run time.
+
+```mlscript
+class Base with
+  pattern Small = 0 | 1
+  fun test(x) = x is Small
+class Child extends Base with
+  pattern Small = 2             // error: cannot override non-open member 'Small'
+```
+
+An object can be extended within its compilation unit. The `open` modifier also permits
+external subclasses and direct construction with `new`. A subclass of the enclosing class
+cannot replace the object itself.
+The compiler rejects `open` on patterns.
 
 ### Covariant/Contravariant Type Parameters
 
@@ -819,6 +913,20 @@ It is an unsafe escape hatch: optimizations may still assume that non-`mut` `val
 immutable, so an update through `@unsafe set` could be missed if the program optimizes away a `val` read.
 Use `mut val` for fields whose updates must be observed by ordinary code.
 
+A method (a `fun` member of a class, an object, a module or a pattern) cannot be assigned either:
+the compiler binds each use of the method to its definition, so it would not see the assigned
+value, and the assignment would fail at run time on a frozen object. `@unsafe set` permits such an
+assignment under the same caveats, for example to replace a method of a JavaScript prototype.
+
+```mlscript
+class Counter {
+  fun next = 1
+}
+let counter = new mut Counter
+set counter.next = 2            // error: cannot assign to method 'next'
+@unsafe set Array.prototype.toString = () => "array"
+```
+
 ---
 
 ## 8. Objects, Modules, and Companions
@@ -828,9 +936,40 @@ Use `mut val` for fields whose updates must be observed by ordinary code.
 ```mlscript
 object Foo
 object Foo extends Bar
-object Foo with
+object Foo {
   val x = 42
   fun greet() = "Hello!"
+}
+class Bar(val x: Int) extends Foo // allowed
+```
+
+An object declaration defines a class and a singleton instance of it.
+The object's class can still be extended further within the same compilation unit.
+Only an `open object` allows external subclasses and direct construction with `new Foo`.
+
+The pattern `x is Foo` matches all instances of `Foo`, including instances of subclasses.
+
+The object definition binds its name to the singleton after the parent initializer returns
+and before the object's own field initializers run.
+
+On JavaScript, `new!` bypasses the restriction on constructing a sealed object.
+With sanity checks enabled in that unit, using `new!` throws an error at runtime.
+
+WebAssembly supports direct construction, including `new C` for a class without
+parameters, `new (D.class)(arg)` for a parameterized class, and `new (Default.class)`
+for an open object. Using any of these classes as a runtime value, such as storing
+`C`, `D.class`, or `Default.class` in a variable, produces a compilation error.
+
+```mlscript
+open object Default {
+  open fun size: Int = 1
+}
+class Larger extends Default {
+  override fun size = super.size + 1
+}
+new Default === Default     // false
+new Larger().size           // 2
+Default.size                // 1
 ```
 
 ### Module
@@ -900,11 +1039,12 @@ not mutable, or a field that a record type does not make mutable. With eager res
 record or record type among the values that reach the assignment suffices to reject it. Otherwise,
 the assignment is only rejected if none of these values has the field mutable or is dynamic. The
 `val` fields of classes follow the same rule, and `@unsafe set` permits such an assignment to a
-record field too. The compiler does not yet reject every
-assignment to a read-only field: a copy `{...r}` accepts assignments to the fields that `r`
-declares `mut`, a record with a read-only field is accepted where a record type requires that
-field to be mutable, and an assignment through a computed key is not checked against the record
-that it reaches. The JavaScript backend freezes a record without mutable fields, and allocates a
+record field too. A record has a field of its own for each field that it copies, so `{...r}`
+rejects an assignment to a field that `r` declares `mut`, and `mut {...r}` accepts one to a field
+that `r` has read-only. The compiler does not yet reject every assignment to a read-only field:
+a record with a read-only field is accepted where a record type requires that field to be
+mutable, and an assignment through a computed key is not checked against the record that it
+reaches. The JavaScript backend freezes a record without mutable fields, and allocates a
 record with both kinds of fields as an unfrozen object. An unchecked assignment to a read-only
 field of the latter takes effect at run time, although resolution does not account for the
 assigned value.
@@ -1370,6 +1510,138 @@ Patterns with combined constructors:
 ```mlscript
 pattern OrderedPairLike = (Pair(a, b) | [a, b] where a < b) => b - a
 ```
+
+#### Applying a Pattern
+
+A pattern definition creates an object. The object's method `apply` uses the pattern as a
+partial function: it returns the output of the pattern for a value that matches, and raises
+a match error for any other value.
+
+```mlscript
+Positive.apply(3)       // 3
+Positive.apply(-3)      // match error
+OrderedPair.apply(Pair(1, 3))   // 2
+```
+
+The result is what `value is P as output` binds to `output`: the transformed value, or the
+extraction parameters of the pattern when it declares some (a single one as such, several
+ones as a tuple). Every successful alternative must bind each declared extraction parameter.
+For example, `pattern Unbound(x) = Int` is an error because the body never binds `x`.
+
+```mlscript
+pattern PairLike(x, y) = [x, y] | Pair(x, y)
+PairLike.apply(Pair(1, 2))      // [1, 2]
+```
+
+For a pattern with pattern parameters, `apply` takes one pattern object per parameter, in
+declaration order, before the value. A class is only a pattern in pattern syntax, as in
+`x is Nullable(Int)`.
+
+```mlscript
+pattern Nullable(pattern T) = null | T
+Nullable.apply(Positive, null)  // null
+Nullable.apply(Positive, 3)     // 3
+```
+
+A pattern cannot be called directly: `Positive(3)` is an error.
+
+The name of a pattern cannot be shared with another definition or declaration of the same
+scope, such as a companion module or a function signature.
+
+#### Pattern Types
+
+The name of a pattern is also a type: the type of the values that the pattern matches.
+Type checking patterns is not yet implemented, so this is not yet checked or used for resolution.
+
+```mlscript
+fun keep(x: Positive): Positive = x
+keep(3)                         // 3
+fun bad(x: Positive) = x.sign   // error: the type has no member interface
+```
+
+#### Pattern Objects
+
+A *pattern object* is an instance of the abstract class `Pattern[A, B]` of the `Runtime`
+module, which matches values of type `A` and outputs values of type `B`:
+
+```mlscript
+abstract class Pattern[A, B] with
+  fun unapply(input: A): MatchResult[B]                 // matches a whole value
+  fun unapplyStringPrefix(input: Str): MatchResult[Any] // matches a prefix of a string
+  fun apply(input: A): B                                // the output of `unapply`, or a match error
+  fun lift: (A -> B)                                    // `apply` as a function value
+```
+
+A match result is either `MatchSuccess(output, bindings)` or `MatchFailure(errors)`.
+`unapplyStringPrefix` always takes a string, regardless of the whole-value input type `A`.
+On success, its output pairs the matched prefix's output with the rest of the string.
+
+The object of a pattern definition **without pattern parameters** is a pattern object. Its
+class extends `Pattern`, so these members are members of the object, and the object is
+accepted where a `Pattern` is expected:
+
+```mlscript
+Positive is Runtime.Pattern          // true
+Positive.unapply(3)                  // MatchSuccess(3, null)
+fun matches(p: Runtime.Pattern[Int, Int], x: Int) = p.unapply(x) is Runtime.MatchSuccess
+matches(Positive, 3)                 // true
+```
+
+`apply` is inherited from `Pattern` and reaches `unapply` through its receiver. Like any
+method of an object, it loses that receiver when it is taken as a value and passed to other
+code. The member `lift` returns a function that keeps the object: write
+`xs.map(Positive.lift)`, not `xs.map(Positive.apply)`.
+
+The object of a pattern definition **with pattern parameters** is not a pattern object, and
+has neither an `unapply` nor a `lift` member: its methods take the pattern objects of its
+pattern parameters first, and `apply` is the one that source code can call. Such a pattern
+needs its pattern arguments wherever it is used as a pattern, so `xs is Twice(Twice)` is an
+error while `xs is Twice(Twice(Zero))` is accepted.
+
+A pattern parameter holds a pattern object. In `xs is Nullable(P)`, a pattern argument that
+names a pattern parameter or a pattern definition without pattern parameters is passed as
+that object. For any other pattern argument, such as `0 | 1` or `Twice(Zero)`, the compiler
+defines an anonymous subclass of `Pattern` that implements `unapply` and
+`unapplyStringPrefix`, and passes an instance of it. The class is defined where the argument
+is evaluated, like a written `new Pattern with ...`, so the argument can refer to the
+variables in scope there.
+
+The pattern that takes a pattern argument matches it as many times as it needs to, possibly
+never: `Nullable(Int as n)` does not match `Int as n` against `null`. A variable that a
+pattern argument binds is therefore local to the argument, where its guards can use it. Using
+it anywhere else is an error: in the branch of the match, in the conditions that follow the
+pattern, in a guard or a transformation around the constructor pattern, or as an extraction
+parameter of a pattern definition. A transformation in the argument passes a value out
+instead.
+
+```mlscript
+x is Nullable((Int as n) where n > 0)                // accepted: the guard is in the argument
+if x is Nullable(Int as n) then n else 0             // error: `n` is used outside of the argument
+if x is Nullable((Int as n) => n + 1) as m then m    // accepted: `m` is the output of the match
+```
+
+The members that a pattern object gets from the compiler, such as `unapply`, `apply` and
+`lift`, are methods, which cannot be assigned (see Instantiation).
+
+A class or an object that extends `Pattern` defines pattern objects too. They can be passed
+to the method `apply` of a pattern with pattern parameters. In pattern syntax, the name of
+such an object keeps its usual meaning (a pattern that matches that object).
+
+```mlscript
+object Anything extends Runtime.Pattern[Any, Any] with
+  fun unapply(input: Any): Runtime.MatchResult[Any] = Runtime.MatchSuccess(input, null)
+  fun unapplyStringPrefix(input: Str): Runtime.MatchResult[Any] = Runtime.MatchFailure(null)
+Nullable.apply(Anything, 1)          // 1
+```
+
+Limitations:
+
+* Definition lifting does not yet support a pattern defined in a function, a class or an
+  object: such a definition is a compilation error where lifting is enabled. Patterns
+  defined at the top level or in a module are not affected.
+* Function-to-class conversion does not apply to the `Runtime` module, where `lift` creates
+  its function: converted code cannot call that function, while unconverted code, such as
+  `map`, can.
 
 ### Coverage Checking
 
@@ -1907,6 +2179,14 @@ type CursorView = { mut position: in Int out (Int | Str), label: Str }
 
 `CursorView` accepts an `Int` on writes to `position` and exposes `Int | Str` on reads.
 Its `label` field supplies a read-only `Str`.
+
+As in function signatures, a field type that spells out parameter lists declares a method:
+`{ next: () -> Int }` has a method `next` with an empty parameter list, whereas
+`{ next: (() -> Int) }` has a field holding a function value. A mutable field cannot be a method,
+so its function type must be parenthesized, as in `{ mut f: (Int -> Int) }`.
+With `#config(funcToCls: true)`, selecting a structural method such as `next` is a compilation
+error when the receiver could supply either a class method or a field holding a function.
+Function-to-class conversion calls these two implementations differently.
 A mutable record field can use the same forms as a type argument. A plain `T` supplies both bounds,
 `in S` has the output bound `Any`, and `out T` has the input bound `Nothing`.
 For `type Cell[A] = mut { f: A }`, `Cell[in S out T]` is equivalent to `mut { f: in S out T }`.
@@ -1974,7 +2254,8 @@ app(x => x)              // error: the optional parameter is not droppable
 ```
 
 A separate signature, as in `fun f: (Int, Int?) -> Int` followed by `fun f(x, y?) = x`,
-must agree with the definition on which parameters are required, optional, and variadic.
+spells out the method parameter lists (see Function Signatures). The implementation must bind
+arguments compatibly with those lists under the same positional rules as a method override.
 
 ### `forall` (Universal Quantification)
 
@@ -2614,9 +2895,9 @@ Option.unsafe.get(opt)
 
 ### Iter Module
 
-The prelude's `Iterator[T]` is a structural interface with
-`next: () -> ({ value: T, done: Bool })`. Classes and records can implement it
-without inheriting from a runtime class. Generator calls expose `Iterator[Any]`;
+The prelude's `Iterator[T]` is a structural interface with a method
+`next: () -> ({ value: T, done: Bool })`. Classes can implement it with a method, and records
+with a field holding a function, without inheriting from a runtime class. Generator calls expose `Iterator[Any]`;
 the resolver does not yet track their yielded element types.
 
 ```mlscript

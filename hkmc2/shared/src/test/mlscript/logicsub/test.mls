@@ -22,7 +22,7 @@ g(1)
 fun neg: (true -> false) & (false -> true)
 
 fun a: (false -> Int) & (true -> Str)
-fun a(x) = if neg(x) then 1 else ""
+fun a = x => if neg(x) then 1 else ""
 
 fun ns: Int | Str
 

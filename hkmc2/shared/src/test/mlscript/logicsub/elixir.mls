@@ -209,12 +209,6 @@ fun reduce(xs, acc, f) = if xs is
 //│ ╔══[COMPILATION ERROR] Expected a type constructor, got type application
 //│ ║  l.+1: 	fun reduce: [A, B] -> ((Cons[A, Ls[A]], B, (A, B) -> B) -> B) & ((Nil, B, Any) -> B)
 //│ ╙──      	                                ^^^^^
-//│ ╔══[COMPILATION ERROR] Expected a type, got reference denoting function 'Ls'
-//│ ║  l.+1: 	fun reduce: [A, B] -> ((Cons[A, Ls[A]], B, (A, B) -> B) -> B) & ((Nil, B, Any) -> B)
-//│ ╙──      	                                ^^
-//│ ╔══[COMPILATION ERROR] Expected a type constructor, got type application
-//│ ║  l.+1: 	fun reduce: [A, B] -> ((Cons[A, Ls[A]], B, (A, B) -> B) -> B) & ((Nil, B, Any) -> B)
-//│ ╙──      	                                ^^^^^
 
 reduce(new Nil(), 1, "function")
 //│ Type: 1
