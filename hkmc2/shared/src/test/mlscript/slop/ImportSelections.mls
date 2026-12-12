@@ -37,3 +37,12 @@ import "../../js/ImportBindings.mjs".{ greet as hello }
 //│ ╔══[COMPILATION ERROR] Expected string literal after 'import' keyword
 //│ ║  l.+1: 	import "../../js/ImportBindings.mjs".{ greet as hello }
 //│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+// A named export can have the same spelling as the file stem and a different value from the default.
+:fixme
+:expect ["same name", "same name"]
+import "../../js/ImportBindings.mjs" { ImportBindings as sameName }
+[sameName, NS.ImportBindings]
+//│ ═══[RUNTIME ERROR] Expected: '["same name", "same name"]', got: '[{greet: "default member"}, "same name"]'
+//│ = [{greet: "default member"}, "same name"]
