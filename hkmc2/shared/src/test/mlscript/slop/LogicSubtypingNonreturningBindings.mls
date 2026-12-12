@@ -1,0 +1,24 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+// stop() has no result, so after() cannot contribute a value or its Str effect.
+:fixme
+fun sequence: (() ->{Bool} Nothing, () ->{Str} 1) ->{Bool} Nothing
+fun sequence(stop, after) = {
+  let x = stop()
+  after()
+}
+//│ ╔══[COMPILATION ERROR] Type error in block with expected type ⊥
+//│ ║  l.+3: 	  let x = stop()
+//│ ║        	          ^^^^^^
+//│ ║  l.+4: 	  after()
+//│ ║        	^^^^^^^^^
+//│ ╙── because: cannot constrain  1  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type (() ->{Bool} ⊥, () ->{Str} 1) ->{Bool} ⊥
+//│ ║  l.+2: 	fun sequence(stop, after) = {
+//│ ║        	            ^^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	  let x = stop()
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	  after()
+//│ ║        	^^^^^^^^^
+//│ ╙── because: cannot constrain  Bool | Str  <:  Bool
