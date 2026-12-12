@@ -1,0 +1,6 @@
+:.
+
+:expect 42
+import "std//Example.mls" as Library
+Library.inc(41)
+//│ = 42

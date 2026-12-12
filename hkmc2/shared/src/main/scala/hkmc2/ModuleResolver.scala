@@ -31,7 +31,8 @@ object ModuleResolver:
   class StandardLibrary(root: io.Path) extends ModuleResolver:
     def tryResolveModulePath(path: Str): Opt[ResolvedModule] =
       if path.startsWith("std/") then
-        val file = root / io.RelPath(path.drop(4))
+        // A repeated separator after the prefix must not turn the suffix into an absolute path.
+        val file = root / io.RelPath(path.drop(4).dropWhile(_ === '/'))
         S(ResolvedModule.File(file, file, file.baseName))
       else N
 
