@@ -82,13 +82,18 @@ def noise_ranges(data, commit):
     return ranges
 
 
+def exceeds_threshold(change):
+    # Decimal samples exactly 5% apart can round to a ratio slightly beyond the boundary.
+    return abs(change) > THRESHOLD + sys.float_info.epsilon
+
+
 def significant(name, value, old, noise_range):
     """Whether `value` differs from the baseline value `old` by more than THRESHOLD and lies
     outside `noise_range`, the recent range of the metric on hkmc2 (if known)."""
     if not old or informational(name):
         return False
     change = (value - old) / old
-    if abs(change) <= THRESHOLD:
+    if not exceeds_threshold(change):
         return False
     lo, hi = noise_range or (old, old)
     return value > hi if change > 0 else value < lo
@@ -101,9 +106,9 @@ def remeasured(entry, original_change):
     base, head = entry["base"], entry["head"]
     old = statistics.median(base)
     change = statistics.median(head) / old - 1 if old else 0.0
-    if original_change > 0:
-        return change, change > THRESHOLD and min(head) > max(base)
-    return change, change < -THRESHOLD and max(head) < min(base)
+    if not exceeds_threshold(change):
+        return change, False
+    return change, (min(head) > max(base)) if original_change > 0 else (max(head) < min(base))
 
 
 def load_results(results_dir):

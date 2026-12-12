@@ -41,3 +41,8 @@ class NoiseTests(unittest.TestCase):
         self.assertTrue(confirmed)
         self.assertFalse(compare.remeasured({"base": [100, 112], "head": [110, 111]}, 0.10)[1])
         self.assertFalse(compare.remeasured({"base": [100], "head": [102]}, 0.10)[1])
+
+    def test_exactly_five_percent_is_within_the_threshold(self):
+        for old, new in [(100, 105), (100, 95), (1.4, 1.47)]:
+            self.assertFalse(compare.significant("t", new, old, None))
+            self.assertFalse(compare.remeasured({"base": [old], "head": [new]}, new - old)[1])

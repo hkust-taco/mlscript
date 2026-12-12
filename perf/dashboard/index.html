@@ -142,7 +142,9 @@ const fmt = (v, unit) => {
   return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + unit;
 };
 const pct = r => (r > 0 ? '+' : r < 0 ? '−' : '±') + Math.abs(r * 100).toFixed(1) + '%';
-const cls = r => r > THRESHOLD ? 'worse' : r < -THRESHOLD ? 'better' : 'same';
+// Allow for floating-point rounding of samples exactly at the threshold, as in compare.py.
+const exceedsThreshold = r => Math.abs(r) > THRESHOLD + Number.EPSILON;
+const cls = r => exceedsThreshold(r) ? (r > 0 ? 'worse' : 'better') : 'same';
 const short = c => c.id.slice(0, 7);
 const title = c => (c.message || '').split('\n')[0];
 const geomean = xs => xs.length ? Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length) : NaN;
@@ -189,7 +191,7 @@ function render() {
   const ranges = noiseRanges(prev);
   // The class of the change of metric `n` from `a`, its value at `prev`, to `b`.
   const flag = (n, a, b) => {
-    if (!a || !b || informational(n) || Math.abs(b / a - 1) <= THRESHOLD) return 'same';
+    if (!a || !b || informational(n) || !exceedsThreshold(b / a - 1)) return 'same';
     const [lo, hi] = ranges.get(n) || [a, a];
     return b > a ? (b > hi ? 'worse' : 'same') : (b < lo ? 'better' : 'same');
   };

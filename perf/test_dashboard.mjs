@@ -70,6 +70,14 @@ test('RSS changes are never marked', () => {
   assert.match(summary, /run \/ peak RSS<\/a><\/td><td>100 MB<\/td><td>143 MB<\/td><td class="same">\+43\.0%/);
 });
 
+test('A change of exactly five percent is neutral in either direction', () => {
+  for (const latency of [95, 105]) {
+    const summary = renderHistory([100], {latency, rss: 100});
+    assert.match(summary, /<td class="same">[+−]5\.0%/);
+    assert.doesNotMatch(summary, /class="(?:better|worse)"/);
+  }
+});
+
 test('The memory tile is omitted when only RSS memory metrics exist', () => {
   const time = [entry('h0', 0, 'latency', 100, 'ms')];
   const memory = [entry('h0', 0, 'run / peak RSS', 100, 'MB')];
