@@ -3452,9 +3452,9 @@ class NewResolver:
             bms.onComplete: () =>
               bms.asPat.orElse(bms.asCls) match
                 case S(sym: PatternSymbol) => select(sym)
-                // A local can carry its initializer's overload set. For an object it stores
-                // the instance, so let valuePattern check that value as for a field read.
-                case S(sym: ClassSymbol) if (sym.tree.k is syntax.Cls) || !head.isInstanceOf[SimpleRef] =>
+                // A local can carry its initializer's overload set. Check the value it stores
+                // before using it as a constructor. It may hold an instance or a companion function.
+                case S(sym: ClassSymbol) if !head.isInstanceOf[SimpleRef] =>
                   sym.defn match
                     case S(cls: ClassDef) => classPattern(cls)
                     case _ => softAssert(false, "Completed pattern member has no definition")

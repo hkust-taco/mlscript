@@ -126,6 +126,22 @@ fun Factory() = new Factory
 Factory().answer()
 //│ = 49
 
+// The declaration supplies the class in a pattern. Saving Factory binds its function.
+:expect [true, false]
+[new Factory() is Factory, 1 is Factory]
+//│ = [true, false]
+
+:e
+let F = Factory
+fun matchesFactory(v) = v is F
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
+//│ ║  l.+2: 	fun matchesFactory(v) = v is F
+//│ ║        	                             ^
+//│ ╟── Function 'Factory' cannot be used as a constructor pattern.
+//│ ║  l.XX: 	fun Factory() = new Factory
+//│ ╙──      	^^^^^^^^^^^^^
+//│ F = fun Factory { class: class Factory }
+
 
 // A class instance can expose a nested class alongside an ordinary field.
 class Container {
