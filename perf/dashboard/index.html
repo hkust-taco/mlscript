@@ -147,6 +147,23 @@ const short = c => c.id.slice(0, 7);
 const title = c => (c.message || '').split('\n')[0];
 const geomean = xs => xs.length ? Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length) : NaN;
 
+function noiseRanges(prev) {
+  // PR pages contain bounded chart history. Their publisher has the full history used for
+  // the PR comment, including samples before a baseline that lies outside the chart window.
+  if (PR?.noiseRanges) return new Map(Object.entries(PR.noiseRanges));
+  const ranges = new Map();
+  if (prev) for (const series of Object.values(data.entries)) {
+    const end = series.findIndex(e => !e.pr && e.commit.id === prev.commit.id) + 1;
+    for (const e of series.slice(Math.max(0, end - NOISE_WINDOW), end)) {
+      for (const {name, value} of e.benches) {
+        const [lo, hi] = ranges.get(name) || [value, value];
+        ranges.set(name, [Math.min(lo, value), Math.max(hi, value)]);
+      }
+    }
+  }
+  return ranges;
+}
+
 let N = 50;
 try { N = +(localStorage.getItem('perf-n') ?? 50); } catch (e) {}
 // Whether the y axes of the charts start at 0, which shows changes in proportion to the values,
@@ -169,13 +186,11 @@ function render() {
   const names = [...new Set(all.flatMap(r => Object.keys(r.values)))];
   const unitOf = n => (all.find(r => r.values[n]) || {values: {}}).values[n]?.unit || '';
   const val = (r, n) => r?.values[n]?.value;
-  const base = hk.indexOf(prev);
-  const recent = base < 0 ? [] : hk.slice(Math.max(0, base + 1 - NOISE_WINDOW), base + 1);
+  const ranges = noiseRanges(prev);
   // The class of the change of metric `n` from `a`, its value at `prev`, to `b`.
   const flag = (n, a, b) => {
     if (!a || !b || informational(n) || Math.abs(b / a - 1) <= THRESHOLD) return 'same';
-    const vs = recent.map(r => val(r, n)).filter(v => v != null);
-    const lo = vs.length ? Math.min(...vs) : a, hi = vs.length ? Math.max(...vs) : a;
+    const [lo, hi] = ranges.get(n) || [a, a];
     return b > a ? (b > hi ? 'worse' : 'same') : (b < lo ? 'better' : 'same');
   };
 

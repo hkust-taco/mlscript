@@ -41,6 +41,14 @@ test('PR pages with no recorded baseline omit comparisons with hkmc2', () => {
   assert.doesNotMatch(summary.innerHTML, /vs hkmc2/);
 });
 
+test('A PR keeps the noise range from before its archived chart history', () => {
+  const data = {pr: {base: 'base', noiseRanges: {latency: [90, 115]}}, entries: {
+    Time: [entry('base', 1, 'latency', 100, 'ms'),
+           {...entry('feature', 2, 'latency', 110, 'ms'), pr: true}],
+  }};
+  assert.match(renderData(data).summary.innerHTML, /<td class="same">\+10\.0%/);
+});
+
 function renderHistory(history, prValues) {
   const time = history.map((v, i) => entry('h' + i, i, 'latency', v, 'ms'));
   time.push({...entry('feature', history.length, 'latency', prValues.latency, 'ms'), pr: true});

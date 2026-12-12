@@ -174,7 +174,7 @@ def find_pr(run):
     return None
 
 
-def pr_data(history, runs, pr, base_commit):
+def pr_data(history, runs, pr, base_commit, ranges):
     """Build the dashboard data with recent hkmc2 history and the comparison baseline, followed
     by the PR's runs marked with `"pr": true`."""
     entries = {}
@@ -191,7 +191,7 @@ def pr_data(history, runs, pr, base_commit):
                               for r in runs]
     return {"lastUpdate": int(time.time() * 1000), "entries": entries,
             "pr": {"number": pr["number"], "title": pr["title"], "url": pr["html_url"],
-                   "base": base_commit and base_commit["id"], "home": compare.DASHBOARD_URL}}
+                   "base": base_commit and base_commit["id"], "noiseRanges": ranges, "home": compare.DASHBOARD_URL}}
 
 
 def write_page(directory, data):
@@ -276,7 +276,7 @@ def write_report(pages, out, results, confirmation, run, pr, commit):
     with open(runs_json, "w") as f:
         json.dump(runs, f, separators=(",", ":"), ensure_ascii=False)
 
-    data = pr_data(history, runs, pr, base_commit)
+    data = pr_data(history, runs, pr, base_commit, ranges)
     run_dir = commit["id"][:8]
     write_page(os.path.join(pr_dir, run_dir), data)
     write_page(pr_dir, data)

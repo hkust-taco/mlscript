@@ -195,9 +195,11 @@ class DataTests(unittest.TestCase):
         timing = entry("base", "latency", 10)
         memory = entry("base", "heap", 30)
         recent = [entry(str(i), "latency", 20) for i in range(pr_page.HISTORY)]
-        history = {"entries": {"Time": [timing, *recent], "Memory": [memory]}}
+        history = {"entries": {"Time": [entry("older", "latency", 15), timing, *recent], "Memory": [memory]}}
         _, base = pr_page.compare.baseline(history)
-        page = pr_page.pr_data(history, [], {"number": 1, "title": "T", "html_url": "u"}, base)
+        ranges = pr_page.compare.noise_ranges(history, base)
+        page = pr_page.pr_data(history, [], {"number": 1, "title": "T", "html_url": "u"}, base, ranges)
+        self.assertEqual(page["pr"]["noiseRanges"]["latency"], (10, 15))
         self.assertEqual(page["pr"]["base"], "base")
         self.assertEqual(page["entries"], {"Time": [timing, *recent], "Memory": [memory]})
 
@@ -206,7 +208,7 @@ class DataTests(unittest.TestCase):
                                "Memory": []}}
         runs = [{"commit": {"id": "p"}, "date": 1, "benches": {"time": [bench("t", 1)], "memory": []}}]
         pr = {"number": 7, "title": "T", "html_url": "u"}
-        data = pr_page.pr_data(history, runs, pr, None)
+        data = pr_page.pr_data(history, runs, pr, None, {})
         time = data["entries"]["Time"]
         self.assertEqual(len(time), pr_page.HISTORY + 1)
         self.assertEqual(time[0]["commit"]["id"], "5")
