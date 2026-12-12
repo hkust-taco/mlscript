@@ -129,7 +129,8 @@ The first push to `hkmc2` after that creates the dashboard. A manual run of the 
 
 `perf/dashboard/index.html` is the dashboard: a static page that reads the `data.js` that
 github-action-benchmark maintains next to it, and shows a summary of the latest changes, then one
-chart per metric with both sample applications. Each run on `hkmc2` copies it to
+chart per metric with both sample applications. The y axes start at 0, so that changes appear in
+proportion to the values; the *Zoomed* toggle fits them to the range of the values instead. Each run on `hkmc2` copies it to
 `dev/bench/index.html` on the `gh-pages` branch of `mlscript-perf`. The pages of PRs use the same
 file, as it is on `hkmc2`, with the PR's commits drawn dashed on a shaded band. The page and
 comment compare against the latest `hkmc2` commit with both time and memory results. A change

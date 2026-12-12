@@ -19,7 +19,7 @@ header{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-con
 h1{font-size:26px;line-height:1.1;margin:0}
 h2{font-size:19px;margin:28px 0 10px;scroll-margin-top:60px}
 .meta{color:var(--ink2);font-size:14px}
-.controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:14px;color:var(--ink2)}
+.controls{display:flex;gap:6px 16px;align-items:center;flex-wrap:wrap;font-size:14px;color:var(--ink2)}
 .controls button{font:inherit;font-size:14px;padding:5px 10px;min-height:32px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;cursor:pointer}
 .controls button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:16px}
@@ -61,8 +61,13 @@ footer{margin-top:32px;color:var(--ink2);font-size:13px}
 <div class="wrap">
   <header>
     <h1 id="title">MLscript compiler performance</h1>
+    <div class="controls">
     <div class="controls" role="group" aria-label="Commits shown">Commits shown:
       <button data-n="20">20</button><button data-n="50">50</button><button data-n="100">100</button><button data-n="0">All</button>
+    </div>
+    <div class="controls" role="group" aria-label="Y axes">Y axes:
+      <button data-zero="1">From 0</button><button data-zero="0">Zoomed</button>
+    </div>
     </div>
   </header>
   <p class="meta" id="meta">Loading…</p>
@@ -144,9 +149,14 @@ const geomean = xs => xs.length ? Math.exp(xs.reduce((a, x) => a + Math.log(x), 
 
 let N = 50;
 try { N = +(localStorage.getItem('perf-n') ?? 50); } catch (e) {}
+// Whether the y axes of the charts start at 0, which shows changes in proportion to the values,
+// or zoom in on the range of the values, which shows small changes and noise.
+let ZERO = true;
+try { ZERO = (localStorage.getItem('perf-zero') ?? '1') === '1'; } catch (e) {}
 
 function render() {
-  for (const b of document.querySelectorAll('.controls button')) b.setAttribute('aria-pressed', +b.dataset.n === N);
+  for (const b of document.querySelectorAll('.controls button[data-n]')) b.setAttribute('aria-pressed', +b.dataset.n === N);
+  for (const b of document.querySelectorAll('.controls button[data-zero]')) b.setAttribute('aria-pressed', (b.dataset.zero === '1') === ZERO);
   const all = commits();
   if (!all.length) { $('meta').textContent = 'No results yet.'; return; }
   const hk = all.filter(r => !r.pr);
@@ -250,9 +260,13 @@ function drawChart(fig, rows, baselineIndex) {
     if (!vals.length) { svg.innerHTML = ''; return; }
     const unit = rows.map(r => r.values[key(apps[0])]?.unit).find(Boolean) || '';
     let lo = Math.min(...vals), hi = Math.max(...vals);
-    // The axis spans at least 10% of the values, so that noise of a fraction of a percent looks flat.
-    const span = Math.max(hi - lo, (hi + lo) / 2 * 0.1), mid = (hi + lo) / 2;
-    lo = Math.max(0, mid - span * 0.6); hi = mid + span * 0.6;
+    if (ZERO) {
+      lo = 0; hi = hi * 1.1 || 1;
+    } else {
+      // The axis spans at least 10% of the values, so that noise of a fraction of a percent looks flat.
+      const span = Math.max(hi - lo, (hi + lo) / 2 * 0.1), mid = (hi + lo) / 2;
+      lo = Math.max(0, mid - span * 0.6); hi = mid + span * 0.6;
+    }
     const x = i => L + (rows.length > 1 ? i / (rows.length - 1) * (W - L - R) : (W - L - R) / 2);
     const y = v => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
     const [dUnit, k] = scaleFor(unit, Math.max(...vals));
@@ -260,7 +274,7 @@ function drawChart(fig, rows, baselineIndex) {
     // Enough decimals to tell the ticks apart, which are 40% of the axis range apart.
     const digits = Math.min(3, Math.max(0, Math.ceil(-Math.log10((hi - lo) * k * 0.4))));
     const tickLabel = t => (t * k).toFixed(digits);
-    const ticks = [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi - (hi - lo) * 0.1];
+    const ticks = ZERO ? [0, hi / 2, hi - hi * 0.1] : [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi - (hi - lo) * 0.1];
     let s = ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${esc(tickLabel(t))}</text>`).join('');
     // The commits of a PR (on a PR page) start at index `p` and sit on a shaded band.
     const p = rows.findIndex(r => r.pr);
@@ -309,8 +323,10 @@ if (PR) {
   document.title = `PR #${PR.number} · MLscript compiler performance`;
   $('title').textContent = `MLscript compiler performance · PR #${PR.number}`;
 }
-for (const b of document.querySelectorAll('.controls button'))
+for (const b of document.querySelectorAll('.controls button[data-n]'))
   b.addEventListener('click', () => { N = +b.dataset.n; try { localStorage.setItem('perf-n', N); } catch (e) {} render(); });
+for (const b of document.querySelectorAll('.controls button[data-zero]'))
+  b.addEventListener('click', () => { ZERO = b.dataset.zero === '1'; try { localStorage.setItem('perf-zero', b.dataset.zero); } catch (e) {} render(); });
 if (data) render(); else $('meta').textContent = 'No results yet.';
 }
 </script>
