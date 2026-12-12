@@ -1,0 +1,243 @@
+:.
+:js
+:lift
+:noInline
+
+
+// A lifted definition has no access to the binding of a local object: it receives the object as a
+// value, and reads the class of the object from that value. These tests disable inlining, which can
+// move a lifted definition back into the scope of the object.
+
+
+// A lifted class tests values against the class of an object that it does not read.
+:w
+:expect [true, false]
+fun classTest(k) = {
+  object Local {
+    fun get = k
+  }
+  class User {
+    fun test(x) = x is Local
+  }
+  [new User().test(Local), new User().test(0)]
+}
+classTest(4)
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  object Local {
+//│ ╙──      	         ^^^^^
+//│ = [true, false]
+
+// A lifted function reads the members of the object through the value that its pattern matched.
+:w
+:expect [6, 0]
+fun functionTest(k) = {
+  object Local {
+    fun get = k
+  }
+  fun inner(x) = if x is Local as local then local.get else 0
+  let saved = inner
+  [saved(Local), saved(0)]
+}
+functionTest(6)
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  object Local {
+//│ ╙──      	         ^^^^^
+//│ = [6, 0]
+
+// The lifted function reads the object and its class from the same value.
+:w
+:expect [true, false]
+fun valueAndClass(k) = {
+  object Local {
+    fun get = k
+  }
+  fun inner(x) = if x is Local then x === Local else false
+  let saved = inner
+  [saved(Local), saved(0)]
+}
+valueAndClass(5)
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  object Local {
+//│ ╙──      	         ^^^^^
+//│ = [true, false]
+
+// A lambda is lifted like a function.
+:w
+:expect [true, false]
+fun lambdaTest(k) = {
+  object Local {
+    fun get = k
+  }
+  let check = x => x is Local
+  [check(Local), check(0)]
+}
+lambdaTest(7)
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  object Local {
+//│ ╙──      	         ^^^^^
+//│ = [true, false]
+
+// Each enclosing lifted function passes the object on to the function that tests its class.
+:w
+:expect [6, 1]
+fun nestedTest(k) = {
+  object Local {
+    fun get = k
+  }
+  fun outside(n) = {
+    fun inside(x) = if x is Local as local then local.get + n else n
+    inside
+  }
+  let saved = outside(1)
+  [saved(Local), saved(0)]
+}
+nestedTest(5)
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  object Local {
+//│ ╙──      	         ^^^^^
+//│ = [6, 1]
+
+// A function lifted out of a method of the object receives the object like any other definition.
+:w
+:expect [true, false]
+fun ownMethodTest(k) = {
+  object Local {
+    fun get = k
+    fun checker = {
+      fun check(x) = x is Local
+      check
+    }
+  }
+  let saved = Local.checker
+  [saved(Local), saved(0)]
+}
+ownMethodTest(5)
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  object Local {
+//│ ╙──      	         ^^^^^
+//│ = [true, false]
+
+// A local variable that holds the object supplies its class to a pattern.
+:w
+:expect [7, 0]
+fun aliasTest(k) = {
+  object Local {
+    fun get = k
+  }
+  fun inner(x) = {
+    let Saved = Local
+    if x is Saved as same then same.get else 0
+  }
+  let saved = inner
+  [saved(Local), saved(0)]
+}
+aliasTest(7)
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  object Local {
+//│ ╙──      	         ^^^^^
+//│ = [7, 0]
+
+// A lifted class instantiates the class of an open object.
+:w
+:expect [4, true, false]
+fun instantiation(k) = {
+  open object Local {
+    fun get = k
+  }
+  class User {
+    fun make = new Local
+  }
+  let made = new User().make
+  [made.get, made is Local, made === Local]
+}
+instantiation(4)
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  open object Local {
+//│ ╙──      	              ^^^^^
+//│ = [4, true, false]
+
+
+// A class that extends a local object is not lifted. It reads its parent where it is defined,
+// which can be inside a lifted function.
+
+:w
+:expect [3, true]
+fun parentInFunction(k) = {
+  open object Local {
+    fun get = k
+  }
+  fun make() = {
+    class Sub extends Local
+    new Sub()
+  }
+  let saved = make
+  [saved().get, saved() is Local]
+}
+parentInFunction(3)
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  open object Local {
+//│ ╙──      	              ^^^^^
+//│ ═══[WARNING] Cannot yet lift definition `Sub` as it extends an unliftable class.
+//│ = [3, true]
+
+:w
+:expect [4, true, 3]
+fun overridingParentInFunction(k) = {
+  open object Local {
+    open fun get: Int = k
+  }
+  fun make(n) = {
+    class Sub extends Local {
+      override fun get = super.get + n
+    }
+    new Sub()
+  }
+  let saved = make
+  [saved(1).get, saved(2) is Local, Local.get]
+}
+overridingParentInFunction(3)
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  open object Local {
+//│ ╙──      	              ^^^^^
+//│ ═══[WARNING] Cannot yet lift definition `Sub` as it extends an unliftable class.
+//│ = [4, true, 3]
+
+
+// An object that is a member of a class is read from the instance, which a lifted function receives.
+
+:w
+class Holder(val k: Int) {
+  open object Unit {
+    open fun size: Int = k
+  }
+  fun checker = {
+    fun check(x) = x is Unit
+    check
+  }
+  fun child(n) = {
+    fun make() = {
+      class Sub extends Unit {
+        override fun size = super.size + n
+      }
+      new Sub()
+    }
+    let saved = make
+    saved().size
+  }
+}
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  open object Unit {
+//│ ╙──      	              ^^^^
+//│ ═══[WARNING] Cannot yet lift definition `Sub` as it extends an unliftable class.
+
+:expect [true, false, false]
+let holder = Holder(8)
+let check = holder.checker
+[check(holder.Unit), check(Holder(8).Unit), check(0)]
+//│ = [true, false, false]
+//│ check = fun
+//│ holder = Holder(8)
+
+:expect 10
+holder.child(2)
+//│ = 10

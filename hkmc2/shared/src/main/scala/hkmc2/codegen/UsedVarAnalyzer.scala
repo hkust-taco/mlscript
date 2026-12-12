@@ -48,10 +48,15 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
     case _ => false
   
   // Finds the locals that this block accesses/mutates, and the definitions which it could use.
-  private def blkAccessesShallow(b: Block): AccessInfo =
+  private def blkAccessesShallow(b: Block): AccessInfo = accessesShallow(_.applyBlock(b))
+  
+  // Finds the same accesses in a path that a definition evaluates outside of its blocks.
+  private def pathAccessesShallow(p: Path): AccessInfo = accessesShallow(_.applyPath(p))
+  
+  private def accessesShallow(visit: BlockTraverserShallow => Unit): AccessInfo =
     var accessed: MutAccessInfo = MutAccessInfo.empty
     new BlockTraverserShallow:
-      applyBlock(b)
+      visit(this)
       
       override def applyBlock(b: Block): Unit = b match
         case s: Scoped =>
@@ -108,8 +113,11 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
             case ScopedObject.ClassCtor(cls) if scopeData.getNode(cls).isLifted => accessed.refdDefns.add(node.obj.toInfo)
             case _ => p match
               case _: Value.Ref => node.obj match
+                // This reference names the class of a singleton, which no binding of its own
+                // holds: the lifter reads it from the singleton (see `BlockRewriter.applyPath`).
+                // The class symbol itself stands for the receiver of the singleton's methods.
                 case c: ScopedObject.Class if c.isObj =>
-                  accessed.accessed.add(c.cls.isym)
+                  accessed.accessed.add(c.singleton)
                 case r: ScopedObject.Referencable[?] if !node.isLifted =>
                   accessed.refdDefns.add(r.toInfo)
                 case _: ScopedObject.Class | _: ScopedObject.ClassCtor | _: ScopedObject.Companion => accessed.refdDefns.add(node.obj.toInfo)
@@ -145,9 +153,16 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
         // We must assume that classes may access all their methods.
         // When the class symbol is referenced once, that symbol may be used in
         // arbitrary ways, which includes calling any of this class's methods.
-        val res = blkAccessesShallow(c.preCtor) ++ blkAccessesShallow(c.ctor)
-        val parentClsSym = getParentCls(c)
-        res.copy(refdDefns = res.refdDefns ++ c.methods.map(_.dSym) ++ parentClsSym.toSet)
+        val own = blkAccessesShallow(c.preCtor) ++ blkAccessesShallow(c.ctor)
+        // A class that extends a singleton reads its parent from the singleton where the class is
+        // defined, like every reference to the class of a singleton: the class needs the singleton,
+        // and its parent is no definition that a lifted scope can receive.
+        val (res, parentClsSym) = c.parentPath match
+          case S(parentPath @ RefOfDefn(SDSym(parentCls), _)) => scopeData.getNode(parentCls).obj match
+            case parent: ScopedObject.Class if parent.isObj => (own ++ pathAccessesShallow(parentPath), N)
+            case _ => (own, S(parentCls))
+          case _ => (own, N)
+        res.copy(refdDefns = res.refdDefns ++ c.methods.map(_.dSym) ++ parentClsSym)
       case ScopedObject.ClassCtor(cls) =>
         // Recall that we interpret the ctor as just another function in the same scope
         // as the corresponding class, and initializes the class.

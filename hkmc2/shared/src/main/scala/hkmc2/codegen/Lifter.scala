@@ -369,7 +369,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           case Some(defnRef) => S(defnRef.read) // Found reference to unlifted definition
           case None => r.obj match
             case c: ScopedObject.Class if c.cls.k is syntax.Pat =>
-              ctx.symbolsMap.get(c.cls.isym).map(_.read) // Reference to an unlifted object
+              ctx.symbolsMap.get(c.cls.isym).map(_.read) // Reference to the object of an unlifted pattern
             case c: ScopedObject.Companion =>
               ctx.symbolsMap.get(c.clsBody.isym).map(_.read) // Reference to an unlifted module
             case _ => N
@@ -549,7 +549,7 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
         // rewrite object definitions, assigning to the saved symbol
         case Define(d: ClsLikeDefn, rest: Block) if d.isSingleton => ctx.liftedScopes.get(d.isym) match
           case Some(l: LiftedClass) if l.obj.isObj =>
-            ctx.symbolsMap(l.cls.isym).assign(l.instObject, applySubBlock(rest))
+            ctx.symbolsMap(l.obj.singleton).assign(l.instObject, applySubBlock(rest))
           case _ => super.applyBlock(rewritten)
         case _ => super.applyBlock(rewritten)
       
@@ -559,6 +559,15 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       // This rewrites naked references to locals,
       case Value.MemberRef(_, obj: ObjectSymbol) => ctx.symbolsMap.get(obj) match
         case Some(value) => k(value.read)
+        case _ => super.applyPath(p)(k)
+      // The class of a singleton is reachable only through the binding of the singleton. A scope
+      // that receives the singleton as a value, having lost access to that binding, reads the class
+      // from the value. A scope that keeps the binding keeps the reference, whose class symbol
+      // later passes rely on.
+      case Value.MemberRef(_, cls: ClassSymbol) => cls.irTermCompanion match
+        case S(obj: ObjectSymbol) => ctx.symbolsMap.get(obj) match
+          case Some(_: LocalPath.BmsRef) | None => super.applyPath(p)(k)
+          case Some(value) => k(value.read.selSN("class").withLocOf(p))
         case _ => super.applyPath(p)(k)
       case r: Value.RefLike => ctx.symbolsMap.get(r.symbol) match
         case Some(value) => k(value.read)
@@ -686,7 +695,14 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           case Some(_) => die 
           case None => N
         
-        k(newCls.copy(companion = newComp)(newCls.configOverride, newCls.annotations))
+        // The class reads its parent where this block defines it, with the bindings of this block:
+        // the scope of the class rewrites its body only.
+        def finish(parentPath: Opt[Path]) =
+          k(newCls.copy(parentPath = parentPath, companion = newComp)(newCls.configOverride, newCls.annotations))
+        newCls.parentPath match
+          case S(parentPath) => applyPath(parentPath): parentPath2 =>
+            finish(if parentPath2 is parentPath then newCls.parentPath else S(parentPath2))
+          case N => finish(N)
       case _ => super.applyDefn(defn)(k)
 
   /**
