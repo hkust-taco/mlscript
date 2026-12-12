@@ -1166,6 +1166,29 @@ case class PatternDef(
     * take the pattern objects of these parameters first, so its object is no pattern object: a match has
     * to supply its pattern arguments. */
   def isPatternObject: Bool = patternParams.isEmpty
+
+  /** Separates the patterns passed to this definition from the subpatterns that match its
+    * extracted values. Callers may omit the extraction arguments. A parameterless pattern
+    * also accepts a single subpattern matching its whole output. */
+  private[semantics] def splitArguments(arguments: Ls[Pattern]): Either[Message, (Ls[Pattern], Opt[Ls[Pattern]])] =
+    val count = arguments.length
+    val required = patternParams.length
+    if count < required then
+      L(msg"Expected ${"pattern argument" countBy required}, but found only ${"pattern argument" countBy count}.")
+    else if count == required then R((arguments, N))
+    else if count == parameters.length then
+      val passed = List.newBuilder[Pattern]
+      val extracted = List.newBuilder[Pattern]
+      arguments.lazyZip(parameters).foreach: (arg, param) =>
+        if param.flags.pat then passed += arg else extracted += arg
+      R((passed.result(), S(extracted.result())))
+    else if parameters.isEmpty && count == 1 then R((Nil, S(arguments)))
+    else
+      val supplied = count - required
+      val expected = extractionParams.length
+      L(msg"Expected ${"extraction argument" countBy expected}, but found ${if supplied < expected then "only " else ""
+        }${"argument" countBy supplied}.")
+
   /** The members that the object of the pattern declares, as opposed to those that it inherits: the
    *  method `apply` of a definition with pattern parameters. `Lowering` generates the methods `unapply`
    *  and `unapplyStringPrefix` from `pattern` under the symbols of `sym` (see `PatternSymbol.Method`),
