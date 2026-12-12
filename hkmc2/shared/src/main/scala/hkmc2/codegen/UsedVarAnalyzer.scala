@@ -453,7 +453,12 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
             argss.foreach(_.foreach(super.applyArg(_)))
             superClass.foreach: d =>
               handleCalledScope(d)
-          case Call(RefOfDefn(SDSym(d), _), argss) =>
+          case Call(fun @ RefOfDefn(SDSym(d), _), argss) =>
+            // Calling a method reads its receiver even when its definition
+            // contributes no free variables in this scope.
+            fun match
+              case Select(qual, _) => applyPath(qual)
+              case _ => ()
             argss.foreach(_.foreach(super.applyArg(_)))
             val numArgLists = scopeData.getNode(d).obj match
               case ScopedObject.Func(fun, _) => fun.params.size.min(1)
@@ -472,6 +477,9 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
           case _ => super.applyResult(r)
         
         override def applyPath(p: Path): Unit = p match
+          case sel @ Select(qual, _) =>
+            applyPath(qual)
+            sel.symbol.collect { case SDSym(d) => handleScopeRef(d) }
           case RefOfDefn(SDSym(d), _) => handleScopeRef(d)
           case Value.RefLike(sym: LocalOrReceiverSymbol) => sym match
             case l: LocalVarSymbol => if hasMutator.contains(l) then reqCapture += l

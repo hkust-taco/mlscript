@@ -241,7 +241,17 @@ pattern P = B
 object A with
   fun f = 42
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define A⁸ as object A⁹ { method f⁶ = fun f⁷ { return 42 } }; end
+//│ let A;
+//│ define A as class A⁸ {
+//│   constructor() {
+//│     do bindClass⁰(A⁸.this, A⁸);
+//│     define A⁹ as val A¹⁰ = A⁸.this;
+//│     end
+//│   }
+//│   method f⁶ = fun f⁷ { return 42 }
+//│ };
+//│ do new A⁸();
+//│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 let x = [1, 2, 3]
@@ -265,7 +275,7 @@ fun foo =
   class A
   new A
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define foo⁰ as fun foo¹() { let A; define A as class A¹⁰; return new A¹⁰() }; end
+//│ define foo⁰ as fun foo¹() { let A; define A as class A¹¹; return new A¹¹() }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 

@@ -28,13 +28,19 @@ object Foo with
   class C()
   print(C)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define Foo³ as object Foo⁴ {
+//│ let Foo;
+//│ define Foo as class Foo³ {
 //│   constructor() {
-//│     define C⁰ as class C² { constructor C¹ };
-//│     do Predef⁰.print⁰(Foo⁴.this.C¹);
+//│     do bindClass⁰(Foo³.this, Foo³);
+//│     define Foo⁴ as val Foo⁵ = Foo³.this;
+//│     define C⁰ as class C² {
+//│       constructor C¹
+//│     };
+//│     do Predef⁰.print⁰(Foo³.this.C¹);
 //│     end
 //│   }
 //│ };
+//│ do new Foo³();
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > fun C { class: class C }
@@ -44,10 +50,10 @@ object Foo with
 Foo.C
 //│ —————————————| Lowered IR Tree |————————————————————————————————————————————————————————————————————
 //│ Program:
-//│   main = Return of Select{sym=term:Foo⁴/C¹}:
-//│     qual = MemberRef{disamb=object:Foo⁴}:
-//│       bms = member:Foo³
-//│       disamb = object:Foo⁴
+//│   main = Return of Select{sym=term:Foo³/C¹}:
+//│     qual = MemberRef{disamb=object:Foo³}:
+//│       bms = member:Foo⁴
+//│       disamb = object:Foo³
 //│     name = Ident of "C"
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun C { class: class C }
@@ -159,13 +165,13 @@ class Foo(x, val y, z, val z, z) with
 //│ ║  l.+1: 	class Foo(x, val y, z, val z, z) with
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let Foo9;
-//│ Foo9 = function Foo(x, y, z, z1, z2) {
+//│ let Foo10;
+//│ Foo10 = function Foo(x, y, z, z1, z2) {
 //│   return globalThis.Object.freeze(new Foo.class(x, y, z, z1, z2));
 //│ };
-//│ (class Foo8 {
+//│ (class Foo9 {
 //│   static {
-//│     Foo9.class = this
+//│     Foo10.class = this
 //│   }
 //│   constructor(x, y, z, z1, z2) {
 //│     throw "This code cannot be run as its compilation yielded an error.";

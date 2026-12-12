@@ -115,7 +115,7 @@ import HandlerLowering.*
 
 class HandlerPaths(using Elaborator.State):
   val runtimePath: Path = State.runtimeSymbol.asSimpleRef
-  val contClsPath: Path = runtimePath.selSN("FunctionContFrame").selSN("class")
+  val contClsPath: Path = ClassOf(runtimePath.selSN("FunctionContFrame"))(N)
   val mkEffectPath: Path = runtimePath.selSN("mkEffect")
   val handleBlockImplPath: Path = runtimePath.selSN("handleBlockImpl")
   val stackDelayClsPath: Path = runtimePath.selSN("StackDelay")
@@ -126,8 +126,8 @@ class HandlerPaths(using Elaborator.State):
   val stackDepthPath: Path = runtimePath.selN(stackDepthIdent)
   val checkDepthPath: Path = runtimePath.selN(Tree.Ident("checkDepth"))
   val runStackSafePath: Path = runtimePath.selN(Tree.Ident("runStackSafe"))
-  val fnLocalsPath: Path = runtimePath.selSN("FnLocalsInfo").selSN("class")
-  val localVarInfoPath: Path = runtimePath.selSN("LocalVarInfo").selSN("class")
+  val fnLocalsPath: Path = ClassOf(runtimePath.selSN("FnLocalsInfo"))(N)
+  val localVarInfoPath: Path = ClassOf(runtimePath.selSN("LocalVarInfo"))(N)
   val curEffect: Path = runtimePath.selSN("curEffect")
   val unwindPath: Path = runtimePath.selSN("unwind")
   val resetEffects: Path = runtimePath.selSN("resetEffects")

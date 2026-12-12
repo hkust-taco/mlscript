@@ -14,16 +14,17 @@ object Bar with
   module Baz with
     val a = Bar.x
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let Bar1;
+//│ let Bar1, Bar2;
 //│ (class Bar {
 //│   static {
-//│     globalThis.Object.freeze(new this)
+//│     Bar2 = this
 //│   }
 //│   constructor() {
-//│     Bar1 = this;
+//│     if (Bar1 !== void 0) throw globalThis.Error("Object 'Bar' has already been initialized.");
 //│     Object.defineProperty(this, "class", {
 //│       value: Bar
 //│     });
+//│     Bar1 = this;
 //│     this.x = 1;
 //│     const this$Bar = this;
 //│     (class Baz {
@@ -40,6 +41,7 @@ object Bar with
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "Bar"];
 //│ });
+//│ globalThis.Object.freeze(new Bar2());
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
@@ -52,19 +54,19 @@ module Bar with
   module Baz with
     val a = Bar.x
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let Bar3;
-//│ (class Bar2 {
+//│ let Bar4;
+//│ (class Bar3 {
 //│   static {
-//│     Bar3 = this
+//│     Bar4 = this
 //│   }
 //│   static {
-//│     Bar2.x = 1;
+//│     Bar3.x = 1;
 //│     (class Baz1 {
 //│       static {
-//│         Bar2.Baz = this
+//│         Bar3.Baz = this
 //│       }
 //│       static {
-//│         Baz1.a = Bar3.x;
+//│         Baz1.a = Bar4.x;
 //│       }
 //│       toString() { return runtime.render(this); }
 //│       static [definitionMetadata] = ["class", "Baz"];

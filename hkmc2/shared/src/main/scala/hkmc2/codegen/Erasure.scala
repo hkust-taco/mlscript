@@ -21,6 +21,11 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
   private given Erasure = this
   private given reporter: Diagnostic.Reporter = new Diagnostic.Reporter(report)
 
+  private val extendedObjects = mutable.Set.empty[ModuleOrObjectSymbol]
+
+  /** Includes parents selected through aliases, independently of declaration order. */
+  def isExtended(obj: ModuleOrObjectSymbol): Bool = extendedObjects(obj)
+
   private val declarations = new SourceDeclarations(root)
   // A spread copies the stored value without conversion. The declaration and its writable copies
   // therefore need one representation, although resolution tracks assignments to each field separately.
@@ -343,7 +348,9 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     statements.foreach:
       case cls: ClassLikeDef =>
         cls.ext.foreach: extension =>
-          parentClasses(extension).foreach(Inheritance.validateParent(cls, _, extension))
+          parentClasses(extension).foreach: parent =>
+            Inheritance.validateParent(cls, parent, extension)
+            parent.sym.asObj.foreach(extendedObjects += _)
         cls.sym match
           case sym: ClassLikeSymbol if sym.irClassHeader.isEmpty =>
             val parent = cls.ext match

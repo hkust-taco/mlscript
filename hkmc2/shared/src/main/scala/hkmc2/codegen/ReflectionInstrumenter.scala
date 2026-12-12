@@ -187,6 +187,9 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
             transformPath(fld): y =>
               blockCtor("DynSelect", Ls(x, y, toValue(kind.isArrayIdx)), "dynsel")(k)
         case cast: CastPath => transformCast(cast)(k)
+        case _: ClassOf =>
+          raise(ErrorReport(msg"Class projections are not supported in staged modules." -> p.toLoc :: Nil))
+          End()
         case _: SuperSelect =>
           raise(ErrorReport(msg"Super selection is not supported in staged modules." -> p.toLoc :: Nil))
           End()

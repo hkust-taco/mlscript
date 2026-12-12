@@ -14,25 +14,29 @@ object Foo with
     do test1
     state
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ define Foo⁰ as object Foo¹ {
+//│ let Foo;
+//│ define Foo as class Foo⁰ {
 //│   private val state⁰;
 //│   constructor() {
-//│     set Foo¹.this.state⁰ = 1;
+//│     do bindClass⁰(Foo⁰.this, Foo⁰);
+//│     define Foo¹ as val Foo² = Foo⁰.this;
+//│     set Foo⁰.this.state⁰ = 1;
 //│     end
 //│   }
 //│   method test1⁰ = fun test1¹ {
 //│     let res, tmp;
-//│     set res = Foo¹.this.state⁰;
-//│     set tmp = +⁰(Foo¹.this.state⁰, 1);
-//│     set Foo¹.this.state⁰ = tmp;
+//│     set res = Foo⁰.this.state⁰;
+//│     set tmp = +⁰(Foo⁰.this.state⁰, 1);
+//│     set Foo⁰.this.state⁰ = tmp;
 //│     return res
 //│   }
 //│   method test2⁰ = fun test2¹ {
-//│     set Foo¹.this.state⁰ = 0;
-//│     do Foo¹.this.test1¹;
-//│     return Foo¹.this.state⁰
+//│     set Foo⁰.this.state⁰ = 0;
+//│     do Foo⁰.this.test1¹;
+//│     return Foo⁰.this.state⁰
 //│   }
 //│ };
+//│ do new Foo⁰();
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
@@ -107,17 +111,21 @@ module UnusedModulePrivate with
   let unused = print(4)
   fun get = used
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ define UnusedObjectPrivate⁰ as object UnusedObjectPrivate¹ {
+//│ let UnusedObjectPrivate;
+//│ define UnusedObjectPrivate as class UnusedObjectPrivate⁰ {
 //│   private val used⁰;
 //│   constructor() {
-//│     set UnusedObjectPrivate¹.this.used⁰ = Predef⁰.print⁰(1);
+//│     do bindClass⁰(UnusedObjectPrivate⁰.this, UnusedObjectPrivate⁰);
+//│     define UnusedObjectPrivate¹ as val UnusedObjectPrivate² = UnusedObjectPrivate⁰.this;
+//│     set UnusedObjectPrivate⁰.this.used⁰ = Predef⁰.print⁰(1);
 //│     do Predef⁰.print⁰(2);
 //│     end
 //│   }
 //│   method get⁰ = fun get¹ {
-//│     return UnusedObjectPrivate¹.this.used⁰
+//│     return UnusedObjectPrivate⁰.this.used⁰
 //│   }
 //│ };
+//│ do new UnusedObjectPrivate⁰();
 //│ define UnusedModulePrivate⁰ as class UnusedModulePrivate¹
 //│ module UnusedModulePrivate² {
 //│   private val used¹;

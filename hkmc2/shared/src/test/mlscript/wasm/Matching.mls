@@ -64,8 +64,7 @@ if Bar(true) is
 //│       (local.get $this)
 //│       (local.get $y))
 //│     (return
-//│       (ref.cast (ref $Bar)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Bar_ctor (export "Bar_ctor") (type $Bar_ctor) (param $y (ref null any)) (result (ref $Bar))
 //│     (local $this (ref $Bar))
 //│     (local.set $this
@@ -83,8 +82,7 @@ if Bar(true) is
 //│       (local.get $this)
 //│       (local.get $z))
 //│     (return
-//│       (ref.cast (ref $Baz)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Baz_ctor (export "Baz_ctor") (type $Baz_ctor) (param $z (ref null any)) (result (ref $Baz))
 //│     (local $this (ref $Baz))
 //│     (local.set $this

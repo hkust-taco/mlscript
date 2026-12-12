@@ -12,16 +12,17 @@ object Test with
     print(Test)
     Test.x
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let Test1;
+//│ let Test1, Test2;
 //│ (class Test {
 //│   static {
-//│     globalThis.Object.freeze(new this)
+//│     Test2 = this
 //│   }
 //│   constructor() {
-//│     Test1 = this;
+//│     if (Test1 !== void 0) throw globalThis.Error("Object 'Test' has already been initialized.");
 //│     Object.defineProperty(this, "class", {
 //│       value: Test
 //│     });
+//│     Test1 = this;
 //│     this.x = 12;
 //│   }
 //│   foo() {
@@ -31,6 +32,7 @@ object Test with
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "Test"];
 //│ });
+//│ globalThis.Object.freeze(new Test2());
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 Test
@@ -50,7 +52,7 @@ Test.foo()
 :sjs
 val Test = "oops"
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let Test2; Test2 = "oops";
+//│ let Test3; Test3 = "oops";
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ Test = "oops"
 
@@ -91,13 +93,13 @@ module Test with
 //│ ║  l.+2: 	  val x = 1
 //│ ╙──      	  ^^^^^^^^^
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
-//│ let Test4;
-//│ globalThis.Object.freeze(class Test3 {
+//│ let Test5;
+//│ globalThis.Object.freeze(class Test4 {
 //│   static {
-//│     Test4 = this
+//│     Test5 = this
 //│   }
 //│   static {
-//│     Test3.x = 1;
+//│     Test4.x = 1;
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["class", "Test"];

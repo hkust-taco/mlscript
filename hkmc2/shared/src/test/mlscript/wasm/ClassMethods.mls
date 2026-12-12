@@ -28,8 +28,7 @@ a.A#get() + A(2).get()
 //│       (local.get $this)
 //│       (local.get $x))
 //│     (return
-//│       (ref.cast (ref $A)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $A_ctor (export "A_ctor") (type $A_ctor) (param $x (ref null any)) (result (ref $A))
 //│     (local $this (ref $A))
 //│     (local.set $this
@@ -230,8 +229,7 @@ Prim(0).take(n32)
 //│       (local.get $this)
 //│       (local.get $v))
 //│     (return
-//│       (ref.cast (ref $Prim)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Prim_ctor (export "Prim_ctor") (type $Prim_ctor) (param $v (ref null any)) (result (ref $Prim))
 //│     (local $this (ref $Prim))
 //│     (local.set $this

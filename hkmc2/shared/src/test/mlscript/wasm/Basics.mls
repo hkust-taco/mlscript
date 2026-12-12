@@ -172,8 +172,7 @@ new Foo(42).Foo#a
 //│       (local.get $this)
 //│       (local.get $a))
 //│     (return
-//│       (ref.cast (ref $Foo)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Foo_ctor (export "Foo_ctor") (type $Foo_ctor) (param $a (ref null any)) (result (ref $Foo))
 //│     (local $this (ref $Foo))
 //│     (local.set $this
@@ -240,8 +239,7 @@ getX(Foo(Bar(42)))
 //│       (local.get $this)
 //│       (local.get $x))
 //│     (return
-//│       (ref.cast (ref $Bar)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Bar_ctor (export "Bar_ctor") (type $Bar_ctor) (param $x (ref null any)) (result (ref $Bar))
 //│     (local $this (ref $Bar))
 //│     (local.set $this
@@ -259,8 +257,7 @@ getX(Foo(Bar(42)))
 //│       (local.get $this)
 //│       (local.get $bar))
 //│     (return
-//│       (ref.cast (ref $Foo)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Foo_ctor (export "Foo_ctor") (type $Foo_ctor) (param $bar (ref null $Bar)) (result (ref $Foo))
 //│     (local $this (ref $Foo))
 //│     (local.set $this
@@ -336,8 +333,7 @@ new Foo(42).Foo#y
 //│       (struct.get $Foo $x@1
 //│         (local.get $this)))
 //│     (return
-//│       (ref.cast (ref $Foo)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Foo_ctor (export "Foo_ctor") (type $Foo_ctor) (param $x (ref null any)) (result (ref $Foo))
 //│     (local $this (ref $Foo))
 //│     (local.set $this
@@ -386,6 +382,8 @@ O.y
 //│     (ref.null $TypeInfoBase)))
 //│   (global $O$inst (export "O$inst") (mut (ref null $O)) (ref.null $O))
 //│   (func $O_init (export "O_init") (type $O_init) (param $this (ref $O)) (result (ref $O))
+//│     (global.set $O$inst
+//│       (local.get $this))
 //│     (struct.set $O $x@1
 //│       (local.get $this)
 //│       (ref.i31
@@ -395,8 +393,7 @@ O.y
 //│       (struct.get $O $x@1
 //│         (local.get $this)))
 //│     (return
-//│       (ref.cast (ref $O)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $O_ctor (export "O_ctor") (type $O_ctor) (result (ref $O))
 //│     (local $this (ref $O))
 //│     (local.set $this
@@ -410,16 +407,8 @@ O.y
 //│     (return
 //│       (local.get $this)))
 //│   (func $entry (export "entry") (type $entry) (result (ref null i31))
-//│     (block
-//│       (global.set $O$inst
-//│         (struct.new $O
-//│           (global.get $O_typeinfo)
-//│           (ref.null i31)
-//│           (ref.null i31)))
-//│       (drop
-//│         (call $O_init
-//│           (ref.cast (ref $O)
-//│             (global.get $O$inst)))))
+//│     (drop
+//│       (call $O_ctor))
 //│     (return
 //│       (struct.get $O $y@2
 //│         (global.get $O$inst))))

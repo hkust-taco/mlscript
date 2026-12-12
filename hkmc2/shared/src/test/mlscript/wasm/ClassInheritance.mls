@@ -50,8 +50,7 @@ c.Parent#x + (c is Parent)
 //│       (local.get $this)
 //│       (local.get $x))
 //│     (return
-//│       (ref.cast (ref $Parent)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Parent_ctor (export "Parent_ctor") (type $Parent_ctor) (param $x (ref null any)) (result (ref $Parent))
 //│     (local $this (ref $Parent))
 //│     (local.set $this
@@ -79,8 +78,7 @@ c.Parent#x + (c is Parent)
 //│       (local.get $this)
 //│       (local.get $y))
 //│     (return
-//│       (ref.cast (ref $Child)
-//│         (local.get $this))))
+//│       (local.get $this)))
 //│   (func $Child_ctor (export "Child_ctor") (type $Child_ctor) (param $y (ref null any)) (result (ref $Child))
 //│     (local $this (ref $Child))
 //│     (local.set $this

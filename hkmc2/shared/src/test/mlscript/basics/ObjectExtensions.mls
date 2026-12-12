@@ -8,39 +8,45 @@ object Foo
 object Bar extends Foo
 [Bar === Foo, Bar is Foo]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let Bar1, Foo1, tmp;
+//│ let Bar1, Foo1, Foo2, Bar2, pending, tmp;
+//│ pending = true;
 //│ (class Foo {
-//│   static #pending$Foo = true;
 //│   static {
-//│     globalThis.Object.freeze(new this)
+//│     Foo2 = this
 //│   }
 //│   constructor() {
-//│     const singleton = Foo.#pending$Foo;
-//│     if (singleton) Foo.#pending$Foo = false;
-//│     if (singleton) {
-//│       Foo1 = this;
+//│     let singleton;
+//│     singleton = pending;
+//│     if (singleton === true) {
+//│       pending = false;
+//│     }
+//│     if (singleton === true) {
 //│       Object.defineProperty(this, "class", {
 //│         value: Foo
 //│       });
+//│       Foo1 = this;
 //│     }
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "Foo"];
 //│ });
-//│ (class Bar extends Foo1.class {
+//│ globalThis.Object.freeze(new Foo2());
+//│ (class Bar extends Foo2 {
 //│   static {
-//│     globalThis.Object.freeze(new this)
+//│     Bar2 = this
 //│   }
 //│   constructor() {
 //│     super();
-//│     Bar1 = this;
+//│     if (Bar1 !== void 0) throw globalThis.Error("Object 'Bar' has already been initialized.");
 //│     Object.defineProperty(this, "class", {
 //│       value: Bar
 //│     });
+//│     Bar1 = this;
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "Bar"];
 //│ });
+//│ globalThis.Object.freeze(new Bar2());
 //│ tmp = Bar1 === Foo1;
 //│ if (Bar1 instanceof Foo1.class) {
 //│   return globalThis.Object.freeze([ tmp, true ])
@@ -303,21 +309,17 @@ let SealedClass = Sealed.class
 let SharedClass = Shared.class
 [Sealed.class === SealedClass, SealedClass.class === SealedClass, SealedClass === SharedClass]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let Sealed1, Shared1, SealedClass, SharedClass, tmp7, classValue, tmp8, tmp9;
+//│ let Sealed1, Shared1, SealedClass, SharedClass, Sealed2, Shared2, pending3, tmp7, tmp8, tmp9;
 //│ (class Sealed {
-//│   static #pending$Sealed = true;
 //│   static {
-//│     globalThis.Object.freeze(new this)
+//│     Sealed2 = this
 //│   }
 //│   constructor() {
-//│     const singleton = Sealed.#pending$Sealed;
-//│     if (singleton) Sealed.#pending$Sealed = false;
-//│     if (singleton) {
-//│       Sealed1 = this;
-//│       Object.defineProperty(this, "class", {
-//│         value: Sealed
-//│       });
-//│     }
+//│     if (Sealed1 !== void 0) throw globalThis.Error("Object 'Sealed' has already been initialized.");
+//│     Object.defineProperty(this, "class", {
+//│       value: Sealed
+//│     });
+//│     Sealed1 = this;
 //│     this.x = 1;
 //│   }
 //│   get() {
@@ -326,31 +328,35 @@ let SharedClass = Shared.class
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "Sealed"];
 //│ });
+//│ globalThis.Object.freeze(new Sealed2());
+//│ pending3 = true;
 //│ (class Shared {
-//│   static #pending$Shared = true;
 //│   static {
-//│     globalThis.Object.freeze(new this)
+//│     Shared2 = this
 //│   }
 //│   constructor() {
-//│     const singleton = Shared.#pending$Shared;
-//│     if (singleton) Shared.#pending$Shared = false;
-//│     if (singleton) {
-//│       Shared1 = this;
+//│     let singleton;
+//│     singleton = pending3;
+//│     if (singleton === true) {
+//│       pending3 = false;
+//│     }
+//│     if (singleton === true) {
 //│       Object.defineProperty(this, "class", {
 //│         value: Shared
 //│       });
+//│       Shared1 = this;
 //│     }
 //│     this.x = 2;
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "Shared"];
 //│ });
-//│ SealedClass = Sealed1.class;
-//│ SharedClass = Shared1.class;
-//│ tmp7 = Sealed1.class === SealedClass;
-//│ classValue = SealedClass;
-//│ tmp8 = classValue === SealedClass;
-//│ tmp9 = SealedClass === SharedClass;
+//│ globalThis.Object.freeze(new Shared2());
+//│ SealedClass = Sealed2;
+//│ SharedClass = Shared2;
+//│ tmp7 = Sealed2 === Sealed2;
+//│ tmp8 = Sealed2 === Sealed2;
+//│ tmp9 = Sealed2 === Shared2;
 //│ return globalThis.Object.freeze([ tmp7, tmp8, tmp9 ])
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [true, true, false]

@@ -67,19 +67,21 @@ object Lifter:
 
   object RefOfDefn:
     def unapply(p: Path): Opt[(Opt[LiftedSym], Bool)] = p match
+      case Value.MemberRef(binding, cls: ClassLikeDefSymbol) if cls.irClsLikeDefn.exists(_.sym isnt binding) => N
       case Value.MemberRef(_, disamb: LiftedSym) => S(S(disamb), false)
       case s @ Select(_, _) => s.symbol match
+        case Some(value: ClassLikeDefSymbol) if value.asObj.isDefined => N
         case Some(value: LiftedSym) => S(S(value), true)
         case _ => N
       case _ => N
   
   /** The definition that the parent path of a class names: a class, or an object that the path
-    * references directly, whose class is then the parent (see `ObjectClass`). Other parent paths are
+    * references directly, whose class is then the parent (see `ClassOf`). Other parent paths are
     * expressions, whose value the lifter does not know. Among them is the class of an object selected from
     * a receiver, as in `this.Obj.class`: the receiver is not in scope where a lifted class is defined. */
   object ParentDefn:
     def unapply(p: Path): Opt[ClassSymbol | ModuleOrObjectSymbol] = p match
-      case ObjectClass(Value.MemberRef(_, obj: ModuleOrObjectSymbol)) => S(obj)
+      case ClassOf(Value.MemberRef(_, obj: ModuleOrObjectSymbol)) => S(obj)
       case RefOfDefn(S(parent: (ClassSymbol | ModuleOrObjectSymbol)), _) => S(parent)
       case _ => N
   
@@ -197,17 +199,10 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       m match
         case c: ScopedObject.Class =>
           ignored += c.cls.isym
-          // Neither an object nor a pattern is lifted: its definition creates the object in its scope, and
-          // lifting it as a class would leave that scope without the object. An unlifted object gets a
-          // warning. An unlifted pattern is rejected, so that no code that relies on lifted definitions
-          // contains one.
-          if c.cls.k is syntax.Pat then raise(ErrorReport(
+          assert(c.cls.k is syntax.Pat)
+          raise(ErrorReport(
             msg"Cannot yet lift pattern `${c.cls.isym.nme}`." -> c.cls.isym.toLoc ::
               msg"Definition lifting only supports the patterns defined at the top level or in a module." -> N :: Nil,
-            N, Diagnostic.Source.Compilation
-          ))
-          else raise(WarningReport(
-            msg"Objects are not yet lifted." -> c.cls.isym.toLoc :: Nil,
             N, Diagnostic.Source.Compilation
           ))
         case m: ScopedObject.Companion =>
@@ -226,11 +221,25 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       override def applyPath(p: Path): Unit = p match
         // A direct superclass reference, like an extends or Instantiate operand, does not
         // let the class escape as a value. Its receiver still needs ordinary capture analysis.
-        case sel @ SuperSelect(qual, RefOfDefn(S(cls: ClassSymbol), _), key) =>
+        case sel @ SuperSelect(qual, RefOfDefn(S(cls: BaseTypeSymbol), _), key) =>
           applyPath(key)
           applyPath(qual)
           cls.traverse
           sel.symbol.traverse
+        case sel @ SuperSelect(qual, ClassOf(value), key) =>
+          applyPath(key)
+          applyPath(qual)
+          applyPath(value)
+          sel.symbol.traverse
+        case projection @ ClassOf(value) =>
+          for cls <- projection.classSymbol if nestedScopes.contains(cls) do
+            if !data.getNode(cls).inModOrTopLevel then
+              raise(WarningReport(
+                msg"Cannot yet lift class `${cls.nme}` as it is used as a first-class class." -> projection.toLoc :: Nil,
+                N, Diagnostic.Source.Compilation
+              ))
+            ignored += cls
+          applyPath(value)
         case _ => super.applyPath(p)
       override def applyCase(cse: Case): Unit =
         cse match
@@ -245,6 +254,10 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
       
       override def applyResult(r: Result): Unit = r match
         // do not search the ref to the class
+        case Instantiate(_, projection @ ClassOf(value), argss) =>
+          projection.classSymbol.filter(nestedScopes).foreach(ignored += _)
+          applyPath(value)
+          argss.flatten.foreach(applyArg)
         case Instantiate(mut, RefOfDefn(S(d), _), argss) =>
           argss.flatten.foreach(applyArg)
         // for class constructors
@@ -261,6 +274,11 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
         case cls @ ClsLikeDefn(own, isym, sym, ctorSym, k, paramsOpt, auxParams, parentPath, methods,
             privateFields, publicFields, preCtor, ctor, mod, bufferable, termCompanion, _)
         =>
+          assert(k isnt syntax.Obj, "Unlowered object in lifter")
+          // An exported member constructor can be called from another unit, where
+          // the caller cannot supply extra arguments for this scope's captures.
+          if isym.asObj.exists(_.defn.exists(d => d.owner.isDefined && Inheritance.isExtensible(d))) then
+            ignored += isym
           own.foreach(_.traverse)
           isym.traverse
           sym.traverse
@@ -277,7 +295,8 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
             case None => ()
             case Some(ParentDefn(s)) =>
               if nestedScopes.contains(s) then inheritanceTree += (s -> isym)
-            case _ if !ignored.contains(isym) =>
+            case Some(path) if !ignored.contains(isym) =>
+              path.classSymbol.filter(nestedScopes).foreach(ignored += _)
               raise(WarningReport(
                 msg"Cannot yet lift definition `${sym.nme}` as it extends an expression." -> N :: Nil,
                 N, Diagnostic.Source.Compilation
