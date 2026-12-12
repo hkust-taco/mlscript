@@ -1,0 +1,14 @@
+:js
+let m = 0
+fun f1(z) =
+  if m is 0 do
+    set m = 1
+    set m = z
+  if m is 1 do return "A"
+  "B"
+//│ m = 0
+
+:noInline
+:expect "B"
+f1(2)
+//│ = "B"
