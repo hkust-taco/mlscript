@@ -1,0 +1,10 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+// The written Int constrains the result of the body.
+:fixme
+fun sameInt(x: Int): Int = x
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type Int
+//│ ║  l.+1: 	fun sameInt(x: Int): Int = x
+//│ ║        	           ^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  (Int) -> Int  <:  Int
