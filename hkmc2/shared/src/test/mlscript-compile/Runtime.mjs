@@ -149,15 +149,16 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
   static get stackResume() { return Runtime.#stackResume; }
   static set stackResume(value) { Runtime.#stackResume = value; }
   static {
+    let Unit1, Continue1, LoopEnd1, FatalEffect1, PrintStackEffect1, AsyncEffectMarker1, StackDelayHandler1;
     (class Unit {
       static {
-        globalThis.Object.freeze(new this)
+        Unit1 = this
       }
       constructor() {
-        Runtime.Unit = this;
         Object.defineProperty(this, "class", {
           value: Unit
         });
+        Runtime.Unit = this;
       }
       toString() {
         return "()"
@@ -165,32 +166,35 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
       [prettyPrint]() { return this.toString(); }
       static [definitionMetadata] = ["object", "Unit"];
     });
+    globalThis.Object.freeze(new Unit1());
     (class Continue {
       static {
-        globalThis.Object.freeze(new this)
+        Continue1 = this
       }
       constructor() {
-        Runtime.Continue = this;
         Object.defineProperty(this, "class", {
           value: Continue
         });
+        Runtime.Continue = this;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "Continue"];
     });
+    globalThis.Object.freeze(new Continue1());
     (class LoopEnd {
       static {
-        globalThis.Object.freeze(new this)
+        LoopEnd1 = this
       }
       constructor() {
-        Runtime.LoopEnd = this;
         Object.defineProperty(this, "class", {
           value: LoopEnd
         });
+        Runtime.LoopEnd = this;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "LoopEnd"];
     });
+    globalThis.Object.freeze(new LoopEnd1());
     Runtime.short_and = RuntimeJS.short_and;
     Runtime.short_or = RuntimeJS.short_or;
     Runtime.bitand = RuntimeJS.bitand;
@@ -393,30 +397,32 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     Runtime.#resumePc = -1;
     (class FatalEffect {
       static {
-        globalThis.Object.freeze(new this)
+        FatalEffect1 = this
       }
       constructor() {
-        Runtime.FatalEffect = this;
         Object.defineProperty(this, "class", {
           value: FatalEffect
         });
+        Runtime.FatalEffect = this;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "FatalEffect"];
     });
+    globalThis.Object.freeze(new FatalEffect1());
     (class PrintStackEffect {
       static {
-        globalThis.Object.freeze(new this)
+        PrintStackEffect1 = this
       }
       constructor() {
-        Runtime.PrintStackEffect = this;
         Object.defineProperty(this, "class", {
           value: PrintStackEffect
         });
+        Runtime.PrintStackEffect = this;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "PrintStackEffect"];
     });
+    globalThis.Object.freeze(new PrintStackEffect1());
     Runtime.FunctionContFrame = function FunctionContFrame(next, saved) {
       return globalThis.Object.freeze(new FunctionContFrame.class(next, saved));
     };
@@ -623,30 +629,31 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     });
     (class AsyncEffectMarker {
       static {
-        globalThis.Object.freeze(new this)
+        AsyncEffectMarker1 = this
       }
       constructor() {
-        Runtime.AsyncEffectMarker = this;
         Object.defineProperty(this, "class", {
           value: AsyncEffectMarker
         });
+        Runtime.AsyncEffectMarker = this;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "AsyncEffectMarker"];
     });
+    globalThis.Object.freeze(new AsyncEffectMarker1());
     Runtime.#stackLimit = 0;
     Runtime.#stackDepth = 0;
     Runtime.#stackHandler = null;
     Runtime.#stackResume = null;
     (class StackDelayHandler {
       static {
-        globalThis.Object.freeze(new this)
+        StackDelayHandler1 = this
       }
       constructor() {
-        Runtime.StackDelayHandler = this;
         Object.defineProperty(this, "class", {
           value: StackDelayHandler
         });
+        Runtime.StackDelayHandler = this;
       }
       delay() {
         let lambda$here;
@@ -656,6 +663,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "StackDelayHandler"];
     });
+    globalThis.Object.freeze(new StackDelayHandler1());
     Runtime.Int31 = function Int31(v) {
       return globalThis.Object.freeze(new Int31.class(v));
     };

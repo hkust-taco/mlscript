@@ -32,8 +32,6 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
   
   val freeze = if !config.noFreeze then "globalThis.Object.freeze" else ""
   lazy val freezeDefns = if freezeDefinitions && !config.noFreeze then "globalThis.Object.freeze" else ""
-  /** The objects whose class the program reads, which it can then extend or instantiate. */
-  private val objectsWithClassUses = collection.mutable.Set.empty[InnerSymbol]
   private val privateAccessorSymbols = LinkedHashMap.empty[DefinitionSymbol[?], semantics.TempSymbol]
   
   // TODO use this to avoid parens when we generate recomposed expressions later
@@ -111,7 +109,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     privateAccessorSymbols.iterator.toList.sortBy(_._1.uid).foreach: (_, sym) =>
       scope.allocateOrGetName(sym)
 
-  // Scan before emission: an earlier class may need an accessor or a reusable constructor
+  // Scan before emission: an earlier class may need an accessor
   // because of a reference later in the program.
   locally:
     var inScopeClasses: Set[InnerSymbol] = Set.empty
@@ -131,9 +129,6 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       applyBlock(p.main)
       override def applyPath(p: Path): Unit = p match
         case sel @ Select(qual, _) =>
-          p match
-            case ObjectClass(obj) => obj.targetSymbol.flatMap(_.asObj).foreach(objectsWithClassUses += _)
-            case _ => ()
           applyPath(qual)
           note(sel.symbol)
         case _ => super.applyPath(p)
@@ -328,15 +323,15 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     case _ => false
 
   def result(r: Result)(using Raise, Scope): Document = r match
-    case Value.This(ts: semantics.ModuleOrObjectSymbol) if ts.asMod.isDefined =>
+    case Value.This(ts: semantics.ModuleSymbol) =>
       // * Module self-references use the module name itself instead of `this`
       scope.lookup_!(ts, r.toLoc)
     case Value.This(sym) => scope.findThis_!(sym)
     case Value.Lit(Tree.StrLit(value)) => makeStringLiteral(value)
-    case Value.MemberRef(_, Elaborator.ctx.builtins.Unit) => unitValue
+    case Value.MemberRef(_, obj: ObjectSymbol) if obj.associatedCls is Elaborator.ctx.builtins.Unit => unitValue
     case Value.Lit(lit) => literal(lit)
     case Value.MemberRef(bms, disamb) =>
-      if disamb.shouldBeLifted then doc"${scope.lookup_!(bms, bms.toLoc)}.class"
+      if disamb.usesCompanion(S(bms)) then doc"${scope.lookup_!(bms, bms.toLoc)}.class"
       else scope.lookup_!(bms, r.toLoc)
     case Value.SimpleRef(l: BuiltinSymbol) =>
       errExpr(msg"Illegal reference to builtin symbol '${l.nme}'")
@@ -408,7 +403,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     case s @ Select(qual, id) => 
       val checkCurrentSelection = checkSelections && s.sanitize
       val dotClass = s.symbol match
-        case S(ds) if ds.shouldBeLifted => doc".class"
+        case S(ds) if ds.usesCompanion(N) => doc".class"
         case _ => doc""
       val field = s.symbol.flatMap(selectPrivateField(_, s.toLoc))
       val name = symbolicSuffixBase(id.name).getOrElse(id.name)
@@ -525,21 +520,45 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
         case Some(value) if value._2.length > 1 => S(value)
         case _ => N
   
+  /** Attach the JavaScript class to the singleton when its binding is initialized.
+    * The class name is already in scope inside its constructor, including during
+    * the first allocation when the exported value has no binding yet. */
+  private def publishObject(target: Symbol, value: Result, slot: Document, owner: Opt[Path])
+      (using Raise, Scope): Document =
+    val singleton = target match
+      case _: ObjectSymbol => true
+      case term: TermSymbol => term.decl.exists(_.isInstanceOf[ClassDef.Singleton])
+      case local: LocalVarSymbol => local.decl.exists(_.isInstanceOf[ClassDef.Singleton])
+      case _ => false
+    value match
+      case Value.This(cls: ClassSymbol) if singleton =>
+        val check = if config.sanityChecks.isEmpty then doc"" else
+          val occupied = (target, owner) match
+            case (obj: ObjectSymbol, S(receiver)) if !obj.isPrivate =>
+              doc"globalThis.Object.hasOwn(${result(receiver)}, ${obj.nme.escaped})"
+            case _ => doc"$slot !== void 0"
+          doc"if ($occupied) ${mkErr(msg"Object '${cls.nme}' has already been initialized.")}; # "
+        val name = scope.lookup_!(cls, cls.toLoc)
+        doc"$check${defineProperty(doc"this", "class", doc"$name")}; # "
+      case _ => doc""
+
   def returningTerm(t: Block, endSemi: Bool)(using Raise, Scope): Document =
     def mkSemi = if endSemi then ";" else ""
     t match
     case Assign(NoSymbol, r, rst) =>
       doc" # ${result(r)};${returningTerm(rst, endSemi)}"
     case assign @ Assign(l: (LocalVarSymbol | TermSymbol), r, rst) =>
-      doc" # ${
-          result(l.asPath.withLoc(N)) // TODO: improve location
-        } = ${result(r)};${returningTerm(SpecializedSwitch.followingAssignment(assign), endSemi)}"
+      val slot = result(l.asPath.withLoc(N))
+      val publish = publishObject(l, r, slot, N)
+      doc" # $publish$slot = ${result(r)};${returningTerm(SpecializedSwitch.followingAssignment(assign), endSemi)}"
     case assign @ AssignField(p, n, r, rst) =>
       val field = assign.symbol match
         case S(member: DefinitionSymbol[?]) => selectPrivateField(member, n.toLoc)
         case _ => N
       val name = symbolicSuffixBase(n.name).getOrElse(n.name)
-      doc" # ${result(p)}${field.getOrElse(fieldSelect(name))} = ${result(r)};${returningTerm(rst, endSemi)}"
+      val slot = doc"${result(p)}${field.getOrElse(fieldSelect(name))}"
+      val publish = assign.symbol.fold(doc"")(publishObject(_, r, slot, S(p)))
+      doc" # $publish$slot = ${result(r)};${returningTerm(rst, endSemi)}"
     case AssignDynField(p, f, _, r, rst) =>
       doc" # ${result(p)}[${result(f)}] = ${result(r)};${returningTerm(rst, endSemi)}"
     case Define(defn, rst) =>
@@ -551,7 +570,9 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
         // * in which case it has no owner and is just a glorified local variable rather than a field.
         tsym.owner match
         case N =>
-          doc"${scope.lookup_!(sym, sym.toLoc)} = ${result(p)};${returningTerm(rst, endSemi)}"
+          val slot = scope.lookup_!(sym, sym.toLoc)
+          val publish = publishObject(tsym, p, slot, N)
+          publish :: doc"$slot = ${result(p)};${returningTerm(rst, endSemi)}"
         case S(owner) if hasBackingField(tsym) =>
           // A virtual setter could reach a subclass whose private fields JavaScript installs only after super().
           doc"${backingField(owner, tsym)} = ${result(p)};${returningTerm(rst, endSemi)}"
@@ -559,7 +580,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
           val thisDoc = mkThis(owner)
           val nme = sym.nme
           owner match 
-          case mod: ModuleOrObjectSymbol if (mod.tree.k is syntax.Mod) && (nme == "name" || nme == "length") =>
+          case _: ModuleSymbol if nme == "name" || nme == "length" =>
             // * JavaScript class constructors have built-in non-writable `name` and `length` properties.
             // * Use Object.defineProperty to override them in module/class static contexts.
             doc"Object.defineProperty(${thisDoc}, ${nme.escaped}, { configurable: true, enumerable: true, writable: true, value: ${result(p)} });${returningTerm(rst, endSemi)}"
@@ -620,7 +641,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
             // Parameterized classes have a generated constructor function; bare classes can
             // instead have an explicit function companion. Both own their `.class` property.
             // Invalid parameterized objects can still reach this point without a constructor.
-            softTODO(sourceParamsOpt.isEmpty || isym.shouldBeLifted,
+            softTODO(sourceParamsOpt.isEmpty || ctorSym.isDefined,
               s"Missing constructor function for parameterized class ${isym.nme}")
 
             // A private nested class is a field of its enclosing receiver, just like a private val.
@@ -720,11 +741,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
             val privs = mkPrivs(pubFlds, privFlds, mtds, preCtor ~ ctor, mtdPrefix, isym)
             
             val isSingleton = clsDef.isSingleton
-            // The constructor of an object runs again for the instances of its subclasses and for those
-            // that `new` creates from its class. Checked construction of a sealed object can only
-            // come from a local subclass, whose parent reference reads the object's class.
-            val reusable = (kind is syntax.Obj) &&
-              (objectsWithClassUses.contains(isym) || Inheritance.hasModifier(clsDef.annotations, syntax.Keyword.`open`))
+            assert(kind isnt syntax.Obj, "Unlowered object in JSBuilder")
             val className = scope.lookup_!(isym, isym.toLoc)
             val ctorBod = scope.nest.givenIn:
               val preCtorCode = nonNestedScoped(preCtor)(bd => block(bd, true))
@@ -732,50 +749,20 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
               val beforeFields = doc"${normalizeOptionalParams(backendParamList)}$defaultSuperCall$preCtorCode"
               val fields = nonNestedScoped(ctor)(bd => block(bd, endSemi = true))
               val v = result(isym.asThis)
-              // The static block freezes the singleton that it creates. The constructor cannot freeze
-              // `this`, as it also runs for the instances of subclasses, which then define their own fields.
               val staticInit = braced:
                 if isSingleton then doc" # $freeze(new $v)"
-                else
-                  ownr match
+                else ownr match
                   case S(owner) =>
                     val target = owner.asThis.sel(isym).withLoc(isym.toLoc)
                     doc" # ${result(target)} = $v"
-                  case N =>
+                  case _ =>
                     doc" # ${result(sym.asMemberRef(isym))} = $v"
-              // The `class` property follows the binding directly, as the object's fields can already
-              // use it: a pattern that names the object tests `instanceof` against that property,
-              // and a subclass declared in the object's body extends it.
-              val bind =
-                (if isSingleton then doc" # $binding = this;" else doc"") ::
-                (if kind is syntax.Obj then doc" # ${defineProperty(doc"this", ObjectClass.propertyName, doc"$className")};" else doc"")
-              val (flag, ctorCode) =
-                if reusable then
-                  // The static block makes the first instance, which is the singleton. Later instances and
-                  // those of subclasses run the same constructor, which must not bind the name to them.
-                  // The constructor reads the flag and clears it for the singleton before `super()`, as the
-                  // constructor of a parent can create another instance, and binds the name after `super()`,
-                  // which defines `this`.
-                  val pending = isym.privatesScope.allocateOrGetName(isym, "pending$")
-                  val singleton = scope.allocateName(TempSymbol(N, initErasedType = N, "singleton"))
-                  val enter = doc" # const $singleton = $className.#$pending; # if ($singleton) $className.#$pending = false;"
-                  (doc" # static #$pending = true;", doc"$enter$beforeFields # if ($singleton) ${braced(bind)}$fields")
-                else
-                  val check = if (kind is syntax.Obj) && config.sanityChecks.isDefined then
-                    // A separately compiled `new!` can call this constructor again. Check at the write,
-                    // after any user code in super(), so we cannot overwrite a published singleton.
-                    val occupied = ownr match
-                      // A public slot can shadow a property on the enclosing receiver's prototype.
-                      case S(owner) if MemberStorage.privateOwner(isym).isEmpty =>
-                        doc"globalThis.Object.hasOwn(${result(owner.asThis)}, ${sym.nme.escaped})"
-                      case _ => doc"$binding !== void 0"
-                    doc" # if ($occupied) ${mkErr(msg"Object '${sym.nme}' has already been initialized.")};"
-                  else doc""
-                  (doc"", doc"$beforeFields$check$bind$fields")
+              val ctorCode = if isSingleton then doc"$beforeFields # $binding = this;$fields"
+                else doc"$beforeFields$fields"
               val constructor =
                 if ctorCode.isEmpty then doc""
                 else doc" # constructor(${ctorParams.mkDocument(", ")}) " :: braced(ctorCode)
-              doc"$flag # static $staticInit$constructor"
+              doc" # static $staticInit$constructor"
             
             val clsJS = doc"class $className${
                 par.map(p => doc" extends ${
@@ -812,7 +799,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
                   else doc" # ${mtdPrefix}toString() { return $runtimeVar.render(this); }"
                 } :: {
                   doc""" # static [${scope.lookup_!(State.definitionMetadataSymbol, N)}] = [${
-                    kind.desc.escaped}, ${sym.nme.escaped}${
+                    (if isym.asObjectClass.isDefined then syntax.Obj else kind).desc.escaped}, ${sym.nme.escaped}${
                     if (kind is syntax.Cls) && sourceParamsOpt.isDefined then
                       doc", [${sourceParamsOpt.toList.flatMap(_.paramSyms).map { p => p.decl match
                         case S(Param(flags = FldFlags(isVal = true))) => doc"${p.name.escaped}"
@@ -916,13 +903,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
             locatedErrExpr(
               msg"Pattern matching against class '${cls.nme}' is not supported when targeting JavaScript",
               pth.toLoc)
-          case modOrObj: ModuleOrObjectSymbol =>
-            if modOrObj.tree.k is syntax.Mod then
-              // * A module value is the module's singleton binding, so the test is identity rather than `instanceof`
-              // * (`M.class` does not exist for modules).
-              doc"$sd === ${result(pth)}"
-            else
-              doc"$sd instanceof ${result(pth)}.class"
+          case _: ModuleSymbol => doc"$sd === ${result(pth)}"
           case _ => doc"$sd instanceof ${result(pth)}"
         case Case.Tup(len, inf) => doc"$runtimeVar.Tuple.isArrayLike($sd) && $sdProp.length ${if inf then ">=" else "==="} ${len}"
         case Case.Field(name = n, safe = false) =>
@@ -1270,17 +1251,15 @@ object JSBuilder:
     }.mkString
   
   extension (dsym: DefinitionSymbol[?])
-    /** In JS, when a class is overloaded with a term (either explicitly, or because it has a primary parameter list),
-      * then its class value is stored in a `.class` property of the term.
-      * 
-      * This helper is used at reference sites (MemberRef, Select) to decide whether to append `.class`
-      * when accessing a class value. It returns true only for class/module/object symbols,
-      * not for term symbols — so constructor calls like `Foo(args)` which resolve to the term
-      * symbol are not affected. Elaboration rejects arbitrary values and parameterless
-      * functions as companions: the class property belongs to a compiler-created function,
-      * never to an existing value. Foreign declarations use their native binding instead. */
-    def shouldBeLifted: Bool =
-      dsym.asClsOrMod.exists(_.irTermCompanion.isDefined)
+    /** A lexical reference to an object's implementation class can precede the
+      * singleton allocation. Only accesses through its published name need the
+      * JavaScript property. Constructor functions and explicit function companions
+      * carry their class even for a lexical reference to the overloaded name. */
+    def usesCompanion(binding: Opt[BlockMemberSymbol]): Bool =
+      dsym.asClsOrMod.exists: cls =>
+        cls.irTermCompanion.exists:
+          case _: ObjectSymbol => !binding.exists(b => cls.irClsLikeDefn.exists(_.sym is b))
+          case _ => true
   
 end JSBuilder
 

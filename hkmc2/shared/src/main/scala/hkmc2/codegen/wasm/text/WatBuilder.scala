@@ -96,7 +96,7 @@ extension (sym: WasmSlotSymbol)
       sym match
         case l: LocalVarSymbol => l.erasedType.flatMap(_.wasmType).getOrElse(RefType.anyref)
         case cls: ClassSymbol => CanonicalErasedValueType(rsc = S(false), cls).wasmType.getOrElse(RefType.anyref)
-        case mod: ModuleOrObjectSymbol => mod.erasedType.flatMap(_.wasmType).getOrElse(RefType.anyref)
+        case mod: ModuleSymbol => mod.erasedType.flatMap(_.wasmType).getOrElse(RefType.anyref)
         case _: (PatternSymbol | TopLevelSymbol | BlockMemberSymbol) => RefType.anyref
 
 /** The declared Wasm value type of the parameter slot for `sym` at position `idx`, honoring an optional per-position
@@ -306,8 +306,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   given elabCtx: Elaborator.Ctx = ctx.elabCtx
 
   // These tables carry per-file linkage metadata without adding it to cached MIR symbols.
-  private val namespaces = LinkedHashMap.empty[ModuleOrObjectSymbol, AbiNamespace]
-  private val localNamespaces = scala.collection.mutable.Set.empty[ModuleOrObjectSymbol]
+  private val namespaces = LinkedHashMap.empty[ModuleSymbol, AbiNamespace]
+  private val localNamespaces = scala.collection.mutable.Set.empty[ModuleSymbol]
   private val staticBindings = LinkedHashMap.empty[TermSymbol, ScopedSymbol]
 
   def fileModule(p: Program, exprt: Opt[BlockMemberSymbol], wd: io.Path)(using Raise): CompiledWasmFile =
@@ -343,7 +343,9 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     registerSingletonInit(unit, binding.nme, ctx.getType_!(unit))
 
     // Unit has no Wasm fields to initialize. Building MIR here would republish class metadata on the shared symbol.
-    val initUnit = defineClassInit(unit, params, N).get
+    defineClassInit(unit, params, N)
+    val info = ctx.getSingletonInfo(unit).get
+    val initUnit = global.set(GlobalIdx(SymIdx(info.globalName)), allocateInstance(unit))
     defineClassConstructor(unit, params, N)
 
     val (entryBody, entryFrame) = genFuncBody(Nil, thisSym = N, resultType = S(RefType.anyref), loc = N):
@@ -354,8 +356,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
   /** The module namespace that `path` denotes, if any. */
   private def namespace(path: Path): Opt[AbiNamespace] = path match
-    case Value.MemberRef(disamb = mod: ModuleOrObjectSymbol) => namespaces.get(mod)
-    case Value.This(mod: ModuleOrObjectSymbol) => namespaces.get(mod)
+    case Value.MemberRef(disamb = mod: ModuleSymbol) => namespaces.get(mod)
+    case Value.This(mod: ModuleSymbol) => namespaces.get(mod)
     case _ => N
 
   /** The global or function that holds the static module member selected by `sel`, if any. */
@@ -599,13 +601,13 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   /** Static module members have no enclosing instance to capture, so their classes
     * use the same representation as top-level classes. Instance-owned classes do not. */
   private def hasStaticOwner(defn: ClsLikeDefn): Bool = defn.owner.forall:
-    case mod: ModuleOrObjectSymbol => namespaces.contains(mod)
+    case mod: ModuleSymbol => namespaces.contains(mod)
     case _ => false
 
   /** True if this statically owned class can be declared as a Wasm struct type. */
   private def isSupportedTopLevelClass(defn: ClsLikeDefn): Bool =
     hasStaticOwner(defn)
-      && ((defn.k is syntax.Cls) || (defn.k is syntax.Obj))
+      && (defn.k is syntax.Cls)
       && defn.companion.isEmpty
 
   /** Returns singleton metadata when `sym` denotes a registered singleton object. */
@@ -616,14 +618,13 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
   private def singletonGlobalGet(info: SingletonInfo): Expr =
     global.get(GlobalIdx(SymIdx(info.globalName)), info.globalTy)
 
-  /** The object symbol that identifies the singleton defined by `clsLikeDefn`. */
-  private def singletonSym(clsLikeDefn: ClsLikeDefn): ModuleOrObjectSymbol = clsLikeDefn.isym match
-    case obj: ModuleOrObjectSymbol => obj
-    case other => lastWords(s"Singleton `${clsLikeDefn.sym.nme}` is not defined by an object symbol: $other")
+  private def initializeSingleton(obj: ObjectSymbol, value: hkmc2.codegen.Result)(using FunctionCtx, Raise): Expr =
+    val info = ctx.getSingletonInfo(obj.associatedCls).getOrElse(lastWords("Missing singleton storage"))
+    global.set(GlobalIdx(SymIdx(info.globalName)), result(value))
 
   /** Declares the singleton global so forward references can read it before its initializer runs. */
   private def registerSingletonInit(
-      obj: ModuleOrObjectSymbol,
+      obj: ClassSymbol,
       name: Str,
       typeref: TypeIdx,
   )(using Raise): Unit =
@@ -1098,10 +1099,10 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     predeclareClassConstructor(sym, defn.sym.nme, params)
     predeclareClassMethods(defn)
     predeclareClassTypeInfoGlobal(sym, defn.sym, parent)
-    if defn.k is syntax.Obj then
+    defn.isym.asObjectClass.foreach: obj =>
       // Use the symbolic type reference (e.g. `$Foo`) in emitted WAT for readability.
       // Numeric indices are only needed for `$tag` values.
-      registerSingletonInit(singletonSym(defn), defn.sym.nme, ctx.getType_!(sym))
+      registerSingletonInit(obj, defn.sym.nme, ctx.getType_!(sym))
 
   /** Registers a placeholder for a top-level function.
     *
@@ -1438,107 +1439,15 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       )
     definePredeclaredFunction(sym, body, frame)
 
-  /** Defines the initializer used by constructors and subclasses. For an object, also returns
-    * the entry code that binds its singleton after the parent returns and before its own fields run.
-    * The intrinsic Unit object has no source definition or fields. */
-  private def defineClassInit(sym: BaseTypeSymbol, params: LoweredParamList, defn: Opt[ClsLikeDefn])(using Raise): Opt[Expr] =
+  /** Constructors and super calls run the same initializer. Its IR controls
+    * when to publish the receiver, including across reentrant calls. */
+  private def defineClassInit(sym: BaseTypeSymbol, params: LoweredParamList, defn: Opt[ClsLikeDefn])(using Raise): Unit =
     val instanceTy = RefType(ctx.getType_!(sym), nullable = false)
-    val init = initFuncSym(sym)
-    def compile(body: FunctionCtx ?=> Vector[Expr]): Vector[Expr] -> FunctionCtx =
-      genFuncBody(params :: Nil, thisSym = S(sym), resultType = S(instanceTy), loc = sym.toLoc,
-        paramTypes = S(Vector(instanceTy)))(body)
-    def receiver(using FunctionCtx): Expr = local.get(funcCtx.lookupLocal_!(sym, N), instanceTy)
-    def parent(using FunctionCtx): Vector[Expr] =
-      defn.fold(Vector.empty[Expr])(compilePreCtor(_, funcCtx.lookupLocal_!(sym, N)))
-    def fields(using FunctionCtx): Vector[Expr] = defn.fold(Vector.empty[Expr])(d => block(d.ctor))
-
-    def singleton(obj: ModuleOrObjectSymbol, instance: Expr, initialize: Expr => Expr): Expr =
-      val info = ctx.getSingletonInfo(obj).getOrElse(lastWords("Missing singleton global for object initializer"))
-      val bind = global.set(GlobalIdx(SymIdx(info.globalName)), instance)
-      val run = initialize(ref.cast(singletonGlobalGet(info), instanceTy))
-      Vector(bind, drop(run)).mergeAsBlock_!
-
-    sym match
-      case obj: ModuleOrObjectSymbol if defn.exists(!_.preCtor.isEmpty) =>
-        // The two paths share both phases. Only the definition writes the singleton global
-        // between them. The ordinary initializer retains its signature for imported subclasses.
-        val declared = ctx.getFuncInfo_!(init)
-        def phase(name: Str)(code: FunctionCtx ?=> Vector[Expr]): Expr => Expr =
-          val (body, frame) = compile(code :+ `return`(S(receiver)))
-          val idx = ctx.addFunc(FuncInfo(
-            sym = BlockMemberSymbol(name, Nil, nameIsMeaningful = false),
-            wrapId = declared.wrapId, typeUse = declared.typeUse, params = frame.resolvedParams,
-            resultTypes = declared.resultTypes, locals = frame.locals, body = body, optionalParams = Set.empty,
-          ))
-          instance => call(idx, Vector(instance), declared.resultTypes)
-        val runParent = phase("initParent")(parent)
-        val runFields = phase("initFields")(fields)
-        val (body, frame) = compile(Vector(`return`(S(runFields(runParent(receiver))))))
-        definePredeclaredFunction(init, body, frame)
-        S(singleton(obj, runParent(allocateInstance(obj)), runFields))
-      case _ =>
-        val (body, frame) = compile:
-          val thisVar = funcCtx.lookupLocal_!(sym, N)
-          parent ++ fields :+ `return`(S(ref.cast(local.get(thisVar, RefType.anyref), instanceTy)))
-        definePredeclaredFunction(init, body, frame)
-        sym match
-          case obj: ModuleOrObjectSymbol =>
-            S(singleton(obj, allocateInstance(obj), instance =>
-              call(ctx.getFunc_!(init), Vector(instance), Vector(Result(instanceTy)))))
-          case _: ClassSymbol => N
-
-  /** Lowers an inherited pre-constructor by preserving its setup code and rewriting the final `super(...)` into
-    * `Parent_init(this, ...)`.
-    */
-  private def compilePreCtor(
-      clsLikeDefn: ClsLikeDefn,
-      thisVar: LocalIdx,
-  )(using FunctionCtx, Raise): Vector[Expr] =
-    def withRest(block: NonBlockTail, rest: Block): Block = block match
-      case Scoped(syms, _) => Scoped(syms, rest)
-      case Begin(sub, _) => Begin(sub, rest)
-      case TryBlock(sub, finallyDo, _) => TryBlock(sub, finallyDo, rest)
-      case Assign(lhs, rhs, _) => Assign(lhs, rhs, rest)
-      case af @ AssignField(lhs, nme, rhs, _) => AssignField(lhs, nme, rhs, rest)(af.symbol)
-      case AssignDynField(lhs, fld, kind, rhs, _) => AssignDynField(lhs, fld, kind, rhs, rest)
-      case Define(defn, _) => Define(defn, rest)
-      case Match(scrut, arms, dflt, _) => Match(scrut, arms, dflt, rest)
-      case Label(label, loop, body, _) => Label(label, loop, body, rest)
-
-    def splitSuperTail(block: Block): Opt[Block -> Ls[Arg]] = block match
-      case End(_) => N
-      case Assign(NoSymbol, Call(Value.SimpleRef(State.superSymbol), argss), _: End) =>
-        S(End("") -> argss.flatten)
-      case b: NonBlockTail =>
-        splitSuperTail(b.rest).map: (prefix, args) =>
-          withRest(b, prefix) -> args
-      case _ => N
-
-    clsLikeDefn.preCtor match
-      case End(_) => Vector.empty
-      case _ =>
-        splitSuperTail(clsLikeDefn.preCtor) match
-          case S((prefixBlock, args)) =>
-            val prefixWat = block(prefixBlock)
-            resolveParentSym(clsLikeDefn) match
-              case S(parentSym) =>
-                val parentTypeRef = ctx.getType_!(parentSym)
-                val receiver = local.get(thisVar, RefType(parentTypeRef, nullable = false))
-                // Adapt the source arguments before prepending the receiver expected by the initializer.
-                val ctorType = ctx.getTypeInfo_!(ctx.getFuncTypeUse_!(parentSym).typeIdx)
-                val operands = receiver +: adaptCallArgs(args, ctorType, N, clsLikeDefn.sym.toLoc)
-                prefixWat :+ initializeInstance(parentSym, operands)
-              case N => Vector.empty
-          case N =>
-            raise(ErrorReport(
-              msg"Wasm preCtor lowering only supports lowered super(...) shapes." ->
-                clsLikeDefn.sym.toLoc :: Nil,
-              extraInfo = S(clsLikeDefn.preCtor.showAsTree),
-              source = Diagnostic.Source.Compilation,
-            ))
-            Vector.empty
-    end match
-  end compilePreCtor
+    val (body, frame) = genFuncBody(params :: Nil, thisSym = S(sym), resultType = S(instanceTy), loc = sym.toLoc,
+        paramTypes = S(Vector(instanceTy))):
+      val receiver = local.get(funcCtx.lookupLocal_!(sym, N), instanceTy)
+      defn.fold(Vector.empty[Expr])(d => block(d.preCtor) ++ block(d.ctor)) :+ `return`(S(receiver))
+    definePredeclaredFunction(initFuncSym(sym), body, frame)
 
   /** MIR function bodies return explicitly, as specified in Block.scala's design notes. This helper also emits
     * `Program.main`, whose fallthrough supplies an unspecified value in the entry function's result representation.
@@ -1926,11 +1835,11 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     case r: Path if namespace(r).nonEmpty =>
       errExpr(Ls(msg"First-class module values are not supported by the WASM backend" -> r.toLoc))
     // A parameterized class has a separate constructor function, which uses its own function reference.
-    case p: Path if p.targetSymbol.exists(_.isInstanceOf[ClassSymbol]) || ObjectClass.unapply(p).isDefined =>
+    case p: Path if p.targetSymbol.exists(_.isInstanceOf[ClassSymbol]) =>
       errExpr(Ls(msg"The WebAssembly backend does not support using a class as a value" -> p.toLoc))
     case Value.MemberRef(bms, disamb) =>
       val singleton = disamb match
-        case obj: ModuleOrObjectSymbol => singletonInfoFor(obj)
+        case obj: ObjectSymbol => singletonInfoFor(obj.associatedCls)
         case _ => N
       singleton match
         case S(info) => singletonGlobalGet(info)
@@ -2080,8 +1989,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
     case sel @ Select(qual, id) =>
       sel.symbol match
-        case S(selObj: ModuleOrObjectSymbol) =>
-          singletonInfoFor(selObj) match
+        case S(selObj: ObjectSymbol) =>
+          singletonInfoFor(selObj.associatedCls) match
             case S(info) => singletonGlobalGet(info)
             case N =>
               errExpr(
@@ -2323,6 +2232,14 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
   def returningTerm(t: Block)(using FunctionCtx, Raise): Vector[Expr] =
     t match
+      case Assign(NoSymbol, Call(Value.SimpleRef(State.superSymbol), argss), rst) =>
+        val sym = funcCtx.thisSym.getOrElse(lastWords("Missing receiver of super call"))
+        val cls = sym.asDefnSym.irClsLikeDefn.getOrElse(lastWords("Missing subclass definition"))
+        val parent = resolveParentSym(cls).toVector.map: base =>
+          val receiver = local.get(funcCtx.lookupLocal_!(sym, N), RefType(ctx.getType_!(base), nullable = false))
+          val ctor = ctx.getTypeInfo_!(ctx.getFuncTypeUse_!(base).typeIdx)
+          initializeInstance(base, receiver +: adaptCallArgs(argss.flatten, ctor, N, cls.sym.toLoc))
+        parent ++ returningTerm(rst)
       case Assign(NoSymbol, r, rst) =>
         val rExpr = result(r)
         val evalExpr = rExpr.resultType match
@@ -2337,10 +2254,11 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         assignExpr +: rstBlk
 
       case assign @ AssignField(lhs, nme, rhs, rst) if namespace(lhs).nonEmpty =>
-        val storage = namespace(lhs).flatMap(ns => assign.symbol.flatMap(staticMember(ns, _)))
-        val expr = storage match
-          case S(sym) => setVar(sym, rhs, rhs.toLoc)
-          case N => errExpr(Ls(msg"Unknown WASM module field '${nme.name}'" -> nme.toLoc))
+        val expr = assign.symbol.flatMap(_.asObject) match
+          case S(obj) => initializeSingleton(obj, rhs)
+          case N => namespace(lhs).flatMap(ns => assign.symbol.flatMap(staticMember(ns, _))) match
+            case S(sym) => setVar(sym, rhs, rhs.toLoc)
+            case N => errExpr(Ls(msg"Unknown WASM module field '${nme.name}'" -> nme.toLoc))
         expr +: returningTerm(rst)
 
       case assign @ AssignField(lhs, nme, rhs, rst) =>
@@ -2404,6 +2322,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
       case Define(defn, rst) =>
         def mkThis(sym: InnerSymbol): Expr = result(sym.asThis)
         defn match
+          case ValDefn(obj: ObjectSymbol, _, p) =>
+            initializeSingleton(obj, p) +: returningTerm(rst)
           case ValDefn(tsym, sym, p) if staticBindings.contains(tsym) =>
             setVar(staticBindings(tsym), p, p.toLoc) +: returningTerm(rst)
           case ValDefn(tsym, sym, p) =>
@@ -2508,18 +2428,16 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                     ),
                     extraInfo = S(defn.showAsTree),
                   )))
-                  val isSingletonObj = clsLikeDefn.k is syntax.Obj
+                  assert(clsLikeDefn.k isnt syntax.Obj, "Unlowered object in WatBuilder")
                   if !hasStaticOwner(clsLikeDefn) then
                     break(errUnimplExpr("owner.nonEmpty"))
-                  if !(clsLikeDefn.k is syntax.Cls) && !isSingletonObj then
+                  if !(clsLikeDefn.k is syntax.Cls) then
                     break(errUnimplExpr("unsupported ClsLikeDefn kind"))
                   val ctorParamList = classCtorParamList(clsLikeDefn)
-                  if isSingletonObj && ctorParamList.params.nonEmpty then
-                    break(errUnimplExpr("constructor parameters for object"))
                   if clsLikeDefn.companion.isDefined then
                     break(errUnimplExpr("companion.isDefined"))
 
-                  val singletonInit = defineClassInit(classSym(clsLikeDefn), ctorParamList, S(clsLikeDefn))
+                  defineClassInit(classSym(clsLikeDefn), ctorParamList, S(clsLikeDefn))
                   defineClassConstructor(classSym(clsLikeDefn), ctorParamList, clsLikeDefn.sym.toLoc)
 
                   def overwriteMethod(
@@ -2550,7 +2468,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
                       lastWords(
                         s"Class method `$methodDefn` with multiple parameter lists should be rejected in predeclaration pass",
                       )
-                  singletonInit
+                  N
 
                 case defn =>
                   S(errExpr(
@@ -2888,7 +2806,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
         ctx.registerVirtualTable(cls.sym, cls.virtualTable.copy(slots = cls.virtualTable.slots.map(slot =>
           slot.copy(paramTypes = slot.paramTypes.map(relocate.value), resultType = relocate.value(slot.resultType)))))
         (cls.sym, cls.singleton) match
-          case (obj: ModuleOrObjectSymbol, S((index, ty))) =>
+          case (obj: ClassSymbol, S((index, ty))) =>
             lazy val info =
               val GlobalIdx(SymIdx(name)) = globals(index).runtimeChecked
               SingletonInfo(name, relocate.reference(ty))
@@ -2926,7 +2844,8 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
           predeclareTopLevelFun(fd.sym, fd.dSym, fd.params.head)
         // Slot types may mention classes from this module. Resolve them only after all
         // class identities and layouts are available, just like function signatures.
-        collectPreservedBindings(p.main, preserved).toVector.sortBy(_.uid).foreach(registerGlobal)
+        val shared = sortedClasses.iterator.flatMap(_.freeVars).collect { case l: LocalVarSymbol => l }.toSet
+        collectPreservedBindings(p.main, preserved ++ shared).toVector.sortBy(_.uid).foreach(registerGlobal)
         namespaces.valuesIterator.filter(ns => localNamespaces(ns.module)).foreach: ns =>
           ns.storage.values.foreach(registerGlobal)
 

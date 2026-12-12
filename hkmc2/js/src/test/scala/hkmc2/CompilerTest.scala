@@ -357,7 +357,7 @@ class CompilerTest extends AnyFunSuite:
     compiler.compileModule(Path("/Generic.mls"))
     val prelude = cctx.getPrelude(paths.preludeFile).ctx
     val library = cctx.getElaboratedBlock(io.Path("/Generic.mls"), prelude)
-    val module = library.compilationUnit.defaultExport.get.asModOrObj.get.defn.get
+    val module = library.compilationUnit.defaultExport.get.asMod.get.defn.get
     val identity = module.body.members("identity").asTrm.get.defn.get
     val parameters = identity.params.flatMap(_.params.map(_.sym)) ::: identity.tparams.get.map(_.sym)
     val before = parameters.map(p => (p.shapes.toVector, p.shapeListeners.toVector))
@@ -392,7 +392,7 @@ class CompilerTest extends AnyFunSuite:
     compiler.compileModule(Path("/Types.mls"))
     val prelude = cctx.getPrelude(paths.preludeFile).ctx
     val unit = cctx.getElaboratedBlock(io.Path("/Types.mls"), prelude)
-    val module = unit.compilationUnit.defaultExport.get.asModOrObj.get.defn.get
+    val module = unit.compilationUnit.defaultExport.get.asMod.get.defn.get
     val definition = module.body.members("identity").asTrm.get.defn.get
     val parameter = definition.tparams.get.head.sym
     val sourceShapes = parameter.shapes.toVector

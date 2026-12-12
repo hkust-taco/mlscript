@@ -1,41 +1,21 @@
+:.
 :js
 :lift
-:ignore
 
-// The following are problems with lifting classes inside other definitions.
-
-// We use the optional `symbol` parameter of `Select` to detect references to the
-// BlockMemberSymbol. But when this symbol is not present, there is no way to properly
-// detect it.
-// 
-// The following could instead be lifted as:
-//
-// class B$(y)(a) with
-//   fun getB() = a.x + y
-// class A(x) with
-//   fun B(y) = B$(y)(this)
-//   set B.class = B // so that `new a.B(n)` still works
-//   fun getA() = this.B(2).getB()
-// A(1).getA()
-//
-// where B must be marked as final.
+// The inner class constructor selected through an alias of this captures the outer x.
 :expect 3
 data class A(x) with
   data class B(y) with
     fun getB() = x + y
   fun getA() = 
-    // NOTE: The Term.Resolved PR made it so `this.B` gets resolved correctly.
-    // Explicitly binding `t = this` reproduces the previous error
     let t = this
     t.B(2).getB()
 A(1).getA()
-//│ ═══[RUNTIME ERROR] TypeError: this.B is not a function
-//│ ═══[RUNTIME ERROR] Expected: '3', got: 'undefined'
+//│ = 3
 
 /// The following are related to first-class classes, instance checks, and private fields. ///
 
 
-:todo
 :w
 fun foo1(x, n) =
   class C()
@@ -59,7 +39,8 @@ foo1(0, 2)
 //│ = "NN"
 
 // Since B extends A and A is not lifted, B cannot access A's BlockMemberSymbol. We can't lift B.
-:todo
+:w
+:expect 2
 fun test(x) =
   class A with
     fun get = x
@@ -73,7 +54,7 @@ test(2)
 
 /// The following are related to modules and objects. ///
 
-:todo
+:w
 fun foo(x, y) =
   let =y
   module M with
@@ -90,6 +71,7 @@ fun foo(x, y) =
 foo(10, 0)
 //│ = 14
 
+:w
 fun foo(x, y) =
   let =y
   module M with
@@ -107,6 +89,7 @@ foo(10, 0)
 //│ = 12
 
 
+:w
 data class A(x) with
   module M with
     fun getB() = x
@@ -119,23 +102,147 @@ data class A(x) with
 A(2).getA()
 //│ = 2
 
-// TODO: Foo needs to be put in a mutable capture. Also, we need to pass the Foo instance itself into Foo
-fun foo(x) =
-  object Foo with
+// Calling the getters on Foo itself makes both this and the name Foo refer to the singleton.
+:expect [true, true, 2]
+fun foo(x) = {
+  object Foo {
     fun self1 = this
     fun self2 = Foo
-  class Bar extends Foo
-  new Bar().self2
+    fun captured = x
+  }
+  [Foo.self1 === Foo, Foo.self2 === Foo, Foo.self2.captured]
+}
 foo(2)
-//│ ╔══[COMPILATION ERROR] Expected a statically known class; found reference of type Foo.
-//│ ║  l.+5: 	  class Bar extends Foo
-//│ ║        	                    ^^^
-//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object Foo with
-//│ ╙──      	         ^^^
-//│ ═══[WARNING] Cannot yet lift definition `Bar` as it extends an unliftable class.
-//│ ═══[RUNTIME ERROR] TypeError: Class extends value [object Object] is not a constructor or null
+//│ = [true, true, 2]
+
+// On a Bar instance, self1 should return that instance (this) and self2 should return the singleton (Foo).
+:sir
+fun localInstances() = {
+  object Foo {
+    fun self1 = this
+    fun self2 = Foo
+    fun later() = {
+      fun read() = { receiver: this, singleton: Foo }
+      read
+    }
+  }
+  class Bar extends Foo
+  { child: new Bar, singleton: Foo }
+}
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let read, Bar, Foo, Capture$scope0, read$;
+//│ define Capture$scope0 as class Capture$scope0¹ {
+//│   constructor Capture$scope0⁰(Foo$0, pending$1) {
+//│     @js.plainField
+//│     define pending$1⁰ as val pending$1¹ = pending$1;
+//│     @js.plainField
+//│     define Foo$0⁰ as val Foo$0¹ = Foo$0;
+//│     end
+//│   }
+//│ };
+//│ @inline
+//│ define read$ as fun read$⁰(scope0$cap, Foo1)() {
+//│   return read⁰(scope0$cap, Foo1)
+//│ };
+//│ define read as fun read⁰(scope0$cap, Foo1) {
+//│   let receiver, singleton;
+//│   set receiver = Foo1;
+//│   set singleton = scope0$cap.Foo$0¹;
+//│   return { "receiver": receiver, "singleton": singleton }
+//│ };
+//│ define Foo as class Foo⁰ {
+//│   private val scope0$cap⁰;
+//│   constructor(scope0$cap) {
+//│     let singleton;
+//│     set Foo⁰.this.scope0$cap⁰ = scope0$cap;
+//│     set singleton = Foo⁰.this.scope0$cap⁰.pending$1¹;
+//│     match singleton
+//│       true =>
+//│         set Foo⁰.this.scope0$cap⁰.pending$1¹ = false;
+//│         end
+//│     match singleton
+//│       true =>
+//│         set Foo⁰.this.scope0$cap⁰.Foo$0¹ = Foo⁰.this;
+//│         end
+//│       else
+//│         end
+//│     end
+//│   }
+//│   method self1⁰ = fun self1¹ {
+//│     return Foo⁰.this
+//│   }
+//│   method self2⁰ = fun self2¹ {
+//│     return Foo⁰.this.scope0$cap⁰.Foo$0¹
+//│   }
+//│   method later⁰ = fun later¹() {
+//│     let read$here;
+//│     set read$here = read$⁰(Foo⁰.this.scope0$cap⁰, Foo⁰.this);
+//│     return read$here
+//│   }
+//│ };
+//│ define Bar as class Bar⁰ extends Foo⁰ {
+//│   private val scope0$cap¹;
+//│   constructor(scope0$cap) {
+//│     do super⁰(scope0$cap);
+//│     end;
+//│     set Bar⁰.this.scope0$cap¹ = scope0$cap;
+//│     end
+//│   }
+//│ };
+//│ define localInstances⁰ as fun localInstances¹() {
+//│   let child, singleton, Foo1, pending, scope0$cap;
+//│   set scope0$cap = new mut Capture$scope0¹(Foo1, pending);
+//│   set scope0$cap.pending$1¹ = true;
+//│   do new Foo⁰(scope0$cap);
+//│   set child = new Bar⁰(scope0$cap);
+//│   set singleton = scope0$cap.Foo$0¹;
+//│   return { "child": child, "singleton": singleton }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [true, true]
+let instances = localInstances()
+[instances.child.self1 === instances.child, instances.child !== instances.singleton]
+//│ = [true, true]
+//│ instances = {child: Bar, singleton: Foo}
+
+:expect true
+instances.child.self2 === instances.singleton
+//│ = true
+
+// The lifted function escapes its inherited method and needs both bindings.
+:expect [true, true, true, true]
+let other = localInstances()
+let read = instances.child.later()
+let readOther = other.child.later()
+[read().receiver === instances.child, read().singleton === instances.singleton,
+ readOther().singleton === other.singleton, other.singleton !== instances.singleton]
+//│ = [true, true, true, true]
+//│ other = {child: Bar, singleton: Foo}
+//│ read = fun
+//│ readOther = fun
+
+// Both readers escape through Early before Late exists. Late calls the saved function from its first field.
+fun forwardSingleton() = {
+  fun read() = Late
+  class Reader { fun get() = Late }
+  object Early {
+    val saved = read
+    val reader = new Reader
+  }
+  object Late { val published = Early.saved() === this }
+  { saved: Early.saved, reader: Early.reader, late: Late }
+}
+
+:expect [true, true, true, true, true]
+let first = forwardSingleton()
+let second = forwardSingleton()
+[first.late.published, first.saved() === first.late, first.reader.get() === first.late,
+ second.saved() === second.late, first.late !== second.late]
+//│ = [true, true, true, true, true]
+//│ first = {saved: fun, reader: Reader, late: Late { published: true }}
+//│ second = {saved: fun, reader: Reader, late: Late { published: true }}
 
 // `h` is lifted out, but then cannot access the BlockMemberSymbol M.
 :fixme

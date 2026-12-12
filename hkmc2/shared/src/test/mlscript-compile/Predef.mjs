@@ -55,21 +55,23 @@ lambda = (undefined, function (Predef2, a, b, field) {
     Predef1 = this
   }
   static {
+    let Symbols1, Refl1;
     (class Symbols {
       static {
-        globalThis.Object.freeze(new this)
+        Symbols1 = this
       }
       constructor() {
-        Predef.Symbols = this;
         Object.defineProperty(this, "class", {
           value: Symbols
         });
+        Predef.Symbols = this;
         this.prettyPrint = RuntimeJS.symbols.prettyPrint;
         this.definitionMetadata = RuntimeJS.symbols.definitionMetadata;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "Symbols"];
     });
+    globalThis.Object.freeze(new Symbols1());
     (class Sub {
       static {
         Predef.Sub = this
@@ -89,14 +91,14 @@ lambda = (undefined, function (Predef2, a, b, field) {
     });
     (class Refl extends Predef.Eq {
       static {
-        globalThis.Object.freeze(new this)
+        Refl1 = this
       }
       constructor() {
         super();
-        Predef.Refl = this;
         Object.defineProperty(this, "class", {
           value: Refl
         });
+        Predef.Refl = this;
       }
       apply(x) {
         return x
@@ -104,6 +106,7 @@ lambda = (undefined, function (Predef2, a, b, field) {
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "Refl"];
     });
+    globalThis.Object.freeze(new Refl1());
     Predef.js_assert = globalThis.console["assert"];
     Predef.foldl = Predef.fold;
     (class meta {

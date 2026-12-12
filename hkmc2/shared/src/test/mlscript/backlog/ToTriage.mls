@@ -86,25 +86,29 @@ object Cls(val x) with
 //│ ╟── The compilation result may be incorrect.
 //│ ╙── This is a known compiler limitation; if it is a blocker for you, please report it to the maintainers.
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
-//│ let Cls1;
+//│ let Cls1, Cls2;
+//│ Cls2 = function Cls(x1) {
+//│   return globalThis.Object.freeze(new Cls.class(x1));
+//│ };
 //│ globalThis.Object.freeze(class Cls {
 //│   static {
-//│     globalThis.Object.freeze(new this)
+//│     Cls2 = this
 //│   }
 //│   constructor(x1) {
 //│     if (Cls1 !== void 0) throw globalThis.Error("Object 'Cls' has already been initialized.");
-//│     Cls1 = this;
 //│     Object.defineProperty(this, "class", {
 //│       value: Cls
 //│     });
+//│     Cls1 = this;
 //│     this.x = x1;
 //│   }
 //│   get huh() {
 //│     return this.x;
 //│   }
 //│   toString() { return runtime.render(this); }
-//│   static [definitionMetadata] = ["object", "Cls"];
+//│   static [definitionMetadata] = ["object", "Cls", ["x"]];
 //│ });
+//│ globalThis.Object.freeze(new Cls2());
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :e
@@ -120,11 +124,7 @@ print(Cls.huh)
 //│ > undefined
 
 let c = new Cls(123)
-//│ ╔══[COMPILATION ERROR] Expected a statically known class; found reference of type Cls.
-//│ ║  l.+1: 	let c = new Cls(123)
-//│ ║        	            ^^^
-//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
-//│ ═══[RUNTIME ERROR] TypeError: Cls1 is not a constructor
+//│ ═══[RUNTIME ERROR] Error: Object 'Cls' has already been initialized.
 //│ c = undefined
 
 c.x

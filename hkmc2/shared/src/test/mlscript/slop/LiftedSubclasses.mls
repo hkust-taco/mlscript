@@ -67,8 +67,7 @@ earlyObjectChild(2)
 //│ = [3, 103, 1]
 
 // [test:lifted-subclass-in-parent-initializer]
-// FIXME: The body of the object uses the lifted class, which the lifter defines after the object.
-:fixme
+// Only the singleton calls make. Initializing its subclass also runs the parent initializer.
 :expect 2
 open object UsedInBody with
   open fun rank: Int = 1
@@ -76,27 +75,23 @@ open object UsedInBody with
     class C extends UsedInBody with
       override fun rank = super.rank + x
     new C
-  val first = make(1).rank
+  val first = if this === UsedInBody then make(1).rank else 0
 UsedInBody.first
-//│ ═══[RUNTIME ERROR] TypeError: C11 is not a constructor
-//│ ═══[RUNTIME ERROR] Expected: '2', got: 'undefined'
+//│ = 2
 
 
-// The lifter leaves in place a class whose parent is the class of an object that a selection reaches,
-// or of an object that the lifter leaves in a function.
+// A selected parent may depend on the enclosing instance.
 
 module Space with
   open object Member with
     open fun rank: Int = 1
 
-:w
 :expect 3
 fun memberChild(x) =
   class C extends Space.Member with
     override fun rank = super.rank + x
   new C().rank
 memberChild(2)
-//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an expression.
 //│ = 3
 
 :w
@@ -108,16 +103,12 @@ class Owner(val n: Int) {
       override fun size = super.size + x
     new C().size
 }
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  open object Unit with
-//│ ╙──      	              ^^^^
-//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an expression.
+//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an unliftable class.
 
 :expect 3
 Owner(1).child(2)
 //│ = 3
 
-:w
 :expect [[1, 1, 2], [10, 10, 11]]
 fun localParent(x) =
   open object L with
@@ -126,10 +117,6 @@ fun localParent(x) =
     override fun get = super.get + 1
   [L.get, new L().get, new C().get]
 [localParent(1), localParent(10)]
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  open object L with
-//│ ╙──      	              ^
-//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an unliftable class.
 //│ = [[1, 1, 2], [10, 10, 11]]
 
 
@@ -163,7 +150,7 @@ ClassOwner(1).child(2)
 //│ ╔══[INTERNAL ERROR] Receiver for 'ClassOwner' is not in scope
 //│ ║  l.+1: 	class ClassOwner(val n: Int) {
 //│ ╙──      	      ^^^^^^^^^^
-//│ > let C20, ClassOwner1, tmp12;try { globalThis.Object.freeze(class C19 extends ‹MISSING_THIS›.Member {   static {     C20 = this   }   constructor(ClassOwner2, x1) {     super(ClassOwner2);     this.#ClassOwner = ClassOwner2;     this.#x = x1;   }   #ClassOwner;   #x;   get size() {     return Reflect.get(this.#ClassOwner.Member.prototype, "size", this) + this.#x /* as! Int */;   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["class", "C"]; }); ClassOwner1 = function ClassOwner(n) {   return globalThis.Object.freeze(new ClassOwner.class(n)); }; globalThis.Object.freeze(class ClassOwner {   static {     ClassOwner1.class = this   }   constructor(n) {     this.n = n;   }   get child$__checkNotMethod() { runtime.deboundMethod("child", "ClassOwner"); }   child(x1) {     runtime.checkArgs("child", 1, arguments.length);     let tmp13;     tmp13 = globalThis.Object.freeze(new C20(this, x1));     return tmp13.size   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["class", "ClassOwner", ["n"]]; }); tmp12 = runtime.checkCall(ClassOwner1(1)); block$res15 = runtime.checkCall(tmp12.child(2));; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
+//│ > let C20, ClassOwner1, tmp14;try { globalThis.Object.freeze(class C19 extends ‹MISSING_THIS›.Member {   static {     C20 = this   }   constructor(ClassOwner2, x) {     super(ClassOwner2);     this.#ClassOwner = ClassOwner2;     this.#x = x;   }   #ClassOwner;   #x;   get size() {     return Reflect.get(this.#ClassOwner.Member.prototype, "size", this) + this.#x /* as! Int */;   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["class", "C"]; }); ClassOwner1 = function ClassOwner(n) {   return globalThis.Object.freeze(new ClassOwner.class(n)); }; globalThis.Object.freeze(class ClassOwner {   static {     ClassOwner1.class = this   }   constructor(n) {     this.n = n;   }   get child$__checkNotMethod() { runtime.deboundMethod("child", "ClassOwner"); }   child(x) {     runtime.checkArgs("child", 1, arguments.length);     let tmp15;     tmp15 = globalThis.Object.freeze(new C20(this, x));     return tmp15.size   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["class", "ClassOwner", ["n"]]; }); tmp14 = runtime.checkCall(ClassOwner1(1)); block$res15 = runtime.checkCall(tmp14.child(2));; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
 //│ ═══[COMPILATION ERROR] [Uncaught SyntaxError] Invalid or unexpected token
 //│ ═══[RUNTIME ERROR] Expected: '3', got: 'undefined'
 

@@ -76,7 +76,7 @@ object AccessPath:
       loop(src)
     val scope = target.defn.flatMap:
       case td: TermDefinition => td.scope
-      case md: ModuleOrObjectDef => S(md.path)
+      case md: ModuleDef => S(md.path)
       case _ => N
     val imported = target.bms.exists: sym =>
       sym.getState.externalModuleImport(sym, state) match
@@ -92,7 +92,9 @@ object AccessPath:
         case S(owner) => accessFailure(target).toLeft(Plan(Base.Receiver(owner, dst), target :: Nil))
         case N => accessFailure(target).toLeft(Plan(Base.Reference(target, S(dst)), Nil))
       else dst.outer.inner match
-        case S(owner: ModuleOrObjectSymbol) => plan(src, owner).flatMap(select(_, target))
+        case S(owner: ModuleSymbol) => plan(src, owner).flatMap(select(_, target))
+        case S(owner: ClassSymbol) => owner.defn.flatMap(_.bsym.asObject).toRight(Failure.OutOfScope)
+          .flatMap(plan(src, _)).flatMap(select(_, target))
         case _ => L(Failure.OutOfScope)
 
   /** A path whose targets are already known, for operands recovered after member
@@ -161,7 +163,7 @@ object AccessPath:
         (if receiver then bms.asMod.orElse(bms.asTrm) else bms.asTrm).getOrElse(
           lastWords("A validated symbol path must denote a module or immutable val"))
       case sym: TermSymbol => sym
-      case sym: ModuleOrObjectSymbol => sym
+      case sym: ModuleSymbol => sym
       case _ => lastWords("Invalid symbol path root")
     key.path.tail.iterator.zipWithIndex
       .foldLeft(plan(src, target(key.path.head, key.path.tail.nonEmpty))): (prefix, entry) =>

@@ -166,16 +166,16 @@ object Example {
   fun test = {set Example.x += 1, Example.x}
 }
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let Example1;
+//│ let Example1, Example2;
 //│ (class Example {
 //│   static {
-//│     globalThis.Object.freeze(new this)
+//│     Example2 = this
 //│   }
 //│   constructor() {
-//│     Example1 = this;
 //│     Object.defineProperty(this, "class", {
 //│       value: Example
 //│     });
+//│     Example1 = this;
 //│     this.#x = 1;
 //│   }
 //│   #x;
@@ -188,6 +188,7 @@ object Example {
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "Example"];
 //│ });
+//│ globalThis.Object.freeze(new Example2());
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 

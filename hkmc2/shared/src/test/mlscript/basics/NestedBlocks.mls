@@ -36,7 +36,7 @@ object Oops with
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+5: 	  print(this.fakeField) // shouldn't work!
 //│ ║        	        ^^^^^^^^^^^^^^
-//│ ╟── Module/object definition 'Oops' does not contain member 'fakeField'
+//│ ╟── Object definition 'Oops' does not contain member 'fakeField'
 //│ ║  l.+1: 	object Oops with
 //│ ╙──      	^^^^^^^^^^^
 //│ > 1

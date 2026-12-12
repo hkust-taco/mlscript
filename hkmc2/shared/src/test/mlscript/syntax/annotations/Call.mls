@@ -6,7 +6,19 @@
 object special
 object static
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define special⁰ as object special¹; define static⁰ as object static¹; end
+//│ let special, static1;
+//│ define special as class special² {
+//│   constructor() {
+//│     define special⁰ as val special¹ = special².this;
+//│     end
+//│   }
+//│ };
+//│ do new special²();
+//│ define static1 as class static² {
+//│   constructor() { define static⁰ as val static¹ = static².this; end }
+//│ };
+//│ do new static²();
+//│ end
 
 
 fun identity(x) = x
