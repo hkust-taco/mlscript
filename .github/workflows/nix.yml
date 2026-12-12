@@ -45,9 +45,21 @@ jobs:
         run: |
           before="${{ github.event.before }}"
           after="${{ github.sha }}"
+          # Keep these inputs in sync with web-ide-preview.yml. Git's default
+          # wildcard would also match unrelated fixtures in subdirectories.
           if [ "$before" = "0000000000000000000000000000000000000000" ]; then
             changed=true
-          elif git diff --quiet "$before" "$after" -- wrangler.toml hkmc2/shared/src/test/mlscript-packages/web-ide/; then
+          elif git diff --quiet "$before" "$after" -- \
+            wrangler.toml build.sbt project/ \
+            hkmc2/shared/src/main/ hkmc2/js/src/main/ hkmc2/jvm/src/main/ \
+            hkmc2PackagesTest/src/test/scala/ \
+            hkmc2/shared/src/test/mlscript-packages/web-ide/ \
+            hkmc2/shared/src/test/mlscript/decls/Prelude.mls \
+            hkmc2/shared/src/test/mlscript/decls/WebPrelude.mls \
+            ':(glob)hkmc2/shared/src/test/mlscript-compile/*.mls' \
+            ':(glob)hkmc2/shared/src/test/mlscript-compile/*.mjs' \
+            ':(glob)hkmc2/shared/src/test/mlscript-compile/quotes/*.mls' \
+            ':(glob)hkmc2/shared/src/test/mlscript-compile/quotes/*.mjs'; then
             changed=false
           else
             diff_status=$?
@@ -65,6 +77,7 @@ jobs:
           rm -rf hkmc2/shared/src/test/mlscript-packages/web-ide/build
           mkdir -p hkmc2/shared/src/test/mlscript-packages/web-ide/build
           cp -R hkmc2/js/target/scala-*/hkmc2-opt/. hkmc2/shared/src/test/mlscript-packages/web-ide/build/
+          node hkmc2/js/src/test/support/web-ide-compile-smoke.mjs
       - name: Deploy Web IDE to Cloudflare Workers
         if: github.event_name == 'push' && github.ref == 'refs/heads/hkmc2' && steps.web_ide_changes.outputs.changed == 'true'
         uses: cloudflare/wrangler-action@v3

@@ -6,8 +6,22 @@ on:
       - hkmc2
     paths:
       - .github/workflows/web-ide-preview.yml
+      # Keep these inputs in sync with the production check in nix.yml.
       - wrangler.toml
+      - build.sbt
+      - project/**
+      - hkmc2/shared/src/main/**
+      - hkmc2/js/src/main/**
+      - hkmc2/jvm/src/main/**
+      - hkmc2PackagesTest/src/test/scala/**
       - hkmc2/shared/src/test/mlscript-packages/web-ide/**
+      - hkmc2/shared/src/test/mlscript/decls/Prelude.mls
+      - hkmc2/shared/src/test/mlscript/decls/WebPrelude.mls
+      # WebIDEStd embeds these sources and their generated JavaScript.
+      - hkmc2/shared/src/test/mlscript-compile/*.mls
+      - hkmc2/shared/src/test/mlscript-compile/*.mjs
+      - hkmc2/shared/src/test/mlscript-compile/quotes/*.mls
+      - hkmc2/shared/src/test/mlscript-compile/quotes/*.mjs
 
 jobs:
   preview:
@@ -36,6 +50,7 @@ jobs:
           rm -rf hkmc2/shared/src/test/mlscript-packages/web-ide/build
           mkdir -p hkmc2/shared/src/test/mlscript-packages/web-ide/build
           cp -R hkmc2/js/target/scala-*/hkmc2-opt/. hkmc2/shared/src/test/mlscript-packages/web-ide/build/
+          node hkmc2/js/src/test/support/web-ide-compile-smoke.mjs
       - name: Compute preview alias
         id: preview_alias
         run: |
