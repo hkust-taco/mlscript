@@ -182,19 +182,19 @@ object A
 
 :e
 fun foo(x) = if x is A() then 0
-//│ ╔══[COMPILATION ERROR] `A` is an object.
-//│ ║  l.XX: 	object A
-//│ ║        	       ^
-//│ ╟── Its pattern cannot have an argument list.
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
 //│ ║  l.+1: 	fun foo(x) = if x is A() then 0
-//│ ╙──      	                     ^^^
+//│ ║        	                     ^^^
+//│ ╟── Object definition 'A' does not take pattern arguments.
+//│ ║  l.XX: 	object A
+//│ ╙──      	^^^^^^^^
 
 :e
 fun foo(x) = if x is A(y) then y
 //│ ╔══[COMPILATION ERROR] Resolution error in constructor
 //│ ║  l.+1: 	fun foo(x) = if x is A(y) then y
 //│ ║        	                     ^^^^
-//│ ╟── Module/object definition 'A' does not take pattern arguments.
+//│ ╟── Object definition 'A' does not take pattern arguments.
 //│ ║  l.XX: 	object A
 //│ ╙──      	^^^^^^^^
 

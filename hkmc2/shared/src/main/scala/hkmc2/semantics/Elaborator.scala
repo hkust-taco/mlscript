@@ -72,7 +72,6 @@ object Elaborator:
       case NonReturnContext(S(_: TypeAliasSymbol)) => N
       case NonReturnContext(sym) => sym
       case InnerScope(sym: ClassSymbol) => S(sym)
-      case InnerScope(sym: ModuleOrObjectSymbol) if sym.tree.k is syntax.Obj => S(sym)
       case _ => N
     
     def inner: Opt[InnerSymbol] = this match
@@ -304,10 +303,10 @@ object Elaborator:
       private def assumeBuiltinCls(nme: Str): ClassSymbol =
         assumeBuiltin(nme).asCls.getOrElse(throw new NoSuchElementException(
           s"builtin class symbol $nme"))
-      private def assumeBuiltinObj(nme: Str): ModuleOrObjectSymbol =
-        assumeBuiltin(nme).asObj.getOrElse(throw new NoSuchElementException(
+      private def assumeBuiltinObj(nme: Str): ClassSymbol =
+        assumeBuiltin(nme).asObjectClass.getOrElse(throw new NoSuchElementException(
           s"builtin object symbol $nme"))
-      private def assumeBuiltinMod(nme: Str): ModuleOrObjectSymbol =
+      private def assumeBuiltinMod(nme: Str): ModuleSymbol =
         assumeBuiltin(nme).asMod.getOrElse(throw new NoSuchElementException(
           s"builtin module symbol $nme"))
       val Anything = assumeBuiltinTpe("Anything")
@@ -356,8 +355,8 @@ object Elaborator:
       val TypedArray = assumeBuiltinCls("TypedArray")
       lazy val Symbol = assumeBuiltinCls("Symbol")
       // println(s"Builtins: $Int, $Num, $Str, $untyped")
-      class VirtualModule private(val module: ModuleOrObjectSymbol, val bms: BlockMemberSymbol):
-        def this(module: ModuleOrObjectSymbol) =
+      class VirtualModule private(val module: ModuleSymbol, val bms: BlockMemberSymbol):
+        def this(module: ModuleSymbol) =
           this(
             module,
             getBuiltin(module.nme) match
@@ -377,7 +376,7 @@ object Elaborator:
               s"builtin module symbol ${module.nme}.$nme")
 
       object VirtualModule:
-        private def findChildModule(parent: ModuleOrObjectSymbol, nme: Str): ModuleOrObjectSymbol =
+        private def findChildModule(parent: ModuleSymbol, nme: Str): ModuleSymbol =
           def underlyingTypeDef(tree: Tree): Opt[Tree.TypeDef] = tree match
             case td: Tree.TypeDef => S(td)
             case Tree.Annotated(_, body) => underlyingTypeDef(body)
@@ -390,7 +389,7 @@ object Elaborator:
           stmts.flatMap(underlyingTypeDef).collectFirst:
             case td if (td.k is syntax.Mod) && td.name.exists(_.name === nme) =>
               td.symbol match
-                case sym: ModuleOrObjectSymbol => sym
+                case sym: ModuleSymbol => sym
                 case _ => throw new NoSuchElementException(s"builtin nested module ${parent.nme}.$nme")
           .getOrElse(throw new NoSuchElementException(s"builtin nested module ${parent.nme}.$nme"))
 
@@ -656,13 +655,13 @@ object Elaborator:
   
   final case class RuntimeSymbols(
       module: BlockMemberSymbol,
-      loopEnd: ModuleOrObjectSymbol,
-      tuple: ModuleOrObjectSymbol,
-      str: ModuleOrObjectSymbol,
+      loopEnd: ObjectSymbol,
+      tuple: ModuleSymbol,
+      str: ModuleSymbol,
       unreachable: TermSymbol,
       assertFail: TermSymbol,
       checkVariadicArgs: TermSymbol,
-      continue: ModuleOrObjectSymbol,
+      continue: ObjectSymbol,
       nonLocalReturn: ClassSymbol,
       toJsAsync: TermSymbol,
       tupleGet: TermSymbol,
@@ -701,9 +700,9 @@ object Elaborator:
         member(name).asTrm.getOrElse(lastWords(s"Runtime.mls member '$name' is not a term."))
       def cls(name: Str): ClassSymbol =
         member(name).asCls.getOrElse(lastWords(s"Runtime.mls member '$name' is not a class."))
-      def modOrObj(name: Str): ModuleOrObjectSymbol =
-        member(name).asModOrObj.getOrElse(lastWords(s"Runtime.mls member '$name' is not a module or object."))
-      def moduleMember(module: ModuleOrObjectSymbol, memberName: Str): TermSymbol =
+      def runtimeModule(name: Str): ModuleSymbol =
+        member(name).asMod.getOrElse(lastWords(s"Runtime.mls member '$name' is not a module."))
+      def moduleMember(module: ModuleSymbol, memberName: Str): TermSymbol =
         module.defn
           .flatMap(_.body.members.get(memberName))
           .flatMap(_.asTrm)
@@ -715,18 +714,18 @@ object Elaborator:
           .flatMap(_.asTrm)
           .getOrElse(lastWords(s"Runtime.mls class '${cls.nme}' does not define term '$memberName'."))
 
-      val tuple = modOrObj("Tuple")
-      val str = modOrObj("StrOps")
+      val tuple = runtimeModule("Tuple")
+      val str = runtimeModule("StrOps")
       val pattern = cls("Pattern")
       RuntimeSymbols(
         module = module,
-        loopEnd = modOrObj("LoopEnd"),
+        loopEnd = member("LoopEnd").asObject.get,
         tuple = tuple,
         str = str,
         unreachable = term("unreachable"),
         assertFail = term("assertFail"),
         checkVariadicArgs = term("checkVariadicArgs"),
-        continue = modOrObj("Continue"),
+        continue = member("Continue").asObject.get,
         nonLocalReturn = cls("NonLocalReturn"),
         toJsAsync = term("toJsAsync"),
         tupleGet = moduleMember(tuple, "get"),
@@ -818,9 +817,9 @@ object Elaborator:
       cachedRuntimeSymbols.getOrElse:
         lastWords("Runtime symbols have not been initialized from Runtime.mls.")
     def runtimeModuleSymbol: BlockMemberSymbol = runtimeSymbols.module
-    def loopEndSymbol: ModuleOrObjectSymbol = runtimeSymbols.loopEnd
-    def tupleSymbol: ModuleOrObjectSymbol = runtimeSymbols.tuple
-    def strSymbol: ModuleOrObjectSymbol = runtimeSymbols.str
+    def loopEndSymbol: ObjectSymbol = runtimeSymbols.loopEnd
+    def tupleSymbol: ModuleSymbol = runtimeSymbols.tuple
+    def strSymbol: ModuleSymbol = runtimeSymbols.str
     // In JavaScript, `import` can be used for getting current file path, as `import.meta`
     val importSymbol = new VarSymbol(Ident("import"), erasedType = N, mut = false)
     @deprecated("Use the `NoSymbol` singleton instead.")
@@ -845,7 +844,7 @@ object Elaborator:
     def unreachableSymbol: TermSymbol = runtimeSymbols.unreachable
     def assertFailSymbol: TermSymbol = runtimeSymbols.assertFail
     def checkVariadicArgsSymbol: TermSymbol = runtimeSymbols.checkVariadicArgs
-    def continueSymbol: ModuleOrObjectSymbol = runtimeSymbols.continue
+    def continueSymbol: ObjectSymbol = runtimeSymbols.continue
     def nonLocalReturnSymbol: ClassSymbol = runtimeSymbols.nonLocalReturn
     def toJsAsyncSymbol: TermSymbol = runtimeSymbols.toJsAsync
     def tupleGetSymbol: TermSymbol = runtimeSymbols.tupleGet
@@ -2216,7 +2215,7 @@ extends Importer:
         elaborateSelection(sel)
     case sel @ Sel(kw @ Keywrd(Keyword.`super`), nme) =>
       (ctx.getOuter, ctx.getReceiver) match
-        case (S(owner: (ClassSymbol | ModuleOrObjectSymbol)), S(receiver)) =>
+        case (S(owner: (ClassSymbol | ModuleSymbol)), S(receiver)) =>
           // Like other written selections, a by-name member selected through
           // `super` is instantiated at this site, within its type binders.
           val res = withTypeBinders(new Term.Super(receiver.ref(S(new Ident("super").withLocOf(kw))),
@@ -2958,7 +2957,7 @@ extends Importer:
         // * as well as their modifiers, which apply to the class's whole constructor.
         // * Only the body of the class itself can declare its constructor, not a nested block.
         ctx.outer.inner match
-        case S(_: ClassSymbol) =>
+        case S(cls: ClassSymbol) if cls.tree.k is Cls =>
           reportUnused(annotations.filterNot:
             case Annot.Modifier(kw) => constructorModifiers.contains(kw)
             case _ => false)
@@ -3280,7 +3279,8 @@ extends Importer:
                   sign.isDefined && (separate.nonEmpty || signatureParams.isEmpty)), mfn, defnAnnotations, N)(
                 statementLoc, definitionHeaderLoc(td, annotations, statementLoc), S(bindingScope))
               
-              sym.tsym = S(tsym)
+              // A conflicting term declaration must not replace the singleton value.
+              if sym.objTree.isEmpty then sym.tsym = S(tsym)
               if newResolution then sign.foreach(registerSignature)
               if signatureFor.nonEmpty then
                 tsym.decl = S(tdf)
@@ -3588,10 +3588,22 @@ extends Importer:
             patSym.defn = S(pd)
             if newResolution then checkPatternDefinition(pd)
             pd
-        case k: (Mod.type | Obj.type) =>
-          val modSym = td.symbol.asInstanceOf[ModuleOrObjectSymbol] // TODO: improve `asInstanceOf`
+        case Obj =>
+          val cls = td.symbol.asCls.get
+          val value = ObjectSymbol(owner, cls)
+          sym.tsym = S(value)
+          value.defn = S(TermDefinition(ImmutVal, sym, value, Nil, Nil, N, N, N, TermDefFlags.empty,
+            Modulefulness.none, annotations, S(cls))(statementLoc, headerLoc, S(outerCtx.scope)))
           newCtx.givenIn:
-            trace(dbg"Processing module/object definition $nme"):
+            val (bod, _) = mkBody(Nil)
+            val obj = ClassDef.Singleton(owner, cls, sym, tps, pss.headOption, pss.tailOr(Nil),
+              newOf(td), ObjBody(bod), annotations)(statementLoc, headerLoc)
+            cls.defn = S(obj)
+            obj
+        case Mod =>
+          val modSym = td.symbol.asMod.get
+          newCtx.givenIn:
+            trace(dbg"Processing module definition $nme"):
               val comp = sym.asCls match
                 case comp @ S(_) =>
                   assert(sym.asAls.isEmpty)
@@ -3600,8 +3612,8 @@ extends Importer:
               log(dbg"Companion: ${comp}")
               val md =
                 val (bod, c) = mkBody(Nil)
-                ModuleOrObjectDef(owner, modSym, sym,
-                  tps, pss.headOption, pss.tailOr(Nil), newOf(td), k, ObjBody(bod), comp, annotations)(outerCtx.scope, statementLoc, headerLoc)
+                ModuleDef(owner, modSym, sym,
+                  tps, pss.headOption, pss.tailOr(Nil), newOf(td), ObjBody(bod), comp, annotations)(outerCtx.scope, statementLoc, headerLoc)
               modSym.defn = S(md)
               md
         case Cls =>
@@ -3749,7 +3761,15 @@ extends Importer:
             // A declaration supplies no fresh function object to hold a companion.
             // Generated constructor functions also have no source body, but lowering creates them.
             // Foreign class-like declarations produce no companion initialization at all.
-            bms.asTrm.filterNot(_.isInstanceOf[ClassCtorSymbol]).flatMap(_.defn).foreach: term =>
+            if d.isInstanceOf[ClassDef.Singleton] && d.hasDeclareModifier.isEmpty then
+              bms.trees.foreach:
+                case decl: Tree.TermDef if decl.rhs.isEmpty => raise:
+                  ErrorReport:
+                    msg"A term declaration cannot have an implemented object companion" -> decl.toLoc
+                      :: msg"Companion '${sym.nme}' is defined here" -> d.toLoc
+                      :: Nil
+                case _ => ()
+            bms.asTrm.filterNot(_.isInstanceOf[ClassCtorSymbol | ObjectSymbol]).flatMap(_.defn).foreach: term =>
               checkCompanion(d, term)
               if d.hasDeclareModifier.isEmpty then
                 if term.body.isEmpty || term.hasDeclareModifier.isDefined then raise:
@@ -4157,7 +4177,7 @@ extends Importer:
           case vs: VarSymbol => vs.decl match
             case S(d) if d.isPatternConstructor => S(elem.ref(S(id)))
             case S(_) | N => N
-          case sym: Symbol => sym.asCls.orElse(sym.asObj).orElse(sym.asPat) match
+          case sym: Symbol => sym.asCls.orElse(sym.asPat) match
             case S(_) => S(elem.ref(S(id)))
             case N => N
       case N =>

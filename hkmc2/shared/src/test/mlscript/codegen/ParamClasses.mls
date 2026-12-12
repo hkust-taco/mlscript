@@ -45,9 +45,9 @@ Foo.C
 //│ —————————————| Lowered IR Tree |————————————————————————————————————————————————————————————————————
 //│ Program:
 //│   main = Return of Select{sym=term:Foo⁴/C¹}:
-//│     qual = MemberRef{disamb=object:Foo⁴}:
+//│     qual = MemberRef{disamb=term:Foo⁵}:
 //│       bms = member:Foo³
-//│       disamb = object:Foo⁴
+//│       disamb = term:Foo⁵
 //│     name = Ident of "C"
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun C { class: class C }

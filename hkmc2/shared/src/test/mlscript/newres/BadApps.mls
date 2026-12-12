@@ -58,6 +58,18 @@ call(M)
 //│ ╙──      	^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+// A sealed object cannot be called or instantiated with new.
+:e
+object Closed
+Closed()
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+2: 	Closed()
+//│ ║        	^^^^^^^^
+//│ ╟── Object 'Closed' cannot be called like a function.
+//│ ║  l.+1: 	object Closed
+//│ ╙──      	^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 // Plain class values require new, including when passed through a parameter.
 :e
 class Plain
