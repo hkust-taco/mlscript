@@ -23,7 +23,7 @@ class CompilerTest extends AnyFunSuite:
     val compilePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript-compile")
     val preludePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript", "decls", "Prelude.mls")
     
-    node.fs.readdirSync(compilePath).filter(_.endsWith(".mls")).toSeq.flatMap: fileName =>
+    node.fs.readdirSync(compilePath).filter(name => name.endsWith(".mls") || name == "RuntimeJS.mjs").toSeq.flatMap: fileName =>
       val filePath = node.path.join(compilePath, fileName)
       if node.fs.existsSync(filePath) then
         Some(s"/std/$fileName" -> node.fs.readFileSync(filePath, "utf-8"))
@@ -74,8 +74,8 @@ class CompilerTest extends AnyFunSuite:
     val (fs, compiler) = createCompiler()
     
     // Write test program to the file system
-    val code = """|import "./std/Option.mls"
-                  |import "./std/Stack.mls"
+    val code = """|import "/std/Option.mls"
+                  |import "std/Stack.mls"
                   |import "./std/Predef.mls"
                   |
                   |open Stack
@@ -168,8 +168,10 @@ class CompilerTest extends AnyFunSuite:
           |""".stripMargin
 
     fs.write("/A.mls", source("", "before"))
+    // Export the value so module emission must retain the inlined suffix even
+    // when it can discard a pure final expression.
     fs.write("/B.mls", """import "./A.mls"
-                           |A.exposed()
+                           |val B = A.exposed()
                            |""".stripMargin)
     compiler.compile("/A.mls")
     compiler.compile("/B.mls")
@@ -238,6 +240,8 @@ class CompilerTest extends AnyFunSuite:
           |  fun exposed() = helper() + $importedName
           |""".stripMargin
 
+    fs.write("/Alpha.js", "export default 1;")
+    fs.write("/Zulu.js", "export default 2;")
     fs.write("/Z.mls", source("Z", "Alpha"))
     fs.write("/A.mls", source("A", "Zulu"))
     // Reverse source order makes UID-only ordering expose state-local UID ties from the two

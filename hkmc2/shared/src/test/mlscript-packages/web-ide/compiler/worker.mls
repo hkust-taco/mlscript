@@ -1,0 +1,155 @@
+#lang(0.3.x)
+
+module compilerWorker with...
+
+let compiler = null
+let filesStore = mut {}
+let modifiedFiles = new Set()
+let fileTimestamps = mut {}
+let timestamp = 0
+let MLscriptPromise = null
+
+fun dynamicImport(specifier) =
+  let importModule = Function("specifier", "return import(specifier)")
+  importModule(specifier)
+
+fun loadMLscript() = if MLscriptPromise is
+  null then
+    set MLscriptPromise = dynamicImport("../build/MLscript.mjs")
+    MLscriptPromise
+  promise then promise
+
+fun readVirtualFile(path) = if Reflect.has(filesStore, path) then filesStore.(path)
+  else throw new Error("File not found: " + path)
+
+fun writeVirtualFile(path, content) =
+  set
+    filesStore.(path) = content
+    timestamp += 1
+    fileTimestamps.(path) = timestamp
+  modifiedFiles.add(path)
+
+fun virtualFileExists(path) =
+  Reflect.has(filesStore, path)
+
+fun lastChangedTimestamp(path) = if
+  Reflect.has(fileTimestamps, path) then fileTimestamps.(path)
+  else 0
+
+fun createVirtualFileSystem() =
+  mut
+    read: readVirtualFile
+    write: writeVirtualFile
+    'exists: virtualFileExists
+    getLastChangedTimestamp: lastChangedTimestamp
+
+fun compilerPaths(MLscript: dyn) =
+  Reflect.construct of MLscript.Paths, [
+    "/std/Prelude.mls",
+    "/std/Runtime.mjs",
+    "/std/Runtime.mls",
+    "/std/Term.mjs",
+    "/std"
+  ]
+
+fun initializeCompiler(MLscript: dyn) = if compiler is null do
+  let
+    virtualFS = createVirtualFileSystem()
+    dummyFileSystem = Reflect.construct(MLscript.DummyFileSystem, [virtualFS])
+  set compiler = Reflect.construct(MLscript.BrowserCompiler, [dummyFileSystem, compilerPaths(MLscript)])
+
+fun timestampEntries(files) =
+  Object.keys(files).map(path => [path, 0])
+
+fun resetCompilerState(allFiles) =
+  set
+    filesStore = allFiles
+    fileTimestamps = Object.fromEntries(timestampEntries(filesStore))
+    compiler = null
+  modifiedFiles.clear()
+
+fun compileFiles(filePaths: Array[Str]) =
+  let
+    diagnosticsPerFile = mut []
+    compiledFiles = mut []
+    seen = new Set[Str](filePaths)
+    targets = Array.from(seen)
+    position = 0
+  while position < targets.length do
+    let
+      filePath = targets.at(position)
+      result = compiler.compile(filePath)
+    diagnosticsPerFile.push(...result.diagnostics)
+    if result.compiled do compiledFiles.push(filePath)
+    // Compile first so diagnostics from imported modules reach the caller
+    // before analysis can populate the shared compilation cache.
+    compiler.analyze(filePath).dependencies.forEach of (dependency: dyn, ...) =>
+      let path = dependency.file
+      if path.endsWith(".mls") and virtualFileExists(path) and not seen.has(path) do
+        seen.add(path)
+        targets.push(path)
+    set position += 1
+  successResult(diagnosticsPerFile, compiledFiles, targets)
+
+fun collectChanges() =
+  let changes = mut {}
+  modifiedFiles.forEach of (path, ...) =>
+    set changes.(path) = filesStore.(path)
+  changes
+
+fun successResult(diagnosticsPerFile, compiledFiles, targetPaths) =
+  mut { diagnostics: diagnosticsPerFile, :compiledFiles, :targetPaths }
+
+fun successMessage(id, result, changes) =
+  mut
+    'type: "compile-success"
+    // BUG: `:field` puns currently miscompile in multiline `mut` records here.
+    id: id
+    result: result
+    changes: changes
+
+fun errorMessage(id, error: dyn) =
+  mut
+    'type: "compile-error"
+    // BUG: `:field` puns currently miscompile in multiline `mut` records here.
+    id: id
+    name: error.name
+    message: error.message
+    stack: error.stack
+
+fun postCompileError(id, error) =
+  self.postMessage(errorMessage(id, error))
+
+fun runCompile(MLscript, id, allFiles, filePaths) =
+  resetCompilerState(allFiles)
+  initializeCompiler(MLscript)
+  let
+    result = compileFiles(filePaths)
+    changes = collectChanges()
+  self.postMessage(successMessage(id, result, changes))
+
+fun handleLoadedCompiler(MLscript, id, payload: dyn) =
+  js.try_catch(
+    () => runCompile(MLscript, id, payload.allFiles, payload.filePaths)
+    error => postCompileError(id, error)
+  )
+
+fun handleCompileRequest(payload: dyn) =
+  let
+    id = payload.id
+    promise = loadMLscript()
+    loaded = MLscript => handleLoadedCompiler(MLscript, id, payload)
+    failed = error => postCompileError(id, error)
+    handled = promise.then(loaded)
+  handled.'catch(failed)
+
+fun unknownMessage(kind) =
+  mut { 'type: 'error, error: "Unknown message type: " + kind }
+
+fun handleMessage(event: dyn) =
+  let message = event.data
+  if message.'type is
+    "compile" then handleCompileRequest(message.payload)
+    kind then self.postMessage(unknownMessage(kind))
+
+self.addEventListener("message", handleMessage)

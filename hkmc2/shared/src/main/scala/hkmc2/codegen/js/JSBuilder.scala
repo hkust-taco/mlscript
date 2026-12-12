@@ -172,10 +172,10 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     else path
   
   private case class Imports(
-    defaults: Ls[ImportSymbol -> Str],
+    bindings: Ls[ImportSpec],
     privates: Ls[BlockMemberSymbol -> Str],
   ):
-    def symbols: Ls[ImportSymbol] = defaults.map(_._1) ::: privates.map(_._1)
+    def symbols: Ls[ImportSymbol] = bindings.map(_.local) ::: privates.map(_._1)
   end Imports
   
   
@@ -209,7 +209,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
         .sortBy:
           case (sym, path) => externalImportSortKey(sym, path)
     
-    val defaultImports = collection.mutable.Map.empty[ImportSymbol, Str]
+    val bindings = collection.mutable.Map.empty[ImportSymbol, ImportSpec]
     val privateImports = collection.mutable.Map.empty[BlockMemberSymbol, Str]
     
     /** State identity, rather than equal path strings, is the compilation-unit ownership
@@ -220,7 +220,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       if !localSymbols(sym) then
         val originState = sym.getState
         originState.externalModuleImport(sym, State) match
-        case S(ExternalModuleImport.Default(sym, path)) => defaultImports(sym) = path
+        case S(ExternalModuleImport.Public(sym, path, kind)) => bindings(sym) = ImportSpec(sym, path, kind)
         case S(ExternalModuleImport.Private(sym, path)) => privateImports(sym) = path
         case N =>
     
@@ -238,23 +238,22 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     // Maps deduplicate repeated references; sorting makes output deterministic across independently
     // elaborated states, where symbol UIDs alone are not globally unique.
     Imports(
-      orderedExternalImports(defaultImports),
+      bindings.valuesIterator.toList.sortBy(imp => externalImportSortKey(imp.local, imp.specifier)),
       orderedExternalImports(privateImports),
     )
   end externalImports
   
   
   private def bindImports()(using Raise, Scope): Imports =
-    val defaults = p.imports.filter: (sym, path) =>
-      scope.bindDefaultImport(sym, path)
+    def bind(imp: ImportSpec): Bool = scope.bindImport(imp.local, imp.specifier, imp.kind)
+    val direct = p.imports.filter(bind)
     val external = externalImports
-    val externalDefaults = external.defaults.filter: (sym, path) =>
-      scope.bindDefaultImport(sym, path)
+    val recovered = external.bindings.filter(bind)
     val privates = external.privates.filter: (sym, _) =>
       scope.lookup(sym).isEmpty
     privates.foreach: (sym, _) =>
       scope.allocateName(sym)
-    Imports(defaults ::: externalDefaults, privates)
+    Imports(direct ::: recovered, privates)
 
   private def ownCompilationUnitSymbols: Ls[BlockMemberSymbol] =
     p.main match
@@ -1036,28 +1035,38 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
   // *    Currently, it may raise if the IR is invalid (symbol not defined).
   // *    Instead, run an IR well-formedness checking pass before the backend codegen.
   def program(exprt: Opt[BlockMemberSymbol], modulePath: io.Path)(using Raise, Scope): Document =
+    // Only a worksheet has a caller to receive the final expression. A module
+    // evaluates it for effects, leaving returns inside functions untouched.
+    val main = p.main.mapReturn:
+      case Return(res) => Assign(NoSymbol, res, End())
     scope.allocateName(State.definitionMetadataSymbol)
     scope.allocateName(State.prettyPrintSymbol)
     doc"""const ${scope.lookup_!(State.definitionMetadataSymbol, N)} = globalThis.Symbol.for("mlscript.definitionMetadata");"""
       :/: doc"""const ${scope.lookup_!(State.prettyPrintSymbol, N)} = globalThis.Symbol.for("mlscript.prettyPrint");"""
-      :/: programBodyImpl(exprt, modulePath.up, exportPrivates = true)
+      :/: programBodyImpl(main, exprt, modulePath.up, exportPrivates = true)
   
   def programBody(exprt: Opt[BlockMemberSymbol], wd: io.Path)(using Raise, Scope): Document =
-    programBodyImpl(exprt, wd, exportPrivates = false)
+    programBodyImpl(p.main, exprt, wd, exportPrivates = false)
 
-  private def programBodyImpl(exprt: Opt[BlockMemberSymbol], wd: io.Path, exportPrivates: Bool)
+  private def programBodyImpl(main: Block, exprt: Opt[BlockMemberSymbol], wd: io.Path, exportPrivates: Bool)
       (using Raise, Scope): Document =
     allocatePrivateAccessorNames()
     reserveNames()
     val imports = bindImports()
     // Generate import statements.
-    val imps = imports.defaults.map: (sym, path) =>
-      val relPath = relativeImportPath(path, wd)
-      doc"""import ${scope.lookup_!(sym, N)} from "${relPath}";"""
+    val imps = imports.bindings.map: imp =>
+      val path = makeStringLiteral(relativeImportPath(imp.specifier, wd))
+      val name = scope.lookup_!(imp.local, N)
+      imp.kind match
+      case ImportKind.Default => doc"import $name from $path;"
+      case ImportKind.Namespace => doc"import * as $name from $path;"
+      case ImportKind.Named(member) =>
+        val exported = if isValidIdentifier(member) then member else makeStringLiteral(member)
+        doc"import { $exported as $name } from $path;"
     val privateImps = imports.privates.map: (sym, path) =>
-      val relPath = relativeImportPath(path, wd)
-      doc"""import { ${modulePrivateExportName(sym)} as ${scope.lookup_!(sym, N)} } from "${relPath}";"""
-    val bodyDoc = nonNestedScoped(p.main)(block(_, endSemi = false)).stripBreaks
+      val relPath = makeStringLiteral(relativeImportPath(path, wd))
+      doc"""import { ${modulePrivateExportName(sym)} as ${scope.lookup_!(sym, N)} } from $relPath;"""
+    val bodyDoc = nonNestedScoped(main)(block(_, endSemi = false)).stripBreaks
     val privateExports = (if exportPrivates then ownCompilationUnitSymbols else Nil).map: sym =>
       doc"""export { ${scope.lookup_!(sym, sym.toLoc)} as ${modulePrivateExportName(sym)} };"""
     withPrivateAccessorDecls((imps ::: privateImps).mkDocument(doc" # "))
@@ -1074,14 +1083,18 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     reserveNames()
     val imports = bindImports()
     val importedScopedSymbols: Set[ScopedSymbol] =
-      p.imports.iterator.map(_._1).toSet
+      p.imports.iterator.map(_.local).toSet
     val importBindings: Ls[ImportSymbol -> Str] =
       imports.symbols.map(sym => sym -> scope.lookup_!(sym, N))
     val imps =
-      imports.defaults.map: (sym, path) =>
-        doc"""${scope.lookup_!(sym, N)} = await import("${path}").then(m => m.default ?? m);"""
+      imports.bindings.map: imp =>
+        val load = doc"${scope.lookup_!(imp.local, N)} = await import(${makeStringLiteral(imp.specifier)})"
+        imp.kind match
+        case ImportKind.Default => load :: doc".then(m => m.default ?? m);"
+        case ImportKind.Namespace => load :: doc";"
+        case ImportKind.Named(member) => load :: doc".then(m => m[${makeStringLiteral(member)}]);"
       ::: imports.privates.map: (sym, path) =>
-        doc"""${scope.lookup_!(sym, N)} = await import("${path}").then(m => m.${modulePrivateExportName(sym)});"""
+        doc"""${scope.lookup_!(sym, N)} = await import(${makeStringLiteral(path)}).then(m => m.${modulePrivateExportName(sym)});"""
     p.main match
     case Scoped(syms, body) =>
       val fvs = body.freeVars

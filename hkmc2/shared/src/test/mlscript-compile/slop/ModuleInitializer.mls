@@ -1,0 +1,15 @@
+#lang(0.3.x)
+
+let messages = mut []
+
+fun ModuleInitializer() = messages.at(0)
+
+fun success(id, result, changes) =
+  mut
+    'type: "compile-success"
+    id: id
+    result: result
+    changes: changes
+
+// The last expression has an observable effect and returns the new length.
+messages.push(success(7, 42, 3))

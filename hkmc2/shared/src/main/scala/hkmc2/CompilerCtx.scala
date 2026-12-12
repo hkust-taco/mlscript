@@ -17,6 +17,7 @@ class CompilerCtx(
     val importing: Opt[(io.Path, CompilerCtx)],
     val beingCompiled: Set[io.Path],
     val fs: io.FileSystem,
+    val moduleResolver: ModuleResolver,
     cache: CompilerCache,
     /** Build-local sink for artifacts requested while elaborating the caller, if any. */
     private val dependencyRecorder: Opt[CompilerCtx.DependencyRecorder],
@@ -57,7 +58,12 @@ class CompilerCtx(
     case N => request
   
   private def derive(newFile: io.Path, recorder: CompilerCtx.DependencyRecorder): CompilerCtx =
-    CompilerCtx(S(newFile, this), beingCompiled + newFile, fs, cache, S(recorder), paths, rootConfig)
+    CompilerCtx(S(newFile, this), beingCompiled + newFile, fs, moduleResolver, cache, S(recorder), paths, rootConfig)
+
+  /** Analyze a document without caching its incomplete IR. Its imports share the
+    * session cache and participate in the same cycle checks as compiled files. */
+  private[hkmc2] def forAnalysis(file: io.Path)(using Raise): CompilerCtx =
+    derive(file, new CompilerCtx.DependencyRecorder(summon[Raise]))
 
   /** Record explicit source imports separately from internal runtime/cache dependencies.
     * Keep the artifact itself: its symbols, rather than a second path lookup, own the import. */
@@ -88,7 +94,7 @@ class CompilerCtx(
     def mk =
       given reporter: Diagnostic.Reporter = new Diagnostic.Reporter(report)
       val dependencies = new CompilerCtx.DependencyRecorder(report)
-      val modulePath = (file.up / io.RelPath(file.baseName + ".mjs")).toString
+      val modulePath = moduleResolver.jsTarget(file).toString
       val debug = new DebugContext
       val state = new Elaborator.State
       given Elaborator.State = state
@@ -160,10 +166,10 @@ class CompilerCtx(
         case _ => t.subTerms.exists(findQuote)
       val hasQuote = findQuote(blk0)
       val blk = new Term.Blk(
-        Import(State.runtimeSymbol, paths.runtimeFile.toString, paths.runtimeFile)(N) ::
+        Import(State.runtimeSymbol, paths.runtimeFile.toString, paths.runtimeFile, ImportKind.Default)(N) ::
           // Only import `Term.mls` when necessary.
           (if hasQuote then
-            Import(State.termSymbol, paths.termFile.toString, paths.termFile)(N) :: blk0.stats
+            Import(State.termSymbol, paths.termFile.toString, paths.termFile, ImportKind.Default)(N) :: blk0.stats
           else
             blk0.stats),
         blk0.res
@@ -250,6 +256,8 @@ class CompilerCtx(
     dependencyRecorder.foreach(_.note(file, artifact))
     artifact
 
+  /** Load the shared builtins and, for browser sessions, the declarations in the sibling
+    * WebPrelude.mls. All units in the session share one symbol table until either source changes. */
   def getPrelude
         (file: io.Path)
         (using tl: TL, raise: Raise)
@@ -262,12 +270,14 @@ class CompilerCtx(
     // units would keep referring to whichever elaboration came first, and a body inlined
     // across units would then carry prelude symbols that the importing file does not recognize.
     val lastMod = fs.getLastChangedTimestamp(file)
+    val webFile = Opt.when(rootConfig.webPrelude)(file.up / "WebPrelude.mls")
+    val webLastMod = webFile.map(fs.getLastChangedTimestamp)
     cache.upsertPrelude(file)(
       isCurrent = art =>
         // * See the corresponding assertion in `getElaboratedBlock` above.
         softAssert(art.config === rootConfig,
           s"Cached prelude for $file was elaborated under a different root configuration")
-        art.lastChangedTimestamp >= lastMod,
+        art.lastChangedTimestamp === lastMod && art.webLastChangedTimestamp === webLastMod,
       create =
         val debug = new DebugContext
         val state = new Elaborator.State
@@ -276,23 +286,28 @@ class CompilerCtx(
         given CompilerCtx = this
         given DebugPrinter = new DebugPrinter(S(state))
         val parse = ParserSetup(file, outputHandler)
-        val elaborationConfig = Config.elaborationConfig(parse.resultBlk, file.up)
+        // Parse each source with its own locations, then seed lookup and elaborate the
+        // combined declarations together so browser signatures refer to the same builtins.
+        val tree = webFile match
+          case N => parse.resultBlk
+          case S(path) => syntax.Tree.Block(parse.result ::: ParserSetup(path, outputHandler).result)
+        val elaborationConfig = Config.elaborationConfig(tree, file.up)
         debug.configure(elaborationConfig.debug)
         val etl = new PhaseTraceLogger(debug):
           protected def phaseEnabled(config: Config.Debug): Bool = config.elaboration
         // The prelude defines the builtins consulted during its own resolution.
         // Seed lookup with the block's original symbols, as block elaboration does,
         // so those lookups share the declarations that are being elaborated.
-        val initCtx = State.init.nestLocal("prelude", isTopLevel = true).withMembers(parse.resultBlk.definedSymbols)
+        val initCtx = State.init.nestLocal("prelude", isTopLevel = true).withMembers(tree.definedSymbols)
         val elab =
           given Config = elaborationConfig
           Elaborator(etl, file.up, initCtx)
-        val (blk, ctx) = elaborationConfig.givenIn(elab.importFrom(parse.resultBlk, Nil)(using initCtx))
+        val (blk, ctx) = elaborationConfig.givenIn(elab.importFrom(tree, Nil)(using initCtx))
         // Prelude declarations have no executable program, but their signatures and nominal hierarchy
         // must be erased before any compilation unit can use them.
         given Ctx = ctx
         elaborationConfig.givenIn(codegen.Erasure(blk, summon[Raise]))
-        PreludeArtifact(parse.resultBlk, blk, ctx, state, rootConfig, lastMod),
+        PreludeArtifact(tree, blk, ctx, state, rootConfig, lastMod, webLastMod),
     )
   
   
@@ -303,24 +318,25 @@ object CompilerCtx:
 
   /** Collect import provenance after elaboration has assembled all user and synthetic imports.
     *
-    * Only locally-owned symbols belong in the table. An unaliased `.mls` import retains the
+    * Only locally-owned symbols belong in the table. A default `.mls` import retains the
     * imported compilation unit's symbol, whose defining-unit provenance must remain authoritative.
     */
-  private def collectImportedModulePaths(blk: Term.Blk)(using state: State): Map[ImportSymbol, Str] =
-    var paths = Map.empty[ImportSymbol, Str]
+  private def collectImportedModulePaths(blk: Term.Blk)(using state: State): Map[ImportSymbol, (Str, ImportKind)] =
+    var paths = Map.empty[ImportSymbol, (Str, ImportKind)]
     def collect(statement: semantics.Statement): Unit =
       statement match
-      case Import(sym, path, _) if sym.getState is state =>
+      case Import(sym, path, _, kind) if sym.getState is state =>
+        val binding = (path, kind)
         paths.get(sym) match
-        case S(previous) => assert(previous === path, (sym, previous, path))
-        case N => paths = paths.updated(sym, path)
+        case S(previous) => assert(previous === binding, (sym, previous, binding))
+        case N => paths = paths.updated(sym, binding)
       case _ =>
       statement.subStatements.foreach(collect)
     collect(blk)
     paths
 
   def fresh(fs: io.FileSystem, paths: MLsCompiler.Paths, rootConfig: Config): CompilerCtx =
-    CompilerCtx(N, Set.empty, fs, new PlatformCompilerCache, N, paths, rootConfig)
+    CompilerCtx(N, Set.empty, fs, paths.moduleResolver(using fs), new PlatformCompilerCache, N, paths, rootConfig)
 
   /** @param report The `Raise` of the outermost request, to which the artifacts requested while
     *   building the recorder's artifact report their diagnostics. */
@@ -416,6 +432,7 @@ object CompilerCache:
     val state: Elaborator.State,
     val config: Config,
     val lastChangedTimestamp: Long,
+    val webLastChangedTimestamp: Opt[Long],
   )
 
   /** The dependencies between artifact builds that are active right now.

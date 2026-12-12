@@ -1,0 +1,182 @@
+#lang(0.3.x)
+
+import "../filesystem/fs.mls"
+import "../common/JS.mls"
+import "../common/Logger.mls"
+
+open JS.{ Absent }
+
+module index with...
+
+fun workerOptions() =
+  mut { 'type: 'module }
+
+val compilerWorker = new Worker("/compiler/worker.mjs", workerOptions())
+
+val callbackMap = new Map[Str, dyn]()
+
+// A persisted "compiled" flag describes one file. Imported definitions may have
+// changed since emission, including definitions inlined into the entry point.
+val currentOutputs = new Set[Str]()
+
+fun cancelPending() = if callbackMap.size > 0 do
+  callbackMap.forEach of (callbacks, ...) => callbacks.resolve(null)
+  callbackMap.clear()
+  dispatchStatus('idle)
+
+fun invalidateCompilation(event: dyn) = if event.'type is
+  "reset" | "create" | "write" | "delete" | "rename" do
+    currentOutputs.clear()
+    cancelPending()
+
+fs.subscribe(invalidateCompilation, unsafe.undefined)
+
+fun statusDetail(status) =
+  mut { :status }
+
+fun statusEventOptions(status) =
+  mut { detail: statusDetail(status) }
+
+fun dispatchStatus(status) =
+  let event = new CustomEvent("compilation-status-change", statusEventOptions(status))
+  document.dispatchEvent(event)
+
+fun callbackRecord(resolve: dyn, reject: dyn) =
+  mut { :resolve, :reject }
+
+fun successResult(diagnostics, changes, targetPaths) =
+  mut { result: diagnostics, :changes, :targetPaths }
+
+fun compilePayload(id, filePaths, allFiles) =
+  mut { :id, :filePaths, :allFiles }
+
+fun compileMessage(id, filePaths, allFiles) =
+  mut { 'type: 'compile, payload: compilePayload(id, filePaths, allFiles) }
+
+fun diagnosticsFrom(result: dyn) = if
+  result is Absent then result
+  result.diagnostics is
+    Absent then result
+    diagnostics then diagnostics
+
+fun compiledFilesFrom(result: dyn) = if
+  result is Absent then []
+  result.compiledFiles is
+    Absent then []
+    compiledFiles then compiledFiles
+
+fun messageOrFallback(value, fallback) = if
+  value is Absent then fallback
+  value is null then fallback
+  else String(value)
+
+fun errorEventMessage(event: dyn) =
+  messageOrFallback(event.message, "Compiler worker error")
+
+fun errorEventStack(event: dyn) = if
+  event.error is Absent then ""
+  event.error is null then ""
+  event.error.stack is Absent then String(event.error)
+  else String(event.error.stack)
+
+fun objectOrEmpty(value) = if
+  value is Absent then mut {}
+  value is null then mut {}
+  else value
+
+fun applyChanges(changes) =
+  Object.entries(objectOrEmpty(changes)).forEach of (entry, ...) =>
+    fs.write(entry.at(0), entry.at(1))
+
+fun rejectCallback(id, name, message, stack) = if callbackMap.get(id) is
+  ~Absent as callbacks do
+    callbacks.reject(mut
+      name: name
+      message: message
+      stack: stack
+    )
+    callbackMap.delete(id)
+
+fun rejectAllCallbacks(name, message, stack) =
+  Array.from(callbackMap.keys()).forEach of (id, ...) =>
+    rejectCallback(id, name, message, stack)
+
+fun handleProtocolError(detail, message) =
+  Logger.error("Compiler Worker", detail, message)
+  rejectAllCallbacks("CompilerWorkerProtocolError", detail, "")
+
+fun handleCompileSuccessWithId(id, message: dyn) = if callbackMap.get(id) is
+  ~Absent as callbacks do
+    // Reject stale replies before touching the live project. Remove this request
+    // first because writing generated files also notifies filesystem subscribers.
+    callbackMap.delete(id)
+    js.try_catch(
+      () =>
+        let
+          result = message.result
+          changes = objectOrEmpty(message.changes)
+          diagnostics = diagnosticsFrom(result)
+        Logger.info("Compiler", "Compilation finished", diagnostics)
+        applyChanges(changes)
+        compiledFilesFrom(result).forEach of (path, ...) => currentOutputs.add(path)
+        callbacks.resolve(successResult(diagnostics, changes, result.targetPaths))
+      error => callbacks.reject(error)
+    )
+
+fun handleCompileSuccess(message: dyn) = if message.id is
+  Absent then handleProtocolError("Compiler worker success message missing callback id", message)
+  id then handleCompileSuccessWithId(id, message)
+
+fun handleCompileErrorWithId(id, message: dyn) = if callbackMap.has(id) do
+  let
+    name = messageOrFallback(message.name, "CompilerError")
+    detail = messageOrFallback(message.message, "Compiler failed without an error message")
+    stack = messageOrFallback(message.stack, "")
+  Logger.error("Compiler", name + ": " + detail, stack)
+  rejectCallback(id, name, detail, stack)
+
+fun handleCompileError(message: dyn) = if message.id is
+  Absent then handleProtocolError("Compiler worker error message missing callback id", message)
+  id then handleCompileErrorWithId(id, message)
+
+fun handleWorkerMessage(event: dyn) =
+  let message = event.data
+  Logger.debug("Compiler Worker", "Message received", message)
+  if message.'type is
+    "compile-success" then handleCompileSuccess(message)
+    "compile-error" then handleCompileError(message)
+    else
+      let detail = if message.error is
+        Absent then "Unknown compiler worker message type: " + String(message.'type)
+        error then String(error)
+      handleProtocolError(detail, message)
+
+fun handleWorkerError(error: dyn) =
+  Logger.error("Compiler Worker", "Worker error", error)
+  rejectAllCallbacks("CompilerWorkerError", errorEventMessage(error), errorEventStack(error))
+
+fun handleWorkerMessageError(event) =
+  Logger.error("Compiler Worker", "Worker message error", event)
+  rejectAllCallbacks("CompilerWorkerMessageError", "Failed to deserialize message from compiler worker", "")
+
+compilerWorker.addEventListener("message", handleWorkerMessage)
+compilerWorker.addEventListener("error", handleWorkerError)
+compilerWorker.addEventListener("messageerror", handleWorkerMessageError)
+
+fun makeUniqueID() =
+  let nonce = Math.floor(Math.random() * 65535).toString(16).padStart(4, "0")
+  new Date().toISOString() + "_" + nonce
+
+fun compile(filePaths, allFiles) =
+  Reflect.construct of Promise, [(resolve, reject) =>
+    cancelPending()
+    dispatchStatus("running")
+    let id = makeUniqueID()
+    callbackMap.set(id, callbackRecord(resolve, reject))
+    js.try_catch(
+      () => compilerWorker.postMessage(compileMessage(id, filePaths, allFiles))
+      error =>
+        callbackMap.delete(id)
+        reject(error)
+    )
+  ]

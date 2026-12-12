@@ -1017,13 +1017,14 @@ case class ObjBody(blk: Term.Blk):
 end ObjBody
 
 
-/** `sym` is a `BlockMemberSymbol` or a `VarSymbol` when the import is made by the user
-  * and can be referred to by name (it's either the BMS of the imported module
-  * or the VarSymbol of the alias, in an aliased import `import "..." as alias`),
-  * in which case it is a `BlockMemberSymbol` when importing files explicitly
-  * and a `TermSymbol` when the import is made implicitly by the compiler (eg, importing "Predef").
-  * Note that the `file` Path may not represent a real file; eg when importing "fs". */
-case class Import(sym: ImportSymbol, str: Str, file: io.Path)(val toLoc: Opt[Loc]) extends Statement
+enum ImportKind:
+  case Default
+  case Namespace
+  case Named(importedName: Str)
+
+/** A source import keeps the defining file and symbol for resolution and WASM linking.
+  * `str` is the possibly relocated JS specifier. Runtime-only imports have no source file. */
+case class Import(sym: ImportSymbol, str: Str, file: io.Path, kind: ImportKind)(val toLoc: Opt[Loc]) extends Statement
 
 
 /** Declaration spans come from the syntax that introduced them, never from semantic

@@ -9,7 +9,7 @@ import utils.*
 
 import hkmc2.Message.MessageContext
 import Scope.*
-import hkmc2.semantics.InnerSymbol
+import hkmc2.semantics.{ImportKind, InnerSymbol}
 import hkmc2.semantics.ThisSymbol
 import hkmc2.semantics.Symbol
 import hkmc2.semantics.VarSymbol
@@ -27,7 +27,7 @@ import hkmc2.codegen.js.JSBuilder
   * Note: I made `Scope` a case class just so that it can benefit from `printAsTree`. */
 case class Scope
     (val parentOrCfg: Cfg \/ Scope, val curThis: Opt[Opt[ThisSymbol]], private val bindings: MutMap[Symbol, Str],
-      private val defaultImportBindings: MutMap[Str, Str])
+      private val importBindings: MutMap[(Str, ImportKind), Str])
     (using State):
   
   lazy val parent: Opt[Scope] = parentOrCfg.toOption
@@ -134,24 +134,24 @@ case class Scope
         source = Diagnostic.Source.Compilation))
       l.nme
 
-  private def lookupDefaultImport(path: Str): Opt[Str] =
-    defaultImportBindings.get(path).orElse(parent.flatMap(_.lookupDefaultImport(path)))
+  private def lookupImport(key: (Str, ImportKind)): Opt[Str] =
+    importBindings.get(key).orElse(parent.flatMap(_.lookupImport(key)))
 
-  /** Bind a default import, reusing the existing JS name when another symbol denotes
-    * the same module path. Cached imported IR may retain a symbol from an earlier
-    * compilation of that module, but both symbols still denote the same default export. */
-  def bindDefaultImport(l: Symbol, path: Str)(using Raise): Bool =
+  /** Reuse the JS name when two symbols denote the same export, including references
+    * inlined from cached IR. Different exports and the namespace need distinct names. */
+  def bindImport(l: Symbol, path: Str, kind: ImportKind)(using Raise): Bool =
+    val key = (path, kind)
     lookup(l) match
     case S(name) =>
-      if lookupDefaultImport(path).isEmpty then defaultImportBindings(path) = name
+      if lookupImport(key).isEmpty then importBindings(key) = name
       false
     case N =>
-      lookupDefaultImport(path) match
+      lookupImport(key) match
       case S(name) =>
         addToBindings(l, name, shadow = true)
         false
       case N =>
-        defaultImportBindings(path) = allocateName(l)
+        importBindings(key) = allocateName(l)
         true
   
   // * Note: it is sound for an existing name to have been allocated with a different prefix (which is only cosmetic)

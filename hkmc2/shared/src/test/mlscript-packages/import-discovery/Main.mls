@@ -1,0 +1,8 @@
+#lang(0.3.x)
+
+// Example is available through the vendor prefix only if discovery followed
+// the real import in VendorImports. The manifest names only that entry point.
+import "std/Example.mls"
+import "std/slop/VendorImports.mls"
+
+fun Main() = VendorImports(Example.inc(40))

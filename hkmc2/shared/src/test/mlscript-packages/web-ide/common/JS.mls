@@ -1,0 +1,22 @@
+#lang(0.3.x)
+
+module JS with...
+
+// Missing properties yield undefined. Foreign calls such as Map.get normalize it to unit.
+pattern Absent = null | unsafe.undefined | id"()"
+
+// File names, symbols and diagnostics appear both in HTML text and in quoted
+// attributes. Serializing a text node alone would leave quotes unescaped.
+fun escapeHtml(value): Str = if
+  value is Absent then ""
+  else String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("\"", "&quot;")
+    .replaceAll("'", "&#39;")
+
+// Keep the Prelude's zero-argument Date constructor. An optional parameter would
+// turn new Date() into new Date(undefined), which creates an invalid date.
+fun dateFrom(value: Str | Num | Date): Date =
+  new! globalThis.Date(value)

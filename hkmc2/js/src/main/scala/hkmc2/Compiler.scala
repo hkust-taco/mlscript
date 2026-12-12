@@ -11,57 +11,43 @@ import scala.collection.immutable
 import scala.collection.mutable.Map as MutMap
 
 import io.*
+import analysis.*
 import scala.collection.mutable.{ArrayBuffer, Buffer}
 
 @JSExportTopLevel("Compiler")
 class Compiler(using cctx: CompilerCtx):
   
-  private var pathDiagnosticsMap = MutMap.empty[Str, (Int, Buffer[Diagnostic])]
+  private val pathDiagnosticsMap = MutMap.empty[Str, (Int, Buffer[Diagnostic])]
   
   private def mkRaise(path: io.Path): Raise = d =>
     pathDiagnosticsMap.getOrElseUpdate(path.toString, (pathDiagnosticsMap.size, Buffer.empty))._2 += d
   
   private val compiler = MLsCompiler(mkRaise)
+  private val analyzer = Analyzer(mkRaise)
+
+  private def collectDiagnosticFiles(): Ls[FileDiagnostics] =
+    pathDiagnosticsMap.toList.sortBy(_._2._1).map:
+      case (path, (_, diagnostics)) =>
+        FileDiagnostics(path, diagnostics.toList)
+
   
-  private def collectDiagnostics(): js.Array[js.Dynamic] =
-    pathDiagnosticsMap.toArray.sortBy(_._2._1).map:
-      case (path, (_, diagnostics)) => js.Dynamic.literal(
-        path = path,
-        diagnostics = diagnostics.iterator.map: d =>
-          js.Dynamic.literal(
-            kind = d.kind.toString().toLowerCase(),
-            source = d.source.toString().toLowerCase(),
-            mainMessage = d.theMsg,
-            allMessages = d.allMsgs.iterator.map:
-              case (message, loc) =>
-                lazy val ctx = ShowCtx.mk:
-                  message.bits.collect:
-                    case Message.Code(t) => t
-                js.Dynamic.literal(
-                  messageBits = message.bits.map:
-                    case Message.Text(text) => js.Dynamic.literal(text = text)
-                    case Message.Code(ty) => ty.showIn(0)(using ctx)
-                  .toJSArray,
-                  location = loc match
-                    case S(loc) => js.Dynamic.literal(
-                      start = loc.spanStart,
-                      end = loc.spanEnd
-                    )
-                    case N => null
-                )
-            .toJSArray
-          )
-        .toJSArray)
-    .toJSArray
-  
+  def analyzeDocument(filePath: Str): AnalysisDocument =
+    try analyzer.analyze(Path(filePath)).copy(diagnostics = collectDiagnosticFiles())
+    finally pathDiagnosticsMap.clear()
+
+  @JSExport
+  def analyze(filePath: Str): js.Dynamic =
+    AnalysisJsCodec.document(analyzeDocument(filePath))
+
   @JSExport
   def compile(filePath: Str): CompilationResult =
-    val written = compiler.compileModule(Path(filePath))
-    val perFileDiagnostics = collectDiagnostics()
-    pathDiagnosticsMap = MutMap.empty
-    new CompilationResult:
-      val compiled = written
-      val diagnostics = perFileDiagnostics
+    try
+      val written = compiler.compileModule(Path(filePath))
+      val perFileDiagnostics = collectDiagnosticFiles().iterator.map(AnalysisJsCodec.fileDiagnostics).toJSArray
+      new CompilationResult:
+        val compiled = written
+        val diagnostics = perFileDiagnostics
+    finally pathDiagnosticsMap.clear()
 
 /** The result of [[Compiler.compile]], a plain JavaScript object. */
 trait CompilationResult extends js.Object:
@@ -72,9 +58,24 @@ trait CompilationResult extends js.Object:
   /** The diagnostics reported by this request, grouped by file, in the order in which the files first reported one. */
   val diagnostics: js.Array[js.Dynamic]
 
+/** Entry point for workers backed by a browser's virtual filesystem. */
+@JSExportTopLevel("BrowserCompiler")
+class BrowserCompiler(fs: DummyFileSystem, paths: MLsCompiler.Paths):
+  private given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(Path("/")))
+  private val compiler = new Compiler
+
+  @JSExport
+  def compile(filePath: Str): CompilationResult =
+    compiler.compile(filePath)
+
+  @JSExport
+  def analyze(filePath: Str): js.Dynamic =
+    compiler.analyze(filePath)
+
 @JSExportTopLevel("Paths")
-final class Paths(prelude: Str, runtime: Str, runtimeSource: Str, term: Str) extends MLsCompiler.Paths:
+final class Paths(prelude: Str, runtime: Str, runtimeSource: Str, term: Str, std: Str = "/std") extends MLsCompiler.Paths:
   val preludeFile = Path(prelude)
   val runtimeFile = Path(runtime)
   val runtimeSourceFile = Path(runtimeSource)
   val termFile = Path(term)
+  def moduleResolver(using io.FileSystem): ModuleResolver = WebModuleResolver(Path(std))

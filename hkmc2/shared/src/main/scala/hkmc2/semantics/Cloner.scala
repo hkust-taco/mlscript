@@ -230,7 +230,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       val sym: ImportSymbol = imp.sym match
         case s: VarSymbol => s.subst
         case s: BlockMemberSymbol => s.subst
-      Import(sym, imp.str, imp.file)(imp.toLoc)
+      Import(sym, imp.str, imp.file, imp.kind)(imp.toLoc)
     case LetDecl(sym, annotations) =>
       val copy: LocalVarSymbol | TermSymbol = sym match
         case s: LocalVarSymbol => s.subst

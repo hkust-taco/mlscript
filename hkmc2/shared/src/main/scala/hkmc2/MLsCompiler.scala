@@ -7,10 +7,10 @@ import utils.*
 import hkmc2.semantics.*
 
 
-class ParserSetup(file: io.Path, outputHandler: DebugOutputHandler)
-    (using Elaborator.State, Raise, CompilerCtx, Config, DebugPrinter):
+/** Parse one source file before resolving imports. Package discovery uses the same
+  * grammar as compilation to decide which sources to make available to the resolver. */
+private[hkmc2] class ModuleParser(file: io.Path, val block: Str)(using Elaborator.State, Raise):
   
-  val block = CompilerCtx.get.fs.read(file)
   val fph = new FastParseHelpers(block)
   val origin = Origin(file, 0, fph)
   
@@ -24,6 +24,10 @@ class ParserSetup(file: io.Path, outputHandler: DebugOutputHandler)
     def doPrintDbg(msg: => Str): Unit = ()
   
   val result = parser.parseAll(parser.block(allowNewlines = true))
+
+class ParserSetup(file: io.Path, outputHandler: DebugOutputHandler)
+    (using Elaborator.State, Raise, CompilerCtx, Config, DebugPrinter)
+    extends ModuleParser(file, CompilerCtx.get.fs.read(file)):
   val effectiveConfig = Config.elaborationConfig(result, file.up)
   
   if effectiveConfig.debug.showParsedTree
@@ -44,6 +48,7 @@ object MLsCompiler:
     def runtimeFile: io.Path
     def runtimeSourceFile: io.Path
     def termFile: io.Path
+    def moduleResolver(using io.FileSystem): ModuleResolver
 
 /**
   * Compiles an MLscript source module using its configured JavaScript or WASM target.
@@ -101,7 +106,7 @@ class MLsCompiler
     // * Having `module id"import" with ...` in `prelude.mls` will generate `globalThis.import` that is undefined.
     baseScp.addToBindings(Elaborator.State.importSymbol, "import", shadow = false)
     val nestedScp = baseScp.nest
-    val out = file.up / io.RelPath(file.baseName + ".mjs")
+    val out = cctx.moduleResolver.jsTarget(file)
     val je = nestedScp.givenIn:
       jsb.program(exportedSymbol, out)
     val jsStr = je.stripBreaks.mkString(100)

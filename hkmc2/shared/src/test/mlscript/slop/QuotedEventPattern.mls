@@ -1,0 +1,16 @@
+:.
+
+// The IDE can use 'active in a call, but matching the same shorthand as a
+// string literal currently fails during constructor resolution.
+:fixme
+fun isDelete(kind: Str) = if kind is
+  'delete then true
+  else false
+isDelete("delete")
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
+//│ ║  l.+2: 	  'delete then true
+//│ ║        	  ^^^^^^^
+//│ ╟── String literal cannot be used as a constructor pattern.
+//│ ║  l.+2: 	  'delete then true
+//│ ╙──      	  ^^^^^^^
+//│ = false

@@ -215,7 +215,7 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
       val nestedScp = baseScp
       // val nestedScp = codegen.js.Scope(S(baseScp), curCtx.outer, collection.mutable.Map.empty) // * not needed
       
-      val importedSymbols: Set[ScopedSymbol] = pgrm.imports.iterator.map(_._1).toSet
+      val importedSymbols: Set[ScopedSymbol] = pgrm.imports.iterator.map(_.local).toSet
       val exportedScoped = symbolsToPreserve -- importedSymbols
       
       val resSym = new TempSymbol(N, initErasedType = N, "block$res")

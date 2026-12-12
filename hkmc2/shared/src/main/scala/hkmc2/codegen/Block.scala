@@ -16,6 +16,7 @@ import semantics.*
 import semantics.Term.*
 import sem.Elaborator.{Ctx, State}
 
+case class ImportSpec(local: ImportSymbol, specifier: Str, kind: ImportKind)
 
 /* Important design notes.
 
@@ -67,10 +68,7 @@ also disabled by default for performance reasons.
 */
 
 
-case class Program(
-  imports: Ls[ImportSymbol -> Str],
-  main: Block,
-)
+case class Program(imports: Ls[ImportSpec], main: Block)
 
 
 /** Symbol that can be used in a `SimpleRef`. */

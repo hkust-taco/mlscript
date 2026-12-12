@@ -1,0 +1,6 @@
+{
+  "name": "web-ide",
+  "main": "main.mls",
+  "moduleName": "main",
+  "vendors": []
+}

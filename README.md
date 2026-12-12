@@ -182,6 +182,8 @@ and then use one of the following commands.
 - `hkmc2DiffTests/test` for running only the main diff-tests, in `hkmc2/shared/src/test/mlscript`.
 - `hkmc2MainTests/test` for running the above two.
 - `hkmc2AppsTests/test` for running the applications compile and diff tests.
+- `hkmc2PackagesTest/test` for compiling the packages in `hkmc2/shared/src/test/mlscript-packages`.
+  Each folder represents a package, which can be imported directly using its name.
 - `hkmc2NofibTests/test` for running the nofib compile and diff tests.
 - `hkmc2WasmTests/test` for running the wasm compile and diff tests.
 - `hkmc2SlopTests/test` for running the AI-authored regression diff-tests in `hkmc2/shared/src/test/mlscript/slop`, which are excluded from the main diff-tests.

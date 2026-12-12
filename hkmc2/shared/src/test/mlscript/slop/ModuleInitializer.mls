@@ -1,0 +1,20 @@
+:.
+
+// Import the emitted module so Node checks the top-level statement and runs its initializer.
+:silent
+import "../../mlscript-compile/slop/ModuleInitializer.mls/*" as Init
+
+:expect ["compile-success", 7, 42, 3]
+let message = Init.'default()
+[message.'type, message.id, message.result, message.changes]
+//│ = ["compile-success", 7, 42, 3]
+//│ message = {type: "compile-success", id: 7, result: 42, changes: 3}
+
+// A worksheet retains the result of a pure final expression in the JS dump.
+:sjs
+:expect 42
+42
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return 42
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
