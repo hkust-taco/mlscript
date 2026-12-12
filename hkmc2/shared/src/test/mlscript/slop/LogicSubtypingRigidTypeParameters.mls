@@ -58,3 +58,17 @@ fun capture(container) = (() => container) as [A] -> (() -> Container[A])
 //│ ║  l.+1: 	fun capture(container) = (() => container) as [A] -> (() -> Container[A])
 //│ ╙──      	                          ^^^^^^^^^^^^^^^
 //│ Signature of capture: (⊤) -> [outer, 'A] -> () -> Container['A]
+
+// Token has no fields, so Token[Nothing] can have ordinary values. Its read
+// bound suffices for every A the caller may choose for the returned function.
+class Token[T]()
+
+:fixme
+fun captureReadOnly(x) = (() => x) as [A] -> (() -> Token[out A])
+//│ ╔══[COMPILATION ERROR] Checking this polymorphic signature would constrain a captured value using a type local to the body.
+//│ ║  l.+1: 	fun captureReadOnly(x) = (() => x) as [A] -> (() -> Token[out A])
+//│ ╙──      	                          ^^^^^^^
+//│ Signature of captureReadOnly: (⊤) -> [outer, 'A] -> () -> Token[out 'A]
+
+fun knownReadOnly(x: Token[out Nothing]) = (() => x) as [A] -> (() -> Token[out A])
+//│ Signature of knownReadOnly: (Token[⊥]) -> [outer, 'A] -> () -> Token[out 'A]
