@@ -1,0 +1,27 @@
+:.
+:js
+
+
+// A variable that holds a class supplies that class to a pattern.
+
+class Plain
+
+:expect [true, false]
+let SavedPlain = Plain
+[new Plain is SavedPlain, 0 is SavedPlain]
+//│ = [true, false]
+//│ SavedPlain = class Plain
+
+class Param(val x: Int)
+
+// [test:stored-constructor-pattern]
+// FIXME: A variable that holds the constructor function of a parameterized class supplies the class
+// of the pattern to resolution, whereas the generated test compares against the function itself,
+// which no value is an instance of.
+:fixme
+:expect [true, false]
+let SavedParam = Param
+[Param(1) is SavedParam, 0 is SavedParam]
+//│ ═══[RUNTIME ERROR] Expected: '[true, false]', got: '[false, false]'
+//│ = [false, false]
+//│ SavedParam = fun Param { class: class Param }
