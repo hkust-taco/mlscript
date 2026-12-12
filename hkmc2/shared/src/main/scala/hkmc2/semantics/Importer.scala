@@ -14,8 +14,10 @@ class Importer extends NewResolver:
   import tl.*
 
 
+  /** Resolve an import and return its local binding name and statement, if available.
+    * An explicit alias takes precedence over the resolver's suggested name. */
   def importPath(rawPath: StrLit, alias: Opt[Ident])(loc: Opt[Loc])
-        (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): Opt[Import] =
+        (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): Opt[(Str, Import)] =
     val path = rawPath.value
     val resolved = cctx.moduleResolver.tryResolveModulePath(path, wd).getOrElse:
       val file = io.Path.resolve(wd, path)
@@ -23,8 +25,7 @@ class Importer extends NewResolver:
         cctx.moduleResolver.resolveFile(file)
       else ModuleResolver.ResolvedModule.Verbatim(path, file.baseName)
 
-    val nme = resolved.moduleName
-    val id = alias.getOrElse(new Ident(nme))
+    val id = alias.getOrElse(new Ident(resolved.moduleName))
 
     lazy val sym = VarSymbol(id, erasedType = N, mut = false)
 
@@ -76,9 +77,12 @@ class Importer extends NewResolver:
             softAssert(target === file || target.toString === jsPath,
               s"Import '$path' resolves to '$target' but the compiler emits '$jsPath'")
 
-            // Alias only the lexical binding. Both resolution and WASM linking follow the
-            // original definition, even when two aliases refer to the same source.
+            // Only the lexical binding takes the resolver's name or alias. The file's
+            // basename determines its default export. Keeping the original symbol lets
+            // resolution follow its published shapes directly, without a separate shape
+            // subscription, and lets WASM link two aliases to the same definition.
             val importedSym = artifact.compilationUnit.defaultExport.getOrElse:
+              val nme = file.baseName
               raise(ErrorReport(msg"File '$path' does not define a default export named '$nme'" -> id.toLoc :: Nil))
               BlockMemberSymbol(nme, Nil)
 
@@ -89,4 +93,4 @@ class Importer extends NewResolver:
         raise(ErrorReport(msg"Unsupported file extension: ${file.ext}" -> rawPath.toLoc :: Nil))
         Import(sym, path, file)(loc)
 
-    S(stmt)
+    S(id.name -> stmt)

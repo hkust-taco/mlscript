@@ -93,6 +93,26 @@ class CompilerTest extends AnyFunSuite:
     assert(fs.readCount(inputPath) == 1,
       "The first compilation should parse the source once and the second should reuse its artifact")
 
+  test("resolver names and explicit aliases bind the same physical source"):
+    // The worksheet resolver always uses the filename as the binding name.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver:
+      def tryResolveModulePath(path: Str): Opt[ModuleResolver.ResolvedModule] =
+        if path === "pkg" then
+          val source = Path("/Lib.mls")
+          S(ModuleResolver.ResolvedModule.File(source, source, "Public"))
+        else N
+    val compiler = compilerWithResolver(fs, resolver)
+    fs.write("/Lib.mls", "#lang(0.3.x)\nfun Lib() = 21")
+    fs.write("/Main.mls", """#lang(0.3.x)
+                            |import "pkg"
+                            |import "pkg" as Other
+                            |fun Main() = Public() + Other()
+                            |""".stripMargin)
+    val result = compiler.compile("/Main.mls")
+    assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    assert(fs.readCount(Path("/Lib.mls")) == 1)
+
   test("WASM artifacts use the virtual filesystem and invalidate with their dependencies"):
     val fs = new CountingFileSystem(loadStandardLibrary())
     given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
