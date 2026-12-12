@@ -440,6 +440,16 @@ fun ownedSizes() =
 ownedSizes()
 //│ = [1, 1, 0, 0]
 
+// A stored singleton supplies the class for a pattern and the members of the matched value.
+:expect [1, 1, 0]
+fun sizesViaAlias() = {
+  let Saved = o1.Unit
+  fun sizeOf(v) = if v is Saved as unit then unit.size else 0
+  [sizeOf(o1.Unit), sizeOf(new o1.Unit), sizeOf(0)]
+}
+sizesViaAlias()
+//│ = [1, 1, 0]
+
 // The pattern of an object matches the object while the object's own fields are initialized.
 
 :expect [1, 1, 1]
