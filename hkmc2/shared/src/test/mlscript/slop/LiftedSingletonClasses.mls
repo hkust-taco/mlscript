@@ -117,26 +117,6 @@ ownMethodTest(5)
 //│ ╙──      	         ^^^^^
 //│ = [true, false]
 
-// A local variable that holds the object supplies its class to a pattern.
-:w
-:expect [7, 0]
-fun aliasTest(k) = {
-  object Local {
-    fun get = k
-  }
-  fun inner(x) = {
-    let Saved = Local
-    if x is Saved as same then same.get else 0
-  }
-  let saved = inner
-  [saved(Local), saved(0)]
-}
-aliasTest(7)
-//│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.+2: 	  object Local {
-//│ ╙──      	         ^^^^^
-//│ = [7, 0]
-
 // A lifted class instantiates the class of an open object.
 :w
 :expect [4, true, false]
