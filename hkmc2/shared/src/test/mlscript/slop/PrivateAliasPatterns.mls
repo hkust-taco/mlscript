@@ -1,0 +1,51 @@
+:.
+:js
+
+
+// A pattern can name its class through a member that holds the class, or that holds an object.
+
+class C {
+  fun tag = 1
+}
+
+object O {
+  fun tag = 2
+}
+
+module Public {
+  val K = C
+  val P = O
+  fun test(x) = if x is K then 1 else if x is P then 2 else 0
+}
+
+:expect [1, 2, 0]
+[Public.test(new C), Public.test(O), Public.test(0)]
+//│ = [1, 2, 0]
+
+module Private {
+  private val K = C
+  private val P = O
+  fun make = new K
+  fun testClass(x) = if x is K then 1 else 0
+  fun testObject(x) = if x is P then 1 else 0
+}
+
+:expect 1
+Private.make.tag
+//│ = 1
+
+// [test:pattern-through-private-member]
+// FIXME: The pattern reads the public property of the module that has the name of the private
+// member. The class that the member holds is not private, and code generation takes the storage
+// of the selected member from that class.
+:fixme
+:expect [1, 0]
+[Private.testClass(new C), Private.testClass(0)]
+//│ ═══[RUNTIME ERROR] TypeError: Right-hand side of 'instanceof' is not an object
+//│ ═══[RUNTIME ERROR] Expected: '[1, 0]', got: 'undefined'
+
+:fixme
+:expect [1, 0]
+[Private.testObject(O), Private.testObject(0)]
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'class')
+//│ ═══[RUNTIME ERROR] Expected: '[1, 0]', got: 'undefined'

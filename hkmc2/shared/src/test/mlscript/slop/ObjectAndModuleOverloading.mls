@@ -1,0 +1,24 @@
+:.
+:js
+
+
+// [test:object-and-module-overloading]
+// FIXME: Elaboration accepts a module next to an object of the same name, and takes the class of the
+// object for the companion class of the module, whereas the object has no companion. Code generation
+// then defines the class of the object twice. Whether such a pair should be rejected, or should
+// define the object and its companion, is not decided.
+:fixme
+object Paired {
+  fun inst = 1
+}
+module Paired {
+  val stat = 2
+}
+Paired.stat
+//│ /!\ Warning: object identity between equal objects was not preserved by TailRecOpt
+//│ /!\ Offending: LoweredParamList: ‹empty›
+//│ ╔══[INTERNAL ERROR] `class:Paired` is already in scope
+//│ ║  l.+1: 	object Paired {
+//│ ╙──      	       ^^^^^^
+//│ > let Paired1;try { globalThis.Object.freeze(class Paired1‹BAD_SHADOW› {   static {     globalThis.Object.freeze(new this)   }   constructor() {     if (Paired1 !== void 0) throw globalThis.Error("Object 'Paired' has already been initialized.");     Paired1 = this;     Object.defineProperty(this, "class", {       value: Paired1‹BAD_SHADOW›     });   }   get inst() {     return 1;   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["object", "Paired"]; }); globalThis.Object.freeze(class Paired1‹BAD_SHADOW› {   static {     globalThis.Object.freeze(new this)   }   constructor() {     if (Paired1 !== void 0) throw globalThis.Error("Object 'Paired' has already been initialized.");     Paired1 = this;     Object.defineProperty(this, "class", {       value: Paired1‹BAD_SHADOW›     });   }   get inst() {     return 1;   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["object", "Paired"]; }); block$res2 = Paired1.stat;; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
+//│ ═══[COMPILATION ERROR] [Uncaught SyntaxError] Invalid or unexpected token
