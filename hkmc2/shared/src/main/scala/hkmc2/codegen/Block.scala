@@ -962,8 +962,8 @@ object ValDefn:
   * as unknown, absent (a root), or known, independently of the remaining metadata.
   * `companionClass` is installed by `ClsLikeDefn` for modules attached to a class, including
   * standalone modules with synthetic classes. Other inner symbols are their own member containers.
-  * `termCompanion` identifies the function carrying this class/module's runtime value. Accessing
-  * that value must use the function's storage, including its private name, before selecting `.class`.
+  * `termCompanion` identifies the term overload of the class or module. References to
+  * either overload share the member binding and retain their own definition symbol.
   */
 final case class ClassHeader(parent: ClassHeader.Parent, companionClass: Opt[InnerSymbol], termCompanion: Opt[TermSymbol])
 
@@ -1064,7 +1064,7 @@ final case class ClsLikeDefn(
 
 // * This is only supposed to be for companion module definitions (notably, not for `object`)
 final case class ClsLikeBody(
-    isym: ModuleOrObjectSymbol,
+    isym: ModuleSymbol,
     methods: Ls[FunDefn],
     privateFields: Ls[TermSymbol],
     publicFields: Ls[BlockMemberSymbol -> TermSymbol],
@@ -1086,7 +1086,7 @@ final case class ClsLikeBody(
 object ClsLikeBody:
   // TODO rm `empty`? it's currently unused
   def empty(id: Tree.Ident)(using State) = ClsLikeBody(
-    isym = ModuleOrObjectSymbol(Tree.DummyTypeDef(syntax.Mod), id),
+    isym = ModuleSymbol(Tree.DummyTypeDef(syntax.Mod), id),
     methods = Nil,
     privateFields = Nil,
     publicFields = Nil,
@@ -1113,7 +1113,9 @@ case class Unreachable(cause: Str) extends BlockTail with ProductWithTail
 
 enum Case:
   case Lit(lit: Literal)
-  case Cls(cls: ClassLikeSymbol, path: Path)
+  /** A scoped test also depends on the enclosing instance or local activation.
+    * A nominal type alone cannot prove that such a test succeeds. */
+  case Cls(cls: ClassLikeSymbol, path: Path, scoped: Bool)
   case Tup(len: Int, inf: Bool)
   /** checks field existence
     * @param safe true will omit the instanceof Object check
@@ -1122,13 +1124,13 @@ enum Case:
   
   def showDbg(using DebugPrinter): Str = this match
     case Lit(lit) => lit.idStr
-    case Cls(cls, path) => s"Cls(${cls.showDbg}, ${path.showDbg})"
+    case Cls(cls, path, _) => s"Cls(${cls.showDbg}, ${path.showDbg})"
     case Tup(len, inf) => s"Tup($len, $inf)"
     case Field(name, safe) => s"Field(${name.showDbg}, $safe)"
   
   lazy val freeVars: Set[FreeSymbol] = this match
     case Lit(_) => Set.empty
-    case Cls(_, path) => path.freeVars
+    case Cls(_, path, _) => path.freeVars
     case Tup(_, _) => Set.empty
     case Field(_, _) => Set.empty
 
@@ -1249,7 +1251,7 @@ sealed abstract class Result extends Located:
     // selection such as `this.field` uses the same symbol to find the field's type.
     case path @ (_: Value.MemberRef | _: Select | _: SuperSelect | _: DynSelect) => path.targetSymbol match
       case S(term: TermSymbol) => term.erasedType
-      case S(mod: ModuleOrObjectSymbol) => mod.erasedType
+      case S(mod: ModuleSymbol) => mod.erasedType
       // A reference to a class denotes the class object (a `Class`). Class objects and pattern
       // singletons have no nominal erased type of their own.
       case S(_: ClassSymbol | _: PatternSymbol) => S(ErasedType.Unknown)
@@ -1257,7 +1259,7 @@ sealed abstract class Result extends Located:
       // selection (dynamic field access) has no member declaration to supply a type.
       case S(_: TypeAliasSymbol) | N => N
     case Value.This(cls: ClassSymbol) => S(ErasedType.ValueLike(rsc = S(false), cls))
-    case Value.This(mod: ModuleOrObjectSymbol) => mod.erasedType
+    case Value.This(mod: ModuleSymbol) => mod.erasedType
     // A pattern receiver is its singleton. The host supplies the dynamic global receiver.
     case Value.This(_: PatternSymbol | _: TopLevelSymbol) => S(ErasedType.Unknown)
     case Value.Lit(lit) => S(ErasedType.ofLiteral(lit))
@@ -1674,11 +1676,9 @@ sealed abstract class Path extends TrivialResult:
   def selSN(id: Str): Path = selN(new Tree.Ident(id))
   def asArg = Arg(spread = N, this)
   /** The nominal class of a constructor or parent operand, when statically known. */
-  def classSymbol: Opt[BaseTypeSymbol] = this match
-    case ObjectClass(obj) => obj.targetSymbol.flatMap(_.asObj)
-    case _ => targetSymbol.flatMap:
-      case ctor: ClassCtorSymbol => S(ctor.associatedCls)
-      case sym => sym.asCls
+  def classSymbol: Opt[ClassSymbol] = targetSymbol.flatMap:
+    case ctor: ClassCtorSymbol => S(ctor.associatedCls)
+    case sym => sym.asCls
   def targetSymbol: Opt[DefinitionSymbol[?]] = this match
     case ref: Value.MemberRef => S(ref.disamb)
     case sel: Select => sel.symbol
@@ -1692,18 +1692,6 @@ sealed abstract class Path extends TrivialResult:
 case class Select(qual: Path, name: Tree.Ident)(val symbol: Opt[DefinitionSymbol[?]], val toLoc: Opt[Loc])(val sanitize: Boolean) extends Path with ProductWithExtraInfo:
   def withLoc(loc: Opt[Loc]): Select = if loc == toLoc then this else copy()(symbol, loc)(sanitize)
   def extraInfo(using DebugPrinter): Str = symbol.map(s => s"sym=${s.showAsPlain}").mkString
-
-/** The class stored on an object's instance. Keep the selection explicit so that saving or
-  * substituting the object path preserves the distinction between the instance and its class.
-  * The object declaration belongs to the qualifier, including for a private nested object.
-  */
-object ObjectClass:
-  /** The name of the property of an object that holds the class of the object. */
-  val propertyName: Str = "class"
-  def apply(obj: Path): Path = obj.selSN(propertyName)
-  def unapply(path: Path): Opt[Path] = path match
-    case sel @ Select(obj, id) if id.name == propertyName && sel.symbol.isEmpty && obj.targetSymbol.exists(_.asObj.isDefined) => S(obj)
-    case _ => N
 
 /** A read of the `value` field of the class of a fixed-size number type, as in `x.value` where `x` has type `Int32`.
   *

@@ -604,7 +604,7 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
             case _ =>
               warn(msg"The recursive context must occur as exactly one direct constructor argument." -> pattern.toLoc)
               N
-        case _: ModuleOrObjectSymbol =>
+        case _: ModuleSymbol =>
           warn(msg"This alternative is not supported by fixed-point pattern compilation." -> pattern.toLoc)
           N
       case _ =>

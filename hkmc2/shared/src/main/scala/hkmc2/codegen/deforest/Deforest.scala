@@ -50,8 +50,8 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
     * Returns `N` when its class or tuple length does not determine the answer.
     */
   private def matches(ctor: CtorCls, cse: Case): Opt[Bool] = (ctor, cse) match
-    case (cls: TypeSymbol, Case.Cls(expected: TypeSymbol, _)) => ErasedType.isSubtypeOf(cls, expected)
-    case (_: Int, Case.Cls(expected: TypeSymbol, _)) => ErasedType.isSubtypeOf(summon[Elaborator.Ctx].builtins.Array, expected)
+    case (cls: TypeSymbol, Case.Cls(cls = expected: TypeSymbol, scoped = false)) => ErasedType.isSubtypeOf(cls, expected)
+    case (_: Int, Case.Cls(cls = expected: TypeSymbol, scoped = false)) => ErasedType.isSubtypeOf(summon[Elaborator.Ctx].builtins.Array, expected)
     case (length: Int, Case.Tup(expected, inf)) => S(if inf then length >= expected else length == expected)
     // Objects and tuples cannot satisfy a primitive literal case.
     case (_, Case.Lit(_)) => S(false)
@@ -244,7 +244,9 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
         // Fusion omits the constructor body and qualifier, so neither may have effects.
         // Matching argument counts prevents the rewrite from dropping argument evaluations.
         case CtorProducer(_, args, selectedFrom) => args.length == ctor.args.length &&
-          selectedFrom.forall(_.isPure) && ConstructorElision.isHarmless(ctor.ctor)
+          selectedFrom.forall(_.isPure) &&
+          // A reference to an existing singleton executes no constructor.
+          (ctor.exprId.getResult.isInstanceOf[Path] || ConstructorElision.isHarmless(ctor.ctor))
         case _ => false
       if !canSkipConstruction || dests.exists(_.isInstanceOf[MarkerConsStrat]) then
         N

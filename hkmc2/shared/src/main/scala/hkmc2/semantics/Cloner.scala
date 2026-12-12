@@ -24,7 +24,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
   private lazy val members = mutable.Map.empty[BlockMemberSymbol, BlockMemberSymbol]
   private lazy val terms = mutable.Map.empty[TermSymbol, TermSymbol]
   private lazy val classes = mutable.Map.empty[ClassSymbol, ClassSymbol]
-  private lazy val modules = mutable.Map.empty[ModuleOrObjectSymbol, ModuleOrObjectSymbol]
+  private lazy val modules = mutable.Map.empty[ModuleSymbol, ModuleSymbol]
   private lazy val aliases = mutable.Map.empty[TypeAliasSymbol, TypeAliasSymbol]
   private lazy val patterns = mutable.Map.empty[PatternSymbol, PatternSymbol]
   private lazy val constructors = mutable.Map.empty[ClassCtorSymbol, ClassCtorSymbol]
@@ -37,7 +37,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
   override def mapBlockMemberSym(s: BlockMemberSymbol): BlockMemberSymbol = members.getOrElse(s, outer.mapBlockMemberSym(s))
   override def mapTermSym(s: TermSymbol): TermSymbol = terms.getOrElse(s, outer.mapTermSym(s))
   override def mapClsSym(s: ClassSymbol): ClassSymbol = classes.getOrElse(s, outer.mapClsSym(s))
-  override def mapModuleSym(s: ModuleOrObjectSymbol): ModuleOrObjectSymbol = modules.getOrElse(s, outer.mapModuleSym(s))
+  override def mapModuleSym(s: ModuleSymbol): ModuleSymbol = modules.getOrElse(s, outer.mapModuleSym(s))
   override def mapTypeAliasSym(s: TypeAliasSymbol): TypeAliasSymbol = aliases.getOrElse(s, outer.mapTypeAliasSym(s))
   override def mapPatSym(s: PatternSymbol): PatternSymbol = patterns.getOrElse(s, outer.mapPatSym(s))
   override def mapClassCtorSym(s: ClassCtorSymbol): ClassCtorSymbol = constructors.getOrElse(s, outer.mapClassCtorSym(s))
@@ -51,11 +51,11 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
 
   private def mapType(s: TypeSymbol): TypeSymbol = s match
     case s: ClassSymbol => s.subst
-    case s: ModuleOrObjectSymbol => s.subst
+    case s: ModuleSymbol => s.subst
     case s: TypeAliasSymbol => s.subst
 
   private def mapClassCompanion(s: ClassCompanionSymbol): ClassCompanionSymbol = s match
-    case s: ModuleOrObjectSymbol => s.subst
+    case s: ModuleSymbol => s.subst
     case s: TypeAliasSymbol => s.subst
 
   private def mapModuleCompanion(s: ModuleCompanionSymbol): ModuleCompanionSymbol = s match
@@ -107,6 +107,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
     labels(s) = new LabelSymbol(s.trm, s.nme)
 
   private def bindTerm(s: TermSymbol): Unit = s match
+    case s: ObjectSymbol => terms.getOrElseUpdate(s, new ObjectSymbol(s.owner.map(_.subst), s.associatedCls.subst))
     case s: ClassCtorSymbol => constructors.getOrElseUpdate(s,
       new ClassCtorSymbol(s.k, s.owner.map(_.subst), s.associatedCls.subst))
     case s => terms.getOrElseUpdate(s, {
@@ -115,10 +116,10 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       copy
     })
 
-  private def bindInner(s: ClassSymbol | ModuleOrObjectSymbol | PatternSymbol): Unit =
+  private def bindInner(s: ClassSymbol | ModuleSymbol | PatternSymbol): Unit =
     val copy = s match
       case s: ClassSymbol => classes.getOrElseUpdate(s, new ClassSymbol(s.tree, s.id))
-      case s: ModuleOrObjectSymbol => modules.getOrElseUpdate(s, new ModuleOrObjectSymbol(s.tree, s.id))
+      case s: ModuleSymbol => modules.getOrElseUpdate(s, new ModuleSymbol(s.tree, s.id))
       case s: PatternSymbol =>
         val fresh = patterns.getOrElseUpdate(s, new PatternSymbol(s.id, s.params, s.body))
         // The pattern symbol owns its generated methods outside the declaration body. Register both
@@ -141,7 +142,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
         val copy = located(tree, tree.copy())
         (tree.symbol, copy.symbol) match
           case (old: ClassSymbol, fresh: ClassSymbol) => classes(old) = fresh
-          case (old: ModuleOrObjectSymbol, fresh: ModuleOrObjectSymbol) => modules(old) = fresh
+          case (old: ModuleSymbol, fresh: ModuleSymbol) => modules(old) = fresh
           case (old: TypeAliasSymbol, fresh: TypeAliasSymbol) => aliases(old) = fresh
           case (old: PatternSymbol, fresh: PatternSymbol) => patterns(old) = fresh
           case _ => lastWords("A copied type declaration must retain its kind")
@@ -178,11 +179,12 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       case _ => ()
     stats.foreach:
       case d: ClassLikeDef => d.sym match
-        case s: (ClassSymbol | ModuleOrObjectSymbol | PatternSymbol) => bindInner(s)
+        case s: (ClassSymbol | ModuleSymbol | PatternSymbol) => bindInner(s)
       case d: TypeDef => aliases.getOrElseUpdate(d.sym, new TypeAliasSymbol(d.sym.id))
       case _ => ()
     stats.foreach:
       case d: TermDefinition => bindTerm(d.tsym)
+      case d: ClassDef.Singleton => bindTerm(d.value)
       case d: ClassDef => d.ctorSym.foreach(bindTerm)
       case LetDecl(s: TermSymbol, _) => bindTerm(s)
       case _ => ()
@@ -204,7 +206,8 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
     prepareDefinitions(stats)
     prepareLocals(stats)
     (terms.iterator ++ constructors.iterator).foreach: (source, copy) =>
-      copy.initializeErasure:
+      // ObjectSymbol derives its erasure directly from the fresh class.
+      if !copy.isInstanceOf[ObjectSymbol] then copy.initializeErasure:
         source.sourceErasure.map:
           case sig: ErasedCallableSignature => sig.mapTypes(valueType)
           case tpe: ErasedValueType => valueType(tpe)
@@ -375,7 +378,14 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
               ctorAnnotations = s.ctorAnnotations.map(scope.annotation))(s.toLoc, s.headerLoc, s.ctorLoc)
             c.sym.defn = S(c)
             c
-          case s: ModuleOrObjectDef =>
+          case s: ClassDef.Singleton =>
+            definition(s.value.defn.get)
+            val c = s.copy(owner = s.owner.map(_.subst), sym = s.sym.subst, bsym = s.bsym.subst,
+              tparams = tparams, paramsOpt = s.paramsOpt.map(scope.parameterList), auxParams = auxParams,
+              ext = ext, body = body, annotations = annotations)(s.toLoc, s.headerLoc)
+            c.sym.defn = S(c)
+            c
+          case s: ModuleDef =>
             val c = s.copy(owner = s.owner.map(_.subst), sym = s.sym.subst, bsym = s.bsym.subst,
               tparams = tparams, paramsOpt = s.paramsOpt.map(scope.parameterList), auxParams = auxParams,
               ext = ext, body = body, companion = s.companion.map(mapModuleCompanion), annotations = annotations)(s.path, s.toLoc, s.headerLoc)
@@ -485,9 +495,9 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       case FlatPattern.Lit(literal) => FlatPattern.Lit(literal)
       case p @ FlatPattern.ClassLike(constructor, symbol, arguments, refined) =>
         arguments.foreach(_.foreach((sym, _) => bindLocal(sym)))
-        val cls: ClassSymbol | ModuleOrObjectSymbol = symbol match
+        val cls: ClassSymbol | ModuleSymbol = symbol match
           case s: ClassSymbol => s.subst
-          case s: ModuleOrObjectSymbol => s.subst
+          case s: ModuleSymbol => s.subst
         FlatPattern.ClassLike(term(constructor), cls,
           arguments.map(_.map((sym, loc) => sym.subst -> loc)), refined)(Tree.Dummy)
       case FlatPattern.Tuple(size, inf) => FlatPattern.Tuple(size, inf)

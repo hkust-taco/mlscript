@@ -168,7 +168,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
                 val fieldSymbol = TempSymbol(N, initErasedType = N, param.sym.nme)
                 ((fieldSymbol, param.toLoc) :: argAcc, fieldAcc + ((param.sym.id: Ident | Int) -> fieldSymbol))
               (S(arguments.reverse), fields)
-          case _: ModuleOrObjectSymbol => empty
+          case _: ModuleSymbol => empty
         case _: syntax.Literal => empty
       val consequent = Split.Else(multiMatcherBranch(specialized, scrutinee, classFields))
       Branch(scrutinee.safeRef, head.toFlatPattern(classFieldArguments), consequent) :: branches

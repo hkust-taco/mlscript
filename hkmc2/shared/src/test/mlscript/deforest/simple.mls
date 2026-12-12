@@ -573,7 +573,7 @@ f(id(A)) + f(A)
 //│ };
 //│ define f⁰ as fun f¹(x) {
 //│   match x
-//│     A⁰ =>
+//│     A¹ =>
 //│       return 1
 //│     else
 //│       throw new globalThis⁰.Error⁰("match error")
