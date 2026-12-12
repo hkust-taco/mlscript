@@ -1,10 +1,10 @@
 const definitionMetadata = globalThis.Symbol.for("mlscript.definitionMetadata");
 const prettyPrint = globalThis.Symbol.for("mlscript.prettyPrint");
 import runtime from "./Runtime.mjs";
-import RuntimeJS from "./RuntimeJS.mjs";
-import Rendering from "./Rendering.mjs";
-import LazyArray from "./LazyArray.mjs";
-import Iter from "./Iter.mjs";
+import * as RuntimeJS from "./RuntimeJS.mjs";
+import * as Rendering from "./Rendering.mjs";
+import * as LazyArray from "./LazyArray.mjs";
+import * as Iter from "./Iter.mjs";
 let continuation, Runtime1, lambda, lambda1, lambda2, lambda3, lambda4, lambda5, lambda6, lambda$, lambda$1, lambda$2, Capture$scope341, lambda$3, Capture$scope361, lambda$4, lambda$5, continuation$;
 continuation$ = function continuation$(Runtime2, resume) {
   return (value) => {
@@ -88,7 +88,7 @@ lambda1 = (undefined, function (scope34$cap, cont, m, marker, ..._) {
 lambda = (undefined, function (l, ..._) {
   let tmp, tmp1;
   tmp = l.localName + "=";
-  tmp1 = runtime.safeCall(Rendering.render(l.value));
+  tmp1 = runtime.safeCall(("default" in Rendering ? Rendering.default : Rendering).render(l.value));
   return tmp + tmp1
 });
 lambda$2 = (undefined, function (Runtime2) {
@@ -191,13 +191,13 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "LoopEnd"];
     });
-    Runtime.short_and = RuntimeJS.short_and;
-    Runtime.short_or = RuntimeJS.short_or;
-    Runtime.bitand = RuntimeJS.bitand;
-    Runtime.bitnot = RuntimeJS.bitnot;
-    Runtime.bitor = RuntimeJS.bitor;
-    Runtime.shl = RuntimeJS.shl;
-    Runtime.try_catch = RuntimeJS.try_catch;
+    Runtime.short_and = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).short_and;
+    Runtime.short_or = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).short_or;
+    Runtime.bitand = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).bitand;
+    Runtime.bitnot = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).bitnot;
+    Runtime.bitor = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).bitor;
+    Runtime.shl = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).shl;
+    Runtime.try_catch = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).try_catch;
     Runtime.EffectHandle = function EffectHandle(_reified) {
       return globalThis.Object.freeze(new EffectHandle.class(_reified));
     };
@@ -272,7 +272,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         Runtime.Tuple = this
       }
       static {
-        Tuple.split = LazyArray.__split;
+        Tuple.split = ("default" in LazyArray ? LazyArray.default : LazyArray).__split;
       }
       static slice(xs, i, j) {
         let tmp;
@@ -286,11 +286,11 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
       }
       static lazySlice(xs, i, j) {
         let callPrefix;
-        callPrefix = runtime.safeCall(LazyArray.dropLeftRight(i, j));
+        callPrefix = runtime.safeCall(("default" in LazyArray ? LazyArray.default : LazyArray).dropLeftRight(i, j));
         return runtime.safeCall(callPrefix(xs))
       }
       static lazyConcat(...args) {
-        return runtime.safeCall(LazyArray.__concat(...args))
+        return runtime.safeCall(("default" in LazyArray ? LazyArray.default : LazyArray).__concat(...args))
       }
       static get(xs, i) {
         let scrut, scrut1, tmp;
@@ -306,7 +306,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         return xs.at(i);
       }
       static isArrayLike(xs) {
-        return runtime.safeCall(Iter.isArrayLike(xs))
+        return runtime.safeCall(("default" in Iter ? Iter.default : Iter).isArrayLike(xs))
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["class", "Tuple"];
@@ -335,7 +335,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["class", "StrOps"];
     });
-    Runtime.render = Rendering.render;
+    Runtime.render = ("default" in Rendering ? Rendering.default : Rendering).render;
     (class TraceLogger {
       static {
         Runtime.TraceLogger = this

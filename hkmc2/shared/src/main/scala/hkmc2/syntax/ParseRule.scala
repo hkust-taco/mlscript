@@ -400,7 +400,7 @@ class ParseRules(using State):
     prefixed(`throw`),
     prefixed(`yield`),
     prefixed(`yield*`),
-    prefixed(`import`),
+    prefixed(`import`, standaloneExprOrBlk*),
     // * A prefix `=>` followed by an indented or curly-brace block takes the whole block as its body,
     // * so that `=> { x: _, y: _ }` means `(a, b) => { x: a, y: b }`.
     // * Without the block alternative, the parser would distribute the keyword over the block's elements

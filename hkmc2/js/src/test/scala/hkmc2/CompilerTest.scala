@@ -252,12 +252,11 @@ class CompilerTest extends AnyFunSuite:
     compiler.compile("/B.mls")
 
     val js = fs.read("/B.mjs")
-    val defaultDependencies = js.linesIterator.filter: line =>
-      line.startsWith("import Alpha") || line.startsWith("import Zulu")
+    val hostDependencies = js.linesIterator.filter(_.startsWith("import * as "))
     val privateDependencies = js.linesIterator.filter(_.contains("modulePrivate")).toList
-    assert(defaultDependencies.toList == List(
-      "import Alpha from \"./Alpha.js\";",
-      "import Zulu from \"./Zulu.js\";",
+    assert(hostDependencies.toList == List(
+      "import * as Alpha from \"./Alpha.js\";",
+      "import * as Zulu from \"./Zulu.js\";",
     ))
     assert(privateDependencies == List(
       "import { _$_modulePrivate_$_helper as helper } from \"./A.mjs\";",

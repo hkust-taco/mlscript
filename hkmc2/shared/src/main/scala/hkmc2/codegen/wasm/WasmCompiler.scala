@@ -124,7 +124,7 @@ export default undefined;
             given Elaborator.Ctx = art.ctx
             val sourceSymbols = art.sourceImports.iterator.map(_.sym).toSet
             WatBuilder.fresh(FileCompilation(bindings, sourceSymbols)).fileModule(
-              art.ir.copy(imports = art.ir.imports.filterNot(_._1 == State.runtimeSymbol)), art.compilationUnit.defaultExport, path.up)
+              art.ir.copy(imports = art.ir.imports.filterNot(_.local == State.runtimeSymbol)), art.compilationUnit.defaultExport, path.up)
         .map: compiled =>
           val watPath = output(path, ".wat")
           val dependencyPaths = imported.iterator.map { case (source, _) =>

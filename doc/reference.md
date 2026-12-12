@@ -2282,7 +2282,28 @@ declare fun parseInt(str: Str, radix: Int): Int
 
 ## 15. Modules, Imports, and Namespaces
 
-### Importing Files
+### Importing Names
+
+`import` takes a selector. An identifier at its root refers to a name in scope.
+A string at its root loads a file or host module. In either case, the same rules
+govern member selection, aliases, wildcards, and exclusions. For example, these
+two statements together
+
+```mlscript
+import "./Option.mls" as Opt
+import Opt.{ Some as Wrap, None }
+```
+
+give `Wrap` and `None` the same meanings as this single statement, which keeps
+the intermediate module out of scope.
+
+```mlscript
+import "./Option.mls".{ Some as Wrap, None }
+```
+
+A file import must occur at the top level. It loads one module even for an empty
+group or a group with several members. An MLscript file supplies the definition
+named after the file. A bare file import binds it under that name.
 
 ```mlscript
 import "./Option.mls"
@@ -2290,9 +2311,25 @@ import "./Stack.mls"
 import "../../mlscript-compile/Iter.mls"
 ```
 
-### Opening Modules
+For a JavaScript module, the root denotes its default export if present, even
+when that value is `null` or `undefined`. Without a default, the root denotes the
+module namespace. Append `/*` inside the path to request the namespace explicitly.
 
-Bring module members into scope:
+```mlscript
+import "./Foo.js".{ greet as hello }
+import "./Foo.js/*".{ greet as namedGreeting }
+```
+
+If `Foo.js` exports both a default object and a named `greet`, `hello` selects
+the object's `greet` and `namedGreeting` selects the named export. Each selection
+uses ordinary member lookup on its receiver. An absent member of the default
+object does not trigger a second lookup in the namespace.
+
+### Selecting Members
+
+For compatibility, `open` is a synonym for `import` in selector statements.
+The examples below also work with `import`. The declaration modifier in
+`open class` and the expression syntax `Stack.{ ... }` have separate meanings.
 
 ```mlscript
 open Option.{ * }

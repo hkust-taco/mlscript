@@ -2082,7 +2082,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     summon[Erasure].requireCompleted(main)
     
     val (imps, funs, rest) = splitBlock(main.stats, Nil, Nil, Nil)
-    if summon[Erasure].hasErrors then return Program(imps.map(imp => imp.sym -> imp.str), compError)
+    val imports = imps.map(imp => ImportSpec(imp.sym, imp.str, imp.kind))
+    if summon[Erasure].hasErrors then return Program(imports, compError)
     
     // * File-level values participate in the compilation unit's default export and private ABI.
     // * Only values inside local blocks can be replaced by fresh variables without breaking that linkage.
@@ -2094,7 +2095,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         block(funs ::: rest, R(main.res))(ImplctRet)
     
     Program(
-      imps.map(imp => imp.sym -> imp.str),
+      imports,
       blk
     )
   

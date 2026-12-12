@@ -118,7 +118,9 @@ class CompilerCtx(
       val dtl = new PhaseTraceLogger(debug):
         protected def phaseEnabled(config: Config.Debug): Bool = config.optimizations
 
-      given Elaborator.Ctx = prelude
+      // An import can shadow a prelude name such as `fs`, but cannot displace a
+      // definition in the importing file. Keep the two lexical scopes distinct.
+      given Elaborator.Ctx = prelude.nestLocal(file.baseName, isTopLevel = true)
       val artifactCtx = derive(parse.origin.fileName, dependencies)
       val elab =
         given CompilerCtx = artifactCtx
@@ -161,10 +163,10 @@ class CompilerCtx(
         case _ => t.subTerms.exists(findQuote)
       val hasQuote = findQuote(blk0)
       val blk = new Term.Blk(
-        Import(State.runtimeSymbol, paths.runtimeFile.toString, paths.runtimeFile)(N) ::
+        Import(State.runtimeSymbol, paths.runtimeFile.toString, paths.runtimeFile, ImportKind.Default)(N) ::
           // Only import `Term.mls` when necessary.
           (if hasQuote then
-            Import(State.termSymbol, paths.termFile.toString, paths.termFile)(N) :: blk0.stats
+            Import(State.termSymbol, paths.termFile.toString, paths.termFile, ImportKind.Default)(N) :: blk0.stats
           else
             blk0.stats),
         blk0.res
@@ -304,17 +306,18 @@ object CompilerCtx:
 
   /** Collect import provenance after elaboration has assembled all user and synthetic imports.
     *
-    * Only locally-owned symbols belong in the table. An unaliased `.mls` import retains the
+    * Only locally-owned symbols belong in the table. A default `.mls` import retains the
     * imported compilation unit's symbol, whose defining-unit provenance must remain authoritative.
     */
-  private def collectImportedModulePaths(blk: Term.Blk)(using state: State): Map[ImportSymbol, Str] =
-    var paths = Map.empty[ImportSymbol, Str]
+  private def collectImportedModulePaths(blk: Term.Blk)(using state: State): Map[ImportSymbol, (Str, ImportKind)] =
+    var paths = Map.empty[ImportSymbol, (Str, ImportKind)]
     def collect(statement: semantics.Statement): Unit =
       statement match
-      case Import(sym, path, _) if sym.getState is state =>
+      case Import(sym, path, _, kind) if sym.getState is state =>
+        val binding = (path, kind)
         paths.get(sym) match
-        case S(previous) => assert(previous === path, (sym, previous, path))
-        case N => paths = paths.updated(sym, path)
+        case S(previous) => assert(previous === binding, (sym, previous, binding))
+        case N => paths = paths.updated(sym, binding)
       case _ =>
       statement.subStatements.foreach(collect)
     collect(blk)

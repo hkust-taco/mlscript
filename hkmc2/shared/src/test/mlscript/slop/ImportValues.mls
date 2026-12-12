@@ -1,0 +1,42 @@
+:.
+
+// A compiled file can import a JavaScript module without a default. Check the same
+// selectors after inlining so that the recovered bindings use the original receivers.
+import "../../mlscript-compile/SelectedImports.mls".{ read }
+
+:noInline
+:expect [true, "default member", "named export", null]
+read()
+//│ = [true, "default member", "named export", null]
+
+:sjs
+:expect [true, "default member", "named export", null]
+read()
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ import * as ImportBindings from "./../../js/ImportBindings.mjs";
+//│ import * as nothing from "./../../js/NullDefault.mjs";
+//│ import * as Test from "./../../js/Test.mjs";
+//│ let tmp;
+//│ tmp = ("default" in Test ? Test.default : Test).greet === Test.greet;
+//│ return globalThis.Object.freeze([
+//│   tmp,
+//│   ("default" in ImportBindings ? ImportBindings.default : ImportBindings).greet,
+//│   ImportBindings.greet,
+//│   ("default" in nothing ? nothing.default : nothing)
+//│ ])
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [true, "default member", "named export", null]
+
+// A null default still counts as an export.
+:expect true
+import "../../js/NullDefault.mjs" as nothing
+nothing === null
+//│ = true
+
+// Both source imports and direct host imports must return the exported promise.
+:expect [true, true]
+import "../../mlscript-compile/ImportedPromise.mls" as sourcePromise
+import "../../mlscript-compile/ImportedPromise.mjs" as hostPromise
+import "../../js/ImportBindings.mjs/*".{ ready }
+[sourcePromise === ready, hostPromise === ready]
+//│ = [true, true]
