@@ -1,0 +1,32 @@
+:.
+
+// The source module exports Example, which has an inc member.
+:expect 42
+import "../../mlscript-compile/Example.mls" as Source
+open Source.{ inc as plusOne }
+plusOne(41)
+//│ = 42
+
+:!js
+:e
+import "../../mlscript-compile/Example.mls" { inc as addOne }
+//│ ╔══[COMPILATION ERROR] Named imports from MLscript sources currently support only the default module name 'Example'
+//│ ║  l.+1: 	import "../../mlscript-compile/Example.mls" { inc as addOne }
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+// Compare opening the default export with opening the JavaScript module namespace.
+:js
+:sjs
+import "../../js/ImportBindings.mjs" as Lib
+import "../../js/ImportBindings.mjs/*" as NS
+open Lib.{ greet as fromDefault }
+open NS.{ greet as fromNamespace }
+import "../../js/ImportBindings.mjs" { greet as fromList }
+[fromDefault, fromNamespace, fromList]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ import Lib from "./../../js/ImportBindings.mjs";
+//│ import * as NS from "./../../js/ImportBindings.mjs";
+//│ import { greet as fromList } from "./../../js/ImportBindings.mjs";
+//│ return globalThis.Object.freeze([ Lib.greet, NS.greet, fromList ])
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = ["default member", "named export", "named export"]
