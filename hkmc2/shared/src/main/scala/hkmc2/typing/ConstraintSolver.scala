@@ -207,20 +207,20 @@ object ConstraintSolver:
       // variable on either side. No bound on that variable is needed.
       case Conj(i = NF.Inter(x :: Nil), u = excluded) if cctx.cache.facts.below(x, Bot) ||
           excluded.v.exists(y => y.args.isEmpty && cctx.cache.facts.below(x, y)) => ()
-      case Conj(i, u, S(v), S(w), xs, ys) if w.lvl > v.lvl =>
-        val rest = Conj(i, u, S(v), N, xs, ys)
+      case Conj(v1 = S(v), v2 = S(w)) if w.lvl > v.lvl =>
+        val rest = conj.copy(v2 = N).withinLevel(w.lvl)
         val nc = rest.toDnf // always cache the normal form to avoid unexpected cache misses
         log(s"New bound: ${v.showDbg} >: ${nc.showDbg}")
         cctx.nest(nc -> w.toDnf) givenIn:
           ctx.addlb(nc, w)
-      case Conj(i, u, S(v), w, xs, ys) =>
-        val rest = Conj(i, u, N, w, xs, ys)
+      case Conj(v1 = S(v)) =>
+        val rest = conj.copy(v1 = N).withinLevel(v.lvl)
         val nc = (~rest).toDnf // always cache the normal form to avoid unexpected cache misses
         log(s"New bound: ${v.showDbg} <: ${nc.showDbg}")
         cctx.nest(v.toDnf -> nc) givenIn:
           ctx.addub(v, nc)
-      case Conj(i, u, N, S(v), xs,ys) =>
-        val rest = Conj(i, u, N,N,xs,ys)
+      case Conj(v2 = S(v)) =>
+        val rest = conj.copy(v2 = N).withinLevel(v.lvl)
         val c = rest.toDnf // always cache the normal form to avoid unexpected cache misses
         log(s"New bound: ${v.showDbg} :> ${c.showDbg}")
         cctx.nest(c -> v.toDnf) givenIn:
@@ -279,18 +279,22 @@ object ConstraintSolver:
         // Report the subtype error only after its fallbacks have failed.
         cctx.err
 
-  // private class SkolemBoundsInliner(using ctx: KCtx) extends TypeMap:
-  //   val cache: mutable.HashSet[InfVarSymbol] = mutable.HashSet.empty
-  //   override def apply(pol: Bool)(t: Type) = t.toBasic match
-  //     case v @ InfVar(_, s, true) if !cache(s) =>
-  //       cache += s
-  //       apply(pol)(if pol
-  //         then ctx.ubs(s).foldLeft[Type](v)(_ & _)
-  //         else ctx.lbs(s).foldLeft[Type](v)(_ | _))
-  //     case _: ClassLikeType | _: InfVar => t
-  //     case t => super.apply(pol)(t)
-  private def inlineSkolemBounds(ty: Type)(using KCtx): Type = ty // TODO
-  //   (new SkolemBoundsInliner)(true)(ty)
+  /** Add the declared consequences of the rigid atoms in this conjunction.
+    * A positive occurrence implies every upper bound; a negative occurrence
+    * excludes every lower bound. Keep the atoms themselves so dependent bounds
+    * can cancel their opposites. Each branch expands a cyclic bound once. */
+  private def constrainRigid(c: Conj, positive: Set[InfVar], negative: Set[InfVar])
+      (using ctx: KCtx, cc: CCtx, tl: TL, raise: Raise): Unit =
+    val pos = c.ps.filterNot(positive)
+    val neg = c.ns.filterNot(negative)
+    val implied = pos.iterator.flatMap(ctx.skolemBounds(_, true)) ++
+      neg.iterator.flatMap(v => ctx.skolemBounds(v, false).map(~_))
+    if !implied.hasNext then constrainConj(c)
+    else
+      val seenPos = positive ++ pos
+      val seenNeg = negative ++ neg
+      implied.foldLeft[Type](Top)(_ & _).toDnf.cs.foreach: extra =>
+        c.merge(extra).foreach(constrainRigid(_, seenPos, seenNeg))
 
   def constrainImpl(lhs: Type, rhs: Type)
       (using ctx: KCtx, cctx:CCtx)(using TL, Raise)
@@ -299,8 +303,9 @@ object ConstraintSolver:
     if cctx.cached(p) then log(s"Cached!")
     else tl.trace(s"CONSTRAINT ${lhs.showDbg} <: ${rhs.showDbg}"):
       cctx.nest(p) givenIn:
-        val disj = inlineSkolemBounds(lhs & ~rhs).toDnf
-        disj.cs.foreach(constrainConj(_))
+        (lhs & ~rhs).toDnf.cs.foreach: c =>
+          if c.ps.isEmpty && c.ns.isEmpty then constrainConj(c)
+          else constrainRigid(c, Set.empty, Set.empty)
 
   def constrain(lhs: Type, rhs: Type)(using ctx: KCtx, cctx:CCtx)(using TL, Raise): Unit =
     val alternatives = rhs.disjuncts.toList

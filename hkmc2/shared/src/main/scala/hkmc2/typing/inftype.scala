@@ -209,7 +209,7 @@ sealed abstract class Type extends InfType with TypeArg:
     case _ => false
   lazy val discriminator = Discriminator(true)(this).simp
   lazy val partialpattern: Bool = simp match
-    case _: InfVar => false
+    case v: InfVar => v.isSkolem
     case Top | Bot => true
     case ClassLikeType(s, args, refine,congr,_) =>
       val p = args.iterator.zip(congr).forall:

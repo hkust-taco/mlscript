@@ -114,6 +114,8 @@ class InfVarState:
   val upperBounds = new StoredBounds
 
 trait KCtx(using val prim: PrimCtx):
+  /** Declared bounds available when testing a rigid atom in either polarity. */
+  def skolemBounds(v: InfVar, positive: Bool): Iterator[Type]
   def subArg(x: TypeArg, y: TypeArg): Ls[SubOr] =
     SubOr(x.posPart,y.posPart) :: SubOr(y.negPart,x.negPart) :: Nil
   def constrain(c: SubOr)(using CCtx, TL, Raise) = c match
@@ -141,6 +143,12 @@ class InfCtx(
     val ctx: Ctx,
     val cfg: Config
 ) extends KCtx:
+  def skolemBounds(v: InfVar, positive: Bool): Iterator[Type] =
+    require(v.isSkolem)
+    varSt.get(v.sym).iterator.flatMap: st =>
+      if positive then st.upperBounds.iterator.collect { case SubOr(_, upper, None) => upper }
+      else st.lowerBounds.iterator
+
   val lvl: Int = levelScopes.length
   def constraintScope: ConstraintScope = levelScopes.last
   def +=(p: Symbol -> InfType) = env.update(p._1, WhenInhabited.always(p._2))
@@ -241,6 +249,7 @@ object InfCtx:
   * Derived upper bounds inherit that alternative. A failed head passes all
   * `suffix` obligations to `cont`. Both fields participate in the solver's visit key. */
 final case class SuffixCtx(suffix: Ls[SubOr], cont: KCtx)(using PrimCtx) extends KCtx:
+  def skolemBounds(v: InfVar, positive: Bool): Iterator[Type] = cont.skolemBounds(v, positive)
   def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]] = N)(using CCtx, TL, Raise) = cs match
     case N => cont.addub(s, ub, S(suffix))
     case S(Nil) =>

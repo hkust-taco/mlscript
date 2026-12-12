@@ -587,6 +587,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       given InfCtx = nextCtx
       val inner = checked(term, skolemize(pt))
       constrain(inner.effect, Bot) // * never generalize terms with effects
+      // Checking a written forall has no inferred scheme in which to retain
+      // residual constraints. A captured value cannot silently acquire a type
+      // that depends on the caller's private choice of a type argument.
+      if nextCtx.constraintScope.extruded.iterator.hasNext then
+        error(msg"Checking this polymorphic signature would constrain a captured value using a type local to the body."
+          -> term.toLoc :: Nil)
       Checked(pt, inner.actual, Bot)
     case (Term.IfLike(_, IfLikeForm.ReturningIf, split), ty) => // * propagate
       val (value, eff) = typeSplit(split.getExpandedSplit, S(ty))

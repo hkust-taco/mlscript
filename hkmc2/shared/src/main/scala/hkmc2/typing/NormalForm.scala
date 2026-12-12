@@ -98,7 +98,18 @@ final case class Conj(
   v1: Opt[InfVar], v2: Opt[InfVar],
   ps: Ls[InfVar], ns: Ls[InfVar]
 ) extends NormalForm:
-  lazy val toBasic = (i.toBasic & ~u.toBasic & v1.getOrElse(Top) & v2.fold(Top)(~_)).toBasic
+  // Rigid atoms participate in cancellation but cannot receive inferred bounds.
+  // Preserve them when this conjunction becomes a bound on a flexible variable.
+  lazy val toBasic =
+    val base = i.toBasic & ~u.toBasic & v1.getOrElse(Top) & v2.fold(Top)(~_)
+    ns.foldLeft(ps.foldLeft(base)(_ & _))((t, v) => t & ~v).toBasic
+  /** Leaves the rigid tests that a variable at this level may depend on.
+    * Deeper skolems range over every admissible type. Their declared bounds
+    * have already contributed the facts available outside their scope. */
+  def withinLevel(level: Int): Conj =
+    if ps.isEmpty && ns.isEmpty then this
+    else copy(ps = ps.filter(_.lvl <= level), ns = ns.filter(_.lvl <= level))
+
   def merge(that: Conj)(using TL): Opt[Conj] =
   tl.traceNot[Opt[Conj]](s"merge ${this.showDbg} and ${that.showDbg}", r => s"= ${r.map(_.showDbg)}"):
     val Conj(i1, u1, v1, w1, x1, y1) = this
@@ -115,7 +126,9 @@ final case class Conj(
 object Conj:
   val empty: Conj = Conj(NF.Inter.empty, NF.Union.empty, N, N, Nil, Nil)
   def mkVar(v: InfVar, pol: Bool) =
-    if pol then
+    if v.isSkolem then
+      if pol then empty.copy(ps = v :: Nil) else empty.copy(ns = v :: Nil)
+    else if pol then
       Conj(NF.Inter.empty, NF.Union.empty, S(v), N, Nil, Nil)
     else Conj(NF.Inter.empty, NF.Union.empty, N, S(v), Nil, Nil)
   def mkInter(inter: ClassLikeType) =

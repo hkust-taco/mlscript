@@ -344,5 +344,17 @@ fun f(x) = f(x.a)
 //│   'x <: Object & {a: 'tmp}
 //│   'tmp <: 'x
 
+// A caller can choose an A whose values cannot be applied to themselves.
+:e
 f => (let g = x => f(x(x)) in g) as [A] -> A -> A
-//│ Type: (⊤) -> [outer, 'A] -> ('A) -> 'A
+//│ ╔══[COMPILATION ERROR] Type error in block with expected type (A) -> A
+//│ ║  l.+1: 	f => (let g = x => f(x(x)) in g) as [A] -> A -> A
+//│ ║        	              ^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ('x) ->{'eff | 'eff1} 'app  <:  (A) -> A
+//│ ╟── because: cannot constrain  Array & {0: A}  <:  Array & {0: 'x}
+//│ ╟── because: cannot constrain  A  <:  'x
+//│ ╙── because: cannot constrain  A  <:  ('x) ->{'eff} 'app1
+//│ ╔══[COMPILATION ERROR] Checking this polymorphic signature would constrain a captured value using a type local to the body.
+//│ ║  l.+1: 	f => (let g = x => f(x(x)) in g) as [A] -> A -> A
+//│ ╙──      	              ^^^^^^^^^^^^^^^^^
+//│ Type: (⊤) -> [outer, 'A1] -> ('A1) -> 'A1
