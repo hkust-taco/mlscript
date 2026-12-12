@@ -168,8 +168,10 @@ class CompilerTest extends AnyFunSuite:
           |""".stripMargin
 
     fs.write("/A.mls", source("", "before"))
+    // Export the value so module emission must retain the inlined suffix even
+    // when it can discard a pure final expression.
     fs.write("/B.mls", """import "./A.mls"
-                           |A.exposed()
+                           |val B = A.exposed()
                            |""".stripMargin)
     compiler.compile("/A.mls")
     compiler.compile("/B.mls")

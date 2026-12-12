@@ -1,0 +1,18 @@
+:.
+
+// Import the emitted module so Node checks the top-level statement and runs its initializer.
+:silent
+import "../../mlscript-compile/slop/ModuleInitializer.mjs" as Init
+
+:expect 42
+Init()
+//│ = 42
+
+// A worksheet retains the result of a pure final expression in the JS dump.
+:sjs
+:expect 42
+42
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return 42
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
