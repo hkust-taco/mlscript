@@ -162,13 +162,19 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def constrain(x: Type, y: Type)(using ctx: InfCtx, cctx: CCtx): Unit =
     ctx.constrain(SubOr(x,y,N)) // TODO
 
+  /** An inline annotation supplies the expected type of the returned expression.
+    * The enclosing lambda retains its parameter types and inferred effects. */
+  private def annotatedBody(lam: Term.Lam): Term =
+    lam.declaredResult.fold(lam.body)(sign => Term.Asc(lam.body, sign))
+
   private def fundef(td: TermDefinition, lam: Term)
       (using ctx: InfCtx, cctx: CCtx, scope: Scope) = lam match
     case Term.Lam(params, body) =>
       val sym = td.sym
       val signature = td.fullSignature match
         case S(_) => S(ctx.env(sym).value)
-        case N => td.writtenType.map(typeType)
+        case N if td.params.isEmpty => td.writtenType.map(typeType)
+        case N => N
       signature match
       case S(sigTy) =>
         ctx += sym -> sigTy
@@ -567,14 +573,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   trace[Checked](s"${ctx.lvl}. Ascribing ${lhs.showDbg} : ${rhs.showDbg}", res => s"! ${res.effect.showDbg}"):
     given CCtx = CCtx.init(lhs, S(rhs))
     (lhs, rhs) match
-    case (Term.Lam(PlainParamList(params), body), ft @ PolyFunType(args, ret, eff)) => // * annoted functions
+    case (lam @ Term.Lam(PlainParamList(params), body), ft @ PolyFunType(args, ret, eff)) => // * annoted functions
       if params.length != args.length then
         checkedValue(error(msg"Cannot type this ${lhs.describe} as ${rhs.show}" -> lhs.toLoc :: Nil), Bot)
       else
         val nestCtx = ctx.nest
         params.lazyZip(args).foreach((param, ty) => nestCtx += param.sym -> ty)
         given InfCtx = nestCtx
-        val (_, effTy) = ascribe(body, ret)
+        val (_, effTy) = ascribe(annotatedBody(lam), ret)
         constrain(effTy, eff)
         checkedValue(ft, Bot)
     case (Term.Lam(params, body), ft @ ClassLikeType(fn, (args: ClassLikeType)::ret::eff::Nil, _,_,_))
@@ -640,7 +646,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             ctx.env.update(sym, s.result)
             goStats(stats)
           case (td @ TermDefinition(k = Fun, params = ps :: Nil, body = S(body))) :: stats =>
-            fundef(td, Term.Lam(ps, body)(N))
+            fundef(td, Term.Lam(ps, body)(td.writtenType.filter(_ => td.flags.hasResultAnnotation)))
             goStats(stats)
           case (td @ TermDefinition(k = Fun, params = Nil, body = S(body))) :: stats =>
             fundef(td, body)  // * may be a case expressions
@@ -701,7 +707,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         (InfCtx.refinedObj(fs), eff)
       case Term.IfLike(_, IfLikeForm.ReturningIf, split) =>
         typeSplit(split.getExpandedSplit, N)
-      case Lam(PlainParamList(params), body) =>
+      case lam @ Lam(PlainParamList(params), body) =>
         val nestCtx = ctx.nest
         given InfCtx = nestCtx
         val tvs = params.map:
@@ -712,7 +718,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         // A callable arrow already witnesses every component of its domain.
         // Only its returned value and latent effects can use this assumption.
         val live = CallDomain.of(tvs.iterator.flatMap(mono))
-        val (bodyTy, eff) = finish(synthesize(body), live, body)
+        val (bodyTy, eff) = finish(synthesize(annotatedBody(lam)), live, body)
         val inferred = params.lazyZip(tvs).collect { case (p, v: InfVar) if p.sign.isEmpty => p -> v }.toList
         val empty = TypeSimplifier.emptyParameters(inferred.map(_._2))
         inferred.foreach: (param, v) =>

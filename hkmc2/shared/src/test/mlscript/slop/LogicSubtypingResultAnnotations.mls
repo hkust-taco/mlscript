@@ -2,9 +2,23 @@
 #lang(typeCheck: TypeChecking())
 
 // The written Int constrains the result of the body.
-:fixme
 fun sameInt(x: Int): Int = x
-//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type Int
-//│ ║  l.+1: 	fun sameInt(x: Int): Int = x
-//│ ║        	           ^^^^^^^^^^^^^^^^^
-//│ ╙── because: cannot constrain  (Int) -> Int  <:  Int
+//│ Signature of sameInt: (Int) -> Int
+
+:e
+fun wrongResult(x: 2): 1 = x
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type 1
+//│ ║  l.+1: 	fun wrongResult(x: 2): 1 = x
+//│ ║        	                           ^
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Signature of wrongResult: (2) -> 1
+
+fun inferredParam(x): Int = x
+//│ Signature of inferredParam: (Int) -> Int
+
+fun effectfulResult(f: () ->{Bool} Int): Int = f()
+//│ Signature of effectfulResult: (() ->{Bool} Int) ->{Bool} Int
+
+// The arrow is the result of applying makeIdentity once.
+fun makeIdentity(): (Int -> Int) = x => x
+//│ Signature of makeIdentity: () -> (Int) -> Int
