@@ -56,3 +56,12 @@ increment()
 [count, NS.count]
 //│ ═══[RUNTIME ERROR] Expected: '[1, 1]', got: '[0, 1]'
 //│ = [0, 1]
+
+
+// Importing a promise should preserve its identity without awaiting its result.
+:fixme
+:expect true
+import "../../js/ImportBindings.mjs" { ready }
+ready === NS.ready
+//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
+//│ = false
