@@ -163,14 +163,15 @@ fun pow(x) = case
 //│ pow = function pow(x) {
 //│   let lambda2;
 //│   lambda2 = (undefined, function (caseScrut) {
-//│     let baseCall, tmp, tmp1;
+//│     let baseCall, tmp, tmp1, tmp2;
 //│     if (caseScrut === 0) {
 //│       return 1
 //│     }
+//│     tmp2 = x /* as! Int */;
 //│     baseCall = pow(x);
 //│     tmp = caseScrut /* as! Int */ - 1;
 //│     tmp1 = runtime.safeCall(baseCall(tmp));
-//│     return x /* as! Int */ * tmp1 /* as! Int */;
+//│     return tmp2 * tmp1 /* as! Int */;
 //│   });
 //│   return lambda2
 //│ };
@@ -223,14 +224,15 @@ fun fact = case
 //│ fact = function fact() {
 //│   let lambda2;
 //│   lambda2 = (undefined, function (caseScrut) {
-//│     let tmp, tmp1, tmp2;
+//│     let tmp, tmp1, tmp2, tmp3;
 //│     if (caseScrut === 0) {
 //│       return 1
 //│     }
+//│     tmp3 = caseScrut /* as! Int */;
 //│     tmp = fact();
 //│     tmp1 = caseScrut /* as! Int */ - 1;
 //│     tmp2 = runtime.safeCall(tmp(tmp1));
-//│     return caseScrut /* as! Int */ * tmp2 /* as! Int */;
+//│     return tmp3 * tmp2 /* as! Int */;
 //│   });
 //│   return lambda2
 //│ };

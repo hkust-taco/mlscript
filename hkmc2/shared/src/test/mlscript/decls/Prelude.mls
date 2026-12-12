@@ -156,46 +156,86 @@ declare module Date
 declare class ArrayBuffer
 declare module ArrayBuffer
 
-declare class TypedArray
+// The common superclass of the typed arrays, whose elements have type `T` (`%TypedArray%` in JavaScript).
+// A checked index `a.[i]` reads or writes an element. A typed array is not an `Array`.
+// The Wasm backend represents a typed array as a fixed-length Wasm array of mutable elements, packed as `i8`s and
+// `i16`s for 8-bit and 16-bit elements. It supports only the length-taking form of the constructors, and requires
+// the class of a typed array to be known statically.
+declare class TypedArray[T] {
+  val length: Int
+}
 declare module TypedArray
 
-declare class Int8Array
+// The elements narrower than 32 bits are `Int32`s. Writing one stores the low bits of the `Int32`, except in a
+// `Uint8ClampedArray`, which stores the bound of its range that the `Int32` exceeds.
+declare class Int8Array extends TypedArray[Int32] {
+  // The first argument can be a length, an array-like/iterable, or a buffer.
+  constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
+}
 declare module Int8Array
 
-declare class Uint8Array {
+declare class Uint8Array extends TypedArray[Int32] {
   // The first argument can be a length, an array-like/iterable, or a buffer.
   constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
 }
 declare module Uint8Array
 
-declare class Uint8ClampedArray
+declare class Uint8ClampedArray extends TypedArray[Int32] {
+  // The first argument can be a length, an array-like/iterable, or a buffer.
+  constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
+}
 declare module Uint8ClampedArray
 
-declare class Int16Array
+declare class Int16Array extends TypedArray[Int32] {
+  // The first argument can be a length, an array-like/iterable, or a buffer.
+  constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
+}
 declare module Int16Array
 
-declare class Uint16Array
+declare class Uint16Array extends TypedArray[Int32] {
+  // The first argument can be a length, an array-like/iterable, or a buffer.
+  constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
+}
 declare module Uint16Array
 
-declare class Int32Array
+declare class Int32Array extends TypedArray[Int32] {
+  // The first argument can be a length, an array-like/iterable, or a buffer.
+  constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
+}
 declare module Int32Array
 
-declare class Uint32Array
+declare class Uint32Array extends TypedArray[UInt32] {
+  // The first argument can be a length, an array-like/iterable, or a buffer.
+  constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
+}
 declare module Uint32Array
 
+// `Float16Array` does not extend `TypedArray`: no fixed-size number type represents its elements.
 declare class Float16Array
 declare module Float16Array
 
-declare class Float32Array
+declare class Float32Array extends TypedArray[Float32] {
+  // The first argument can be a length, an array-like/iterable, or a buffer.
+  constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
+}
 declare module Float32Array
 
-declare class Float64Array
+declare class Float64Array extends TypedArray[Float64] {
+  // The first argument can be a length, an array-like/iterable, or a buffer.
+  constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
+}
 declare module Float64Array
 
-declare class BigInt64Array
+declare class BigInt64Array extends TypedArray[Int64] {
+  // The first argument can be a length, an array-like/iterable, or a buffer.
+  constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
+}
 declare module BigInt64Array
 
-declare class BigUint64Array
+declare class BigUint64Array extends TypedArray[UInt64] {
+  // The first argument can be a length, an array-like/iterable, or a buffer.
+  constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
+}
 declare module BigUint64Array
 
 // Awaited recursively unwraps promises, as JavaScript's promise resolution does.
@@ -332,6 +372,11 @@ declare module Symbol {
 // Their literals are written as in `Int32(42)`, and their `value` field converts their values to `Int` or `Num`.
 declare class Int32(val value: Int) { private constructor }
 declare class Int64(val value: Int) { private constructor }
+// The unsigned `UInt32` and `UInt64` are the `i32` and `i64` of the same bits on Wasm. On JS, a `UInt32` is
+// represented as an `Int` and a `UInt64` as a `BigInt`. Their `bitPattern` field reads their bits as the signed
+// type of the same size, and their constructor builds them from a bit pattern, as in `UInt64(Int64(-1))`.
+declare class UInt32(val bitPattern: Int32)
+declare class UInt64(val bitPattern: Int64)
 declare class Float32(val value: Num) { private constructor }
 declare class Float64(val value: Num) { private constructor }
 declare class Int31(val value: Int) extends Int { private constructor }  // `i31ref`
@@ -501,6 +546,16 @@ declare module wasm {
       ge_s(i1: Int32, i2: Int32): Int32
       eqz(i: Int32): Int32
       reinterpret_f32(f: Float32): Int32
+      div_u(i1: Int32, i2: Int32): Int32
+      rem_u(i1: Int32, i2: Int32): Int32
+      id"and"(i1: Int32, i2: Int32): Int32
+      id"or"(i1: Int32, i2: Int32): Int32
+      xor(i1: Int32, i2: Int32): Int32
+      lt_u(i1: Int32, i2: Int32): Int32
+      le_u(i1: Int32, i2: Int32): Int32
+      gt_u(i1: Int32, i2: Int32): Int32
+      ge_u(i1: Int32, i2: Int32): Int32
+      wrap_i64(i: Int64): Int32
   }
   module i64 {
     fun
@@ -521,6 +576,17 @@ declare module wasm {
       ge_s(i1: Int64, i2: Int64): Int32
       eqz(i: Int64): Int32
       reinterpret_f64(f: Float64): Int64
+      div_u(i1: Int64, i2: Int64): Int64
+      rem_u(i1: Int64, i2: Int64): Int64
+      id"and"(i1: Int64, i2: Int64): Int64
+      id"or"(i1: Int64, i2: Int64): Int64
+      xor(i1: Int64, i2: Int64): Int64
+      lt_u(i1: Int64, i2: Int64): Int32
+      le_u(i1: Int64, i2: Int64): Int32
+      gt_u(i1: Int64, i2: Int64): Int32
+      ge_u(i1: Int64, i2: Int64): Int32
+      extend_i32_s(i: Int32): Int64
+      extend_i32_u(i: Int32): Int64
   }
   module f32 {
     fun
@@ -565,6 +631,8 @@ declare module wasm {
   module ref {
     fun
       i31(i: Int32): Int31
+      // Compares two references by identity, and `i31ref`s by value. Traps on a host value, which is not an `eqref`.
+      eq(r1, r2): Int32
   }
   module i31 {
     fun

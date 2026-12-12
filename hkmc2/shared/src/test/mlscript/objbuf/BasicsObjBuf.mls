@@ -32,7 +32,7 @@ class A with
 //│     return (y) => {
 //│       let idx1;
 //│       idx1 = idx + 0;
-//│       return buf.buf.at(idx1) + y
+//│       return buf.buf[idx1] + y
 //│     }
 //│   }
 //│   toString() { return runtime.render(this); }

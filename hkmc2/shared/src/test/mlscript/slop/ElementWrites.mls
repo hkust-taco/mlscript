@@ -1,0 +1,221 @@
+:.
+
+// A checked element write `set xs.[i] = v` calls the runtime's `setArrayElement` in JavaScript, which counts a
+// negative index from the end of the array and throws when the index is outside of the array.
+
+
+:sjs
+let t = mut [1, 2, 3]
+set t.[0] = 8
+set t.[-1] = 9
+t
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let t, tmp, tmp1;
+//│ t = [
+//│   1,
+//│   2,
+//│   3
+//│ ];
+//│ tmp = t;
+//│ runtime.setArrayElement(tmp, 0, 8);
+//│ tmp1 = t;
+//│ runtime.setArrayElement(tmp1, -1, 9);
+//│ return t
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [8, 2, 9]
+//│ t = [8, 2, 9]
+
+
+// The array, the index, and the value are evaluated once, in this order.
+:sjs
+:noInline
+fun arr(t) =
+  print("array")
+  t
+fun idx() =
+  print("index")
+  -1
+fun value() =
+  print("value")
+  5
+let t = mut [1, 2]
+set arr(t).[idx()] = value()
+t
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let arr, idx, value, t1, tmp2, tmp3, tmp4;
+//│ arr = function arr(t2) {
+//│   Predef.print("array");
+//│   return t2
+//│ };
+//│ idx = function idx() {
+//│   Predef.print("index");
+//│   return -1
+//│ };
+//│ value = function value() {
+//│   Predef.print("value");
+//│   return 5
+//│ };
+//│ t1 = [
+//│   1,
+//│   2
+//│ ];
+//│ tmp2 = arr(t1);
+//│ tmp3 = idx();
+//│ tmp4 = value();
+//│ runtime.setArrayElement(tmp2, tmp3, tmp4);
+//│ return t1
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ > array
+//│ > index
+//│ > value
+//│ = [1, 5]
+//│ t = [1, 5]
+
+
+// An index outside of the array throws, whether it counts from the start or from the end. A plain JavaScript write
+// would add a property that is not an element for the first index below, and grow the array for the second one.
+// The Wasm backend traps on both (see `wasm/TypedArrayEdges.mls`).
+:re
+let t = mut [1, 2]
+set t.[-3] = 0
+//│ ═══[RUNTIME ERROR] RangeError: Index -3 is out of range for an array of length 2
+//│ t = [1, 2]
+
+
+:re
+let t = mut [1, 2]
+set t.[2] = 0
+//│ ═══[RUNTIME ERROR] RangeError: Index 2 is out of range for an array of length 2
+//│ t = [1, 2]
+
+
+:re
+fun put(xs: Array[Int], i: Int) = set xs.[i] = 0
+put(mut [1, 2], -3)
+//│ ═══[RUNTIME ERROR] RangeError: Index -3 is out of range for an array of length 2
+
+
+// Neither a fractional index nor a numeric string names an array element.
+fun putAt(xs: dyn, i: dyn) = set xs.[i] = 8
+
+:re
+putAt(t, 0.5)
+//│ ═══[RUNTIME ERROR] RangeError: Index 0.5 is out of range for an array of length 2
+
+:re
+putAt(t, "-1")
+//│ ═══[RUNTIME ERROR] RangeError: Index -1 is out of range for an array of length 2
+
+
+// The bounds of the array are inside of it.
+:expect [7, 8]
+let t = mut [1, 2]
+set t.[-2] = 7
+set t.[1] = 8
+t
+//│ = [7, 8]
+//│ t = [7, 8]
+
+
+// A typed array ignores a plain JavaScript write outside of it.
+:re
+let a = new mut Int32Array(2)
+set a.[2] = Int32(1)
+//│ ═══[RUNTIME ERROR] RangeError: Index 2 is out of range for an array of length 2
+//│ a = Int32Array { "0": 0, "1": 0 }
+
+
+:re
+let a = new mut Int32Array(2)
+set a.[-3] = Int32(1)
+//│ ═══[RUNTIME ERROR] RangeError: Index -3 is out of range for an array of length 2
+//│ a = Int32Array { "0": 0, "1": 0 }
+
+
+
+// * Numeric member names
+
+// `set t.0 = v` is an element write only where `t` is an array or a tuple, which is where the selection `t.0`
+// denotes an element. A record can have a field named `0`, which a plain JavaScript write sets.
+:sjs
+let r = mut { id"0": 1 }
+set r.0 = 2
+r
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let r; r = { "0": 1 }; r[0] = 2; return r
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = {"0": 2}
+//│ r = {"0": 2}
+
+
+// A value of unknown shape gets a plain JavaScript write too, which can grow an array.
+:sjs
+:noInline
+fun first(x: dyn) =
+  set x.0 = 1
+  x
+first(mut [])
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let first, tmp12; first = function first(x) { x[0] = 1; return x }; tmp12 = []; return first(tmp12)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [1]
+
+
+// A selection whose receiver can be a record or an array is rejected.
+:e
+fun pick(b) = if b then mut { id"0": 5 } else mut [5]
+let x = pick(true)
+set x.0 = 1
+//│ ╔══[COMPILATION ERROR] This selection has both tuple and nominal member targets
+//│ ║  l.+3: 	set x.0 = 1
+//│ ╙──      	    ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ x = {"0": 5}
+
+
+// A class cannot declare a member named `0`.
+:e
+class Zero with
+  mut val id"0" = 123
+//│ ╔══[COMPILATION ERROR] Illegal mutable value member name: '0'
+//│ ║  l.+2: 	  mut val id"0" = 123
+//│ ║        	          ^^^^^
+//│ ╙── Member names must start with a letter or underscore, followed by letters, digits, or underscores.
+
+
+
+// * Unsigned numbers
+
+// A pattern that destructures an unsigned number binds its bit pattern, which is the field of its class.
+:expect -1
+fun bits(x: UInt32) = if x is UInt32(b) then b.value else 0
+bits(UInt32(4294967295))
+//│ = -1
+
+
+:!js
+:wasm
+:expect -1
+fun bits(x: UInt32) = if x is UInt32(b) then b.value else 0
+bits(UInt32(4294967295))
+//│ Wasm result:
+//│ = -1
+
+
+// The host reads the result of a function as an unsigned number when its inferred type is unsigned.
+:!js
+:wasm
+:expect 4294967295
+fun pick(first: Bool) = if first then UInt32(1) else UInt32(4294967295)
+pick(false)
+//│ Wasm result:
+//│ = 4294967295
+
+
+:!js
+:wasm
+:expect 18446744073709551615n
+fun max() = UInt64(18446744073709551615)
+max()
+//│ Wasm result:
+//│ = 18446744073709551615n

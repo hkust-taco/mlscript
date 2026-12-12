@@ -1,0 +1,12 @@
+#lang(0.3.x)
+
+#config(target: CompilationTarget.Wasm)
+
+// Typed arrays that other Wasm files, Wasm worksheets, and the host create, pass back, and read.
+module TypedArrays with
+  fun make(n: Int): Int8Array = new mut Int8Array(n)
+  fun put(a: Int8Array, i: Int, x: Int32) = set a.[i] = x
+  fun get(a: Int8Array, i: Int) = a.[i]
+  val words = new mut Uint16Array(2)
+  fun wordCount() = words.length
+  fun firstWord() = words.[0]

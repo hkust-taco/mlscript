@@ -64,7 +64,7 @@ class CompilerTest extends AnyFunSuite:
     val before = fs.read(Path("/B.wat"))
     compiler.compileModule(a)
     assert(fs.readCount(a) == 1 && fs.readCount(b) == 1)
-    assert(fs.exists(Path("/std/RuntimeWasm.wat")))
+    assert(fs.exists(Path("/std/RuntimeWasmCore.wat")))
     fs.write(a, "#lang(0.3.x)\n#config(target: Wasm)\nfun A() = 42")
     compiler.compileModule(b)
     assert(fs.readCount(a) == 2 && fs.readCount(b) == 2)
@@ -493,12 +493,16 @@ class CompilerTest extends AnyFunSuite:
     // Diff tests cannot replace the shared runtime source between requests or observe cached failure results
     // and output replacement. The virtual filesystem also gives source edits deterministic cache versions.
     val (fs, compiler) = createCompiler()
-    // Map.clear has a unit result in the shared prelude. Rebuilding the runtime must preserve that result type.
-    val runtime = fs.read(paths.runtimeSourceFile) + "\nfun clearEntries(entries: Map[Int, Int]): () = entries.clear()\n"
+    // Map.clear has a unit result in the shared prelude. Every compilation unit initializes its runtime symbols from
+    // the JS runtime, and rebuilding the JS runtime must preserve that result type.
+    fs.write(paths.runtimeSourceFile,
+      fs.read(paths.runtimeSourceFile) + "\nfun clearEntries(entries: Map[Int, Int]): () = entries.clear()\n")
+    val runtimeSource = Path("/std/RuntimeWasmCore.mls")
+    val runtime = fs.read(runtimeSource)
     val brokenRuntime = runtime + "\nfun brokenRuntime() = missing\n"
-    val watOutputs = Vector(Path("/std/RuntimeWasm.wat"), Path("/Main.wat"))
+    val watOutputs = Vector(Path("/std/RuntimeWasmCore.wat"), Path("/Main.wat"))
     fs.write("/Main.mls", "#lang(0.3.x)\n#config(target: Wasm)\nfun Main() = ()")
-    fs.write(paths.runtimeSourceFile, brokenRuntime)
+    fs.write(runtimeSource, brokenRuntime)
 
     def checkFailure(): Unit =
       val first = compiler.compile("/Main.mls")
@@ -513,17 +517,29 @@ class CompilerTest extends AnyFunSuite:
     assert(!fs.exists(Path("/std/RuntimeWasm.mjs")), "A runtime error must not create the host library")
 
     // Fixing the runtime must invalidate both its failed artifact and the module that depends on it.
-    fs.write(paths.runtimeSourceFile, runtime)
+    fs.write(runtimeSource, runtime)
     val repaired = compiler.compile("/Main.mls")
     assert(repaired.compiled && repaired.diagnostics.isEmpty, js.JSON.stringify(repaired))
     assert(fs.read(Path("/Main.mjs")) != failureLoader, "A successful compilation must replace the diagnostic loader")
     val existingWat = watOutputs.map(path => path -> fs.read(path))
 
-    fs.write(paths.runtimeSourceFile, brokenRuntime)
+    fs.write(runtimeSource, brokenRuntime)
     checkFailure()
     assert(fs.read(Path("/Main.mjs")) == failureLoader, "A failed rebuild must replace the previous successful loader")
     existingWat.foreach: (path, content) =>
       assert(fs.read(path) == content, s"A failed compilation must preserve existing WAT at $path")
+
+  test("changing the Wasm runtime layout relinks cached modules"):
+    // A diff test cannot replace the shared runtime between two requests to the same compiler.
+    val (fs, compiler) = createCompiler()
+    val source = Path("/std/RuntimeWasmCore.mls")
+    val mainWat = Path("/Main.wat")
+    fs.write("/Main.mls", "#lang(0.3.x)\n#config(target: Wasm)\nfun Main() = ()")
+    assert(compiler.compile("/Main.mls").compiled)
+    val before = fs.read(mainWat)
+    fs.write(source, fs.read(source).replace("object Unit\n", "object Unit { val extra = 1 }\n"))
+    assert(compiler.compile("/Main.mls").compiled)
+    assert(fs.read(mainWat) != before, "The import of Unit must use its new layout")
 
   test("WASM failure loaders preserve the reserved host runtime path"):
     // A real filesystem diff test cannot replace the host library source without affecting other tests.

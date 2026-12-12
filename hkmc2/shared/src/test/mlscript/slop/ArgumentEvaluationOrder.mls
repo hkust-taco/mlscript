@@ -1,0 +1,73 @@
+:.
+
+// An argument that reads a mutable variable is evaluated before a later argument assigns the variable.
+// `ElementEvaluationOrder.mls` covers tuples, calls, and records; these are the other operand lists.
+
+
+class Pair(val first: Int, val second: Int)
+
+:expect [0, 1]
+fun inConstructor() =
+  let n = 0
+  fun bump() =
+    set n = n + 1
+    n
+  let p = new Pair(n, bump())
+  [p.first, p.second]
+inConstructor()
+//│ = [0, 1]
+
+class Adder(val base: Int) { fun add(x, y) = base + x * 10 + y * 100 }
+
+:expect 101
+fun inMethodCall() =
+  let n = 0
+  fun bump() =
+    set n = n + 1
+    n
+  let adder = new Adder(1)
+  adder.add(n, bump())
+inMethodCall()
+//│ = 101
+
+// A spread copies the elements that the array has when the spread is evaluated.
+:expect [1, 2, 0]
+fun inSpread() =
+  let xs = [1, 2]
+  fun swap() =
+    set xs = [3, 4]
+    0
+  [...xs, swap()]
+inSpread()
+//│ = [1, 2, 0]
+
+:expect 110
+fun inArithmetic() =
+  let n = 0
+  fun bump() =
+    set n = n + 1
+    n
+  n + bump() * 10 + n * 100
+inArithmetic()
+//│ = 110
+
+:expect true
+fun inComparison() =
+  let n = 0
+  fun bump() =
+    set n = n + 1
+    n
+  n < bump()
+inComparison()
+//│ = true
+
+// The element reads of a tuple see the writes of the calls between them.
+:expect [1, 7, 50]
+fun aroundWrite() =
+  let t = mut [1, 2]
+  fun clobber() =
+    set t.[0] = 50
+    7
+  [t.[0], clobber(), t.0]
+aroundWrite()
+//│ = [1, 7, 50]

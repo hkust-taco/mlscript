@@ -24,7 +24,7 @@ xs.unshift(Item(3))
 // Indexed writes contribute elements, including computed indices.
 :expect [2, 3]
 class Item(val value: Int)
-let xs = mut [Item(1)]
+let xs = mut [Item(1), Item(1)]
 set xs.0 = Item(2)
 let index = 1
 set xs.[index] = Item(3)

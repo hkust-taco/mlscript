@@ -10,7 +10,7 @@
   (type $Object1 (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase1))))))
   (type $Unit (sub $Object1 (struct (field $typeinfo@0 (mut (ref $TypeInfoBase1))))))
   (type $entry (func (result (ref null any))))
-  (import "system" "Unit$inst" (global $Unit$inst (mut (ref null $Unit))))
+  (import "runtime" "Unit$inst" (global $Unit$inst (mut (ref null $Unit))))
   (global $Box_typeinfo (export "Box_typeinfo") (ref $Box_typeinfo) (struct.new $Box_typeinfo
     (i32.const 1)
     (ref.null $TypeInfoBase)

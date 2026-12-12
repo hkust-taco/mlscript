@@ -78,6 +78,77 @@ wasm.i64.shl(wasm.i64.const(1), wasm.i64.const(40))
 //│ = 1099511627776n
 
 
+// The unsigned division and remainder read `-16` as 2^64 - 16; signed, the remainder would be `-16`.
+wasm.i64.div_u(wasm.i64.sub(wasm.i64.const(0), wasm.i64.const(16)), wasm.i64.const(17))
+//│ Wasm result:
+//│ = 1085102592571150094n
+
+
+wasm.i64.rem_u(wasm.i64.sub(wasm.i64.const(0), wasm.i64.const(16)), wasm.i64.const(17))
+//│ Wasm result:
+//│ = 2n
+
+
+// The bitwise instructions, on `12` (`0b1100`) and `10` (`0b1010`).
+wasm.i64.id"and"(wasm.i64.const(12), wasm.i64.const(10))
+//│ Wasm result:
+//│ = 8n
+
+
+wasm.i64.id"or"(wasm.i64.const(12), wasm.i64.const(10))
+//│ Wasm result:
+//│ = 14n
+
+
+wasm.i64.xor(wasm.i64.const(12), wasm.i64.const(10))
+//│ Wasm result:
+//│ = 6n
+
+
+// The unsigned comparisons, on the operands of their `Int32` counterparts in `BuiltinOperators.mls`.
+wasm.i32.add(
+  wasm.i32.mul(wasm.i64.lt_u(wasm.i64.const(-1), wasm.i64.const(1)), wasm.i32.const(10))
+  wasm.i64.lt_u(wasm.i64.const(1), wasm.i64.const(1))
+)
+//│ Wasm result:
+//│ = 0
+
+
+wasm.i32.add(
+  wasm.i32.mul(wasm.i64.le_u(wasm.i64.const(-1), wasm.i64.const(1)), wasm.i32.const(10))
+  wasm.i64.le_u(wasm.i64.const(1), wasm.i64.const(1))
+)
+//│ Wasm result:
+//│ = 1
+
+
+wasm.i32.add(
+  wasm.i32.mul(wasm.i64.gt_u(wasm.i64.const(-1), wasm.i64.const(1)), wasm.i32.const(10))
+  wasm.i64.gt_u(wasm.i64.const(1), wasm.i64.const(1))
+)
+//│ Wasm result:
+//│ = 10
+
+
+wasm.i32.add(
+  wasm.i32.mul(wasm.i64.ge_u(wasm.i64.const(-1), wasm.i64.const(1)), wasm.i32.const(10))
+  wasm.i64.ge_u(wasm.i64.const(1), wasm.i64.const(1))
+)
+//│ Wasm result:
+//│ = 11
+
+
+// Extending `-1` to an `i64` keeps its value when signed, and reads its bits as an unsigned number otherwise.
+wasm.i64.extend_i32_s(wasm.i32.const(-1))
+//│ Wasm result:
+//│ = -1n
+
+
+wasm.i64.extend_i32_u(wasm.i32.const(-1))
+//│ Wasm result:
+//│ = 4294967295n
+
+
 wasm.i64.lt_s(wasm.i64.const(1), wasm.i64.const(2))
 //│ Wasm result:
 //│ = 1
@@ -282,6 +353,7 @@ wasm.f64.add(Boxed(wasm.i64.const(1), wasm.f64.const(1.5)).f, wasm.f64.const(0.2
 //│     (local $tmp1 f64)
 //│     (local $tmp2 (ref null $Boxed))
 //│     (local $tmp3 f64)
+//│     (local $tmp4 f64)
 //│     (local.set $tmp
 //│       (i64.const 1))
 //│     (local.set $tmp1
@@ -290,12 +362,14 @@ wasm.f64.add(Boxed(wasm.i64.const(1), wasm.f64.const(1.5)).f, wasm.f64.const(0.2
 //│       (call $Boxed_ctor
 //│         (local.get $tmp)
 //│         (local.get $tmp1)))
+//│     (local.set $tmp4
+//│       (struct.get $Boxed $f@2
+//│         (local.get $tmp2)))
 //│     (local.set $tmp3
 //│       (f64.const 0.25))
 //│     (return
 //│       (f64.add
-//│         (struct.get $Boxed $f@2
-//│           (local.get $tmp2))
+//│         (local.get $tmp4)
 //│         (local.get $tmp3))))
 //│   (elem $Boxed_init declare func $Boxed_init)
 //│   (elem $Boxed_ctor declare func $Boxed_ctor)

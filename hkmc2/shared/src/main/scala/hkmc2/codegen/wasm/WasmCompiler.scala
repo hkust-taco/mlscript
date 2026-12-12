@@ -10,7 +10,7 @@ import text.*
 import js.JSBuilder.makeStringLiteral
 import scala.collection.mutable
 
-final case class WasmRuntime(path: io.Path, watPath: io.Path, compiled: CompiledWasmFile)
+final case class WasmRuntime(path: io.Path, watPath: io.Path, compiled: CompiledWasmFile, symbols: WasmRuntimeSymbols)
 final case class WasmGraph(runtime: WasmRuntime, files: Vector[(Artifact, io.Path, CompiledWasmFile)])
 
 object WasmCompiler:
@@ -41,6 +41,9 @@ object WasmCompiler:
 final class WasmCompiler(using cctx: CompilerCtx, tl: TraceLogger):
   private val runtimeLoaderPath = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.mjs"
 
+  /** The MLscript source of the runtime module, which every Wasm module imports as its `runtime` module. */
+  private val runtimeSource = cctx.paths.runtimeSourceFile.up / "RuntimeWasmCore.mls"
+
   private def output(source: io.Path, extension: Str): io.Path = source.up / (source.baseName + extension)
 
   private def emitFailureLoader(file: io.Path, artifact: Artifact): Unit =
@@ -69,22 +72,28 @@ export default undefined;
 
   /** The runtime module, which every Wasm module imports, or `None` if its source has errors or building it reports one.
     *
-    * The runtime exports one unit singleton under the prelude object's symbol. All linked files
-    * share that prelude and import the same global. Memoizing the module on the runtime artifact lets
-    * concurrent importers reuse its interface and invalidates it when the runtime or its dependencies change.
+    * The runtime is compiled from the Wasm-target MLscript file [[runtimeSource]], which defines the builtin operators,
+    * the unit object, and the boxed representation of large `Int`s (see [[WasmRuntimeSymbols]]). Unlike other files, it
+    * imports no `runtime` module and has no loader: the host library `RuntimeWasm.mjs` instantiates it before any other
+    * module. Memoizing the module on the runtime artifact lets concurrent importers reuse its interface and invalidates
+    * it when the runtime or its dependencies change.
     */
   def runtime()(using Raise): Opt[WasmRuntime] =
-    val source = cctx.paths.runtimeSourceFile
     val prelude = cctx.getPrelude(cctx.paths.preludeFile).ctx
-    val artifact = cctx.getElaboratedBlock(source, prelude)
+    val artifact = cctx.getElaboratedBlock(runtimeSource, prelude)
     if artifact.hasErrors then return N
-    val wat = source.up / "RuntimeWasm.wat"
-    artifact.compiledWasm:
+    val symbols = WasmRuntimeSymbols.fromBlock(artifact.term)
+    val wat = output(runtimeSource, ".wat")
+    artifact.compiledWasm(Vector.empty):
       WasmCompiler.unlessFailed(summon[Raise]): raise =>
-        WatBuilder.runtimeModule(using artifact.ctx, tl, artifact.state, raise)
+        given Raise = raise
+        given State = artifact.state
+        given Elaborator.Ctx = artifact.ctx
+        WatBuilder.runtimeModule(symbols).fileModule(
+          artifact.ir.copy(imports = artifact.ir.imports.filterNot(_._1 == State.runtimeSymbol)), N, runtimeSource.up)
     .map: compiled =>
-      artifact.materialize((wat -> compiled.module.wat.mkString(100)) :: Nil)
-      WasmRuntime(runtimeLoaderPath, wat, compiled)
+      artifact.materialize((wat -> compiled.module.watText) :: Nil)
+      WasmRuntime(runtimeLoaderPath, wat, compiled, symbols)
 
   /** Compiles the Wasm modules of `artifact` and of the artifacts it imports, transitively, and writes their outputs.
     * Each module reports its diagnostics to `report` applied to its source path.
@@ -95,7 +104,9 @@ export default undefined;
     * Failed modules replace their loaders with diagnostic loaders that throw on import, retaining any existing WAT.
     */
   def compile(file: io.Path, artifact: Artifact, report: io.Path => Raise): Opt[WasmGraph] =
-    val runtimeResult = runtime()(using report(cctx.paths.runtimeSourceFile))
+    val runtimeResult = runtime()(using report(runtimeSource))
+    // The runtime source compiles to the runtime module itself, which has no loader of its own.
+    if file == runtimeSource then return runtimeResult.map(WasmGraph(_, Vector.empty))
     if runtimeResult.isEmpty then emitFailureLoader(file, artifact)
     runtimeResult.flatMap: support =>
       val done = mutable.LinkedHashMap.empty[Artifact, (io.Path, CompiledWasmFile)]
@@ -115,15 +126,15 @@ export default undefined;
             dependencies(dep.artifact) = done(dep.artifact)
         include(art)
         val imported = dependencies.values.toVector
-        val bindings = FileImport("system", support.compiled.interface) +:
+        val bindings = FileImport("runtime", support.compiled.interface) +:
           imported.zipWithIndex.map { case ((_, compiled), i) => FileImport(s"module$i", compiled.interface) }
-        art.compiledWasm:
+        art.compiledWasm(bindings):
           WasmCompiler.unlessFailed(report(path)): raise =>
             given Raise = raise
             given State = art.state
             given Elaborator.Ctx = art.ctx
             val sourceSymbols = art.sourceImports.iterator.map(_.sym).toSet
-            WatBuilder.fresh(FileCompilation(bindings, sourceSymbols)).fileModule(
+            WatBuilder.fresh(FileCompilation(bindings, sourceSymbols, support.symbols, definesRuntime = false)).fileModule(
               art.ir.copy(imports = art.ir.imports.filterNot(_._1 == State.runtimeSymbol)), art.compilationUnit.defaultExport, path.up)
         .map: compiled =>
           val watPath = output(path, ".wat")
@@ -131,7 +142,7 @@ export default undefined;
             makeStringLiteral(specifier(output(source, ".mjs"), path.up))
           }.mkString("[", ", ", "]")
           val metadata = s"""{ runtime: { path: ${makeStringLiteral(specifier(support.watPath, path.up))}, entry: ${makeStringLiteral(support.compiled.module.entryName)} },
-  wat: ${makeStringLiteral(specifier(watPath, path.up))}, entry: ${makeStringLiteral(compiled.module.entryName)}, pages: ${compiled.module.systemMemMinPages},
+  wat: ${makeStringLiteral(specifier(watPath, path.up))}, entry: ${makeStringLiteral(compiled.module.entryName)}, pages: ${compiled.module.runtimeMemMinPages},
   dependencies: $dependencyPaths, export: ${facade(compiled.interface)} }"""
           // RuntimeWasm owns loading, initialization, and host wrappers. Only ESM syntax
           // and the ABI data extracted from this compilation unit are emitted here.
@@ -140,7 +151,7 @@ const loaded = await RuntimeWasm.loadModule(import.meta.url, $metadata, ${WasmCo
 export const wasmExports = loaded.wasmExports;
 export default loaded.defaultExport;
 """
-          art.materialize(Ls(watPath -> compiled.module.wat.mkString(100), out -> loader))
+          art.materialize(Ls(watPath -> compiled.module.watText, out -> loader))
           compiled
       end build
 
@@ -172,19 +183,20 @@ export default loaded.defaultExport;
     def function(sym: ValueSymbol): Opt[AbiFunction] =
       abi.functions.find(_.sym == sym).orElse(constructor(sym))
     def callable(f: AbiFunction, ctor: Opt[AbiFunction]): Str =
-      val optional = f.optionalParams.toVector.sorted.mkString("[", ", ", "]")
-      s"""{ kind: "function", name: ${makeStringLiteral(f.name)}, optionalParams: $optional, constructor: ${ctor.fold("null")(callable(_, N))} }"""
-    def global(name: Str): Str = s"""{ kind: "global", name: ${makeStringLiteral(name)} }"""
+      def indices(params: Set[Int]): Str = params.toVector.sorted.mkString("[", ", ", "]")
+      s"""{ kind: "function", name: ${makeStringLiteral(f.name)}, optionalParams: ${indices(f.optionalParams)}, boxedParams: ${indices(f.boxedParams)}, result: ${f.hostResult.toJS}, constructor: ${ctor.fold("null")(callable(_, N))} }"""
+    def global(g: AbiGlobal): Str =
+      s"""{ kind: "global", name: ${makeStringLiteral(g.name)}, result: ${g.hostValue.toJS} }"""
     def value(sym: ValueSymbol): Str =
       // The default export is a binding; exported classes are identified by their definitions.
       val singleton = abi.classes.find(_.sym.bms.contains(sym)).flatMap(_.singleton).flatMap { case (idx, _) =>
-        abi.globals.find(_.index == idx).map(g => global(g.name))
+        abi.globals.find(_.index == idx).map(global)
       }
       singleton.getOrElse:
         function(sym) match
           case S(f) => callable(f, constructor(sym).filter(_.sym != f.sym))
           case N =>
-            abi.globals.find(_.sym == sym).map(g => global(g.name))
+            abi.globals.find(_.sym == sym).map(global)
               .getOrElse(lastWords(s"Missing WASM default export binding for $sym"))
     abi.defaultExport.fold("""{ kind: "undefined" }"""): sym =>
       abi.namespaces.find(_.sym == sym) match

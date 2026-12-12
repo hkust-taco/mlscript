@@ -75,6 +75,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       new ErasedType.ValueLike(source.rsc, symbol)
     case ErasedType.Union(members) => ErasedType.Union(members.map(valueType))
     case ErasedType.Intersection(members) => ErasedType.Intersection(members.map(valueType))
+    case ErasedType.ArrayElement(array) => ErasedType.ArrayElement(valueType(array))
 
   private def located[A <: AutoLocated](source: AutoLocated, copy: A): A =
     if source is copy then copy else copy.withLoc(source.getLoc)
@@ -408,7 +409,8 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
               header.copy(parent = header.parent match
                 case codegen.ClassHeader.Parent.Known(sym) => codegen.ClassHeader.Parent.Known(mapType(sym))
                 case parent => parent,
-                companionClass = header.companionClass.map(_.subst), termCompanion = header.termCompanion.map(_.subst))
+                companionClass = header.companionClass.map(_.subst), termCompanion = header.termCompanion.map(_.subst),
+                arrayElement = header.arrayElement.map(valueType))
           case _ => ()
         copy
     copy.isErroneous = source.isErroneous

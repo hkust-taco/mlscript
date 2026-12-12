@@ -47,10 +47,10 @@ class A(x) with
 //│       buf.buf[idx5] = x;
 //│       idx1 = idx + 0;
 //│       idx4 = idx + 1;
-//│       buf.buf[idx4] = buf.buf.at(idx1);
+//│       buf.buf[idx4] = buf.buf[idx1];
 //│       idx2 = idx + 1;
 //│       idx3 = idx + 2;
-//│       buf.buf[idx3] = buf.buf.at(idx2);
+//│       buf.buf[idx3] = buf.buf[idx2];
 //│       return idx
 //│     }
 //│   }
@@ -58,15 +58,15 @@ class A(x) with
 //│     return (y) => {
 //│       let tmp, tmp1, idx1, idx2, idx3, idx4, idx5;
 //│       idx1 = idx + 1;
-//│       tmp = buf.buf.at(idx1) + 1;
+//│       tmp = buf.buf[idx1] + 1;
 //│       idx5 = idx + 1;
 //│       buf.buf[idx5] = tmp;
 //│       idx2 = idx + 2;
-//│       tmp1 = buf.buf.at(idx2) + 2;
+//│       tmp1 = buf.buf[idx2] + 2;
 //│       idx4 = idx + 2;
 //│       buf.buf[idx4] = tmp1;
 //│       idx3 = idx + 1;
-//│       return buf.buf.at(idx3)
+//│       return buf.buf[idx3]
 //│     }
 //│   }
 //│   #x;

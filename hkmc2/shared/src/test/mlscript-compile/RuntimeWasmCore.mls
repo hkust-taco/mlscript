@@ -1,0 +1,370 @@
+#lang(0.3.x)
+
+#config(target: CompilationTarget.Wasm)
+
+// The Wasm runtime module, which every other Wasm module imports as its `runtime` module.
+// The compiler refers to some definitions of this file by name (see `WasmRuntimeSymbols`), and the host library
+// `RuntimeWasm.mls` refers to the functions of the host interface by their export names, so renaming one of these
+// definitions requires renaming its uses.
+//
+// The host instantiates this module with no memory, so its code must not use string literals.
+// Its functions do not use the builtin operators, which are implemented by the functions of this module.
+
+
+// The unit value `()`, which the prelude declares without defining.
+object Unit
+
+
+// * Unbounded integers
+//
+// An `Int` in the range of `i31ref`s, [-2^30, 2^30), is an `i31ref`.
+// An `Int` outside that range is a `BoxedInt`, which holds the number's sign and the digits of its magnitude in base
+// 2^32, least significant first, as unsigned `Int32`s.
+// The functions of this file maintain the following invariants, on which the compiler relies:
+//  - no `BoxedInt` holds a number in the range of `i31ref`s, so each `Int` has a single representation;
+//  - the magnitude of a `BoxedInt` has no leading zero digit;
+//  - no code mutates the magnitude of a `BoxedInt` once it is constructed.
+//
+// The functions on magnitudes take magnitudes that may have leading zero digits, and return fresh arrays, which may
+// have leading zero digits too.
+
+class BoxedInt(val negative: Bool, val magnitude: Int32Array)
+
+// A fresh magnitude of `length` zero digits.
+fun zeros(length: Int32): Int32Array = new mut Int32Array(wasm.ref.i31(length))
+
+// The number of digits of `magnitude`, including its leading zero digits.
+fun size(magnitude: Int32Array): Int32 = wasm.i31.get_s(magnitude.length)
+
+// The `Bool` that the `Int32` condition `cond` denotes.
+fun bool(cond: Int32): Bool = if cond is Int32(0) then false else true
+
+// The `Int` of the sign `negative` and the magnitude `magnitude`.
+fun intOfMagnitude(negative: Bool, magnitude: Int32Array): Int | BoxedInt =
+  let length = magnitudeLength(magnitude)
+  if length is Int32(0) then 0
+  else
+    let low = magnitude.[0]
+    let bound = Int32(1073741824)
+    // A single digit below 2^30, or equal to 2^30 when the number is negative, is in the range of `i31ref`s.
+    let fits = if negative then wasm.i32.le_u(low, bound) else wasm.i32.lt_u(low, bound)
+    if length is Int32(1) and fits is Int32(1) then
+      wasm.ref.i31(if negative then wasm.i32.sub(Int32(0), low) else low)
+    else new BoxedInt(negative, magnitudePrefix(magnitude, length))
+
+fun intOfInt32(value: Int32): Int | BoxedInt =
+  if wasm.i32.eq(wasm.i32.shr_s(wasm.i32.shl(value, Int32(1)), Int32(1)), value) is Int32(1) then
+    wasm.ref.i31(value)
+  else
+    let negative = wasm.i32.lt_s(value, Int32(0))
+    let magnitude = zeros(Int32(1))
+    // Negating the most negative `Int32` yields itself, whose unsigned reading is its magnitude.
+    set magnitude.[0] = if negative is Int32(1) then wasm.i32.sub(Int32(0), value) else value
+    new BoxedInt(bool(negative), magnitude)
+
+fun intOfInt64(value: Int64): Int | BoxedInt =
+  if wasm.i64.eq(wasm.i64.shr_s(wasm.i64.shl(value, Int64(33)), Int64(33)), value) is Int32(1) then
+    wasm.ref.i31(wasm.i32.wrap_i64(value))
+  else
+    let negative = wasm.i64.lt_s(value, Int64(0))
+    // Negating the most negative `Int64` yields itself, whose unsigned reading is its magnitude.
+    let unsigned = if negative is Int32(1) then wasm.i64.sub(Int64(0), value) else value
+    let high = wasm.i32.wrap_i64(wasm.i64.shr_u(unsigned, Int64(32)))
+    let magnitude = zeros(if high is Int32(0) then Int32(1) else Int32(2))
+    set magnitude.[0] = wasm.i32.wrap_i64(unsigned)
+    if high is Int32(0) then () else set magnitude.[1] = high
+    new BoxedInt(bool(negative), magnitude)
+
+// Narrows an anyref to the representation of an Int slot. Outside BoxedInt the slot accepts the same
+// nullable i31 reference as an Int31 slot, including the null used for an absent argument.
+fun checkInt(value): Int | BoxedInt = if value is BoxedInt then value else value as Int31
+
+// Whether the `Int` `value` is negative.
+// A `value` that is not an `Int` traps.
+fun isNegative(value: Int | BoxedInt): Bool =
+  if value is BoxedInt(negative, _) then negative
+  else bool(wasm.i32.lt_s(wasm.i31.get_s(value), Int32(0)))
+
+// The magnitude of the `Int` `value`.
+// A `value` that is not an `Int` traps.
+fun magnitudeOf(value: Int | BoxedInt): Int32Array =
+  if value is BoxedInt(_, magnitude) then magnitude
+  else
+    let small = wasm.i31.get_s(value)
+    if small is Int32(0) then zeros(Int32(0))
+    else
+      let magnitude = zeros(Int32(1))
+      let negative = wasm.i32.lt_s(small, Int32(0))
+      set magnitude.[0] = if negative is Int32(1) then wasm.i32.sub(Int32(0), small) else small
+      magnitude
+
+
+// * Magnitudes
+
+// The number of digits of `magnitude` without its leading zero digits.
+fun magnitudeLength(magnitude: Int32Array): Int32 =
+  let length = size(magnitude)
+  while wasm.i32.gt_s(length, Int32(0)) is Int32(1) and digit(magnitude, wasm.i32.sub(length, Int32(1))) is Int64(0) do
+    set length = wasm.i32.sub(length, Int32(1))
+  length
+
+// A fresh array of the first `length` digits of `magnitude`, padded with zero digits past its last digit.
+fun magnitudeCopy(magnitude: Int32Array, length: Int32): Int32Array =
+  let result = zeros(length)
+  let i = Int32(0)
+  while wasm.i32.lt_s(i, length) is Int32(1) and wasm.i32.lt_s(i, size(magnitude)) is Int32(1) do
+    set result.[i] = magnitude.[i]
+    set i = wasm.i32.add(i, Int32(1))
+  result
+
+// The first `length` digits of `magnitude`, which is `magnitude` itself if it has `length` digits.
+fun magnitudePrefix(magnitude: Int32Array, length: Int32): Int32Array =
+  if wasm.i32.eq(length, size(magnitude)) is Int32(1) then magnitude
+  else magnitudeCopy(magnitude, length)
+
+// The digit of `magnitude` at `index`, which is zero past its last digit, as an unsigned `Int64`.
+fun digit(magnitude: Int32Array, index: Int32): Int64 =
+  if wasm.i32.lt_u(index, size(magnitude)) is Int32(1)
+  then wasm.i64.extend_i32_u(magnitude.[index])
+  else Int64(0)
+
+// -1, 0, or 1, as `a` is less than, equal to, or greater than `b`.
+fun magnitudeCompare(a: Int32Array, b: Int32Array): Int32 =
+  let lengthA = magnitudeLength(a)
+  let lengthB = magnitudeLength(b)
+  if wasm.i32.lt_s(lengthA, lengthB) is Int32(1) then Int32(-1)
+  else if wasm.i32.gt_s(lengthA, lengthB) is Int32(1) then Int32(1)
+  else
+    let i = lengthA
+    let result = Int32(0)
+    while wasm.i32.gt_s(i, Int32(0)) is Int32(1) and result is Int32(0) do
+      set i = wasm.i32.sub(i, Int32(1))
+      let x = a.[i]
+      let y = b.[i]
+      if wasm.i32.lt_u(x, y) is Int32(1) then set result = Int32(-1)
+      else if wasm.i32.gt_u(x, y) is Int32(1) do set result = Int32(1)
+    result
+
+fun magnitudeAdd(a: Int32Array, b: Int32Array): Int32Array =
+  let length = if wasm.i32.lt_s(size(a), size(b)) is Int32(1) then size(b) else size(a)
+  let result = zeros(wasm.i32.add(length, Int32(1)))
+  let carry = Int64(0)
+  let i = Int32(0)
+  while wasm.i32.lt_s(i, length) is Int32(1) do
+    let sum = wasm.i64.add(wasm.i64.add(digit(a, i), digit(b, i)), carry)
+    set result.[i] = wasm.i32.wrap_i64(sum)
+    set carry = wasm.i64.shr_u(sum, Int64(32))
+    set i = wasm.i32.add(i, Int32(1))
+  set result.[length] = wasm.i32.wrap_i64(carry)
+  result
+
+// Subtracts `b` from `target` in place. `target` must be at least `b`.
+fun magnitudeSubtractInPlace(target: Int32Array, b: Int32Array): () =
+  let length = size(target)
+  let borrow = Int64(0)
+  let i = Int32(0)
+  while wasm.i32.lt_s(i, length) is Int32(1) do
+    let difference = wasm.i64.sub(wasm.i64.sub(digit(target, i), digit(b, i)), borrow)
+    set target.[i] = wasm.i32.wrap_i64(difference)
+    // A negative difference has its sign bit set, and owes a borrow to the next digit.
+    set borrow = wasm.i64.shr_u(difference, Int64(63))
+    set i = wasm.i32.add(i, Int32(1))
+
+// `a` minus `b`, where `a` must be at least `b`.
+fun magnitudeSubtract(a: Int32Array, b: Int32Array): Int32Array =
+  let result = magnitudeCopy(a, size(a))
+  magnitudeSubtractInPlace(result, b)
+  result
+
+fun magnitudeMultiply(a: Int32Array, b: Int32Array): Int32Array =
+  let lengthA = size(a)
+  let lengthB = size(b)
+  let result = zeros(wasm.i32.add(lengthA, lengthB))
+  let i = Int32(0)
+  while wasm.i32.lt_s(i, lengthA) is Int32(1) do
+    let x = digit(a, i)
+    let carry = Int64(0)
+    let j = Int32(0)
+    while wasm.i32.lt_s(j, lengthB) is Int32(1) do
+      let k = wasm.i32.add(i, j)
+      // At most (2^32 - 1)^2 + 2 * (2^32 - 1) = 2^64 - 1, so the sum does not overflow.
+      let t = wasm.i64.add(wasm.i64.add(wasm.i64.mul(x, digit(b, j)), digit(result, k)), carry)
+      set result.[k] = wasm.i32.wrap_i64(t)
+      set carry = wasm.i64.shr_u(t, Int64(32))
+      set j = wasm.i32.add(j, Int32(1))
+    set result.[wasm.i32.add(i, lengthB)] = wasm.i32.wrap_i64(carry)
+    set i = wasm.i32.add(i, Int32(1))
+  result
+
+// The quotient of `a` by `b`, or its remainder if `remainder` holds. Traps when `b` is zero and `a` is not.
+fun magnitudeDivide(a: Int32Array, b: Int32Array, remainder: Bool): Int32Array =
+  let lengthA = magnitudeLength(a)
+  let lengthB = magnitudeLength(b)
+  if wasm.i32.le_s(lengthB, Int32(1)) is Int32(1) then
+    // Short division, one digit at a time; dividing by a zero `divisor` traps.
+    let divisor = digit(b, Int32(0))
+    let quotient = zeros(lengthA)
+    let rest = Int64(0)
+    let i = lengthA
+    while wasm.i32.gt_s(i, Int32(0)) is Int32(1) do
+      set i = wasm.i32.sub(i, Int32(1))
+      // `rest` is below `divisor`, so `current` is below 2^32 times `divisor` and the quotient fits in a digit.
+      let current = wasm.i64.id"or"(wasm.i64.shl(rest, Int64(32)), digit(a, i))
+      set quotient.[i] = wasm.i32.wrap_i64(wasm.i64.div_u(current, divisor))
+      set rest = wasm.i64.rem_u(current, divisor)
+    if remainder then
+      let result = zeros(Int32(1))
+      set result.[0] = wasm.i32.wrap_i64(rest)
+      result
+    else quotient
+  else
+    // Binary long division, one bit of `a` at a time, in time proportional to the product of the lengths of `a` and
+    // `b` times 32. Knuth's algorithm D would work one digit at a time instead.
+    // `rest` stays below `b`, so that it fits in one more digit than `b` after it is shifted.
+    let rest = zeros(wasm.i32.add(lengthB, Int32(1)))
+    let quotient = zeros(lengthA)
+    let bit = wasm.i32.mul(lengthA, Int32(32))
+    while wasm.i32.gt_s(bit, Int32(0)) is Int32(1) do
+      set bit = wasm.i32.sub(bit, Int32(1))
+      let index = wasm.i32.shr_u(bit, Int32(5))
+      // Shift `rest` left by one bit, shifting in the bit of `a` at `bit`; `wasm.i32.shr_u` takes its shift count
+      // modulo 32.
+      let carry = wasm.i32.id"and"(wasm.i32.shr_u(a.[index], bit), Int32(1))
+      let i = Int32(0)
+      while wasm.i32.lt_s(i, size(rest)) is Int32(1) do
+        let current = rest.[i]
+        set rest.[i] = wasm.i32.id"or"(wasm.i32.shl(current, Int32(1)), carry)
+        set carry = wasm.i32.shr_u(current, Int32(31))
+        set i = wasm.i32.add(i, Int32(1))
+      if wasm.i32.ge_s(magnitudeCompare(rest, b), Int32(0)) is Int32(1) do
+        magnitudeSubtractInPlace(rest, b)
+        let bits = wasm.i32.id"or"(quotient.[index], wasm.i32.shl(Int32(1), bit))
+        set quotient.[index] = bits
+    if remainder then rest else quotient
+
+
+// * Operations on `Int`s
+
+// The sum of the `Int`s of signs `negativeA` and `negativeB` and magnitudes `a` and `b`.
+fun addSigned(negativeA: Bool, a: Int32Array, negativeB: Bool, b: Int32Array): Int | BoxedInt =
+  if wasm.ref.eq(negativeA, negativeB) is Int32(1) then intOfMagnitude(negativeA, magnitudeAdd(a, b))
+  else if wasm.i32.ge_s(magnitudeCompare(a, b), Int32(0)) is Int32(1) then
+    intOfMagnitude(negativeA, magnitudeSubtract(a, b))
+  else intOfMagnitude(negativeB, magnitudeSubtract(b, a))
+
+// -1, 0, or 1, as `lhs` is less than, equal to, or greater than `rhs`.
+fun compareInts(lhs: Int | BoxedInt, rhs: Int | BoxedInt): Int32 =
+  let negativeL = isNegative(lhs)
+  let negativeR = isNegative(rhs)
+  // Zero is not negative, so two numbers of different signs differ.
+  if wasm.ref.eq(negativeL, negativeR) is Int32(0) then (if negativeL then Int32(-1) else Int32(1))
+  else
+    let comparison = magnitudeCompare(magnitudeOf(lhs), magnitudeOf(rhs))
+    if negativeL then wasm.i32.sub(Int32(0), comparison) else comparison
+
+// Traps with the error of an integer division by zero, as `wasm.i32.div_s` does in the fast paths of `div_impl` and
+// `mod_impl`.
+fun divisionByZero(): Int | BoxedInt = wasm.ref.i31(wasm.i32.div_s(Int32(1), Int32(0)))
+
+
+// * Builtin operators
+//
+// The fast path of each arithmetic operator handles two `i31ref` operands with an `Int32` operation, which cannot
+// overflow on operands of 31 bits, and its result is boxed if it falls outside the range of `i31ref`s.
+
+fun plus_impl(lhs: Int | BoxedInt, rhs: Int | BoxedInt): Int | BoxedInt =
+  if lhs is Int31 and rhs is Int31 then intOfInt32(wasm.i32.add(wasm.i31.get_s(lhs), wasm.i31.get_s(rhs)))
+  else addSigned(isNegative(lhs), magnitudeOf(lhs), isNegative(rhs), magnitudeOf(rhs))
+
+fun minus_impl(lhs: Int | BoxedInt, rhs: Int | BoxedInt): Int | BoxedInt =
+  if lhs is Int31 and rhs is Int31 then intOfInt32(wasm.i32.sub(wasm.i31.get_s(lhs), wasm.i31.get_s(rhs)))
+  else addSigned(isNegative(lhs), magnitudeOf(lhs), (if isNegative(rhs) then false else true), magnitudeOf(rhs))
+
+fun times_impl(lhs: Int | BoxedInt, rhs: Int | BoxedInt): Int | BoxedInt =
+  if lhs is Int31 and rhs is Int31 then
+    intOfInt64(wasm.i64.mul(wasm.i64.extend_i32_s(wasm.i31.get_s(lhs)), wasm.i64.extend_i32_s(wasm.i31.get_s(rhs))))
+  else
+    let negative = if wasm.ref.eq(isNegative(lhs), isNegative(rhs)) is Int32(1) then false else true
+    intOfMagnitude(negative, magnitudeMultiply(magnitudeOf(lhs), magnitudeOf(rhs)))
+
+// Division truncates its quotient towards zero, as `wasm.i32.div_s` does.
+fun div_impl(lhs: Int | BoxedInt, rhs: Int | BoxedInt): Int | BoxedInt =
+  if lhs is Int31 and rhs is Int31 then intOfInt32(wasm.i32.div_s(wasm.i31.get_s(lhs), wasm.i31.get_s(rhs)))
+  else if rhs is 0 then divisionByZero()
+  else
+    let negative = if wasm.ref.eq(isNegative(lhs), isNegative(rhs)) is Int32(1) then false else true
+    intOfMagnitude(negative, magnitudeDivide(magnitudeOf(lhs), magnitudeOf(rhs), false))
+
+// The remainder has the sign of the dividend, as with `wasm.i32.rem_s`.
+fun mod_impl(lhs: Int | BoxedInt, rhs: Int | BoxedInt): Int | BoxedInt =
+  if lhs is Int31 and rhs is Int31 then intOfInt32(wasm.i32.rem_s(wasm.i31.get_s(lhs), wasm.i31.get_s(rhs)))
+  else if rhs is 0 then divisionByZero()
+  else intOfMagnitude(isNegative(lhs), magnitudeDivide(magnitudeOf(lhs), magnitudeOf(rhs), true))
+
+// Two `Int`s are equal when they are the same `i31ref`, or two `BoxedInt`s of the same sign and magnitude.
+// Other values are equal when they are the same reference. A host value, which is not an `eqref`, traps.
+fun eq_impl(lhs, rhs): Bool =
+  if lhs is BoxedInt(negativeL, magnitudeL) and rhs is BoxedInt(negativeR, magnitudeR) then
+    if wasm.ref.eq(negativeL, negativeR) is Int32(1) and magnitudeCompare(magnitudeL, magnitudeR) is Int32(0)
+    then true
+    else false
+  else bool(wasm.ref.eq(lhs, rhs))
+
+fun neq_impl(lhs, rhs): Bool = if eq_impl(lhs, rhs) then false else true
+
+fun lt_impl(lhs: Int | BoxedInt, rhs: Int | BoxedInt): Bool =
+  if lhs is Int31 and rhs is Int31 then bool(wasm.i32.lt_s(wasm.i31.get_s(lhs), wasm.i31.get_s(rhs)))
+  else bool(wasm.i32.lt_s(compareInts(lhs, rhs), Int32(0)))
+
+fun le_impl(lhs: Int | BoxedInt, rhs: Int | BoxedInt): Bool =
+  if lhs is Int31 and rhs is Int31 then bool(wasm.i32.le_s(wasm.i31.get_s(lhs), wasm.i31.get_s(rhs)))
+  else bool(wasm.i32.le_s(compareInts(lhs, rhs), Int32(0)))
+
+fun gt_impl(lhs: Int | BoxedInt, rhs: Int | BoxedInt): Bool =
+  if lhs is Int31 and rhs is Int31 then bool(wasm.i32.gt_s(wasm.i31.get_s(lhs), wasm.i31.get_s(rhs)))
+  else bool(wasm.i32.gt_s(compareInts(lhs, rhs), Int32(0)))
+
+fun ge_impl(lhs: Int | BoxedInt, rhs: Int | BoxedInt): Bool =
+  if lhs is Int31 and rhs is Int31 then bool(wasm.i32.ge_s(wasm.i31.get_s(lhs), wasm.i31.get_s(rhs)))
+  else bool(wasm.i32.ge_s(compareInts(lhs, rhs), Int32(0)))
+
+fun neg_impl(value: Int | BoxedInt): Int | BoxedInt =
+  if value is BoxedInt(negative, magnitude) then intOfMagnitude((if negative then false else true), magnitude)
+  else intOfInt32(wasm.i32.sub(Int32(0), wasm.i31.get_s(value)))
+
+fun pos_impl(value: Int | BoxedInt): Int | BoxedInt =
+  // The operator accepts a dynamic operand. Extracting the i31 payload traps on null and other references.
+  if value is BoxedInt then value else wasm.ref.i31(wasm.i31.get_s(value))
+
+fun not_impl(value: Bool): Bool = if value then false else true
+
+
+// * Host interface
+//
+// The host converts the `BoxedInt`s that Wasm code passes to it with the next three functions, which take any value.
+
+// 0 if `value` is not a `BoxedInt`, and otherwise -1 or 1, as it is negative or positive.
+fun hostIntSign(value): Int32 =
+  if value is BoxedInt(negative, _) then (if negative then Int32(-1) else Int32(1)) else Int32(0)
+
+// The number of digits of `value` if it is a `BoxedInt`, and 0 otherwise.
+fun hostIntLength(value): Int32 =
+  if value is BoxedInt(_, magnitude) then size(magnitude) else Int32(0)
+
+// The digit at `index` of the magnitude of `value`, which must be a `BoxedInt`, as an unsigned number.
+fun hostIntDigit(value, index: Int32): Int64 =
+  if value is BoxedInt(_, magnitude) then digit(magnitude, index) else Int64(0)
+
+// The host passes an `Int` in the range of `Int64`s to Wasm code with `intOfInt64`, and builds a larger one from its
+// digits with the next three functions.
+
+// A magnitude of `length` digits, which are zeros.
+fun hostIntMagnitude(length: Int32): Int32Array = zeros(length)
+
+// Sets the digit at `index` of `magnitude` to the unsigned number of the bits of `digit`.
+fun hostIntSetDigit(magnitude: Int32Array, index: Int32, digit: Int32): () = set magnitude.[index] = digit
+
+// The `Int` of the magnitude `magnitude`, which is negative if `negative` is not 0.
+fun hostIntOfMagnitude(negative: Int32, magnitude: Int32Array): Int | BoxedInt =
+  intOfMagnitude(bool(negative), magnitude)
+

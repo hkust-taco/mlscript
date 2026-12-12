@@ -27,14 +27,23 @@ import scala.reflect.ClassTag
   *   The generated WAT for the module.
   * @param entryName
   *   The name of the module entry function.
-  * @param systemMemMinPages
-  *   The minimum number of imported system-memory pages required by the module.
+  * @param entryResult
+  *   The conversion that the host applies to the result of the entry function.
+  * @param runtimeMemMinPages
+  *   The minimum number of pages of the memory that the module imports from the runtime module.
   */
 final case class CompiledWasmModule(
     wat: Document,
     entryName: Str,
-    systemMemMinPages: Int,
-)
+    entryResult: HostConversion,
+    runtimeMemMinPages: Int,
+):
+  /** The contents of the `.wat` file of the module, which the module renders from `wat` on the first use and keeps.
+    * A request for a module that is already compiled compares these contents with the file, to write the file again
+    * if it is missing or differs. Rendering the runtime module takes tens of milliseconds, which each compiled Wasm
+    * file and each Wasm worksheet block would otherwise spend, as each requests the runtime module.
+    */
+  lazy val watText: Str = wat.mkString(100)
 
 /** A Wasm function and its associated information.
   *
@@ -52,6 +61,8 @@ final case class CompiledWasmModule(
   *   The instructions of the function body. The last one leaves the function's results or transfers control.
   * @param optionalParams
   *   Physical parameter indices that host wrappers must supply as null when omitted.
+  * @param hostResult
+  *   The conversion that the host applies to the results of the function.
   * @param wrapId
   *   A pair of optional strings for adding a prefix and suffix to the generated identifier of this function.
   */
@@ -63,6 +74,7 @@ class FuncInfo(
     val locals: Seq[SlotSymbol -> SymIdx],
     val body: Seq[Expr],
     val optionalParams: Set[Int],
+    val hostResult: HostConversion,
     val wrapId: Opt[Str] -> Opt[Str] = N -> N,
 )(using Ctx, Raise, State) extends ToWat:
 
@@ -100,6 +112,8 @@ end FuncInfo
   *   The initializer expression for the global.
   * @param sym
   *   The source [[ScopedSymbol]] which this global is generated from.
+  * @param hostValue
+  *   The conversion that the host applies to the value of the global.
   * @param wrapId
   *   A pair of optional strings for adding a prefix and suffix to the generated identifier of this global.
   */
@@ -107,6 +121,7 @@ class GlobalInfo(
     val globalType: GlobalType,
     val init: Expr,
     val sym: ScopedSymbol,
+    val hostValue: HostConversion,
     val wrapId: Opt[Str] -> Opt[Str] = N -> N,
 )(using Ctx, Raise) extends ToWat:
 
@@ -139,6 +154,28 @@ class MemInfo(val sym: ExternSymbol, val memType: MemType, val wrapId: Opt[Str] 
 
   def toWat: Document = doc"(memory ${id.toWat} ${memType.toWat})"
 end MemInfo
+
+/** How the Wasm backend represents the typed arrays of one class: as a fixed-length Wasm array of mutable elements of
+  * type [[elemType]].
+  */
+enum TypedArrayLayout:
+  /** Elements that are the Wasm values of type `value`. */
+  case Full(value: ValType)
+  /** Elements packed in `storage`, whose values are `i32`s. Reading an element extends it as a signed number when
+    * `signed` holds, and as an unsigned one otherwise. Writing one stores the low bits of the `i32`, or, when `clamped`
+    * holds, the bound of the range of the unsigned elements that the `i32` exceeds, as a `Uint8ClampedArray` does.
+    */
+  case Packed(storage: PackedType, signed: Bool, clamped: Bool)
+
+  /** The type of the elements of the Wasm arrays. */
+  def elemType: StorageType = this match
+    case Full(value) => value
+    case Packed(storage = storage) => storage
+
+  /** The Wasm type of the values that reading an element produces and writing one takes. */
+  def valueType: ValType = this match
+    case Full(value) => value
+    case _: Packed => I32Type
 
 /** A Wasm type and its associated information.
   *
@@ -246,6 +283,20 @@ class IntrinsicArg(
     operandXtype.fold(operand): xtype =>
       fail(
         msg"Operand #${(idx + 1).toString} of wasm intrinsic '$intrName' must be of type '${xtype.toString}'",
+        operand,
+        unreachable,
+      )
+
+  /** This argument as an `eqref` operand. The cast traps on a reference that is not an `eqref`, such as a host
+    * value.
+    */
+  def asEqRef(using Raise): Expr =
+    val operand = asOp
+    operand.resultType match
+      case S(_: RefType) => ref.cast(operand, RefType(HeapType.Eq, nullable = true))
+      case S(UnreachableType) => operand
+      case _ => fail(
+        msg"Operand #${(idx + 1).toString} of wasm intrinsic '$intrName' must be a reference",
         operand,
         unreachable,
       )
@@ -518,30 +569,6 @@ object Ctx:
       slotOf: Map[TermSymbol, Int],
   )
 
-  val binaryInt31Ops: Map[Str, (Expr, Expr) => Expr] = Map(
-    "plus_impl" -> i32.add,
-    "minus_impl" -> i32.sub,
-    "times_impl" -> i32.mul,
-    "div_impl" -> i32.div_s,
-    "mod_impl" -> i32.rem_s,
-    "lt_impl" -> i32.lt_s,
-    "le_impl" -> i32.le_s,
-    "gt_impl" -> i32.gt_s,
-    "ge_impl" -> i32.ge_s,
-  )
-  val binaryRefOps: Map[Str, (Expr, Expr) => Expr] = Map(
-    "eq_impl" -> ref.eq,
-    "neq_impl" -> ((lhs, rhs) => i32.eqz(ref.eq(lhs, rhs))),
-  )
-  val unaryOps: Map[Str, Expr => Expr] = Map(
-    "neg_impl" -> (value => i32.sub(i32.const(0), value)),
-    "pos_impl" -> identity,
-    "not_impl" -> i32.eqz,
-  )
-  val wasmIntrinsicArities: Map[Str, Int] =
-    ((binaryInt31Ops.keysIterator ++ binaryRefOps.keysIterator).map(_ -> 2) ++ unaryOps.keysIterator.map(_ -> 1)).toMap
-  val wasmIntrinsicNameSet: Set[Str] = wasmIntrinsicArities.keySet
-
   /** The `wasm.`-prefixed intrinsics, keyed on the instruction they emit.
     *
     * Listed in the order the prelude declares them, so the two can be checked against each other by eye.
@@ -564,6 +591,16 @@ object Ctx:
     "i32.ge_s" -> (args => i32.ge_s(args(0).asOp, args(1).asOp)),
     "i32.eqz" -> (args => i32.eqz(args(0).asOp)),
     "i32.reinterpret_f32" -> (args => i32.reinterpret_f32(args(0).asOp)),
+    "i32.div_u" -> (args => i32.div_u(args(0).asOp, args(1).asOp)),
+    "i32.rem_u" -> (args => i32.rem_u(args(0).asOp, args(1).asOp)),
+    "i32.and" -> (args => i32.and(args(0).asOp, args(1).asOp)),
+    "i32.or" -> (args => i32.or(args(0).asOp, args(1).asOp)),
+    "i32.xor" -> (args => i32.xor(args(0).asOp, args(1).asOp)),
+    "i32.lt_u" -> (args => i32.lt_u(args(0).asOp, args(1).asOp)),
+    "i32.le_u" -> (args => i32.le_u(args(0).asOp, args(1).asOp)),
+    "i32.gt_u" -> (args => i32.gt_u(args(0).asOp, args(1).asOp)),
+    "i32.ge_u" -> (args => i32.ge_u(args(0).asOp, args(1).asOp)),
+    "i32.wrap_i64" -> (args => i32.wrap_i64(args(0).asOp)),
 
     "i64.const" -> (args => i64.const(args(0).asImm64)),
     "i64.add" -> (args => i64.add(args(0).asOp, args(1).asOp)),
@@ -582,6 +619,17 @@ object Ctx:
     "i64.ge_s" -> (args => i64.ge_s(args(0).asOp, args(1).asOp)),
     "i64.eqz" -> (args => i64.eqz(args(0).asOp)),
     "i64.reinterpret_f64" -> (args => i64.reinterpret_f64(args(0).asOp)),
+    "i64.div_u" -> (args => i64.div_u(args(0).asOp, args(1).asOp)),
+    "i64.rem_u" -> (args => i64.rem_u(args(0).asOp, args(1).asOp)),
+    "i64.and" -> (args => i64.and(args(0).asOp, args(1).asOp)),
+    "i64.or" -> (args => i64.or(args(0).asOp, args(1).asOp)),
+    "i64.xor" -> (args => i64.xor(args(0).asOp, args(1).asOp)),
+    "i64.lt_u" -> (args => i64.lt_u(args(0).asOp, args(1).asOp)),
+    "i64.le_u" -> (args => i64.le_u(args(0).asOp, args(1).asOp)),
+    "i64.gt_u" -> (args => i64.gt_u(args(0).asOp, args(1).asOp)),
+    "i64.ge_u" -> (args => i64.ge_u(args(0).asOp, args(1).asOp)),
+    "i64.extend_i32_s" -> (args => i64.extend_i32_s(args(0).asOp)),
+    "i64.extend_i32_u" -> (args => i64.extend_i32_u(args(0).asOp)),
 
     "f32.const" -> (args => f32.const(args(0).asImmF32)),
     "f32.add" -> (args => f32.add(args(0).asOp, args(1).asOp)),
@@ -620,12 +668,13 @@ object Ctx:
     "f64.reinterpret_i64" -> (args => f64.reinterpret_i64(args(0).asOp)),
 
     "ref.i31" -> (args => ref.i31(args(0).asOp)),
+    "ref.eq" -> (args => ref.eq(args(0).asEqRef, args(1).asEqRef)),
 
     "i31.get_s" -> (args => i31.get_s(args(0).asOp)),
     "i31.get_u" -> (args => i31.get_u(args(0).asOp)),
   )
 
-  def empty(using Elaborator.Ctx, State): Ctx = Ctx()
+  def empty(runtimeUnit: ModuleOrObjectSymbol)(using Elaborator.Ctx, State): Ctx = Ctx(runtimeUnit)
 
   def ctx(using ctx: Ctx): Ctx = ctx
 
@@ -635,19 +684,69 @@ object Ctx:
       case sym: ValueSymbol => s"symbol `${sym.toString}`"
 end Ctx
 
-/** Context for [[WatBuilder]]. */
-class Ctx(using Elaborator.Ctx, State) extends ToWat:
+/** Context for [[WatBuilder]].
+  *
+  * @param runtimeUnit
+  *   The `Unit` object of the runtime module (see [[WasmRuntimeSymbols]]), which represents the prelude's unit object
+  *   `()`.
+  */
+class Ctx(runtimeUnit: ModuleOrObjectSymbol)(using Elaborator.Ctx, State) extends ToWat:
 
   import Ctx.prettyString
 
   /** The [[Elaborator.Ctx]] associated with this instance. */
   def elabCtx: Elaborator.Ctx = summon[Elaborator.Ctx]
 
+  /** The symbol under which this context records the Wasm type, the RTTI and the singleton of the class or object
+    * `sym`. The prelude declares the unit object `()` without defining it: the runtime module's `Unit` object, which
+    * every module imports, represents it. Every other symbol represents itself.
+    */
+  def representative[S <: Symbol](sym: S): S | ModuleOrObjectSymbol =
+    if sym eq elabCtx.builtins.Unit then runtimeUnit else sym
+
   private val fileNames = new FileExportNames
   private val importedTypes = MutMap.empty[(ValueSymbol, Opt[Str] -> Opt[Str]), TypeIdx]
   private val pendingTypes = MutMap.empty[BaseTypeSymbol, () => TypeInfo]
   private val pendingFunctions = MutMap.empty[WasmSymbol, () => Import[ExternType.Func]]
   private val pendingGlobals = MutMap.empty[ScopedSymbol, () => Import[ExternType.Global]]
+
+  /** The representation of the typed arrays of each typed array class that the backend supports. */
+  lazy val typedArrayLayouts: Map[semantics.ClassSymbol, TypedArrayLayout] =
+    val builtins = elabCtx.builtins
+    import TypedArrayLayout.{Full, Packed}
+    Map(
+      builtins.Int8Array -> Packed(PackedType.I8, signed = true, clamped = false),
+      builtins.Uint8Array -> Packed(PackedType.I8, signed = false, clamped = false),
+      builtins.Uint8ClampedArray -> Packed(PackedType.I8, signed = false, clamped = true),
+      builtins.Int16Array -> Packed(PackedType.I16, signed = true, clamped = false),
+      builtins.Uint16Array -> Packed(PackedType.I16, signed = false, clamped = false),
+      builtins.Int32Array -> Full(I32Type),
+      builtins.Uint32Array -> Full(I32Type),
+      builtins.Float32Array -> Full(F32Type),
+      builtins.Float64Array -> Full(F64Type),
+      builtins.BigInt64Array -> Full(I64Type),
+      builtins.BigUint64Array -> Full(I64Type),
+    )
+
+  /** The Wasm type of the typed arrays of the class `cls`, which must be a key of [[typedArrayLayouts]]: a
+    * fixed-length array of mutable elements of the element type of its layout.
+    *
+    * The type is declared under the class symbol. The runtime module's interface exports the type of `Int32Array`,
+    * which it uses, with its other types, so a module that imports the runtime reuses that declaration. Wasm would
+    * equate two declarations anyway, since it canonicalizes array types structurally across modules. For the same
+    * reason, the types of two classes with the same storage, such as `Int8Array` and `Uint8Array`, are equal, so
+    * the Wasm runtime cannot tell their arrays apart.
+    */
+  def typedArrayType(cls: semantics.ClassSymbol): TypeIdx =
+    val layout = typedArrayLayouts.getOrElse(cls, lastWords(s"The class `${cls.nme}` has no typed array layout"))
+    getType(cls).getOrElse:
+      // * Naming a builtin class reports nothing: its name is a valid identifier and is allocated in a fresh scope.
+      given Raise = diag => lastWords(s"Unexpected diagnostic while declaring the `${cls.nme}` type: $diag")
+      given Ctx = this
+      addType(TypeInfo(cls, ArrayType(layout.elemType, mutable = true), objectTag = N))
+
+  /** The Wasm type of `Int32Array` values (see [[typedArrayType]]). */
+  def int32ArrayType: TypeIdx = typedArrayType(elabCtx.builtins.Int32Array)
 
   /** File modules export every function and global, so that importing modules can link to any definition. Names are
     * allocated on first request for each symbol, kind, and identifier wrapping.
@@ -662,10 +761,14 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
       types.valuesIterator.map(t => AbiType(TypeIdx(t.id), t.sym, t.wrapId, t.compType, t.objectTag)).toVector,
       orderedTypeGroups.map(_.map(TypeIdx(_)).toVector).toVector,
       funcs.valuesIterator.collect:
-        case f: FuncInfo => AbiFunction(f.sym, f.wrapId, f.exportName, f.typeUse.typeIdx, f.optionalParams)
+        case f: FuncInfo =>
+          val boxedParams = f.params.iterator.zipWithIndex.collect:
+            case ((_, param), index) if param.valtype == RefType.anyref => index
+          .toSet
+          AbiFunction(f.sym, f.wrapId, f.exportName, f.typeUse.typeIdx, f.optionalParams, boxedParams, f.hostResult)
       .toVector,
       globals.valuesIterator.collect:
-        case g: GlobalInfo => AbiGlobal(GlobalIdx(g.id), g.sym, g.wrapId, g.exportName, g.globalType)
+        case g: GlobalInfo => AbiGlobal(GlobalIdx(g.id), g.sym, g.wrapId, g.exportName, g.globalType, g.hostValue)
       .toVector,
       classes, namespaces, defaultExport,
     )
@@ -773,7 +876,6 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   /** Counter for generating object tags. */
   private var objectTagNum = 0
 
-  private val wasmIntrinsicFuncs = MutMap.empty[Str, FuncIdx]
   private val wasmIntrinsicTypes = MutMap.empty[WasmIntrinsicType, TypeIdx]
   private val wasmIntrinsicTags = MutMap.empty[Str, TagIdx]
 
@@ -829,7 +931,9 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   /** Returns the [[TypeInfo]] instance associated with the given `typeref`. */
   def getTypeInfo(typeref: TypeIdx | TypeKey): Opt[TypeInfo] = typeref match
     case TypeIdx(idx @ SymIdx(nme)) => types.get(idx)
-    case sym: BaseTypeSymbol => namedTypes.get(sym).orElse(pendingTypes.get(sym).map(_()))
+    case sym: BaseTypeSymbol =>
+      val key = representative(sym)
+      namedTypes.get(key).orElse(pendingTypes.get(key).map(_()))
     case sym: BlockMemberSymbol => namedTypes.get(sym)
 
   /** Same as [[getTypeInfo]] but throws an exception when the `typeref` is not found. */
@@ -1037,7 +1141,7 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   def containsSingleton(sym: ModuleOrObjectSymbol): Bool = singletons.contains(sym)
 
   /** Returns singleton metadata for `sym` when it denotes a registered singleton object. */
-  def getSingletonInfo(sym: InnerSymbol): Opt[Ctx.SingletonInfo] = sym match
+  def getSingletonInfo(sym: InnerSymbol): Opt[Ctx.SingletonInfo] = representative(sym) match
     case obj: ModuleOrObjectSymbol => singletons.get(obj).map(_())
     case _ => N
 
@@ -1047,12 +1151,6 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   def registerSingleton(sym: ModuleOrObjectSymbol, info: => Ctx.SingletonInfo): Unit =
     lazy val cached = info
     singletons(sym) = () => cached
-
-  /** Returns the cached [[FuncIdx]] for the intrinsic named `name`, creating it with `createIntrinsic` if it does not
-    * yet exist in this context.
-    */
-  def getOrCreateWasmIntrinsic(name: Str, createIntrinsic: => FuncIdx): FuncIdx =
-    wasmIntrinsicFuncs.getOrElseUpdate(name, createIntrinsic)
 
   /** Returns the cached [[TypeIdx]] for the intrinsic type `key`, creating it with `createType` if it does not yet
     * exist in this context.
@@ -1078,7 +1176,8 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
       case _ => Nil
     def dependencies(id: SymIdx): Ls[SymIdx] = types(id).compType match
       case st: StructType => parents(id) ++ st.fields.toList.flatMap(f => references(f._2.ty))
-      case ArrayType(elem, _) => references(elem)
+      case ArrayType(_: PackedType, _) => Nil
+      case ArrayType(elem: ValType, _) => references(elem)
       case FunctionType(SignatureType(params, results)) =>
         params.toList.flatMap(p => references(p.valtype)) ++ results.toList.flatMap(r => references(r.valtype))
     def groupHead(id: SymIdx): SymIdx = importedTypeGroups.get(id).fold(id)(_.head)

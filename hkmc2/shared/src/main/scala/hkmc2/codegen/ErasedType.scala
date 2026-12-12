@@ -12,12 +12,14 @@ import semantics.Term.*
 
 /** A primitive type of the block IR. */
 enum PrimitiveType:
-  case Int32, Int64, Float32, Float64
+  case Int32, UInt32, Int64, UInt64, Float32, Float64
 
   /** The symbol for this primitive type. */
   def sym(using Ctx, State): TypeSymbol = this match
     case Int32 => ctx.builtins.Int32
+    case UInt32 => ctx.builtins.UInt32
     case Int64 => ctx.builtins.Int64
+    case UInt64 => ctx.builtins.UInt64
     case Float32 => ctx.builtins.Float32
     case Float64 => ctx.builtins.Float64
 
@@ -107,6 +109,31 @@ object ErasedType:
             equivalent.collect { case AnyRef(_, sym) => sym }.distinct match
               case sym :: Nil => AnyRef(N, sym)
               case _ => Unknown // A cyclic hierarchy has no unique most specific class.
+
+  /** The representation of the elements that a checked index (`a.[i]`) reads from and writes to a value of type
+    * `array`. A typed array class fixes it as the type argument of its `TypedArray` ancestor (see
+    * [[typedArrayElement]]); it is the top type for any other type, including the `TypedArray[A]` of an abstract `A`.
+    * Finding the class of `array` needs a context, so the choice is deferred until this type is canonicalized.
+    */
+  final case class ArrayElement(array: ErasedValueType) extends ErasedValueType:
+    type Canonical = CanonicalErasedValueType
+    protected def computeCanonicalize(using Ctx, State): CanonicalErasedValueType = array.canonicalize match
+      case AnyRef(_, cls: BaseTypeSymbol) => typedArrayElement(cls).fold(Unknown)(_.canonicalize)
+      case _ => Unknown
+
+  /** The representation of the elements of the typed arrays of class `cls`, which erasure publishes in the class
+    * header of the typed array class that passes their type to `TypedArray`, and which its subclasses inherit. It is
+    * `N` when `cls` is not a typed array class.
+    */
+  def typedArrayElement(cls: BaseTypeSymbol)(using Ctx, State): Opt[ErasedValueType] =
+    @tailrec def go(cls: BaseTypeSymbol, seen: Set[BaseTypeSymbol]): Opt[ErasedValueType] = cls.irClassHeader match
+      case S(header) => header.arrayElement match
+        case S(element) => S(element)
+        case N => header.parent match
+          case ClassHeader.Parent.Known(parent: BaseTypeSymbol) if !seen(parent) => go(parent, seen + cls)
+          case _ => N
+      case N => N
+    go(cls, Set.empty)
 
   /** The top type of reference types, i.e. any value on JS and `anyref` on Wasm.
     *
@@ -340,6 +367,13 @@ object ErasedType:
       else S(true)
     // * Otherwise, consult the ancestor chain and see if the expected symbol is on it.
     else ancestorChain(actual).hasAncestor(expected)
+
+  /** Whether every value of the type `tpe` is statically known to be an instance of the class `cls` or of one of its
+    * subclasses. It is `false` when the type is not a class type or when the IR cannot decide (see [[isSubtypeOf]]).
+    */
+  def hasClass(tpe: ErasedValueType, cls: TypeSymbol)(using Ctx, State): Bool = tpe.canonicalize match
+    case AnyRef(_, sym) => isSubtypeOf(sym, cls).contains(true)
+    case _ => false
 
   /** Determines whether a cast is needed to make a value of erased type `actual` fit an `expected` slot.
     *

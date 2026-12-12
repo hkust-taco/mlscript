@@ -315,7 +315,9 @@ object Elaborator:
       val Int = assumeBuiltinCls("Int")
       val Int31 = assumeBuiltinCls("Int31")
       val Int32 = assumeBuiltinCls("Int32")
+      val UInt32 = assumeBuiltinCls("UInt32")
       val Int64 = assumeBuiltinCls("Int64")
+      val UInt64 = assumeBuiltinCls("UInt64")
       val Num = assumeBuiltinCls("Num")
       val Float32 = assumeBuiltinCls("Float32")
       val Float64 = assumeBuiltinCls("Float64")
@@ -323,23 +325,26 @@ object Elaborator:
       def machineNumClass(tpe: MachineNumType): ClassSymbol = tpe match
         case MachineNumType.Int31 => Int31
         case MachineNumType.Int32 => Int32
+        case MachineNumType.UInt32 => UInt32
         case MachineNumType.Int64 => Int64
+        case MachineNumType.UInt64 => UInt64
         case MachineNumType.Float32 => Float32
         case MachineNumType.Float64 => Float64
       private val machineNumTypes = MachineNumType.values.iterator.map(tpe => machineNumClass(tpe) -> tpe).toMap
       /** The fixed-size number type that `cls` declares, if any. */
       def machineNumType(cls: ClassSymbol): Opt[MachineNumType] = machineNumTypes.get(cls)
-      /** The `value` field of the class of each fixed-size number type, mapped to the type. The values of these
-        * types are not objects, so these fields store nothing: reading one converts the number to the `Int` or `Num`
-        * that the field declares. The fields are only known once the classes are elaborated, hence the laziness. */
-      private lazy val machineNumValueFields: Map[TermSymbol, MachineNumType] =
+      /** The single field of the class of each fixed-size number type, mapped to the type. The values of these
+        * types are not objects, so these fields store nothing: reading one reads the number as the type that the
+        * field declares (see `codegen.MachineNumFieldRead`). The fields are only known once the classes are
+        * elaborated, hence the laziness. */
+      private lazy val machineNumFields: Map[TermSymbol, MachineNumType] =
         machineNumTypes.iterator.map: (cls, tpe) =>
           cls.destructuredFields match
             case S(field :: Nil) => field -> tpe
-            case fields => lastWords(s"The class of ${tpe.name} must declare a single `value` field, not $fields")
+            case fields => lastWords(s"The class of ${tpe.name} must declare a single field, not $fields")
         .toMap
-      /** The fixed-size number type whose `value` field `field` is, if any (see `machineNumValueFields`). */
-      def machineNumValueField(field: TermSymbol): Opt[MachineNumType] = machineNumValueFields.get(field)
+      /** The fixed-size number type whose field `field` is, if any (see `machineNumFields`). */
+      def machineNumField(field: TermSymbol): Opt[MachineNumType] = machineNumFields.get(field)
       val Str = assumeBuiltinCls("Str")
       val BigInt = assumeBuiltinCls("BigInt")
       val Function = assumeBuiltinCls("Function")
@@ -354,6 +359,17 @@ object Elaborator:
       lazy val Unit = assumeBuiltinObj("()")
       val Array = assumeBuiltinCls("Array")
       val TypedArray = assumeBuiltinCls("TypedArray")
+      lazy val Int8Array = assumeBuiltinCls("Int8Array")
+      lazy val Uint8Array = assumeBuiltinCls("Uint8Array")
+      lazy val Uint8ClampedArray = assumeBuiltinCls("Uint8ClampedArray")
+      lazy val Int16Array = assumeBuiltinCls("Int16Array")
+      lazy val Uint16Array = assumeBuiltinCls("Uint16Array")
+      lazy val Int32Array = assumeBuiltinCls("Int32Array")
+      lazy val Uint32Array = assumeBuiltinCls("Uint32Array")
+      lazy val Float32Array = assumeBuiltinCls("Float32Array")
+      lazy val Float64Array = assumeBuiltinCls("Float64Array")
+      lazy val BigInt64Array = assumeBuiltinCls("BigInt64Array")
+      lazy val BigUint64Array = assumeBuiltinCls("BigUint64Array")
       lazy val Symbol = assumeBuiltinCls("Symbol")
       // println(s"Builtins: $Int, $Num, $Str, $untyped")
       class VirtualModule private(val module: ModuleOrObjectSymbol, val bms: BlockMemberSymbol):
@@ -662,6 +678,8 @@ object Elaborator:
       unreachable: TermSymbol,
       assertFail: TermSymbol,
       checkVariadicArgs: TermSymbol,
+      getArrayElement: TermSymbol,
+      setArrayElement: TermSymbol,
       continue: ModuleOrObjectSymbol,
       nonLocalReturn: ClassSymbol,
       toJsAsync: TermSymbol,
@@ -726,6 +744,8 @@ object Elaborator:
         unreachable = term("unreachable"),
         assertFail = term("assertFail"),
         checkVariadicArgs = term("checkVariadicArgs"),
+        getArrayElement = term("getArrayElement"),
+        setArrayElement = term("setArrayElement"),
         continue = modOrObj("Continue"),
         nonLocalReturn = cls("NonLocalReturn"),
         toJsAsync = term("toJsAsync"),
@@ -846,6 +866,10 @@ object Elaborator:
     def unreachableSymbol: TermSymbol = runtimeSymbols.unreachable
     def assertFailSymbol: TermSymbol = runtimeSymbols.assertFail
     def checkVariadicArgsSymbol: TermSymbol = runtimeSymbols.checkVariadicArgs
+    /** The runtime's function that reads an element of an array (see [[codegen.ArrayElementRead]]). */
+    def getArrayElementSymbol: TermSymbol = runtimeSymbols.getArrayElement
+    /** The runtime's function that writes an element of an array (see [[codegen.ArrayElementWrite]]). */
+    def setArrayElementSymbol: TermSymbol = runtimeSymbols.setArrayElement
     def continueSymbol: ModuleOrObjectSymbol = runtimeSymbols.continue
     def nonLocalReturnSymbol: ClassSymbol = runtimeSymbols.nonLocalReturn
     def toJsAsyncSymbol: TermSymbol = runtimeSymbols.toJsAsync
@@ -992,7 +1016,9 @@ extends Importer:
   /** Recognizes the application of the class of a fixed-size number type to a single numeric literal, possibly
     * negated, as in `Int32(42)` or `Float64(-1.5)`. Such an application denotes a literal of the type, both as a
     * term and as a pattern, as the values of these types are not instances that the class could construct or
-    * destructure. The classes keep their constructors private, so that no other application of them is valid.
+    * destructure. The classes of the signed and floating-point types keep their constructors private, so that no
+    * other application of them is valid. `UInt32` and `UInt64` have a public constructor, which takes the bits of the
+    * number: their application to an argument that is not a numeric literal is an ordinary application.
     *
     * The callee is recognized by looking its name up, without elaborating it: in a term, a reference to the class
     * would access its private constructor.

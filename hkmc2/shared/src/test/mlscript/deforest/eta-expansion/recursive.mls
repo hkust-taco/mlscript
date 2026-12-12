@@ -27,7 +27,7 @@ sum(enum(5), 0)
 //│ deforest > 	fields: ls⁰.t⁰
 //│ deforest > <<< fusing <<<
 //│ eta-expansion > >>> eta-expansion targets shapes >>>
-//│ eta-expansion > enum$enum⁰#0 @ <root>: [1, 6]
+//│ eta-expansion > enum$enum⁰#0 @ <root>: [1, 7]
 //│ eta-expansion > <<< eta-expansion targets shapes <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let x, eta$0$0, inlinedVal;
@@ -106,7 +106,7 @@ len(flatten(id((1 :: 2 :: Nil) :: (3 :: Nil) :: Nil)))
 //│ deforest > >>> fusing >>>
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls¹
-//│ deforest > Cons⁰(h¹, tmp¹) ->
+//│ deforest > Cons⁰(tmp¹, tmp²) ->
 //│ deforest > 	match: ls¹
 //│ deforest > 	fields: ls¹.h⁰
 //│ deforest > 	fields: ls¹.t⁰

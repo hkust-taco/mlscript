@@ -92,11 +92,11 @@ let missing = new Box(...makeArgs(false))
 let supplied = new Box(...makeArgs(true))
 [missing.value is null, supplied.value is null, count]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let scrut: Unknown, scrut1: Unknown, tmp: Array⁰, constructorArgs: Array⁰, constructorArg: Int⁰, constructorArg1: Unknown, tmp1: Array⁰, constructorArgs1: Array⁰, constructorArg2: Int⁰, constructorArg3: Unknown, tmp2: Bool⁰, tmp3: Bool⁰;
+//│ let scrut: Unknown, scrut1: Unknown, tmp: Array⁰, constructorArgs: Array⁰, constructorArg: Int⁰, constructorArg1: Unknown, tmp1: Array⁰, constructorArgs1: Array⁰, constructorArg2: Int⁰, constructorArg3: Unknown, tmp2: Bool⁰, tmp3: Bool⁰, tmp4: Bool⁰;
 //│ define makeArgs⁰ as fun makeArgs¹(present: Unknown): Array⁰ {
-//│   let tmp4: Int⁰;
-//│   set tmp4 = +⁰(count⁰, 1);
-//│   set count⁰ = tmp4;
+//│   let tmp5: Int⁰;
+//│   set tmp5 = +⁰(count⁰, 1);
+//│   set count⁰ = tmp5;
 //│   match present
 //│     true =>
 //│       return [1, ()]
@@ -144,14 +144,15 @@ let supplied = new Box(...makeArgs(true))
 //│   else
 //│     set tmp2 = false;
 //│     end
+//│ set tmp4 = tmp2;
 //│ set scrut1 = supplied⁰.value¹;
 //│ match scrut1
 //│   null =>
 //│     set tmp3 = true;
-//│     return [tmp2, tmp3, count⁰]
+//│     return [tmp4, tmp3, count⁰]
 //│   else
 //│     set tmp3 = false;
-//│     return [tmp2, tmp3, count⁰]
+//│     return [tmp4, tmp3, count⁰]
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [true, false, 2]

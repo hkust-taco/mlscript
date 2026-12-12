@@ -964,8 +964,12 @@ object ValDefn:
   * standalone modules with synthetic classes. Other inner symbols are their own member containers.
   * `termCompanion` identifies the function carrying this class/module's runtime value. Accessing
   * that value must use the function's storage, including its private name, before selecting `.class`.
+  * `arrayElement` is the representation of the elements of a typed array class whose declaration passes their type
+  * to `TypedArray`, as `Int32Array` does in `extends TypedArray[Int32]`. Only erasure sees that declaration; the
+  * subclasses of such a class inherit the representation through `parent` (see [[ErasedType.ArrayElement]]).
   */
-final case class ClassHeader(parent: ClassHeader.Parent, companionClass: Opt[InnerSymbol], termCompanion: Opt[TermSymbol])
+final case class ClassHeader(parent: ClassHeader.Parent, companionClass: Opt[InnerSymbol], termCompanion: Opt[TermSymbol],
+    arrayElement: Opt[ErasedValueType])
 
 object ClassHeader:
   enum Parent:
@@ -1043,12 +1047,13 @@ final case class ClsLikeDefn(
         case N => ClassHeader.Parent.Root
         case S(parent) => parent.classSymbol
           .fold(ClassHeader.Parent.Unknown)(ClassHeader.Parent.Known(_))
-      sym.irClassHeader = S(ClassHeader(parent, N, termCompanion))
+      // Erasure publishes the element representation from the source declaration, which the IR does not keep.
+      sym.irClassHeader = S(ClassHeader(parent, N, termCompanion, sym.irClassHeader.flatMap(_.arrayElement)))
     case _ => ()
   methods.foreach: m =>
     m.dSym.irDefn = S(m)
   companion.foreach: c =>
-    c.isym.irClassHeader = S(ClassHeader(ClassHeader.Parent.Root, S(isym), termCompanion))
+    c.isym.irClassHeader = S(ClassHeader(ClassHeader.Parent.Root, S(isym), termCompanion, N))
     c.methods.foreach: m =>
       m.dSym.irDefn = S(m)
   val defnSym = S(isym)
@@ -1247,6 +1252,8 @@ sealed abstract class Result extends Located:
     // `SimpleRef` covers locals and builtins. A `val` or `fun` is a block member, so its unqualified
     // references use `MemberRef`. Its declared type lives on the associated `TermSymbol`. A resolved
     // selection such as `this.field` uses the same symbol to find the field's type.
+    // An index reads an element of the array, whose representation the array's type determines.
+    case DynSelect(qual, _, DynSelectKind.ArrayIdx) => S(ErasedType.ArrayElement(qual.erasedType_!))
     case path @ (_: Value.MemberRef | _: Select | _: SuperSelect | _: DynSelect) => path.targetSymbol match
       case S(term: TermSymbol) => term.erasedType
       case S(mod: ModuleOrObjectSymbol) => mod.erasedType
@@ -1265,6 +1272,9 @@ sealed abstract class Result extends Located:
     // * express operand-dependent results, which resolution approximates from their representations.
     case Call(Value.SimpleRef(op: BuiltinSymbol), args :: Nil) if args.forall(_.spread.isEmpty) =>
       ErasedType.builtinOperatorResult(op.nme, args.map(_.value)).orElse(op.erasedSignature.flatMap(_.ret))
+    // The signature of the runtime's `getArrayElement` cannot express that its result has the representation of the
+    // elements of its array argument.
+    case ArrayElementRead(array, _) => S(ErasedType.ArrayElement(array.erasedType_!))
     case Call(fun, argss) =>
       val signature = fun match
         case Value.SimpleRef(bs: BuiltinSymbol) => bs.erasedSignature
@@ -1499,6 +1509,63 @@ object Call:
   
 end Call
 
+/** Calls of the functions that `Runtime.mls` defines at its top level, which the IR selects from the `runtime`
+  * variable of the compilation unit.
+  */
+private object RuntimeCall:
+  
+  /** The call of the runtime's `function` with the arguments `args`. */
+  def apply(function: TermSymbol, args: Ls[Path], loc: Opt[Loc])(using State): Call =
+    Call.raw(State.runtimeSymbol.asSimpleRef.sel(function), args.map(_.asArg) ne_:: Nil)(CallMetadata.defaultMlsFun, loc)
+  
+  /** Whether `call` calls the function of the runtime that `function` picks among the runtime symbols of a state. */
+  def calls(call: Call, function: State => TermSymbol): Bool = call.fun match
+    case sel @ Select(Value.SimpleRef(runtime), _) =>
+      // IR nodes have no access to the current state. The state that owns the `runtime` variable of a call is the one
+      // whose lowering built the call, with the function symbol of its own runtime symbols.
+      val state = runtime.getState
+      (runtime is state.runtimeSymbol) && state.runtimeSymbolsInitialized && sel.symbol.exists(_ is function(state))
+    case _ => false
+
+/** The checked read of the element of `array` at `index`, which lowering emits for the checked indices of the source
+  * (`xs.[i]` and `t.0`) as a call of the runtime's `getArrayElement(array, index)`.
+  *
+  * A negative `index` counts from the end of `array`, and an index outside of `array` fails at run time. The call
+  * yields the element in the representation that the type of `array` determines (see [[ErasedType.ArrayElement]]),
+  * so it reads the element of a typed array unboxed.
+  *
+  * The JS backend emits the call as it is. The Wasm backend cannot call a function for all arrays, because the Wasm
+  * type of an array depends on its class: it matches the call with `unapply` and compiles the read inline.
+  */
+object ArrayElementRead:
+  
+  def apply(array: Path, index: Path)(loc: Opt[Loc])(using State): Call =
+    RuntimeCall(State.getArrayElementSymbol, array :: index :: Nil, loc)
+  
+  def unapply(call: Call): Opt[(array: Path, index: Path)] = call.argss match
+    case (Arg(N, array) :: Arg(N, index) :: Nil) :: Nil if RuntimeCall.calls(call, _.getArrayElementSymbol) =>
+      S((array, index))
+    case _ => N
+
+/** The checked write of `value` into the element of `array` at `index`, which lowering emits for the element
+  * assignments of the source (`set xs.[i] = v` and `set t.0 = v`) as a call of the runtime's
+  * `setArrayElement(array, index, value)`.
+  *
+  * The index is interpreted and checked as for an [[ArrayElementRead]], and backends compile the call in the same
+  * way. `value` has the representation that the type of `array` determines for its elements, which is the one that
+  * an [[ArrayElementRead]] yields. The call yields the unit value.
+  */
+object ArrayElementWrite:
+  
+  def apply(array: Path, index: Path, value: Path)(loc: Opt[Loc])(using State): Call =
+    RuntimeCall(State.setArrayElementSymbol, array :: index :: value :: Nil, loc)
+  
+  def unapply(call: Call): Opt[(array: Path, index: Path, value: Path)] = call.argss match
+    case (Arg(N, array) :: Arg(N, index) :: Arg(N, value) :: Nil) :: Nil
+        if RuntimeCall.calls(call, _.setArrayElementSymbol) =>
+      S((array, index, value))
+    case _ => N
+
 
 case class InstantiateMetadata(
   annotations: Ls[Annot],
@@ -1705,20 +1772,38 @@ object ObjectClass:
     case sel @ Select(obj, id) if id.name == propertyName && sel.symbol.isEmpty && obj.targetSymbol.exists(_.asObj.isDefined) => S(obj)
     case _ => N
 
-/** A read of the `value` field of the class of a fixed-size number type, as in `x.value` where `x` has type `Int32`.
+/** A read of the single field of the class of a fixed-size number type, as in `x.value` where `x` has type `Int32`,
+  * or `x.bitPattern` where `x` has type `UInt32`.
   *
-  * The values of these types are not objects, so this selection does not load a stored field: it converts the number
-  * to the `Int` or `Num` that the field declares (see [[sem.Elaborator.Ctx.builtins]]'s `machineNumValueField`).
-  * The backends implement the conversion; on Wasm, it traps when the number is outside the range of `Int`.
+  * The values of these types are not objects, so this selection does not load a stored field: it reads the number as
+  * the type that the field declares (see [[sem.Elaborator.Ctx.builtins]]'s `machineNumField`). The `value` field of
+  * a signed or float type converts the number to an `Int` or a `Num`. The `bitPattern` field of an unsigned type
+  * reads its bits as the signed type of the same size. The backends implement these reads; on Wasm, a conversion to
+  * `Num` is not implemented, and reports an error.
   * Like other field reads, this read counts as pure (see `Path.isPure`), so the compiler can remove it when its
-  * result is unused, along with its trap.
+  * result is unused.
   */
-object MachineNumValueRead:
+object MachineNumFieldRead:
   def unapply(sel: Select)(using Ctx): Opt[(syntax.MachineNumType, Path)] = sel.symbol match
-    case S(field: TermSymbol) => sem.Elaborator.ctx.builtins.machineNumValueField(field) match
+    case S(field: TermSymbol) => sem.Elaborator.ctx.builtins.machineNumField(field) match
       case S(tpe) => S(tpe -> sel.qual)
       case N => N
     case _ => N
+
+/** A construction of a value of an unsigned fixed-size number type from its bit pattern, as in `UInt64(x)` where `x`
+  * has type `Int64`, which yields the `UInt64` whose bits are those of `x`.
+  *
+  * The classes of the fixed-size number types have no runtime class value, so this instantiation constructs no
+  * object: the backends implement it as a reinterpretation of the bits, which is the identity on Wasm. Lowering
+  * produces these instantiations with a single argument list of a single argument that is not a spread.
+  */
+object MachineNumConstruction:
+  def unapply(inst: Instantiate)(using Ctx): Opt[(syntax.MachineNumType, Path)] =
+    inst.cls.classSymbol.flatMap(_.asCls).flatMap(sem.Elaborator.ctx.builtins.machineNumType) match
+      case S(tpe) => inst.argss match
+        case (Arg(N, bits) :: Nil) :: Nil if tpe.isUnsigned => S(tpe -> bits)
+        case argss => lastWords(s"Unexpected instantiation of the class of ${tpe.name} with $argss")
+      case N => N
 
 /** Direct lookup on the lexical parent's prototype, with the original receiver as `this`.
   * `base` is the same stable parent operand used by the class definition: a direct class
@@ -1736,8 +1821,13 @@ case class DynSelect(qual: Path, fld: Path, kind: DynSelectKind)(val toLoc: Opt[
 
 /** How the computed field operand of a [[DynSelect]] or an [[AssignDynField]] is interpreted. */
 enum DynSelectKind:
-  /** An integer index into an array-like value. When reading, a negative index counts from the end,
-    * as with JavaScript's `Array.prototype.at`. */
+  /** An integer index into an array-like value, which a [[DynSelect]] reads without checking that it is inside of
+    * the array. A negative index counts from the end, as with JavaScript's `Array.prototype.at`. An index outside of
+    * the array yields `undefined` on JS, which the code that binds optional parameters relies on, and traps on Wasm.
+    *
+    * Compiler-generated code and the dynamic index of the source (`xs![i]`) read elements this way. The checked
+    * accesses of the source are calls of the runtime (see [[ArrayElementRead]] and [[ArrayElementWrite]]), so no
+    * [[AssignDynField]] has this kind. */
   case ArrayIdx
   /** The runtime key of the statically resolved member `symbol`, such as a method declared with
     * `@jsSymbol(key)`. The key is an ordinary operand rather than a name, so that captures, imports,

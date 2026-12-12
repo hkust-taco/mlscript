@@ -37,7 +37,7 @@ c.Parent#x + (c is Parent)
 //│   (type $Child_ctor (func (param $y (ref null any)) (result (ref $Child))))
 //│   (type $plus_impl (func (param $lhs (ref null any)) (param $rhs (ref null any)) (result (ref null any))))
 //│   (type $entry (func (result (ref null any))))
-//│   (import "system" "plus_impl" (func $plus_impl (type $plus_impl)))
+//│   (import "runtime" "plus_impl" (func $plus_impl (type $plus_impl)))
 //│   (global $Parent_typeinfo (export "Parent_typeinfo") (ref $Parent_typeinfo) (struct.new $Parent_typeinfo
 //│     (i32.const 1)
 //│     (ref.null $TypeInfoBase)))
@@ -95,6 +95,7 @@ c.Parent#x + (c is Parent)
 //│     (return
 //│       (local.get $this)))
 //│   (func $entry (export "entry") (type $entry) (result (ref null any))
+//│     (local $tmp (ref null any))
 //│     (local $currentTypeInfo (ref null any))
 //│     (local $targetTypeInfo (ref null any))
 //│     (local $typeInfoMatch (ref null i31))
@@ -102,6 +103,9 @@ c.Parent#x + (c is Parent)
 //│       (call $Child_ctor
 //│         (ref.i31
 //│           (i32.const 2))))
+//│     (local.set $tmp
+//│       (struct.get $Child $x@1
+//│         (global.get $c)))
 //│     (block $match
 //│       (if
 //│         (ref.test (ref $Object)
@@ -149,14 +153,12 @@ c.Parent#x + (c is Parent)
 //│               (block $arm
 //│                 (return
 //│                   (call $plus_impl
-//│                     (struct.get $Child $x@1
-//│                       (global.get $c))
+//│                     (local.get $tmp)
 //│                     (ref.i31
 //│                       (i32.const 1)))))))))
 //│       (return
 //│         (call $plus_impl
-//│           (struct.get $Child $x@1
-//│             (global.get $c))
+//│           (local.get $tmp)
 //│           (ref.i31
 //│             (i32.const 0)))))
 //│     (unreachable))

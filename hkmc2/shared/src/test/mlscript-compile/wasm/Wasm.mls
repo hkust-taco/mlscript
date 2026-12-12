@@ -41,7 +41,7 @@ fun binaryenRunFunc(wat, importObject: dyn, func: Function): Any =
   let wasmInst = binaryenCompileToModule of wat, importObject
   let exnTag =
     if wasmInst.exports.mlx_exn === unsafe.undefined
-    then importObject.system.mlx_exn
+    then importObject.runtime.mlx_exn
     else wasmInst.exports.mlx_exn
   Runtime.try_catch of
     () => func(wasmInst.exports)
@@ -54,6 +54,6 @@ fun binaryenPrintFuncRes(wat, importObject, func) =
 
 fun worksheet(url: Str, entry: Str, native: dyn) = RuntimeWasm.worksheet(url, entry, native)
 
-fun printWorksheetResult(session: RuntimeWasm.Worksheet, wat: Str, entry: Str, pages: Int, index: Int) =
-  let result = session.run(wat, entry, pages, index)
+fun printWorksheetResult(session: RuntimeWasm.Worksheet, wat: Str, entry: Str, conversion: dyn, pages: Int, index: Int) =
+  let result = session.run(wat, entry, conversion, pages, index)
   Predef.print(Runtime.render(result))

@@ -5,7 +5,7 @@ import RuntimeJS from "./RuntimeJS.mjs";
 import Rendering from "./Rendering.mjs";
 import LazyArray from "./LazyArray.mjs";
 import Iter from "./Iter.mjs";
-let continuation, Runtime1, lambda, lambda1, lambda2, lambda3, lambda4, lambda5, lambda6, lambda$, lambda$1, lambda$2, Capture$scope341, lambda$3, Capture$scope361, lambda$4, lambda$5, continuation$;
+let continuation, Runtime1, lambda, lambda1, lambda2, lambda3, lambda4, lambda5, lambda6, lambda$, lambda$1, lambda$2, Capture$scope371, lambda$3, Capture$scope391, lambda$4, lambda$5, continuation$;
 continuation$ = function continuation$(Runtime2, resume) {
   return (value) => {
     return continuation(Runtime2, resume, value)
@@ -33,54 +33,56 @@ lambda3 = (undefined, function (Runtime2, promise, resume) {
   continuation$here = continuation$(Runtime2, resume);
   return runtime.safeCall(promise.then(continuation$here))
 });
-(class Capture$scope36 {
+(class Capture$scope39 {
   static {
-    Capture$scope361 = this
+    Capture$scope391 = this
   }
   constructor(result$0) {
     this.result$0 = result$0;
   }
   toString() { return runtime.render(this); }
-  static [definitionMetadata] = ["class", "Capture$scope36"];
+  static [definitionMetadata] = ["class", "Capture$scope39"];
 });
-lambda$4 = (undefined, function (scope36$cap, cont) {
+lambda$4 = (undefined, function (scope39$cap, cont) {
   return (m, marker, ..._) => {
-    return lambda2(scope36$cap, cont, m, marker, ..._)
+    return lambda2(scope39$cap, cont, m, marker, ..._)
   }
 });
-lambda2 = (undefined, function (scope36$cap, cont, m, marker, ..._) {
-  let scrut, tmp, tmp1;
+lambda2 = (undefined, function (scope39$cap, cont, m, marker, ..._) {
+  let scrut, tmp, tmp1, tmp2;
   scrut = runtime.safeCall(m.has(cont));
   if (scrut === true) {
+    tmp1 = scope39$cap.result$0;
     tmp = ", " + marker;
-    tmp1 = scope36$cap.result$0 + tmp;
-    scope36$cap.result$0 = tmp1;
+    tmp2 = tmp1 + tmp;
+    scope39$cap.result$0 = tmp2;
     return runtime.Unit
   }
   return runtime.Unit;
 });
-(class Capture$scope34 {
+(class Capture$scope37 {
   static {
-    Capture$scope341 = this
+    Capture$scope371 = this
   }
   constructor(result$0) {
     this.result$0 = result$0;
   }
   toString() { return runtime.render(this); }
-  static [definitionMetadata] = ["class", "Capture$scope34"];
+  static [definitionMetadata] = ["class", "Capture$scope37"];
 });
-lambda$3 = (undefined, function (scope34$cap, cont) {
+lambda$3 = (undefined, function (scope37$cap, cont) {
   return (m, marker, ..._) => {
-    return lambda1(scope34$cap, cont, m, marker, ..._)
+    return lambda1(scope37$cap, cont, m, marker, ..._)
   }
 });
-lambda1 = (undefined, function (scope34$cap, cont, m, marker, ..._) {
-  let scrut, tmp, tmp1;
+lambda1 = (undefined, function (scope37$cap, cont, m, marker, ..._) {
+  let scrut, tmp, tmp1, tmp2;
   scrut = runtime.safeCall(m.has(cont));
   if (scrut === true) {
+    tmp1 = scope37$cap.result$0;
     tmp = ", " + marker;
-    tmp1 = scope34$cap.result$0 + tmp;
-    scope34$cap.result$0 = tmp1;
+    tmp2 = tmp1 + tmp;
+    scope37$cap.result$0 = tmp2;
     return runtime.Unit
   }
   return runtime.Unit;
@@ -429,7 +431,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         this.saved = saved;
       }
       resume(value) {
-        let i, f, argListsLength, currentArgList, scrut, argListLength, tmp, tmp1, tmp2, tmp3, tmp4, tmp5;
+        let i, f, argListsLength, currentArgList, scrut, argListLength, tmp, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6;
         i = 0;
         f = this.saved.at(0);
         argListsLength = this.saved.at(5);
@@ -442,22 +444,23 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
           runtime.safeCall(globalThis.console.log("cannot resume getters"));
         }
         lbl: while (true) {
-          let scrut1, argListLength1, tmp6, tmp7, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13, tmp14;
-          tmp6 = argListsLength - 1;
-          scrut1 = i < tmp6;
+          let scrut1, argListLength1, tmp7, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13, tmp14, tmp15, tmp16;
+          tmp7 = argListsLength - 1;
+          scrut1 = i < tmp7;
           if (scrut1 === true) {
             argListLength1 = this.saved.at(currentArgList);
-            tmp7 = currentArgList + 1;
+            tmp12 = this.saved.at(4);
             tmp8 = currentArgList + 1;
-            tmp9 = tmp8 + argListLength1;
-            tmp10 = runtime.safeCall(this.saved.slice(tmp7, tmp9));
-            tmp11 = runtime.safeCall(f.apply(this.saved.at(4), tmp10));
-            f = tmp11;
-            tmp12 = argListLength1 + 1;
-            tmp13 = currentArgList + tmp12;
-            currentArgList = tmp13;
-            tmp14 = i + 1;
-            i = tmp14;
+            tmp9 = currentArgList + 1;
+            tmp10 = tmp9 + argListLength1;
+            tmp11 = runtime.safeCall(this.saved.slice(tmp8, tmp10));
+            tmp13 = runtime.safeCall(f.apply(tmp12, tmp11));
+            f = tmp13;
+            tmp14 = argListLength1 + 1;
+            tmp15 = currentArgList + tmp14;
+            currentArgList = tmp15;
+            tmp16 = i + 1;
+            i = tmp16;
             continue lbl
           }
           break;
@@ -466,11 +469,12 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         tmp = currentArgList + argListLength;
         tmp1 = tmp + 2;
         Runtime.resumeIdx = tmp1;
+        tmp6 = this.saved.at(4);
         tmp2 = currentArgList + 1;
         tmp3 = currentArgList + 1;
         tmp4 = tmp3 + argListLength;
         tmp5 = runtime.safeCall(this.saved.slice(tmp2, tmp4));
-        return runtime.safeCall(f.apply(this.saved.at(4), tmp5))
+        return runtime.safeCall(f.apply(tmp6, tmp5))
       }
       get getLocals() {
         let debugInfo, i, cur, res, i1;
@@ -493,16 +497,17 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         res = [];
         i1 = 1;
         lbl1: while (true) {
-          let scrut, tmp, tmp1, tmp2, tmp3, tmp4;
+          let scrut, tmp, tmp1, tmp2, tmp3, tmp4, tmp5;
           scrut = i1 < debugInfo.length;
           if (scrut === true) {
             tmp = i1 + 1;
+            tmp3 = debugInfo.at(tmp);
             tmp1 = cur + 1;
             tmp2 = tmp1 + debugInfo.at(i1);
-            tmp3 = globalThis.Object.freeze(new Runtime.LocalVarInfo.class(debugInfo.at(tmp), this.saved.at(tmp2)));
-            runtime.safeCall(res.push(tmp3));
-            tmp4 = i1 + 2;
-            i1 = tmp4;
+            tmp4 = globalThis.Object.freeze(new Runtime.LocalVarInfo.class(tmp3, this.saved.at(tmp2)));
+            runtime.safeCall(res.push(tmp4));
+            tmp5 = i1 + 2;
+            i1 = tmp5;
             continue lbl1
           }
           break;
@@ -726,6 +731,51 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     tmp = leading + args.length;
     return Runtime.checkArgs(functionName, expected, tmp)
   }
+  static getArrayElement(xs, i) {
+    Runtime.#checkElementIndex(i, xs.length);
+    return xs.at(i)
+  }
+  static setArrayElement(xs, i, value) {
+    let length, scrut, tmp;
+    length = xs.length;
+    Runtime.#checkElementIndex(i, length);
+    scrut = i < 0;
+    if (scrut === true) {
+      tmp = i + length;
+    } else {
+      tmp = i;
+    }
+    xs[tmp] = value;
+    return runtime.Unit
+  }
+  static #checkElementIndex(i, length) {
+    let scrut, scrut1, tmp;
+    if (globalThis.Number.isInteger(i)) {
+      scrut1 = i < length;
+      if (scrut1 === true) {
+        tmp = - length;
+        scrut = i >= tmp;
+        if (scrut === true) {
+          return runtime.Unit
+        }
+        return Runtime.#elementIndexOutOfRange(i, length);
+      }
+      return Runtime.#elementIndexOutOfRange(i, length);
+    }
+    return Runtime.#elementIndexOutOfRange(i, length);
+  }
+  static #elementIndexOutOfRange(i, length) {
+    let tmp, tmp1, tmp2, tmp3, tmp4;
+    if (globalThis.Number.isInteger(length)) {
+      tmp = runtime.safeCall(globalThis.String(i));
+      tmp1 = "Index " + tmp;
+      tmp2 = tmp1 + " is out of range for an array of length ";
+      tmp3 = runtime.safeCall(globalThis.String(length));
+      tmp4 = tmp2 + tmp3;
+      throw runtime.safeCall(globalThis.RangeError(tmp4))
+    }
+    throw runtime.safeCall(globalThis.TypeError("An element access expects an array, but the indexed value has no length"));
+  }
   static checkSelect(sel, nme, qual) {
     let scrut, tmp, tmp1, tmp2;
     scrut = sel === undefined;
@@ -887,14 +937,14 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     return header;
   }
   static showFunctionContChain(cont, hl, vis, reps) {
-    let reps1, frame, scrut, scrut1, scrut2, tmp, tmp1, tmp2, tmp3, tmp4, scope34$cap, lambda$here;
-    scope34$cap = new Capture$scope341(undefined);
+    let reps1, frame, scrut, scrut1, scrut2, tmp, tmp1, tmp2, tmp3, tmp4, scope37$cap, lambda$here;
+    scope37$cap = new Capture$scope371(undefined);
     reps1 = reps;
     if (cont instanceof Runtime.FunctionContFrame.class) {
       frame = cont;
       tmp = frame["constructor"]["name"] + "(pc=";
-      scope34$cap.result$0 = tmp + frame.saved.at(1);
-      lambda$here = lambda$3(scope34$cap, cont);
+      scope37$cap.result$0 = tmp + frame.saved.at(1);
+      lambda$here = lambda$3(scope37$cap, cont);
       runtime.safeCall(hl.forEach(lambda$here));
       scrut = runtime.safeCall(vis.has(cont));
       if (scrut === true) {
@@ -904,12 +954,12 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         if (scrut1 === true) {
           throw runtime.safeCall(globalThis.Error("10 repeated continuation frame (loop?)"))
         }
-        tmp2 = scope34$cap.result$0 + ", REPEAT";
-        scope34$cap.result$0 = tmp2;
+        tmp2 = scope37$cap.result$0 + ", REPEAT";
+        scope37$cap.result$0 = tmp2;
       } else {
         runtime.safeCall(vis.add(cont));
       }
-      tmp3 = scope34$cap.result$0 + ") -> ";
+      tmp3 = scope37$cap.result$0 + ") -> ";
       tmp4 = Runtime.showFunctionContChain(frame.next, hl, vis, reps1);
       return tmp3 + tmp4
     }
@@ -920,13 +970,13 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     return "(NOT CONT)";
   }
   static showHandlerContChain(cont, hl, vis, reps) {
-    let reps1, frame, scrut, scrut1, scrut2, tmp, tmp1, tmp2, tmp3, scope36$cap, lambda$here;
-    scope36$cap = new Capture$scope361(undefined);
+    let reps1, frame, scrut, scrut1, scrut2, tmp, tmp1, tmp2, tmp3, scope39$cap, lambda$here;
+    scope39$cap = new Capture$scope391(undefined);
     reps1 = reps;
     if (cont instanceof Runtime.HandlerContFrame.class) {
       frame = cont;
-      scope36$cap.result$0 = frame.handler["constructor"]["name"];
-      lambda$here = lambda$4(scope36$cap, cont);
+      scope39$cap.result$0 = frame.handler["constructor"]["name"];
+      lambda$here = lambda$4(scope39$cap, cont);
       runtime.safeCall(hl.forEach(lambda$here));
       scrut = runtime.safeCall(vis.has(cont));
       if (scrut === true) {
@@ -936,12 +986,12 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         if (scrut1 === true) {
           throw runtime.safeCall(globalThis.Error("10 repeated continuation frame (loop?)"))
         }
-        tmp1 = scope36$cap.result$0 + ", REPEAT";
-        scope36$cap.result$0 = tmp1;
+        tmp1 = scope39$cap.result$0 + ", REPEAT";
+        scope39$cap.result$0 = tmp1;
       } else {
         runtime.safeCall(vis.add(cont));
       }
-      tmp2 = scope36$cap.result$0 + " -> ";
+      tmp2 = scope39$cap.result$0 + " -> ";
       tmp3 = Runtime.showFunctionContChain(frame.next, hl, vis, reps1);
       return tmp2 + tmp3
     }
@@ -1289,9 +1339,9 @@ export { lambda6 as _$_modulePrivate_$_lambda6 };
 export { lambda$ as _$_modulePrivate_$_lambda$ };
 export { lambda$1 as _$_modulePrivate_$_lambda$1 };
 export { lambda$2 as _$_modulePrivate_$_lambda$2 };
-export { Capture$scope341 as _$_modulePrivate_$_Capture$scope34 };
+export { Capture$scope371 as _$_modulePrivate_$_Capture$scope37 };
 export { lambda$3 as _$_modulePrivate_$_lambda$3 };
-export { Capture$scope361 as _$_modulePrivate_$_Capture$scope36 };
+export { Capture$scope391 as _$_modulePrivate_$_Capture$scope39 };
 export { lambda$4 as _$_modulePrivate_$_lambda$4 };
 export { lambda$5 as _$_modulePrivate_$_lambda$5 };
 export { continuation$ as _$_modulePrivate_$_continuation$ };

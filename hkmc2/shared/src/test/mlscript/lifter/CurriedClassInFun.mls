@@ -73,19 +73,19 @@ fun f(x) =
 //│   }
 //│ };
 //│ define f⁰ as fun f¹(x) {
-//│   let tmp, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, scope0$cap, A$here;
+//│   let tmp, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8, scope0$cap;
 //│   set scope0$cap = new mut Capture$scope0¹(undefined);
 //│   set scope0$cap.x$0¹ = x;
 //│   set tmp = +⁰(scope0$cap.x$0¹, 1);
 //│   set tmp1 = +⁰(scope0$cap.x$0¹, 2);
 //│   set tmp2 = new A⁰(tmp, scope0$cap, tmp1);
+//│   set tmp8 = A$⁰(scope0$cap);
 //│   set tmp3 = +⁰(scope0$cap.x$0¹, 1);
 //│   set tmp4 = A$⁰(scope0$cap)(tmp3);
 //│   set tmp5 = +⁰(scope0$cap.x$0¹, 1);
 //│   set tmp6 = +⁰(scope0$cap.x$0¹, 2);
 //│   set tmp7 = new A⁰(tmp5, scope0$cap, tmp6);
-//│   set A$here = A$⁰(scope0$cap);
-//│   return [tmp2, A$here, tmp4, tmp7]
+//│   return [tmp2, tmp8, tmp4, tmp7]
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

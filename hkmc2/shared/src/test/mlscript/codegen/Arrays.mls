@@ -87,16 +87,18 @@ new Array(4)
 //│ = [<4 empty items>]
 
 
-// TODO also sanity-check these accesses
+// TODO also sanity-check this access
 
 :breakme
 :re
 empty.(0)
 
-:breakme
 :re
 empty.[0]
+//│ ═══[RUNTIME ERROR] RangeError: Index 0 is out of range for an array of length 0
 
+:re
 empty.["oops"]
+//│ ═══[RUNTIME ERROR] RangeError: Index oops is out of range for an array of length 0
 
 

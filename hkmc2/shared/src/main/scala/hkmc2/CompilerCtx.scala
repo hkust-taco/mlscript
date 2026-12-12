@@ -6,6 +6,7 @@ import hkmc2.utils.*, shorthands.*
 import hkmc2.io
 import utils.TraceLogger
 
+import codegen.wasm.text.{CompiledWasmFile, FileImport}
 import semantics.*
 import Elaborator.*
 
@@ -388,20 +389,26 @@ object CompilerCache:
     // and avoid rebuilding shared dependencies. JS import names already live in the cached frontend
     // artifact, so importers do not need the generated JS.
     // Request dependencies before entering this artifact's lock.
-    private var cachedWasm: Opt[codegen.wasm.text.CompiledWasmFile] = N
+    private var cachedWasm: Opt[(Vector[FileImport], CompiledWasmFile)] = N
     def materialize(outputs: Ls[(io.Path, Str)])(using cctx: CompilerCtx): Unit = synchronized:
       outputs.foreach: (path, content) =>
         if !cctx.fs.exists(path) || cctx.fs.read(path) =/= content then cctx.fs.write(path, content)
 
-    /** The Wasm module of this artifact, built by `build` on the first request that builds it. A
-      * failed build returns `None`, which is not memoized, so that the next request reports its
-      * errors again. The artifact of the runtime unit holds the Wasm system module, which provides
-      * the singleton for the prelude's `()` object (see `WasmCompiler.runtime`). The runtime unit compiles to
-      * JavaScript, and no Wasm file can import it, so it has no Wasm module of its own. */
-    def compiledWasm(build: => Opt[codegen.wasm.text.CompiledWasmFile]): Opt[codegen.wasm.text.CompiledWasmFile] =
+    /** The Wasm module of this artifact linked against `imports`. Reuses a successful build only while all
+      * imported interfaces retain their identities and import names. In particular, rebuilding the Wasm runtime
+      * can change an imported layout without affecting the frontend artifact. Failures are retried so the caller
+      * receives their diagnostics.
+      */
+    def compiledWasm(imports: Vector[FileImport])(build: => Opt[CompiledWasmFile]): Opt[CompiledWasmFile] =
       synchronized:
-        if cachedWasm.isEmpty then cachedWasm = build
-        cachedWasm
+        cachedWasm match
+          case S((previous, compiled)) if previous.size == imports.size && previous.lazyZip(imports).forall {
+            (a, b) => a.name == b.name && (a.interface is b.interface)
+          } => S(compiled)
+          case _ =>
+            val result = build
+            cachedWasm = result.map(imports -> _)
+            result
 
   /** @param loc The location of the import statement in the importing unit. */
   final case class SourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc])

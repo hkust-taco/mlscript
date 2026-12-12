@@ -228,3 +228,9 @@ Preserve intentional contributor edits, including added indentation on empty lin
 
 When working with IR representations, please refer to the "Important design notes" in `hkmc2/shared/src/main/scala/hkmc2/codegen/Block.scala`.
 
+**Lowering is backend-agnostic.** `Lowering` emits the same IR for every compilation target and
+must not branch on the target. When the backends need different code for an operation, make
+lowering emit a call of a `runtime` function for it, such as `runtime.getArrayElement`
+(see `ArrayElementRead` in `Block.scala`) or `runtime.Tuple.get`. The JS backend calls the function;
+a backend that cannot call it, such as the Wasm backend, special-cases the call.
+

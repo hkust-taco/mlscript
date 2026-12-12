@@ -1,0 +1,134 @@
+:.
+:js
+
+import "../../mlscript-compile/wasm/modules/HostInts.mjs"
+
+// The host receives an `Int` outside the range of `i31ref`s as a number if it is a safe integer, and as a `BigInt`
+// otherwise.
+:expect 1073741824
+HostInts.succ(1073741823)
+//│ = 1073741824
+
+:expect 4503599627370496
+HostInts.power(52)
+//│ = 4503599627370496
+
+:expect 9007199254740992n
+HostInts.power(53)
+//│ = 9007199254740992n
+
+// The host reads a module value that is an `Int` outside the range of `i31ref`s the same way.
+:expect 4294967296
+HostInts.large
+//│ = 4294967296
+
+// The host passes an integer outside the range of `i31ref`s as an `Int`, whether it is a number or a `BigInt`.
+:expect 1073741825
+HostInts.succ(1073741824)
+//│ = 1073741825
+
+:expect -1073741824
+HostInts.succ(-1073741825)
+//│ = -1073741824
+
+:expect 9007199254740992n
+HostInts.succ(9007199254740991)
+//│ = 9007199254740992n
+
+:expect 9007199254740993n
+HostInts.succ(HostInts.power(53))
+//│ = 9007199254740993n
+
+:expect 2
+HostInts.succ(BigInt(1))
+//│ = 2
+
+// A `BigInt` in the range of `i31ref`s is the same `Int` as the number of its value.
+:expect 8
+HostInts.power(BigInt(3))
+//│ = 8
+
+:expect 1
+HostInts.succ(BigInt(0))
+//│ = 1
+
+// JavaScript negative zero denotes the same Wasm Int as positive zero.
+:expect 1
+HostInts.succ(Number("-0"))
+//│ = 1
+
+// One call of the runtime converts an integer in the range of `Int64`s, and the host passes a larger one digit by
+// digit. The next integers are the bounds of that range and their neighbors.
+:expect 9223372036854775808n
+HostInts.succ(BigInt("9223372036854775807"))
+//│ = 9223372036854775808n
+
+:expect 9223372036854775809n
+HostInts.succ(BigInt("9223372036854775808"))
+//│ = 9223372036854775809n
+
+:expect -9223372036854775807n
+HostInts.succ(-BigInt("9223372036854775808"))
+//│ = -9223372036854775807n
+
+:expect -9223372036854775808n
+HostInts.succ(-BigInt("9223372036854775809"))
+//│ = -9223372036854775808n
+
+:expect -340282366920938463463374607431768211455n
+HostInts.succ(-BigInt("340282366920938463463374607431768211456"))
+//│ = -340282366920938463463374607431768211455n
+
+:expect 1
+HostInts.isInt(1073741824)
+//│ = 1
+
+:expect 1
+HostInts.isInt(BigInt("18446744073709551616"))
+//│ = 1
+
+// An integer beyond the safe integers is an `Int` whether the host passes it as a number or as a `BigInt`. The next
+// integers are 2^53, which is in the range of `Int64`s, and 2^64, which is not.
+:expect 1
+HostInts.isInt(9007199254740992)
+//│ = 1
+
+:expect 9007199254740993n
+HostInts.succ(9007199254740992)
+//│ = 9007199254740993n
+
+:expect 1
+HostInts.isInt(BigInt("9007199254740992"))
+//│ = 1
+
+:expect 18446744073709551617n
+HostInts.succ(18446744073709551616)
+//│ = 18446744073709551617n
+
+// A host number that is not an integer is not an `Int`.
+:expect 0
+HostInts.isInt(0.5)
+//│ = 0
+
+// A `UInt32` or a `UInt64` argument reaches Wasm with the bits of its value.
+:expect -1
+HostInts.bitsOfUInt32(4294967295)
+//│ = -1
+
+:expect -1n
+HostInts.bitsOfUInt64(BigInt("18446744073709551615"))
+//│ = -1n
+
+// The host receives the result of a function that returns a `UInt32` or a `UInt64` as an unsigned number.
+:expect 4294967295
+HostInts.maxUInt32()
+//│ = 4294967295
+
+:expect 18446744073709551615n
+HostInts.maxUInt64()
+//│ = 18446744073709551615n
+
+// The host reads a field of type `UInt32` as an unsigned number.
+:expect 4294967295
+HostInts.maxUInt32Field
+//│ = 4294967295

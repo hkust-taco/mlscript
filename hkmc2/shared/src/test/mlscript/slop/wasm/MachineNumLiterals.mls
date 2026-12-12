@@ -169,30 +169,28 @@ Int32(1) + Int32(2)
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// The `value` field converts a number to an `Int`, whose values are `i31ref`s on Wasm.
+// The `value` field converts a number to an `Int`, which is an `i31ref` on Wasm when it fits in 31 bits.
 
 fun toInt(x: Int32) = x.value
 toInt(Int32(-1073741824)) + toInt(Int32(1073741823))
 //│ Wasm result:
 //│ = -1
 
-// The conversion traps when the number is outside the range of `Int`.
-:re
+// A number outside the range of `i31ref`s converts to a boxed integer.
 fun toIntBig(x: Int32) = x.value
 toIntBig(Int32(1073741824))
 //│ Wasm result:
-//│ ═══[RUNTIME ERROR] RuntimeError: unreachable
+//│ = 1073741824
 
 fun toInt64(x: Int64) = x.value
 toInt64(Int64(-1073741824))
 //│ Wasm result:
 //│ = -1073741824
 
-:re
 fun toInt64Big(x: Int64) = x.value
 toInt64Big(Int64(4294967296))
 //│ Wasm result:
-//│ ═══[RUNTIME ERROR] RuntimeError: unreachable
+//│ = 4294967296
 
 fun toInt31(x: Int31) = x.value
 toInt31(Int31(-3))
@@ -340,3 +338,66 @@ isSingleton(Int32(1))
 //│ = 0
 
 
+
+// * Unsigned types
+
+// A `UInt32` or a `UInt64` is the `i32` or `i64` of the same bits, which the host reads as an unsigned number.
+:expect 4294967295
+:wat
+UInt32(4294967295)
+//│ Wat:
+//│ (module
+//│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
+//│   (type $entry (func (result i32)))
+//│   (func $entry (export "entry") (type $entry) (result i32)
+//│     (return
+//│       (i32.const -1)))
+//│   (elem $entry declare func $entry))
+//│ Wasm result:
+//│ = 4294967295
+
+:expect 18446744073709551615n
+UInt64(18446744073709551615)
+//│ Wasm result:
+//│ = 18446744073709551615n
+
+// The `bitPattern` field of an unsigned type is the same Wasm value, read as the signed type of the same size.
+fun bitsU32(x: UInt32) = x.bitPattern
+bitsU32(UInt32(4294967295))
+//│ Wasm result:
+//│ = -1
+
+fun bitsU64(x: UInt64) = x.bitPattern
+bitsU64(UInt64(18446744073709551615))
+//│ Wasm result:
+//│ = -1n
+
+// The constructor of an unsigned type builds a number from its bit pattern, which is the same Wasm value.
+fun fromBits32(x: Int32) = new UInt32(x)
+if fromBits32(Int32(-1)) is UInt32(4294967295) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+fun fromBits64(x: Int64) = UInt64(x)
+if fromBits64(Int64(-1)) is UInt64(18446744073709551615) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+// The operations that do not depend on the sign of their operands, such as `i64.add`, apply to the bit patterns.
+// The sum wraps around, and is less than an operand when it does.
+fun carry(a: UInt64, b: UInt64) = wasm.i64.lt_u(wasm.i64.add(a.bitPattern, b.bitPattern), a.bitPattern)
+wasm.i32.add(carry(UInt64(18446744073709551615), UInt64(1)), carry(UInt64(1), UInt64(2)))
+//│ Wasm result:
+//│ = 1
+
+// Adding the bit patterns of two `UInt64`s adds the numbers modulo 2^64.
+fun add(a: UInt64, b: UInt64) = UInt64(wasm.i64.add(a.bitPattern, b.bitPattern))
+if add(UInt64(18446744073709551615), UInt64(3)) is UInt64(2) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+fun isMax(x: UInt64) = if x is UInt64(18446744073709551615) then 1 else 0
+isMax(UInt64(18446744073709551615))
+//│ Wasm result:
+//│ = 1

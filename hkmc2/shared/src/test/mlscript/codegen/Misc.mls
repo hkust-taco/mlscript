@@ -28,9 +28,9 @@
 //│ = 3
 
 
-set (mut []).0 = 1
+set (mut [0]).0 = 1
 
-let arr = mut []
+let arr = mut [0]
 set arr.0 = 1
 //│ arr = [1]
 

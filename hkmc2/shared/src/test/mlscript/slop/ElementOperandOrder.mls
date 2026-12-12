@@ -1,0 +1,50 @@
+:.
+
+// The checked read on the right calls a getter that rebinds the destination.
+:noInline
+:expect [7, 0]
+class Source(read: () -> Array[Int]) { fun values = read() }
+fun copyElement() = {
+  let original = mut [0]
+  let replacement = mut [0]
+  let target = original
+  fun rebind() = {
+    set target = replacement
+    [7]
+  }
+  let source = new Source(rebind)
+  set target.[0] = source.values.[0]
+  [original.[0], replacement.[0]]
+}
+copyElement()
+//│ = [7, 0]
+
+// A checked read captures its receiver before evaluating its index.
+:noInline
+:expect 1
+fun readBeforeRebind() = {
+  let target = [1]
+  fun index() = {
+    set target = [2]
+    0
+  }
+  target.[index()]
+}
+readBeforeRebind()
+//│ = 1
+
+// A write captures its index before the right-hand side can change it.
+:noInline
+:expect [8, 0]
+fun writeBeforeRebind() = {
+  let target = mut [0, 0]
+  let i = 0
+  fun value() = {
+    set i = 1
+    8
+  }
+  set target.[i] = value()
+  target
+}
+writeBeforeRebind()
+//│ = [8, 0]

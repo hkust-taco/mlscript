@@ -1,0 +1,288 @@
+:.
+
+// A checked index `a.[i]` on a typed array reads or writes an element of the type that its class passes to
+// `TypedArray`, which is `Int32` for an `Int32Array`.
+
+fun get(a: Int32Array, i: Int) = a.[i]
+fun put(a: Int32Array, i: Int, x: Int32) = set a.[i] = x
+let a = new mut Int32Array(3)
+put(a, 1, Int32(42))
+[get(a, 1) is Int32(42), get(a, -1) is Int32(0), a.length]
+//│ = [true, true, 3]
+//│ a = Int32Array { "0": 0, "1": 42, "2": 0 }
+
+// A negative index counts from the end of the array when writing too, as it does for tuples.
+let c = new mut Int32Array(2)
+let t = mut [0, 0]
+set c.[-1] = Int32(7)
+set t.[-1] = 7
+let i = -2
+set c.[i] = Int32(8)
+[c.[0] is Int32(8), c.[1] is Int32(7), t.[1]]
+//│ = [true, true, 7]
+//│ c = Int32Array { "0": 8, "1": 7 }
+//│ i = -2
+//│ t = [0, 7]
+
+// Counting a negative index from the end reads the array twice. A method that returns the array runs once.
+class Holder(val array: Int32Array, mut val reads: Int) with
+  fun elements =
+    set reads = reads + 1
+    array
+fun putLast(h: Holder, i: Int) = set h.elements.[i] = Int32(9)
+let h = new mut Holder(new mut Int32Array(2), 0)
+putLast(h, -1)
+[h.array.[1] is Int32(9), h.reads]
+//│ = [true, 1]
+//│ h = Holder(Int32Array { "0": 0, "1": 9 }, 1)
+
+// `new` without `mut` does not freeze a typed array: JavaScript cannot freeze one that has elements, and the
+// elements of a typed array are mutable on the Wasm backend too.
+:expect 5
+let fixed = new Int32Array(1)
+set fixed.[0] = Int32(5)
+fixed.[0].value
+//│ = 5
+//│ fixed = Int32Array { "0": 5 }
+
+// An element of an `Int32Array` is an `Int32`, which is unrelated to `Int`.
+:e
+fun putInt(a: Int32Array, i: Int) = set a.[i] = 5
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Int32'
+//│ ║  l.+1: 	fun putInt(a: Int32Array, i: Int) = set a.[i] = 5
+//│ ╙──      	                                        ^^^^
+
+:e
+fun getInt(a: Int32Array, i: Int): Int = a.[i]
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Int'
+//│ ║  l.+1: 	fun getInt(a: Int32Array, i: Int): Int = a.[i]
+//│ ╙──      	                                         ^^^^
+
+// The index of an element can be an `Int32`.
+let b = new mut Int32Array(2)
+set b.[Int32(1)] = Int32(5)
+b.[Int32(1)] is Int32(5)
+//│ = true
+//│ b = Int32Array { "0": 0, "1": 5 }
+
+// The elements of a `TypedArray[A]` have the type `A`, which JavaScript reads dynamically.
+fun first[A](xs: TypedArray[A]) = xs.[0]
+first(new mut Int32Array(1))
+//│ = 0
+
+new mut Int32Array([1, 2]).length
+//│ = 2
+
+// * Element types
+
+// Elements narrower than 32 bits are `Int32`s. Writes keep the low bits of the value, except in a
+// `Uint8ClampedArray`, which stores the bound of the range that the value exceeds.
+let i8 = new mut Int8Array(1)
+let u8 = new mut Uint8Array(1)
+let c8 = new mut Uint8ClampedArray(2)
+let i16 = new mut Int16Array(1)
+let u16 = new mut Uint16Array(1)
+set i8.[0] = Int32(200)
+set u8.[0] = Int32(-1)
+set c8.[0] = Int32(300)
+set c8.[1] = Int32(-5)
+set i16.[0] = Int32(40000)
+set u16.[0] = Int32(-1)
+[i8.[0].value, u8.[0].value, c8.[0].value, c8.[1].value, i16.[0].value, u16.[0].value]
+//│ = [-56, 255, 255, 0, -25536, 65535]
+//│ c8 = Uint8ClampedArray { "0": 255, "1": 0 }
+//│ i16 = Int16Array { "0": -25536 }
+//│ i8 = Int8Array { "0": -56 }
+//│ u16 = Uint16Array { "0": 65535 }
+//│ u8 = Uint8Array { "0": 255 }
+
+// The elements of an `Uint32Array` are `UInt32`s, and those of a `BigUint64Array` are `UInt64`s.
+let u32 = new mut Uint32Array(1)
+let u64 = new mut BigUint64Array(2)
+let i64 = new mut BigInt64Array(1)
+set u32.[0] = UInt32(4294967295)
+set u64.[0] = UInt64(18446744073709551615)
+set u64.[1] = UInt64(4294967296)
+set i64.[0] = Int64(-1)
+[u32.[0].bitPattern.value, u32.[0] is UInt32(4294967295), u64.[0] is UInt64(18446744073709551615), u64.[1].bitPattern.value, i64.[0].value]
+//│ = [-1, true, true, 4294967296, -1]
+//│ i64 = BigInt64Array { "0": -1n }
+//│ u32 = Uint32Array { "0": 4294967295 }
+//│ u64 = BigUint64Array { "0": 18446744073709551615n, "1": 4294967296n }
+
+let f32 = new mut Float32Array(1)
+let f64 = new mut Float64Array(1)
+set f32.[0] = Float32(0.1)
+set f64.[0] = Float64(0.1)
+[f32.[0] is Float32(0.1), f64.[0] is Float64(0.1)]
+//│ = [true, true]
+//│ f32 = Float32Array { "0": 0.10000000149011612 }
+//│ f64 = Float64Array { "0": 0.1 }
+
+:e
+fun putInt32(a: Uint32Array) = set a.[0] = Int32(1)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'UInt32'
+//│ ║  l.+1: 	fun putInt32(a: Uint32Array) = set a.[0] = Int32(1)
+//│ ╙──      	                                   ^^^^
+
+
+// A number built from its bit pattern can be stored in an unsigned typed array.
+let u = new mut BigUint64Array(1)
+set u.[0] = UInt64(Int64(-2))
+u.[0] is UInt64(18446744073709551614)
+//│ = true
+//│ u = BigUint64Array { "0": 18446744073709551614n }
+
+
+// An index getter can rebind the variable holding the array during the assignment.
+:noInline
+:expect [7, 0]
+class Index(read: () -> Int) { fun index = read() }
+fun writeDuringRebind() = {
+  let original = mut [0]
+  let replacement = mut [0]
+  let target = original
+  fun rebind() = {
+    set target = replacement
+    0
+  }
+  let key = new Index(rebind)
+  set target.[key.index] = 7
+  [original.[0], replacement.[0]]
+}
+writeDuringRebind()
+//│ = [7, 0]
+
+
+// * WebAssembly
+
+// The Wasm backend represents an `Int32Array` as a fixed-length array of mutable `i32`s.
+:!js
+:wasm
+fun get(a: Int32Array, i: Int) = a.[i]
+fun put(a: Int32Array, i: Int, x: Int32) = set a.[i] = x
+let a = new mut Int32Array(3)
+put(a, 1, Int32(42))
+put(a, -1, Int32(7))
+if get(a, 1) is Int32(42) and a.[2] is Int32(7) then a.length else 0
+//│ Wasm result:
+//│ = 3
+
+:!js
+:wasm
+let b = new mut Int32Array(2)
+set b.[Int32(1)] = Int32(5)
+if b.[Int32(1)] is Int32(5) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+// A negative index counts from the end of the array, which is evaluated once.
+:!js
+:wasm
+class Holder(val array: Int32Array, mut val reads: Int) with
+  fun elements =
+    set reads = reads + 1
+    array
+fun putLast(h: Holder, i: Int) = set h.elements.[i] = Int32(9)
+let h = new mut Holder(new mut Int32Array(2), 0)
+putLast(h, -1)
+if h.array.[1] is Int32(9) then h.reads else 0
+//│ Wasm result:
+//│ = 1
+
+:!js
+:wasm
+class Holder(val tuple: Array[Int], mut val reads: Int) with
+  fun elements =
+    set reads = reads + 1
+    tuple
+fun putLast(h: Holder, i: Int) = set h.elements.[i] = 9
+let h = new mut Holder(mut [0, 0], 0)
+putLast(h, -1)
+if h.tuple.[1] === 9 then h.reads else 0
+//│ Wasm result:
+//│ = 1
+
+:!js
+:wasm
+let i8 = new mut Int8Array(1)
+let u8 = new mut Uint8Array(1)
+let c8 = new mut Uint8ClampedArray(2)
+let i16 = new mut Int16Array(1)
+let u16 = new mut Uint16Array(1)
+set i8.[0] = Int32(200)
+set u8.[0] = Int32(-1)
+set c8.[0] = Int32(300)
+set c8.[1] = Int32(-5)
+set i16.[0] = Int32(40000)
+set u16.[0] = Int32(-1)
+// A tuple is opaque to the host, so the block checks the values.
+if i8.[0] is Int32(-56) and u8.[0] is Int32(255) and c8.[0] is Int32(255) and c8.[1] is Int32(0)
+  and i16.[0] is Int32(-25536) and u16.[0] is Int32(65535) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+:!js
+:wasm
+let u32 = new mut Uint32Array(1)
+let u64 = new mut BigUint64Array(2)
+let i64 = new mut BigInt64Array(1)
+set u32.[0] = UInt32(4294967295)
+set u64.[0] = UInt64(18446744073709551615)
+set u64.[1] = UInt64(4294967296)
+set i64.[0] = Int64(-1)
+if u32.[0] is UInt32(4294967295) and u32.[0].bitPattern is Int32(-1) and u64.[0] is UInt64(18446744073709551615)
+  and u64.[0].bitPattern is Int64(-1) and u64.[1].bitPattern is Int64(4294967296) and i64.[0] is Int64(-1) then 1
+else 0
+//│ Wasm result:
+//│ = 1
+
+:!js
+:wasm
+let f32 = new mut Float32Array(1)
+let f64 = new mut Float64Array(1)
+set f32.[0] = Float32(0.1)
+set f64.[0] = Float64(0.1)
+if f32.[0] is Float32(0.1) and f64.[0] is Float64(0.1) then f32.length + f64.length else 0
+//│ Wasm result:
+//│ = 2
+
+:!js
+:wasm
+let u = new mut BigUint64Array(1)
+set u.[0] = UInt64(Int64(-2))
+if u.[0] is UInt64(18446744073709551614) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+// The Wasm type of a typed array depends on its class.
+:!js
+:wasm
+:e
+fun first[A](xs: TypedArray[A]) = xs.[0]
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend requires the class of a typed array to be statically known
+//│ ║  l.+1: 	fun first[A](xs: TypedArray[A]) = xs.[0]
+//│ ╙──      	                                  ^^^^^
+
+:!js
+:wasm
+:e
+fun len[A](xs: TypedArray[A]) = xs.length
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend requires the class of a typed array to be statically known
+//│ ║  l.+1: 	fun len[A](xs: TypedArray[A]) = xs.length
+//│ ╙──      	                                ^^^^^^^^^
+
+// The Wasm backend supports only the length-taking form of the constructors of the typed arrays.
+:!js
+:wasm
+:e
+new mut Int32Array([1, 2])
+//│ ╔══[COMPILATION ERROR] Only `new Int32Array(length)` with an `Int` length is supported by the WebAssembly backend
+//│ ║  l.+1: 	new mut Int32Array([1, 2])
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:!js
+:wasm
+new mut Int32Array(0).length
+//│ Wasm result:
+//│ = 0

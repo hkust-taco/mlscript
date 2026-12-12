@@ -37,14 +37,16 @@ class BufferableTransform()(using State, Raise):
                 Param(p.flags, varMap(p.sym), p.sign, p.modulefulness, p.annotations)(p.toLoc)
               (params.map(pl => LoweredParamList(pl.flags, pl.params.map(mapParam), pl.restParam.map(mapParam))(pl.toLoc)), varMap.toMap)
             def mkFieldReplacer(buf: VarSymbol, baseIdx: VarSymbol, symMap: Map[SimpleSymbol, SimpleSymbol]) =
+              // The offsets of the fields in the buffer are never negative, so the accesses index the buffer as plain
+              // property keys. A checked index would count a negative index from the end of the buffer.
               def getOffset(off: Int, loc: Opt[Loc])(k: Path => Block): Block =
                 val idxSymbol = new TempSymbol(N, initErasedType = S(ErasedType.Int), "idx")
                 Scoped(Set.single(idxSymbol), Assign(idxSymbol, Call(State.builtinOpsMap("+").asSimpleRef, (baseIdx.asSimpleRef.asArg :: Value.Lit(Tree.IntLit(off))(N).asArg :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, N),
-                  k(DynSelect(buf.asSimpleRef.selSN("buf"), idxSymbol.asSimpleRef, DynSelectKind.ArrayIdx)(loc))))
+                  k(DynSelect(buf.asSimpleRef.selSN("buf"), idxSymbol.asSimpleRef, DynSelectKind.Unknown)(loc))))
               def assignToOffset(off: Int, r: Result, rst: Block) =
                 val idxSymbol = new TempSymbol(N, initErasedType = S(ErasedType.Int), "idx")
                 Scoped(Set.single(idxSymbol), Assign(idxSymbol, Call(State.builtinOpsMap("+").asSimpleRef, (baseIdx.asSimpleRef.asArg :: Value.Lit(Tree.IntLit(off))(N).asArg :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, N),
-                  AssignDynField(buf.asSimpleRef.selSN("buf"), idxSymbol.asSimpleRef, DynSelectKind.ArrayIdx, r, applyBlock(rst))))
+                  AssignDynField(buf.asSimpleRef.selSN("buf"), idxSymbol.asSimpleRef, DynSelectKind.Unknown, r, applyBlock(rst))))
               new BlockTransformer(SymbolSubst.Id):
                 override def applySimpleSymbol(sym: SimpleSymbol): SimpleSymbol = symMap.getOrElse(sym, sym)
                 override def applyBlock(b: Block): Block = b match

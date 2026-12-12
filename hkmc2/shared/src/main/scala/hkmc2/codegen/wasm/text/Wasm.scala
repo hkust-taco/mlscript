@@ -209,8 +209,26 @@ case class StructType(
           parents.map(_.toWat).mkDocument(doc" ").surroundUnlessEmpty(doc" ")
         } $structWat)"
 
+/** A packed storage type, which only the elements of arrays and the fields of structs can have. Reading a packed
+  * element extends it to an `i32`, and writing one stores the low bits of an `i32`.
+  */
+enum PackedType extends ToWat:
+  case I8, I16
+
+  /** The number of bits of the values of this type. */
+  def bits: Int = this match
+    case I8 => 8
+    case I16 => 16
+
+  def toWat: Document = this match
+    case I8 => doc"i8"
+    case I16 => doc"i16"
+
+/** The type of the elements of an array: a value type or a packed type. */
+type StorageType = ValType | PackedType
+
 /** A type representing an array type. */
-case class ArrayType(elemType: ValType, mutable: Bool) extends ToWat:
+case class ArrayType(elemType: StorageType, mutable: Bool) extends ToWat:
   def toWat: Document =
     val elemDoc = if mutable then doc"(mut ${elemType.toWat})" else elemType.toWat
     doc"(array ${elemDoc})"

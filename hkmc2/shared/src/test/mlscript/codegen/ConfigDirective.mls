@@ -198,6 +198,7 @@ applyTwice(fst, Pair(1, 2))
 //│ deforest > f_for_applyTwice¹
 //│ deforest > f_for_applyTwice⁰
 //│ deforest > fst_for_fst⁰
+//│ deforest > tmp¹
 //│ deforest > tmp⁰
 //│ deforest > x_for_applyTwice¹
 //│ deforest > x_for_applyTwice⁰

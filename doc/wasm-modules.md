@@ -104,7 +104,9 @@ session and filesystem.
   object-field or prototype mapping. Host getters do not expose assignment.
   An explicit function companion remains callable; its `.class` property wraps
   the separate class constructor. Omitted optional arguments bind `null` in both
-  source calls and host wrappers; explicitly supplied host values are preserved.
+  source calls and host wrappers; explicitly supplied host values are preserved,
+  except that an integral number or a `BigInt` supplied for a parameter of type
+  `anyref` is converted to the `Int` of its value.
 - Signatures and storage retain the typed IR representation, including concrete
   class references and unboxed `Int32`, `Int64`, `Float32`, and `Float64` values.
   JavaScript callers use `BigInt` for `Int64` arguments and results. Arbitrary
@@ -170,9 +172,10 @@ correct cross-file inlining over minimal export sets. The raw `wasmExports` obje
 is an internal compiler ABI, not a stable source-level API. No persistent interface
 format or compatibility guarantee between compiler versions is implied.
 
-The shared WASM runtime is generated as `RuntimeWasm.wat` beside the configured
-runtime source. It owns intrinsic implementations, canonical Unit storage/RTTI,
-and the exception tag. Its main block defines the Unit object, which its entry
+The compiler builds `RuntimeWasmCore.wat` from `RuntimeWasmCore.mls` beside the
+configured runtime source. File modules import it as `runtime`. It owns the
+builtin operators, the boxed integer class, Unit storage and RTTI, and the
+exception tag. Its main block defines the Unit object, which its entry
 function initializes like a file's entry function initializes that file's
 singletons; the host library runs it before instantiating any other module. The host
 library `RuntimeWasm.mjs` in that directory is compiled from `RuntimeWasm.mls` by
@@ -212,16 +215,11 @@ source dependency invalidates its importers through the existing cache. The
 compiler version and session configuration are fixed for these in-process
 artifacts; there is no disk cache.
 
-The runtime module defines the Unit object of the runtime source and identifies
-it by that object's symbol, which every artifact takes from the runtime source's
-artifact. So the runtime module is built from that artifact and memoized on it.
-Rebuilding the runtime source's artifact, when the runtime source, a file it
-imports, or the Prelude changes, creates a new Unit symbol; every artifact
-depends on the runtime source, so all of them are rebuilt with a new runtime
-module. Otherwise, the runtime module is built once per compilation session, as
-the modules linked together refer to its bindings by the symbols of its
-interface. The runtime source compiles to JavaScript and no WASM source can
-import it, so it has no WASM module of its own.
+File modules depend on the compiled Wasm runtime interface. Editing
+`RuntimeWasmCore.mls` can change a layout or signature that appears in an
+importer's WAT even when all of the importer's source files are unchanged.
+The backend checks the identities of its imported interfaces, including the runtime,
+before reusing a cached module. A rebuild relinks dependents against the new interfaces.
 
 Dependency requests happen before acquiring a backend artifact's lock. Concurrent
 roots can therefore share a dependency without recursively holding backend locks.
@@ -243,7 +241,7 @@ exports the usual default and `wasmExports` bindings so static imports reach tha
 error, and it does not load the runtime or dependencies. The compilation result
 remains `false`, and no WAT is emitted for the failed module. A successful rebuild
 replaces the diagnostic loader. Failed compilation retains existing `.wat` files,
-including `RuntimeWasm.wat` when runtime compilation fails. The reserved
+including `RuntimeWasmCore.wat` when runtime compilation fails. The reserved
 `RuntimeWasm.mjs` host library never receives a diagnostic loader, even when a
 source module collides with its path.
 

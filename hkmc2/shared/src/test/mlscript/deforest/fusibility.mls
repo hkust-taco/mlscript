@@ -130,6 +130,7 @@ apply(c, AA(3))
 //│ deforest > cap_ub_(term:c,0)_for_c⁰
 //│ deforest > f_for_apply¹
 //│ deforest > f_for_apply⁰
+//│ deforest > tmp¹
 //│ deforest > tmp⁰
 //│ deforest > x_for_apply¹
 //│ deforest > x_for_apply⁰
@@ -240,6 +241,7 @@ nest_consume(nest_pickB, nest_prod(10))
 //│ deforest > sel_res_for_nest_consume¹
 //│ deforest > sel_res_for_nest_consume⁰
 //│ deforest > tmp_for_nest_prod⁰
+//│ deforest > tmp⁰
 //│ deforest > x_for_nest_prod⁰
 //│ deforest > <<< non-affine syms <<<
 //│ deforest > >>> fusing >>>
@@ -291,13 +293,13 @@ length(append(id(1 :: Nil), 2 :: Nil))
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(h⁰, tmp¹) ->
+//│ deforest > Cons⁰(tmp¹, tmp²) ->
 //│ deforest > 	match: ls⁰
-//│ deforest > 	fields: ls⁰.h¹
+//│ deforest > 	fields: ls⁰.h⁰
 //│ deforest > 	fields: ls⁰.t⁰
 //│ deforest > Cons⁰(2, Nil⁰) ->
 //│ deforest > 	match: ls⁰
-//│ deforest > 	fields: ls⁰.h¹
+//│ deforest > 	fields: ls⁰.h⁰
 //│ deforest > 	fields: ls⁰.t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls⁰
@@ -331,13 +333,13 @@ length(ping(id(1 :: 2 :: Nil), 3 :: 4 :: Nil))
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(3, tmp²) ->
+//│ deforest > Cons⁰(3, tmp³) ->
 //│ deforest > 	match: ls¹
-//│ deforest > 	fields: ls¹.h¹
+//│ deforest > 	fields: ls¹.h⁰
 //│ deforest > 	fields: ls¹.t⁰
 //│ deforest > Cons⁰(4, Nil⁰) ->
 //│ deforest > 	match: ls¹
-//│ deforest > 	fields: ls¹.h¹
+//│ deforest > 	fields: ls¹.h⁰
 //│ deforest > 	fields: ls¹.t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls¹
@@ -363,9 +365,9 @@ sum(append(id(Nil), Nil), 0)
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(h², tmp³) ->
+//│ deforest > Cons⁰(tmp⁴, tmp⁵) ->
 //│ deforest > 	match: ls²
-//│ deforest > 	fields: ls².h¹
+//│ deforest > 	fields: ls².h⁰
 //│ deforest > 	fields: ls².t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls²
@@ -408,9 +410,9 @@ length(flatten(id((1 :: Nil) :: Nil)))
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(h³, tmp⁴) ->
+//│ deforest > Cons⁰(tmp⁶, tmp⁷) ->
 //│ deforest > 	match: ls³
-//│ deforest > 	fields: ls³.h¹
+//│ deforest > 	fields: ls³.h⁰
 //│ deforest > 	fields: ls³.t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls³
@@ -426,7 +428,7 @@ fun alias_then_patmat(x) =
 alias_then_patmat(Cons(12, 13))
 //│ deforest > >>> non-affine syms >>>
 //│ deforest > cap_ub_(term:alias_then_patmat,0)_for_alias_then_patmat⁰
-//│ deforest > tmp⁵
+//│ deforest > tmp⁸
 //│ deforest > x_for_alias_then_patmat¹
 //│ deforest > x_for_alias_then_patmat⁰
 //│ deforest > <<< non-affine syms <<<
@@ -523,7 +525,7 @@ c(mk(7))
 //│ deforest > p_for_g_for_c⁰
 //│ deforest > p_for_g⁰
 //│ deforest > tmp_for_mk⁰
-//│ deforest > tmp⁵
+//│ deforest > tmp⁸
 //│ deforest > <<< non-affine syms <<<
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
@@ -580,7 +582,7 @@ c(AA(7), AA(8))
 //│ deforest > p_for_g_for_c¹
 //│ deforest > p_for_g_for_c⁰
 //│ deforest > p_for_g⁰
-//│ deforest > tmp⁵
+//│ deforest > tmp⁸
 //│ deforest > <<< non-affine syms <<<
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
@@ -626,7 +628,7 @@ c(mk(7))
 //│ deforest > p_for_g_for_c⁰
 //│ deforest > p_for_g⁰
 //│ deforest > tmp_for_mk⁰
-//│ deforest > tmp⁵
+//│ deforest > tmp⁸
 //│ deforest > <<< non-affine syms <<<
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
@@ -704,7 +706,7 @@ c(mk(7))
 //│ deforest > p_for_lambda$_for_c⁰
 //│ deforest > p_for_lambda$⁰
 //│ deforest > tmp_for_mk⁰
-//│ deforest > tmp⁵
+//│ deforest > tmp⁸
 //│ deforest > <<< non-affine syms <<<
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<

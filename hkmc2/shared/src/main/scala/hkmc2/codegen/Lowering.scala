@@ -583,6 +583,34 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case _ => classValue
     else subTerm(trm)(p => k(p, getClassParamLists(p)))
   
+  /** The class of the unsigned fixed-size number type that `trm` refers to, if any (see [[unsignedNumFromBits]]). */
+  private def unsignedNumClass(trm: Term): Opt[ClassSymbol] =
+    trm.resolvedSym.flatMap:
+      case ctor: ClassCtorSymbol => ctor.associatedCls.asCls
+      case sym => sym.asCls
+    .filter(cls => ctx.builtins.machineNumType(cls).exists(_.isUnsigned))
+  
+  /** Lowers `C(bits)` or `new C(bits)`, where `C` is the class `cls` of an unsigned fixed-size number type and the
+    * argument lists `args` contain the bit pattern `bits` of the number, to a [[MachineNumConstruction]].
+    * The class has no runtime class value, so it is referenced in the instantiation without being lowered as a term.
+    */
+  private def unsignedNumFromBits(clsSym: ClassSymbol, args: Ls[Term], loc: Opt[Loc])
+      (k: Result => Block)(using LoweringCtx): Block =
+    val bms = clsSym.bms.getOrElse(lastWords(s"The class of ${clsSym.nme} has no member symbol"))
+    val clsPath = bms.asMemberRef(clsSym)
+    def invalid = fail:
+      ErrorReport(
+        msg"A ${clsSym.nme} is constructed from a single argument, its bit pattern" -> loc :: Nil,
+        source = Diagnostic.Source.Compilation)
+    (getClassParamLists(clsPath).lists, args) match
+      case (ps :: Nil, (arg @ Tup(sem.Fld(sem.FldFlags.benign(), _, N) :: Nil)) :: Nil) =>
+        lowerArgs(arg, expectedParamTypes(ps, arg)):
+          case bits :: Nil =>
+            k(Instantiate(mut = false, clsPath, (bits :: Nil) :: Nil)(InstantiateMetadata.empty, loc))
+          // * The lowering of the argument omits it when it reports that its type is not that of a bit pattern.
+          case _ => compError
+      case _ => invalid
+  
   /** Keep the source constructor's calling convention even when its class value is stored in a temporary.
     * Foreign constructors own their argument defaults; MLscript constructors bind absent slots to null. */
   case class ConstructorParams(lists: Ls[ParamList], isMls: Bool)
@@ -844,7 +872,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     */
   private def dynamicSelection(ref: NewSel | UnresolvedRef)(fallback: => Block): Block =
     val conversion = ref.resolvedTargets.find:
-      case field: TermSymbol => ctx.builtins.machineNumValueField(field).isDefined
+      case field: TermSymbol => ctx.builtins.machineNumField(field).isDefined
       case _ => false
     conversion match
       case N => fallback
@@ -993,8 +1021,26 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
 
   private def selectionPath(sel: NewSel, prefix: Path, name: Tree.Ident,
       target: Opt[DefinitionSymbol[?]])(k: Path => Block)(using LoweringCtx): Block = sel.tupleIndex match
-    case S(index) => k(DynSelect(prefix, Value.Lit(Tree.IntLit(BigInt(index)))(N), DynSelectKind.ArrayIdx)(sel.toLoc))
+    case S(index) =>
+      // A call is not a path, so a temporary holds the element.
+      val read = tupleIndexRead(prefix, index, sel.toLoc)
+      val element = loweringCtx.registerTempSymbol(N, erasedType = read.erasedType, "element")
+      Assign(element, read, k(element.asSimpleRef))
     case N => namedSelection(prefix, name, target, sel.keyAccess, sel.toLoc, false)(k)
+
+  /** The checked read of the element at the position `index` of the tuple or array `tuple`, for the selection
+    * `t.0`.
+    */
+  private def tupleIndexRead(tuple: Path, index: Int, loc: Opt[Loc]): Call =
+    ArrayElementRead(tuple, Value.Lit(Tree.IntLit(BigInt(index)))(N))(loc)
+
+  /** Writes `value` into the element of `array` at `index` for an element assignment (`set xs.[i] = v` or
+    * `set t.0 = v`), and continues with `rest`.
+    */
+  private def elementWrite(array: Path, index: Path, value: Path, loc: Opt[Loc])(rest: Block)(using LoweringCtx): Block =
+    // An element write stores the value in the representation of the array's elements.
+    castPathTo(value, S(ErasedType.ArrayElement(array.erasedType_!)), loc): stored =>
+      Assign.discard(ArrayElementWrite(array, index, stored)(loc), rest)
 
   private def superReference(sup: st.Super)(k: Path => Block)(using LoweringCtx): Block =
     if erroneousRef(sup) then compError else sup.resolvedTargets.distinct match
@@ -1316,15 +1362,15 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
             source = Diagnostic.Source.Compilation)
         builtinOperand(arg): ar =>
           k(Call(sym.asSimpleRef.withLocOf(ref), (Arg(N, ar) :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, trm.toLoc))
-      case st.Tup(Fld(FldFlags.benign(), arg1, N) :: Fld(FldFlags.benign(), arg2, N) :: Nil) =>
+      case st.Tup(fields @ (Fld(FldFlags.benign(), arg1, N) :: Fld(FldFlags.benign(), arg2, N) :: Nil)) =>
         if !sym.binary then raise:
           ErrorReport(
             msg"Builtin '${sym.nme}' is not a binary operator" -> t.toLoc :: Nil, S(arg),
             source = Diagnostic.Source.Compilation)
-        builtinOperand(arg1): ar1 =>
-          def mkBooleanMatch(isAnd: Bool): Block =
-            val posLit = Tree.BoolLit(isAnd)
-            val negLit = Tree.BoolLit(!isAnd)
+        if (sym is State.andSymbol) || (sym is State.orSymbol) then
+          builtinOperand(arg1): ar1 =>
+            val posLit = Tree.BoolLit(sym is State.andSymbol)
+            val negLit = Tree.BoolLit(sym is State.orSymbol)
             if k.isInstanceOf[TailOp] then Match(
               ar1,
               (Case.Lit(posLit) -> term_nonTail(arg2)(k)) :: Nil,
@@ -1343,12 +1389,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                 S(Assign(ts, Value.Lit(negLit)(trm.toLoc), End())),
                 k(ts.asSimpleRef),
               )
-          sym match
-          case State.andSymbol => mkBooleanMatch(true)
-          case State.orSymbol => mkBooleanMatch(false)
-          case _ =>
-            builtinOperand(arg2): ar2 =>
-              k(Call(sym.asSimpleRef.withLocOf(ref), (Arg(N, ar1) :: Arg(N, ar2) :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, trm.toLoc))
+        else
+          args(fields, Nil): operands =>
+            k(Call(sym.asSimpleRef.withLocOf(ref), operands ne_:: Nil)(CallMetadata.defaultMlsFun, trm.toLoc))
       case _ => fail:
         ErrorReport(
           msg"Unexpected arguments for builtin symbol '${sym.nme}'" -> arg.toLoc :: Nil, S(arg),
@@ -1394,6 +1437,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       // * Note: now the instantiation is done by `collectAppChain`.
       // * EDIT: seems it's no longer needed
       val instantiated = baseF
+      
+      unsignedNumClass(baseF) match
+        case S(cls) => return unsignedNumFromBits(cls, allArgs, t.toLoc)(k)
+        case N => ()
       
       instantiated.resolvedSym match
       case S(sym) =>
@@ -1541,9 +1588,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case sel: NewSel => newSelection(sel): (prefix, name, target) =>
         sel.tupleIndex match
           case S(index) =>
-            subTerm_nonTail(prefix): p =>
+            evaluatedOperand(prefix): p =>
               subTerm_nonTail(rhs): r =>
-                AssignDynField(p, Value.Lit(Tree.IntLit(BigInt(index)))(trm.toLoc), DynSelectKind.ArrayIdx, r, k(unit))
+                elementWrite(p, Value.Lit(Tree.IntLit(BigInt(index)))(trm.toLoc), r, sel.toLoc)(k(unit))
           case N => assignSelected(prefix, name, sel, target, sel.hasDynamicTarget)
       case sel @ Sel(prefix, nme) =>
         subTerm(prefix): p =>
@@ -1569,11 +1616,16 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           subTerm_nonTail(rhs): r =>
             castPathTo(r, fieldErasedType(sym), sel.toLoc): value =>
               assignNamedField(p, memberIdent(nme, sel.sym), value, k(unit), N, unsafe)(sym, Nil, false)
-      case sel @ DynSel(prefix, fld, ai, _) =>
+      case sel @ DynSel(prefix, fld, true, _) =>
+        evaluatedOperand(prefix): p =>
+          evaluatedOperand(fld): f =>
+            subTerm_nonTail(rhs): r =>
+              elementWrite(p, f, r, sel.toLoc)(k(unit))
+      case sel @ DynSel(prefix, fld, false, _) =>
         subTerm(prefix): p =>
           subTerm_nonTail(fld): f =>
             subTerm_nonTail(rhs): r =>
-              AssignDynField(p, f, dynSelectKind(ai), r, k(unit))
+              AssignDynField(p, f, DynSelectKind.Unknown, r, k(unit))
       case sel @ SelProj(prefix, _, proj) =>
         subTerm(prefix): p =>
           subTerm_nonTail(rhs): r =>
@@ -1617,8 +1669,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case sel: NewSel if sel.isClassValue => classOf(sel.prefix, sel)((p, _) => k(p.withLocOf(sel)))
     case sup: st.Super => superReference(sup)(k)
     case sel: NewSel => newSelection(sel): (prefix, name, target) =>
-      if sel.tupleIndex.nonEmpty then subTerm_nonTail(prefix)(p => selectionPath(sel, p, name, target)(k))
-      else setupNamedSelection(prefix, name, target, sel.keyAccess, sel.toLoc)(k)
+      sel.tupleIndex match
+        case S(index) => subTerm_nonTail(prefix)(p => k(tupleIndexRead(p, index, sel.toLoc)))
+        case N => setupNamedSelection(prefix, name, target, sel.keyAccess, sel.toLoc)(k)
     
     case sel @ Sel(prefix, nme) =>
       if sel.isErroneous then compError else
@@ -1645,9 +1698,14 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       subTerm(prefix): p =>
         k(Select(p, definitionIdent(nme, sym))(S(sym), trm.toLoc)(false))
     
+    case DynSel(prefix, fld, true, true) =>
+      evaluatedOperand(prefix): p =>
+        subTerm_nonTail(fld): f =>
+          k(ArrayElementRead(p, f)(trm.toLoc))
     case DynSel(prefix, fld, ai, _) =>
       subTerm(prefix): p =>
         subTerm_nonTail(fld): f =>
+          // The dynamic index `xs![i]` reads `xs.at(i)` as it is; the runtime's checked `getArrayElement` uses it.
           k(DynSelect(p, f, dynSelectKind(ai))(trm.toLoc))
       
       
@@ -1655,6 +1713,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       subTerm(cls)(sr => lowerMultiInstantiate(false, sr, getClassParamLists(sr), args, annots, trm.toLoc)(k))
     case Mut(DynNew(cls, args)) =>
       subTerm(cls)(sr => lowerMultiInstantiate(true, sr, getClassParamLists(sr), args, annots, trm.toLoc)(k))
+    case New(cls, as, N) if unsignedNumClass(cls).isDefined =>
+      unsignedNumFromBits(unsignedNumClass(cls).get, as, trm.toLoc)(k)
     case nw @ (_: New | Mut(_: New)) =>
       val (mut, cls, as, rft, nwtrm) = nw match
         case nwtrm @ New(c, a, r) => (false, c, a, r, nwtrm)
@@ -1939,43 +1999,55 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           rec(as, Arg(spd, ar) :: asr)
     rec(as, Nil)
     */
-    var asr: Ls[Arg] = Nil
-    var fsr: Ls[RcdArg] = Nil
+    var positional: Ls[Arg] = Nil
+    var fields: Ls[RcdArg] = Nil
+    // A computed argument already has its own binding. Later source arguments cannot reassign it.
+    def operand(t: st)(use: (Path, Bool) => Block): Block =
+      term_nonTail(t):
+        ensureOnce: (r: Result) =>
+          r match
+            case p: Path => use(p, false)
+            case _ => bindSubTerm(r)(p => use(p, true))
+    // The enclosing call or tuple evaluates its paths after the statements emitted for all arguments.
+    // Capture an unstable path before the statements for the later arguments can change its value.
+    def prepend(path: Path, alreadyBound: Bool, later: Block)(record: Path => Unit): Block =
+      if alreadyBound || later.isEmpty || path.isStable then
+        record(path)
+        later
+      else
+        val saved = loweringCtx.registerTempSymbol(N, erasedType = path.erasedType)
+        record(saved.asSimpleRef)
+        Assign(saved, path, later)
     // * `expected` tracks the erased types of the not-yet-consumed positional parameters.
     // * A spread or named argument breaks positional alignment, so remaining arguments pass through uncast.
     def rec(as: Ls[(Term -> Term) \/ (Opt[SpreadKind] -> st)], expected: Ls[Opt[ErasedValueType]]): Block = as match
       case Nil => End()
       case R((spd, a)) :: as =>
-        subTerm_nonTail(a):
-          ensureOnce: (ar: Path) =>
-            spd match
-              case N =>
-                val (expTy, expRest) = expected match
-                  case e :: es => (e, es)
-                  case Nil => (N, Nil)
-                castPathTo(ar, expTy, a.toLoc): value =>
-                  asr ::= Arg(N, value)
-                  rec(as, expRest)
-              case S(_) =>
-                asr ::= Arg(spd, ar)
-                rec(as, Nil)
+        operand(a): (ar, bound) =>
+          spd match
+            case N =>
+              val (expTy, expRest) = expected match
+                case e :: es => (e, es)
+                case Nil => (N, Nil)
+              castPathTo(ar, expTy, a.toLoc): value =>
+                prepend(value, bound && (ar is value), rec(as, expRest))(p => positional ::= Arg(N, p))
+            case S(_) =>
+              prepend(ar, bound, rec(as, Nil))(p => positional ::= Arg(spd, p))
       case L((idx, t)) :: as =>
-        subTerm_nonTail(idx): ir =>
-          subTerm_nonTail(t):
-            ensureOnce: (tr: Path) =>
-              fsr ::= RcdArg(S(ir), tr)
-              rec(as, Nil)
+        evaluatedOperand(idx): ir =>
+          operand(t): (tr, bound) =>
+            prepend(tr, bound, rec(as, Nil))(p => fields ::= RcdArg(S(ir), p))
     val b = rec(as, expectedTypes)
-    if fsr.isEmpty then
-      Begin(b, k(asr.reverse))
+    if fields.isEmpty then
+      Begin(b, k(positional))
     else
       val rcdSym = loweringCtx.registerTempSymbol(N, erasedType = N, "rcd")
       Begin(
         b,
         Assign(
           rcdSym,
-          Record(mut = false, fsr.reverse)(N),
-          k((Arg(N, rcdSym.asSimpleRef) :: asr).reverse)))
+          Record(mut = false, fields)(N),
+          k(positional :+ Arg(N, rcdSym.asSimpleRef))))
       
   
   inline def plainArgs(ts: Ls[st])(k: Ls[Arg] => Block)(using LoweringCtx): Block =
@@ -1995,16 +2067,26 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   
   inline def subTerm(t: st, inStmtPos: Bool = false)(k: Path => Block)(using LoweringCtx): Block =
     term(t, inStmtPos = inStmtPos):
-      case v: Value => k(v)
       case p: Path => k(p)
-      case lam @ Lambda(params, body) =>
-        val lamSym = BlockMemberSymbol("lambda", Nil, false)
-        loweringCtx.collectScopedSym(lamSym)
-        val lamDef = FunDefn.withFreshSymbol(N, lamSym, params :: Nil, lam.bodyType, body)(configOverride = N, annotations = lam.annot)
-        Define(lamDef, k(lamDef.asPath))
-      case r =>
-        val l = loweringCtx.registerTempSymbol(N, erasedType = r.erasedType)
-        Assign(l, r, k(l.asSimpleRef))
+      case r => bindSubTerm(r)(k)
+
+  /** Evaluates an operand before lowering the operands to its right. A later operand can emit statements that
+    * reassign a variable or run a getter, so only a stable path may defer its read to the enclosing operation.
+    */
+  private def evaluatedOperand(t: st)(k: Path => Block)(using LoweringCtx): Block =
+    term(t):
+      case p: Path if p.isStable => k(p)
+      case r => bindSubTerm(r)(k)
+
+  private def bindSubTerm(r: Result)(k: Path => Block)(using LoweringCtx): Block = r match
+    case lam @ Lambda(params, body) =>
+      val lamSym = BlockMemberSymbol("lambda", Nil, false)
+      loweringCtx.collectScopedSym(lamSym)
+      val lamDef = FunDefn.withFreshSymbol(N, lamSym, params :: Nil, lam.bodyType, body)(configOverride = N, annotations = lam.annot)
+      Define(lamDef, k(lamDef.asPath))
+    case _ =>
+      val l = loweringCtx.registerTempSymbol(N, erasedType = r.erasedType)
+      Assign(l, r, k(l.asSimpleRef))
 
   /** Lowers the flow of the lowered result `r` into a slot of erased type `expected`, where `k` builds the code
     * that stores the value it receives into that slot.

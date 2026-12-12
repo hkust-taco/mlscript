@@ -399,9 +399,13 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       else doc"($params) => ${ braced(bodyDoc) }"
     case s @ SuperSelect(qual, base, key) =>
       doc"Reflect.get(${resultQual(base)}.prototype, ${result(key)}, ${result(qual)})"
-    // * JS represents the `Int64` values as `BigInt`s, and the values of the other fixed-size number types as numbers.
-    case MachineNumValueRead(tpe, qual) => tpe match
+    // * JS represents the `Int64` and `UInt64` values as `BigInt`s, and the values of the other fixed-size number types
+    // * as numbers. A `UInt32` or a `UInt64` is a non-negative number, whose bit pattern is the signed number of the
+    // * same low bits.
+    case MachineNumFieldRead(tpe, qual) => tpe match
       case syntax.MachineNumType.Int64 => doc"globalThis.Number(${result(qual)})"
+      case syntax.MachineNumType.UInt32 => doc"(${result(qual)} | 0)"
+      case syntax.MachineNumType.UInt64 => doc"globalThis.BigInt.asIntN(64, ${result(qual)})"
       // Erasing `.value` can expose a literal as the receiver of another selection.
       // `1.toString()` is invalid JS and `-1.5.toString()` negates the result of the call.
       case _ => resultQual(qual)
@@ -425,11 +429,20 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       // * `resultQual` parenthesizes a literal receiver, notably a negative number such as `-1`,
       // * which would otherwise bind more loosely than the following bracket.
       case DynSelectKind.Member(_) | DynSelectKind.Unknown => doc"${resultQual(qual)}[${result(fld)}]"
-    case Instantiate(mut, cls, argss) =>
+    // * JS represents a `UInt32` as a number and a `UInt64` as a `BigInt`, which have the unsigned values of their bits.
+    case MachineNumConstruction(tpe, bits) => tpe match
+      case syntax.MachineNumType.UInt32 => doc"(${result(bits)} >>> 0)"
+      case syntax.MachineNumType.UInt64 => doc"globalThis.BigInt.asUintN(64, ${result(bits)})"
+      case _ => lastWords(s"Unexpected construction of a ${tpe.name} from its bit pattern")
+    case inst @ Instantiate(mut, cls, argss) =>
       val calls = argss.foldLeft(resultInst(cls)): (acc, args) =>
         doc"${acc}(${args.map(argument).mkDocument(", ")})"
       val inner = doc"new $calls"
-      if mut then inner else doc"$freeze(${inner})"
+      // A typed array is never frozen. JavaScript cannot freeze a typed array that has elements, and freezing an
+      // empty one would be the only observable effect of omitting `mut`: the elements of a typed array are
+      // mutable on the Wasm backend too.
+      val typedArray = ErasedType.hasClass(inst.erasedType_!, ctx.builtins.TypedArray)
+      if mut || typedArray then inner else doc"$freeze(${inner})"
     case Tuple(mut, es) if es.isEmpty => if mut then "[]" else doc"$freeze([])"
     case tuple @ Tuple(mut, es) =>
       val inner =
@@ -540,7 +553,10 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
         case _ => N
       val name = symbolicSuffixBase(n.name).getOrElse(n.name)
       doc" # ${result(p)}${field.getOrElse(fieldSelect(name))} = ${result(r)};${returningTerm(rst, endSemi)}"
-    case AssignDynField(p, f, _, r, rst) =>
+    case AssignDynField(p, f, kind, r, rst) =>
+      // Element writes are calls of the runtime's `setArrayElement`. `p[f] = r` would not count a negative index
+      // from the end of an array.
+      softAssert(!kind.isArrayIdx, "an element write should be a call of the runtime's `setArrayElement`")
       doc" # ${result(p)}[${result(f)}] = ${result(r)};${returningTerm(rst, endSemi)}"
     case Define(defn, rst) =>
       inline def mkThis(sym: InnerSymbol): Document =
@@ -1238,12 +1254,15 @@ object JSBuilder:
     "eval",
   )
   
-  /** The JS expression of the fixed-size number `num`: a `BigInt` for an `Int64`, and otherwise a number,
-    * which is exact for a `Float32` since every `f32` value is a JS number. */
+  /** The JS expression of the fixed-size number `num`: a `BigInt` for an `Int64` or a `UInt64`, and otherwise a
+    * number, which is exact for a `Float32` since every `f32` value is a JS number. A `UInt32` is a number as an `Int`
+    * is, which is exact since `UInt32` values are safe integers. */
   def machineNumLiteral(num: syntax.MachineNum): Str = num match
     case syntax.MachineNum.Int31(value) => value.toString
     case syntax.MachineNum.Int32(value) => value.toString
+    case syntax.MachineNum.UInt32(_) => num.numeral
     case syntax.MachineNum.Int64(value) => s"${value}n"
+    case syntax.MachineNum.UInt64(_) => s"${num.numeral}n"
     case syntax.MachineNum.Float32(value) => value.toDouble.toString
     case syntax.MachineNum.Float64(value) => value.toString
   

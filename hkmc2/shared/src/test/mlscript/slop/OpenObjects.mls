@@ -126,9 +126,9 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│     Observer1 = this
 //│   }
 //│   constructor() {
-//│     let tmp18;
-//│     tmp18 = this.bound();
-//│     this.seenByParent = tmp18;
+//│     let tmp29;
+//│     tmp29 = this.bound();
+//│     this.seenByParent = tmp29;
 //│   }
 //│   bound() {
 //│     return false
@@ -151,9 +151,9 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│         value: Observed
 //│       });
 //│     }
-//│     let tmp18;
-//│     tmp18 = this.bound();
-//│     this.seenByChild = tmp18;
+//│     let tmp29;
+//│     tmp29 = this.bound();
+//│     this.seenByChild = tmp29;
 //│   }
 //│   bound() {
 //│     return this === Observed1

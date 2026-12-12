@@ -1,0 +1,120 @@
+:.
+
+import "../../../mlscript-compile/wasm/modules/TypedArrays.mls"
+//│ Wasm result:
+//│ = {}
+
+// Edge cases of typed arrays on Wasm (see `../TypedArrays.mls`).
+
+
+
+// * Bounds
+
+// An index outside of the array traps on reads and on writes, whether it counts from the start or from the end.
+:re
+let a = new mut Int32Array(2)
+a.[2]
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+
+:re
+let a = new mut Int32Array(2)
+a.[-3]
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+
+:re
+let a = new mut Int32Array(2)
+set a.[2] = Int32(1)
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+
+:re
+let a = new mut Int32Array(2)
+set a.[-3] = Int32(1)
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+
+:re
+fun get(a: Int32Array, i: Int) = a.[i]
+get(new mut Int32Array(2), -3)
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: array element access out of bounds
+
+
+// An index outside the range of `i31ref`s is outside of every array. Its conversion to an `i32` traps.
+:re
+fun get(a: Int32Array, i: Int) = a.[i]
+get(new mut Int32Array(2), 4294967296)
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+
+// A negative length traps.
+:re
+new mut Int32Array(-1).length
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: requested new array is too large
+
+
+
+// * Mutability
+
+// A typed array is a Wasm array of mutable elements, with or without `mut`, as in JavaScript, which does not
+// freeze a typed array (see `../TypedArrays.mls`).
+:expect 1
+let fixed = new Int32Array(1)
+set fixed.[0] = Int32(5)
+if fixed.[0] is Int32(5) then fixed.length else 0
+//│ Wasm result:
+//│ = 1
+
+
+
+// * Casts
+
+// The typed array classes of the same storage, such as `Int32Array` and `Uint32Array`, have the same Wasm type. The
+// checked narrowing of a value to one of them accepts an instance of the other, and reads its elements at the type
+// of the annotation. It rejects a typed array of another storage.
+// TODO: reject?
+:expect 1
+fun asInt32Array(x: Any): Int32Array = x
+let unsigned = new mut Uint32Array(1)
+set unsigned.[0] = UInt32(4294967295)
+if asInt32Array(unsigned).[0] is Int32(-1) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+
+:re
+fun asInt32Array(x: Any): Int32Array = x
+asInt32Array(new mut Int8Array(1)).length
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+
+
+// * Files
+
+// A Wasm file and its importers agree on the Wasm type of the arrays of a typed array class.
+:expect 2
+let bytes = TypedArrays.make(2)
+TypedArrays.put(bytes, 0, Int32(200))
+set bytes.[1] = Int32(100)
+if TypedArrays.get(bytes, 0) is Int32(-56) and bytes.[0] is Int32(-56) and TypedArrays.get(bytes, -1) is Int32(100)
+then bytes.length else 0
+//│ Wasm result:
+//│ = 2
+
+
+// A module value of the file that is a typed array.
+:expect 2
+let words = TypedArrays.words
+set words.[0] = Int32(-1)
+if TypedArrays.firstWord() is Int32(65535) then TypedArrays.wordCount() else 0
+//│ Wasm result:
+//│ = 2
