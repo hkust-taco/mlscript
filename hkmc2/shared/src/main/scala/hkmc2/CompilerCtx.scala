@@ -250,6 +250,8 @@ class CompilerCtx(
     dependencyRecorder.foreach(_.note(file, artifact))
     artifact
 
+  /** Load the shared builtins and, for browser sessions, the declarations in the sibling
+    * WebPrelude.mls. All units in the session share one symbol table until either source changes. */
   def getPrelude
         (file: io.Path)
         (using tl: TL, raise: Raise)
@@ -262,12 +264,14 @@ class CompilerCtx(
     // units would keep referring to whichever elaboration came first, and a body inlined
     // across units would then carry prelude symbols that the importing file does not recognize.
     val lastMod = fs.getLastChangedTimestamp(file)
+    val webFile = Opt.when(rootConfig.webPrelude)(file.up / "WebPrelude.mls")
+    val webLastMod = webFile.map(fs.getLastChangedTimestamp)
     cache.upsertPrelude(file)(
       isCurrent = art =>
         // * See the corresponding assertion in `getElaboratedBlock` above.
         softAssert(art.config === rootConfig,
           s"Cached prelude for $file was elaborated under a different root configuration")
-        art.lastChangedTimestamp >= lastMod,
+        art.lastChangedTimestamp === lastMod && art.webLastChangedTimestamp === webLastMod,
       create =
         val debug = new DebugContext
         val state = new Elaborator.State
@@ -276,23 +280,28 @@ class CompilerCtx(
         given CompilerCtx = this
         given DebugPrinter = new DebugPrinter(S(state))
         val parse = ParserSetup(file, outputHandler)
-        val elaborationConfig = Config.elaborationConfig(parse.resultBlk, file.up)
+        // Parse each source with its own locations, then seed lookup and elaborate the
+        // combined declarations together so browser signatures refer to the same builtins.
+        val tree = webFile match
+          case N => parse.resultBlk
+          case S(path) => syntax.Tree.Block(parse.result ::: ParserSetup(path, outputHandler).result)
+        val elaborationConfig = Config.elaborationConfig(tree, file.up)
         debug.configure(elaborationConfig.debug)
         val etl = new PhaseTraceLogger(debug):
           protected def phaseEnabled(config: Config.Debug): Bool = config.elaboration
         // The prelude defines the builtins consulted during its own resolution.
         // Seed lookup with the block's original symbols, as block elaboration does,
         // so those lookups share the declarations that are being elaborated.
-        val initCtx = State.init.nestLocal("prelude", isTopLevel = true).withMembers(parse.resultBlk.definedSymbols)
+        val initCtx = State.init.nestLocal("prelude", isTopLevel = true).withMembers(tree.definedSymbols)
         val elab =
           given Config = elaborationConfig
           Elaborator(etl, file.up, initCtx)
-        val (blk, ctx) = elaborationConfig.givenIn(elab.importFrom(parse.resultBlk, Nil)(using initCtx))
+        val (blk, ctx) = elaborationConfig.givenIn(elab.importFrom(tree, Nil)(using initCtx))
         // Prelude declarations have no executable program, but their signatures and nominal hierarchy
         // must be erased before any compilation unit can use them.
         given Ctx = ctx
         elaborationConfig.givenIn(codegen.Erasure(blk, summon[Raise]))
-        PreludeArtifact(parse.resultBlk, blk, ctx, state, rootConfig, lastMod),
+        PreludeArtifact(tree, blk, ctx, state, rootConfig, lastMod, webLastMod),
     )
   
   
@@ -416,6 +425,7 @@ object CompilerCache:
     val state: Elaborator.State,
     val config: Config,
     val lastChangedTimestamp: Long,
+    val webLastChangedTimestamp: Opt[Long],
   )
 
   /** The dependencies between artifact builds that are active right now.

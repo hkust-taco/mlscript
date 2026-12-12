@@ -30,13 +30,14 @@ object DiffTestRunner:
     
     val dir = workingDir/"hkmc2"/"shared"/"src"/"test"
     
-    // * All diff tests in a run share this context, and therefore the compilation units they
+    // * Diff tests with the same host declarations share the compilation units they
     // * import. Pinning the root configuration keeps those units independent of whichever
     // * worksheet happens to reach them first, and makes them come out the same as when the
     // * compile tests build the corresponding `.mjs` modules — which use this same base
     // * directory, so that source locations baked into generated code agree.
     val cctx: CompilerCtx =
-      CompilerCtx.fresh(io.FileSystem.default, TestFolders.compilerPaths(workingDir), Config.default(dir))
+      TestFolders.compilerCtx(workingDir)
+    val contexts = new TestFolders.TestContexts(workingDir, cctx)
     
     val preludePath = dir/"mlscript"/"decls"/"Prelude.mls"
     val predefPath = dir/"mlscript-compile"/"Predef.mls"
@@ -66,6 +67,10 @@ object DiffTestRunner:
       * warm-up prints them. The compile tests fail on them.
       */
     def warmUpImports(files: Iterable[os.Path]): Unit =
+      files.groupBy(contexts.forFile).foreach: (ctx, group) =>
+        warmUpImportsFor(ctx, group)
+
+    private def warmUpImportsFor(cctx: CompilerCtx, files: Iterable[os.Path]): Unit =
       import java.util.concurrent.{Callable, Executors}
       import scala.jdk.CollectionConverters.*
       val start = System.currentTimeMillis()
@@ -166,8 +171,9 @@ class DiffTestRunnerBase(val state: DiffTestRunner.State) extends TimeOutTests:
     predefPath: os.Path,
     relativeName: String
   ): DiffMaker =
+    val session = state.contexts.forFile(file)
     new MainDiffMaker(workingDir.toString, file, preludePath, predefPath, relativeName):
-      def cctx = state.cctx
+      def cctx = session
   
   private def relativeName(file: os.Path): Str =
     val basePath = file.segments.drop(dir.segmentCount).toList.init
