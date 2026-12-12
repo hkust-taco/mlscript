@@ -44,8 +44,8 @@ fun dispatchStatus(status) =
 fun callbackRecord(resolve: dyn, reject: dyn) =
   mut { :resolve, :reject }
 
-fun successResult(diagnostics, changes) =
-  mut { result: diagnostics, :changes }
+fun successResult(diagnostics, changes, targetPaths) =
+  mut { result: diagnostics, :changes, :targetPaths }
 
 fun compilePayload(id, filePaths, allFiles) =
   mut { :id, :filePaths, :allFiles }
@@ -119,7 +119,7 @@ fun handleCompileSuccessWithId(id, message: dyn) = if callbackMap.get(id) is
         Logger.info("Compiler", "Compilation finished", diagnostics)
         applyChanges(changes)
         compiledFilesFrom(result).forEach of (path, ...) => currentOutputs.add(path)
-        callbacks.resolve(successResult(diagnostics, changes))
+        callbacks.resolve(successResult(diagnostics, changes, result.targetPaths))
       error => callbacks.reject(error)
     )
 

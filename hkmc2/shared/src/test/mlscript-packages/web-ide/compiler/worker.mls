@@ -72,11 +72,24 @@ fun compileFiles(filePaths: Array[Str]) =
   let
     diagnosticsPerFile = mut []
     compiledFiles = mut []
-  filePaths.forEach of (filePath, ...) =>
-    let result = compiler.compile(filePath)
+    seen = new Set[Str](filePaths)
+    targets = Array.from(seen)
+    position = 0
+  while position < targets.length do
+    let
+      filePath = targets.at(position)
+      result = compiler.compile(filePath)
     diagnosticsPerFile.push(...result.diagnostics)
     if result.compiled do compiledFiles.push(filePath)
-  successResult(diagnosticsPerFile, compiledFiles)
+    // Compile first so diagnostics from imported modules reach the caller
+    // before analysis can populate the shared compilation cache.
+    compiler.analyze(filePath).dependencies.forEach of (dependency: dyn, ...) =>
+      let path = dependency.file
+      if path.endsWith(".mls") and virtualFileExists(path) and not seen.has(path) do
+        seen.add(path)
+        targets.push(path)
+    set position += 1
+  successResult(diagnosticsPerFile, compiledFiles, targets)
 
 fun collectChanges() =
   let changes = mut {}
@@ -84,8 +97,8 @@ fun collectChanges() =
     set changes.(path) = filesStore.(path)
   changes
 
-fun successResult(diagnosticsPerFile, filePaths) =
-  mut { diagnostics: diagnosticsPerFile, compiledFiles: filePaths }
+fun successResult(diagnosticsPerFile, compiledFiles, targetPaths) =
+  mut { diagnostics: diagnosticsPerFile, :compiledFiles, :targetPaths }
 
 fun successMessage(id, result, changes) =
   mut

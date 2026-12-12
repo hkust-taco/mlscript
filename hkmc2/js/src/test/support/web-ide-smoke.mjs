@@ -27,7 +27,7 @@ function compile() {
     finish(output) {
       compiler.compilerWorker.dispatchEvent(new MessageEvent("message", { data: {
         type: "compile-success", id,
-        result: { diagnostics: [], compiledFiles: ["/main.mls"] },
+        result: { diagnostics: [], compiledFiles: ["/main.mls"], targetPaths: ["/main.mls"] },
         changes: { "/main.mjs": output },
       } }));
     },
@@ -45,6 +45,7 @@ assert.equal(await first.pending, null);
 assert.equal(fs.pathExists("/main.mjs"), false);
 second.finish("current output");
 assert.deepEqual((await second.pending).result, []);
+assert.deepEqual((await second.pending).targetPaths, ["/main.mls"]);
 assert.equal(fs.read("/main.mjs"), "current output");
 assert(compiler.currentOutputs.has("/main.mls"));
 
