@@ -283,6 +283,20 @@ companion modules. Preserve this distinction through nested captures and opens.
 `newres/OverloadedCalls.mls` covers direct, generic, stored-function, module-member,
 and captured uses.
 
+An `object O` introduces two definitions under the same block member.
+Its `ClassSymbol` owns the instance members and identifies the class for
+`new O`, `extends O`, `O.class`, and patterns. Its `ObjectSymbol` denotes the
+original instance, including when a subclass inherits code that refers to
+`O`. A class with primary parameters similarly pairs a `ClassSymbol` with
+a `ClassCtorSymbol` for the constructor function. Modules have a separate
+`ModuleSymbol`.
+
+MIR references and selections carry the chosen definition symbol. For a
+direct reference, only the JavaScript backend needs to know where the
+companion stores the class. A stored constructor function can also expose
+its class through the JavaScript `.class` property. An ordinary field named
+`class` on an instance remains a field selection.
+
 Bare classes can share their name with a function definition that has a parameter
 list. The generated function owns the class reference, so JS uses the existing
 `.class` property for references, selections, and imports. Arbitrary values,

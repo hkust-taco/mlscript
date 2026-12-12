@@ -254,7 +254,7 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       val cctx = summon[CompilerCtx]
       val prelude = cctx.getPrelude(cctx.paths.preludeFile).ctx
       val runtime = cctx.getElaboratedBlock(cctx.paths.runtimeSourceFile, prelude)
-      val unit = runtime.state.runtimeModuleSymbol.asMod.get.defn.get.body.members("Unit").asObj.get
+      val unit = runtime.state.runtimeModuleSymbol.asMod.get.defn.get.body.members("Unit").asObjectClass.get
       val originalUnit = unit.irClsLikeDefn.get
       val originalHeader = unit.irClassHeader.get
       val compiler = MLsCompiler(_ => summon[Raise])

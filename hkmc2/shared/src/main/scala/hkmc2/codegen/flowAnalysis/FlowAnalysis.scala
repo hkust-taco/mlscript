@@ -211,7 +211,8 @@ object CtorProducer:
     r match
     case Instantiate(_, MemberRefTo(cls: ClassSymbol, qual), argss) => S(cls, argss.flatten, qual)
     case Call(MemberRefTo(cls: ClassCtorSymbol, qual), argss) => S(cls.associatedCls, argss.flatten, qual)
-    case MemberRefTo(ctor: ModuleOrObjectSymbol, qual) => S(ctor, Nil, qual)
+    case MemberRefTo(obj: ObjectSymbol, qual) => S(obj.associatedCls, Nil, qual)
+    case MemberRefTo(ctor: ModuleSymbol, qual) => S(ctor, Nil, qual)
     case Tuple(_, args) => S(args.size, args, N)
     case _ => N
 
@@ -330,7 +331,7 @@ class Ctor(
 ) extends ProdStrat with StratWithOrigin[ResultId]:
   val dests: mutable.Set[ConcreteCtorConsumer | MarkerConsStrat] = MutSet.empty
   def allocatedType: ErasedValueType = ctor match
-    case cls: (ClassSymbol | ModuleOrObjectSymbol) => ErasedType.ValueLike(S(false), cls)
+    case cls: (ClassSymbol | ModuleSymbol) => ErasedType.ValueLike(S(false), cls)
     case _: Int => ErasedType.Array
   override def toString(): String =
     s"$ctor(${args.map(_.toString()).mkString(", ")})"
@@ -1472,6 +1473,8 @@ class FlowConstraintsCollector(
         val argsStrat = args.map:
           case Arg(_, a) => processResult(a)
         ctor match
+        // Reading a stored singleton executes no constructor and supplies no arguments.
+        case _: ClassSymbol if c.isInstanceOf[Path] => registerCtor(new Ctor(c.uid, instId)(ctor, Nil))
         case cls: ClassSymbol =>
           TrackableFieldSelect.constructorFields(cls) match
           // A zip on mismatched lengths can leave a live constructor argument unconstrained.
@@ -1485,7 +1488,7 @@ class FlowConstraintsCollector(
             // constrain all arguments with UnknownCons and give this CtorProducer UnknownProd.
             for a <- argsStrat do cc.constrain(a, UnknownCons)
             UnknownProd
-        case _: ModuleOrObjectSymbol => registerCtor(new Ctor(c.uid, instId)(ctor, Nil))
+        case _: ModuleSymbol => registerCtor(new Ctor(c.uid, instId)(ctor, Nil))
         case tupSize: Int =>
           registerCtor(new Ctor(c.uid, instId)(tupSize, (0 until tupSize).zip(argsStrat).toList))
       case c@CtorProducer(_, args, selectedFrom) =>
@@ -1562,7 +1565,7 @@ class FlowConstraintsCollector(
         case sym: TermSymbol =>
           // (Accessing mutable fields is a Select)
           if !sym.isAccessPure then constrainEffect(UnsafeEta)
-        case _: ModuleOrObjectSymbol =>
+        case _: ModuleSymbol =>
           lastWords("module/object references should be handled by CtorProducer")
         case _: TypeAliasSymbol =>
           lastWords("type aliases should not occur as runtime member references")

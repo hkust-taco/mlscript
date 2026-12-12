@@ -84,6 +84,8 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
       
       override def applyPath(p: Path): Unit = p match
         case Value.SimpleRef(_: BuiltinSymbol) => super.applyPath(p)
+        case Value.MemberRef(_, obj: ObjectSymbol) if scopeData.contains(obj.associatedCls) =>
+          accessed.accessed.add(obj)
         case RefOfDefn(SDSym(dSym), _) =>
           val node = scopeData.getNode(dSym)
           node.obj match
@@ -196,7 +198,11 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
     // We will later recurse on the children of all these nodes.
     val (nodes, nexts) = s.partitionTree(x => accessedByChild(x.obj.toInfo))
     
-    val allLocals = nodes.flatMap(node => node.obj.definedLocals).toSet
+    // A singleton value belongs to the enclosing scope. Its receiver belongs
+    // to the class body and can be a different instance in an inherited method.
+    val allLocals = nodes.iterator.flatMap: node =>
+      node.obj.definedLocals.iterator ++ node.nestedModObjSyms
+    .toSet
     
     val accessInfo = children.map: obj =>
       val a @ AccessInfo(accessed, mutated, refdDefns) = shallowAccesses(obj.toInfo)
@@ -402,7 +408,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
                 case l: LocalVarSymbol =>
                   if hasMutator.contains(l) || (mutated.contains(l) && !linearVars.contains(l)) then
                     reqCapture += l
-                case _: ClassLikeDefSymbol =>
+                case _: ClassLikeDefSymbol | _: ObjectSymbol =>
               hasReader += l
             // if this defn calls another defn that creates a class or has a naked reference to a
             // function, we must capture the latter's mutated variables in a capture, as arbitrarily
@@ -435,7 +441,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
                   case l: LocalVarSymbol =>
                     if hasMutator.contains(l) || (mutated.contains(l) && !linearVars.contains(l)) then
                       reqCapture += l
-                  case _: ClassLikeDefSymbol =>
+                  case _: ClassLikeDefSymbol | _: ObjectSymbol =>
                 hasReader += l
               // if this defn calls another defn that creates a class or has a naked reference to a
               // function, we must capture the latter's mutated variables in a capture, as arbitrarily
@@ -473,9 +479,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
         
         override def applyPath(p: Path): Unit = p match
           case RefOfDefn(SDSym(d), _) => handleScopeRef(d)
-          case Value.RefLike(sym: LocalOrReceiverSymbol) => sym match
-            case l: LocalVarSymbol => if hasMutator.contains(l) then reqCapture += l
-            case _: ClassLikeDefSymbol =>
+          case Value.SimpleRef(l: LocalVarSymbol) => if hasMutator.contains(l) then reqCapture += l
           case _ => super.applyPath(p)
         
         override def applyDefn(defn: Defn): Unit = defn match

@@ -298,7 +298,7 @@ isO(O)
 //│ define isO⁰ as fun isO¹(x: Function⁰): Int⁰ {
 //│   return (x() as! Int⁰)
 //│ };
-//│ define O¹ as object O⁰;
+//│ define O¹ as object O²;
 //│ set deforest$lam = $x_O⁰();
 //│ return isO¹(deforest$lam)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -614,7 +614,7 @@ data class O(b: Object)
 private fun get(h) = h.O#b
 get(O(Box(42)))
 //│ deforest > >>> fusing >>>
-//│ deforest > O²(tmp⁰) ->
+//│ deforest > O³(tmp⁰) ->
 //│ deforest > 	select: b
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -624,13 +624,13 @@ get(O(Box(42)))
 //│   return h
 //│ };
 //│ @private
-//│ define get¹⁰ as fun get¹¹(h: O³): Object⁰ {
+//│ define get¹⁰ as fun get¹¹(h: O⁴): Object⁰ {
 //│   return h.b¹¹
 //│ };
 //│ @data
-//│ define O⁴ as class O³ {
+//│ define O⁵ as class O⁴ {
 //│   val b¹²: Object⁰;
-//│   constructor O²(b: Object⁰) {
+//│   constructor O³(b: Object⁰) {
 //│     define b¹² as val b¹¹: Object⁰ = b;
 //│     end
 //│   }
@@ -789,9 +789,9 @@ private fun test(c, d) =
     1
 test(false, true)
 //│ deforest > >>> fusing >>>
-//│ deforest > O⁵(tmp¹) ->
+//│ deforest > O⁶(tmp¹) ->
 //│ deforest > 	select: b
-//│ deforest > O⁵(tmp¹) ->
+//│ deforest > O⁶(tmp¹) ->
 //│ deforest > 	select: b
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -840,7 +840,7 @@ test(false, true)
 //│   return x
 //│ };
 //│ @private
-//│ define get¹² as fun get¹³(h: O⁶): A⁰ {
+//│ define get¹² as fun get¹³(h: O⁷): A⁰ {
 //│   return h.b¹³
 //│ };
 //│ @private
@@ -879,9 +879,9 @@ test(false, true)
 //│   }
 //│ };
 //│ @data
-//│ define O⁷ as class O⁶ {
+//│ define O⁸ as class O⁷ {
 //│   val b¹⁴: A⁰;
-//│   constructor O⁵(b: A⁰) { define b¹⁴ as val b¹³: A⁰ = b; end }
+//│   constructor O⁶(b: A⁰) { define b¹⁴ as val b¹³: A⁰ = b; end }
 //│ };
 //│ return test$test¹(false, true)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -903,7 +903,7 @@ f(A, A)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let f$b_A, f$b_rest, f$a_rest, f$f, deforest$lam: Function⁰;
 //│ @private @private
-//│ define f$f as fun f$f⁰(a: A³, b: Function⁰): Int⁰ {
+//│ define f$f as fun f$f⁰(a: A⁴, b: Function⁰): Int⁰ {
 //│   match a
 //│     AA⁰ =>
 //│       return f$f⁰(a, undefined)
@@ -924,25 +924,25 @@ f(A, A)
 //│   return null
 //│ };
 //│ @private
-//│ define f⁰ as fun f¹(a: A³, b: A³): Int⁰ {
+//│ define f⁰ as fun f¹(a: A⁴, b: A⁴): Int⁰ {
 //│   match a
 //│     AA⁰ =>
 //│       return f¹(a, a.x²)
 //│     else
 //│       match b
-//│         A³ =>
+//│         A⁴ =>
 //│           return 0
 //│         else
 //│           throw new globalThis⁰.Error⁰("match error")
 //│       end
 //│   end
 //│ };
-//│ define A⁴ as object A³;
+//│ define A⁵ as object A⁴;
 //│ @data
 //│ define AA¹ as class AA⁰ {
-//│   val x³: A³;
-//│   constructor AA²(x: A³) {
-//│     define x³ as val x²: A³ = x;
+//│   val x³: A⁴;
+//│   constructor AA²(x: A⁴) {
+//│     define x³ as val x²: A⁴ = x;
 //│     end
 //│   }
 //│ };
@@ -963,9 +963,9 @@ private fun g(c) = if c then A else fail()
 private fun f(a) = if a is A then 0 else 1
 [f(g(true)), f(g(false))]
 //│ deforest > >>> fusing >>>
-//│ deforest > A⁵ ->
+//│ deforest > A⁶ ->
 //│ deforest > 	match: a²
-//│ deforest > A⁵ ->
+//│ deforest > A⁶ ->
 //│ deforest > 	match: a²
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -1015,28 +1015,28 @@ private fun f(a) = if a is A then 0 else 1
 //│   return null
 //│ };
 //│ @private
-//│ define fail¹ as fun fail⁰(): A⁵ {
+//│ define fail¹ as fun fail⁰(): A⁷ {
 //│   throw globalThis⁰.Error¹("error")
 //│ };
 //│ @private
-//│ define g⁴ as fun g⁵(c: Bool⁰): A⁵ {
+//│ define g⁴ as fun g⁵(c: Bool⁰): A⁷ {
 //│   match c
 //│     true =>
-//│       return A⁵
+//│       return A⁶
 //│     else
 //│       return fail⁰()
 //│   end
 //│ };
 //│ @private
-//│ define f² as fun f³(a: A⁵): Int⁰ {
+//│ define f² as fun f³(a: A⁷): Int⁰ {
 //│   match a
-//│     A⁵ =>
+//│     A⁷ =>
 //│       return 0
 //│     else
 //│       return 1
 //│   end
 //│ };
-//│ define A⁶ as object A⁵;
+//│ define A⁸ as object A⁷;
 //│ set tmp2 = g$g⁰(true);
 //│ set tmp = f$f¹(tmp2);
 //│ set tmp3 = g$g¹(false);

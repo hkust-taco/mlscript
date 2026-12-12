@@ -65,9 +65,9 @@ c(p(true))
 //│ };
 //│ define c⁰ as fun c¹(x) {
 //│   match x
-//│     A⁰ =>
+//│     A¹ =>
 //│       return 1
-//│     B⁰ =>
+//│     B¹ =>
 //│       return 2
 //│     else
 //│       return 0
@@ -135,7 +135,7 @@ sumPlus(enum(3))
 //│ define sumPlus⁰ as fun sumPlus¹(ls) {
 //│   let arg$Cons$0$, arg$Cons$1$, tmp, tmp1;
 //│   match ls
-//│     Nil⁰ =>
+//│     Nil¹ =>
 //│       return 1
 //│     Cons¹ =>
 //│       set arg$Cons$0$ = ls.h⁰;
@@ -203,9 +203,9 @@ c(p(true))
 //│ };
 //│ define c² as fun c³(x) {
 //│   match x
-//│     A⁰ =>
+//│     A¹ =>
 //│       return 1
-//│     B⁰ =>
+//│     B¹ =>
 //│       return 2
 //│     else
 //│       throw new globalThis⁰.Error⁰("match error")
