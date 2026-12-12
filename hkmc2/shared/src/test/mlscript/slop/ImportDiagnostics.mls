@@ -1,0 +1,19 @@
+:.
+:!js
+
+// A path needs validation once per statement, even with no bindings.
+:breakme
+:e
+:sir
+import "./Missing.mjs" {}
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ end
+
+:e
+import "./Missing.mjs" { first, second }
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path ./Missing.mjs
+//│ ║  l.+1: 	import "./Missing.mjs" { first, second }
+//│ ╙──      	       ^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path ./Missing.mjs
+//│ ║  l.+1: 	import "./Missing.mjs" { first, second }
+//│ ╙──      	       ^^^^^^^^^^^^^^^
