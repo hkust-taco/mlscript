@@ -1,11 +1,14 @@
 :..
 
 // Both bodies violate their signatures, including the one in the directive's block.
-:breakme
 :e
 #lang(typeCheck: TypeChecking())
 fun sameBlock: 1 -> 1
 fun sameBlock(x) = 2
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
+//│ ║  l.+3: 	fun sameBlock(x) = 2
+//│ ║        	                   ^
+//│ ╙── because: cannot constrain  2  <:  1
 
 :e
 fun separateBlock: 1 -> 1

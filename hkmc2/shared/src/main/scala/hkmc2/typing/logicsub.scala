@@ -653,7 +653,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             goStats(stats)
           case Import(sym, str, pth) :: stats =>
             goStats(stats) // TODO:
-          case (_: SetConfig) :: _ =>
+          case (_: SetConfig) :: stats =>
+            goStats(stats)
           case stat :: _ =>
             TODO(stat)
         // Mutually recursive bodies share the types of their separate signatures.
