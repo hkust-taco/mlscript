@@ -7,6 +7,15 @@ The first package-resolution goal is small: packages can import
 outside source trees through explicit vendoring, while relative imports inside
 a package keep their current behavior.
 
+## Importing modules
+
+Use `import "./Foo.mls" as F` to bind the source module under a different name.
+It keeps the module's type information and works with WASM linking.
+For a JavaScript namespace object, use `import "./Foo.mls/*" as F` or
+`import "./Foo.js/*" as F`. The `/*` suffix selects the namespace of the entire
+module. A named JavaScript import such as `import "./Foo.js" { greet as hello }`
+selects a single export.
+
 ## Package Manifest File
 
 Each package's directory should contain a manifest file `manifest.json`.

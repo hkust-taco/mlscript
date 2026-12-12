@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "./Token.mls"
 import "std/Stack.mls"
 import "std/Predef.mls"
@@ -10,6 +12,7 @@ type StackT[A] = Stack.Cons[A] | Stack.Nil
 module TokenHelpers with ...
 
 fun display(tokens: StackT[Token.Token], limit: Int): Str =
+  let =tokens
   let
     i = 0
     values = mut []

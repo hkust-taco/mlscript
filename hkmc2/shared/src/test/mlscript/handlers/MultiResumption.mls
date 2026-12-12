@@ -1,8 +1,9 @@
+:.
 :js
 :effectHandlers
 :lift
 
-class Logger with
+abstract class Logger with
   fun info(s: Str): ()
 
 :re

@@ -77,7 +77,7 @@ object AnalysisJsCodec:
       result.updateDynamic("importedName")(importedName)
     result
 
-  private def fileDiagnostics(file: FileDiagnostics): js.Dynamic =
+  private[hkmc2] def fileDiagnostics(file: FileDiagnostics): js.Dynamic =
     js.Dynamic.literal(
       path = file.path,
       diagnostics = file.diagnostics.map(diagnostic).toJSArray,

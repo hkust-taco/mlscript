@@ -1,7 +1,6 @@
 package hkmc2
 
 import org.scalatest.{funsuite, ParallelTestExecution}
-import org.scalatest.time._
 import org.scalatest.concurrent.{TimeLimitedTests, Signaler}
 
 import hkmc2.utils.*, shorthands.*
@@ -18,7 +17,7 @@ abstract class CompileTestRunnerBase(
 ) extends TimeOutTests, ParallelTestExecution:
   
   
-  val timeLimit = Span(15, Seconds)
+  val timeLimit = TimeOutTests.TimeLimit
   
   
   given CompilerCtx = cctx
@@ -31,12 +30,11 @@ abstract class CompileTestRunnerBase(
   
   val mainTestDir: os.Path = TestFolders.mainTestDir(workingDir)
   
-  val validExt = Set("mls")
   
   for dir <- compileDirs do {
     val allFiles = os.walk(dir)
       .filter(_.toIO.isFile)
-      .filter(_.ext in validExt)
+      .filter(TestFolders.isTestSource)
     
     lazy val compileTestFiles = allFiles.filter: file =>
       file.segments.contains("mlscript-compile")
@@ -52,28 +50,20 @@ abstract class CompileTestRunnerBase(
         this.synchronized:
           println(s"Compiling: $relativeName")
         
-        // * Stack safety relies on the fact that runtime uses while loops for resumption
-        // * and does not create extra stack depth. Hence, while loop rewriting should be disabled here.
-        // * (It used to be on by default, but now is off by default, so nothing to do.)
-        given Config = Config.default(mainTestDir)
-        
         // Synchronize diagnostic output to avoid interleaving since the compiler tests run in parallel.
         val wrap: (=> Unit) => Unit = body => this.synchronized(body)
-        val report = ReportFormatter(System.out.println, colorize = true, wrap = Some(wrap))
-        val compiler = MLsCompiler(
-          paths = new MLsCompiler.Paths:
-            val preludeFile = mainTestDir / "mlscript" / "decls" / "Prelude.mls"
-            val runtimeFile = mainTestDir / "mlscript-compile" / "Runtime.mjs"
-            val runtimeSourceFile = mainTestDir / "mlscript-compile" / "Runtime.mls"
-            val termFile = mainTestDir / "mlscript-compile" / "Term.mjs",
-          mkRaise = report.mkRaise
-        )
-        compiler.compileModule(file)
+        val report = ReportFormatter(System.out.println, mainTestDir, colorize = true, wrap = Some(wrap))
+        val compiler = MLsCompiler(mkRaise = report.mkRaise)
+        val compiled = compiler.compileModule(file)
         
-        if report.badLines.nonEmpty then
-          fail(s"Unexpected diagnostic at: " +
-            report.badLines.distinct.sorted
-              .map("\n\t"+relativeName+"."+file.ext+":"+_).mkString(", "))
+        if report.hasDiagnostics then
+          val locations = report.badLines.distinct.sorted
+            .map("\n\t"+relativeName+"."+file.ext+":"+_)
+          fail(if locations.isEmpty then s"Unexpected diagnostic in: $relativeName.${file.ext}"
+            else "Unexpected diagnostic at: " + locations.mkString(", "))
+        // A test whose file another test imported reuses its artifact, and does not report its errors again.
+        if !compiled then
+          fail(s"Not compiled: $relativeName.${file.ext}, whose errors were reported when another test built it")
   }
 
 end CompileTestRunnerBase

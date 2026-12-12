@@ -1,7 +1,6 @@
 package hkmc2
 
 import hkmc2.utils.*, shorthands.*
-import io.PlatformPath.given
 
 
 class CompileTestRunner extends CompileTestRunnerBase(
@@ -15,11 +14,6 @@ end CompileTestRunner
 
 object CompileTestRunner:
   
-  private val workingDir = os.pwd
-  private val stdPath = TestFolders.compileTestDir(workingDir)
-  private val nodeModulesPath = workingDir / "node_modules"
-  
-  given cctx: CompilerCtx =
-    CompilerCtx.fresh(io.FileSystem.default, LocalModuleResolver(stdPath, S(nodeModulesPath)))
+  given cctx: CompilerCtx = TestFolders.compilerCtx(os.pwd)
   
 end CompileTestRunner

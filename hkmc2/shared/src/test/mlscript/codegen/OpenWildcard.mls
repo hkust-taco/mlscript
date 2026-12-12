@@ -16,7 +16,14 @@ open Option
 :sjs
 None isDefined()
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ Option.isDefined(Option.None);
+//│ let x;
+//│ x = Option.None;
+//│ if (x instanceof Option.Some.class) {
+//│   return true
+//│ } else if (x instanceof Option.None.class) {
+//│   return false
+//│ }
+//│ throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = false
 
@@ -61,7 +68,7 @@ val Option = "Oops"
 :sjs
 Some(123)
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ Option.Some(123);
+//│ return Option.Some(123)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = Some(123)
 
@@ -77,14 +84,14 @@ open Option
 :sjs
 Some
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ 
+//│ return Option.Some
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun Some { class: class Some }
 
 :sjs
 None
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ 
+//│ return Option3.None
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 123
 

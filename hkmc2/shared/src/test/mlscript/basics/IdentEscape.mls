@@ -1,23 +1,193 @@
+:.
+:js
+
+
 let id"of" = 42
 fun id"fun"(x: Int) = x + 1
+//│ of = 42
 
 id"fun"(id"of")
+//│ = 43
 
 let id"if" = 1
 id"if" + 1
+//│ = 2
+//│ if = 1
 
 module id"object" with
   object id"class"
   class id"module"(x: Int)
 
 :pe
+:re
 id""
 //│ ╔══[LEXICAL ERROR] unexpected identifier escape
-//│ ║  l.14: 	id""
+//│ ║  l.+1: 	id""
 //│ ╙──      	^
 //│ ╔══[PARSE ERROR] Expected an expression; found error instead
-//│ ║  l.14: 	id""
+//│ ║  l.+1: 	id""
 //│ ╙──      	^^^^
 //│ ╔══[PARSE ERROR] Expected end of input; found error instead
-//│ ║  l.14: 	id""
+//│ ║  l.+1: 	id""
 //│ ╙──      	^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Quoted names need not follow ordinary identifier syntax.
+:js
+:expect 123
+fun id"hi there" = 123
+id"hi there"
+//│ = 123
+
+:js
+:expect 42
+fun id"123 + punctuation.!?"(id"argument name") = id"argument name" + 1
+id"123 + punctuation.!?"(41)
+//│ = 42
+
+// Escaping a leading digit must still allocate distinct names when the JS spellings collide.
+:js
+:expect 43
+fun id"0"(x) = x + 1
+fun id"$0"(x) = x + 2
+id"0"(20) + id"$0"(20)
+//│ = 43
+
+// Use the same escape sequences as strings, including alternate spellings of a name.
+:js
+:expect 42
+fun id"quote\" and backslash\\" = 42
+id"quote\u0022 and backslash\u005c"
+//│ = 42
+
+// * Doesn't need escaping
+let 我 = null
+set 我 ??= 41
+print \ 我 + 1
+//│ > 42
+//│ 我 = 41
+
+:js
+:expect 42
+fun id"hello\t世界\u{1F600}" = 42
+id"hello\u0009世界😀"
+//│ = 42
+
+// Malformed names must report lexical errors without reading past the input or consuming a newline.
+:pe
+:re
+id"
+//│ ╔══[LEXICAL ERROR] unclosed quotation mark
+//│ ║  l.+1: 	id"
+//│ ╙──      	   ^
+//│ ╔══[PARSE ERROR] Expected an expression; found error instead
+//│ ║  l.+1: 	id"
+//│ ╙──      	^^^
+//│ ╔══[PARSE ERROR] Expected end of input; found error instead
+//│ ║  l.+1: 	id"
+//│ ╙──      	^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:pe
+:re
+id"unterminated
+//│ ╔══[LEXICAL ERROR] unclosed quotation mark
+//│ ║  l.+1: 	id"unterminated
+//│ ╙──      	               ^
+//│ ╔══[PARSE ERROR] Expected an expression; found error instead
+//│ ║  l.+1: 	id"unterminated
+//│ ╙──      	^^^^^^^^^^^^^^^
+//│ ╔══[PARSE ERROR] Expected end of input; found error instead
+//│ ║  l.+1: 	id"unterminated
+//│ ╙──      	^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:pe
+:re
+id"trailing escape\
+//│ ╔══[LEXICAL ERROR] Expected an escape character
+//│ ║  l.+1: 	id"trailing escape\
+//│ ╙──      	                   ^
+//│ ╔══[LEXICAL ERROR] unclosed quotation mark
+//│ ║  l.+1: 	id"trailing escape\
+//│ ╙──      	                   ^
+//│ ╔══[PARSE ERROR] Expected an expression; found error instead
+//│ ║  l.+1: 	id"trailing escape\
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ╔══[PARSE ERROR] Expected end of input; found error instead
+//│ ║  l.+1: 	id"trailing escape\
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:pe
+:re
+id"unterminated
+let afterUnterminated = 1
+//│ ╔══[LEXICAL ERROR] unclosed quotation mark
+//│ ║  l.+1: 	id"unterminated
+//│ ║        	               ^
+//│ ║  l.+2: 	let afterUnterminated = 1
+//│ ╙──
+//│ ╔══[PARSE ERROR] Expected an expression; found error instead
+//│ ║  l.+1: 	id"unterminated
+//│ ╙──      	^^^^^^^^^^^^^^^
+//│ ╔══[PARSE ERROR] Expected end of input; found error instead
+//│ ║  l.+1: 	id"unterminated
+//│ ╙──      	^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+
+// Escaped names can be selected, which notably reaches the JS members that are named like keywords.
+:expect [1, 5, 3]
+[1, 2, 3].id"with"(1, 5)
+//│ = [1, 5, 3]
+
+id"object".id"class"
+//│ = class
+
+module Keywords with
+  val id"if" = 1
+  fun id"fun"(x) = x + 1
+Keywords.id"fun"(Keywords.id"if")
+//│ = 2
+
+// Converting a quoted property name to a number can select or overwrite a different key.
+:expect [3, 2, 4, 5]
+fun keys(obj: dyn) =
+  set obj.id"01" = 3
+  [obj.id"01", obj.id"1", obj.id"-0", obj.id"0"]
+keys(globalThis.JSON.parse("{\"1\":2,\"-0\":4,\"0\":5}"))
+//│ = [3, 2, 4, 5]
+
+// A tuple has an element at index 1, but no property named "01".
+:e
+[3, 9].id"01"
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	[3, 9].id"01"
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Tuple literal does not contain member '01'
+//│ ║  l.+1: 	[3, 9].id"01"
+//│ ╙──      	^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Selected names are lexed like other escaped names.
+:pe
+Keywords.id""
+//│ ╔══[LEXICAL ERROR] unexpected identifier escape
+//│ ║  l.+1: 	Keywords.id""
+//│ ╙──      	         ^
+//│ ╔══[PARSE ERROR] Expected end of input; found error instead
+//│ ║  l.+1: 	Keywords.id""
+//│ ╙──      	        ^^^^^
+//│ = class Keywords { if: 1 }
+
+:pe
+Keywords.id"unterminated
+//│ ╔══[LEXICAL ERROR] unclosed quotation mark
+//│ ║  l.+1: 	Keywords.id"unterminated
+//│ ╙──      	                        ^
+//│ ╔══[PARSE ERROR] Expected end of input; found error instead
+//│ ║  l.+1: 	Keywords.id"unterminated
+//│ ╙──      	        ^^^^^^^^^^^^^^^^
+//│ = class Keywords { if: 1 }

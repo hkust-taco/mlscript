@@ -14,7 +14,7 @@ import scala.collection.immutable.SeqMap
 object Instantiator:
   type Subst = Map[VarSymbol, Pat]
 
-class Instantiator(using tl: TL)(using Ctx, State, Raise):
+class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise):
   import tl.*
   
   /** The map contains all instantiated patterns. The key is a pattern symbol
@@ -49,7 +49,7 @@ class Instantiator(using tl: TL)(using Ctx, State, Raise):
         val subst = defn.patternParams.iterator.map(_.sym).zip(instantiation.arguments).toMap
         log("Instantiating " + instantiation.showDbg)
         val instantiated = instantiate(defn.pattern)(using subst)
-        log(s"Instantiated ${instantiation.showDbg}\n" +
+        log(dbg"Instantiated ${instantiation.showDbg}\n" +
           s"arity = ${instantiation.symbol.defn.get.patternParams.size}\n" +
           s"arguments = ${instantiation.arguments.iterator.map(_.showDbg).mkString(", ")}\n" +
           s"instantiated = ${instantiated.showDbg}")
@@ -68,18 +68,19 @@ class Instantiator(using tl: TL)(using Ctx, State, Raise):
       progress += (instantiation -> N)
       worklist.enqueue(instantiation)
     else
-      log(s"Already instantiated ${instantiation.showDbg}")
+      log(dbg"Already instantiated ${instantiation.showDbg}")
     progress(instantiation)
     instantiation
   
   /** Instantiate the given pattern with a substitution map. */
   def instantiate(pattern: SP)(using subst: Map[VarSymbol, Pat]): Pat = pattern match
-    case SP.Constructor(target, arguments) => target.symbol match
+    case SP.Constructor(target, arguments) => target.resolvedSym match
       // Look up the corresponding pattern from the substitution.
       case S(symbol: VarSymbol) => subst(symbol)
       // Recursively instantiate the arguments of constructor patterns.
       case S(symbol) => symbol.asClsLike match
         case S(symbol: ClassSymbol) =>
+          val head = ClassLikeHead(symbol, target)
           val keyedArguments = symbol.defn.get.paramsOpt match
             case S(ParamList(_, params, _)) => arguments match
               case S(arguments) =>
@@ -102,13 +103,14 @@ class Instantiator(using tl: TL)(using Ctx, State, Raise):
               case S(arguments) =>
                 error(msg"Class `${symbol.nme}` has no parameters." -> Loc(arguments))
                 N
-          ClassLike(symbol, keyedArguments)
+          ClassLike(head, keyedArguments)
         case S(symbol: ModuleOrObjectSymbol) =>
+          val head = ClassLikeHead(symbol, target)
           arguments match
-            case N => ClassLike(symbol, N)
+            case N => ClassLike(head, N)
             case S(arguments) => error(
               msg"`${symbol.nme}` is a module, thus it cannot have arguments." -> Loc(arguments))
-          ClassLike(symbol, N)
+          ClassLike(head, N)
         case S(symbol: PatternSymbol) =>
           // TODO(after we defined the semantics of pattern parameters): We need
           // to partition the arguments into pattern arguments and extraction
@@ -142,7 +144,8 @@ class Instantiator(using tl: TL)(using Ctx, State, Raise):
       val instantiatedSpread = spread.map:
         case (spreadKind, middle, trailing) =>
           (spreadKind, instantiate(middle), trailing.map(instantiate(_)))
-      Tuple(leading.map(instantiate(_)), instantiatedSpread)
+      // A tuple pattern's location spans its brackets, which none of its sub-patterns covers.
+      Tuple(leading.map(instantiate(_)), instantiatedSpread).withLocOf(pattern)
     case SP.Record(fields) => Record:
       fields.iterator.map((id, pattern) => (id, instantiate(pattern))).to(SeqMap)
     case SP.Chain(first, second) =>

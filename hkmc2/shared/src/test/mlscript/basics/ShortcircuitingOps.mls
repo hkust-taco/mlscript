@@ -1,16 +1,17 @@
+:.
 :js
 
 
 :sjs
 1 && 2
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ 
+//│ if (1 === true) { return 2 } return false;
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = false
 
 
 fun
-  loud(x) = print(x); x
+  loud(x: Any) = print(x); x
   loudTrue = loud(true)
   loudFalse = loud(false)
 
@@ -29,14 +30,14 @@ false && loudTrue
 :sjs
 print(1 && loudTrue)
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ if (1 === true) { Predef.print(true); Predef.print(true); } else { Predef.print(false); }
+//│ if (1 === true) { Predef.print(true); return Predef.print(true) } return Predef.print(false);
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > false
 
 :sjs
 1 || 2
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ 
+//│ if (1 === false) { return 2 } return true;
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = true
 
@@ -65,15 +66,17 @@ true || loudTrue
 :sjs
 fold(||)(0, false, 42, 123)
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let lambda, callPrefix;
+//│ import Rendering from "./../../mlscript-compile/Rendering.mjs";
+//│ let lambda, callPrefix, inlinedVal;
 //│ lambda = (undefined, function (arg1, arg2) {
 //│   if (arg1 === false) {
 //│     return arg2
 //│   }
 //│   return true;
 //│ });
-//│ callPrefix = runtime.safeCall(Predef.fold(lambda));
-//│ runtime.safeCall(callPrefix(0, false, 42, 123));
+//│ inlinedVal = Rendering.fold;
+//│ callPrefix = runtime.safeCall(inlinedVal(lambda));
+//│ return runtime.safeCall(callPrefix(0, false, 42, 123))
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = true
 

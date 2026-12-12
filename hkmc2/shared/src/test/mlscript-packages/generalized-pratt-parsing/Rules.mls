@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "std/Predef.mls"
 import "std/Option.mls"
 import "std/Stack.mls"
@@ -35,7 +37,7 @@ fun idSecond(_, value) = value
 fun someFirst(value, _) = Some(value)
 fun listFirst(value, _) = value :: Nil
 fun listLike(fields) =
-  let mkTail = if fields.("sep") is undefined then id else keyword(fields.("sep"))
+  let mkTail = if fields.("sep") is unsafe.undefined then id else keyword(fields.("sep"))
   reference(fields.head) of
     process: Cons, name: "the first " + fields.name
     choices: tuple of end(Nil), mkTail of reference(fields.tail) of
@@ -205,7 +207,7 @@ val termRule = rule of
         Tree.Infix(Keywords._equalequal, lhs, rhs)
       // Comparison: <expr> * <expr>
       makeInfixChoice of Keywords._asterisk, "term", (lhs, rhs) =>
-        Tree.App(Tree.Ident("*", true), lhs :: rhs :: Nil)
+        Tree.App(Tree.Ident("*", true), Tree.Tuple(lhs :: rhs :: Nil))
       // Selection: <expr> "." <identifier>
       // Access: <expr> "." "(" <expr> ")"
       keyword(Keywords._period) of

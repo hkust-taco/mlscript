@@ -8,44 +8,75 @@ import scala.scalajs.js.annotation._
 import scala.scalajs.js.Dynamic.global
 
 class CompilerTest extends AnyFunSuite:
-  val projectRoot = node.process.cwd()
-  val compilePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript-compile")
-  val runtimePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript-compile", "RuntimeJS.mjs")
-  val preludePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript", "decls", "Prelude.mls")
-  
+  private class CountingFileSystem(initialFiles: Map[String, String])
+      extends InMemoryFileSystem(initialFiles):
+    private val readCounts = scala.collection.mutable.Map.empty[Path, Int]
+
+    override def read(path: Path): String =
+      readCounts.updateWith(path)(_.map(_ + 1).orElse(Some(1)))
+      super.read(path)
+
+    def readCount(path: Path): Int = readCounts.getOrElse(path, 0)
+
   private def loadStandardLibrary(): Map[String, String] =
+    val projectRoot = node.process.cwd()
+    val compilePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript-compile")
+    val preludePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript", "decls", "Prelude.mls")
     
-    // Actually, there's no need to load `.mjs` files. But we did it since we
-    // were importing them to reduce duplicated parsing and elaboration. The
-    // imports can be reverted back to `.mls` files, but we should check that
-    // doing so does not cause any significant slowdown first.
-    node.fs.readdirSync(compilePath).filter:
-      fileName => fileName.endsWith(".mls") || fileName.endsWith(".mjs")
-    .toSeq.flatMap: fileName =>
+    node.fs.readdirSync(compilePath).filter(name => name.endsWith(".mls") || name == "RuntimeJS.mjs").toSeq.flatMap: fileName =>
       val filePath = node.path.join(compilePath, fileName)
       if node.fs.existsSync(filePath) then
         Some(s"/std/$fileName" -> node.fs.readFileSync(filePath, "utf-8"))
       else
         None
-    .toMap
-      + ("/std/RuntimeJS.mjs" -> node.fs.readFileSync(runtimePath, "utf-8"))
-      + ("/std/Prelude.mls" -> node.fs.readFileSync(preludePath, "utf-8"))
+    .toMap + ("/std/Prelude.mls" -> node.fs.readFileSync(preludePath, "utf-8"))
   
-  private val paths = new Paths("/std/Prelude.mls", "/std/Runtime.mjs", "/std/Runtime.mls", "/std/Term.mjs", "/std")
+  private val paths = new Paths("/std/Prelude.mls", "/std/Runtime.mjs", "/std/Runtime.mls", "/std/Term.mjs")
   
   private def createCompiler(): (InMemoryFileSystem, Compiler) =
     val stdLib = loadStandardLibrary()
     val fs = new InMemoryFileSystem(stdLib)
-    given CompilerCtx = CompilerCtx.fresh(fs, WebModuleResolver())
-    (fs, new Compiler(paths))
+    given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
+    (fs, new Compiler)
+
+  test("compiler parses each compilation unit only once"):
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
+    val compiler = new Compiler
+    val inputPath = Path("/singleParse.mls")
+    fs.write(inputPath, "fun answer() = 42")
+
+    compiler.compile(inputPath.toString)
+    compiler.compile(inputPath.toString)
+
+    assert(fs.readCount(inputPath) == 1,
+      "The first compilation should parse the source once and the second should reuse its artifact")
+
+  test("WASM artifacts use the virtual filesystem and invalidate with their dependencies"):
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
+    val compiler = MLsCompiler(_ => diagnostic => fail(diagnostic.toString))
+    val a = Path("/A.mls")
+    val b = Path("/B.mls")
+    fs.write(a, "#lang(0.3.x)\n#config(target: Wasm)\nfun A() = 41")
+    fs.write(b, "#lang(0.3.x)\n#config(target: Wasm)\nimport \"./A.mls\"\nfun B() = A()")
+    compiler.compileModule(b)
+    val before = fs.read(Path("/B.wat"))
+    compiler.compileModule(a)
+    assert(fs.readCount(a) == 1 && fs.readCount(b) == 1)
+    assert(fs.exists(Path("/std/RuntimeWasm.wat")))
+    fs.write(a, "#lang(0.3.x)\n#config(target: Wasm)\nfun A() = 42")
+    compiler.compileModule(b)
+    assert(fs.readCount(a) == 2 && fs.readCount(b) == 2)
+    assert(fs.read(Path("/B.wat")) != before, "Inlined dependency changes must regenerate the importer")
   
   test("compiler can compile a simple program"):
     val (fs, compiler) = createCompiler()
     
     // Write test program to the file system
     val code = """|import "/std/Option.mls"
-                  |import "/std/Stack.mls"
-                  |import "/std/Predef.mls"
+                  |import "std/Stack.mls"
+                  |import "./std/Predef.mls"
                   |
                   |open Stack
                   |open Option
@@ -58,20 +89,17 @@ class CompilerTest extends AnyFunSuite:
                   |    else findFirst(xs', f)
                   |
                   |let nums = 1 :: 2 :: 3 :: 4 :: 5 :: Nil
-                  |let result = nums \findFirst of x => x * 6 is 24
+                  |let result = (nums |. findFirst) \ _ * 6 is 24
                   |""".stripMargin
     val inputPath = "/findFirstTest.mls"
     val outputPath = "/findFirstTest.mjs"
     
     fs.write(inputPath, code)
     
-    val diagnostics = compiler.compile(inputPath)
-    
-    global.console.log(fs.allFiles.keys.mkString("\n"))
+    val diagnostics = compiler.compile(inputPath).diagnostics
     
     val hasErrors = diagnostics.exists: perFile =>
       val fileDiagnostics = perFile.diagnostics.asInstanceOf[scala.scalajs.js.Array[scala.scalajs.js.Dynamic]]
-      global.console.log(fileDiagnostics)
       fileDiagnostics.exists(_.kind is "error")
     assert(!hasErrors, "Compilation should succeed without errors")
     
@@ -81,6 +109,17 @@ class CompilerTest extends AnyFunSuite:
     val output = fs.read(outputPath)
     assert(output.contains("findFirst"), "Output should contain the findFirst function")
   
+  // Diff tests run the compiler on the JVM. This checks lowering stack usage under Scala.js,
+  // where retaining the continuation frames of earlier declarations exhausts the JS stack.
+  test("compiler lowers large module initializers without overflowing the JavaScript stack"):
+    val (fs, compiler) = createCompiler()
+    val fields = (0 until 80).map(i => s"val field$i = {value: $i}").mkString("\n")
+    fs.write("/Large.mls", s"#lang(0.3.x)\n\nmodule Large with ...\n$fields\n")
+
+    val result = compiler.compile("/Large.mls")
+    assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    assert(fs.exists(Path("/Large.mjs")), "Compilation should produce the module")
+
   test("compiler can compile two files that import each other"):
     val (fs, compiler) = createCompiler()
     
@@ -105,13 +144,333 @@ class CompilerTest extends AnyFunSuite:
     
     assert(fs.exists(Path("/Foo.mjs")), "First output should exist")
     assert(fs.exists(Path("/Bar.mjs")), "Second output should exist")
+
+  test("private ABI allocation avoids existing top-level names"):
+    given state: semantics.Elaborator.State = new semantics.Elaborator.State
+    given Raise = diagnostic => fail(diagnostic.toString)
+    val existing = semantics.BlockMemberSymbol("_$_modulePrivate_$_helper", Nil)
+    val helper = semantics.BlockMemberSymbol("helper", Nil)
+    val program = codegen.Program(Nil, codegen.Scoped(Set(existing, helper), codegen.End()))
+
+    val names = CompilerCtx.allocateModulePrivateExportNames(program)
+
+    assert(names(helper) == "_$_modulePrivate_$_helper1",
+      "The private name should receive the normal scope collision suffix")
+
+  test("private ABI names survive UID shifts and invalidate cached importers"):
+    val (fs, compiler) = createCompiler()
+
+    def source(prefix: String, suffix: String): String =
+      s"""|$prefix
+          |fun helper() = "This body is deliberately too large for automatic inlining."
+          |module A with
+          |  fun exposed() = helper() + "$suffix"
+          |""".stripMargin
+
+    fs.write("/A.mls", source("", "before"))
+    // Export the value so module emission must retain the inlined suffix even
+    // when it can discard a pure final expression.
+    fs.write("/B.mls", """import "./A.mls"
+                           |val B = A.exposed()
+                           |""".stripMargin)
+    compiler.compile("/A.mls")
+    compiler.compile("/B.mls")
+
+    val privateExport = """export \{ helper as (\S*modulePrivate\S*) \};""".r
+    val privateImport = """import \{ (\S*modulePrivate\S*) as helper \}""".r
+    val initialExport = privateExport.findFirstMatchIn(fs.read("/A.mjs")).map(_.group(1))
+
+    // The extra definition shifts `helper`'s UID, but its scope-allocated ABI name stays stable.
+    // Changing the inlined suffix also verifies that requesting cached `B` notices the stale `A`.
+    fs.write("/A.mls", source("fun shiftsFollowingSymbolIds() = 0", "after"))
+    compiler.compile("/B.mls")
+    compiler.compile("/A.mls")
+
+    val aExport = privateExport.findFirstMatchIn(fs.read("/A.mjs")).map(_.group(1))
+    val bJs = fs.read("/B.mjs")
+    val bImport = privateImport.findFirstMatchIn(bJs).map(_.group(1))
+    assert(initialExport.nonEmpty, "The defining module should export the referenced private helper")
+    assert(aExport == initialExport, "Shifting symbol UIDs should not change private ABI names")
+    assert(bImport == aExport, "The importer and exporter should use the same private ABI name")
+    assert(bJs.contains("after"), "The cached importer should be rebuilt after its dependency changes")
+
+  test("cached artifacts validate only their transitive dependencies"):
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
+    val compiler = new Compiler
+
+    fs.write("/A.mls", """fun helper() = "before"
+                           |module A with
+                           |  fun value() = helper()
+                           |""".stripMargin)
+    fs.write("/B.mls", """import "./A.mls"
+                           |module B with
+                           |  fun value() = A.value()
+                           |""".stripMargin)
+    fs.write("/C.mls", """import "./B.mls"
+                           |let result = B.value()
+                           |""".stripMargin)
+    fs.write("/Unrelated.mls", "let result = 0")
+
+    compiler.compile("/C.mls")
+    compiler.compile("/Unrelated.mls")
+    val initialReads = List("/A.mls", "/B.mls", "/C.mls", "/Unrelated.mls")
+      .map(path => Path(path) -> fs.readCount(Path(path))).toMap
+
+    fs.write("/A.mls", """fun helper() = "after"
+                           |module A with
+                           |  fun value() = helper()
+                           |""".stripMargin)
+    compiler.compile("/C.mls")
+    compiler.compile("/Unrelated.mls")
+
+    List("/A.mls", "/B.mls", "/C.mls").foreach: path =>
+      assert(fs.readCount(Path(path)) == initialReads(Path(path)) + 1,
+        s"Changing A should rebuild the transitive importer $path exactly once")
+    assert(fs.readCount(Path("/Unrelated.mls")) == initialReads(Path("/Unrelated.mls")),
+      "Changing A should not rebuild an unrelated cached artifact")
+
+  test("cross-state import dependencies use deterministic module-path ordering"):
+    val (fs, compiler) = createCompiler()
+
+    def source(moduleName: String, importedName: String): String =
+      s"""|import "./nested/../$importedName.js"
+          |fun helper() = "This body is deliberately too large for automatic inlining."
+          |module $moduleName with
+          |  fun exposed() = helper() + $importedName
+          |""".stripMargin
+
+    fs.write("/Alpha.js", "export default 1;")
+    fs.write("/Zulu.js", "export default 2;")
+    fs.write("/Z.mls", source("Z", "Alpha"))
+    fs.write("/A.mls", source("A", "Zulu"))
+    // Reverse source order makes UID-only ordering expose state-local UID ties from the two
+    // equivalently-shaped imported units. Module paths must decide both import and alias order.
+    fs.write("/B.mls", """import "./Z.mls"
+                           |import "./A.mls"
+                           |A.exposed() + Z.exposed()
+                           |""".stripMargin)
+
+    compiler.compile("/B.mls")
+
+    val js = fs.read("/B.mjs")
+    val defaultDependencies = js.linesIterator.filter: line =>
+      line.startsWith("import Alpha") || line.startsWith("import Zulu")
+    val privateDependencies = js.linesIterator.filter(_.contains("modulePrivate")).toList
+    assert(defaultDependencies.toList == List(
+      "import Alpha from \"./Alpha.js\";",
+      "import Zulu from \"./Zulu.js\";",
+    ))
+    assert(privateDependencies == List(
+      "import { _$_modulePrivate_$_helper as helper } from \"./A.mjs\";",
+      "import { _$_modulePrivate_$_helper as helper1 } from \"./Z.mjs\";",
+    ))
+
+  test("importers reuse immutable inliner body summaries"):
+    val stdLib = loadStandardLibrary()
+    val fs = new InMemoryFileSystem(stdLib)
+    given cctx: CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
+    val compiler = new Compiler
+
+    fs.write("/A.mls", """module A with
+                           |  fun value(n) = n + 1
+                           |""".stripMargin)
+    fs.write("/B.mls", """import "./A.mls"
+                           |A.value(1)
+                           |""".stripMargin)
+    fs.write("/C.mls", """import "./A.mls"
+                           |A.value(2)
+                           |""".stripMargin)
+
+    compiler.compile("/B.mls")
+
+    given DebugPrinter = new DebugPrinter
+    given TL = TraceLogger.silent
+    given Raise = diagnostic => fail(diagnostic.toString)
+    val prelude = cctx.getPrelude(paths.preludeFile).ctx
+    val artifact = cctx.getElaboratedBlock(Path("/A.mls"), prelude)
+    var valueDefn: Opt[codegen.FunDefn] = N
+    (new codegen.BlockTraverser:
+      override def applyFunDefn(fun: codegen.FunDefn): Unit =
+        if fun.dSym.nme === "value" then valueDefn = S(fun)
+        super.applyFunDefn(fun)
+    ).applyProgram(artifact.ir)
+    val summary = valueDefn.flatMap(_.inlinerBodySummary |> Option.apply).getOrElse:
+      fail("The imported function definition should carry a body summary")
+
+    compiler.compile("/C.mls")
+
+    assert(valueDefn.flatMap(_.inlinerBodySummary |> Option.apply).exists(_ is summary),
+      "The second importer should reuse the published summary instead of replacing it")
   
+  test("generic method inference does not mutate shared prelude parameters"):
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    given cctx: CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
+    given DebugPrinter = new DebugPrinter
+    given TL = TraceLogger.silent
+    given Raise = diagnostic => fail(diagnostic.toString)
+    val prelude = cctx.getPrelude(paths.preludeFile).ctx
+    val map = prelude.builtins.Array.defn.get.body.members("map").asTrm.get.defn.get
+    val parameter = map.tparams.get.head.sym
+    val originalShapes = parameter.shapes.toVector
+    val originalListeners = parameter.shapeListeners.length
+    val callbackSignature = map.params.head.params.head.sign.get
+    val originalInterpretation = callbackSignature.typeInterpretation
+
+    fs.write("/Generic.mls", """module Generic with
+                                 |  fun identity[A](x: A): A = x
+                                 |""".stripMargin)
+    fs.write("/First.mls", """#lang(0.3.x, strictResolution: true)
+                               |import "./Generic.mls"
+                               |class Item(val first: Int)
+                               |[0].map((x, ...) => Generic.identity(Item(1)))
+                               |  .map((x, ...) => x.first)
+                               |""".stripMargin)
+    fs.write("/Second.mls", """#lang(0.3.x, strictResolution: true)
+                                |import "./Generic.mls"
+                                |class Item(val second: Int)
+                                |[0].map((x, ...) => Generic.identity[Item](Item(2)))
+                                |  .map((x, ...) => x.second)
+                                |""".stripMargin)
+    val compiler = new MLsCompiler(_ => summon[Raise])
+    compiler.compileModule(Path("/First.mls"))
+    compiler.compileModule(Path("/Second.mls"))
+
+    assert(parameter.shapes.toVector == originalShapes,
+      "Consumer inference must not publish into the shared prelude parameter")
+    assert(parameter.shapeListeners.length == originalListeners,
+      "Consumer inference must not attach listeners to the shared prelude parameter")
+    assert(callbackSignature.typeInterpretation == originalInterpretation,
+      "Interpreting a legacy signature must not cache consumer listeners on shared syntax")
+
+  test("imported inferred results leave the cached definition's listeners and candidates unchanged"):
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    given cctx: CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
+    given DebugPrinter = new DebugPrinter
+    given TL = TraceLogger.silent
+    given Raise = diagnostic => fail(diagnostic.toString)
+    fs.write("/Generic.mls", """#lang(0.3.x, strictResolution: true)
+                                 |module Generic with
+                                 |  class Known(val known: Int)
+                                 |  val mapped = [Known(4)].map((item, ...) => Known(5))
+                                 |  fun identity[A](x: A) = x
+                                 |""".stripMargin)
+    val compiler = new MLsCompiler(_ => summon[Raise])
+    compiler.compileModule(Path("/Generic.mls"))
+    val prelude = cctx.getPrelude(paths.preludeFile).ctx
+    val library = cctx.getElaboratedBlock(io.Path("/Generic.mls"), prelude)
+    val module = library.compilationUnit.defaultExport.get.asModOrObj.get.defn.get
+    val identity = module.body.members("identity").asTrm.get.defn.get
+    val parameters = identity.params.flatMap(_.params.map(_.sym)) ::: identity.tparams.get.map(_.sym)
+    val before = parameters.map(p => (p.shapes.toVector, p.shapeListeners.toVector))
+    List("first", "second").foreach: field =>
+      val path = s"/$field.mls"
+      fs.write(path, s"""#lang(0.3.x, strictResolution: true)
+                       |import "./Generic.mls"
+                       |class Item(val $field: Int)
+                       |Generic.identity(Item(1)).$field
+                       |Generic.mapped.map((item, ...) => item.known)
+                       |""".stripMargin)
+      compiler.compileModule(Path(path))
+      assert(parameters.map(p => (p.shapes.toVector, p.shapeListeners.toVector)) == before,
+        "A consumer must not change the cached definition's inference graph")
+
+
+  test("explicit type applications reuse their binder without mutating the source"):
+    // Diff tests cover supplied union interfaces; inspect allocation and source
+    // isolation here, which successful program execution cannot establish.
+    import semantics.{Statement, Term}
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    given cctx: CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
+    given DebugPrinter = new DebugPrinter
+    given TL = TraceLogger.silent
+    given Raise = diagnostic => fail(diagnostic.toString)
+    fs.write("/Types.mls", """#lang(0.3.x, strictResolution: true)
+                               |module Types with
+                               |  fun identity[A](x: A) = x
+                               |Types.identity[Int | Str](1)
+                               |""".stripMargin)
+    val compiler = new MLsCompiler(_ => summon[Raise])
+    compiler.compileModule(Path("/Types.mls"))
+    val prelude = cctx.getPrelude(paths.preludeFile).ctx
+    val unit = cctx.getElaboratedBlock(io.Path("/Types.mls"), prelude)
+    val module = unit.compilationUnit.defaultExport.get.asModOrObj.get.defn.get
+    val definition = module.body.members("identity").asTrm.get.defn.get
+    val parameter = definition.tparams.get.head.sym
+    val sourceShapes = parameter.shapes.toVector
+    val sourceListeners = parameter.shapeListeners.toVector
+    def applications(statement: Statement): List[Term.App] =
+      val here = statement match
+        case app: Term.App => app :: Nil
+        case _ => Nil
+      here ::: statement.subStatements.toList.flatMap(applications)
+    val calls = applications(unit.term)
+    assert(calls.length == 1)
+    val state = unit.state.newResolverState.context
+    assert(state.allocatedTypeInstanceCount == 1)
+    val site = calls.head.lhs match
+      case application: Term.TyApp => state.typeApplicationSite(application)
+      case _ => fail("Expected an explicit type application")
+    state.instantiateTypeParameters(definition.tsym, site, parameter :: Nil, None)
+    assert(state.allocatedTypeInstanceCount == 1, "Observation must reuse the specialization's binder")
+    assert(parameter.shapes.toVector == sourceShapes)
+    assert(parameter.shapeListeners.toVector == sourceListeners)
+
+  test("mutable array parameter flow stays private to each importer"):
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    given cctx: CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
+    given DebugPrinter = new DebugPrinter
+    given TL = TraceLogger.silent
+    given Raise = diagnostic => fail(diagnostic.toString)
+    val prelude = cctx.getPrelude(paths.preludeFile).ctx
+    val parameter = prelude.builtins.Array.defn.get.tparams.head.sym
+    val originalShapes = parameter.shapes.toVector
+    val originalListeners = parameter.shapeListeners.toVector
+    fs.write("/Arrays.mls", """#lang(0.3.x, strictResolution: true)
+                                |module Arrays with
+                                |  fun empty() = mut []
+                                |  fun singleton[A](x: A) = mut [x]
+                                |""".stripMargin)
+    val compiler = new MLsCompiler(_ => summon[Raise])
+    List("first", "second").foreach: field =>
+      val path = s"/$field.mls"
+      fs.write(path, s"""#lang(0.3.x, strictResolution: true)
+                       |import "./Arrays.mls"
+                       |class Item(val $field: Int)
+                       |let xs = Arrays.empty()
+                       |xs.push(Item(1))
+                       |xs.0.$field
+                       |Arrays.singleton(Item(2)).0.$field
+                       |""".stripMargin)
+      compiler.compileModule(Path(path))
+      assert(parameter.shapes.toVector == originalShapes,
+        "Mutable element inference must not publish into the shared Array parameter")
+      assert(parameter.shapeListeners.toVector == originalListeners,
+        "Mutable element inference must not attach listeners to the shared Array parameter")
+
+
+  test("non-strict files still check their exported interfaces"):
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    given cctx: CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
+    given DebugPrinter = new DebugPrinter
+    given TL = TraceLogger.silent
+    val errors = scala.collection.mutable.ArrayBuffer.empty[Diagnostic]
+    given Raise = errors += _
+    fs.write("/Unsafe.mls", """#lang(0.3.x, strictResolution: false)
+                                |module Unsafe with
+                                |  fun foo(x) = x.a
+                                |Unsafe.foo({a: 1})
+                                |""".stripMargin)
+    val compiler = new MLsCompiler(_ => summon[Raise])
+    compiler.compileModule(Path("/Unsafe.mls"))
+    assert(errors.exists(_.allMsgs.exists(_._1.show.contains("exposed by this compilation unit"))))
+
   test("compiler can report errors"):
     val (fs, compiler) = createCompiler()
     
     fs.write("/test.mls", """fun f(x) = x + y""") // `y` is not defined.
     
-    val diagnostics = compiler.compile("/test.mls")
+    val diagnostics = compiler.compile("/test.mls").diagnostics
     
     assert(diagnostics.length is 1, "Should report diagnostics for only one file")
     
@@ -120,3 +479,68 @@ class CompilerTest extends AnyFunSuite:
       fileDiagnostics.exists(_.kind is "error")
     
     assert(hasErrors, "Compilation should report errors")
+
+  test("compiler says whether it wrote a WASM module whose cached errors it does not report again"):
+    val (fs, compiler) = createCompiler()
+    fs.write("/Broken.mls", "#lang(0.3.x)\n#config(target: Wasm)\nfun Broken() = missing")
+    val first = compiler.compile("/Broken.mls")
+    assert(!first.compiled && first.diagnostics.nonEmpty, js.JSON.stringify(first))
+    val failureLoader = fs.read(Path("/Broken.mjs"))
+    fs.write("/Broken.mjs", "export default () => 42;")
+    // The second request reuses the artifact that the first one built and reported the errors of.
+    val second = compiler.compile("/Broken.mls")
+    assert(!second.compiled && second.diagnostics.isEmpty, js.JSON.stringify(second))
+    assert(fs.read(Path("/Broken.mjs")) == failureLoader, "A cached failure must replace an existing loader")
+    assert(!fs.exists(Path("/Broken.wat")), "A WASM module with errors must not produce WAT")
+
+  test("WASM runtime errors replace existing loaders on fresh and cached requests"):
+    // Diff tests cannot replace the shared runtime source between requests or observe cached failure results
+    // and output replacement. The virtual filesystem also gives source edits deterministic cache versions.
+    val (fs, compiler) = createCompiler()
+    // Map.clear has a unit result in the shared prelude. Rebuilding the runtime must preserve that result type.
+    val runtime = fs.read(paths.runtimeSourceFile) + "\nfun clearEntries(entries: Map[Int, Int]): () = entries.clear()\n"
+    val brokenRuntime = runtime + "\nfun brokenRuntime() = missing\n"
+    val watOutputs = Vector(Path("/std/RuntimeWasm.wat"), Path("/Main.wat"))
+    fs.write("/Main.mls", "#lang(0.3.x)\n#config(target: Wasm)\nfun Main() = ()")
+    fs.write(paths.runtimeSourceFile, brokenRuntime)
+
+    def checkFailure(): Unit =
+      val first = compiler.compile("/Main.mls")
+      assert(!first.compiled && first.diagnostics.nonEmpty, js.JSON.stringify(first))
+      val cached = compiler.compile("/Main.mls")
+      assert(!cached.compiled && cached.diagnostics.isEmpty, js.JSON.stringify(cached))
+
+    checkFailure()
+    assert(watOutputs.forall(path => !fs.exists(path)),
+      "An erroneous runtime must block runtime and module WAT emission")
+    val failureLoader = fs.read(Path("/Main.mjs"))
+    assert(!fs.exists(Path("/std/RuntimeWasm.mjs")), "A runtime error must not create the host library")
+
+    // Fixing the runtime must invalidate both its failed artifact and the module that depends on it.
+    fs.write(paths.runtimeSourceFile, runtime)
+    val repaired = compiler.compile("/Main.mls")
+    assert(repaired.compiled && repaired.diagnostics.isEmpty, js.JSON.stringify(repaired))
+    assert(fs.read(Path("/Main.mjs")) != failureLoader, "A successful compilation must replace the diagnostic loader")
+    val existingWat = watOutputs.map(path => path -> fs.read(path))
+
+    fs.write(paths.runtimeSourceFile, brokenRuntime)
+    checkFailure()
+    assert(fs.read(Path("/Main.mjs")) == failureLoader, "A failed rebuild must replace the previous successful loader")
+    existingWat.foreach: (path, content) =>
+      assert(fs.read(path) == content, s"A failed compilation must preserve existing WAT at $path")
+
+  test("WASM failure loaders preserve the reserved host runtime path"):
+    // A real filesystem diff test cannot replace the host library source without affecting other tests.
+    val (fs, compiler) = createCompiler()
+    val source = "/std/RuntimeWasm.mls"
+    val loader = Path("/std/RuntimeWasm.mjs")
+    fs.write(source, "#lang(0.3.x)\n#config(target: Wasm)\nfun RuntimeWasm() = 42")
+    val first = compiler.compile(source)
+    assert(!first.compiled && first.diagnostics.nonEmpty, js.JSON.stringify(first))
+    assert(!fs.exists(loader), "A failed WASM source must not create the reserved runtime loader")
+
+    val hostLibrary = "export default {};"
+    fs.write(loader, hostLibrary)
+    val second = compiler.compile(source)
+    assert(!second.compiled && second.diagnostics.nonEmpty, js.JSON.stringify(second))
+    assert(fs.read(loader) == hostLibrary, "A failed WASM source must not overwrite the host library")

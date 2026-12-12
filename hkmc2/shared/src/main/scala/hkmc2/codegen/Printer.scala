@@ -9,7 +9,7 @@ import hkmc2.Message.MessageContext
 import hkmc2.document._
 import hkmc2.semantics._
 import hkmc2.syntax._
-import hkmc2.semantics.Elaborator.State
+import hkmc2.semantics.Elaborator.{Ctx, State}
 import hkmc2.utils.Scope
 import hkmc2.utils.Scope.scope
 import hkmc2.document.Document.{braced, bracedbk}
@@ -17,7 +17,7 @@ import hkmc2.document.Document.{braced, bracedbk}
 
 /** `SymbolPrinter` is used for printing symbols that are not locally bound, so that they are consistent
   * with the debug-printed names shown in other parts of the compiler, such as showAsTreee. */
-class Printer(using Raise, ShowCfg, State, SymbolPrinter, Config):
+class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
   
   val showPurity =
     false
@@ -29,6 +29,45 @@ class Printer(using Raise, ShowCfg, State, SymbolPrinter, Config):
     scope.lookup(l) match
       case S(str) => str
       case N => summon[SymbolPrinter].printSymbol(l)
+  
+  /** A module may share its name with a class or type alias (`asTpe` resolves it last), so qualify it. */
+  def printTpe(tpeSym: TypeSymbol)(using Scope): Document =
+    if tpeSym is summon[Ctx].builtins.Unit then doc"()"
+    else if tpeSym.asMod.isDefined then doc"module ${print(tpeSym)}" else print(tpeSym)
+
+  def print(cet: CanonicalErasedValueType)(using Scope): Document = cet match
+    case ErasedType.Unknown => doc"Unknown"
+    case ErasedType.Nothing => doc"Nothing"
+    case ErasedType.Incompatible(lhs, rhs) => doc"‹incompatible(${print(lhs)}, ${print(rhs)})›"
+    case ErasedType.AnyRef(rsc, tpeSym: TypeSymbol) => doc"${rsc.fold("rsc? ")(if _ then "rsc " else "")}${printTpe(tpeSym)}"
+    case ErasedType.Primitive(prim) => doc"${prim.toString}"
+
+  def print(et: ErasedValueType)(using Scope): Document = et match
+    case cet: CanonicalErasedValueType => print(cet)
+    case _ => print(et.canonicalize)
+
+  def print(result: ErasedResult[ErasedValueType])(using Scope): Document =
+    val payload = result.bodyType.fold(doc"?")(print)
+    result match
+      case ErasedResult.Direct(_) => payload
+      case ErasedResult.Async(_) => doc"async $payload"
+      case ErasedResult.Generator(_) => doc"generator $payload"
+
+  def print(sig: ErasedFuncSignature)(using Scope): Document =
+    val canon = sig.canonicalize
+    // * Curried functions are rendered as `(A) => (B) => R`, one arrow per parameter list.
+    canon.paramLists.foldRight(print(canon.result)): (ps, acc) =>
+      doc"(${ps.map(_.fold(doc"?")(print)).mkDocument(sep = doc", ")}) => $acc"
+
+  /** Renders the type annotation for a symbol of erased type `tpe`. */
+  def erasedTypeAnnot(tpe: Opt[ErasedValueType])(using Scope): Document =
+    if !summon[ShowCfg].showErasedTypes then doc""
+    else doc": ${tpe.fold(doc"?")(print)}"
+
+  /** Renders a function's return type, as declared by its definition symbol. */
+  def returnTypeAnnot(dSym: TermSymbol)(using Scope): Document =
+    if !summon[ShowCfg].showErasedTypes || !(dSym.k is syntax.Fun) then doc""
+    else doc": ${print(dSym.erasedResult)}"
   
   def print(blk: Block)(using Scope): Document = blk match
     case Match(scrut, arms, dflt, rest) =>
@@ -43,7 +82,7 @@ class Printer(using Raise, ShowCfg, State, SymbolPrinter, Config):
       val docDefault = dflt.fold(doc"")(e => doc" # else #{  # ${print(e)} #} ")
       doc"match ${print(scrut)} #{  # ${docCases}$docDefault #}  # ${print(rest)}"
     case Return(res) => doc"return ${print(res)}"
-    case Throw(exc) => doc"throw ${print(exc)}"
+    case Throw(exc, annotations) => doc"${printAnnotations(annotations, doc" ")}throw ${print(exc)}"
     case Label(label, loop, body, rest) =>
       val l2 = scope.allocateOrGetName(label)
       // * ^ if we print the same block with a top-level label more than once, using `scope.allocateName` will crash...
@@ -61,15 +100,17 @@ class Printer(using Raise, ShowCfg, State, SymbolPrinter, Config):
     case Assign(lhs: (LocalVarSymbol | TermSymbol), rhs, rest) =>
       doc"set ${print(lhs)} = ${print(rhs)}; # ${print(rest)}"
     case asf @ AssignField(lhs, nme, rhs, rest) =>
-      doc"set ${print(lhs)}.${showMemberSymbol(nme.name, asf.symbol)} = ${print(rhs)}; # ${print(rest)}"
-    case AssignDynField(lhs, fld, arrayIdx, rhs, rest) =>
-      doc"set ${print(lhs)}${if arrayIdx then "." else "!"}${print(fld)} = ${print(rhs)}; # ${print(rest)}"
+      doc"set ${print(lhs)}.${showRefSymbol(nme.name, asf.symbol)} = ${print(rhs)}; # ${print(rest)}"
+    case AssignDynField(lhs, fld, kind, rhs, rest) =>
+      doc"set ${printDynSelection(lhs, fld, kind)} = ${print(rhs)}; # ${print(rest)}"
     case Define(defn, rest) =>
-      doc"${printFlags(defn)}define ${print(defn.sym)} as ${print(defn)}; # ${print(rest)}"
+      doc"${printDefinition(defn)}; # ${print(rest)}"
     case Scoped(syms, body) =>
       scope.nest.givenIn:
         import hkmc2.given_Ordering_Uid // Not sure why needed...
-        val names = syms.toList.sortBy(_.uid).map(s => scope.allocateName(s))
+        val names = syms.toList.sortBy(_.uid).map:
+          case sym: LocalVarSymbol => doc"${scope.allocateName(sym)}${erasedTypeAnnot(sym.erasedType)}"
+          case bms: BlockMemberSymbol => doc"${scope.allocateName(bms)}"
         doc"let ${names.mkDocument(", ")}; # ${print(body)}"
     case End(msg) if msg.nonEmpty && config.commentGeneratedCode => doc"end /* ${msg} */"
     case End(_) => doc"end"
@@ -86,6 +127,9 @@ class Printer(using Raise, ShowCfg, State, SymbolPrinter, Config):
     //   if cfg.staged then doc"staged " else doc""
     printAnnotations(defn.annotations, doc" # ")
 
+  def printDefinition(defn: Defn)(using Scope): Document =
+    doc"${printFlags(defn)}define ${print(defn.sym)} as ${print(defn)}"
+
   def printAnnotations(annotations: Ls[Annot], trailing: Document)(using Scope): Document =
     if annotations.isEmpty then doc""
     else annotations.map(_.show).mkDocument(doc" ") :: trailing
@@ -94,26 +138,29 @@ class Printer(using Raise, ShowCfg, State, SymbolPrinter, Config):
       privateFields: Ls[TermSymbol],
       publicFields: Ls[(BlockMemberSymbol, TermSymbol)],
       methods: Ls[FunDefn],
-      auxParams: Ls[ParamList],
+      auxParams: Ls[LoweredParamList],
       preCtor: Opt[Block],
       ctor: Block,
       ctorSym: Opt[TermSymbol],
   )(using Scope): Document =
-    val privFields = privateFields.map(x => doc"private val ${print(x)};").mkDocument(sep = doc" # ")
-    val pubFields = publicFields.map(x => doc"val ${print(x._1)};").mkDocument(sep = doc" # ")
+    val privFields = privateFields.map(x => doc"private val ${print(x)}${erasedTypeAnnot(x.erasedType)};").mkDocument(sep = doc" # ")
+    val pubFields = publicFields.map(x => doc"val ${print(x._1)}${erasedTypeAnnot(x._2.erasedType)};").mkDocument(sep = doc" # ")
     val docPrivFlds = if privateFields.isEmpty then doc"" else doc" # ${privFields}"
     val docPubFlds = if publicFields.isEmpty then doc"" else doc" # ${pubFields}"
-    val docPreCtor = preCtor match
-      case Some(End(_)) => doc""
-      case Some(value) => print(value) :: doc"; # "
-      case None => doc""
     val docCtor = ctor match
       case End(_) =>
         ctorSym match
         case S(ctorSym) => doc" # constructor ${print(ctorSym)}"
         case N => doc""
-      case _ => doc" # constructor${ctorSym.fold(doc"")(doc" " :: print(_))}${printParamLists(auxParams)} ${
-        bracedbk(docPreCtor :: print(ctor))}"
+      case _ =>
+        // the preCtor's call to `super` refers to the ctor params, so print params first to put them in the local scope
+        val docParams = printParamLists(auxParams)
+        val docPreCtor = preCtor match
+          case Some(End(_)) => doc""
+          case Some(value) => print(value) :: doc"; # "
+          case None => doc""
+        doc" # constructor${ctorSym.fold(doc"")(doc" " :: print(_))}${docParams} ${
+          bracedbk(docPreCtor :: print(ctor))}"
     val mtds = methods.map(m => doc"method ${print(m.sym)} = " :: print(m)).mkDocument(sep = doc" # ")
     val docMethods = if methods.isEmpty then doc"" else doc" # ${mtds}"
     if publicFields.isEmpty
@@ -125,12 +172,12 @@ class Printer(using Raise, ShowCfg, State, SymbolPrinter, Config):
     then doc""
     else doc" " :: braced(doc"${docPrivFlds}${docPubFlds}${docCtor}${docMethods}")
   
-  def printParamLists(paramss: Ls[ParamList])(using Scope): Document =
+  def printParamLists(paramss: Ls[LoweredParamList])(using Scope): Document =
     paramss
       .map: pl =>
         val allParams =
-          pl.params.map(x => scope.allocateName(x.sym)) ++
-          pl.restParam.map(x => "..." + scope.allocateName(x.sym))
+          pl.params.map(x => doc"${scope.allocateName(x.sym)}${if x.flags.opt then "?" else ""}${erasedTypeAnnot(x.sym.erasedType)}") ++
+          pl.restParam.map(x => doc"...${scope.allocateName(x.sym)}${erasedTypeAnnot(x.sym.erasedType)}")
         allParams.mkDocument("(", ", ", ")")
       .mkDocument("")
   
@@ -140,11 +187,11 @@ class Printer(using Raise, ShowCfg, State, SymbolPrinter, Config):
         val docParams = printParamLists(paramss)
         val docBody = print(body)
         val docStaged = if fun.isStaged then doc"staged " else doc""
-        doc"${docStaged}fun ${print(dSym)}${docParams} ${bracedbk(docBody)}"
+        doc"${docStaged}fun ${print(dSym)}${docParams}${returnTypeAnnot(dSym)} ${bracedbk(docBody)}"
     case ValDefn(tsym, sym, rhs) =>
-      doc"val ${print(tsym)} = ${print(rhs)}"
+      doc"val ${print(tsym)}${erasedTypeAnnot(tsym.erasedType)} = ${print(rhs)}"
     case cls @ ClsLikeDefn(own, isym, sym, ctorSym, k, paramsOpt, auxParams, parentSym, methods,
-        privateFields, publicFields, preCtor, ctor, mod, bufferable)
+        privateFields, publicFields, preCtor, ctor, mod, bufferable, termCompanion, _)
     => scope.nest.givenIn:
       val ctorParams = printParamLists(paramsOpt.toList)
       val docStaged = if cls.isStaged then doc"staged " else doc""
@@ -159,7 +206,7 @@ class Printer(using Raise, ShowCfg, State, SymbolPrinter, Config):
         case None => doc""
       doc"${docCls}${docModule}"
   
-  private def showMemberSymbol(name: Str, sym: Opt[MemberSymbol]): Document =
+  private def showRefSymbol(name: Str, sym: Opt[Symbol]): Document =
     sym.fold(doc"${name}﹖")(sym =>
       if summon[ShowCfg].debug then doc"‹${sym.toString}›" else summon[SymbolPrinter].printSymbol(sym))
   
@@ -171,19 +218,32 @@ class Printer(using Raise, ShowCfg, State, SymbolPrinter, Config):
   
   def print(value: Value)(using Scope): Document = value match
     case Value.SimpleRef(l) => print(l)
-    case Value.MemberRef(bms, disamb) => showMemberSymbol(bms.nme, S(disamb))
-    case Value.This(sym) if sym === State.globalThisSymbol => showMemberSymbol(sym.nme, S(sym.asDefnSym))
+    case Value.MemberRef(_, Elaborator.ctx.builtins.Unit) => doc"()"
+    case Value.MemberRef(bms, disamb) => showRefSymbol(bms.nme, S(disamb))
+    case Value.This(sym: TopLevelSymbol) => showRefSymbol(sym.nme, S(sym))
     case Value.This(sym) => doc"${print(sym)}.this"
     case Value.Lit(lit) => doc"${lit.idStr}"
   
+  /** Prints `q.i` for an array index, `q.[k]` for a key resolved to a member, and `q!k` otherwise. */
+  private def printDynSelection(qual: Path, fld: Path, kind: DynSelectKind)(using Scope): Document = kind match
+    case DynSelectKind.ArrayIdx => doc"${print(qual)}.${print(fld)}"
+    case DynSelectKind.Member(_) => doc"${print(qual)}.[${print(fld)}]"
+    case DynSelectKind.Unknown => doc"${print(qual)}!${print(fld)}"
+  
   def print(path: Path)(using Scope): Document = path match
+    case sel @ SuperSelect(qual, base, key) =>
+      doc"super[${print(base)}](${print(qual)}).[${print(key)}]"
     case sel @ Select(qual, name) =>
       val docQual = print(qual)
-      doc"${docQual}.${showMemberSymbol(name.name, sel.symbol)}"
-    case DynSelect(qual, fld, arrayIdx) =>
-      doc"${print(qual)}${if arrayIdx then "." else "!"}${print(fld)}"
+      doc"${docQual}.${showRefSymbol(name.name, sel.symbol)}"
+    case DynSelect(qual, fld, kind) => printDynSelection(qual, fld, kind)
     case x: Value => print(x)
+    case cast: CastPath => printCast(cast)
     // case _ => TODO(path)
+  
+  // * `as!` and `as!!` mark a cast asserted with and without a runtime check respectively.
+  private def printCast(cast: Cast)(using Scope): Document =
+    doc"(${print(cast.value)} as${if cast.check then "!" else "!!"} ${print(cast.target)})"
   
   def print(result: Result)(using Scope): Document =
     (if !showPurity || result.isPure then "" else "!") ::
@@ -196,14 +256,12 @@ class Printer(using Raise, ShowCfg, State, SymbolPrinter, Config):
       doc"${printAnnotations(inst.metadata.annotations, doc" ")}new ${if mut then "mut " else ""}${print(cls)}${chainedArgs}"
     case Lambda(params, body) =>
       scope.nest.givenIn:
-        val allParams =
-          params.params.map(x => scope.allocateName(x.sym)) ++
-          params.restParam.map(x => "..." + scope.allocateName(x.sym))
-        val docParams = allParams.mkDocument("(", ", ", ")")
+        val docParams = printParamLists(params :: Nil)
         doc"$docParams => ${bracedbk(print(body))}"
     case Tuple(mut, elems) =>
       val docElems = elems.map(x => print(x)).mkDocument(", ")
       doc"${if mut then "mut " else ""}[${docElems}]"
+    case cast: CastResult => printCast(cast)
     case Record(mut, args) =>
       doc"${if mut then "mut " else ""}{ ${
         args.map(x => x.idx.fold(doc"...")(p => print(p) :: ": ") :: print(x.value)).mkDocument(", ")
@@ -211,10 +269,12 @@ class Printer(using Raise, ShowCfg, State, SymbolPrinter, Config):
     case x: Path => print(x)
   
   def print(imports: Ls[ImportSpec])(using Scope): Document =
-    imports.map: importSpec =>
-      val docLocal = scope.allocateName(importSpec.local)
-      doc"""import "..." as ${docLocal}; # """
-    .mkDocument()
+    imports.map: imp =>
+        // Source imports retain their definition's identity, including aliases and repeated worksheet imports,
+        // so `scope.allocateName` could crash, here.
+        val docLocal = scope.allocateOrGetName(imp.local)
+        doc"""import "..." as ${docLocal}; # """
+      .mkDocument()
   
   def print(prog: Program)(using Scope): Document =
     doc"${print(prog.imports)}${print(prog.main)}"

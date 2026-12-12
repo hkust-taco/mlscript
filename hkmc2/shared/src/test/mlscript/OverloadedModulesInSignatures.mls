@@ -10,21 +10,27 @@ type TypMod = Int
 module TypMod with
   val whoami = "module"
 
-:fixme
+:e
 fun TrmMod = 42
 module TrmMod with
   val whoami = "module"
-//│ ╔══[COMPILATION ERROR] Not yet supported: overloading of function 'TrmMod'
-//│ ║  l.14: 	fun TrmMod = 42
+//│ ╔══[COMPILATION ERROR] A module companion must be a function with a parameter list
+//│ ║  l.+1: 	fun TrmMod = 42
 //│ ║        	^^^^^^^^^^^^^^^
-//│ ╟── with module of the same name
-//│ ║  l.15: 	module TrmMod with
+//│ ╟── Arbitrary values cannot be overloaded with module 'TrmMod'
+//│ ║  l.+2: 	module TrmMod with
 //│ ║        	^^^^^^^^^^^^^^^^^^
-//│ ║  l.16: 	  val whoami = "module"
+//│ ║  l.+3: 	  val whoami = "module"
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^
 
+:e
 fun f: ClsMod = 42
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'ClsMod'
+//│ ║  l.+1: 	fun f: ClsMod = 42
+//│ ╙──      	                ^^
 
+// The rejected definition remains available for resolution diagnostics.
+:!js
 :rt
 f
 //│ ——————————————| Resolved tree |—————————————————————————————————————————————————————————————————————
@@ -32,9 +38,8 @@ f
 //│   res = Resolved{sym=term:f⁰,typ=class:ClsMod⁰}:
 //│     t = Ref{sym=member:f¹} of member:f¹
 //│     sym = term:f⁰
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = 42
 
+:js
 fun f: module ClsMod = ClsMod
 
 :rt
@@ -74,9 +79,12 @@ f
 :e
 fun f: TrmMod = 42
 //│ ╔══[COMPILATION ERROR] Expected a non-module type; found reference of type TrmMod denoting module 'TrmMod'.
-//│ ║  l.75: 	fun f: TrmMod = 42
+//│ ║  l.+1: 	fun f: TrmMod = 42
 //│ ║        	       ^^^^^^
 //│ ╙── Function must be marked as returning a 'module' in order to have a module return type.
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'module TrmMod'
+//│ ║  l.+1: 	fun f: TrmMod = 42
+//│ ╙──      	                ^^
 
 :sjs
 fun f = TrmMod
@@ -99,13 +107,16 @@ fun assertModule(module m: ClsMod): module ClsMod = m
 assertModule(ClsMod).whoami
 //│ = "module"
 
-assertModule(TypMod).whoami
-//│ = "module"
-
+// FIXME: It should be a resolver error or so. 
+// Now the flow analyzer just treat this as an internal error.
+:breakme
 :fixme
+assertModule(TypMod).whoami
+//│ /!!!\ Uncaught error: java.lang.Exception: Internal Error: type aliases should not occur as runtime member references
+
 :noInline
 print(assertModule(TrmMod).whoami)
-//│ ═══[RUNTIME ERROR] TypeError: Class constructor TrmMod cannot be invoked without 'new'
+//│ > undefined
 
 // TODO: handle
 print(assertModule(TrmMod).whoami)
@@ -120,9 +131,12 @@ assertNonModule(ClsMod).whoami
 //│ = "module"
 
 // FIXME: should not resolve to module's `.whoami`, hence should be an error
+// FIXME: It should be a resolver error or so. 
+// Now the flow analyzer just treat this as an internal error.
 :breakme
+:fixme
 assertNonModule(TypMod).whoami
-//│ = "module"
+//│ /!!!\ Uncaught error: java.lang.Exception: Internal Error: type aliases should not occur as runtime member references
 
 // FIXME: should not resolve to module's `.whoami`, hence should be an error
 // FIXME: Should module-check as the term module (or probably we will remove module-checks before that)
@@ -138,11 +152,11 @@ module Foo
 :e
 fun f(x: Foo): Foo = x
 //│ ╔══[COMPILATION ERROR] Expected 1 type arguments, got none
-//│ ║  l.139: 	fun f(x: Foo): Foo = x
-//│ ╙──       	         ^^^
+//│ ║  l.+1: 	fun f(x: Foo): Foo = x
+//│ ╙──      	         ^^^
 //│ ╔══[COMPILATION ERROR] Expected 1 type arguments, got none
-//│ ║  l.139: 	fun f(x: Foo): Foo = x
-//│ ╙──       	               ^^^
+//│ ║  l.+1: 	fun f(x: Foo): Foo = x
+//│ ╙──      	               ^^^
 
 fun f(x: Foo[Int]): Foo[Int] = x
 
@@ -151,10 +165,10 @@ fun f(module x: Foo): module Foo = x
 :e
 fun f(module x: Foo[Int]): module Foo[Int] = x
 //│ ╔══[COMPILATION ERROR] Expected no type arguments, got 1
-//│ ║  l.152: 	fun f(module x: Foo[Int]): module Foo[Int] = x
-//│ ╙──       	                ^^^^^^^^
+//│ ║  l.+1: 	fun f(module x: Foo[Int]): module Foo[Int] = x
+//│ ╙──      	                ^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Expected no type arguments, got 1
-//│ ║  l.152: 	fun f(module x: Foo[Int]): module Foo[Int] = x
-//│ ╙──       	                                  ^^^^^^^^
+//│ ║  l.+1: 	fun f(module x: Foo[Int]): module Foo[Int] = x
+//│ ╙──      	                                  ^^^^^^^^
 
 

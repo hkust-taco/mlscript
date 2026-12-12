@@ -21,6 +21,13 @@ The latter is in active development, on the `hkmc2` branch.
 The continuous integration (CI) has been set up to only test this version of the compiler.
 The `mlscript` branch contains the last commit where the CI was set up to test the old version-1 compiler.
 
+Most notably, **`hkmc2` does not yet reimplement type checking**
+(outside of the experimental InvalML mini-type checker,
+which constitutes the artifact of our [OOPSLA '25 paper](https://cse.hkust.edu.hk/~parreaux/publication/oopsla25/)).
+We are working on a new type checker that will be more expressive and more efficient than the old one,
+but still need to finish other tasks before it can be integrated.
+
+
 The webpage at https://hkust-taco.github.io/mlscript/ still demonstrates the old version-1 compiler.
 An online demo of hkmc2 (already somewhat outdated) can be found at https://mlscript.fun/.
 
@@ -179,6 +186,7 @@ and then use one of the following commands.
   Each folder represents a package, which can be imported directly using its name.
 - `hkmc2NofibTests/test` for running the nofib compile and diff tests.
 - `hkmc2WasmTests/test` for running the wasm compile and diff tests.
+- `hkmc2SlopTests/test` for running the AI-authored regression diff-tests in `hkmc2/shared/src/test/mlscript/slop`, which are excluded from the main diff-tests.
 - `hkmc2MostTests/test` for running all of the above.
 - `hkmc2AllTests/test` for running all default hkmc2 tests, including ScalaJS-compiled tests.
 - `~hkmc2DiffTests/Test/run` for running the test watcher,
@@ -188,6 +196,11 @@ and then use one of the following commands.
 
 Individual tests can be run with `-z`.
 For example, `~mlscriptJVM/testOnly mlscript.DiffTests -- -z parser` will watch for file changes and continuously run all parser tests (those that have "parser" in their name).
+
+Run `ctest` before running individual diff-tests, including `sdtest`,
+so the generated JavaScript dependencies are available.
+Also run `cwtest` before individual Wasm diff-tests, including those under `slop/wasm`.
+`hkmc2WasmTests/test` and `hkmc2SlopTests/test` run the main and Wasm compilation prerequisites automatically.
 
 #### Useful SBT commands aliases (use these for more pleasant development)
 
@@ -202,6 +215,7 @@ or specify a string to filter the tests to run.
 
 - `ctest` aka "main compilation tests" for running specific tests in `hkmc2/shared/src/test/mlscript-compile`
 - `dtest` aka "main diff-tests" for running only the main diff-tests in `hkmc2/shared/src/test/mlscript`
+- `sdtest` for running only the diff-tests in `hkmc2/shared/src/test/mlscript/slop`
 - You can find other similar command aliases in `build.sbt`.
 
 The command aliases below are shorthand for running aggregated tests; they take no arguments.
@@ -247,6 +261,7 @@ Links to the individual paper artifact repositories are provided at the correspo
   used v1 with the current Scala-like syntax.
 * [**OOPSLA '25**] [A Lightweight Type-and-Effect System for Invalidation Safety](https://cse.hkust.edu.hk/~parreaux/publication/oopsla25/)
   used hkmc2.
+
 
 
 

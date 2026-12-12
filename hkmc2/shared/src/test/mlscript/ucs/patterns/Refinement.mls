@@ -1,18 +1,16 @@
+:.
 :ignore
 :ucs normalized
 
 import "../../../mlscript-compile/Option.mls"
 
-open Option
+open Option.{ * }
 
 // OK
 x => if x is
   refined(None) then x
 //│ ╔══[COMPILATION ERROR] Name not found: refined
-//│ ║  l.10: 	  refined(None) then x
-//│ ╙──      	  ^^^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot use this ‹error› as a pattern.
-//│ ║  l.10: 	  refined(None) then x
+//│ ║  l.+2: 	  refined(None) then x
 //│ ╙──      	  ^^^^^^^
 //│ Normalized:
 //│ >  ‹if|while›
@@ -21,10 +19,7 @@ x => if x is
 x => if x is
   refined(Some) then x
 //│ ╔══[COMPILATION ERROR] Name not found: refined
-//│ ║  l.22: 	  refined(Some) then x
-//│ ╙──      	  ^^^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot use this ‹error› as a pattern.
-//│ ║  l.22: 	  refined(Some) then x
+//│ ║  l.+2: 	  refined(Some) then x
 //│ ╙──      	  ^^^^^^^
 //│ Normalized:
 //│ >  ‹if|while›
@@ -34,28 +29,19 @@ x => if x is
   refined(None) then x
   Some then x
 //│ ╔══[COMPILATION ERROR] Name not found: refined
-//│ ║  l.34: 	  refined(None) then x
-//│ ╙──      	  ^^^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot use this ‹error› as a pattern.
-//│ ║  l.34: 	  refined(None) then x
+//│ ║  l.+2: 	  refined(None) then x
 //│ ╙──      	  ^^^^^^^
 //│ Normalized:
-//│ >  ‹if|while› x is Option.Some then x⁰
+//│ >  ‹if|while› x is Some‹open› then x⁰
 
 x => if x is
   refined(None) then x
   refined(Some) then x
 //│ ╔══[COMPILATION ERROR] Name not found: refined
-//│ ║  l.46: 	  refined(None) then x
+//│ ║  l.+2: 	  refined(None) then x
 //│ ╙──      	  ^^^^^^^
 //│ ╔══[COMPILATION ERROR] Name not found: refined
-//│ ║  l.47: 	  refined(Some) then x
-//│ ╙──      	  ^^^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot use this ‹error› as a pattern.
-//│ ║  l.46: 	  refined(None) then x
-//│ ╙──      	  ^^^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot use this ‹error› as a pattern.
-//│ ║  l.47: 	  refined(Some) then x
+//│ ║  l.+3: 	  refined(Some) then x
 //│ ╙──      	  ^^^^^^^
 //│ Normalized:
 //│ >  ‹if|while›

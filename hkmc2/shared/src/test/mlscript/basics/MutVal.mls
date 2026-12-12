@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -7,7 +8,7 @@ let cached = 1
 :sjs
 set cached = 2
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ cached = 2;
+//│ cached = 2; return runtime.Unit
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 cached
@@ -20,7 +21,7 @@ object O with
   fun gy = y
   fun sy = set y += 1
 
-set O.x = 2
+@unsafe set O.x = 2
 
 O.x
 //│ = 1
@@ -51,7 +52,8 @@ class Foo(x, val y, mut val z) with
 //│   val y²;
 //│   val z²;
 //│   constructor Foo⁴(x, y, z) {
-//│     set Foo⁵.this.x⁰ = x;
+//│     @private
+//│     define x¹ as val x⁰ = x;
 //│     define y² as val y³ = y;
 //│     define z² as val z³ = z;
 //│     do Predef⁰.print⁰(Foo⁵.this.x⁰);

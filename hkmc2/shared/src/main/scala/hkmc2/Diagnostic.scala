@@ -18,6 +18,18 @@ sealed abstract class Diagnostic
   val mkExtraInfo: () => Opt[Any]
   def srcLoc: Str = s"${srcName.value} (${srcFile.value}:${srcLine.value})"
 object Diagnostic:
+  /** Forwards diagnostics and records whether a compilation phase failed. Warnings do not
+    * prevent subsequent phases from running. Use one reporter per phase invocation so an
+    * earlier worksheet block's errors do not prevent later blocks from being checked.
+    */
+  final class Reporter(report: Raise) extends Raise:
+    private var failed = false
+    def hasErrors: Bool = failed
+    /** Records failure from an error diagnosed earlier, without reporting that error again. */
+    def markFailed(): Unit = failed = true
+    def apply(diagnostic: Diagnostic): Unit =
+      if !(diagnostic.kind is Kind.Warning) then markFailed()
+      report(diagnostic)
   
   enum Kind:
     case Error
@@ -93,6 +105,8 @@ object Loc:
     apply(xs.iterator)
   def apply(xs: IterableOnce[Located]): Opt[Loc] =
     xs.iterator.foldLeft(none[Loc])((acc, l) => acc.fold(l.toLoc)(_ ++ l.toLoc |> some))
+  def mk(xs: IterableOnce[Loc]): Opt[Loc] =
+    xs.iterator.reduceOption(_ ++ _)
 
 final case class Origin(fileName: io.Path, startLineNum: Int, fph: FastParseHelpers):
   override def toString = s"${fileName.last}:+$startLineNum"

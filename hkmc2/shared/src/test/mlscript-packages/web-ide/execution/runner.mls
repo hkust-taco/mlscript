@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "../filesystem/fs.mls"
 import "../common/JS.mls"
 import "../common/Logger.mls"
@@ -130,7 +132,7 @@ fun makeExecution(id) =
     startTime: null
 
 fun run(execution, id, mainPath) =
-  let files = fs.getAllFiles(undefined)
+  let files = fs.getAllFiles(unsafe.undefined)
   Logger.debug("Execution", "Files sent to worker", Object.keys(files))
   execution.worker.postMessage(runMessage(id, mainPath, files))
 

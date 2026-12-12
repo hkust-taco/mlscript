@@ -12,6 +12,13 @@ jobs:
       - uses: actions/checkout@v3
         with:
           fetch-depth: 0
+      # Runner speed varies between runs, which shows up in test durations and time-outs.
+      # Record the hardware so slow runners can be identified.
+      - name: Show runner hardware
+        run: |
+          echo "nproc: $(nproc)"
+          lscpu
+          free -h
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@main
       - uses: rrbutani/use-nix-shell-action@v1

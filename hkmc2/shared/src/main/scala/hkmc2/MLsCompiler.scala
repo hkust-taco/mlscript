@@ -1,36 +1,39 @@
 package hkmc2
 
-import scala.collection.mutable
-
 import hkmc2.utils.*, shorthands.*
 import hkmc2.io
 import utils.*
 
 import hkmc2.semantics.*
-import hkmc2.syntax.Keyword.`override`
-import semantics.Elaborator.{Ctx, State}
-import hkmc2.io.Path
 
 
-class ParserSetup(file: io.Path, dbgParsing: Bool)(using state: Elaborator.State, raise: Raise, cctx: CompilerCtx):
+class ParserSetup(file: io.Path, outputHandler: DebugOutputHandler)
+    (using Elaborator.State, Raise, CompilerCtx, Config, DebugPrinter):
   
-  val block = cctx.fs.read(file)
+  val block = CompilerCtx.get.fs.read(file)
   val fph = new FastParseHelpers(block)
   val origin = Origin(file, 0, fph)
   
-  val lexer = new syntax.Lexer(origin, dbg = dbgParsing)
+  val lexer = new syntax.Lexer(origin, dbg = false)
   val tokens = lexer.bracketedTokens
   
-  // if showParse.isSet || dbgParsing.isSet then
-  //   output(syntax.Lexer.printTokens(tokens))
-  
   val rules = syntax.ParseRules()
-  val parser = new syntax.Parser(origin, tokens, rules, raise, dbg = dbgParsing):
-    def doPrintDbg(msg: => Str): Unit =
-      // if dbg then output(msg)
-      if dbg then println(msg)
+  val parser = new syntax.Parser(origin, tokens, rules, raise, dbg = false):
+    // * Tracing is not supported for compiled files,
+    // * as debug flags to enable traces are only available after parsing.
+    def doPrintDbg(msg: => Str): Unit = ()
   
   val result = parser.parseAll(parser.block(allowNewlines = true))
+  val effectiveConfig = Config.elaborationConfig(result, file.up)
+  
+  if effectiveConfig.debug.showParsedTree
+  then
+    outputHandler.emit(
+      effectiveConfig.debug.out,
+      s"Parsed tree\n${result.map(_.showAsTree).mkString("\n")}",
+    )
+  else DebugOutputHandler.showParsedDefinitions(result, effectiveConfig, file.up): (tree, out) =>
+    outputHandler.emit(out, s"Parsed tree\n${tree.showAsTree}")
   
   val resultBlk = new syntax.Tree.Block(result)
 
@@ -41,111 +44,70 @@ object MLsCompiler:
     def runtimeFile: io.Path
     def runtimeSourceFile: io.Path
     def termFile: io.Path
+    def moduleResolver(using io.FileSystem): ModuleResolver
 
 /**
-  * The compiler that compiles MLscript code into JavaScript modules.
+  * Compiles an MLscript source module using its configured JavaScript or WASM target.
   *
-  * @param paths required paths needed by the compiler
   * @param mkRaise generates a separate `Raise` function for each file.
-  * @param config the compiler's configuration object
-  * @param fs the file system interface
   */
 class MLsCompiler
-    (paths: MLsCompiler.Paths, mkRaise: io.Path => Raise)
-    (using cctx: CompilerCtx, config: Config):
-  import paths.*
+    (mkRaise: io.Path => Raise)
+    (using cctx: CompilerCtx):
+  
+  // * The paths and the configuration are properties of the compilation session,
+  // * carried by the context so that nothing can disagree with what is cached in it.
+  private given Config = cctx.rootConfig
+  import cctx.paths.*
   
   
-  
-  var dbgParsing = false
-  var dbgElab = false
-  
-  
-  def compileModule(file: io.Path): Unit =
-    compileModule(file, N)
-  
-  /** Compile a MLscript module into JavaScript with the given output path. */
-  def compileModule(file: io.Path, outputFile: Opt[io.Path]): Unit =
-    
-    val wd = file.up
-    val out = outputFile.getOrElse(file.up / io.RelPath(file.baseName + ".mjs"))
-    val outputWd = out.up
+  /** Compiles `file` with its configured target, returning whether it emitted the requested module's code.
+    * A JavaScript module is written even if its source has errors. WASM code is not emitted if its source has errors or if compiling
+    * it, its runtime, or one of its imports fails. A failed WASM compilation replaces the failed module's `.mjs`
+    * with a diagnostic loader that throws on import, retaining existing WAT; the result remains `false`.
+    * Dependencies compiled successfully during the request may already have been written.
+    * The reserved `RuntimeWasm.mjs` host library is never replaced by a diagnostic loader.
+    * Callers must check the result before automatically loading output, since existing files may be stale.
+    *
+    * The request reports the diagnostics of the artifacts that it builds, but not those of the artifacts that it
+    * reuses from the cache (see `CompilerCtx.getElaboratedBlock`). So a request for an unchanged WASM source with
+    * errors reports nothing and returns `false`.
+    */
+  def compileModule(file: io.Path): Bool =
     
     given Raise = mkRaise(file)
+    given DebugPrinter = new DebugPrinter(N)
     
-    given Elaborator.State = new Elaborator.State:
-      override def dbg: Bool = dbgElab
+    val compilerTL = TraceLogger.silent
     
-    // TODO adapt logic
-    given SymbolPrinter = new SymbolPrinter(
-      Scope.empty(Scope.Cfg.default.copy(
-        escapeChars = false,
-        useSuperscripts = true,
-        includeZero = true,
-      ))
-    )
-    val etl = new TraceLogger{override def doTrace: Bool = false}
-    val ltl = new TraceLogger{override def doTrace: Bool = false}
-    val dtl = new TraceLogger{override def doTrace: Bool = false}
-    // val ltl = new TraceLogger{override def doTrace: Bool = true}
-    val rtl = new TraceLogger{override def doTrace: Bool = false}
+    val preludeCtx = cctx.getPrelude(preludeFile)(using compilerTL, summon[Raise]).ctx
+    val artifact = cctx.getElaboratedBlock(file, preludeCtx)(using compilerTL)
+    val exportedSymbol = artifact.compilationUnit.defaultExport
     
-    val preludeArtifact = cctx.getPrelude(preludeFile, dbgParsing)(using etl, summon[Raise], config)
-    val preludeCtx = preludeArtifact.ctx
-    val mainParse = ParserSetup(file, dbgParsing)
-    
-    preludeCtx.nestLocal("file:"+file.baseName).givenIn:
-      given CompilerCtx = cctx.derive(file)
-      val elab = Elaborator(etl, wd, preludeCtx)
-      val parsed = mainParse.resultBlk
-      val (blk0, _) = elab.importFrom(parsed)
-      if file.toString === runtimeSourceFile.toString then
-        State.initRuntimeSymbolsFromBlock(blk0)
-      else
-        State.initRuntimeSymbolsFromFile(runtimeSourceFile, preludeCtx)(using etl, summon[Raise], config, summon[CompilerCtx])
-      Config.extractConfigFromStats(blk0).givenIn {
-      val resolver = Resolver(rtl)
-      resolver.traverseBlock(blk0)(using Resolver.ICtx.empty)
-      def findQuote(t: semantics.Statement): Bool = t match
-        case Term.Quoted(_) | Term.Unquoted(_) => true
-        case Term.Ref(sym) => sym === State.termSymbol
-        case _ => t.subTerms.exists(findQuote)
-      val hasQuote = findQuote(blk0)
-      val blk = new Term.Blk(
-        Import(State.runtimeSymbol, runtimeFile.toString, runtimeFile, ImportKind.Default) ::
-          // Only import `Term.mls` when necessary.
-          (if hasQuote then
-            Import(State.termSymbol, termFile.toString, termFile, ImportKind.Default) :: blk0.stats
-          else
-            blk0.stats),
-        blk0.res
-      )
-      val low = ltl.givenIn:
-        new codegen.Lowering()
-      val jsb = ltl.givenIn:
-        codegen.js.JSBuilder()
-      val lowered = low.program(blk, symbolsToPreserve = Set.empty)
-      var optimized = lowered
-      val nme = file.baseName
-      val exportedSymbol = parsed.definedSymbols.find(_._1 === nme).map(_._2)
-      optimized =
-        val printer = (p: codegen.Program) => p.showAsTree // TODO: proper printing like in diff-tests
-        optimized = codegen.WorkerWrapper(exportedSymbol.toSet, dtl, printer)(optimized)
-        codegen.BlockSimplifier(exportedSymbol.toSet, dtl, printer)(optimized)
-      ltl.givenIn:
-        optimized = codegen.DeadParamElim(optimized)
-      val baseScp: utils.Scope =
-        utils.Scope.empty(utils.Scope.Cfg.default)
-      // * This line serves for `import.meta.url`, which retrieves directory and file names of mjs files.
-      // * Having `module id"import" with ...` in `prelude.mls` will generate `globalThis.import` that is undefined.
-      baseScp.addToBindings(Elaborator.State.importSymbol, "import", shadow = false)
-      val nestedScp = baseScp.nest
-      val je = nestedScp.givenIn:
-        jsb.program(optimized, exportedSymbol, outputWd)
-      val jsStr = je.stripBreaks.mkString(100)
-      cctx.fs.write(out, jsStr)
-      }
+    given Elaborator.State = artifact.state
+    given Config = artifact.config
+    if config.language.version.isEmpty then
+      raise:
+        import hkmc2.Message.MessageContext
+        WarningReport(msg"Missing language version specification for file `${file.relativeToOrSame(config.baseDir).toString}`" -> artifact.tree.toLoc.map(_.left)
+          :: msg"Specify a version with #lang; the latest available is #lang(${Config.Language.latestVersion.name})" -> N :: Nil)
+    if artifact.config.target is CompilationTarget.Wasm then
+      return new codegen.wasm.WasmCompiler(using cctx, compilerTL).compile(file, artifact, mkRaise).isDefined
+    given Elaborator.Ctx = artifact.ctx
+    val jsb = compilerTL.givenIn:
+      codegen.js.JSBuilder(artifact.ir)
+    val baseScp: utils.Scope =
+      utils.Scope.empty(utils.Scope.Cfg.default)
+    // * This line serves for `import.meta.url`, which retrieves directory and file names of mjs files.
+    // * Having `module id"import" with ...` in `prelude.mls` will generate `globalThis.import` that is undefined.
+    baseScp.addToBindings(Elaborator.State.importSymbol, "import", shadow = false)
+    val nestedScp = baseScp.nest
+    val out = cctx.moduleResolver.jsTarget(file)
+    val je = nestedScp.givenIn:
+      jsb.program(exportedSymbol, out)
+    val jsStr = je.stripBreaks.mkString(100)
+    cctx.fs.write(out, jsStr)
+    true
   
   
 end MLsCompiler
-

@@ -1,7 +1,9 @@
+#lang(0.2.x)
+
 import "../filesystem/fs.mls"
 import "../filesystem/projects.mls"
 import "../editor/editor.mls"
-import "./FileTooltip.mls" as fileTooltipModule
+import "./FileTooltip.mls/*" as fileTooltipModule
 import "../common/SettingsStore.mls"
 import "../common/JS.mls"
 import "../common/Logger.mls"
@@ -27,7 +29,7 @@ class EditorPanel extends HTMLElement with
     this.setupEventListeners()
     this.setupTabBarScrolling()
     let panel = this
-    set this.unsubscribe = fs.subscribe(event => panel.handleFsEvent(event), undefined)
+    set this.unsubscribe = fs.subscribe(event => panel.handleFsEvent(event), unsafe.undefined)
 
   fun disconnectedCallback() =
     if this.unsubscribe is ~Absent as unsubscribe do

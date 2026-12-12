@@ -19,8 +19,8 @@ import scala.collection.mutable.Buffer
 
 object UsedVarAnalyzer:
   case class MutAccessInfo(
-    accessed: MutSet[ScopedOrInnerSymbol], 
-    mutated: MutSet[ScopedOrInnerSymbol], 
+    accessed: MutSet[LocalOrReceiverSymbol], 
+    mutated: MutSet[LocalVarSymbol], 
     refdDefns: MutSet[ScopedInfo]
   ):
     def toIMut = AccessInfo(accessed.toSet, mutated.toSet, refdDefns.toSet)
@@ -59,7 +59,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
         case Assign(lhs, rhs, rest) =>
           lhs match
           case NoSymbol => ()
-          case lhs: ScopedOrInnerSymbol =>
+          case lhs: LocalVarSymbol =>
             accessed.accessed.add(lhs)
             accessed.mutated.add(lhs)
           applyResult(rhs)
@@ -71,8 +71,13 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
           case v: ValDefn =>
             applyDefn(v)
             applySubBlock(d.rest)
-          case c @ ClsLikeDefn(k = syntax.Obj) =>
+          // The definition of an object or of a pattern creates its instance, which runs its constructor
+          // and whose methods any code can call afterwards: the block that contains the definition needs
+          // every variable that the instance uses. Other classes get this edge from the references that
+          // instantiate them.
+          case c: ClsLikeDefn if c.isSingleton =>
             accessed.refdDefns.add(c.isym)
+            applySubBlock(d.rest)
           case _ => applySubBlock(d.rest)
         
         case _ => super.applyBlock(b)
@@ -109,7 +114,8 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
                 case _ => ()
               case _ => super.applyPath(p)
         
-        case Value.RefLike(sym: ScopedOrInnerSymbol) =>
+        // Definition references were handled above; the top-level receiver never needs capturing.
+        case Value.RefLike(sym: LocalOrReceiverSymbol) =>
           accessed.accessed.add(sym)
         case _ => super.applyPath(p)
     accessed.toIMut
@@ -158,10 +164,10 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
   
   private def combineInfos(m1: Map[ScopedInfo, AccessInfo], m2: Map[ScopedInfo, AccessInfo]): Map[ScopedInfo, AccessInfo] =
     if m2.size < m1.size then combineInfos(m2, m1)
-    else m1.foldLeft(m2):
-      case (acc, info -> accesses) => m2.get(info) match
-        case Some(value) => acc + (info -> (accesses ++ value))
-        case None => acc + (info -> accesses)
+    else
+      m2 ++
+      m1.iterator.map: (k, v) =>
+        k -> m2.get(k).fold(v)(_ ++ v)
   
   // Find:
   // - Map 1:
@@ -196,30 +202,20 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
       val a @ AccessInfo(accessed, mutated, refdDefns) = shallowAccesses(obj.toInfo)
       obj.toInfo -> AccessInfo(
         accessed = accessed.intersect(allLocals),
-        mutated = mutated.intersect(allLocals),
+        mutated = mutated.filter(allLocals.contains),
         refdDefns = refdDefns.intersect(childInfo)
       )
     
     val accessInfoMap = accessInfo.toMap
-    val edges: Set[(ScopedInfo, ScopedInfo)] =
-      for
-        (src, AccessInfo(_, _, refd)) <- accessInfo
-        r <- refd
-        // remove self-edges: they do not affect this analysis
-        if src =/= r
-        // very important: we only care about edges that flow into the subtree rooted at `s`
-        if childInfo.contains(r) && r =/= s.obj.toInfo
-      yield src -> r
-    .toSet
-    
-    // (sccs, sccEdges) forms a directed acyclic graph (DAG)
-    val algorithms.SccsInfo(sccs, sccEdges, inDegs, outDegs) = algorithms.sccsWithInfo(edges, childInfo)
-
     val rootInfo = s.obj.toInfo
-    val (rootId, rootElems) = sccs.find:
-        case (id, elems) => elems.contains(rootInfo)
-      .get
-    if rootElems.size != 1 then lastWords("SCC containing root had a degree other than 1.")
+
+    // The out-edges of `src` inside the subtree rooted at `s`
+    def refdInSubtree(src: ScopedInfo): Iterator[ScopedInfo] =
+      accessInfoMap(src).refdDefns.iterator.filter: r =>
+        // remove self-edges: they do not affect this analysis
+        src =/= r &&
+        // very important: we only care about edges that flow into the subtree rooted at `s`
+        childInfo.contains(r) && r =/= rootInfo
     
     // With respect to the current scoped object `s`, we may "ignore" one of its children `c` if and only if
     // it is ignored (not lifted), and `s` is in the subtree rooted at the first lifted parent of `c`. We
@@ -228,44 +224,50 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
     def isIgnored(c: ScopedInfo) =
       s.inSubtree(scopeData.getNode(c).firstLiftedAncestor.toInfo)
 
-    // All objects in the same scc must have at least the same accesses as each other
-    def go(includeIgnored: Bool) =
-      val base = for (id, scc) <- sccs yield
+    // All objects in the same scc must have at least the same accesses as each other.
+    // An scc is handled only once every scc reachable from it has been handled, which is the
+    // same as materializing the scc dag graph first and then dp on it.
+    val withIgnored = MutMap.empty[ScopedInfo, AccessInfo]
+    val withoutIgnored = MutMap.empty[ScopedInfo, AccessInfo]
+    object sccTraversal extends SccAnalysis[ScopedInfo]:
+      protected def successors(n: ScopedInfo) = refdInSubtree(n)
+      protected def isHandled(n: ScopedInfo) = withIgnored.contains(n)
+      protected def handleScc(members: Ls[ScopedInfo], sccId: Int): Unit =
+        if members.contains(rootInfo) && members.size != 1 then
+          lastWords("SCC containing root had a degree other than 1.")
+        val united = members.foldLeft(AccessInfo.empty):
+          case (acc, sym) => acc ++ accessInfoMap(sym)
+        val succs = members.iterator.flatMap(refdInSubtree).toSet
+        def foldSuccs(dp: MutMap[ScopedInfo, AccessInfo], base: AccessInfo): AccessInfo =
+          succs.iterator.flatMap(dp.get).foldLeft(base):
+            case (acc, next) => acc ++ next
         // If all objects in this SCC are ignored, then we treat it as if it does not access anything,
         // unless we explicitly want to count ignored items (for the readers-mutators analysis)
-        if !includeIgnored && scc.forall(isIgnored) then id -> AccessInfo.empty
-        else id -> scc.foldLeft(AccessInfo.empty):
-          case (acc, sym) => acc ++ accessInfoMap(sym)
-      
-      // dp on DAG
-      val dp: MutMap[Int, AccessInfo] = MutMap.empty
-      def sccAccessInfo(scc: Int): AccessInfo = dp.get(scc) match
-        case Some(value) => value
-        case None =>
-          val ret = sccEdges(scc).foldLeft(base(scc)):
-            case (acc, nextScc) => acc ++ sccAccessInfo(nextScc)
-          dp.addOne(scc -> ret)
-          ret
-      
-      for
-        (id, scc) <- sccs
-        sym <- scc
-      yield
-        sym -> sccAccessInfo(id).withoutLocals(scopeData.getNode(sym).obj.definedLocals)
+        val ignoredDropped = foldSuccs(withoutIgnored,
+          if members.forall(isIgnored) then AccessInfo.empty else united)
+        val ignoredIncluded = foldSuccs(withIgnored, united)
+        members.foreach: sym =>
+          withIgnored(sym) = ignoredIncluded
+          withoutIgnored(sym) = ignoredDropped
+    end sccTraversal
     
+    sccTraversal.queryAll(childInfo)
+
     // Remove locals that are not yet defined
-    def removeUnused(m: Map[ScopedInfo, AccessInfo]) = m.map:
-      case k -> v =>
-        val node = scopeData.getNode(k)
-        k -> v.intersectLocals(node.existingVars)
-    
-    val (m1, m2) = (removeUnused(go(true)), removeUnused(go(false)))
+    def removeUnused(dp: collection.Map[ScopedInfo, AccessInfo]): Map[ScopedInfo, AccessInfo] =
+      dp.iterator.map: (info, accesses) =>
+        val node = scopeData.getNode(info)
+        info -> accesses.intersectLocals(node.existingVars)
+      .toMap
+
+    val m1 = removeUnused(withIgnored)
+    val m2 = removeUnused(withoutIgnored)
     
     val subCases = nexts.map(findAccesses)
     subCases.foldLeft((m1, m2)):
       case ((acc1, acc2), (new1, new2)) => (combineInfos(acc1, new1), combineInfos(acc2, new2))
 
-  private def reqdCaptureLocals(s: ScopeNode): Map[ScopedInfo, Set[ScopedOrInnerSymbol]] =
+  private def reqdCaptureLocals(s: ScopeNode): Map[ScopedInfo, Set[LocalVarSymbol]] =
     val (blk, parentCls) = s.obj match
       case ScopedObject.Top(b) => lastWords("reqdCaptureLocals called on top block")
       case ScopedObject.Class(cls, _) => (Begin(cls.preCtor, cls.ctor), getParentCls(cls))
@@ -283,8 +285,8 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
     
     val cap = reqdCaptureLocalsBlk(blk, parentCls, nexts.toList, s.obj.definedLocals, locals)
     
-    val cur: Map[ScopedInfo, Set[ScopedOrInnerSymbol]] = nodes.map: n =>
-        n.obj.toInfo -> cap.intersect(n.obj.definedLocals.map(s => s: ScopedOrInnerSymbol))
+    val cur: Map[ScopedInfo, Set[LocalVarSymbol]] = nodes.map: n =>
+        n.obj.toInfo -> cap.filter(n.obj.definedLocals.contains)
       .toMap
     
     nexts.foldLeft(cur):
@@ -295,24 +297,23 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
     b: Block,
     superClass: Opt[DefinitionSymbol[?]],
     nextNodes: List[ScopeNode],
-    startingVars: Set[ScopedOrInnerSymbol],
-    thisVars: Set[ScopedOrInnerSymbol]
-  ): Set[ScopedOrInnerSymbol] =
+    startingVars: Set[LocalOrReceiverSymbol],
+    thisVars: Set[LocalOrReceiverSymbol]
+  ): Set[LocalVarSymbol] =
     val scopeInfos: Map[ScopedInfo, ScopeNode] = nextNodes.map(node => node.obj.toInfo -> node).toMap
 
-    case class CaptureInfo(reqCapture: Set[ScopedOrInnerSymbol], hasReader: Set[ScopedOrInnerSymbol], hasMutator: Set[ScopedOrInnerSymbol], mutated: Set[ScopedOrInnerSymbol])
+    case class CaptureInfo(reqCapture: Set[LocalVarSymbol], hasReader: Set[LocalOrReceiverSymbol], hasMutator: Set[LocalVarSymbol], mutated: Set[LocalVarSymbol])
     
     // linearVars denotes the variables defined inside the scopes up to the nearest loop or the top level block.
     // If a loop modifies a non-linear variable and then one of its nested definitions accesses it, we must put put
     // that variable in a capture.
-    def go(b: Block, reqCapture_ : Set[ScopedOrInnerSymbol], hasReader_ : Set[ScopedOrInnerSymbol], hasMutator_ : Set[ScopedOrInnerSymbol], mutated_ : Set[ScopedOrInnerSymbol])(using linearVars: Set[ScopedOrInnerSymbol]): CaptureInfo =
+    def go(b: Block, reqCapture_ : Set[LocalVarSymbol], hasReader_ : Set[LocalOrReceiverSymbol], hasMutator_ : Set[LocalVarSymbol], mutated_ : Set[LocalVarSymbol])(using linearVars: Set[LocalOrReceiverSymbol]): CaptureInfo =
       var reqCapture = reqCapture_
       var hasReader = hasReader_
       var hasMutator = hasMutator_
       // note: the meaning of `mutated` is a bit strange: it basically means variables which are currently not linear that have been mutated
       // if a variable is in this set but is linear, then it's ignored
       var mutated = mutated_
-      def linearValueVars = linearVars.map(s => s: ValueSymbol)
 
       inline def merge(c: CaptureInfo) =
         reqCapture ++= c.reqCapture
@@ -320,7 +321,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
         hasMutator ++= c.hasMutator
         mutated ++= c.mutated
 
-      def rec(blk: Block)(using linearVars: Set[ScopedOrInnerSymbol]) =
+      def rec(blk: Block)(using linearVars: Set[LocalOrReceiverSymbol]) =
         go(blk, reqCapture, hasReader, hasMutator, mutated_)
       
       new BlockTraverserShallow:
@@ -328,7 +329,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
         override def applyBlock(b: Block): Unit = b match
           // Note that we traverse directly into scoped blocks without using handleCalledScope
           case s: Scoped =>
-            rec(s.body)(using linearVars = linearVars ++ s.syms) |> merge
+            rec(s.body)(using linearVars = linearVars ++ s.syms.collect { case l: LocalVarSymbol => l }) |> merge
           case l: Label if l.loop =>
             rec(l.body)(using linearVars = Set.empty) |> merge
             applySubBlock(l.rest)
@@ -336,11 +337,11 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
             applyResult(rhs)
             lhs match
             case NoSymbol => ()
-            case lhs: ScopedOrInnerSymbol =>
+            case lhs: LocalVarSymbol =>
               if hasReader.contains(lhs) || hasMutator.contains(lhs) then reqCapture += lhs
-              if !linearValueVars.contains(lhs) then mutated += lhs
+              if !linearVars.contains(lhs) then mutated += lhs
             applySubBlock(rest)
-          case Define(c @ ClsLikeDefn(k = syntax.Obj), rest) =>
+          case Define(c: ClsLikeDefn, rest) if c.isSingleton =>
             handleCalledScope(c.isym)
             applySubBlock(rest)
           case Define(v: ValDefn, rest) =>
@@ -379,7 +380,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
               case _ => ()
             
             val AccessInfo(accessed, muted, refd) = accessMapWithIgnored(called)
-            val muts = muted.intersect(thisVars)
+            val muts = muted.filter(thisVars.contains)
             val reads = accessed.intersect(thisVars) -- muts
             val refdExcl = refd.filter: sym =>
               scopeData.getNode(sym).obj match
@@ -391,16 +392,17 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
             // so the "one writer" rule applies.
             // However, if the control flow is not linear, we are forced to add all the mutated variables
             for l <- muts do
-              if hasReader.contains(l) || hasMutator.contains(l) || !linearValueVars.contains(l) then
+              if hasReader.contains(l) || hasMutator.contains(l) || !linearVars.contains(l) then
                 reqCapture += l
               hasReader += l
               hasMutator += l
               mutated += l
             for l <- reads do
-              if hasMutator.contains(l) then
-                reqCapture += l
-              if mutated.contains(l) && !linearValueVars.contains(l) then
-                reqCapture += l
+              l match
+                case l: LocalVarSymbol =>
+                  if hasMutator.contains(l) || (mutated.contains(l) && !linearVars.contains(l)) then
+                    reqCapture += l
+                case _: ClassLikeDefSymbol =>
               hasReader += l
             // if this defn calls another defn that creates a class or has a naked reference to a
             // function, we must capture the latter's mutated variables in a capture, as arbitrarily
@@ -422,17 +424,18 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
             if isModOrObj then () //super.applyPath(p)
             else
               val AccessInfo(accessed, muted, refd) = accessMapWithIgnored(s)
-              val muts = muted.intersect(thisVars)
+              val muts = muted.filter(thisVars.contains)
               val reads = accessed.intersect(thisVars) -- muts
               // this is a naked reference, we assume things it mutates always needs a capture
               for l <- muts do
                 reqCapture += l
                 hasMutator += l
               for l <- reads do
-                if hasMutator.contains(l) then
-                  reqCapture += l
-                if mutated.contains(l) && !linearValueVars.contains(l) then
-                  reqCapture += l
+                l match
+                  case l: LocalVarSymbol =>
+                    if hasMutator.contains(l) || (mutated.contains(l) && !linearVars.contains(l)) then
+                      reqCapture += l
+                  case _: ClassLikeDefSymbol =>
                 hasReader += l
               // if this defn calls another defn that creates a class or has a naked reference to a
               // function, we must capture the latter's mutated variables in a capture, as arbitrarily
@@ -470,8 +473,9 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
         
         override def applyPath(p: Path): Unit = p match
           case RefOfDefn(SDSym(d), _) => handleScopeRef(d)
-          case Value.RefLike(sym: ScopedOrInnerSymbol) =>
-            if hasMutator.contains(sym) then reqCapture += sym
+          case Value.RefLike(sym: LocalOrReceiverSymbol) => sym match
+            case l: LocalVarSymbol => if hasMutator.contains(l) then reqCapture += l
+            case _: ClassLikeDefSymbol =>
           case _ => super.applyPath(p)
         
         override def applyDefn(defn: Defn): Unit = defn match
@@ -483,33 +487,34 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
       CaptureInfo(reqCapture, hasReader, hasMutator, mutated)
     
     val reqCapture = go(b, Set.empty, Set.empty, Set.empty, Set.empty)(using linearVars = startingVars).reqCapture
-    reqCapture.intersect(thisVars)
+    reqCapture.filter(thisVars.contains)
   
   // entry point
   val shallowAccesses: Map[ScopedInfo, AccessInfo] =
     scopeData.scopeTree.root.allChildren.map(obj => obj.toInfo -> findAccessesShallow(obj)).toMap
   
-  // Optimization: Find all nodes which are accessed by their children
-  // See the comment for findAccesses
-  private val allEdges =
-    for 
-      (src, accesses) <- shallowAccesses
-      refd <- accesses.refdDefns
-      if src =/= refd
-    yield
-      (src, refd)
-  
-  private val accessedByChild = allEdges
-    .groupBy(_._2) // group by edge destination
-    .map:
-      case (_: Unit) -> _ => () -> false
-      case d -> edges =>
-        val par = scopeData.getNode(d).ancestor.get.obj.toInfo
-        d -> edges.exists:
-          case a -> b => a =/= par
-    .collect:
-      case d -> true => d
-    .toSet
+  private val accessedByChild: Set[DefinitionSymbol[? <: Definition] | LabelSymbol | ScopeUID | Unit] =
+    // Optimization: Find all nodes which are accessed by their children
+    // See the comment for findAccesses
+    val allEdges =
+      for 
+        (src, accesses) <- shallowAccesses.iterator
+        refd <- accesses.refdDefns
+        if src =/= refd
+      yield
+        (src, refd)
+    allEdges.toBuffer
+      .groupBy(_._2) // group by edge destination
+      .iterator
+      .map:
+        case (_: Unit) -> _ => () -> false
+        case d -> edges =>
+          val par = scopeData.getNode(d).ancestor.get.obj.toInfo
+          d -> edges.exists:
+            case a -> b => a =/= par
+      .collect:
+        case d -> true => d
+      .toSet
   
   // Searching from the root makes no sense. We instead start searching from each scope nested in the top-level
   private val (m1, m2) = scopeData.scopeTree.root.children.map(findAccesses).unzip
@@ -518,7 +523,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
   
   // We make these lazy, because not all users of UsedVarAnalyzer need this analysis. For now, only the lifter needs it.
   
-  lazy val reqdCaptures: Map[ScopedInfo, Set[ScopedOrInnerSymbol]] = scopeData.root.children.foldLeft(Map.empty):
+  lazy val reqdCaptures: Map[ScopedInfo, Set[LocalVarSymbol]] = scopeData.root.children.foldLeft(Map.empty):
     case (acc, node) => acc ++ reqdCaptureLocals(node)
   
   // For local inside a capture, finds the node to which this local belongs.

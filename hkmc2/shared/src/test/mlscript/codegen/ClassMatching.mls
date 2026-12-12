@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -9,11 +10,13 @@ object None
 :sjs
 if Some(0) is Some(x) then x
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let scrut;
+//│ let scrut, arg$Some$0$;
 //│ scrut = Some1(0);
-//│ if (scrut instanceof Some1.class) {} else {
-//│   throw globalThis.Object.freeze(new globalThis.Error("match error"))
+//│ if (scrut instanceof Some1.class) {
+//│   arg$Some$0$ = scrut.value;
+//│   return arg$Some$0$ /* as! Int */
 //│ }
+//│ throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 0
 
@@ -25,9 +28,12 @@ let s = Some(0)
 if s is
   Some(x) then x
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ if (s instanceof Some1.class) {} else {
-//│   throw globalThis.Object.freeze(new globalThis.Error("match error"))
+//│ let arg$Some$0$1;
+//│ if (s instanceof Some1.class) {
+//│   arg$Some$0$1 = s.value;
+//│   return arg$Some$0$1 /* as! Int */
 //│ }
+//│ throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 0
 
@@ -93,6 +99,7 @@ x => if x is Some(x) then x
 //│   }
 //│   throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ });
+//│ return lambda
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -120,7 +127,7 @@ M.d
 
 fun f(x) = if x is M.D then 1 else 0
 
-M.D.class
+M.D!class
 //│ = class D
 
 M is M.D
@@ -151,10 +158,10 @@ fun f(x) = if x is
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let f4;
 //│ f4 = function f(x2) {
-//│   let scrut1, arg$Some$0$1;
+//│   let scrut1, arg$Some$0$4;
 //│   if (x2 instanceof Some1.class) {
-//│     arg$Some$0$1 = x2.value;
-//│     scrut1 = arg$Some$0$1 > 0;
+//│     arg$Some$0$4 = x2.value;
+//│     scrut1 = arg$Some$0$4 > 0;
 //│     if (scrut1 === true) {
 //│       return 42
 //│     }
@@ -215,10 +222,10 @@ fun f(x) = print of if x is
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let f6;
 //│ f6 = function f(x2) {
-//│   let arg$Some$0$1;
+//│   let arg$Some$0$4;
 //│   if (x2 instanceof Some1.class) {
-//│     arg$Some$0$1 = x2.value;
-//│     if (arg$Some$0$1 === 0) {
+//│     arg$Some$0$4 = x2.value;
+//│     if (arg$Some$0$4 === 0) {
 //│       return Predef.print("0")
 //│     }
 //│     return Predef.print("oops");

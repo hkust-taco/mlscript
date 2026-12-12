@@ -1,3 +1,4 @@
+:.
 :js
 :patMatConsequentSharingThreshold 1
 // ^ force dedup even for small consequents
@@ -19,9 +20,11 @@ if
   x then 0
   y then 0
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ if (x !== true) {
-//│   if (y !== true) { throw globalThis.Object.freeze(new globalThis.Error("match error")) }
+//│ if (x === true) {
+//│   return 0
 //│ }
+//│ if (y === true) { return 0 }
+//│ throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 0
 
@@ -31,9 +34,11 @@ if
   x then 0
   y then 1
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ if (x !== true) {
-//│   if (y !== true) { throw globalThis.Object.freeze(new globalThis.Error("match error")) }
+//│ if (x === true) {
+//│   return 0
 //│ }
+//│ if (y === true) { return 1 }
+//│ throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 0
 
@@ -49,11 +54,11 @@ if
 //│ Normalized:
 //│ >  ‹if|while›
 //│ >    let-split σ = y is []=1 and
-//│ >      let tmp:element0$ = ((tmp:runtime⁰.)Tuple‹module:Tuple›.)get‹term:Tuple/get›(y⁰, 0)
+//│ >      let tmp:element0$ = runtime⁰.Tuple‹module:Tuple⁰›.get‹term:Tuple⁰/get⁰›(y⁰, 0)
 //│ >      let b = tmp:element0$⁰
 //│ >      else
-//│ >        let x
-//│ >        x = 1
+//│ >        let x⁰
+//│ >        x⁰ = 1
 //│ >        builtin:+⁰(x⁰, b⁰)
 //│ >    x is true and
 //│ >      z is true then 1
@@ -104,10 +109,9 @@ if false do ()
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ return 123
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ 
+//│ return 123
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 123
-//│
 
 :patMatConsequentSharingThreshold 10
 
@@ -129,7 +133,7 @@ object Obj with
 :sjs
 if Obj.test do ()
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ Obj1.test;
+//│ Obj1.test; return runtime.Unit
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > hi
 

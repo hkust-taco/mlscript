@@ -11,6 +11,8 @@ import Lexer._
 import Tree.{IntLit, DecLit, StrLit}
 
 class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
+
+  protected def doPrintDbg(msg: Str): Unit = println(msg)
   
   val bytes: Array[Char] = origin.fph.blockStr.toArray
   private val length = bytes.length
@@ -60,6 +62,25 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
     if i < length && pred(bytes(i)) then takeWhile(i + 1, bytes(i) :: cur)(pred)
     else (cur.reverseIterator.mkString, i)
 
+  /** Reads a nested block comment and returns its contents and the offset after its closing delimiter.
+    * At end of input, reports the innermost unclosed comment and returns the remaining contents. */
+  private def blockComment(start: Int): (Str, Int) =
+    val src = origin.fph.blockStr
+    val bodyStart = start + 2
+    // Consume both characters of each delimiter so the opening and closing delimiters cannot overlap in `/*/`.
+    @tailrec def scan(pos: Int, opening: Int, parents: Ls[Int]): (Str, Int) =
+      if pos >= length - 1 then
+        raise(ErrorReport(msg"This comment is never closed: `*/` is missing." -> S(loc(opening, opening + 2)) :: Nil,
+          source = Lexing))
+        (src.substring(bodyStart), length)
+      else bytes(pos) match
+        case '/' if bytes(pos + 1) === '*' => scan(pos + 2, pos, opening :: parents)
+        case '*' if bytes(pos + 1) === '/' => parents match
+          case parent :: rest => scan(pos + 2, parent, rest)
+          case Nil => (src.substring(bodyStart, pos), pos + 2)
+        case _ => scan(pos + 1, opening, parents)
+    scan(bodyStart, start, Nil)
+
   /** Take an alphanumeric identifier, including a Scala-style symbolic suffix after `_`.
     * Dots are excluded from suffixes so that, for example, `foo_.bar` remains a selection.
     */
@@ -100,18 +121,20 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
             source = Lexing))
           (zero, j)
         case (S(str), j) => (IntLit(BigInt(str, radix)), j)
-    def isDecimalStart(ch: Char) = ch === '.' || ch === 'e' || ch === 'E'
-    /** Take a fraction part with an optional exponent part. Call at periods. */
+    /** A period only starts a fraction if a digit follows it. Otherwise, the literal
+      * ends before the period, which can then start a selection, as in `1.toString()`. */
+    def isDecimalStart(i: Int) =
+      test(i, ch => ch === 'e' || ch === 'E') || test(i, _ === '.') && test(i + 1, isDigit)
+    /** Take a fraction part with an optional exponent part. Call where `isDecimalStart` holds. */
     def decimal(i: Int, integral: Str): (DecLit, Int) =
       lazy val msgPrefix = "Expected at least one digit after the "
       val (fraction, j) =
         if test(i, _ === '.')
         then takeDigits(i + 1, isDigit) match
-        case (N, j) =>
-          // TODO should parse a selection here; as in `1.toString()`
-          raise(ErrorReport(msg"$msgPrefix decimal point" -> S(loc(i + 1, i + 2)) :: Nil,
-            source = Lexing))
-          ("", j)
+        // Unreachable: both callers of `decimal` check `isDecimalStart(i)`, which only holds
+        // for a period if a digit follows it, and `takeDigits` always takes that first digit.
+        // A period without a following digit instead ends the literal and is lexed separately.
+        case (N, j) => lastWords("A decimal point must be followed by a digit")
         case (S(digits), j) => ("." + digits, j)
         else ("", i)
       val (exponent, k) =
@@ -134,7 +157,7 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
           case 'x' => integer(i + 2, 16, "hexadecimal", isHexDigit)
           case 'o' => integer(i + 2, 8, "octal", isOctDigit)
           case 'b' => integer(i + 2, 2, "binary", isBinDigit)
-          case '.' | 'E' | 'e' => decimal(i + 1, "0")
+          case _ if isDecimalStart(i + 1) => decimal(i + 1, "0")
           case _ => integer(i, 10, "decimal", isDigit)
         case '0' => (zero, i + 1)
         case _ => takeDigits(i, isDigit) match
@@ -143,7 +166,7 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
               source = Lexing))
             (zero, i)
           case (S(integral), j) =>
-            if j < length && isDecimalStart(bytes(j)) then decimal(j, integral)
+            if isDecimalStart(j) then decimal(j, integral)
             else (IntLit(BigInt(integral)), j)
     else
       raise(ErrorReport(msg"Expected a numeric literal instead of end of input" -> S(loc(i, i + 1)) :: Nil,
@@ -282,6 +305,24 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
     
     inline def go(j: Int, tok: Token)(using qqList: Ls[BracketKind]) = lex(j, ind, (tok, loc(i, j)) :: acc)
     
+    def isEscapedIdentStart(j: Int): Bool =
+      j + 2 < length && bytes(j) === 'i' && bytes(j + 1) === 'd' && bytes(j + 2) === '"'
+    
+    /** Scans the escaped identifier `id"..."` that starts at `j`, returning the token that `mk` makes of its name,
+      * along with the index after the identifier. */
+    def escapedIdent(j: Int)(mk: Str => Token): (Token, Int) =
+      // Escaped identifiers accept string contents, including spaces and escape sequences.
+      // Reuse string scanning so unterminated names stop safely at a newline or end of input.
+      val (n, k) = str(j + 3, false)(using false)
+      val l = closeStr(k, false)
+      val tok =
+        if l === k then ERROR
+        else if n.nonEmpty then mk(n)
+        else
+          raise(ErrorReport(msg"unexpected identifier escape" -> S(loc(j, j + 1)) :: Nil, source = Lexing))
+          ERROR
+      (tok, l)
+    
     c match
       case ' ' =>
         val (_, j) = takeWhile(i)(_ === ' ')
@@ -307,12 +348,9 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
             IDENT(n, false),
             loc(i + 1, j)
           ) :: Nil)(loc(i, j)))
-      case 'i' if i + 2 < length && bytes(i + 1) === 'd' && bytes(i + 2) === '"' =>
-        val (n, j) = takeWhile(i + 3)(isIdentChar)
-        go(j + 1,
-          if bytes(j) === '"' && !n.isEmpty() then ESC_IDENT(n)
-          else { pe(msg"unexpected identifier escape"); ERROR }
-        )
+      case 'i' if isEscapedIdentStart(i) =>
+        val (tok, j) = escapedIdent(i)(ESC_IDENT(_))
+        go(j, tok)
       case ';' =>
         val j = i + 1
         // lex(j, ind, next(j, SEMI))
@@ -338,15 +376,8 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
           takeWhile(j)(c => c =/= '\n')
         go(k, COMMENT(txt))
       case '/' if bytes.lift(i + 1).contains('*') => // multiple-line comment
-        val j = i + 2
-        var prev1 = '/'; var prev2 = '*'
-        val (txt, k) =
-          takeWhile(j)(c => {
-            val res = prev1 =/= '*' || prev2 =/= '/'
-            prev1 = prev2; prev2 = c
-            res
-          })
-        go(k, COMMENT(txt.dropRight(2)))
+        val (txt, k) = blockComment(i)
+        go(k, COMMENT(txt))
       case BracketKind(Left(k)) => go(i + 1, OPEN_BRACKET(k))
       case BracketKind(Right(k)) => go(i + 1, CLOSE_BRACKET(k))
       case '\n' =>
@@ -362,8 +393,8 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
           val hasNewIndent = newIndBase.headOption.forall(_ < nextInd) && nextInd > 0
           val newInd = if hasNewIndent then nextInd :: newIndBase else newIndBase
           if dbg then
-            println("dbg: " + bytes.drop(i).take(10).map(escapeChar).mkString+"...")
-            println((ind, nextInd, newIndBase, droppedNum, hasNewIndent, newInd))
+            doPrintDbg("dbg: " + bytes.drop(i).take(10).map(escapeChar).mkString+"...")
+            doPrintDbg((ind, nextInd, newIndBase, droppedNum, hasNewIndent, newInd).toString)
           lex(k, newInd,
             if droppedNum > 0 then {
               if hasNewIndent then (INDENT, loc(j, k))
@@ -381,7 +412,11 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
         then
           inline def mkSelect(str: Str) = SELECT(str, n === "!")
           val nc = bytes(j)
-          if isIdentFirstChar(nc) then
+          // An escaped name can be selected, as in `xs.id"with"(...)`, which calls the JS method `with`.
+          if isEscapedIdentStart(j) then
+            val (tok, k) = escapedIdent(j)(mkSelect(_))
+            go(k, tok)
+          else if isIdentFirstChar(nc) then
             val (name, k) = takeIdent(j)
             go(k, mkSelect(name))
           else if
@@ -467,24 +502,11 @@ class Lexer(origin: Origin, dbg: Bool)(using raise: Raise):
               go(rest, false, stack, swallowedInd, oldAcc)
             case ((k0, l0), oldAcc) :: stack =>
               if k0 =/= k1 && !(k0 === Unquote && k1 === Curly) then
-                raise(ErrorReport(msg"Mistmatched closing ${k1.name}" -> S(l1) ::
+                raise(ErrorReport(msg"Mismatched closing ${k1.name}" -> S(l1) ::
                   msg"does not correspond to opening ${k0.name}" -> S(l0) :: Nil,
                   source = Parsing))
-              val accr = acc match
-                // * This is to flatten nested brackets like `BRACES(INDENT(acc))`
-                // * ie to make:
-                // *    foo {
-                // *      a
-                // *      b
-                // *      c
-                // *    }
-                // * parse the same as:
-                // *    foo {a, b, c}
-                case (BRACKETS(Indent, acc), _) :: Nil if k0 is Curly => acc
-                case (NEWLINE, _) :: (BRACKETS(Indent, acc), _) :: Nil if k0 is Curly => acc
-                case _ => acc.reverse
-              val accr2 = accr.dropWhile(_._1 === SPACE)
-              go(rest, true, stack, swallowedInd, BRACKETS(k0, accr2)(l0.right ++ l1.left) -> (l0 ++ l1) :: oldAcc)
+              val contents = acc.reverse.dropWhile(_._1 === SPACE)
+              go(rest, true, stack, swallowedInd, BRACKETS(k0, contents)(l0.right ++ l1.left) -> (l0 ++ l1) :: oldAcc)
             case Nil =>
               raise(ErrorReport(msg"Unexpected closing ${k1.name}" -> S(l1) :: Nil,
                 source = Parsing))

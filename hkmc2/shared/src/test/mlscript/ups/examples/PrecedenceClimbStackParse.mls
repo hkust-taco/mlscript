@@ -1,8 +1,9 @@
+:.
 :js
 
 
 import "../../../mlscript-compile/Stack.mls"
-open Stack
+open Stack.{ * }
 
 
 
@@ -140,11 +141,11 @@ f("*")
 :e
 fun f(x) = assert x is str as AtPrec as prec, [str, prec]
 //│ ╔══[COMPILATION ERROR] Name not found: str
-//│ ║  l.141: 	fun f(x) = assert x is str as AtPrec as prec, [str, prec]
-//│ ╙──       	                                               ^^^
+//│ ║  l.+1: 	fun f(x) = assert x is str as AtPrec as prec, [str, prec]
+//│ ╙──      	                                               ^^^
 //│ ╔══[COMPILATION ERROR] Name not found: prec
-//│ ║  l.141: 	fun f(x) = assert x is str as AtPrec as prec, [str, prec]
-//│ ╙──       	                                                    ^^^^
+//│ ║  l.+1: 	fun f(x) = assert x is str as AtPrec as prec, [str, prec]
+//│ ╙──      	                                                    ^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 

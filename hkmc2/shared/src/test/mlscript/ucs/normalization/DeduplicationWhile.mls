@@ -1,3 +1,4 @@
+:.
 :js
 :patMatConsequentSharingThreshold 1
 // ^ force dedup even for small consequents
@@ -42,7 +43,7 @@ while true and true and false do print(1) else print(2)
 //│       set tmp = Predef⁰.print⁰(2);
 //│       break σ$x
 //│     continue lbl
-//│   return runtime⁰.Unit⁰
+//│   end
 //│ };
 //│ return lambda⁰
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -106,7 +107,7 @@ while x > 0 and x ===
 //│       else
 //│         end
 //│     end
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ return lambda¹
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -166,7 +167,7 @@ while x > 0 and x ===
 //│       else
 //│         end
 //│     end
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ return lambda²
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

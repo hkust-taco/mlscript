@@ -1,0 +1,1438 @@
+:.
+
+:global
+:sir
+:siret
+
+
+// Note: Needed for `@tailrec`
+open annotations.{ * }
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ end
+
+
+// Local bindings infer representations from their initializers, including primitive literals and aggregates.
+fun main =
+  let i = 1
+  let f = 1.5
+  let s = "str"
+  let b = true
+  let t = [i, s]
+  let r = {x: i, y: s}
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define main⁰ as fun main¹(): () {
+//│   let i: Int⁰, f: Num⁰, s: Str⁰, b: Bool⁰, t: Array⁰, r: Unknown, x: Int⁰, y: Str⁰;
+//│   set i = 1;
+//│   set f = 1.5;
+//│   set s = "str";
+//│   set b = true;
+//│   set t = [i, s];
+//│   set x = i;
+//│   set y = s;
+//│   set r = { "x": x, "y": y };
+//│   return ()
+//│ };
+//│ end
+
+
+// Reading a field directly binds the record literal to a temporary with the record's erased type.
+:js
+:expect null
+{value: null}.value
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let value: Unknown, tmp: Unknown; set value = null; set tmp = { "value": value }; return tmp.value⁰
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = null
+
+
+// Explicit annotations fix the representations of these `val` slots. The temporary holding the array literal
+// also carries the array representation.
+val i: Int = 1
+val f: Num = 1.5
+val s: Str = "str"
+val b: Bool = true
+val a: Array[Int] = [1, 2, 3]
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Array⁰;
+//│ define i⁰ as val i¹: Int⁰ = 1;
+//│ define f⁰ as val f¹: Num⁰ = 1.5;
+//│ define s⁰ as val s¹: Str⁰ = "str";
+//│ define b⁰ as val b¹: Bool⁰ = true;
+//│ set tmp = [1, 2, 3];
+//│ define a⁰ as val a¹: Array⁰ = tmp;
+//│ end
+
+
+// The `Array` erasure is shared by every annotated slot, so an array literal needs no cast into a
+// parameter, result, or field of an array-annotated type. Only `Array` itself is annotated here: the
+// element type is erased along with the rest.
+fun firstOf(a: Array[Int]): Int = 0
+firstOf([9])
+class ArrBox(val arr: Array[Str])
+val box: ArrBox = new ArrBox(["x"])
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Array⁰, tmp1: Array⁰, tmp2: ArrBox⁰;
+//│ define firstOf⁰ as fun firstOf¹(a: Array⁰): Int⁰ {
+//│   return 0
+//│ };
+//│ set tmp = [9];
+//│ do firstOf¹(tmp);
+//│ define ArrBox¹ as class ArrBox⁰ {
+//│   val arr⁰: Array⁰;
+//│   constructor ArrBox²(arr: Array⁰) {
+//│     define arr⁰ as val arr¹: Array⁰ = arr;
+//│     end
+//│   }
+//│ };
+//│ set tmp1 = ["x"];
+//│ set tmp2 = new ArrBox⁰(tmp1);
+//│ define box⁰ as val box¹: ArrBox⁰ = tmp2;
+//│ end
+
+
+// The narrowing target must be a reference type: `Int` is not under `Object`, so narrowing to it would be
+// an unrelated-types error rather than a cast.
+class Boxed(v: Int)
+fun mkObj(): Object = new Boxed(1)
+val o: Object = mkObj()
+val n: Boxed = o
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Object⁰;
+//│ define mkObj⁰ as fun mkObj¹(): Object⁰ {
+//│   return new Boxed⁰(1)
+//│ };
+//│ define Boxed¹ as class Boxed⁰ {
+//│   private val v⁰: Int⁰;
+//│   constructor Boxed²(v: Int⁰) {
+//│     @private
+//│     define v¹ as val v⁰: Int⁰ = v;
+//│     end
+//│   }
+//│ };
+//│ set tmp = mkObj¹();
+//│ define o⁰ as val o¹: Object⁰ = tmp;
+//│ define n⁰ as val n¹: Boxed⁰ = (o¹ as! Boxed⁰);
+//│ end
+
+
+// A `val` is a block member, so a reference to it is a `MemberRef` carrying its type on its `TermSymbol`.
+// Reading one into a same-typed slot therefore takes no coercion: the call below lowers with no cast on the
+// reference, so a typed reference that still coerced would be visible here.
+fun takeInt(m: Int): Int = m
+val vi: Int = 1
+takeInt(vi)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define takeInt⁰ as fun takeInt¹(m: Int⁰): Int⁰ {
+//│   return m
+//│ };
+//│ define vi⁰ as val vi¹: Int⁰ = 1;
+//│ return takeInt¹(vi¹)
+
+
+// The unit value and a written `()` annotation have the same representation in argument, parameter,
+// and result positions. Passing the value through these slots takes no coercion.
+fun retUnit(): () = ()
+fun takesUnit(u: ()): () = u
+fun passUnit(): () = takesUnit(())
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define retUnit⁰ as fun retUnit¹(): () {
+//│   return ()
+//│ };
+//│ define takesUnit⁰ as fun takesUnit¹(u: ()): () {
+//│   return u
+//│ };
+//│ define passUnit⁰ as fun passUnit¹(): () { return takesUnit¹(()) };
+//│ end
+
+
+// Class parameters and `val` fields keep their annotations - the private backing field, the public field and
+// the constructor parameter alike.
+class Foo(x: Int)
+class Bar(val y: Str)
+fun main =
+  let foo = new Foo(123)
+  let bar = new Bar("hi")
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define main² as fun main³(): () {
+//│   let foo: Foo⁰, bar: Bar⁰;
+//│   set foo = new Foo⁰(123);
+//│   set bar = new Bar⁰("hi");
+//│   return ()
+//│ };
+//│ define Foo¹ as class Foo⁰ {
+//│   private val x⁰: Int⁰;
+//│   constructor Foo²(x: Int⁰) {
+//│     @private
+//│     define x¹ as val x⁰: Int⁰ = x;
+//│     end
+//│   }
+//│ };
+//│ define Bar¹ as class Bar⁰ {
+//│   val y⁰: Str⁰;
+//│   constructor Bar²(y: Str⁰) { define y⁰ as val y¹: Str⁰ = y; end }
+//│ };
+//│ end
+
+
+// An explicit `Any` parameter admits values of any reference representation. Narrowing to `Str` happens
+// at the constructor argument, even when the only local call passes an integer.
+fun mk(a: Any) = new Bar(a)
+fun main =
+  let made = mk(1)
+  made.y
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define mk⁰ as fun mk¹(a: Unknown): Bar⁰ {
+//│   return new Bar⁰((a as! Str⁰))
+//│ };
+//│ define main⁴ as fun main⁵(): Str⁰ { let made: Bar⁰; set made = mk¹(1); return made.y¹ };
+//│ end
+
+
+// A result annotation is checked against the body, and `Str` is unrelated to `Int`, so this is an error rather
+// than a cast. The definition is still lowered - uncast - so the blocks after it keep compiling.
+:ge
+fun test(x: Int): Int = "oops"
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	fun test(x: Int): Int = "oops"
+//│ ╙──      	                        ^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define test⁰ as fun test¹(x: Int⁰): Int⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+
+
+// The return coercion is what an annotated result buys. The sum of two `Num`s is a `Num`, so
+// `add2` narrows its result to `Int` while `add1`, having nothing to narrow to, leaves it alone.
+fun add1(x: Num, y: Num) = x + y
+fun add2(x: Num, y: Num): Int = x + y
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define add1⁰ as fun add1¹(x: Num⁰, y: Num⁰): Num⁰ {
+//│   return +⁰(x, y)
+//│ };
+//│ define add2⁰ as fun add2¹(x: Num⁰, y: Num⁰): Int⁰ { return (+⁰(x, y) as! Int⁰) };
+//│ end
+
+
+// An annotation does not permit reassignment of an immutable parameter.
+:ge
+fun keep(x: Int) =
+  set x = 5
+  x
+//│ ╔══[COMPILATION ERROR] Cannot assign to immutable parameter 'x'
+//│ ║  l.+2: 	  set x = 5
+//│ ║        	      ^^^^^
+//│ ╟── Defined here:
+//│ ║  l.+1: 	fun keep(x: Int) =
+//│ ╙──      	         ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define keep⁰ as fun keep¹(x: Int⁰): Int⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+
+
+// One class, four facets of the same rule:
+//
+// - `put` - a `mut val` field keeps its annotation, so a write from an unknown input narrows at
+//   the assignment;
+// - `get` - reading the field back needs no cast, since the selection carries the member's type. The result
+//   annotation is what makes that observable: without it the golden is identical either way;
+// - `twice` - an annotated method result narrows the `(+)` call, exactly as the top-level `add2` does above;
+// - `whatever` - forwarding an input imposes no additional representation annotation.
+class Cell(mut val v: Int) with
+  fun put(x) = set v = x
+  fun get(): Int = v
+  fun twice(x: Num): Int = x + x
+  fun whatever(a) = a
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define Cell⁰ as class Cell² {
+//│   val v²: Int⁰;
+//│   constructor Cell¹(v: Int⁰) {
+//│     define v² as val v³: Int⁰ = v;
+//│     end
+//│   }
+//│   method put⁰ = fun put¹(x: Unknown): () {
+//│     set Cell².this.v³ = (x as! Int⁰);
+//│     return ()
+//│   }
+//│   method get⁰ = fun get¹(): Int⁰ {
+//│     return Cell².this.v³
+//│   }
+//│   method twice⁰ = fun twice¹(x: Num⁰): Int⁰ {
+//│     return (+⁰(x, x) as! Int⁰)
+//│   }
+//│   method whatever⁰ = fun whatever¹(a: Unknown): Unknown { return a }
+//│ };
+//│ end
+
+
+// Record the parameter and result representations of an unannotated variadic function.
+fun rest(a, ...xs) = xs
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define rest⁰ as fun rest¹(a: Unknown, ...xs: Array⁰): Array⁰ { return xs }; end
+
+
+// Closure capture (`:lift`) preserves the inferred representation of the mutable local `n` in its generated
+// capture field. The next block checks the corresponding case for an annotated parameter.
+:lift
+fun counter(x: Int) =
+  let n = 0
+  fun bump() = set n = n + x
+  bump()
+  n
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let bump, Capture$scope0;
+//│ define Capture$scope0 as class Capture$scope0¹ {
+//│   constructor Capture$scope0⁰(n$0: Int⁰) {
+//│     @js.plainField
+//│     define n$0⁰ as val n$0¹: Int⁰ = n$0;
+//│     end
+//│   }
+//│ };
+//│ define bump as fun bump⁰(scope0$cap: Capture$scope0¹, x: Int⁰): () {
+//│   let tmp: Int⁰;
+//│   set tmp = +⁰(scope0$cap.n$0¹, x);
+//│   set scope0$cap.n$0¹ = tmp;
+//│   return ()
+//│ };
+//│ define counter⁰ as fun counter¹(x: Int⁰): Int⁰ {
+//│   let n: Int⁰, scope0$cap: Capture$scope0¹;
+//│   set scope0$cap = new mut Capture$scope0¹(n);
+//│   set scope0$cap.n$0¹ = 0;
+//│   do bump⁰(scope0$cap, x);
+//│   return scope0$cap.n$0¹
+//│ };
+//│ end
+
+
+// The mutable copy infers `Int` from the parameter and subsequent writes. Its capture field
+// preserves that representation, so both reading it and returning it need no cast.
+:lift
+fun resetCounter(x: Int): Int =
+  let =x
+  fun reset() = set x = x + 1
+  reset()
+  x
+resetCounter(41)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let reset, Capture$scope0;
+//│ define Capture$scope0 as class Capture$scope0³ {
+//│   constructor Capture$scope0²(x$0: Int⁰) {
+//│     @js.plainField
+//│     define x$0⁰ as val x$0¹: Int⁰ = x$0;
+//│     end
+//│   }
+//│ };
+//│ define reset as fun reset⁰(scope0$cap: Capture$scope0³): () {
+//│   let tmp: Int⁰;
+//│   set tmp = +⁰(scope0$cap.x$0¹, 1);
+//│   set scope0$cap.x$0¹ = tmp;
+//│   return ()
+//│ };
+//│ define resetCounter⁰ as fun resetCounter¹(x: Int⁰): Int⁰ {
+//│   let x1: Int⁰, scope0$cap: Capture$scope0³;
+//│   set scope0$cap = new mut Capture$scope0³(x1);
+//│   set scope0$cap.x$0¹ = x;
+//│   do reset⁰(scope0$cap);
+//│   return scope0$cap.x$0¹
+//│ };
+//│ return resetCounter¹(41)
+
+
+// `Int` and `Int32` are both represented as host primitives, so both are *siblings* of `Object` rather than
+// descendants of it: neither direction is a widening or a narrowing, and all four crossings below are
+// rejected. The unannotated result of `f` can retain the `Int32` representation of its final call.
+fun useObj(o: Object) = o
+fun useInt(n: Int) = n
+fun useInt32(n: Int32): Int32 = n
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useObj⁰ as fun useObj¹(o: Object⁰): Object⁰ {
+//│   return o
+//│ };
+//│ define useInt⁰ as fun useInt¹(n: Int⁰): Int⁰ {
+//│   return n
+//│ };
+//│ define useInt32⁰ as fun useInt32¹(n: Int32): Int32 { return n };
+//│ end
+
+:ge
+fun f(o: Object, i: Int, x: Int32) =
+  useObj(i)
+  useInt(o)
+  useObj(x)
+  useInt32(o)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Object'
+//│ ║  l.+2: 	  useObj(i)
+//│ ╙──      	         ^
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Object' at an unrelated type 'Int'
+//│ ║  l.+3: 	  useInt(o)
+//│ ╙──      	         ^
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Object'
+//│ ║  l.+4: 	  useObj(x)
+//│ ╙──      	         ^
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Object' at an unrelated type 'Int32'
+//│ ║  l.+5: 	  useInt32(o)
+//│ ╙──      	           ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define f² as fun f³(o: Object⁰, i: Int⁰, x: Int32): Int32 {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+
+
+// Similar to the above test case, but passing `Int32` into `Anything` instead of `Object`.
+fun id(x: Anything) = ()
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define id⁰ as fun id¹(x: Unknown): () { return () }; end
+
+:ge
+fun f(x: Int32) = id(x)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ║  l.+1: 	fun f(x: Int32) = id(x)
+//│ ╙──      	                     ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define f⁴ as fun f⁵(x: Int32): () {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+
+
+// Passing `Int31` or `Int` to `id(Anything)` is legal, since `Anything` erases to `Unknown` (which is the top type
+// for all reference types). `f3` shows the same erasure in result position: `Anything` becomes `Unknown`, not
+// `AnyRef(_, Anything)` - which would have printed as `Anything⁰`.
+fun f1(x: Int31) = id(x)
+fun f2(x: Int) = id(x)
+fun f3(x: Anything): Anything = x
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define f1⁰ as fun f1¹(x: Int31⁰): () {
+//│   return id¹(x)
+//│ };
+//│ define f2⁰ as fun f2¹(x: Int⁰): () {
+//│   return id¹(x)
+//│ };
+//│ define f3⁰ as fun f3¹(x: Unknown): Unknown { return x };
+//│ end
+
+
+// Two classes that merely share a name are unrelated: the `Shape` nested in `Encl` shadows the outer one, so
+// `bad` passes an `Encl.Shape` where the outer `Shape` is declared. The diagnostic qualifies both by owner,
+// which is the only thing distinguishing them in the message.
+:ge
+class Shape
+fun useShape(x: Shape) = x
+module Encl with
+  class Shape
+  fun bad(x: Shape) = useShape(x)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Encl.Shape' at an unrelated type 'Shape'
+//│ ║  l.+5: 	  fun bad(x: Shape) = useShape(x)
+//│ ╙──      	                               ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useShape⁰ as fun useShape¹(x: Shape⁰): Shape⁰ {
+//│   return x
+//│ };
+//│ define Shape¹ as class Shape⁰;
+//│ define Encl⁰ as class Encl¹
+//│ module Encl² {
+//│   constructor {
+//│     define Shape² as class Shape³;
+//│     end
+//│   }
+//│   method bad⁰ = fun bad¹(x: Shape³): Shape⁰ {
+//│     throw "This code cannot be run as its compilation yielded an error."
+//│   }
+//│ };
+//│ end
+
+
+// `Int31 <: Int`, so widening is free while narrowing back to `Int31` takes a checked cast.
+fun useInt31(n: Int31) = n
+fun g(i: Int, i31: Int31) =
+  useInt(i31)
+  useInt31(i)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useInt31⁰ as fun useInt31¹(n: Int31⁰): Int31⁰ {
+//│   return n
+//│ };
+//│ define g⁰ as fun g¹(i: Int⁰, i31: Int31⁰): Int31⁰ {
+//│   do useInt¹(i31);
+//│   return useInt31¹((i as! Int31⁰))
+//│ };
+//│ end
+
+
+// Aliases are resolved at cast sites, so passing between `Foo` and `FooAlias` - or down a chain - is free.
+// The erased type itself keeps the alias symbol and resolves it lazily, but `print` canonicalizes every erased type
+// before rendering, so an alias always prints as its target.
+class Foo(x: Int)
+type FooAlias = Foo
+type MyInt = Int
+type MyInt2 = MyInt
+val w: MyInt2 = 2
+fun narrow(f: FooAlias): Foo = f
+fun widen(f: Foo): FooAlias = f
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define narrow⁰ as fun narrow¹(f: Foo³): Foo³ {
+//│   return f
+//│ };
+//│ define widen⁰ as fun widen¹(f: Foo³): Foo³ {
+//│   return f
+//│ };
+//│ define Foo⁴ as class Foo³ {
+//│   private val x²: Int⁰;
+//│   constructor Foo⁵(x: Int⁰) {
+//│     @private
+//│     define x³ as val x²: Int⁰ = x;
+//│     end
+//│   }
+//│ };
+//│ define w⁰ as val w¹: Int⁰ = 2;
+//│ end
+
+
+// An alias to a primitive resolves the same way - notably without raising the `Unrelated` error a primitive
+// mismatch would.
+fun useI32(n: Int32): Int32 = n
+type MyI32 = Int32
+fun useMyI32(x: MyI32): Int32 = useI32(x)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useI32⁰ as fun useI32¹(n: Int32): Int32 {
+//│   return n
+//│ };
+//│ define useMyI32⁰ as fun useMyI32¹(x: Int32): Int32 { return useI32¹(x) };
+//│ end
+
+
+// An alias whose right-hand side does not resolve to a single type symbol behaves as the top type during
+// hierarchy analysis. A cycle is such a case; a union is not, since it erases to its members' LUB.
+:e
+type Cyclic = Cyclic
+class P
+class Q
+type Union = P | Q
+fun useCyclic(x: Cyclic): Cyclic = x
+fun useUnion(x: Union): Union = x
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	type Cyclic = Cyclic
+//│ ║        	              ^^^^^^
+//│ ╟── Unguarded recursive type alias 'Cyclic'.
+//│ ║  l.+1: 	type Cyclic = Cyclic
+//│ ║        	              ^^^^^^
+//│ ╟── Recursive references must pass through a record, tuple, function, or nominal type.
+//│ ║  l.+1: 	type Cyclic = Cyclic
+//│ ╙──      	     ^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useCyclic⁰ as fun useCyclic¹(x: Unknown): Unknown {
+//│   return x
+//│ };
+//│ define useUnion⁰ as fun useUnion¹(x: Object⁰): Object⁰ {
+//│   return x
+//│ };
+//│ define P⁰ as class P¹;
+//│ define Q⁰ as class Q¹;
+//│ end
+
+
+// A union that already contains its own upper bound collapses to it, and casts are then decided against the
+// collapsed type: `A | B | Base` and `A | B` both erase to `Base`, so only `A | B -> A` is a downcast.
+class Base
+class A extends Base
+class B extends Base
+fun threeOf(x: A | B | Base): Int = 0
+fun takesBase(b: Base): () = ()
+fun takesUnion(u: A | B): () = ()
+fun takesSubtype(a: A): () = ()
+fun unionIntoBase(x: A | B) = takesBase(x)
+fun memberIntoUnion(a: A) = takesUnion(a)
+fun baseIntoUnion(b: Base) = takesUnion(b)
+fun unionIntoSubtype(x: A | B) = takesSubtype(x)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define threeOf⁰ as fun threeOf¹(x: Base⁰): Int⁰ {
+//│   return 0
+//│ };
+//│ define takesBase⁰ as fun takesBase¹(b: Base⁰): () {
+//│   return ()
+//│ };
+//│ define takesUnion⁰ as fun takesUnion¹(u: Base⁰): () {
+//│   return ()
+//│ };
+//│ define takesSubtype⁰ as fun takesSubtype¹(a: A⁰): () {
+//│   return ()
+//│ };
+//│ define unionIntoBase⁰ as fun unionIntoBase¹(x: Base⁰): () {
+//│   return takesBase¹(x)
+//│ };
+//│ define memberIntoUnion⁰ as fun memberIntoUnion¹(a: A⁰): () {
+//│   return takesUnion¹(a)
+//│ };
+//│ define baseIntoUnion⁰ as fun baseIntoUnion¹(b: Base⁰): () {
+//│   return takesUnion¹(b)
+//│ };
+//│ define unionIntoSubtype⁰ as fun unionIntoSubtype¹(x: Base⁰): () {
+//│   return takesSubtype¹((x as! A⁰))
+//│ };
+//│ define Base¹ as class Base⁰;
+//│ define A¹ as class A⁰ extends Base⁰ {};
+//│ define B⁰ as class B¹ extends Base⁰ {};
+//│ end
+
+
+// The primitives are roots of the erased hierarchy, so a union mixing one with any distinct type - another
+// primitive included - has no upper bound to erase to. Erasure rejects such a declaration where its type is
+// written. With a third member, the pair that *first* had no upper bound is the one kept, not the last one
+// folded in.
+:ge
+fun mixed(x: Int32 | Str) = 0
+fun twoPrims(x: Int32 | Int64) = 0
+fun mixedThree(x: Int32 | Str | Bool) = 0
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Str' have no common representation
+//│ ║  l.+1: 	fun mixed(x: Int32 | Str) = 0
+//│ ╙──      	             ^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Int64' have no common representation
+//│ ║  l.+2: 	fun twoPrims(x: Int32 | Int64) = 0
+//│ ╙──      	                ^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Str' have no common representation
+//│ ║  l.+3: 	fun mixedThree(x: Int32 | Str | Bool) = 0
+//│ ╙──      	                  ^^^^^^^^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+
+
+// The declaration was rejected where its type is written, so passing a value into the slot does not report
+// the error again.
+fun intoMixed(n: Int32) = mixed(n)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define intoMixed⁰ as fun intoMixed¹(n: Int32): Int⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+
+
+// Widening an unrepresentable value into a `Str` or `Object` result does not report the declaration again.
+:ge
+fun outOfMixed(x: Int32 | Str): Str = x
+fun mixedIntoObject(x: Int32 | Str): Object = x
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Str' have no common representation
+//│ ║  l.+1: 	fun outOfMixed(x: Int32 | Str): Str = x
+//│ ╙──      	                  ^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Str' have no common representation
+//│ ║  l.+2: 	fun mixedIntoObject(x: Int32 | Str): Object = x
+//│ ╙──      	                       ^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ throw "This code cannot be run as its compilation yielded an error."
+
+
+// Folding `sccF`'s tail call into the merged dispatcher loses its `as Int` coercion, and the loop can exit
+// through `sccG`'s arm with a `Num`, so the cast is deferred to the exit.
+:soir
+fun sccF(): Int = sccG()
+fun sccG(): Num = sccF() + 0.5
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define sccF⁰ as fun sccF¹(): Int⁰ {
+//│   return (sccG⁰() as! Int⁰)
+//│ };
+//│ define sccG¹ as fun sccG⁰(): Num⁰ { let tmp: Int⁰; set tmp = sccF¹(); return +⁰(tmp, 0.5) };
+//│ end
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ let sccF_sccG;
+//│ @private
+//│ define sccF_sccG as fun sccF_sccG⁰(id: Int⁰): Num⁰ {
+//│   let sccF$deferred: Bool⁰;
+//│   set sccF$deferred = false;
+//│   loop loopLabel:
+//│     match id
+//│       0 =>
+//│         set sccF$deferred = true;
+//│         set id = 1;
+//│         continue loopLabel
+//│       1 =>
+//│         let tmp: Int⁰, exitResult: Num⁰;
+//│         set tmp = (sccF_sccG⁰(0) as! Int⁰);
+//│         set exitResult = +⁰(tmp, 0.5);
+//│         match sccF$deferred
+//│           true =>
+//│             return (exitResult as! Int⁰)
+//│           else
+//│             return exitResult
+//│         end
+//│       else
+//│         unreachable /* dispatch tag is always a merged member id */
+//│     end
+//│   unreachable /* Rest of abortive labelled block */
+//│ };
+//│ @inline
+//│ define sccF⁰ as fun sccF¹(): Int⁰ {
+//│   return (sccF_sccG⁰(0) as! Int⁰)
+//│ };
+//│ @inline
+//│ define sccG¹ as fun sccG⁰(): Num⁰ { return sccF_sccG⁰(1) };
+//│ end
+
+
+// Checks whether `annotLoop(n - 1)` still produces a tail call even though it is wrapped in a `Cast` node.
+:soir
+:js
+@tailrec
+fun annotLoop(n: Int): () = annotHelper(n)
+private fun annotHelper(n) = if n <= 0 then () else annotLoop(n - 1)
+annotHelper(100000)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ @tailrec
+//│ define annotLoop⁰ as fun annotLoop¹(n: Int⁰): () {
+//│   return annotHelper⁰(n)
+//│ };
+//│ @private
+//│ define annotHelper¹ as fun annotHelper⁰(n: Int⁰): () {
+//│   let scrut: Bool⁰, tmp: Int⁰;
+//│   set scrut = <=⁰(n, 0);
+//│   match scrut
+//│     true =>
+//│       return ()
+//│     else
+//│       set tmp = -⁰(n, 1);
+//│       return annotLoop¹(tmp)
+//│   end
+//│ };
+//│ return annotHelper⁰(100000)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ let annotLoop_annotHelper;
+//│ @private
+//│ define annotLoop_annotHelper as fun annotLoop_annotHelper⁰(id: Int⁰, param0: ?): () {
+//│   loop loopLabel:
+//│     match id
+//│       0 =>
+//│         set id = 1;
+//│         continue loopLabel
+//│       1 =>
+//│         let scrut: Bool⁰, tmp: Int⁰;
+//│         set scrut = <=⁰(param0, 0);
+//│         match scrut
+//│           true =>
+//│             return ()
+//│           else
+//│             set tmp = -⁰(param0, 1);
+//│             set param0 = tmp;
+//│             set id = 0;
+//│             continue loopLabel
+//│         end
+//│       else
+//│         unreachable /* dispatch tag is always a merged member id */
+//│     end
+//│   unreachable /* Rest of abortive labelled block */
+//│ };
+//│ @inline @tailrec
+//│ define annotLoop⁰ as fun annotLoop¹(n: Int⁰): () {
+//│   return annotLoop_annotHelper⁰(0, n)
+//│ };
+//│ @inline @private
+//│ define annotHelper¹ as fun annotHelper⁰(n: Int⁰): () {
+//│   return annotLoop_annotHelper⁰(1, n)
+//│ };
+//│ return annotLoop_annotHelper⁰(1, 100000)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+
+// Checks whether the let-bound tail call `r` still produces a tail call even though it is wrapped in a `Cast` node.
+// A dropped return coercion is re-placed on the stub of the function that dropped it.
+:soir
+:js
+@tailrec
+fun sccLoop(n: Int): Int =
+  let r = sccHelper(n)
+  r
+fun sccHelper(n: Int): Num = if n <= 0 then 0 else sccLoop(n - 1)
+sccHelper(100000)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ @tailrec
+//│ define sccLoop⁰ as fun sccLoop¹(n: Int⁰): Int⁰ {
+//│   let r: Num⁰;
+//│   set r = sccHelper⁰(n);
+//│   return (r as! Int⁰)
+//│ };
+//│ define sccHelper¹ as fun sccHelper⁰(n: Int⁰): Num⁰ {
+//│   let scrut: Bool⁰, tmp: Int⁰;
+//│   set scrut = <=⁰(n, 0);
+//│   match scrut
+//│     true =>
+//│       return 0
+//│     else
+//│       set tmp = -⁰(n, 1);
+//│       return sccLoop¹(tmp)
+//│   end
+//│ };
+//│ return sccHelper⁰(100000)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ let sccLoop_sccHelper;
+//│ @private
+//│ define sccLoop_sccHelper as fun sccLoop_sccHelper⁰(id: Int⁰, param0: ?): Num⁰ {
+//│   loop loopLabel:
+//│     match id
+//│       0 =>
+//│         set id = 1;
+//│         continue loopLabel
+//│       1 =>
+//│         let scrut: Bool⁰, tmp: Int⁰;
+//│         set scrut = <=⁰(param0, 0);
+//│         match scrut
+//│           true =>
+//│             return 0
+//│           else
+//│             set tmp = -⁰(param0, 1);
+//│             set param0 = tmp;
+//│             set id = 0;
+//│             continue loopLabel
+//│         end
+//│       else
+//│         unreachable /* dispatch tag is always a merged member id */
+//│     end
+//│   unreachable /* Rest of abortive labelled block */
+//│ };
+//│ @inline @tailrec
+//│ define sccLoop⁰ as fun sccLoop¹(n: Int⁰): Int⁰ {
+//│   return (sccLoop_sccHelper⁰(0, n) as! Int⁰)
+//│ };
+//│ @inline
+//│ define sccHelper¹ as fun sccHelper⁰(n: Int⁰): Num⁰ {
+//│   return sccLoop_sccHelper⁰(1, n)
+//│ };
+//│ return sccLoop_sccHelper⁰(1, 100000)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 0
+
+
+// A call is typed as the callee's result only when saturated: `curried(1)` supplies one of two declared
+// parameter lists, so it is the residual function, not an `Int`.
+fun curried(a: Int)(b: Int): Int = a + b
+fun useFn(g: Function) = g(1)
+useFn(curried(1))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Function⁰;
+//│ define curried⁰ as fun curried¹(a: Int⁰)(b: Int⁰): Int⁰ {
+//│   return +⁰(a, b)
+//│ };
+//│ define useFn⁰ as fun useFn¹(g: Function⁰): Unknown {
+//│   return g(1)
+//│ };
+//│ set tmp = curried¹(1);
+//│ return useFn¹(tmp)
+
+val done: Int = curried(1)(2)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Int⁰; set tmp = curried¹(1)(2); define done⁰ as val done¹: Int⁰ = tmp; end
+
+
+// Counting lists must account for normalization: a `fun` with no parameter list keeps `Nil` in its
+// signature, but lowering gives it one empty list and calls it with one empty argument list. `thunk()` is
+// therefore saturated, and only the further `(2)` needs narrowing to `Int`.
+fun thunk: Function = (b: Int) => b + 1
+val over: Int = thunk(2)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Function⁰, tmp1: ?;
+//│ define thunk⁰ as fun thunk¹(): Function⁰ {
+//│   let lambda;
+//│   @private
+//│   define lambda as fun lambda⁰(b: Int⁰): Int⁰ {
+//│     return +⁰(b, 1)
+//│   };
+//│   return lambda⁰
+//│ };
+//│ set tmp = thunk¹();
+//│ set tmp1 = tmp(2);
+//│ define over⁰ as val over¹: Int⁰ = (tmp1 as! Int⁰);
+//│ end
+
+// A saturated `thunk` keeps the type `Function`, so narrowing it to `Str` is an unrelated-types error.
+:ge
+val bad: Str = thunk
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Function' at an unrelated type 'Str'
+//│ ║  l.+1: 	val bad: Str = thunk
+//│ ╙──      	               ^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Function⁰;
+//│ set tmp = thunk¹();
+//│ throw "This code cannot be run as its compilation yielded an error."
+
+
+// *No* parameter list must stay distinct from *one empty* one: only the former is auto-invoked, so a bare
+// `called` is the function itself rather than its result, and narrowing it to `Str` is likewise an error.
+:ge
+fun called() = 3
+val notCalled: Str = called
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Function' at an unrelated type 'Str'
+//│ ║  l.+2: 	val notCalled: Str = called
+//│ ╙──      	                     ^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define called⁰ as fun called¹(): Int⁰ {
+//│   return 3
+//│ };
+//│ throw "This code cannot be run as its compilation yielded an error."
+
+
+// The two forms nonetheless agree on what they are *compiled to*: a source `fun` with no parameter list is
+// given an implicitly-added empty one at block level, so it is lowered exactly like `called` above and its
+// erased type says so. As a class-like member it instead becomes a getter, which has no parameter list at
+// all - and it is that difference, not the source form, that the erased type has to follow.
+fun localGetter: Int = 1
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define localGetter⁰ as fun localGetter¹(): Int⁰ { return 1 }; end
+
+module M with
+  fun memberGetter: Int = 1
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define M⁰ as class M¹ module M² { method memberGetter⁰ = fun memberGetter¹: Int⁰ { return 1 } }; end
+
+fun useLocal: Int = localGetter
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useLocal⁰ as fun useLocal¹(): Int⁰ { return localGetter¹() }; end
+
+fun useMember: Int = M.memberGetter
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useMember⁰ as fun useMember¹(): Int⁰ { return M².memberGetter¹ }; end
+
+// Applying the getter applies its *result*, which its signature says nothing about, so the call is untyped
+// and returning it from `: Int` needs a cast. Were the call read as the getter's own auto-invocation, this
+// would silently take the getter's result type and the cast would be dropped.
+fun callMember: Int = M.memberGetter{as Function}()
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define callMember⁰ as fun callMember¹(): Int⁰ {
+//│   return ((M².memberGetter¹ as! Function⁰)() as! Int⁰)
+//│ };
+//│ end
+
+
+// An instantiation is typed as its class, so it cannot fill a primitive slot. Were the `Instantiate` type
+// lost, this would silently become an ordinary downcast instead of the error below.
+:ge
+fun badInst() = useInt(new Bar("x"))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Bar' at an unrelated type 'Int'
+//│ ║  l.+1: 	fun badInst() = useInt(new Bar("x"))
+//│ ╙──      	                       ^^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define badInst⁰ as fun badInst¹(): Int⁰ {
+//│   let tmp: Bar⁰;
+//│   set tmp = new Bar⁰("x");
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+
+
+// A reference to a `fun` is already a function value, so returning one at `Function` takes no coercion. An
+// instantiation is typed as its class instead, so the same annotation makes the coercion real.
+fun test: Function = id
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define test² as fun test³(): Function⁰ { return id¹ }; end
+
+fun test: Function = new Object()
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define test⁴ as fun test⁵(): Function⁰ {
+//│   return (new globalThis⁰.Object⁰(undefined) as! Function⁰)
+//│ };
+//│ end
+
+
+// A written arrow type erases to `Function` in every position it can be written - parameter, result and `val`
+// alike - and the parameter and result shapes erase away with it. A lambda already has the `Function`
+// representation and needs no cast when flowing into such a slot. The result type of `mk` is parenthesized:
+// otherwise, its arrow would spell out a parameter list of `mk`.
+fun applyF(f: Int -> Int): Int = f(1)
+applyF((x: Int) => x)
+fun mk: (Int -> Int) = (x: Int) => x
+val g: (Int -> Int) = (x: Int) => x
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let lambda, lambda1;
+//│ define applyF⁰ as fun applyF¹(f: Function⁰): Int⁰ {
+//│   return (f(1) as! Int⁰)
+//│ };
+//│ define mk² as fun mk³(): Function⁰ {
+//│   let lambda2;
+//│   @private
+//│   define lambda2 as fun lambda¹(x: Int⁰): Int⁰ {
+//│     return x
+//│   };
+//│   return lambda¹
+//│ };
+//│ define lambda as fun lambda²(x: Int⁰): Int⁰ {
+//│   return x
+//│ };
+//│ do applyF¹(lambda²);
+//│ define lambda1 as fun lambda³(x: Int⁰): Int⁰ {
+//│   return x
+//│ };
+//│ define g² as val g³: Function⁰ = lambda³;
+//│ end
+
+
+// An arrow-annotated parameter rejects an unrelated integer argument during erasure.
+:ge
+fun badFn() = applyF(42)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Function'
+//│ ║  l.+1: 	fun badFn() = applyF(42)
+//│ ╙──      	                     ^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define badFn⁰ as fun badFn¹(): Int⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+
+
+// A `Str`-typed helper for the `declare fun` blocks below.
+fun useStr(s: Str) = s
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useStr⁰ as fun useStr¹(s: Str⁰): Str⁰ { return s }; end
+
+
+// A `declare`d function is never auto-invoked - `Lowering.ref` lowers the reference to a `globalThis`
+// selection. The unparenthesized arrow of its signature spells out its parameter list, so a call is typed
+// by the result of that list.
+declare fun addInts: (Int, Int) -> Int
+fun useAdd() = useInt(addInts(1, 2))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useAdd⁰ as fun useAdd¹(): Int⁰ {
+//│   let tmp: Int⁰;
+//│   set tmp = globalThis⁰.addInts⁰(1, 2);
+//│   return useInt¹(tmp)
+//│ };
+//│ end
+
+// With a parenthesized type, the selection yields a function value, so a call applies that value, whose result
+// is not erased.
+declare fun addFn: ((Int, Int) -> Int)
+fun useAddFn() = useInt(addFn(1, 2))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useAddFn⁰ as fun useAddFn¹(): Int⁰ {
+//│   let tmp: ?;
+//│   set tmp = globalThis⁰.addFn⁰(1, 2);
+//│   return useInt¹((tmp as! Int⁰))
+//│ };
+//│ end
+
+
+// Each written parameter list is a separate physical list, so an under-applied call yields a function over
+// those remaining. A local's slot holds an erased *value* type, which cannot carry them, so `useCurried`'s
+// intermediate is only a `Function` and its final application still needs a cast.
+declare fun curried(x: Int)(y: Int): Int
+fun useCurried() = useInt(curried(1)(2))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useCurried⁰ as fun useCurried¹(): Int⁰ {
+//│   let tmp: Int⁰;
+//│   set tmp = globalThis⁰.curried²(1)(2);
+//│   return useInt¹(tmp)
+//│ };
+//│ end
+
+fun usePartial() = useFn(curried(1))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define usePartial⁰ as fun usePartial¹(): Unknown {
+//│   let tmp: Function⁰;
+//│   set tmp = globalThis⁰.curried²(1);
+//│   return useFn¹(tmp)
+//│ };
+//│ end
+
+
+// A `declare`d function writing its own parameter lists keeps them, and its annotation is the result.
+declare fun parseIt(s: Str, radix: Int): Int
+fun useParse() = useInt(parseIt("1", 10))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useParse⁰ as fun useParse¹(): Int⁰ {
+//│   let tmp: Int⁰;
+//│   set tmp = globalThis⁰.parseIt⁰("1", 10);
+//│   return useInt¹(tmp)
+//│ };
+//│ end
+
+
+// That result is genuinely typed, so a wrong use is rejected rather than silently accepted.
+:ge
+fun badParse() = useStr(parseIt("1", 10))
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Str'
+//│ ║  l.+1: 	fun badParse() = useStr(parseIt("1", 10))
+//│ ╙──      	                        ^^^^^^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define badParse⁰ as fun badParse¹(): Str⁰ {
+//│   let tmp: Int⁰;
+//│   set tmp = globalThis⁰.parseIt⁰("1", 10);
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+
+
+// A *non*-`declare`d `fun` without parameter lists is a getter: referencing it calls it, so the arrows of its
+// parenthesized type are the *result*. Reading them as parameters would type `getFn` as `Int` when it yields a
+// function.
+fun getFn: (Int -> Int)
+fun useGetFn() = useFn(getFn)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useGetFn⁰ as fun useGetFn¹(): Unknown {
+//│   let tmp: Function⁰;
+//│   set tmp = getFn⁰();
+//│   return useFn¹(tmp)
+//│ };
+//│ end
+
+
+// `@untyped` disclaims the callee's declared result, so the call erases to the top type and reaches a
+// differently-typed slot as a checked downcast. This is what lets an interop body call a mistyped operator.
+fun viaUntyped(s, radix): Str = @untyped parseIt(s, radix)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define viaUntyped⁰ as fun viaUntyped¹(s: Unknown, radix: Unknown): Str⁰ {
+//│   let tmp: Unknown;
+//│   set tmp = globalThis⁰.parseIt⁰((s as! Str⁰), (radix as! Int⁰));
+//│   return (tmp as! Str⁰)
+//│ };
+//│ end
+
+
+// Without the annotation the same body is rejected - the guard rail doing its job.
+:ge
+fun viaTyped(s, radix): Str = parseIt(s, radix)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Str'
+//│ ║  l.+1: 	fun viaTyped(s, radix): Str = parseIt(s, radix)
+//│ ╙──      	                              ^^^^^^^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define viaTyped⁰ as fun viaTyped¹(s: Unknown, radix: Unknown): Str⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+
+
+// A member is reached by *selection*, which - unlike a bare reference - is never auto-invoked, so its
+// signature is its own type.
+module Plain with
+  fun f: (Int -> Int) = (x: Int) => x
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define Plain⁰ as class Plain¹
+//│ module Plain² {
+//│   method f⁶ = fun f⁷: Function⁰ {
+//│     let lambda;
+//│     @private
+//│     define lambda as fun lambda⁴(x: Int⁰): Int⁰ { return x };
+//│     return lambda⁴
+//│   }
+//│ };
+//│ end
+
+declare module Ext with
+  fun member: (Int -> Int)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ end
+
+
+// Selecting the member yields the function value the signature describes.
+fun useExt() = useFn(Ext.member)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define useExt⁰ as fun useExt¹(): Unknown { return useFn¹(globalThis⁰.Ext⁰.member⁰) }; end
+
+fun usePlain() = useFn(Plain.f)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define usePlain⁰ as fun usePlain¹(): Unknown { return useFn¹(Plain².f⁷) }; end
+
+
+// *Applying* the selected member is a call on that function value, and since `Function` does not store its
+// result types, a checked downcast is inserted at the use site.
+fun applyExt() = useInt(Ext.member(1))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define applyExt⁰ as fun applyExt¹(): Int⁰ {
+//│   let tmp: ?;
+//│   set tmp = globalThis⁰.Ext⁰.member⁰(1);
+//│   return useInt¹((tmp as! Int⁰))
+//│ };
+//│ end
+
+fun applyPlain() = useInt(Plain.f(1))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define applyPlain⁰ as fun applyPlain¹(): Int⁰ {
+//│   let tmp: ?;
+//│   set tmp = Plain².f⁷(1);
+//│   return useInt¹((tmp as! Int⁰))
+//│ };
+//│ end
+
+
+// The bare-reference case *is* auto-invoked and keeps its result type; applying that result goes through a
+// local, which carries no parameter lists to match.
+fun applyGetFn() = useInt(getFn(1))
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define applyGetFn⁰ as fun applyGetFn¹(): Int⁰ {
+//│   let tmp: Function⁰, tmp1: ?;
+//│   set tmp = getFn⁰();
+//│   set tmp1 = tmp(1);
+//│   return useInt¹((tmp1 as! Int⁰))
+//│ };
+//│ end
+
+
+// `@untyped` reaches *every* shape of term, since the value is bound to a local declared at the top type.
+// A bare reference is erased to `Unknown` just like the call above.
+fun refUntyped(x: Int): Str = @untyped x
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define refUntyped⁰ as fun refUntyped¹(x: Int⁰): Str⁰ {
+//│   let tmp: Unknown;
+//│   set tmp = x;
+//│   return (tmp as! Str⁰)
+//│ };
+//│ end
+
+:ge
+fun refTyped(x: Int): Str = x
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Str'
+//│ ║  l.+1: 	fun refTyped(x: Int): Str = x
+//│ ╙──      	                            ^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define refTyped⁰ as fun refTyped¹(x: Int⁰): Str⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+
+
+// A resolved selection is typed off its declaration too, and is likewise disclaimed - the annotation no longer
+// has to survive as far as the IR node for that to work.
+fun selUntyped(): Int = @untyped Plain.f
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define selUntyped⁰ as fun selUntyped¹(): Int⁰ {
+//│   let tmp: Unknown;
+//│   set tmp = Plain².f⁷;
+//│   return (tmp as! Int⁰)
+//│ };
+//│ end
+
+:ge
+fun selTyped(): Int = Plain.f
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Function' at an unrelated type 'Int'
+//│ ║  l.+1: 	fun selTyped(): Int = Plain.f
+//│ ╙──      	                      ^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define selTyped⁰ as fun selTyped¹(): Int⁰ {
+//│   throw "This code cannot be run as its compilation yielded an error."
+//│ };
+//│ end
+
+
+// A lambda is disclaimed too: it reaches `LambdaRewriter` as the binding's RHS and is floated into a
+// definition there, the same shaping any other residual lambda gets.
+fun lamUntyped(): Int = @untyped ((x: Int) => x)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define lamUntyped⁰ as fun lamUntyped¹(): Int⁰ {
+//│   let tmp: Unknown, lambda;
+//│   @private
+//│   define lambda as fun lambda⁵(x: Int⁰): Int⁰ {
+//│     return x
+//│   };
+//│   set tmp = lambda⁵;
+//│   return (tmp as! Int⁰)
+//│ };
+//│ end
+
+
+// The simplifier propagates a cast literal to its use sites as the whole `Cast` node; the price is that a
+// `Cast` now sits between a literal and its consumers, so a consumer that wants the literal has to look
+// through it.
+// The explicit `Any` result keeps the narrowing cast present before simplification.
+// The two sites below are where looking through that cast matters: otherwise they emit `42.whoami`
+// and `42.length`, which are syntax errors - the `.` parses as a decimal point.
+:js
+class Wrapper with
+  val whoami = "wrapper"
+fun fortyTwo: Any = 42
+fun asWrapper(x: Wrapper): Wrapper = x
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define fortyTwo⁰ as fun fortyTwo¹(): Unknown {
+//│   return 42
+//│ };
+//│ define asWrapper⁰ as fun asWrapper¹(x: Wrapper⁰): Wrapper⁰ {
+//│   return x
+//│ };
+//│ define Wrapper¹ as class Wrapper⁰ {
+//│   val whoami⁰: Str⁰;
+//│   constructor() { define whoami⁰ as val whoami¹: Str⁰ = "wrapper"; end }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// A cast literal as a property-access receiver.
+:noCheckCasts
+:js
+:sjs
+asWrapper(fortyTwo).whoami
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: Unknown, tmp1: Wrapper⁰;
+//│ set tmp = fortyTwo¹();
+//│ set tmp1 = asWrapper¹((tmp as!! Wrapper⁰));
+//│ return tmp1.whoami¹
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return (42 /* as!! Wrapper */).whoami
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// A cast literal as a tuple-pattern scrutinee, whose test reads `.length` off it.
+:noCheckCasts
+:js
+:sjs
+if asWrapper(fortyTwo) is
+  [a, b] then "pair"
+  else "other"
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let scrut: Wrapper⁰, a: Unknown, b: Unknown, element1$: ?, element0$: ?, tmp: Unknown;
+//│ set tmp = fortyTwo¹();
+//│ set scrut = asWrapper¹((tmp as!! Wrapper⁰));
+//│ match scrut
+//│   Array(2) =>
+//│     set element0$ = runtime⁰.Tuple⁰.get²(scrut, 0);
+//│     set element1$ = runtime⁰.Tuple⁰.get²(scrut, 1);
+//│     set b = element1$;
+//│     set a = element0$;
+//│     return "pair"
+//│   else
+//│     return "other"
+//│ end
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ if (runtime.Tuple.isArrayLike(42 /* as!! Wrapper */) && (42 /* as!! Wrapper */).length === 2) {
+//│   runtime.Tuple.get(42 /* as!! Wrapper */, 0);
+//│   runtime.Tuple.get(42 /* as!! Wrapper */, 1);
+//│   return "pair"
+//│ }
+//│ return "other";
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = "other"
+
+
+// A lifted function that refers to the enclosing class's `this` receives it as an auxiliary parameter. That parameter
+// stands for the same slot as the `this` passed into it, so it takes the enclosing class's type.
+:lift
+class Box(content: Int) with
+  fun unwrap() =
+    fun peek() = this
+    peek()
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let peek;
+//│ define peek as fun peek⁰(Box: Box⁰): Box⁰ {
+//│   return Box
+//│ };
+//│ define Box¹ as class Box⁰ {
+//│   private val content⁰: Int⁰;
+//│   constructor Box²(content: Int⁰) {
+//│     @private
+//│     define content¹ as val content⁰: Int⁰ = content;
+//│     end
+//│   }
+//│   method unwrap⁰ = fun unwrap¹(): Box⁰ { return peek⁰(Box⁰.this) }
+//│ };
+//│ end
+
+
+// The same holds for a local `object` reached by name: the lifted function receives the object's symbol as an
+// auxiliary parameter, typed with the object's own type.
+:w
+:lift
+fun tagged(x: Int) =
+  object Tag with
+    fun label() = "tag"
+  fun describe() = Tag.label()
+  describe()
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  object Tag with
+//│ ╙──      	         ^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let describe;
+//│ define describe as fun describe⁰(Tag: Tag⁰): Str⁰ {
+//│   return Tag.label⁰()
+//│ };
+//│ define tagged⁰ as fun tagged¹(x: Int⁰): Str⁰ {
+//│   let Tag;
+//│   define Tag as object Tag⁰ {
+//│     method label¹ = fun label⁰(): Str⁰ { return "tag" }
+//│   };
+//│   return describe⁰(Tag⁰)
+//│ };
+//│ end
+
+
+// A lifted *class* takes its passed locals as constructor parameters and private fields, which are typed the same way.
+:w
+:lift
+fun mk() =
+  object Tag with
+    fun label() = "tag"
+  class Holder with
+    fun get() = Tag.label()
+  new Holder
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  object Tag with
+//│ ╙──      	         ^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let Holder;
+//│ define Holder as class Holder⁰ {
+//│   private val Tag¹: Tag²;
+//│   constructor(Tag: Tag²) {
+//│     set Holder⁰.this.Tag¹ = Tag;
+//│     end
+//│   }
+//│   method get³ = fun get⁴(): Str⁰ {
+//│     return Holder⁰.this.Tag¹.label²()
+//│   }
+//│ };
+//│ define mk⁴ as fun mk⁵(): Holder⁰ {
+//│   let Tag;
+//│   define Tag as object Tag² {
+//│     method label³ = fun label²(): Str⁰ { return "tag" }
+//│   };
+//│   return new Holder⁰(Tag²)
+//│ };
+//│ end
+
+
+// A parameter captured by a nested definition is copied into the merged loop, so that the definition captures
+// the parameter's value at that iteration rather than the slot the next iteration overwrites. The copy stands
+// for the same slot as the parameter, so it takes the parameter's type.
+:noInline
+:soir
+fun capturingLoop(n: Int, acc: Str) =
+  if n <= 0 then acc
+  else
+    let g = () => acc
+    let h = g
+    capturingLoop(n - 1, h())
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define capturingLoop⁰ as fun capturingLoop¹(n: Int⁰, acc: Str⁰): Str⁰ {
+//│   let scrut: Bool⁰, g: Function⁰, h: Function⁰, tmp: Int⁰, tmp1: ?;
+//│   set scrut = <=⁰(n, 0);
+//│   match scrut
+//│     true =>
+//│       return acc
+//│     else
+//│       let g1;
+//│       @private
+//│       define g1 as fun g⁴(): Str⁰ {
+//│         return acc
+//│       };
+//│       set g = g⁴;
+//│       set h = g;
+//│       set tmp = -⁰(n, 1);
+//│       set tmp1 = h();
+//│       return capturingLoop¹(tmp, (tmp1 as! Str⁰))
+//│   end
+//│ };
+//│ end
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ define capturingLoop⁰ as fun capturingLoop¹(n: Int⁰, acc: Str⁰): Str⁰ {
+//│   loop loopLabel:
+//│     let scrut: Bool⁰, tmp: Int⁰, tmp1: ?, acc1: Str⁰;
+//│     set acc1 = acc;
+//│     set scrut = <=⁰(n, 0);
+//│     match scrut
+//│       true =>
+//│         return acc1
+//│       else
+//│         let g;
+//│         @private
+//│         define g as fun g⁴(): Str⁰ {
+//│           return acc1
+//│         };
+//│         set tmp = -⁰(n, 1);
+//│         set tmp1 = g⁴();
+//│         set n = tmp;
+//│         set acc = (tmp1 as! Str⁰);
+//│         continue loopLabel
+//│     end
+//│   unreachable /* Rest of abortive labelled block */
+//│ };
+//│ end

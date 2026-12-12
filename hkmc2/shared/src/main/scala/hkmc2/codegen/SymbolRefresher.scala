@@ -16,12 +16,10 @@ class SymbolRefresherWalker(mapping: MutMap[Symbol, Symbol])(using State) extend
     mapping(k) = v
   
   private def refreshTempSymbol(s: TempSymbol) =
-    assertUpdate(s, new TempSymbol(s.trm, s.nme))
+    assertUpdate(s, SymbolRefresher.copyTempSymbol(s, s.erasedType))
 
   private def refreshVarSymbol(s: VarSymbol) =
-    val ns = new VarSymbol(s.id)
-    ns.sourceAliases = s.sourceAliases
-    assertUpdate(s, ns)
+    assertUpdate(s, SymbolRefresher.copyVarSymbol(s, s.erasedType))
   
   private def refreshBlockMemberSymbol(s: BlockMemberSymbol) =
     val ns = new BlockMemberSymbol(s.nme, s.trees, s.nameIsMeaningful)
@@ -31,17 +29,19 @@ class SymbolRefresherWalker(mapping: MutMap[Symbol, Symbol])(using State) extend
   private def refreshLabelSymbol(s: LabelSymbol) =
     assertUpdate(s, new LabelSymbol(s.trm, s.nme))
 
-  private def refreshTermSymbol(s: TermSymbol) =
+  private def refreshTermSymbol(s: TermSymbol, erasure: Opt[ErasedValueType | ErasedCallableSignature]) =
     // Inner symbol (if present) must be traversed at this point.
-    val ns = new TermSymbol(s.k, s.owner.map(o => mapping.getOrElse(o, o).asInstanceOf[InnerSymbol]), s.id)
-    ns.sourceAliases = s.sourceAliases
+    val ns = SymbolRefresher.copyTermSymbol(s,
+      s.owner.map(o => mapping.getOrElse(o, o).asInstanceOf[InnerSymbol]), erasure)
     assertUpdate(s, ns)
 
   private def refreshClassSymbol(s: ClassSymbol) =
     val ns = new ClassSymbol(s.tree, s.id)
     assertUpdate(s, ns)
-    // defn is relied by JSBuilder to identify whether a class should be lifted
-    ns.defn = s.defn
+    // JSBuilder still reads the source parameter lists for curried constructor wrappers and rendering.
+    s.defn match
+    case s @ S(_) => ns.defn = s
+    case N =>
 
   private def refreshModuleOrObjectSymbol(s: ModuleOrObjectSymbol) =
     assertUpdate(s, new ModuleOrObjectSymbol(s.tree, s.id))
@@ -49,15 +49,14 @@ class SymbolRefresherWalker(mapping: MutMap[Symbol, Symbol])(using State) extend
   private def refreshPatternSymbol(s: PatternSymbol) =
     assertUpdate(s, new PatternSymbol(s.id, s.params, s.body))
 
-  private def refreshTopLevelSymbol(s: TopLevelSymbol) =
-    assertUpdate(s, new TopLevelSymbol(s.nme))
-
   private def refreshClassCtorSymbol(s: ClassCtorSymbol) =
-    assertUpdate(s, new ClassCtorSymbol(s.k,
+    val ns = new ClassCtorSymbol(s.k,
       s.owner.map(o => mapping.getOrElse(o, o).asInstanceOf[InnerSymbol]),
-      mapping.getOrElse(s.associatedCls, s.associatedCls).asInstanceOf[ClassSymbol]))
+      mapping.getOrElse(s.associatedCls, s.associatedCls).asInstanceOf[ClassSymbol])
+    ns.initializeErasure(s.irErasure)
+    assertUpdate(s, ns)
 
-  private def refreshParamList(pl: ParamList) =
+  def refreshParamList(pl: LoweredParamList) =
     for
       p <- pl.restParam ++: pl.params
     do
@@ -77,30 +76,32 @@ class SymbolRefresherWalker(mapping: MutMap[Symbol, Symbol])(using State) extend
       applyBlock(rest)
     case _ => super.applyBlock(b)
   
+  protected def functionSignature(fun: FunDefn): FunDefn.Signature = fun.signature
+  
   override def applyFunDefn(fun: FunDefn): Unit =
     val FunDefn(owner, sym, dSym, params, body) = fun
     assert(mapping.isDefinedAt(sym), s"BlockMemberSymbol ${sym} for FunDefn is a free variable for this block")
-    refreshTermSymbol(dSym)
-    params.foreach(refreshParamList)
+    val signature = functionSignature(fun)
+    refreshTermSymbol(dSym, S(signature.erasure))
+    signature.params.foreach(refreshParamList)
     applyBlock(body)
   
   override def applyValDefn(defn: ValDefn): Unit =
     val ValDefn(tsym, sym, result) = defn
     assert(mapping.isDefinedAt(sym), s"BlockMemberSymbol ${sym} for ValDefn is a free variable for this block")
-    refreshTermSymbol(tsym)
+    refreshTermSymbol(tsym, tsym.irErasure)
     applyResult(result)
   
   override def applyClsLikeDefn(defn: ClsLikeDefn): Unit =
     val ClsLikeDefn(
       owner, isym, sym, ctorSym, k, paramsOpt, auxParams, parentPath,
       methods, privateFields, publicFields, preCtor, ctor, companion,
-      bufferable) = defn
+      bufferable, termCompanion, _) = defn
     assert(mapping.isDefinedAt(sym), s"BlockMemberSymbol ${sym} for ClsLikeDefn is a free variable for this block")
     isym match
       case s: ClassSymbol => refreshClassSymbol(s)
       case s: ModuleOrObjectSymbol => refreshModuleOrObjectSymbol(s)
       case s: PatternSymbol => refreshPatternSymbol(s)
-      case s: TopLevelSymbol => refreshTopLevelSymbol(s)
     ctorSym.foreach(refreshClassCtorSymbol)
     paramsOpt.foreach(refreshParamList)
     auxParams.foreach(refreshParamList)
@@ -108,7 +109,7 @@ class SymbolRefresherWalker(mapping: MutMap[Symbol, Symbol])(using State) extend
       // For methods, the BlockMemberSymbol is owned by the class itself
       refreshBlockMemberSymbol(mtd.sym)
       applyFunDefn(mtd)
-    privateFields.foreach(refreshTermSymbol)
+    privateFields.foreach(s => refreshTermSymbol(s, s.irErasure))
     publicFields.foreach: p =>
       refreshBlockMemberSymbol(p._1)
       // For public fields, we have ValDefn for defining the variable
@@ -119,16 +120,14 @@ class SymbolRefresherWalker(mapping: MutMap[Symbol, Symbol])(using State) extend
 
   def applyClsLikeBody(b: ClsLikeBody): Unit =
     val ClsLikeBody(
-      isym, methods, privateFields, publicFields, ctor, annotations
+      isym, methods, privateFields, publicFields, ctor, annotations, _
     ) = b
-    isym match
-      case s: ModuleOrObjectSymbol => refreshModuleOrObjectSymbol(s)
-      case s: TopLevelSymbol => refreshTopLevelSymbol(s)
+    refreshModuleOrObjectSymbol(isym)
     methods.foreach: mtd =>
       // For methods, the BlockMemberSymbol is owned by the class itself
       refreshBlockMemberSymbol(mtd.sym)
       applyFunDefn(mtd)
-    privateFields.foreach(refreshTermSymbol)
+    privateFields.foreach(s => refreshTermSymbol(s, s.irErasure))
     publicFields.foreach: p =>
       refreshBlockMemberSymbol(p._1)
       // For public fields, we have ValDefn for defining the variable
@@ -136,6 +135,20 @@ class SymbolRefresherWalker(mapping: MutMap[Symbol, Symbol])(using State) extend
     applyBlock(ctor)
 
 object SymbolRefresher:
+  
+  // fresh copies that keep a symbol's source names but hold the given erased type
+  def copyVarSymbol(s: VarSymbol, erasedType: Opt[ErasedValueType])(using State): VarSymbol =
+    val ns = new VarSymbol(s.id, erasedType, mut = s.mut)
+    ns.sourceAliases = s.sourceAliases
+    ns
+  
+  def copyTempSymbol(s: TempSymbol, erasedType: Opt[ErasedValueType])(using State): TempSymbol =
+    new TempSymbol(s.trm, erasedType, s.nme)
+  
+  def copyTermSymbol(s: TermSymbol, owner: Opt[InnerSymbol], erasure: Opt[ErasedValueType | ErasedCallableSignature])(using State): TermSymbol =
+    val ns = new TermSymbol(s.k, owner, s.id, erasure)
+    ns.sourceAliases = s.sourceAliases
+    ns
   
   def initSymbolSubst(m: collection.Map[Symbol, Symbol]) =
     new SymbolSubst:
@@ -150,14 +163,8 @@ object SymbolRefresher:
       override def mapTopLevelSym(s: TopLevelSymbol): TopLevelSymbol = m.getOrElse(s, s).asInstanceOf[TopLevelSymbol]
       override def mapLabelSym(s: LabelSymbol): LabelSymbol = m.getOrElse(s, s).asInstanceOf[LabelSymbol]
 
-// An internal class so that the actual map can be used
-private class SymbolRefresherInternal(m: MutMap[Symbol, Symbol])(using State) extends BlockTransformer(SymbolRefresher.initSymbolSubst(m)):
-  // We have a pretty weird setup here, where we store a mutable state inside the SymbolRefresher
-  // We must initialize the SymbolRefresher by walking before applyBlock
-  def apply(b: Block) =
-    SymbolRefresherWalker(m).applyBlock(b)
-    applyBlock(b)
-
+// remaps each symbol in `m` to its new symbol, including at the positions where the new one may be of another kind
+class SymbolMapTransformer(m: collection.Map[Symbol, Symbol]) extends BlockTransformer(SymbolRefresher.initSymbolSubst(m)):
   // Although the types created during walking can always be symbol substituted, the user may pass in extra symbol that map across different types
   override def applySimpleSymbol(s: SimpleSymbol): SimpleSymbol = m.getOrElse(s, s).asInstanceOf[SimpleSymbol]
 
@@ -166,5 +173,13 @@ private class SymbolRefresherInternal(m: MutMap[Symbol, Symbol])(using State) ex
   override def applyAssignLhs(s: Assignable): Assignable = s match
     case NoSymbol => NoSymbol
     case s: LocalVarSymbol => m.getOrElse(s, s).asInstanceOf[LocalVarSymbol]
+
+// An internal class so that the actual map can be used
+private class SymbolRefresherInternal(m: MutMap[Symbol, Symbol])(using State) extends SymbolMapTransformer(m):
+  // We have a pretty weird setup here, where we store a mutable state inside the SymbolRefresher
+  // We must initialize the SymbolRefresher by walking before applyBlock
+  def apply(b: Block) =
+    SymbolRefresherWalker(m).applyBlock(b)
+    applyBlock(b)
   
 class SymbolRefresher(m: Map[Symbol, Symbol])(using State) extends SymbolRefresherInternal(MutMap.from(m))

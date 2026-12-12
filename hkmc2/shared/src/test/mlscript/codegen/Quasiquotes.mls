@@ -40,7 +40,7 @@ x `=>
 //│ x1 = globalThis.Object.freeze(new Term.Ref(tmp5));
 //│ Predef.print(x1);
 //│ arr2 = globalThis.Object.freeze([ tmp5 ]);
-//│ globalThis.Object.freeze(new Term.Lam(arr2, x1));
+//│ return globalThis.Object.freeze(new Term.Lam(arr2, x1))
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > Ref(Symbol("x"))
 //│ = Lam([Symbol("x")], Ref(Symbol("x")))
@@ -75,19 +75,19 @@ f`(`0)
 :sjs
 `if `true then `true else `false
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let scrut, tmp21, tmp22, tmp23, tmp24, tmp25, tmp26, tmp27, tmp28, tmp29, tmp30;
-//│ tmp21 = globalThis.Object.freeze(new Term.Symbol("scrut"));
-//│ scrut = globalThis.Object.freeze(new Term.Ref(tmp21));
-//│ tmp22 = globalThis.Object.freeze(new Term.Lit(true));
-//│ tmp25 = globalThis.Object.freeze(new Term.LitPattern(true));
-//│ tmp30 = globalThis.Object.freeze(new Term.Lit(true));
-//│ tmp26 = globalThis.Object.freeze(new Term.Else(tmp30));
-//│ tmp27 = globalThis.Object.freeze(new Term.Branch(scrut, tmp25, tmp26));
-//│ tmp29 = globalThis.Object.freeze(new Term.Lit(false));
-//│ tmp28 = globalThis.Object.freeze(new Term.Else(tmp29));
-//│ tmp23 = globalThis.Object.freeze(new Term.Cons(tmp27, tmp28));
-//│ tmp24 = globalThis.Object.freeze(new Term.Let(tmp21, tmp22, tmp23));
-//│ globalThis.Object.freeze(new Term.IfLike(Term.Keyword.If, tmp24));
+//│ let scrut, tmp22, tmp23, tmp24, tmp25, tmp26, tmp27, tmp28, tmp29, tmp30, tmp31;
+//│ tmp22 = globalThis.Object.freeze(new Term.Symbol("scrut"));
+//│ scrut = globalThis.Object.freeze(new Term.Ref(tmp22));
+//│ tmp23 = globalThis.Object.freeze(new Term.Lit(true));
+//│ tmp26 = globalThis.Object.freeze(new Term.LitPattern(true));
+//│ tmp31 = globalThis.Object.freeze(new Term.Lit(true));
+//│ tmp27 = globalThis.Object.freeze(new Term.Else(tmp31));
+//│ tmp28 = globalThis.Object.freeze(new Term.Branch(scrut, tmp26, tmp27));
+//│ tmp30 = globalThis.Object.freeze(new Term.Lit(false));
+//│ tmp29 = globalThis.Object.freeze(new Term.Else(tmp30));
+//│ tmp24 = globalThis.Object.freeze(new Term.Cons(tmp28, tmp29));
+//│ tmp25 = globalThis.Object.freeze(new Term.Let(tmp22, tmp23, tmp24));
+//│ return globalThis.Object.freeze(new Term.IfLike(Term.Keyword.If, tmp25))
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = IfLike(
 //│   If,
@@ -121,16 +121,16 @@ x `=> `if x `=== `0.0 then `1.0 else x
 :fixme // TODO: error doesn't make much sense (see https://github.com/hkust-taco/mlscript/pull/368#discussion_r2635074722)
 x `=> `if x `== `0.0 then `1.0 else x
 //│ ╔══[COMPILATION ERROR] Cross-stage reference to Predef.equals is only allowed in compiled files due to the lack of `import.meta` in REPL mode.
-//│ ║  l.122: 	x `=> `if x `== `0.0 then `1.0 else x
-//│ ╙──       	             ^^
+//│ ║  l.+1: 	x `=> `if x `== `0.0 then `1.0 else x
+//│ ╙──      	             ^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // We cannot quote a symbol from another file here due to the lack of `import.meta` in REPL mode.
 :ge
 `id`(`42)
 //│ ╔══[COMPILATION ERROR] Cross-stage reference to Predef.id is only allowed in compiled files due to the lack of `import.meta` in REPL mode.
-//│ ║  l.130: 	`id`(`42)
-//│ ╙──       	 ^^
+//│ ║  l.+1: 	`id`(`42)
+//│ ╙──      	 ^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
@@ -138,3 +138,13 @@ fun id(x) = x
 
 `id`(`42)
 //│ = App(fun id, Tup([Lit(42)]))
+
+
+// Quoted references to local vals must use the same variable as their initializer.
+fun quotedLocal() =
+  val fn = `+
+  `fn`(`1, `2)
+
+:expect App(Builtin("+"), Tup([Lit(1), Lit(2)]))
+quotedLocal()
+//│ = App(Builtin("+"), Tup([Lit(1), Lit(2)]))

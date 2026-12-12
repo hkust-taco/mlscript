@@ -6,10 +6,11 @@ import hkmc2.utils.*, shorthands.*
 import syntax.{Literal, Tree, Keyword}, utils.*
 import Message.MessageContext
 import Elaborator.{Ctx, State, ctx}
-import codegen.Lowering
+import codegen.{Lowering, Erasure}
 
 
-class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, Config) extends TermSynthesizer:
+class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, Config, Erasure) extends TermSynthesizer:
+
   import Normalization.*, Mode.*
   import tl.*
 
@@ -38,16 +39,18 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
           these)
   
   extension (lhs: FlatPattern)
-    /** Checks if two patterns are the same. */
-    def =:=(rhs: FlatPattern): Bool = (lhs, rhs) match
+    /** Whether a successful test of `lhs` supplies the test and all field bindings required by `rhs`. */
+    def canReuseFor(rhs: FlatPattern): Bool = (lhs, rhs) match
       case (lhs: FlatPattern.ClassLike, rhs: FlatPattern.ClassLike) =>
-        lhs.constructor.symbol === rhs.constructor.symbol
-      case (FlatPattern.Lit(l1), FlatPattern.Lit(l2)) => l1 === l2
+        // Constructor terms may carry the same preliminary overload-set symbol
+        // while resolution selected different class-like definitions.
+        // Merging also reuses positional field reads. A bare constructor test
+        // has no bindings for a later destructuring pattern on the same value.
+        (lhs.symbol is rhs.symbol) && lhs.arguments.getOrElse(Nil).length >= rhs.arguments.getOrElse(Nil).length
+      case (FlatPattern.Lit(l1), FlatPattern.Lit(l2)) => Literal.sameValue(l1, l2).contains(true)
       case (FlatPattern.Tuple(n1, b1), FlatPattern.Tuple(n2, b2)) => n1 === n2 && b1 === b2
       case (FlatPattern.Record(ls1), FlatPattern.Record(ls2)) =>
-        ls1.lazyZip(ls2).forall:
-          case ((fieldName1, p1), (fieldName2, p2)) =>
-            fieldName1 === fieldName2 && p1 === p2
+        ls1 === ls2
       case (_: FlatPattern.ClassLike, _) | (_: FlatPattern.Lit, _) |
         (_: FlatPattern.Tuple, _) | (_: FlatPattern.Record, _) => false
     /** Checks if `lhs` can be subsumed under `rhs`. */
@@ -57,29 +60,6 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
       case lhs: FlatPattern.ClassLike => lhs.refined = true
       case _ => ()
   
-  extension (lhs: FlatPattern.Record)
-    /** reduces the record pattern `lhs` assuming we have matched `rhs`.
-      * It removes field matches that may now be unnecessary
-      */
-    infix def assuming(rhs: FlatPattern): FlatPattern.Record = rhs match
-      case FlatPattern.Record(rhsEntries) =>
-        val filteredEntries = lhs.entries.filter:
-          (fieldName1, _) => rhsEntries.forall { (fieldName2, _) => !(fieldName1 === fieldName2)}
-        FlatPattern.Record(filteredEntries)
-      case rhs: FlatPattern.ClassLike => rhs.constructor.symbol.flatMap(_.asCls) match
-        case S(cls: ClassSymbol) => cls.defn match
-          case S(ClassDef.Parameterized(params = paramList)) =>
-            // Only `val` parameters are accessible as fields, so only those
-            // can subsume a Record entry. This keeps `assuming` consistent
-            // with `compareCasePattern`'s record and class check.
-            val filteredEntries = lhs.entries.filter:
-              (fieldName1, _) => paramList.params.forall:
-                case param: Param => !(param.flags.isVal && fieldName1 === param.sym.id)
-            FlatPattern.Record(filteredEntries)
-          case S(_) | N => lhs
-        case S(_) | N => lhs
-      case _ => lhs
-
   inline def apply(split: Split): Split = normalize(split)(using VarSet())
 
   /**
@@ -96,9 +76,9 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
   
   extension (split: Split)
     /** Check if any branch in the split tests the given scrutinee. */
-    private def referencesScrutinee(scrutinee: Term.Ref): Bool = split match
+    private def referencesScrutinee(scrutinee: Term.SimpleRef): Bool = split match
       case Split.Cons(Branch(thatScrutinee, _, continuation), tail) =>
-        (scrutinee === thatScrutinee) || continuation.referencesScrutinee(scrutinee) || tail.referencesScrutinee(scrutinee)
+        (scrutinee.sym is thatScrutinee.sym) || continuation.referencesScrutinee(scrutinee) || tail.referencesScrutinee(scrutinee)
       case Split.Let(_, _, tail) => tail.referencesScrutinee(scrutinee)
       case Split.Else(_) | Split.End => false
       case Split.LetSplit(_, tail) => tail.referencesScrutinee(scrutinee)
@@ -112,7 +92,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
 
     /** Specialize this split under the given assumption, falling back to the
       * unchanged split when specialization is a no-op. */
-    private def specialized(mode: Mode, scrutinee: Term.Ref, pattern: FlatPattern)(using VarSet): Split =
+    private def specialized(mode: Mode, scrutinee: Term.SimpleRef, pattern: FlatPattern)(using VarSet): Split =
       specialize(split, mode, scrutinee, pattern).getOrElse(split)
 
   /** Replace all `UseSplit(sym)` references in `split` with a duplicate of `body`. */
@@ -129,7 +109,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
     * `freeSplitSyms` of the recursive result. */
   private def normalizeImpl(split: Split)(using vs: VarSet): Split = split match
     case Split.Cons(Branch(scrutinee, pattern, consequent), alternative) =>
-      log(s"MATCH: ${scrutinee.showDbg} is ${pattern.showDbg}")
+      log(dbg"MATCH: ${scrutinee.showDbg} is ${pattern.showDbg}")
       val specializedConsequent = consequent.specialized(+, scrutinee, pattern)
       if specializedConsequent.isFull then
         // The positive specialization of the consequent ends with `Else` or
@@ -154,13 +134,13 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
               case S(threshold) => normalizedAlternative.size * 2 > threshold
               case N => false
             if shouldShare then
-              log(s"SHARE: let-split ${splitSymbol.nme}, body size ${normalizedAlternative.size}")
+              log(dbg"SHARE: let-split ${splitSymbol.nme}, body size ${normalizedAlternative.size}")
               Split.LetSplit(splitSymbol, Branch(scrutinee, pattern, whenTrue) ~: useSplit)
             else
-              log(s"INLINE: body size ${normalizedAlternative.size} below threshold")
+              log(dbg"INLINE: body size ${normalizedAlternative.size} below threshold")
               Branch(scrutinee, pattern, inlineUseSplit(whenTrue, splitSymbol, normalizedAlternative)) ~: normalizedAlternative
           else
-            log(s"ABSORB: positive consequent absorbed $$${splitSymbol.nme}, no sharing")
+            log(dbg"ABSORB: positive consequent absorbed $$${splitSymbol.nme}, no sharing")
             Branch(scrutinee, pattern, whenTrue) ~: normalizedAlternative
         case (S(positiveAlternative), S(negativeAlternative)) =>
           log("DUP: pos≠, neg≠")
@@ -172,13 +152,13 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
           log("DUP: pos=, neg≠")
           Branch(scrutinee, pattern, normalize(specializedConsequent ++ alternative.duplicate)) ~: normalize(negativeAlternative)
     case Split.Let(v, _, tail) if vs has v =>
-      log(s"LET: SKIP already declared scrutinee $v")
+      log(dbg"LET: SKIP already declared scrutinee $v")
       normalizeImpl(tail)
     case Split.Let(v, rhs, tail) =>
-      log(s"LET: $v")
+      log(dbg"LET: $v")
       Split.Let(v, rhs, normalizeImpl(tail)(using vs + v))
     case split @ Split.Else(default) =>
-      log(s"DFLT: ${default.showDbg}")
+      log(dbg"DFLT: ${default.showDbg}")
       split
     case Split.End => Split.End
     case Split.LetSplit(sym, tail) => Split.LetSplit(sym, normalizeImpl(tail))
@@ -194,11 +174,11 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
     * `UseSplit` reference is preserved to maintain join-point sharing.
     *
     * In mode `+` (positive), keeps branches consistent with the assumption:
-    *   - Case 1.1.1: Same pattern (`=:=`) → merge continuation and tail via alias bindings.
+    *   - Case 1.1.1: Same test with the required bindings → merge continuation and tail via alias bindings.
     *   - Case 1.1.2: Branch pattern is more specific (`thatPattern <:< pattern`) → keep as-is,
     *     mark the specializing pattern as refined, and recurse into the tail so remaining
     *     branches on the same scrutinee are simplified with the known assumption.
-    *   - Case 1.1.4: Branch is a record → simplify fields already matched by the assumption.
+    *   - Case 1.1.4: Both patterns are records → reuse field reads with the same bindings.
     *   - Case 1.1.5: Specializing pattern is more specific (`pattern <:< thatPattern`) → keep as-is
     *     (the branch always matches when the assumption holds).
     *   - Case 1.1.6: Patterns are unrelated — if provably disjoint (e.g., different literals,
@@ -214,7 +194,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
   private def specialize(
       split: Split,
       mode: Mode,
-      scrutinee: Term.Ref,
+      scrutinee: Term.SimpleRef,
       pattern: FlatPattern
   )(using VarSet): Opt[Split] = trace(
     pre = s"S$mode <<< ${scrutinee.showDbg} is ${pattern.showDbg} : ${split.prettyPrint}",
@@ -224,33 +204,29 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
       case Split.End => log("CASE Nil"); N
       case Split.Else(_) => log("CASE Else"); N
       case split @ Split.Let(sym, _, tail) =>
-        log(s"CASE Let ${sym}")
+        log(dbg"CASE Let ${sym}")
         rec(tail).map(newTail => split.copy(tail = newTail))
       case split @ Split.Cons(head @ Branch(thatScrutinee, thatPattern, continuation), tail) =>
-        log(s"CASE Cons ${head.showDbg}")
-        if scrutinee === thatScrutinee then mode match
+        log(dbg"CASE Cons ${head.showDbg}")
+        if scrutinee.sym is thatScrutinee.sym then mode match
           case + =>
-            log(s"Case 1.1: $scrutinee === $thatScrutinee")
-            if thatPattern =:= pattern then
-              log(s"Case 1.1.1: $pattern =:= $thatPattern")
+            log(dbg"Case 1.1: $scrutinee === $thatScrutinee")
+            if pattern.canReuseFor(thatPattern) then
+              log(dbg"Case 1.1.1: $pattern =:= $thatPattern")
               S(aliasBindings(pattern, thatPattern)(rec(continuation).getOrElse(continuation) ++ rec(tail).getOrElse(tail)))
             else if thatPattern <:< pattern then
-              log(s"Case 1.1.2: $pattern <:< $thatPattern")
+              log(dbg"Case 1.1.2: $pattern <:< $thatPattern")
               pattern.markAsRefined
               rec(tail).map(newTail => split.copy(tail = newTail))
-            else thatPattern match
-            case thatPattern: FlatPattern.Record =>
-              log(s"Case 1.1.4: $thatPattern is a record")
-              // we can use information if pattern is itself a record, or if it is a constructor with arguments
-              val simplifiedRecord = thatPattern assuming pattern
-              if simplifiedRecord.entries.isEmpty then
-                S(tail)
-              else if simplifiedRecord.entries.length == thatPattern.entries.length then
-                // `assuming` only filters, so equal length means no field was
-                // removed — the split is structurally unchanged.
-                N
-              else
-                S(Split.Cons(Branch(thatScrutinee, simplifiedRecord, continuation), tail))
+            else (thatPattern, pattern) match
+            case (record: FlatPattern.Record, known: FlatPattern.Record) =>
+              // A successful record test also binds its field values. Reuse a read only
+              // when the earlier test initialized the same symbol for that field.
+              val pending = record.entries.filterNot(known.entries.contains)
+              if pending.isEmpty then
+                S(rec(continuation).getOrElse(continuation) ++ rec(tail).getOrElse(tail))
+              else if pending.length == record.entries.length then N
+              else S(Branch(thatScrutinee, FlatPattern.Record(pending), continuation) ~: tail)
             case _ =>
               if pattern <:< thatPattern then
                 // TODO: the warning will be useful when we have inheritance information
@@ -261,40 +237,40 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
                 //     case Pattern.Class(cls, _, _) => cls.toLoc
                 //     case _ => thatPattern.toLoc
                 //   }))
-                log(s"case 1.1.5: $pattern <:< $thatPattern")
+                log(dbg"case 1.1.5: $pattern <:< $thatPattern")
                 N
               else
                 if areProvablyDisjoint(pattern, thatPattern) then
-                  log(s"Case 1.1.6: $pattern and $thatPattern are provably disjoint")
+                  log(dbg"Case 1.1.6: $pattern and $thatPattern are provably disjoint")
                   S(rec(tail).getOrElse(tail))
                 else
                   // When patterns are not provably disjoint, we cannot assume
                   // the scrutinee can't match both (e.g., conjunction patterns
                   // like `A & B`). Keep the branch.
-                  log(s"Case 1.1.6: $pattern and $thatPattern are not provably disjoint")
+                  log(dbg"Case 1.1.6: $pattern and $thatPattern are not provably disjoint")
                   (rec(continuation), rec(tail)) match
                     case (N, N) => N
                     case (optCont, optTail) =>
                       S(head.copy(continuation = optCont.getOrElse(continuation)) ~: optTail.getOrElse(tail))
           case - =>
-            log(s"Case 1.2: $scrutinee === $thatScrutinee")
-            if thatPattern =:= pattern || thatPattern <:< pattern then
-              log(s"Case 1.2.1: $pattern =:= (or <:<) $thatPattern")
+            log(dbg"Case 1.2: $scrutinee === $thatScrutinee")
+            if pattern.canReuseFor(thatPattern) || thatPattern <:< pattern then
+              log(dbg"Case 1.2.1: $pattern =:= (or <:<) $thatPattern")
               S(rec(tail).getOrElse(tail))
             else
-              log(s"Case 1.2.2: $pattern are unrelated to $thatPattern")
+              log(dbg"Case 1.2.2: $pattern are unrelated to $thatPattern")
               rec(tail).map(newTail => split.copy(tail = newTail))
         else
-          log(s"Case 2: $scrutinee =/= $thatScrutinee")
+          log(dbg"Case 2: $scrutinee =/= $thatScrutinee")
           (rec(continuation), rec(tail)) match
             case (N, N) => N
             case (optCont, optTail) =>
               S(head.copy(continuation = optCont.getOrElse(continuation)) ~: optTail.getOrElse(tail))
       case split @ Split.LetSplit(sym, tail) =>
-        log(s"CASE LetSplit ${sym.nme}")
+        log(dbg"CASE LetSplit ${sym.nme}")
         rec(tail).map(newTail => split.copy(tail = newTail))
       case split @ Split.UseSplit(sym) =>
-        log(s"CASE UseSplit ${sym.nme}")
+        log(dbg"CASE UseSplit ${sym.nme}")
         // UseSplit references a shared body. If the body mentions the current
         // scrutinee, inline it and specialize; otherwise keep the reference.
         // When rec returns N (body unchanged), the UseSplit is preserved to
@@ -307,6 +283,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
   
   private def aliasBindings(p: FlatPattern, q: FlatPattern): Split => Split = (p, q) match
     case (FlatPattern.ClassLike(_, _, S(ss1), _), FlatPattern.ClassLike(_, _, S(ss2), _)) =>
+      // canReuseFor ensures ss1 provides every position of ss2; the branch needs only that prefix.
       ss1.iterator.zip(ss2.iterator).foldLeft(identity[Split]):
         case (acc, (l, r)) if l._1 === r._1 => acc
         case (acc, (l, r)) => innermost => Split.Let(r._1, l._1.safeRef, acc(innermost))
@@ -314,40 +291,74 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
   
   import codegen.*, lowering.{term_nonTail, subTerm_nonTail, unreachableFn}
   
+  /** The terms that the lowering of one normalized split has reached, which tells the occurrences of a term
+    * apart.
+    *
+    * Normalization specializes the branches that follow a test for each outcome of the test, and inlines the
+    * small splits that several branches share. Both place one `Term` under several branches of the
+    * normalized split, so `lowerSplit` reaches that term once per branch. Lowering a term emits the
+    * definitions that it contains under the symbols that the term holds: its classes, its functions, the
+    * parameters of its lambdas. A symbol has one IR definition (see the design notes in `Block.scala`), and
+    * code generation rejects a class or a function that is defined twice in one scope. Every occurrence
+    * after the first is therefore lowered from a copy of the term, whose definitions have their own symbols
+    * and whose references to the bindings in scope around the term are unchanged.
+    *
+    * Normalization does not copy the terms itself: it creates these occurrences in several places, and it
+    * compares the symbols of the splits that it specializes, which a copy of a whole split would replace.
+    */
+  private final class Occurrences:
+    private val reached = collection.mutable.Set.empty[Identity[Term]]
+    /** The term to lower for an occurrence of `term`: `term` itself the first time, then a copy each time. */
+    def next(term: Term): Term = if reached.add(Identity(term)) then term else term.mkClone
+  
   private def lowerSplit
       (split: Split, cont: Result => Block)
       (using form: IfLikeForm)
-      (using LoweringCtx)
+      (using occurrences: Occurrences)
+      (using Config, LoweringCtx)
       : Block =
     split match
-    case Split.Let(sym, trm, tl) =>
+    case Split.Let(sym, source, tl) =>
       LoweringCtx.loweringCtx.collectScopedSym(sym)
+      val trm = occurrences.next(source)
       term_nonTail(trm): r =>
-        Assign(sym, r, lowerSplit(tl, cont))
+        def bind(bound: Result): Block = Assign(sym, bound, lowerSplit(tl, cont))
+        sym match
+          // Pattern compilation declares the types of its temporaries, such as a string's head
+          // or a matcher's Boolean result, and binds them to calls of untyped runtime helpers.
+          // Such values have the declared representation by construction.
+          case sym: TempSymbol => bind(r.coerceToKnown(sym.erasedType.getOrElse(ErasedType.Unknown), trm.toLoc))
+          case _ => lowering.castTo(r, sym.erasedType, trm.toLoc)(bind)
     case Split.Cons(Branch(scrut, pat, tail), restSplit) =>
       subTerm_nonTail(scrut): sr =>
-        tl.log(s"Binding scrut $scrut to $sr (${summon[LoweringCtx].map})") 
+        tl.log(dbg"Binding scrut $scrut to $sr (${summon[LoweringCtx].localVals})")
         def mkMatch(cse: Case -> Block) = Match(sr, cse :: Nil,
             S(lowerSplit(restSplit, cont)),
             End()
           )
-        pat match
+        /** Binds the arguments of a class pattern of `ctorSym` to the `fields` they destructure, then lowers `tail`. */
+        def bindArgs(ctorSym: ClassLikeSymbol, fields: Ls[TermSymbol], args: Ls[LocalVarSymbol -> Opt[Loc]]): Block =
+          (fields, args) match
+          case (_, Nil) => lowerSplit(tail, cont)
+          case (param :: ps, (arg, loc) :: rest) =>
+            // Positional patterns do not spell the field name. Locate the extraction at the sub-pattern.
+            Assign(arg, Select(sr, Tree.Ident(param.id.name))(S(param), loc)(false), bindArgs(ctorSym, ps, rest))
+          case (Nil, _ :: _) => lastWords(s"Missing positional field for pattern of ${ctorSym.nme}")
+        decideByRepresentation(sr, pat) match
+        case S(true) => pat match
+          // A class pattern that always matches still binds the fields it destructures.
+          case FlatPattern.ClassLike(symbol = cls: ClassSymbol, arguments = S(args)) =>
+            for (arg, _) <- args do LoweringCtx.loweringCtx.collectScopedSym(arg)
+            bindArgs(cls, cls.destructuredFields.getOrElse(Nil), args)
+          case _ => lowerSplit(tail, cont)
+        case S(false) => lowerSplit(restSplit, cont)
+        case N => pat match
           case FlatPattern.Lit(lit) => mkMatch(Case.Lit(lit) -> lowerSplit(tail, cont))
           case FlatPattern.ClassLike(ctor, symbol, argsOpt, _refined) =>
             for args <- argsOpt; (arg, _) <- args do LoweringCtx.loweringCtx.collectScopedSym(arg)
             /** Make a continuation that creates the match. */
-            def k(ctorSym: ClassLikeSymbol, clsParams: Ls[TermSymbol])(st: Path): Block =
-              val args = argsOpt.map(_.map(_._1)).getOrElse(Nil)
-              // Normalization should reject cases where the user provides
-              // more sub-patterns than there are actual class parameters.
-              assert(argsOpt.isEmpty || args.length <= clsParams.length, (argsOpt, clsParams))
-              def mkArgs(args: Ls[TermSymbol -> LocalVarSymbol])(using LoweringCtx): Case -> Block = args match
-                case Nil =>
-                  Case.Cls(ctorSym, st) -> lowerSplit(tail, cont)
-                case (param, arg) :: args =>
-                  val (cse, blk) = mkArgs(args)
-                  (cse, Assign(arg, Select(sr, new Tree.Ident(param.id.name).withLocOf(arg))(S(param))(false), blk))
-              mkMatch(mkArgs(clsParams.iterator.zip(args).toList))
+            def k(ctorSym: ClassLikeSymbol, clsParams: Opt[Ls[TermSymbol]])(st: Path): Block =
+              mkMatch(Case.Cls(ctorSym, st) -> bindArgs(ctorSym, clsParams.getOrElse(Nil), argsOpt.getOrElse(Nil)))
             symbol match
               case cls: ClassSymbol if ctx.builtins.virtualClasses contains cls =>
                 // [invariant:0] Some classes (e.g., `Int`) from `Prelude` do
@@ -355,29 +366,28 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
                 // (e.g., `JSBuilder`) will not be able to handle the corresponding selections.
                 // In this case the second parameter of `Case.Cls` will not be used.
                 // So we do not elaborate `ctor` when the `cls` is virtual
-                // and use it `Predef.unreachable` here.
-                k(cls, Nil)(unreachableFn)
+                // and use it `Predef.unreachable` here,
+                // located at `ctor` for the diagnostics of backends that cannot test `cls`.
+                k(cls, cls.destructuredFields)(unreachableFn.withLoc(ctor.toLoc))
               case cls: ClassSymbol =>
-                subTerm_nonTail(ctor)(k(cls,
-                  cls.tree.clsParams.headOption.getOrElse(Nil) // FIXME? case when there are only aux parameter lists
-                  ))
+                subTerm_nonTail(ctor)(k(cls, cls.destructuredFields))
               case mod: ModuleOrObjectSymbol =>
-                subTerm_nonTail(ctor)(k(mod, Nil))
+                subTerm_nonTail(ctor)(k(mod, N))
           case FlatPattern.Tuple(len, inf) => mkMatch(Case.Tup(len, inf) -> lowerSplit(tail, cont))
           case FlatPattern.Record(entries) =>
             for (_, s) <- entries do LoweringCtx.loweringCtx.collectScopedSym(s)
             val objectSym = ctx.builtins.Object
             mkMatch( // checking that we have an object
-              Case.Cls(objectSym, Select(State.globalThisSymbol.asThis, Tree.Ident(objectSym.nme))(S(objectSym))(false)),
+              Case.Cls(objectSym, State.globalThisSymbol.asThis.sel(objectSym)),
               entries.foldRight(lowerSplit(tail, cont)):
                 case ((fieldName, fieldSymbol), blk) =>
                   mkMatch(
                     Case.Field(fieldName, safe = true), // we know we have an object, no need to check again
-                    Assign(fieldSymbol, Select(sr, fieldName)(N)(false), blk)
+                    Assign(fieldSymbol, Select(sr, fieldName)(N, N)(false), blk)
                   )
             )
     case Split.Else(els) =>
-      term_nonTail(els, inStmtPos = form.isImperative)(cont)
+      term_nonTail(occurrences.next(els), inStmtPos = form.isImperative)(cont)
     case Split.End =>
       // * See comment [comment:1] above
       if form is IfLikeForm.While then End()
@@ -388,7 +398,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
       val joinLabel = new LabelSymbol(N, sym.nme)
       sym.label = S(joinLabel)
       val transfersControl = cont match
-        case Ret | Thrw => true
+        case tailOp: TailOp => tailOp.transfersControl
         case _ => false
       if transfersControl then
         // Ret/Thrw emit `return`/`throw`, which transfer control out of the block
@@ -400,32 +410,108 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
         // the Label body into the rest. Wrap with an exit label and temp variable so every path stores its
         // result, breaks to exitLabel, then the original cont runs once.
         val exitLabel = new LabelSymbol(N, sym.nme + "$x")
-        val tmp = new TempSymbol(N)
+        val tmp = new TempSymbol(N, initErasedType = N)
         LoweringCtx.loweringCtx.collectScopedSym(tmp)
-        val exitCont: Result => Block = r => Assign(tmp, r, Break(exitLabel))
+        // The representations of the results stored into `tmp`, recorded as each path is lowered. As with the
+        // `if`-result temp below, `tmp` is named before those paths are lowered, so the join can only be
+        // applied once both have been seen - here, before `cont` reads it.
+        var pathTypes: Ls[Opt[codegen.ErasedValueType]] = Nil
+        val exitCont: Result => Block = r =>
+          pathTypes ::= r.erasedType
+          Assign(tmp, r, Break(exitLabel))
         val bodyBlock = lowerSplit(sym.body, exitCont)
         val tailBlock = lowerSplit(tail, exitCont)
+        joinTempType(tmp, pathTypes)
         Label(exitLabel, false, Label(joinLabel, false, tailBlock, bodyBlock), cont(tmp.asSimpleRef))
     case Split.UseSplit(sym) =>
       sym.label match
         case S(label) => Break(label)
         case N => lowerSplit(sym.body, cont) // fallback: inline if no label
   
+  /** The patterns for which [[decideByRepresentation]] has reported a warning.
+    *
+    * Normalization can duplicate a split, and the copies share the patterns of their branches, so a pattern can be
+    * lowered several times. Recording the patterns by identity keeps the warning about a pattern from being repeated
+    * for each copy. As each `if`-like term is lowered by its own `Normalization` instance, this only holds the
+    * patterns of that term.
+    */
+  private val reportedDecisions =
+    java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[FlatPattern, java.lang.Boolean])
+  
+  /** Decides whether `pat` matches the value of the scrutinee `scrut` when their representations settle it, which is
+    * the case when the values of either of them are unboxed.
+    *
+    * The values of the unboxed types (`Int32`, `Int64`, `Float32` and `Float64`) carry no runtime type information,
+    * and lowering only lets them flow into slots of their own type, which hold no other values. So, a scrutinee of an
+    * unboxed type matches the class pattern of that type and the patterns of no other type, and a pattern of an
+    * unboxed type matches no scrutinee of another type. Only the literal patterns of the scrutinee's own unboxed type
+    * need to test the scrutinee's value at runtime.
+    *
+    * As a match decided this way is redundant, this reports a warning located at the pattern. A class pattern that
+    * always matches is not redundant when it destructures the scrutinee, which is then the purpose of the pattern.
+    *
+    * @return whether `pat` matches, or `N` if this must be tested at runtime.
+    */
+  private def decideByRepresentation(scrut: Path, pat: FlatPattern): Opt[Bool] =
+    def unboxed(tpe: CanonicalErasedValueType): Opt[PrimitiveType] = tpe match
+      case ErasedType.Primitive(prim) => S(prim)
+      case _ => N
+    val patPrim = pat match
+      case FlatPattern.ClassLike(symbol = cls: ClassSymbol) => unboxed(CanonicalErasedValueType(rsc = S(false), cls))
+      case FlatPattern.Lit(lit) => unboxed(ErasedType.ofLiteral(lit).canonicalize)
+      case _ => N
+    val scrutType = scrut.erasedType_!.canonicalize
+    // * The scrutinees of the lowered splits are synthesized references, which have no location of their own,
+    // * so the message names the type of the scrutinee rather than pointing at it.
+    def decided(matches: Bool, message: Message): Opt[Bool] =
+      if reportedDecisions.add(pat) then
+        raise(WarningReport(message -> pat.toLoc :: Nil, source = Diagnostic.Source.Compilation))
+      S(matches)
+    (patPrim, unboxed(scrutType)) match
+    case (S(p), S(s)) if p == s => pat match
+      case _: FlatPattern.Lit => N
+      case FlatPattern.ClassLike(arguments = S(_)) => S(true)
+      case _ => decided(true, msg"This pattern always matches, as its scrutinee has type '${scrutType.describe}'")
+    case (S(p), _) => decided(false, scrutType match
+      case ErasedType.Nothing => msg"This pattern never matches, as its scrutinee has type 'Nothing'"
+      case _ => msg"This pattern never matches, as values of type '${ErasedType.Primitive(p).describe
+        }' cannot be used at the type '${scrutType.describe}' of its scrutinee")
+    case (N, S(_)) =>
+      decided(false, msg"This pattern never matches, as its scrutinee has type '${scrutType.describe
+        }', whose values only match patterns of that type")
+    case (N, N) => N
+  
   /**
     * Make a block that throws the match error. We might add the information of
     * match failure in the future.
     */
-  private def throwMatchErrorBlock =
-    Throw(Instantiate(mut = false, Select(State.globalThisSymbol.asThis, Tree.Ident("Error"))(S(ctx.builtins.Error))(false),
-        (Value.Lit(syntax.Tree.StrLit("match error")).asArg :: Nil) :: Nil)(InstantiateMetadata.empty)) // TODO add failed-match scrutinee info
-  
+  private def throwMatchErrorBlock(using Config) =
+    Throw(Instantiate(mut = false, State.globalThisSymbol.asThis.sel(ctx.builtins.Error),
+        (Value.Lit(syntax.Tree.StrLit("match error"))(N).asArg :: Nil) :: Nil)(InstantiateMetadata.empty, N), // TODO add failed-match scrutinee info
+      annotations = if config.aggressive then Annot.Pure()(N) :: Nil else Nil)
+
+  /** Gives a lowering temp the join of the representations of the results stored into it.
+    *
+    * A temp holding the result of a branching term is named before its branches are lowered, so its own
+    * representation is only known once every branch has been seen; this must therefore run after they are
+    * lowered and before the continuation reads the temp.
+    *
+    * A branch of unknown representation, or a join with no common representation, leaves the temp untyped,
+    * which is what it was before any join existed: the join can only add information.
+    */
+  private def joinTempType(sym: TempSymbol, branchTypes: Ls[Opt[codegen.ErasedValueType]]): Unit =
+    if branchTypes.nonEmpty && branchTypes.forall(_.isDefined) then
+      branchTypes.flatten.map(_.canonicalize).reduce(ErasedType.lub) match
+      case _: ErasedType.Incompatible => ()
+      case joined => sym.erasedType = S(joined)
+
   import syntax.Keyword.{`if`, `while`}
   
   def apply(t: Term.IfLike)(k: Result => Block)(using config: Config)(using LoweringCtx): Block =
     val newSplit = t.split.getExpandedSplit
     scoped("ucs:desugared"):
-      log(s"Split with nested patterns:\n${t.split.prettyPrint(t.kw)}")
-      log(s"Expanded split with flattened patterns:\n${newSplit.prettyPrint}")
+      log(dbg"Split with nested patterns:\n${t.split.prettyPrint(t.kw)}")
+      log(dbg"Expanded split with flattened patterns:\n${newSplit.prettyPrint}")
     this(newSplit, t.form, S(t), k)
   
   def apply(t: Term.SynthIf)(k: Result => Block)(using Config, LoweringCtx): Block =
@@ -448,6 +534,10 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
     val useNestedScoped = form is IfLikeForm.While
     (if useNestedScoped then LoweringCtx.nestScoped else outerCtx).givenIn:
       var usesResTmp = false
+      // The erased types of the branch results assigned to `l`, recorded as each branch is lowered.
+      // `l` is named at the first such assignment, so its own representation can only be known once
+      // every branch has been seen; the join happens after `mainBlock` is built.
+      var branchTypes: Ls[Opt[codegen.ErasedValueType]] = Nil
       // The symbol of the temporary variable for the result of the `if`-like term.
       // It will be created in one of the following situations.
       // 1. The continuation `k` is not a tail operation.
@@ -455,7 +545,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
       // 3. The term is a `while` and the result is used.
       lazy val l =
         usesResTmp = true
-        val res = new TempSymbol(t)
+        val res = new TempSymbol(t, initErasedType = N)
         outerCtx.collectScopedSym(res)
         res
       // The symbol for the loop label if the term is a `while`.
@@ -464,20 +554,26 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
         val res = new BlockMemberSymbol("while", Nil, false)
         outerCtx.collectScopedSym(res)
         res
-      lazy val tSym = TermSymbol.fromFunBms(f, N)
+      // * The loop function takes one empty parameter list and returns either a body result or Runtime.LoopEnd.
+      lazy val loopSignature = FunDefn.Signature.fromParams(codegen.LoweredParamList.plain(Nil)(N) :: Nil, codegen.ErasedResult.Direct(N))
+      lazy val tSym = TermSymbol(syntax.Fun, N, Tree.Ident(f.nme), S(loopSignature.erasure))
       val normalized = tl.scoped("ucs:normalize"):
         normalize(inputSplit)(using VarSet())
       tl.scoped("ucs:normalized"):
-        tl.log(s"Normalized:\n${normalized.prettyPrint}")
+        tl.log(dbg"Normalized:\n${normalized.prettyPrint}")
       lazy val assignResult = (r: Result) =>
         form match
-        case IfLikeForm.ReturningIf => if (k is Ret) || (k is Thrw) then k(r) else Assign(l, r, End())
+        case IfLikeForm.ReturningIf =>
+          if (k is Ret) || (k is Thrw) then k(r)
+          else
+            branchTypes ::= r.erasedType
+            Assign(l, r, End())
         case IfLikeForm.ImperativeIf => Assign.discard(r, End())
-        case IfLikeForm.While => Assign(State.noSymbol, r, loopCont)
+        case IfLikeForm.While => Assign(NoSymbol, r, loopCont)
       // NOTE: `shouldRewriteWhile` is not the same as `config.rewriteWhileLoops`
       // as shouldRewriteWhile is always true when effect handler lowering is on
       lazy val loopCont = if config.shouldRewriteWhile
-        then Return(Call(f.asMemberRef(tSym), Nil ne_:: Nil)(CallMetadata.mlsFunWithEffect))
+        then Return(Call(f.asMemberRef(tSym), Nil ne_:: Nil)(CallMetadata.mlsFunWithEffect, N))
         else Continue(loopLabel)
       val cont =
         form match
@@ -493,31 +589,40 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
           else assignResult
       val mainBlock =
         given IfLikeForm = form
+        given Occurrences = new Occurrences
         lowerSplit(normalized, cont)
       val body =
         Scoped(
           if useNestedScoped then LoweringCtx.loweringCtx.getCollectedSym else Set.empty,
           mainBlock)
+      // Give the result temp the join of its branches' representations, after `mainBlock` and before `rest`
+      // reads `l`. This is what lets a conditional whose branches agree on a primitive representation keep
+      // it, instead of forcing the branches through the top type and rejecting the read.
+      if usesResTmp then joinTempType(l, branchTypes)
       // Embed the `body` into `Label` if the term is a `while`.
-      lazy val rest = if usesResTmp then k(l.asSimpleRef) else k(lowering.unit)
+      lazy val rest =
+        // The loop label is generated here and can only be continued, never
+        // broken to by source code. An abortive body therefore cannot reach k.
+        if form === IfLikeForm.While && body.isAbortive then End()
+        else if usesResTmp then k(l.asSimpleRef) else k(lowering.unit)
       val block =
         if form === IfLikeForm.While then
           // NOTE: `shouldRewriteWhile` is not the same as `config.rewriteWhileLoops`
           // as shouldRewriteWhile is always true when effect handler lowering is on
           if config.shouldRewriteWhile then
-            val loopResult = TempSymbol(N)
-            val isReturned = TempSymbol(N)
+            val loopResult = TempSymbol(N, initErasedType = N)
+            val isReturned = TempSymbol(N, initErasedType = S(ErasedType.Bool))
             outerCtx.collectScopedSym(loopResult)
             outerCtx.collectScopedSym(isReturned)
             val loopEnd: Path =
-              Select(State.runtimeSymbol.asSimpleRef, Tree.Ident("LoopEnd"))(S(State.loopEndSymbol))(false)
+              State.runtimeSymbol.asSimpleRef.sel(State.loopEndSymbol)
             val blk = blockBuilder
-              .define(FunDefn(N, f, tSym, PlainParamList(Nil) :: Nil, Begin(body, Return(loopEnd)))(configOverride = N, annotations = Nil))
-              .assign(loopResult, Call(f.asMemberRef(tSym), Nil ne_:: Nil)(CallMetadata.mlsFunWithEffect))
+              .define(FunDefn(N, f, tSym, loopSignature, Begin(body, Return(loopEnd)))(configOverride = N, annotations = Nil))
+              .assign(loopResult, Call(f.asMemberRef(tSym), Nil ne_:: Nil)(CallMetadata.mlsFunWithEffect, N))
             if summon[LoweringCtx].mayRet then
               blk
                 .assign(isReturned, Call(State.builtinOpsMap("!==").asSimpleRef,
-                  (loopResult.asPath.asArg :: loopEnd.asArg :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun))
+                  (loopResult.asPath.asArg :: loopEnd.asArg :: Nil) ne_:: Nil)(CallMetadata.defaultMlsFun, N))
                 .ifthen(isReturned.asSimpleRef, Case.Lit(Tree.BoolLit(true)),
                   Return(loopResult.asSimpleRef),
                   N
@@ -527,6 +632,10 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
               blk.rest(rest)
           else
             Begin(Label(loopLabel, true, body, End()), rest)
+        else if body.isAbortive then
+          // Do not lower the continuation of an exhaustive returning split.
+          // Its unreachable result need not inhabit the function's representation.
+          body
         else if k.isInstanceOf[TailOp]
           && !form.isImperative
             // * ^ Generated imperative `if` branches do not always yield a value, so if we removed this,
@@ -537,7 +646,7 @@ class Normalization(lowering: Lowering)(using tl: TL)(using Raise, Ctx, State, C
         else
           Begin(body, rest)
       scoped("ucs:lowered"):
-        log(s"Lowered:\n${block.showAsTree}")
+        log(dbg"Lowered:\n${block.showAsTree}")
       block
 end Normalization
 
@@ -545,36 +654,24 @@ object Normalization:
   /**
     * Subtyping relations used in normalization and coverage checking.
     */
-  def compareCasePattern(lhs: FlatPattern, rhs: FlatPattern)(using ctx: Elaborator.Ctx): Bool =
-    import FlatPattern.*, ctx.builtins as blt
+  def compareCasePattern(lhs: FlatPattern, rhs: FlatPattern)(using ctx: Elaborator.Ctx)(using State): Bool =
+    import codegen.ErasedType, FlatPattern.*, ctx.builtins as blt
     (lhs, rhs) match
-    // `Object` is the supertype of all (non-virtual) classes and modules.
-    case (ClassLike(_, cs: ClassSymbol, _, _), ClassLike(symbol = blt.`Object`))
-        if !ctx.builtins.virtualClasses.contains(cs) => true
-    // Class and module are subtypes of `Object`.
-    case (ClassLike(_, cs: ModuleOrObjectSymbol, _, _), ClassLike(symbol = blt.`Object`)) => true
+    case (ClassLike(_, cs, _, _), ClassLike(symbol = blt.`Object`)) => ErasedType.isSubtypeOf(cs, blt.Object).contains(true)
     case (Tuple(n1, false), Tuple(n2, false)) if n1 === n2 => true
     case (Tuple(n1, _), Tuple(n2, true)) if n2 <= n1 => true
-    // Note: We don't make Int31 compatible with Num, since Int31 needs to know how it should be
-    // sign-extended in order to convert into a Num.
-    case (ClassLike(symbol = blt.`Int`), ClassLike(symbol = blt.`Num`)) => true
     // TODO(Derppening): Do we limit IntLit to (1 << 31) - 1 for `Int31`?
     case (Lit(Tree.IntLit(_)), ClassLike(symbol = blt.`Int` | blt.`Int31` | blt.`Num`)) => true
     case (Lit(Tree.StrLit(_)), ClassLike(symbol = blt.`Str`)) => true
     case (Lit(Tree.DecLit(_)), ClassLike(symbol = blt.`Num`)) => true
     case (Lit(Tree.BoolLit(_)), ClassLike(symbol = blt.`Bool`)) => true
+    case (Lit(Tree.MachineNumLit(num)), ClassLike(symbol = cls)) => isSubclassOf(blt.machineNumClass(num.tpe), cls)
     case (Record(entries1), Record(entries2)) =>
-      entries1.forall { (fieldName1, _) => entries2.exists { (fieldName2, _) => fieldName1 === fieldName2 } }
-    case (Record(entries), rhs: ClassLike) =>
-      val clsParams = rhs.constructor.symbol.flatMap(_.asCls) match
-        case S(symbol) => symbol.defn match
-          case S(ClassDef.Parameterized(params = paramList)) => paramList.params
-          case S(_) | N => Nil
-        case (S(_) | N) => Nil
-      entries.forall { (fieldName, _) => clsParams.exists {
-        case Param(flags = FldFlags(isVal = isVal), sym = sym) => isVal && fieldName === sym.id
-      }}
-    // Check user-defined class hierarchy via extends clauses.
+      entries2.forall { (required, _) => entries1.exists { (field, _) => field === required } }
+    // Check the class hierarchy via extends clauses. This includes virtual
+    // classes such as `Int <: Num`, whose relationship is declared in Prelude.
+    // `Int31` deliberately does not extend `Num`: converting it to a `Num`
+    // needs to know how the value should be sign-extended.
     case (ClassLike(_, lhsSym, _, _), ClassLike(_, rhsSym, _, _)) =>
       isSubclassOf(lhsSym, rhsSym)
     case (_: FlatPattern, _: FlatPattern) => false
@@ -585,10 +682,10 @@ object Normalization:
     * Returns `true` for clear-cut cases (e.g., different literals,
     * incompatible tuple sizes, sibling classes under single inheritance).
     */
-  def areProvablyDisjoint(lhs: FlatPattern, rhs: FlatPattern)(using ctx: Elaborator.Ctx): Bool =
+  def areProvablyDisjoint(lhs: FlatPattern, rhs: FlatPattern)(using ctx: Elaborator.Ctx)(using State): Bool =
     import FlatPattern.*
     (lhs, rhs) match
-    case (Lit(l1), Lit(l2)) => !(l1 === l2)
+    case (Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2).contains(false)
     case (Tuple(n1, false), Tuple(n2, false)) => n1 =/= n2
     case (Tuple(n1, true), Tuple(n2, false)) => n2 < n1
     case (Tuple(n1, false), Tuple(n2, true)) => n1 < n2
@@ -596,36 +693,32 @@ object Normalization:
     case (_: ClassLike, Lit(_)) => !compareCasePattern(rhs, lhs)
     case (Lit(_), Tuple(_, _)) | (Tuple(_, _), Lit(_)) => true
     case (Record(_), Lit(_)) | (Lit(_), Record(_)) => true
-    case (Record(_), Tuple(_, _)) | (Tuple(_, _), Record(_)) => true
+    // A collection can satisfy a tuple's length test and expose the fields of a record pattern.
+    case (Record(_), Tuple(_, _)) | (Tuple(_, _), Record(_)) => false
     // Under the single-inheritance restriction, two classes where neither is a
     // subclass of the other are provably disjoint. When we add matchable
     // class-like things with multiple inheritance (e.g., interfaces), this check
-    // will need to be refined.
+    // will need to be refined. `compareCasePattern` includes reflexive
+    // subtyping, so two occurrences of the same class are not considered
+    // disjoint.
     case (ClassLike(_, lhsSym, _, _), ClassLike(_, rhsSym, _, _)) =>
-      !isSubclassOf(lhsSym, rhsSym) && !isSubclassOf(rhsSym, lhsSym)
+      !compareCasePattern(lhs, rhs) && !compareCasePattern(rhs, lhs)
     case _ => false
   
-  /** Get the parent class-like symbol from the extends clause of a class or module. */
-  private def getParentClassLikeSymbol(sym: ClassSymbol | ModuleOrObjectSymbol)
-      : Opt[ClassSymbol | ModuleOrObjectSymbol] =
-    val ext: Opt[Term.New] = sym match
-      case cls: ClassSymbol => cls.defn.flatMap(_.ext)
-      case mod: ModuleOrObjectSymbol => mod.defn.flatMap(_.ext)
-    ext.flatMap(nw => nw.cls.symbol.flatMap(_.asClsOrMod))
-  
   /** Check if `child` is a subclass of `parent` by traversing the class hierarchy.
-    * Uses a visited set to avoid infinite loops in case of cyclic inheritance. */
+    * Uses a visited set to avoid infinite loops in case of cyclic inheritance.
+    * TODO: Cache the subclasses set!! */
   private def isSubclassOf(
       child: ClassSymbol | ModuleOrObjectSymbol,
       parent: ClassSymbol | ModuleOrObjectSymbol
   ): Bool =
     def go(sym: ClassSymbol | ModuleOrObjectSymbol,
         visited: Set[ClassSymbol | ModuleOrObjectSymbol]): Bool =
-      !visited.contains(sym) && (getParentClassLikeSymbol(sym) match
+      !visited.contains(sym) && (sym.irClassHeader.flatMap(_.parent.knownSymbol).flatMap(_.asClsOrMod) match
         case S(parentSym) =>
-          parentSym === parent || go(parentSym, visited + sym)
+          (parentSym is parent) || go(parentSym, visited + sym)
         case N => false)
-    go(child, Set.empty)
+    (child is parent) || go(child, Set.empty)
 
   final case class VarSet(declared: Set[LocalVarSymbol]):
     def +(nme: LocalVarSymbol): VarSet = copy(declared + nme)
@@ -639,3 +732,5 @@ object Normalization:
   enum Mode:
     case +
     case -
+
+end Normalization

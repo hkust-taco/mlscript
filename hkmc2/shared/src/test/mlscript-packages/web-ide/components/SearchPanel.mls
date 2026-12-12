@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "../filesystem/fs.mls"
 import "../common/JS.mls"
 
@@ -18,7 +20,7 @@ class SearchPanel extends HTMLElement with
     this.render()
     this.attachEventListeners()
     let panel = this
-    set unsubscribe = fs.subscribe(event => panel.handleFsEvent(event), undefined)
+    set unsubscribe = fs.subscribe(event => panel.handleFsEvent(event), unsafe.undefined)
 
   fun disconnectedCallback() =
     if unsubscribe is ~Absent as removeSubscription do removeSubscription()
@@ -120,7 +122,7 @@ class SearchPanel extends HTMLElement with
 
   fun collectResults(needle) =
     let
-      files = fs.getAllFiles(undefined)
+      files = fs.getAllFiles(unsafe.undefined)
       results = mut []
     Object.keys(files).sort().forEach of (path, ...) =>
       if isSearchableFile(path, files.(path)) and results.length < 100 do
@@ -135,7 +137,7 @@ class SearchPanel extends HTMLElement with
       byPath = mut {}
     results.forEach of (result, ...) =>
       let path = result.file
-      if byPath.(path) is undefined do
+      if byPath.(path) is unsafe.undefined do
         set byPath.(path) = resultGroup(path)
         groups.push(byPath.(path))
       byPath.(path).results.push(result)

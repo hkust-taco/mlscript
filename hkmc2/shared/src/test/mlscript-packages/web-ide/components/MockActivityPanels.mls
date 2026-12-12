@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "../mockWorkbenchData.mls"
 import "../filesystem/fs.mls"
 import "../common/JS.mls"

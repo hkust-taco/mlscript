@@ -30,4 +30,5 @@ let NoFreeze1;
   toString() { return runtime.render(this); }
   static [definitionMetadata] = ["class", "NoFreeze"];
 });
-let NoFreeze = NoFreeze1; export default NoFreeze;
+export { NoFreeze1 as _$_modulePrivate_$_NoFreeze };
+export default NoFreeze1;

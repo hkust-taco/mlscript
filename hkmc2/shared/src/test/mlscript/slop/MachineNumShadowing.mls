@@ -1,0 +1,56 @@
+:.
+
+// The builtin classes of the fixed-size number types can be shadowed by other classes of the same name,
+// which then denote their own instances, rather than literals of the fixed-size number types.
+
+module Oops { class Int32(val value: Int) }
+
+:w
+Oops.Int32(1) is Int32
+//│ ╔══[WARNING] This pattern never matches, as values of type 'Int32' cannot be used at the type 'Oops.Int32' of its scrutinee
+//│ ║  l.+1: 	Oops.Int32(1) is Int32
+//│ ╙──      	                 ^^^^^
+//│ = false
+
+Oops.Int32
+//│ = fun Int32 { class: class Int32 }
+
+
+// Explicitly bound names, such as those of the builtin classes, take precedence over wildcard opens.
+open Oops.{ * }
+
+:e
+Int32 // refers to the Prelude one explicitly in scope
+//│ ╔══[COMPILATION ERROR] Cannot access the private constructor of class 'Int32' outside the class
+//│ ║  l.+1: 	Int32 // refers to the Prelude one explicitly in scope
+//│ ║        	^^^^^
+//│ ╟── private constructor declared here
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare class Int32(val value: Int) { private constructor }
+//│ ╙──      	                                      ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+Int32(1)
+//│ = 1
+
+:w
+Oops.Int32(1) is Int32
+//│ ╔══[WARNING] This pattern never matches, as values of type 'Int32' cannot be used at the type 'Oops.Int32' of its scrutinee
+//│ ║  l.+1: 	Oops.Int32(1) is Int32
+//│ ╙──      	                 ^^^^^
+//│ = false
+
+
+// Opening the name explicitly shadows the builtin class.
+open Oops.Int32
+
+Int32
+//│ = fun Int32 { class: class Int32 }
+
+Int32(1)
+//│ = Int32(1)
+
+Oops.Int32(1) is Int32
+//│ = true
+
+

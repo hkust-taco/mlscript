@@ -15,7 +15,7 @@ and sandbox execution in local browser.
 - Run `sbt --client hkmc2JS/fullOptJS`.
   This compiles the MLscript compiler to JavaScript
   and embeds the standard library sources for the browser.
-- Copy `hkmc2/js/target/scala-3.8.3/hkmc2-opt/`
+- Copy `hkmc2/js/target/scala-3.8.4/hkmc2-opt/`
   into this package's ignored `build/` folder.
 - Run the focused Web IDE package compilation when changing this package:
 

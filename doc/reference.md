@@ -27,6 +27,7 @@ which is an evolving language that has not stabilized just yet.
 17. [Indentation and Block Syntax](#17-indentation-and-block-syntax)
 18. [Miscellaneous](#18-miscellaneous)
 19. [Built-in Types and Prelude](#19-built-in-types-and-prelude)
+20. [Compiler Debugging](#20-compiler-debugging)
 
 ---
 
@@ -35,7 +36,7 @@ which is an evolving language that has not stabilized just yet.
 The repository contains two kinds of MLscript files:
 
 * **Compilation files**, in `hkmc2/shared/src/test/mlscript-compile/`, which are compiled to JavaScript `.mls` modules.
-* **Diff-test files**, in `hkmc2/shared/src/test/mlscript/`, which contain both source code and *golden test output*.
+* **Diff-test (aka "worksheet") files**, in `hkmc2/shared/src/test/mlscript/`, which contain both source code and *golden test output*.
   Lines beginning with `//│` are compiler output that is updated automatically — not source code.
   Regular `//` comment lines are source code.
   Diff-test blocks are separated by empty lines and tested one after the other.
@@ -78,7 +79,8 @@ Some of the other available commands are documented in
 // This is a regular comment (source code)
 ```
 
-Multi-line comments are not supported; use consecutive `//` lines.
+Block comments begin with `/*` and end with `*/`. They can span lines and nest.
+Each `*/` closes the most recent open block comment.
 
 MLscript is **indentation-sensitive**. An indented block creates a continuation of the enclosing expression. Explicit blocks use `{}`. Semicolons `;` sequence *expressions* (not statements) on one line:
 
@@ -111,10 +113,24 @@ let x = 1 in
 "hello"     // String literal
 true        // Boolean literal
 false       // Boolean literal
-()          // Unit literal (empty tuple/record)
+()          // Unit literal
+{}          // Empty record (distinct from Unit)
 null        // Null
-undefined   // Undefined
+undefined   // Undefined: an unspecified value (see Runtime Representations)
 ```
+
+**Fixed-size number literals** apply the class of a fixed-size number type to a numeric literal
+(see Runtime Representations):
+```mlscript
+Int32(42)       // an `Int32`; `Int31`, `Int64`, `Float32`, and `Float64` work the same way
+Int32(-1)       // the numeric literal can be negated
+Float64(1.5e3)
+```
+An integer literal must be within the range of its type. A float literal is rounded to the precision
+of its type and must not round to an infinity. These classes have private constructors, so they cannot
+be applied to anything else, nor instantiated with `new`.
+On the JavaScript backend, `Int64` literals are `BigInt`s and the others are numbers;
+on the Wasm backend, `Int31` literals are `i31ref`s and the others are unboxed constants.
 
 **String escape sequences:**
 ```mlscript
@@ -194,6 +210,24 @@ set
   y += 2
 ```
 
+In JavaScript, `mut val` is implemented through a private backing field.
+If the `mut val` is public, its JavaScript generated code uses a getter and setter.
+This means the field remain mutable even when its owner is frozen.
+To circumvent this (for example, for performance reasons),
+`@js.plainField` generates a plain JavaScript data property
+without a getter, setter, or private backing field.
+It works on constructor fields and fields declared in class or object bodies:
+
+```mlscript
+class Counter(@js.plainField mut val value: Int)
+let counter = new mut Counter(0) // Note: `new mut`
+set counter.value += 1
+```
+
+Unlike ordinary `mut val` fields, plain fields become read-only when their receiver
+is frozen. Use `new mut` when the field must remain writable.
+Overrides must preserve the presence or absence of `@js.plainField` on the inherited field.
+
 ### Top-Level Value (`val`)
 
 ```mlscript
@@ -214,6 +248,41 @@ fun foo() =
   val result = compute()
   result + 1
 ```
+
+### Runtime Representations
+
+Type annotations can require a particular runtime representation, including the unboxed
+Wasm types `Int32`, `Int64`, `Float32`, and `Float64`.
+
+A value of an unboxed type can only be used at its own type (see Inferred Runtime Representations).
+In particular, the builtin operators, such as `+`, take boxed operands, so `Int32(1) + Int32(2)` is a
+compilation error; use the `wasm` instructions of the type instead, as in `wasm.i32.add(Int32(1), Int32(2))`.
+Pattern matching uses this to decide statically whether a value of an unboxed type, or a pattern of an
+unboxed type, matches, and warns about such redundant matches: `x is Int32` holds exactly when `x` has
+type `Int32`, and a value of an unboxed type matches no pattern of another type.
+Only a literal pattern of the scrutinee's own unboxed type, as in `x is Int32(42)` where `x` has type `Int32`,
+is tested at runtime.
+
+The `value` field of the fixed-size number types converts a number to an `Int`, or a `Num` for
+`Float32` and `Float64`: `(x: Int32) => x.value` and `case Int32(v) then v` both produce an `Int`.
+On the Wasm backend, `Int` values are 31-bit, so converting an `Int32` or `Int64` outside their range traps,
+and converting a `Float32` or `Float64` is not implemented yet.
+On the JavaScript backend, converting an `Int64` is inexact beyond 2^53.
+
+The compiler must know when a `value` selection requires this conversion. For example, if `Box` stores
+a field named `value`, then `x.value` is a compilation error for `x: Int31 | Box` or `x: Int31 | dyn`,
+even with lenient resolution. The same restriction applies to `value` accessed through a wildcard open.
+
+`undefined` denotes an unspecified value of any representation. It can be stored in or passed
+to any slot, but reading it back is undefined behavior: the JavaScript backend produces JS
+`undefined` (or `()` for a function returning it), while the Wasm backend may produce any value
+of the slot's representation, such as zero or a null reference. Compiler-generated placeholders,
+such as those left by dead-parameter elimination, rely on this rule. `null` remains an ordinary
+value and does not have this freedom to inhabit unboxed representations.
+
+In the IR, `undefined` has type `Nothing`: joining it with another representation leaves that
+representation unchanged, and casting the literal leaves it unchanged. This type does not imply
+unreachable control flow; evaluating an expression of type `Nothing` can still have effects.
 
 ---
 
@@ -247,25 +316,107 @@ fun foo(x: Int): Int = x + 1
 fun bar(x: Int, y: Str): Bool = x > 0
 ```
 
-### Multi-Body `fun`
+### Optional Parameters
 
-Multiple functions can be defined under a single `fun` keyword:
+A parameter followed by `?` is optional: callers may omit its argument, which is then `null`.
 
 ```mlscript
-fun
-  min(x, y) = if x < y then x else y
-  max(x, y) = if x > y then x else y
+fun greet(name: Str, greeting?: Str) =
+  (if greeting is null then "Hello, " else greeting + ", ") + name
+print \ greet("Ana")             // prints: Hello, Ana
+print \ greet("Ana", "Hi")       // prints: Hi, Ana
 ```
+
+The annotation of an optional parameter includes `null`: `greeting?: Str` has type `Str | null`.
+The `?` must directly follow the parameter: `y ?` and `y ?: Str` are not optional parameters.
+
+Optional parameters follow required ones.
+Function, lambda, and constructor parameters can be optional;
+context parameters (`using`) and variadic parameters cannot.
+
+Direct calls must supply every required argument, and no more arguments than the function accepts.
+A function that receives extra arguments might ignore them at runtime (unspecified behavior).
+
+### Variadic Parameters
+
+A parameter prefixed with `...` collects any number of arguments into an array.
+Parameters may follow it; they receive the last arguments.
+
+```mlscript
+fun f(...xs) = xs
+f(1, 2, 3)               // = [1, 2, 3]
+fun g(x, ...xs, y) = [x, xs, y]
+g(1, 2, 3, 4)            // = [1, [2, 3], 4]
+g(1, 2)                  // = [1, [], 2]
+```
+
+The required parameters take the first and last arguments, the optional parameters take the remaining
+ones from left to right, and the variadic parameter collects the rest:
+
+```mlscript
+fun h(x, y?, ...xs, z) = [x, y, xs, z]
+h(1, 2)                  // = [1, undefined, [], 2]
+h(1, 2, 3)               // = [1, 2, [], 3]
+h(1, 2, 3, 4, 5)         // = [1, 2, [3, 4], 5]
+```
+
+A parameter list has at most one variadic parameter, and the parameters following it must be required.
+Class parameters cannot be variadic.
+
+### Droppable Parameters
+
+`drop` marks a parameter that implementations may ignore and may even omit to specify.
+In a function type, it lets the functions passed for it leave out that parameter:
+
+```mlscript
+fun app(f: (Int, drop Int) -> Int) = f(1, 2)
+app(x => x)              // = 1
+app((x, i) => x + i)     // = 3
+```
+
+A variadic parameter can also be droppable, as in `(Int, drop ...Array[Int]) -> Int`.
+Callers of a definition such as `fun first(x, drop y) = x` must still pass the argument of `y`.
+Only function and lambda parameters can be droppable.
 
 ### Recursive Functions
 
-Functions are recursive by default:
+Functions can make recursive calls:
 ```mlscript
 fun fact(n) =
   if n <= 1 then 1 else n * fact(n - 1)
 ```
 
-Mutual recursion uses sequential `fun` definitions in the same block.
+Mutual recursion is permitted among `fun` definitions in the same block
+or through method calls.
+
+### Trailing arguments
+
+The `\` keyword, which binds very strongly on the left and very loosely on the right, can be used to provide extra arguments in a call. Representative examples:
+
+```fs
+tuple() \ 1 + 1
+== tuple(1 + 1)
+
+// Also allowed:
+tuple \ 1 + 1
+== tuple(1 + 1)
+
+tuple(1, 2) \ 3
+== tuple(1, 2, 3)
+
+tuple(1)
+  \ 2
+== tuple(1, 2)
+
+tuple
+  \ 1
+  \ 2
+ == tuple(1, 2)
+```
+
+Operator applications also extend this way: `+(1) \ 2` and `{ + 1 } \ 2` both mean `+(1, 2)`;
+`{ a + b } \ c` means `+(a, b, c)`. Parentheses keep the call result separate: `(+ 1) \ 2` calls that result.
+The left-precedence of `\` is very high: `a + f \ x` means `a + f(x)`.
 
 ### Lambdas
 
@@ -273,18 +424,94 @@ Mutual recursion uses sequential `fun` definitions in the same block.
 x => x + 1
 (x, y) => x + y
 () => 42
+=> 42                 // also a zero-argument lambda
 ```
 
-**Underscore lambda shorthand** — each `_` becomes a new anonymous parameter (left to right):
-```mlscript
-_ + 1            // x => x + 1
-_ + _            // (x, y) => x + y
-_.f(0, _, 2)     // (x, y) => x.f(0, y, 2)
+### Underscore lambda shorthand
+
+Each `_` becomes a new anonymous parameter (left to right).
+
+Only a few places can introduce underscore lambdas:
+* the RHS of the `\` keyword;
+* the RHS of any operator that ends with `>` (except the builtin `>`), in both prefix and infix applications;
+* symmetrically, the LHS of any operator that begins with `<` (except the builtins `<` and `<=`)
+
+For example, `%> _ + 1` means `%>(x => x + 1)`. In an explicit call, use `%>(=> _ + 1)` to introduce that lambda.
+
+This means we can write things like
+```fs
+42 |> _ + 1
+
+_.getKey <|
+  let r = result()
+  print(r)
+  r.field
+
+number
+  |> _ + 1
+  |> Math.pow(_, 2)
+  .toHexString
+
+xs.map \ _ + 1
+
+xs.reduce \ f(_) + _
+
+xs.foldLeft(0) \ getValue(_) + _
+==
+xs.foldLeft(0, (x, y) => getValue(x) + y)
+
+xs.foldLeft(0) \ getValue(_.key) + _
+==
+xs.foldLeft(0, (x, y) => getValue(x.key) + y)
+
+f >> g(_) + 1
 ```
 
-**Lambdas in block position:**
-```mlscript
-{_ + 1}          // x => x + 1
+Moreover, `=>` can be used in prefix position, which lets the parameter list be inferred implicitly:
+
+```fs
+xs.map(=> _ + 1)
+
+let f =
+  => _ + 1
+xs.map(f)
+
+// This is admittedly a bit strange-looking, but we quickly get used to it:
+let f = => _ + 1 in xs.map(f)
+```
+
+An explicit prefix `=>` always creates a lambda. If it contains no `_` placeholders,
+the lambda takes zero arguments: `=> new C()` constructs a fresh instance whenever
+called. Implicit delimiter positions such as `f \ expr` and `value |> expr` keep
+expressions without placeholders eager.
+
+A bare `new C` partially applies a constructor when `C` has a parameter list.
+If its only list accepts zero arguments (including an all-optional list), the
+compiler warns: write `new C()` to construct the instance, or `=> new C()` for
+an explicit zero-argument factory. A class declared without parameter lists
+still constructs immediately with `new C`.
+
+### More examples
+
+```fs
+xs
+  .map \ _ + 1
+  .map \ _ * 2
+
+xs
+  .map \ x =>
+    print(x)
+    doThings(x)
+  .filter \ _ < 100
+
+xs.groupMapReduce
+  \ _.key
+  \ _.value
+  \ _ + _
+
+getValue(...)
+  !> print(_.someField)  // `!>` is Scala's `tap`
+  |> _.someOtherField
 ```
 
 ### Function Declarations (without definition)
@@ -293,6 +520,45 @@ _.f(0, _, 2)     // (x, y) => x.f(0, y, 2)
 fun foo: Int -> Int         // declares signature only
 declare fun parseInt(str: Str, radix: Int): Int
 ```
+
+### Function Signatures
+
+A signature written without parameter lists, as in `fun f: (Int, Int) -> Int`, spells out the
+parameter lists of `f`: each unparenthesized arrow, including the arrows of its result, is a
+parameter list, while a quantifier such as `[A] ->` is not. Parentheses end the lists, and so do
+type aliases and other type operators, such as unions:
+
+```mlscript
+fun add: (Int, Int) -> Int         // a method with one `(Int, Int)` parameter list
+fun curried: Int -> Int -> Int     // two parameter lists, as in `fun curried(x)(y)`
+fun adder: Int -> (Int -> Int)     // one parameter list, returning a function
+fun binary: ((Int, Int) -> Int)    // no parameter list: `binary` is a function value
+fun id: [A] -> A -> A              // a generic method with one parameter list
+```
+
+An implementation must write the parameter lists that its signature spells out. Its body can write
+them as an immediate function literal: `fun add: (Int, Int) -> Int = (x, y) => x + y` is
+`fun add(x, y) = x + y`, and so is `fun add = (x, y) => x + y` following a separate
+`fun add: (Int, Int) -> Int`. Curried lambdas, implicit lambdas (`=> _ + _`), and `case` functions
+write lists in the same way, and the literal can stand on an indented line of its own or in braces,
+as in `fun inc: Int -> Int = { x => x + 1 }`. A parenthesized literal is an ordinary expression,
+which writes no list. Any other body is an error unless the function type is parenthesized,
+as in `fun adder: (Int -> Int) = ...`, which returns the function value that its body computes.
+A split definition can write additional parameter lists as shorthand for returned lambdas.
+For example, given `type Unary = Int -> Int`, both `fun f(x) = x` and `fun f = x => x`
+implement `fun f: Unary` as a getter. Likewise, after `fun f: Int -> (Int -> Int)`,
+`fun f(x)(y) = x + y` means `fun f(x) = y => x + y`. Overrides see one method parameter list.
+A `return` in the body of such a definition returns from the application of its last written list.
+A result annotation on such a definition, as in `fun f(x)(y): Int = x + y`, declares the result of
+that application: the values that the body returns, including those of its `return`s, must have this type.
+Without the annotation, the result of the returned function is inferred from its body and is not
+checked against the function type that the signature declares, as for any other function value.
+A result annotation following written parameter lists is the type of their result:
+`fun f(x): Int -> Int` takes one parameter list and returns a function.
+A value cannot have parameter lists, so the function type of a `val` must be parenthesized,
+as in `val inc: (Int -> Int) = x => x + 1`.
+These rules apply under new resolution; the legacy 0.2.x language reads arrows in signatures as
+the types of function values.
 
 ### Operator Functions
 
@@ -312,6 +578,29 @@ Use the symbolic name as an infix operator:
 Operators can also be used as ordinary identifiers:
 ```mlscript
 (++) of "a", "b"
+++("a", "b")
++(2, 3)             // = 5
+```
+
+Whitespace before the operands are allowed in prefix position, as in `let sum = + (2, 3)`;
+on a new line after an expression, it enables [infix continuation](#newline-operator-rules).
+
+Symbolic operator identifiers also support prefix application with one operand,
+using the same right precedence as in infix position.
+Curly and indented blocks provide a single operand; explicit calls and type arguments retain ordinary call syntax.
+
+A parenthesized infix RHS with multiple expressions supplies multiple arguments: `a op (b, c)` means `op(a, b, c)`.
+A single parenthesized expression keeps its grouping, and `a op ()` passes the unit value: `op(a, ())`.
+Precedence is unaffected: `1 + (2) * 3` means `1 + (2 * 3)`.
+Parentheses cannot sequence expressions, so `(2, 3)` alone and `1 + (2, 3) * 4` are rejected;
+use braces for a sequenced operand, as in `1 + ({2, 3})`.
+
+```mlscript
+fun (%>) wrap(x) = [x]
+let a = %> 1 + 2 * 3 // %>(1 + 2 * 3)
+let b = %> foo(1)    // %>(foo(1))
+let c = %>
+  e                  // %> { e }
 ```
 
 ### Function Application Syntaxes
@@ -328,13 +617,6 @@ x \f(args)       // receiver syntax: f(x, args)
 x f(args)        // "juxtaposition" syntax: f(x, args) – will probably be removed in the future
 f(1, 2, a: 3, 4, b: 5)  // named argument (becomes record, as in f(1, 2, 4, {a: 3, b: 5}))
 f(using x)       // pass context/implicit argument
-```
-
-**Block as function argument** (using `@`):
-```mlscript
-test @ {_ + 1}      // passes lambda {_ + 1} to test
-test @              // indented block as arg
-  _ + 1
 ```
 
 ### `case` — Anonymous Pattern-Matching Function
@@ -390,13 +672,10 @@ and  or  not        // boolean keywords
 
 Note: `==` is a deep structural equality (compares arrays and class fields recursively), while `===` is JavaScript strict equality.
 
-### Operator Precedence
-
-Operator sections with `_`:
-```mlscript
-(_ + 1)           // right section: x => x + 1
-(1 + _)           // left section:  y => 1 + y
-```
+The builtin operators are not yet declared as overloaded functions: their results are approximated
+from their operands. For example, the sum of two `Int`s is an `Int` (an overflow to `Infinity` is
+not detected), and `+` with a `Str` operand is a `Str`. On the Wasm backend, which implements the
+operators with dynamically typed runtime functions, their results are treated as unknown values.
 
 ### Comma-Operators
 
@@ -431,10 +710,21 @@ This can also be laid out on several lines, where as usual the comma is optional
 
 ### Newline Operator Rules
 
-An operator at the start of a new line continues the previous expression:
+At the same indentation, an operator at the start of a line continues the preceding expression when followed by a space,
+line break, or curly/indented block. In all other cases, it starts a new prefix expression.
+This rule applies uniformly to symbolic operators; indented continuations need no separating space:
 ```mlscript
 2
-  + 2       // = 4
++2          // separate prefix expression, yielding 2
+
+2
++ 2         // infix continuation, yielding 4
+
+2
+  +2        // indented continuation, yielding 4
+
+2
+  + 2        // same
 
 2
   + 2
@@ -517,6 +807,10 @@ data class Some[T](value: T) extends Option[T]
 object None extends Option[Nothing]
 ```
 
+Under new resolution, classes, objects, and modules without an explicit parent
+inherit Object's declared member interface. Explicit parents and members declared
+on the receiver take precedence.
+
 ### Class with Multiple Parameter Lists
 
 ```mlscript
@@ -533,6 +827,59 @@ abstract class Shape with
 class Circle(radius: Num) extends Shape with
   fun area = Math.PI * radius * radius
 ```
+
+An overriding method must preserve argument binding for every call permitted by the inherited
+method. Parameter names may change, but corresponding parameters must receive the same arguments,
+omitted-argument defaults, and rest slices. A parameter marked `drop` in the inherited contract may
+be omitted only when this leaves the other parameters' bindings unchanged. Additional optional
+parameters are permitted only when they cannot consume arguments belonging to inherited parameters.
+Equal parameter counts alone do not establish compatibility: moving a trailing parameter or changing
+where a rest slice begins can change which argument a parameter receives. A member's parameter lists
+come from its public signature when it has one (see Function Signatures). An
+abstract or `declare`d `fun f: (Int) -> Int` and `fun f(x: Int): Int` both have one, so either can
+override the other, while an abstract `fun f: ((Int) -> Int)` has none and holds a function value.
+
+An override must accept the runtime representations of the inherited parameters, and its results
+must fit the inherited result representation. Unannotated parameters inherit their representations;
+an ordinary member without a result annotation uses the inherited result representation too.
+An inherited representation that is itself inferred accounts for the overriding members
+(see Inferred Runtime Representations).
+An annotated parameter may accept a wider representation on JavaScript. Wasm compiles overrides
+with the introducing method's physical signature, so their parameter representations must match.
+For the same reason, Wasm also requires an override to keep the introducing method's number of
+parameters, rejecting the additional optional parameters that JavaScript permits.
+A representation mismatch is a compilation error.
+
+Because overrides inherit these representations, an overridable member (one marked `open`, or an
+abstract member) of an `open` or `abstract` class, or of an `open` object, must specify the types
+of all its parameters and its result when its compilation unit exposes it, that is, when it can be
+reached from the unit's exported definitions. Each type can come from an annotation, a separate
+full signature such as `fun f: (Int) -> Int`, or the corresponding part of an overridden member's
+signature, which an override inherits unchanged without refining it. Other members need no such
+annotations. This exemption includes members of private and local classes that remain unexposed;
+an exported function can expose such a class by returning its constructor.
+Private members cannot be overridden at all, so marking one `open` causes a warning.
+
+Only functions and values can be overridden. A class, an object or a pattern that a class defines
+for its instances cannot be redefined by a subclass, and cannot be given the name of an inherited
+function, value or parameter, since the code of the parent class would then run with a definition
+that it was not compiled against. A subclass cannot define a function, a value or a parameter
+under the name of an inherited class, object or pattern either. Private members and type aliases
+are not concerned: a private member is distinct from the members of the same name in other
+classes, and a type alias does not exist at run time.
+
+```mlscript
+class Base with
+  pattern Small = 0 | 1
+  fun test(x) = x is Small
+class Child extends Base with
+  pattern Small = 2             // error: cannot override non-open member 'Small'
+```
+
+An object can be extended within its compilation unit. The `open` modifier also permits
+external subclasses and direct construction with `new`. A subclass of the enclosing class
+cannot replace the object itself.
+The compiler rejects `open` on patterns.
 
 ### Covariant/Contravariant Type Parameters
 
@@ -552,6 +899,34 @@ new! c           // dynamic instantiation (class value at runtime)
 new Foo(...xs)   // spread args
 ```
 
+`new mut` creates an unfrozen instance, but writes to non-`mut` `val` fields
+require an explicit annotation on each assignment:
+
+```mlscript
+class Box(val value)
+let box = new mut Box(1)
+@unsafe set box.value = 3
+```
+
+`@unsafe set` permits the field write
+It is an unsafe escape hatch: optimizations may still assume that non-`mut` `val` fields are
+immutable, so an update through `@unsafe set` could be missed if the program optimizes away a `val` read.
+Use `mut val` for fields whose updates must be observed by ordinary code.
+
+A method (a `fun` member of a class, an object, a module or a pattern) cannot be assigned either:
+the compiler binds each use of the method to its definition, so it would not see the assigned
+value, and the assignment would fail at run time on a frozen object. `@unsafe set` permits such an
+assignment under the same caveats, for example to replace a method of a JavaScript prototype.
+
+```mlscript
+class Counter {
+  fun next = 1
+}
+let counter = new mut Counter
+set counter.next = 2            // error: cannot assign to method 'next'
+@unsafe set Array.prototype.toString = () => "array"
+```
+
 ---
 
 ## 8. Objects, Modules, and Companions
@@ -561,9 +936,40 @@ new Foo(...xs)   // spread args
 ```mlscript
 object Foo
 object Foo extends Bar
-object Foo with
+object Foo {
   val x = 42
   fun greet() = "Hello!"
+}
+class Bar(val x: Int) extends Foo // allowed
+```
+
+An object declaration defines a class and a singleton instance of it.
+The object's class can still be extended further within the same compilation unit.
+Only an `open object` allows external subclasses and direct construction with `new Foo`.
+
+The pattern `x is Foo` matches all instances of `Foo`, including instances of subclasses.
+
+The object definition binds its name to the singleton after the parent initializer returns
+and before the object's own field initializers run.
+
+On JavaScript, `new!` bypasses the restriction on constructing a sealed object.
+With sanity checks enabled in that unit, using `new!` throws an error at runtime.
+
+WebAssembly supports direct construction, including `new C` for a class without
+parameters, `new (D.class)(arg)` for a parameterized class, and `new (Default.class)`
+for an open object. Using any of these classes as a runtime value, such as storing
+`C`, `D.class`, or `Default.class` in a variable, produces a compilation error.
+
+```mlscript
+open object Default {
+  open fun size: Int = 1
+}
+class Larger extends Default {
+  override fun size = super.size + 1
+}
+new Default === Default     // false
+new Larger().size           // 2
+Default.size                // 1
 ```
 
 ### Module
@@ -608,14 +1014,6 @@ fun f(): module M = M
 
 Modules cannot extend classes. Objects can extend classes.
 
-### Multiple `object`/`module` Declarations Under One Keyword
-
-```mlscript
-object
-  A extends Foo
-  B extends Foo
-```
-
 ---
 
 ## 9. Records and Tuples
@@ -624,9 +1022,35 @@ object
 
 ```mlscript
 {a: 1, b: 2}          // immutable (frozen) record
-mut {a: 1, b: 2}      // mutable record
+{mut a: 1, b: 2}      // only a is mutable
+mut {a: 1, b: 2}      // mutable record: all its fields are mutable
+{}                   // fresh empty immutable record
+mut {}               // fresh empty mutable record
 (a: 1, b: 2)          // record in parentheses (same thing)
 ```
+
+Only mutable fields can be assigned. Declare an individual field mutable with `mut a: value`,
+or make every field mutable with `mut {...}`. A spread copies the current values of its source's
+fields. A copied field does not keep the `mut` of its source: it is mutable only when the
+destination is `mut {...}`.
+
+The compiler rejects an assignment that selects a field of a record through which the field is
+not mutable, or a field that a record type does not make mutable. With eager resolution, one such
+record or record type among the values that reach the assignment suffices to reject it. Otherwise,
+the assignment is only rejected if none of these values has the field mutable or is dynamic. The
+`val` fields of classes follow the same rule, and `@unsafe set` permits such an assignment to a
+record field too. A record has a field of its own for each field that it copies, so `{...r}`
+rejects an assignment to a field that `r` declares `mut`, and `mut {...r}` accepts one to a field
+that `r` has read-only. The compiler does not yet reject every assignment to a read-only field:
+a record with a read-only field is accepted where a record type requires that field to be
+mutable, and an assignment through a computed key is not checked against the record that it
+reaches. The JavaScript backend freezes a record without mutable fields, and allocates a
+record with both kinds of fields as an unfrozen object. An unchecked assignment to a read-only
+field of the latter takes effect at run time, although resolution does not account for the
+assigned value.
+
+`{}` denotes an empty record in expression and type positions. It is distinct
+from Unit, written `()`. Empty statement bodies such as `do {}` still return Unit.
 
 ### Field Access
 
@@ -673,6 +1097,11 @@ f(a: 0)              // calls f({a: 0})
 f of a: 0, b: 1      // calls f({a: 0, b: 1})
 ```
 
+With positional and named arguments mixed, positional values are followed by
+one record containing the named fields. Expressions still evaluate in source
+order, and later occurrences of a named field overwrite earlier ones.
+Here `a: expression` is a field value, not a type annotation.
+
 ---
 
 ## 10. Arrays
@@ -682,9 +1111,14 @@ f of a: 0, b: 1      // calls f({a: 0, b: 1})
 mut [1, 2, 3]        // mutable array
 
 xs.[0]               // index access (uses .at() internally)
+xs![0]               // dynamic index access
 xs.(0)               // dynamic index access
 set xs.[0] = v       // index assignment
 ```
+
+Under new resolution, `xs.[i]` is checked like the array's methods: `xs` must be
+an array, and the result has its element type. A dynamic access such as `xs![i]`
+is only checked at runtime, and so are operations on its result.
 
 **Spread syntax:**
 ```mlscript
@@ -712,6 +1146,32 @@ fun g(x, ...rest) = rest
 f(1, 2, 3)               // xs = [1, 2, 3]
 ```
 
+See [Variadic Parameters](#variadic-parameters).
+
+Under new resolution, an annotation on a rest parameter describes the whole rest
+array. Tuple values support precise zero-based projections such as `xs.0` and
+inherit the declared Array interface.
+
+Mutable array literals collect element shapes from their initializer and later
+writes. Statically resolved element reads are checked against all those shapes.
+For example,
+after `let xs = mut [First(1)]` followed by `xs.push(Second(2))`, resolution
+considers both `First` and `Second` when checking `xs.0`, even though the runtime
+value at index 0 is still a `First`. Overwriting or removing an element does not
+remove its shape from consideration. Resolution does not track individual
+positions or the array's length.
+
+An explicit annotation such as `Array[Base]` makes element reads use the members
+declared by `Base`. Storing a `Child` that extends `Base` does not permit access
+to `Child`-only members through that annotation.
+
+Array callbacks such as `map` receive the element, index, and array. The index and
+array parameters are [droppable](#droppable-parameters), so callbacks may take only
+the element: `xs.map(x => x + 1)`. `reduce` also passes the accumulator first, and must
+be given an initial value: `xs.reduce((acc, x) => acc + x, 0)`. Without one,
+JavaScript uses the first element as the initial accumulator, which the declared
+signature does not describe.
+
 ---
 
 ## 11. The Ultimate Conditional Syntax (UCS)
@@ -723,7 +1183,17 @@ The UCS is MLscript's unified `if`/`while`/`case` expression supporting pattern 
 ```mlscript
 if condition then expr1 else expr2
 
+// Multiline form:
+if condition
+then expr1
+else expr2
+
 // Indented form:
+if condition
+  then expr1
+  else expr2
+
+// Alternatively:
 if condition then
   expr1
 else
@@ -732,16 +1202,37 @@ else
 
 ### `if` with Pattern Branches (`is`)
 
+Ifs can be *split* in several places, such as:
+
 ```mlscript
 if x is
   Some(v) then v
   None    then 0
 ```
 
+With explicit braces:
+```mlscript
+if x is {
+  Some(v) then v
+  None    then 0
+}
+```
+
 Inline:
+```mlscript
+if x is { Some(v) then v, None then 0 }
+```
+
+Alternatively, using `else` (not always possible or desirable):
 ```mlscript
 if x is Some(v) then v else 0
 ```
+
+When the whole conditional body is a block, operations after it apply to its result:
+`if {true then 2, else 3} + 2` is `4`.
+Blocks inside a condition follow ordinary expression precedence. Parenthesize the
+completed conditional to operate on its result, as in
+`(if 2 {+ 2 is 4 then 2, else 3}) + 2`, which is also `4`.
 
 ### Multi-Way `if` (Without Scrutinee)
 
@@ -946,6 +1437,13 @@ if r is { 'x: x } then x
 
 ### `as` Pattern Alias
 
+With `newResolution` enabled, capitalization distinguishes binding from matching:
+`p as name` binds the result of `p` to the lowercase name, even if that name is
+already in scope. `p as Name` matches the result of `p` against the uppercase
+constructor name; it does not introduce a binding. Constructor names follow the
+usual lookup rules, including selective and wildcard opens. An unknown uppercase
+name is an error.
+
 ```mlscript
 fun map(f) = case
   Some(x as n) then Some(f(n))
@@ -1013,6 +1511,138 @@ Patterns with combined constructors:
 pattern OrderedPairLike = (Pair(a, b) | [a, b] where a < b) => b - a
 ```
 
+#### Applying a Pattern
+
+A pattern definition creates an object. The object's method `apply` uses the pattern as a
+partial function: it returns the output of the pattern for a value that matches, and raises
+a match error for any other value.
+
+```mlscript
+Positive.apply(3)       // 3
+Positive.apply(-3)      // match error
+OrderedPair.apply(Pair(1, 3))   // 2
+```
+
+The result is what `value is P as output` binds to `output`: the transformed value, or the
+extraction parameters of the pattern when it declares some (a single one as such, several
+ones as a tuple). Every successful alternative must bind each declared extraction parameter.
+For example, `pattern Unbound(x) = Int` is an error because the body never binds `x`.
+
+```mlscript
+pattern PairLike(x, y) = [x, y] | Pair(x, y)
+PairLike.apply(Pair(1, 2))      // [1, 2]
+```
+
+For a pattern with pattern parameters, `apply` takes one pattern object per parameter, in
+declaration order, before the value. A class is only a pattern in pattern syntax, as in
+`x is Nullable(Int)`.
+
+```mlscript
+pattern Nullable(pattern T) = null | T
+Nullable.apply(Positive, null)  // null
+Nullable.apply(Positive, 3)     // 3
+```
+
+A pattern cannot be called directly: `Positive(3)` is an error.
+
+The name of a pattern cannot be shared with another definition or declaration of the same
+scope, such as a companion module or a function signature.
+
+#### Pattern Types
+
+The name of a pattern is also a type: the type of the values that the pattern matches.
+Type checking patterns is not yet implemented, so this is not yet checked or used for resolution.
+
+```mlscript
+fun keep(x: Positive): Positive = x
+keep(3)                         // 3
+fun bad(x: Positive) = x.sign   // error: the type has no member interface
+```
+
+#### Pattern Objects
+
+A *pattern object* is an instance of the abstract class `Pattern[A, B]` of the `Runtime`
+module, which matches values of type `A` and outputs values of type `B`:
+
+```mlscript
+abstract class Pattern[A, B] with
+  fun unapply(input: A): MatchResult[B]                 // matches a whole value
+  fun unapplyStringPrefix(input: Str): MatchResult[Any] // matches a prefix of a string
+  fun apply(input: A): B                                // the output of `unapply`, or a match error
+  fun lift: (A -> B)                                    // `apply` as a function value
+```
+
+A match result is either `MatchSuccess(output, bindings)` or `MatchFailure(errors)`.
+`unapplyStringPrefix` always takes a string, regardless of the whole-value input type `A`.
+On success, its output pairs the matched prefix's output with the rest of the string.
+
+The object of a pattern definition **without pattern parameters** is a pattern object. Its
+class extends `Pattern`, so these members are members of the object, and the object is
+accepted where a `Pattern` is expected:
+
+```mlscript
+Positive is Runtime.Pattern          // true
+Positive.unapply(3)                  // MatchSuccess(3, null)
+fun matches(p: Runtime.Pattern[Int, Int], x: Int) = p.unapply(x) is Runtime.MatchSuccess
+matches(Positive, 3)                 // true
+```
+
+`apply` is inherited from `Pattern` and reaches `unapply` through its receiver. Like any
+method of an object, it loses that receiver when it is taken as a value and passed to other
+code. The member `lift` returns a function that keeps the object: write
+`xs.map(Positive.lift)`, not `xs.map(Positive.apply)`.
+
+The object of a pattern definition **with pattern parameters** is not a pattern object, and
+has neither an `unapply` nor a `lift` member: its methods take the pattern objects of its
+pattern parameters first, and `apply` is the one that source code can call. Such a pattern
+needs its pattern arguments wherever it is used as a pattern, so `xs is Twice(Twice)` is an
+error while `xs is Twice(Twice(Zero))` is accepted.
+
+A pattern parameter holds a pattern object. In `xs is Nullable(P)`, a pattern argument that
+names a pattern parameter or a pattern definition without pattern parameters is passed as
+that object. For any other pattern argument, such as `0 | 1` or `Twice(Zero)`, the compiler
+defines an anonymous subclass of `Pattern` that implements `unapply` and
+`unapplyStringPrefix`, and passes an instance of it. The class is defined where the argument
+is evaluated, like a written `new Pattern with ...`, so the argument can refer to the
+variables in scope there.
+
+The pattern that takes a pattern argument matches it as many times as it needs to, possibly
+never: `Nullable(Int as n)` does not match `Int as n` against `null`. A variable that a
+pattern argument binds is therefore local to the argument, where its guards can use it. Using
+it anywhere else is an error: in the branch of the match, in the conditions that follow the
+pattern, in a guard or a transformation around the constructor pattern, or as an extraction
+parameter of a pattern definition. A transformation in the argument passes a value out
+instead.
+
+```mlscript
+x is Nullable((Int as n) where n > 0)                // accepted: the guard is in the argument
+if x is Nullable(Int as n) then n else 0             // error: `n` is used outside of the argument
+if x is Nullable((Int as n) => n + 1) as m then m    // accepted: `m` is the output of the match
+```
+
+The members that a pattern object gets from the compiler, such as `unapply`, `apply` and
+`lift`, are methods, which cannot be assigned (see Instantiation).
+
+A class or an object that extends `Pattern` defines pattern objects too. They can be passed
+to the method `apply` of a pattern with pattern parameters. In pattern syntax, the name of
+such an object keeps its usual meaning (a pattern that matches that object).
+
+```mlscript
+object Anything extends Runtime.Pattern[Any, Any] with
+  fun unapply(input: Any): Runtime.MatchResult[Any] = Runtime.MatchSuccess(input, null)
+  fun unapplyStringPrefix(input: Str): Runtime.MatchResult[Any] = Runtime.MatchFailure(null)
+Nullable.apply(Anything, 1)          // 1
+```
+
+Limitations:
+
+* Definition lifting does not yet support a pattern defined in a function, a class or an
+  object: such a definition is a compilation error where lifting is enabled. Patterns
+  defined at the top level or in a module are not affected.
+* Function-to-class conversion does not apply to the `Runtime` module, where `lift` creates
+  its function: converted code cannot call that function, while unconverted code, such as
+  `map`, can.
+
 ### Coverage Checking
 
 MLscript checks for exhaustiveness of abstract class hierarchies:
@@ -1038,7 +1668,7 @@ if term is refined(Term) and term is
 The `@compile` annotation forces compile-time expansion of a pattern:
 
 ```mlscript
-open annotations { compile }
+open annotations.{ compile }
 fun foo(x) = if x is @compile Box then "yes" else "no"
 fun foo(x) = if x is @compile 42 then "yes" else "no"
 ```
@@ -1265,6 +1895,219 @@ fun f(x: Int): Str = String(x)
 val v: Option[Int] = Some(1)
 ```
 
+
+### Spreads
+
+Argument and array spreads follow the JavaScript iteration protocol:
+`value[Symbol.iterator]().next().value`. Arrays, strings, native collections,
+and user iterables use the same resolution path. Precise tuple spreads
+retain their fixed positions.
+
+
+### Resolution
+
+The resolution pass of the compiler finds targets for names, members, and calls, and catches some obvious mistakes.
+It does so by taking into account the declared types of values and parameters
+and by tracking the flow of values through the current compilation unit,
+stopping at the unit's exposed public interface (to support separate and scalable compilation).
+This pass is mandatory and affects the program's runtime behavior,
+unlike type checking, which is optional.
+
+**Resolution is a best-effort process, not a replacement for type checking.**
+Successful resolution does not establish type safety, even in strict mode.
+Type checking is meant to run as a later pass, but is not yet implemented.
+
+Resolution is "loose" and "lenient" by default: while it rejects unresolved references,
+it allows references that are ambiguous (see: loose) and uncertain (see: lenient).
+Optionally, one can enable
+* **strict** resolution, under which all references must be resolved to exactly one source target.
+  For example, `(xs: (List | Str)) => xs.length` is rejected:
+  while `List` and `Str` both have a `length` member,
+  and while that member could be selected dynamically under, eg, JS compilation,
+  the two members are unrelated, so the access could not be compiled directly
+  with more static backends like WASM.
+  On the other hand, `(xs: (Cons | Nil)) => xs.length` works,
+  provided that `Cons` and `Nil` are both subtypes of a common abstract class `List` that declares `length`.
+* **eager** resolution: unlike lenient resolution, it does not discard receiver shapes that do not have the selected member.
+  This moves resolution a bit closer to type checking, but still does not guarantee type safety.
+  Resolution is lenient by default because it is quite approximate,
+  so it will often get spurious candidate receivers that are only present due to its approximate tracking of flow.
+
+Strict resolution is currently required by backends like WASM,
+although smarter compilation strategies could allow more lenient resolution in the future
+(an ambiguous selection can often be compiled into a match with unambiguous selections in its branches).
+
+`@annotations.jsSymbol(path)` gives a public method a source name for the JavaScript property
+key denoted by `path`. The path must consist of modules and immutable `val`s,
+and end in a `val` annotated with `@annotations.fresh`. This marker is a contract
+that the val owns a unique symbol; the resolver does not prove freshness.
+
+```mlscript
+module Keys {
+  @fresh val read = Symbol("read")
+}
+class Reader {
+  @jsSymbol(Keys.read) fun read() = 42
+}
+```
+
+The method is stored at `Keys.read`, and both `reader.read()` and
+`reader.(Keys.read)()` select that property. An override must retain both the
+inherited source name and the same key. Giving an inherited key a different
+source name is a collision, as is defining two methods with the same key in one
+class. Distinct receiver paths are significant for fresh instance fields.
+
+Currently, selecting a member on an escaped instance is unsupported when the
+caller cannot access its local key: the compiler needs a runtime witness for
+that particular key. Resolution diagnoses such accesses at the use site before
+constructing a reference to the unavailable key. Closures that capture the key
+remain valid, as do keys available through an imported file, including its
+private file-level vals. The key must not be hoisted and shared between factory
+invocations. `slop/JsSymbol.mls` records these cases.
+
+A key path that accesses a private member of a class or module in another file
+is rejected at the selection site. Such members use private accessor symbols
+local to their defining file; they do not use the file-level private export ABI.
+
+Compilation files check that their exposed functions and values do not make a closed-world assumption. A public `fun read(x) = x.a` needs an interface for
+`x` even if local callers all provide `{a: 1}`. A private helper can use local
+inference, but returning it or storing it in an exposed record or tuple makes its
+interface subject to the same check. Callable result annotations provide the
+declared parameter interface when checking returned functions.
+
+Every type named in an exposed annotation exposes its public instance operations,
+including inherited methods and writes to mutable fields. For example,
+`fun make(): Cell` exposes those operations on `Cell`. Both `Box[Cell]` and
+`Phantom[Cell]` expose `Cell`, even if `Phantom` never uses its type parameter.
+The same rule follows type aliases and the parameter and result types of functions.
+For example, when `Reader[T] = T -> Str` and `Box[T]` is generic, `Reader[Box]`
+exposes `Box` and admits unknown values for its contents wherever it occurs in
+an exposed signature. Writing `Reader[Box[Item]]` specifies the contents.
+In a local expression such as `Box(item) as Box`, the contents are inferred from `item`.
+The annotation of a value that escapes is exposed too, even when it is written on a private
+definition: if `private fun reader(): Box -> Str` is returned by an exported function with
+no result annotation, clients can call the result with boxes of unknown contents.
+An omitted type argument can also expose an inferred value. For example, if the body of
+`fun callbacks(): Box` supplies a function as the box's contents, that function
+must also accept external calls.
+
+An exposed operation admits calls or writes to every implementation that overrides
+it. An unannotated member also exposes the values its implementations return or
+store, including values supplied to a field through a constructor argument or a later write.
+Every override must handle the parameter types and arguments its base admits,
+even in a private hierarchy. If `Base.read(x)` leaves `x` unannotated, both
+`new Base().read(null)` and `p.read(null)` with `p: Base` supply `null` to
+the corresponding parameter in the base and every override.
+An override that omits a parameter or mutable field annotation inherits the
+base member's type for that input. For example, if `Middle[T]` overrides
+`Slot[T].item: T` without repeating the annotation, a write through `Middle[Int]`
+uses `Int`, and an override of `Middle[Argument]` inherits `Argument`.
+If no declaration in the field's override chain supplies a type, writes through
+it reach the overriding field even in a private hierarchy. Each field keeps its
+own initializer.
+If the base parameter has type `Box[Item]` and the override writes `x: Box`,
+the overriding body must handle unknown contents even when all local calls
+supply boxes of `Item`. Writing `x: Box[Item]` gives the body access to `Item`.
+
+Generic parameters remain opaque regardless of strict mode, visibility, or local
+callers. For example, `private fun read[A](x: A) = x.a` is invalid because `A`
+does not supply member `a`, even when every call supplies a record with that field.
+Explicit and inferred type arguments still substitute into result interfaces:
+an identity function with parameter and result type `A` preserves its caller's type.
+
+### Dynamic Values
+
+JavaScript imports (including package imports), `globalThis`, and explicit dynamic
+selection or instantiation introduce dynamic values. Ordinary selections and
+calls on those values are checked at runtime and produce dynamic values.
+Use `value as dyn` for an explicit dynamic result or `fun useValue(x: dyn)`
+for a dynamic parameter. Type aliases can also denote `dyn`; dynamic construction
+uses `new!`.
+
+These rules apply in both strict and non-strict resolution. A value whose interface
+is unknown is not automatically dynamic. If inference includes both a dynamic
+candidate and a known candidate with an invalid operation, the known error is
+still reported. Dynamic values also do not remove the need for an unambiguous
+class or type identity in constructor patterns, class projections, or type references.
+
+### Inferred Runtime Representations
+
+Compilation chooses a runtime *representation* for each slot that holds values: parameters,
+results, fields, and variables. On the JavaScript backend, all values share one representation,
+so representations mostly matter on the Wasm backend, where an `Int32` is an unboxed `i32` and
+a class instance is a reference to the class's struct. A type annotation determines the
+representation of its slot. With new resolution (`#lang(0.3.x)`), an unannotated slot takes the
+representation of the values that resolution observes flowing into it:
+
+```mlscript
+private fun roundtrip(value) = value  // `value` and the result are represented as `Int32`
+roundtrip(wasm.i32.const(42))
+```
+
+A value is converted to the representation of each slot it flows into. Converting between
+unrelated representations is a compilation error, whether the slot's representation is declared
+or inferred, and so is a slot whose values have no common representation. This also rejects
+programs whose only problem is a misleading annotation, which the JavaScript backend would run:
+
+```mlscript
+class Tree
+class App(callee: Tree, argument: Tree)
+fun mk(t: Tree) = App(t, 1 :: Nil)  // error: a list is used at the representation of `Tree`
+
+let value = wasm.i32.const(1)
+set value = wasm.i64.const(2)       // error: `Int32` and `Int64` have no common representation
+```
+
+Compilation files check their exported interfaces to allow for arbitrary calls from
+unknown compilation units (see [Resolution](#resolution)).
+(Worksheet blocks perform this exposure check for their public definitions only with
+`#lang(strictResolution: true)`.)
+Unannotated parameters exposed by these checks are made to admit unknown (boxed) inputs.
+So, a file exporting `fun foo(x) = x` and also containing the code `(n: Int32) => foo(n)`
+fails to compile, as `x` is inferred to have an unknown representation.
+
+Worksheet blocks are compiled one after the other, and the representations inferred for a block
+are final once it is compiled. Later blocks must use earlier definitions and `let` variables
+with their established representations; new uses cannot widen them.
+
+A mutable field holds its initializer and then the values assigned to it, through any receiver that
+can be an instance of its class, so an unannotated mutable field takes the representation of all of
+them. Other compilation units can assign values to the mutable fields that a compilation unit
+exposes, so an unannotated exposed mutable field also admits unknown inputs, like the unannotated
+parameter of an exposed function. Declaring its type restricts them:
+
+```mlscript
+private class Cell(mut val value)  // `value` is represented as `Int32`
+private fun reset(cell) = set cell.value = wasm.i32.const(0)
+reset(Cell(wasm.i32.const(1)))
+
+class Counter(mut val count)       // `count` is exposed, so it has an unknown representation
+class Tally(mut val count: Int)    // `count` is represented as `Int`
+```
+
+Mutable record fields (see Record Literals) can be assigned too, but cannot declare their types:
+when exposed, they take the unknown representation. Through a record type declaring a mutable
+field, the values it describes can be assigned values of that field's input type, which their own
+fields therefore admit. Exposing a record also exposes values stored by assignments, including
+through fields copied by a mutable spread: those values can be read by clients just like initializers.
+
+Overrides inherit the representations of the members they override (see Virtual Methods), so an
+unannotated member with none to inherit takes the representations of its whole override family.
+Its result takes the representation of what the members overriding it return, as calls resolved to
+it can dispatch to them: an annotated override contributes its declared result, and an unannotated
+one the values that it returns. Each of its parameters takes the representation of the arguments
+passed to the unannotated parameters overriding it, which inherit that representation. An annotated
+overriding parameter keeps its own representation, which must still accept the inherited one.
+
+```mlscript
+private class Visitor() with
+  open fun visit(node) = ()       // the result holds `()` and integers: unknown representation
+private class Counter() extends Visitor() with
+  override fun visit(node) = 1
+```
+
+Annotating the overridden member fixes its representations, which its overrides must then fit.
+
 ### Generic Type Parameters
 
 Covariant, contravariant, invariant:
@@ -1279,18 +2122,140 @@ Bounded type parameters:
 fun f[A <: Num](x: A): A = x
 ```
 
+Under new resolution, supplying a type argument affects both inputs and outputs.
+For an invariant `Array[A]`, supplying `Int` means that lower bounds of `A` are
+checked against `Int`, and upper bounds must accept `Int`. Passing an ordinary
+integer value to `x: A` instead contributes only a lower bound; it does not fix
+all uses of `A` to `Int`.
+
+Use-site type arguments have input and output parts:
+
+| Argument | Input | Output |
+| --- | --- | --- |
+| `S` | `S` | `S` |
+| `in T` | `T` | `Any` |
+| `out U` | `Nothing` | `U` |
+| `in T out U` | `T` | `U` |
+
+For an unqualified argument, the declaration's `in` or `out` annotation selects
+the corresponding form. An explicitly written use-site variance supplies its own
+parts. Substitution selects the output part in positive positions and the input
+part in negative positions. Function inputs and type-argument input parts reverse
+polarity; results and type-argument output parts preserve it. An invariant argument
+must be interpreted in both polarities before substitution selects its bounds.
+For example, a method input `Box[T]` on `Receiver[in Child out Base]` becomes
+`Box[in Base out Child]` when `Box` is invariant. Declaration-site `in` reverses
+polarity just like a written input part; declaration-site `out` preserves it.
+
+Each explicit generic parameter is instantiated once at the expression that
+specializes or invokes its definition: `f[T]`, a by-name reference/selection, or
+otherwise the first term application. Stored specializations and later curried
+argument lists share that instantiation. A by-name reference invokes its body even
+without parentheses, so later uses of its result share any state it created.
+An ordinary reference to a function with parameter lists can retain its generic
+scheme until specialization or invocation.
+
+Missing parameter/result annotations use inference. Omitted generic arguments
+likewise count as inference holes rather than anonymous generic parameters; written
+parts continue to restrict the interface. Currently an omitted argument inside a
+shared annotation or alias can mix inferred types from different callers. These
+annotations therefore do not always preserve the precision of a wholly unannotated
+parameter. Concrete type-mismatch diagnostics are also incomplete during the
+new-resolution migration.
+
+Type-argument inference approximates a union in an expected type by propagating
+constraints into every component. An intersection in an actual type contributes
+each component separately: `L1 & L2 <: R` installs both `L1 <: R` and `L2 <: R`.
+Resolution uses these approximations to collect member targets without searching
+alternative constraint sets. Ordinary member
+lookup still combines the fields of record intersections.
+
 ### Structural Record Types
 
 ```mlscript
 type Point = { x: Num, y: Num }
+type CursorView = { mut position: in Int out (Int | Str), label: Str }
 ```
+
+`CursorView` accepts an `Int` on writes to `position` and exposes `Int | Str` on reads.
+Its `label` field supplies a read-only `Str`.
+
+As in function signatures, a field type that spells out parameter lists declares a method:
+`{ next: () -> Int }` has a method `next` with an empty parameter list, whereas
+`{ next: (() -> Int) }` has a field holding a function value. A mutable field cannot be a method,
+so its function type must be parenthesized, as in `{ mut f: (Int -> Int) }`.
+With `#config(funcToCls: true)`, selecting a structural method such as `next` is a compilation
+error when the receiver could supply either a class method or a field holding a function.
+Function-to-class conversion calls these two implementations differently.
+A mutable record field can use the same forms as a type argument. A plain `T` supplies both bounds,
+`in S` has the output bound `Any`, and `out T` has the input bound `Nothing`.
+For `type Cell[A] = mut { f: A }`, `Cell[in S out T]` is equivalent to `mut { f: in S out T }`.
+An immutable `{ f: U }` has only a read interface.
+
+Field outputs are covariant and field inputs are contravariant. Thus `mut { f: S } <: mut { f: T }`
+contributes both `S <: T` for reads and `T <: S` for writes. Substitution interprets the two
+positions separately. Enclosing negative positions reverse polarity, as for function inputs.
+Intersecting record interfaces intersects their shared fields' output types and unions their
+input types. Assigning a callback constrains it against the input type independently of reads.
+
+New resolution propagates these constraints for type-argument inference and callback checking.
+It does not perform complete structural subtyping checks; InvalML does not yet support record types.
+
+Under new resolution, recursive type aliases must be guarded: every recursive
+cycle must pass through a record, tuple, function arrow, or nominal type.
+`type Loop = Loop` and `type Choice[A] = A | Choice[A]` are rejected, even when
+unused. Alias applications follow the guards in the alias body: a wrapper defined
+as `type Wrap[A] = {next: A}` permits `type Loop = Wrap[Loop]`.
+
+Recursive structural types must also have a finite graph representation of their
+unfolding. The current check conservatively rejects constructor-bearing cycles
+between used type parameters, after alias and union/intersection normalization.
+For example:
+
+```mlscript
+type Chain[A] = {value: A, next: Chain[A]}
+type Reset[A] = {value: A, next: Reset[Array[Int]]}
+type Saturating[A] = {value: A, next: Saturating[A | Int]}
+type Growing[A] = {value: A, next: Growing[Array[A]]}
+```
+
+The first three are supported. `Growing[Int]` would expose `Int`, `Array[Int]`,
+`Array[Array[Int]]`, and so on, and is rejected. The check also rejects some finite
+types whose regularity depends on variance or relationships between recursive
+arguments. Its diagnostic indicates a limitation of the current check.
 
 ### Function Types
 
 ```mlscript
 type Transformer[A, B] = A -> B
 type BinOp[A] = (A, A) -> A
+type Callback = (Int, Int?) -> Int              // optional parameter
+type Labeled = (x: Int, y?: Int) -> Int         // named parameters
+type Step = (Int, drop Int) -> Int              // droppable parameter
+type Join = (Str, ...Array[Str], Str) -> Str    // variadic parameter
 ```
+
+Function type parameters follow the rules of
+[optional](#optional-parameters), [variadic](#variadic-parameters), and [droppable](#droppable-parameters)
+function parameters. Parameter names in function types are labels only: they do not affect compatibility.
+
+A function passed where a function type is expected must accept the arguments that the type passes:
+- it may leave out trailing droppable parameters, including a droppable variadic parameter,
+  but no other parameters;
+- it may not require an argument that the type marks as optional;
+- its additional parameters must be optional, and are then `undefined`;
+- it may collect several arguments in a variadic parameter.
+
+```mlscript
+fun app(f: (Int, Int?) -> Int) = f(1)
+app((x, y?) => x)        // ok
+app((x, y) => x)         // error: `y` is required, but its argument may be omitted
+app(x => x)              // error: the optional parameter is not droppable
+```
+
+A separate signature, as in `fun f: (Int, Int?) -> Int` followed by `fun f(x, y?) = x`,
+spells out the method parameter lists (see Function Signatures). The implementation must bind
+arguments compatibly with those lists under the same positional rules as a method override.
 
 ### `forall` (Universal Quantification)
 
@@ -1330,11 +2295,173 @@ import "../../mlscript-compile/Iter.mls"
 Bring module members into scope:
 
 ```mlscript
-open Option
-open Stack { Cons, Nil }           // selective open
-open Iter                          // open all members
-do open M; ...                     // locally open
+open Option.{ * }
+open Stack.{ Cons, Nil }           // selective `open`
+open Iter.{ * }                    // open all members
+
+Stack.{ print(Nil) }               // local `open`
+type AnyList =
+  Stack.{ Cons | Nil }
 ```
+
+Selective opens accept dotted paths and nested groups. Each selected leaf becomes
+a binding in the enclosing scope; intermediate path segments do not introduce bindings:
+
+```mlscript
+open Foo.Bar.c                    // import c
+open Foo.Bar.{ c, d }             // import c and d
+open Foo.{ a, b, Bar.{ c, d } }    // import a, b, c, and d
+```
+
+Indentation can replace the braces after a dot, including in nested groups:
+
+```mlscript
+open Foo.
+  a
+  b
+  Bar.
+    c, d
+```
+
+Operator names work in either form, including `open Stack.{ :: }` or a lone `::`
+on an indented line after `open Stack.`. In dotted lists, a bare `*` selects all
+members; `(*)` selects the multiplication operator. These forms work in every
+language version:
+
+```mlscript
+open M.{ * }                      // wildcard open
+open M.{ (*) }                    // import only the * operator
+```
+
+Use `as` to rename an imported member or module, and `as _` to hide a member:
+
+```mlscript
+open M.m as n
+open M as N                       // bind the module itself as N
+open M.N.{ m as n, o, p }
+open M.{ *, m as _ }              // all members except m
+```
+
+Each statement processes its entries from left to right. Renaming or hiding
+removes earlier imports of that member from the same statement, including its
+earlier wildcards. A later wildcard or explicit import can expose the name again:
+
+```mlscript
+open M.{ *, m as n }              // n is available; m is excluded
+open M.{ m as n, * }              // both m and n are available
+open M.{ *, m as _, * }           // m is available again
+```
+
+These exclusions apply to the selected receiver and do not remove lexical bindings
+or imports from earlier statements. Hidden names must still exist in the source.
+
+The old `open Foo { a, b }` form, its indentation-only equivalent, and the bare
+wildcard form `open Foo` remain supported. From `0.3.2`, they warn and suggest
+the dotted forms. Earlier versions also retain `open Foo` for wildcards and treat
+`*` as an operator name in undotted selective opens. `open Foo.Bar` imports `Bar` itself.
+
+With `newResolution` enabled, wildcard opens are consulted only when a name has
+no explicit binding in the current scope or any enclosing scope. Explicit
+bindings include local variables, parameters, member definitions, imports, and
+selective opens such as `open Stack.{ Cons, Nil }`. An inner wildcard open does
+not shadow an explicit binding in an outer scope. Moving a wildcard open before
+or after an explicit binding does not give it priority over that binding.
+
+For example, inside the function below, `x` refers to the explicitly bound `x`,
+even though `M` also provides a member named `x`:
+
+```mlscript
+val x = 1
+module M { val x = 2; val y = 3 }
+fun example() =
+  open M.{ * }
+  x + y                            // explicit x; y from M
+```
+
+When no explicit binding exists, lookup considers the wildcard opens visible at
+that occurrence. These rules apply to the name itself, before choosing its term,
+class, or pattern interpretation, so an explicit binding also takes precedence
+over an overloaded class or function supplied by a wildcard open.
+
+If wildcard lookup finds several distinct members with the requested name, the
+reference is ambiguous; the order of the opens does not choose a winner.
+Capitalized values first consult their [implicit namespaces](#implicit-namespaces).
+
+### Implicit Namespaces
+
+With `newResolution` enabled, a capitalized name without an explicit binding can
+name a member of an *implicit namespace* of the type that its value is required
+to have, such as the companion module or object of the class or type alias of that
+type. Resolution finds these types by following the flow of the value into parameter,
+result, and field annotations, as well as ascriptions.
+
+```mlscript
+import "./Option.mls" // type Option[A] = Option.{ Some[A] | None }
+
+fun get(x: Option[Int]) = if x is Option.Some(v) then v else 0
+get(Some(1)) // selects Option.Some
+get(None)    // selects Option.None
+```
+
+The implicit namespaces of a type come from the classes and type aliases that it
+names as written, before aliases are expanded:
+
+- A class has its companion module or object, then the module or object declaring
+  it, then the namespaces of its parent class.
+- A type alias has its companion module or object, then the module or object
+  declaring it, then the namespaces of the classes and aliases that its body names.
+- The components of a union or an intersection are considered separately.
+
+Each class or alias only contributes the first of its namespaces that defines an
+accessible member with the requested name. For instance, where `paint` takes a
+`Palette.Hue`, `paint(Red)` selects `Palette.Hue.Red` if the companion module `Hue`
+defines `Red`, even if the declaring module `Palette` defines another `Red`; and
+where `Bird` extends `Animal` without a companion of its own, a parameter of type
+`Bird` makes the members of the companion of `Animal` available.
+
+This applies to values and to the classes instantiated by `new`. As in Swift's
+implicit member chains, such a name can also be the root of a chain of selections
+and applications; the type required of the result of the chain determines the
+namespace. For instance, `Some` in `get(Some(1))`, `Red` in `paint(Red.lighter)`,
+and `Hex` in `paint(Hex("f00").lighter)` name members of the namespaces of the
+parameter types of `get` and `paint`. Types, their selection paths, and `extends`
+clauses only consult explicit bindings and wildcard opens.
+So do annotations, which are interpreted as soon as they are elaborated.
+
+In a pattern, the values that reach the scrutinee determine the namespaces of the
+head of a constructor pattern, as the type required of a value does. A value of a
+declared type has the namespaces of that type, and an instance of a class or object
+has those of its class. With `x: Option[Int]`, `if x is Some(v) then v else 0`
+tests for `Option.Some`, as does `if Option.Some(1) is Some(v) then v else 0`,
+whose class `Some` is declared by module `Option`. Nested patterns observe the
+values of the fields that they match. As for values, the head of a pattern can be
+a chain of selections whose root names the member, as `Plain` in `t is Plain.Grass`.
+
+A *leading-dot selection* `.name` explicitly requires an implicit namespace: it
+never consults the scope where it is written, neither its explicit bindings nor
+its wildcard opens, and its name need not be capitalized. For instance, with
+`module Color with val red = ...`, `paint(.red)` selects `Color.red`, even where
+another `red` is in scope, and `get(.None)` selects `Option.None`. Leading-dot
+selections can start chains too, as in `paint(.red.lighter)`, and they can head
+constructor patterns, as in `if x is .None then 0 else 1`.
+
+Implicit namespaces take precedence over wildcard opens, but not over explicit
+bindings, including selective opens such as `open AltOption.{ Some }`. A name
+whose value flows into types whose namespaces provide distinct members, such as
+`Option[Int]` and `AltOption[Int]`, is ambiguous.
+
+Resolution looks up implicit namespaces as flow reveals them, immediately
+propagating the candidates they supply. It settles each such name once the rest
+of its block (a file or a worksheet block) is resolved. If no namespace supplies
+a candidate for the name by then, its wildcard opens supply it. Names are settled
+in source order, so the definitions
+supplied to earlier names can reveal the namespaces of later ones: in
+`Wrap(Some(1))`, where an open supplies `Wrap`, its parameter type can be the
+namespace of `Some`. A namespace revealed later, for instance by a later
+worksheet block, cannot change the definition already selected; resolution
+reports it as an error instead, which qualifying the name resolves.
+Names without explicit bindings that are not found at all are reported at the
+same point, whether or not they are capitalized.
 
 ### `open M in` Scope
 
@@ -1362,12 +2489,12 @@ instance Foo::method(args)   // receiver-first syntax
 instance.Foo#method()        // hash syntax (inside open scope)
 ```
 
-### `open annotations { compile }`
+### `open annotations.{ compile }`
 
 Open the `annotations` module to use the `@compile` annotation in patterns:
 
 ```mlscript
-open annotations { compile }
+open annotations.{ compile }
 fun foo(x) = if x is @compile Box then "yes" else "no"
 ```
 
@@ -1379,7 +2506,9 @@ Flow types (`:flow` mode) enable type inference with a structural/flow-sensitive
 
 ### Leading Dot Access (Flow Values)
 
-In flow mode, a leading dot creates a *flow value* that resolves its type from context:
+With `newResolution` enabled, leading-dot selections resolve through
+[implicit namespaces](#implicit-namespaces). In the legacy flow mode, a leading dot
+creates a *flow value* that resolves its type from context:
 
 ```mlscript
 :flow
@@ -1450,7 +2579,9 @@ abstract
   class Bar(b)
 ```
 
-### Operator on New Line = Continuation
+### Operator Continuations
+
+See [Newline Operator Rules](#newline-operator-rules) for the spacing distinction between continuations and new prefix expressions.
 
 ```mlscript
 2
@@ -1461,16 +2592,21 @@ abstract
 
 ```mlscript
 [1, 2, 3]
-  .map(_ + 1)
-  .filter(_ > 1)
+  .map \ _ + 1
+  .filter \ _ > 1
 ```
 
-### Backslash `\` at Start of Line
+### `|. ` for piping the first argument
 
 ```mlscript
 42
-  \inc()          // inc(42)
-  \inc()          // inc(inc(42))
+  |. inc()          // inc(42)
+  |. inc()          // inc(inc(42))
+
+// parses as
+((42
+  |. inc)()
+  |. inc)()
 ```
 
 ### Parenthesis Matching
@@ -1685,7 +2821,7 @@ Math.sin(x); Math.cos(x); Math.tan(x)
 
 ### Predef Functions
 
-Imported automatically when `open Predef` is used (or when `import "./Predef.mls"` is present):
+Imported automatically when `open Predef.{ * }` is used (or when `import "./Predef.mls"` is present):
 
 ```mlscript
 fun id(x) = x
@@ -1721,7 +2857,7 @@ fun enterHandleBlock(handler, body) = ...
 
 ```mlscript
 import "./Stack.mls"
-open Stack
+open Stack.{ * }
 
 type Stack[A] = Cons[A] | Nil
 data class (::) Cons[A](head: A, tail: Stack[A])
@@ -1745,7 +2881,7 @@ xs :+ y                         // append single element
 
 ```mlscript
 import "./Option.mls"
-open Option { Some, None }
+open Option.{ Some, None }
 
 type Option[A] = Some[A] | None
 data class Some[T](value)
@@ -1759,9 +2895,14 @@ Option.unsafe.get(opt)
 
 ### Iter Module
 
+The prelude's `Iterator[T]` is a structural interface with a method
+`next: () -> ({ value: T, done: Bool })`. Classes can implement it with a method, and records
+with a field holding a function, without inheriting from a runtime class. Generator calls expose `Iterator[Any]`;
+the resolver does not yet track their yielded element types.
+
 ```mlscript
 import "./Iter.mls"
-open Iter
+open Iter.{ * }
 
 class Iterable(mk)           // wraps an iterator-factory
 class Iterator(next)         // wraps a next-function
@@ -1781,13 +2922,135 @@ xs toStack()                 // force to Stack
 
 ```mlscript
 import "./StrOps.mls"
-open StrOps
+open StrOps.{ * }
 
 (~) concat2(a, b)            // string concat with ~ operator
 concat(...xs)                // join multiple strings
 from(value)                  // convert to string
 parenthesizedIf(x, cond)     // wrap in parens if cond
 ```
+
+---
+
+## 20. Compiler Debugging
+
+The compiler can report what it does in each of its phases, and show the intermediate programs it produces.
+This is configured in the source code, either for a whole file with the `#dbg` directive,
+or for individual definitions with the `@dbg` annotation.
+The output is meant for compiler developers: its format is not stable and may change at any time.
+
+### Debugging Aspects
+
+Each argument of `#dbg` or `@dbg` enables or disables one *aspect*.
+The following aspects trace a phase of the compiler:
+
+| Aspect | Traces |
+|---|---|
+| `elaboration` | elaboration of syntax trees into terms |
+| `lowering` | lowering of terms into the intermediate representation (IR) |
+| `optimizations` | the optimization passes run on the IR |
+
+With the new name resolution (`#lang(0.3.x)`), names are resolved during elaboration,
+so `elaboration` traces name resolution as well.
+
+Parser tracing is available through the diff-test command `:dp`.
+Source directives are read after parsing and cannot enable parser tracing.
+
+The following aspects display a program representation, without tracing:
+
+| Aspect | Displays |
+|---|---|
+| `showParsedTree` | the syntax tree produced by the parser |
+| `showElaboratedTree` | the elaborated term, as a tree |
+| `showElaboratedTerm` | the elaborated term, in readable form |
+| `showLoweredTree` | the IR produced by lowering, as a tree |
+| `showIR` | the IR produced by lowering, in readable form |
+| `showOptimizedIR` | the IR after optimizations, in readable form |
+
+Finally, `showUids` (enabled by default) controls whether traces show the unique identifiers of symbols.
+Disabling it makes traces easier to compare across compiler runs.
+UIDs are local to a compilation unit, so imported symbols use disambiguated names without numeric UIDs.
+
+### Syntax
+
+An aspect is enabled by writing its name as a quoted identifier,
+or enabled or disabled by giving it a Boolean value:
+
+```mlscript
+#dbg('lowering)                         // enable an aspect
+#dbg(elaboration: true, showIR: true)   // enable aspects explicitly
+#dbg(showUids: false)                   // disable an aspect
+```
+
+Unknown aspects and non-Boolean values are reported as errors.
+
+### Output Destination
+
+Debugging output is written to the standard output by default, which `out: StdIO` selects explicitly.
+The `out: File(...)` argument writes it to a file instead:
+
+```mlscript
+#dbg('lowering, out: File("lowering.log"))
+```
+
+As for imports, a relative `File` path is resolved against the directory of the file
+in which the `#dbg` directive or `@dbg` annotation is written, and an absolute path is used as is.
+The first time the compiler writes to a file during a compilation session, it replaces the file's previous contents;
+it then appends all later output, including the output of other files compiled in the same session,
+such as imported files.
+Output from concurrent compilations to the same file may be interleaved.
+
+Any other destination is reported as an error.
+
+### The `#dbg` Directive
+
+The `#dbg` directive configures debugging for the file in which it appears, and must appear at its top level:
+
+```mlscript
+#dbg('elaboration, 'showOptimizedIR, out: File("debug.log"))
+
+fun f(x) = x + 1
+```
+
+Several `#dbg` directives may set different aspects.
+Currently, debugging settings apply to the whole file regardless of where the directive appears,
+so if several directives set the same aspect, the last one takes effect.
+
+### The `@dbg` Annotation
+
+The `@dbg` annotation takes the same arguments as `#dbg`,
+but only applies them to the definition it annotates.
+It can annotate functions, methods, values, classes, modules, and objects:
+
+```mlscript
+@dbg('elaboration, 'showIR, showUids: false)
+fun selected(x) = x + 1
+
+fun unrelated(x) = x   // not traced, not displayed
+```
+
+Annotations combine with the file's settings:
+for example, `@dbg(lowering: false)` stops a lowering trace enabled by `#dbg` for the annotated definition.
+They also apply to the definitions nested in the annotated definition,
+which can override them with their own `@dbg` annotations:
+
+```mlscript
+@dbg('lowering, out: File("lowering.log"))
+fun traced() =
+  fun helper() = 1                        // traced to lowering.log
+  @dbg(lowering: false) fun muted() = 2   // not traced
+  helper() + muted()
+```
+
+The statements that follow an annotated definition are not affected by its annotation.
+The lowering trace of an annotated class also covers the evaluation of its superclass, if any,
+and its companion module, if any, which is compiled together with the class.
+
+The `optimizations` aspect cannot be selected per definition, as optimization passes process whole files.
+Setting it in `@dbg` produces a warning and has no effect; use `#dbg` instead.
+
+Currently, the destination selected by an enclosing `@dbg` annotation only applies to traces:
+the displays requested by the annotation of a nested definition use the file's destination.
 
 ---
 
@@ -1809,7 +3072,7 @@ decl      ::= 'declare' def
 expr      ::= literal | name | app | lambda | if | case | while
             | let | set | 'return' | 'throw' | 'drop' | 'do'
             | 'new' [mut] class args | 'handle' | 'using'
-            | annotation expr | infix | block
+            | annotation expr | prefix | infix | block
 
 if        ::= 'if' scrutinee? branches
 branches  ::= branch+

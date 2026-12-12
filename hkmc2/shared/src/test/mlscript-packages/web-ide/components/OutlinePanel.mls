@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "../analysis/SymbolTree.mls"
 import "../common/JS.mls"
 

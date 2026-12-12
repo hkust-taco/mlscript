@@ -1,4 +1,4 @@
-:js
+:.
 
 data class A(x)
 data class B(x)
@@ -8,7 +8,8 @@ data class (::) Cons(h, t)
 object Nil
 object None
 data class Some(x)
-
+//│ deforest > >>> fusing >>>
+//│ deforest > <<< fusing <<<
 
 
 :expect 0
@@ -16,6 +17,13 @@ fun f(x) = if x is
   A(_) then f(A(2))
   else 0
 f(Nil)
+//│ deforest > >>> fusing >>>
+//│ deforest > A⁰(2) ->
+//│ deforest > 	match: x⁰
+//│ deforest > 	fields: x⁰.x¹
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: x⁰
+//│ deforest > <<< fusing <<<
 //│ = 0
 
 
@@ -25,6 +33,14 @@ fun f(x) =
     A(x) then x
   if res > 0 then f(A(res - 1)) else 0
 f(A(4))
+//│ deforest > >>> fusing >>>
+//│ deforest > A⁰(tmp⁰) ->
+//│ deforest > 	match: x²
+//│ deforest > 	fields: x².x¹
+//│ deforest > A⁰(4) ->
+//│ deforest > 	match: x²
+//│ deforest > 	fields: x².x¹
+//│ deforest > <<< fusing <<<
 //│ = 0
 
 
@@ -32,11 +48,16 @@ f(A(4))
 fun f(x, b) = if x is
   Nil then if b then f(Nil, false) else 0
 f(Nil, false)
+//│ deforest > >>> fusing >>>
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: x³
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: x³
+//│ deforest > <<< fusing <<<
 //│ = 0
 
 
 
-:deforest
 fun f(a) = if a is
   C then C
   else D
@@ -44,15 +65,14 @@ fun f(a) = if a is
 //│ deforest > >>> fusing >>>
 //│ deforest > C⁰ ->
 //│ deforest > 	match: a⁰
-//│ deforest > D⁰ ->
-//│ deforest > 	match: a⁰
 //│ deforest > C⁰ ->
+//│ deforest > 	match: a⁰
+//│ deforest > D⁰ ->
 //│ deforest > 	match: a⁰
 //│ deforest > <<< fusing <<<
 //│ = 0
 
 
-:deforest
 :expect Some(2)
 fun maxOpt(ls) = if ls is
   Nil then None
@@ -66,8 +86,8 @@ maxOpt(id(1 :: 2 :: Nil))
 //│ = Some(2)
 
 
-:deforest
-:sir
+:soir
+:siret
 :expect Some(2)
 fun modSome(x, m) = if x is
   Some(n) and
@@ -76,72 +96,58 @@ fun modSome(x, m) = if x is
   None then None
 modSome(Some(17), 3)
 //│ deforest > >>> fusing >>>
-//│ deforest > Some⁰(tmp⁰) ->
-//│ deforest > 	match: x⁰
-//│ deforest > 	fields: x⁰.x¹
+//│ deforest > Some⁰(tmp¹) ->
+//│ deforest > 	match: x⁴
+//│ deforest > 	fields: x⁴.x⁵
 //│ deforest > Some⁰(17) ->
-//│ deforest > 	match: x⁰
-//│ deforest > 	fields: x⁰.x¹
+//│ deforest > 	match: x⁴
+//│ deforest > 	fields: x⁴.x⁵
 //│ deforest > <<< fusing <<<
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp, modSome_12$modSome, modSome_12$x_Some, modSome_12$x_rest, Some_x;
-//│ @private
-//│ define modSome_12$modSome as fun modSome_12$modSome⁰(x, m) {
-//│   let n, scrut, arg$Some$0$, tmp1, tmp2;
-//│   return x(modSome⁰, m, n, scrut, arg$Some$0$, tmp1, tmp2)
-//│ };
-//│ @affine(1) @private
-//│ define modSome_12$x_Some as fun modSome_12$x_Some⁰(Some_x1)(fv_modSome, fv_m, fv_n, fv_scrut, fv_arg$Some$0$, fv_tmp, fv_tmp1) {
-//│   set fv_arg$Some$0$ = Some_x1;
-//│   set fv_n = fv_arg$Some$0$;
-//│   set fv_scrut = >=⁰(fv_n, fv_m);
-//│   match fv_scrut
-//│     true =>
-//│       let Some_x2;
-//│       set fv_tmp = -⁰(fv_n, fv_m);
-//│       set Some_x2 = fv_tmp;
-//│       set fv_tmp1 = modSome_12$x_Some⁰(Some_x2);
-//│       return modSome_12$modSome⁰(fv_tmp1, fv_m)
-//│     else
-//│       return Some⁰(fv_n)
-//│   end
-//│ };
-//│ @private
-//│ define modSome_12$x_rest as fun modSome_12$x_rest⁰() {
-//│   return null
-//│ };
-//│ define modSome¹ as fun modSome⁰(x, m) {
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ let Some_x: Unknown, fv_scrut: Bool⁰, fv_m: Unknown, fv_tmp: Unknown, inlinedVal: Object⁰;
+//│ define modSome⁰ as fun modSome¹(x: Unknown, m: Unknown): Object⁰ {
 //│   loop loopLabel:
-//│     let n, scrut, arg$Some$0$, tmp1, tmp2;
+//│     let scrut: Bool⁰, arg$Some$0$: Unknown, tmp: Unknown, tmp1: Some¹;
 //│     match x
 //│       Some¹ =>
-//│         set arg$Some$0$ = x.x¹;
-//│         set n = arg$Some$0$;
-//│         set scrut = >=⁰(n, m);
+//│         set arg$Some$0$ = x.x⁵;
+//│         set scrut = >=⁰(arg$Some$0$, m);
 //│         match scrut
 //│           true =>
-//│             set tmp1 = -⁰(n, m);
-//│             set tmp2 = Some⁰(tmp1);
-//│             set x = tmp2;
+//│             set tmp = -⁰(arg$Some$0$, m);
+//│             set tmp1 = Some⁰(tmp);
+//│             set x = tmp1;
 //│             continue loopLabel
 //│           else
-//│             return Some⁰(n)
+//│             return Some⁰(arg$Some$0$)
 //│         end
 //│       None⁰ =>
 //│         return None⁰
 //│       else
 //│         throw new globalThis⁰.Error⁰("match error")
 //│     end
-//│   end
+//│   unreachable /* Rest of abortive labelled block */
 //│ };
 //│ set Some_x = 17;
-//│ set tmp = modSome_12$x_Some⁰(Some_x);
-//│ return modSome_12$modSome⁰(tmp, 3)
+//│ set fv_m = 3;
+//│ block inlinedLbl:
+//│   loop loopLabel:
+//│     set fv_scrut = >=⁰(Some_x, fv_m);
+//│     match fv_scrut
+//│       true =>
+//│         set fv_tmp = -⁰(Some_x, fv_m);
+//│         set Some_x = fv_tmp;
+//│         continue loopLabel
+//│       else
+//│         set inlinedVal = Some⁰(Some_x);
+//│         break inlinedLbl
+//│     end
+//│   unreachable /* Rest of abortive labelled block */
+//│ return inlinedVal
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = Some(2)
 
 
-:deforest
 :expect Some(3)
 fun maxOpt2(ls, x) = if ls is
   Nil then x
@@ -155,9 +161,8 @@ maxOpt2(id(1 :: 2 :: 3 :: Nil), None)
 //│ deforest > <<< fusing <<<
 //│ = Some(3)
 
-:deforest
 :expect Nil
-fun zipWith(xsys, f) = if xsys is
+private fun zipWith(xsys, f) = if xsys is
   [hx :: tx, hy :: ty] then f(hx, hy) :: zipWith([tx, ty], f)
   [Nil, Nil] then Nil
 zipWith([id(Nil), id(Nil)], (x, y) => x)
@@ -166,7 +171,7 @@ zipWith([id(Nil), id(Nil)], (x, y) => x)
 //│ deforest > 	match: xsys⁰
 //│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(xsys⁰, 0)
 //│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(xsys⁰, 1)
-//│ deforest > [tmp¹, tmp²] ->
+//│ deforest > [tmp², tmp³] ->
 //│ deforest > 	match: xsys⁰
 //│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(xsys⁰, 0)
 //│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(xsys⁰, 1)

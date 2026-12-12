@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "std/Option.mls"
 import "std/Predef.mls"
 import "std/Stack.mls"

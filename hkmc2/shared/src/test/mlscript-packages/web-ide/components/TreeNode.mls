@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "../filesystem/fs.mls"
 import "../common/JS.mls"
 import "../common/Logger.mls"
@@ -74,7 +76,7 @@ class TreeNode extends HTMLElement with
 
   fun connectedCallback() =
     let treeNode = this
-    set unsubscribe = fs.subscribe(event => treeNode.handleFsEvent(event), undefined)
+    set unsubscribe = fs.subscribe(event => treeNode.handleFsEvent(event), unsafe.undefined)
     this.render()
 
   fun disconnectedCallback() =

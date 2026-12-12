@@ -1,4 +1,6 @@
-open annotations
+#lang(0.3.x)
+
+open annotations.{ * }
 
 module EvenOddTree with ...
 

@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "../filesystem/fs.mls"
 import "../common/JS.mls"
 import "../common/Logger.mls"
@@ -41,7 +43,7 @@ fun relativeTimeOptions() =
 fun makeRelativeTimeFormatter() = if
   Intl is Absent then null
   Intl.RelativeTimeFormat is Absent then null
-  else Reflect.construct(Intl.RelativeTimeFormat, [undefined, relativeTimeOptions()])
+  else Reflect.construct(Intl.RelativeTimeFormat, [unsafe.undefined, relativeTimeOptions()])
 
 fun dateFrom(value) =
   new Date(value)
@@ -60,13 +62,13 @@ class FileTooltip extends HTMLElement with
     not Number.isFinite(timestamp) then ""
     else
       let divisions = [
-        (amount: 60, unit: "seconds")
-        (amount: 60, unit: "minutes")
-        (amount: 24, unit: "hours")
-        (amount: 7, unit: "days")
-        (amount: 4.34524, unit: "weeks")
-        (amount: 12, unit: "months")
-        (amount: Number.POSITIVE_INFINITY, unit: "years")
+        { amount: 60, unit: "seconds" }
+        { amount: 60, unit: "minutes" }
+        { amount: 24, unit: "hours" }
+        { amount: 7, unit: "days" }
+        { amount: 4.34524, unit: "weeks" }
+        { amount: 12, unit: "months" }
+        { amount: Number.POSITIVE_INFINITY, unit: "years" }
       ]
       let
         duration = (timestamp - Date.now()) / 1000
@@ -86,7 +88,7 @@ class FileTooltip extends HTMLElement with
   
   fun formatTimestamp(value) = if not Number.isFinite(value) then "-"
     else
-      let absolute = dateFrom(value).toLocaleString(undefined,
+      let absolute = dateFrom(value).toLocaleString(unsafe.undefined,
         year: "numeric"
         month: "short"
         day: "numeric"
@@ -124,7 +126,7 @@ class FileTooltip extends HTMLElement with
   fun fileSize(node, sizeOverride) = if
     sizeOverride is ~Absent then sizeOverride
     typeof(node.content) is "string" then node.content.length
-    else undefined
+    else unsafe.undefined
   
   fun tooltipContent(path, name, sizeOverride) = if
     path is Absent then null
@@ -170,8 +172,8 @@ class FileTooltip extends HTMLElement with
         path: path
         name: name
         placement: placement
-        targetPath: if targetEl.dataset is Absent then undefined else targetEl.dataset.path
-        targetName: if targetEl.dataset is Absent then undefined else targetEl.dataset.name
+        targetPath: if targetEl.dataset is Absent then unsafe.undefined else targetEl.dataset.path
+        targetName: if targetEl.dataset is Absent then unsafe.undefined else targetEl.dataset.name
       )
       set this.innerHTML = content
       set this.dataset.placement = placement

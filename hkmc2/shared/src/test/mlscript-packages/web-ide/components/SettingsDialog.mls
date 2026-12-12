@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "../common/SettingsStore.mls"
 import "../common/DialogHelpers.mls"
 import "../common/JS.mls"

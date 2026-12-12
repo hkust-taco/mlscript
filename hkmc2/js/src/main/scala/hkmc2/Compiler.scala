@@ -15,86 +15,57 @@ import analysis.*
 import scala.collection.mutable.{ArrayBuffer, Buffer}
 
 @JSExportTopLevel("Compiler")
-class Compiler(paths: MLsCompiler.Paths)(using cctx: CompilerCtx):
-  private given Config = Config.default(io.Path("/"))
+class Compiler(using cctx: CompilerCtx):
   
-  private var pathDiagnosticsMap = MutMap.empty[Str, (Int, Buffer[Diagnostic])]
+  private val pathDiagnosticsMap = MutMap.empty[Str, (Int, Buffer[Diagnostic])]
   
   private def mkRaise(path: io.Path): Raise = d =>
     pathDiagnosticsMap.getOrElseUpdate(path.toString, (pathDiagnosticsMap.size, Buffer.empty))._2 += d
   
-  private val compiler = MLsCompiler(paths, mkRaise)
-  private val analyzer = Analyzer(paths, mkRaise)
+  private val compiler = MLsCompiler(mkRaise)
+  private val analyzer = Analyzer(mkRaise)
 
   private def collectDiagnosticFiles(): Ls[FileDiagnostics] =
     pathDiagnosticsMap.toList.sortBy(_._2._1).map:
       case (path, (_, diagnostics)) =>
         FileDiagnostics(path, diagnostics.toList)
 
-  private def collectDiagnostics(): js.Array[js.Dynamic] =
-    collectDiagnosticFiles().map: file =>
-      js.Dynamic.literal(
-        path = file.path,
-        diagnostics = file.diagnostics.map: d =>
-          js.Dynamic.literal(
-            kind = d.kind.toString().toLowerCase(),
-            source = d.source.toString().toLowerCase(),
-            mainMessage = d.theMsg,
-            allMessages = d.allMsgs.map:
-              case (message, loc) =>
-                lazy val ctx = ShowCtx.mk:
-                  message.bits.collect:
-                    case Message.Code(t) => t
-                js.Dynamic.literal(
-                  messageBits = message.bits.map:
-                    case Message.Text(text) => js.Dynamic.literal(text = text)
-                    case Message.Code(ty) => ty.showIn(0)(using ctx)
-                  .toJSArray,
-                  location = loc match
-                    case S(loc) => js.Dynamic.literal(
-                      start = loc.spanStart,
-                      end = loc.spanEnd
-                    )
-                    case N => null
-                )
-            .toJSArray
-          )
-        .toJSArray)
-    .toJSArray
-
-  private def resetDiagnostics(): Unit =
-    pathDiagnosticsMap = MutMap.empty
-
-  @JSExport
-  def compile(filePath: Str): js.Array[js.Dynamic] =
-    compiler.compileModule(Path(filePath))
-    val perFileDiagnostics = collectDiagnostics()
-    resetDiagnostics()
-    perFileDiagnostics
-
+  
   def analyzeDocument(filePath: Str): AnalysisDocument =
-    val document = analyzer.analyze(Path(filePath))
-    val result = document.copy(diagnostics = collectDiagnosticFiles())
-    resetDiagnostics()
-    result
+    try analyzer.analyze(Path(filePath)).copy(diagnostics = collectDiagnosticFiles())
+    finally pathDiagnosticsMap.clear()
 
   @JSExport
   def analyze(filePath: Str): js.Dynamic =
     AnalysisJsCodec.document(analyzeDocument(filePath))
 
-/** JS-facing wrapper for browser workers.
-  *
-  * The regular `Compiler` needs a Scala `CompilerCtx`. This wrapper builds it
-  * from the browser's virtual filesystem. Module resolution is delegated to
-  * `WebModuleResolver`, which is currently minimal.
-  */
+  @JSExport
+  def compile(filePath: Str): CompilationResult =
+    try
+      val written = compiler.compileModule(Path(filePath))
+      val perFileDiagnostics = collectDiagnosticFiles().iterator.map(AnalysisJsCodec.fileDiagnostics).toJSArray
+      new CompilationResult:
+        val compiled = written
+        val diagnostics = perFileDiagnostics
+    finally pathDiagnosticsMap.clear()
+
+/** The result of [[Compiler.compile]], a plain JavaScript object. */
+trait CompilationResult extends js.Object:
+  /** Whether the requested module's code was emitted (see `MLsCompiler.compileModule`); a diagnostic loader does not count.
+    * A request that reuses a cached WASM artifact with errors reports no diagnostics, so only this distinguishes it
+    * from a successful compilation. */
+  val compiled: Bool
+  /** The diagnostics reported by this request, grouped by file, in the order in which the files first reported one. */
+  val diagnostics: js.Array[js.Dynamic]
+
+/** Entry point for workers backed by a browser's virtual filesystem. */
 @JSExportTopLevel("BrowserCompiler")
 class BrowserCompiler(fs: DummyFileSystem, paths: MLsCompiler.Paths):
-  private given CompilerCtx = CompilerCtx.fresh(fs, WebModuleResolver())
-  private val compiler = new Compiler(paths)
+  private given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(Path("/")))
+  private val compiler = new Compiler
 
   @JSExport
-  def compile(filePath: Str): js.Array[js.Dynamic] =
+  def compile(filePath: Str): CompilationResult =
     compiler.compile(filePath)
 
   @JSExport
@@ -102,8 +73,9 @@ class BrowserCompiler(fs: DummyFileSystem, paths: MLsCompiler.Paths):
     compiler.analyze(filePath)
 
 @JSExportTopLevel("Paths")
-final class Paths(prelude: Str, runtime: Str, runtimeSource: Str, term: Str, std: Str) extends MLsCompiler.Paths:
+final class Paths(prelude: Str, runtime: Str, runtimeSource: Str, term: Str, std: Str = "/std") extends MLsCompiler.Paths:
   val preludeFile = Path(prelude)
   val runtimeFile = Path(runtime)
   val runtimeSourceFile = Path(runtimeSource)
   val termFile = Path(term)
+  def moduleResolver(using io.FileSystem): ModuleResolver = WebModuleResolver(Path(std))

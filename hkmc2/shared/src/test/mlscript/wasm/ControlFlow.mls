@@ -1,6 +1,5 @@
+:.
 
-:global
-:wasm
 
 
 if 1 === 2 do 2 + 2
@@ -14,8 +13,8 @@ let i = 0 in
   i
 //│ Wat:
 //│ (module
-//│   (type $TypeInfoBase (sub (struct (field $$tag i32) (field $$parent (ref null $TypeInfoBase)))))
-//│   (type $Object (sub (struct (field $$typeinfo (mut (ref $TypeInfoBase))))))
+//│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
 //│   (type $lt_impl (func (param $lhs (ref null any)) (param $rhs (ref null any)) (result (ref null any))))
 //│   (type $plus_impl (func (param $lhs (ref null any)) (param $rhs (ref null any)) (result (ref null any))))
 //│   (type $entry (func (result (ref null any))))
@@ -25,42 +24,43 @@ let i = 0 in
 //│     (local $i (ref null any))
 //│     (local $scrut (ref null any))
 //│     (local $tmp (ref null any))
-//│     (local $matchRes (ref null any))
-//│     (block (result (ref null any))
-//│       (local.set $i
-//│         (ref.i31
-//│           (i32.const 0)))
-//│       (block $lbl
-//│         (loop $lbl_cont
-//│           (drop
-//│             (block (result (ref null any))
-//│               (local.set $scrut
-//│                 (call $lt_impl
-//│                   (local.get $i)
-//│                   (ref.i31
-//│                     (i32.const 10))))
-//│               (block $match
-//│                 (local.set $matchRes
-//│                   (ref.null any))
-//│                 (if
+//│     (local.set $i
+//│       (ref.i31
+//│         (i32.const 0)))
+//│     (block $lbl
+//│       (loop $lbl_cont
+//│         (block
+//│           (local.set $scrut
+//│             (call $lt_impl
+//│               (local.get $i)
+//│               (ref.i31
+//│                 (i32.const 10))))
+//│           (block $match
+//│             (if
+//│               (if (result i32)
+//│                 (ref.test (ref i31)
+//│                   (local.get $scrut))
+//│                 (then
 //│                   (i32.eq
 //│                     (i31.get_s
-//│                       (ref.cast (ref null i31)
+//│                       (ref.cast (ref i31)
 //│                         (local.get $scrut)))
-//│                     (i32.const 1))
-//│                   (then
-//│                     (block $arm
-//│                       (local.set $tmp
-//│                         (call $plus_impl
-//│                           (local.get $i)
-//│                           (ref.i31
-//│                             (i32.const 1))))
-//│                       (local.set $i
-//│                         (local.get $tmp))
-//│                       (br $lbl_cont)))))
-//│               (local.get $matchRes)))))
-//│       (return
-//│         (local.get $i))))
+//│                     (i32.const 1)))
+//│                 (else
+//│                   (i32.const 0)))
+//│               (then
+//│                 (block $arm
+//│                   (block
+//│                     (local.set $tmp
+//│                       (call $plus_impl
+//│                         (local.get $i)
+//│                         (ref.i31
+//│                           (i32.const 1))))
+//│                     (local.set $i
+//│                       (local.get $tmp))
+//│                     (br $lbl_cont)))))))))
+//│     (return
+//│       (local.get $i)))
 //│   (elem $entry declare func $entry))
 //│ Wasm result:
 //│ = 10
@@ -142,76 +142,94 @@ fun tailMatchAllValue(x) =
 tailMatchAllValue(1)
 //│ Wat:
 //│ (module
-//│   (type $TypeInfoBase (sub (struct (field $$tag i32) (field $$parent (ref null $TypeInfoBase)))))
-//│   (type $Object (sub (struct (field $$typeinfo (mut (ref $TypeInfoBase))))))
-//│   (type $tailMatchAllValue (func (param $x (ref null any)) (result (ref null any))))
-//│   (type $entry (func (result (ref null any))))
-//│   (func $tailMatchAllValue (export "tailMatchAllValue") (type $tailMatchAllValue) (param $x (ref null any)) (result (ref null any))
-//│     (local $matchRes (ref null any))
-//│     (block (result (ref null any))
-//│       (block $match
-//│         (local.set $matchRes
-//│           (ref.null any))
-//│         (if
-//│           (i32.eq
-//│             (i31.get_s
-//│               (ref.cast (ref null i31)
-//│                 (local.get $x)))
-//│             (i32.const 0))
+//│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
+//│   (type $tailMatchAllValue (func (param $x (ref null any)) (result (ref null i31))))
+//│   (type $entry (func (result (ref null i31))))
+//│   (func $tailMatchAllValue (export "tailMatchAllValue") (type $tailMatchAllValue) (param $x (ref null any)) (result (ref null i31))
+//│     (block $match
+//│       (if
+//│         (if (result i32)
+//│           (ref.test (ref i31)
+//│             (local.get $x))
 //│           (then
-//│             (block $arm
-//│               (return
-//│                 (ref.i31
-//│                   (i32.const 10))))))
-//│         (if
-//│           (i32.eq
-//│             (i31.get_s
-//│               (ref.cast (ref null i31)
-//│                 (local.get $x)))
-//│             (i32.const 1))
+//│             (i32.eq
+//│               (i31.get_s
+//│                 (ref.cast (ref i31)
+//│                   (local.get $x)))
+//│               (i32.const 0)))
+//│           (else
+//│             (i32.const 0)))
+//│         (then
+//│           (block $arm
+//│             (return
+//│               (ref.i31
+//│                 (i32.const 10))))))
+//│       (if
+//│         (if (result i32)
+//│           (ref.test (ref i31)
+//│             (local.get $x))
 //│           (then
-//│             (block $arm
-//│               (return
-//│                 (ref.i31
-//│                   (i32.const 20))))))
-//│         (return
-//│           (ref.i31
-//│             (i32.const 30))))
-//│       (local.get $matchRes)))
-//│   (func $entry (export "entry") (type $entry) (result (ref null any))
-//│     (local $matchRes (ref null any))
-//│     (block (result (ref null any))
-//│       (block $match
-//│         (local.set $matchRes
-//│           (ref.null any))
-//│         (if
-//│           (i32.eq
-//│             (i31.get_s
-//│               (ref.cast (ref null i31)
-//│                 (ref.i31
-//│                   (i32.const 1))))
-//│             (i32.const 0))
+//│             (i32.eq
+//│               (i31.get_s
+//│                 (ref.cast (ref i31)
+//│                   (local.get $x)))
+//│               (i32.const 1)))
+//│           (else
+//│             (i32.const 0)))
+//│         (then
+//│           (block $arm
+//│             (return
+//│               (ref.i31
+//│                 (i32.const 20))))))
+//│       (return
+//│         (ref.i31
+//│           (i32.const 30))))
+//│     (unreachable))
+//│   (func $entry (export "entry") (type $entry) (result (ref null i31))
+//│     (block $match
+//│       (if
+//│         (if (result i32)
+//│           (ref.test (ref i31)
+//│             (ref.i31
+//│               (i32.const 1)))
 //│           (then
-//│             (block $arm
-//│               (return
-//│                 (ref.i31
-//│                   (i32.const 10))))))
-//│         (if
-//│           (i32.eq
-//│             (i31.get_s
-//│               (ref.cast (ref null i31)
-//│                 (ref.i31
-//│                   (i32.const 1))))
-//│             (i32.const 1))
+//│             (i32.eq
+//│               (i31.get_s
+//│                 (ref.cast (ref i31)
+//│                   (ref.i31
+//│                     (i32.const 1))))
+//│               (i32.const 0)))
+//│           (else
+//│             (i32.const 0)))
+//│         (then
+//│           (block $arm
+//│             (return
+//│               (ref.i31
+//│                 (i32.const 10))))))
+//│       (if
+//│         (if (result i32)
+//│           (ref.test (ref i31)
+//│             (ref.i31
+//│               (i32.const 1)))
 //│           (then
-//│             (block $arm
-//│               (return
-//│                 (ref.i31
-//│                   (i32.const 20))))))
-//│         (return
-//│           (ref.i31
-//│             (i32.const 30))))
-//│       (local.get $matchRes)))
+//│             (i32.eq
+//│               (i31.get_s
+//│                 (ref.cast (ref i31)
+//│                   (ref.i31
+//│                     (i32.const 1))))
+//│               (i32.const 1)))
+//│           (else
+//│             (i32.const 0)))
+//│         (then
+//│           (block $arm
+//│             (return
+//│               (ref.i31
+//│                 (i32.const 20))))))
+//│       (return
+//│         (ref.i31
+//│           (i32.const 30))))
+//│     (unreachable))
 //│   (elem $tailMatchAllValue declare func $tailMatchAllValue)
 //│   (elem $entry declare func $entry))
 //│ Wasm result:
@@ -250,3 +268,52 @@ fun nonTailStmtMatch(x) =
 nonTailStmtMatch(0)
 //│ Wasm result:
 //│ = 1
+
+
+// Control: an Int32 conditional can be returned directly.
+:noInline
+fun chooseDirect(b: Bool): Int32 = if b then wasm.i32.const(1) else wasm.i32.const(2)
+chooseDirect(true)
+//│ Wasm result:
+//│ = 1
+
+
+// Introducing an explicitly typed local must preserve the same primitive representation.
+// The temporary holding the conditional's result takes the join of its branches' representations,
+// so both i32 branches keep it instead of being forced through anyref.
+:noInline
+fun chooseLocal(b: Bool): Int32 =
+  val x: Int32 = if b then wasm.i32.const(1) else wasm.i32.const(2)
+  x
+chooseLocal(true)
+//│ Wasm result:
+//│ = 1
+
+
+// Mutual tail recursion, which `TailRecOpt` merges into a single dispatcher.
+fun sccP(n: Int): Int = sccQ(n)
+fun sccQ(n: Int): Int = if n <= 0 then 99 else sccP(n - 1)
+sccP(3)
+//│ Wasm result:
+//│ = 99
+
+
+// Members of differing arity, so the dispatcher pads the unused parameter slot with the unit filler.
+// `sccArityQ` also returns a parameter directly, which the merge leaves untyped - without the return
+// coercion the dispatcher would yield `anyref` against its declared `Int` and fail Wasm validation.
+fun sccArityP(n: Int): Int = sccArityQ(n, 1)
+fun sccArityQ(n: Int, k: Int): Int = if n <= 0 then k else sccArityP(n - 1)
+sccArityP(4)
+//│ Wasm result:
+//│ = 1
+
+
+// Mutual recursion where neither edge is a tail call, so no merge can remove the call to `m2` from `m1`'s
+// body - the one shape that leaves a genuine forward reference between top-level functions.
+// If the inliner or `TailRecOpt` ever removes this shape, this test keeps passing while no longer exercising
+// a forward reference - it would then need a new shape, not a new expected value.
+fun m1(n: Int): Int = if n <= 0 then 0 else m2(n - 1) + 1
+fun m2(n: Int): Int = m1(n) + 1
+m1(3)
+//│ Wasm result:
+//│ = 6

@@ -7,6 +7,7 @@ import syntax.{Keyword, SpreadKind, Tree}, Tree.{Ident, StrLit}
 import Elaborator.State, Message.MessageContext, ucs.error
 import scala.annotation.tailrec, util.chaining.*
 import utils.{TraceLogger, tl}
+import hkmc2.document.*
 
 object Pattern:
   /** The reason why a variable obtained from `Pattern.variables` is invalid. */
@@ -18,10 +19,6 @@ object Pattern:
     case Inconsistent(disjunction: Pattern.Composition, missingOnTheLeft: Bool)
     /** The variable is bound in a `Negation` pattern. */
     case Negated(negation: Pattern.Negation)
-    /** Higher-order pattern arguments contain free variables. For example, `x`
-     *  in `pattern MaybeInt = Nullable(pattern Int as x)` is invalid. Because
-     *  `MaybeInt` does not guarantee that `Int as x` is used in `Nullable`. */
-    case Escaped(pattern: Pattern)
   
   import InvalidReason.*
   
@@ -41,7 +38,12 @@ object Pattern:
       invalidVars: Ls[(Pattern.Alias, InvalidReason)]
   ):
     /** Allocate symbols for all variables. */
-    def allocate(using State, TraceLogger): Seq[(Str, VarSymbol)] =
+    def allocate(using State, TraceLogger): Seq[(Str, VarSymbol)] = allocate(Map.empty)
+
+    /** Extraction parameters already own their binding symbols. Guards must use
+      * those symbols from the start, before their references are elaborated.
+      */
+    def allocate(preallocated: Map[Str, VarSymbol])(using State, TraceLogger): Seq[(Str, VarSymbol)] =
       varMap.iterator.map: (name, aliases) =>
         // We need to assign the same symbol to the same name. But I realize
         // that the following cases will break this constraint: `(x where x > 0)
@@ -52,8 +54,10 @@ object Pattern:
         val symbols = aliases.iterator.flatMap(_.symbolOption).toSet
         // TODO: The above edge case would fail the following assertion.
         assert(symbols.size <= 1)
-        // If no symbol had been created before, create a new symbol now.
-        val symbol = symbols.headOption.getOrElse(VarSymbol(Ident(name)))
+        preallocated.get(name).foreach: expected =>
+          assert(symbols.forall(_ is expected), "Guard bindings must retain their extraction parameter symbol")
+        // All alternatives share one symbol; keep the first written binder as its declaration origin.
+        val symbol = symbols.headOption.orElse(preallocated.get(name)).getOrElse(VarSymbol(aliases.head.id, mut = true))
         aliases.foreach: alias =>
           // For guarded patterns (`p where t`), the variables in `p` have to be
           // allocated before `t` is elaborated. In that case, we don't need to
@@ -131,9 +135,6 @@ object Pattern:
           case Wildcard() => msg"This variable cannot be accessed." -> id.toLoc
           case _: Pattern => msg"This pattern cannot be bound." -> pattern.toLoc,
         msg"Because the pattern it belongs to is negated." -> negation.toLoc)
-      case (Alias(_, id), Escaped(p)) => error(
-        msg"This pattern variable escapes its higher-order pattern argument." -> id.toLoc,
-        msg"It is bound in this pattern." -> p.toLoc)
     
   object Variables:
     lazy val empty: Variables = Variables(HashMap.empty, Nil)
@@ -145,20 +146,16 @@ object Pattern:
   /** A shorthand for creating a variable pattern. */
   def Variable = Pattern.Wildcard() binds (_: Ident)
   
-  trait ConstructorImpl:
+  trait ConstructorImpl extends PatternShapeHost, PossiblyErroneous:
     self: Pattern.Constructor =>
     
-    /** Get the resolved symbol of the target term. */
-    def symbol: Opt[Symbol] = self.target.resolvedSym
-    
-    /** Expect the `symbol` to be set. */
-    def symbol_! : Symbol = symbol.getOrElse:
-      lastWords(s"target term `${self.target}` does not resolve to a symbol")
+    var resolvedTargets: Ls[DefinitionSymbol[?] | VarSymbol] = Nil
   
   /** Add a mutable field to the `Alias` pattern to store the symbol for the
    *  variable. Note that NOT every `Alias` pattern has a symbol. */
   trait AliasImpl:
     self: Pattern.Alias =>
+    // TODO: rm this ugly mutable hack:
     private var _symbol: Opt[VarSymbol] = N
     /** Directly set the symbol for the variable. This should be called in the
      *  elaborator when elaborating the non-`Transform` top-level pattern. */
@@ -170,7 +167,7 @@ object Pattern:
 import Pattern.*, InvalidReason.*
 
 /** An inductive data type for patterns. */
-enum Pattern extends AutoLocated:
+enum Pattern extends AutoLocated, Describable, PatternShapePublisher:
   /** A pattern that matches a constructor and its arguments.
    *  @param target The term representing the constructor.
    *  @param arguments `None` if the pattern does not have a parameter list. The
@@ -249,11 +246,19 @@ enum Pattern extends AutoLocated:
    *  `and` in split. */
   case Guarded(pattern: Pattern, guard: Term)
   
+  // Patterns are source occurrences with their own locations and alias bindings.
+  // Structurally identical aliases can bind different symbols, so equality must
+  // distinguish their nodes even before those symbols have been allocated.
+  final override def equals(that: Any): Bool = that match
+    case that: Pattern => this eq that
+    case _ => false
+  final override def hashCode: Int = System.identityHashCode(this)
+  
   infix def binds(id: Ident): Pattern.Alias = Pattern.Alias(this, id)
   
   /** Annotate the pattern using the given term. If the term is `Error`, then
     * use the location of the original tree for error reporting. */
-  inline def annotate(annotation: Term, treeLoc: Opt[Loc]): Pattern.Annotated =
+  def annotate(annotation: Term, treeLoc: Opt[Loc]): Pattern.Annotated =
     val elem = if annotation.isInstanceOf[Term.Error] then L(treeLoc) else R(annotation)
     this match
       case Annotated(pattern, annotations) =>
@@ -300,6 +305,33 @@ enum Pattern extends AutoLocated:
       children.iterator.collect:
         case p: Pattern => p.varNamesUsedInGuards
       .foldLeft(Set.empty[Str])(_ ++ _)
+  
+  def show(using Scope, ShowCfg, Raise): Document = this match
+    case Composition(true, left, right) => doc"${left.show} | ${right.show}"
+    case Composition(false, left, right) => doc"${left.show} & ${right.show}"
+    case Negation(pattern) => doc"not ${pattern.show}"
+    case Wildcard() => "_"
+    case Literal(literal) => literal.idStr
+    case Range(lower, upper, rightInclusive) =>
+      doc"${lower.idStr} ${if rightInclusive then "to" else "until"} ${upper.idStr}"
+    case Concatenation(left, right) => doc"${left.show} ~ ${right.show}"
+    case Tuple(leading, spread) =>
+      (leading.iterator.map(_.show) ++ spread.fold(Iterator.empty):
+        case (_, middle, trailing) =>
+          Iterator.single(middle.show) ++ trailing.iterator.map(_.show)
+      ).toList.mkDocument("[", ", ", "]")
+    case Record(fields) => doc"{${fields.map((k, v) => doc"${k.name}: ${v.show}").mkString(", ")}}"
+    case Chain(first, second) => doc"${first.show} >> ${second.show}"
+    case al @ Alias(pattern, alias) => doc"${pattern.show} as ${al.symbolOption.fold(alias.name+"ˀˀˀ")(_.showName)}"
+    case Transform(pattern, _, transform) => doc"${pattern.show} => ${transform.show}"
+    case Annotated(pattern, annotations) => annotations.iterator.map:
+        case L(errorLoc) => "error"
+        case R(term) => term.show
+      .mkString("@", " @", " ") + pattern.show
+    case Guarded(pattern, guard) => pattern.show + " where " + guard.show
+    case Constructor(target, arguments) =>
+      target.show :: arguments.fold(doc""):
+        args => doc"(${args.map(_.show).mkDocument(", ")})"
   
   def children: Vector[Located] = this match
     case Constructor(target, arguments) => target +: arguments.fold(Vector.empty)(_.toVector)
@@ -381,9 +413,9 @@ enum Pattern extends AutoLocated:
           Iterator.single(spreadKind.str + middle.showDbg) ++
             trailing.iterator.map(_.showDbg)).mkString("[", ", ", "]")
     case Record(fields) => s"{${fields.map((k, v) => s"${k.name}: ${v.showDbg}").mkString(", ")}}"
-    case Chain(first, second) => s"${first.showDbgWithPar} as ${second.showDbgWithPar}"
-    case Alias(Wildcard(), alias) => alias.name
-    case Alias(pattern, alias) => s"${pattern.showDbgWithPar} as ${alias.name}"
+    case Chain(first, second) => s"${first.showDbgWithPar} >> ${second.showDbgWithPar}"
+    case al @ Alias(Wildcard(), alias) => s"${alias.name}‹${al.symbolOption.fold("?")(_.showDbg)}›"
+    case al @ Alias(pattern, alias) => s"${pattern.showDbgWithPar} as ${alias.name}‹${al.symbolOption.fold("")(_.showDbg)}›"
     case Transform(pattern, _, transform) => s"${pattern.showDbgWithPar} => ${transform.showDbg}"
     case Annotated(pattern, annotations) => annotations.iterator.map:
         case L(errorLoc) => "error"

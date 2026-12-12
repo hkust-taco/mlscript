@@ -45,7 +45,7 @@ class LocalModuleResolver(vendors: Ls[Vendor], nodeModulesPath: Opt[io.Path])(us
       case vendor @ Vendor(prefix, path, patterns) if rawPath.startsWith(prefix) =>
         val relativePath = io.RelPath(rawPath.drop(prefix.length))
         val absolutePath = path / relativePath
-        if vendor.files.contains(absolutePath) then
+        if vendor.contains(absolutePath) then
           S(ResolvedModule.File(absolutePath, absolutePath, relativePath.baseName))
         else
           N
@@ -57,23 +57,22 @@ class LocalModuleResolver(vendors: Ls[Vendor], nodeModulesPath: Opt[io.Path])(us
     ModuleResolver.tryResolveUrl(path) orElse tryVerbatim(path) orElse tryFile(path)
 
 object LocalModuleResolver:
-  def apply(stdPath: io.Path, nodeModulesPath: Opt[io.Path] = N)(using fs: io.FileSystem): LocalModuleResolver =
+  def apply(stdPath: io.Path, nodeModulesPath: Opt[io.Path])(using fs: io.FileSystem): LocalModuleResolver =
     val vendors = Vendor("std/", stdPath, Ls("*.mls", "**/*.mls")) :: Nil
     new LocalModuleResolver(vendors, nodeModulesPath)
   
   import java.nio.file.FileSystems
   
   case class Vendor(prefix: Str, path: io.Path, patterns: Ls[Str]):
-    val files: Ls[io.Path] = patterns.iterator.flatMap: pattern =>
-      val m = FileSystems.getDefault.getPathMatcher(s"glob:$pattern")
-      os.walk(path).iterator.filter: p =>
-        m.matches(path.toNIO.relativize(p.toNIO))
-      .map(io.PlatformPath.fromOsPath(_))
-    .toList
-    
-    println(s"Vendor $prefix: found ${"file" countBy files.length}")
-    files.foreach: file =>
-      println(s"- $file")
+    private val matchers = patterns.map(pattern => FileSystems.getDefault.getPathMatcher(s"glob:$pattern"))
+
+    def contains(file: io.Path)(using fs: io.FileSystem): Bool =
+      val root: os.Path = path
+      val candidate: os.Path = file
+      candidate.startsWith(root) && fs.exists(file) && {
+        val relative = root.toNIO.relativize(candidate.toNIO)
+        matchers.exists(_.matches(relative))
+      }
   
   /**
     * The pattern of valid Node.js module specifiers.

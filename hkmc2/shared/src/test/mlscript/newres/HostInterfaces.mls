@@ -1,0 +1,32 @@
+:.
+
+// These host declarations are checked without requiring a DOM in the test VM.
+:!js
+fun readFile(path: Str) = fs.readFileSync(path).toString()
+fun query(selector: Str) = document.querySelector(selector).classList.contains("active")
+fun register(name: Str, ctor: dyn) = customElements.define(name, ctor)
+class Element extends HTMLElement with
+  fun render(text: Str) = {
+    @unsafe set this.textContent = text
+    this.appendChild(document.createElement("span"))
+    this.attachShadow({mode: "open"})
+    set this.shadowRoot.innerHTML = text
+  }
+
+// Math.log is a unary method. Reading the function value and calling the method have distinct IR forms.
+:js
+:sir
+:siret
+:checkIR
+:expect [0, 1]
+let logarithm = Math.log
+[logarithm(1), Math.log(Math.E)]
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let tmp: ?, tmp1: Num⁰;
+//│ set logarithm⁰ = globalThis⁰.Math⁰.log⁰;
+//│ set tmp = logarithm⁰(1);
+//│ set tmp1 = globalThis⁰.Math⁰.log⁰(globalThis⁰.Math⁰.E⁰);
+//│ return [tmp, tmp1]
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [0, 1]
+//│ logarithm = fun log

@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -15,7 +16,7 @@ object A with
 //│ > 1 2
 
 print(A, "|", A.B)
-//│ > A { x: 1, B: B, y: 2, class: object A } | B
+//│ > A { x: 1, B: B, y: 2 } | B
 
 :w
 module A with
@@ -25,7 +26,7 @@ module A with
     A
   val y = 2
 //│ ╔══[WARNING] Pure expression in statement position
-//│ ║  l.25: 	    A
+//│ ║  l.+5: 	    A
 //│ ╙──      	    ^
 //│ > 1 undefined
 

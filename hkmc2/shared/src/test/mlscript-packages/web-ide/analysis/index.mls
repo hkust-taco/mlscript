@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "../filesystem/fs.mls"
 import "./SymbolTree.mls"
 import "../common/JS.mls"
@@ -25,7 +27,7 @@ fun createWorker() =
   new Worker("/analysis/worker.mjs?v=symbol-index", workerOptions())
 
 fun filesForAnalysis() =
-  fs.getAllFiles(undefined)
+  fs.getAllFiles(unsafe.undefined)
 
 fun nextRevision() =
   set currentRevision += 1
@@ -191,7 +193,7 @@ fun start() =
       analysisWorker = createWorker()
     analysisWorker.addEventListener("message", handleWorkerMessage)
     analysisWorker.addEventListener("error", handleWorkerError)
-    set unsubscribe = fs.subscribe(event => handleFsEvent(event), undefined)
+    set unsubscribe = fs.subscribe(event => handleFsEvent(event), unsafe.undefined)
     document.addEventListener("active-tab-changed", event => handleActiveFileChanged(event.detail))
     installTestHooks()
     sendInitialSnapshot()

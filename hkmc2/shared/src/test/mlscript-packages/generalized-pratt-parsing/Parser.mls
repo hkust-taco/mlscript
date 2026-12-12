@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "std/Predef.mls"
 import "std/Option.mls"
 import "std/Stack.mls"
@@ -38,6 +40,7 @@ let typeOptions =
   allowOperators: false, allowLiterals: true, 
 
 fun parse(tokens) =
+  let =tokens
   let counter = 0
   
   fun consume =
@@ -200,7 +203,7 @@ fun parse(tokens) =
           consume
           let op = Tree.Ident(name, true)
           let rhs = expr(rightPrec, termOptions)
-          Tree.App(op, acc :: rhs :: Nil) exprCont(prec, options)
+          Tree.App(op, Tree.Tuple(acc :: rhs :: Nil)) exprCont(prec, options)
         else
           acc
     // * the case of application
@@ -229,7 +232,7 @@ fun parse(tokens) =
         acc
     Nil then acc
   
-  fun handleDirective(tree: TreeT, acc: TreeT) = if tree is
+  fun handleDirective(tree: TreeT, acc: StackT[TreeT]) = if tree is
     // Call the corresponding handler for the directive.
     Tree.Define(Tree.DefineKind.Directive, [name, body] :: Nil) as tree and name is
       Tree.Ident("newKeyword", _) then

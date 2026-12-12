@@ -1,6 +1,8 @@
+#lang(0.3.x)
+
 
 import "./Predef.mls"
-open Predef
+open Predef.{ * }
 
 import "./Iter.mls"
 
@@ -8,7 +10,7 @@ import "./Iter.mls"
 module Record with...
 
 fun steal(from, ...fields) =
-  let rcd = new mut Object
+  let rcd = new mut Object()
   fields Iter.each of f => set rcd.(f) = from.(f)
   rcd
 

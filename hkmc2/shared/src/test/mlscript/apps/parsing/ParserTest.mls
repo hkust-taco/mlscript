@@ -1,8 +1,9 @@
+:.
 :js
 
 import "../../../mlscript-compile/apps/parsing/Test.mls"
 
-open Test { example }
+open Test.{ example }
 
 example of "(x) => x"
 //│ > «x => x»
@@ -58,7 +59,7 @@ let x: int -> int -> int = fun x y -> x + y
 //│ >             argument = Ident of "y"
 //│ >         body = App:
 //│ >           callee = Ident of "+"
-//│ >           argument = Stack of 
+//│ >           argument = Tuple of Stack of 
 //│ >             Ident of "x"
 //│ >             Ident of "y"
 //│ >   body = None
@@ -336,14 +337,14 @@ let x = !true
 """
 //│ > App:
 //│ >   callee = Ident of "*"
-//│ >   argument = Stack of 
+//│ >   argument = Tuple of Stack of 
 //│ >     App:
 //│ >       callee = Ident of "-"
 //│ >       argument = Literal#Integer of "2"
 //│ >     Literal#Integer of "3"
 //│ > App:
 //│ >   callee = Ident of "*"
-//│ >   argument = Stack of 
+//│ >   argument = Tuple of Stack of 
 //│ >     App:
 //│ >       callee = Ident of "~"
 //│ >       argument = Literal#Integer of "2"
@@ -428,7 +429,7 @@ f -1
 """
 //│ > App:
 //│ >   callee = Ident of "-"
-//│ >   argument = Stack of 
+//│ >   argument = Tuple of Stack of 
 //│ >     Ident of "f"
 //│ >     Literal#Integer of "1"
 //│ > «f - 1»
@@ -439,7 +440,7 @@ f :: -1
 """
 //│ > App:
 //│ >   callee = Ident of "::"
-//│ >   argument = Stack of 
+//│ >   argument = Tuple of Stack of 
 //│ >     Ident of "f"
 //│ >     App:
 //│ >       callee = Ident of "-"
@@ -457,3 +458,13 @@ mkStr of "A", x is Str
 //│ = "Afalse"
 
 
+
+// Leading separators must resume module parsing, not return the parser function.
+example of ";; ;; 42"
+//│ > «42»
+
+// Exercise continuation lookup for application, operators, and type expressions.
+example of "f x + y"
+example of "let x: int = 42"
+//│ > «f x + y»
+//│ > «let x : int = 42»

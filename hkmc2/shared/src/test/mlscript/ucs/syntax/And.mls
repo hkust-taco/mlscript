@@ -1,3 +1,4 @@
+:.
 :parseOnly
 :pt
 
@@ -133,10 +134,10 @@ if x is
     B then z
   B then C
 //│ ╔══[PARSE ERROR] Expected start of expression in this position; found new line instead
-//│ ║  l.132: 	    and v is
-//│ ║         	            ^
-//│ ║  l.133: 	    B then z
-//│ ╙──       	^^^^
+//│ ║  l.+3: 	    and v is
+//│ ║        	            ^
+//│ ║  l.+4: 	    B then z
+//│ ╙──      	^^^^
 //│ ———————————————| Parsed tree |——————————————————————————————————————————————————————————————————————
 //│ IfLike:
 //│   kw = Keywrd of keyword 'if'

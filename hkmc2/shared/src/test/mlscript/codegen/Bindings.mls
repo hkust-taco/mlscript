@@ -1,3 +1,4 @@
+:.
 :js
 // :sjs
 // :elt
@@ -42,7 +43,7 @@ let x = 1
 //│ x = 1
 
 fun incr(n) = n + 1
-fun (|>) pipe(x, f) = f(x)
+private fun (|>) pipe(x, f) = f(x)
 
 let x = x |> incr
 //│ x = 2
@@ -54,21 +55,21 @@ let x |>= incr
 :e
 let 2
 //│ ╔══[COMPILATION ERROR] Unsupported let binding shape
-//│ ║  l.55: 	let 2
+//│ ║  l.+1: 	let 2
 //│ ╙──      	    ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 let x += 1 = 0
 //│ ╔══[COMPILATION ERROR] Unsupported let binding shape
-//│ ║  l.62: 	let x += 1 = 0
+//│ ║  l.+1: 	let x += 1 = 0
 //│ ╙──      	    ^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 let x += 1 = 0 in x
 //│ ╔══[COMPILATION ERROR] Unsupported let binding shape
-//│ ║  l.69: 	let x += 1 = 0 in x
+//│ ║  l.+1: 	let x += 1 = 0 in x
 //│ ╙──      	    ^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
@@ -76,20 +77,20 @@ let x += 1 = 0 in x
 :e
 (let x = 1)
 //│ ╔══[COMPILATION ERROR] Expected a body for let bindings in expression position
-//│ ║  l.77: 	(let x = 1)
+//│ ║  l.+1: 	(let x = 1)
 //│ ╙──      	     ^^^^^
 
 :e
 (let x = 1) + 1
 //│ ╔══[COMPILATION ERROR] Expected a body for let bindings in expression position
-//│ ║  l.83: 	(let x = 1) + 1
+//│ ║  l.+1: 	(let x = 1) + 1
 //│ ╙──      	     ^^^^^
 //│ = "()1"
 
 :e
 (let f(x) = x) + 1
 //│ ╔══[COMPILATION ERROR] Expected a body for let bindings in expression position
-//│ ║  l.90: 	(let f(x) = x) + 1
+//│ ║  l.+1: 	(let f(x) = x) + 1
 //│ ╙──      	     ^^^^^^^^
 //│ = "()1"
 

@@ -86,7 +86,8 @@ class PackageModuleResolver(
     def include(path: os.Path): Unit =
       ownerFor(path) match
         case S(vendor) =>
-          if !os.exists(path) then
+          // A clean checkout has sources but no generated JS yet.
+          if !os.exists(path) && !(path.ext === "mjs" && os.exists(path / os.up / s"${path.baseName}.mls")) then
             throw new Exception(s"Vendored import does not exist: $path")
           path.ext match
             case "mls" =>
@@ -120,7 +121,7 @@ class PackageModuleResolver(
     while pendingMls.nonEmpty do
       val source = pendingMls.dequeue()
       importLiterals(source).foreach: rawImport =>
-        resolveSourceImport(source, rawImport).foreach(include)
+        resolveSourceImport(source, rawImport.stripSuffix("/*")).foreach(include)
     
     uniqueVendorRoots.foreach: vendor =>
       staticJavaScriptFiles(vendor).foreach: source =>

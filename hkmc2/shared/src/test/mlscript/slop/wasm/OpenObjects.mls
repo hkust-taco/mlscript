@@ -1,0 +1,289 @@
+:.
+:noInline
+
+// The singleton, a fresh instance and a subclass share the object's field layout and virtual slots.
+:expect 123
+open object Base with
+  mut val n = 1
+  val initial = Base.n
+  open fun size(): Int = n
+class Child extends Base with
+  val extra = 2
+  override fun size() = super.size() + extra
+fun read(b: Base) = b.size()
+let fresh = new Base
+set fresh.n = 2
+Base.initial * 100 + read(fresh) * 10 + read(new Child)
+//│ Wasm result:
+//│ = 123
+
+// The class pattern accepts fresh instances and subclasses. Identity singles out Base.
+:expect 1
+fun matches(x: Any) = x is Base
+fun isOriginal(x: Any) = x === Base
+let child = new Child
+if matches(fresh) and matches(child) and isOriginal(Base) and not isOriginal(fresh) and child !== Base then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+// An object can extend an open object, override its methods and serve as a local parent.
+:expect 221
+open object Unit with
+  open fun size(): Int = 1
+object Pair extends Unit with
+  override fun size() = super.size() + 1
+class PairChild extends Pair
+fun sizeOf(u: Unit) = u.size()
+sizeOf(new PairChild) * 100 + sizeOf(Pair) * 10 + sizeOf(Unit)
+//│ Wasm result:
+//│ = 221
+
+// A parent can call an override before the singleton is bound. The object's own fields see the binding.
+:wat
+:expect 1
+class Observer with
+  open fun bound(): Bool = false
+  val seenByParent = bound()
+open object Observed extends Observer with
+  override fun bound() = this === Observed
+  val seenByChild = bound()
+if not Observed.seenByParent and Observed.seenByChild then 1 else 0
+//│ Wat:
+//│ (module
+//│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
+//│   (type $Observer (sub $Object (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))) (field $seenByParent@1 (mut (ref null i31))))))
+//│   (type $Observed (sub $Observer (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))) (field $seenByParent@1 (mut (ref null i31))) (field $seenByChild@2 (mut (ref null any))))))
+//│   (type $virtual1 (func (param $this (ref $Observer)) (result (ref null i31))))
+//│   (type $Observer_typeinfo (sub $TypeInfoBase (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)) (field $slot0@2 (mut (ref null $virtual1))))))
+//│   (type $Observer_init (func (param $this (ref $Observer)) (result (ref $Observer))))
+//│   (type $Observer_ctor (func (result (ref $Observer))))
+//│   (type $Observed_typeinfo (sub $Observer_typeinfo (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)) (field $slot0@2 (mut (ref null $virtual1))))))
+//│   (type $Observed_init (func (param $this (ref $Observed)) (result (ref $Observed))))
+//│   (type $Observed_ctor (func (result (ref $Observed))))
+//│   (type $eq_impl (func (param $lhs (ref null any)) (param $rhs (ref null any)) (result (ref null any))))
+//│   (type $not_impl (func (param $arg (ref null any)) (result (ref null any))))
+//│   (type $entry (func (result (ref null i31))))
+//│   (import "system" "eq_impl" (func $eq_impl (type $eq_impl)))
+//│   (import "system" "not_impl" (func $not_impl (type $not_impl)))
+//│   (global $Observer_typeinfo (export "Observer_typeinfo") (ref $Observer_typeinfo) (struct.new $Observer_typeinfo
+//│     (i32.const 1)
+//│     (ref.null $TypeInfoBase)
+//│     (ref.func $Observer_bound)))
+//│   (global $Observed_typeinfo (export "Observed_typeinfo") (ref $Observed_typeinfo) (struct.new $Observed_typeinfo
+//│     (i32.const 2)
+//│     (global.get $Observer_typeinfo)
+//│     (ref.func $Observed_bound)))
+//│   (global $Observed$inst (export "Observed$inst") (mut (ref null $Observed)) (ref.null $Observed))
+//│   (func $Observer_init (export "Observer_init") (type $Observer_init) (param $this (ref $Observer)) (result (ref $Observer))
+//│     (local $tmp (ref null i31))
+//│     (local $receiver (ref null any))
+//│     (local.set $tmp
+//│       (block (result (ref null i31))
+//│         (local.set $receiver
+//│           (local.get $this))
+//│         (call_ref $virtual1
+//│           (ref.cast (ref $Observer)
+//│             (local.get $receiver))
+//│           (struct.get $Observer_typeinfo $slot0@2
+//│             (ref.cast (ref $Observer_typeinfo)
+//│               (struct.get $Object $typeinfo@0
+//│                 (ref.cast (ref $Object)
+//│                   (local.get $receiver))))))))
+//│     (struct.set $Observer $seenByParent@1
+//│       (local.get $this)
+//│       (local.get $tmp))
+//│     (return
+//│       (ref.cast (ref $Observer)
+//│         (local.get $this))))
+//│   (func $Observer_ctor (export "Observer_ctor") (type $Observer_ctor) (result (ref $Observer))
+//│     (local $this (ref $Observer))
+//│     (local.set $this
+//│       (struct.new $Observer
+//│         (global.get $Observer_typeinfo)
+//│         (ref.null i31)))
+//│     (drop
+//│       (call $Observer_init
+//│         (local.get $this)))
+//│     (return
+//│       (local.get $this)))
+//│   (func $Observer_bound (export "Observer_bound") (type $virtual1) (param $this (ref $Observer)) (result (ref null i31))
+//│     (return
+//│       (ref.i31
+//│         (i32.const 0))))
+//│   (func $Observed_init (export "Observed_init") (type $Observed_init) (param $this (ref $Observed)) (result (ref $Observed))
+//│     (return
+//│       (call $Observed_initFields
+//│         (call $Observed_initParent
+//│           (local.get $this)))))
+//│   (func $Observed_ctor (export "Observed_ctor") (type $Observed_ctor) (result (ref $Observed))
+//│     (local $this (ref $Observed))
+//│     (local.set $this
+//│       (struct.new $Observed
+//│         (global.get $Observed_typeinfo)
+//│         (ref.null i31)
+//│         (ref.null any)))
+//│     (drop
+//│       (call $Observed_init
+//│         (local.get $this)))
+//│     (return
+//│       (local.get $this)))
+//│   (func $Observed_bound (export "Observed_bound") (type $virtual1) (param $this (ref $Observer)) (result (ref null i31))
+//│     (return
+//│       (ref.cast (ref null i31)
+//│         (call $eq_impl
+//│           (ref.cast (ref $Observed)
+//│             (local.get $this))
+//│           (global.get $Observed$inst)))))
+//│   (func $Observed_initParent (export "Observed_initParent") (type $Observed_init) (param $this (ref $Observed)) (result (ref $Observed))
+//│     (drop
+//│       (call $Observer_init
+//│         (local.get $this)))
+//│     (return
+//│       (local.get $this)))
+//│   (func $Observed_initFields (export "Observed_initFields") (type $Observed_init) (param $this (ref $Observed)) (result (ref $Observed))
+//│     (local $tmp (ref null i31))
+//│     (local $receiver (ref null any))
+//│     (local.set $tmp
+//│       (block (result (ref null i31))
+//│         (local.set $receiver
+//│           (local.get $this))
+//│         (call_ref $virtual1
+//│           (ref.cast (ref $Observer)
+//│             (local.get $receiver))
+//│           (struct.get $Observed_typeinfo $slot0@2
+//│             (ref.cast (ref $Observed_typeinfo)
+//│               (struct.get $Object $typeinfo@0
+//│                 (ref.cast (ref $Object)
+//│                   (local.get $receiver))))))))
+//│     (struct.set $Observed $seenByChild@2
+//│       (local.get $this)
+//│       (local.get $tmp))
+//│     (return
+//│       (local.get $this)))
+//│   (func $entry (export "entry") (type $entry) (result (ref null i31))
+//│     (local $scrut (ref null any))
+//│     (local $scrut1 (ref null any))
+//│     (block
+//│       (global.set $Observed$inst
+//│         (call $Observed_initParent
+//│           (struct.new $Observed
+//│             (global.get $Observed_typeinfo)
+//│             (ref.null i31)
+//│             (ref.null any))))
+//│       (drop
+//│         (call $Observed_initFields
+//│           (ref.cast (ref $Observed)
+//│             (global.get $Observed$inst)))))
+//│     (local.set $scrut
+//│       (call $not_impl
+//│         (struct.get $Observed $seenByParent@1
+//│           (global.get $Observed$inst))))
+//│     (block $match
+//│       (if
+//│         (if (result i32)
+//│           (ref.test (ref i31)
+//│             (local.get $scrut))
+//│           (then
+//│             (i32.eq
+//│               (i31.get_s
+//│                 (ref.cast (ref i31)
+//│                   (local.get $scrut)))
+//│               (i32.const 1)))
+//│           (else
+//│             (i32.const 0)))
+//│         (then
+//│           (block $arm
+//│             (block
+//│               (local.set $scrut1
+//│                 (struct.get $Observed $seenByChild@2
+//│                   (global.get $Observed$inst)))
+//│               (block $match1
+//│                 (if
+//│                   (if (result i32)
+//│                     (ref.test (ref i31)
+//│                       (local.get $scrut1))
+//│                     (then
+//│                       (i32.eq
+//│                         (i31.get_s
+//│                           (ref.cast (ref i31)
+//│                             (local.get $scrut1)))
+//│                         (i32.const 1)))
+//│                     (else
+//│                       (i32.const 0)))
+//│                   (then
+//│                     (block $arm1
+//│                       (return
+//│                         (ref.i31
+//│                           (i32.const 1))))))
+//│                 (return
+//│                   (ref.i31
+//│                     (i32.const 0))))))))
+//│       (return
+//│         (ref.i31
+//│           (i32.const 0))))
+//│     (unreachable))
+//│   (elem $Observer_init declare func $Observer_init)
+//│   (elem $Observer_ctor declare func $Observer_ctor)
+//│   (elem $Observer_bound declare func $Observer_bound)
+//│   (elem $Observed_init declare func $Observed_init)
+//│   (elem $Observed_ctor declare func $Observed_ctor)
+//│   (elem $Observed_bound declare func $Observed_bound)
+//│   (elem $Observed_initParent declare func $Observed_initParent)
+//│   (elem $Observed_initFields declare func $Observed_initFields)
+//│   (elem $entry declare func $entry))
+//│ Wasm result:
+//│ = 1
+
+// Both fresh instances and subclasses run the parent and field initializers without rebinding the object.
+:expect 123
+class Seed(val n: Int)
+open object Derived extends Seed(1) with
+  mut val value = this.n
+  val original = Derived
+class Further extends Derived
+let copy = new Derived
+let sub = new Further
+set copy.value += 1
+set sub.value += 2
+if copy.original === Derived and sub.original === Derived then
+  Derived.value * 100 + copy.value * 10 + sub.value
+else 0
+//│ Wasm result:
+//│ = 123
+
+// A member named `class` is an ordinary field of an object on Wasm. JavaScript rejects it, as its objects
+// hold their class in a property of that name.
+:expect 12
+class Labeled {
+  val id"class" = 1
+}
+object Tagged extends Labeled
+object Marked {
+  val id"class" = 2
+}
+let tagged = Tagged
+let marked = Marked
+tagged.class * 10 + marked.class
+//│ Wasm result:
+//│ = 12
+
+// Wasm can construct an object by its class directly, but cannot store that class as a value.
+:expect 1
+open object WithClassValue
+if new (WithClassValue.class) is WithClassValue then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+:ge
+let stored = WithClassValue.class
+if stored === WithClassValue.class then new stored else WithClassValue
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend does not support using a class as a value
+//│ ║  l.+1: 	let stored = WithClassValue.class
+//│ ╙──      	             ^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend does not support using a class as a value
+//│ ║  l.+2: 	if stored === WithClassValue.class then new stored else WithClassValue
+//│ ╙──      	              ^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend requires a statically known class for construction
+//│ ║  l.+2: 	if stored === WithClassValue.class then new stored else WithClassValue
+//│ ╙──      	                                        ^^^^^^^^^^

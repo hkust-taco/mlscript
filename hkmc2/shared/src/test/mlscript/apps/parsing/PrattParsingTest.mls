@@ -1,3 +1,4 @@
+:.
 :js
 
 import "std/apps/parsing/PrattParsing.mls"
@@ -5,11 +6,11 @@ import "std/apps/parsing/Expr.mls"
 import "std/apps/parsing/TokenHelpers.mls"
 import "std/apps/parsing/Lexer.mls"
 
-open Lexer { lex }
-open PrattParsing { parse }
+open Lexer.{ lex }
+open PrattParsing.{ parse }
 
 fun example(input) =
-  let tokens = lex of input, false
+  let tokens = lex of input, noWhitespace: false
   print of "Tokens: " + TokenHelpers.panorama(tokens)
   let expr = parse of tokens
   print of "Parsed: " + expr.toString()

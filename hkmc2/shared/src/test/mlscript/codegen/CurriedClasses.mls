@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -44,7 +45,7 @@ h.y
 :expect 2
 A(1)(2).y
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let tmp; tmp = globalThis.Object.freeze(new A1.class(1, 2));
+//│ let tmp; tmp = globalThis.Object.freeze(new A1.class(1, 2)); return tmp.y
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 2
 
@@ -71,12 +72,13 @@ new A(...[4])(...[5]).y
 //│   5
 //│ ]);
 //│ tmp3 = globalThis.Object.freeze(new A1.class(...tmp1, ...tmp2));
+//│ return tmp3.y
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 5
 
 
-// * First-class class value; FIXME: should be forbidden
-let a = A.class
+// * Reflect the raw JavaScript class behind the curried constructor.
+let a = A!class
 //│ a = class A
 
 // * Dynamic instantiation of a raw JS class is not eta-expanded.
@@ -105,23 +107,23 @@ h.y
 class A(x1, x2, ...xs)(y1, ...ys) with
   fun fields = [x1, x2, xs, y1, ys]
 //│ ╔══[COMPILATION ERROR] Spread parameters are not supported in class parameters.
-//│ ║  l.105: 	class A(x1, x2, ...xs)(y1, ...ys) with
-//│ ╙──       	                   ^^
+//│ ║  l.+1: 	class A(x1, x2, ...xs)(y1, ...ys) with
+//│ ╙──      	                ^^^^^
 //│ ╔══[COMPILATION ERROR] Spread parameters are not supported in class parameters.
-//│ ║  l.105: 	class A(x1, x2, ...xs)(y1, ...ys) with
-//│ ╙──       	                              ^^
+//│ ║  l.+1: 	class A(x1, x2, ...xs)(y1, ...ys) with
+//│ ╙──      	                           ^^^^^
 //│ ╔══[COMPILATION ERROR] No definition found in scope for member 'xs'
-//│ ║  l.106: 	  fun fields = [x1, x2, xs, y1, ys]
-//│ ║         	                        ^^
+//│ ║  l.+2: 	  fun fields = [x1, x2, xs, y1, ys]
+//│ ║        	                        ^^
 //│ ╟── which references the symbol introduced here
-//│ ║  l.105: 	class A(x1, x2, ...xs)(y1, ...ys) with
-//│ ╙──       	                   ^^
+//│ ║  l.+1: 	class A(x1, x2, ...xs)(y1, ...ys) with
+//│ ╙──      	                   ^^
 //│ ╔══[COMPILATION ERROR] No definition found in scope for member 'ys'
-//│ ║  l.106: 	  fun fields = [x1, x2, xs, y1, ys]
-//│ ║         	                                ^^
+//│ ║  l.+2: 	  fun fields = [x1, x2, xs, y1, ys]
+//│ ║        	                                ^^
 //│ ╟── which references the symbol introduced here
-//│ ║  l.105: 	class A(x1, x2, ...xs)(y1, ...ys) with
-//│ ╙──       	                              ^^
+//│ ║  l.+1: 	class A(x1, x2, ...xs)(y1, ...ys) with
+//│ ╙──      	                              ^^
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let A3;
 //│ A3 = function A(x1, x2) {
@@ -154,21 +156,33 @@ class A(x1, x2, ...xs)(y1, ...ys) with
 //│   static [definitionMetadata] = ["class", "A", [null, null]];
 //│ });
 //│ ╔══[COMPILATION ERROR] No definition found in scope for member 'xs'
-//│ ║  l.106: 	  fun fields = [x1, x2, xs, y1, ys]
-//│ ║         	                        ^^
+//│ ║  l.+2: 	  fun fields = [x1, x2, xs, y1, ys]
+//│ ║        	                        ^^
 //│ ╟── which references the symbol introduced here
-//│ ║  l.105: 	class A(x1, x2, ...xs)(y1, ...ys) with
-//│ ╙──       	                   ^^
+//│ ║  l.+1: 	class A(x1, x2, ...xs)(y1, ...ys) with
+//│ ╙──      	                   ^^
 //│ ╔══[COMPILATION ERROR] No definition found in scope for member 'ys'
-//│ ║  l.106: 	  fun fields = [x1, x2, xs, y1, ys]
-//│ ║         	                                ^^
+//│ ║  l.+2: 	  fun fields = [x1, x2, xs, y1, ys]
+//│ ║        	                                ^^
 //│ ╟── which references the symbol introduced here
-//│ ║  l.105: 	class A(x1, x2, ...xs)(y1, ...ys) with
-//│ ╙──       	                              ^^
+//│ ║  l.+1: 	class A(x1, x2, ...xs)(y1, ...ys) with
+//│ ╙──      	                              ^^
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :todo
 new A(1, 2, 3)(4, 5, 6).fields
-//│ ═══[RUNTIME ERROR] ReferenceError: xs is not defined
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new A(1, 2, 3)(4, 5, 6).fields
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Constructor of class 'A' expected 2 arguments, but got 3
+//│ ║  l.XX: 	class A(x1, x2, ...xs)(y1, ...ys) with
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new A(1, 2, 3)(4, 5, 6).fields
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Constructor of class 'A' expected 1 argument, but got 3
+//│ ║  l.XX: 	class A(x1, x2, ...xs)(y1, ...ys) with
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 

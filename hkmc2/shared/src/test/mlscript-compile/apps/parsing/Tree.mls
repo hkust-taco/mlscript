@@ -1,3 +1,5 @@
+#lang(0.3.x)
+
 import "../../Iter.mls"
 import "../../Predef.mls"
 import "../../Stack.mls"
@@ -6,11 +8,11 @@ import "../../StrOps.mls"
 import "./Keywords.mls"
 import "./Token.mls"
 
-open Predef { fold, mkStr }
-open Stack
-open Option { Some, None }
-open Token { LiteralKind, BracketKind }
-open Keywords { opPrec, INT_MAX }
+open Predef.{ fold, mkStr }
+open Stack.{ * }
+open Option.{ Some, None }
+open Token.{ LiteralKind, BracketKind }
+open Keywords.{ opPrec, INT_MAX }
 
 //  _____
 // |_   _| __ ___  ___
@@ -31,7 +33,7 @@ module Tree with
     
     type DefineKind = Let | Type | Exception | Directive
   
-  open DefineKind
+  open DefineKind.{ * }
   
   data
     class
@@ -43,7 +45,7 @@ module Tree with
       Modified(modifier, subject) extends Tree
       Tuple(trees: Stack[Tree]) extends Tree
       Sequence(trees: Stack[Tree]) extends Tree
-      Literal(kind, value) extends Tree
+      Literal(kind: Token.LiteralKind, value: Str) extends Tree
       Match(scrutinee: Tree, branches: Stack[Tree]) extends Tree
       Lambda(params: Stack[Tree], body: Tree) extends Tree
       App(callee: Tree, argument: Tree) extends Tree
@@ -100,7 +102,7 @@ module Tree with
       Tuple(trees) then "(" + trees Iter.fromStack() Iter.mapping(go) Iter.joined(", ") + ")"
       Sequence(trees) then trees Iter.fromStack() Iter.mapping(go) Iter.joined("; ")
       Literal(LiteralKind.String, value) and
-        value.length > 5 then JSON.stringify(value.slice(0, 5)).slice(0, -1) + "…\""
+        value.length > 5 then (JSON.stringify(value.slice(0, 5)) as Str).slice(0, -1) + "…\""
         else JSON.stringify(value)
       Literal(_, value) then value
       Match(scrutinee, branches) then mkStr of
@@ -108,7 +110,7 @@ module Tree with
           "match " + go(scrutinee) + " with "
         branches Iter.fromStack() Iter.mapping(go) Iter.joined(" | ")
       // Function application for binary operators.
-      App(Ident(op, true), lhs :: rhs :: Nil) then
+      App(Ident(op, true), Tuple(lhs :: rhs :: Nil)) then
         if opPrec(op) is [leftPrec, rightPrec] then fold(+) of
           par of go(lhs), prec(lhs, false) < leftPrec
           " ", op, " "
@@ -174,7 +176,7 @@ module Tree with
       None then "None"
       _ :: _ then tree Iter.fromStack() Iter.mapping(wrap) Iter.joined(" :: ") + " :: Nil"
       Nil then "Nil"
-      [..trees] then "[" + trees Iter.mapping((tree, _, _) => wrap(tree)) Iter.joined(", ") + "]"
+      [..trees] then "[" + trees Iter.mapping(wrap) Iter.joined(", ") + "]"
       else "<unexpected:" + tree + ">"
     wrap(tree)
   

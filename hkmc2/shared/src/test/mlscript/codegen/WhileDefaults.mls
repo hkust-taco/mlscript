@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -11,11 +12,15 @@
 //│ let lambda;
 //│ lambda = (undefined, function () {
 //│   lbl: while (true) {
-//│     if (false === true) { Predef.print(1); continue lbl }
+//│     if (false === true) {
+//│       Predef.print(1);
+//│       continue lbl
+//│     }
 //│     Predef.print(2);
 //│     continue lbl;
 //│   }
 //│ });
+//│ return lambda
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -89,6 +94,7 @@ let x = 3 in
 
 // * Similar: we might want to use the extracted value of `x` upon stopping the loop
 fun f(xs) =
+  let =xs
   while xs is
     [y, ..ys] and
       y > 0 do

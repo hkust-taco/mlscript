@@ -27,8 +27,8 @@ class AnalysisTest extends AnyFunSuite:
 
   private def createCompiler(): (InMemoryFileSystem, Compiler) =
     val fs = new InMemoryFileSystem(loadStandardLibrary())
-    given CompilerCtx = CompilerCtx.fresh(fs, WebModuleResolver())
-    (fs, new Compiler(paths))
+    given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
+    (fs, new Compiler)
 
   private def child(node: analysis.SymbolNode, name: String): analysis.SymbolNode =
     node.children.find(_.name === name).getOrElse:

@@ -1,5 +1,5 @@
-:lift
-:js
+:..
+:.
 
 
 :w
@@ -10,7 +10,7 @@ fun f(x) =
   module A
   fun g = new A
 //│ ╔══[WARNING] Modules are not yet lifted.
-//│ ║  l.10: 	  module A
+//│ ║  l.+4: 	  module A
 //│ ╙──      	         ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let g;
@@ -19,11 +19,9 @@ fun f(x) =
 //│ };
 //│ define f⁰ as fun f¹(x) {
 //│   let A;
-//│   define A as class A⁰ {
-//│     method get⁰ = fun get¹ { return x }
-//│   }
+//│   define A as class A⁰ { method get⁰ = fun get¹ { return x } }
 //│   module A¹;
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

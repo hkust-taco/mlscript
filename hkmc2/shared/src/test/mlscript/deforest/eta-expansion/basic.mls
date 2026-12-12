@@ -1,9 +1,6 @@
-:js
-:deforest
-:etaExpansion debug
+:.
+:flowBasedOpt debugEta
 
-//│ eta-expansion > >>> eta-expansion targets shapes >>>
-//│ eta-expansion > <<< eta-expansion targets shapes <<<
 
 data class X(a)
 data class Y(b)
@@ -29,7 +26,7 @@ c(p(3))
 //│ deforest > 	fields: x¹.a⁰
 //│ deforest > <<< fusing <<<
 //│ eta-expansion > >>> eta-expansion targets shapes >>>
-//│ eta-expansion > p_4$p: [1, 2]
+//│ eta-expansion > p$p⁰#0 @ <root>: [1, 2]
 //│ eta-expansion > <<< eta-expansion targets shapes <<<
 //│ = 3
 
@@ -43,17 +40,19 @@ fun c(x) = if x is
   B then 2
 c(p(true))
 //│ deforest > >>> fusing >>>
-//│ deforest > B⁰ ->
-//│ deforest > 	match: x²
 //│ deforest > A⁰ ->
+//│ deforest > 	match: x²
+//│ deforest > B⁰ ->
 //│ deforest > 	match: x²
 //│ deforest > <<< fusing <<<
 //│ eta-expansion > >>> eta-expansion targets shapes >>>
-//│ eta-expansion > p_7$p: [1, 0]
+//│ eta-expansion > p$p⁰#0 @ <root>: [1, 0]
 //│ eta-expansion > <<< eta-expansion targets shapes <<<
 //│ = 1
 
 
+// https://github.com/hkust-taco/mlscript/pull/562#discussion_r4320986578
+// TODO: this is a narrow, special-cased fix, to be superceded by capture-analysis
 :expect O
 fun p() = X(Y(O))
 fun f(x) = if x is
@@ -70,9 +69,8 @@ g(f(p()))
 //│ deforest > 	fields: y⁰.b⁰
 //│ deforest > <<< fusing <<<
 //│ eta-expansion > >>> eta-expansion targets shapes >>>
-//│ eta-expansion > f_10$f: [1, 2]
-//│ eta-expansion > p_8$p: [0, 2, 2]
-//│ eta-expansion > f_10$x_X: [1, 2, 2]
+//│ eta-expansion > f$x_X⁰#0 @ <root>: [1, 2, 2]
+//│ eta-expansion > p$p⁰#0 @ <root>: [0, 2, 2]
 //│ eta-expansion > <<< eta-expansion targets shapes <<<
 //│ = O
 
@@ -88,18 +86,18 @@ c(p(true))
 //│ deforest > X⁰(tmp¹) ->
 //│ deforest > 	match: x⁴
 //│ deforest > 	fields: x⁴.a⁰
-//│ deforest > Y⁰(33) ->
+//│ deforest > Y⁰(22) ->
 //│ deforest > 	match: arg$X$0$⁰
 //│ deforest > 	fields: arg$X$0$⁰.b⁰
 //│ deforest > X⁰(tmp²) ->
 //│ deforest > 	match: x⁴
 //│ deforest > 	fields: x⁴.a⁰
-//│ deforest > Y⁰(22) ->
+//│ deforest > Y⁰(33) ->
 //│ deforest > 	match: arg$X$0$⁰
 //│ deforest > 	fields: arg$X$0$⁰.b⁰
 //│ deforest > <<< fusing <<<
 //│ eta-expansion > >>> eta-expansion targets shapes >>>
-//│ eta-expansion > p_10$p: [1, 3]
+//│ eta-expansion > p$p⁰#0 @ <root>: [1, 3]
 //│ eta-expansion > <<< eta-expansion targets shapes <<<
 //│ = 22
 
@@ -112,27 +110,27 @@ fun main(x) =
   c(p(2))
 main(3)
 //│ deforest > >>> fusing >>>
-//│ deforest > X⁰(tmp³) ->
-//│ deforest > 	match: x⁵
-//│ deforest > 	fields: x⁵.a⁰
-//│ deforest > Y⁰(tmp⁴) ->
+//│ deforest > Y⁰(tmp³) ->
 //│ deforest > 	match: arg$X$0$¹
 //│ deforest > 	fields: arg$X$0$¹.b⁰
-//│ deforest > X⁰(tmp³) ->
+//│ deforest > X⁰(tmp⁴) ->
 //│ deforest > 	match: x⁵
 //│ deforest > 	fields: x⁵.a⁰
-//│ deforest > Y⁰(tmp⁴) ->
+//│ deforest > Y⁰(tmp³) ->
 //│ deforest > 	match: arg$X$0$¹
 //│ deforest > 	fields: arg$X$0$¹.b⁰
+//│ deforest > X⁰(tmp⁴) ->
+//│ deforest > 	match: x⁵
+//│ deforest > 	fields: x⁵.a⁰
 //│ deforest > <<< fusing <<<
 //│ eta-expansion > >>> eta-expansion targets shapes >>>
-//│ eta-expansion > p: [1, 3]
-//│ eta-expansion > p: [1, 3]
+//│ eta-expansion > main_p$p⁰#0 @ <root>: [2, 3]
+//│ eta-expansion > main_p$p¹#0 @ <root>: [2, 3]
 //│ eta-expansion > <<< eta-expansion targets shapes <<<
 //│ = 5
 
 
-:etaExpansion off
+:flowBasedOpt off
 :expect 3
 fun p(x) = X(x)
 fun c(x) = if x is

@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "./fs.mls"
 import "./projects.mls"
 import "../common/JS.mls"
@@ -150,4 +152,4 @@ fun writeProjectFile(id, path, payload) =
     paths.push(path)
     savePathsArray(id, paths)
 
-fs.subscribe(persistChange, undefined)
+fs.subscribe(persistChange, unsafe.undefined)

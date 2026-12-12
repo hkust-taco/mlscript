@@ -1,6 +1,6 @@
-:js
-:lift
-:ignore // FIXME: Lifting should not require scope flattening (which doesn't handle loops)
+:..
+:.
+// :ignore // used to be ON with comment: Lifting should not require scope flattening (which doesn't handle loops)
 
 
 let fs = mut []
@@ -54,6 +54,7 @@ fun foo() =
 //│ };
 //│ define Capture$scope0 as class Capture$scope0¹ {
 //│   constructor Capture$scope0⁰(x$0) {
+//│     @js.plainField
 //│     define x$0¹ as val x$0⁰ = x$0;
 //│     end
 //│   }
@@ -75,13 +76,15 @@ fun foo() =
 //│       else
 //│         end
 //│     end
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :expect 2
-foo()()
+foo() as Function
+|>
+  _()
 //│ = 2
 
 

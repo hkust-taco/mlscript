@@ -22,7 +22,24 @@ trait ModuleResolver:
     */
   def targetPathForSource(sourcePath: io.Path): Opt[io.Path] = N
 
+  /** The emitter and the provenance of inlined references must agree on the deployed path. */
+  final def jsTarget(file: io.Path): io.Path =
+    targetPathForSource(file).getOrElse(file.up / io.RelPath(file.baseName + ".mjs"))
+
 object ModuleResolver:
+  /** Resolve standard-library sources in a virtual or host filesystem. */
+  class StandardLibrary(root: io.Path) extends ModuleResolver:
+    def tryResolveModulePath(path: Str): Opt[ResolvedModule] =
+      if path.startsWith("std/") then
+        val file = root / io.RelPath(path.drop(4))
+        S(ResolvedModule.File(file, file, file.baseName))
+      else path match
+        // These standard-library dependencies are provided by the host when
+        // compiling outside a package or a local Node.js installation.
+        case "binaryen" | "benchmark" | "fs" | "node:fs/promises" =>
+          S(ResolvedModule.Verbatim(path, path.split('/').last))
+        case _ => tryResolveUrl(path)
+
   def isUrlModuleSpecifier(path: Str): Bool =
     path.startsWith("https://") || path.startsWith("http://")
   

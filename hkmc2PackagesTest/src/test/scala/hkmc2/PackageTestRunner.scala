@@ -23,7 +23,7 @@ class PackageTestRunner
   for packageDir <- os.list(packagesDir).filter(os.isDir) do
     val allFiles = os.walk(packageDir)
       .filter(os.isFile)
-      .filter(_.ext == "mls")
+      .filter(TestFolders.isTestSource)
       .filter(file => !file.startsWith(packageDir / "vendors"))
       .toSeq
     val packageName = packageDir.baseName
@@ -33,12 +33,16 @@ class PackageTestRunner
     val copiedVendorFiles = moduleResolver.copiedVendorFiles.toSeq
     
     // The compiler context is created per package to avoid interference.
-    given cctx: CompilerCtx = CompilerCtx.fresh(fs, moduleResolver)
-    given Config = configForPackage(packageName)
+    given cctx: CompilerCtx = CompilerCtx.fresh(fs, pathsForPackage(packageDir, moduleResolver), configForPackage(packageName))
     
     val wrap: (=> Unit) => Unit = body => PackageTestRunner.synchronized(body)
-    val report = ReportFormatter(System.out.println, colorize = true, wrap = Some(wrap))
-    val compiler = MLsCompiler(pathsForPackage(packageDir), mkRaise = report.mkRaise)
+    def compile(file: os.Path): Unit =
+      val report = ReportFormatter(System.out.println, mainTestDir, colorize = true, wrap = Some(wrap))
+      val compiler = MLsCompiler(mkRaise = report.mkRaise)
+      assert(compiler.compileModule(file), s"Not compiled: ${displayPath(file)}")
+      if report.hasDiagnostics then
+        val lines = report.badLines.distinct.sorted.mkString(", ")
+        fail(s"Unexpected diagnostics compiling ${displayPath(file)} at lines $lines")
     
     describe(s"$packageName (${"file" countBy allFiles.size})"):
     
@@ -53,7 +57,7 @@ class PackageTestRunner
             os.makeDir.all(file.target / os.up)
             PackageTestRunner.synchronized:
               println(s"Vendoring: [${fansi.Bold.On(packageName)}] ${fansi.Color.Green(displayPath(file.source))}")
-            compiler.compileModule(file.source, S(file.target))
+            compile(file.source)
             assert(os.exists(file.target), s"Expected vendored artifact at ${file.target}")
           
           copiedVendorFiles.foreach: file =>
@@ -67,14 +71,7 @@ class PackageTestRunner
           PackageTestRunner.synchronized:
             println(s"Compiling: [${fansi.Bold.On(packageName)}] ${fansi.Color.Green(relativeName)}")
           
-          assert(true, s"Placeholder test for package: $relativeName")
-          
-          compiler.compileModule(file)
-          
-          if report.badLines.nonEmpty then
-            fail(s"Unexpected diagnostic at: " +
-              report.badLines.distinct.sorted
-                .map("\n\t"+relativeName+"."+file.ext+":"+_).mkString(", "))
+          compile(file)
 end PackageTestRunner
 
 object PackageTestRunner:
@@ -88,7 +85,8 @@ object PackageTestRunner:
     else if path.startsWith(os.pwd) then path.relativeTo(os.pwd).toString
     else path.toString
   
-  def pathsForPackage(packageDir: os.Path): MLsCompiler.Paths = new MLsCompiler.Paths:
+  def pathsForPackage(packageDir: os.Path, resolver: PackageModuleResolver): MLsCompiler.Paths = new MLsCompiler.Paths:
+    def moduleResolver(using io.FileSystem): ModuleResolver = resolver
     val preludeFile = mainTestDir / "mlscript" / "decls" / "Prelude.mls"
     val runtimeFile = PackageModuleResolver.runtimeTarget(packageDir)
     val runtimeSourceFile = stdlibDir / "Runtime.mls"

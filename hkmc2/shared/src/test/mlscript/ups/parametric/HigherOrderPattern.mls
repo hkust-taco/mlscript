@@ -1,6 +1,7 @@
+:.
 :js
 
-open annotations { compile }
+open annotations.{ compile }
 
 pattern Nullable(pattern T) = null | T
 
@@ -9,21 +10,21 @@ object A
 :e
 null is @compile Nullable
 //│ ╔══[COMPILATION ERROR] Pattern `Nullable` has one pattern parameter.
-//│ ║  l.5: 	pattern Nullable(pattern T) = null | T
-//│ ║       	                         ^
+//│ ║  l.XX: 	pattern Nullable(pattern T) = null | T
+//│ ║        	                 ^^^^^^^^^
 //│ ╟── But zero pattern arguments were provided.
-//│ ║  l.10: 	null is @compile Nullable
+//│ ║  l.+1: 	null is @compile Nullable
 //│ ╙──      	                 ^^^^^^^^
 //│ = false
 
 :e
 null is @compile Nullable(A, A)
 //│ ╔══[COMPILATION ERROR] Pattern `Nullable` has one pattern parameter.
-//│ ║  l.5: 	pattern Nullable(pattern T) = null | T
-//│ ║       	                         ^
+//│ ║  l.XX: 	pattern Nullable(pattern T) = null | T
+//│ ║        	                 ^^^^^^^^^
 //│ ╟── But two pattern arguments were provided.
-//│ ║  l.20: 	null is @compile Nullable(A, A)
-//│ ╙──      	                 ^^^^^^^^^^^^^
+//│ ║  l.+1: 	null is @compile Nullable(A, A)
+//│ ╙──      	                 ^^^^^^^^^^^^^^
 //│ = false
 
 pattern Nullable(pattern T) = null | T

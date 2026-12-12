@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "../common/JS.mls"
 import "../common/SettingsStore.mls"
 import "./ResizeHandle.mls"

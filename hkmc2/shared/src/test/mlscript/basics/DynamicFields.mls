@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -7,14 +8,14 @@ let xs = mut [1, 2, 3]
 :sjs
 xs.(0)
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ xs[0];
+//│ return xs[0]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
 
 :sjs
 set xs.(0) = 4
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ xs[0] = 4;
+//│ xs[0] = 4; return runtime.Unit
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 xs.(0)
@@ -51,17 +52,34 @@ foo.("y")
 :re
 foo.(0)
 
+:e
 :re
 foo.[0]
+//│ ╔══[COMPILATION ERROR] Resolution error in array index
+//│ ║  l.+1: 	foo.[0]
+//│ ║        	^^^^^^
+//│ ╟── Instance of class 'Foo' does not support checked array indexing.
+//│ ║  l.XX: 	let foo = Foo(123)
+//│ ║        	          ^^^^^^^^
+//│ ╙── Use '![...]' for a dynamic access.
 //│ ═══[RUNTIME ERROR] TypeError: foo.at is not a function
 
 // * Array indexing syntax is only for numeric indices – this should throw
+:e
 :re
 foo.["x"]
+//│ ╔══[COMPILATION ERROR] Resolution error in array index
+//│ ║  l.+1: 	foo.["x"]
+//│ ║        	^^^^^^^^
+//│ ╟── Instance of class 'Foo' does not support checked array indexing.
+//│ ║  l.XX: 	let foo = Foo(123)
+//│ ║        	          ^^^^^^^^
+//│ ╙── Use '![...]' for a dynamic access.
 //│ ═══[RUNTIME ERROR] TypeError: foo.at is not a function
 
 
 class DynCtor() with
+  declare val dynField: Int
   set this.("dynField") = 42
 
 DynCtor().dynField
@@ -70,4 +88,12 @@ DynCtor().dynField
 new DynCtor().dynField
 //│ = 42
 
+
+// * A literal receiver is parenthesized: `-1["toFixed"]` would parse as `-(1["toFixed"])`.
+:sjs
+(-1).("toFixed")(1)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ return runtime.safeCall((-1)["toFixed"](1))
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = "-1.0"
 

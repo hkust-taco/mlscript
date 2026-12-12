@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "https://esm.sh/codemirror@6.0.1" { EditorView, basicSetup }
 import "https://esm.sh/@codemirror/view@^6.0.0?target=es2022" { keymap, Decoration, ViewPlugin, highlightWhitespace }
 import "https://esm.sh/@codemirror/state@^6.0.0?target=es2022" { EditorState, Compartment }

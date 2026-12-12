@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -205,5 +206,4 @@ module M with
 :expect true
 M.F1.res is F
 //│ = true
-
 

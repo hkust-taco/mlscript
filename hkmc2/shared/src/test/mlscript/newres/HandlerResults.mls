@@ -1,0 +1,31 @@
+:.
+:lift
+:effectHandlers
+
+// FIXME: Propagate the possible results of resumptive handlers. This handler
+// aborts with {answer: 42}; the handled body's final record is unreachable.
+:fixme
+:expect 42
+private abstract class AnswerEffect with
+  fun answer()
+fun handled() =
+  handle h = AnswerEffect with
+    fun answer()(resume) = {answer: 42}
+  h.answer()
+  {answer: 0}
+handled().answer
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+8: 	handled().answer
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'answer' of a value with unknown shape.
+//│ ╟── An effect handler can replace the handled body's result.
+//│ ║  l.+4: 	  handle h = AnswerEffect with
+//│ ║        	             ^^^^^^^^^^^^^^^^^
+//│ ║  l.+5: 	    fun answer()(resume) = {answer: 42}
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+6: 	  h.answer()
+//│ ║        	^^^^^^^^^^^^
+//│ ║  l.+7: 	  {answer: 0}
+//│ ╙──      	^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '42', got: 'undefined'

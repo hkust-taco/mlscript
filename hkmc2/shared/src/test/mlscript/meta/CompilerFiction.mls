@@ -1,45 +1,61 @@
+:..
 :js
 
 
 :ge
 source
 //│ ╔══[COMPILATION ERROR] Module 'source' is virtual (i.e., "compiler fiction"); cannot be used directly
-//│ ║  l.5: 	source
-//│ ╙──     	^^^^^^
+//│ ║  l.+1: 	source
+//│ ╙──      	^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 :ge
 js
 //│ ╔══[COMPILATION ERROR] Module 'js' is virtual (i.e., "compiler fiction"); cannot be used directly
-//│ ║  l.13: 	js
+//│ ║  l.+1: 	js
 //│ ╙──      	^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 :ge
 js.oops
-//│ ╔══[COMPILATION ERROR] Module 'js' does not contain member 'oops'
-//│ ║  l.21: 	js.oops
-//│ ╙──      	  ^^^^^
-//│ ╔══[COMPILATION ERROR] Module 'js' is virtual (i.e., "compiler fiction"); cannot be used directly
-//│ ║  l.21: 	js.oops
-//│ ╙──      	^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	js.oops
+//│ ║        	^^^^^^^
+//│ ╟── Module 'js' does not contain member 'oops'
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare module js {
+//│ ╙──      	^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :ge
 js.try_catch
 //│ ╔══[COMPILATION ERROR] Module 'js' is virtual (i.e., "compiler fiction"); cannot be used directly
-//│ ║  l.31: 	js.try_catch
+//│ ║  l.+1: 	js.try_catch
 //│ ╙──      	^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-:re
+:e
 js.try_catch()
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	js.try_catch()
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── Function 'try_catch' expected 2 arguments, but got 0
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	  fun try_catch(computation, onError)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] TypeError: onError is not a function
 
-:re
+:e
 js.try_catch(0)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	js.try_catch(0)
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── Function 'try_catch' expected 2 arguments, but got 1
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	  fun try_catch(computation, onError)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] TypeError: onError is not a function
 
 js.try_catch(0, id)

@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "./JS.mls"
 
 open JS { Absent }
@@ -8,7 +10,7 @@ open JS { Absent }
 // tool that compresses (macOS Finder, etc.) will produce archives this
 // reader cannot consume; the caller surfaces a clear error in that case.
 
-let zip = Function("""
+val zip = Function("""
   return {
     encode(text) {
       return new TextEncoder().encode(text);

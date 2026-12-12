@@ -1,9 +1,6 @@
-:js
-:deforest
-:etaExpansion debug
+:.
+:flowBasedOpt debugEta
 
-//│ eta-expansion > >>> eta-expansion targets shapes >>>
-//│ eta-expansion > <<< eta-expansion targets shapes <<<
 
 
 data class (::) Cons(h, t)
@@ -22,42 +19,28 @@ fun sum(ls, acc) = if ls is
   h :: t then sum(t, h + acc)
 sum(enum(5), 0)
 //│ deforest > >>> fusing >>>
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ls⁰
 //│ deforest > Cons⁰(x⁰, tmp⁰) ->
 //│ deforest > 	match: ls⁰
 //│ deforest > 	fields: ls⁰.h⁰
 //│ deforest > 	fields: ls⁰.t⁰
-//│ deforest > Nil⁰ ->
-//│ deforest > 	match: ls⁰
 //│ deforest > <<< fusing <<<
 //│ eta-expansion > >>> eta-expansion targets shapes >>>
-//│ eta-expansion > enum_13$enum: [1, 7]
+//│ eta-expansion > enum$enum⁰#0 @ <root>: [1, 6]
 //│ eta-expansion > <<< eta-expansion targets shapes <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let enum_13$enum$worker;
-//│ @private
-//│ define enum_13$enum$worker as fun enum_13$enum$worker⁰(x, eta$0$1) {
-//│   let scrut, tmp;
-//│   set scrut = <⁰(x, 0);
-//│   match scrut
-//│     true =>
-//│       return eta$0$1
-//│     else
-//│       let fv_tmp;
-//│       set tmp = -⁰(x, 1);
-//│       set fv_tmp = +⁰(x, eta$0$1);
-//│       return enum_13$enum$worker⁰(tmp, fv_tmp)
-//│   end
-//│ };
-//│ define enum⁰ as fun enum¹(x) {
+//│ let x, eta$0$0, inlinedVal;
+//│ define enum⁰ as fun enum¹(x1) {
 //│   let scrut, tmp, tmp1;
-//│   set scrut = <⁰(x, 0);
+//│   set scrut = <⁰(x1, 0);
 //│   match scrut
 //│     true =>
 //│       return Nil⁰
 //│     else
-//│       set tmp = -⁰(x, 1);
+//│       set tmp = -⁰(x1, 1);
 //│       set tmp1 = enum¹(tmp);
-//│       return Cons⁰(x, tmp1)
+//│       return Cons⁰(x1, tmp1)
 //│   end
 //│ };
 //│ define sum⁰ as fun sum¹(ls, acc) {
@@ -78,17 +61,42 @@ sum(enum(5), 0)
 //│     end
 //│   unreachable /* Rest of abortive labelled block */
 //│ };
-//│ return enum_13$enum$worker⁰(5, 0)
+//│ set x = 5;
+//│ set eta$0$0 = 0;
+//│ block inlinedLbl:
+//│   loop loopLabel:
+//│     let scrut, tmp;
+//│     set scrut = <⁰(x, 0);
+//│     match scrut
+//│       true =>
+//│         set inlinedVal = eta$0$0;
+//│         break inlinedLbl
+//│       else
+//│         let fv_tmp;
+//│         set tmp = -⁰(x, 1);
+//│         set fv_tmp = +⁰(x, eta$0$0);
+//│         set x = tmp;
+//│         set eta$0$0 = fv_tmp;
+//│         continue loopLabel
+//│     end
+//│   unreachable /* Rest of abortive labelled block */
+//│ return inlinedVal
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 15
 
 
+// [FUSED PASS PR TODO]: all the eta expanded parameters can be dead-param-eliminated, but now param 1, 4, 5 are still considered live.
+// Those are the parameters related to variables that could be locally scoped to a branch (they are assigned in branch body functions).
+// Those parameters are detected to be dead by dpe after block simplifier, but now dpe is run before block simplifier.
+// But instead of running an additional block simplifier before the fused pass, it'd be better to enable scoped branches to address this
 :expect 3
 :soir
-fun append(xs, ys) = if xs is
+:aggressive
+// FIXME: Remove these @pure overrides when immutable list-field reads are inferred pure.
+@annotations.pure fun append(xs, ys) = if xs is
   Nil then ys
   h :: t then h :: append(t, ys)
-fun flatten(xss) = if xss is
+@annotations.pure fun flatten(xss) = if xss is
   Nil then Nil
   h :: t then append(h, flatten(t))
 fun len(ls) = if ls is
@@ -104,17 +112,17 @@ len(flatten(id((1 :: 2 :: Nil) :: (3 :: Nil) :: Nil)))
 //│ deforest > 	fields: ls¹.t⁰
 //│ deforest > <<< fusing <<<
 //│ eta-expansion > >>> eta-expansion targets shapes >>>
-//│ eta-expansion > flatten_31_append_19$append: [2, 6]
-//│ eta-expansion > flatten_31$flatten: [1, 6]
+//│ eta-expansion > flatten$flatten⁰#0 @ <root>: [1, 5]
+//│ eta-expansion > flatten_append$append⁰#0 @ <root>: [2, 5]
 //│ eta-expansion > <<< eta-expansion targets shapes <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let tmp, tmp1, tmp2, tmp3, tmp4, tmp5, flatten_31$flatten, flatten_31_append_19$append$worker, flatten_31$flatten$worker;
+//│ let tmp, tmp1, tmp2, tmp3, tmp4, flatten$flatten, flatten_append$append$worker, flatten$flatten$worker;
 //│ @inline @private
-//│ define flatten_31$flatten as fun flatten_31$flatten⁰(xss)() {
-//│   return flatten_31$flatten$worker⁰(xss)
+//│ define flatten$flatten as fun flatten$flatten⁰(xss)(eta$0$1, eta$0$2, eta$0$4) {
+//│   return flatten$flatten$worker⁰(xss, eta$0$1, eta$0$2, eta$0$4)
 //│ };
 //│ @private
-//│ define flatten_31$flatten$worker as fun flatten_31$flatten$worker⁰(xss) {
+//│ define flatten$flatten$worker as fun flatten$flatten$worker⁰(xss, eta$0$1, eta$0$2, eta$0$4) {
 //│   let arg$Cons$0$, arg$Cons$1$;
 //│   match xss
 //│     Nil⁰ =>
@@ -123,66 +131,68 @@ len(flatten(id((1 :: 2 :: Nil) :: (3 :: Nil) :: Nil)))
 //│       let ys;
 //│       set arg$Cons$0$ = xss.h⁰;
 //│       set arg$Cons$1$ = xss.t⁰;
-//│       set ys = flatten_31$flatten⁰(arg$Cons$1$);
-//│       return flatten_31_append_19$append$worker⁰(arg$Cons$0$, ys)
+//│       set ys = flatten$flatten⁰(arg$Cons$1$);
+//│       return flatten_append$append$worker⁰(arg$Cons$0$, ys, eta$0$1, eta$0$2, eta$0$4)
 //│     else
-//│       throw new globalThis⁰.Error⁰("match error")
+//│       @pure throw new globalThis⁰.Error⁰("match error")
 //│   end
 //│ };
 //│ @private
-//│ define flatten_31_append_19$append$worker as fun flatten_31_append_19$append$worker⁰(xs, ys) {
+//│ define flatten_append$append$worker as fun flatten_append$append$worker⁰(xs, ys, eta$0$1, eta$0$2, eta$0$4) {
 //│   let arg$Cons$1$;
 //│   match xs
 //│     Nil⁰ =>
-//│       return ys()
+//│       return (ys(eta$0$1, eta$0$2, eta$0$4) as! Int⁰)
 //│     Cons¹ =>
 //│       let inlinedVal;
 //│       set arg$Cons$1$ = xs.t⁰;
-//│       set inlinedVal = flatten_31_append_19$append$worker⁰(arg$Cons$1$, ys);
+//│       set inlinedVal = flatten_append$append$worker⁰(arg$Cons$1$, ys, undefined, undefined, undefined);
 //│       return +⁰(1, inlinedVal)
 //│     else
-//│       throw new globalThis⁰.Error⁰("match error")
+//│       @pure throw new globalThis⁰.Error⁰("match error")
 //│   end
 //│ };
+//│ @pure
 //│ define append⁰ as fun append¹(xs, ys) {
-//│   let arg$Cons$0$, arg$Cons$1$, tmp6;
+//│   let arg$Cons$0$, arg$Cons$1$, tmp5;
 //│   match xs
 //│     Nil⁰ =>
 //│       return ys
 //│     Cons¹ =>
 //│       set arg$Cons$0$ = xs.h⁰;
 //│       set arg$Cons$1$ = xs.t⁰;
-//│       set tmp6 = append¹(arg$Cons$1$, ys);
-//│       return Cons⁰(arg$Cons$0$, tmp6)
+//│       set tmp5 = append¹(arg$Cons$1$, ys);
+//│       return Cons⁰(arg$Cons$0$, tmp5)
 //│     else
-//│       throw new globalThis⁰.Error⁰("match error")
+//│       @pure throw new globalThis⁰.Error⁰("match error")
 //│   end
 //│ };
+//│ @pure
 //│ define flatten⁰ as fun flatten¹(xss) {
-//│   let arg$Cons$0$, arg$Cons$1$, tmp6;
+//│   let arg$Cons$0$, arg$Cons$1$, tmp5;
 //│   match xss
 //│     Nil⁰ =>
 //│       return Nil⁰
 //│     Cons¹ =>
 //│       set arg$Cons$0$ = xss.h⁰;
 //│       set arg$Cons$1$ = xss.t⁰;
-//│       set tmp6 = flatten¹(arg$Cons$1$);
-//│       return append¹(arg$Cons$0$, tmp6)
+//│       set tmp5 = flatten¹(arg$Cons$1$);
+//│       return (append¹(arg$Cons$0$, tmp5) as! Object⁰)
 //│     else
-//│       throw new globalThis⁰.Error⁰("match error")
+//│       @pure throw new globalThis⁰.Error⁰("match error")
 //│   end
 //│ };
 //│ define len⁰ as fun len¹(ls) {
-//│   let arg$Cons$1$, tmp6;
+//│   let arg$Cons$1$, tmp5;
 //│   match ls
 //│     Nil⁰ =>
 //│       return 0
 //│     Cons¹ =>
 //│       set arg$Cons$1$ = ls.t⁰;
-//│       set tmp6 = len¹(arg$Cons$1$);
-//│       return +⁰(1, tmp6)
+//│       set tmp5 = len¹(arg$Cons$1$);
+//│       return +⁰(1, tmp5)
 //│     else
-//│       throw new globalThis⁰.Error⁰("match error")
+//│       @pure throw new globalThis⁰.Error⁰("match error")
 //│   end
 //│ };
 //│ set tmp = Cons⁰(2, Nil⁰);
@@ -190,13 +200,12 @@ len(flatten(id((1 :: 2 :: Nil) :: (3 :: Nil) :: Nil)))
 //│ set tmp2 = Cons⁰(3, Nil⁰);
 //│ set tmp3 = Cons⁰(tmp2, Nil⁰);
 //│ set tmp4 = Cons⁰(tmp1, tmp3);
-//│ set tmp5 = Predef⁰.id⁰(tmp4);
-//│ return flatten_31$flatten$worker⁰(tmp5)
+//│ return flatten$flatten$worker⁰(tmp4, undefined, undefined, undefined)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 3
 
 // the analysis shouldn't stackoverflow
-:etaExpansion debug
+:flowBasedOpt debugEta
 fun f(x) = f
 //│ deforest > >>> fusing >>>
 //│ deforest > <<< fusing <<<

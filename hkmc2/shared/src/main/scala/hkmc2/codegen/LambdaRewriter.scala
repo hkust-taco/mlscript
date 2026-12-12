@@ -10,7 +10,7 @@ import hkmc2.syntax.Tree
 
 object LambdaRewriter:
   
-  def desugar(b: Block)(using State) =
+  def desugar(b: Program)(using State) =
     
     val transformer = new BlockTransformer(SymbolSubst.Id):
       
@@ -19,7 +19,7 @@ object LambdaRewriter:
           val sym = BlockMemberSymbol("lambda", Nil, nameIsMeaningful = false)
           val lam2 = super.applyLam(lam)
           val Lambda(params, body) = lam2
-          val lamDefn = FunDefn.withFreshSymbol(N, sym, params :: Nil, body)(N, annotations = Annot.Private :: lam2.annot)
+          val lamDefn = FunDefn.withFreshSymbol(N, sym, params :: Nil, lam2.bodyType, body)(N, annotations = Annot.Private :: lam2.annot)
           Scoped(Set.single(sym), Define(lamDefn, k(lamDefn.asPath)))
         case _ => super.applyResult(r)(k)
       
@@ -29,7 +29,7 @@ object LambdaRewriter:
           val newSym = BlockMemberSymbol(lhs.nme, Nil,
             nameIsMeaningful = true // TODO: lhs.nme is not always meaningful
           )
-          val defn = FunDefn.withFreshSymbol(N, newSym, params :: Nil, applyBlock(body))
+          val defn = FunDefn.withFreshSymbol(N, newSym, params :: Nil, lam.bodyType, applyBlock(body))
             (N, annotations = Annot.Private :: lam.annot)
           val blk = blockBuilder
             .define(defn)
@@ -38,6 +38,6 @@ object LambdaRewriter:
           Scoped(Set.single(newSym), blk)
         case _ => super.applyBlock(b)
     
-    transformer.applyBlock(b)
+    transformer.applyProgram(b)
   
   

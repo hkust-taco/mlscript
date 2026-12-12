@@ -1,0 +1,328 @@
+:.
+:js
+
+
+// A class, an object or a pattern that a class defines is stored in each instance, and the code of the
+// class reads it from there. A subclass cannot declare a member of the same name, which would replace it
+// in the code of the base class.
+
+class Base(val param: Int) {
+  object Unit with
+    fun size = 1
+  class Item with
+    fun size = 1
+  val field = 1
+  fun method() = 1
+  fun sizes = [Unit.size, new Item().size]
+}
+
+:expect [1, 1]
+new Base(0).sizes
+//│ = [1, 1]
+
+:e
+class ObjectChild extends Base(0) {
+  object Unit with
+    fun size = 2
+}
+//│ ╔══[COMPILATION ERROR] Cannot override non-open member 'Unit'
+//│ ║  l.+2: 	  object Unit with
+//│ ║        	  ^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	    fun size = 2
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Inherited member 'Unit' is defined here
+//│ ║  l.XX: 	  object Unit with
+//│ ╙──      	         ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+class ClassChild extends Base(0) {
+  class Item with
+    fun size = 2
+}
+//│ ╔══[COMPILATION ERROR] Cannot override non-open member 'Item'
+//│ ║  l.+2: 	  class Item with
+//│ ║        	  ^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	    fun size = 2
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Inherited member 'Item' is defined here
+//│ ║  l.XX: 	  class Item with
+//│ ╙──      	        ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+class ValueChild extends Base(0) {
+  val Unit = 2
+}
+//│ ╔══[COMPILATION ERROR] Cannot override non-open member 'Unit'
+//│ ║  l.+2: 	  val Unit = 2
+//│ ║        	  ^^^^^^^^^^^^
+//│ ╟── Inherited member 'Unit' is defined here
+//│ ║  l.XX: 	  object Unit with
+//│ ╙──      	         ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+class FunctionChild extends Base(0) {
+  fun Item() = 2
+}
+//│ ╔══[COMPILATION ERROR] Cannot override non-open member 'Item'
+//│ ║  l.+2: 	  fun Item() = 2
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╟── Inherited member 'Item' is defined here
+//│ ║  l.XX: 	  class Item with
+//│ ╙──      	        ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+class ParameterChild(val Unit: Int) extends Base(0)
+//│ ╔══[COMPILATION ERROR] Cannot override non-open member 'Unit'
+//│ ║  l.+1: 	class ParameterChild(val Unit: Int) extends Base(0)
+//│ ║        	                         ^^^^
+//│ ╟── Inherited member 'Unit' is defined here
+//│ ║  l.XX: 	  object Unit with
+//│ ╙──      	         ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The base class can be an indirect one, and the subclass can be an object.
+
+class Middle extends Base(0)
+
+:e
+class GrandChild extends Middle {
+  object Unit with
+    fun size = 3
+}
+//│ ╔══[COMPILATION ERROR] Cannot override non-open member 'Unit'
+//│ ║  l.+2: 	  object Unit with
+//│ ║        	  ^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	    fun size = 3
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Inherited member 'Unit' is defined here
+//│ ║  l.XX: 	  object Unit with
+//│ ╙──      	         ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+object Singleton extends Middle {
+  object Unit with
+    fun size = 4
+}
+//│ ╔══[COMPILATION ERROR] Cannot override non-open member 'Unit'
+//│ ║  l.+2: 	  object Unit with
+//│ ║        	  ^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	    fun size = 4
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Inherited member 'Unit' is defined here
+//│ ║  l.XX: 	  object Unit with
+//│ ╙──      	         ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A nested definition cannot replace an inherited function, value or parameter either.
+
+:e
+class ObjectOverValue extends Base(0) {
+  object field with
+    fun size = 2
+}
+//│ ╔══[COMPILATION ERROR] Object 'field' cannot override an inherited member
+//│ ║  l.+2: 	  object field with
+//│ ║        	  ^^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	    fun size = 2
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Inherited member 'field' is defined here
+//│ ║  l.XX: 	  val field = 1
+//│ ╙──      	      ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+class ClassOverMethod extends Base(0) {
+  class method
+}
+//│ ╔══[COMPILATION ERROR] Class 'method' cannot override an inherited member
+//│ ║  l.+2: 	  class method
+//│ ║        	  ^^^^^^^^^^^^
+//│ ╟── Inherited member 'method' is defined here
+//│ ║  l.XX: 	  fun method() = 1
+//│ ╙──      	      ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+class ObjectOverParameter extends Base(0) {
+  object param
+}
+//│ ╔══[COMPILATION ERROR] Object 'param' cannot override an inherited member
+//│ ║  l.+2: 	  object param
+//│ ║        	  ^^^^^^^^^^^^
+//│ ╟── Inherited member 'param' is defined here
+//│ ║  l.XX: 	class Base(val param: Int) {
+//│ ╙──      	               ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// It does not implement an abstract member.
+
+abstract class Sized {
+  val unit: {size: Int}
+  fun size = unit.size
+}
+
+:e
+class SizedByObject extends Sized {
+  object unit with
+    val size = 2
+}
+//│ ╔══[COMPILATION ERROR] Object 'unit' cannot override an inherited member
+//│ ║  l.+2: 	  object unit with
+//│ ║        	  ^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	    val size = 2
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Inherited member 'unit' is defined here
+//│ ║  l.XX: 	  val unit: {size: Int}
+//│ ╙──      	      ^^^^
+//│ ╔══[COMPILATION ERROR] Class 'SizedByObject' has unimplemented members
+//│ ║  l.+1: 	class SizedByObject extends Sized {
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+2: 	  object unit with
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	    val size = 2
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	}
+//│ ║        	^
+//│ ╟── Member 'unit' requires an implementation
+//│ ║  l.XX: 	  val unit: {size: Int}
+//│ ╙──      	      ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Private members are distinct from the members of other classes.
+
+class PrivateChild extends Base(0) {
+  private object Unit with
+    fun size = 5
+  fun childSize = Unit.size
+}
+
+:expect [[1, 1], 5]
+let child = new PrivateChild
+[child.sizes, child.childSize]
+//│ = [[1, 1], 5]
+//│ child = PrivateChild { param: 0, Unit: Unit, Item: class Item, field: 1 }
+
+class PrivateBase {
+  private object Unit with
+    fun size = 1
+  fun baseSize = Unit.size
+}
+class PublicChild extends PrivateBase {
+  object Unit with
+    fun size = 6
+}
+
+:expect [1, 6]
+let publicChild = new PublicChild
+[publicChild.baseSize, publicChild.Unit.size]
+//│ = [1, 6]
+//│ publicChild = PublicChild { Unit: Unit }
+
+// Unrelated classes can use the same names.
+
+class Other {
+  object Unit with
+    fun size = 7
+}
+
+:expect 7
+new Other().Unit.size
+//│ = 7
+
+
+// `open` applies to the object's class, including when the object belongs to an instance.
+
+open object OpenObject with
+  val isOriginal = this === OpenObject
+  open fun size: Int = 1
+
+class OpenOwner {
+  open object Unit with
+    fun size = 2
+}
+
+:expect [1, 2]
+[OpenObject.size, new OpenOwner().Unit.size]
+//│ = [1, 2]
+
+:expect 1
+class ObjectSubclass extends OpenObject
+new ObjectSubclass().size
+//│ = 1
+
+// Publish the singleton before its own initializers run. Fresh instances and subclasses
+// initialize their fields independently and leave the original binding intact.
+:expect [true, false, false, false, true, 3]
+class Bigger extends OpenObject with
+  val extra = 2
+  override fun size = super.size + extra
+let original = OpenObject
+let fresh = new OpenObject
+let bigger = new Bigger
+[original.isOriginal, fresh === original, fresh === new OpenObject(),
+ fresh.isOriginal, OpenObject === original, bigger.size]
+//│ = [true, false, false, false, true, 3]
+//│ bigger = Bigger { isOriginal: false, extra: 2 }
+//│ fresh = OpenObject { isOriginal: false }
+//│ original = OpenObject { isOriginal: true }
+
+:expect [true, true, false]
+[fresh is OpenObject, bigger is OpenObject, fresh == OpenObject]
+//│ = [true, true, false]
+
+:expect [2, 2, false]
+let owner = new OpenOwner
+class NestedChild extends owner.Unit
+[new NestedChild().size, new owner.Unit().size, new owner.Unit() === owner.Unit]
+//│ = [2, 2, false]
+//│ owner = OpenOwner { Unit: Unit }
+
+:expect [true, false, true, 3, 4]
+object ClosedObject with
+  val original = this === ClosedObject
+  open fun value: Int = 3
+class ClosedChild extends ClosedObject with
+  override fun value = super.value + 1
+let closedChild = new ClosedChild
+[ClosedObject.original, closedChild.original, closedChild is ClosedObject, ClosedObject.value, closedChild.value]
+//│ = [true, false, true, 3, 4]
+//│ closedChild = ClosedChild { original: false }
+
+:e
+new ClosedObject
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new ClosedObject
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Object 'ClosedObject' is not declared 'open', so it cannot be instantiated.
+//│ ║  l.XX: 	object ClosedObject with
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A refinement creates a local subclass.
+:expect 5
+(new ClosedObject with { override fun value = 5 }).value
+//│ = 5
+
+// Selecting a nested parent must retain its declaration for the unit's inheritance analysis.
+:expect [7, false, true]
+class LocalOwner(val n: Int) with
+  object Local with
+    val seen = Local
+    fun read = n
+let localOwner = LocalOwner(7)
+class LocalChild extends localOwner.Local
+let localChild = new LocalChild
+[localChild.read, localChild === localOwner.Local, localChild.seen === localOwner.Local]
+//│ = [7, false, true]
+//│ localChild = LocalChild { seen: Local { seen: ref'1 } as ref'1 }
+//│ localOwner = LocalOwner(7)
+
+class OpenClassOwner {
+  open class Item
+  class SubItem extends Item
+}

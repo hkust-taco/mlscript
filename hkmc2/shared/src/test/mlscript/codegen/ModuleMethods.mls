@@ -8,7 +8,7 @@ module Example with
 :ssjs
 Example.f(123)
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
-//│ block$res2 = runtime.checkCall(Example1.f(123));
+//│ block$res2 = globalThis.Object.freeze([ 123, Example1.a ]);
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [123, 456]
 
@@ -26,7 +26,7 @@ s(123)
 :e
 Example |>. s(123)
 //│ ╔══[COMPILATION ERROR] Unexpected moduleful reference of type Example.
-//│ ║  l.27: 	Example |>. s(123)
+//│ ║  l.+1: 	Example |>. s(123)
 //│ ║        	^^^^^^^
 //│ ╙── Module argument passed to a non-module parameter.
 //│ = [123, 456]

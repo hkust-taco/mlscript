@@ -1,0 +1,391 @@
+:.
+
+// An inferred result combines a declared type parameter and ordinary value flow.
+// Both calls must preserve their own annotations and unannotated argument shapes.
+:expect [1, 2, 3, 4]
+class First(val first: Int)
+class Second(val second: Int)
+private fun pair[A](x: A, y) = [x, y]
+let left = pair(First(1), Second(2))
+let right = pair(Second(3), First(4))
+[left.0.first, left.1.second, right.0.second, right.1.first]
+//│ = [1, 2, 3, 4]
+//│ left = [First(1), Second(2)]
+//│ right = [Second(3), First(4)]
+
+// An unannotated callback and inferred result retain their dependence on A.
+:expect [5, 6]
+class First(val first: Int)
+class Second(val second: Int)
+private fun apply[A](x: A, f) = f(x)
+[apply(First(5), x => x.first), apply(Second(6), x => x.second)]
+//│ = [5, 6]
+
+// An omitted trailing type argument is a hole inferred from each caller.
+// The written Int argument and the Pair interface remain in place.
+// TODO: template argument rebasing must not introduce a lossy wildcard round trip.
+:fixme
+:expect [1, 2]
+class First(val first: Int)
+class Second(val second: Int)
+class Pair[A, B](val value: [A, B])
+private fun second(pair: Pair[Int]) = pair.value.1
+[second(Pair([0, First(1)])).first, second(Pair([0, Second(2)])).second]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+5: 	[second(Pair([0, First(1)])).first, second(Pair([0, Second(2)])).second]
+//│ ║        	 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Instance of class 'Second' does not contain member 'first'
+//│ ║  l.+5: 	[second(Pair([0, First(1)])).first, second(Pair([0, Second(2)])).second]
+//│ ╙──      	                                                    ^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+5: 	[second(Pair([0, First(1)])).first, second(Pair([0, Second(2)])).second]
+//│ ║        	                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Instance of class 'First' does not contain member 'second'
+//│ ║  l.+5: 	[second(Pair([0, First(1)])).first, second(Pair([0, Second(2)])).second]
+//│ ╙──      	                 ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '[1, 2]', got: 'undefined'
+
+// Bare alias uses infer their omitted argument without losing the alias body.
+// TODO: the same template argument rebasing loses caller IDs through the alias.
+:fixme
+:expect [3, 4]
+class First(val first: Int)
+class Second(val second: Int)
+class Pair[A, B](val value: [A, B])
+type HalfPair[T] = Pair[Int, T]
+private fun second(pair: HalfPair) = pair.value.1
+[second(Pair([0, First(3)])).first, second(Pair([0, Second(4)])).second]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+6: 	[second(Pair([0, First(3)])).first, second(Pair([0, Second(4)])).second]
+//│ ║        	 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Instance of class 'Second' does not contain member 'first'
+//│ ║  l.+6: 	[second(Pair([0, First(3)])).first, second(Pair([0, Second(4)])).second]
+//│ ╙──      	                                                    ^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+6: 	[second(Pair([0, First(3)])).first, second(Pair([0, Second(4)])).second]
+//│ ║        	                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Instance of class 'First' does not contain member 'second'
+//│ ║  l.+6: 	[second(Pair([0, First(3)])).first, second(Pair([0, Second(4)])).second]
+//│ ╙──      	                 ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '[3, 4]', got: 'undefined'
+
+// A bare Array annotation has an inferred element hole in both positions.
+// This case has no declared type binder to instantiate at either call.
+// TODO: template argument rebasing currently mixes the two callers' hole bounds.
+:fixme
+:expect [5, 6]
+class First(val first: Int)
+class Second(val second: Int)
+private fun append(xs: Array, value) = xs.push(value)
+let xs = mut []
+let ys = mut []
+append(xs, First(5))
+append(ys, Second(6))
+[xs.0.first, ys.0.second]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+8: 	[xs.0.first, ys.0.second]
+//│ ║        	 ^^^^^^^^^^
+//│ ╟── Instance of class 'Second' does not contain member 'first'
+//│ ║  l.+7: 	append(ys, Second(6))
+//│ ╙──      	           ^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+8: 	[xs.0.first, ys.0.second]
+//│ ║        	             ^^^^^^^^^^^
+//│ ╟── Instance of class 'First' does not contain member 'second'
+//│ ║  l.+6: 	append(xs, First(5))
+//│ ╙──      	           ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '[5, 6]', got: 'undefined'
+//│ xs = [First(5)]
+//│ ys = [Second(6)]
+
+// A returned closure observes annotated and inferred fields after the outer call.
+:expect [7, 8, 9, 10]
+class First(val first: Int)
+class Second(val second: Int)
+private fun delayed[A](x: A, y) = () => [x, y]
+let left = delayed(First(7), Second(8))
+let right = delayed(Second(9), First(10))
+[left().0.first, left().1.second, right().0.second, right().1.first]
+//│ = [7, 8, 9, 10]
+//│ left = fun
+//│ right = fun
+
+// Inferring a base member's result must not assume every override returns that shape.
+// Either an incompatible override or the unsupported selection must be rejected.
+:ge
+class Item(val value: Int)
+class Other(val other: Int)
+class Base with
+  open fun item() = Item(1)
+class Child extends Base with
+  override fun item() = Other(2)
+private fun read(x: Base) = x.item().value
+read(new Child)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+7: 	private fun read(x: Base) = x.item().value
+//│ ║        	                            ^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'value' of a value with unknown shape.
+//│ ╟── The shape of this value is unknown.
+//│ ║  l.+7: 	private fun read(x: Base) = x.item().value
+//│ ╙──      	                            ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// LocalChild.read inherits Any even though its only direct call supplies a record with 'only'.
+:e
+private class LocalBase with
+  open fun read(x: Any): Int = 0
+private class LocalChild extends LocalBase with
+  override fun read(x) = x.only
+private fun throughBase(p: LocalBase) = p.read(null)
+new LocalChild().read({only: 7})
+throughBase(new LocalChild)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+4: 	  override fun read(x) = x.only
+//│ ║        	                         ^^^^^^
+//│ ╟── Value with an empty interface does not contain member 'only'
+//│ ║  l.+2: 	  open fun read(x: Any): Int = 0
+//│ ║        	                   ^^^
+//│ ╟── Type 'Any' is declared without a member interface.
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	declare type Any
+//│ ╙──      	             ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A call through the base type supplies the unannotated parameter of its override.
+:e
+private class ReadBase with
+  open fun read(x): Int = 0
+private class ReadChild extends ReadBase with
+  override fun read(x) = x.only
+private fun runRead(p: ReadBase) = p.read(null)
+new ReadChild().read({only: 7})
+runRead(new ReadChild)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+4: 	  override fun read(x) = x.only
+//│ ║        	                         ^^^^^^
+//│ ╟── Null literal does not contain member 'only'
+//│ ║  l.+5: 	private fun runRead(p: ReadBase) = p.read(null)
+//│ ╙──      	                                          ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The only value for x arrives through the second application of a saved nominal method.
+:expect 8
+private class ReadItem(val only: Int)
+private class CurriedReader with
+  fun read(n: Int)(x): Int = n + x.only
+private fun remaining(p: CurriedReader) = p.read(1)
+remaining(new CurriedReader)(ReadItem(7))
+//│ = 8
+
+// An explicit projection locates the method even when the receiver's type has no member interface.
+:expect 9
+private class ProjectionReader with
+  fun read(x): Int = x.only
+private fun projectedRead(p: Any, x) = p.ProjectionReader#read(x)
+projectedRead(new ProjectionReader, ReadItem(9))
+//│ = 9
+
+// A saved nominal method retains each call's own type argument through its remaining parameter list.
+:expect [7, 9]
+private class ReadOther(val other: Int)
+private class PolyReadBase with
+  open fun choose[A]()(x: A): A = x
+private class PolyReadChild extends PolyReadBase with
+  override fun choose[B]()(x): B = x
+private fun chooseBoth(p: PolyReadChild) =
+  let choose = p.choose
+  [choose()(ReadItem(7)).only, choose()(ReadOther(9)).other]
+chooseBoth(new PolyReadChild)
+//│ = [7, 9]
+
+// The override must also handle every type a base caller can choose for A.
+:e
+private class PolyBase with
+  open fun inspect[A](x: A): Int = 0
+private class PolyChild extends PolyBase with
+  override fun inspect(x) = x.only
+new PolyChild().inspect({only: 7})
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+4: 	  override fun inspect(x) = x.only
+//│ ║        	                            ^^^^^^
+//│ ╟── Cannot resolve member 'only' of a value with unknown shape.
+//│ ║  l.+2: 	  open fun inspect[A](x: A): Int = 0
+//│ ║        	                         ^
+//│ ╟── Type parameter 'A' does not specify a member interface.
+//│ ║  l.+2: 	  open fun inspect[A](x: A): Int = 0
+//│ ╙──      	                   ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Each call instantiates the inherited argument type, whether the override names it or omits it.
+:expect [11, 22, 33, 44]
+private class LeftItem(val left: Int)
+private class RightItem(val right: Int)
+private class IdentityBase with
+  open fun id[A](x: A): A = x
+private class NamedIdentity extends IdentityBase with
+  override fun id[B](x) = x
+private class InferredIdentity extends IdentityBase with
+  override fun id(x) = x
+[
+  new NamedIdentity().id[LeftItem](LeftItem(11)).left,
+  new NamedIdentity().id[RightItem](RightItem(22)).right,
+  new InferredIdentity().id(LeftItem(33)).left,
+  new InferredIdentity().id(RightItem(44)).right,
+]
+//│ = [11, 22, 33, 44]
+
+// Storing the generic method once still permits a different type argument on each invocation.
+:expect [7, 8]
+private val savedIdentity = new NamedIdentity().id
+[savedIdentity[LeftItem](LeftItem(7)).left, savedIdentity[RightItem](RightItem(8)).right]
+//│ = [7, 8]
+//│ savedIdentity = fun id
+
+// An explicitly written result B reads the type argument inferred through the inherited parameter x.
+:expect [7, 9]
+private class ResultBase with
+  open fun id[A](x: A): A = x
+private class NamedResult extends ResultBase with
+  override fun id[B](x): B = x
+private val pick = new NamedResult().id
+[pick(LeftItem(7)).left, pick(RightItem(9)).right]
+//│ = [7, 9]
+//│ pick = fun id
+
+// A single selection can dispatch to overrides with different method type parameters.
+:expect [5, 6]
+private class OtherIdentity extends IdentityBase with
+  override fun id[C](x) = x
+private fun receiver(flag) = if flag then new NamedIdentity else new OtherIdentity
+private fun dispatch[T](x: T, flag) = receiver(flag).id[T](x)
+[dispatch[LeftItem](LeftItem(5), true).left, dispatch[RightItem](RightItem(6), false).right]
+//│ = [5, 6]
+
+// An explicit type argument determines which members a direct caller can select on the result.
+:e
+private class General
+private class Special extends General with
+  val extra = 5
+new NamedIdentity().id[General](new Special).extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+4: 	new NamedIdentity().id[General](new Special).extra
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'General' does not contain member 'extra'
+//│ ║  l.+4: 	new NamedIdentity().id[General](new Special).extra
+//│ ╙──      	                       ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A separate polymorphic signature retains binders for explicit type application.
+:expect [11, 12]
+class First(val first: Int)
+class Second(val second: Int)
+private fun identity: [A] -> A -> A
+fun identity(x) = x
+[identity[First](First(11)).first, identity[Second](Second(12)).second]
+//│ = [11, 12]
+
+// A polymorphic value annotation also retains its own binders.
+:expect 13
+class Item(val value: Int)
+let identity = (x => x) as [A] -> A -> A
+identity[Item](Item(13)).value
+//│ = 13
+//│ identity = fun identity
+
+// Explicit arguments of an annotated polymorphic value restrict its result interface.
+:ge
+class Base
+class Child extends Base with
+  val extra = 1
+let identity = (x => x) as [A] -> A -> A
+identity[Base](new Child).extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+5: 	identity[Base](new Child).extra
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Base' does not contain member 'extra'
+//│ ║  l.+5: 	identity[Base](new Child).extra
+//│ ╙──      	         ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ identity = fun identity
+
+// Type application checks the retained quantified binder count.
+:ge
+let identity = (x => x) as [A] -> A -> A
+identity[Int, Int](1)
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+2: 	identity[Int, Int](1)
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── Function with a declared signature expected 1 type argument, but got 2
+//│ ║  l.+1: 	let identity = (x => x) as [A] -> A -> A
+//│ ╙──      	                                  ^^^^^^
+//│ = 1
+//│ identity = fun identity
+
+// One stored polymorphic value has separate inferred arguments at each call site.
+:expect [14, 15]
+class First(val first: Int)
+class Second(val second: Int)
+let identity = (x => x) as [A] -> A -> A
+[identity(First(14)).first, identity(Second(15)).second]
+//│ = [14, 15]
+//│ identity = fun identity
+
+// Specialization is retained by the value; it does not specialize the shared source.
+:expect [16, 17]
+class First(val first: Int)
+class Second(val second: Int)
+let identity = (x => x) as [A] -> A -> A
+let first = identity[First]
+let second = identity[Second]
+[first(First(16)).first, second(Second(17)).second]
+//│ = [16, 17]
+//│ first = fun identity
+//│ identity = fun identity
+//│ second = fun identity
+
+// Later parameter lists retain the first application's type-parameter instance.
+:expect [18, 19]
+class First(val first: Int)
+class Second(val second: Int)
+let keep = (x => y => x) as [A] -> A -> A -> A
+let first = keep(First(18))
+let second = keep(Second(19))
+[first(First(0)).first, second(Second(0)).second]
+//│ = [18, 19]
+//│ first = fun
+//│ keep = fun keep
+//│ second = fun
+
+// A stored reference to a fully annotated declaration uses the application's site.
+:expect [20, 21]
+class First(val first: Int)
+class Second(val second: Int)
+private fun identity[A](x: A): A = x
+let shared = identity
+[shared(First(20)).first, shared(Second(21)).second]
+//│ = [20, 21]
+//│ shared = fun identity
+
+// A returned scheme binds B at its own call while retaining the captured A.
+:expect [22, 23, 24, 25]
+class First(val first: Int)
+class Second(val second: Int)
+let pair = (x => y => [x, y]) as [A] -> A -> ([B] -> B -> [A, B])
+let first = pair(First(22))
+let second = pair(Second(23))
+let left = first(Second(24))
+let right = second(First(25))
+[left.0.first, right.0.second, left.1.second, right.1.first]
+//│ = [22, 23, 24, 25]
+//│ first = fun
+//│ left = [First(22), Second(24)]
+//│ pair = fun pair
+//│ right = [Second(23), First(25)]
+//│ second = fun
+
+// A private returned closure must be checked from its annotation before any call.
+class Item(val value: Int)
+private fun get(): Item -> Int = x => x.value

@@ -186,6 +186,8 @@ class SymbolTreeBuilder(
     definition.k match
       case syntax.Fun => SymbolKind.Function
       case syntax.MutVal => SymbolKind.MutableValue
+      case syntax.RecordField => SymbolKind.Field
+      case syntax.ParamBind => SymbolKind.Parameter
       case _: syntax.ValLike => SymbolKind.Value
       case _ => SymbolKind.Unknown
 
@@ -208,14 +210,7 @@ class SymbolTreeBuilder(
       case Annot.Modifier(syntax.Keyword.`private`) => true
       case _ => false
 
-  private def termDetail(definition: TermDefinition): Str =
-    definition.k match
-      case syntax.Fun => "function"
-      case syntax.MutVal => "mutable value"
-      case syntax.ImmutVal => "value"
-      case syntax.Ins => "implicit instance"
-      case syntax.LetBind => "let binding"
-      case syntax.HandlerBind => "handler binding"
+  private def termDetail(definition: TermDefinition): Str = definition.k.desc
 
   private def sourceInfo(symbol: BlockMemberSymbol): Opt[SourceInfo] =
     symbol.trees.headOption.map: tree =>

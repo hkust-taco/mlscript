@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -6,7 +7,7 @@ x =>
   let y = x
   y
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let lambda; lambda = (undefined, function (x) { return x });
+//│ let lambda; lambda = (undefined, function (x) { return x }); return lambda
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -14,7 +15,7 @@ x =>
 :sjs
 (acc, _) => acc
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let lambda1; lambda1 = (undefined, function (acc, _) { return acc });
+//│ let lambda1; lambda1 = (undefined, function (acc, _) { return acc }); return lambda1
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -31,8 +32,12 @@ f(true, true)
 
 :e
 x => if x is 0 | 1 then 1
+//│ ╔══[COMPILATION ERROR] Resolution error in alternation
+//│ ║  l.+1: 	x => if x is 0 | 1 then 1
+//│ ║        	        ^^^^^^^^^^
+//│ ╙── A type cannot be used as a runtime value.
 //│ ╔══[COMPILATION ERROR] Unexpected term form in expression position (alternation)
-//│ ║  l.33: 	x => if x is 0 | 1 then 1
+//│ ║  l.+1: 	x => if x is 0 | 1 then 1
 //│ ╙──      	        ^^^^^^^^^^
 //│ = fun
 
@@ -49,6 +54,7 @@ x => if x is (0 | 1) then 1
 //│   }
 //│   throw globalThis.Object.freeze(new globalThis.Error("match error"))
 //│ });
+//│ return lambda4
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -57,7 +63,7 @@ x => if x is (0 | 1) then 1
 //│ = 1
 
 
-fun foo(f) = f(0) > 0
+private fun foo(f) = f(0) > 0
 
 if (foo of x => x + 1) then 1
 //│ = 1
@@ -65,7 +71,7 @@ if (foo of x => x + 1) then 1
 :e
 if foo of x => x + 1 then 1
 //│ ╔══[COMPILATION ERROR] Unrecognized term split (application)
-//│ ║  l.66: 	if foo of x => x + 1 then 1
+//│ ║  l.+1: 	if foo of x => x + 1 then 1
 //│ ╙──      	   ^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] Error: match error
 

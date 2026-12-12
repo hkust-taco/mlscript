@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 module compilerWorker with...
 
 let compiler = null
@@ -67,10 +69,14 @@ fun resetCompilerState(allFiles) =
   modifiedFiles.clear()
 
 fun compileFiles(filePaths) =
-  let diagnosticsPerFile = mut []
+  let
+    diagnosticsPerFile = mut []
+    compiledFiles = mut []
   filePaths.forEach of (filePath, ...) =>
-    diagnosticsPerFile.push(...compiler.compile(filePath))
-  diagnosticsPerFile
+    let result = compiler.compile(filePath)
+    diagnosticsPerFile.push(...result.diagnostics)
+    if result.compiled do compiledFiles.push(filePath)
+  successResult(diagnosticsPerFile, compiledFiles)
 
 fun collectChanges() =
   let changes = mut {}
@@ -81,12 +87,12 @@ fun collectChanges() =
 fun successResult(diagnosticsPerFile, filePaths) =
   mut { diagnostics: diagnosticsPerFile, compiledFiles: filePaths }
 
-fun successMessage(id, diagnosticsPerFile, filePaths, changes) =
+fun successMessage(id, result, changes) =
   mut
     'type: "compile-success"
     // BUG: `:field` puns currently miscompile in multiline `mut` records here.
     id: id
-    result: successResult(diagnosticsPerFile, filePaths)
+    result: result
     changes: changes
 
 fun errorMessage(id, error) =
@@ -105,9 +111,9 @@ fun runCompile(MLscript, id, allFiles, filePaths) =
   resetCompilerState(allFiles)
   initializeCompiler(MLscript)
   let
-    diagnosticsPerFile = compileFiles(filePaths)
+    result = compileFiles(filePaths)
     changes = collectChanges()
-  self.postMessage(successMessage(id, diagnosticsPerFile, filePaths, changes))
+  self.postMessage(successMessage(id, result, changes))
 
 fun handleLoadedCompiler(MLscript, id, payload) =
   js.try_catch(

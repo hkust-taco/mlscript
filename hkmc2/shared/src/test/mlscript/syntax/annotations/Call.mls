@@ -1,3 +1,4 @@
+:.
 :sir
 
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -31,9 +32,16 @@ fun curried(x)(y) = x
 //│ return @special curried¹(1)(2)
 
 
+:e
 @special identity(1)(2)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	@special identity(1)(2)
+//│ ║        	         ^^^^^^^^^^^^^^
+//│ ╟── Integer literal cannot be called like a function.
+//│ ║  l.+1: 	@special identity(1)(2)
+//│ ╙──      	                  ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let baseCall; set baseCall = identity¹(1); return @special baseCall(2)
+//│ throw "This code cannot be run as its compilation yielded an error."
 
 
 fun nullary = 1
@@ -49,7 +57,7 @@ class Box(value: Int)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Box⁰ as class Box² {
 //│   private val value⁰;
-//│   constructor Box¹(value) { set Box².this.value⁰ = value; end }
+//│   constructor Box¹(value) { @private define value¹ as val value⁰ = value; end }
 //│ };
 //│ end
 
@@ -64,8 +72,10 @@ class CurriedBox(first: Int)(second: Int)
 //│   private val first⁰;
 //│   private val second⁰;
 //│   constructor CurriedBox¹(first, second) {
-//│     set CurriedBox².this.first⁰ = first;
-//│     set CurriedBox².this.second⁰ = second;
+//│     @private
+//│     define first¹ as val first⁰ = first;
+//│     @private
+//│     define second¹ as val second⁰ = second;
 //│     end
 //│   }
 //│ };
@@ -74,4 +84,3 @@ class CurriedBox(first: Int)(second: Int)
 @special new CurriedBox(1)(2)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ return @special new CurriedBox²(1, 2)
-

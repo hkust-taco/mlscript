@@ -1,3 +1,4 @@
+:.
 :js
 
 // :de
@@ -16,10 +17,14 @@ data class (::) Cons(head: Int, tail: List)
 Cons(1, Nil)
 //│ = Cons(1, Nil)
 
+:ge
 1 :: 2
-//│ = Cons(1, 2)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Object'
+//│ ║  l.+1: 	1 :: 2
+//│ ╙──      	     ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-fun map(f, xs) = if xs is
+private fun map(f, xs) = if xs is
   Nil then Nil
   x :: xs' then f(x) :: map(f, xs')
 
@@ -29,30 +34,38 @@ fun map(f, xs) = if xs is
 :re
 :sjs
 new 1 :: 2
-//│ ╔══[COMPILATION ERROR] Expected a statically known class; found integer literal.
-//│ ║  l.31: 	new 1 :: 2
-//│ ║        	    ^
-//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new 1 :: 2
+//│ ║        	^^^^^
+//│ ╟── Invalid class expression: integer literal
+//│ ║  l.+1: 	new 1 :: 2
+//│ ╙──      	    ^
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let tmp; tmp = globalThis.Object.freeze(new 1()); Cons1(tmp, 2);
+//│ throw "This code cannot be run as its compilation yielded an error."
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ ═══[RUNTIME ERROR] TypeError: 1 is not a constructor
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // TODO?
 :e
 :re
 :sjs
 new (1 :: 2)
-//│ ╔══[COMPILATION ERROR] Expected a statically known class; found application of type Cons.
-//│ ║  l.45: 	new (1 :: 2)
-//│ ║        	     ^^^^^^
-//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new (1 :: 2)
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── Invalid class expression: application
+//│ ║  l.+1: 	new (1 :: 2)
+//│ ╙──      	     ^^^^^^
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let tmp1; tmp1 = Cons1(1, 2); globalThis.Object.freeze(new tmp1());
+//│ throw "This code cannot be run as its compilation yielded an error."
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ ═══[RUNTIME ERROR] TypeError: tmp1 is not a constructor
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+:ge
 new ::(1, 2)
-//│ = Cons(1, 2)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Object'
+//│ ║  l.+1: 	new ::(1, 2)
+//│ ╙──      	          ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 

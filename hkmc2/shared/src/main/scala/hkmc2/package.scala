@@ -20,6 +20,9 @@ extension [A](xs: Ls[A])
     case Nil => N
     case xs: NELs[A] => S(xs)
 
+extension [A](xs: NELs[A])
+  def ne_map[B](f: A => B): NELs[B] = f(xs.head) ne_:: xs.tail.map(f)
+
 
 // * Valid identifiers for the members of module and class-like definitions
 // * Importantly, these are the same as valid JavaScript identifiers,
@@ -54,6 +57,9 @@ def softAssert(cond: Boolean, msg: => Str = "")(using Line, FileName, Raise): Un
         :: msg"The compilation result may be incorrect." -> N
         :: msg"This is a compiler bug; please report it to the maintainers." -> N
         :: Nil)
+
+def softTODO(subject: Any)(using Line, FileName, Raise): Unit =
+  softTODO(false, s"TODO: handle `$subject`")
 
 def softTODO(cond: Boolean, msg: => Str = "")(using Line, FileName, Raise): Unit =
   if !cond then

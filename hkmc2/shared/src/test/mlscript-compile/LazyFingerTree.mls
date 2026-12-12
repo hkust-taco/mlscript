@@ -1,18 +1,22 @@
+#lang(0.3.x)
 import "./Iter.mls"
+import "./Predef.mls"
 import "./FingerTreeList.mls"
 
-open Iter
-open LazyFingerTree
-open FingerTreeList
+open Iter.{ * }
+open Predef.{ id"??" }
+open LazyFingerTree.{ * }
+open FingerTreeList.{ * }
 
 fun normIdx(i, len) =
   if i < 0 then len + i
   else i
 
-fun concatHelper(a, l, ...args) =
+fun concatHelper[A](a: Array, l: Int, ...args: Array[Indexable[A]]): Splice[A] =
+  let =l
   let idx = 0
   let init_len = a.length
-  set a.length = init_len + args.length * 2
+  @unsafe set a.length = init_len + args.length * 2
   while (idx < args.length) do
     let x = args.[idx]
 
@@ -30,10 +34,10 @@ fun normIdxSlice(i, len) =
     else 0
   else i
 
-fun sliceHelper(beg, fin, arr) =
+fun sliceHelper[A](start: Int | null, end: Int | null, arr: Indexable[A]): IterableBase[A] =
   let len = arr.length
-  set beg = normIdxSlice(beg, len)
-  set fin = normIdxSlice(fin, len)
+  let beg = normIdxSlice(start ?? 0, len)
+  let fin = normIdxSlice(end ?? len, len)
   if beg >= len do
     return View of [], 0, 0
   if fin >= len do
@@ -50,52 +54,52 @@ fun sliceHelper(beg, fin, arr) =
         else View of arr, beg, (len - fin)
 
 // Marker base class for View and Splice
-class LazyFT extends IterableBase with
+class LazyFT[A] extends IterableBase[A] with
 
-  fun toString() = "[" + this joined(", ") + "]"
-  fun concat(...args) = concatHelper(mut [SpliceMarker, this], this.length, ...args)
+  open override fun toString(): Str = "[" + this joined(", ") + "]"
+  open override fun concat(...xs: Array[Indexable[A]]): LazyIterable[A] = concatHelper(mut [SpliceMarker, this], this.length, ...xs)
 
-class View(val underlying: IterableBase, val start, val end) extends LazyFT with
+class View[A](val underlying: Indexable[A], val start: Int, val end: Int) extends LazyFT[A] with
 
-  fun iterator() =
+  @annotations.jsSymbol(Symbol.iterator) override fun iterator(): Iterator[A] =
     let idx = start
     let until = underlying.length - end
-    Iterator of () =>
+    IteratorImpl of () =>
       if idx < until then
         let next = underlying.at(idx)
         set idx = idx + 1
         Result.Next of next
       else Result.Done
 
-  fun materialize() = underlying.slice(start, underlying.length - end)
+  fun materialize(): Indexable[A] = underlying.slice(start, underlying.length - end)
   
-  fun at(i) =
-    if i < -length || i >= length do
+  override fun at(idx: Int): A =
+    if idx < -length || idx >= length do
       throw RangeError("View.at: Index out of bounds")
-    underlying.at(normIdx(i, length) + start)
-  fun slice(beg, fin) = sliceHelper(beg, fin, this)
+    underlying.at(normIdx(idx, length) + start)
+  override fun slice(start?: Int, end?: Int): IterableBase[A] = sliceHelper(start, end, this)
 
   val len = underlying.length - start - end
-  fun length = len
-  fun toString() = "[" + this joined(", ") + "]"
+  override fun length: Int = len
+  override fun toString(): Str = "[" + this joined(", ") + "]"
 
 object SpliceMarker
-class Splice(val bits, val len) extends LazyFT with
+class Splice[A](val bits: Array, val len: Int) extends LazyFT[A] with
   let materialized = null
 
-  fun iterator() = materialize().iterator()
+  @annotations.jsSymbol(Symbol.iterator) override fun iterator(): Iterator[A] = materialize().iterator()
 
-  fun reify =
+  fun reify: IterableIndexable[A] =
     let acc = FingerTreeList.mk()
-    let stack = mut []
+    val stack: Array[[Int, Indexable]] = mut []
     stack.push([0, bits])
     while stack.length > 0 do
       let e = stack.pop()
-      let idx = e.[0]
-      let vals = e.[1]
+      let idx = e.0
+      let vals = e.1
 
-      if vals is Splice do
-        set vals = vals.bits
+      if vals is Splice as splice do
+        set vals = splice.bits
 
       while (idx < vals.length and
           (vals.at(idx) is SpliceMarker) is false) do
@@ -107,39 +111,40 @@ class Splice(val bits, val len) extends LazyFT with
         let next = vals.at(idx + 1)
         if FingerTreeList.isFingerTree(next)
           then set acc = acc ++ next
+          // SpliceMarker is always followed by an indexable sequence.
           else stack.push([0, next])
     acc
 
-  fun materialize() =
+  fun materialize(): IterableIndexable[A] =
     if materialized == null do
       set materialized = reify
     materialized
 
-  fun at(i) = materialize().at(i)
+  override fun at(idx: Int): A = materialize().at(idx)
   // called on eager spreads in matches
-  fun slice(beg, fin) = sliceHelper(beg, fin, this)
-  fun concat(...args) =
+  override fun slice(start?: Int, end?: Int): IterableBase[A] = sliceHelper(start, end, this)
+  override fun concat(...xs: Array[Indexable[A]]): LazyIterable[A] =
     if materialized === null 
-    then concatHelper(mut [SpliceMarker, this], len, ...args)
-    else concatHelper(mut [SpliceMarker, materialized], len, ...args)   
+    then concatHelper(mut [SpliceMarker, this], len, ...xs)
+    else concatHelper(mut [SpliceMarker, materialized], len, ...xs)   
   
-  fun length = len
-  fun toString() = "[" + materialize() joined(", ") + "]"
+  override fun length: Int = len
+  override fun toString(): Str = "[" + materialize() joined(", ") + "]"
 
 
 module LazyFingerTree with...
 
 
-fun mk(...args) = View of FingerTreeList.mk(...args), 0, 0
-fun concat(...args) = concatHelper(mut [], 0, ...args)
-fun dropLeftRight(beg, fin)(xs) = 
+fun mk[A](...args: Array[A]): LazyIterable[A] = View of FingerTreeList.mk(...args), 0, 0
+fun concat[A](...args: Array[Indexable[A]]): LazyIterable[A] = concatHelper(mut [], 0, ...args)
+fun dropLeftRight[A](beg: Int, fin: Int)(xs: Indexable[A]): IterableBase[A] =
   if beg < 0 || fin < 0 do
     throw RangeError("LazyFingerTree.dropLeftRight: indices must be non-negative")
   if beg > xs.length || fin > xs.length do
     throw RangeError("LazyFingerTree.dropLeftRight: indices out of bounds")
   sliceHelper(beg, xs.length - fin, xs)
 
-fun equals(xs, ys) =
+fun equals(xs: Indexable, ys: Indexable) =
   if xs is
     [x, ...xs] then
       if ys is
@@ -150,12 +155,12 @@ fun equals(xs, ys) =
 // The following functions are not meant for users; it's meant referred to by Runtime.mls
 // TODO: use `LazyFingerTree.internals.concat` when this is implemented
 
-fun __concat(...args) = 
+fun __concat(...args): LazyIterable[Any] = 
   let len = 0
   let idx = 0
   while (idx < args.length) do
     if args.[idx] is SpliceMarker then
-      set len += args.[idx + 1].length
+      set len += (args.[idx + 1] as Indexable).length
       set idx += 2
     else
       set len += 1

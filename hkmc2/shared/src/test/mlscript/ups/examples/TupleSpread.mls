@@ -1,3 +1,4 @@
+:.
 :js
 
 // Extract the first and last elements of a list
@@ -58,7 +59,7 @@ pattern Palindrome =
 
 import "../../../mlscript-compile/Stack.mls"
 
-open Stack
+open Stack.{ * }
 
 pattern StackLike = ([] => Nil) | ([x, ...StackLike as xs] => x :: xs)
 
@@ -83,9 +84,9 @@ pattern StackLike = ([] => Nil) | ([x, ...StackLike as xs] => x :: xs)
 //│ = false
 
 // Extract elements at even indices in a tuple.
-pattern ElementAtEvenIndex = 
+pattern ElementAtEvenIndex =
   | [] => []
-  | ([x] => [x]) | 
+  | ([x] => [x]) |
   | ([x, _, ...ElementAtEvenIndex as rest] => [x, ...rest])
 
 [] is ElementAtEvenIndex([])

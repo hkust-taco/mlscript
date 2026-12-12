@@ -1,11 +1,12 @@
-import Wart._
+// import Wart._
+
 import org.scalajs.linker.interface.OutputPatterns
 
 enablePlugins(ScalaJSPlugin)
 
-val scala3Version = "3.8.3"
-val directoryWatcherVersion = "0.18.0"
-val scalaTestVersion = "3.2.19"
+val scala3Version = "3.8.4"
+val directoryWatcherVersion = "0.19.0"
+val scalaTestVersion = "3.2.20"
 
 ThisBuild / scalaVersion     := "2.13.18"
 ThisBuild / version          := "0.1.0-SNAPSHOT"
@@ -20,6 +21,30 @@ ThisBuild / scalacOptions ++= Seq(
   if (insideCI.value) "-Wconf:any:error"
   else                "-Wconf:any:warning",
 )
+
+// Published dependencies (including ScalaTest, fansi, and better-files) still use
+// sun.misc.Unsafe for Scala 3 lazy vals. Temporarily suppress JDK 24+ warnings until
+// the dependencies and their transitives ship VarHandle-based implementations:
+// https://github.com/scalatest/scalatest/issues/2448
+// .sbtopts handles sbt itself; forked Test / run runners need this option separately.
+// Older JDKs need no suppression and do not all recognize the option.
+ThisBuild / Test / run / javaOptions ++= {
+  if (scala.util.Properties.isJavaAtLeast("24")) "--sun-misc-unsafe-memory-access=allow" :: Nil
+  else Nil
+}
+
+// CI runners have few physical cores. Compile tests have a wall-clock time limit
+// (see TimeOutTests), which measures contention as much as compilation time when
+// other test tasks run at the same time: the dependencies of `hkmc2AllTests/test`
+// are unordered relative to each other, so sbt would run the JS tests, the
+// subproject runners, and the JVM suites together. Run one test task at a time
+// on CI; ScalaTest still runs the tests of a `ParallelTestExecution` suite in parallel.
+Global / concurrentRestrictions ++= {
+  if (insideCI.value) Seq(Tags.limit(Tags.Test, 1))
+  else Nil
+}
+
+// ThisBuild / wartremoverWarnings ++= Warts.unsafe
 
 lazy val root = project.in(file("."))
   .aggregate(hkmc2JS, hkmc2JVM, hkmc2AllTests, coreJS, coreJVM)
@@ -40,9 +65,9 @@ lazy val hkmc2 = crossProject(JSPlatform, JVMPlatform).in(file("hkmc2"))
     
     libraryDependencies += "io.methvin" % "directory-watcher" % directoryWatcherVersion,
     libraryDependencies += "io.methvin" %% "directory-watcher-better-files" % directoryWatcherVersion,
-    libraryDependencies += "com.lihaoyi" %%% "fansi" % "0.5.0", // Scala.js or Scala-Native
-    libraryDependencies += "com.lihaoyi" %%% "sourcecode" % "0.4.2", // Scala.js / Scala Native
-    libraryDependencies += "com.lihaoyi" %% "os-lib" % "0.9.3",
+    libraryDependencies += "com.lihaoyi" %%% "fansi" % "0.5.1", // Scala.js or Scala-Native
+    libraryDependencies += "com.lihaoyi" %%% "sourcecode" % "0.4.4", // Scala.js / Scala Native
+    libraryDependencies += "com.lihaoyi" %% "os-lib" % "0.11.10",
     
     libraryDependencies += "org.scalactic" %%% "scalactic" % scalaTestVersion,
     libraryDependencies += "org.scalatest" %%% "scalatest" % scalaTestVersion % "test",
@@ -104,7 +129,7 @@ lazy val hkmc2 = crossProject(JSPlatform, JVMPlatform).in(file("hkmc2"))
       IO.write(out, source)
       Seq(out)
     }.taskValue,
-    libraryDependencies += "org.scala-js" %%% "scalajs-dom" % "2.2.0",
+    libraryDependencies += "org.scala-js" %%% "scalajs-dom" % "2.8.1",
   )
   .dependsOn(core)
 
@@ -122,18 +147,18 @@ lazy val hkmc2DiffTests = project.in(file("hkmc2DiffTests"))
     Test/run/fork := true, // so that CTRL+C actually terminates the watcher
   )
 
+val compileTestFixtures = taskKey[Unit]("Compile the MLscript fixtures needed by diff tests")
+
 /** Helper to create test subprojects that compile `.mls` files then run diff tests.
   * Each subproject depends on `hkmc2JVM` and `hkmc2DiffTests` for shared test infrastructure.
-  * When a compile runner is provided, `Def.sequential` guarantees it completes before diff tests start. */
+  * A named prerequisite lets suites share fixture compilation in aggregate runs.
+  * Diff tests wait for it before loading the generated modules. */
 def hkmc2TestSubproject(dirName: String, compileRunner: Option[String], diffRunner: String): Project = {
-  val testTask = compileRunner match {
+  val compileTask = compileRunner match {
     case Some(runner) =>
-      Def.sequential(
-        (Test / testOnly).toTask(s" hkmc2.$runner"),
-        (Test / testOnly).toTask(s" hkmc2.$diffRunner"),
-      )
+      (Test / testOnly).toTask(s" hkmc2.$runner")
     case None =>
-      (Test / testOnly).toTask(s" hkmc2.$diffRunner")
+      Def.task { () }
   }
 
   Project(dirName, file(dirName))
@@ -145,15 +170,32 @@ def hkmc2TestSubproject(dirName: String, compileRunner: Option[String], diffRunn
       libraryDependencies += "org.scalactic" %%% "scalactic" % scalaTestVersion,
       libraryDependencies += "org.scalatest" %%% "scalatest" % scalaTestVersion % "test",
       
-      Test / test := testTask.value,
+      Test / compileTestFixtures := compileTask.value,
+      Test / test := (Test / testOnly).toTask(s" hkmc2.$diffRunner")
+        .dependsOn(Test / compileTestFixtures).value,
       
       Test/run/fork := true, // so that CTRL+C actually terminates the watcher
     )
 }
 
 lazy val hkmc2NofibTests = hkmc2TestSubproject("hkmc2NofibTests", Some("NofibCompileTestRunner"), "NofibDiffTestRunner")
+lazy val hkmc2HandlerTests = hkmc2TestSubproject("hkmc2HandlerTests", Some("HandlerCompileTestRunner"), "HandlerDiffTestRunner")
 lazy val hkmc2AppsTests = hkmc2TestSubproject("hkmc2AppsTests", Some("AppsCompileTestRunner"), "AppsDiffTestRunner")
 lazy val hkmc2WasmTests = hkmc2TestSubproject("hkmc2WasmTests", Some("WasmCompileTestRunner"), "WasmDiffTestRunner")
+  .settings(
+    // WASM loaders import RuntimeWasm.mjs, which the main compilation tests generate.
+    Test / test := (Test / test).dependsOn(hkmc2JVM / Test / test).value,
+  )
+lazy val hkmc2SlopTests = hkmc2TestSubproject("hkmc2SlopTests", None, "SlopDiffTestRunner")
+  .settings(
+    // These worksheets load main-suite fixtures such as Iter.mjs and the Wasm.mjs
+    // runtime helper. Both must be generated before the slop tests start, even
+    // when an aggregate schedules the Wasm and slop suites as sibling tasks.
+    Test / test := (Test / test).dependsOn(
+      hkmc2JVM / Test / test,
+      hkmc2WasmTests / Test / compileTestFixtures,
+    ).value,
+  )
 
 lazy val hkmc2PackagesTest = project.in(file("hkmc2PackagesTest"))
   .dependsOn(hkmc2JVM % "compile->compile;test->test")
@@ -174,6 +216,7 @@ lazy val hkmc2MainTests = project.in(file("hkmc2MainTests"))
     Test / test := (
       (hkmc2DiffTests / Test / test)
         .dependsOn(hkmc2JVM / Test / test)
+        .dependsOn(hkmc2SlopTests / Test / test)
     ).value
   )
 
@@ -182,9 +225,11 @@ lazy val hkmc2MostTests = project.in(file("hkmc2MostTests"))
     Test / test := (
       (hkmc2DiffTests / Test / test)
         .dependsOn(hkmc2NofibTests / Test / test)
+        .dependsOn(hkmc2HandlerTests / Test / test)
         .dependsOn(hkmc2AppsTests / Test / test)
         .dependsOn(hkmc2PackagesTest / Test / test)
         .dependsOn(hkmc2WasmTests / Test / test)
+        .dependsOn(hkmc2SlopTests / Test / test)
         .dependsOn(hkmc2JVM / Test / test)
     ).value
   )
@@ -195,9 +240,11 @@ lazy val hkmc2AllTests = project.in(file("hkmc2AllTests"))
       hkmc2JVM / Test / test, // prepares compile-test `.mjs` outputs used by JS tests
       (hkmc2DiffTests / Test / test)
         .dependsOn(hkmc2NofibTests / Test / test)
+        .dependsOn(hkmc2HandlerTests / Test / test)
         .dependsOn(hkmc2AppsTests / Test / test)
         .dependsOn(hkmc2PackagesTest / Test / test)
         .dependsOn(hkmc2WasmTests / Test / test)
+        .dependsOn(hkmc2SlopTests / Test / test)
         .dependsOn(hkmc2JS / Test / test)
         .dependsOn(hkmc2Benchmarks / Test / compile)
     ).value
@@ -209,11 +256,14 @@ addCommandAlias("watch", "~hkmc2DiffTests/Test/run")
 // Diff-tests
 addCommandAlias("dtest", "hkmc2DiffTests/testOnly hkmc2.DiffTestRunner -- -z")
 addCommandAlias("ndtest", "hkmc2NofibTests/testOnly hkmc2.NofibDiffTestRunner -- -z")
+addCommandAlias("hdtest", "hkmc2HandlerTests/testOnly hkmc2.HandlerDiffTestRunner -- -z")
 addCommandAlias("adtest", "hkmc2AppsTests/testOnly hkmc2.AppsDiffTestRunner -- -z")
 addCommandAlias("wdtest", "hkmc2WasmTests/testOnly hkmc2.WasmDiffTestRunner -- -z")
+addCommandAlias("sdtest", "hkmc2SlopTests/testOnly hkmc2.SlopDiffTestRunner -- -z")
 // Compilation tests
 addCommandAlias("ctest", "hkmc2JVM/testOnly hkmc2.CompileTestRunner -- -z")
 addCommandAlias("cntest", "hkmc2NofibTests/testOnly hkmc2.NofibCompileTestRunner -- -z")
+addCommandAlias("chtest", "hkmc2HandlerTests/testOnly hkmc2.HandlerCompileTestRunner -- -z")
 addCommandAlias("catest", "hkmc2AppsTests/testOnly hkmc2.AppsCompileTestRunner -- -z")
 addCommandAlias("cwtest", "hkmc2WasmTests/testOnly hkmc2.WasmCompileTestRunner -- -z")
 // Aggregate tests (for validation)
@@ -230,6 +280,24 @@ lazy val core = crossProject(JSPlatform, JVMPlatform).in(file("core"))
 lazy val coreJVM = core.jvm
 lazy val coreJS = core.js
 
+
+/** Performance measurements of the compiler, run by `perf/bench.py` (see `perf/README.md`).
+  * The JVM build measures the JVM compiler; the JS build measures the Scala.js compiler under Node.js. */
+lazy val hkmc2Perf = crossProject(JSPlatform, JVMPlatform).in(file("hkmc2Perf"))
+  .settings(
+    scalaVersion := scala3Version,
+    publish / skip := true,
+  )
+  .jsSettings(
+    scalaJSLinkerConfig ~= {
+      _.withModuleKind(ModuleKind.ESModule)
+        .withOutputPatterns(OutputPatterns.fromJSFile("Perf.mjs"))
+    },
+  )
+  .dependsOn(hkmc2)
+
+lazy val hkmc2PerfJVM = hkmc2Perf.jvm
+lazy val hkmc2PerfJS = hkmc2Perf.js
 
 lazy val hkmc2Benchmarks = project.in(file("hkmc2Benchmarks"))
   .settings(

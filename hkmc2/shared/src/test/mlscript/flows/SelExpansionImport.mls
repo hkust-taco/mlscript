@@ -8,7 +8,7 @@
 
 import "../../mlscript-compile/Example.mls"
 //│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   import ".../Example.mjs" as Example⁰
+//│   import ".../Example.mls" as Example⁰
 //│ where
 //│     
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -25,26 +25,23 @@ let e = new Example.Test(123)
 
 e.field
 //│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   e⁰.field⁰
+//│   e⁰.field⁰{ ~> e⁰.field⁰ }
 //│ where
-//│     
+//│     e⁰  <~  Test(123)
+//│     e⁰  ~>  {field: ⋅field⁰}
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 123
 
-// TODO: support
-:e
-:re
+// Recover the imported companion module, including its class overload.
+:expect Test(124)
 e.next
-//│ ╔══[COMPILATION ERROR] Cannot access companion Test from the context of this selection
-//│ ║  l.37: 	e.next
-//│ ╙──      	^^^^^^
 //│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   e⁰.next‹?›
+//│   e⁰.Example⁰.Test⁰.next⁰{ ~> Example⁰.Test⁰.next⁰(e⁰)‹app⁰› }
 //│ where
 //│     e⁰  <~  Test(123)
 //│     e⁰  ~>  {field: ⋅field⁰}  {next: ⋅next⁰}
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ ═══[RUNTIME ERROR] Error: Access to required field 'next' yielded 'undefined'
+//│ = Test(124)
 
 
 open Example
@@ -63,20 +60,16 @@ let e = new Test(123)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ e = Test(123)
 
-// TODO: support
-:e
-:re
+// Recover the imported companion module, including its class overload.
+:expect Test(124)
 e.next
-//│ ╔══[COMPILATION ERROR] Cannot access companion Test from the context of this selection
-//│ ║  l.69: 	e.next
-//│ ╙──      	^^^^^^
 //│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   e¹.next‹?›
+//│   e¹.Example⁰.Test⁰.next⁰{ ~> Example⁰.Test⁰.next⁰(e¹)‹app¹› }
 //│ where
 //│     e¹  <~  Test(123)
 //│     e¹  ~>  {next: ⋅next¹}
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ ═══[RUNTIME ERROR] Error: Access to required field 'next' yielded 'undefined'
+//│ = Test(124)
 
 
 
@@ -84,25 +77,27 @@ e.next
 :e
 let e = Example.Test(123)
 //│ ╔══[COMPILATION ERROR] Cannot use non-term member Example in term position
-//│ ║  l.85: 	let e = Example.Test(123)
+//│ ║  l.+1: 	let e = Example.Test(123)
 //│ ╙──      	        ^^^^^^^
 //│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
 //│   let e²,
-//│   e² = Example⁰.Test⁰(123)‹app⁰›
+//│   e² = Example⁰.Test⁰(123)‹app²›
 //│ where
-//│     
+//│     app²  ->  e²
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ e = Test(123)
 
-// * TODO: better error! (with location)
+// * TODO: better error!
 :e
 let e = Test(123)
-//│ ═══[COMPILATION ERROR] Cannot use non-term member Example in term position
+//│ ╔══[COMPILATION ERROR] Cannot use non-term member Example in term position
+//│ ║  l.XX: 	open Example
+//│ ╙──      	     ^^^^^^^
 //│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
 //│   let e³,
-//│   e³ = ⟨Example⁰.⟩Test⁰(123)‹app¹›
+//│   e³ = ⟨Example⁰.⟩Test⁰(123)‹app³›
 //│ where
-//│     
+//│     app³  ->  e³
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ e = Test(123)
 
@@ -110,10 +105,10 @@ let e = Test(123)
 :fixme // FIXME: error is probably due to some `bms.asTrm` weirdness (guess: due to lightweight elab?)
 Example.t
 //│ ╔══[COMPILATION ERROR] Cannot use non-term member Example in term position
-//│ ║  l.111: 	Example.t
-//│ ╙──       	^^^^^^^
+//│ ║  l.+1: 	Example.t
+//│ ╙──      	^^^^^^^
 //│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   Example⁰{ ~> Example⁰ }.t⁰{ ~> Example⁰.t⁰ }
+//│   Example⁰.t⁰
 //│ where
 //│     
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -125,33 +120,33 @@ Example.t
 :fixme // TODO: should get an inferred Type view of the field
 Example.t.field
 //│ ╔══[COMPILATION ERROR] Cannot use non-term member Example in term position
-//│ ║  l.126: 	Example.t.field
-//│ ╙──       	^^^^^^^
+//│ ║  l.+1: 	Example.t.field
+//│ ╙──      	^^^^^^^
 //│ ╔══[COMPILATION ERROR] Unresolved selection:
-//│ ║  l.126: 	Example.t.field
-//│ ║         	^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	Example.t.field
+//│ ║        	^^^^^^^^^^^^^^^
 //│ ╙── Type `type ⊤` does not contain member 'field'
 //│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   Example⁰{ ~> Example⁰ }.t⁰{ ~> Example⁰.t⁰ }.field‹?›
+//│   Example⁰.t⁰.fieldˀˀˀ
 //│ where
 //│     
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = 123
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :fixme // Same
 Example.t.next
 //│ ╔══[COMPILATION ERROR] Cannot use non-term member Example in term position
-//│ ║  l.142: 	Example.t.next
-//│ ╙──       	^^^^^^^
+//│ ║  l.+1: 	Example.t.next
+//│ ╙──      	^^^^^^^
 //│ ╔══[COMPILATION ERROR] Unresolved selection:
-//│ ║  l.142: 	Example.t.next
-//│ ║         	^^^^^^^^^^^^^^
+//│ ║  l.+1: 	Example.t.next
+//│ ║        	^^^^^^^^^^^^^^
 //│ ╙── Type `type ⊤` does not contain member 'next'
 //│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   Example⁰{ ~> Example⁰ }.t⁰{ ~> Example⁰.t⁰ }.next‹?›
+//│   Example⁰.t⁰.nextˀˀˀ
 //│ where
 //│     
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ ═══[RUNTIME ERROR] Error: Access to required field 'next' yielded 'undefined'
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 

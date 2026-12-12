@@ -6,20 +6,19 @@ package ups
 import hkmc2.utils.*, shorthands.*
 
 import syntax.{Keyword, LetBind, Tree}, Tree.{BoolLit, DecLit, Ident, IntLit, StrLit, UnitLit}
-import Term.{Blk, Rcd, Ref, SynthIf, SynthSel}
+import Term.{Blk, Rcd, SynthIf}
 import Pattern.{Instantiation, Head}
 import Elaborator.{Ctx, State, ctx}, utils.TL
 import ucs.{TermSynthesizer, FlatPattern, safeRef}
 import Message.MessageContext, ucs.error
 
 import collection.mutable.{Queue, Map as MutMap}, collection.immutable.{Set, Map}
-import scala.annotation.tailrec
 
 /** The compiler for pattern definitions. It compiles instantiated patterns into
   * a few matcher functions. Each matcher function matches a set of patterns
   * and returns a record that contains the results of each pattern.
   */
-class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends TermSynthesizer:
+class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise) extends TermSynthesizer:
   import Compiler.*, tl.*
   import Pattern.*
 
@@ -40,16 +39,15 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
       * the singleton direct-return optimization.
       */
     def select(label: Label)(using ResultMode): Term =
-      if labels.size is 1 then result
+      if labels.sizeCompare(1) === 0 then result
       else sel(result, label.asFieldName)
     /** Produce the default failure value for this matcher result with the same
       * shape that a successful submatcher call would have produced.
       */
-    def default(using ResultMode): Term = matcherResult(`null`, labels.toList match
-      case label :: Nil => emptyMatchResult("empty")
-      case labels =>
-        Rcd(false, labels.map: label =>
-          RcdField(str(label.asFieldName), emptyMatchResult("empty"))))
+    def default(using ResultMode): Term = matcherResult(`null`,
+      if labels.sizeCompare(1) === 0 then emptyMatchResult("empty")
+      else Rcd(false, labels.toList.sorted.map: label =>
+        RcdField(str(label.asFieldName), emptyMatchResult("empty"))))
   
   /** Make a match result record containing `input` and `result` fields. */
   private def matcherResult(input: => Term, result: => Term)(using ResultMode): Term =
@@ -81,107 +79,111 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
       case index: Int => s"p_$index"
     /** Convert the field name to an `Ident`. */
     def asIdent: Ident = field match
-      case id: Ident => new Ident(id.name)
+      case id: Ident => id
       case index: Int => Ident(index.toString)
   
   extension (head: Head)
     /** Create a flat pattern that can be used in the UCS expressions. */
     def toFlatPattern(arguments: Opt[Ls[(LocalVarSymbol, Opt[Loc])]]): FlatPattern = head match
       case lit: syntax.Literal => FlatPattern.Lit(lit)
-      case sym: (ClassSymbol | ModuleOrObjectSymbol) =>
-        val constructor = reference(sym, head.toLoc).getOrElse(Term.Error().withLocOf(head))
-        FlatPattern.ClassLike(constructor, sym, arguments, false)(Tree.Dummy)
+      case head: ClassLikeHead =>
+        FlatPattern.ClassLike(Compiler.preservedReference(head.constructor), head.symbol, arguments, false)(Tree.Dummy)
     def showDbg: Str = head match
       case lit: syntax.Literal => lit.idStr
-      case sym: ClassLikeSymbol => sym.nme
+      case head: ClassLikeHead => head.symbol.nme
   
-  extension (patterns: Set[(Label, ExPat)])
+  extension (patterns: Ls[(Label, ExPat)])
     /** Specialize a set of patterns. Also display them in the debug log. */
-    def specializeSet(head: Opt[Head]): Set[(Label, SpPat)] =
-      log(s"Specialized patterns of ${head.fold("the case without tags")(_.showDbg)}:")
+    def specializePatterns(head: Opt[Head]): Ls[(Label, SpPat)] =
+      log(dbg"Specialized patterns of ${head.fold("the case without tags")(_.showDbg)}:")
       patterns.map: (label, pattern) =>
         val spec = pattern.specialize(head)
         val simp = spec.simplify
-        log(s"• Label $label")
-        log(s"  ‣ Expanded: ${spec.showDbg}")
-        log(s"  ‣ Simplified: ${simp.showDbg}")
+        log(dbg"• Label $label")
+        log(dbg"  ‣ Expanded: ${spec.showDbg}")
+        log(dbg"  ‣ Simplified: ${simp.showDbg}")
         (label, simp)
   
-  val labelMap: MutMap[Pat, Label] = MutMap()
+  private val labelMap: MutMap[Pat, Label] = MutMap()
   
-  val multiMatchers: MutMap[Set[Label], LocalVarSymbol] = MutMap.empty
+  private val multiMatchers: MutMap[Set[Label], LocalVarSymbol] = MutMap.empty
   
-  /** The built multi-matcher functions. */
-  val implementations: MutMap[LocalVarSymbol, (ParamList, Term)] = MutMap.empty
   
-  val buildQueue: Queue[(LocalVarSymbol, Set[Pat])] = Queue.empty
+  // Matcher identity is an unordered set of labels, but code emission follows
+  // the first request's pattern order, including its fields and transformations.
+  private val buildQueue: Queue[(LocalVarSymbol, Ls[Pat])] = Queue.empty
   
-  /** Build a matcher function that matches a single pattern. This function
-   *  should be applied to the pattern that is considered as the entry point.*/
+  /** Build a matcher for one entry pattern, returning only newly generated
+    * functions. Callers compiling several entry points with this compiler
+    * must collect all returned implementations and use the same result mode.
+    */
   def buildMatcher(pattern: Pat, resultMode: ResultMode): (LocalVarSymbol, Ls[Implementation]) = scoped("ucs:compiler"):
     given ResultMode = resultMode
-    val entryPointSymbol = buildMultiMatcher(Set(pattern))
+    val entryPointSymbol = buildMultiMatcher(Iterator.single(pattern))
+    val implementations = List.newBuilder[Implementation]
     while buildQueue.nonEmpty do
       val (symbol, patterns) = buildQueue.dequeue()
-      implementations += (symbol -> buildMultiMatcherBody(patterns))
-    entryPointSymbol -> implementations.iterator.map:
-      case (symbol, (paramList, term)) => (symbol, paramList, term)
-    .toList
+      val (paramList, term) = buildMultiMatcherBody(patterns)
+      implementations += ((symbol, paramList, term))
+    entryPointSymbol -> implementations.result()
   
-  /** Build a multi-matcher function and returns the local symbol that we can
-   *  use to call it. The built function definition is stored in the map
-   *  `implementations`. */
-  def buildMultiMatcher(patterns: Set[Pat])(using ResultMode): LocalVarSymbol =
+  /** Reuse or schedule a multi-matcher and return its callable symbol.
+    * `buildMatcher` drains the queue and returns the generated functions. */
+  def buildMultiMatcher(patterns: Iterator[Pat])(using ResultMode): LocalVarSymbol =
     // Get or create the label for each pattern. Multi-matchers are identified
     // by the set of labels (orders are not important).
-    val labels = patterns.map(_.label)
+    val distinctPatterns = patterns.distinct.toList
+    val labels = distinctPatterns.iterator.map(_.label).toSet
     multiMatchers.get(labels).getOrElse:
-      val f = TempSymbol(N, makeMultiMatcherName(patterns))
+      val f = TempSymbol(N, initErasedType = N, makeMultiMatcherName(distinctPatterns))
       multiMatchers += (labels -> f)
-      buildQueue enqueue (f -> patterns)
+      buildQueue enqueue (f -> distinctPatterns)
       f // Return the symbol of the built function.
   
   /** Build the body of a multi-matcher function. The memoization is done by
    *  `buildMultiMatcher`. */
-  def buildMultiMatcherBody(patterns: Set[Pat])(using ResultMode): (ParamList, Term) = trace(
+  def buildMultiMatcherBody(patterns: Ls[Pat])(using ResultMode): (ParamList, Term) = trace(
     pre = s"buildMultiMatcherBody: ${
       patterns.iterator.map: pattern =>
         s"${pattern.showDbg} => ${pattern.label}"
       .mkString("{", ", ", "}")}"
   ):
     val expandedPatterns = patterns.map(p => (p.label, p.expand(Set.empty)))
-    val heads = expandedPatterns.flatMap((_, p) => p.heads).toList
+    val heads = expandedPatterns.iterator.flatMap((_, p) => p.heads).distinct
     // This is the parameter of the current multi-matcher.
-    val scrutinee = VarSymbol(Ident("input"))
-    // Assemble branches for constructors and literals.
-    val branches = heads.map: head =>
-      val specialized = expandedPatterns.specializeSet(S(head))
+    val scrutinee = VarSymbol(Ident("input"), erasedType = N, mut = false)
+    // Allocate branches in source order before the default, but accumulate
+    // them in reverse order so they can be prepended to the default below.
+    val branches = heads.foldLeft(Ls.empty[Branch]): (branches, head) =>
+      val specialized = expandedPatterns.specializePatterns(S(head))
       lazy val empty = (N: Opt[Ls[(LocalVarSymbol, Option[Loc])]], Map.empty[Ident | Int, LocalVarSymbol])
       val (classFieldArguments, classFields) = head match
-        case symbol: ClassSymbol => symbol.defn.getOrElse(lastWords(s"Missing definition for symbol `${symbol.nme}`.")).paramsOpt match
-          case N => empty
-          case S(params) =>
-            val empty: (Ls[(LocalVarSymbol, Opt[Loc])], Map[Ident | Int, LocalVarSymbol]) = (Nil, Map.empty)
-            val (arguments, fields) = params.params.foldLeft(empty): (acc, param) =>
-              val (argAcc, fieldAcc) = acc
-              val fieldSymbol = TempSymbol(N, param.sym.nme)
-              (argAcc :+ (fieldSymbol, param.toLoc), fieldAcc + ((param.sym.id: Ident | Int) -> fieldSymbol))
-            (S(arguments), fields)
-        case _: (syntax.Literal | ModuleOrObjectSymbol) => empty
+        case head: ClassLikeHead => head.symbol match
+          case symbol: ClassSymbol => symbol.defn.getOrElse(lastWords(s"Missing definition for symbol `${symbol.nme}`.")).paramsOpt match
+            case N => empty
+            case S(params) =>
+              val empty: (Ls[(LocalVarSymbol, Opt[Loc])], Map[Ident | Int, LocalVarSymbol]) = (Nil, Map.empty)
+              val (arguments, fields) = params.params.foldLeft(empty): (acc, param) =>
+                val (argAcc, fieldAcc) = acc
+                val fieldSymbol = TempSymbol(N, initErasedType = N, param.sym.nme)
+                ((fieldSymbol, param.toLoc) :: argAcc, fieldAcc + ((param.sym.id: Ident | Int) -> fieldSymbol))
+              (S(arguments.reverse), fields)
+          case _: ModuleOrObjectSymbol => empty
+        case _: syntax.Literal => empty
       val consequent = Split.Else(multiMatcherBranch(specialized, scrutinee, classFields))
-      Branch(scrutinee.safeRef, head.toFlatPattern(classFieldArguments), consequent)
+      Branch(scrutinee.safeRef, head.toFlatPattern(classFieldArguments), consequent) :: branches
     // Assemble the default branch.
     val default =
-      val specialized = expandedPatterns.specializeSet(N)
+      val specialized = expandedPatterns.specializePatterns(N)
       Split.Else(multiMatcherBranch(specialized, scrutinee, Map.empty))
     // Make a split that tries all branches in order.
-    val topmostSplit = branches.foldRight(default)(_ ~: _)
+    val topmostSplit = branches.foldLeft(default: Split)((tail, branch) => branch ~: tail)
     val bodyTerm = SynthIf(topmostSplit)
-    log(s"Multi-matcher body:\n${topmostSplit.prettyPrint}")
+    log(dbg"Multi-matcher body:\n${topmostSplit.prettyPrint}")
     (paramList(param(scrutinee)), bodyTerm)
   
   def multiMatcherBranch(
-      patterns: Set[(Label, SpPat)],
+      patterns: Ls[(Label, SpPat)],
       scrutinee: LocalVarSymbol,
       knownFields: Map[Ident | Int, LocalVarSymbol]
   )(using ResultMode): Blk = trace(
@@ -190,18 +192,19 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
         s"${pattern.showDbg} => ${label}"
       .mkString("{", ", ", "}")}"
   ):
-    val fields = patterns.flatMap((_, p) => p.fields)
-    log(s"fields: ${fields.iterator.map(_.showDbg).mkString("{", ", ", "}")}")
-    val subPatternsByField = Map.from(fields.map: field =>
-      field -> patterns.flatMap((_, p) => p.collectSubPatterns(field)))
-    val subScrutinees = Map.from(subPatternsByField.map: (field, subPatterns) =>
-      field -> MatcherResult(VarSymbol(field.asIdent), subPatterns.map(_.label)))
+    val fields = patterns.iterator.flatMap((_, p) => p.fields).distinct.toList
+    log(dbg"fields: ${fields.iterator.map(_.showDbg).mkString("{", ", ", "}")}")
+    val subPatternsByField = fields.map: field =>
+      field -> patterns.iterator.flatMap((_, p) => p.collectSubPatterns(field)).toList
+    val subScrutinees = Map.from(subPatternsByField.iterator.map: (field, subPatterns) =>
+      field -> MatcherResult(VarSymbol(field.asIdent, erasedType = N, mut = false), subPatterns.iterator.map(_.label).toSet))
     // Let bindings that bind the sub-scrutinee to the result of each matcher.
-    val bindings = subPatternsByField.iterator.flatMap: (field, subPatterns) =>
+    val bindings = subPatternsByField.foldLeft(Ls.empty[Statement]): (statements, entry) =>
+      val (field, subPatterns) = entry
       val subScrutinee = subScrutinees(field)
-      log(s"subPattern for field ${field.showDbg}: ${
+      log(dbg"subPattern for field ${field.showDbg}: ${
         subPatterns.iterator.map(_.showDbg).mkString("{", ", ", "}")}")
-      val subMatcherSymbol = buildMultiMatcher(subPatterns)
+      val subMatcherSymbol = buildMultiMatcher(subPatterns.iterator)
       /** Shorthands for the result of the matcher branch. */
       def makeResult(fieldSymbol: LocalVarSymbol) = matcherResult(
           fieldSymbol.safeRef,
@@ -211,19 +214,18 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
         case N =>
           // Check the presence of the field, and call the matcher if it exists.
           val fieldIdent: Ident = field.asIdent
-          val fieldSymbol = TempSymbol(N, fieldIdent.name)
+          val fieldSymbol = TempSymbol(N, initErasedType = N, fieldIdent.name)
           val fieldTest = FlatPattern.Record((fieldIdent -> fieldSymbol) :: Nil)
           val consequent = Split.Else(makeResult(fieldSymbol))
           val branch = Branch(scrutinee.safeRef, fieldTest, consequent)
           SynthIf(branch ~: Split.Else(subScrutinee.default))
-      LetDecl(subScrutinee.symbol, Nil) :: DefineVar(subScrutinee.symbol, result) :: Nil
-    .toList
+      DefineVar(subScrutinee.symbol, result)(N) :: LetDecl(subScrutinee.symbol, Nil)(N) :: statements
     // For each pattern, we compile a split and bind the result to a variable.
     // The variable will be a field of the output record.
-    val z = (Nil: Ls[Statement], Nil: Ls[(Label, Term)])
-    val (tests, resultTerms) = patterns.iterator.foldLeft(z):
+    val z = (bindings, Nil: Ls[(Label, Term)])
+    val (statements, resultTerms) = patterns.foldLeft(z):
       case ((stmts, results), (label, pattern)) =>
-        val symbol = TempSymbol(N, label.asFieldName + "$")
+        val symbol = TempSymbol(N, initErasedType = N, label.asFieldName + "$")
         val makeSplit = completePattern(pattern, scrutinee, subScrutinees, Nil)
         val split = makeSplit(
           // There is no topmost transform here, so we emit the direct success
@@ -233,16 +235,17 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
             else makeMatchSuccess(outputSymbol.use, nullifyEmptyBindings(bindings.use)),
           alternative = Split.Else(emptyMatchResult("topmost")))
         val test = SynthIf(split)
-        (DefineVar(symbol, test) :: LetDecl(symbol, Nil) :: stmts, (label, symbol.safeRef) :: results)
+        (DefineVar(symbol, test)(N) :: LetDecl(symbol, Nil)(N) :: stmts, (label, symbol.safeRef) :: results)
     // Materialize the matcher's final return value. Singleton matchers return
     // their only field directly; multi-label matchers still return a record.
-    val resultTerm = resultTerms.reverse match
+    val resultTerm = resultTerms match
       case (_, term) :: Nil => term
-      case terms => Rcd(false, terms.map: (label, term) =>
-        RcdField(str(label.asFieldName), term))
+      case terms => Rcd(false, terms.reverseIterator.map: (label, term) =>
+          RcdField(str(label.asFieldName), term)
+        .toList)
     // Lastly, we return the matcher result, directly for singleton matchers
     // and as a record otherwise.
-    Blk(bindings ::: tests.reverse, resultTerm)
+    Blk(statements.reverse, resultTerm)
   
   import Pattern.*
   
@@ -278,7 +281,7 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
     case N => Split.Else:
       makeMatchSuccess(output, nullifyEmptyBindings(bindings))
     case S(transform) =>
-      val resultSymbol = TempSymbol(N, "transformResult")
+      val resultSymbol = TempSymbol(N, initErasedType = N, "transformResult")
       val bindingsTerm = nullifyEmptyBindings(bindings)
       val transformTerm = app(transform.safeRef, tup(fld(bindingsTerm)), "the transform's result")
       Split.Let(resultSymbol, transformTerm, Split.Else(
@@ -291,26 +294,24 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
       aliases: Ls[VarSymbol]
   )(using ResultMode): MakeSplit = trace(pre = s"completePattern: ${pattern.showDbg}"):
     pattern match
-    case MatchedClassLike(sym, fields) if isMatchOnly =>
+    case MatchedClassLike(head, fields) if isMatchOnly =>
       val acceptAll: MakeSplit = (makeConsequent, _) => makeConsequent(scrutinee, rcd())
       fields.iterator.foldRight(acceptAll):
         case ((field, pattern), makeInnerSplit) =>
           val label = pattern.label
           val target = subScrutinees(field).select(label)
-          val resultSymbol = TempSymbol(N, s"result$label$$")
+          val resultSymbol = TempSymbol(N, initErasedType = N, s"result$label$$")
           (makeConsequent, alternative) =>
             Split.Let(resultSymbol, target,
               Branch(resultSymbol.safeRef,
                 makeInnerSplit(makeConsequent, Split.End)) ~: alternative)
-    case MatchedClassLike(sym, fields) =>
+    case MatchedClassLike(head, fields) =>
       val rebuildNeeded = fields.iterator.exists((_, pattern) => !pattern.preservesOriginalScrutinee)
-      val constructor = sym match
-        case symbol: (ClassSymbol | ModuleOrObjectSymbol) =>
-          reference(symbol, symbol.toLoc).getOrElse(Term.Error().withLocOf(pattern))
+      val constructor = Compiler.preservedReference(head.constructor)
       val makeMakeSplit = fields.iterator.foldRight(
         (fields: Ls[(Ident, Term)], bindingsSymbols: Ls[TempSymbol]) =>
           ((makeConsequent, alternative) =>
-            log(s"current bindings: " + aliases.map(_.name).mkString("{", ", ", "}"))
+            log(dbg"current bindings: " + aliases.map(_.name).mkString("{", ", ", "}"))
             val currentBindings = aliases.map:
               alias => RcdField(str(alias.name), scrutinee.safeRef)
             val bindings = bindingsSymbols match
@@ -328,7 +329,7 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
                 `new`(
                   constructor,
                   tup(fields.reverseIterator.map(_._2 |> fld).toSeq*) :: Nil,
-                  s"rebuilt ${sym.nme}"
+                  s"rebuilt ${head.symbol.nme}"
                 )
               else
                 scrutinee.safeRef
@@ -338,10 +339,10 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
         case ((field, pattern), makeInnerSplit) =>
           val label = pattern.label
           val target = subScrutinees(field).select(label)
-          val resultSymbol = TempSymbol(N, s"result$label$$")
-          val outputSymbol = TempSymbol(N, s"output$label$$")
+          val resultSymbol = TempSymbol(N, initErasedType = N, s"result$label$$")
+          val outputSymbol = TempSymbol(N, initErasedType = N, s"output$label$$")
           val fieldAliases = pattern.aliases
-          val fieldBindingsSymbol = TempSymbol(N, "fieldBindings")
+          val fieldBindingsSymbol = TempSymbol(N, initErasedType = N, "fieldBindings")
           val fieldBindingsTerm = makeBindings(fieldAliases.map:
             alias => RcdField(str(alias.name), outputSymbol.safeRef))
           val fieldOutput =
@@ -349,7 +350,7 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
             else subScrutinees(field).input
           (outputFields: Ls[(Ident, Term)], bindingsSymbols: Ls[TempSymbol]) =>
             ((makeConsequent, alternative) =>
-              val bindingsSymbol = TempSymbol(N, "bindings")
+              val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
               val accumulatedBindings =
                 val withFieldAliases =
                   if fieldAliases.isEmpty then bindingsSymbols
@@ -373,7 +374,7 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
         case ((field, pattern), makeInnerSplit) =>
           val label = pattern.label
           val target = subScrutinees(field).select(label)
-          val resultSymbol = TempSymbol(N, s"result$label$$")
+          val resultSymbol = TempSymbol(N, initErasedType = N, s"result$label$$")
           (makeConsequent, alternative) =>
             Split.Let(resultSymbol, target,
               Branch(resultSymbol.safeRef,
@@ -386,7 +387,7 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
       val makeMakeSplit = fields.iterator.foldRight(
         (fields: Ls[RcdField], bindingsSymbols: Ls[TempSymbol]) =>
           ((makeConsequent, alternative) =>
-            log(s"current bindings: " + aliases.map(_.name).mkString("{", ", ", "}"))
+            log(dbg"current bindings: " + aliases.map(_.name).mkString("{", ", ", "}"))
             // The current pattern's bindings.
             val currentBindings = aliases.map:
               alias => RcdField(str(alias.name), scrutinee.safeRef)
@@ -412,18 +413,18 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
           val label = pattern.label
           val target = subScrutinees(field).select(label)
           // This is the symbol for `MatchSuccess`.
-          val resultSymbol = TempSymbol(N, s"result$label$$")
+          val resultSymbol = TempSymbol(N, initErasedType = N, s"result$label$$")
           // This is the symbol for the output of the pattern.
-          val outputSymbol = TempSymbol(N, s"output$label$$")
+          val outputSymbol = TempSymbol(N, initErasedType = N, s"output$label$$")
           val outputField = RcdField(str(field.name), outputSymbol.safeRef)
           // This is the bindings of the current field.
           val fieldAliases = pattern.aliases
-          val fieldBindingsSymbol = TempSymbol(N, "fieldBindings")
+          val fieldBindingsSymbol = TempSymbol(N, initErasedType = N, "fieldBindings")
           val fieldBindingsTerm = makeBindings(fieldAliases.map:
             alias => RcdField(str(alias.name), outputSymbol.safeRef))
           (outputFields: Ls[RcdField], bindingsSymbols: Ls[TempSymbol]) =>
             ((makeConsequent, alternative) =>
-              val bindingsSymbol = TempSymbol(N, "bindings")
+              val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
               val accumulatedBindings =
                 val withFieldAliases =
                   if fieldAliases.isEmpty then bindingsSymbols
@@ -446,13 +447,13 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
       error(msg"Tuple patterns are not supported yet." -> pattern.toLoc)
       Split.Else(emptyMatchResult("unsupported tuple pattern"))
     // The wildcard case always succeeds. Thus, the `alternative` is not used.
-    case Or(Nil) => (makeConsequent, _) =>
+    case And(Nil) => (makeConsequent, _) =>
       if isMatchOnly then makeConsequent(scrutinee, rcd()) else
         val bindings = aliases.map:
           alias => RcdField(str(alias.name), scrutinee.safeRef)
         makeConsequent(scrutinee, makeBindings(bindings))
     // The never case should always fail.
-    case And(Nil) => (_, _) => Split.Else(emptyMatchResult("never"))
+    case Or(Nil) => (_, _) => Split.Else(emptyMatchResult("never"))
     // The disjunction case should check the result from each pattern in order.
     case Or(patterns) =>
       // Make those functions first so that symbols are allocated top-down.
@@ -480,9 +481,9 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
           (makeConsequent, alternative) =>
             // Here, we need to make a tuple of all output values of patterns.
             // Then we merge the bindings of all patterns.
-            val outputSymbol = TempSymbol(N, "combinedOutput")
+            val outputSymbol = TempSymbol(N, initErasedType = N, "combinedOutput")
             val outputTerm = tup(allOutputs.reverseIterator.map(_.use |> fld).toSeq*)
-            val bindingsSymbol = TempSymbol(N, "combinedBindings")
+            val bindingsSymbol = TempSymbol(N, initErasedType = N, "combinedBindings")
             // I think the bindings do not need to be reversed.
             val bindingsTerm = makeBindings(allBindings.map:
               binding => RcdSpread(binding.use))
@@ -519,21 +520,21 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
       else
       // The symbol representing the transform function, which should be
       // declared at the outermost level.
-        val transformSymbol = TempSymbol(N, "transform")
+        val transformSymbol = TempSymbol(N, initErasedType = N, "transform")
         // The transform function takes a single record as the argument.
-        val bindingsSymbol = VarSymbol(Ident("args"))
+        val bindingsSymbol = VarSymbol(Ident("args"), erasedType = N, mut = false)
         val params = paramList(param(bindingsSymbol))
         // Because we pass the extracted values using recoreds. We need to bind
         // each property to its corresponding variable which is accessible from
         // then `term`.
         val letBindings = pattern.symbols.flatMap: symbol =>
           val termSymbol = correspondence(symbol)
-          LetDecl(termSymbol, Nil) ::
-          DefineVar(termSymbol, sel(bindingsSymbol.safeRef, termSymbol.name)) :: Nil
+          LetDecl(termSymbol, Nil)(N) ::
+          DefineVar(termSymbol, sel(bindingsSymbol.safeRef, termSymbol.name))(N) :: Nil
         val makeSplit = completePattern(pattern, scrutinee, subScrutinees, Nil)
         (makeConsequent, alternative) => Split.Let(
           sym = transformSymbol,
-          term = Term.Lam(params, Blk(letBindings, term.mkClone)),
+          term = Term.erasedLambda(params, Blk(letBindings, term), N).mkClone,
           tail = makeSplit(
             // The `outputSymbol` is the output of `pattern`.
             //                vvvvvvvvvvvv
@@ -542,10 +543,10 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
               val transformTerm = app(transformSymbol.safeRef,
                 tup(fld(bindings.use)), "the transform's result")
               // Bind the transformation result to a new output symbol.
-              val resultSymbol = TempSymbol(N, "transformResult")
+              val resultSymbol = TempSymbol(N, initErasedType = N, "transformResult")
               // Don't forget that current pattern may also have aliases which are
               // available in some outer transform patterns.
-              val currentBindingsSymbol = TempSymbol(N, "bindings")
+              val currentBindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
               val currentBindings = makeBindings(aliases.map:
                 alias => RcdField(str(alias.name), resultSymbol.safeRef))
               Split.Let(resultSymbol, transformTerm,
@@ -555,7 +556,7 @@ class Compiler(using Context)(using tl: TL)(using Ctx, State, Raise) extends Ter
   
   /** Make a human-readable name for patterns that only have class patterns. If
    *  the patterns are too complicated, we just use the counter. */
-  def makeMultiMatcherName(patterns: Set[Pat]): Str =
+  def makeMultiMatcherName(patterns: Ls[Pat]): Str =
     "matcher" +
     patterns.iterator.mapOption(_.shortName()).fold(multiMatchers.size.toString):
       _.reverse.mkString("__", "_", "")
@@ -570,76 +571,11 @@ object Compiler:
   /** A multi-matcher implementation. */
   type Implementation = (LocalVarSymbol, ParamList, Term)
   
-  /** Perform a reverse lookup for a term that references a symbol in the
-    *  current context. */
-  def reference(symbol: ClassSymbol | ModuleOrObjectSymbol | PatternSymbol, loc: Opt[Loc])(using tl: TL)(using Ctx, State): Opt[Term] =
-    /** To make `Lowering` happy about the terms. */
-    def fillImplicitArgs(term: Term): Term = term match
-      case ref: Ref => ref.resolve
-      case sel: SynthSel =>
-        fillImplicitArgs(sel.prefix)
-        sel.resolve
-      case _: Term => term
-    type ClassLikeDefnSymbol = ClassSymbol | ModuleOrObjectSymbol | PatternSymbol
-    def classLikeCandidates(symbol: Symbol): Iterator[ClassLikeDefnSymbol] = symbol match
-      case symbol: ClassLikeDefnSymbol =>
-        Iterator.single(symbol)
-      case member: BlockMemberSymbol =>
-        (member.clsTree.iterator.map(_.symbol.asClsLike) ++
-          member.modOrObjTree.iterator.map(_.symbol.asClsLike) ++
-          member.patTree.iterator.map(_.symbol.asClsLike))
-        .flatten
-      case _ => Iterator.empty
-    def memberReference(
-        ownerRef: Term,
-        key: Str,
-        member: Symbol
-    ): Opt[Term] =
-      classLikeCandidates(member).collectFirst:
-        case candidate if candidate is symbol =>
-          val memberSymbol = candidate.defn.get.bsym
-          SynthSel(ownerRef, new Ident(key).withLoc(loc))(S(memberSymbol), FlowSymbol.synthSel(key), N, S(summon))
-            .resolved(candidate)
-    def ownerMemberReference(owner: ClassSymbol | ModuleOrObjectSymbol): Opt[Term] =
-      val ownerRef = owner.defn.get.bsym.ref()
-      owner.tree.definedSymbols.iterator.map:
-        case (key, member) => memberReference(ownerRef, key, member)
-      .firstSome
-    def findSymbol(elem: Ctx.Elem): Opt[Term] =
-      val direct = elem.symbol.iterator.flatMap(classLikeCandidates).collectFirst:
-        case candidate if candidate is symbol =>
-          elem.ref(new Ident(candidate.nme)).withLoc(loc).resolved(candidate)
-      direct.orElse:
-        elem.symbol.iterator.collectFirst:
-          case owner: (ClassSymbol | ModuleOrObjectSymbol) =>
-            ownerMemberReference(owner)
-        .flatten
-    def ownerChainReference(symbol: ClassLikeDefnSymbol): Opt[Term] =
-      def mkSelect(prefix: Term, member: BlockMemberSymbol, target: ClassLikeDefnSymbol): Term =
-        SynthSel(prefix, new Ident(member.nme).withLoc(loc))(S(member), FlowSymbol.synthSel(member.nme), N, S(summon))
-          .resolved(target)
-      def go(symbol: ClassLikeDefnSymbol): Term =
-        val defn = symbol.defn.getOrElse(lastWords(s"Missing definition for symbol `${symbol.nme}`."))
-        defn.owner match
-          case S(owner: ClassLikeDefnSymbol) =>
-            mkSelect(go(owner), defn.bsym, symbol)
-          case S(owner) =>
-            mkSelect(owner.ref().resolve, defn.bsym, symbol)
-          case N =>
-            defn.bsym.ref(new Ident(defn.bsym.nme).withLoc(loc)).resolved(symbol)
-      symbol.defn.map(_ => go(symbol))
-    @tailrec def go(ctx: Ctx): Opt[Term] =
-      val fromEnv = ctx.env.values.iterator.map(findSymbol).firstSome
-      val fromOuter = ctx.outer.inner.collectFirst:
-          case owner: (ClassSymbol | ModuleOrObjectSymbol) =>
-            ownerMemberReference(owner)
-        .flatten
-      (fromEnv orElse fromOuter) match
-        case S(term) => S(fillImplicitArgs(term))
-        case N => ctx.parent match
-          case N => N
-          case S(parent) => go(parent)
-    go(ctx).orElse(ownerChainReference(symbol))
+  /** Clone a source-level constructor reference for insertion into synthesized
+    * matcher code, preserving the path chosen by source resolution.
+    */
+  def preservedReference(term: Term)(using State, codegen.Erasure): Term =
+    term.mkClone
   
   import Pattern.*
   
@@ -685,14 +621,14 @@ object Compiler:
       case Literal(StrLit(s)) => S(s"str${s.length}")
       case Literal(UnitLit(true)) => S("null")
       case Literal(UnitLit(false)) => S("undefined")
-      case ClassLike(sym, arguments) => arguments.fold(S(sym.nme)): arguments =>
+      case ClassLike(head, arguments) => arguments.fold(S(head.symbol.nme)): arguments =>
         arguments.iterator.mapOption:
           case (_, pat) => pat.shortName(0)
-        .map(_.reverse.mkString(sym.nme + FAKE_LEFT_PAREN, FAKE_COMMA, FAKE_RIGHT_PAREN))
-      case MatchedClassLike(sym, entries) =>
+        .map(_.reverse.mkString(head.symbol.nme + FAKE_LEFT_PAREN, FAKE_COMMA, FAKE_RIGHT_PAREN))
+      case MatchedClassLike(head, entries) =>
         entries.iterator.mapOption:
           case (_, pat) => pat.shortName(0)
-        .map(_.reverse.mkString(sym.nme + FAKE_LEFT_PAREN, FAKE_COMMA, FAKE_RIGHT_PAREN))
+        .map(_.reverse.mkString(head.symbol.nme + FAKE_LEFT_PAREN, FAKE_COMMA, FAKE_RIGHT_PAREN))
       case Synonym(Instantiation(symbol, patterns)) =>
         if patterns.isEmpty then S(symbol.nme) else
           patterns.iterator.mapOption(_.shortName(0)).map:

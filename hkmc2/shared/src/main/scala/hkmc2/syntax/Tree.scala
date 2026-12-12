@@ -30,6 +30,7 @@ sealed trait Literal extends AutoLocated:
       .mkString("\"", "", "\"")
     case UnitLit(value) => if value then "null" else "undefined"
     case BoolLit(value) => value.toString
+    case MachineNumLit(num) => num.show
   
   def describeLit: Str =
     this.match
@@ -38,9 +39,30 @@ sealed trait Literal extends AutoLocated:
       case _: StrLit => "string"
       case UnitLit(isNull) => if isNull then "null" else "undefined"
       case _: BoolLit => "boolean"
+      case MachineNumLit(num) => num.tpe.name
     + " literal"
   
+  /** Whether comparing this literal structurally with a literal of another kind decides that they denote different
+    * values. This is not the case for a literal of a fixed-size number type, which can denote the same value as a
+    * literal of another kind: `Int31(5)` and `5` are the same `i31ref` in Wasm and the same number in JS.
+    */
+  def comparesStructurally: Bool = this match
+    case _: MachineNumLit => false
+    case _ => true
+  
   // def children: List[Located] = Nil
+
+object Literal:
+  /** Whether the literals `l1` and `l2` denote the same value, or `N` when comparing them does not decide it, which is
+    * the case when only one of them, or both but of different types, are literals of fixed-size number types
+    * (see [[Literal.comparesStructurally]]).
+    */
+  def sameValue(l1: Literal, l2: Literal): Opt[Bool] = (l1, l2) match
+    // Numeric comparisons equate the two signs of zero, even though substitution must preserve the sign.
+    case (Tree.MachineNumLit(MachineNum.Float32(x)), Tree.MachineNumLit(MachineNum.Float32(y))) => S(x == y)
+    case (Tree.MachineNumLit(MachineNum.Float64(x)), Tree.MachineNumLit(MachineNum.Float64(y))) => S(x == y)
+    case (Tree.MachineNumLit(n1), Tree.MachineNumLit(n2)) => Option.when(n1.tpe == n2.tpe)(n1 == n2)
+    case _ => Option.when(l1.comparesStructurally && l2.comparesStructurally)(l1 == l2)
 
 enum SpreadKind:
   case Eager, Lazy
@@ -69,6 +91,10 @@ enum Tree extends AutoLocated:
   case StrLit(value: Str)                extends Tree with Literal
   case UnitLit(isNullNotUndefined: Bool) extends Tree with Literal
   case BoolLit(value: Bool)              extends Tree with Literal
+  /** A literal of a fixed-size number type, written as an application of the type's class, as in `Int32(42)`.
+    * The parser never produces this tree: the elaborator creates it for an application of the builtin class to
+    * a numeric literal after checking its kind and range (see [[MachineNumType.fromLiteral]]). */
+  case MachineNumLit(num: MachineNum)    extends Tree with Literal
   case Bra(k: BracketKind, inner: Tree)
   case Block(stmts: Ls[Tree])(using State) extends Tree with semantics.BlockImpl
   case LetLike(kw: Keywrd[Keyword.LetLike], lhs: Tree, rhs: Opt[Tree], body: Opt[Tree])
@@ -79,16 +105,22 @@ enum Tree extends AutoLocated:
     extends Tree with TypeDefImpl
   case Open(opened: Tree)
   case OpenIn(opened: Tree, body: Tree)
-  case DynAccess(obj: Tree, fld: Tree)
+  /** `dynamic` is false only for `obj.[idx]`, an array index checked during resolution. */
+  case DynAccess(obj: Tree, fld: Tree, dynamic: Bool)
   case Modified(modifier: Keywrd[Keyword.Modifier], body: Tree)
+  case InOut(input: Tree, output: Tree)
   case Quoted(body: Tree)
   case Unquoted(body: Tree)
   case Tup(fields: Ls[Tree])
   case TyTup(tys: Ls[Tree])
   case App(lhs: Tree, rhs: Tree)
+  /** Retain prefix syntax to allow operators ending in `>` (except `>` itself) to delimit implicit lambdas during elaboration,
+    * similarly to how it works with OpApp.
+    * Do note that `>> _ + 1` is a prefix op app but `>>(_ + 1)` is a normal app that does not delimit the `_`. */
+  case PrefixOpApp(op: Ident, rhs: Tree)
   case OpApp(lhs: Tree, op: Tree, rhss: Ls[Tree])
   case Jux(lhs: Tree, rhs: Tree)
-  case SynthSel(prefix: Tree, name: Ident)
+  case Reft(base: Tree, body: Block)
   case Sel(prefix: Tree, name: Ident)
   case MemberProj(cls: Tree, name: Ident)
   case PrefixApp(kw: Keywrd[Keyword.Prefix], rhs: Tree)
@@ -107,6 +139,8 @@ enum Tree extends AutoLocated:
   case Effectful(eff: Tree, body: Tree)
   case Outer(name: Opt[Tree])
   case Spread(kw: Keywrd[Keyword.Ellipsis], body: Opt[Tree])
+  /** A parameter or function type parameter marked optional with a postfix `?`, as in `fun f(x, y?)`. */
+  case Optional(body: Tree)
   case Annotated(annotation: Tree, target: Tree)
   case Directive(prefix: Tree, body: Tree)
   case Constructor(decl: Tree)
@@ -115,7 +149,10 @@ enum Tree extends AutoLocated:
    *  into a `Term`, so we need to embed `Term` into `Tree` using `Trm`. */
   case Trm(term: semantics.Term)
   
-  def splitOn(acc: Tree): Tree = this match
+  /** Substitute the shared prefix into an operator continuation. Conditional branches
+   *  such as `else` can also occur in an `OpSplit`, but only UCS elaboration handles
+   *  them: using that split as an ordinary term must report invalid source syntax. */
+  def splitOn(acc: Tree)(using Raise): Tree = this match
     case SplitPoint() => acc
     case Sel(pre, id) => Sel(pre.splitOn(acc), id)
     case App(lhs, rhs) => App(lhs.splitOn(acc), rhs)
@@ -123,7 +160,9 @@ enum Tree extends AutoLocated:
     case OpSplit(lhs, rhss) => OpSplit(lhs.splitOn(acc), rhss)
     case InfixApp(lhs, kw, rhs) => InfixApp(lhs.splitOn(acc), kw, rhs)
     case _: (Ident | Literal | Error) => acc
-    case _ => die
+    case _ =>
+      raise(ErrorReport(msg"Unexpected ${describe} in an operator continuation." -> toLoc :: Nil))
+      Error().withLocOf(this)
   
   def children: Vector[Located] = this match
     case _: Empty | _: Error | _: Ident | _: Literal | _: Under | _: Unt => Vector.empty
@@ -136,12 +175,15 @@ enum Tree extends AutoLocated:
       case None => lhs +: rhs +: defs +: Vector.empty
     case TypeDef(k, head, rhs) => head +: rhs.toVector
     case Modified(_, body) => Vector.single(body)
+    case InOut(input, output) => Vector.double(input, output)
     case Quoted(body) => Vector.single(body)
     case Unquoted(body) => Vector.single(body)
     case Tup(fields) => fields.toVector
     case App(lhs, rhs) => Vector.double(lhs, rhs)
+    case PrefixOpApp(op, rhs) => Vector.double(op, rhs)
     case OpApp(lhs, op, rhss) => lhs +: op +: rhss.toVector
     case Jux(lhs, rhs) => Vector.double(lhs, rhs)
+    case Reft(base, reft) => Vector.double(base, reft)
     case PrefixApp(kw, rhs) => Vector.double(kw, rhs)
     case InfixApp(lhs, kw, rhs) => Vector.triple(lhs, kw, rhs)
     case TermDef(k, head, rhs) => head +: rhs.toVector
@@ -157,12 +199,12 @@ enum Tree extends AutoLocated:
     case Outer(name) => name.toVector
     case TyTup(tys) => tys.toVector
     case Sel(prefix, name) => Vector.double(prefix, name)
-    case SynthSel(prefix, name) => Vector.single(prefix)
-    case DynAccess(prefix, fld) => Vector.double(prefix, fld)
+    case DynAccess(prefix, fld, _) => Vector.double(prefix, fld)
     case Open(bod) => Vector.single(bod)
     case OpenIn(opened, body) => Vector.double(opened, body)
     case Def(lhs, rhs) => Vector.double(lhs, rhs)
     case Spread(kw, body) => Vector.single(kw) ++ body.toVector
+    case Optional(body) => Vector.single(body)
     case Annotated(annotation, target) => Vector.double(annotation, target)
     case Directive(prefix, body) => Vector.double(prefix, body)
     case Constructor(decl) => Vector.single(decl)
@@ -184,6 +226,7 @@ enum Tree extends AutoLocated:
     case StrLit(value) => "string literal"
     case BoolLit(value) => s"$value literal"
     case UnitLit(value) => if value then "null" else "undefined"
+    case MachineNumLit(num) => s"${num.tpe.name} literal"
     case Unt() => "unit"
     case Bra(k, _) => k.name + " section"
     case Block(stmts) => "block"
@@ -191,16 +234,18 @@ enum Tree extends AutoLocated:
     case TermDef(k, alphaName, rhs) => "term definition"
     case TypeDef(k, head, rhs) => "type definition"
     case Modified(kw, body) => s"'${kw.name}'-modified ${body.describe}"
+    case _: InOut => "input and output bounds"
     case Quoted(body) => "quoted"
     case Unquoted(body) => "unquoted"
     case Tup(fields) => "tuple"
     case TyTup(tys) => "type tuple"
     case App(lhs, rhs) => "application"
+    case PrefixOpApp(op, rhs) => "prefix operator application"
     case OpApp(lhs, op, rhss) => "operator application"
     case Jux(lhs, rhs) => "juxtaposition"
+    case Reft(base, reft) => "refinement"
     case Sel(prefix, name) => "selection"
-    case SynthSel(prefix, name) => "synthetic selection"
-    case DynAccess(prefix, name) => "dynamic field access"
+    case DynAccess(prefix, name, _) => "dynamic field access"
     case PrefixApp(kw, body) => s"prefix operator '${kw.name}'"
     case InfixApp(lhs, kw, rhs) => s"infix operator '${kw.name}'"
     case LexicalNew(body, _) => "new"
@@ -208,6 +253,7 @@ enum Tree extends AutoLocated:
     case DynamicNew(body) => "dynamic new"
     case IfLike(Keywrd(Keyword.`if`), split) => "if expression"
     case IfLike(Keywrd(Keyword.`while`), split) => "while expression"
+    case IfLike(Keywrd(Keyword.`when`), split) => "when expression"
     case Case(_, branches) => "case"
     case Region(name, body) => "region"
     case RegRef(reg, value) => "region reference"
@@ -216,6 +262,7 @@ enum Tree extends AutoLocated:
     case Hndl(_, _, _, _) => "handle"
     case Def(lhs, rhs) => "defining assignment"
     case Spread(_, _) => "spread"
+    case Optional(_) => "optional parameter"
     case Annotated(_, _) => "annotated"
     case Directive(_, _) => "directive"
     case Open(_) => "open"
@@ -234,7 +281,19 @@ enum Tree extends AutoLocated:
     case Bra(BracketKind.Round, inner) => inner.deparenthesized
     case _ => this
   
-  def showDbg: Str = toString // TODO
+  def showDbg(using DebugPrinter): Str =
+    this.showAsPlain
+  
+  // Binding groups use ordinary block syntax: assignments supply initializers,
+  // while other entries are binding heads (including declarations and `+=` forms).
+  def asLetLike(kw: Keywrd[Keyword.LetLike], body: Opt[Tree]): Tree = this match
+    case Annotated(ann, entry) =>
+      Annotated(ann, entry.asLetLike(kw, body)).withLocOf(this)
+    case entry =>
+      val binding = entry match
+        case Def(lhs, rhs) => LetLike(kw, lhs, S(rhs), body)
+        case lhs => LetLike(kw, lhs, N, body)
+      binding.withLocOf(entry)
   
   lazy val desugared: Tree =
     
@@ -267,6 +326,12 @@ enum Tree extends AutoLocated:
     this match
     case Ident(name) if name.startsWith("'") =>
       StrLit(name.drop(1)).withLocOf(this)
+    case IfLike(kw @ Keywrd(Keyword.`when`), split) =>
+      // `when { ... }` -> `if this is { ... }`
+      val ifKw = new Keywrd(Keyword.`if`).withLocOf(kw)
+      val isKw = new Keywrd(Keyword.`is`).withLocOf(kw)
+      val thisKw = new Keywrd(Keyword.`this`).withLocOf(kw)
+      IfLike(ifKw, InfixApp(thisKw, isKw, split).withLocOf(split)).withLocOf(this)
     case IfLike(kw, split) =>
       val split2 = rewriteImplicitSplitLabels(split)
       if split2 is split then this else IfLike(kw, split2).withLocOf(this)
@@ -300,15 +365,31 @@ enum Tree extends AutoLocated:
         case N => this
       case N => this
     case Sel(pre, nme) if nme.name.startsWith("'") =>
-      DynAccess(pre.desugared, StrLit(nme.name.drop(1)).withLocOf(nme)).withLocOf(this)
+      DynAccess(pre.desugared, StrLit(nme.name.drop(1)).withLocOf(nme), true).withLocOf(this)
     
     case Pun(false, id) =>
       InfixApp(id, Keywrd(Keyword.`:`), id)
+    
+    case LetLike(kw @ Keywrd(Keyword.`let`), Pun(true, id), N, body) =>
+      LetLike(kw, id, S(id), body)
+    
+    case LetLike(kw, group: Block, N, S(body)) =>
+      // Nest scoped bindings so `set` restores every assigned value after the body.
+      group.stmts.foldRight(body): (binding, body) =>
+        binding.asLetLike(kw, S(body)).desugared
+    case LetLike(kw, group: Block, N, N) =>
+      // An empty binding/assignment group performs no statements and returns
+      // Unit, even when used as an expression such as `else set {}`.
+      if group.stmts.isEmpty then Unt().withLocOf(group)
+      else group.withStmts(group.stmts.map(_.asLetLike(kw, N)))
     
     // TODO generalize to pattern-let and rm this special case
     case LetLike(kw, und @ Under(), r, b) =>
       LetLike(kw, Ident("_").withLocOf(und), r, b)
     
+    // `open` keeps its existing expression grammar; a declaration operand makes it a modifier.
+    case PossiblyAnnotated(anns, opened @ Open(body: (TypeOrTermDef | Modified | Annotated))) =>
+      PossiblyAnnotated(anns, Annotated(Keywrd(Keyword.`open`).withLocOf(opened), body.desugared))
     case PossiblyAnnotated(anns, m: Modified) =>
       PossiblyAnnotated(anns,
         m match
@@ -321,6 +402,8 @@ enum Tree extends AutoLocated:
         case Modified(kw @ Keywrd(Keyword.`staged`), s) =>
           Annotated(kw, s.desugared)
         case Modified(kw @ Keywrd(Keyword.`virtual`), s) =>
+          Annotated(kw, s.desugared)
+        case Modified(kw @ Keywrd(Keyword.`override`), s) =>
           Annotated(kw, s.desugared)
         case Modified(kw @ Keywrd(Keyword.`public`), s) =>
           Annotated(kw, s.desugared)
@@ -353,37 +436,56 @@ enum Tree extends AutoLocated:
    */
   def asParam(inUsing: Bool): Diagnostic \/ ParamTree =
     @tailrec
-    def go(t: Tree, flags: FldFlags, modifiers: Set[DeclKind]): Diagnostic \/ ParamTree = t match
+    def go(t: Tree, flags: FldFlags, modifiers: Set[DeclKind], annotations: Ls[Tree]): Diagnostic \/ ParamTree = t match
       // * Base Cases.
       // fun f(_)
       case und: Under => 
-        R(ParamTree(flags, new Ident("_").withLocOf(und), N, N, modifiers))
+        R(ParamTree(flags, new Ident("_").withLocOf(und), N, N, modifiers, annotations))
       // fun f(a)
       case id: Ident if !inUsing =>
-        R(ParamTree(flags, id, N, N, modifiers))
+        R(ParamTree(flags, id, N, N, modifiers, annotations))
       // fun f(a: A)
       case InfixApp(id: Ident, Keywrd(Keyword.`:`), sign) =>
-        R(ParamTree(flags, id, S(sign), N, modifiers))
+        R(ParamTree(flags, id, S(sign), N, modifiers, annotations))
+      // The annotation describes the rest tuple, just as for an ordinary parameter.
+      case InfixApp(SpreadParam(id, spd), Keywrd(Keyword.`:`), sign) =>
+        R(ParamTree(flags, id, S(sign), S(spd), modifiers, annotations))
+      case Spread(kw, S(InfixApp(id: Ident, Keywrd(Keyword.`:`), sign))) =>
+        R(ParamTree(flags, id, S(sign), S(SpreadKind.fromKw(kw)), modifiers, annotations))
       // fun f(..a) | fun f(...a)
       case SpreadParam(id, spd) =>
-        R(ParamTree(flags, id, N, S(spd), modifiers))
+        R(ParamTree(flags, id, N, S(spd), modifiers, annotations))
       
       // * Unwrapping Cases
+      case Annotated(annotation, inner) =>
+        go(inner.desugared, flags, modifiers, annotations :+ annotation)
       // fun f(module <...>)
       case TypeDef(Mod, inner, N) =>
-        go(inner, flags, modifiers + Mod)
+        go(inner, flags, modifiers + Mod, annotations)
       // fun f(pattern <...>)
       case TypeDef(Pat, inner, N) =>
-        go(inner, flags.copy(pat = true), modifiers + Pat)
+        go(inner, flags.copy(pat = true), modifiers + Pat, annotations)
       // class C(val <...>)
       case TermDef(ImmutVal, inner, _) =>
-        go(inner, flags.copy(isVal = true), modifiers + ImmutVal)
+        go(inner, flags.copy(isVal = true), modifiers + ImmutVal, annotations)
       // class C(mut val <...>)
       case TermDef(MutVal, inner, _) =>
-        go(inner, flags.copy(isVal = true, mut = true), modifiers + MutVal)
+        go(inner, flags.copy(isVal = true, mut = true), modifiers + MutVal, annotations)
       // fun f(using <...>)
       case TermDef(Ins, inner, N) =>
-        go(inner, flags, modifiers + Ins)
+        go(inner, flags, modifiers + Ins, annotations)
+      // fun f(a?)
+      case Optional(inner) =>
+        go(inner, flags.copy(opt = true), modifiers, annotations)
+      // fun f(a?: A)
+      case InfixApp(Optional(inner), kw @ Keywrd(Keyword.`:`), sign) =>
+        go(InfixApp(inner, kw, sign), flags.copy(opt = true), modifiers, annotations)
+      // fun f(...a?), which is reported during elaboration
+      case Spread(kw, S(Optional(inner))) =>
+        go(Spread(kw, S(inner)), flags.copy(opt = true), modifiers, annotations)
+      // fun f(drop a)
+      case PrefixApp(Keywrd(Keyword.`drop`), inner) =>
+        go(inner, flags.copy(droppable = true), modifiers, annotations)
       
       // * Base Case (for `using` clause)
       // fun f(using A)
@@ -392,14 +494,14 @@ enum Tree extends AutoLocated:
         // understood as a type for unnamed contextual parameters, as
         // opposed to that an identifier is understood as the identifier
         // for a regular parameter list.
-        R(ParamTree(flags, Ident(""), S(ty), N, modifiers))
+        R(ParamTree(flags, Ident(""), S(ty), N, modifiers, annotations))
       
       // * Default Case
       case _ => L:
         ErrorReport:
           msg"Expected a valid parameter, found ${this.describe}" -> this.toLoc :: Nil
     
-    go(this, flags = FldFlags.empty, modifiers = Set.empty)
+    go(this, flags = FldFlags.empty, modifiers = Set.empty, annotations = Nil)
 
   def isModified(modifier: Keyword | DeclKind): Bool = this match
     case td @ Tree.TypeDef(m, head, N) =>
@@ -428,8 +530,11 @@ object Tree:
       case App(lhs, TyTup(targs)) => S(lhs, targs)
       case _ => N
   
-  extension [T <: Keyword & Singleton](kw: Tree.Keywrd[T])
+  extension (kw: Tree.Keywrd[?])
     def name = kw.kw.name
+  
+  extension (prefix: PrefixOpApp)
+    def toApp: App = new App(prefix.op, PlainTup(prefix.rhs)).withLocOf(prefix)
 
 /**
  * A parameter yet to be elaborated, which is different from
@@ -438,7 +543,7 @@ object Tree:
  */
 case class ParamTree(
   flags: FldFlags, ident: Ident, sign: Opt[Tree], 
-  spd: Opt[SpreadKind], modifiers: Set[DeclKind]
+  spd: Opt[SpreadKind], modifiers: Set[DeclKind], annotations: Ls[Tree]
 )
 
 object SpreadParam:
@@ -500,12 +605,16 @@ sealed abstract class ValLike(str: Str, desc: Str)(using Line) extends TermDefKi
 sealed abstract class Val(str: Str, desc: Str)(using Line) extends ValLike(str, desc)
 case object ImmutVal extends Val("val", "value")
 case object MutVal extends Val("mut val", "mutable value")
+case object RecordField extends ValLike("field", "record field")
 case object LetBind extends ValLike("let", "let binding")
+// Constructor parameters can have lexical storage without declaring a selectable member.
+case object ParamBind extends ValLike("parameter", "immutable parameter")
 case object HandlerBind extends TermDefKind("handler", "handler binding")
 case object Fun extends TermDefKind("fun", "function")
 case object Ins extends Val("using", "implicit instance")
 sealed abstract class TypeDefKind(str: Str, desc: Str)(using Line) extends DeclKind(str, desc)
-sealed trait ObjDefKind
+sealed trait ObjDefKind:
+  val desc: Str
 sealed trait ClsLikeKind extends ObjDefKind:
   val str: Str
   val desc: Str
@@ -525,6 +634,9 @@ trait TermDefImpl extends TypeOrTermDef:
   def isParameterizedMethod: Bool =
     (k is Fun) && paramLists.length > 0
   
+  def isSeparateSignature: Bool =
+    rhs.isEmpty && paramLists.isEmpty && annotatedResultType.isDefined
+  
 
 trait TypeOrTermDef extends Located:
   this: TypeDef | TermDef =>
@@ -536,13 +648,14 @@ trait TypeOrTermDef extends Located:
   
   type MaybeIdent = Diagnostic \/ Ident
   
-  lazy val (symbName, name, paramLists, typeParams, annotatedResultType)
-      : (Opt[MaybeIdent], MaybeIdent, Ls[Tup], Opt[TyTup], Opt[Tree]) =
+  lazy val (symbName, name, paramLists, typeParams, annotatedResultType, reft)
+      : (Opt[MaybeIdent], MaybeIdent, Ls[Tup], Opt[TyTup], Opt[Tree], Ls[Block]) =
+    
     val k = this match
       case td: TypeDef => td.k
       case td: TermDef => td.k
-    def rec(t: Tree, symbName: Opt[MaybeIdent], annot: Opt[Tree]): 
-      (Opt[MaybeIdent], MaybeIdent, Ls[Tup], Opt[TyTup], Opt[Tree]) = 
+    def rec(t: Tree, symbName: Opt[MaybeIdent], annot: Opt[Tree], refts: Ls[Block]):
+      (Opt[MaybeIdent], MaybeIdent, Ls[Tup], Opt[TyTup], Opt[Tree], Ls[Block]) =
       def canonicalize(id: Ident): Ident =
         symbolicSuffixBase(id.name) match
         case S(base) =>
@@ -560,35 +673,44 @@ trait TypeOrTermDef extends Located:
       
       // use Foo as foo = ...
       case InfixApp(typ, Keywrd(Keyword.`as`), id: Ident) if k == Ins =>
-        (S(R(id)), R(id), Nil, N, S(typ))
+        (S(R(id)), R(id), Nil, N, S(typ), refts)
       
       // use Foo = ...
       case typ if k == Ins =>
-        val name = typ.showDbg
+        val name = typ.toString // FIXME! This is an extremely hacky way of naming implicit instances
         val id: Ident = Ident(s"instance$$$name")
-        (S(R(id)), R(id), Nil, N, S(typ))
+        (S(R(id)), R(id), Nil, N, S(typ), refts)
       
+      // class C { ... }
+      case Reft(base, body) =>
+        rec(base, symbName, annot, body :: refts)
+      
+      // In `class C(...): R { ... }`, the parser attaches the brace body to R.
+      // Extract it as the class body, just as for a body following `extends`.
+      // Parenthesized result refinements remain part of the result annotation.
+      case InfixApp(tree, kw @ Keywrd(Keyword.`:`), Reft(ann, body)) if this.isInstanceOf[TypeDef] =>
+        rec(InfixApp(tree, kw, ann), symbName, annot, body :: refts)
       
       case InfixApp(tree, Keywrd(Keyword.`:`), ann) =>
-        rec(tree, symbName, S(ann))
+        rec(tree, symbName, S(ann), refts)
       
       // fun f
       // fun f(n1: Int)
       // fun f(n1: Int)(nn: Int)
       case Apps(PossiblyParenthesized(id: Ident), paramLists) =>
-        (symbolicName(id), R(canonicalize(id)), paramLists, N, annot)
+        (symbolicName(id), R(canonicalize(id)), paramLists, N, annot, refts)
       
       // fun f[T]
       // fun f[T](n1: Int)
       // fun f[T](n1: Int)(nn: Int)
       case Apps(App(PossiblyParenthesized(id: Ident), typeParams: TyTup), paramLists) =>
-        (symbolicName(id), R(canonicalize(id)), paramLists, S(typeParams), annot)
+        (symbolicName(id), R(canonicalize(id)), paramLists, S(typeParams), annot, refts)
       
       case Jux(id: Ident, rhs) =>
         val err = L:
           ErrorReport:
             msg"Invalid ${k.desc} definition head: unexpected ${rhs.describe} in this position" -> rhs.toLoc :: Nil
-        (S(err), R(id), Nil, N, annot)
+        (S(err), R(id), Nil, N, annot, refts)
       
       case Jux(lhs, rhs) => // happens in `fun (op) nme` form
         val sn = lhs match
@@ -603,25 +725,50 @@ trait TypeOrTermDef extends Located:
             L:
               ErrorReport:
                 msg"Invalid ${k.desc} definition head: unexpected ${lhs.describe} in this position" -> lhs.toLoc :: Nil
-        rec(rhs, S(sn), annot)
+        rec(rhs, S(sn), annot, refts)
         
       case _ =>
         (N, L(ErrorReport(
           msg"Expected a valid ${k.desc} definition head; found ${t.describe} instead" -> t.toLoc :: Nil)),
-          Nil, N, annot)
+          Nil, N, annot, refts)
       
-    rec(baseHead, N, N)
+    rec(baseHead, N, N, extensionRefts)
   
-  val (baseHead, extension, withPart) =
+  val (baseHead, (extension, extensionRefts), withPart) =
+    def splitExt(t: Tree): (Opt[Tree], Ls[Block]) = t match
+      case Reft(base, body) =>
+        val (base2, refts) = splitExt(base)
+        (base2, body :: refts)
+      case _ =>
+        (S(t), Nil)
     head match
     case InfixApp(InfixApp(base, Keywrd(Keyword.`extends`), ext), Keywrd(Keyword.`with`), wp) =>
-      (base, S(ext), S(wp))
+      (base, splitExt(ext), S(wp))
     case InfixApp(base, Keywrd(Keyword.`with`), wp) =>
-      (base, N, S(wp))
+      (base, (N, Nil), S(wp))
     case InfixApp(base, Keywrd(Keyword.`extends`), ext) =>
-      (base, S(ext), N)
+      (base, splitExt(ext), N)
     case h => 
-      (h, N, N)
+      (h, (N, Nil), N)
+  
+  /** The span from this definition's keyword through the end of its head:
+    * its name, type and value parameter lists, result annotation, and parent clause.
+    * It excludes the definition's bodies (`{ ... }` refinements, `with` parts, and
+    * right-hand sides), which can span many lines and are noise in diagnostics
+    * that only need to identify the definition, such as arity errors.
+    * Modifiers and annotations of the definition are outside of its tree,
+    * so they are not covered either.
+    * Only the parts written within the definition's own span are included:
+    * desugarings can synthesize parts out of trees located elsewhere, as when
+    * `semantics.BlockImpl.desugStmts` gives the classes of ADT constructors
+    * a parent clause referring to the name of the enclosing class. */
+  lazy val headLoc: Opt[Loc] =
+    val parts =
+      symbName.flatMap(_.toOption).iterator
+        ++ name.toOption.toList ++ typeParams.toList
+        ++ paramLists ++ annotatedResultType.toList ++ extension
+    val written = parts.flatMap(_.toLoc).filter(part => toLoc.forall(_.covers(part)))
+    Loc.mk(written).map(head => toLoc.fold(head)(_.left ++ head))
   
 end TypeOrTermDef
 
@@ -641,10 +788,14 @@ trait TypeDefImpl(using State) extends TypeOrTermDef:
       rhs.getOrElse(Empty()))
     case Trt | Mxn => ???
   
+  // Brace bodies and `with` bodies must expose the same members to builtin lookup
+  // and elaboration. Keep all candidates so elaboration can diagnose multiple bodies.
+  lazy val bodies: Ls[Tree] = reft ++ withPart
+  
   lazy val definedSymbols: Map[Str, BlockMemberSymbol] =
     // val fromParams = 
     // val fromTypeParams = 
-    withPart match
+    bodies.headOption match
     case S(blk: Block) =>
       blk.definedSymbols.toMap
     case _ =>

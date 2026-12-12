@@ -1,4 +1,6 @@
+#lang(0.2.x)
+
 module JS with...
 
 // MLscript does not currently accept `()` in pattern aliases.
-pattern Absent = null | undefined
+pattern Absent = null | unsafe.undefined

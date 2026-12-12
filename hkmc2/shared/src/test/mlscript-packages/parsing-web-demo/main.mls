@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 // Note: This file does not have a corresponding test file. It is recommended to
 // test it through the following steps.
 // 
@@ -84,8 +86,8 @@ parseButton.addEventListener of "click", event =>
 let indentRegex = new RegExp("""^(\s*)""")
 
 fun parseIndentedText(text) =
-  let root = (text: "", children: [])
-  let stack = [(node: root, indent: -1)]
+  let root = { text: "", children: [] }
+  let stack = [{ node: root, indent: -1 }]
   text.split("\n")
     Iter.filtering(line => line.trim().length > 0)
     Iter.each of line =>
@@ -93,7 +95,7 @@ fun parseIndentedText(text) =
       let text = line.substring(indent)
       while indent <= stack.[stack.length - 1].indent do
         stack.pop()
-      let newNode = (text: text, children: [])
+      let newNode = { text: text, children: [] }
       stack.[stack.length - 1].node.children.push of newNode
       stack.push of node: newNode, indent: indent
   root.children

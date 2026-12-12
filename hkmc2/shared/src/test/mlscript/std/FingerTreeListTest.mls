@@ -1,9 +1,10 @@
+:.
 :js
 
 import "../../mlscript-compile/FingerTreeList.mls"
 import "../../mlscript-compile/LazyFingerTree.mls"
 
-open FingerTreeList
+open FingerTreeList.{ * }
 
 let xs = FingerTreeList.mk(1,2,3)
 //│ xs = [1, 2, 3]
@@ -99,11 +100,19 @@ let xs = FingerTreeList.mk(1, 2, 3)
 if xs is
   [a, ...ls] then [a, ls]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let middleElements, element0$;
-//│ if (runtime.Tuple.isArrayLike(xs1) && xs1.length >= 1) {
-//│   element0$ = runtime.Tuple.get(xs1, 0);
-//│   middleElements = runtime.Tuple.slice(xs1, 1, 0);
-//│ } else { throw globalThis.Object.freeze(new globalThis.Error("match error")) }
+//│ let element0$;
+//│ if (runtime.Tuple.isArrayLike(xs2) && xs2.length >= 1) {
+//│   let xs3, inlinedVal27, tmp16;
+//│   element0$ = runtime.Tuple.get(xs2, 0);
+//│   xs3 = xs2;
+//│   tmp16 = xs3.length - 0;
+//│   inlinedVal27 = runtime.safeCall(xs3.slice(1, tmp16));
+//│   return globalThis.Object.freeze([
+//│     element0$,
+//│     inlinedVal27
+//│   ])
+//│ }
+//│ throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [1, [2, 3]]
 
@@ -124,26 +133,26 @@ fun popUntilEmpty(lft, acc) =
     [] then acc
 
 :sjs
-fun popByIndex(start, end, acc, lft) =
+fun popByIndex(start, end, acc, lft: Indexable) =
   if start >= end then acc
   else popByIndex(start + 1, end, [...acc, lft.at(start)], lft)
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let popByIndex;
 //│ popByIndex = function popByIndex(start, end, acc, lft) {
 //│   loopLabel: while (true) {
-//│     let scrut1, tmp32, tmp33, tmp34;
-//│     scrut1 = start >= end;
-//│     if (scrut1 === true) {
+//│     let scrut, tmp16, tmp17, tmp18;
+//│     scrut = start >= end;
+//│     if (scrut === true) {
 //│       return acc
 //│     }
-//│     tmp32 = start + 1;
-//│     tmp33 = runtime.safeCall(lft.at(start));
-//│     tmp34 = globalThis.Object.freeze([
+//│     tmp16 = start + 1;
+//│     tmp17 = runtime.safeCall(lft.at(start /* as! Int */));
+//│     tmp18 = globalThis.Object.freeze([
 //│       ...acc,
-//│       tmp33
+//│       tmp17
 //│     ]);
-//│     start = tmp32;
-//│     acc = tmp34;
+//│     start = tmp16;
+//│     acc = tmp18;
 //│     continue loopLabel;
 //│   }
 //│ };
@@ -172,6 +181,7 @@ LazyFingerTree.equals(zs1, zs)
 LazyFingerTree.equals(zs2, zs)
 //│ = true
 
+:expect true
 (if FingerTreeList.mk(1,2,3) is
   [a, ...ls, b] then ls) |> FingerTreeList.isFingerTree
 //│ = true
@@ -180,8 +190,18 @@ LazyFingerTree.equals(zs2, zs)
 zs.at(0)
 //│ = 1
 
+// The JavaScript backend calls at(0), but checked indexing currently requires an array.
+:e
 :expect 1
 zs.[0]
+//│ ╔══[COMPILATION ERROR] Resolution error in array index
+//│ ║  l.+1: 	zs.[0]
+//│ ║        	^^^^^
+//│ ╟── Value of type 'FingerTree' does not support checked array indexing.
+//│ ║  in ../../mlscript-compile/FingerTreeList.mls
+//│ ║  l.XX: 	fun (++) concat[T](ft1: FingerTree[T] | Array[T], ft2: FingerTree[T] | Array[T]): FingerTree[T] =
+//│ ║        	                                                                                  ^^^^^^^^^^^^^
+//│ ╙── Use '![...]' for a dynamic access.
 //│ = 1
 
 

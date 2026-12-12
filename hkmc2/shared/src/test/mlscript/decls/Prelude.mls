@@ -1,104 +1,259 @@
+#lang(0.3.x)
 
-
+// TODO: make it `type Any = Anything`
 declare type Any
+
 declare type Anything
 declare type Nothing
 
-declare class Object
-declare module Object with
+declare open class Object {
+  constructor(value?)
+  fun toString(): Str
+}
+declare fun Object(value?): Object
+declare module Object {
+  fun entries(target): Array[[Str, Any]]
+  fun getOwnPropertyDescriptor(target, key): Object | ()
+  fun getOwnPropertyDescriptors(target): Object
   fun
-    create
-    freeze
-    assign
-    keys
-    entries
-    prototype
-    fromEntries
-    getPrototypeOf
-    defineProperty
-    getOwnPropertyDescriptor
-    getOwnPropertyDescriptors
+    create(prototype, properties?)
+    freeze(value)
+    assign(target, ...sources)
+    keys(target)
+    fromEntries(entries)
+    getPrototypeOf(target)
+    defineProperty(target, key, descriptor)
+  val prototype
+}
+
 declare class JSON
-declare module JSON with
+declare module JSON {
   fun
-    parse
-    stringify
-declare class Number
-declare module Number with
+    parse(text, reviver?)
+    stringify(value, replacer?, space?)
+}
+
+declare class Number: Num {
+  constructor(value?)
+}
+// https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/Number
+declare fun Number(value?): Number
+declare module Number {
   val
-    MIN_VALUE
-    MAX_VALUE
-    MIN_SAFE_INTEGER
-    MAX_SAFE_INTEGER
-    NEGATIVE_INFINITY
-    POSITIVE_INFINITY
-  fun
-    isFinite
-declare class BigInt
+    MIN_VALUE: Num
+    MAX_VALUE: Num
+    MIN_SAFE_INTEGER: Int
+    MAX_SAFE_INTEGER: Int
+    NEGATIVE_INFINITY: Num
+    POSITIVE_INFINITY: Num
+  fun isFinite(value): Bool
+}
+
+declare class BigInt {
+  // private constructor() // FIXME: private constructors are not supported yet
+  fun toString(...radix): Str
+}
+// https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt/BigInt
+declare fun BigInt(value: Str | Int | Bool | BigInt): BigInt
 declare module BigInt
-declare class Function
+
+// TODO: support bounds on inline type parameters like `extends Array`
+declare open class Function[A /* extends Array */, B]: ((...A) -> B) {
+  val name: Str
+  fun bind(thisArg: Object | null | (), ...args: Array[Any]): Function
+  fun apply(thisArg: Object | null | (), args: A): B
+}
 declare module Function
-declare class String
-declare module String with
+
+declare class String {
+  constructor(value?)
+}
+// https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/String
+declare fun String(value?): Str
+declare module String {
   fun
-    fromCharCode
-    fromCodePoint
-    raw
-declare class RegExp
+    fromCharCode(...codes)
+    fromCodePoint(...codePoints)
+    raw(template, ...substitutions)
+}
+
+declare class RegExp {
+  constructor(source?: Str | RegExp, flags?: Str)
+  fun toString(): Str
+  fun exec(input: Str): Array[Str] | null
+  fun test(input: Str): Bool
+}
 declare module RegExp
-declare class Set[V]
+
+declare class Set[V] {
+  constructor(values?: Iterable[V] | null)
+  @annotations.jsSymbol(Symbol.iterator) fun iterator(): IterableIterator[V]
+  val size: Int
+  fun add(value: V): Set[V]
+  fun has(value: V): Bool
+  fun delete(value: V): Bool
+  fun clear(): ()
+  fun values(): IterableIterator[V]
+  fun union(other: Set[V]): Set[V]
+  fun difference(other: Set[V]): Set[V]
+}
 declare module Set
-declare class Map[K, V]
+
+declare class Map[K, V] {
+  constructor(entries?: Iterable[[K, V]] | null)
+  @annotations.jsSymbol(Symbol.iterator) fun iterator(): IterableIterator[[K, V]]
+  val size: Int
+  fun get(key: K): V | ()
+  fun has(key: K): Bool
+  fun delete(key: K): Bool
+  fun clear(): ()
+  fun id"set"(key: K, value: V): Map[K, V]
+  fun keys(): IterableIterator[K]
+  fun values(): IterableIterator[V]
+  fun entries(): IterableIterator[[K, V]]
+  fun forEach(f: (V, drop K, drop Map[K, V]) -> Any): ()
+}
+
+type Iterator[out T] = { next: () -> ({ value: T, done: Bool }) }
+type Iterable[out A] = {@annotations.jsSymbol(Symbol.iterator) iterator: () -> Iterator[A]}
+type IterableIterator[out A] = Iterator[A] & Iterable[A]
+
 declare module Map
+
 declare class WeakSet[V]
 declare module WeakSet
-declare class WeakMap[K, V]
+
+declare class WeakMap[K, V] {
+  fun get(key: K): V | ()
+  fun has(key: K): Bool
+  fun delete(key: K): Bool
+  fun id"set"(key: K, value: V): WeakMap[K, V]
+}
 declare module WeakMap
-declare class Error//(info) // TODO: handle JS classes that can be instantiated without `new` specially in codegen.
-declare class TypeError//(info) // TODO: handle JS classes that can be instantiated without `new` specially in codegen.
-declare class RangeError//(info) // TODO: handle JS classes that can be instantiated without `new` specially in codegen.
+
+declare class Error {
+  constructor(message?, options?)
+  val message: Str
+  val name: Str
+  // TODO: make accesses to JS properties consistent with functions: convert `undefined` to `()`
+  val stack: Str | unsafe.undefined
+}
+// https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/Error
+declare fun Error(message?, options?): Error
+
+// https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/TypeError/TypeError
+declare class TypeError extends Error(message, options) {
+  constructor(message?, options?)
+}
+declare fun TypeError(message?, options?): TypeError
+
+// https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RangeError/RangeError
+declare class RangeError extends Error(message, options) {
+  constructor(message?, options?)
+}
+declare fun RangeError(message?, options?): RangeError
+
 declare class Date
-declare module Date with
-  fun
-    now
+declare module Date {
+  fun now(): Int
+}
 
 declare class ArrayBuffer
 declare module ArrayBuffer
+
 declare class TypedArray
 declare module TypedArray
+
 declare class Int8Array
 declare module Int8Array
-declare class Uint8Array
+
+declare class Uint8Array {
+  // The first argument can be a length, an array-like/iterable, or a buffer.
+  constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
+}
 declare module Uint8Array
+
 declare class Uint8ClampedArray
 declare module Uint8ClampedArray
+
 declare class Int16Array
 declare module Int16Array
+
 declare class Uint16Array
 declare module Uint16Array
+
 declare class Int32Array
 declare module Int32Array
+
 declare class Uint32Array
 declare module Uint32Array
+
 declare class Float16Array
 declare module Float16Array
+
 declare class Float32Array
 declare module Float32Array
+
 declare class Float64Array
 declare module Float64Array
+
 declare class BigInt64Array
 declare module BigInt64Array
+
 declare class BigUint64Array
 declare module BigUint64Array
 
-declare class Promise
-declare val Promise
+// Awaited recursively unwraps promises, as JavaScript's promise resolution does.
+declare type Awaited[out A]
+// Follow TypeScript's Promise declarations, translating void returns to Unit: calls to foreign functions
+// normalize an `undefined` result to `()`.
+// Default type arguments are not supported yet: callers must supply the first callback.
+// Structural PromiseLike values and tuple-mapped all results remain unsupported.
+declare class Promise[out A](executor: ((A | Promise[A]) -> (), Any -> ()) -> ()) {
+  fun id"then"[B, C](onFulfilled: Awaited[A] -> (B | Promise[B]), onRejected?: (Any -> (C | Promise[C])) | null): Promise[Awaited[B | C]]
+  fun id"catch"[B](onRejected: (Any -> (B | Promise[B])) | () | null): Promise[Awaited[A | B]]
+  fun id"finally"(onFinally: (() -> ()) | () | null): Promise[A]
+}
+declare module Promise {
+  fun resolve[A](value: A | Promise[A]): Promise[Awaited[A]]
+  fun reject(reason: Any): Promise[Nothing]
+  fun all[A](values: Array[A]): Promise[Array[Awaited[A]]]
+  fun race[A](values: Array[A]): Promise[Awaited[A]]
+  fun any[A](values: Array[A]): Promise[Awaited[A]]
+}
 
 // MLscript-specific types
+object id"()"
 declare class Bool
-declare class Int
-declare class Num
-declare class Str
+declare class Num {
+  fun toString(...radix): Str
+  fun toFixed(...digits): Str
+}
+declare class Int extends Num
+declare class Str {
+  @annotations.jsSymbol(Symbol.iterator) fun iterator(): IterableIterator[Str]
+  val length: Int
+  fun toString(): Str
+  fun at(index: Int): Str | ()
+  fun charAt(index: Int): Str
+  fun charCodeAt(index: Int): Num
+  fun codePointAt(index: Int): Int | ()
+  fun indexOf(value: Str, ...from): Int
+  fun lastIndexOf(value: Str, ...from): Int
+  fun includes(value: Str, ...from): Bool
+  fun startsWith(value: Str, ...from): Bool
+  fun endsWith(value: Str, ...until): Bool
+  fun slice(...bounds): Str
+  fun substring(...bounds): Str
+  fun split(...separatorAndLimit): Array[Str]
+  fun replace(search: Str | RegExp, replacement: Str | Function): Str
+  fun replaceAll(search: Str | RegExp, replacement: Str | Function): Str
+  fun repeat(count: Int): Str
+  fun toUpperCase(): Str
+  fun toLowerCase(): Str
+  fun localeCompare(other: Str, ...localesAndOptions): Int
+  fun trim(): Str
+}
 declare class Class
 
 // The `Array` class/function is a footgun:
@@ -108,31 +263,86 @@ declare class Class
 //    [ <1 empty item> ]
 //    > Array(1, 2)
 //    [ 1, 2 ]
-// We used to declare it as a class taking exactly one argument here to avoid that footgun:
-//    declare class Array[T](val length: Int): Array[T]
-// but this made instance checks wrongly use `Array.class`;
-// TODO: handle Array and other JS classes that can be instantiated without `new` specially in codegen.
-declare class Array[T]
-declare module Array with
+// Expose only the length-taking constructor; use tuple literals for initial elements.
+// Foreign constructor signatures describe the native binding and do not introduce
+// the `.class` storage used by generated MLscript constructor functions.
+// The `val length` parameter also supports matching with `Array(length)`.
+declare class Array[T](val length: Int) {
+  @annotations.jsSymbol(Symbol.iterator) fun iterator(): IterableIterator[T]
+  fun join(...separators): Str
+  fun reverse(): Array[T]
+  fun sort(...compare): Array[T]
+  fun slice(...bounds): Array[T]
+  fun copyWithin(target: Int, start: Int, ...end): Array[T]
+  fun entries(): IterableIterator[[Int, T]]
+  fun keys(): IterableIterator[Int]
+  fun toReversed(): Array[T]
+  fun toSorted(...compare): Array[T]
+  fun toSpliced(start: Int, ...items): Array[T]
+  fun id"with"(index: Int, value: T): Array[T]
+  fun at(index: Int): T | ()
+  fun fill(value: T, ...bounds): Array[T]
+  fun splice(start: Int, ...items): Array[T]
+  fun push(...items: Array[T]): Int
+  fun unshift(...items: Array[T]): Int
+  fun pop(): T | ()
+  fun shift(): T | ()
+  fun concat(...arrays): Array[Any]
+  fun map[U](f: (T, drop Int, drop Array[T]) -> U, thisArg?): Array[U]
+  fun forEach(f: (T, drop Int, drop Array[T]) -> Any, thisArg?): ()
+  fun filter(f: (T, drop Int, drop Array[T]) -> Bool, thisArg?): Array[T]
+  fun find(f: (T, drop Int, drop Array[T]) -> Bool, ...thisArg): T | ()
+  fun findIndex(f: (T, drop Int, drop Array[T]) -> Bool, ...thisArg): Int
+  fun findLast(f: (T, drop Int, drop Array[T]) -> Bool, ...thisArg): T | ()
+  fun findLastIndex(f: (T, drop Int, drop Array[T]) -> Bool, ...thisArg): Int
+  fun flat(...depth): Array[Any]
+  fun flatMap[U](f: (T, drop Int, drop Array[T]) -> (U | Array[U]), ...thisArg): Array[U]
+  fun every(f: (T, drop Int, drop Array[T]) -> Bool, thisArg?): Bool
+  fun some(f: (T, drop Int, drop Array[T]) -> Bool, thisArg?): Bool
+  // Without an initial value, the first element becomes the accumulator, so the
+  // accumulator type would also have to include T. Methods cannot be overloaded
+  // by arity, so only the form with an initial value is declared.
+  fun reduce[U](f: (U, T, drop Int, drop Array[T]) -> U, initial: U): U
+  fun reduceRight[U](f: (U, T, drop Int, drop Array[T]) -> U, initial: U): U
+  fun indexOf(value: T, ...from): Int
+  fun lastIndexOf(value: T, ...from): Int
+  fun includes(value: T, ...from): Bool
+  fun toString(): Str
+  fun toLocaleString(...options): Str
+}
+declare module Array {
+  // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/from
+  fun from(items, mapFn?, thisArg?): Array[Any]
   fun
-    from
-    concat
-    isArray
-    prototype
+    concat(...items)
+    isArray(value)
+  val prototype: Array[Any]
+}
 
-declare class Symbol
-declare module Symbol with
-  // The `TermDef` needs `rhs` to be defined to be recognized as `isMLsFun`.
+declare class Symbol {
+  // TODO: make accesses to JS properties consistent with functions: convert `undefined` to `()`
+  val description: Str | unsafe.undefined
+}
+declare fun Symbol(...description): Symbol
+declare module Symbol {
+  // Implementation note:
+  // A `TermDef` like `for` needs `rhs` to be defined to be recognized as `isMLsFun`.
   // Otherwise, it would be wrapped in `runtime.safeCall`, which accesses the
   // uninitialized `runtime` in the `Rendering` module.
-  fun for: Str -> Any = ()
-  val iterator: Any
+  fun for(key: Str): Symbol = ()
+  @annotations.fresh val iterator: Symbol
+}
 
-// MLwasm-specific types
-declare class Int31
+// MLwasm-specific types.
+// Their literals are written as in `Int32(42)`, and their `value` field converts their values to `Int` or `Num`.
+declare class Int32(val value: Int) { private constructor }
+declare class Int64(val value: Int) { private constructor }
+declare class Float32(val value: Num) { private constructor }
+declare class Float64(val value: Num) { private constructor }
+declare class Int31(val value: Int) extends Int { private constructor }  // `i31ref`
 
 // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Math
-declare module Math with
+declare module Math {
   declare
     val
       E: Num
@@ -144,93 +354,110 @@ declare module Math with
       SQRT1_2: Num
       SQRT2: Num
     fun
-      abs: Num -> Num
-      acos: Num -> Num
-      acosh: Num -> Num
-      asin: Num -> Num
-      asinh: Num -> Num
-      atan: Num -> Num
-      atan2: (Num, Num) -> Num
-      atanh: Num -> Num
-      cbrt: Num -> Num
-      ceil: Num -> Num
-      clz32: Num -> Int
-      cos: Num -> Num
-      cosh: Num -> Num
-      exp: Num -> Num
-      expm1: Num -> Num
-      floor: Num -> Num
-      f16round: Num -> Num
-      fround: Num -> Num
+      abs: (Num) -> Num
+      acos: (Num) -> Num
+      acosh: (Num) -> Num
+      asin: (Num) -> Num
+      asinh: (Num) -> Num
+      atan: (Num) -> Num
+      atanh: (Num) -> Num
+      atan2: (vertical: Num, horizontal: Num) -> Num
+      cbrt: (Num) -> Num
+      ceil: (Num) -> Num
+      clz32: (Num) -> Int
+      cos: (Num) -> Num
+      cosh: (Num) -> Num
+      exp: (Num) -> Num
+      expm1: (Num) -> Num
+      floor: (Num) -> Num
+      f16round: (Num) -> Num
+      fround: (Num) -> Num
       hypot(...values): Num
       imul: (Num, Num) -> Int
-      log: Num -> Num
-      log10: Num -> Num
-      log1p: Num -> Num
-      log2: Num -> Num
+      log: (Num) -> Num
+      log10: (Num) -> Num
+      log1p: (Num) -> Num
+      log2: (Num) -> Num
       max(...values): Num
       min(...values): Num
-      pow: (Num, Num) -> Num
       random: () -> Num
-      round: Num -> Num
-      sign: Num -> (-1 | 0 | 1)
-      sin: Num -> Num
-      sinh: Num -> Num
-      sqrt: Num -> Num
-      tan: Num -> Num
-      tanh: Num -> Num
-      trunc: Num -> Num
+      round: (Num) -> Num
+      sign: (Num) -> (-1 | 0 | 1)
+      sin: (Num) -> Num
+      sinh: (Num) -> Num
+      sqrt: (Num) -> Num
+      tan: (Num) -> Num
+      tanh: (Num) -> Num
+      trunc: (Num) -> Num
+      pow(base: Num, exponent: Num): Num
+}
 
-declare module Reflect with
+declare module Reflect {
+  // Prototype objects may expose arbitrary host properties.
+  fun getPrototypeOf(target): dyn
   fun
-    get
-    // set // TODO: handle keyword-named members
-    has
-    ownKeys
-    getPrototypeOf
-    apply
-    construct
-    deleteProperty
-declare module console with
+    get(target, key, receiver?)
+    id"set"(target, key, value, receiver?)
+    has(target, key)
+    ownKeys(target)
+    apply(target, receiver, args)
+    construct(target, args, newTarget?)
+    deleteProperty(target, key)
+}
+
+declare module console {
   declare
     fun
-      log
-      debug
-      info
-      warn
-      error
+      log(...args)
+      debug(...args)
+      info(...args)
+      warn(...args)
+      error(...args)
       // assert
-      clear
-      count
-      countReset
-      dir
-      dirxml
-      group
-      groupCollapsed
-      groupEnd
-      table
-      time
-      timeEnd
-      trace
+      clear()
+      count(label?)
+      countReset(label?)
+      dir(item?, options?)
+      dirxml(...args)
+      group(...args)
+      groupCollapsed(...args)
+      groupEnd()
+      table(items?, columns?)
+      time(label?)
+      timeEnd(label?)
+      trace(...args)
+}
 
-declare val process // TODO make `module`
-declare val fs // TODO make `module`
+declare module process {
+  fun cwd(): Str
+  val env
+}
+
+// Host APIs remain explicitly dynamic until their interfaces are modeled.
+declare val fs: dyn
 
 declare val Infinity
 
 // Wasm support
-declare object WebAssembly with
-  declare class Instance
+declare object WebAssembly {
+  declare class Instance {
+    constructor(compiledModule: Module, imports?)
+    val exports: dyn
+  }
   declare class Memory
-  declare class Module
-  declare module Module with
+  declare class Module {
+    constructor(bytes)
+  }
+  declare module Module {
     fun
-      exports
-      imports
+      exports(moduleObject)
+      imports(moduleObject)
+  }
 
   fun
-    instantiate
-    validate
+    instantiate(source, importObject?, compileOptions?)
+    validate(bytes, compileOptions?)
+}
 
 // declare fun typeof: (Any) -> Str
 
@@ -238,41 +465,143 @@ declare fun parseInt(str: Str, radix: Int): Int
 declare fun parseFloat(str: Str): Num
 
 
-declare module source with
+declare module source {
   object
     line
     name
     file
+}
 
-declare module js with
+// This virtual module exposes unsafe host values; @unsafe permits writes to immutable fields.
+declare module unsafe {
+  val id"undefined"
+}
+
+declare module js {
   fun
-    bitand
-    bitnot
-    bitor
-    shl
-    try_catch
+    bitand(lhs, rhs)
+    bitnot(value)
+    bitor(lhs, rhs)
+    shl(value, shift)
+  fun try_catch(computation, onError)
+  object plainField
+}
 
-declare module wasm with
+declare module wasm {
+  module i32 {
+    fun
+      const(c: Int): Int32
+      add(i1: Int32, i2: Int32): Int32
+      sub(i1: Int32, i2: Int32): Int32
+      mul(i1: Int32, i2: Int32): Int32
+      div_s(i1: Int32, i2: Int32): Int32
+      rem_s(i1: Int32, i2: Int32): Int32
+      shl(i1: Int32, i2: Int32): Int32
+      shr_s(i1: Int32, i2: Int32): Int32
+      shr_u(i1: Int32, i2: Int32): Int32
+      eq(i1: Int32, i2: Int32): Int32
+      ne(i1: Int32, i2: Int32): Int32
+      lt_s(i1: Int32, i2: Int32): Int32
+      le_s(i1: Int32, i2: Int32): Int32
+      gt_s(i1: Int32, i2: Int32): Int32
+      ge_s(i1: Int32, i2: Int32): Int32
+      eqz(i: Int32): Int32
+      reinterpret_f32(f: Float32): Int32
+  }
+  module i64 {
+    fun
+      const(c: Int): Int64
+      add(i1: Int64, i2: Int64): Int64
+      sub(i1: Int64, i2: Int64): Int64
+      mul(i1: Int64, i2: Int64): Int64
+      div_s(i1: Int64, i2: Int64): Int64
+      rem_s(i1: Int64, i2: Int64): Int64
+      shl(i1: Int64, i2: Int64): Int64
+      shr_s(i1: Int64, i2: Int64): Int64
+      shr_u(i1: Int64, i2: Int64): Int64
+      eq(i1: Int64, i2: Int64): Int32
+      ne(i1: Int64, i2: Int64): Int32
+      lt_s(i1: Int64, i2: Int64): Int32
+      le_s(i1: Int64, i2: Int64): Int32
+      gt_s(i1: Int64, i2: Int64): Int32
+      ge_s(i1: Int64, i2: Int64): Int32
+      eqz(i: Int64): Int32
+      reinterpret_f64(f: Float64): Int64
+  }
+  module f32 {
+    fun
+      const(c: Num): Float32
+      add(f1: Float32, f2: Float32): Float32
+      sub(f1: Float32, f2: Float32): Float32
+      mul(f1: Float32, f2: Float32): Float32
+      div(f1: Float32, f2: Float32): Float32
+      min(f1: Float32, f2: Float32): Float32
+      max(f1: Float32, f2: Float32): Float32
+      abs(f: Float32): Float32
+      neg(f: Float32): Float32
+      sqrt(f: Float32): Float32
+      eq(f1: Float32, f2: Float32): Int32
+      ne(f1: Float32, f2: Float32): Int32
+      lt(f1: Float32, f2: Float32): Int32
+      le(f1: Float32, f2: Float32): Int32
+      gt(f1: Float32, f2: Float32): Int32
+      ge(f1: Float32, f2: Float32): Int32
+      reinterpret_i32(i: Int32): Float32
+  }
+  module f64 {
+    fun
+      const(c: Num): Float64
+      add(f1: Float64, f2: Float64): Float64
+      sub(f1: Float64, f2: Float64): Float64
+      mul(f1: Float64, f2: Float64): Float64
+      div(f1: Float64, f2: Float64): Float64
+      min(f1: Float64, f2: Float64): Float64
+      max(f1: Float64, f2: Float64): Float64
+      abs(f: Float64): Float64
+      neg(f: Float64): Float64
+      sqrt(f: Float64): Float64
+      eq(f1: Float64, f2: Float64): Int32
+      ne(f1: Float64, f2: Float64): Int32
+      lt(f1: Float64, f2: Float64): Int32
+      le(f1: Float64, f2: Float64): Int32
+      gt(f1: Float64, f2: Float64): Int32
+      ge(f1: Float64, f2: Float64): Int32
+      reinterpret_i64(i: Int64): Float64
+  }
+  module ref {
+    fun
+      i31(i: Int32): Int31
+  }
+  module i31 {
+    fun
+      get_s(i: Int31): Int32
+      get_u(i: Int31): Int32
+  }
   fun
-    plus_impl
-    minus_impl
-    times_impl
-    div_impl
-    mod_impl
-    eq_impl
-    neq_impl
-    lt_impl
-    le_impl
-    gt_impl
-    ge_impl
-    neg_impl
-    pos_impl
-    not_impl
+    plus_impl(lhs, rhs)
+    minus_impl(lhs, rhs)
+    times_impl(lhs, rhs)
+    div_impl(lhs, rhs)
+    mod_impl(lhs, rhs)
+    eq_impl(lhs, rhs)
+    neq_impl(lhs, rhs)
+    lt_impl(lhs, rhs)
+    le_impl(lhs, rhs)
+    gt_impl(lhs, rhs)
+    ge_impl(lhs, rhs)
+    neg_impl(value)
+    pos_impl(value)
+    not_impl(value)
+}
 
-declare module debug with
-  fun printStack
+declare module debug {
+  fun printStack(showLocals)
+}
 
-declare module annotations with
+declare module annotations {
+  object pure
+  object fresh
+  fun jsSymbol(path: Symbol)
   object untyped
   object tailrec
   object tailcall
@@ -281,25 +610,55 @@ declare module annotations with
   object compile
   object buffered
   object bufferable
-  object mayNotRaiseEffects
+  object generator
+  object async
+}
 
-declare module scope with
+declare module handlers {
+  fun await[A](promise: Promise[A]): Awaited[A]
+}
+
+declare module scope {
   fun locally
+}
 
-declare module runtime with
+declare module runtime {
   fun
-    suspend
-    handle_suspension
+    suspend(tag, handlerFun)
+    handle_suspension(tag, bodyFun)
+}
 
 
 // HTML DOM API definitions.
 // Move them to a separate Prelude file when there are enough of them.
-declare val document
-declare val window
-declare val localStorage
-declare val self
-declare val customElements
-declare class HTMLElement
-declare class CustomEvent
-declare class Worker
-declare val Intl
+declare val document: dyn
+declare val window: dyn
+declare val localStorage: dyn
+declare val self: dyn
+declare val Intl: dyn
+declare class CustomEvent {
+  constructor(name, options?)
+}
+declare class Worker {
+  constructor(script, options?)
+}
+declare val customElements: dyn
+// Preserve the nominal superclass while its host members remain dynamic.
+declare open class HTMLElement {
+  mut val textContent: dyn
+  val innerHTML: dyn
+  val shadowRoot: dyn
+  val appendChild: dyn
+  val attachShadow: dyn
+  val addEventListener: dyn
+  val querySelector: dyn
+  val classList: dyn
+}
+
+//│ ————————————————————————————————————————————————————————————————————————————————
+
+// Shared read interfaces for arrays, strings, and lazy views. Element types are
+// covariant, so using these interfaces does not widen an invariant collection.
+type Indexable[out A] = {length: Int, at: Int -> A, slice: Function}
+type IterableIndexable[out A] = Indexable[A] & Iterable[A]
+

@@ -38,7 +38,7 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
       case b: Bool => Tree.BoolLit(b)
       case s: Str => Tree.StrLit(s)
       case n: BigDecimal => Tree.DecLit(n)
-    Value.Lit(l)
+    Value.Lit(l)(l.toLoc)
 
   extension [A, B](ls: Ls[(A => B) => B])
     def collectApply(f: Ls[A] => B): B =
@@ -54,15 +54,15 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
 
   def assign(res: Result, symName: Str = "tmp")(k: Path => Block): Block =
     // TODO: skip assignment if res: Path?
-    val sym = new TempSymbol(N, symName)
+    val sym = new TempSymbol(N, initErasedType = res.erasedType, symName)
     Scoped(Set(sym), Assign(sym, res, k(sym.asSimpleRef)))
 
   def tuple(elems: Ls[ArgWrappable], symName: Str = "tmp")(k: Path => Block): Block =
-    assign(Tuple(false, elems.map(asArg)), symName)(k)
+    assign(Tuple(false, elems.map(asArg))(N), symName)(k)
 
   // isMlsFun is probably always true?
   def call(fun: Path, args: Ls[ArgWrappable], isMlsFun: Bool = true, symName: Str = "tmp")(k: Path => Block): Block =
-    assign(Call(fun, args.map(asArg) ne_:: Nil)(CallMetadata(isMlsFun, false, Nil)), symName)(k)
+    assign(Call(fun, args.map(asArg) ne_:: Nil)(CallMetadata(isMlsFun, false, Nil), N), symName)(k)
 
   // helpers for instrumenting Block
 
@@ -101,18 +101,16 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
       blockCtor("VirtualClassSymbol", Ls(toValue(sym.nme)), symName)(k)
     case baseSym: BaseTypeSymbol =>
       val name = scope.allocateOrGetName(baseSym)
-      val (owner, bsym, paramsOpt, auxParams) = (baseSym.defn, defnMap.get(baseSym)) match
-        case (S(defn), _) => (defn.owner, defn.bsym, defn.paramsOpt, defn.auxParams)
-        case (_, S(defn: ClsLikeDefn)) => (defn.owner, defn.sym, defn.paramsOpt, defn.auxParams)
-        // FIXME: hack to patch in staging for returning the object Unit.
-        case _ if baseSym == State.unitSymbol => (N, baseSym, N, Nil)
+      val (paramsOpt, auxParams) = (baseSym.defn, defnMap.get(baseSym)) match
+        case (S(defn), _) => (defn.paramsOpt.map(LoweredParamList.fixed), defn.auxParams.map(LoweredParamList.fixed))
+        case (_, S(defn: ClsLikeDefn)) => (defn.paramsOpt, defn.auxParams)
         case _ =>
           raise(ErrorReport(msg"Unable to infer parameters from symbol in staged module, which are necessary to reconstruct class instances: ${sym.toString()}" -> baseSym.toLoc :: Nil))
           return End()
 
-      val path: ArgWrappable = pOpt.getOrElse(owner match
+      val path: ArgWrappable = pOpt.getOrElse(baseSym.owner match
         case S(owner) => owner.asThis.selSN(sym.nme)
-        case N => bsym.asBlkMember.get.asMemberRef(baseSym.asClsOrMod.get))
+        case N => baseSym.bms.get.asMemberRef(baseSym))
       baseSym match
         case _: ClassSymbol =>
           transformParamsOpt(paramsOpt): paramsOpt =>
@@ -183,16 +181,29 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
               .getOrElse(blockCtor("Symbol", Ls(toValue(name))))
             sym: sym =>
               blockCtor("Select", Ls(x, sym), "sel")(k)
-        case DynSelect(qual, fld, arrayIdx) =>
+        case DynSelect(qual, fld, kind) =>
+          // * The reflected `Block.DynSelect` only distinguishes array indices; it has no member symbols.
           transformPath(qual): x =>
             transformPath(fld): y =>
-              blockCtor("DynSelect", Ls(x, y, toValue(arrayIdx)), "dynsel")(k)
+              blockCtor("DynSelect", Ls(x, y, toValue(kind.isArrayIdx)), "dynsel")(k)
+        case cast: CastPath => transformCast(cast)(k)
+        case _: SuperSelect =>
+          raise(ErrorReport(msg"Super selection is not supported in staged modules." -> p.toLoc :: Nil))
+          End()
         case _: Value.This =>
           raise(ErrorReport(msg"Value.This not supported in staged module." -> p.toLoc :: Nil))
           End()
 
+  /** The reflected `Block.Cast` accepts any result, so both forms of IR casts map to it.
+    * TODO: update the reflection library to actually mirror the IR. */
+  private def transformCast(cast: Cast)(using Context)(k: Path => Block): Block =
+    transformResult(cast.value): v =>
+      blockCtor("Symbol", Ls(toValue(cast.target.describe)), "target"): t =>
+        blockCtor("Cast", Ls(v, t, toValue(cast.check)), "cast")(k)
+
   def transformResult(r: Result)(using Context)(k: Path => Block): Block = r match
     case p: Path => transformPath(p)(k)
+    case cast: CastResult => transformCast(cast)(k)
     case Tuple(mut, elems) =>
       assert(!mut, "mutable tuple not supported")
       transformArgs(elems): xs =>
@@ -213,14 +224,14 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
           raise(ErrorReport(msg"Instantiate with multiple argument lists not supported in staged module." -> r.toLoc :: Nil))
           End()
     // desugar Runtime.Tuple.get into Select
-    case Call(fun, Ls(Arg(_, scrut), Arg(_, Value.Lit(Tree.IntLit(idx)))) :: _) if fun == Value.SimpleRef(State.runtimeSymbol).selSN("Tuple").selSN("get") =>
-      transformPath(Select(scrut, Tree.Ident(idx.toString()))(N)(false))(k)
+    case Call(fun, Ls(Arg(_, scrut), Arg(_, Value.Lit(Tree.IntLit(idx)))) :: _) if fun == Value.SimpleRef(State.runtimeSymbol)(N).selSN("Tuple").selSN("get") =>
+      transformPath(Select(scrut, Tree.Ident(idx.toString()))(N, r.toLoc)(false))(k)
     case Call(fun, argss) =>
       val stagedFunPath = fun match
         case s @ Select(qual, Tree.Ident(name)) => s.symbol.flatMap({
             case t: TermSymbol => t.owner.flatMap({ case sym: DefinitionSymbol[?] =>
                 sym.defn.flatMap(_.hasStagedModifier.map(_ =>
-                  Select(qual, Tree.Ident(name + "_gen"))(N)(false)
+                  Select(qual, Tree.Ident(name + "_gen"))(N, N)(false)
                 ))
               })
             case _ => N
@@ -254,14 +265,14 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
   def transformArgs(args: Ls[Arg])(using Context)(k: Ls[(Path, Bool)] => Block): Block =
     args.map(transformArg).collectApply(k)
 
-  def transformParamList(ps: ParamList)(k: Path => Block) =
+  def transformParamList(ps: LoweredParamList)(k: Path => Block) =
     ps.params.map(p => transformSymbol(p.sym)).collectApply(tuple(_)(k))
 
-  def transformParamsOpt(pOpt: Opt[ParamList])(k: Path => Block) =
+  def transformParamsOpt(pOpt: Opt[LoweredParamList])(k: Path => Block) =
     transformOption(pOpt, transformParamList)(k)
 
   def transformCase(cse: Case)(using Context)(k: Path => Block): Block = cse match
-    case Case.Lit(lit) => blockCtor("Lit", Ls(Value.Lit(lit)))(k)
+    case Case.Lit(lit) => blockCtor("Lit", Ls(Value.Lit(lit)(N)))(k)
     case Case.Cls(cls, path) =>
       transformSymbol(cls): cls =>
         transformPath(path): path =>
@@ -304,7 +315,7 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
                 // * owned field symbol is selected on its owner rather than emitted as a
                 // * plain reference (which would otherwise reach `JSBuilder`'s owned-`SimpleRef` path).
                 ((cont: Block) => AssignField(lhs, nme, xStaged, cont)(S(ts))):
-                  given Context = ctx.clone() += Select(lhs, nme)(S(ts))(false) -> xStaged
+                  given Context = ctx.clone() += Select(lhs, nme)(S(ts), N)(false) -> xStaged
                   transformBlock(rest): (z, ctx) =>
                     blockCtor("Assign", Ls(xSym, y, z), "assign")(k(_, ctx))
         case _ =>
@@ -380,7 +391,9 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
 
     // TODO: remove it. only for test
     val debug = (k: Block) => call(sym, Nil)(fnPrintCode(_)(k))
-    val newFun = f.copy(sym = genSym, dSym = dSym, params = Ls(PlainParamList(Nil)), body = newBody)(f.configOverride, f.annotations)
+    val newFun = f.copy(owner = f.owner, sym = genSym, dSym = dSym,
+      signature = FunDefn.Signature.fromParams(Ls(LoweredParamList.plain(Nil)(N)), ErasedResult.fromAnnotations(N, f.annotations)),
+      body = newBody)(f.configOverride, f.annotations)
     (newFun, debug)
 
   override def applyBlock(b: Block): Block = super.applyBlock(b) match
@@ -391,7 +404,7 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
       val (stagedMethods, debugPrintCode) = companion.methods
         .map(applyFunDefnInner)
         .unzip
-      val ctor = FunDefn.withFreshSymbol(S(companion.isym), BlockMemberSymbol("ctor$", Nil), Ls(PlainParamList(Nil)), companion.ctor)(N, Nil)
+      val ctor = FunDefn.withFreshSymbol(S(companion.isym), BlockMemberSymbol("ctor$", Nil), Ls(LoweredParamList.plain(Nil)(N)), N, companion.ctor)(N, Nil)
       val (stagedCtor, ctorPrint) = applyFunDefnInner(ctor)
 
       val debugBlock = (ctorPrint :: debugPrintCode)
@@ -430,6 +443,6 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
         case _ => super.applyDefn(defn)
     transformer.applyBlock(b)
 
-  def apply(b: Block) =
-    mkDefnMap(b)
-    applyBlock(b)
+  def apply(prog: Program) =
+    mkDefnMap(prog.main)
+    applyProgram(prog)

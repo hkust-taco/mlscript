@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "./filesystem/fs.mls"
 import "./filesystem/projects.mls"
 import "./filesystem/persistent.mls"
@@ -58,7 +60,7 @@ fun loadStandardLibrary(compiler) =
       throw error
   )
 
-let defaultMainSource = "import \"./std/Predef.mls\"\n\n" +
+let defaultMainSource = "#lang(0.2.x)\n\nimport \"./std/Predef.mls\"\n\n" +
   "open Predef\n\n" +
   "print of \"Welcome to MLscript Web IDE!\"\n" +
   "print of \"============================\"\n\n" +
@@ -124,7 +126,8 @@ fun resolveImportPath(fromPath, specifier) = if
   else normalizePath("/" + specifier)
 
 fun mlsImportTarget(files, fromPath, specifier) =
-  let resolved = resolveImportPath(fromPath, specifier)
+  let path = if specifier.endsWith("/*") then specifier.slice(0, -2) else specifier
+  let resolved = resolveImportPath(fromPath, path)
   if
     resolved.endsWith(".mls") and Reflect.has(files, resolved) then resolved
     not resolved.endsWith(".mjs") and Reflect.has(files, resolved + ".mls") then resolved + ".mls"

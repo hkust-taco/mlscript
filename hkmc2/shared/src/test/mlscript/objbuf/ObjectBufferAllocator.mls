@@ -1,7 +1,8 @@
+:.
 :js
 
 import "../../mlscript-compile/ObjectBuffer.mls"
-open ObjectBuffer
+open ObjectBuffer.{ * }
 
 let buf = new DefaultObjectBuffer(10)
 //│ buf = DefaultObjectBuffer(_)

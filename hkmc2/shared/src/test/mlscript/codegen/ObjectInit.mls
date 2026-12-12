@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -33,7 +34,7 @@ object A with
 //│ > A5 { x: 1 } 1
 
 f
-//│ > A { x: 1, class: object A } 1
+//│ > A { x: 1 } 1
 
 object A with
   print(B)

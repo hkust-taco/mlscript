@@ -1,6 +1,8 @@
+#lang(0.3.x)
+
 import "./NofibPrelude.mls"
 import "../../../../../../hkmc2/shared/src/test/mlscript-compile/Predef.mls"
-open NofibPrelude
+open NofibPrelude.{ * }
 
 
 module clausify with ...

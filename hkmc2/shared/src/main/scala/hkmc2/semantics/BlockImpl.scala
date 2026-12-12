@@ -17,14 +17,23 @@ trait BlockImpl(using Elaborator.State):
     Block(stmts :+ stmt).withLocOf(self.mkLocWith(stmt))
   
   val desugStmts =
+    // Assertions and handlers consume the remaining statements. An absent
+    // continuation returns Unit; it does not spell an empty record literal.
+    def continuation(stmts: Ls[Tree]): Tree =
+      if stmts.isEmpty then Unt() else Block(stmts)
     def desug(stmts: Ls[Tree]): Ls[Tree] =
       stmts match
+      // Expand unscoped groups in the enclosing block so `let` declarations stay
+      // visible to subsequent statements and annotations apply to every entry.
+      case PossiblyAnnotated(anns, LetLike(kw, Block(bindings), N, N)) :: stmts =>
+        desug(bindings.map(b => PossiblyAnnotated(anns, b.asLetLike(kw, N)))) ::: desug(stmts)
       case syntax.Desugared(PossiblyAnnotated(anns, Assert(kw, cond, N, els))) :: stmts =>
-        PossiblyAnnotated(anns, Assert(kw, cond, S(Block(stmts)), els)) :: Nil
+        PossiblyAnnotated(anns, Assert(kw, cond, S(continuation(stmts)), els)) :: Nil
       case syntax.Desugared(PossiblyAnnotated(anns, td: TypeDef)) :: stmts =>
         val ctors = td.withPart.toList.flatMap:
           case Block(sts) => sts.flatMap:
-            case Constructor(Block(ctors)) => ctors
+            // * Annotations on constructor blocks have no effect; `Elaborator.blockOrRcd` reports them as unused.
+            case syntax.Desugared(PossiblyAnnotated(_, Constructor(Block(ctors)))) => ctors
             case _ => Nil
           case _ => Nil
         // A temporary solution for ADTs, which desugars ADTs to normal class definitions.
@@ -55,7 +64,7 @@ trait BlockImpl(using Elaborator.State):
             case ps =>
               App(headId, TyTup(ps.map {
                 case m @ Modified(Keywrd(syntax.Keyword.`in`) | Keywrd(syntax.Keyword.`out`), _) => m
-                case t => Tup(Tree.Modified(Keywrd(syntax.Keyword.`in`), t) :: Tree.Modified(Keywrd(syntax.Keyword.`out`), t) :: Nil)
+                case t => InOut(t, t)
               }))
         // Insert type parameters for constructors.
         // e.g. `class Foo[T] with constructor Bar(x: T)` will be desugared to
@@ -74,18 +83,25 @@ trait BlockImpl(using Elaborator.State):
           case App(f, Tup(ps)) => App(f, Tup(ps.map(p => TermDef(syntax.ImmutVal, p, N))))
           case App(f, tup: TyTup) => App(insertVal(f), tup)
           case _ => Error()
+        // Locate each constructor's class, and the annotations wrapping it, at the constructor's declaration.
+        // The class reuses the enclosing class's annotations, name, and type parameters, whose locations
+        // would otherwise make the class and its annotated statement span the enclosing class.
         PossiblyAnnotated(anns, td) :: (
-          ctors.map(head => PossiblyAnnotated(getPossibleGenericAnns(head, anns), TypeDef(syntax.Cls,
-            td.name match
+          ctors.map: head =>
+            val cls = TypeDef(syntax.Cls,
+              td.name match
                 case L(_) => head
                 case R(name) =>
                   InfixApp(insertVal(genCtorHead(head)), Keywrd(syntax.Keyword.`extends`), genExt(head))
-            , N)))
+              , N
+            ).withLocOf(head)
+            getPossibleGenericAnns(head, anns).foldRight(cls: Tree): (ann, target) =>
+              Annotated(ann, target).withLocOf(head)
         ) ::: desug(stmts)
       case stmt :: stmts =>
         stmt.desugared match
         case PossiblyAnnotated(anns, h @ Hndl(body = N)) =>
-          PossiblyAnnotated(anns, h.copy(body = S(Block(stmts)))) :: Nil
+          PossiblyAnnotated(anns, h.copy(body = S(continuation(stmts)))) :: Nil
         case stmt => stmt :: desug(stmts)
       case Nil => Nil
     desug(stmts)

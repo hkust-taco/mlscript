@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "./PanelPersistence.mls"
 import "./ResizeHandle.mls"
 import "../mockWorkbenchData.mls"
@@ -357,7 +359,7 @@ class BottomPanel extends HTMLElement with
     let date = logDate(timestamp)
     if date is
       null then String(timestamp)
-      else date.toLocaleTimeString(undefined,
+      else date.toLocaleTimeString(unsafe.undefined,
         hour: "2-digit"
         minute: "2-digit"
       )
@@ -366,7 +368,7 @@ class BottomPanel extends HTMLElement with
     let date = logDate(timestamp)
     if date is
       null then String(timestamp)
-      else date.toLocaleString(undefined,
+      else date.toLocaleString(unsafe.undefined,
         year: "numeric"
         month: "short"
         day: "numeric"

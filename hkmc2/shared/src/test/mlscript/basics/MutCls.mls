@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -6,7 +7,7 @@ class C(val x)
 let c = C(1)
 //│ c = C(1)
 
-set c.x = 2
+@unsafe set c.x = 2
 
 c
 //│ = C(1)
@@ -20,7 +21,7 @@ let f = Foo(1)(2)
 f.y
 //│ = 2
 
-set f.y = 3
+@unsafe set f.y = 3
 
 f.y
 //│ = 2
@@ -34,11 +35,33 @@ class Foo with
 let f = new mut Foo
 //│ f = Foo
 
+// * An assignment cannot replace a method (see `slop/MethodAssignments.mls`).
+
+:e
 set f.foo = () => 3
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'foo'
+//│ ║  l.+1: 	set f.foo = () => 3
+//│ ║        	     ^^^^
+//│ ╟── Defined here:
+//│ ║  l.XX: 	  fun foo() = 1
+//│ ╙──      	      ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+set f.bar = 3
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'bar'
+//│ ║  l.+1: 	set f.bar = 3
+//│ ║        	     ^^^^
+//│ ╟── Defined here:
+//│ ║  l.XX: 	  fun bar = 2
+//│ ╙──      	      ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+@unsafe set f.foo = () => 3
 f.foo()
 //│ = 3
 
-set f.bar = 3
+@unsafe set f.bar = 3
 f.bar
 //│ = 2
 
@@ -46,11 +69,11 @@ f.bar
 let f = new Foo
 //│ f = Foo
 
-set f.foo = () => 3
+@unsafe set f.foo = () => 3
 f.foo()
 //│ = 1
 
-set f.bar = 3
+@unsafe set f.bar = 3
 f.bar
 //│ = 2
 

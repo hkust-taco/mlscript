@@ -1,6 +1,5 @@
+:.
 
-:global
-:wasm
 
 
 :wat
@@ -11,88 +10,90 @@ object Bar with
 Bar.y
 //│ Wat:
 //│ (module
-//│   (type $TypeInfoBase (sub (struct (field $$tag i32) (field $$parent (ref null $TypeInfoBase)))))
-//│   (type $Object (sub (struct (field $$typeinfo (mut (ref $TypeInfoBase))))))
-//│   (type $Foo_typeinfo (sub $TypeInfoBase (struct (field $$tag i32) (field $$parent (ref null $TypeInfoBase)))))
-//│   (type $Foo (sub $Object (struct (field $$typeinfo (mut (ref $TypeInfoBase))) (field $x (mut (ref null any))))))
-//│   (type $Foo_init (func (param $this (ref null any)) (result (ref null any))))
-//│   (type $Foo_ctor (func (result (ref null any))))
-//│   (type $Bar_typeinfo (sub $TypeInfoBase (struct (field $$tag i32) (field $$parent (ref null $TypeInfoBase)))))
-//│   (type $Bar (sub $Object (struct (field $$typeinfo (mut (ref $TypeInfoBase))) (field $y (mut (ref null any))))))
-//│   (type $Bar_init (func (param $this (ref null any)) (result (ref null any))))
-//│   (type $Bar_ctor (func (result (ref null any))))
-//│   (type $entry (func (result (ref null any))))
-//│   (type $start (func))
+//│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
+//│   (type $Foo (sub $Object (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))) (field $x@1 (mut (ref null i31))))))
+//│   (type $Bar (sub $Object (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))) (field $y@1 (mut (ref null i31))))))
+//│   (type $Foo_typeinfo (sub $TypeInfoBase (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Foo_init (func (param $this (ref $Foo)) (result (ref $Foo))))
+//│   (type $Foo_ctor (func (result (ref $Foo))))
+//│   (type $Bar_typeinfo (sub $TypeInfoBase (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Bar_init (func (param $this (ref $Bar)) (result (ref $Bar))))
+//│   (type $Bar_ctor (func (result (ref $Bar))))
+//│   (type $entry (func (result (ref null i31))))
 //│   (global $Foo_typeinfo (export "Foo_typeinfo") (ref $Foo_typeinfo) (struct.new $Foo_typeinfo
 //│     (i32.const 1)
 //│     (ref.null $TypeInfoBase)))
+//│   (global $Foo$inst (export "Foo$inst") (mut (ref null $Foo)) (ref.null $Foo))
 //│   (global $Bar_typeinfo (export "Bar_typeinfo") (ref $Bar_typeinfo) (struct.new $Bar_typeinfo
 //│     (i32.const 2)
 //│     (ref.null $TypeInfoBase)))
-//│   (global $Foo$inst (export "Foo$inst") (mut (ref null $Foo)) (ref.null $Foo))
 //│   (global $Bar$inst (export "Bar$inst") (mut (ref null $Bar)) (ref.null $Bar))
-//│   (func $Foo_init (type $Foo_init) (param $this (ref null any)) (result (ref null any))
-//│     (block (result (ref null any))
-//│       (struct.set $Foo $x
-//│         (ref.cast (ref $Foo)
-//│           (local.get $this))
-//│         (ref.i31
-//│           (i32.const 1)))
-//│       (return
+//│   (func $Foo_init (export "Foo_init") (type $Foo_init) (param $this (ref $Foo)) (result (ref $Foo))
+//│     (struct.set $Foo $x@1
+//│       (local.get $this)
+//│       (ref.i31
+//│         (i32.const 1)))
+//│     (return
+//│       (ref.cast (ref $Foo)
 //│         (local.get $this))))
-//│   (func $Foo_ctor (type $Foo_ctor) (result (ref null any))
-//│     (local $this (ref null any))
-//│     (block (result (ref null any))
-//│       (local.set $this
-//│         (struct.new $Foo
-//│           (global.get $Foo_typeinfo)
-//│           (ref.null any)))
-//│       (drop
-//│         (call $Foo_init
-//│           (local.get $this)))
-//│       (return
+//│   (func $Foo_ctor (export "Foo_ctor") (type $Foo_ctor) (result (ref $Foo))
+//│     (local $this (ref $Foo))
+//│     (local.set $this
+//│       (struct.new $Foo
+//│         (global.get $Foo_typeinfo)
+//│         (ref.null i31)))
+//│     (drop
+//│       (call $Foo_init
+//│         (local.get $this)))
+//│     (return
+//│       (local.get $this)))
+//│   (func $Bar_init (export "Bar_init") (type $Bar_init) (param $this (ref $Bar)) (result (ref $Bar))
+//│     (struct.set $Bar $y@1
+//│       (local.get $this)
+//│       (ref.i31
+//│         (i32.const 2)))
+//│     (return
+//│       (ref.cast (ref $Bar)
 //│         (local.get $this))))
-//│   (func $Bar_init (type $Bar_init) (param $this (ref null any)) (result (ref null any))
-//│     (block (result (ref null any))
-//│       (struct.set $Bar $y
-//│         (ref.cast (ref $Bar)
-//│           (local.get $this))
-//│         (ref.i31
-//│           (i32.const 2)))
-//│       (return
-//│         (local.get $this))))
-//│   (func $Bar_ctor (type $Bar_ctor) (result (ref null any))
-//│     (local $this (ref null any))
-//│     (block (result (ref null any))
-//│       (local.set $this
-//│         (struct.new $Bar
-//│           (global.get $Bar_typeinfo)
-//│           (ref.null any)))
-//│       (drop
-//│         (call $Bar_init
-//│           (local.get $this)))
-//│       (return
-//│         (local.get $this))))
-//│   (func $start (type $start)
+//│   (func $Bar_ctor (export "Bar_ctor") (type $Bar_ctor) (result (ref $Bar))
+//│     (local $this (ref $Bar))
+//│     (local.set $this
+//│       (struct.new $Bar
+//│         (global.get $Bar_typeinfo)
+//│         (ref.null i31)))
+//│     (drop
+//│       (call $Bar_init
+//│         (local.get $this)))
+//│     (return
+//│       (local.get $this)))
+//│   (func $entry (export "entry") (type $entry) (result (ref null i31))
 //│     (block
 //│       (global.set $Foo$inst
-//│         (ref.cast (ref null $Foo)
-//│           (call $Foo_ctor)))
+//│         (struct.new $Foo
+//│           (global.get $Foo_typeinfo)
+//│           (ref.null i31)))
+//│       (drop
+//│         (call $Foo_init
+//│           (ref.cast (ref $Foo)
+//│             (global.get $Foo$inst)))))
+//│     (block
 //│       (global.set $Bar$inst
-//│         (ref.cast (ref null $Bar)
-//│           (call $Bar_ctor)))))
-//│   (func $entry (export "entry") (type $entry) (result (ref null any))
+//│         (struct.new $Bar
+//│           (global.get $Bar_typeinfo)
+//│           (ref.null i31)))
+//│       (drop
+//│         (call $Bar_init
+//│           (ref.cast (ref $Bar)
+//│             (global.get $Bar$inst)))))
 //│     (return
-//│       (struct.get $Bar $y
-//│         (ref.cast (ref $Bar)
-//│           (global.get $Bar$inst)))))
+//│       (struct.get $Bar $y@1
+//│         (global.get $Bar$inst))))
 //│   (elem $Foo_init declare func $Foo_init)
 //│   (elem $Foo_ctor declare func $Foo_ctor)
 //│   (elem $Bar_init declare func $Bar_init)
 //│   (elem $Bar_ctor declare func $Bar_ctor)
-//│   (elem $start declare func $start)
-//│   (elem $entry declare func $entry)
-//│   (start $start))
+//│   (elem $entry declare func $entry))
 //│ Wasm result:
 //│ = 2
 
@@ -111,3 +112,12 @@ object O with
 O.gy
 //│ Wasm result:
 //│ = 1
+
+// A reference by name must see the singleton during its own initialization.
+:expect 42
+object Self with
+  val x = 41
+  val y = Self.x + 1
+Self.y
+//│ Wasm result:
+//│ = 42

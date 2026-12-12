@@ -6,58 +6,41 @@ import hkmc2.semantics.*
 import hkmc2.semantics.Elaborator.{Ctx, State}
 import hkmc2.utils.*, shorthands.*
 
-class Analyzer(paths: MLsCompiler.Paths, mkRaise: io.Path => Raise)(using cctx: CompilerCtx, config: Config):
-  import paths.*
-
-  private var dbgParsing = false
-  private var dbgElab = false
+class Analyzer(mkRaise: io.Path => Raise)(using cctx: CompilerCtx):
 
   def analyze(file: io.Path): AnalysisDocument =
-    val wd = file.up
-
     given Raise = mkRaise(file)
+    given State = new State
+    given DebugPrinter = new DebugPrinter
+    given TL = TraceLogger.silent
+    given Config = cctx.rootConfig
+    given prelude: Ctx = cctx.getPrelude(cctx.paths.preludeFile).ctx
+    val parse = ParserSetup(file, DebugOutputHandler(cctx.fs, println))
+    val parsed = parse.resultBlk
+    val exports = parsed.definedSymbols.find(_._1 === file.baseName).map(_._2).toList
+    val phaseConfig = Config.elaborationConfig(parsed, file.up)
+    // The editor needs a fresh outline and diagnostics even for an unchanged,
+    // partially typed document. Stop before erasure, optimization and emission.
+    val blk =
+      given CompilerCtx = cctx.forAnalysis(file)
+      if file =/= cctx.paths.runtimeSourceFile then
+        State.initRuntimeSymbolsFromFile(cctx.paths.runtimeSourceFile, prelude)
+      val elab = phaseConfig.givenIn(Elaborator(TraceLogger.silent, file.up, prelude))
+      val (result, _) = phaseConfig.givenIn(elab.importFrom(parsed, exports)(using prelude))
+      if !phaseConfig.language.useNewResolution then
+        Config.extractConfigFromStats(result).givenIn:
+          Resolver(TraceLogger.silent).traverseBlock(result)(using Resolver.ICtx.empty)
+      result
 
-    given Elaborator.State = new Elaborator.State:
-      override def dbg: Bool = dbgElab
-
-    given SymbolPrinter = new SymbolPrinter(
-      Scope.empty(Scope.Cfg.default.copy(
-        escapeChars = false,
-        useSuperscripts = true,
-        includeZero = true,
-      ))
+    val builder = SymbolTreeBuilder(file, parse.origin, parsed, blk)
+    AnalysisDocument(
+      "mlscript.symbol-tree",
+      1,
+      N,
+      file.toString,
+      S(builder.buildRoot()),
+      Nil,
+      builder.dependencies(),
     )
-
-    val etl = new TraceLogger:
-      override def doTrace: Bool = false
-    val rtl = new TraceLogger:
-      override def doTrace: Bool = false
-
-    val preludeParse = ParserSetup(preludeFile, dbgParsing)
-    val mainParse = ParserSetup(file, dbgParsing)
-
-    val elab = Elaborator(etl, wd, Ctx.empty)
-
-    val initState = State.init.nestLocal("prelude")
-    val (_, newCtx) = elab.importFrom(preludeParse.resultBlk)(using initState)
-
-    newCtx.nestLocal("file:" + file.baseName).givenIn:
-      given CompilerCtx = cctx.derive(file)
-      val elab = Elaborator(etl, wd, newCtx)
-      val parsed = mainParse.resultBlk
-      val (blk0, _) = elab.importFrom(parsed)
-      Config.extractConfigFromStats(blk0).givenIn:
-        val resolver = Resolver(rtl)
-        resolver.traverseBlock(blk0)(using Resolver.ICtx.empty)
-        val builder = SymbolTreeBuilder(file, mainParse.origin, parsed, blk0)
-        AnalysisDocument(
-          "mlscript.symbol-tree",
-          1,
-          N,
-          file.toString,
-          S(builder.buildRoot()),
-          Nil,
-          builder.dependencies(),
-        )
 
 end Analyzer

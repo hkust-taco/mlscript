@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "../filesystem/fs.mls"
 import "./PanelPersistence.mls"
 import "./TreeNode.mls"
@@ -34,7 +36,7 @@ class FileExplorer extends HTMLElement with
     set newFileRequestedListener = () => explorer.startCreatingFile()
     document.addEventListener("open-files-changed", openFilesChangedListener)
     document.addEventListener("new-file-requested", newFileRequestedListener)
-    set unsubscribe = fs.subscribe(event => explorer.handleFsEvent(event), undefined)
+    set unsubscribe = fs.subscribe(event => explorer.handleFsEvent(event), unsafe.undefined)
 
   fun restoreSizeFromStorage() =
     PanelPersistence.restorePanelWidth(this, "file-explorer-width", 150, 600)

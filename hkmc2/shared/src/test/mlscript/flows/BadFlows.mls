@@ -9,14 +9,14 @@
 :ge
 Int
 //│ ╔══[COMPILATION ERROR] Cannot use non-term member Int in term position
-//│ ║  l.10: 	Int
+//│ ║  l.+1: 	Int
 //│ ╙──      	^^^
 //│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   Int⁰{ ~> Int⁰ }
+//│   Int⁰
 //│ where
 //│     
 //│ ╔══[COMPILATION ERROR] Symbol 'Int' is virtual (i.e., "compiler fiction"); cannot be used as a term
-//│ ║  l.10: 	Int
+//│ ║  l.+1: 	Int
 //│ ╙──      	^^^
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
@@ -24,7 +24,7 @@ Int
 
 class C
 //│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   class C {
+//│   class C⁰::C¹ {
 //│     
 //│   }
 //│ where
@@ -34,10 +34,10 @@ class C
 :e
 C
 //│ ╔══[COMPILATION ERROR] Cannot use non-term member C in term position
-//│ ║  l.35: 	C
+//│ ║  l.+1: 	C
 //│ ╙──      	^
 //│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   C⁰{ ~> C⁰ }
+//│   C⁰
 //│ where
 //│     
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

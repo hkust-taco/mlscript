@@ -1,5 +1,5 @@
-:lift
-:js
+:..
+:.
 
 
 let xs = mut []
@@ -15,6 +15,7 @@ fun foo() =
 //│ let bar, Capture$scope0, bar$;
 //│ define Capture$scope0 as class Capture$scope0¹ {
 //│   constructor Capture$scope0⁰(x$0) {
+//│     @js.plainField
 //│     define x$0⁰ as val x$0¹ = x$0;
 //│     end
 //│   }
@@ -31,9 +32,9 @@ fun foo() =
 //│   set scope0$cap = new mut Capture$scope0¹(x);
 //│   set scope0$cap.x$0¹ = 1;
 //│   set bar$here = bar$⁰(scope0$cap);
-//│   do xs⁰.push﹖(bar$here);
+//│   do xs⁰.push⁰(bar$here);
 //│   set scope0$cap.x$0¹ = 2;
-//│   return runtime⁰.Unit⁰
+//│   return ()
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -76,7 +77,7 @@ b_x.1()
 
 
 fun foo() =
-  let x = undefined
+  let x = unsafe.undefined
   fun bar() =
     x = 2
   [bar, () => x]

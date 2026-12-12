@@ -1,3 +1,5 @@
+#lang(0.2.x)
+
 import "../filesystem/fs.mls"
 import "../filesystem/projects.mls"
 import "../common/JS.mls"
@@ -688,7 +690,7 @@ class ShareDialog extends HTMLElement with
 
   fun fileEntries(fileFilter) =
     let
-      files = fs.getAllFiles(undefined)
+      files = fs.getAllFiles(unsafe.undefined)
       paths = Object.keys(files).filter(path => fileFilter(path)).sort()
       entries = mut []
     paths.forEach of (path, ...) =>

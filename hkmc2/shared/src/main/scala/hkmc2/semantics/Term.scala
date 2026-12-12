@@ -14,23 +14,42 @@ import Elaborator.State
 import hkmc2.typing.Type
 import hkmc2.semantics.Elaborator.{Ctx, ctx}
 import hkmc2.Message.MessageContext
+import hkmc2.codegen.{ErasedValueType, Erasure, HasDelayedErasedType}
 
 
 final case class QuantVar(sym: VarSymbol, ub: Opt[Term], lb: Opt[Term])
 
-enum Annot extends AutoLocated:
-  case Untyped
-  case Modifier(mod: Keyword)
-  case Trm(trm: Term)
+/** Each annotation occurrence owns its source span, including marker annotations.
+  * The auxiliary location does not affect equality or matching by annotation kind.
+  */
+enum Annot extends Located:
+  val toLoc: Opt[Loc]
+
+  case JsSymbol(key: SymbolKey)(val toLoc: Opt[Loc])
+  case Fresh()(val toLoc: Opt[Loc])
+  case Untyped()(val toLoc: Opt[Loc])
+  case Unsafe()(val toLoc: Opt[Loc])
+  case PlainField()(val toLoc: Opt[Loc])
+  case Modifier(mod: Keyword)(val toLoc: Opt[Loc])
+  // Annotation lookup also accepts wildcard imports and selections through values.
+  // Keep the recognized head for comparisons between a signature and its definition.
+  case Trm(trm: Term)(override val symbol: Opt[Symbol], val toLoc: Opt[Loc])
   // NOTE: The presence of TailRec and TailCall annotations does not affect whether a function is optimized or not;
   // it only affects whether a warning is thrown if the function/call is not actually tail-recursive.
-  case TailRec
-  case TailCall
-  case Inline
-  case NoInline
-  // Whether the function is guaranteed to not raise effects.
-  case MayNotRaiseEffects
-  case Config(modify: hkmc2.Config => hkmc2.Config)
+  case TailRec()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@tailrec")
+  case TailCall()(val toLoc: Opt[Loc])
+  case Inline()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@inline")
+  case NoInline()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@noInline")
+  case Generator()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@generator")
+  case Async()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@async")
+  case RaiseEffects()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@raiseEffects")
+  // * EffectAnalysis Annotations
+  // @pure: overriding annotation indicating that the function is pure.
+  case Pure()(val toLoc: Opt[Loc])
+  // Buffered classes expose generated allocation and access methods on the class value.
+  case Bufferable(keepInstances: Bool)(val toLoc: Opt[Loc])
+  case Config(modify: hkmc2.Config => hkmc2.Config)(val toLoc: Opt[Loc])
+  case Debug(modify: hkmc2.Config => hkmc2.Config)(val toLoc: Opt[Loc])
   // Marks if a function or lambda is one-shot, i.e. called at most once.
   // Functions with multiple parameter lists are considered here as a chain of
   // function values. `whichParamList` is the zero-based index of the parameter
@@ -41,50 +60,59 @@ enum Annot extends AutoLocated:
   //   each function value produced by `f(a)` is one-shot;
   // - its list of annotations containing both `Affine(0)` and `Affine(1)` says that
   //   `f` is one-shot and each function value produced by `f(a)` is also one-shot.
-  case Affine(whichParamList: Int)
+  case Affine(whichParamList: Int)(val toLoc: Opt[Loc])
   
-  def symbol: Opt[Symbol] = this match
-    case Trm(trm) => trm.symbol
-    case _ => N
+  def symbol: Opt[Symbol] = N
   
   def subTerms: Vector[Term] = this match
     case Trm(trm) => Vector.single(trm)
-    case _: Modifier | Untyped | TailRec | TailCall | Inline | NoInline
-      | MayNotRaiseEffects | _: Config | _: Affine => Vector.empty
-  
-  def children: Vector[Located] = this match
-    case Trm(trm) => Vector.single(trm)
-    // case Modifier(kw) => Vector.single(kw) // TODO: make `kw` a `Keywrd`
-    case _: Modifier | Untyped | TailRec | TailCall | Inline | NoInline
-      | MayNotRaiseEffects | _: Config | _: Affine => Vector.empty
+    case JsSymbol(key) => Vector.single(key.term)
+    case Fresh() | _: Modifier | Untyped() | Unsafe() | PlainField() | TailRec() | TailCall() | Inline() | NoInline()
+      | Generator() | Async() | RaiseEffects() | Pure() | _: Bufferable | _: Config | _: Debug | _: Affine => Vector.empty
   
   def show(using Scope, ShowCfg, Raise): Document = this match
-    case Untyped => doc"@untyped"
-    case Inline => doc"@inline"
-    case NoInline => doc"@noInline"
-    case TailRec => doc"@tailrec"
-    case TailCall => doc"@tailcall"
+    case JsSymbol(key) => doc"@jsSymbol(${key.term.show})"
+    case a: Annot.RequiresFunctionBody => doc"${a.spelling}"
+    case Fresh() => doc"@annotations.fresh"
+    case Untyped() => doc"@untyped"
+    case Unsafe() => doc"@unsafe"
+    case PlainField() => doc"@js.plainField"
+    case TailCall() => doc"@tailcall"
     case Affine(n) => doc"@affine($n)"
     case Modifier(mod) => doc"@${mod.name}"
-    case MayNotRaiseEffects => doc"@mayNotRaiseEffects"
+    case Pure() => doc"@pure"
+    case Bufferable(keepInstances) => if keepInstances then doc"@bufferable" else doc"@buffered"
     case Trm(trm) => doc"@${trm.show}"
     case Config(_) => doc"@config(...)"
+    case Debug(_) => doc"@dbg(...)"
   
-  def mkClone(using State): Annot = this match
-    case Untyped => Untyped
-    case Modifier(mod) => Modifier(mod)
-    case Trm(trm) => Trm(trm.mkClone)
-    case TailRec => TailRec
-    case TailCall => TailCall
-    case Inline => Inline
-    case NoInline => NoInline
-    case MayNotRaiseEffects => MayNotRaiseEffects
-    case c: Config => c
-    case a: Affine => a
+  def mkClone(using State, Erasure): Annot = Cloner(SymbolSubst.Id).annotation(this)
 
 object Annot:
   
-  val Private = Modifier(Keyword.`private`)
+  val Private = Modifier(Keyword.`private`)(N)
+  
+  /** The `declare` modifier in `annotations`, if present. */
+  def declareModifierOf(annotations: Ls[Annot]): Opt[Annot.Modifier] = annotations.collectFirst:
+    case mod @ Annot.Modifier(Keyword.`declare`) => mod
+  
+  /** An annotation whose effect requires a function body. `spelling` names it in source and diagnostics. */
+  sealed trait RequiresFunctionBody(val spelling: Str)
+  
+  /** Where an annotation belongs on a member that has both a separate signature (`fun f: T`) and a definition. */
+  enum Placement:
+    /** Affects only how the body is compiled. */
+    case Definition
+    /** Affects what callers see. */
+    case Signature
+    /** Fits either side. */
+    case Either
+  
+  object Placement:
+    def of(annot: Annot): Placement = annot match
+      case TailRec() | Inline() | NoInline() | Config(_) | Debug(_) | RaiseEffects() => Definition
+      case Pure() | JsSymbol(_) | Affine(_) | PlainField() | Fresh() => Signature
+      case _ => Either
   
 end Annot
 
@@ -101,7 +129,6 @@ sealed trait AnySel extends ResolvableImpl:
   val originalCtx: Opt[SrcScope]
   
   var resolvedTargets: Ls[flow.SelectionTarget] = Nil // * filled during flow analysis
-  var isErroneous: Bool = false // * to avoid reporting follow-on errors after a flow/resolution error
 end AnySel
 
 object AnySel:
@@ -113,7 +140,8 @@ end AnySel
 
 type Resolvable = Term & ResolvableImpl
 
-sealed trait ResolvableImpl:
+// TODO: remove when the new resolution migration is completed.
+sealed trait ResolvableImpl extends ShapeHost, PossiblyErroneous:
   this: Term =>
   
   import Resolvable.CallableDefinition
@@ -131,14 +159,14 @@ sealed trait ResolvableImpl:
   def duplicate(using State): this.type =
     this.match
       case t: Term.Resolved => t.copy()(t.typ)
-      case t: Term.Ref => t.copy()(t.tree, t.refNum, t.typ)
+      case t: Term.Ref => t.copy()(t.tree, t.typ)
       case t: Term.App => t.copy()(t.tree, t.typ, t.resSym)
       case t: Term.TyApp => t.copy()(t.typ)
       case t: Term.Sel => t.copy()(t.sym, t.resSym, t.typ, t.originalCtx)
       case t: Term.SynthSel => t.copy()(t.sym, t.resSym, t.typ, t.originalCtx)
       case t: Term.LeadingDotSel => t.copy()(t.originalCtx)
       case t: Term.SelProj => t.copy()(t.sym, t.resSym, t.typ, t.originalCtx)
-      case t: Term.New => t.copy()(t.typ)
+      case t: Term.New => t.copy()(t.resSym, t.typ)
     .withLocOf(this)
     .asInstanceOf
   
@@ -154,14 +182,14 @@ sealed trait ResolvableImpl:
   def withTyp(typ: Type)(using DebugPrinter): this.type = 
     this.match
       case t: Term.Resolved => t.copy()(S(typ))
-      case t: Term.Ref => t.copy()(t.tree, t.refNum, S(typ))
+      case t: Term.Ref => t.copy()(t.tree, S(typ))
       case t: Term.App => t.copy()(t.tree, S(typ), t.resSym)
       case t: Term.TyApp => t.copy()(S(typ))
       case t: Term.Sel => t.copy()(t.sym, t.resSym, S(typ), t.originalCtx)
       case t: Term.SynthSel => t.copy()(t.sym, t.resSym, S(typ), t.originalCtx)
       case _: Term.LeadingDotSel => lastWords(s"Cannot attach a type to leading dot selection: ${this.showDbg}")
       case t: Term.SelProj => t.copy()(t.sym, t.resSym, S(typ), t.originalCtx)
-      case t: Term.New => t.copy()(S(typ))
+      case t: Term.New => t.copy()(t.resSym, S(typ))
     .withLocOf(this)
     .asInstanceOf
   
@@ -185,15 +213,11 @@ sealed trait ResolvableImpl:
    * This method is only supposed to be called by Resolver. 
    */
   private[semantics] def expand(expansion: Opt[Term]): this.type =
-    // `expansion.isDefined`: Ideally, if a term is already expanded,
-    // one should look at the term's expansion and expand it again. This
-    // check is to prevent one from mistakenly overriding an expansion
-    // without looking at the instantiation.
-    //
-    // `expansion.get =/= newExpansion`: Waiting for @Luyu to revamp the
-    // desugaring stage so that no same term occurs in different places.
+    // An occurrence has one expansion. Reusing it may request that same
+    // expansion again, but further transformations must expand its current
+    // result instead of replacing it. Term equality is occurrence identity.
     if this.expansion.isDefined && this.expansion.get =/= expansion then
-      lastWords(s"Cannot expand the term ${this} multiple times (to different expansions ${expansion.get}).")
+      lastWords(s"Cannot expand the term ${this} multiple times (to different expansions ${expansion}).")
     
     this.expansion = S(expansion)
     this
@@ -204,14 +228,14 @@ sealed trait ResolvableImpl:
   /**
    * A helper function to create a resolved term for this term.
    */
-  def resolved(sym: DefinitionSymbol[?]): Term.Resolved =
+  def resolved(sym: AnyDefinitionSymbol): Term.Resolved =
     Term.Resolved(this, sym)(typ = resolvedTyp)
   
   def hasExpansion = expansion.isDefined
   
-  def defn: Opt[Definition] = resolvedSym match
+  def defn: Opt[Definition] = legacyResolvedSym match
     case S(sym: BlockMemberSymbol) => N
-    case S(sym: DefinitionSymbol[?]) => sym.defn
+    case S(sym: AnyDefinitionSymbol) => sym.defn
     case _ => N
   
   def typDefn = resolvedTyp match
@@ -243,9 +267,9 @@ object Resolvable:
       case defn: TermDefinition => S(CallableDefinition(
         defn.sym,
         defn.params,
-        defn.tparams,
+        defn.signatureHeader.tparams,
         defn.sign,
-        defn.flags,
+        defn.signatureHeader.flags,
         defn.modulefulness,
         defn,
       ))
@@ -254,7 +278,7 @@ object Resolvable:
         Nil,
         if defn.tparams.isEmpty
         then N
-        else S(defn.tparams.map(tp => Param(FldFlags.empty, tp.sym, N, Modulefulness.none))), 
+        else S(defn.tparams.map(tp => Param(FldFlags.empty, tp.sym, N, Modulefulness.none, Nil)(tp.toLoc))),
         defn.rhs,
         TermDefFlags.empty, // TODO: handle class-like definitions with flags
         Modulefulness.none, // TODO: handle modulefulness for class-like definitions
@@ -265,68 +289,82 @@ object Resolvable:
         defn.paramsOpt.toList ::: defn.auxParams, 
         if defn.tparams.isEmpty
         then N
-        else S(defn.tparams.map(tp => Param(FldFlags.empty, tp.sym, N, Modulefulness.none))), 
+        else S(defn.tparams.map(tp => Param(FldFlags.empty, tp.sym, N, Modulefulness.none, Nil)(tp.toLoc))),
         N, // TODO: handle class-like definitions with signatures
         TermDefFlags.empty, // TODO: handle class-like definitions with flags
         Modulefulness.none, // TODO: handle modulefulness for class-like definitions
         defn,
       ))
 
-trait LeadingDotSelImpl(using State):
-  self: Term.LeadingDotSel =>
-  val resSym: FlowSymbol = FlowSymbol.lds(self.nme.name)
-  var resolvedTargets: Ls[flow.SelectionTarget.CompanionMember] = Nil // * filled during flow analysis
-
 case class SrcScope(outer: Elaborator.OuterCtx, parent: Opt[SrcScope]):
   
-  /** Computes the outermost scope from which the current scope can still be accessed.
-    * For instance, from [scp2] here, [scp1] is the outermost accessible base:
-    *     [scp0]
-    *     fun foo =
-    *       [scp1]
-    *       module Foo with
-    *         module Bar with
-    *           [scp2]
-    * and the path is Foo :: Bar :: Nil.
-    * [scp0] cannot access [scp2] because there is a function (Function outer) on the way.
-    * The same would happen for:
-    *     [scp0]
-    *     if ... then // LocalScope also blocks access to [scp1] and [scp2]
-    *       [scp1]
-    *       module Foo with
-    *         module Bar with
-    *           [scp2]
-    */
-  lazy val outermostAcessibleBase: (SrcScope, Ls[InnerSymbol]) =
-      import Elaborator.OuterCtx.*
-      outer match
-      case InnerScope(inner) =>
-        parent match
-        case N => (this, inner :: Nil)
-        case S(par) =>
-          val (base, path) = par.outermostAcessibleBase
-          (base, inner :: path)
-      case _: (Function | LocalScope) | LambdaOrHandlerBlock | NonReturnContext =>
-        (this, Nil)
+  /** Bring a value defined at the root into this scope, capturing each intervening definition in lexical order. */
+  def captureFromRoot[A](value: A)(capture: (A, AnyDefinitionSymbol) => A): A =
+    val enclosing = parent.fold(value)(_.captureFromRoot(value)(capture))
+    outer.resolutionBoundary.fold(enclosing)(capture(enclosing, _))
+
+  /** Whether code written in this scope can access the private members of `owner`: whether it is nested in the
+    * definition of `owner` or of one of its companions, which are the other class-like definitions of its block member
+    * symbol. These are found through `owner`, whose definition is complete, unlike the definitions enclosing this scope,
+    * which may still be in the process of being elaborated. Notably, a subclass of `owner` cannot access these members. */
+  def canAccessPrivatesOf(owner: ClassLikeDef): Bool =
+    def grantsAccess(inner: InnerSymbol): Bool =
+      (inner is owner.sym) || owner.bsym.asCls.exists(_ is inner) || owner.bsym.asModOrObj.exists(_ is inner)
+    outer.inner.exists(grantsAccess) || parent.exists(_.canAccessPrivatesOf(owner))
 
 object SrcScope:
   given s: Ctx => SrcScope = summon[Ctx].scope
 
-enum Term extends Statement:
+
+
+/** A positional aggregate. A lazy spread makes its runtime value a lazy concatenation. */
+sealed trait TupleLiteral extends ShapeHost:
+  val fields: Ls[Elem]
+  val tree: Tree.Tup
+  lazy val hasLazySpread: Bool = fields.exists:
+    case Spd(SpreadKind.Lazy, _, _) => true
+    case _ => false
+
+/** Identifies the values that a lambda returns: the value that its body completes with and, when a `return`
+  * in its body returns from the lambda itself (see `Lam`), the values of these returns.
+  * Resolution collects these values under this slot. Erasure gives the slot the representation of the
+  * lambda's declared result type or, without one, the common representation of the collected values.
+  */
+final class LambdaResultSlot extends HasDelayedErasedType[ErasedValueType]
+
+sealed trait LambdaImpl:
+  val resultSlot = new LambdaResultSlot
+
+enum Term extends Statement, AutoLocated, ShapePublisher:
+  /** Filled by the type interpreter during elaboration; erasure validates the completed result. */
+  private[hkmc2] var typeInterpretation: Opt[TypeResolution] = N
+
   case Error()
   case UnitVal()
+  case DynTy()
   case Missing // Placeholder terms that were not elaborated due to the "lightweight" elaboration mode `Mode.Light`
   case Lit(lit: Literal)
+  
+  // --- NEW ---
+  case SimpleRef(sym: SimpleRefSymbol)(val tree: Opt[Tree.Ident]) extends Term, NewRefImpl
+  case SelfRef(sym: ThisSymbol)(val tree: Tree.Ident) extends Term, NewRefImpl
+  case MemberRef(sym: MemberSymbol)(val tree: Opt[Tree.Ident], val resSym: FlowSymbol) extends Term, NewResolvableImpl, NewRefImpl
+  /** A direct reference to an inherited implementation, retaining the lexical receiver. */
+  case Super(receiver: Term, owner: InnerSymbol, id: Tree.Ident)(val resSym: FlowSymbol) extends Term, NewResolvableImpl, ShapeHost
+  /** An optional class selection fixes the lookup scope for an explicit member projection. */
+  case NewSel(prefix: Term, id: Tree.Ident, cls: Opt[NewSel])(val resSym: FlowSymbol) extends Term, NewSelImpl, ShapeHost
+  /** A name without an explicit binding, looked up in the wildcard opens visible where it is written
+    * (`prefixes`, possibly none) or in implicit namespaces, as `lookup` specifies. */
+  case UnresolvedRef(prefixes: Ls[Term], id: Tree.Ident)(val resSym: FlowSymbol, val lookup: NameLookup)
+    extends Term, UnresolvedRefImpl, ShapeHost
+  case Capture(base: Term, thru: AnyDefinitionSymbol) extends Term
+  // --- LEGACY ---
   /** A term that wraps another term, indicating that the symbol of the inner term is resolved.
     * This is mainly used to disambiguate overloaded definitions. */
-  case Resolved(t: Term, sym: DefinitionSymbol[?])
+  case Resolved(t: Term, sym: AnyDefinitionSymbol)
     (val typ: Opt[Type]) extends Term, ResolvableImpl
   case Ref(sym: Symbol)
-    (val tree: Tree.Ident, val refNum: Int, val typ: Opt[Type]) extends Term, ResolvableImpl
-  case App(lhs: Term, rhs: Term)
-    (val tree: Tree.App, val typ: Opt[Type], val resSym: FlowSymbol) extends Term, ResolvableImpl
-  case TyApp(lhs: Term, targs: Ls[Term])
-    (val typ: Opt[Type]) extends Term, ResolvableImpl
+    (val tree: Tree.Ident, val typ: Opt[Type]) extends Term, ResolvableImpl, AnyRefImpl
   case Sel(prefix: Term, nme: Tree.Ident)
     (val sym: Opt[MemberSymbol], val resSym: FlowSymbol, val typ: Opt[Type], val originalCtx: Opt[SrcScope])
     extends Term, AnySel
@@ -336,11 +374,20 @@ enum Term extends Statement:
   case SelProj(prefix: Term, cls: Term, nme: Tree.Ident)
     (val sym: Opt[MemberSymbol], val resSym: FlowSymbol, val typ: Opt[Type], val originalCtx: Opt[SrcScope])
     extends Term, AnySel
-  case DynSel(prefix: Term, fld: Term, arrayIdx: Bool)
-  case Tup(fields: Ls[Elem])(val tree: Tree.Tup)
+  // --- END ---
+  
+  case App(lhs: Term, rhs: Term)
+    (val tree: Tree.App, val typ: Opt[Type], val resSym: FlowSymbol) extends Term, ResolvableImpl, AppImpl
+  case TyApp(lhs: Term, targs: Ls[Term])
+    (val typ: Opt[Type]) extends Term, ResolvableImpl
+  /** `checked` asks resolution to validate the receiver and determine the element
+    * interface (`obj.[idx]`); it does not require a compile-time index value.
+    * `arrayIdx` independently selects array indexing in the generated code. */
+  case DynSel(prefix: Term, fld: Term, arrayIdx: Bool, checked: Bool)
+  case Tup(fields: Ls[Elem])(val tree: Tree.Tup) extends Term, TupleLiteral
   case Mut(underlying: Tup | Rcd | New | DynNew)
-  case CtxTup(fields: Ls[Elem])(val tree: Tree.Tup)
-  case IfLike(kw: Keyword.SplitLike, form: IfLikeForm, split: SimpleSplit)
+  case CtxTup(fields: Ls[Elem])(val tree: Tree.Tup) extends Term, TupleLiteral
+  case IfLike(kw: Keyword.SplitLike, form: IfLikeForm, split: SimpleSplit) extends Term, ShapeHost
   /** `If` expressions synthesized by the pattern compiler. It should only be
    *  created and used in `Lowering`. One must make sure that all terms in the
    *  split are correctly resolved. In the future, we might look for a way to
@@ -352,19 +399,28 @@ enum Term extends Statement:
    *  branch matches. Used by `ups.FixedPointCompiler` to drive the generated
    *  matcher machine. */
   case SynthWhile(split: Split)
-  case Lam(params: ParamList, body: Term)
+  /** A function that takes `params` and returns the result of `body`.
+    * A function literal declares no result type, and a `return` in its body returns from the enclosing definition.
+    * A definition is also elaborated into one `Lam` for each parameter list that it writes after those of its
+    * signature, as `fun f(x)(y): Int = ...` does for `(y)` following `fun f: Int -> (Int -> Int)`.
+    * The body of the last of these functions is the body of the definition: a `return` in it returns from this
+    * function, and `declaredResult` is the result type that the definition declares. As for a definition, the
+    * values that the body returns must have this type, and callers observe it in place of those values.
+    */
+  case Lam(params: ParamList, body: Term)(val declaredResult: Opt[Term]) extends Term, LambdaImpl
   case FunTy(lhs: Term, rhs: Term, eff: Opt[Term])
   case Forall(tvs: Ls[QuantVar], outer: Opt[VarSymbol], body: Term)
   case Constrained(constraints: Ls[SubConstraint], body: Term)
   case WildcardTy(in: Opt[Term], out: Opt[Term])
   case Blk(stats: Ls[Statement], res: Term) extends Term, BlkImpl
-  case Rcd(mut: Bool, stats: Ls[Statement])
+  case Rcd(mut: Bool, stats: Ls[Statement]) extends Term, ShapeHost
   case Quoted(body: Term)
   case Unquoted(body: Term)
   case New(cls: Term, args: Ls[Term], rft: Opt[ClassSymbol -> ObjBody])
-    (val typ: Opt[Type]) extends Term, ResolvableImpl
+    (val resSym: FlowSymbol, val typ: Opt[Type]) extends Term, ResolvableImpl
   case DynNew(cls: Term, args: Ls[Term])
-  case Asc(term: Term, ty: Term)
+  /** A source type ascription. Its erased target identifies the runtime representation of the result. */
+  case Asc(term: Term, ty: Term) extends Term, HasDelayedErasedType[ErasedValueType]
   case CompType(lhs: Term, rhs: Term, pol: Bool)
   case Neg(rhs: Term)
   case Region(name: VarSymbol, body: Term)
@@ -380,11 +436,34 @@ enum Term extends Statement:
   case Continue(label: LabelSymbol)
   case Try(body: Term, finallyDo: Term)
   case Annotated(annot: Annot, target: Term)
+  // Each argument term represents one constructor argument list, as in New.
   case Handle(lhs: LocalVarSymbol, rhs: Term, args: List[Term],
-    derivedClsSym: ClassSymbol, defs: Ls[HandlerTermDefinition], body: Term)
+    derivedClsSym: ClassSymbol, defs: Ls[HandlerTermDefinition], body: Term)(
+    // Abortive handlers never resume their body: a method's result is the handled expression's result.
+    val isAbortive: Bool)
   case LeadingDotSel(nme: Tree.Ident)(
       val originalCtx: Opt[SrcScope]
     ) (using State) extends Term, ResolvableImpl, LeadingDotSelImpl
+  
+  // Terms are individual occurrences with their own resolution state and source
+  // locations. Comparing their syntax does not establish that they denote the
+  // same value; clients such as pattern normalization compare symbols instead.
+  final override def equals(that: Any): Bool = that match
+    case that: Term => this eq that
+    case _ => false
+  final override def hashCode: Int = System.identityHashCode(this)
+  
+  def withoutCaptures: Term = this match
+    case Capture(base, _) => base.withoutCaptures
+    case _ => this
+
+  /** Class target validation looks through wrappers with no runtime representation.
+    * Shape propagation still processes captures to retain their provenance.
+    */
+  def classHead: Term = this match
+    case Capture(base, _) => base.classHead
+    case TyApp(base, _) => base.classHead
+    case _ => this
   
   def expanded: Term = this match
     case t: Resolvable => t.expansion match
@@ -411,6 +490,7 @@ enum Term extends Statement:
    * elaboration. 
    */
   lazy val symbol: Opt[Symbol] = this match
+    case Capture(base, _) => base.symbol
     case res: Resolved => S(res.sym)
     case Ref(sym) => S(sym)
     case sel: Sel => sel.sym
@@ -421,17 +501,42 @@ enum Term extends Statement:
   
   /**
    * The symbol representing the evaluation result of the term. This
-   * symbol is resolved during the resolution stage.
+   * symbol is resolved during the resolution stage. Reading its final value requires
+   * erasure; elaboration must listen for shapes instead.
    */
-  def resolvedSym: Opt[Symbol] = expanded match
+  def resolvedSym(using Erasure): Opt[Symbol] = resolvedSymImpl
+
+  /** Read-only lookup shared by erasure and legacy consumers of completed imports.
+    * The public accessors establish completion before reading new-resolution targets.
+    */
+  private def resolvedSymImpl: Opt[Symbol] = expanded match
     case res: Resolved => S(res.sym)
+    case SimpleRef(sym) => S(sym)
+    case Capture(base, _) => base.resolvedSymImpl
+    case ref: UnresolvedRef if ref.resolvedMembers.distinct.sizeCompare(1) =/= 0 => N
+    case sel: NewSel if sel.hasAmbiguousClassImpl => N
+    case ref: NewResolvable =>
+      if ref.isErroneous then N else ref.resolvedTargets.distinct match
+        case sym :: Nil => S(sym)
+        case _ => N
     case ref: Ref => ref.symbol
     case sel: Sel => sel.sym
     case sel: SynthSel => sel.sym
     case sel: SelProj => sel.sym
-    case app: TyApp => app.lhs.resolvedSym
+    case app: TyApp => app.lhs.resolvedSymImpl
     case _ => N
   
+  /** The old resolver may inspect its own expansions while resolving legacy terms,
+    * and completed references in imported new-resolution signatures. Never observe
+    * a new reference while its defining block can still change its selected targets.
+    */
+  private[semantics] def legacyResolvedSym: Opt[Symbol] = expanded match
+    case term: (NewResolvable | NewRefImpl | Capture) =>
+      assert(term.originalData.completed, "Legacy symbol query on an incomplete new-resolution term")
+      term.resolvedSymImpl
+    case app: TyApp => app.lhs.legacyResolvedSym
+    case term => term.symbol
+
   def resolvedTyp: Opt[Type] = expanded match
     case res: Resolved => res.typ
     case ref: Ref => ref.typ
@@ -448,6 +553,9 @@ enum Term extends Statement:
     * (These definitions were generated as part of a slop PR.) */
   lazy val freeVars: Set[Str] = this match
     case Ref(sym) => Set.single(sym.nme)
+    case SimpleRef(sym) => Set.single(sym.nme)
+    case MemberRef(sym) => Set.single(sym.nme)
+    case SelfRef(sym) => Set.single(sym.nme)
     case Lam(params, body) =>
       val paramNames = params.allParams.iterator.map(_.sym.nme).toSet
       body.freeVars -- paramNames
@@ -468,12 +576,16 @@ enum Term extends Statement:
       val bodyFree = body.freeVars
       if bodyFree(result.nme) then bodyFree - result.nme else bodyFree
     case Forall(_, _, body) => body.freeVars
-    case Error | Missing | _: Lit | _: UnitVal | _: LeadingDotSel | _: Continue => Set.empty
+    case Error | Missing | _: Lit | _: DynTy | _: UnitVal | _: LeadingDotSel | _: Continue => Set.empty
     case Break(_, result, value) => value.iterator.flatMap(_.freeVars).toSet + result.nme
     case _ => subTerms.iterator.flatMap(_.freeVars).toSet
 
   def sel(id: Tree.Ident, sym: Opt[MemberSymbol])(using State, Elaborator.Ctx): Sel =
     Sel(this, id)(sym, FlowSymbol.sel(id.name), N, S(summon))
+  /** Select a known synthetic member without performing source-level lookup. */
+  def synthSel(sym: MemberSymbol)(using State): SynthSel =
+    SynthSel(this, Tree.Ident(sym.nme))(S(sym), FlowSymbol.synthSel(sym.nme), N, N)
+
   def selNoSym(nme: Str, synth: Bool = false)(using State, Elaborator.Ctx): Sel | SynthSel =
     val id = new Tree.Ident(nme)
     if synth
@@ -484,77 +596,22 @@ enum Term extends Statement:
     App(this, Tup(args.toList.map(PlainFld(_)))(Tree.DummyTup))
       (Tree.App(Tree.Dummy, Tree.Dummy), N, FlowSymbol(""))
   
-  override def mkClone(using State): Term = 
-    val that = this match
-      case Error() => Error()
-      case UnitVal() => UnitVal()
-      case Missing => Missing
-      case Lit(Tree.StrLit(value)) => Lit(Tree.StrLit(value))
-      case Lit(Tree.IntLit(value)) => Lit(Tree.IntLit(value))
-      case Lit(Tree.DecLit(value)) => Lit(Tree.DecLit(value))
-      case Lit(Tree.BoolLit(value)) => Lit(Tree.BoolLit(value))
-      case Lit(Tree.UnitLit(value)) => Lit(Tree.UnitLit(value))
-      case term @ Resolved(t, sym) => Resolved(t.mkClone, sym)(term.typ)
-      case term @ Ref(sym) => Ref(sym)(Tree.Ident(term.tree.name), term.refNum, term.typ)
-      case term @ App(lhs, rhs) => App(lhs.mkClone, rhs.mkClone)(term.tree, term.typ, term.resSym)
-      case term @ TyApp(lhs, targs) => TyApp(lhs.mkClone, targs.map(_.mkClone))(term.typ)
-      case term @ Sel(prefix, nme) => Sel(prefix.mkClone, Tree.Ident(nme.name))(term.sym, term.resSym, term.typ, term.originalCtx)
-      case term @ SynthSel(prefix, nme) => SynthSel(prefix.mkClone, Tree.Ident(nme.name))(term.sym, term.resSym, term.typ, term.originalCtx)
-      case term @ LeadingDotSel(nme) => LeadingDotSel(Tree.Ident(nme.name))(term.originalCtx)
-      case DynSel(prefix, fld, arrayIdx) => DynSel(prefix.mkClone, fld.mkClone, arrayIdx)
-      case term @ Tup(fields) => Tup(fields.map {
-        case f: Fld => f.copy(term = f.term.mkClone, asc = f.asc.map(_.mkClone))
-        case s: Spd => s.copy(term = s.term.mkClone)
-      })(term.tree)
-      case Mut(underlying) => Mut(underlying.mkClone.asInstanceOf[Tup | Rcd | New | DynNew])
-      case term @ CtxTup(fields) => CtxTup(fields.map {
-        case f: Fld => f.copy(term = f.term.mkClone, asc = f.asc.map(_.mkClone))
-        case s: Spd => s.copy(term = s.term.mkClone)
-      })(term.tree)
-      case IfLike(kw, form, split) => IfLike(kw, form, split.mkClone)
-      case SynthIf(split) => SynthIf(split.mkClone)
-      case SynthWhile(split) => SynthWhile(split.mkClone)
-      case Lam(params, body) => Lam(params, body.mkClone)
-      case FunTy(lhs, rhs, eff) => FunTy(lhs.mkClone, rhs.mkClone, eff.map(_.mkClone))
-      case Forall(tvs, outer, body) => Forall(tvs, outer, body.mkClone)
-      case Constrained(constraints, body) => Constrained(constraints, body.mkClone)
-      case WildcardTy(in, out) => WildcardTy(in.map(_.mkClone), out.map(_.mkClone))
-      case blk: Blk => blk.mkBlkClone
-      case Rcd(mut, stats) => Rcd(mut, stats.map(_.mkClone))
-      case Quoted(body) => Quoted(body.mkClone)
-      case Unquoted(body) => Unquoted(body.mkClone)
-      case term @ New(cls, args, rft) =>
-        New(cls.mkClone, args.map(_.mkClone), rft.map { case (cs, ob) => cs -> ObjBody(ob.blk.mkBlkClone) })(term.typ)
-      case DynNew(cls, args) => DynNew(cls.mkClone, args.map(_.mkClone))
-      case term @ SelProj(prefix, cls, proj) =>
-        SelProj(prefix.mkClone, cls.mkClone, Tree.Ident(proj.name))(term.sym, term.resSym, term.typ, term.originalCtx)
-      case Asc(term, ty) => Asc(term.mkClone, ty.mkClone)
-      case CompType(lhs, rhs, pol) => CompType(lhs.mkClone, rhs.mkClone, pol)
-      case Neg(rhs) => Neg(rhs.mkClone)
-      case Region(name, body) => Region(name, body.mkClone)
-      case RegRef(reg, value) => RegRef(reg.mkClone, value.mkClone)
-      case Assgn(lhs, rhs) => Assgn(lhs.mkClone, rhs.mkClone)
-      case Drop(trm) => Drop(trm.mkClone)
-      case Deref(ref) => Deref(ref.mkClone)
-      case SetRef(ref, value) => SetRef(ref.mkClone, value.mkClone)
-      case Ret(result) => Ret(result.mkClone)
-      case Throw(result) => Throw(result.mkClone)
-      case Label(label, result, body, hasNonLocalContinueDispatch) => Label(label, result, body.mkClone, hasNonLocalContinueDispatch)
-      case Break(label, result, value) => Break(label, result, value.map(_.mkClone))
-      case Continue(label) => Continue(label)
-      case Try(body, finallyDo) => Try(body.mkClone, finallyDo.mkClone)
-      case Annotated(annot, target) => Annotated(annot, target.mkClone)
-      case Handle(lhs, rhs, args, derivedClsSym, defs, body) =>
-        Handle(lhs, rhs.mkClone, args.map(_.mkClone), derivedClsSym, defs, body.mkClone)
-    (this, that) match
-      case (self: Resolvable, that: Resolvable) if self.expansion.isDefined =>
-        that.expand(self.expansion.get.map(_.mkClone))
-      case _ =>
-        that
+  /** Clone a resolved expression with fresh bound symbols, retaining source identifiers
+    * and completed resolution. Only already-cached locations are copied.
+    */
+  override def mkClone(using State, Erasure): Term = Cloner(SymbolSubst.Id).term(this)
   
 end Term
 
 object Term:
+  /** Builds a lambda after source erasure with the representation of its body's result.
+    * Pass `N` when the generated body has no known result representation.
+    */
+  def erasedLambda(params: ParamList, body: Term, resultType: Opt[ErasedValueType]): Lam =
+    val lam: Lam = Lam(params, body)(N)
+    lam.resultSlot.erasedType = resultType
+    lam
+
   /** Compute the free variable names of a block given its statements and the
     * free vars of its result term. Processes statements right-to-left so that
     * bindings introduced by `LetDecl`, `TermDefinition`, class definitions,
@@ -585,7 +642,7 @@ object Term:
   private[semantics] def termDefFreeVars(td: TermDefinition): Set[Str] =
     val paramNames = td.params.iterator.flatMap(_.allParams).map(_.sym.nme).toSet
     val bodyFree = td.body.iterator.flatMap(_.freeVars).toSet
-    val signFree = td.sign.iterator.flatMap(_.freeVars).toSet
+    val signFree = td.typeAnnotations.flatMap(_.freeVars).toSet
     (bodyFree ++ signFree) -- paramNames
   
   /** Free vars of a ClassLikeDef body, with constructor params subtracted. */
@@ -605,6 +662,7 @@ extension (self: Blk)
 
 
 case class ShowCfg(
+  showErasedTypes: Bool,
   showExpansionMappings: Bool,
   showFlowSymbols: Bool,
   debug: Bool,
@@ -615,7 +673,10 @@ end ShowCfg
 
 object ShowCfg:
   // * For use when displaying things for internal use (not for end users)
-  val internal = ShowCfg(
+  // Each display must collect its own symbols: sharing this set across compilations retains
+  // their owner states and resolver graphs, and lets parallel displays mutate the same set.
+  def internal: ShowCfg = ShowCfg(
+    showErasedTypes = true,
     showFlowSymbols = true,
     showExpansionMappings = false,
     debug = false,
@@ -623,368 +684,149 @@ object ShowCfg:
 end ShowCfg
 
 
-sealed trait Statement extends AutoLocated, ProductWithExtraInfo:
-  
-  def mkClone(using State): Statement = this match
-    case t: Term => lastWords(s"overridden implementation")
-    case d: Definition => ???
-    case imp: Import => Import(imp.sym, imp.str, imp.file, imp.kind)
-    case LetDecl(sym, annotations) => LetDecl(sym, annotations.map(_.mkClone))
-    case RcdField(field, rhs) => RcdField(field.mkClone, rhs.mkClone)
-    case RcdSpread(rcd) => RcdSpread(rcd.mkClone)
-    case DefineVar(sym, rhs) => DefineVar(sym, rhs.mkClone)
-    case sc: SetConfig => sc
-  
-  def describe: Str =
-    val desc = this match
-      case Error() => "‹error›"
-      case UnitVal() => "unit value"
-      case Lit(lit) => lit.describeLit
-      case Ref(sym) => "reference"
-      case App(lhs, rhs) => "application"
-      case TyApp(lhs, targs) => "type application"
-      case Sel(pre, nme) => "selection"
-      case SynthSel(pre, nme) => "selection"
-      case DynSel(o, f, _) => "dynamic selection"
-      case Tup(fields) => "tuple literal"
-      case CtxTup(fields) => "contextual tuple literal"
-      case IfLike(_, IfLikeForm.ReturningIf, body) => "`if` expression"
-      case IfLike(_, IfLikeForm.ImperativeIf, body) => "`if` statement"
-      case IfLike(_, IfLikeForm.While, body) => "`while` statement"
-      case SynthIf(split) => "synthetic `if` expression"
-      case SynthWhile(split) => "synthetic `while` expression"
-      case Lam(params, body) => "function literal"
-      case FunTy(lhs, rhs, eff) => "function type"
-      case Forall(tvs, outer, body) => "universal quantification"
-      case Constrained(constraints, body) => "constrained type"
-      case WildcardTy(in, out) => "wildcard type"
-      case Blk(stats, res) => "block"
-      case Quoted(term) => "quoted term"
-      case Unquoted(term) => "unquoted term"
-      case New(cls, args, rft) => "object creation"
-      case SelProj(pre, cls, proj) => "field selection"
-      case Asc(term, ty) => "type ascription"
-      case CompType(lhs, rhs, pol) => if pol then "alternation" else "composition"
-      case Neg(rhs) => "negation type"
-      case Region(name, body) => "region expression"
-      case RegRef(reg, value) => "reference creation"
-      case Assgn(lhs, rhs) => "assignment"
-      case SetRef(ref, value) => "mutable reference assignment"
-      case Drop(ref) => "drop"
-      case Deref(ref) => "dereference"
-      case Throw(e) => "throw"
-      case Label(label, _, _, _) => s"label '${label.nme}'"
-      case Break(label, _, _) => s"break to label '${label.nme}'"
-      case Continue(label) => s"continue to label '${label.nme}'"
-      case Annotated(annotation, target) => "annotation"
-      case Ret(res) => "return"
-      case Try(body, finallyDo) => "try expression"
-      case Missing => "missing"
-      case LeadingDotSel(name) => "leading dot selection"
-      case Resolved(t, sym) => t.describe
-      case s => TODO(s)
-    this match
-      case self: Resolvable => self.resolvedTyp match
-        case S(typ) => s"${desc} of type ${typ.show}"
-        case N => desc
-      case _ => desc
-  
-  def extraInfo(using DebugPrinter): Str = this match
-    case r: Resolvable if r.resolvedSym.isDefined || r.resolvedTyp.isDefined => (
-        r.resolvedSym.map(s => s"sym=${s.showAsPlain}") ::
-        r.resolvedTyp.map(s => s"typ=${s.showDbg}") :: Nil
-      ).flatten.mkString(",")
-    case r: SelProj => r.symbol.mkString
-    case _ => ""
-  
-  def subStatements: Vector[Statement] = this match
-    case Blk(stats, res) => stats.toVector :+ res
-    case _ => subTerms
-  def subTerms: Vector[Term] = this match
-    case Error() | Missing | _: Lit | _: Ref | _: UnitVal => Vector.empty
-    case Resolved(t, sym) => Vector.single(t)
-    case App(lhs, rhs) => Vector.double(lhs, rhs)
-    case RcdField(lhs, rhs) => Vector.double(lhs, rhs)
-    case RcdSpread(bod) => Vector.single(bod)
-    case FunTy(lhs, rhs, eff) => Vector.double(lhs, rhs) ++ eff.toVector
-    case TyApp(pre, tarsg) => pre +: tarsg.toVector
-    case Sel(pre, _) => Vector.single(pre)
-    case SynthSel(pre, _) => Vector.single(pre)
-    case DynSel(o, f, _) => Vector.double(o, f)
-    case Tup(fields) => fields.flatMap(_.subTerms).toVector
-    case Mut(und) => Vector.single(und)
-    case CtxTup(fields) => fields.flatMap(_.subTerms).toVector
-    case IfLike(_, _, split) => split.subTerms
-    case SynthIf(split) => split.subTerms
-    case SynthWhile(split) => split.subTerms
-    case Lam(params, body) => params.allParams.iterator.flatMap(_.sign).toVector :+ body
-    case Blk(stats, res) => stats.flatMap(_.subTerms).toVector :+ res
-    case Rcd(mut, stats) => stats.flatMap(_.subTerms).toVector
-    case Quoted(term) => Vector.single(term)
-    case Unquoted(term) => Vector.single(term)
-    case New(cls, args, rft) => (cls +: args.toVector) ++ rft.toVector.flatMap(_._2.blk.subTerms)
-    case DynNew(cls, args) => cls +: args.toVector
-    case SelProj(pre, cls, _) => Vector.double(pre, cls)
-    case Asc(term, ty) => Vector.double(term, ty)
-    case Ret(res) => Vector.single(res)
-    case Throw(res) => Vector.single(res)
-    case Label(_, _, body, _) => Vector.single(body)
-    case Break(_, _, value) => value.toVector
-    case Continue(_) => Vector.empty
-    case Forall(_, _, body) => Vector.single(body)
-    case Constrained(constraints, body) => constraints.flatMap(_.subTerms).toVector :+ body
-    case WildcardTy(in, out) => in.toVector ++ out.toVector
-    case CompType(lhs, rhs, _) => Vector.double(lhs, rhs)
-    case LetDecl(sym, annotations) => annotations.flatMap(_.subTerms).toVector
-    case DefineVar(sym, rhs) => Vector.single(rhs)
-    case Region(_, body) => Vector.single(body)
-    case RegRef(reg, value) => Vector.double(reg, value)
-    case Assgn(lhs, rhs) => Vector.double(lhs, rhs)
-    case SetRef(lhs, rhs) => Vector.double(lhs, rhs)
-    case Drop(term) => Vector.single(term)
-    case Deref(term) => Vector.single(term)
-    case TermDefinition(_, _, _, pss, tps, sign, body, _, _, annotations, _) =>
-      pss.toVector.flatMap(_.subTerms) ++ tps.getOrElse(Nil).flatMap(_.subTerms).toVector ++ sign.toVector ++ body.toVector ++ annotations.flatMap(_.subTerms).toVector
-    case cls: ClassDef =>
-      (cls.paramsOpt.toVector.flatMap(_.subTerms) :+ cls.body.blk) ++ cls.annotations.flatMap(_.subTerms).toVector
-    case mod: ModuleOrObjectDef =>
-      ( mod.paramsOpt.toVector.flatMap(_.subTerms) :+ mod.body.blk) ++ mod.annotations.flatMap(_.subTerms).toVector
-    case td: TypeDef =>
-      td.rhs.toVector ++ td.annotations.flatMap(_.subTerms).toVector
-    case pat: PatternDef =>
-      (pat.paramsOpt.toVector.flatMap(_.subTerms) :+ pat.body.blk) ++ pat.annotations.flatMap(_.subTerms).toVector
-    case Import(sym, str, pth, kind) => Vector.empty
-    case Try(body, finallyDo) => Vector.single(body) ++ Vector.single(finallyDo)
-    case Handle(lhs, rhs, args, derivedClsSym, defs, bod) => (rhs +: args.toVector) ++ defs.flatMap(_.td.subTerms).toVector :+ bod
-    case Neg(e) => Vector.single(e)
-    case Annotated(ann, target) => ann.subTerms ++ Vector.single(target)
-    case LeadingDotSel(nme) => Vector.empty
-    case SetConfig(_) => Vector.empty
-  
-  // private def treeOrSubterms(t: Tree, t: Term): Ls[Located] = t match
-  private def treeOrSubterms(t: Tree): Vector[Located] = t match
-    case Tree.DummyApp | Tree.DummyTup => subTerms
-    case _ => Vector.single(t)
-  
-  protected def children: Vector[Located] = this match
-    case t: Lit => Vector.single(t.lit.asTree)
-    case t: Ref => treeOrSubterms(t.tree)
-    case t: Tup => treeOrSubterms(t.tree)
-    case l: Lam => Vector.double(l.params, l.body)
-    case t: App => treeOrSubterms(t.tree)
-    case IfLike(_, _, split) => Vector.single(split)
-    case SynthIf(split) => Vector.single(split)
-    case SynthWhile(split) => Vector.single(split)
-    case SynthSel(pre, nme) => Vector.double(pre, nme)
-    case Sel(pre, nme) => Vector.double(pre, nme)
-    case SelProj(prefix, cls, proj) => Vector.triple(prefix, cls, proj)
-    case _ =>
-      subTerms // TODO more precise (include located things that aren't terms)
-  
-  def show(using Scope, ShowCfg, Raise): Document =
-    def res: Document = this match
-      case lit: Lit => lit.lit.idStr
-      case r: Ref =>
-        r.sym match
-        case _: BuiltinSymbol => r.sym.nme
-        case _ => r.sym.showName
-      case sel: Sel =>
-        if summon[ShowCfg].showFlowSymbols
-        then doc"${sel.prefix.show}.${sel.sym.fold(doc"${sel.nme.name}‹?›")(_.showName)}"
-        else doc"${sel.prefix.show}.${sel.nme.name}"
-      case sel: SynthSel =>
-        if summon[ShowCfg].showFlowSymbols
-        then doc"⟨${sel.prefix.show}.⟩${sel.sym.fold(doc"${sel.nme.name}‹?›")(_.showName)}"
-        else doc"${sel.prefix.show}.${sel.nme.name}"
-      case Resolved(trm, sym) =>
-        trm.show
-      case app: App =>
-        doc"${app.lhs.show}${app.rhs.showAsParams}${
-          if summon[ShowCfg].showFlowSymbols
-          then
-            summon[ShowCfg].shownSymbols.add(app.resSym)
-            "‹" :: app.resSym.showPlainName :: "›"
-          else ""
-        }"
-      case lam: Lam => doc"${lam.params.show} => ${lam.body.show}"
-      case nw: New => doc"new ${nw.cls.show}${nw.args.map(_.showAsParams).mkDocument()}${
-        nw.rft.fold(doc"")(doc" with " :: _._2.blk.show)}"
-      case tup: Tup => bracketed("[", "]", insertBreak = true):
-        tup.fields.map(_.show).mkDocument(doc", # ")
-      case blk: Blk => braced:
-        doc" # " :: (blk.stats :::
-            blk.res.match
-            case Lit(Tree.UnitLit(false)) => Nil
-            case res => res :: Nil
-          ).map(_.show).mkDocument(doc", # ")
-      case ld: LetDecl =>
-        (ld.annotations.map(_.show) ::: doc"let ${ld.sym.showName}" :: Nil).mkDocument()
-      case df: DefineVar =>
-        doc"${df.sym.showName} = ${df.rhs.show}"
-      case td: TermDefinition =>
-          td.annotations.map(_.show).mkDocument()
-          :: doc"${td.k.str} ${td.sym.showName}"
-          :: (if td.tparams.isEmpty then doc""
-            else doc"[${td.tparams.get.map(_.sym.showName).mkDocument(", ")}]")
-          :: td.params.map(_.show).mkDocument()
-          :: td.sign.fold(doc"")(s => doc": ${s.show}")
-          :: (if summon[ShowCfg].showFlowSymbols then doc" ‹${td.bsym.flow.showName}›" else doc"")
-          :: td.body.fold(doc"")(b => doc" = ${b.show}")
-      case cld: ClassLikeDef =>
-          cld.annotations.map(_.show).mkDocument()
-          :: doc"${cld.kind.str} ${cld.sym.nme}"
-          :: (if cld.tparams.isEmpty then doc""
-            else doc"[${cld.tparams.map(_.sym.showName).mkDocument(", ")}]")
-          :: cld.paramsOpt.map(_.show).toList.mkDocument()
-          :: cld.auxParams.map(_.show).mkDocument()
-          :: doc" ${cld.body.blk.show}"
-      case imp: Import =>
-        doc"import ${"\""}.../${imp.file.last}${"\""} as ${imp.sym.showName}"
-      case LeadingDotSel(name) => doc"_?_.${name.name}"
-      case Error() => doc"‹error›"
-      case _ =>
-        doc"TODO[show:${getClass.getSimpleName}](${toString})"
-    this match
-    case t: Resolvable => t.expansion match
-      case S(S(exp)) =>
-        val rhs = exp.show(using summon, summon[ShowCfg].copy(showExpansionMappings = false))
-        if summon[ShowCfg].showExpansionMappings then
-          if exp === t then rhs
-          // ^ Some expansions only modify meta-data, such as types and symbols;
-          //    we don't print them for conciseness
-          else res :: doc"{ ~> " :: rhs :: doc" }"
-        else exp.show
-      case _ => res
-    case _ => res
-  
-  def size: Int = this match
-    case Lit(Tree.StrLit(str)) => str.size / 4 + 1
-    case _ => subTerms.iterator.map(_.size).sum + 1
-  
-  def showDbg(using DebugPrinter): Str = this match
-    case r: Ref => r.sym.showAsPlain
-    case r: Resolved =>
-      s"${r.showPlain}‹${r.sym}›"
-    case trm: Term =>
-      // s"$showPlain‹${trm.symbol.getOrElse("")}›"
-      s"$showPlain${trm.symbol.fold("")("‹"+_+"›")}"
-    case _ =>
-      showPlain
+sealed trait Statement extends StatementImpl
 
-  def showAsParams(using Scope, ShowCfg, Raise): Document = this match
-    case tup: Tup => doc"(${tup.fields.map(_.show).mkDocument(", ")})"
-    case _ => doc"(...$show)"
-  
-  def showDbgAsParams(using DebugPrinter): Str = this match
-    case tup: Tup => s"(${tup.fields.map(_.showDbg).mkString(", ")})"
-    case _ => s"(...$showDbg)"
-  
-  def showPlain(using DebugPrinter): Str = this match
-    case Term.UnitVal() => "()"
-    case Lit(lit) => lit.idStr
-    case Resolved(t, sym) => t.showPlain
-    case r @ Ref(symbol) => symbol.toString + symbol.getState.dbgRefNum(r.refNum)
-    case App(lhs, rhs) => s"${lhs.showDbg}${rhs.showDbgAsParams}"
-    case RcdField(lhs, rhs) => s"${lhs.showDbg}: ${rhs.showDbg}"
-    case RcdSpread(bod) => s"...${bod.showDbg}"
-    case FunTy(lhs: Tup, rhs, eff) =>
-      s"${lhs.fields.map(_.showDbg).mkString(", ")} ->${
-        eff.map(e => s"{${e.showDbg}}").getOrElse("")} ${rhs.showDbg}"
-    case FunTy(lhs, rhs, eff) =>
-      s"(...${lhs.showDbg}) ->${eff.map(e => s"{${e.showDbg}}").getOrElse("")} ${rhs.showDbg}"
-    case TyApp(lhs, targs) => s"${lhs.showDbg}[${targs.mkString(", ")}]"
-    case Forall(tvs, outer, body) => s"forall ${tvs.mkString(", ")}${outer.map(v => s", outer $v").mkString}: ${body.toString}"
-    case Constrained(constraints, body) => s"[${constraints.map(_.showDbg).mkString(", ")}] => ${body.showDbg}"
-    case WildcardTy(in, out) => s"in ${in.map(_.toString).getOrElse("⊥")} out ${out.map(_.toString).getOrElse("⊤")}"
-    case Sel(pre, nme) => s"${pre.showDbg}.${nme.name}"
-    case SynthSel(pre, nme) => s"(${pre.showDbg}.)${nme.name}"
-    case DynSel(pre, fld, _) => s"${pre.showDbg}[${fld.showDbg}]"
-    case IfLike(kw, _, split) => s"${kw.name} { ${split.showDbg} }"
-    case SynthIf(split) => s"if { ${split.showDbg} }"
-    case SynthWhile(split) => s"while { ${split.showDbg} }"
-    case Lam(params, body) => s"λ${params.showDbg}. ${body.showDbg}"
-    case Blk(stats, res) =>
-      (stats.map(_.showDbg + "; ") :+ (res match { case Lit(Tree.UnitLit(false)) => "" case x => x.showDbg + " " }))
-      .mkString("{ ", "", "}")
-    case Rcd(mut, stats) =>
-      (if mut then "mut " else "") + stats.map(_.showDbg + "; ").mkString("{ ", "", "}")
-    case Quoted(term) => s"""code"${term.showDbg}""""
-    case Unquoted(term) => s"$${${term.showDbg}}"
-    case New(cls, args, rft) =>
-      s"new ${cls.showDbg}${args.map(_.showDbgAsParams).mkString}${rft.fold("")(r => s"{ ${r._2.blk.showDbg} }")}"
-    case DynNew(cls, args) =>
-      s"new! ${cls.showDbg}${args.map(_.showDbgAsParams).mkString}"
-    case SelProj(pre, cls, proj) => s"${pre.showDbg}.${cls.showDbg}#${proj.name}"
-    case Asc(term, ty) => s"${term.toString}: ${ty.toString}"
-    case LetDecl(sym, _) => s"let ${sym}"
-    case DefineVar(sym, rhs) => s"${sym} = ${rhs.showDbg}"
-    case Handle(lhs, rhs, args, derivedClsSym, defs, bod) =>
-      s"handle ${lhs} = ${rhs}(${args.mkString(", ")}) ${defs} in ${bod}"
-    case Region(name, body) => s"region ${name.nme} in ${body.showDbg}"
-    case RegRef(reg, value) => s"(${reg.showDbg}).ref ${value.showDbg}"
-    case Assgn(lhs, rhs) => s"${lhs.showDbg} := ${rhs.showDbg}"
-    case SetRef(lhs, rhs) => s"${lhs.showDbg} := ${rhs.showDbg}"
-    case Drop(term) => s"drop $term"
-    case Deref(term) => s"!$term"
-    case Neg(ty) => s"~${ty.showDbg}"
-    case CompType(lhs, rhs, pol) => s"${lhs.showDbg} ${if pol then "|" else "&"} ${rhs.showDbg}"
-    case Error() => "<error>"
-    case Tup(fields) => fields.map(_.showDbg).mkString("[", ", ", "]")
-    case Mut(und) => s"mut ${und.showDbg}"
-    case CtxTup(fields) => fields.map(_.showDbg).mkString("‹using›[", ", ", "]")
-    case TermDefinition(k, sym, tsym, pss, tps, sign, body, flags, _, _, _) =>
-      s"${flags.showDbg}${k.str} ${sym}${
-        tps.map(_.map(_.showDbg)).mkStringOr(", ", "[", "]")
-      }${
-        pss.map(_.showDbg).mkString("")
-      }${sign.fold("")(": "+_.showDbg)}${
-        body match
-          case S(x) => " = " + x.showDbg
-          case N => ""
-        }"
-    case cls: ClassLikeDef =>
-      s"${cls.kind} ${cls.sym.nme}${
-        cls.tparams.map(_.showDbg).mkStringOr(", ", "[", "]")}${
-        cls.paramsOpt.fold("")(_.toString)} ${cls.body}"
-    case Import(sym, str, file, kind) => s"import $str from ${file}"
-    case Annotated(ann, target) => s"@${ann} ${target.showDbg}"
-    case Throw(res) => s"throw ${res.showDbg}"
-    case Label(label, _, body, _) => s"do ${label.nme}: ${body.showDbg}"
-    case Break(label, _, value) => s"${label.nme}.break${value.fold("")(v => s" ${v.showDbg}")}"
-    case Continue(label) => s"${label.nme}.continue"
-    case Try(body, finallyDo) => s"try ${body.showDbg} finally ${finallyDo.showDbg}"
-    case Ret(res) => s"return ${res.showDbg}"
-    case TypeDef(sym, _, tparams, rhs, _, _) =>
-      s"type ${sym}${tparams.mkStringOr(", ", "[", "]")} = ${rhs.fold("")(x => x.showDbg)}"
-    case Missing => "missing"
-    case LeadingDotSel(nme) => s"_?_.${nme.name}"
-    case SetConfig(_) => "#config(...)"
 
-final case class LetDecl(sym: LocalVarSymbol | TermSymbol, annotations: Ls[Annot]) extends Statement
+final case class LetDecl(sym: LocalVarSymbol | TermSymbol, annotations: Ls[Annot])(val toLoc: Opt[Loc]) extends Statement
 
-final case class RcdField(field: Term, rhs: Term) extends Statement
-final case class RcdSpread(rcd: Term) extends Statement
+/** A field of a record literal or of a structural record type. Its member symbol identifies the
+  * property independently of local bindings in its initializer and survives cloning. A computed
+  * field can be selected statically once its key is known. The `mut` flag tells whether the field is
+  * written with `mut`. Whether it can be assigned also depends on its record: see `tsym.mutable`.
+  * Resolution also creates the fields that a record or a record type derives from others
+  * (see RecordFieldSymbol). Such a field is no statement of any record literal.
+  */
+final case class RcdField(field: Term, rhs: Term, sym: BlockMemberSymbol)(val mut: Bool, val key: Opt[MemberKey]) extends Statement, AutoLocated:
+  // Fresh fields have a completed member definition. Lowering clones reuse its symbols.
+  val tsym: RecordFieldSymbol = sym.tsym match
+    case S(tsym: RecordFieldSymbol) => tsym
+    case _ => lastWords(s"Record field '${sym.nme}' has no field symbol")
+  require(tsym.owner.isEmpty && tsym.defn.exists(_.sym is sym))
+  field match
+    case Term.Lit(Tree.StrLit(name)) => require(sym.nme == name)
+    case _ => ()
 
-final case class DefineVar(sym: LocalSymbol | TermSymbol, rhs: Term) extends Statement
+object RcdField:
+  /** Construct a generated value field of an immutable record, whose symbol does not participate in source erasure. */
+  def apply(field: Term, rhs: Term)(using State): RcdField =
+    make(field, rhs, signature = N, signatureParams = Nil, initializer = S(rhs), source = false, mut = false,
+      mutable = false, symbol = N)
+  /** Construct a field that a record literal declares with the value `rhs`. It is written with `mut` if `mut`,
+    * and its record is written with `mut` if `mutableRecord`. */
+  def source(field: Term, rhs: Term, mut: Bool, mutableRecord: Bool)(using State): RcdField =
+    make(field, rhs, signature = N, signatureParams = Nil, initializer = S(rhs), source = true, mut = mut,
+      mutable = mut || mutableRecord, symbol = N)
+  /** Declare a structural field with the given type or bounds. Its term symbol carries the
+    * read type for erasure. The field retains the written bounds for reads and assignments.
+    * A method field has the parameter lists `signatureParams`, which its type spells out
+    * (see TermDefinition). `mut` and `mutableRecord` are those of `source`. */
+  def signature(field: Term, bounds: Term, signatureParams: Ls[ParamList], mut: Bool, mutableRecord: Bool,
+      symbol: Opt[SymbolKey])(using State, Ctx): RcdField =
+    val readType = bounds match
+      case Term.WildcardTy(_, output) =>
+        output.getOrElse(ctx.builtins.Any.ref(new Tree.Ident("Any").withLocOf(bounds)))
+      case tpe => tpe
+    make(field, bounds, signature = S(readType), signatureParams = signatureParams, initializer = N, source = true,
+      mut = mut, mutable = mut || mutableRecord, symbol = symbol)
+  /** Create the field that `spread` copies from `origin`. The field name retains its declaration site.
+    * The spread identifies the copy in the receiving record, whose mutability determines whether it can be assigned.
+    * Resolution reads its initial value through the field's `root`, so its definition has no body. */
+  def copied(origin: RcdField, mutableRecord: Bool, spread: RcdSpread)(using State): RcdField =
+    val definition = origin.tsym.defn.get
+    val tsym = derivedSymbol(origin.sym.nme, RecordFieldSymbol.Origin.Copied(origin.tsym)(spread.toLoc), mutableRecord,
+      definition.sign, definition.annotations, origin.tsym.toLoc)
+    RcdField(origin.field, origin.rhs, tsym.member)(false, origin.key)
+  /** Create the shared property of record types that declare the same runtime key. Its bounds come from
+    * all the declarations. A symbol key retains its runtime access path even if the source names differ. */
+  def mergedSymbol(key: MemberKey, declarations: Ls[RecordFieldSymbol], source: Term)(using State): RecordFieldSymbol =
+    require(declarations.sizeIs >= 2)
+    val (name, annotations) = key match
+      case name: Str => (name, Nil)
+      case key: SymbolKey => (key.name, Annot.JsSymbol(key)(key.term.toLoc) :: Nil)
+    derivedSymbol(name, RecordFieldSymbol.Origin.Merged(declarations), declarations.exists(_.mutable),
+      N, annotations, source.toLoc)
+  private def derivedSymbol(name: Str, origin: RecordFieldSymbol.Origin, mutable: Bool,
+      signature: Opt[Term], annotations: Ls[Annot], loc: Opt[Loc])(using State): RecordFieldSymbol =
+    val id = new Tree.Ident(name)
+    id.withLoc(loc)
+    val sym = new BlockMemberSymbol(name, Nil)
+    val tsym = new RecordFieldSymbol(id, mutable, origin)
+    sym.tsym = S(tsym)
+    tsym.defn = S(TermDefinition(RecordField, sym, tsym, Nil, Nil, N, signature, N, TermDefFlags.empty,
+      Modulefulness.none, annotations, N)(loc, loc, N))
+    sym.complete()
+    tsym
+  /** Create a record property with a fresh member symbol so that selection can identify its definition.
+    * The field retains `rhs`, a value expression or structural field bounds. Its member definition
+    * takes its declared read type from `signature`, the parameter lists of a method field from
+    * `signatureParams`, and its body from `initializer` independently.
+    * `source` indicates that source erasure will assign the symbol's representation.
+    * `mut` tells whether the field is written with `mut`, and `mutable` whether it can be assigned.
+    * `symbol` supplies the property key for an `@jsSymbol` field.
+    */
+  private def make(field: Term, rhs: Term, signature: Opt[Term], signatureParams: Ls[ParamList], initializer: Opt[Term],
+      source: Bool, mut: Bool, mutable: Bool, symbol: Opt[SymbolKey])(using State): RcdField =
+    val name = field match
+      case Term.Lit(Tree.StrLit(name)) => name
+      case _ => "computed field"
+    val id = new Tree.Ident(name)
+    id.withLocOf(field)
+    val sym = new BlockMemberSymbol(name, Nil)
+    val tsym = new RecordFieldSymbol(id, mutable, RecordFieldSymbol.Origin.Declared)
+    // Source erasure skips symbols whose erasure is already initialized. Fields outside
+    // that pass need an initialized, unknown representation before consumers can query it.
+    if !source then tsym.initializeErasure(N)
+    sym.tsym = S(tsym)
+    // Field lookup removes this initializer's capture mark, leaving enclosing call-site marks intact.
+    val body = initializer.map(Term.Capture(_, tsym))
+    tsym.defn = S(TermDefinition(RecordField, sym, tsym, Nil, signatureParams, N, signature, body, TermDefFlags.empty,
+      Modulefulness.none, symbol.toList.map(Annot.JsSymbol(_)(field.toLoc)), N)(field.toLoc, field.toLoc, N))
+    sym.complete()
+    RcdField(field, rhs, sym)(mut, symbol.orElse(field match
+      case Term.Lit(Tree.StrLit(name)) => S(name)
+      case _ => N))
+final case class RcdSpread(rcd: Term) extends Statement, AutoLocated
+
+final case class DefineVar(sym: LocalSymbol | TermSymbol, rhs: Term)(val toLoc: Opt[Loc]) extends Statement
 
 /** A global configuration change directive (`#config(...)`).
   * Records a function that modifies the current compiler configuration. */
-final case class SetConfig(modify: hkmc2.Config => hkmc2.Config) extends Statement
+final case class SetConfig(modify: hkmc2.Config => hkmc2.Config)(val toLoc: Opt[Loc]) extends Statement:
+  override def toString: String = "#config(...)"
+
+/** Where an UnresolvedRef looks up its name (see NewResolver.unresolvedRef). */
+enum NameLookup:
+  /** Only in wildcard opens. */
+  case Opens
+  /** In the implicit namespaces that flow reveals, and otherwise in wildcard opens. */
+  case NamespacesThenOpens
+  /** Only in implicit namespaces, for a leading-dot selection `.name`, which never
+    * consults the scope where it is written. */
+  case LeadingDot
 
 enum Visibility:
   case Public, Private
 
-/**
- * isMethod: if the term is a method (as opposed to a function)
- */
-final case class TermDefFlags(isMethod: Bool):
+object Visibility:
+  /** The visibility written among `annotations`, if any. */
+  def written(annotations: Ls[Annot]): Opt[Visibility] = annotations.collectFirst:
+    case Annot.Modifier(Keyword.`private`) => Visibility.Private
+    case Annot.Modifier(Keyword.`public`) => Visibility.Public
+  
+  def of(annotations: Ls[Annot]): Visibility = written(annotations).getOrElse(Visibility.Public)
+
+/** `isMethod` distinguishes methods from functions. `hasResultAnnotation` records whether a
+  * signature describes just the result; erasure consumes leading arrows only for full signatures.
+  */
+final case class TermDefFlags(isMethod: Bool, hasResultAnnotation: Bool):
   def showDbg: Str = 
     val flags = Buffer.empty[String]
     if isMethod then flags += "method "
+    if hasResultAnnotation then flags += "result annotation "
     flags.mkString
   override def toString: String = "‹" + showDbg + "›"
 
-object TermDefFlags { val empty: TermDefFlags = TermDefFlags(false) }
+object TermDefFlags { val empty: TermDefFlags = TermDefFlags(false, false) }
 
 /**
  * A case class representing the modulefulness of a declaration.
@@ -1021,30 +863,92 @@ object Modulefulness:
   
   val none = Modulefulness(N)(false)
 
+/** A `fun`, `val`, record field, or other term-level definition.
+  *
+  * `params` are the parameter lists that the definition writes, in its header or, when its signature spells
+  * them out, as an immediate function literal in its body. In new resolution, a signature spells out parameter
+  * lists with its unparenthesized arrows: `fun f: (Int, Int) -> Int` declares a method with one `(Int, Int)`
+  * parameter list, and so does the record type field `f: (Int, Int) -> Int`, whereas `fun f: ((Int, Int) -> Int)`
+  * returns a function value. `signatureParams` holds the lists spelled by this header's arrows and
+  * their domain types. A body writes its own parameters, which can have different names or omit
+  * droppable inputs. [[publicParams]] describes calls and overrides, and [[physicalParams]] gives
+  * the parameters bound by the implementation (or declared by a bodiless member).
+  */
 final case class TermDefinition(
     k: TermDefKind, // * The only reason we store it here in addition to tsym.k is for refining patmats
     sym: BlockMemberSymbol,
     tsym: TermSymbol,
     params: Ls[ParamList],
+    signatureParams: Ls[ParamList],
     tparams: Opt[Ls[Param]],
-    sign: Opt[Term],
+    writtenType: Opt[Term],
     body: Opt[Term],
     flags: TermDefFlags,
-    modulefulness: Modulefulness,
+    writtenModulefulness: Modulefulness,
     annotations: Ls[Annot],
     companion: Opt[CompanionSymbol],
+)(val toLoc: Opt[Loc], val headerLoc: Opt[Loc],
+  // Lexical binding site, as ModuleOrObjectDef.path; absent for synthetic definitions.
+  val scope: Opt[SrcScope],
 ) extends CompanionValue:
   require(k is tsym.k)
+  require(signatureParams.isEmpty || writtenType.nonEmpty, "Signature parameter lists come from a signature")
   def bsym: BlockMemberSymbol = sym
   val owner = tsym.owner
-  def visibility: Visibility = annotations
-    .collectFirst:
-      case Annot.Modifier(Keyword.`private`) => Visibility.Private
-      case Annot.Modifier(Keyword.`public`) => Visibility.Public
-    .getOrElse(Visibility.Public)
+  /** The parameters bound at run time, including those declared by an abstract or external signature. */
+  def physicalParams: Ls[ParamList] = if body.isEmpty && params.isEmpty then signatureParams else params
+  /** The argument layout promised by this member to its callers and subclasses. */
+  def publicParams: Ls[ParamList] = signatureHeader.signatureParams match
+    case Nil => physicalParams
+    case declared => declared
+  /** Type parameters introduced by this header, in declaration order. */
+  def typeParamSymbols: Ls[VarSymbol] = tparams.iterator.flatten.map(_.sym).toList
+  /** The header supplying the public type and its binders. */
+  def signatureHeader: TermDefinition = tsym.termDeclaration.getOrElse(this)
+  /** The public type supplied by the declaration or written on this definition. */
+  def sign: Opt[Term] = signatureHeader.writtenType
+  /** The public type when it describes the whole member, including any parameter lists. */
+  def fullSignature: Opt[Term] =
+    val header = signatureHeader
+    if header.flags.hasResultAnnotation then N else header.writtenType
+  /** Types written on the declaration and definition, in source order. */
+  def typeAnnotations: Iterator[Term] =
+    tsym.termDeclaration.iterator.filterNot(_ is this).flatMap(_.writtenType) ++ writtenType
+  def modulefulness: Modulefulness = signatureHeader.writtenModulefulness
+  /** Only function bodies are wrapped by AsyncLowering; annotations on other
+    * definitions are ignored with a warning and must not change their interface.
+    */
+  def asyncAnnotation: Opt[Annot.Async] =
+    if (k is syntax.Fun) && body.nonEmpty then annotations.collectFirst:
+      case annotation: Annot.Async => annotation
+    else N
+  /** A generator call returns a generator object; the body's result is only the payload of its
+    * final step. The elaborator rejects the annotation on functions without a parameter list,
+    * which are then compiled as ordinary functions.
+    */
+  def generatorAnnotation: Opt[Annot.Generator] =
+    if (k is syntax.Fun) && body.nonEmpty && params.nonEmpty then annotations.collectFirst:
+      case annotation: Annot.Generator => annotation
+    else N
+  /** The annotation whose lowering replaces the function's result by a wrapper object
+    * (a promise or a generator) once all of its written parameter lists have been applied.
+    * Async generators are not modeled: a function with both annotations is treated as async.
+    */
+  def resultWrapperAnnotation: Opt[Annot.Async | Annot.Generator] =
+    asyncAnnotation.orElse(generatorAnnotation)
+  /** The public result after the member's physical lists. A parenthesized arrow or an alias
+    * remains intact as soon as the last physical list has been consumed. */
+  def resultSignature: Opt[Term] =
+    def strip(sign: Term, count: Int): Term = sign match
+      case Term.Forall(_, _, body) => strip(body, count)
+      case Term.FunTy(_, rhs, _) if count > 0 => if count == 1 then rhs else strip(rhs, count - 1)
+      case _ => sign
+    if (k is syntax.Fun) || signatureParams.nonEmpty then
+      fullSignature.map(strip(_, physicalParams.length)).orElse(sign)
+    else sign
   lazy val mayRaiseEffects: Bool =
     annotations.forall:
-      case Annot.MayNotRaiseEffects => false
+      case Annot.Pure() => false
       case _ => true
   def extraAnnotations: Ls[Annot] = annotations.filter:
     case Annot.Modifier(Keyword.`declare` | Keyword.`abstract`) => false
@@ -1056,7 +960,8 @@ final case class TermDefinition(
 
 final case class HandlerTermDefinition(
   resumeSym: VarSymbol,
-  td: TermDefinition
+  td: TermDefinition,
+  annots: Ls[Annot],
 )
 
 object ObjBody:
@@ -1117,16 +1022,17 @@ enum ImportKind:
   case Namespace
   case Named(importedName: Str)
 
-/** `sym` is a `MemberSymbol` or a `VarSymbol` when the import is made by the user
-  * and can be referred to by name (it's either the MemberSymbol of the imported module
-  * or the VarSymbol of the alias, in an aliased import `import "..." as alias`),
-  * in which case it is a `BlockMemberSymbol` when importing files explicitly
-  * and a `TermSymbol` when the import is made implicitly by the compiler (eg, importing "Predef").
-  * Note that the `file` Path may not represent a real file; eg when importing "fs". */
-case class Import(sym: ImportSymbol, str: Str, file: io.Path, kind: ImportKind) extends Statement
+/** A source import keeps the defining file and symbol for resolution and WASM linking.
+  * `str` is the possibly relocated JS specifier. Runtime-only imports have no source file. */
+case class Import(sym: ImportSymbol, str: Str, file: io.Path, kind: ImportKind)(val toLoc: Opt[Loc]) extends Statement
 
 
-sealed abstract class Declaration:
+/** Declaration spans come from the syntax that introduced them, never from semantic
+  * subterms: those omit names and may contain synthesized or unrelated source terms.
+  * Rewrites preserve the original span; declarations without source syntax use `N`.
+  */
+sealed abstract class Declaration extends Located:
+  val toLoc: Opt[Loc]
   val sym: Symbol
   
   /** Whether this declares a class, a pattern, an object, or a pattern
@@ -1137,13 +1043,29 @@ sealed abstract class Declaration:
     case _: (PatternDef | ClassDef) => true
     case p: Param => p.flags.pat
 
-sealed abstract class Definition extends Declaration, Statement:
+sealed abstract class Definition extends Declaration, Statement, PossiblyErroneous:
   val annotations: Ls[Annot]
   def bsym: BlockMemberSymbol
-  def hasDeclareModifier: Opt[Annot.Modifier] = annotations.collectFirst:
-    case mod @ Annot.Modifier(Keyword.`declare`) => mod
+  /** The span of this definition's header: its modifiers (such as `declare`), keyword, name,
+    * type and value parameter lists, result annotation, and parent clause, but neither its
+    * annotations (such as `@foo`) nor its body or right-hand side (see `syntax.TypeOrTermDef.headLoc`).
+    * Diagnostics that cite the definition as a witness, such as arity errors, should use
+    * this rather than `toLoc`, which spans the whole definition, including its body.
+    * A class constructor's header is that of its class; synthesized definitions,
+    * such as the fields generated from class parameters, use their source location. */
+  def headerLoc: Opt[Loc]
+  def visibility: Visibility = Visibility.of(annotations)
+  def hasDeclareModifier: Opt[Annot.Modifier] = Annot.declareModifierOf(annotations)
   def hasStagedModifier: Opt[Annot.Modifier] = annotations.collectFirst:
     case mod @ Annot.Modifier(Keyword.`staged`) => mod
+  def describeRef: Str = this match
+    case td: TermDefinition => s"term '${td.sym.nme}'"
+    case cls: ClassDef => s"class '${cls.sym.nme}'"
+    case mod: ModuleOrObjectDef =>
+      if mod.kind is Mod then s"module '${mod.sym.nme}'"
+      else s"object '${mod.sym.nme}'"
+    case td: TypeDef => s"type '${td.bsym.nme}'"
+    case pat: PatternDef => s"pattern '${pat.sym.nme}'"
 
 sealed trait CompanionValue extends Definition
 
@@ -1153,6 +1075,7 @@ type ModuleCompanionSymbol = TypeAliasSymbol | ClassSymbol
 
 
 sealed abstract class TypeLikeDef extends Definition:
+  val kind: ObjDefKind
   val bsym: BlockMemberSymbol
   val tparams: Ls[TyParam]
   val annotations: Ls[Annot]
@@ -1160,7 +1083,7 @@ sealed abstract class TypeLikeDef extends Definition:
 sealed abstract class ClassLikeDef extends TypeLikeDef:
   val owner: Opt[InnerSymbol]
   val kind: ClsLikeKind
-  val sym: DefinitionSymbol[? <: ClassLikeDef] & InnerSymbol
+  val sym: ClassLikeDefSymbol
   val bsym: BlockMemberSymbol
   val ctorSym: Opt[ClassCtorSymbol]
   val tparams: Ls[TyParam]
@@ -1178,10 +1101,7 @@ sealed abstract class ClassLikeDef extends TypeLikeDef:
     case _ => N
   def extraAnnotations(using Ctx): Ls[Annot] = annotations.filter:
     case Annot.Modifier(Keyword.`declare` | Keyword.`abstract` | Keyword.`data`) => false
-    case Annot.Trm(trm: SynthSel) if
-      (kind is Cls) &&
-        (trm.sym.contains(ctx.builtins.annotations.bufferable) ||
-        trm.sym.contains(ctx.builtins.annotations.buffered)) => false
+    case _: Annot.Bufferable if kind is Cls => false
     case _ => true
 
 
@@ -1198,7 +1118,9 @@ case class ModuleOrObjectDef(
   companion: Opt[ModuleCompanionSymbol],
   annotations: Ls[Annot],
 )(
-  val path: SrcScope
+  val path: SrcScope,
+  val toLoc: Opt[Loc],
+  val headerLoc: Opt[Loc],
 ) extends ClassLikeDef, CompanionValue:
   val ctorSym: Option[ClassCtorSymbol] = N
 
@@ -1219,15 +1141,37 @@ case class PatternDef(
      *  `[x, y] | Pair(x, y)` in `pattern PairLike(x, y) = [x, y] | Pair(x, y)`.
      */
     pattern: Pattern,
+    /** The parent of the class of a pattern object (see `isPatternObject`): an instantiation of the `Pattern`
+     *  class of the runtime, which declares the methods `unapply` and `unapplyStringPrefix` and implements
+     *  the method `apply` with them. It is `N` for a definition with pattern parameters. */
+    ext: Opt[New],
+    /** The method `apply` of the object of a definition with pattern parameters, which uses the pattern as
+     *  a partial function. It takes one pattern object per pattern parameter, in declaration order, followed
+     *  by the value to match, and returns the output of the pattern. It raises a match error when the value
+     *  does not match. For example, `Nullable.apply(Positive, null)`. It is `N` for a pattern object, which
+     *  inherits `apply` from the `Pattern` class of the runtime, as in `Positive.apply(1)`. */
+    applyMethod: Opt[TermDefinition],
+    /** The type that the name of the pattern denotes where a type is expected, as in `fun f(x: P): P`: the
+     *  type of the values that the pattern matches. It is an abstract type declaration, so resolution knows
+     *  neither the members nor the representation of these values, and accepts any value where the type is
+     *  written. The declaration is a statement of the block that defines the pattern, where it shares the
+     *  pattern's `bsym`. It is `N` under legacy resolution, where a pattern's name is not a type. */
+    matchedType: Opt[TypeDef],
     annotations: Ls[Annot],
-) extends ClassLikeDef:
+)(val toLoc: Opt[Loc], val headerLoc: Opt[Loc]) extends ClassLikeDef:
   self =>
   val kind: ClsLikeKind = Pat
-  val ext: Opt[New] = N
-  /** Each pattern definition should contain two methods: `unapply` and
-   *  `unapplyStringPrefix`, which are generated in `Lowering`. Hence, there
-   *  is no need to make `body` a parameter. */
-  val body: ObjBody = ObjBody(Blk(Nil, Term.Lit(syntax.Tree.UnitLit(false))))
+  /** Whether the object of this pattern is a pattern object, i.e., implements the `Pattern` interface of
+    * the runtime: its `unapply` and `unapplyStringPrefix` methods then take the value to match alone, and a
+    * match can pass the object as a pattern argument. The methods of a definition with pattern parameters
+    * take the pattern objects of these parameters first, so its object is no pattern object: a match has
+    * to supply its pattern arguments. */
+  def isPatternObject: Bool = patternParams.isEmpty
+  /** The members that the object of the pattern declares, as opposed to those that it inherits: the
+   *  method `apply` of a definition with pattern parameters. `Lowering` generates the methods `unapply`
+   *  and `unapplyStringPrefix` from `pattern` under the symbols of `sym` (see `PatternSymbol.Method`),
+   *  so the body does not declare them. */
+  val body: ObjBody = ObjBody(Blk(applyMethod.toList, Term.Lit(syntax.Tree.UnitLit(false))))
   /** Pattern definitions do not need parameter lists. */
   val paramsOpt: Opt[ParamList] = N
   val auxParams: Ls[ParamList] = Nil
@@ -1246,8 +1190,24 @@ sealed abstract class ClassDef extends ClassLikeDef:
   val body: ObjBody
   val companion: Opt[ClassCompanionSymbol]
   val annotations: Ls[Annot]
+  /** The modifiers of the class's constructor declarations, as in `private constructor(x)`.
+    * The class's parameter lists, whether written in its head or in constructor declarations,
+    * form a single constructor, so a modifier written on any of these declarations applies to
+    * the whole constructor. This is the case even for a bare `private constructor` declaration,
+    * which adds no parameter list. */
+  val ctorAnnotations: Ls[Annot]
+  /** The span of the `constructor(...)` declarations in the class body that declare
+    * parameter lists, if any. These parameter lists extend the class's constructor
+    * beyond those written in its header, which `headerLoc` covers. Since they are written
+    * in the body, only diagnostics about the constructor's parameters, such as arity errors,
+    * cite this location, in addition to `headerLoc`. */
+  val ctorLoc: Opt[Loc]
   def isData: Opt[Annot.Modifier] = annotations.collectFirst:
     case mod @ Annot.Modifier(Keyword.`data`) => mod
+  /** The modifier making the class's constructor private, if any: only the class and its
+    * companion can then refer to the constructor or instantiate the class (see NewResolverState.checkAccess). */
+  def privateCtor: Opt[Annot.Modifier] = ctorAnnotations.collectFirst:
+    case mod @ Annot.Modifier(Keyword.`private`) => mod
   override def extraAnnotations(using Ctx): Ls[Annot] = super.extraAnnotations.filter:
     case Annot.Modifier(Keyword.`data`) => false
     case _ => true
@@ -1266,14 +1226,16 @@ object ClassDef:
       annotations: Ls[Annot],
       comp: Opt[ClassCompanionSymbol],
       auxCtorParams: Ls[ParamList],
-  ): ClassDef =
+      ctorAnnotations: Ls[Annot],
+  )(toLoc: Opt[Loc], headerLoc: Opt[Loc], ctorLoc: Opt[Loc]): ClassDef =
     params match
       case ps :: pss => Parameterized(owner, kind, sym.asInstanceOf// TODO: improve
         , bsym, S(ctorSym.getOrElse(lastWords("Parameterized classes should have a ctor symbol.")))
-        , tparams, ps, pss ::: auxCtorParams, ext, body, comp, annotations)
+        , tparams, ps, pss ::: auxCtorParams, ext, body, comp, annotations, ctorAnnotations)(toLoc, headerLoc, ctorLoc)
       case Nil => Plain(owner, kind, sym.asInstanceOf// TODO: improve
         , bsym
-        , tparams, ext, body, comp, annotations, auxParams = auxCtorParams, ctorSym = ctorSym)
+        , tparams, ext, body, comp, annotations, auxParams = auxCtorParams, ctorSym = ctorSym,
+        ctorAnnotations = ctorAnnotations)(toLoc, headerLoc, ctorLoc)
   
   def unapply(cls: ClassDef): Opt[(ClassSymbol, Ls[TyParam], Opt[ParamList], ObjBody)] =
     S((cls.sym, cls.tparams, cls.paramsOpt, cls.body))
@@ -1291,8 +1253,13 @@ object ClassDef:
       body: ObjBody,
       companion: Opt[ClassCompanionSymbol],
       annotations: Ls[Annot],
-  ) extends ClassDef:
+      ctorAnnotations: Ls[Annot],
+  )(val toLoc: Opt[Loc], val headerLoc: Opt[Loc], val ctorLoc: Opt[Loc]) extends ClassDef:
     val paramsOpt: Opt[ParamList] = S(params)
+    /** The field symbol bound to each primary constructor parameter, in declaration order. */
+    lazy val primaryFields: Ls[TermSymbol] = params.params.map: param =>
+      // A cloned class has its own field symbols and erasures. Follow its parameter bindings.
+      param.fldSym.flatMap(_.asTrm).getOrElse(lastWords(s"Missing field for parameter ${param.sym.nme} of ${sym.nme}"))
   
   case class Plain(
       owner: Opt[InnerSymbol],
@@ -1306,35 +1273,55 @@ object ClassDef:
       annotations: Ls[Annot],
       auxParams: List[ParamList],
       ctorSym: Opt[ClassCtorSymbol],
-  ) extends ClassDef:
+      ctorAnnotations: Ls[Annot],
+  )(val toLoc: Opt[Loc], val headerLoc: Opt[Loc], val ctorLoc: Opt[Loc]) extends ClassDef:
     val paramsOpt: Opt[ParamList] = N
   
 end ClassDef
 
 
 case class TypeDef(
+  /** The class, module, or object whose body declares the alias, if any. */
+  owner: Opt[InnerSymbol],
   sym: TypeAliasSymbol,
   bsym: BlockMemberSymbol,
   tparams: Ls[TyParam],
   rhs: Opt[Term],
   companion: Opt[CompanionValue],
   annotations: Ls[Annot],
-) extends TypeLikeDef
+)(val toLoc: Opt[Loc], val headerLoc: Opt[Loc]) extends TypeLikeDef:
+  val kind: ObjDefKind = Als
 
 
 // TODO Store optional source locations for the flags instead of booleans
-final case class FldFlags(mut: Bool, spec: Bool, pat: Bool, isVal: Bool):
-  def show: Str = 
+/** `opt` marks an optional parameter (`y?`) or an optional function type parameter (`Int?`),
+  * whose argument may be omitted by callers, in which case the parameter is `null`.
+  * Unlike the other flags, which are prefix modifiers, it is written as a postfix `?`,
+  * so it is not part of `show` and is printed by `showOptMarker` after the name instead.
+  * `droppable` marks a parameter (`drop y`) or function type parameter (`drop Int`) whose argument
+  * is always passed but which implementations may ignore, such as the index passed by `Array#map`
+  * to its callback. Resolution permits callbacks to omit these parameters;
+  * code generation already ignores extra arguments (see `Runtime.checkArgs`). */
+final case class FldFlags(mut: Bool, spec: Bool, pat: Bool, isVal: Bool, opt: Bool, droppable: Bool):
+  def show(addSpace: Bool = false): Str =
     val flags = Buffer.empty[String]
     if mut then flags += "mut"
     if spec then flags += "spec"
     if pat then flags += "pattern"
     if isVal then flags += "val"
-    flags.mkString(" ")
-  override def toString: String = "‹" + show + "›"
+    if droppable then flags += "drop"
+    flags.mkString(" ") + (if addSpace && flags.nonEmpty then " " else "")
+  def showOptMarker: Str = if opt then "?" else ""
+  override def toString: String = "‹" + show(false) + showOptMarker + "›"
 
 object FldFlags:
-  val empty: FldFlags = FldFlags(false, false, false, false)
+  val empty: FldFlags = FldFlags(false, false, false, false, false, false)
+  /** The number of required (i.e., non-optional) parameters at the start of a parameter list.
+    * Elaboration reports required parameters following optional ones; these are counted as optional,
+    * since arguments are assigned to parameters positionally. */
+  def requiredPrefixLength(flags: Ls[FldFlags]): Int = flags.indexWhere(_.opt) match
+    case -1 => flags.length
+    case n => n
   object benign:
     // * Some flags like `mut` and `module` are "benign" in the sense that they don't affect code-gen
     def unapply(flags: FldFlags): Bool =
@@ -1346,12 +1333,18 @@ enum IfLikeForm:
   def isImperative: Bool = this match
     case ReturningIf => false
     case ImperativeIf | While => true
+  def headStr: Str = this match
+    case ReturningIf => "if"
+    case ImperativeIf => "if"
+    case While => "while"
+  def midStr: Str = if isImperative then "do" else "then"
 
 
-sealed abstract class Elem:
+sealed abstract class Elem extends AutoLocated:
+  def term: Term
   def subTerms: Ls[Term] = this match
     case Fld(_, term, asc) => term :: asc.toList
-    case Spd(_, term) => term :: Nil
+    case Spd(_, term, _) => term :: Nil
   def show(using Scope, ShowCfg, Raise): Document
   def showDbg(using DebugPrinter): Str
 object Elem:
@@ -1360,30 +1353,26 @@ final case class Fld(flags: FldFlags, term: Term, asc: Opt[Term]) extends Elem, 
 object PlainFld:
   def apply(term: Term) = Fld(FldFlags.empty, term, N)
   def unapply(fld: Fld): Opt[Term] = S(fld.term)
-final case class Spd(k: SpreadKind, term: Term) extends Elem:
-  def show(using Scope, ShowCfg, Raise): Document = k.str :: term.show
-  def showDbg(using DebugPrinter): Str = k.str + term.showDbg
+/** `droppable` marks the rest parameter of a function type, as in `(Int, drop ...Array[Int]) -> Int`,
+  * whose arguments implementations may ignore (see `FldFlags.droppable`). */
+final case class Spd(k: SpreadKind, term: Term, droppable: Bool) extends Elem:
+  private def dropStr = if droppable then "drop " else ""
+  def show(using Scope, ShowCfg, Raise): Document = dropStr :: k.str :: term.show
+  def showDbg(using DebugPrinter): Str = dropStr + k.str + term.showDbg
+  def children: Vector[Located] = Vector.single(term)
 
-final case class TyParam(flags: FldFlags, vce: Opt[Bool], sym: VarSymbol) extends Declaration:
+final case class TyParam(flags: FldFlags, vce: Opt[Bool], sym: VarSymbol)(val toLoc: Opt[Loc]) extends Declaration:
   
-  // * For variance analysis
-  var isCovariant: Bool = true
-  var isContravariant: Bool = true
-  
-  def showDbg: Str =
-    // (if isContravariant then "in " else "") +
-    // (if isCovariant then "out " else "") +
-    (if isCovariant then
-      if isContravariant then "" else "out "
-      else if isContravariant then "in " else "in out ") +
-    flags.show + sym
+  def showDbg(using DebugPrinter): Str =
+    vce.fold("")(if _ then "out " else "in ") + "‹" + flags.show + "›" + sym.showDbg
 
 
 object Param:
-  def simple(sym: VarSymbol) = Param(FldFlags.empty, sym, N, Modulefulness.none)
+  def simple(sym: VarSymbol) = Param(FldFlags.empty, sym, N, Modulefulness.none, Nil)(sym.toLoc)
 
-final case class Param(flags: FldFlags, sym: VarSymbol, sign: Opt[Term], modulefulness: Modulefulness)
-extends Declaration, AutoLocated:
+final case class Param(flags: FldFlags, sym: VarSymbol, sign: Opt[Term], modulefulness: Modulefulness,
+    annotations: Ls[Annot])
+(val toLoc: Opt[Loc]) extends Declaration:
   var fldSym: Opt[MemberSymbol] = N
   
   val flow: FlowSymbol = sym
@@ -1396,37 +1385,58 @@ extends Declaration, AutoLocated:
     signType = p.signType
     this
   
-  def subTerms: Ls[Term] = sign.toList
+  def subTerms: Ls[Term] = sign.toList ::: annotations.flatMap(_.subTerms)
   
-  override protected def children: Vector[Located] = sym +: sign.toVector
   
   def show(using Scope, ShowCfg, Raise): Document =
-    doc"${flags.show}${sym.showName}${sign.fold(doc"")(": " :: _.show)}"
+    annotations.map(a => a.show :: " ").mkDocument(doc"") ::
+      doc"${flags.show(true)}${sym.showName}${flags.showOptMarker}${sign.fold(doc"")(": " :: _.show)}"
   
-  def showDbg(using DebugPrinter): Str = flags.show + sym + sign.fold("")(": " + _.showDbg)
+  def showDbg(using DebugPrinter): Str =
+    flags.show(true) + sym.showDbg + flags.showOptMarker + sign.fold("")(": " + _.showDbg)
 
-final case class ParamList(flags: ParamListFlags, params: Ls[Param], restParam: Opt[Param])
-extends AutoLocated:
-  override protected def children: Vector[Located] = params.toVector ++ restParam
-  def foreach(f: Param => Unit): Unit = (params.iterator ++ restParam).foreach(f)
-  def paramCountLB: Int = params.length
-  def paramCountUB: Bool = restParam.isEmpty
-  lazy val paramSyms = params.map(_.sym) ++ restParam.map(_.sym)
-  lazy val allParams = params ++ restParam.toList
-  def subTerms: Ls[Term] = params.flatMap(_.subTerms) ++ restParam.toList.flatMap(_.subTerms)
+/** A variadic parameter, as in `fun f(x, ...xs, y, z)`, which receives the arguments passed between
+  * the leading parameters (`x`) and the `trailing` ones (`y` and `z`). The trailing parameters are
+  * always required. When there are no trailing parameters, the variadic parameter is a rest parameter.
+  * Lowering desugars trailing parameters into a rest parameter (see `Lowering.setupFunctionDef`). */
+final case class Variadic[+P](param: P, trailing: Ls[P]):
+  def map[Q](f: P => Q): Variadic[Q] = Variadic(f(param), trailing.map(f))
+  def allParams: Ls[P] = param :: trailing
+
+/** `params` are the leading parameters, which may end with optional parameters. */
+final case class ParamList(flags: ParamListFlags, params: Ls[Param], variadic: Opt[Variadic[Param]])
+(val toLoc: Opt[Loc]) extends Located:
+  def foreach(f: Param => Unit): Unit = allParams.foreach(f)
+  def trailingParams: Ls[Param] = variadic.fold(Nil)(_.trailing)
+  /** The number of required leading parameters, which precede all optional parameters. */
+  lazy val leadingRequiredCount: Int = FldFlags.requiredPrefixLength(params.map(_.flags))
+  /** The minimum number of arguments: the required leading and trailing parameters. */
+  def paramCountLB: Int = leadingRequiredCount + trailingParams.length
+  /** The maximum number of arguments, when there is no variadic parameter. */
+  def paramCountMax: Int = params.length + trailingParams.length
+  def hasOptParams: Bool = leadingRequiredCount < params.length
+  def paramCountUB: Bool = variadic.isEmpty
+  lazy val allParams: Ls[Param] = params ::: variadic.fold(Nil)(_.allParams)
+  lazy val paramSyms = allParams.map(_.sym)
+  def subTerms: Ls[Term] = allParams.flatMap(_.subTerms)
   def show(using Scope, ShowCfg, Raise): Document =
     flags.show
     :: doc"(" :: (
       params.map(_.show)
       :::
-      restParam.map(p => doc"...${p.show}").toList
+      variadic.toList.flatMap(v => doc"...${v.param.show}" :: v.trailing.map(_.show))
     ).mkDocument(", ")
     :: doc")"
   def showDbg(using DebugPrinter): Str = flags.showDbg
-    + (params.map(_.showDbg) ++ restParam.toList.map("..." + _.showDbg)).mkString("(", ", ", ")")
+    + (params.map(_.showDbg) ++ variadic.toList.flatMap(v => ("..." + v.param.showDbg) :: v.trailing.map(_.showDbg)))
+      .mkString("(", ", ", ")")
+object ParamList:
+  /** A source parameter list with no trailing parameters after its variadic parameter. */
+  def withRest(flags: ParamListFlags, params: Ls[Param], restParam: Opt[Param])(toLoc: Opt[Loc]): ParamList =
+    ParamList(flags, params, restParam.map(Variadic(_, Nil)))(toLoc)
 object PlainParamList:
-  def apply(params: Ls[Param]) =
-    ParamList(ParamListFlags.empty, params, N)
+  def apply(params: Ls[Param])(toLoc: Opt[Loc]) =
+    ParamList(ParamListFlags.empty, params, N)(toLoc)
   def unapply(pl: ParamList): Opt[Ls[Param]] = pl match
     case ParamList(ParamListFlags.empty, params, N) => S(params)
     case _ => N
@@ -1453,16 +1463,6 @@ object ParamListFlags:
   val empty = ParamListFlags(false)
 
 
-trait FldImpl extends AutoLocated:
-  self: Fld =>
-  def children: Vector[Located] = self.term +: self.asc.toVector
-  def show(using Scope, ShowCfg, Raise): Document = flags.show :: self.term.show
-  def showDbg(using DebugPrinter): Str = flags.show + self.term.showDbg
-  def describe: Str =
-    (if self.flags.spec then "specialized " else "") +
-    (if self.flags.mut then "mutable " else "") +
-    self.term.describe
-
 /**
  * Unwrapper that unwraps a term until it is no longer an App.
  */
@@ -1470,14 +1470,4 @@ object Apps:
   def unapply(t: Term): S[(Term, Ls[Term])] = t match
     case Term.App(Apps(base, args), arg) => S(base, args :+ arg)
     case t => S(t, Nil)
-
-
-trait BlkImpl:
-  this: Blk =>
-  def mkBlkClone(using State): Blk = Blk(stats.map(_.mkClone), res.mkClone)
-  def showTopLevel(using Scope, ShowCfg, Raise): Document =
-    (stats ::: (res match
-      case Lit(Tree.UnitLit(false)) => Nil
-      case res => res :: Nil)).map(_.show).mkDocument(doc", # ")
-
 

@@ -2,7 +2,7 @@
 
 import "../../mlscript-compile/Option.mls"
 
-open Option { Some, None }
+open Option.{ Some, None }
 
 open annotations
 
@@ -11,7 +11,7 @@ data class Pair[A, B](first: A, second: B)
 :sir
 pattern SumPair = Pair(a, b) => a + b
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define SumPair⁰ as pattern SumPair¹ {
+//│ define SumPair⁰ as pattern SumPair¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply⁰ = fun unapply¹(input) {
 //│     let transform, arg$Pair$0$, arg$Pair$1$, transformResult, lambda;
 //│     @private
@@ -126,7 +126,7 @@ if 42 is (@compile LoggedInt) as value then
 //│ > observe 42
 //│ > logged value: 43
 
-pattern LoggedIntWithSlot(value) = (Int as value) => observeInt(value)
+pattern LoggedIntWithSlot(value) = ((Int as x) => observeInt(x)) as value
 
 print of 42 is @compile LoggedIntWithSlot
 //│ > observe 42
@@ -153,7 +153,7 @@ pattern EvaluatedTerm =
   | Infix("/", EvaluatedTerm as left, EvaluatedTerm as right) => left / right
   | Prefix("-", EvaluatedTerm as operand) => -operand
   | Prefix("+", EvaluatedTerm as operand) => +operand
-//│ Lines of IR: 297
+//│ Lines of IR: 302
 
 // Some helper functions to create `Term`s.
 fun wrapLiteral(value) = if value is Int then Literal(value) else value
@@ -211,12 +211,12 @@ evaluate of (8 /:/ 2) +:+ (3 *:* 4) -:- 5
 evaluate of Infix("**", Literal(1), Literal(2))
 //│ = None
 
-pattern DropZ = ((:x, :y, :z)) => (x: x, y: y)
+pattern DropZ = ((:x, :y, :z)) => ({x: x, y: y})
 
-(x: 1, y: 2, z: 3) is DropZ((x: 1, y: 2))
+({x: 1, y: 2, z: 3}) is DropZ((x: 1, y: 2))
 //│ = true
 
-(x: 1, y: 2, z: 3) is DropZ((x: 1, y: 3))
+({x: 1, y: 2, z: 3}) is DropZ((x: 1, y: 3))
 //│ = false
 
 pattern ShapeArea = 

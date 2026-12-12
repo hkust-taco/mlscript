@@ -34,19 +34,10 @@ class Watcher(dirs: Ls[File]):
   val completionTime = mutable.Map.empty[File, LocalDateTime]
   val fileHasher = FileHasher.DEFAULT_FILE_HASHER
   
-  val rootPath = os.pwd/os.up
-  val testDir = rootPath/"hkmc2"/"shared"/"src"/"test"
-  val preludePath = testDir/"mlscript"/"decls"/"Prelude.mls"
-  val predefPath = testDir/"mlscript-compile"/"Predef.mls"
-  val stdPath = testDir/"mlscript-compile"
-  val compilerPaths = new MLsCompiler.Paths:
-    val preludeFile = preludePath
-    val runtimeFile = testDir/"mlscript-compile"/"Runtime.mjs"
-    val runtimeSourceFile = testDir/"mlscript-compile"/"Runtime.mls"
-    val termFile = testDir/"mlscript-compile"/"Term.mjs"
-  val nodeModulesPath = rootPath/"node_modules"
-  
-  given cctx: CompilerCtx = CompilerCtx.fresh(FileSystem.default, LocalModuleResolver(stdPath, S(nodeModulesPath)))
+  // * Pinned to the same root configuration the compile path below uses, so that compilation units
+  // * cached in this long-lived context do not depend on which watched file first imported them.
+  private val watcherWorkingDir = os.pwd/os.up
+  given cctx: CompilerCtx = TestFolders.compilerCtx(watcherWorkingDir)
   
   val watcher: DirectoryWatcher = DirectoryWatcher.builder()
     .logger(org.slf4j.helpers.NOPLogger.NOP_LOGGER)
@@ -103,12 +94,12 @@ class Watcher(dirs: Ls[File]):
   
   def go(file: File) =
     // println(s"go $file")
-    val isMls = file.toString.endsWith(".mls")
+    val path = os.Path(file.pathAsString)
+    val isMls = TestFolders.isTestSource(path)
     if file.toString.endsWith(".scala") then
       watcher.close()
     else if isMls || file.toString.endsWith(".cmd") then
       Thread.sleep(100)
-      val path = os.Path(file.pathAsString)
       val basePath = path.segments.drop(dirPaths.head.segmentCount).toList.init
       val relativeName = basePath.map(_ + "/").mkString + path.baseName
       val rootPath = os.pwd/os.up
@@ -118,14 +109,8 @@ class Watcher(dirs: Ls[File]):
       val isModuleFile = path.segments.contains("mlscript-compile")
       if isModuleFile
       then
-        given Config = Config.default(testBasePath)
         MLsCompiler(
-          paths = new MLsCompiler.Paths:
-            val preludeFile = preludePath
-            val runtimeFile = testBasePath/"mlscript-compile"/"Runtime.mjs"
-            val runtimeSourceFile = testBasePath/"mlscript-compile"/"Runtime.mls"
-            val termFile = testBasePath/"mlscript-compile"/"Term.mjs",
-          mkRaise = ReportFormatter(System.out.println, colorize = true).mkRaise
+          mkRaise = ReportFormatter(System.out.println, rootPath, colorize = true).mkRaise
         ).compileModule(path)
       else
         val dm = new MainDiffMaker(rootPath.toString, path, preludePath, predefPath, relativeName):

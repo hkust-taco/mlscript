@@ -29,8 +29,9 @@ import "typescript"
 typescript.version is Str
 //│ = true
 
-// The following will produce the expected error, but it will also display a
-// local path in the error message. So I have to comment it out for now.
-// :e
-// :re
-// import "hooray"
+:!js
+:e
+import "hooray"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path hooray
+//│ ║  l.+1: 	import "hooray"
+//│ ╙──      	       ^^^^^^^^

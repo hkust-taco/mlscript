@@ -1,7 +1,7 @@
-:lift
-:js
+:..
+:.
 // NOTE: due to conflict between flow analysis and lifter
-:deadParamElim off
+:flowBasedOpt off
 
 
 // * Lifting an object may require it to gain some mutable fields
@@ -9,6 +9,7 @@
 :todo
 :w
 fun foo(x, y) =
+  let =y
   object M with
     val test = 2
     fun foo() =
@@ -16,7 +17,7 @@ fun foo(x, y) =
       x + y + test
   M.foo()
 //│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.12: 	  object M with
+//│ ║  l.+3: 	  object M with
 //│ ╙──      	         ^
 
 :expect 14
@@ -28,10 +29,11 @@ foo(10, 0)
 // * When the captures are not accessed from the outside, we should be able to drop these.
 :sir
 fun foo(y) =
+  let =y
   class M with
     fun foo() =
       set y = 2
-  (new M).foo()
+  new M().foo()
 foo(10)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let M;
@@ -43,10 +45,15 @@ foo(10)
 //│   }
 //│   method foo⁰ = fun foo¹() {
 //│     set M⁰.this.y⁰ = 2;
-//│     return runtime⁰.Unit⁰
+//│     return ()
 //│   }
 //│ };
-//│ define foo² as fun foo³(y) { let tmp; set tmp = new M⁰(y); return tmp.foo¹() };
+//│ define foo² as fun foo³(y) {
+//│   let y1, tmp;
+//│   set y1 = y;
+//│   set tmp = new M⁰(y1);
+//│   return tmp.foo¹()
+//│ };
 //│ return foo³(10)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
@@ -54,15 +61,17 @@ foo(10)
 // * `new mut` (or lack thereof) should be preserved by the lifter
 
 fun foo(y) =
+  let =y
   class C with
     fun foo() =
       set y = 2
   [new C, new mut C]
 
+// Exercise writes to undeclared fields with checked dynamic access.
 let
   cc = foo(10)
-  c0 = cc.0
-  c1 = cc.1
+  c0 = cc.0 as dyn
+  c1 = cc.1 as dyn
 //│ c0 = C
 //│ c1 = C
 //│ cc = [C, C]
@@ -82,15 +91,16 @@ c1.x
 :todo
 :w
 fun foo(y) =
+  let =y
   object O with
     fun foo() =
       set y = 2
   O
 //│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.85: 	  object O with
+//│ ║  l.+3: 	  object O with
 //│ ╙──      	         ^
 
-let o = foo(10)
+let o = foo(10) as dyn
 //│ o = O
 
 :re
@@ -102,6 +112,7 @@ o.x
 :w
 :sir
 fun foo(x, y) =
+  let =y
   object M with
     fun foo2() =
       set y = 2
@@ -109,17 +120,18 @@ fun foo(x, y) =
   fun foo3 = M.foo2()
   foo3
 //│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.105: 	  object M with
-//│ ╙──       	         ^
+//│ ║  l.+3: 	  object M with
+//│ ╙──      	         ^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let foo3;
 //│ define foo3 as fun foo3⁰(M) {
 //│   return M.foo2⁰()
 //│ };
 //│ define foo⁴ as fun foo⁵(x, y) {
-//│   let M;
+//│   let M, y1;
+//│   set y1 = y;
 //│   define M as object M¹ {
-//│     method foo2¹ = fun foo2⁰() { set y = 2; return +⁰(x, y) }
+//│     method foo2¹ = fun foo2⁰() { set y1 = 2; return +⁰(x, y1) }
 //│   };
 //│   return foo3⁰(M¹)
 //│ };
@@ -139,8 +151,8 @@ data class A(x) with
     fun bar = M.getB()
     bar
 //│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.136: 	  object M with
-//│ ╙──       	         ^
+//│ ║  l.+2: 	  object M with
+//│ ╙──      	         ^
 
 :expect 2
 A(2).getA()
@@ -196,8 +208,8 @@ fun f =
   foo
 f.a
 //│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.192: 	  object A with
-//│ ╙──       	         ^
+//│ ║  l.+2: 	  object A with
+//│ ╙──      	         ^
 //│ = 2
 
 :sir
@@ -270,13 +282,14 @@ module M with
 :w
 :lift
 fun foo(x) =
+  let =x
   object O with
     fun bar = x
     val baz = x
   [x === O.bar, set x += 1 in [x === O.bar, x === O.baz], x === O.bar]
 //│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.273: 	  object O with
-//│ ╙──       	         ^
+//│ ║  l.+3: 	  object O with
+//│ ╙──      	         ^
 
 foo(123)
 //│ = [true, [true, false], true]
@@ -324,14 +337,14 @@ fun f =
   A.B.C
 f
 //│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.321: 	  object A with
-//│ ╙──       	         ^
+//│ ║  l.+2: 	  object A with
+//│ ╙──      	         ^
 //│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.322: 	    object B with
-//│ ╙──       	           ^
+//│ ║  l.+3: 	    object B with
+//│ ╙──      	           ^
 //│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.323: 	      object C
-//│ ╙──       	             ^
+//│ ║  l.+4: 	      object C
+//│ ╙──      	             ^
 //│ = C
 
 :todo
@@ -343,11 +356,11 @@ fun f =
   A.B.C
 f
 //│ ╔══[WARNING] Modules are not yet lifted.
-//│ ║  l.340: 	  module A with
-//│ ╙──       	         ^
+//│ ║  l.+2: 	  module A with
+//│ ╙──      	         ^
 //│ ╔══[WARNING] Objects are not yet lifted.
-//│ ║  l.342: 	      object C
-//│ ╙──       	             ^
+//│ ║  l.+4: 	      object C
+//│ ╙──      	             ^
 //│ = C
 
 :todo
@@ -359,8 +372,8 @@ fun f =
   A.B.C
 f
 //│ ╔══[WARNING] Modules are not yet lifted.
-//│ ║  l.356: 	  module A with
-//│ ╙──       	         ^
+//│ ║  l.+2: 	  module A with
+//│ ╙──      	         ^
 //│ = C
 
 module X with
@@ -373,3 +386,17 @@ module X with
     fun g = A
     g
   f
+
+// The constructor code that follows an object definition can use the variables of an enclosing function.
+:w
+fun objectThenUse(x) =
+  class C with
+    object O with
+      fun g = 1
+    val y = x + O.g
+  new C().y
+objectThenUse(1)
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+3: 	    object O with
+//│ ╙──      	           ^
+//│ = 2

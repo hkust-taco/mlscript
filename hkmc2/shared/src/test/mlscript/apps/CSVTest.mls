@@ -1,10 +1,11 @@
+:.
 :js
 
 import "../../mlscript-compile/apps/CSV.mls"
 
 
-let csv = CSV(undefined)
-//│ csv = CSV(",")
+let csv = CSV()
+//│ csv = CSV(_)
 
 
 csv.strDelimiter

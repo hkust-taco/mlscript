@@ -1,6 +1,5 @@
+:.
 
-:global
-:wasm
 
 object Foo with
   val x = 1
@@ -25,19 +24,31 @@ set counter += step
 counter
 //│ Wat:
 //│ (module
-//│   (type $TypeInfoBase (sub (struct (field $$tag i32) (field $$parent (ref null $TypeInfoBase)))))
-//│   (type $Object (sub (struct (field $$typeinfo (mut (ref $TypeInfoBase))))))
+//│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
 //│   (type $plus_impl (func (param $lhs (ref null any)) (param $rhs (ref null any)) (result (ref null any))))
-//│   (type $entry (func (result (ref null any))))
+//│   (type $entry (func (result (ref null i31))))
 //│   (import "system" "plus_impl" (func $plus_impl (type $plus_impl)))
-//│   (import "repl" "counter" (global $counter (mut (ref null any))))
-//│   (import "repl" "step" (global $step (mut (ref null any))))
-//│   (func $entry (export "entry") (type $entry) (result (ref null any))
+//│   (import "repl0" "counter" (global $counter (mut (ref null i31))))
+//│   (import "repl0" "step" (global $step (mut (ref null i31))))
+//│   (func $entry (export "entry") (type $entry) (result (ref null i31))
+//│     (local $tmp (ref null i31))
+//│     (local.set $tmp
+//│       (ref.cast (ref null i31)
+//│         (call $plus_impl
+//│           (global.get $counter)
+//│           (global.get $step))))
+//│     (global.set $counter
+//│       (local.get $tmp))
 //│     (return
-//│       (call $plus_impl
-//│         (global.get $counter)
-//│         (global.get $step))))
+//│       (global.get $counter)))
 //│   (elem $entry declare func $entry))
+//│ Wasm result:
+//│ = 3
+
+// A later Wasm module must see the value stored by the preceding block.
+:expect 3
+counter
 //│ Wasm result:
 //│ = 3
 
@@ -49,16 +60,98 @@ unit
 ()
 //│ Wat:
 //│ (module
-//│   (type $TypeInfoBase (sub (struct (field $$tag i32) (field $$parent (ref null $TypeInfoBase)))))
-//│   (type $Object (sub (struct (field $$typeinfo (mut (ref $TypeInfoBase))))))
-//│   (type $Unit (sub $Object (struct (field $$typeinfo (mut (ref $TypeInfoBase))))))
-//│   (type $Unit_typeinfo (sub $TypeInfoBase (struct (field $$tag i32) (field $$parent (ref null $TypeInfoBase)))))
-//│   (type $entry (func (result (ref null any))))
-//│   (import "repl" "Unit_typeinfo" (global $Unit_typeinfo (ref $Unit_typeinfo)))
-//│   (import "repl" "Unit$inst" (global $Unit (mut (ref null $Unit))))
-//│   (func $entry (export "entry") (type $entry) (result (ref null any))
+//│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
+//│   (type $TypeInfoBase1 (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase1)))))
+//│   (type $Object1 (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase1))))))
+//│   (type $Unit (sub $Object1 (struct (field $typeinfo@0 (mut (ref $TypeInfoBase1))))))
+//│   (type $entry (func (result (ref null $Unit))))
+//│   (import "system" "Unit$inst" (global $Unit$inst (mut (ref null $Unit))))
+//│   (func $entry (export "entry") (type $entry) (result (ref null $Unit))
 //│     (return
-//│       (global.get $Unit)))
+//│       (global.get $Unit$inst)))
 //│   (elem $entry declare func $entry))
 //│ Wasm result:
 //│ = {}
+
+// Session globals of primitive type are stored unboxed
+val typed: Int32 = wasm.i32.const(1)
+fun idI32(n: Int32): Int32 = n
+//│ Wasm result:
+//│ = {}
+
+:wat
+val copied: Int32 = idI32(typed)
+//│ Wat:
+//│ (module
+//│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
+//│   (type $TypeInfoBase1 (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase1)))))
+//│   (type $Object1 (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase1))))))
+//│   (type $Unit (sub $Object1 (struct (field $typeinfo@0 (mut (ref $TypeInfoBase1))))))
+//│   (type $entry (func (result (ref null any))))
+//│   (import "repl7" "typed" (global $typed (mut i32)))
+//│   (import "system" "Unit$inst" (global $Unit$inst (mut (ref null $Unit))))
+//│   (global $copied (export "copied") (mut i32) (i32.const 0))
+//│   (func $entry (export "entry") (type $entry) (result (ref null any))
+//│     (global.set $copied
+//│       (global.get $typed))
+//│     (global.get $Unit$inst))
+//│   (elem $entry declare func $entry))
+//│ Wasm result:
+//│ = {}
+
+// Entry result types are derived from the body, including primitive types
+:wat
+idI32(typed)
+//│ Wat:
+//│ (module
+//│   (type $TypeInfoBase (sub (struct (field $tag@0 i32) (field $parent@1 (ref null $TypeInfoBase)))))
+//│   (type $Object (sub (struct (field $typeinfo@0 (mut (ref $TypeInfoBase))))))
+//│   (type $entry (func (result i32)))
+//│   (import "repl7" "typed" (global $typed (mut i32)))
+//│   (func $entry (export "entry") (type $entry) (result i32)
+//│     (return
+//│       (global.get $typed)))
+//│   (elem $entry declare func $entry))
+//│ Wasm result:
+//│ = 1
+
+
+// A cast can be the only reference to a class declared in an earlier block. Import its runtime type
+// whether the cast is returned from a function or bound directly to a val.
+class CastBox(val n: Int)
+val castBox = new CastBox(7)
+//│ Wasm result:
+//│ = {}
+
+:noInline
+fun castBoxResult(x): CastBox = x
+castBoxResult(castBox)
+//│ Wasm result:
+//│ = {}
+
+:noInline
+val narrowedBox: CastBox = castBox
+narrowedBox
+//│ Wasm result:
+//│ = {}
+
+// The imported type must also enforce the cast, rather than just avoiding a missing-type diagnostic.
+:noInline
+:re
+fun rejectNonBox(x: Any): CastBox = x
+rejectNonBox(42)
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast
+
+
+// An inferred session global of primitive type is stored unboxed as well.
+let inferred = wasm.i32.const(123)
+//│ Wasm result:
+//│ = {}
+
+:expect 123
+inferred
+//│ Wasm result:
+//│ = 123

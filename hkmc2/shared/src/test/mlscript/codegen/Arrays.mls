@@ -1,12 +1,20 @@
+:.
 :js
 
 
 let empty = []
 //│ empty = []
 
+:ge
 :re
 empty.0
-//│ ═══[RUNTIME ERROR] Error: Access to required field '0' yielded 'undefined'
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	empty.0
+//│ ║        	^^^^^^^
+//│ ╟── Tuple literal does not contain member '0'
+//│ ║  l.XX: 	let empty = []
+//│ ╙──      	            ^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :sjs
 let single = [1]
@@ -44,18 +52,32 @@ val triple = [1, 2, 3]
 triple.2
 //│ = 3
 
+:ge
 :re
 triple.3
-//│ ═══[RUNTIME ERROR] Error: Access to required field '3' yielded 'undefined'
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	triple.3
+//│ ║        	^^^^^^^^
+//│ ╟── Tuple literal does not contain member '3'
+//│ ║  l.XX: 	val triple = [1, 2, 3]
+//│ ╙──      	             ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+:ge
 :re
 triple.4
-//│ ═══[RUNTIME ERROR] Error: Access to required field '4' yielded 'undefined'
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	triple.4
+//│ ║        	^^^^^^^^
+//│ ╟── Tuple literal does not contain member '4'
+//│ ║  l.XX: 	val triple = [1, 2, 3]
+//│ ╙──      	             ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // * Array hacking (taken from Anto's original port of nofib, which was slightly deranged)
 
-set Array.prototype.toString =
+@unsafe set Array.prototype.toString =
   globalThis.eval("(function() { return '(' + Array.prototype.join.call(this, ',') + ')'; })")
 
 [1, 2, 3]

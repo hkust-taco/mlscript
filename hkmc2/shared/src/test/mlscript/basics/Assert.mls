@@ -1,18 +1,32 @@
+:.
 :js
 
 
 let xs = [1, 2, 3]
 //│ xs = [1, 2, 3]
 
+:sir
 :sjs
 assert true
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let scrut;
+//│ set scrut = true;
+//│ match scrut
+//│   true =>
+//│     return ()
+//│   else
+//│     return runtime⁰.assertFail⁰("Assert.mls", "11")
+//│ end
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ if (true !== true) { runtime.safeCall(runtime.assertFail("Assert.mls", "9")); }
+//│ if (true === true) {
+//│   return runtime.Unit
+//│ }
+//│ throw runtime.safeCall(globalThis.Error("Assertion failed (Assert.mls:11)"));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :re
 assert false
-//│ ═══[RUNTIME ERROR] Error: Assertion failed (Assert.mls:15)
+//│ ═══[RUNTIME ERROR] Error: Assertion failed (Assert.mls:29)
 
 assert xs is Array
 
@@ -22,9 +36,12 @@ assert xs is Array
 :fixme
 assert(true); 123
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ if (123 !== true) { runtime.safeCall(runtime.assertFail("Assert.mls", "24")); }
+//│ if (123 === true) {
+//│   return runtime.Unit
+//│ }
+//│ throw runtime.safeCall(globalThis.Error("Assertion failed (Assert.mls:38)"));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ ═══[RUNTIME ERROR] Error: Assertion failed (Assert.mls:24)
+//│ ═══[RUNTIME ERROR] Error: Assertion failed (Assert.mls:38)
 
 // * FIXME: the `else` is parsed as part of the `assert`!
 :sjs
@@ -33,7 +50,13 @@ if 1 is
   2 then assert true
   else 3
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ if (1 !== 2) { throw globalThis.Object.freeze(new globalThis.Error("match error")) }
+//│ if (1 === 2) {
+//│   if (true === true) {
+//│     return runtime.Unit
+//│   }
+//│   return 3;
+//│ }
+//│ throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] Error: match error
 
@@ -59,14 +82,14 @@ ys
 (assert true else 2) + 3
 //│ = "()3"
 
-(assert true else 2, 1) + 3
+{assert true else 2, 1} + 3
 //│ = 4
 
-(assert false else 2, 1) + 3
+{assert false else 2, 1} + 3
 //│ = 5
 
 :re
-(assert false else throw Error("whoops")) + 3
+(assert false else throw new Error("whoops")) + 3
 //│ ═══[RUNTIME ERROR] Error: whoops
 
 
@@ -82,7 +105,7 @@ test([1])
 
 
 import "../../mlscript-compile/Option.mls"
-open Option
+open Option.{ * }
 
 
 fun sumOpts(arg1, arg2) =

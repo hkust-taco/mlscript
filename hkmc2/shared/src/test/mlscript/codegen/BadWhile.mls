@@ -1,16 +1,18 @@
+:.
 :js
 
 
-:e
 :sjs
 while {} do()
-//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'do' here
-//│ ║  l.6: 	while {} do()
-//│ ╙──     	         ^^^^
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ throw "This code cannot be run as its compilation yielded an error."
+//│ lbl: while (true) {
+//│   let scrut;
+//│   scrut = globalThis.Object.freeze({});
+//│   if (scrut === true) { continue lbl }
+//│   break;
+//│ }
+//│ return runtime.Unit
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // * Warn about pure expressions in statement position in `while` branches
@@ -21,5 +23,5 @@ fun f() =
     set i -= 1
     i
 //│ ╔══[WARNING] Pure expression in statement position
-//│ ║  l.22: 	    i
+//│ ║  l.+5: 	    i
 //│ ╙──      	    ^

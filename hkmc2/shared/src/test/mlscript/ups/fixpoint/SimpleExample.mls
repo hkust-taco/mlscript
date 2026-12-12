@@ -1,6 +1,7 @@
+:.
 :js
 
-open annotations { compile }
+open annotations.{ compile }
 
 
 data class Lit(val value: Int) with
@@ -17,7 +18,7 @@ pattern Step =
 :soir
 pattern Steps = @compile (Step as Steps | _)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ define Steps⁰ as pattern Steps¹ {
+//│ define Steps⁰ as pattern Steps¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply⁰ = fun unapply¹(input) {
 //│     let output, inlinedVal, matcher0$, matcher1$, matcher2$, matcher3$, matcher4$, matcher__Lit$, mode, focus, stack, finalResult, lambda, lambda1, lambda2, lambda3, lambda4, lambda5;
 //│     define lambda as fun lambda⁰(input1) {
@@ -42,7 +43,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│                   set tmp2 = { ...bindings, ...bindings1 };
 //│                   set a = tmp2.a﹖;
 //│                   set b = tmp2.b﹖;
-//│                   set c = +⁰(a, b);
+//│                   set c = (+⁰(a, b) as! Int⁰);
 //│                   set tmp3 = +⁰("reduce ", a);
 //│                   set tmp4 = +⁰(tmp3, " + ");
 //│                   set tmp5 = +⁰(tmp4, b);
@@ -62,21 +63,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│       end
 //│     };
 //│     set matcher0$ = lambda⁰;
-//│     @private
-//│     define lambda4 as fun lambda¹(input1) {
-//│       let tmp;
-//│       set tmp = { "b": input1 };
-//│       return new runtime⁰.MatchSuccess⁰(input1, tmp)
-//│     };
-//│     set matcher4$ = lambda¹;
-//│     @private
-//│     define lambda5 as fun lambda²(input1) {
-//│       let tmp;
-//│       set tmp = { "a": input1 };
-//│       return new runtime⁰.MatchSuccess⁰(input1, tmp)
-//│     };
-//│     set matcher3$ = lambda²;
-//│     define lambda1 as fun lambda³(input1) {
+//│     define lambda1 as fun lambda¹(input1) {
 //│       let value, value1, result3$, output3$, fieldBindings, bindings, tmp, tmp1;
 //│       match input1
 //│         Lit¹ =>
@@ -98,8 +85,8 @@ pattern Steps = @compile (Step as Steps | _)
 //│           return new runtime⁰.MatchFailure⁰("never")
 //│       end
 //│     };
-//│     set matcher1$ = lambda³;
-//│     define lambda2 as fun lambda⁴(input1) {
+//│     set matcher1$ = lambda¹;
+//│     define lambda2 as fun lambda²(input1) {
 //│       let value, value1, result4$, output4$, fieldBindings, bindings, tmp, tmp1;
 //│       match input1
 //│         Lit¹ =>
@@ -121,7 +108,21 @@ pattern Steps = @compile (Step as Steps | _)
 //│           return new runtime⁰.MatchFailure⁰("never")
 //│       end
 //│     };
-//│     set matcher2$ = lambda⁴;
+//│     set matcher2$ = lambda²;
+//│     @private
+//│     define lambda4 as fun lambda³(input1) {
+//│       let tmp;
+//│       set tmp = { "a": input1 };
+//│       return new runtime⁰.MatchSuccess⁰(input1, tmp)
+//│     };
+//│     set matcher3$ = lambda³;
+//│     @private
+//│     define lambda5 as fun lambda⁴(input1) {
+//│       let tmp;
+//│       set tmp = { "b": input1 };
+//│       return new runtime⁰.MatchSuccess⁰(input1, tmp)
+//│     };
+//│     set matcher4$ = lambda⁴;
 //│     define lambda3 as fun lambda⁵(input1) {
 //│       match input1
 //│         Lit¹ =>
@@ -256,37 +257,32 @@ pattern Steps = @compile (Step as Steps | _)
 //│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
-//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
+//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix²(input) {
 //│     let output, remaining, unapplyResult, output1, unapplyResult1, outputPair, tmp, tmp1, tmp2;
-//│     set unapplyResult1 = Step⁰.unapplyStringPrefix﹖(input);
-//│     match unapplyResult1
-//│       MatchSuccess⁰ =>
-//│         set outputPair = unapplyResult1.output⁰;
-//│         set output = runtime⁰.Tuple⁰.get⁰(outputPair, 0);
-//│         set remaining = runtime⁰.Tuple⁰.get⁰(outputPair, 1);
-//│         set unapplyResult = Steps¹.unapply﹖(output);
-//│         match unapplyResult
+//│     match input
+//│       Str⁰ =>
+//│         set unapplyResult1 = Step⁰.unapplyStringPrefix¹(input);
+//│         match unapplyResult1
 //│           MatchSuccess⁰ =>
-//│             set output1 = unapplyResult.output⁰;
-//│             set tmp = [output1, remaining];
-//│             return new runtime⁰.MatchSuccess⁰(tmp, null)
-//│           else
-//│             match input
-//│               Str⁰ =>
+//│             set outputPair = unapplyResult1.output⁰;
+//│             set output = runtime⁰.Tuple⁰.get⁰(outputPair, 0);
+//│             set remaining = runtime⁰.Tuple⁰.get⁰(outputPair, 1);
+//│             set unapplyResult = Steps¹.unapply¹(output);
+//│             match unapplyResult
+//│               MatchSuccess⁰ =>
+//│                 set output1 = unapplyResult.output⁰;
+//│                 set tmp = [output1, remaining];
+//│                 return new runtime⁰.MatchSuccess⁰(tmp, null)
+//│               else
 //│                 set tmp1 = [input, ""];
 //│                 return new runtime⁰.MatchSuccess⁰(tmp1, null)
-//│               else
-//│                 return new runtime⁰.MatchFailure⁰(null)
 //│             end
-//│         end
-//│       else
-//│         match input
-//│           Str⁰ =>
+//│           else
 //│             set tmp2 = [input, ""];
 //│             return new runtime⁰.MatchSuccess⁰(tmp2, null)
-//│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
 //│         end
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
 //│ };
@@ -319,5 +315,3 @@ assert term3 is Steps as r
 //│ > new Add(Lit(10), Lit(5))
 //│ > reduce 10 + 5 = 15
 //│ > new Lit(15)
-
-

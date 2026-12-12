@@ -2,35 +2,41 @@ const definitionMetadata = globalThis.Symbol.for("mlscript.definitionMetadata");
 const prettyPrint = globalThis.Symbol.for("mlscript.prettyPrint");
 import runtime from "./Runtime.mjs";
 import RuntimeJS from "./RuntimeJS.mjs";
-import Runtime from "./Runtime.mjs";
 import Rendering from "./Rendering.mjs";
-let Predef1, lambda, lambda1, lambda$, lambda$1, lambda$2;
+import Term from "./Term.mjs";
+let Predef1, lambda, lambda1, lambda2, lambda$, lambda$1, lambda$2;
 lambda$2 = (undefined, function (Predef2) {
   return (acc, x) => {
-    return lambda1(Predef2, acc, x)
+    return lambda2(Predef2, acc, x)
   }
 });
-lambda1 = (undefined, function (Predef2, acc, x) {
-  let tmp;
+lambda2 = (undefined, function (Predef2, acc, x) {
+  let tmp, args;
   if (typeof x === 'string') {
     tmp = true;
   } else {
     tmp = false;
   }
-  Predef2.check(tmp);
+  args = [
+    tmp
+  ];
+  runtime.safeCall(Predef2.js_assert(...args));
   return acc + x
 });
 lambda$1 = (undefined, function (Predef2, b) {
-  return (a, i) => {
-    let tmp;
-    tmp = runtime.safeCall(b.at(i));
-    return Predef2.equals(a, tmp)
+  return (a, i, ..._) => {
+    return lambda1(Predef2, b, a, i, ..._)
   }
 });
 lambda$ = (undefined, function (Predef2, a, b) {
   return (field) => {
     return lambda(Predef2, a, b, field)
   }
+});
+lambda1 = (undefined, function (Predef2, b, a, i, ..._) {
+  let tmp;
+  tmp = runtime.safeCall(b.at(i));
+  return Predef2.equals(a, tmp)
 });
 lambda = (undefined, function (Predef2, a, b, field) {
   let scrut, scrut1;
@@ -51,16 +57,15 @@ lambda = (undefined, function (Predef2, a, b, field) {
   static {
     (class Symbols {
       static {
-        new this
+        globalThis.Object.freeze(new this)
       }
       constructor() {
         Predef.Symbols = this;
-        this.prettyPrint = RuntimeJS.symbols.prettyPrint;
-        this.definitionMetadata = RuntimeJS.symbols.definitionMetadata;
         Object.defineProperty(this, "class", {
           value: Symbols
         });
-        globalThis.Object.freeze(this);
+        this.prettyPrint = RuntimeJS.symbols.prettyPrint;
+        this.definitionMetadata = RuntimeJS.symbols.definitionMetadata;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "Symbols"];
@@ -84,7 +89,7 @@ lambda = (undefined, function (Predef2, a, b, field) {
     });
     (class Refl extends Predef.Eq {
       static {
-        new this
+        globalThis.Object.freeze(new this)
       }
       constructor() {
         super();
@@ -92,7 +97,6 @@ lambda = (undefined, function (Predef2, a, b, field) {
         Object.defineProperty(this, "class", {
           value: Refl
         });
-        globalThis.Object.freeze(this);
       }
       apply(x) {
         return x
@@ -100,16 +104,21 @@ lambda = (undefined, function (Predef2, a, b, field) {
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "Refl"];
     });
-    Predef.pass1 = Rendering.pass1;
-    Predef.pass2 = Rendering.pass2;
-    Predef.pass3 = Rendering.pass3;
-    Predef.passing = Rendering.passing;
-    Predef.map = Rendering.map;
-    Predef.fold = Rendering.fold;
-    Predef.interleave = Rendering.interleave;
-    Predef.render = Rendering.render;
     Predef.js_assert = globalThis.console["assert"];
     Predef.foldl = Predef.fold;
+    (class meta {
+      static {
+        Predef.meta = this
+      }
+      static codegen(t, file) {
+        return runtime.safeCall(Term.codegen(t, file))
+      }
+      static print(t) {
+        return runtime.safeCall(Term.print(t))
+      }
+      toString() { return runtime.render(this); }
+      static [definitionMetadata] = ["class", "meta"];
+    });
   }
   static id(x) {
     return x
@@ -165,51 +174,52 @@ lambda = (undefined, function (Predef2, a, b, field) {
       return runtime.safeCall(f(receiver, ...args))
     }
   }
-  static passToLo(receiver, f) {
-    return (...args) => {
-      return runtime.safeCall(f(receiver, ...args))
-    }
-  }
   static call(receiver, f) {
     return (...args) => {
       return runtime.safeCall(f.call(receiver, ...args))
     }
   }
   static equals(a, b) {
-    let scrut, scrut1, scrut2, ac, scrut3, md, scrut4, scrut5, scrut6, scrut7, scrut8, scrut9, lambda$here, lambda$here1;
+    let scrut, a1, b1, scrut1, scrut2, ac, scrut3, md, scrut4, scrut5, scrut6, scrut7, scrut8, scrut9, scrut10, lambda$here, lambda$here1;
     scrut = a === b;
     if (scrut === true) {
       return true
     }
     if (a instanceof globalThis.Array) {
+      a1 = a;
       if (b instanceof globalThis.Array) {
-        scrut1 = a.length === b.length;
+        b1 = b;
+        scrut1 = a1.length === b1.length;
         if (scrut1 === true) {
-          lambda$here = lambda$1(Predef, b);
-          return runtime.safeCall(a.every(lambda$here))
+          lambda$here = lambda$1(Predef, b1);
+          return runtime.safeCall(a1.every(lambda$here))
         }
       }
     }
     scrut2 = a !== undefined;
     if (scrut2 === true) {
-      scrut9 = a !== null;
-      if (scrut9 === true) {
-        scrut8 = b !== undefined;
-        if (scrut8 === true) {
-          scrut7 = b !== null;
-          if (scrut7 === true) {
-            ac = a.constructor;
+      scrut10 = a !== null;
+      if (scrut10 === true) {
+        scrut9 = b !== undefined;
+        if (scrut9 === true) {
+          scrut8 = b !== null;
+          if (scrut8 === true) {
+            ac = a["constructor"];
             scrut3 = ac !== undefined;
             if (scrut3 === true) {
-              scrut6 = ac === b.constructor;
-              if (scrut6 === true) {
+              scrut7 = ac === b["constructor"];
+              if (scrut7 === true) {
                 md = ac[Predef.Symbols.definitionMetadata];
                 scrut4 = md !== undefined;
                 if (scrut4 === true) {
-                  lambda$here1 = lambda$(Predef, a, b);
-                  scrut5 = runtime.safeCall(md[2].every(lambda$here1));
-                  if (scrut5 === true) {
-                    return true
+                  scrut6 = md[2] !== undefined;
+                  if (scrut6 === true) {
+                    lambda$here1 = lambda$(Predef, a, b);
+                    scrut5 = runtime.safeCall(md[2].every(lambda$here1));
+                    if (scrut5 === true) {
+                      return true
+                    }
+                    return false;
                   }
                   return false;
                 }
@@ -232,6 +242,30 @@ lambda = (undefined, function (Predef2, a, b, field) {
     tmp = Predef.equals(a, b);
     return ! tmp
   }
+  static get pass1() {
+    return Rendering.pass1;
+  }
+  static get pass2() {
+    return Rendering.pass2;
+  }
+  static get pass3() {
+    return Rendering.pass3;
+  }
+  static get passing() {
+    return Rendering.passing;
+  }
+  static get map() {
+    return Rendering.map;
+  }
+  static get fold() {
+    return Rendering.fold;
+  }
+  static get interleave() {
+    return Rendering.interleave;
+  }
+  static get render() {
+    return Rendering.render;
+  }
   static print(...xs) {
     let callPrefix, tmp;
     callPrefix = runtime.safeCall(Predef.map(Predef.renderAsStr));
@@ -246,6 +280,28 @@ lambda = (undefined, function (Predef2, a, b, field) {
   }
   static check(...args) {
     return runtime.safeCall(Predef.js_assert(...args))
+  }
+  static orElse(x, d) {
+    let tmp;
+    if (x === null) {
+      return d
+    }
+    tmp = x === runtime.Unit;
+    if (tmp === true) {
+      return d
+    }
+    return x;
+  }
+  static orElseApply(x, d) {
+    let tmp;
+    if (x === null) {
+      return runtime.safeCall(d(x))
+    }
+    tmp = x === runtime.Unit;
+    if (tmp === true) {
+      return runtime.safeCall(d(x))
+    }
+    return x;
   }
   static notImplemented(msg) {
     let tmp;
@@ -297,12 +353,19 @@ lambda = (undefined, function (Predef2, a, b, field) {
     return instance
   }
   static enterHandleBlock(handler, body) {
-    return runtime.safeCall(Runtime.enterHandleBlock(handler, body))
+    return runtime.safeCall(runtime.enterHandleBlock(handler, body))
   }
   static raiseUnhandledEffect() {
-    return runtime.safeCall(Runtime.mkEffect(Runtime.FatalEffect, null))
+    return runtime.safeCall(runtime.mkEffect(runtime.FatalEffect, null))
   }
   toString() { return runtime.render(this); }
   static [definitionMetadata] = ["class", "Predef"];
 });
-let Predef = Predef1; export default Predef;
+export { Predef1 as _$_modulePrivate_$_Predef };
+export { lambda as _$_modulePrivate_$_lambda };
+export { lambda1 as _$_modulePrivate_$_lambda1 };
+export { lambda2 as _$_modulePrivate_$_lambda2 };
+export { lambda$ as _$_modulePrivate_$_lambda$ };
+export { lambda$1 as _$_modulePrivate_$_lambda$1 };
+export { lambda$2 as _$_modulePrivate_$_lambda$2 };
+export default Predef1;
