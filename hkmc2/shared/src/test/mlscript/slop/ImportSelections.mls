@@ -46,3 +46,13 @@ import "../../js/ImportBindings.mjs" { ImportBindings as sameName }
 [sameName, NS.ImportBindings]
 //│ ═══[RUNTIME ERROR] Expected: '["same name", "same name"]', got: '[{greet: "default member"}, "same name"]'
 //│ = [{greet: "default member"}, "same name"]
+
+
+// A named import should observe the same updates as a read through the namespace.
+:fixme
+:expect [1, 1]
+import "../../js/ImportBindings.mjs" { count, increment }
+increment()
+[count, NS.count]
+//│ ═══[RUNTIME ERROR] Expected: '[1, 1]', got: '[0, 1]'
+//│ = [0, 1]
