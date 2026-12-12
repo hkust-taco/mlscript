@@ -126,7 +126,7 @@ module DebugCompanion with
 //│ | | | ~> 1101
 //│ | | ~> 1101
 //│ | ~> { method fun member:answer⁰() = 1101; }
-//│ Processing module/object definition Ident(DebugCompanion)
+//│ Processing module definition Ident(DebugCompanion)
 //│ | Companion: Some(class:DebugCompanion⁰)
 //│ | Elab block List(TermDef(Fun,App(Ident(answer),Tup(List())),Some(IntLit(1102)))) InnerScope(module:DebugCompanion¹)
 //│ | | Processing term definition App(Ident(answer),Tup(List()))

@@ -298,14 +298,13 @@ isO(O)
 //│ define isO⁰ as fun isO¹(x: Function⁰): Int⁰ {
 //│   return (x() as! Int⁰)
 //│ };
-//│ define O as class O⁰ {
+//│ define O as class O² {
 //│   constructor() {
-//│     do bindClass⁰(O⁰.this, O⁰);
-//│     define O¹ as val O²: O⁰ = O⁰.this;
+//│     define O¹ as val O⁰: O² = O².this;
 //│     end
 //│   }
 //│ };
-//│ do new O⁰();
+//│ do new O²();
 //│ set deforest$lam = $x_O⁰();
 //│ return isO¹(deforest$lam)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -487,7 +486,7 @@ get(idpoly(Box(42))) + idpoly(Box(1)).v
 //│ deforest > 	select: v
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Int⁰, get$b_Box, get$b_rest, get$get, tmp1: Int⁰, tmp2: Function⁰, tmp3: Function⁰, tmp4: Int⁰, idpoly$idpoly, idpoly$idpoly1, Box_v: Int⁰, Box_v1: Int⁰;
+//│ let tmp: Int⁰, get$b_Box, get$b_rest, get$get, tmp1: Function⁰, tmp2: Int⁰, tmp3: Function⁰, tmp4: Int⁰, idpoly$idpoly, idpoly$idpoly1, Box_v: Int⁰, Box_v1: Int⁰;
 //│ @private @private
 //│ define get$get as fun get$get¹(b: Function⁰): Int⁰ {
 //│   let v: Int⁰, arg$Box$0$: Int⁰;
@@ -529,12 +528,12 @@ get(idpoly(Box(42))) + idpoly(Box(1)).v
 //│ };
 //│ set Box_v = 42;
 //│ set tmp3 = get$b_Box¹(Box_v);
-//│ set tmp2 = idpoly$idpoly¹(tmp3);
-//│ set tmp = get$get¹(tmp2);
+//│ set tmp1 = idpoly$idpoly¹(tmp3);
+//│ set tmp = get$get¹(tmp1);
 //│ set Box_v1 = 1;
-//│ set tmp1 = Box_v1;
-//│ set tmp4 = idpoly$idpoly²(tmp1);
-//│ return +⁰(tmp, tmp4)
+//│ set tmp4 = Box_v1;
+//│ set tmp2 = idpoly$idpoly²(tmp4);
+//│ return +⁰(tmp, tmp2)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 43
 
@@ -910,7 +909,7 @@ f(A, A)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let A, f$b_A, f$b_rest, f$a_rest, f$f, deforest$lam: Function⁰;
 //│ @private @private
-//│ define f$f as fun f$f⁰(a: A³, b: Function⁰): Int⁰ {
+//│ define f$f as fun f$f⁰(a: A⁴, b: Function⁰): Int⁰ {
 //│   match a
 //│     AA⁰ =>
 //│       return f$f⁰(a, undefined)
@@ -931,32 +930,31 @@ f(A, A)
 //│   return null
 //│ };
 //│ @private
-//│ define f⁰ as fun f¹(a: A³, b: A³): Int⁰ {
+//│ define f⁰ as fun f¹(a: A⁴, b: A⁴): Int⁰ {
 //│   match a
 //│     AA⁰ =>
 //│       return f¹(a, a.x²)
 //│     else
 //│       match b
-//│         A³ =>
+//│         A⁴ =>
 //│           return 0
 //│         else
 //│           throw new globalThis⁰.Error⁰("match error")
 //│       end
 //│   end
 //│ };
-//│ define A as class A³ {
+//│ define A as class A⁴ {
 //│   constructor() {
-//│     do bindClass⁰(A³.this, A³);
-//│     define A⁴ as val A⁵: A³ = A³.this;
+//│     define A⁵ as val A³: A⁴ = A⁴.this;
 //│     end
 //│   }
 //│ };
-//│ do new A³();
+//│ do new A⁴();
 //│ @data
 //│ define AA¹ as class AA⁰ {
-//│   val x³: A³;
-//│   constructor AA²(x: A³) {
-//│     define x³ as val x²: A³ = x;
+//│   val x³: A⁴;
+//│   constructor AA²(x: A⁴) {
+//│     define x³ as val x²: A⁴ = x;
 //│     end
 //│   }
 //│ };
@@ -1029,11 +1027,11 @@ private fun f(a) = if a is A then 0 else 1
 //│   return null
 //│ };
 //│ @private
-//│ define fail¹ as fun fail⁰(): A⁶ {
+//│ define fail¹ as fun fail⁰(): A⁷ {
 //│   throw globalThis⁰.Error¹("error")
 //│ };
 //│ @private
-//│ define g⁴ as fun g⁵(c: Bool⁰): A⁶ {
+//│ define g⁴ as fun g⁵(c: Bool⁰): A⁷ {
 //│   match c
 //│     true =>
 //│       return A⁶
@@ -1042,26 +1040,25 @@ private fun f(a) = if a is A then 0 else 1
 //│   end
 //│ };
 //│ @private
-//│ define f² as fun f³(a: A⁶): Int⁰ {
+//│ define f² as fun f³(a: A⁷): Int⁰ {
 //│   match a
-//│     A⁶ =>
+//│     A⁷ =>
 //│       return 0
 //│     else
 //│       return 1
 //│   end
 //│ };
-//│ define A as class A⁶ {
+//│ define A as class A⁷ {
 //│   constructor() {
-//│     do bindClass⁰(A⁶.this, A⁶);
-//│     define A⁷ as val A⁸: A⁶ = A⁶.this;
+//│     define A⁸ as val A⁶: A⁷ = A⁷.this;
 //│     end
 //│   }
 //│ };
-//│ do new A⁶();
-//│ set tmp2 = g$g⁰(true);
-//│ set tmp = f$f¹(tmp2);
-//│ set tmp3 = g$g¹(false);
-//│ set tmp1 = f$f²(tmp3);
+//│ do new A⁷();
+//│ set tmp3 = g$g⁰(true);
+//│ set tmp = f$f¹(tmp3);
+//│ set tmp2 = g$g¹(false);
+//│ set tmp1 = f$f²(tmp2);
 //│ return [tmp, tmp1]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] Error: error

@@ -19,6 +19,16 @@ let o2 = Owner(2)
 //│ o1 = Owner(1)
 //│ o2 = Owner(2)
 
+// Saving the selected class preserves its owner. Its instances read that owner's singleton.
+:expect [true, false, true, false]
+let savedUnit = o1.Unit.class
+let freshUnit = new savedUnit
+[savedUnit === o1.Unit.class, savedUnit === o2.Unit.class,
+ freshUnit.seen === o1.Unit, freshUnit === o1.Unit]
+//│ = [true, false, true, false]
+//│ freshUnit = Unit { seen: Unit { seen: ref'1 } as ref'1 }
+//│ savedUnit = object Unit
+
 :expect 12
 class OwnerChild extends o2.Unit with
   override fun size = super.size + 10
@@ -126,9 +136,9 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│     Observer1 = this
 //│   }
 //│   constructor() {
-//│     let tmp20;
-//│     tmp20 = this.bound();
-//│     this.seenByParent = tmp20;
+//│     let tmp24;
+//│     tmp24 = this.bound();
+//│     this.seenByParent = tmp24;
 //│   }
 //│   bound() {
 //│     return false
@@ -154,9 +164,9 @@ if not Observed.seenByParent and Observed.seenByChild then 1 else 0
 //│       });
 //│       Observed1 = this;
 //│     }
-//│     let tmp20;
-//│     tmp20 = this.bound();
-//│     this.seenByChild = tmp20;
+//│     let tmp24;
+//│     tmp24 = this.bound();
+//│     this.seenByChild = tmp24;
 //│   }
 //│   bound() {
 //│     return this === Observed1

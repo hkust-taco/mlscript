@@ -128,7 +128,6 @@ fun foo(x, y) =
 //│     set M¹.this.scope0$cap⁰ = scope0$cap;
 //│     set M¹.this.x⁰ = x;
 //│     set M¹.this.y¹ = y;
-//│     do bindClass⁰(M¹.this, M¹.this.scope0$cap⁰.M$0¹);
 //│     set M¹.this.scope0$cap⁰.M$0¹ = M¹.this;
 //│     end
 //│   }

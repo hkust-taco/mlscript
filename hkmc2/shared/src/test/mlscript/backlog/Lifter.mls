@@ -161,7 +161,6 @@ fun localInstances() = {
 //│         end
 //│     match singleton
 //│       true =>
-//│         do bindClass⁰(Foo⁰.this);
 //│         set Foo⁰.this.scope0$cap⁰.Foo$0¹ = Foo⁰.this;
 //│         end
 //│       else

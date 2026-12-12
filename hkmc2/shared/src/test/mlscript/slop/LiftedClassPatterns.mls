@@ -126,6 +126,24 @@ let two = new Space
 //│ one = Space { Local: class Local }
 //│ two = Space { Local: class Local }
 
+// Selecting the class of a member object also exposes its constructor.
+// A pattern and a read of the same member must keep using its original owner.
+:w
+:expect [false, true, false]
+class Shelf { object Token }
+fun constructorOf(s: Shelf) = s.Token.class
+fun acceptsToken(s: Shelf, x: Any) = x is s.Token
+let firstShelf = new Shelf
+let secondShelf = new Shelf
+[constructorOf(firstShelf) === constructorOf(secondShelf),
+ acceptsToken(firstShelf, firstShelf.Token), acceptsToken(secondShelf, firstShelf.Token)]
+//│ ╔══[WARNING] Cannot yet lift class `Token` as it is used as a first-class class.
+//│ ║  l.+2: 	fun constructorOf(s: Shelf) = s.Token.class
+//│ ╙──      	                              ^^^^^^^^^^^^^
+//│ = [false, true, false]
+//│ firstShelf = Shelf { Token: Token }
+//│ secondShelf = Shelf { Token: Token }
+
 // The parent calls test before the child can initialize its scope field.
 // The type system should reject a read captured by a function that can run
 // this early, including when the parent invokes it indirectly.

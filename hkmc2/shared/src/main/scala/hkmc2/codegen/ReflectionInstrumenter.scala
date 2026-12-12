@@ -92,6 +92,11 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
 
   // if sym is ClassSymbol, we may need pOpt to link to the path pointing to the value of the symbol
   def transformSymbol(sym: MaybeSymbol, pOpt: Option[Path] = N, symName: Str = "sym")(k: Path => Block): Block = sym match
+    case obj: ObjectSymbol =>
+      val path = pOpt.getOrElse(obj.owner match
+        case S(owner) => owner.asThis.sel(obj)
+        case N => obj.defn.get.bsym.asMemberRef(obj))
+      blockCtor("ModuleSymbol", Ls(toValue(scope.allocateOrGetName(obj)), path), symName)(k)
     case t: TermSymbol if t.defn.exists(_.sym.asClsOrMod.isDefined) =>
       transformSymbol(t.defn.get.sym.asClsOrMod.get, pOpt, symName)(k)
     // retain names to built-in functions or function definitions
@@ -117,7 +122,7 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
             auxParams.map(ps => transformParamList(ps)).collectApply: auxParams =>
               tuple(auxParams): auxParams =>
                 blockCtor("ConcreteClassSymbol", Ls(toValue(name), path, paramsOpt, auxParams), symName)(k)
-        case _: ModuleOrObjectSymbol =>
+        case _: ModuleSymbol =>
           blockCtor("ModuleSymbol", Ls(toValue(name), path), symName)(k)
     case NoSymbol =>
       blockCtor("NoSymbol", Nil, symName)(k)
@@ -187,9 +192,6 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
             transformPath(fld): y =>
               blockCtor("DynSelect", Ls(x, y, toValue(kind.isArrayIdx)), "dynsel")(k)
         case cast: CastPath => transformCast(cast)(k)
-        case _: ClassOf =>
-          raise(ErrorReport(msg"Class projections are not supported in staged modules." -> p.toLoc :: Nil))
-          End()
         case _: SuperSelect =>
           raise(ErrorReport(msg"Super selection is not supported in staged modules." -> p.toLoc :: Nil))
           End()

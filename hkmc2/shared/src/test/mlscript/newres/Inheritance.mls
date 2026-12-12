@@ -118,16 +118,15 @@ object Derived extends Outer.Inner1(11)
 //│   object Derived⁰::Derived¹ extends new Outer⁰^Derived¹.Inner1⁰(11) {  }
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let Derived;
-//│ define Derived as class Derived⁰ extends Outer⁰.Inner1⁰ {
+//│ define Derived as class Derived² extends Outer⁰.Inner1⁰ {
 //│   constructor() {
 //│     do super⁰(11);
 //│     end;
-//│     do bindClass⁰(Derived⁰.this, Derived⁰);
-//│     define Derived¹ as val Derived² = Derived⁰.this;
+//│     define Derived⁰ as val Derived¹ = Derived².this;
 //│     end
 //│   }
 //│ };
-//│ do new Derived⁰();
+//│ do new Derived²();
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
@@ -151,16 +150,15 @@ object Derived extends Outer.Inner2(12)
 //│   object Derived²::Derived³ extends new Outer⁰^Derived³.Inner2⁰(12) {  }
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let Derived;
-//│ define Derived as class Derived³ extends Outer⁰.Inner2⁰ {
+//│ define Derived as class Derived⁵ extends Outer⁰.Inner2⁰ {
 //│   constructor() {
 //│     do super⁰(12);
 //│     end;
-//│     do bindClass⁰(Derived³.this, Derived³);
-//│     define Derived⁴ as val Derived⁵ = Derived³.this;
+//│     define Derived³ as val Derived⁴ = Derived⁵.this;
 //│     end
 //│   }
 //│ };
-//│ do new Derived³();
+//│ do new Derived⁵();
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 

@@ -625,7 +625,7 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
     }
     addADTCtor(clsDef.ext.flatMap(n => n.cls.symbol).getOrElse(???), clsDef.sym)
     clsDef match
-      case clsDef: ClassDef.Plain =>
+      case clsDef: (ClassDef.Plain | ClassDef.Singleton) =>
         ctx += clsDef.bsym -> typeAndSubstType(resTy, true)(using map.toMap)
       case clsDef: ClassDef.Parameterized =>
         if clsDef.tparams.isEmpty then
@@ -693,7 +693,7 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
               case S(Term.New(ty, _, N)) => createADTCtor(clsDef, ty)
               case _ => ()
             goStats(stats)
-          case (modDef: ModuleOrObjectDef) :: stats =>
+          case (modDef: ModuleDef) :: stats =>
             typeNames.add(modDef.sym.nme)
             goStats(stats)
           case Import(sym, str, pth) :: stats =>

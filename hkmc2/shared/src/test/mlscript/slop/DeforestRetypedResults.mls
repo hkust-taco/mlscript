@@ -390,11 +390,11 @@ arrived(route(true, true, 1))
 //│   return null
 //│ };
 //│ @private
-//│ define stop¹ as fun stop⁰(): Away⁰ {
+//│ define stop¹ as fun stop⁰(): Away¹ {
 //│   throw globalThis⁰.Error⁰("stop")
 //│ };
 //│ @private
-//│ define halt¹ as fun halt⁰(): Away⁰ {
+//│ define halt¹ as fun halt⁰(): Away¹ {
 //│   throw globalThis⁰.Error⁰("halt")
 //│ };
 //│ @private
@@ -422,14 +422,13 @@ arrived(route(true, true, 1))
 //│ define arrived⁰ as fun arrived¹(a: Function⁰): Int⁰ {
 //│   return (a() as! Int⁰)
 //│ };
-//│ define Away as class Away⁰ {
+//│ define Away as class Away¹ {
 //│   constructor() {
-//│     do bindClass⁰(Away⁰.this, Away⁰);
-//│     define Away¹ as val Away²: Away⁰ = Away⁰.this;
+//│     define Away² as val Away⁰: Away¹ = Away¹.this;
 //│     end
 //│   }
 //│ };
-//│ do new Away⁰();
+//│ do new Away¹();
 //│ @data
 //│ define Step¹ as class Step² {
 //│   val x²: Int⁰;
@@ -525,7 +524,7 @@ nested(1)
 //│ };
 //│ @private
 //│ define nested⁰ as fun nested¹(n: Int⁰): Int⁰ {
-//│   let x: Int⁰, y: Int⁰, arg$Box$0$: Int⁰, tmp: Int⁰, arg$Box$0$1: Int⁰, a: Function⁰, b: Function⁰, Box_v: Int⁰;
+//│   let x: Int⁰, y: Int⁰, arg$Box$0$: Int⁰, tmp: Int⁰, arg$Box$0$1: Int⁰, b: Function⁰, a: Function⁰, Box_v: Int⁰;
 //│   set Box_v = n;
 //│   set a = $a_Box⁰(Box_v);
 //│   return (a(arg$Box$0$, x, tmp, b, arg$Box$0$1, y) as! Int⁰)

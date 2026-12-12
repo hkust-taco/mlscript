@@ -51,7 +51,6 @@ private class ScopedClassPatterns(input: Block, scopes: ScopeData)(using State, 
     case id: LocalVarSymbol => id.asSimpleRef
     case owner: ClassLikeDefSymbol => path match
       case Select(qual, _) => qual
-      case ClassOf(Select(qual, _)) => qual
       case _ => owner.asThis
 
   private def guarded(cse: Case): Bool = cse match

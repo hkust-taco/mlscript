@@ -86,14 +86,12 @@ module Space with
   open object Member with
     open fun rank: Int = 1
 
-:w
 :expect 3
 fun memberChild(x) =
   class C extends Space.Member with
     override fun rank = super.rank + x
   new C().rank
 memberChild(2)
-//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an expression.
 //│ = 3
 
 :w
@@ -105,7 +103,7 @@ class Owner(val n: Int) {
       override fun size = super.size + x
     new C().size
 }
-//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an expression.
+//│ ═══[WARNING] Cannot yet lift definition `C` as it extends an unliftable class.
 
 :expect 3
 Owner(1).child(2)

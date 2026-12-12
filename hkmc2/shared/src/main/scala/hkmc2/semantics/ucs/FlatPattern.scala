@@ -28,7 +28,7 @@ enum FlatPattern extends AutoLocated:
     */
   case ClassLike(
       val constructor: Term,
-      val symbol: ClassSymbol | ModuleOrObjectSymbol,
+      val symbol: ClassSymbol | ModuleSymbol,
       val arguments: Opt[Ls[(LocalVarSymbol, Opt[Loc])]],
       var refined: Bool
   )(val tree: Tree)

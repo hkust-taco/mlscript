@@ -61,7 +61,6 @@ trait NewSelImpl extends NewResolvableImpl:
   // The class target of an object is the object's own symbol.
   private def isClassTarget(sym: DefinitionSymbol[?]): Bool = sym match
     case _: ClassSymbol => true
-    case obj: ModuleOrObjectSymbol => obj.tree.k is syntax.Obj
     case _ => false
   def hasAmbiguousClass(using Erasure): Bool = hasAmbiguousClassImpl
   // Also used by the guarded symbol lookup for completed imports.
@@ -200,8 +199,8 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case LeadingDotSel(name) => "leading dot selection"
       case Resolved(t, sym) => t.describe
       case td: TermDefinition => s"term definition '${td.sym.nme}'"
-      case cls: ClassDef => s"class definition '${cls.sym.nme}'"
-      case mod: ModuleOrObjectDef => s"module/object definition '${mod.sym.nme}'"
+      case cls: ClassDef => s"${cls.kind.desc} definition '${cls.sym.nme}'"
+      case mod: ModuleDef => s"module definition '${mod.sym.nme}'"
       case td: TypeDef => s"type definition '${td.bsym.nme}'"
       case s => TODO(s)
     this match

@@ -124,11 +124,7 @@ print(Cls.huh)
 //│ > undefined
 
 let c = new Cls(123)
-//│ ╔══[COMPILATION ERROR] Expected a statically known class; found reference of type Cls.
-//│ ║  l.+1: 	let c = new Cls(123)
-//│ ║        	            ^^^
-//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
-//│ ═══[RUNTIME ERROR] TypeError: Cls1 is not a constructor
+//│ ═══[RUNTIME ERROR] Error: Object 'Cls' has already been initialized.
 //│ c = undefined
 
 c.x

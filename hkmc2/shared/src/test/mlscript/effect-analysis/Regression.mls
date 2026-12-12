@@ -9,7 +9,6 @@
 data class (::) Cons(h, t)
 data object Nil
 //│ flow-analysis > >>> effect-analysis results >>>
-//│ flow-analysis > call bindClass⁰@result⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<
 
 

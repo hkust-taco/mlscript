@@ -218,7 +218,7 @@ class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
   
   def print(value: Value)(using Scope): Document = value match
     case Value.SimpleRef(l) => print(l)
-    case Value.MemberRef(_, Elaborator.ctx.builtins.Unit) => doc"()"
+    case Value.MemberRef(_, obj: ObjectSymbol) if obj.associatedCls is Elaborator.ctx.builtins.Unit => doc"()"
     case Value.MemberRef(bms, disamb) => showRefSymbol(bms.nme, S(disamb))
     case Value.This(sym: TopLevelSymbol) => showRefSymbol(sym.nme, S(sym))
     case Value.This(sym) => doc"${print(sym)}.this"
@@ -231,7 +231,6 @@ class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
     case DynSelectKind.Unknown => doc"${print(qual)}!${print(fld)}"
   
   def print(path: Path)(using Scope): Document = path match
-    case ClassOf(obj) => doc"classOf(${print(obj)})"
     case sel @ SuperSelect(qual, base, key) =>
       doc"super[${print(base)}](${print(qual)}).[${print(key)}]"
     case sel @ Select(qual, name) =>

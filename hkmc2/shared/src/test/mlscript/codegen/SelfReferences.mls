@@ -64,7 +64,6 @@ object Foo with
 //│     Foo13 = this
 //│   }
 //│   constructor() {
-//│     if (Foo12 !== void 0) throw globalThis.Error("Object 'Foo' has already been initialized.");
 //│     Object.defineProperty(this, "class", {
 //│       value: Foo11
 //│     });

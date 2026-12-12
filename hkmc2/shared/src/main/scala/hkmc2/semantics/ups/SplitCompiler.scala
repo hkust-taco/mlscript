@@ -153,7 +153,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         case S(symbol: VarSymbol) =>
           arguments.isEmpty && parameters.getOrElse(symbol, false)
         case symbolOption => symbolOption.flatMap(_.asClsLike) match
-          case S(_: ClassSymbol | _: ModuleOrObjectSymbol) =>
+          case S(_: ClassSymbol | _: ModuleSymbol) =>
             arguments.forall(_.forall(loop(_, parameters, visiting)))
           case S(symbol: PatternSymbol) => symbol.defn match
             case N => false
@@ -438,7 +438,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       patternLoc: Opt[Loc],
       scrutinee: Scrut,
       objectTerm: Term,
-      objectSymbol: ModuleOrObjectSymbol,
+      objectSymbol: ModuleSymbol,
       arguments: Opt[Ls[SP]]
   ): MakeSplit =
     val shouldReject = arguments match
@@ -802,7 +802,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         resolvedConstructor(ctor) match
           case S(classSymbol: ClassSymbol) =>
             makeMatchClassSplit(scrutinee, target, classSymbol, arguments, outputNeeded)
-          case S(objectSymbol: ModuleOrObjectSymbol) =>
+          case S(objectSymbol: ModuleSymbol) =>
             makeMatchObjectSplit(pattern.toLoc, scrutinee, target, objectSymbol, arguments)
           case S(patternSymbol: PatternSymbol) =>
             makeMatchPatternSplit(scrutinee, target, patternSymbol, arguments)
@@ -815,7 +815,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         case symbolOption => symbolOption.flatMap(_.asClsLike) match
           case S(classSymbol: ClassSymbol) =>
             makeMatchClassSplit(scrutinee, target, classSymbol, arguments, outputNeeded)
-          case S(objectSymbol: ModuleOrObjectSymbol) =>
+          case S(objectSymbol: ModuleSymbol) =>
             makeMatchObjectSplit(pattern.toLoc, scrutinee, target, objectSymbol, arguments)
           case S(patternSymbol: PatternSymbol) =>
             makeMatchPatternSplit(scrutinee, target, patternSymbol, arguments)
@@ -1132,7 +1132,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
                       Split.Let(remainsSymbol, remainsTerm,
                         makeConsequent(outputSymbol.toScrut, remainsSymbol.toScrut, SeqMap.empty)))
                   ) ~: alternative)
-          case S(_: ModuleOrObjectSymbol) | S(_: ClassSymbol) | N =>
+          case S(_: ModuleSymbol) | S(_: ClassSymbol) | N =>
             RejectPrefixSplit
     case Composition(true, left, right) =>
       val makeLeft = makeStringPrefixMatchSplit(scrutinee, left)

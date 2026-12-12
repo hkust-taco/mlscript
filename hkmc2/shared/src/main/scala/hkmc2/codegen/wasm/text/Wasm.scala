@@ -8,7 +8,7 @@ import hkmc2.utils.*, shorthands.*
 import document.*
 import semantics.{
   BaseTypeSymbol, BlockMemberSymbol, ClassCtorSymbol, ClassLikeSymbol, ClassSymbol, DefinitionSymbol, Elaborator,
-  InnerSymbol, LocalVarSymbol, ModuleOrObjectSymbol, TempSymbol, TermSymbol,
+  InnerSymbol, LocalVarSymbol, ModuleSymbol, TempSymbol, TermSymbol,
 }, Elaborator.State
 import utils.Scope
 
@@ -32,7 +32,7 @@ private[text] type TypeKey = BaseTypeSymbol | BlockMemberSymbol
 /** The symbol of the class or object that owns `cls`'s Wasm type, RTTI, and virtual table. */
 private[text] def baseTypeSymbol(cls: ClassLikeSymbol): BaseTypeSymbol = cls match
   case cls: ClassSymbol => cls
-  case obj: ModuleOrObjectSymbol => obj
+  case obj: ModuleSymbol => obj
 
 private[text] object ExternSymbol:
   /** Class constructors and explicit function companions share a source name but have distinct Wasm functions. Imports

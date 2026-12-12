@@ -70,7 +70,6 @@ class BlockTraverser:
     case p: Path => applyPath(p)
   
   def applyPath(p: Path): Unit = p match
-    case ClassOf(obj) => applyPath(obj)
     case p @ SuperSelect(qual, base, key) =>
       applyPath(qual); applyPath(base); applyPath(key); p.symbol.traverse
     case DynSelect(qual, fld, kind) =>

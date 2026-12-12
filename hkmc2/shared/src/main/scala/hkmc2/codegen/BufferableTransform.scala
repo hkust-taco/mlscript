@@ -20,7 +20,7 @@ class BufferableTransform()(using State, Raise):
       override def applyDefn(defn: Defn)(k: Defn => Block): Block = defn match
         case cls: ClsLikeDefn if cls.k is syntax.Cls =>
           cls.bufferable.fold(super.applyDefn(defn)(k)): bufferable =>
-            val companionSym = ModuleOrObjectSymbol(DummyTypeDef(syntax.Mod), new Tree.Ident(cls.sym.nme))
+            val companionSym = ModuleSymbol(DummyTypeDef(syntax.Mod), new Tree.Ident(cls.sym.nme))
             val clsSizeSym = BlockMemberSymbol("size", Nil, false)
             val clsSizeTermSym = TermSymbol(syntax.ImmutVal, S(companionSym), new Tree.Ident("size"), erasure = S(ErasedType.Int))
             val pubFieldMap: Map[Symbol, Symbol] = cls.publicFields.toMap
