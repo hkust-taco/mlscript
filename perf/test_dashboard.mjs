@@ -70,6 +70,11 @@ test('RSS changes are never marked', () => {
   assert.match(summary, /run \/ peak RSS<\/a><\/td><td>100 MB<\/td><td>143 MB<\/td><td class="same">\+43\.0%/);
 });
 
+test('A metric that falls to zero has a measurable change', () => {
+  const summary = renderHistory([100], {latency: 0, rss: 100});
+  assert.match(summary, /latency<\/a><\/td><td>100 ms<\/td><td>0\.0 ms<\/td><td class="better">−100\.0%/);
+});
+
 test('A change of exactly five percent is neutral in either direction', () => {
   for (const latency of [95, 105]) {
     const summary = renderHistory([100], {latency, rss: 100});

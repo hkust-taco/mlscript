@@ -190,8 +190,8 @@ function render() {
   const val = (r, n) => r?.values[n]?.value;
   const ranges = noiseRanges(prev);
   // The class of the change of metric `n` from `a`, its value at `prev`, to `b`.
-  const flag = (n, a, b) => {
-    if (!a || !b || informational(n) || !exceedsThreshold(b / a - 1)) return 'same';
+  const flag = ({n, a, b, r}) => {
+    if (informational(n) || !exceedsThreshold(r)) return 'same';
     const [lo, hi] = ranges.get(n) || [a, a];
     return b > a ? (b > hi ? 'worse' : 'same') : (b < lo ? 'better' : 'same');
   };
@@ -232,9 +232,9 @@ function render() {
       informational(metric) ? () => 'same' : cls));
   }
   const changes = names.map(n => ({n, a: val(prev, n), b: val(last, n), u: unitOf(n)}))
-    .map(c => ({...c, r: c.a && c.b ? c.b / c.a - 1 : NaN}))
+    .map(c => ({...c, r: c.a && c.b != null ? (c.b - c.a) / c.a : NaN}))
     .sort((x, y) => (Math.abs(y.r) || 0) - (Math.abs(x.r) || 0));
-  const tr = c => `<tr><td><a href="#${esc(sectionOf(c.n).id)}">${esc(c.n)}</a></td><td>${fmt(c.a, c.u)}</td><td>${fmt(c.b, c.u)}</td><td class="${flag(c.n, c.a, c.b)}">${isNaN(c.r) ? '–' : pct(c.r)}</td></tr>`;
+  const tr = c => `<tr><td><a href="#${esc(sectionOf(c.n).id)}">${esc(c.n)}</a></td><td>${fmt(c.a, c.u)}</td><td>${fmt(c.b, c.u)}</td><td class="${flag(c)}">${isNaN(c.r) ? '–' : pct(c.r)}</td></tr>`;
   const head = `<tr><th>Metric</th><th>${prev ? esc(short(prev.commit)) : 'Previous'}</th><th>${esc(short(last.commit))}</th><th>Change</th></tr>`;
   $('summary').innerHTML = `<div class="tiles">${tiles.join('')}</div>
     <h2 id="changes">${PR ? 'Biggest changes from hkmc2' : 'Biggest changes at the latest commit'}</h2>
