@@ -18,21 +18,8 @@ class CompilerTest extends AnyFunSuite:
 
     def readCount(path: Path): Int = readCounts.getOrElse(path, 0)
 
-  private def loadStandardLibrary(): Map[String, String] =
-    val projectRoot = node.process.cwd()
-    val compilePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript-compile")
-    val preludePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript", "decls", "Prelude.mls")
-    
-    node.fs.readdirSync(compilePath).filter(name => name.endsWith(".mls") || name == "RuntimeJS.mjs").toSeq.flatMap: fileName =>
-      val filePath = node.path.join(compilePath, fileName)
-      if node.fs.existsSync(filePath) then
-        Some(s"/std/$fileName" -> node.fs.readFileSync(filePath, "utf-8"))
-      else
-        None
-    .toMap + ("/std/Prelude.mls" -> node.fs.readFileSync(preludePath, "utf-8"))
-  
-  private val paths = new Paths("/std/Prelude.mls", "/std/Runtime.mjs", "/std/Runtime.mls", "/std/Term.mjs")
-  
+  import CompilerTest.*
+
   private def createCompiler(): (InMemoryFileSystem, Compiler) =
     val stdLib = loadStandardLibrary()
     val fs = new InMemoryFileSystem(stdLib)
@@ -542,3 +529,19 @@ class CompilerTest extends AnyFunSuite:
     val second = compiler.compile(source)
     assert(!second.compiled && second.diagnostics.nonEmpty, js.JSON.stringify(second))
     assert(fs.read(loader) == hostLibrary, "A failed WASM source must not overwrite the host library")
+
+object CompilerTest:
+  private[hkmc2] def loadStandardLibrary(): Map[String, String] =
+    val projectRoot = node.process.cwd()
+    val compilePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript-compile")
+    val preludePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript", "decls", "Prelude.mls")
+    
+    node.fs.readdirSync(compilePath).filter(name => name.endsWith(".mls") || name == "RuntimeJS.mjs").toSeq.flatMap: fileName =>
+      val filePath = node.path.join(compilePath, fileName)
+      if node.fs.existsSync(filePath) then
+        Some(s"/std/$fileName" -> node.fs.readFileSync(filePath, "utf-8"))
+      else
+        None
+    .toMap + ("/std/Prelude.mls" -> node.fs.readFileSync(preludePath, "utf-8"))
+  
+  private[hkmc2] val paths = new Paths("/std/Prelude.mls", "/std/Runtime.mjs", "/std/Runtime.mls", "/std/Term.mjs")
