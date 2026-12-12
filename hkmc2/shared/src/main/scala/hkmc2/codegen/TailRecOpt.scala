@@ -876,20 +876,30 @@ class TailRecOpt(checkAnnotations: Bool)(using Config, State, TL, Raise, Ctx):
         case (acc, f) => Define(f, acc))
     
     if checkAnnotations then
-      // Report @tailrec on functions that weren't processed by the optimization above,
-      // e.g. nested functions or functions with @config(tailRecOpt: false).
-      // Class/module methods are handled separately by optClasses and are skipped here.
-      val tailRecFunSyms = optF.map(_.dSym).toSet
-      new BlockTraverser:
+      // CallFinder and reportClassesTailrec check the immediate body of each function
+      // they visit. A nested definition or lambda has its own body even if its parent
+      // was checked. Inspect the input so diagnostics refer to the original calls.
+      val checkedFunctions = fMap.keySet ++ clses.iterator.flatMap: cls =>
+        cls.methods.iterator.map(_.dSym) ++ cls.companion.iterator.flatMap(_.methods.iterator.map(_.dSym))
+      class CheckAnnotations(bodyChecked: Bool) extends BlockTraverser:
         override def applyFunDefn(fun: FunDefn): Unit =
-          if fun.tailRec && !tailRecFunSyms.contains(fun.dSym) then
-            raise(ErrorReport(
-              msg"This @tailrec function was not processed by the tail-call optimizer." -> fun.dSym.toLoc :: Nil))
-          super.applyFunDefn(fun)
+          if checkedFunctions.contains(fun.dSym) then checked.applyBlock(fun.body)
+          else
+            if fun.tailRec then
+              raise(ErrorReport(
+                msg"This @tailrec function was not processed by the tail-call optimizer." -> fun.dSym.toLoc :: Nil))
+            unchecked.applyBlock(fun.body)
+        override def applyLam(lam: Lambda): Unit = unchecked.applyBlock(lam.body)
         override def applyDefn(defn: Defn): Unit = defn match
-          case _: ClsLikeDefn => ()
+          case cls: ClsLikeDefn => unchecked.applyClsLikeDefn(cls)
           case _ => super.applyDefn(defn)
-      .applyBlock(result)
+        override def applyResult(r: Result): Unit = r match
+          case c: Call if !bodyChecked && c.metadata.explicitTailCall =>
+            raise(ErrorReport(msg"The tail-call optimizer does not process the body containing this @tailcall." -> c.toLoc :: Nil))
+          case _ => super.applyResult(r)
+      object checked extends CheckAnnotations(true)
+      object unchecked extends CheckAnnotations(false)
+      unchecked.applyBlock(b)
     
     if result is b
     then prog
