@@ -2671,9 +2671,10 @@ extends Importer:
     case (blk: Blk, ctx) => (blk, ctx)
     case (rcd: Rcd, ctx) => (Blk(Nil, rcd), ctx)
   
+  // A module is the companion of a class or of a type alias of the same name. An object has no companion:
+  // its name denotes its single instance, which is the value that a module of that name would define.
   val supportedOverloadings: Set[(OuterKind, OuterKind)] = Set(
     Cls -> Mod,
-    Obj -> Mod,
     Als -> Mod,
   )
   val notYetSupportedOverloadings: Set[(OuterKind, OuterKind)] = Set(
@@ -3604,7 +3605,10 @@ extends Importer:
           val modSym = td.symbol.asMod.get
           newCtx.givenIn:
             trace(dbg"Processing module definition $nme"):
-              val comp = sym.asCls match
+              // An object has no companion (see supportedOverloadings). A module next to an object of its
+              // name is rejected as an overloading, and it is elaborated as a module without a companion:
+              // the object defines its class on its own, which a companion module would define again.
+              val comp = sym.asCls.filterNot(_.tree.k is Obj) match
                 case comp @ S(_) =>
                   assert(sym.asAls.isEmpty)
                   comp

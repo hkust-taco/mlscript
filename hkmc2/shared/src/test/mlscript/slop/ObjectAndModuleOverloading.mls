@@ -2,23 +2,103 @@
 :js
 
 
-// [test:object-and-module-overloading]
-// FIXME: Elaboration accepts a module next to an object of the same name, and takes the class of the
-// object for the companion class of the module, whereas the object has no companion. Code generation
-// then defines the class of the object twice. Whether such a pair should be rejected, or should
-// define the object and its companion, is not decided.
-:fixme
+// An object has no companion module: its name denotes its single instance, which is the value that a module
+// of the same name would define.
+
+:e
 object Paired {
   fun inst = 1
 }
 module Paired {
   val stat = 2
 }
-Paired.stat
-//│ /!\ Warning: object identity between equal objects was not preserved by TailRecOpt
-//│ /!\ Offending: LoweredParamList: ‹empty›
-//│ ╔══[INTERNAL ERROR] `class:Paired` is already in scope
+//│ ╔══[COMPILATION ERROR] Illegal overloading of object 'Paired'
 //│ ║  l.+1: 	object Paired {
-//│ ╙──      	       ^^^^^^
-//│ > let Paired1;try { globalThis.Object.freeze(class Paired1‹BAD_SHADOW› {   static {     globalThis.Object.freeze(new this)   }   constructor() {     if (Paired1 !== void 0) throw globalThis.Error("Object 'Paired' has already been initialized.");     Paired1 = this;     Object.defineProperty(this, "class", {       value: Paired1‹BAD_SHADOW›     });   }   get inst() {     return 1;   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["object", "Paired"]; }); globalThis.Object.freeze(class Paired1‹BAD_SHADOW› {   static {     globalThis.Object.freeze(new this)   }   constructor() {     if (Paired1 !== void 0) throw globalThis.Error("Object 'Paired' has already been initialized.");     Paired1 = this;     Object.defineProperty(this, "class", {       value: Paired1‹BAD_SHADOW›     });   }   get inst() {     return 1;   }   toString() { return runtime.render(this); }   static [definitionMetadata] = ["object", "Paired"]; }); block$res2 = Paired1.stat;; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
-//│ ═══[COMPILATION ERROR] [Uncaught SyntaxError] Invalid or unexpected token
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ║  l.+2: 	  fun inst = 1
+//│ ║        	^^^^^^^^^^^^^^
+//│ ║  l.+3: 	}
+//│ ║        	^
+//│ ╟── with module of the same name
+//│ ║  l.+4: 	module Paired {
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ║  l.+5: 	  val stat = 2
+//│ ║        	^^^^^^^^^^^^^^
+//│ ║  l.+6: 	}
+//│ ╙──      	^
+
+:e
+module Reversed {
+  val stat = 2
+}
+object Reversed {
+  fun inst = 1
+}
+//│ ╔══[COMPILATION ERROR] Illegal overloading of object 'Reversed'
+//│ ║  l.+4: 	object Reversed {
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ║  l.+5: 	  fun inst = 1
+//│ ║        	^^^^^^^^^^^^^^
+//│ ║  l.+6: 	}
+//│ ║        	^
+//│ ╟── with module of the same name
+//│ ║  l.+1: 	module Reversed {
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ║  l.+2: 	  val stat = 2
+//│ ║        	^^^^^^^^^^^^^^
+//│ ║  l.+3: 	}
+//│ ╙──      	^
+//│ ═══[RUNTIME ERROR] Error: Object 'Reversed' has already been initialized.
+
+:e
+class Outer {
+  object Nested {
+    fun inst = 1
+  }
+  module Nested {
+    val stat = 2
+  }
+}
+//│ ╔══[COMPILATION ERROR] Illegal overloading of object 'Nested'
+//│ ║  l.+2: 	  object Nested {
+//│ ║        	  ^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	    fun inst = 1
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	  }
+//│ ║        	^^^
+//│ ╟── with module of the same name
+//│ ║  l.+5: 	  module Nested {
+//│ ║        	  ^^^^^^^^^^^^^^^
+//│ ║  l.+6: 	    val stat = 2
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ║  l.+7: 	  }
+//│ ╙──      	^^^
+
+// An object and a module of the same name in two scopes are two definitions, and the inner one shadows
+// the outer one.
+
+object Shadowed {
+  fun inst = 1
+}
+
+fun inner = {
+  module Shadowed {
+    val stat = 2
+  }
+  Shadowed.stat
+}
+
+:expect [1, 2]
+[Shadowed.inst, inner]
+//│ = [1, 2]
+
+// A class keeps its companion module.
+
+class Kept(val x: Int)
+module Kept {
+  val stat = 2
+}
+
+:expect [1, 2]
+[Kept(1).x, Kept.stat]
+//│ = [1, 2]

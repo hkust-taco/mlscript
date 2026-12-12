@@ -1002,6 +1002,9 @@ Stack.empty()
 Stack.Cons(1, Stack.Nil)
 ```
 
+An object has no companion: its name already denotes its singleton instance.
+Defining an object and a module of the same name in one scope is an error.
+
 ### Module-Typed Parameters and Values
 
 ```mlscript
