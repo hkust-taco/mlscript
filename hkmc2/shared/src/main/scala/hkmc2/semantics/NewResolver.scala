@@ -4029,7 +4029,7 @@ class NewResolver:
       // Inspect the value beneath them, retaining actual calls/instantiations
       // so an already constructed instance never gets the suggestion to use new.
       val message = lhs match
-        case Marked(ds: DefnShape, _) if ds.defn.isInstanceOf[ClassDef] =>
+        case Marked(ds: DefnShape, _) if ds.clsDef.exists(_.kind is syntax.Cls) =>
           msg"Class '${ds.defn.bsym.nme}' must be instantiated with 'new'."
         case Marked(_: (AppShape | NewShape), _) =>
           msg"${lhs.describe.capitalize} cannot receive more argument lists."
