@@ -246,7 +246,11 @@ class CompilerCtx(
           s"Cached artifact for $cachedFile was elaborated under a different root configuration")
         def sourceIsCurrent(path: io.Path, timestamp: Long): Bool =
           try timestamp >= fs.getLastChangedTimestamp(path)
-          catch case _: io.FileSystem.FileNotFoundException => false
+          catch
+            case _: io.FileSystem.FileNotFoundException => false
+            // Host filesystems can throw native errors for a deleted dependency. Check
+            // for deletion only on failure, keeping cache hits to one stat per source.
+            case scala.util.control.NonFatal(_) if !fs.exists(path) => false
         (art.ctx is prelude)
           && sourceIsCurrent(cachedFile, art.lastChangedTimestamp)
           && art.dependencies.forall {

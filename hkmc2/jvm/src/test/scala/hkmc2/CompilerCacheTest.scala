@@ -191,6 +191,33 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       os.remove.all(tempDir)
 
 
+  test("removing and restoring a standard library source invalidates transitive importers"):
+    // A worksheet cannot remove a source between requests to the same compiler cache.
+    import io.PlatformPath.given
+    val dir = os.temp.dir(prefix = "compiler-missing-import-")
+    try
+      val standardPaths = TestFolders.compilerPaths(os.pwd)
+      val paths = new MLsCompiler.Paths:
+        export standardPaths.{preludeFile, runtimeFile, runtimeSourceFile, termFile}
+        def moduleResolver(using io.FileSystem): ModuleResolver = new ModuleResolver.StandardLibrary(dir)
+      given CompilerCtx = CompilerCtx.fresh(io.FileSystem.default, paths, Config.default(dir))
+      val diagnostics = collection.mutable.ArrayBuffer.empty[Diagnostic]
+      val compiler = MLsCompiler(_ => diagnostic => diagnostics += diagnostic)
+      val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+      val leaf = wasm + "fun Leaf() = 42"
+      os.write(dir/"Main.mls", wasm + "import \"./Middle.mls\"\nfun Main() = Middle()")
+      os.write(dir/"Middle.mls", wasm + "import \"std/Leaf.mls\"\nfun Middle() = Leaf()")
+      os.write(dir/"Leaf.mls", leaf)
+      assert(compiler.compileModule(dir/"Main.mls") && diagnostics.isEmpty)
+
+      os.remove(dir/"Leaf.mls")
+      assert(!compiler.compileModule(dir/"Main.mls") && diagnostics.nonEmpty)
+
+      diagnostics.clear()
+      os.write(dir/"Leaf.mls", leaf)
+      assert(compiler.compileModule(dir/"Main.mls") && diagnostics.isEmpty)
+    finally os.remove.all(dir)
+
   test("WASM roots share cached dependencies and restore deleted outputs"):
     import io.PlatformPath.given
     val tempDir = os.temp.dir(prefix = "wasm-cache-")
