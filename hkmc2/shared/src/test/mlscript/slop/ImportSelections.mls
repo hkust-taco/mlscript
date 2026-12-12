@@ -65,3 +65,15 @@ import "../../js/ImportBindings.mjs" { ready }
 ready === NS.ready
 //│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
 //│ = false
+
+
+// Static JavaScript imports fail at link time even when the missing binding goes unused.
+:breakme
+:re
+:sjs
+import "../../js/Test.mjs" { missing }
+42
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ import { missing as missing } from "./../../js/Test.mjs"; return 42
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
