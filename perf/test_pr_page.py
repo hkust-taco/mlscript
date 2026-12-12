@@ -137,6 +137,16 @@ class CommentTests(unittest.TestCase):
         self.assertIn("The 5 largest were measured again 2 times, alternating with `hkmc2` in the same job; "
                       "5 of 5 reproduced the change.", text)
 
+    def test_reversed_changes_are_not_reproduced(self):
+        results = {"time": [bench("t", 120), bench("u", 80)], "memory": []}
+        confirmation = {"base": self.base_commit["id"], "rounds": 2, "metrics": [
+            {"name": "t", "unit": "ms", "base": [100, 100], "head": [80, 80]},
+            {"name": "u", "unit": "ms", "base": [100, 100], "head": [120, 120]}]}
+        text = self.comment(results, {"t": 100, "u": 100}, confirmation=confirmation)
+        self.assertIn("0 of 2 reproduced", text)
+        self.assertIn("+20.0% | -20.0% (not reproduced)", text)
+        self.assertIn("-20.0% | +20.0% (not reproduced)", text)
+
     def test_single_change_measured_again(self):
         confirmation = {"base": self.base_commit["id"], "rounds": 5, "metrics": [
             {"name": "t", "unit": "ms", "base": [1500] * 5, "head": [1495] * 5}]}

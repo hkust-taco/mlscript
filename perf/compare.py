@@ -94,16 +94,16 @@ def significant(name, value, old, noise_range):
     return value > hi if change > 0 else value < lo
 
 
-def remeasured(entry):
+def remeasured(entry, original_change):
     """The change measured by perf/confirm.py for one metric, from the median of the alternating
     base and head samples, and whether it is confirmed: larger than THRESHOLD, and with every head
-    sample on the same side of every base sample."""
+    sample on the side of every base sample indicated by the original change."""
     base, head = entry["base"], entry["head"]
     old = statistics.median(base)
     change = statistics.median(head) / old - 1 if old else 0.0
-    if abs(change) <= THRESHOLD:
-        return change, False
-    return change, (min(head) > max(base)) if change > 0 else (max(head) < min(base))
+    if original_change > 0:
+        return change, change > THRESHOLD and min(head) > max(base)
+    return change, change < -THRESHOLD and max(head) < min(base)
 
 
 def load_results(results_dir):

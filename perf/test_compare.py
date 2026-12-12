@@ -36,6 +36,8 @@ class NoiseTests(unittest.TestCase):
         self.assertFalse(compare.significant("nofib / run / peak RSS", 143, 100, None))
 
     def test_remeasured_requires_separated_samples(self):
-        self.assertEqual(compare.remeasured({"base": [100, 100], "head": [110, 111]}), (0.10499999999999998, True))
-        self.assertFalse(compare.remeasured({"base": [100, 112], "head": [110, 111]})[1])
-        self.assertFalse(compare.remeasured({"base": [100], "head": [102]})[1])
+        change, confirmed = compare.remeasured({"base": [100, 100], "head": [110, 111]}, 0.10)
+        self.assertAlmostEqual(change, 0.105)
+        self.assertTrue(confirmed)
+        self.assertFalse(compare.remeasured({"base": [100, 112], "head": [110, 111]}, 0.10)[1])
+        self.assertFalse(compare.remeasured({"base": [100], "head": [102]}, 0.10)[1])

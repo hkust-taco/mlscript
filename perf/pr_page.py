@@ -215,32 +215,33 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
         lines.append(f"Compared with `hkmc2` at [`{base_commit['id'][:8]}`]({base_commit['url']}): "
                      + ", ".join(parts) + " (geometric means without RSS; lower is better).")
         big = sorted((c for c in compare.changes(results, base, ranges) if c[3]), key=lambda c: -abs(c[2]))
-        # The re-measurements apply to this baseline only: a newer hkmc2 baseline may have been published since.
-        again = {}
-        if confirmation and confirmation["base"] == base_commit["id"]:
-            again = {m["name"]: compare.remeasured(m) for m in confirmation["metrics"]}
         lines.append("")
         criterion = f"by more than {compare.THRESHOLD:.0%} and beyond its range over the last {compare.NOISE_WINDOW} `hkmc2` commits"
         if not big:
             lines.append(f"No metric changed {criterion}.")
         else:
             shown = big[:COMMENT_CHANGES]
+            # The re-measurements apply to this baseline only: a newer hkmc2 baseline may have been published since.
+            samples = {}
+            if confirmation and confirmation["base"] == base_commit["id"]:
+                samples = {m["name"]: m for m in confirmation["metrics"]}
+            again = {b["name"]: compare.remeasured(samples[b["name"]], change)
+                     for b, _, change, _ in shown if b["name"] in samples}
             lines.append(f"{len(big)} metric{'s' if len(big) > 1 else ''} changed {criterion}"
                          + (f"; the {len(shown)} largest:" if len(big) > len(shown) else ":"))
-            measured = [again[c[0]["name"]] for c in shown if c[0]["name"] in again]
-            if measured:
-                reproduced = sum(1 for _, confirmed in measured if confirmed)
-                which = "It was" if len(big) == 1 else "All were" if len(measured) == len(big) else \
-                    f"The {len(measured)} largest were" if len(measured) == len(shown) else f"{len(measured)} of them were"
+            if again:
+                reproduced = sum(1 for _, confirmed in again.values() if confirmed)
+                which = "It was" if len(big) == 1 else "All were" if len(again) == len(big) else \
+                    f"The {len(again)} largest were" if len(again) == len(shown) else f"{len(again)} of them were"
                 lines += ["", f"{which} measured again {confirmation['rounds']} times, alternating with `hkmc2` "
-                          f"in the same job; {reproduced} of {len(measured)} reproduced the change."]
+                          f"in the same job; {reproduced} of {len(again)} reproduced the change."]
                 lines += ["", "| Metric | hkmc2 | This PR | Change | Measured again |", "|---|---:|---:|---:|---:|"]
             else:
                 lines += ["", "| Metric | hkmc2 | This PR | Change |", "|---|---:|---:|---:|"]
             for bench, old, change, _ in shown:
                 u = bench["unit"]
                 row = f"| {bench['name']} | {old:.1f} {u} | {bench['value']:.1f} {u} |"
-                if not measured:
+                if not again:
                     lines.append(f"{row} {change:+.1%}{compare.mark(change, True)} |")
                 elif bench["name"] in again:
                     ab, confirmed = again[bench["name"]]

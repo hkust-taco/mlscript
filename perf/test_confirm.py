@@ -77,8 +77,8 @@ class FlaggedTests(unittest.TestCase):
         history = [entry("a", 100, 100), entry("b", 100, 120), entry("c", 100, 100)]
         data = {"entries": {"Time": history, "Memory": history}}
         results = {"time": [{"name": "t", "unit": "ms", "value": 110}], "memory": [{"name": "m", "unit": "MB", "value": 115}]}
-        names, commit, _ = confirm.flagged_metrics(results, data)
-        self.assertEqual((names, commit["id"]), (["t"], "c"))
+        changes, commit, _ = confirm.flagged_metrics(results, data)
+        self.assertEqual((changes, commit["id"]), ({"t": 0.1}, "c"))
 
 
 class CompleteMetricsTests(unittest.TestCase):

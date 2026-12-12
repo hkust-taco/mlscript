@@ -64,7 +64,8 @@ next to the repository (`../perf-base`, kept between jobs so that sbt compiles i
 builds it, and measures the flagged metrics again on both commits, 5 times, alternating the order
 (base, head, head, base, ...). This cancels the drift of the machine between the day of the
 baseline and the day of the PR. The PR comment reports the change measured this way and counts it
-as reproduced only if every head sample lies on the same side of every base sample.
+as reproduced only if the medians differ by more than 5% and every head sample lies beyond every
+base sample in the direction of the original change.
 
 ## Running it locally
 

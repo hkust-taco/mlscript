@@ -61,12 +61,12 @@ def checkout_base(sha, directory):
 
 
 def flagged_metrics(results, data):
-    """The names of the flagged metrics of `results` (the largest MAX_METRICS changes),
+    """The signed changes of the flagged metrics of `results` (the largest MAX_METRICS changes),
     the baseline commit, and the units of those metrics."""
     base, commit = compare.baseline(data)
     ranges = compare.noise_ranges(data, commit)
     big = sorted((c for c in compare.changes(results, base, ranges) if c[3]), key=lambda c: -abs(c[2]))
-    return [c[0]["name"] for c in big[:MAX_METRICS]], commit, {c[0]["name"]: c[0]["unit"] for c in big}
+    return {c[0]["name"]: c[2] for c in big[:MAX_METRICS]}, commit, {c[0]["name"]: c[0]["unit"] for c in big}
 
 
 def measure_again(names, checkouts, rounds, n):
@@ -111,21 +111,21 @@ def main():
     args = ap.parse_args()
 
     results = compare.load_results(args.results)
-    names, commit, units = flagged_metrics(results, compare.fetch_data())
-    if not names:
+    changes, commit, units = flagged_metrics(results, compare.fetch_data())
+    if not changes:
         bench.log("No metric is flagged; nothing to measure again.")
         return
-    bench.log(f"Measuring again, alternating with hkmc2 at {commit['id'][:8]}: {', '.join(names)}")
+    bench.log(f"Measuring again, alternating with hkmc2 at {commit['id'][:8]}: {', '.join(changes)}")
 
     checkout_base(commit["id"], args.base_dir)
     bench.build(args.base_dir)
-    samples = measure_again(names, {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()},
+    samples = measure_again(changes, {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()},
                             args.rounds, bench.iterations(False))
-    metrics = complete_metrics(names, units, samples, args.rounds)
+    metrics = complete_metrics(changes, units, samples, args.rounds)
     with open(os.path.join(args.results, "confirm.json"), "w") as f:
         json.dump({"base": commit["id"], "rounds": args.rounds, "metrics": metrics}, f, indent=2)
     for m in metrics:
-        change, confirmed = compare.remeasured(m)
+        change, confirmed = compare.remeasured(m, changes[m["name"]])
         bench.log(f"  {m['name']}: {change:+.1%} ({'reproduced' if confirmed else 'not reproduced'})")
 
 
