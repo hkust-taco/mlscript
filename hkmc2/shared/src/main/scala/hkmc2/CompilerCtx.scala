@@ -60,6 +60,11 @@ class CompilerCtx(
   private def derive(newFile: io.Path, recorder: CompilerCtx.DependencyRecorder): CompilerCtx =
     CompilerCtx(S(newFile, this), beingCompiled + newFile, fs, moduleResolver, cache, S(recorder), paths, rootConfig)
 
+  /** Analyze a document without caching its incomplete IR. Its imports share the
+    * session cache and participate in the same cycle checks as compiled files. */
+  private[hkmc2] def forAnalysis(file: io.Path)(using Raise): CompilerCtx =
+    derive(file, new CompilerCtx.DependencyRecorder(summon[Raise]))
+
   /** Record explicit source imports separately from internal runtime/cache dependencies.
     * Keep the artifact itself: its symbols, rather than a second path lookup, own the import. */
   private[hkmc2] def recordSourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc]): Unit =

@@ -1,0 +1,69 @@
+package hkmc2
+
+import org.scalatest.funsuite.AnyFunSuite
+import hkmc2.utils.*, shorthands.*
+
+/** Exercise the same document and cache contracts on both compiler platforms.
+  * A worksheet cannot observe an analysis-only request or its interaction with later builds. */
+abstract class AnalysisTestBase extends AnyFunSuite:
+  protected def withSession(check: (CompilerCtx, io.Path) => Unit): Unit
+
+  private def child(node: analysis.SymbolNode, name: String): analysis.SymbolNode =
+    node.children.find(_.name === name).getOrElse:
+      fail(s"Expected child '$name' under '${node.name}', got ${node.children.map(_.name).mkString(", ")}")
+
+  test("analyze returns an elaboration-backed recursive symbol tree without emitting JavaScript"):
+    withSession: (session, dir) =>
+      val inputPath = dir / "OutlineSample.mls"
+      val outputPath = dir / "OutlineSample.mjs"
+      val fs = session.fs
+
+      fs.write(inputPath,
+        """|#lang(0.3.x)
+           |module OutlineSample {
+           |  class Box {
+           |    fun get() = 1
+           |  }
+           |
+           |  object Tools {
+           |    fun identity(x) = x
+           |  }
+           |
+           |  fun top(x) = x
+           |}
+           |""".stripMargin)
+
+      val document = new analysis.Analyzer(using session).analyze(inputPath)
+
+      assert(document.schema === "mlscript.symbol-tree")
+      assert(document.version === 1)
+      assert(document.rootFile === inputPath.toString)
+      assert(document.root.isDefined)
+      assert(!fs.exists(outputPath), "Analysis should not emit a JavaScript output file")
+
+      val root = document.root.get
+      assert(root.kind === analysis.SymbolKind.File)
+      val module = child(root, "OutlineSample")
+      assert(module.kind === analysis.SymbolKind.Module)
+      assert(child(module, "Box").kind === analysis.SymbolKind.Class)
+      assert(child(child(module, "Box"), "get").kind === analysis.SymbolKind.Function)
+      assert(child(module, "Tools").kind === analysis.SymbolKind.Object)
+      assert(child(child(module, "Tools"), "identity").kind === analysis.SymbolKind.Function)
+      assert(child(module, "top").kind === analysis.SymbolKind.Function)
+      assert(document.diagnostics.isEmpty)
+
+  test("analysis reports only the current edit and leaves compilation free to emit the root"):
+    withSession: (session, dir) =>
+      given CompilerCtx = session
+      val source = dir / "Edit.mls"
+      val output = dir / "Edit.mjs"
+      val analyzer = new analysis.Analyzer
+      session.fs.write(source, "#lang(0.3.x)\nval Edit = missingName\n")
+      val broken = analyzer.analyze(source)
+      assert(broken.diagnostics.map(_.path) === (source.toString :: Nil))
+      session.fs.write(source, "#lang(0.3.x)\nval Edit = 42\n")
+      assert(analyzer.analyze(source).diagnostics.isEmpty)
+      assert(!session.fs.exists(output))
+      val compiler = MLsCompiler(_ => diagnostic => fail(diagnostic.theMsg))
+      assert(compiler.compileModule(source))
+      assert(session.fs.exists(output))
