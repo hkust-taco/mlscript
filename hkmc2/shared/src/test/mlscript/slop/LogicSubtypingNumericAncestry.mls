@@ -1,0 +1,16 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+// Integer literals inherit Num through Int.
+:fixme
+1 as Num
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Num
+//│ ║  l.+1: 	1 as Num
+//│ ║        	^
+//│ ╙── because: cannot constrain  1  <:  Num
+//│ Type: Num
+
+:breakme
+:e
+1 as ~Num
+//│ Type: ¬Num
