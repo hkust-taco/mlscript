@@ -2,8 +2,14 @@
 
 The `Performance` workflow (`.github/workflows/perf.yml`) measures the compiler on a dedicated
 self-hosted macOS runner, on every push to `hkmc2` and on PRs. Results of `hkmc2` are published to
-https://hkust-taco.github.io/mlscript-perf/dev/bench/, and each PR gets a comment (and a job summary)
-comparing it with the latest `hkmc2` results.
+https://hkust-taco.github.io/mlscript-perf/dev/bench/.
+
+After each run on a PR, the `Performance of PRs` workflow (`.github/workflows/perf-pr.yml`) publishes
+a dashboard of the run at `https://hkust-taco.github.io/mlscript-perf/pr/<PR>/<commit>/`, which shows
+the latest `hkmc2` history followed by the PR's measured commits, and posts a new comment on the PR
+that summarizes the changes from the latest `hkmc2` results and links that page.
+`https://hkust-taco.github.io/mlscript-perf/pr/<PR>/` shows every measured commit of the PR.
+These pages are kept after the PR is closed, as a record of how its commits performed.
 
 ## What is measured
 
@@ -51,6 +57,8 @@ python3 perf/bench.py --build --quick  # few iterations, to check that everythin
 
 Results go to `perf/results/` (`time.json`, `memory.json` and every sample in `raw.json`).
 `python3 perf/compare.py perf/results` compares them with the dashboard.
+`python3 -m unittest discover -s perf` tests the scripts (the benchmark test needs a build).
+`node --test perf/test_dashboard.mjs` tests the comparisons shown on PR dashboards.
 
 ## Setting up the runner
 
@@ -76,6 +84,14 @@ The performance workflow runs same-repository PRs on every push. To measure a fo
 code that will execute on the Mac and add the `perf` label. After a new push, review the new
 commit and reapply the label to measure it.
 
+The `pull_request` runs of fork PRs get no secrets and a read-only token, so they neither publish
+nor comment. `perf-pr.yml` does both for every PR: as a `workflow_run` workflow, it runs the version
+of the workflow and of `perf/` on `hkmc2` with this repository's credentials, and takes only the
+results artifact from the PR's run, which `perf/pr_page.py` validates and handles as data.
+The publisher uses GitHub's PR association for the run. When GitHub omits it for a fork, the
+publisher checks the source branch, the PR dates and the measured commit. If several PRs could
+have triggered the run, publication stops and the measurement artifact remains available.
+
 ## Setting up the dashboard
 
 1. Create the public repository `hkust-taco/mlscript-perf` with a `gh-pages` branch, and enable
@@ -91,7 +107,10 @@ The first push to `hkmc2` after that creates the dashboard. A manual run of the 
 `perf/dashboard/index.html` is the dashboard: a static page that reads the `data.js` that
 github-action-benchmark maintains next to it, and shows a summary of the latest changes, then one
 chart per metric with both sample applications. Each run on `hkmc2` copies it to
-`dev/bench/index.html` on the `gh-pages` branch of `mlscript-perf`.
+`dev/bench/index.html` on the `gh-pages` branch of `mlscript-perf`. The pages of PRs use the same
+file, as it is on `hkmc2`, with the PR's commits drawn dashed on a shaded band. The page and
+comment compare against the latest `hkmc2` commit with both time and memory results. A change
+to the page shows on the pages of PRs once it is merged.
 
 To try a change to it locally, put it next to a `data.js` (for example the one at
 https://hkust-taco.github.io/mlscript-perf/dev/bench/data.js) and open it in a browser.
