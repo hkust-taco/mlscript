@@ -2,7 +2,12 @@
 :js
 :qq
 
+:silent
+import "../../mlscript-compile/Term.mls"
 
+
+Term.print(`42)
+//│ > 42
 
 meta.print
 //│ = fun print
