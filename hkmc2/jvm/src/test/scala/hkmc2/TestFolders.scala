@@ -49,6 +49,16 @@ object TestFolders:
   def compilerCtx(wd: os.Path): CompilerCtx =
     import io.PlatformPath.given
     CompilerCtx.fresh(io.FileSystem.default, compilerPaths(wd), Config.default(mainTestDir(wd)))
+
+  /** Select a separate compilation session for browser fixtures. Their imports share
+    * the web declarations and cannot reuse artifacts compiled against the base Prelude. */
+  class TestContexts(wd: os.Path, base: CompilerCtx):
+    private val browserDemo = compileTestDir(wd)/"apps"/"parsing-web-demo"
+    private val hostInterfaces = diffTestDir(wd)/"newres"/"HostInterfaces.mls"
+    private lazy val web = CompilerCtx.fresh(base.fs, base.paths, base.rootConfig.copy(webPrelude = true))
+
+    def forFile(file: os.Path): CompilerCtx =
+      if file.startsWith(browserDemo) || file === hostInterfaces then web else base
   
   // ——— Diff test subdirectories excluded from the main DiffTestRunner ———
   

@@ -1,12 +1,12 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../common/JS.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 module SymbolTree with...
 
-fun arrayOrEmpty(value) = if
+fun arrayOrEmpty(value): Array[dyn] = if
   value is Absent then []
   value is null then []
   else value
@@ -30,7 +30,7 @@ fun point(line, column, offset) =
     column: column
     offset: offset
 
-fun rangeFile(rangeValue, fallbackFile) = if
+fun rangeFile(rangeValue: dyn, fallbackFile) = if
   rangeValue is Absent then fallbackFile
   rangeValue is null then fallbackFile
   rangeValue.file is Absent then fallbackFile
@@ -45,7 +45,7 @@ fun range(startLine, startColumn, endLine, endColumn) =
 fun singleLineRange(line, column, length) =
   range(line, column, line, column + Math.max(0, length))
 
-fun startOf(rangeValue) = if
+fun startOf(rangeValue: dyn) = if
   rangeValue is Absent then point(1, 0, 0)
   rangeValue is null then point(1, 0, 0)
   rangeValue.startLine is ~Absent as line then point(
@@ -56,7 +56,7 @@ fun startOf(rangeValue) = if
   rangeValue.start is Absent then point(1, 0, 0)
   else rangeValue.start
 
-fun endOf(rangeValue, startPoint) = if
+fun endOf(rangeValue: dyn, startPoint: {column: Int, offset: Int}) = if
   rangeValue is Absent then startPoint
   rangeValue is null then startPoint
   rangeValue.endLine is ~Absent as line then point(
@@ -67,24 +67,24 @@ fun endOf(rangeValue, startPoint) = if
   rangeValue.end is Absent then startPoint
   else rangeValue.end
 
-fun rangeOrDefault(node) = if
+fun rangeOrDefault(node: dyn) = if
   node.range is Absent then singleLineRange(1, 0, 0)
   node.range is null then singleLineRange(1, 0, 0)
   else node.range
 
-fun startLine(node) =
+fun startLine(node: dyn) =
   numberOrDefault(startOf(rangeOrDefault(node)).line, 1)
 
-fun startColumn(node) =
+fun startColumn(node: dyn) =
   numberOrDefault(startOf(rangeOrDefault(node)).column, 0)
 
-fun legacyExpansionKey(node, fallbackFile) =
+fun legacyExpansionKey(node: dyn, fallbackFile) =
   textOrDefault(node.file, fallbackFile) + "::" +
     textOrDefault(node.kind, "symbol") + "::" +
     textOrDefault(node.name, "symbol") + "::" +
     startLine(node) + ":" + startColumn(node)
 
-fun stableExpansionKey(node, fallbackFile) =
+fun stableExpansionKey(node: dyn, fallbackFile) =
   if node.stableId is
     ~Absent as stableId then stableId
     else if node.key is
@@ -101,7 +101,7 @@ fun symbolNode(kind, name, file, line, column, length, children) =
     selectionRange: nodeRange
     children: children
 
-fun normalizeNode(node, fallbackFile) =
+fun normalizeNode(node: dyn, fallbackFile) =
   let
     normalizedRange = rangeOrDefault(node)
     normalizedSelectionRange = if node.selectionRange is Absent then normalizedRange else node.selectionRange
@@ -117,12 +117,12 @@ fun normalizeNode(node, fallbackFile) =
       range: normalizedRange
       selectionRange: normalizedSelectionRange
       children: []
-  if node.stableId is ~Absent as stableId do set base.stableId = stableId
-  set base.key = stableExpansionKey(base, file)
+  if node.stableId is ~Absent as stableId do set base.("stableId") = stableId
+  set base.("key") = stableExpansionKey(base, file)
   set base.children = arrayOrEmpty(node.children).map(child => normalizeNode(child, file))
   base
 
-fun normalizeDocument(document, fallbackRevision) =
+fun normalizeDocument(document: dyn, fallbackRevision) =
   let
     revision = if document.revision is Absent then fallbackRevision else document.revision
     rootFile = rootFileOrDefault(document.rootFile)
@@ -149,7 +149,7 @@ fun emptyDocument(revision, rootFile) =
     diagnostics: []
     dependencies: []
 
-fun rangeToNavigationDetail(node, fallbackFile) =
+fun rangeToNavigationDetail(node: dyn, fallbackFile) =
   let
     nodeRange = if node.selectionRange is Absent then rangeOrDefault(node) else node.selectionRange
     start = startOf(nodeRange)
@@ -177,7 +177,7 @@ fun structuralKind(kind) = if kind is
   "field" then true
   else false
 
-fun searchTextFor(node, detail, ownerPath) =
+fun searchTextFor(node: dyn, detail: dyn, ownerPath: Array[Str]) =
   [
     textOrDefault(node.name, "")
     textOrDefault(node.kind, "symbol")
@@ -186,7 +186,7 @@ fun searchTextFor(node, detail, ownerPath) =
     ownerPath.join(" ")
   ].join(" ").toLowerCase()
 
-fun symbolIndexEntry(node, fallbackFile, ownerPath) =
+fun symbolIndexEntry(node: dyn, fallbackFile, ownerPath: Array[Str]) =
   let detail = rangeToNavigationDetail(node, fallbackFile)
   mut
     stableId: stableExpansionKey(node, fallbackFile)
@@ -200,7 +200,7 @@ fun symbolIndexEntry(node, fallbackFile, ownerPath) =
     ownerPath: ownerPath
     searchText: searchTextFor(node, detail, ownerPath)
 
-fun flattenSymbolEntries(node, fallbackFile, ownerPath, entries, includeNode) =
+fun flattenSymbolEntries(node: dyn, fallbackFile, ownerPath: Array[Str], entries: Array[dyn], includeNode: dyn -> Bool) =
   arrayOrEmpty(node.children).forEach of (child, ...) =>
     if includeNode(child) do entries.push(symbolIndexEntry(child, fallbackFile, ownerPath))
     flattenSymbolEntries(
@@ -211,13 +211,13 @@ fun flattenSymbolEntries(node, fallbackFile, ownerPath, entries, includeNode) =
       includeNode
     )
 
-fun localSymbolEntries(document) =
+fun localSymbolEntries(document: dyn) =
   let entries = mut []
   if document.root is ~null as root do
     flattenSymbolEntries(root, document.rootFile, [], entries, node => true)
   entries
 
-fun globalSymbolEntries(document) =
+fun globalSymbolEntries(document: dyn) =
   let entries = mut []
   if document.root is ~null as root do
     flattenSymbolEntries(root, document.rootFile, [], entries, node => structuralKind(textOrDefault(node.kind, "symbol")))

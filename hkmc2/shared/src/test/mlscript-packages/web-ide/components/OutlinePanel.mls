@@ -1,9 +1,9 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../analysis/SymbolTree.mls"
 import "../common/JS.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 fun escapeHtml(text) =
   let div = document.createElement("div")
@@ -30,7 +30,7 @@ class OutlinePanel extends HTMLElement with
         documentData = SymbolTree.normalizeDocument(document, document.revision)
         status = "ready"
 
-  fun root() = if
+  fun root(): dyn = if
     documentData is null then null
     documentData.root is Absent then null
     else documentData.root
@@ -63,7 +63,7 @@ class OutlinePanel extends HTMLElement with
     let detail = SymbolTree.rangeToNavigationDetail(node, documentData.rootFile)
     "L" + detail.line
 
-  fun hasChildren(node) =
+  fun hasChildren(node: dyn) =
     node.children is ~Absent and node.children.length > 0
 
   fun iconFor(kind) = if kind is
@@ -104,7 +104,7 @@ class OutlinePanel extends HTMLElement with
     "constructor" then "outline-kind-constructor"
     else "outline-kind-symbol"
 
-  fun nodeMainHtml(node) =
+  fun nodeMainHtml(node: dyn) =
     """
       <span class="outline-node-kind">""" + escapeHtml(kindLabel(node.kind)) + """</span>
       <i class="outline-node-icon """ + iconFor(node.kind) + """"></i>
@@ -112,13 +112,13 @@ class OutlinePanel extends HTMLElement with
       <span class="outline-node-location">""" + escapeHtml(nodeLocationLabel(node)) + """</span>
     """
 
-  fun caretHtml(node) =
+  fun caretHtml(node: dyn) =
     """<span class="outline-node-caret" role="button" tabindex="0" aria-label="Toggle children of """ + escapeHtml(node.name) + """"></span>"""
 
   fun spacerHtml() =
     """<span class="outline-node-spacer"></span>"""
 
-  fun childNodesHtml(node, depth) =
+  fun childNodesHtml(node: dyn, depth) =
     node.children.map(child => nodeHtml(child, depth + 1)).join("")
 
   fun defaultOpen(depth) =
@@ -129,7 +129,7 @@ class OutlinePanel extends HTMLElement with
     else if expandedKeys.has(key) then true
     else defaultOpen(depth)
 
-  fun nodeHtml(node, depth) =
+  fun nodeHtml(node: dyn, depth) =
     let
       key = nodeKey(node)
       selectedClass = if selectedKey === key then " selected" else ""
@@ -158,7 +158,7 @@ class OutlinePanel extends HTMLElement with
 
   fun findNodeByKey(key) =
     let found = null
-    fun visit(node) =
+    fun visit(node: dyn) =
       if found is null do
         if nodeKey(node) === key then set found = node
         else if node.children is ~Absent do
@@ -166,7 +166,7 @@ class OutlinePanel extends HTMLElement with
     if root() is ~null as rootNode do visit(rootNode)
     found
 
-  fun markSelected(element, key) =
+  fun markSelected(element: dyn, key) =
     set selectedKey = key
     this.querySelectorAll(".selected").forEach of (selected, ...) =>
       selected.classList.remove("selected")
@@ -174,13 +174,13 @@ class OutlinePanel extends HTMLElement with
       if element.parentElement is ~Absent as parent do parent.classList.add("selected")
     else element.classList.add("selected")
 
-  fun dispatchOpenNode(key, element) =
+  fun dispatchOpenNode(key, element: dyn) =
     if findNodeByKey(key) is ~null as node do
       markSelected(element, key)
       let detail = SymbolTree.rangeToNavigationDetail(node, documentData.rootFile)
       document.dispatchEvent(new CustomEvent("open-file-at-location", mut { detail: detail }))
 
-  fun handleDetailsToggle(details) =
+  fun handleDetailsToggle(details: dyn) =
     let key = details.dataset.outlineKey
     if details.open then
       expandedKeys.add(key)
@@ -189,7 +189,7 @@ class OutlinePanel extends HTMLElement with
       expandedKeys.delete(key)
       collapsedKeys.add(key)
 
-  fun toggleDetails(details) =
+  fun toggleDetails(details: dyn) =
     let key = details.dataset.outlineKey
     if details.open then
       set details.open = false
@@ -200,7 +200,7 @@ class OutlinePanel extends HTMLElement with
       expandedKeys.add(key)
       collapsedKeys.delete(key)
 
-  fun isCaretTarget(event) =
+  fun isCaretTarget(event: dyn) =
     if event.target is
       Absent then false
       target then
@@ -208,13 +208,13 @@ class OutlinePanel extends HTMLElement with
           null then false
           else true
 
-  fun handleSummaryClick(event, summary) =
+  fun handleSummaryClick(event: dyn, summary: dyn) =
     event.preventDefault()
     if isCaretTarget(event) then
       if summary.parentElement is ~Absent as details do toggleDetails(details)
     else dispatchOpenNode(summary.dataset.outlineKey, summary)
 
-  fun handleCaretKey(event, summary) =
+  fun handleCaretKey(event: dyn, summary: dyn) =
     if event.key is
       "Enter" | " " then
         event.preventDefault()
@@ -224,22 +224,22 @@ class OutlinePanel extends HTMLElement with
   fun attachNodeListeners() =
     let panel = this
     this.querySelectorAll(".outline-node").forEach of (details, ...) =>
-      details.addEventListener("toggle", event => panel.handleDetailsToggle(details))
+      details.addEventListener("toggle", (event: dyn) => panel.handleDetailsToggle(details))
     this.querySelectorAll(".outline-node-summary").forEach of (summary, ...) =>
-      summary.addEventListener("click", event => panel.handleSummaryClick(event, summary))
+      summary.addEventListener("click", (event: dyn) => panel.handleSummaryClick(event, summary))
       if summary.querySelector(".outline-node-caret") is ~null as caret do
-        caret.addEventListener("keydown", event => panel.handleCaretKey(event, summary))
+        caret.addEventListener("keydown", (event: dyn) => panel.handleCaretKey(event, summary))
     this.querySelectorAll(".outline-node-leaf").forEach of (button, ...) =>
-      button.addEventListener("click", event => panel.dispatchOpenNode(button.dataset.outlineKey, button))
+      button.addEventListener("click", (event: dyn) => panel.dispatchOpenNode(button.dataset.outlineKey, button))
 
-  fun setDocument(document) =
+  fun setDocument(document: dyn) =
     set
       documentData = SymbolTree.normalizeDocument(document, document.revision)
       status = "ready"
       errorText = ""
     render()
 
-  fun setStatus(detail) =
+  fun setStatus(detail: dyn) =
     if detail.status is
       "loading" then
         set status = "loading"
@@ -257,7 +257,7 @@ class OutlinePanel extends HTMLElement with
 
   fun attachEventListeners() =
     let panel = this
-    document.addEventListener("analysis-document-updated", event => panel.setDocument(event.detail.document))
-    document.addEventListener("analysis-status-changed", event => panel.setStatus(event.detail))
+    document.addEventListener("analysis-document-updated", (event: dyn) => panel.setDocument(event.detail.document))
+    document.addEventListener("analysis-status-changed", (event: dyn) => panel.setStatus(event.detail))
 
 customElements.define("outline-panel", OutlinePanel)

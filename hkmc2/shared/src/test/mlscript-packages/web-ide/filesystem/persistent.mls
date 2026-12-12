@@ -1,11 +1,11 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "./fs.mls"
 import "./projects.mls"
 import "../common/JS.mls"
 import "../common/Logger.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 module persistent with...
 
@@ -14,7 +14,7 @@ fun isFile(node) = if node is
   value and value.'type is "file" then true
   else false
 
-fun isStandardLibraryNode(node) = if node is
+fun isStandardLibraryNode(node: dyn) = if node is
   Absent then false
   value and value.attrs.("std") is true then true
   else false
@@ -40,7 +40,7 @@ fun loadPersistedFile(path) =
     Absent then null
     text then JSON.parse(text)
 
-fun fileData(node) =
+fun fileData(node: dyn) =
   content: node.content
   readonly: node.readonly
   atime: node.atime
@@ -49,22 +49,22 @@ fun fileData(node) =
   birthtime: node.birthtime
   attrs: node.attrs
 
-fun saveFile(path, node) =
+fun saveFile(path, node: dyn) =
   localStorage.setItem(persistedKey(path), JSON.stringify(fileData(node)))
 
-fun rememberFile(paths, path, node) =
+fun rememberFile(paths: Set[Str], path, node: dyn) =
   if isFile(node) do
     saveFile(path, node)
     paths.add(path)
     savePersistedPaths(paths)
 
-fun forgetFile(paths, path, node) =
+fun forgetFile(paths: Set[Str], path, node) =
   if isFile(node) do
     localStorage.removeItem(persistedKey(path))
     paths.delete(path)
     savePersistedPaths(paths)
 
-fun moveFile(paths, path, newPath, node) =
+fun moveFile(paths: Set[Str], path, newPath, node: dyn) =
   if isFile(node) and newPath is ~Absent as nextPath do
     localStorage.removeItem(persistedKey(path))
     saveFile(nextPath, node)
@@ -72,18 +72,18 @@ fun moveFile(paths, path, newPath, node) =
     paths.add(nextPath)
     savePersistedPaths(paths)
 
-fun updateFile(path, node) =
+fun updateFile(path, node: dyn) =
   if isFile(node) do
     saveFile(path, node)
 
-fun restoreTimestamps(node, fileData) =
+fun restoreTimestamps(node: fs.FileNode, fileData: dyn) =
   set
     node.atime = fileData.atime
     node.mtime = fileData.mtime
     node.ctime = fileData.ctime
     node.birthtime = fileData.birthtime
 
-fun restoreFile(path, fileData) =
+fun restoreFile(path, fileData: dyn) =
   Logger.debug("Persistence", "Restoring file", path)
   fs.createFile(path, fileData.content,
     force: true
@@ -107,7 +107,7 @@ fun loadPersistedFiles() =
   Logger.info("Persistence", "Loaded persisted files", counter)
   counter
 
-fun persistChange(event) =
+fun persistChange(event: dyn) =
   if not isStandardLibraryNode(event.node) do
     let paths = getPersistedPaths()
     if event.'type is
@@ -136,7 +136,7 @@ fun snapshotEntry(id, path) =
     Absent then null
     text then
       let parsed = JSON.parse(text)
-      mut { :path, payload: parsed }
+      { :path, payload: parsed }
 
 fun snapshotProject(id) =
   let result = mut []

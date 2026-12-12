@@ -1,4 +1,4 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 module compilerWorker with...
 
@@ -43,7 +43,7 @@ fun createVirtualFileSystem() =
     'exists: virtualFileExists
     getLastChangedTimestamp: lastChangedTimestamp
 
-fun compilerPaths(MLscript) =
+fun compilerPaths(MLscript: dyn) =
   Reflect.construct of MLscript.Paths, [
     "/std/Prelude.mls",
     "/std/Runtime.mjs",
@@ -52,7 +52,7 @@ fun compilerPaths(MLscript) =
     "/std"
   ]
 
-fun initializeCompiler(MLscript) = if compiler is null do
+fun initializeCompiler(MLscript: dyn) = if compiler is null do
   let
     virtualFS = createVirtualFileSystem()
     dummyFileSystem = Reflect.construct(MLscript.DummyFileSystem, [virtualFS])
@@ -68,7 +68,7 @@ fun resetCompilerState(allFiles) =
     compiler = null
   modifiedFiles.clear()
 
-fun compileFiles(filePaths) =
+fun compileFiles(filePaths: Array[Str]) =
   let
     diagnosticsPerFile = mut []
     compiledFiles = mut []
@@ -95,7 +95,7 @@ fun successMessage(id, result, changes) =
     result: result
     changes: changes
 
-fun errorMessage(id, error) =
+fun errorMessage(id, error: dyn) =
   mut
     'type: "compile-error"
     // BUG: `:field` puns currently miscompile in multiline `mut` records here.
@@ -115,13 +115,13 @@ fun runCompile(MLscript, id, allFiles, filePaths) =
     changes = collectChanges()
   self.postMessage(successMessage(id, result, changes))
 
-fun handleLoadedCompiler(MLscript, id, payload) =
+fun handleLoadedCompiler(MLscript, id, payload: dyn) =
   js.try_catch(
     () => runCompile(MLscript, id, payload.allFiles, payload.filePaths)
     error => postCompileError(id, error)
   )
 
-fun handleCompileRequest(payload) =
+fun handleCompileRequest(payload: dyn) =
   let
     id = payload.id
     promise = loadMLscript()
@@ -133,7 +133,7 @@ fun handleCompileRequest(payload) =
 fun unknownMessage(kind) =
   mut { 'type: 'error, error: "Unknown message type: " + kind }
 
-fun handleMessage(event) =
+fun handleMessage(event: dyn) =
   let message = event.data
   if message.'type is
     "compile" then handleCompileRequest(message.payload)

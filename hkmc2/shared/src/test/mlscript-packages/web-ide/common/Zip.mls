@@ -1,8 +1,8 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "./JS.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 // Low-level ZIP helpers implemented in raw JS. We write **stored** (method 0)
 // entries only — no compression. That keeps the writer tiny and lets the
@@ -119,7 +119,7 @@ fun fromArrayBuffer(buffer) =
 
 // Build a single stored ZIP entry. Returns `{ local, central }` byte arrays
 // already prefixed with their respective headers, ready for concatenation.
-fun entryBytes(path, content, offset) =
+fun entryBytes(path: Str, content, offset) =
   let
     name = path.replace(new mut RegExp("^/+"), "")
     nameBytes = encode(name)
@@ -159,13 +159,14 @@ fun entryBytes(path, content, offset) =
       u32(offset)
       nameBytes
     ])
-  mut
+  {
     local: concat([localHeader, dataBytes])
     central: centralHeader
+  }
 
 // Build a complete ZIP archive (stored, no compression) from an array of
 // `{ path, content }` entries. Returns a `Uint8Array`.
-fun build(entries) =
+fun build(entries: Array[dyn]) =
   let
     locals = mut []
     centrals = mut []

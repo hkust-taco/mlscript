@@ -1,11 +1,11 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../filesystem/fs.mls"
 import "../common/JS.mls"
 import "../common/Logger.mls"
 import "https://esm.sh/@floating-ui/dom" { computePosition, shift, offset }
 
-open JS { Absent }
+open JS.{ Absent }
 
 module fileTooltip with...
 
@@ -44,9 +44,6 @@ fun makeRelativeTimeFormatter() = if
   Intl is Absent then null
   Intl.RelativeTimeFormat is Absent then null
   else Reflect.construct(Intl.RelativeTimeFormat, [unsafe.undefined, relativeTimeOptions()])
-
-fun dateFrom(value) =
-  new Date(value)
 
 class FileTooltip extends HTMLElement with
   let
@@ -88,7 +85,7 @@ class FileTooltip extends HTMLElement with
   
   fun formatTimestamp(value) = if not Number.isFinite(value) then "-"
     else
-      let absolute = dateFrom(value).toLocaleString(unsafe.undefined,
+      let absolute = JS.dateFrom(value).toLocaleString(unsafe.undefined,
         year: "numeric"
         month: "short"
         day: "numeric"
@@ -100,7 +97,7 @@ class FileTooltip extends HTMLElement with
         relative !== "" then absolute + " - " + relative
         else absolute
   
-  fun formatSize(size) = if
+  fun formatSize(size: Num) = if
     not Number.isFinite(size) then "-"
     size < 0 then "-"
     size === 1 then "1 byte"
@@ -158,9 +155,9 @@ class FileTooltip extends HTMLElement with
     """
     else null
   
-  fun show(targetEl, optionsArg) =
+  fun show(targetEl: dyn, optionsArg: dyn) =
     let
-      options = if optionsArg is Absent then new Object else optionsArg
+      options = if optionsArg is Absent then new Object() else optionsArg
       path = options.path
       name = options.name
       placement = if
@@ -183,7 +180,7 @@ class FileTooltip extends HTMLElement with
         placement: placement
         strategy: "fixed"
         middleware: [shift(padding: 5), offset(8)]
-      ).then of position =>
+      ).then of (position: {x: Num, y: Num}) =>
         if requestId === showRequestId do
           set
             this.style.top = position.y + "px"

@@ -1,0 +1,47 @@
+#lang(0.3.x)
+
+// Browser globals available to compilation sessions that enable webPrelude.
+declare val document: dyn
+declare val window: dyn
+declare val localStorage: dyn
+declare val self: dyn
+declare val customElements: dyn
+
+declare class CustomEvent {
+  constructor(name, options?)
+}
+
+declare class Worker {
+  constructor(script, options?)
+  mut val onmessage: dyn
+  mut val onerror: dyn
+  fun addEventListener(name: Str, listener: dyn, options?: dyn): ()
+  fun postMessage(message, options?): ()
+  fun terminate(): ()
+}
+
+declare class NodeList {
+  val length: Int
+  fun forEach(f: (dyn, drop Int, drop NodeList) -> Any, thisArg?): ()
+}
+
+// Custom elements need a nominal superclass. The DOM types returned by selectors
+// and event callbacks depend on the page and the registered custom elements.
+declare open class HTMLElement {
+  mut val textContent: dyn
+  mut val innerHTML: Str
+  val shadowRoot: dyn
+  val parentElement: dyn
+  val dataset: dyn
+  val style: dyn
+  val classList: dyn
+  val isConnected: Bool
+  fun appendChild(child: dyn): dyn
+  fun attachShadow(options: dyn): dyn
+  fun addEventListener(name: Str, listener: dyn, options?: dyn): ()
+  fun dispatchEvent(event: dyn): Bool
+  fun getAttribute(name: Str): Str | null
+  fun setAttribute(name: Str, value: Any): ()
+  fun querySelector(selector: Str): dyn
+  fun querySelectorAll(selector: Str): NodeList
+}

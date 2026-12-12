@@ -1,8 +1,8 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../common/JS.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 class ResizeHandle extends HTMLElement with
   let
@@ -43,14 +43,14 @@ class ResizeHandle extends HTMLElement with
     set this.innerHTML = """<div class="resize-handle-indicator"></div>"""
 
   fun attachEventListeners() =
-    this.addEventListener("mousedown", event => this.startResize(event))
+    this.addEventListener("mousedown", (event: dyn) => this.startResize(event))
 
   fun targetElement() = if this.getAttribute("target") is
     Absent then this.parentElement
     target and target !== "" then document.querySelector(target)
     else this.parentElement
 
-  fun startResize(event) =
+  fun startResize(event: dyn) =
     event.preventDefault()
     let
       dir = this.direction()
@@ -65,7 +65,7 @@ class ResizeHandle extends HTMLElement with
         document.body.style.userSelect = "none"
       this.classList.add("active")
       set
-        documentMouseMove = event => this.handleResize(event, target, dir)
+        documentMouseMove = (event: dyn) => this.handleResize(event, target, dir)
         documentMouseUp = () => this.stopResize(target)
       document.addEventListener("mousemove", documentMouseMove)
       document.addEventListener("mouseup", documentMouseUp)
@@ -73,7 +73,7 @@ class ResizeHandle extends HTMLElement with
   fun clamp(value, minSize, maxSize) =
     Math.max(minSize, Math.min(maxSize, value))
 
-  fun setHorizontalSize(target, width) =
+  fun setHorizontalSize(target: dyn, width) =
     let container = document.querySelector(".app-container")
     if
       target.classList.contains("left-sidebar-panel") then
@@ -84,23 +84,23 @@ class ResizeHandle extends HTMLElement with
         target.setAttribute("width", width)
       else ()
 
-  fun setVerticalSize(target, height) =
+  fun setVerticalSize(target: dyn, height) =
     set
       target.style.height = height + "px"
       target.style.minHeight = height + "px"
       target.style.maxHeight = height + "px"
     target.setAttribute("height", height)
 
-  fun resizeDetail(target) =
+  fun resizeDetail(target: dyn) =
     mut { width: target.offsetWidth, height: target.offsetHeight }
 
-  fun resizeEventOptions(target) =
+  fun resizeEventOptions(target: dyn) =
     mut { detail: resizeDetail(target) }
 
-  fun dispatchPanelResize(target) =
+  fun dispatchPanelResize(target: dyn) =
     target.dispatchEvent(new CustomEvent("panel-resize", resizeEventOptions(target)))
 
-  fun handleResize(event, target, dir) =
+  fun handleResize(event: dyn, target: dyn, dir) =
     if isResizing do
       let
         minSize = this.intAttribute("min-size", 150)
@@ -122,7 +122,7 @@ class ResizeHandle extends HTMLElement with
           setVerticalSize(target, clamp(newHeight, minSize, maxSize))
       dispatchPanelResize(target)
 
-  fun stopResize(target) =
+  fun stopResize(target: dyn) =
     set
       isResizing = false
       document.body.style.cursor = ""
@@ -137,7 +137,7 @@ class ResizeHandle extends HTMLElement with
       documentMouseUp = null
     this.saveSize(target)
 
-  fun saveSize(target) =
+  fun saveSize(target: dyn) =
     if target is ~Absent and target.saveSizeToStorage is ~Absent do
       if
         this.direction() === "horizontal" then

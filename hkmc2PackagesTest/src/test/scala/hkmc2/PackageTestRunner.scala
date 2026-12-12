@@ -94,10 +94,12 @@ object PackageTestRunner:
 
   def configForPackage(packageName: Str): Config =
     val defaultConfig = Config.default(mainTestDir)
-    // Definition lifting currently changes callback interop in generated JS for web IDE code.
-    // Keep this package on the pre-lifting codegen path until that compiler bug is fixed.
-    if packageName == "web-ide" then defaultConfig.copy(liftDefns = N)
-    else defaultConfig
+    packageName match
+      // Definition lifting currently changes callback interop in generated JS for web IDE code.
+      // Keep this package on the pre-lifting codegen path until that compiler bug is fixed.
+      case "web-ide" => defaultConfig.copy(webPrelude = true, liftDefns = N)
+      case "parsing-web-demo" => defaultConfig.copy(webPrelude = true)
+      case _ => defaultConfig
   
   val nodeModulesPath = os.pwd / "node_modules"
   

@@ -1,10 +1,10 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../filesystem/fs.mls"
 import "../common/JS.mls"
 import "../common/Logger.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 fun emptyElements() =
   mut
@@ -52,7 +52,7 @@ class TreeNode extends HTMLElement with
     childTreeNodes = new Map()
     unsubscribe = null
 
-  fun setupNameScroll(container, textEl) = if
+  fun setupNameScroll(container: dyn, textEl: dyn) = if
     container is Absent then ()
     textEl is Absent then ()
     container.dataset.scrollInit is ~Absent then ()
@@ -83,7 +83,7 @@ class TreeNode extends HTMLElement with
     if unsubscribe is ~Absent as unsubscribeCallback do unsubscribeCallback()
     childTreeNodes.clear()
 
-  fun setData(nextNode, nextPath, nextParentFolderNode) =
+  fun setData(nextNode: dyn, nextPath: Str, nextParentFolderNode: dyn) =
     set
       node = nextNode
       path = nextPath
@@ -97,28 +97,28 @@ class TreeNode extends HTMLElement with
     Absent then ""
     else node.name
 
-  fun handleFsEvent(event) = if event.'type is
+  fun handleFsEvent(event: dyn) = if event.'type is
     "create" | "delete" then handleStructuralEvent(event)
     "rename" then handleRenameEvent(event)
     "readonly" | "attr" then handleRefreshEvent(event)
     else ()
 
-  fun handleStructuralEvent(event) =
+  fun handleStructuralEvent(event: dyn) =
     updateFolderForChildEvent(event.path)
     updateMjsButtonForSiblingEvent(event.path)
 
-  fun handleRenameEvent(event) =
+  fun handleRenameEvent(event: dyn) =
     if event.path === path do this.updateName()
     updateFolderForChildEvent(event.path)
 
-  fun handleRefreshEvent(event) =
+  fun handleRefreshEvent(event: dyn) =
     if event.path === path do this.render()
 
-  fun updateFolderForChildEvent(eventPath) = if node is ~Absent as current and current.'type is "folder" do
+  fun updateFolderForChildEvent(eventPath: Str) = if node is ~Absent as current and current.'type is "folder" do
     let eventParentPath = parentPathOf(eventPath)
     if eventParentPath === path do this.updateChildren()
 
-  fun updateMjsButtonForSiblingEvent(eventPath) = if node is ~Absent as current and current.'type is "file" and current.name.endsWith(".mls") do
+  fun updateMjsButtonForSiblingEvent(eventPath: Str) = if node is ~Absent as current and current.'type is "file" and current.name.endsWith(".mls") do
     let
       eventParentPath = parentPathOf(eventPath)
       myParentPath = parentPathOf(path)
@@ -137,7 +137,7 @@ class TreeNode extends HTMLElement with
         set elements.summary.textContent = node.name + "/"
       else ()
 
-  fun childPath(child) = if path is "" then child.name else path + "/" + child.name
+  fun childPath(child: dyn) = if path is "" then child.name else path + "/" + child.name
 
   fun updateChildren() = if
     node is Absent then ()
@@ -149,7 +149,7 @@ class TreeNode extends HTMLElement with
         newChildPaths = new Set()
       filteredChildren.forEach of (child, ...) =>
         newChildPaths.add(childPath(child))
-      Array.from(childTreeNodes.entries()).forEach of (entry, ...) =>
+      Array.from(childTreeNodes.entries()).forEach of (entry: [Str, dyn], ...) =>
         let
           existingPath = entry.at(0)
           childElement = entry.at(1)
@@ -176,7 +176,7 @@ class TreeNode extends HTMLElement with
               if nextChild !== childElement do
                 elements.childrenContainer.insertBefore(childElement, nextChild)
 
-  fun filterMjsFiles(children) =
+  fun filterMjsFiles(children: Array[dyn]) =
     let mlsFiles = new Set()
     children.forEach of (child, ...) =>
       if child.'type is "file" and child.name.endsWith(".mls") do
@@ -194,7 +194,7 @@ class TreeNode extends HTMLElement with
     not node.name.endsWith(".mls") then false
     else hasSiblingMjsFile(node.name)
 
-  fun hasSiblingMjsFile(name) =
+  fun hasSiblingMjsFile(name: Str) =
     let
       mjsFileName = basenameWithoutExt(name) + ".mjs"
       children = parentChildren()
@@ -219,12 +219,12 @@ class TreeNode extends HTMLElement with
       parentNode.'type !== "folder" then []
       else childrenOf(parentNode)
 
-  fun updateOpenState(openFiles) = if openFiles is ~Absent as currentOpenFiles do
+  fun updateOpenState(openFiles: Set[Str]) = if openFiles is ~Absent as currentOpenFiles do
     updateOwnOpenState(currentOpenFiles)
-    Array.from(childTreeNodes.values()).forEach of (child, ...) =>
+    Array.from(childTreeNodes.values()).forEach of (child: dyn, ...) =>
       child.updateOpenState(currentOpenFiles)
 
-  fun updateOwnOpenState(openFiles) = if
+  fun updateOwnOpenState(openFiles: Set[Str]) = if
     node is Absent then ()
     node.'type !== "file" then ()
     elements.fileItem is Absent then ()
@@ -238,7 +238,7 @@ class TreeNode extends HTMLElement with
     set pathParts.(pathParts.length - 1) = mjsFileName
     pathParts.join("/")
 
-  fun getFileIcon(fileName) =
+  fun getFileIcon(fileName: Str) =
     let ext = fileName.substring(fileName.lastIndexOf("."))
     if ext is
       ".mls" | ".mjs" | ".js" then "file-code"
@@ -283,7 +283,7 @@ class TreeNode extends HTMLElement with
     elements.fileItem.appendChild(elements.compiledDot)
     this.appendChild(elements.fileItem)
 
-  fun renderFile(current) =
+  fun renderFile(current: dyn) =
     ensureFileElements()
     if current.readonly then
       set elements.fileIcon.className = "file-icon icon-file-lock"
@@ -297,7 +297,7 @@ class TreeNode extends HTMLElement with
     updateCompiledDot(current)
     updateMjsButton(current)
 
-  fun updateCompiledDot(current) =
+  fun updateCompiledDot(current: dyn) =
     let
       isMls = current.name.endsWith(".mls")
       isStd = attrIsTrue(current, "std")
@@ -314,7 +314,7 @@ class TreeNode extends HTMLElement with
       isCompiled then "Compiled"
       else "Needs compile"
 
-  fun updateMjsButton(current) = if
+  fun updateMjsButton(current: dyn) = if
     current.name.endsWith(".mls") and hasMjsFile() then ensureMjsButton(current)
     current.name.endsWith(".mls") then removeMjsButton()
     else ()
@@ -326,7 +326,7 @@ class TreeNode extends HTMLElement with
       elements.mjsButton.className = "mjs-button"
       elements.mjsButton.textContent = ".mjs"
       elements.mjsButton.title = "Open compiled .mjs file"
-    elements.mjsButton.addEventListener of "click", event =>
+    elements.mjsButton.addEventListener of "click", (event: dyn) =>
       event.stopPropagation()
       let mjsPath = treeNode.getMjsPath()
       if mjsPath is ~Absent as mjsFilePath do
@@ -338,7 +338,7 @@ class TreeNode extends HTMLElement with
     mjsButton.remove()
     set elements.mjsButton = null
 
-  fun ensureFolderElements(current) = if elements.details is Absent do
+  fun ensureFolderElements(current: dyn) = if elements.details is Absent do
     let
       treeNode = this
       isCollapsed = attrIsTrue(current, "collapsed")
@@ -368,7 +368,7 @@ class TreeNode extends HTMLElement with
       elements.details.open then "folder-icon icon-folder-open"
       else "folder-icon icon-folder"
 
-  fun renderFolder(current) =
+  fun renderFolder(current: dyn) =
     ensureFolderElements(current)
     set
       elements.folderName.textContent = current.name

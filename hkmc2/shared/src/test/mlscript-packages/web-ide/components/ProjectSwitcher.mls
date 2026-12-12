@@ -1,4 +1,4 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../filesystem/fs.mls"
 import "../filesystem/persistent.mls"
@@ -9,7 +9,7 @@ import "../common/Zip.mls"
 import "../common/DialogHelpers.mls"
 import "../editor/editor.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 // Format shared with the Share dialog. Both buttons emit a ZIP archive that
 // contains `manifest.json` at the root plus the project files at their
@@ -23,7 +23,7 @@ fun escapeHtml(text) =
   div.innerHTML
 
 fun closeOnBackdropClick(dialogEl) =
-  dialogEl.addEventListener of "click", event =>
+  dialogEl.addEventListener of "click", (event: dyn) =>
     if dialogEl.dataset.dismissible === "true" and event.target === dialogEl do
       dialogEl.close()
 
@@ -38,7 +38,7 @@ fun relativeTime(stamp) =
     Absent then "—"
     text then
       let
-        then_ = new Date(text)
+        then_ = JS.dateFrom(text)
         now = new Date()
         diffDays = Math.floor((now.getTime() - then_.getTime()) / 86400000)
       if
@@ -193,7 +193,7 @@ class ProjectSwitcher extends HTMLElement with
     if dialog() is ~null as d do
       DialogHelpers.closeDialogWithTransition(d)
 
-  fun cardHtml(project) =
+  fun cardHtml(project: dyn) =
     let
       sel = project.id === selectedId
       current = projects.isCurrent(project.id)
@@ -221,7 +221,7 @@ class ProjectSwitcher extends HTMLElement with
   fun emptyDetailHtml() =
     """<div class="project-switcher-empty"><p>No project selected.</p></div>"""
 
-  fun detailHtml(project) =
+  fun detailHtml(project: dyn) =
     let
       current = projects.isCurrent(project.id)
       count = totalFileCount(project.id)
@@ -285,10 +285,10 @@ class ProjectSwitcher extends HTMLElement with
           attachDetailListeners(detail, p)
           this.renderPreview(detail, p)
 
-  fun pathParts(path) =
+  fun pathParts(path: Str) =
     path.split("/").filter of (s, ...) => s !== ""
 
-  fun buildTreeRows(paths) =
+  fun buildTreeRows(paths: Array[Str]) =
     let
       rows = mut []
       emittedFolders = new Set()
@@ -323,14 +323,14 @@ class ProjectSwitcher extends HTMLElement with
   // Match the left-sidebar file explorer's icon choice: code-style icon for
   // .mls / .mjs / .js sources. `icon-file-json` is not part of the loaded
   // Lucide set, which is why .mjs rows used to render with no glyph at all.
-  fun fileIconFor(name) = if
+  fun fileIconFor(name: Str) = if
     name.endsWith(".mls") then "icon-file-code"
     name.endsWith(".mjs") then "icon-file-code"
     name.endsWith(".js") then "icon-file-code"
     name.endsWith(".md") then "icon-file-code"
     else "icon-file"
 
-  fun fileRowHtml(row, activePath) =
+  fun fileRowHtml(row: dyn, activePath) =
     let
       active = row.path === activePath
       activeClass = if active then " active" else ""
@@ -344,7 +344,7 @@ class ProjectSwitcher extends HTMLElement with
       </button>
     """
 
-  fun folderRowHtml(row) =
+  fun folderRowHtml(row: dyn) =
     let
       indentPx = 8 + row.depth * 14
       isCollapsed = collapsedFolders.has(row.path)
@@ -358,12 +358,12 @@ class ProjectSwitcher extends HTMLElement with
       </button>
     """
 
-  fun previewRowHtml(row, activePath) = if
+  fun previewRowHtml(row: dyn, activePath) = if
     row.'type === "folder" then folderRowHtml(row)
     else fileRowHtml(row, activePath)
 
   // A row is hidden if any of its ancestor folders is currently collapsed.
-  fun isHiddenByCollapse(path) =
+  fun isHiddenByCollapse(path: Str) =
     let
       parts = pathParts(path)
       limit = parts.length - 1
@@ -383,20 +383,20 @@ class ProjectSwitcher extends HTMLElement with
   // Setter routed through a method so cross-scope writes (e.g. from a click
   // lambda captured as `panel`) hit the private class field, not a fresh
   // public property.
-  fun setPreviewPath(path) =
+  fun setPreviewPath(path: Str) =
     set previewPath = path
 
   fun collectStdPaths() =
     let files = fs.getAllFiles((path, node) => node.attrs.("std") is true)
     Object.keys(files)
 
-  fun dedupedSortedPaths(userPaths) =
+  fun dedupedSortedPaths(userPaths: Array[Str]) =
     let combined = new Set(userPaths.concat(collectStdPaths()))
     let result = Array.from(combined)
     result.sort()
     result
 
-  fun renderPreview(detail, project) =
+  fun renderPreview(detail: dyn, project: dyn) =
     let
       treeEl = detail.querySelector(".project-switcher-preview-tree")
       headEl = detail.querySelector(".project-switcher-preview-head")
@@ -423,9 +423,9 @@ class ProjectSwitcher extends HTMLElement with
   // Returns { content, mtime }. Snapshot wins (user files); otherwise we fall
   // through to fs (used for std files, which live in the in-memory tree and
   // are not persisted).
-  fun previewEntry(snapshot, path) =
+  fun previewEntry(snapshot: dyn, path) =
     let result = null
-    snapshot.forEach of (e, ...) =>
+    snapshot.forEach of (e: dyn, ...) =>
       if result is null and e.path === path do
         set result = mut
           content: e.payload.content
@@ -442,16 +442,16 @@ class ProjectSwitcher extends HTMLElement with
               mtime: n.mtime
           else mut { content: "", mtime: null }
 
-  fun extensionOf(path) =
+  fun extensionOf(path: Str) =
     let dot = path.lastIndexOf(".")
     if dot < 0 then "" else path.slice(dot + 1)
 
   fun formatMtime(stamp) = if
     stamp is Absent then ""
     stamp is null then ""
-    else new Date(stamp).toLocaleString()
+    else JS.dateFrom(stamp).toLocaleString()
 
-  fun renderPreviewHead(headEl, path, mtime) =
+  fun renderPreviewHead(headEl: dyn, path, mtime) =
     if headEl.querySelector(".project-switcher-preview-path") is ~null as pathEl do
       set pathEl.textContent = path
     if headEl.querySelector(".project-switcher-preview-mtime") is ~null as mtimeEl do
@@ -460,7 +460,7 @@ class ProjectSwitcher extends HTMLElement with
 
   // Mount or reuse a read-only CodeMirror EditorView in `bodyEl`. Rebuild only
   // when the visible file changes; folder toggle re-renders use the same view.
-  fun renderPreviewBody(bodyEl, content, path) =
+  fun renderPreviewBody(bodyEl: dyn, content, path: Str) =
     if path is "" then
       if previewEditor is ~null as e do e.destroy()
       set
@@ -481,14 +481,14 @@ class ProjectSwitcher extends HTMLElement with
         let extension = extensionOf(path)
         set previewEditor = editor.createEditor(bodyEl, content, path, extension, true)
 
-  fun attachPreviewListeners(treeEl, project) =
+  fun attachPreviewListeners(treeEl: dyn, project: dyn) =
     let panel = this
-    treeEl.querySelectorAll("button.ps-preview-file").forEach of (button, ...) =>
+    treeEl.querySelectorAll("button.ps-preview-file").forEach of (button: dyn, ...) =>
       button.addEventListener of "click", () =>
         panel.setPreviewPath(button.dataset.path)
         let detail = panel.querySelector(".project-switcher-detail")
         if detail is ~null as d do panel.renderPreview(d, project)
-    treeEl.querySelectorAll("button.ps-preview-folder").forEach of (button, ...) =>
+    treeEl.querySelectorAll("button.ps-preview-folder").forEach of (button: dyn, ...) =>
       button.addEventListener of "click", () =>
         panel.toggleFolder(button.dataset.folderPath)
         let detail = panel.querySelector(".project-switcher-detail")
@@ -543,7 +543,7 @@ class ProjectSwitcher extends HTMLElement with
       if d.open do d.close()
     set creating = false
 
-  fun requestRename(project) =
+  fun requestRename(project: dyn) =
     set pendingRename = project
     let sub = subDialog("rename")
     if sub is ~null as d do
@@ -588,7 +588,7 @@ class ProjectSwitcher extends HTMLElement with
     if sub is ~null as d do
       if d.open do d.close()
 
-  fun requestDelete(project) =
+  fun requestDelete(project: dyn) =
     set pendingDelete = project
     let sub = subDialog("delete")
     if sub is ~null as d do
@@ -624,9 +624,9 @@ class ProjectSwitcher extends HTMLElement with
     if sub is ~null as d do
       if d.open do d.close()
 
-  fun attachListListeners(list) =
+  fun attachListListeners(list: dyn) =
     let panel = this
-    list.querySelectorAll("button.project-switcher-card").forEach of (button, ...) =>
+    list.querySelectorAll("button.project-switcher-card").forEach of (button: dyn, ...) =>
       button.addEventListener of "click", () =>
         let id = button.dataset.projectId
         if id is ~Absent do panel.selectProject(id)
@@ -634,7 +634,7 @@ class ProjectSwitcher extends HTMLElement with
         let id = button.dataset.projectId
         if id is ~Absent do panel.openProject(id)
 
-  fun attachDetailListeners(detail, project) =
+  fun attachDetailListeners(detail: dyn, project: dyn) =
     let panel = this
     if detail.querySelector("button.project-switcher-open") is ~null as openBtn do
       openBtn.addEventListener("click", () => panel.openProject(project.id))
@@ -645,7 +645,7 @@ class ProjectSwitcher extends HTMLElement with
     if detail.querySelector("button.project-switcher-delete") is ~null as deleteBtn do
       deleteBtn.addEventListener("click", () => panel.requestDelete(project))
 
-  fun sanitizeForFilename(name) =
+  fun sanitizeForFilename(name: Str | null) =
     let raw = if name is Absent then "project" else name
     let sanitized = raw.replace(new mut RegExp("[^a-z0-9]+", "gi"), "-").toLowerCase()
     let trimmed = sanitized.replace(new mut RegExp("^-+|-+$", "g"), "")
@@ -662,7 +662,7 @@ class ProjectSwitcher extends HTMLElement with
   // switcher emits localStorage snapshots, where each entry is a
   // `{ content, readonly, atime, mtime, ctime, birthtime, attrs }` payload.
   // For the archive we only want the text content at the original path.
-  fun handleExport(project) =
+  fun handleExport(project: dyn) =
     let
       files = persistent.snapshotProject(project.id)
       entries = mut [mut { path: EXPORT_MANIFEST_PATH, content: manifestContent(project) }]
@@ -719,13 +719,13 @@ class ProjectSwitcher extends HTMLElement with
       birthtime: now
       attrs: mut {}
 
-  fun isManifestEntry(entry) =
+  fun isManifestEntry(entry: dyn) =
     entry.path === EXPORT_MANIFEST_PATH
 
-  fun absolutePath(zipPath) =
+  fun absolutePath(zipPath: Str) =
     if zipPath.startsWith("/") then zipPath else "/" + zipPath
 
-  fun importEntries(entries) =
+  fun importEntries(entries: Array[dyn]) =
     let
       manifest = null
       fileEntries = mut []
@@ -735,7 +735,7 @@ class ProjectSwitcher extends HTMLElement with
           () =>
             let parsed = JSON.parse(entry.content)
             set manifest = parsed
-          error => showImportError("manifest.json is not valid JSON: " + error.message)
+          (error: dyn) => showImportError("manifest.json is not valid JSON: " + error.message)
         )
       else fileEntries.push(entry)
     if manifest is
@@ -766,7 +766,7 @@ class ProjectSwitcher extends HTMLElement with
           bytes = Zip.fromArrayBuffer(buffer)
           entries = Zip.parse(bytes)
         panel.importEntries(entries)
-      error => panel.showImportError("Could not read ZIP: " + error.message)
+      (error: dyn) => panel.showImportError("Could not read ZIP: " + error.message)
     )
 
   fun handleImportFile(file) =
@@ -778,18 +778,18 @@ class ProjectSwitcher extends HTMLElement with
     set reader.onerror = () => panel.showImportError("Could not read file")
     reader.readAsArrayBuffer(file)
 
-  fun handleHostKeydown(event) =
+  fun handleHostKeydown(event: dyn) =
     if event.key === "Escape" do
       if pendingDelete is ~Absent do cancelDelete()
       if pendingRename is ~Absent do cancelRename()
       if creating do cancelCreate()
 
-  fun matchesOKey(event) = if
+  fun matchesOKey(event: dyn) = if
     event.key === "o" then true
     event.key === "O" then true
     else false
 
-  fun isOpenShortcut(event) =
+  fun isOpenShortcut(event: dyn) =
     let isMac = window.navigator.platform.toUpperCase().indexOf("MAC") >= 0
     let isCmdOrCtrl = if isMac then event.metaKey else event.ctrlKey
     isCmdOrCtrl and matchesOKey(event)
@@ -802,7 +802,7 @@ class ProjectSwitcher extends HTMLElement with
     if subDialog("import") is ~null as sub do closeOnBackdropClick(sub)
     if subDialog("delete") is ~null as sub do closeOnBackdropClick(sub)
     document.addEventListener("workspace-switcher-requested", () => panel.openDialog())
-    document.addEventListener of "keydown", event =>
+    document.addEventListener of "keydown", (event: dyn) =>
       if panel.isOpenShortcut(event) do
         event.preventDefault()
         panel.openDialog()
@@ -819,7 +819,7 @@ class ProjectSwitcher extends HTMLElement with
       if sub.querySelector(".project-switcher-choose-file") is ~null as chooseBtn do
         chooseBtn.addEventListener("click", () => panel.chooseImportFile())
       if sub.querySelector(".project-switcher-import-input") is ~null as input do
-        input.addEventListener of "change", event =>
+        input.addEventListener of "change", (event: dyn) =>
           let files = input.files
           if files is ~Absent and files.length > 0 do
             panel.handleImportFile(files.at(0))
@@ -830,7 +830,7 @@ class ProjectSwitcher extends HTMLElement with
       if sub.querySelector(".project-switcher-confirm-create") is ~null as confirmBtn do
         confirmBtn.addEventListener("click", () => panel.confirmCreate())
       if sub.querySelector("input[name=\"project-name\"]") is ~null as input do
-        input.addEventListener of "keydown", event =>
+        input.addEventListener of "keydown", (event: dyn) =>
           if event.key === "Enter" do
             event.preventDefault()
             panel.confirmCreate()
@@ -840,7 +840,7 @@ class ProjectSwitcher extends HTMLElement with
       if sub.querySelector(".project-switcher-confirm-rename") is ~null as confirmBtn do
         confirmBtn.addEventListener("click", () => panel.confirmRename())
       if sub.querySelector("input[name=\"project-rename\"]") is ~null as input do
-        input.addEventListener of "keydown", event =>
+        input.addEventListener of "keydown", (event: dyn) =>
           if event.key === "Enter" do
             event.preventDefault()
             panel.confirmRename()

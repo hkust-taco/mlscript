@@ -1,8 +1,8 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "./JS.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 module Logger with...
 

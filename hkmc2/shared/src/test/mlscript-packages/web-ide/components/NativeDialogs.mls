@@ -1,4 +1,4 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../filesystem/fs.mls"
 import "../filesystem/projects.mls"
@@ -6,7 +6,7 @@ import "../common/JS.mls"
 import "../common/Zip.mls"
 import "../common/DialogHelpers.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 fun escapeHtml(text) =
   let div = document.createElement("div")
@@ -179,7 +179,7 @@ class CommandPaletteDialog extends HTMLElement with
     symbolIndex.globalEntries is Absent then []
     else symbolIndex.globalEntries
 
-  fun symbolModeEntries() = if paletteMode() is
+  fun symbolModeEntries(): Array[dyn] = if paletteMode() is
     "local-symbols" then localEntries()
     "global-symbols" then globalEntries()
     else []
@@ -254,7 +254,7 @@ class CommandPaletteDialog extends HTMLElement with
       else if entryText(entry.filePath, "").toLowerCase().includes(first) then 2
       else 3
 
-  fun compareSymbolResults(left, right) =
+  fun compareSymbolResults(left: {score: Int, entry: dyn}, right: {score: Int, entry: dyn}) =
     if left.score !== right.score then left.score - right.score
     else entryText(left.entry.name, "").localeCompare(entryText(right.entry.name, ""))
 
@@ -598,7 +598,7 @@ class CommandPaletteDialog extends HTMLElement with
       if not button.disabled do
         button.addEventListener("click", () => palette.executeCommand(button.dataset.commandId))
         button.addEventListener of "mouseenter", () =>
-          set palette.activeCommandId = button.dataset.commandId
+          set activeCommandId = button.dataset.commandId
           palette.syncActiveCommand(false)
 
   fun attachSymbolRows() =
@@ -607,7 +607,7 @@ class CommandPaletteDialog extends HTMLElement with
       button.addEventListener of "click", () =>
         if palette.symbolEntryById(button.dataset.symbolId, palette.filteredSymbolEntries()) is ~null as entry do palette.executeSymbolEntry(entry)
       button.addEventListener of "mouseenter", () =>
-        set palette.activeSymbolId = button.dataset.symbolId
+        set activeSymbolId = button.dataset.symbolId
         palette.syncActiveSymbol(false)
 
   fun handleSymbolIndexUpdated(detail) =
@@ -621,8 +621,8 @@ class CommandPaletteDialog extends HTMLElement with
     let palette = this
     if dialog() is ~null as commandDialog do DialogHelpers.closeDismissibleDialogFromBackdrop(commandDialog)
     document.addEventListener("command-palette-open-requested", () => palette.openPalette())
-    document.addEventListener("analysis-symbol-index-updated", event => palette.handleSymbolIndexUpdated(event.detail))
-    document.addEventListener of "keydown", event =>
+    document.addEventListener("analysis-symbol-index-updated", (event: dyn) => palette.handleSymbolIndexUpdated(event.detail))
+    document.addEventListener of "keydown", (event: dyn) =>
       if palette.isOpenShortcut(event) do
         event.preventDefault()
         palette.openPalette()
@@ -630,8 +630,8 @@ class CommandPaletteDialog extends HTMLElement with
         event.preventDefault()
         palette.openSymbolPalette("#")
     if searchInput() is ~null as input do
-      input.addEventListener("keydown", event => palette.handleSearchKeydown(event))
-      input.addEventListener of "input", event =>
+      input.addEventListener("keydown", (event: dyn) => palette.handleSearchKeydown(event))
+      input.addEventListener of "input", (event: dyn) =>
         set query = event.target.value
         set
           activeCommandId = ""

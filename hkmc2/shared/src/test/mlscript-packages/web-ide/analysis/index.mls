@@ -1,11 +1,11 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../filesystem/fs.mls"
 import "./SymbolTree.mls"
 import "../common/JS.mls"
 import "../common/Logger.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 module index with...
 
@@ -43,7 +43,7 @@ fun dispatchStatus(status, revision, error) =
     error: error
   )))
 
-fun dispatchDocument(nextDocument) =
+fun dispatchDocument(nextDocument: dyn) =
   set window.__mlscriptAnalysisDocument = nextDocument
   let event = new CustomEvent("analysis-document-updated", eventOptions(mut
     document: nextDocument
@@ -51,7 +51,7 @@ fun dispatchDocument(nextDocument) =
   ))
   globalThis.document.dispatchEvent(event)
 
-fun dispatchSymbolIndex(index) =
+fun dispatchSymbolIndex(index: dyn) =
   set window.__mlscriptSymbolIndex = index
   globalThis.document.dispatchEvent(new CustomEvent("analysis-symbol-index-updated", eventOptions(mut
     index: index
@@ -64,7 +64,7 @@ fun dispatchStaleIgnored(revision) =
     count: staleIgnoredCount
   )))
 
-fun postMessage(message) =
+fun postMessage(message: dyn) =
   if analysisWorker is ~Absent as worker do
     dispatchStatus("loading", message.revision, null)
     worker.postMessage(message)
@@ -80,17 +80,17 @@ fun sendInitialSnapshot() =
   let revision = nextRevision()
   postMessage(initMessage(revision))
 
-fun fileChangeFor(event) =
+fun fileChangeFor(event: dyn) =
   let change = mut
     'type: event.'type
     path: event.path
-  if event.newPath is ~Absent as newPath do set change.newPath = newPath
+  if event.newPath is ~Absent as newPath do set change.("newPath") = newPath
   if event.node is ~Absent as node and node.'type is "file" do
     if event.'type is
       "delete" then ()
       "rename" then
-        if event.newPath is ~Absent as newPath do set change.content = fs.read(newPath)
-      else set change.content = fs.read(event.path)
+        if event.newPath is ~Absent as newPath do set change.("content") = fs.read(newPath)
+      else set change.("content") = fs.read(event.path)
   change
 
 fun flushPendingChanges() =
@@ -112,11 +112,11 @@ fun scheduleChangesFlush() =
     null then set pendingTimer = window.setTimeout(() => flushPendingChanges(), 120)
     else ()
 
-fun handleFsEvent(event) =
+fun handleFsEvent(event: dyn) =
   pendingChanges.push(fileChangeFor(event))
   scheduleChangesFlush()
 
-fun handleActiveFileChanged(detail) =
+fun handleActiveFileChanged(detail: dyn) =
   let nextPath = if
     detail is Absent then null
     detail.path is Absent then null
@@ -137,7 +137,7 @@ fun requestAnalyzeNow() =
     revision: revision
   )
 
-fun handleAnalysisReady(message) =
+fun handleAnalysisReady(message: dyn) =
   if message.revision < currentRevision then
     set staleIgnoredCount += 1
     dispatchStaleIgnored(message.revision)
@@ -147,17 +147,17 @@ fun handleAnalysisReady(message) =
     dispatchDocument(document)
     dispatchStatus("ready", message.revision, null)
 
-fun handleAnalysisError(message) =
+fun handleAnalysisError(message: dyn) =
   if message.revision < currentRevision then
     set staleIgnoredCount += 1
     dispatchStaleIgnored(message.revision)
   else
     dispatchStatus("error", message.revision, message.error)
 
-fun handleSymbolIndexUpdated(message) =
+fun handleSymbolIndexUpdated(message: dyn) =
   if message.revision >= currentRevision do dispatchSymbolIndex(message.index)
 
-fun handleWorkerData(message) =
+fun handleWorkerData(message: dyn) =
   if message.'type is
     "analysis-ready" then handleAnalysisReady(message)
     "analysis-error" then handleAnalysisError(message)
@@ -165,10 +165,10 @@ fun handleWorkerData(message) =
     "internal-log" then Logger.emit(message.level, message.source, message.message, message.body)
     else Logger.warn("Analysis", "Unknown analysis worker message type", message.'type)
 
-fun handleWorkerMessage(event) =
+fun handleWorkerMessage(event: dyn) =
   handleWorkerData(event.data)
 
-fun handleWorkerError(error) =
+fun handleWorkerError(error: dyn) =
   Logger.error("Analysis", "Analysis worker error", error)
   dispatchStatus("error", currentRevision, mut
     name: "WorkerError"
@@ -184,7 +184,7 @@ fun installTestHooks() =
     staleIgnoredCount: () => staleIgnoredCount
     symbolIndex: () => window.__mlscriptSymbolIndex
     injectResponse: response => handleWorkerData(response)
-  document.addEventListener("analysis-test-inject-response", event => handleWorkerData(event.detail))
+  document.addEventListener("analysis-test-inject-response", (event: dyn) => handleWorkerData(event.detail))
 
 fun start() =
   if not started do
@@ -194,7 +194,7 @@ fun start() =
     analysisWorker.addEventListener("message", handleWorkerMessage)
     analysisWorker.addEventListener("error", handleWorkerError)
     set unsubscribe = fs.subscribe(event => handleFsEvent(event), unsafe.undefined)
-    document.addEventListener("active-tab-changed", event => handleActiveFileChanged(event.detail))
+    document.addEventListener("active-tab-changed", (event: dyn) => handleActiveFileChanged(event.detail))
     installTestHooks()
     sendInitialSnapshot()
 

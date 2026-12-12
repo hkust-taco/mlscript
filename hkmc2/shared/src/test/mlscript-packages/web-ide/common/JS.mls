@@ -1,6 +1,11 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 module JS with...
 
-// MLscript does not currently accept `()` in pattern aliases.
-pattern Absent = null | unsafe.undefined
+// Missing properties yield undefined. Foreign calls such as Map.get normalize it to unit.
+pattern Absent = null | unsafe.undefined | id"()"
+
+// Keep the Prelude's zero-argument Date constructor. An optional parameter would
+// turn new Date() into new Date(undefined), which creates an invalid date.
+fun dateFrom(value: Str | Num | Date): Date =
+  new! globalThis.Date(value)

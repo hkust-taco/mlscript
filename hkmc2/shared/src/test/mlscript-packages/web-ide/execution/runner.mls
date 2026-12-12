@@ -1,10 +1,10 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../filesystem/fs.mls"
 import "../common/JS.mls"
 import "../common/Logger.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 module runner with...
 
@@ -36,7 +36,7 @@ fun clearConsolePanel() =
 fun runMessage(id, mainPath, files) =
   mut { 'type: 'run, :id, :mainPath, :files }
 
-fun workerErrorDetails(event) =
+fun workerErrorDetails(event: dyn) =
   mut
     message: event.message
     filename: event.filename
@@ -45,20 +45,20 @@ fun workerErrorDetails(event) =
     error: event.error
     fullEvent: event
 
-fun errorStack(error) = if
+fun errorStack(error: dyn) = if
   error is Absent then null
   error.stack is Absent then null
   else error.stack
 
-fun appendWorkerLocation(panel, event) =
+fun appendWorkerLocation(panel: dyn, event: dyn) =
   if event.filename is ~Absent as filename do
     panel.log("error", "  at " + filename + ":" + event.lineno + ":" + event.colno)
 
-fun appendWorkerStack(panel, event) =
+fun appendWorkerStack(panel: dyn, event: dyn) =
   if errorStack(event.error) is
     ~null as stack do panel.log("error", stack)
 
-fun workerErrorMessage(event) =
+fun workerErrorMessage(event: dyn) =
   let message = "Worker Error:\n"
   if event.message is ~Absent as messageText do set message += "Message: " + messageText + "\n"
   if event.filename is ~Absent as filename do set message += "File: " + filename + "\n"
@@ -69,28 +69,28 @@ fun workerErrorMessage(event) =
     set message += "\nStack:\n" + error
   message
 
-fun payloadName(payload) = if payload.name is
+fun payloadName(payload: dyn) = if payload.name is
   Absent then "Error"
   name then String(name)
 
-fun payloadMessage(payload) = if payload.message is
+fun payloadMessage(payload: dyn) = if payload.message is
   Absent then String(payload)
   message then String(message)
 
-fun payloadStack(payload) = if payload.stack is
+fun payloadStack(payload: dyn) = if payload.stack is
   Absent then ""
   stack then String(stack)
 
-fun executionErrorSummary(sourcePath, mainPath, payload) =
+fun executionErrorSummary(sourcePath, mainPath, payload: dyn) =
   "Execution error in " + sourcePath + " while running " + mainPath + ": " + payloadMessage(payload)
 
-fun executionErrorDetail(sourcePath, mainPath, payload) =
+fun executionErrorDetail(sourcePath, mainPath, payload: dyn) =
   let detail = payloadName(payload) + ": " + payloadMessage(payload) + "\n\nCulprit: " + sourcePath + "\nExecuted module: " + mainPath
   if payloadStack(payload) is
     "" then detail
     stack then detail + "\n\nStack:\n" + stack
 
-fun executionDiagnostic(sourcePath, mainPath, payload) =
+fun executionDiagnostic(sourcePath, mainPath, payload: dyn) =
   let detail = executionErrorDetail(sourcePath, mainPath, payload)
   mut
     kind: "error"
@@ -104,7 +104,7 @@ fun executionDiagnostic(sourcePath, mainPath, payload) =
         location: mut { start: 0, end: 0 }
     ]
 
-fun setExecutionDiagnostics(sourcePath, mainPath, payload) =
+fun setExecutionDiagnostics(sourcePath, mainPath, payload: dyn) =
   if diagnosticsInspector() is
     ~null as panel do panel.setDiagnostics([
       mut
@@ -112,11 +112,11 @@ fun setExecutionDiagnostics(sourcePath, mainPath, payload) =
         diagnostics: [executionDiagnostic(sourcePath, mainPath, payload)]
     ])
 
-fun logExecutionErrorToOutput(sourcePath, mainPath, payload) =
+fun logExecutionErrorToOutput(sourcePath, mainPath, payload: dyn) =
   if consolePanel() is
     ~null as panel do panel.log("error", executionErrorSummary(sourcePath, mainPath, payload))
 
-fun handleExecutionError(execution, sourcePath, mainPath, payload) =
+fun handleExecutionError(execution: Execution, sourcePath, mainPath, payload: dyn) =
   let summary = executionErrorSummary(sourcePath, mainPath, payload)
   Logger.error("Execution Worker", summary, payload)
   set execution.isRunning = false
@@ -124,14 +124,16 @@ fun handleExecutionError(execution, sourcePath, mainPath, payload) =
   logExecutionErrorToOutput(sourcePath, mainPath, payload)
   dispatchStatusChange("error", null)
 
-fun makeExecution(id) =
+type Execution = {id: Str, worker: Worker, mut isRunning: Bool, mut startTime: Num | null}
+
+fun makeExecution(id): Execution =
   mut
     :id
     worker: new Worker("execution/worker.mjs", workerOptions())
     isRunning: false
     startTime: null
 
-fun run(execution, id, mainPath) =
+fun run(execution: Execution, id, mainPath) =
   let files = fs.getAllFiles(unsafe.undefined)
   Logger.debug("Execution", "Files sent to worker", Object.keys(files))
   execution.worker.postMessage(runMessage(id, mainPath, files))
@@ -145,7 +147,7 @@ fun handleVmConsole(kind, logMethod, payload) =
   if consolePanel() is
     ~null as panel do panel.log(kind, ...payload)
 
-fun handleWorkerMessage(execution, id, sourcePath, mainPath, event) =
+fun handleWorkerMessage(execution: Execution, id, sourcePath, mainPath, event: dyn) =
   if isOutdated(id) then
     Logger.warn("Execution", "Received message from outdated worker, terminating it")
     execution.worker.terminate()
@@ -179,7 +181,7 @@ fun handleWorkerMessage(execution, id, sourcePath, mainPath, event) =
       "console.warn" then handleVmConsole("warn", "warn", payload)
       else ()
 
-fun handleWorkerError(execution, event) =
+fun handleWorkerError(execution: Execution, event: dyn) =
   Logger.error("Execution Worker", "Worker error event", workerErrorDetails(event))
   set execution.isRunning = false
   dispatchStatusChange("fatal", null)
@@ -194,7 +196,7 @@ fun handleWorkerError(execution, event) =
   if diagnosticsInspector() is
     ~null as panel do panel.setOutput(workerErrorMessage(event))
 
-fun handleMessageError(execution, event) =
+fun handleMessageError(execution: Execution, event) =
   Logger.error("Execution Worker", "Worker message error", event)
   set execution.isRunning = false
   dispatchStatusChange("fatal", null)
@@ -222,9 +224,9 @@ fun execute(mainPath, sourcePath) = if cleanupPreviousExecution() do
     id = Date.now().toString()
     execution = makeExecution(id)
   set latestExecution = execution
-  set execution.worker.onmessage = event => handleWorkerMessage(execution, id, sourcePath, mainPath, event)
-  set execution.worker.onerror = event => handleWorkerError(execution, event)
-  execution.worker.addEventListener("messageerror", event => handleMessageError(execution, event))
+  set execution.worker.onmessage = (event: dyn) => handleWorkerMessage(execution, id, sourcePath, mainPath, event)
+  set execution.worker.onerror = (event: dyn) => handleWorkerError(execution, event)
+  execution.worker.addEventListener("messageerror", (event: dyn) => handleMessageError(execution, event))
 
 fun terminate() = if latestExecution is
   ~null as execution and execution.isRunning do

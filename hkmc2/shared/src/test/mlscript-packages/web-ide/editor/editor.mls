@@ -1,4 +1,4 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "https://esm.sh/codemirror@6.0.1" { EditorView, basicSetup }
 import "https://esm.sh/@codemirror/view@^6.0.0?target=es2022" { keymap, Decoration, ViewPlugin, highlightWhitespace }
@@ -13,7 +13,7 @@ import "../filesystem/fs.mls"
 import "../common/SettingsStore.mls"
 import "../common/JS.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 module editor with...
 
@@ -72,30 +72,30 @@ fun parseCssNumber(value, fallback) =
   let parsed = parseFloat(value)
   if isNaN(parsed) then fallback else parsed
 
-fun cssSettingValue(value, fallback) =
+fun cssSettingValue(value: Str, fallback) =
   if value is Absent then fallback
   else if value.trim() === "" then fallback
   else value
 
-fun applyEditorCssSetting(variableName, value, fallback) =
+fun applyEditorCssSetting(variableName, value: Str, fallback) =
   document.documentElement.style.setProperty(variableName, cssSettingValue(value, fallback))
 
-fun applyEditorFontFamily(value) =
+fun applyEditorFontFamily(value: Str) =
   applyEditorCssSetting("--editor-font-family", value, defaultEditorFontFamily)
 
-fun applyEditorFontVariationNormal(value) =
+fun applyEditorFontVariationNormal(value: Str) =
   applyEditorCssSetting("--editor-font-variation-normal", value, defaultEditorFontVariationNormal)
 
-fun applyEditorFontVariationBold(value) =
+fun applyEditorFontVariationBold(value: Str) =
   applyEditorCssSetting("--editor-font-variation-bold", value, defaultEditorFontVariationBold)
 
-fun applyEditorFontVariationItalic(value) =
+fun applyEditorFontVariationItalic(value: Str) =
   applyEditorCssSetting("--editor-font-variation-italic", value, defaultEditorFontVariationItalic)
 
-fun applyEditorFontVariationBoldItalic(value) =
+fun applyEditorFontVariationBoldItalic(value: Str) =
   applyEditorCssSetting("--editor-font-variation-bold-italic", value, defaultEditorFontVariationBoldItalic)
 
-fun fontVariationValue(value, fallback) =
+fun fontVariationValue(value: Str, fallback) =
   if settingEnabled(editorVariableFontFeaturesStorageKey, false) then cssSettingValue(value, fallback)
   else "normal"
 
@@ -117,14 +117,14 @@ fun applyEditorLineHeight(value) =
   let parsed = Math.max(1, Math.min(3, parseCssNumber(value, parseCssNumber(defaultEditorLineHeight, 1.45))))
   document.documentElement.style.setProperty("--editor-line-height", "" + parsed)
 
-fun applyEditorFontLigatures(value) =
+fun applyEditorFontLigatures(value: Str) =
   applyEditorCssSetting("--editor-font-ligatures", value, defaultEditorFontLigatures)
 
 fun applyEditorLetterSpacing(value) =
   let parsed = Math.max(-2, Math.min(8, parseCssNumber(value, parseCssNumber(defaultEditorLetterSpacing, 0))))
   document.documentElement.style.setProperty("--editor-letter-spacing", parsed + "px")
 
-fun rulerColumns(value) =
+fun rulerColumns(value: Str) =
   let columns = mut []
   cssSettingValue(value, defaultEditorRulers).split(",").forEach of (part, ...) =>
     let parsed = parseInt(part.trim(), 10)
@@ -134,7 +134,7 @@ fun rulerColumns(value) =
 fun rulerGradient(column) =
   "linear-gradient(to right, transparent " + column + "ch, var(--editor-ruler-color) " + column + "ch, var(--editor-ruler-color) calc(" + column + "ch + 1px), transparent calc(" + column + "ch + 1px))"
 
-fun applyEditorRulers(value) =
+fun applyEditorRulers(value: Str) =
   let columns = rulerColumns(value)
   let background = if columns.length === 0 then "none" else columns.map(column => rulerGradient(column)).join(", ")
   document.documentElement.style.setProperty("--editor-rulers-background", background)
@@ -172,7 +172,7 @@ fun settingEnabled(key, fallback) =
 fun editorThemeExtension() =
   if settingEnabled("appearance.editorDarkTheme", false) then vscodeDark else vscodeLight
 
-fun indentationColumns(text) =
+fun indentationColumns(text: Str) =
   let
     columns = 0
     index = 0
@@ -192,7 +192,7 @@ fun indentationColumns(text) =
 fun foldableStructureLine(text) =
   foldStart.test(text)
 
-fun foldRange(state, lineStart, lineEnd) =
+fun foldRange(state: dyn, lineStart, lineEnd) =
   let startLine = state.doc.lineAt(lineStart)
   if not foldableStructureLine(startLine.text) then null
   else
@@ -230,12 +230,12 @@ fun indentGuideStyle(columns) =
 fun indentGuideLineDecoration(columns) =
   let attributes = mut
     style: indentGuideStyle(columns)
-  set attributes.'class = "mls-indent-guides"
+    'class: "mls-indent-guides"
   Decoration.line(mut { :attributes })
 
-fun buildIndentGuideDecorations(view) =
+fun buildIndentGuideDecorations(view: dyn) =
   let ranges = mut []
-  view.visibleRanges.forEach of (range, ...) =>
+  view.visibleRanges.forEach of (range: dyn, ...) =>
     let position = range.from
     while position <= range.to do
       let line = view.state.doc.lineAt(position)
@@ -245,10 +245,10 @@ fun buildIndentGuideDecorations(view) =
       set position = line.to + 1
   Decoration.set(ranges, true)
 
-fun indentGuidePluginValue(view) =
+fun indentGuidePluginValue(view: dyn) =
   let plugin = mut
     decorations: buildIndentGuideDecorations(view)
-  set plugin.update = update =>
+  set plugin.("update") = (update: dyn) =>
     if update.docChanged then
       set plugin.decorations = buildIndentGuideDecorations(update.view)
     else if update.viewportChanged do
@@ -257,7 +257,7 @@ fun indentGuidePluginValue(view) =
 
 fun mlscriptIndentGuides() =
   ViewPlugin.define(view => indentGuidePluginValue(view), mut
-    decorations: plugin => plugin.decorations
+    decorations: (plugin: dyn) => plugin.decorations
   )
 
 fun editorThemeSpec() = mut
@@ -316,7 +316,7 @@ fun readonlyExtension(isReadonly) =
   if isReadonly then EditorView.editable.of(false) else []
 
 fun saveOnChange(filePath, isReadonly) =
-  EditorView.updateListener.of of update =>
+  EditorView.updateListener.of of (update: dyn) =>
     if not isReadonly and update.docChanged do
       let newContent = update.state.doc.toString()
       fs.write(filePath, newContent)
@@ -326,16 +326,16 @@ fun saveOnChange(filePath, isReadonly) =
           detail: mut { :filePath }
         ))
 
-fun selectedLength(selection) =
+fun selectedLength(selection: dyn) =
   let total = 0
-  selection.ranges.forEach of (range, ...) =>
+  selection.ranges.forEach of (range: dyn, ...) =>
     set total += Math.abs(range.to - range.from)
   total
 
-fun safeLineAt(state, head) =
+fun safeLineAt(state: dyn, head) =
   state.doc.lineAt(Math.max(0, Math.min(state.doc.length, head)))
 
-fun cursorPositionDetail(state, filePath) =
+fun cursorPositionDetail(state: dyn, filePath) =
   let
     head = numberOr(state.selection.main.head, 0)
     line = safeLineAt(state, head)
@@ -347,11 +347,11 @@ fun cursorPositionDetail(state, filePath) =
     column: column
     selected: selectedLength(state.selection)
 
-fun dispatchCursorPosition(state, filePath) =
+fun dispatchCursorPosition(state: dyn, filePath) =
   document.dispatchEvent(new CustomEvent("cursor-position-changed", mut { detail: cursorPositionDetail(state, filePath) }))
 
 fun cursorPositionOnChange(filePath) =
-  EditorView.updateListener.of of update =>
+  EditorView.updateListener.of of (update: dyn) =>
     if update.selectionSet then dispatchCursorPosition(update.state, filePath)
     else if update.docChanged do dispatchCursorPosition(update.state, filePath)
 
@@ -371,11 +371,11 @@ fun configuredRulers() =
       backgroundRepeat: "repeat-y"
   )
 
-fun reconfigureAll(compartment, extension) =
+fun reconfigureAll(compartment: dyn, extension) =
   editorViews.forEach of (view, ...) =>
     view.dispatch(mut { effects: compartment.reconfigure(extension) })
 
-fun handleSettingChanged(detail) =
+fun handleSettingChanged(detail: dyn) =
   if detail is ~Absent as setting do
     if setting.key === editorFontSizeStorageKey then applyEditorFontSize(editorFontSizeFromSetting(setting.value))
     else if setting.key === editorFontFamilyStorageKey then applyEditorFontFamily(setting.value)
@@ -394,7 +394,7 @@ fun handleSettingChanged(detail) =
     else if setting.key === "editor.indentGuides" then reconfigureAll(indentGuidesCompartment, configuredIndentGuides())
     else if setting.key === "editor.showWhitespace" do reconfigureAll(whitespaceCompartment, configuredWhitespace())
 
-document.addEventListener("setting-changed", event => handleSettingChanged(event.detail))
+document.addEventListener("setting-changed", (event: dyn) => handleSettingChanged(event.detail))
 restoreEditorTypography()
 
 fun editorExtensions(filePath, extension, isReadonly) =

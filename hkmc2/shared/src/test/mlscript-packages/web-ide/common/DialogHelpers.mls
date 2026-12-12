@@ -1,4 +1,4 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 module DialogHelpers with...
 
@@ -7,15 +7,15 @@ val transitionDurationMs = 170
 fun prefersReducedMotion() =
   window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
-fun showDialogWithTransition(targetDialog) =
+fun showDialogWithTransition(targetDialog: dyn) =
   targetDialog.removeAttribute("data-dialog-closing")
   if not targetDialog.open do targetDialog.showModal()
 
-fun finishTransitionClose(targetDialog) =
+fun finishTransitionClose(targetDialog: dyn) =
   targetDialog.removeAttribute("data-dialog-closing")
   if targetDialog.open do targetDialog.close()
 
-fun closeDialogWithTransition(targetDialog) =
+fun closeDialogWithTransition(targetDialog: dyn) =
   if targetDialog.open do
     if prefersReducedMotion() then finishTransitionClose(targetDialog)
     else if targetDialog.getAttribute("data-dialog-closing") === "true" then ()
@@ -23,15 +23,15 @@ fun closeDialogWithTransition(targetDialog) =
       targetDialog.setAttribute("data-dialog-closing", "true")
       window.setTimeout(() => finishTransitionClose(targetDialog), transitionDurationMs)
 
-fun closeDismissibleDialogFromBackdrop(targetDialog) =
-  targetDialog.addEventListener of "click", event =>
+fun closeDismissibleDialogFromBackdrop(targetDialog: dyn) =
+  targetDialog.addEventListener of "click", (event: dyn) =>
     if targetDialog.dataset.dismissible === "true" and event.target === targetDialog do
       targetDialog.close()
 
-fun closeDismissibleDialogFromBackdropWithTransition(targetDialog) =
-  targetDialog.addEventListener of "click", event =>
+fun closeDismissibleDialogFromBackdropWithTransition(targetDialog: dyn) =
+  targetDialog.addEventListener of "click", (event: dyn) =>
     if targetDialog.dataset.dismissible === "true" and event.target === targetDialog do
       closeDialogWithTransition(targetDialog)
-  targetDialog.addEventListener of "cancel", event =>
+  targetDialog.addEventListener of "cancel", (event: dyn) =>
     event.preventDefault()
     closeDialogWithTransition(targetDialog)

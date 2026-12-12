@@ -1,8 +1,8 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../common/JS.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 fun escapeHtml(text) =
   let div = document.createElement("div")
@@ -84,12 +84,12 @@ class EditorWorkbench extends HTMLElement with
       </label>
     """
 
-  fun setActiveFilePath(path) =
+  fun setActiveFilePath(path: Str | null) =
     set activeFilePath = path
     updateBreadcrumbs()
     updateCompiledPane()
 
-  fun handleActiveTabChanged(detail) =
+  fun handleActiveTabChanged(detail: dyn) =
     let path = if
       detail is Absent then null
       detail.path is Absent then null
@@ -236,6 +236,6 @@ class EditorWorkbench extends HTMLElement with
       downloadButton.addEventListener("click", () => shell.downloadCurrentOutput())
     this.querySelectorAll(".compiled-target-option input").forEach of (input, ...) =>
       input.addEventListener("change", () => shell.setTarget(input.value))
-    document.addEventListener("active-tab-changed", event => shell.handleActiveTabChanged(event.detail))
+    document.addEventListener("active-tab-changed", (event: dyn) => shell.handleActiveTabChanged(event.detail))
 
 customElements.define("editor-workbench", EditorWorkbench)

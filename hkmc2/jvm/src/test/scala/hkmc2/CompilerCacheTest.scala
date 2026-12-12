@@ -238,6 +238,38 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       executionContext.shutdownNow()
       os.remove.all(tempDir)
 
+  test("only web sessions depend on WebPrelude.mls, even when the base Prelude is newer"):
+    // A worksheet cannot vary the session configuration or independently invalidate the two inputs.
+    import io.PlatformPath.given
+    import java.nio.file.Files
+    import java.nio.file.attribute.FileTime
+    val dir = os.temp.dir(prefix = "web-prelude-")
+    try
+      val base = TestFolders.compilerCtx(os.pwd)
+      val web = CompilerCtx.fresh(base.fs, base.paths, base.rootConfig.copy(webPrelude = true))
+      given DebugPrinter = new DebugPrinter(None)
+      given utils.TraceLogger = utils.TraceLogger.silent
+      given Raise = diagnostic => fail(diagnostic.toString)
+      val prelude = dir/"Prelude.mls"
+      val extra = dir/"WebPrelude.mls"
+      os.copy(TestFolders.diffTestDir(os.pwd)/"decls"/"Prelude.mls", prelude)
+      val plain = base.getPrelude(prelude)
+      assert(plain.ctx.getBuiltin("document").isEmpty)
+
+      def writeWeb(name: String, timestamp: Long): Unit =
+        os.write.over(extra, s"#lang(0.3.x)\ndeclare val $name: dyn\n")
+        Files.setLastModifiedTime(extra.toNIO, FileTime.fromMillis(timestamp))
+      writeWeb("document", 10000L)
+      val first = web.getPrelude(prelude)
+      assert(first.ctx.getBuiltin("document").nonEmpty)
+      assert(web.getPrelude(prelude) eq first)
+      writeWeb("window", 20000L)
+      val second = web.getPrelude(prelude)
+      assert(second.ctx.getBuiltin("document").isEmpty)
+      assert(second.ctx.getBuiltin("window").nonEmpty)
+      assert(base.getPrelude(prelude) eq plain)
+    finally os.remove.all(dir)
+
   test("JavaScript and WASM compilation preserve the shared runtime IR"):
     // Cross-backend cache isolation is not observable through source-language diff tests.
     import io.PlatformPath.given

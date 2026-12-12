@@ -1,14 +1,27 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../filesystem/fs.mls"
 import "../common/JS.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 fun escapeHtml(text) =
   let div = document.createElement("div")
   set div.textContent = text
   div.innerHTML
+
+type SearchResult = {
+  file: Str
+  line: Int
+  title: Str
+  excerpt: Str
+  matchKind: Str
+  matchStart: Int
+  matchLength: Int
+  highlightStart: Int
+}
+
+type ResultGroup = {file: Str, title: Str, results: Array[SearchResult]}
 
 class SearchPanel extends HTMLElement with
   let
@@ -45,10 +58,10 @@ class SearchPanel extends HTMLElement with
   fun normalizedQuery() =
     query.trim().toLowerCase()
 
-  fun fileName(path) =
+  fun fileName(path: Str) =
     path.split("/").pop()
 
-  fun isSearchableFile(path, content) =
+  fun isSearchableFile(path: Str, content) =
     if
       typeof(content) !== "string" then false
       path.endsWith(".mls") then true
@@ -61,10 +74,10 @@ class SearchPanel extends HTMLElement with
       path.endsWith(".html") then true
       else false
 
-  fun snippetForLine(line) =
+  fun snippetForLine(line: Str) =
     if line.length > 160 then line.slice(0, 157) + "…" else line
 
-  fun snippetForOccurrence(line, lowerLine, needle, matchIndex, needleLength) =
+  fun snippetForOccurrence(line: Str, lowerLine: Str, needle, matchIndex, needleLength) =
     let
       contextBefore = 12
       contextAfter = 24
@@ -82,7 +95,7 @@ class SearchPanel extends HTMLElement with
       text: text
       highlightStart: highlightStart
 
-  fun searchResult(path, line, excerpt, matchKind, matchStart, matchLength, highlightStart) =
+  fun searchResult(path: Str, line, excerpt, matchKind, matchStart, matchLength, highlightStart): SearchResult =
     mut
       file: path
       line: line
@@ -93,19 +106,19 @@ class SearchPanel extends HTMLElement with
       matchLength: matchLength
       highlightStart: highlightStart
 
-  fun resultGroup(path) =
+  fun resultGroup(path: Str): ResultGroup =
     mut
       file: path
       title: fileName(path)
       results: mut []
 
-  fun firstNonEmptyLine(lines) =
+  fun firstNonEmptyLine(lines: Array[Str]) =
     let result = ""
     lines.forEach of (line, ...) =>
       if result === "" and line.trim() !== "" do set result = line.trim()
     if result === "" then "(empty file)" else result
 
-  fun contentMatches(path, lines, needle, results) =
+  fun contentMatches(path: Str, lines: Array[Str], needle: Str, results: Array[SearchResult]) =
     lines.forEach of (line, index) =>
       let
         lowerLine = line.toLowerCase()
@@ -116,11 +129,11 @@ class SearchPanel extends HTMLElement with
         results.push(searchResult(path, index + 1, snippet.text, "content", matchIndex, needleLength, snippet.highlightStart))
         set matchIndex = lowerLine.indexOf(needle, matchIndex + needleLength)
 
-  fun pathMatches(path, lines, needle, results) =
+  fun pathMatches(path: Str, lines: Array[Str], needle, results: Array[SearchResult]) =
     if path.toLowerCase().includes(needle) and results.length < 100 do
       results.push(searchResult(path, 1, snippetForLine(firstNonEmptyLine(lines)), "path", 0, 0, -1))
 
-  fun collectResults(needle) =
+  fun collectResults(needle: Str) =
     let
       files = fs.getAllFiles(unsafe.undefined)
       results = mut []
@@ -131,7 +144,7 @@ class SearchPanel extends HTMLElement with
         contentMatches(path, lines, needle, results)
     results
 
-  fun groupResults(results) =
+  fun groupResults(results: Array[SearchResult]) =
     let
       groups = mut []
       byPath = mut {}
@@ -143,7 +156,7 @@ class SearchPanel extends HTMLElement with
       byPath.(path).results.push(result)
     groups
 
-  fun searchSummaryHtml(results, groups) =
+  fun searchSummaryHtml(results: Array[SearchResult], groups: Array[ResultGroup]) =
     let
       resultLabel = if results.length is 1 then "result" else "results"
       fileLabel = if groups.length is 1 then "file" else "files"
@@ -153,7 +166,7 @@ class SearchPanel extends HTMLElement with
       </div>
     """
 
-  fun highlightOccurrence(text, start, length) =
+  fun highlightOccurrence(text: Str, start, length) =
     if start < 0 then escapeHtml(text)
     else if length <= 0 then escapeHtml(text)
     else
@@ -161,7 +174,7 @@ class SearchPanel extends HTMLElement with
       """<mark>""" + escapeHtml(text.slice(start, start + length)) + """</mark>""" +
       escapeHtml(text.slice(start + length))
 
-  fun resultHtml(result, needle, isHidden) =
+  fun resultHtml(result: SearchResult, needle, isHidden) =
     let hiddenAttribute = if isHidden then """ hidden""" else ""
     """
       <button class="search-result-row" type="button" data-file-path="""" + escapeHtml(result.file) + """" data-line="""" + result.line + """" data-column="""" + result.matchStart + """" data-length="""" + result.matchLength + """"""" + hiddenAttribute + """>
@@ -170,7 +183,7 @@ class SearchPanel extends HTMLElement with
       </button>
     """
 
-  fun groupHtml(group, needle) =
+  fun groupHtml(group: ResultGroup, needle) =
     let
       isCollapsed = collapsedGroups.has(group.file)
       collapsedClass = if isCollapsed then " collapsed" else ""
@@ -210,7 +223,7 @@ class SearchPanel extends HTMLElement with
           attachGroupListeners()
           attachResultListeners()
 
-  fun setQuery(nextQuery) =
+  fun setQuery(nextQuery: Str) =
     set query = nextQuery
     renderResults()
 
@@ -222,7 +235,7 @@ class SearchPanel extends HTMLElement with
   fun handleFsEvent(event) =
     if query.trim() !== "" do renderResults()
 
-  fun dispatchOpenResult(button) =
+  fun dispatchOpenResult(button: dyn) =
     let
       filePath = button.dataset.filePath
       line = parseInt(button.dataset.line, 10)
@@ -254,7 +267,7 @@ class SearchPanel extends HTMLElement with
   fun attachEventListeners() =
     let panel = this
     if this.querySelector(".search-input") is ~null as input do
-      input.addEventListener("input", event => panel.setQuery(event.target.value))
+      input.addEventListener("input", (event: dyn) => panel.setQuery(event.target.value))
     if this.querySelector(".search-clear-button") is ~null as clearButton do
       clearButton.addEventListener("click", () => panel.clearQuery())
 

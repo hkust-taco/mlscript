@@ -12,6 +12,7 @@ declare open class Object {
 }
 declare fun Object(value?): Object
 declare module Object {
+  fun keys(target): Array[Str]
   fun entries(target): Array[[Str, Any]]
   fun getOwnPropertyDescriptor(target, key): Object | ()
   fun getOwnPropertyDescriptors(target): Object
@@ -19,7 +20,6 @@ declare module Object {
     create(prototype, properties?)
     freeze(value)
     assign(target, ...sources)
-    keys(target)
     fromEntries(entries)
     getPrototypeOf(target)
     defineProperty(target, key, descriptor)
@@ -29,7 +29,7 @@ declare module Object {
 declare class JSON
 declare module JSON {
   fun
-    parse(text, reviver?)
+    parse(text, reviver?): dyn
     stringify(value, replacer?, space?)
 }
 
@@ -63,6 +63,8 @@ declare open class Function[A /* extends Array */, B]: ((...A) -> B) {
   fun bind(thisArg: Object | null | (), ...args: Array[Any]): Function
   fun apply(thisArg: Object | null | (), args: A): B
 }
+// The last argument supplies arbitrary JavaScript code with no static call signature.
+declare fun Function(...strings: Array[Str]): dyn
 declare module Function
 
 declare class String {
@@ -94,6 +96,7 @@ declare class Set[V] {
   fun delete(value: V): Bool
   fun clear(): ()
   fun values(): IterableIterator[V]
+  fun forEach(f: (V, drop V, drop Set[V]) -> Any, thisArg?): ()
   fun union(other: Set[V]): Set[V]
   fun difference(other: Set[V]): Set[V]
 }
@@ -153,7 +156,13 @@ declare class RangeError extends Error(message, options) {
 }
 declare fun RangeError(message?, options?): RangeError
 
-declare class Date
+declare val Intl: dyn
+declare class Date {
+  fun getTime(): Num
+  fun toISOString(): Str
+  fun toLocaleString(locales?, options?): Str
+  fun toLocaleTimeString(locales?, options?): Str
+}
 declare module Date {
   fun now(): Int
 }
@@ -253,6 +262,9 @@ declare class Str {
   fun toLowerCase(): Str
   fun localeCompare(other: Str, ...localesAndOptions): Int
   fun trim(): Str
+  fun trimStart(): Str
+  fun padStart(length: Int, fill?: Str): Str
+  fun id"match"(pattern: Str | RegExp): Array[Str] | null
 }
 declare class Class
 
@@ -401,7 +413,7 @@ declare module Reflect {
     has(target, key)
     ownKeys(target)
     apply(target, receiver, args)
-    construct(target, args, newTarget?)
+    construct(target, args, newTarget?): dyn
     deleteProperty(target, key)
 }
 
@@ -628,32 +640,6 @@ declare module runtime {
     handle_suspension(tag, bodyFun)
 }
 
-
-// HTML DOM API definitions.
-// Move them to a separate Prelude file when there are enough of them.
-declare val document: dyn
-declare val window: dyn
-declare val localStorage: dyn
-declare val self: dyn
-declare val Intl: dyn
-declare class CustomEvent {
-  constructor(name, options?)
-}
-declare class Worker {
-  constructor(script, options?)
-}
-declare val customElements: dyn
-// Preserve the nominal superclass while its host members remain dynamic.
-declare open class HTMLElement {
-  mut val textContent: dyn
-  val innerHTML: dyn
-  val shadowRoot: dyn
-  val appendChild: dyn
-  val attachShadow: dyn
-  val addEventListener: dyn
-  val querySelector: dyn
-  val classList: dyn
-}
 
 //│ ————————————————————————————————————————————————————————————————————————————————
 

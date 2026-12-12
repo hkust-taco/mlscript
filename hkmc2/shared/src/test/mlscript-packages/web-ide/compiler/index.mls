@@ -1,10 +1,10 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../filesystem/fs.mls"
 import "../common/JS.mls"
 import "../common/Logger.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 module index with...
 
@@ -13,7 +13,7 @@ fun workerOptions() =
 
 val compilerWorker = new Worker("/compiler/worker.mjs", workerOptions())
 
-val callbackMap = new Map()
+val callbackMap = new Map[Str, dyn]()
 
 fun statusDetail(status) =
   mut { :status }
@@ -25,7 +25,7 @@ fun dispatchStatus(status) =
   let event = new CustomEvent("compilation-status-change", statusEventOptions(status))
   document.dispatchEvent(event)
 
-fun callbackRecord(resolve, reject) =
+fun callbackRecord(resolve: dyn, reject: dyn) =
   mut { :resolve, :reject }
 
 fun successResult(diagnostics, changes) =
@@ -37,13 +37,13 @@ fun compilePayload(id, filePaths, allFiles) =
 fun compileMessage(id, filePaths, allFiles) =
   mut { 'type: 'compile, payload: compilePayload(id, filePaths, allFiles) }
 
-fun diagnosticsFrom(result) = if
+fun diagnosticsFrom(result: dyn) = if
   result is Absent then result
   result.diagnostics is
     Absent then result
     diagnostics then diagnostics
 
-fun compiledFilesFrom(result) = if
+fun compiledFilesFrom(result: dyn) = if
   result is Absent then []
   result.compiledFiles is
     Absent then []
@@ -54,22 +54,22 @@ fun messageOrFallback(value, fallback) = if
   value is null then fallback
   else String(value)
 
-fun errorEventMessage(event) =
+fun errorEventMessage(event: dyn) =
   messageOrFallback(event.message, "Compiler worker error")
 
-fun errorEventStack(event) = if
+fun errorEventStack(event: dyn) = if
   event.error is Absent then ""
   event.error is null then ""
   event.error.stack is Absent then String(event.error)
   else String(event.error.stack)
 
-fun errorName(error) =
+fun errorName(error: dyn) =
   messageOrFallback(error.name, "CompilerError")
 
-fun errorMessage(error) =
+fun errorMessage(error: dyn) =
   messageOrFallback(error.message, String(error))
 
-fun errorStack(error) =
+fun errorStack(error: dyn) =
   messageOrFallback(error.stack, "")
 
 fun objectOrEmpty(value) = if
@@ -105,7 +105,7 @@ fun handleProtocolError(detail, message) =
   Logger.error("Compiler Worker", detail, message)
   rejectAllCallbacks("CompilerWorkerProtocolError", detail, "")
 
-fun handleCompileSuccessWithId(id, message) =
+fun handleCompileSuccessWithId(id, message: dyn) =
   js.try_catch(
     () =>
       let
@@ -118,11 +118,11 @@ fun handleCompileSuccessWithId(id, message) =
     error => rejectCallback(id, errorName(error), errorMessage(error), errorStack(error))
   )
 
-fun handleCompileSuccess(message) = if message.id is
+fun handleCompileSuccess(message: dyn) = if message.id is
   Absent then handleProtocolError("Compiler worker success message missing callback id", message)
   id then handleCompileSuccessWithId(id, message)
 
-fun handleCompileErrorWithId(id, message) =
+fun handleCompileErrorWithId(id, message: dyn) =
   let
     name = messageOrFallback(message.name, "CompilerError")
     detail = messageOrFallback(message.message, "Compiler failed without an error message")
@@ -130,11 +130,11 @@ fun handleCompileErrorWithId(id, message) =
   Logger.error("Compiler", name + ": " + detail, stack)
   rejectCallback(id, name, detail, stack)
 
-fun handleCompileError(message) = if message.id is
+fun handleCompileError(message: dyn) = if message.id is
   Absent then handleProtocolError("Compiler worker error message missing callback id", message)
   id then handleCompileErrorWithId(id, message)
 
-fun handleWorkerMessage(event) =
+fun handleWorkerMessage(event: dyn) =
   let message = event.data
   Logger.debug("Compiler Worker", "Message received", message)
   if message.'type is
@@ -146,7 +146,7 @@ fun handleWorkerMessage(event) =
         error then String(error)
       handleProtocolError(detail, message)
 
-fun handleWorkerError(error) =
+fun handleWorkerError(error: dyn) =
   Logger.error("Compiler Worker", "Worker error", error)
   rejectAllCallbacks("CompilerWorkerError", errorEventMessage(error), errorEventStack(error))
 

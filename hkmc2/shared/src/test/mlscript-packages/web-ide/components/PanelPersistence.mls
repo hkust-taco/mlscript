@@ -1,15 +1,15 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../common/JS.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 module PanelPersistence with...
 
-fun panelWidthCssVar(panel) =
+fun panelWidthCssVar(panel: dyn) =
   "--" + panel.tagName.toLowerCase() + "-width"
 
-fun restorePanelWidth(panel, storageKey, minSize, maxSize) =
+fun restorePanelWidth(panel: dyn, storageKey, minSize, maxSize) =
   let savedWidth = localStorage.getItem(storageKey)
   if savedWidth is ~Absent and savedWidth !== "" do
     let width = parseInt(savedWidth, 10)
@@ -21,7 +21,7 @@ fun restorePanelWidth(panel, storageKey, minSize, maxSize) =
 fun savePanelWidth(storageKey, width) =
   localStorage.setItem(storageKey, width)
 
-fun restorePanelHeight(panel, storageKey, minSize, maxSize) =
+fun restorePanelHeight(panel: dyn, storageKey, minSize, maxSize) =
   let savedHeight = localStorage.getItem(storageKey)
   if savedHeight is ~Absent and savedHeight !== "" do
     let height = parseInt(savedHeight, 10)

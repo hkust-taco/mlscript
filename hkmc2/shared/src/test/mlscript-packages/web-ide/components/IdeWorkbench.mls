@@ -1,10 +1,10 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../common/JS.mls"
 import "../common/SettingsStore.mls"
 import "./ResizeHandle.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 class IdeWorkbench extends HTMLElement with
   let
@@ -97,7 +97,7 @@ class IdeWorkbench extends HTMLElement with
   fun sidebarButtonSelector(side) =
     ".activity-button[data-sidebar-side=\"" + side + "\"]"
 
-  fun panelIsActive(panel, panelName, isOpen) =
+  fun panelIsActive(panel: dyn, panelName, isOpen) =
     if isOpen then panel.dataset.sidebarPanel === panelName else false
 
   fun setSidebarButtons(side, panelName, isOpen) =
@@ -137,7 +137,7 @@ class IdeWorkbench extends HTMLElement with
   fun toggleProblems() =
     setProblemsState(not problemsOpen)
 
-  fun fileKind(path) =
+  fun fileKind(path: Str) =
     if
       path is Absent then "No language"
       path.endsWith(".mls") then "MLscript"
@@ -164,7 +164,7 @@ class IdeWorkbench extends HTMLElement with
     setHidden(".cursor-position-status", true)
     setHidden(".selection-status", true)
 
-  fun updateActiveFileStatus(detail) =
+  fun updateActiveFileStatus(detail: dyn) =
     let path = if
       detail is Absent then "No file"
       detail.path is Absent then "No file"
@@ -173,7 +173,7 @@ class IdeWorkbench extends HTMLElement with
     updateText(".active-file-kind", fileKind(path))
     if path === "No file" do hideEditorPositionStatus()
 
-  fun updateCursorPositionStatus(detail) =
+  fun updateCursorPositionStatus(detail: dyn) =
     if detail is ~Absent as position do
       let
         line = statusNumber(position.line, 1)
@@ -202,7 +202,7 @@ class IdeWorkbench extends HTMLElement with
       "error" then updateText(".workbench-state-status", "Error")
       else updateText(".workbench-state-status", "Ready")
 
-  fun handleSidebarToggleRequested(event) =
+  fun handleSidebarToggleRequested(event: dyn) =
     if event.detail is ~Absent as detail do
       let
         side = if detail.side is ~Absent then detail.side else "left"
@@ -241,10 +241,10 @@ class IdeWorkbench extends HTMLElement with
 
   fun attachEventListeners() =
     attachActivityButtons()
-    document.addEventListener("sidebar-toggle-requested", event => handleSidebarToggleRequested(event))
-    document.addEventListener("active-tab-changed", event => updateActiveFileStatus(event.detail))
-    document.addEventListener("cursor-position-changed", event => updateCursorPositionStatus(event.detail))
-    document.addEventListener("compilation-status-change", event => updateCompilationStatus(event.detail.status))
-    window.addEventListener("execution-status-change", event => updateWorkbenchStatus(event.detail.status))
+    document.addEventListener("sidebar-toggle-requested", (event: dyn) => handleSidebarToggleRequested(event))
+    document.addEventListener("active-tab-changed", (event: dyn) => updateActiveFileStatus(event.detail))
+    document.addEventListener("cursor-position-changed", (event: dyn) => updateCursorPositionStatus(event.detail))
+    document.addEventListener("compilation-status-change", (event: dyn) => updateCompilationStatus(event.detail.status))
+    window.addEventListener("execution-status-change", (event: dyn) => updateWorkbenchStatus(event.detail.status))
 
 customElements.define("ide-workbench", IdeWorkbench)

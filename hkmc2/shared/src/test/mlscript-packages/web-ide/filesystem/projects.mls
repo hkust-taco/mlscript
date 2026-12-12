@@ -1,10 +1,10 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../common/JS.mls"
 import "../common/Logger.mls"
 import "../common/SettingsStore.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 module projects with...
 
@@ -22,7 +22,7 @@ val PATHS_PREFIX = "mlscript-fs-paths:proj:"
 val LEGACY_BUCKET_ID = "default"
 val INITIAL_PROJECT_NAME = "My project"
 
-val state = mut
+val state: {mut registry: Array[dyn], mut currentId: Str} = mut
   registry: mut []
   currentId: ""
 
@@ -204,7 +204,7 @@ fun findProject(id) =
 fun isCurrent(id) =
   id === state.currentId
 
-fun createProject(name) =
+fun createProject(name: Str) =
   let
     id = generateUniqueId()
     project = makeProject(id, name)
@@ -216,7 +216,7 @@ fun createProject(name) =
 // For Import. The incoming meta keeps its descriptive fields but is given a
 // fresh id (to avoid collisions with any existing project) and a current
 // modifiedAt. Missing fields fall back to the same defaults as makeProject.
-fun adoptProject(incoming) =
+fun adoptProject(incoming: dyn) =
   let
     id = generateUniqueId()
     fallbackName = if incoming.name is ~Absent then incoming.name else "Imported project"
@@ -254,7 +254,7 @@ fun commitCurrent(id) =
   set state.currentId = id
   saveRegistry()
 
-fun renameProject(id, name) =
+fun renameProject(id, name: Str) =
   let trimmed = if name is Absent then "" else name.trim()
   if trimmed is
     "" then

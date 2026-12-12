@@ -1,4 +1,4 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "./filesystem/fs.mls"
 import "./filesystem/projects.mls"
@@ -9,7 +9,7 @@ import "./common/JS.mls"
 import "./common/Logger.mls"
 import "./common/SettingsStore.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 module main with...
 
@@ -40,16 +40,16 @@ fun createStandardFile(path, content) =
     attrs: standardAttrs()
   )
 
-fun loadStandardLibraryBody(compiler) =
+fun loadStandardLibraryBody(compiler: dyn) =
   fs.createFolder("/std", force: true, attrs: folderAttrs())
   fs.createFile("/std/Prelude.mls", compiler.std.prelude,
     force: true
     attrs: standardAttrs()
   )
-  compiler.std.files.forEach of (entry, ...) =>
+  compiler.std.files.forEach of (entry: [Str, Str], ...) =>
     createStandardFile(entry.at(0), entry.at(1))
 
-fun loadStandardLibrary(compiler) =
+fun loadStandardLibrary(compiler: dyn) =
   Logger.info("Main", "Loading standard library files")
   js.try_catch(
     () =>
@@ -60,8 +60,8 @@ fun loadStandardLibrary(compiler) =
       throw error
   )
 
-let defaultMainSource = "#lang(0.2.x)\n\nimport \"./std/Predef.mls\"\n\n" +
-  "open Predef\n\n" +
+let defaultMainSource = fs.sourceHeader + "import \"./std/Predef.mls\"\n\n" +
+  "open Predef.{ print }\n\n" +
   "print of \"Welcome to MLscript Web IDE!\"\n" +
   "print of \"============================\"\n\n" +
   "print of \"Press Ctrl-S to compile.\"\n" +
@@ -71,23 +71,23 @@ fun ensureDefaultMainFile() =
   if persistent.loadPersistedFiles() is 0 do
     fs.createFile("/main.mls", defaultMainSource, force: true)
 
-fun attrsOf(node) = if
+fun attrsOf(node: dyn) = if
   node is Absent then null
   node.attrs is
     Absent then null
     attrs then attrs
 
-fun isStandardNode(node) = if attrsOf(node) is
+fun isStandardNode(node: dyn) = if attrsOf(node) is
   null then false
   attrs and attrs.("std") is true then true
   else false
 
-fun isCompiledNode(node) = if attrsOf(node) is
+fun isCompiledNode(node: dyn) = if attrsOf(node) is
   null then false
   attrs and attrs.("compiled") is true then true
   else false
 
-fun shouldCompile(path) =
+fun shouldCompile(path: Str) =
   let node = fs.stat(path)
   if
     not path.endsWith(".mls") then false
@@ -95,7 +95,7 @@ fun shouldCompile(path) =
     isCompiledNode(node) then false
     else true
 
-fun isCompilationFile(path) = if
+fun isCompilationFile(path: Str) = if
   path.endsWith(".mls") then true
   path.endsWith(".mjs") then true
   else false
@@ -103,12 +103,12 @@ fun isCompilationFile(path) = if
 fun filesForCompilation() =
   fs.getAllFiles((path, ...) => isCompilationFile(path))
 
-fun parentPath(path) =
+fun parentPath(path: Str) =
   let index = path.lastIndexOf("/")
   if index <= 0 then "/"
   else path.slice(0, index)
 
-fun normalizePath(path) =
+fun normalizePath(path: Str) =
   let
     parts = path.split("/")
     stack = mut []
@@ -120,12 +120,12 @@ fun normalizePath(path) =
       else stack.push(part)
   "/" + stack.join("/")
 
-fun resolveImportPath(fromPath, specifier) = if
+fun resolveImportPath(fromPath: Str, specifier: Str) = if
   specifier.startsWith(".") then normalizePath(parentPath(fromPath) + "/" + specifier)
   specifier.startsWith("/") then normalizePath(specifier)
   else normalizePath("/" + specifier)
 
-fun mlsImportTarget(files, fromPath, specifier) =
+fun mlsImportTarget(files, fromPath: Str, specifier: Str) =
   let path = if specifier.endsWith("/*") then specifier.slice(0, -2) else specifier
   let resolved = resolveImportPath(fromPath, path)
   if
@@ -133,7 +133,7 @@ fun mlsImportTarget(files, fromPath, specifier) =
     not resolved.endsWith(".mjs") and Reflect.has(files, resolved + ".mls") then resolved + ".mls"
     else null
 
-fun importSpecifiers(content) =
+fun importSpecifiers(content: Str) =
   let
     specs = mut []
     importPattern = new RegExp("^\\s*import\\s+[\"']([^\"']+)[\"']")
@@ -143,7 +143,7 @@ fun importSpecifiers(content) =
         ~null as match do specs.push(match.at(1))
   specs
 
-fun collectImportClosure(files, targetPath) =
+fun collectImportClosure(files, targetPath: Str) =
   let
     targets = new Set()
     queue = mut []
@@ -160,7 +160,7 @@ fun collectImportClosure(files, targetPath) =
             queue.push(dependency)
   Array.from(targets)
 
-fun collectFilesForCompilation(targetPath) =
+fun collectFilesForCompilation(targetPath: Str) =
   let
     files = filesForCompilation()
     targets = collectImportClosure(files, targetPath)
@@ -170,14 +170,14 @@ fun markPathCompiled(path) =
   let node = fs.stat(path)
   if not isStandardNode(node) do fs.setAttr(path, "compiled", true)
 
-fun markAsCompiled(paths) =
+fun markAsCompiled(paths: Array[Str]) =
   paths.forEach of (path, ...) => markPathCompiled(path)
 
 fun markPathUncompiled(path) =
   let node = fs.stat(path)
   if not isStandardNode(node) do fs.setAttr(path, "compiled", false)
 
-fun markAsUncompiled(paths) =
+fun markAsUncompiled(paths: Array[Str]) =
   paths.forEach of (path, ...) => markPathUncompiled(path)
 
 fun diagnosticsInspector() =
@@ -210,19 +210,19 @@ fun dispatchCompilationStatus(status, error) =
     detail: compilationStatusDetail(status, error)
   ))
 
-fun errorName(error) = if error.name is
+fun errorName(error: dyn) = if error.name is
   Absent then "CompilerError"
   name then name
 
-fun errorMessage(error) = if error.message is
+fun errorMessage(error: dyn) = if error.message is
   Absent then String(error)
   message then message
 
-fun errorStack(error) = if error.stack is
+fun errorStack(error: dyn) = if error.stack is
   Absent then ""
   stack then stack
 
-fun fatalDiagnostic(path, error) =
+fun fatalDiagnostic(path, error: dyn) =
   mut
     kind: "internal"
     source: "compiler"
@@ -238,18 +238,18 @@ fun fatalDiagnostic(path, error) =
         location: mut { start: 0, end: 0 }
     ]
 
-fun compilerFatalDiagnostics(path, error) =
+fun compilerFatalDiagnostics(path, error: dyn) =
   [
     mut
       path: if path is "" then "/compiler" else path
       diagnostics: [fatalDiagnostic(path, error)]
   ]
 
-fun filePathOfDiagnostics(fileData) = if fileData.path is
+fun filePathOfDiagnostics(fileData: dyn) = if fileData.path is
   Absent then "Unknown file"
   path then path
 
-fun diagnosticKind(diagnostic) =
+fun diagnosticKind(diagnostic: dyn) =
   let kind = if diagnostic.kind is
     Absent then "info"
     value then value
@@ -259,12 +259,12 @@ fun diagnosticKind(diagnostic) =
     "warning" then "warning"
     else "info"
 
-fun isBlockingDiagnostic(diagnostic) = if diagnosticKind(diagnostic) is
+fun isBlockingDiagnostic(diagnostic: dyn) = if diagnosticKind(diagnostic) is
   "error" then true
   "internal" then true
   else false
 
-fun hasBlockingDiagnostics(diagnosticsPerFile) =
+fun hasBlockingDiagnostics(diagnosticsPerFile: Array[dyn]) =
   let found = false
   if diagnosticsPerFile is ~Absent do
     diagnosticsPerFile.forEach of (fileData, ...) =>
@@ -273,23 +273,23 @@ fun hasBlockingDiagnostics(diagnosticsPerFile) =
           if not found and isBlockingDiagnostic(diagnostic) do set found = true
   found
 
-fun messageText(message) =
+fun messageText(message: dyn) =
   let text = ""
   if message.messageBits is ~Absent as bits do
-    bits.forEach of (bit, ...) =>
+    bits.forEach of (bit: dyn, ...) =>
       if bit.text is ~Absent as bitText do set text += bitText
       if bit.code is ~Absent as bitCode do set text += bitCode
   text
 
-fun firstDiagnosticText(diagnostic) = if
+fun firstDiagnosticText(diagnostic: dyn) = if
   diagnostic.allMessages is Absent then "Diagnostic"
   diagnostic.allMessages.length === 0 then "Diagnostic"
   else messageText(diagnostic.allMessages.at(0))
 
-fun primaryLocation(diagnostic) =
+fun primaryLocation(diagnostic: dyn) =
   let result = null
   if diagnostic.allMessages is ~Absent as messages do
-    messages.forEach of (message, ...) =>
+    messages.forEach of (message: dyn, ...) =>
       if result is null do
         if message.location is ~Absent as location do set result = location
   result
@@ -301,38 +301,38 @@ fun sourceText(filePath) =
 fun lineColumn(line, column) =
   mut { :line, :column }
 
-fun lineColumnFromOffset(text, offset) =
+fun lineColumnFromOffset(text: Str, offset) =
   let lines = text.substring(0, offset).split("\n")
   lineColumn(lines.length, lines.at(lines.length - 1).length + 1)
 
-fun diagnosticLocation(diagnostic, filePath) = if diagnostic.line is
+fun diagnosticLocation(diagnostic: dyn, filePath) = if diagnostic.line is
   ~Absent as line then lineColumn(line, 1)
   else if primaryLocation(diagnostic) is
     ~null as location then lineColumnFromOffset(sourceText(filePath), location.start)
     else null
 
-fun diagnosticMainMessage(diagnostic) = if diagnostic.mainMessage is
+fun diagnosticMainMessage(diagnostic: dyn) = if diagnostic.mainMessage is
   Absent then firstDiagnosticText(diagnostic)
   message then message
 
-fun diagnosticDetailText(diagnostic) =
+fun diagnosticDetailText(diagnostic: dyn) =
   let text = ""
   if diagnostic.allMessages is ~Absent as messages do
-    messages.forEach of (message, ...) =>
+    messages.forEach of (message: dyn, ...) =>
       let content = messageText(message)
       if content !== "" do
         if text === "" then set text = content
         else set text += " " + content
   if text === "" then diagnosticMainMessage(diagnostic) else text
 
-fun diagnosticLocationSuffix(filePath, diagnostic) = if diagnosticLocation(diagnostic, filePath) is
+fun diagnosticLocationSuffix(filePath, diagnostic: dyn) = if diagnosticLocation(diagnostic, filePath) is
   ~null as location then ":" + location.line + ":" + location.column
   else ""
 
-fun diagnosticOutputLine(filePath, diagnostic) =
+fun diagnosticOutputLine(filePath, diagnostic: dyn) =
   "[" + diagnosticKind(diagnostic) + "] " + filePath + diagnosticLocationSuffix(filePath, diagnostic) + " - " + diagnosticMainMessage(diagnostic)
 
-fun emitDiagnosticOutput(diagnosticsPerFile) =
+fun emitDiagnosticOutput(diagnosticsPerFile: Array[dyn]) =
   if bottomPanel() is ~null as panel do
     panel.showOutput()
     panel.log("error", "Compilation failed with diagnostics:")
@@ -345,7 +345,7 @@ fun emitDiagnosticOutput(diagnosticsPerFile) =
             let detail = diagnosticDetailText(diagnostic)
             if detail !== diagnosticMainMessage(diagnostic) do panel.log("error", detail)
 
-fun handleCompileFatal(targetPath, error) =
+fun handleCompileFatal(targetPath, error: dyn) =
   markPathUncompiled(targetPath)
   revealDiagnostics(compilerFatalDiagnostics(targetPath, error))
   Logger.error("Compiler", "Compiler internal error",
@@ -357,7 +357,7 @@ fun handleCompileFatal(targetPath, error) =
   dispatchCompilationStatus("fatal", error)
   showLoggingPanel()
 
-fun compileSuccess(targetPaths, response) =
+fun compileSuccess(targetPaths: Array[Str], response: dyn) =
   let diagnostics = response.result
   setDiagnostics(diagnostics)
   if hasBlockingDiagnostics(diagnostics) then
@@ -380,7 +380,7 @@ fun executeFile(filePath) =
     detail: mut { :filePath }
   ))
 
-fun compileTarget(targetPath) =
+fun compileTarget(targetPath: Str) =
   let
     collected = collectFilesForCompilation(targetPath)
     allFiles = collected.at(0)
@@ -391,17 +391,17 @@ fun compileTarget(targetPath) =
     )
     .'catch(error => handleCompileFatal(targetPath, error))
 
-fun isMlsPath(path) =
+fun isMlsPath(path: Str | null) =
   typeof(path) is "string" and path.endsWith(".mls")
 
-fun handleCompileRequested(event) =
+fun handleCompileRequested(event: dyn) =
   let filePath = event.detail.filePath
   if
     isMlsPath(filePath) then compileTarget(filePath)
     else Logger.warn("Compiler", "Compile skipped: active file is not an .mls file", filePath)
 
 
-fun compiledPath(filePath) = if
+fun compiledPath(filePath: Str) = if
   filePath.endsWith(".mls") then filePath.slice(0, filePath.length - 4) + ".mjs"
   else filePath
 
@@ -409,7 +409,7 @@ fun compiledOutputHasCompileError(mjsPath) =
   if fs.pathExists(mjsPath) then sourceText(mjsPath).includes("compilation yielded an error")
   else false
 
-fun shouldCompileBeforeExecution(filePath, mjsPath) =
+fun shouldCompileBeforeExecution(filePath: Str, mjsPath) =
   if isMlsPath(filePath) then
     if shouldCompile(filePath) then true
     else compiledOutputHasCompileError(mjsPath)
@@ -419,7 +419,7 @@ fun runCompiledFile(sourcePath, mjsPath) =
   if fs.pathExists(mjsPath) then runner.execute(mjsPath, sourcePath)
   else Logger.error("Execution", "Compiled file not found after compilation", mjsPath)
 
-fun compileThenExecute(filePath, mjsPath) =
+fun compileThenExecute(filePath: Str, mjsPath) =
   Logger.warn("Execution", "Compiled file not found, compiling first", mjsPath)
   let
     collected = collectFilesForCompilation(filePath)
@@ -433,7 +433,7 @@ fun expandConsolePanel() =
   if document.querySelector("bottom-panel") is
     ~null as panel do panel.showOutput()
 
-fun handleExecuteRequested(event) =
+fun handleExecuteRequested(event: dyn) =
   expandConsolePanel()
   let filePath = event.detail.filePath
   if typeof(filePath) is ~"string" then Logger.error("Execution", "Invalid file path for execution", filePath)
@@ -443,7 +443,7 @@ fun handleExecuteRequested(event) =
     else if fs.pathExists(mjsPath) then runner.execute(mjsPath, filePath)
     else compileThenExecute(filePath, mjsPath)
 
-fun handleOpenFileAtLocation(event) =
+fun handleOpenFileAtLocation(event: dyn) =
   let editorPanel = document.querySelector("editor-panel")
   if editorPanel is
     ~null as panel do panel.openFileAtLine(event.detail.filePath, event.detail.line, event.detail.column, event.detail.length)
@@ -489,13 +489,13 @@ fun switchProject(nextId) =
         dispatchProjectChange()
         Logger.info("Projects", "Switched", nextId, "files:", restored)
 
-fun handleProjectOpenRequested(event) =
+fun handleProjectOpenRequested(event: dyn) =
   if
     event.detail is Absent then Logger.warn("Projects", "project-open-requested missing detail")
     event.detail.id is Absent then Logger.warn("Projects", "project-open-requested missing id")
     else switchProject(event.detail.id)
 
-fun start(compiler, analysis) =
+fun start(compiler: dyn, analysis: dyn) =
   set
     runtimeRef.compiler = compiler
     runtimeRef.analysis = analysis

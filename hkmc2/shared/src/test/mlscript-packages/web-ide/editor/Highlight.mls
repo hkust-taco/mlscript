@@ -1,8 +1,8 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../common/JS.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 module Highlight with...
 
@@ -40,17 +40,17 @@ let capitalized = new RegExp("^[A-Z]")
 
 let debugCounters = mut {}
 
-fun streamText(stream) = if stream.string is
+fun streamText(stream: dyn) = if stream.string is
   Absent then ""
   null then ""
   text then text
 
-fun streamPos(stream) = if stream.pos is
+fun streamPos(stream: dyn) = if stream.pos is
   Absent then -1
   null then -1
   pos then pos
 
-fun streamStart(stream) = if stream.start is
+fun streamStart(stream: dyn) = if stream.start is
   Absent then -1
   null then -1
   start then start
@@ -60,15 +60,15 @@ fun streamEnded(value) = if value is
   null then true
   else false
 
-fun maxTokenIterations(stream) =
+fun maxTokenIterations(stream: dyn) =
   Math.max(8, streamText(stream).length + 2)
 
-fun parseName(state) = if
+fun parseName(state: dyn) = if
   state.parse is Absent then "unknown"
   state.parse.name is Absent then "anonymous"
   else state.parse.name
 
-fun trace(kind, stream, state, detail) =
+fun trace(kind, stream: dyn, state: dyn, detail) =
   let count = if debugCounters.(kind) is Absent then 0 else debugCounters.(kind)
   set debugCounters.(kind) = count + 1
   if count < 40 do
@@ -82,7 +82,7 @@ fun trace(kind, stream, state, detail) =
       detail: detail
     )
 
-fun normal(stream, state) = if stream.eol() then null else
+fun normal(stream: dyn, state: dyn) = if stream.eol() then null else
   let ch = stream.next()
   if
     streamEnded(ch) then null
@@ -136,7 +136,7 @@ fun normal(stream, state) = if stream.eol() then null else
         "variableName"
     else null
 
-fun blockComment(stream, state) =
+fun blockComment(stream: dyn, state: dyn) =
   let
     shouldStop = false
     iterations = 0
@@ -157,7 +157,7 @@ fun blockComment(stream, state) =
         else set shouldStop = false
   "comment"
 
-fun stringContent(stream, state) =
+fun stringContent(stream: dyn, state: dyn) =
   let
     shouldStop = false
     escaped = false
@@ -182,7 +182,7 @@ fun stringContent(stream, state) =
 
 fun startState() = mut { parse: normal, lastKeyword: null }
 
-fun token(stream, state) =
+fun token(stream: dyn, state: dyn) =
   let before = streamPos(stream)
   let style = if stream.eatSpace() then
     null

@@ -1,10 +1,10 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../mockWorkbenchData.mls"
 import "../filesystem/fs.mls"
 import "../common/JS.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 fun escapeHtml(text) =
   let div = document.createElement("div")
@@ -21,8 +21,8 @@ fun panelHeader(title, detail) =
   """
 
 val examples = [
-  mut {id: "pattern-matching", title: "Pattern Matching", code: "data class Cons(head, tail)\ndata object Nil\n\nfun sum(list) = if list is\n  Cons(h, t) then h + sum(t)\n  Nil then 0\n\nsum(Cons(1, Cons(2, Cons(3, Nil))))"}
-  mut {id: "recursion", title: "Recursion", code: "fun factorial(n) =\n  if n <= 1 then 1\n  else n * factorial(n - 1)\n\nfactorial(5)"}
+  mut {id: "pattern-matching", title: "Pattern Matching", code: fs.sourceHeader + "data class Cons(head, tail)\ndata object Nil\n\nfun sum(list) = if list is\n  Cons(h, t) then h + sum(t)\n  Nil then 0\n\nsum(Cons(1, Cons(2, Cons(3, Nil))))"}
+  mut {id: "recursion", title: "Recursion", code: fs.sourceHeader + "fun factorial(n) =\n  if n <= 1 then 1\n  else n * factorial(n - 1)\n\nfactorial(5)"}
 ]
 
 class SourceControlPanel extends HTMLElement with

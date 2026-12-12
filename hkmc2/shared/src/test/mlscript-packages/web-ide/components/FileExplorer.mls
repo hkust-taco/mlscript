@@ -1,11 +1,11 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../filesystem/fs.mls"
 import "./PanelPersistence.mls"
 import "./TreeNode.mls"
 import "../common/JS.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 fun basenameWithoutExt(name) =
   name.slice(0, -4)
@@ -32,7 +32,7 @@ class FileExplorer extends HTMLElement with
     this.attachTooltipHandlers()
     this.restoreSizeFromStorage()
     let explorer = this
-    set openFilesChangedListener = event => explorer.handleOpenFilesChanged(event)
+    set openFilesChangedListener = (event: dyn) => explorer.handleOpenFilesChanged(event)
     set newFileRequestedListener = () => explorer.startCreatingFile()
     document.addEventListener("open-files-changed", openFilesChangedListener)
     document.addEventListener("new-file-requested", newFileRequestedListener)
@@ -67,7 +67,7 @@ class FileExplorer extends HTMLElement with
     """
     this.updateTree()
 
-  fun handleOpenFilesChanged(event) =
+  fun handleOpenFilesChanged(event: dyn) =
     let paths = if
       event.detail is Absent then []
       event.detail.paths is Absent then []
@@ -76,21 +76,21 @@ class FileExplorer extends HTMLElement with
     this.updateOpenFlags()
 
   fun resetRootNodes() =
-    Array.from(rootNodes.values()).forEach of (element, ...) => element.remove()
+    Array.from(rootNodes.values()).forEach of (element: dyn, ...) => element.remove()
     rootNodes.clear()
 
-  fun handleFsEvent(event) = if event.'type is
+  fun handleFsEvent(event: dyn) = if event.'type is
     "reset" then
       resetRootNodes()
       this.updateTree()
     "create" | "delete" | "rename" then updateTreeForRootEvent(event)
     else ()
 
-  fun updateTreeForRootEvent(event) =
+  fun updateTreeForRootEvent(event: dyn) =
     let pathParts = event.path.replace(new RegExp("^/"), "").split("/")
     if pathParts.length is 1 do this.updateTree()
 
-  fun filterMjsFiles(children) =
+  fun filterMjsFiles(children: Array[dyn]) =
     let mlsFiles = new Set()
     children.forEach of (child, ...) =>
       if child.'type is "file" and child.name.endsWith(".mls") do
@@ -102,7 +102,7 @@ class FileExplorer extends HTMLElement with
           not mlsFiles.has(basename)
         else true
 
-  fun rootPath(node) =
+  fun rootPath(node: dyn) =
     "/" + node.name
 
   fun updateTree() = if this.querySelector(".tree-view") is
@@ -112,7 +112,7 @@ class FileExplorer extends HTMLElement with
         newRootPaths = new Set()
       filteredRootNodes.forEach of (node, ...) =>
         newRootPaths.add(rootPath(node))
-      Array.from(rootNodes.entries()).forEach of (entry, ...) =>
+      Array.from(rootNodes.entries()).forEach of (entry: [Str, dyn], ...) =>
         let
           existingPath = entry.at(0)
           element = entry.at(1)
@@ -144,12 +144,12 @@ class FileExplorer extends HTMLElement with
     this.classList.toggle("collapsed", isCollapsed)
     syncWidthForCollapseState(document.querySelector(".app-container"))
 
-  fun syncWidthForCollapseState(container) = if
+  fun syncWidthForCollapseState(container: dyn) = if
     container is Absent then ()
     isCollapsed then container.style.removeProperty("--file-explorer-width")
     else restoreWidthIfExpanded(container)
 
-  fun restoreWidthIfExpanded(container) = if
+  fun restoreWidthIfExpanded(container: dyn) = if
     isCollapsed then ()
     container is Absent then ()
     else
@@ -158,7 +158,7 @@ class FileExplorer extends HTMLElement with
         Absent | "" then container.style.removeProperty("--file-explorer-width")
         savedWidth then container.style.setProperty("--file-explorer-width", savedWidth + "px")
 
-  fun focusNewFileInput(input) =
+  fun focusNewFileInput(input: dyn) =
     if input is ~Absent do
       window.setTimeout(
         () =>
@@ -186,7 +186,7 @@ class FileExplorer extends HTMLElement with
       treeView.insertBefore(fileEntry, treeView.firstChild)
       set newFileInput = input
       focusNewFileInput(input)
-      input.addEventListener("keydown", event => explorer.handleNewFileKeydown(event, input))
+      input.addEventListener("keydown", (event: dyn) => explorer.handleNewFileKeydown(event, input))
       input.addEventListener of "blur", () =>
         window.setTimeout(() => explorer.cancelIfCreatingFile(), 200)
     else if isCreatingFile do
@@ -194,7 +194,7 @@ class FileExplorer extends HTMLElement with
 
   fun cancelIfCreatingFile() = if isCreatingFile do this.cancelCreatingFile()
 
-  fun handleNewFileKeydown(event, input) = if event.key is
+  fun handleNewFileKeydown(event: dyn, input: dyn) = if event.key is
     "Enter" then
       event.preventDefault()
       submitNewFile(input)
@@ -203,7 +203,7 @@ class FileExplorer extends HTMLElement with
       cancelCreatingFile()
     else ()
 
-  fun normalizeInputPath(fileName) =
+  fun normalizeInputPath(fileName: Str) =
     fileName
       .replaceAll("\\", "/")
       .replace(new RegExp("^/+"), "")
@@ -212,7 +212,7 @@ class FileExplorer extends HTMLElement with
   fun invalidPathPart(part) =
     part is ("." | "..")
 
-  fun submitNewFile(input) =
+  fun submitNewFile(input: dyn) =
     let fileName = input.value.trim()
     if
       fileName is "" then cancelCreatingFile()
@@ -231,7 +231,8 @@ class FileExplorer extends HTMLElement with
           else
             let
               path = "/" + parts.join("/")
-              success = fs.createFile(path, "", forceOptions())
+              content = if path.endsWith(".mls") then fs.sourceHeader else ""
+              success = fs.createFile(path, content, forceOptions())
             if
               success then
                 cancelCreatingFile()
@@ -269,19 +270,19 @@ class FileExplorer extends HTMLElement with
       tooltip is Absent then ()
       else
         let explorer = this
-        treeView.addEventListener("mouseover", event => explorer.handleTreeMouseOver(event, treeView, tooltip))
-        treeView.addEventListener("mouseout", event => explorer.handleTreeMouseOut(event, tooltip))
+        treeView.addEventListener("mouseover", (event: dyn) => explorer.handleTreeMouseOver(event, treeView, tooltip))
+        treeView.addEventListener("mouseout", (event: dyn) => explorer.handleTreeMouseOut(event, tooltip))
         treeView.addEventListener("scroll", () => explorer.hideTooltip(tooltip))
         this.addEventListener("mouseleave", () => explorer.hideTooltip(tooltip))
 
-  fun hideTooltip(tooltip) =
+  fun hideTooltip(tooltip: dyn) =
     if tooltipTimeout is ~Absent as timeout do
       window.clearTimeout(timeout)
       set tooltipTimeout = null
     tooltip.hide()
     set activeTooltipTarget = null
 
-  fun handleTreeMouseOver(event, treeView, tooltip) =
+  fun handleTreeMouseOver(event: dyn, treeView: dyn, tooltip: dyn) =
     let target = event.target.closest(".file-item, summary")
     if target is ~Absent as targetElement and treeView.contains(targetElement) do
       if activeTooltipTarget !== targetElement do
@@ -292,18 +293,18 @@ class FileExplorer extends HTMLElement with
         () => this.showTooltipIfActive(currentTarget, tooltip)
         5000
 
-  fun tooltipName(target) = if target.dataset.name is
+  fun tooltipName(target: dyn) = if target.dataset.name is
     Absent | "" then target.textContent.trim()
     name then name
 
   fun tooltipOptions(targetPath, targetName) =
     mut { path: targetPath, name: targetName }
 
-  fun showTooltipIfActive(currentTarget, tooltip) =
+  fun showTooltipIfActive(currentTarget: dyn, tooltip: dyn) =
     if currentTarget.dataset.path is ~Absent as targetPath and targetPath !== "" and activeTooltipTarget === currentTarget do
       tooltip.show(currentTarget, tooltipOptions(targetPath, tooltipName(currentTarget)))
 
-  fun handleTreeMouseOut(event, tooltip) =
+  fun handleTreeMouseOut(event: dyn, tooltip: dyn) =
     if activeTooltipTarget is ~Absent as tooltipTarget do
       let related = event.relatedTarget
       if related is
@@ -312,7 +313,7 @@ class FileExplorer extends HTMLElement with
         else hideTooltip(tooltip)
 
   fun updateOpenFlags() =
-    Array.from(rootNodes.values()).forEach of (treeNode, ...) =>
+    Array.from(rootNodes.values()).forEach of (treeNode: dyn, ...) =>
       treeNode.updateOpenState(openFiles)
 
 customElements.define("file-explorer", FileExplorer)

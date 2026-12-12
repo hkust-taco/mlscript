@@ -1,4 +1,4 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "./PanelPersistence.mls"
 import "./ResizeHandle.mls"
@@ -7,7 +7,7 @@ import "../common/JS.mls"
 import "../common/Logger.mls"
 import "../common/SettingsStore.mls"
 
-open JS { Absent }
+open JS.{ Absent }
 
 class BottomPanel extends HTMLElement with
   let
@@ -38,7 +38,7 @@ class BottomPanel extends HTMLElement with
   fun attachLogEventListener() =
     if logEventListener is null do
       let panel = this
-      set logEventListener = event => panel.addLogEntry(event.detail)
+      set logEventListener = (event: dyn) => panel.addLogEntry(event.detail)
       document.addEventListener(Logger.LOG_EVENT, logEventListener)
 
   fun restoreSizeFromStorage() =
@@ -244,10 +244,10 @@ class BottomPanel extends HTMLElement with
       )
     else String(arg)
 
-  fun formattedArgs(args) =
+  fun formattedArgs(args: Array[dyn]) =
     args.map(arg => stringifyArg(arg)).join(" ")
 
-  fun formattedContent(message) =
+  fun formattedContent(message: dyn) =
     formattedArgs(message.content)
 
   fun valueOrDefault(value, fallback) = if value is
@@ -267,7 +267,7 @@ class BottomPanel extends HTMLElement with
     null then []
     else Array.from(body)
 
-  fun normalizeLogEntry(entry) =
+  fun normalizeLogEntry(entry: dyn) =
     let body = normalizeBody(entry.body)
     mut
       level: normalizeLevel(entry.level)
@@ -276,21 +276,21 @@ class BottomPanel extends HTMLElement with
       message: String(valueOrDefault(entry.message, formattedArgs(body)))
       body: body
 
-  fun addLogEntry(entry) =
+  fun addLogEntry(entry: dyn) =
     logEntries.push(normalizeLogEntry(entry))
     while logEntries.length > logBufferLimit do logEntries.shift()
     if activeTab === "logging" do render()
 
-  fun logTimestampValue(entry) =
-    let date = new Date(entry.timestamp)
+  fun logTimestampValue(entry: dyn) =
+    let date = JS.dateFrom(entry.timestamp)
     if Number.isFinite(date.getTime()) then date.getTime() else 0
 
-  fun logSourceMatches(entry) =
+  fun logSourceMatches(entry: dyn) =
     if
       logSourceFilter === "all" then true
       else entry.source === logSourceFilter
 
-  fun logEntryMatches(entry) =
+  fun logEntryMatches(entry: dyn) =
     if
       logLevelFilter === "all" then logSourceMatches(entry)
       entry.level === logLevelFilter then logSourceMatches(entry)
@@ -324,7 +324,7 @@ class BottomPanel extends HTMLElement with
     "trace" then "icon-route"
     else "icon-info"
 
-  fun logBodyText(entry) =
+  fun logBodyText(entry: dyn) =
     entry.body.map(arg => stringifyArg(arg)).join("\n")
 
   fun isWhitespaceChar(ch) = if ch is
@@ -334,7 +334,7 @@ class BottomPanel extends HTMLElement with
     "\t" then true
     else false
 
-  fun compactLogText(text) =
+  fun compactLogText(text: Str) =
     let
       compact = ""
       pendingSpace = false
@@ -352,7 +352,7 @@ class BottomPanel extends HTMLElement with
     if compact.length > 96 then compact.slice(0, 95) + "…" else compact
 
   fun logDate(timestamp) =
-    let date = new Date(timestamp)
+    let date = JS.dateFrom(timestamp)
     if Number.isFinite(date.getTime()) then date else null
 
   fun formatLogTime(timestamp) =
@@ -377,7 +377,7 @@ class BottomPanel extends HTMLElement with
         second: "2-digit"
       )
 
-  fun logEntryRowHtml(entry, bodyText, rowTag) =
+  fun logEntryRowHtml(entry: dyn, bodyText: Str, rowTag) =
     let preview = compactLogText(bodyText)
     let bodyPreview = if preview === "" then ""
       else """<span class="log-entry-body-preview">""" + escapeHtml(preview) + """</span>"""
@@ -392,7 +392,7 @@ class BottomPanel extends HTMLElement with
         </""" + rowTag + """>
       """
 
-  fun logBodyHtml(entry) =
+  fun logBodyHtml(entry: dyn) =
     let text = logBodyText(entry)
     if text === "" then ""
     else """
@@ -402,12 +402,12 @@ class BottomPanel extends HTMLElement with
         </details>
       """
 
-  fun logEntryText(entry) =
+  fun logEntryText(entry: dyn) =
     let header = "[" + formatLogDateTime(entry.timestamp) + "] " + entry.level.toUpperCase() + " " + entry.source + " - " + entry.message
     let body = logBodyText(entry)
     if body === "" then header else header + "\n" + body
 
-  fun logEntryHtml(entry) =
+  fun logEntryHtml(entry: dyn) =
     let body = logBodyText(entry)
     if body === "" then """
         <article class="log-entry """ + logLevelClass(entry.level) + """">
@@ -420,7 +420,7 @@ class BottomPanel extends HTMLElement with
         </article>
       """
 
-  fun messageRowHtml(message) =
+  fun messageRowHtml(message: dyn) =
     """
       <div class="console-message console-""" + message.kind + """">
         <span class="console-icon"><i class='""" + iconClassName(message.kind) + """'></i></span>
@@ -522,7 +522,7 @@ class BottomPanel extends HTMLElement with
     set feedbackText = "Downloaded " + tabLabel(activeTab)
     render()
 
-  fun runTerminalCommand(command) =
+  fun runTerminalCommand(command: Str) =
     let trimmed = command.trim()
     if trimmed !== "" do
       terminalLines.push("$ " + trimmed)
@@ -634,15 +634,15 @@ class BottomPanel extends HTMLElement with
     if this.querySelector(".download-btn") is ~null as downloadBtn do
       downloadBtn.addEventListener("click", () => panel.downloadVisibleContent())
     if this.querySelector(".log-level-filter") is ~null as levelFilter do
-      levelFilter.addEventListener("change", event => panel.setLogLevelFilter(event.target.value))
+      levelFilter.addEventListener("change", (event: dyn) => panel.setLogLevelFilter(event.target.value))
     if this.querySelector(".log-source-filter") is ~null as sourceFilter do
-      sourceFilter.addEventListener("change", event => panel.setLogSourceFilter(event.target.value))
+      sourceFilter.addEventListener("change", (event: dyn) => panel.setLogSourceFilter(event.target.value))
     if this.querySelector(".log-sort-order") is ~null as sortOrder do
-      sortOrder.addEventListener("change", event => panel.setLogSortOrder(event.target.value))
+      sortOrder.addEventListener("change", (event: dyn) => panel.setLogSortOrder(event.target.value))
     if this.querySelector(".preserve-logs-checkbox") is ~null as preserveLogsCheckbox do
-      preserveLogsCheckbox.addEventListener("change", event => panel.setPreserveLogs(event.target.checked))
+      preserveLogsCheckbox.addEventListener("change", (event: dyn) => panel.setPreserveLogs(event.target.checked))
     if this.querySelector(".terminal-form") is ~null as form do
-      form.addEventListener of "submit", event =>
+      form.addEventListener of "submit", (event: dyn) =>
         event.preventDefault()
         if form.querySelector(".terminal-input") is ~null as input do
           panel.runTerminalCommand(input.value)

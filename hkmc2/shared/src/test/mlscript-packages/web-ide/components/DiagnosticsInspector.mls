@@ -1,11 +1,19 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../filesystem/fs.mls"
 import "./PanelPersistence.mls"
 import "../common/JS.mls"
 import "../common/SettingsStore.mls"
 
-open JS { Absent }
+open JS.{ Absent }
+
+type DiagnosticEntry = {
+  filePath: Str
+  diagnostic: dyn
+  fileIndex: Int
+  diagnosticIndex: Int
+  key: Str
+}
 
 class DiagnosticsInspector extends HTMLElement with
   let
@@ -41,7 +49,7 @@ class DiagnosticsInspector extends HTMLElement with
     let defaultMode = SettingsStore.getSetting("problems.defaultScope", "workspace")
     set mode = normalizeMode(PanelPersistence.restoreString("diagnostics-inspector-mode", defaultMode))
 
-  fun setDiagnostics(diagnosticsPerFile) =
+  fun setDiagnostics(diagnosticsPerFile: Array[dyn]) =
     let nextData = if diagnosticsPerFile is
       Absent then []
       null then []
@@ -51,20 +59,20 @@ class DiagnosticsInspector extends HTMLElement with
     enableKindsForDiagnostics(nextData)
     this.render()
 
-  fun enableKindsForDiagnostics(files) =
+  fun enableKindsForDiagnostics(files: Array[dyn]) =
     if files is ~Absent do
       files.forEach of (fileData, ...) =>
         if fileData.diagnostics is ~Absent as diagnostics do
           diagnostics.forEach of (diagnostic, ...) =>
             enabledKinds.add(diagnosticKind(diagnostic))
 
-  fun activeFileFromDetail(detail) =
+  fun activeFileFromDetail(detail: dyn) =
     if
       detail is Absent then null
       detail.path is Absent then null
       else detail.path
 
-  fun setActiveFile(detail) =
+  fun setActiveFile(detail: dyn) =
     set activeFilePath = activeFileFromDetail(detail)
     if mode === "current" do this.render()
 
@@ -127,7 +135,7 @@ class DiagnosticsInspector extends HTMLElement with
       </button>
     """
 
-  fun countsHtml(entries) =
+  fun countsHtml(entries: Array[DiagnosticEntry]) =
     """
       <div class="diagnostics-counts" aria-label="Diagnostic counts">
         """ + countPillHtml("error", "Errors", entries) + """
@@ -137,7 +145,7 @@ class DiagnosticsInspector extends HTMLElement with
       </div>
     """
 
-  fun countPillHtml(kind, label, entries) =
+  fun countPillHtml(kind, label, entries: Array[DiagnosticEntry]) =
     let activeClass = if enabledKinds.has(kind) then " active" else ""
     let pressed = if enabledKinds.has(kind) then "true" else "false"
     """
@@ -147,13 +155,13 @@ class DiagnosticsInspector extends HTMLElement with
       </button>
     """
 
-  fun countKind(entries, kind) =
+  fun countKind(entries: Array[DiagnosticEntry], kind) =
     let count = 0
     entries.forEach of (entry, ...) =>
       if diagnosticKind(entry.diagnostic) === kind do set count += 1
     count
 
-  fun contentHtml(entries) = if
+  fun contentHtml(entries: Array[DiagnosticEntry]) = if
     entries.length === 0 then emptyHtml()
     else listHtml(entries)
 
@@ -165,13 +173,13 @@ class DiagnosticsInspector extends HTMLElement with
       </div>
     """
 
-  fun listHtml(entries) =
+  fun listHtml(entries: Array[DiagnosticEntry]) =
     let html = """<div class="diagnostics-list" role="list">"""
     set html += entries.map(entry => listRowHtml(entry)).join("")
     set html += """</div>"""
     html
 
-  fun listRowHtml(entry) =
+  fun listRowHtml(entry: DiagnosticEntry) =
     let
       kind = diagnosticKind(entry.diagnostic)
       location = entryLocation(entry)
@@ -192,11 +200,11 @@ class DiagnosticsInspector extends HTMLElement with
       </article>
     """
 
-  fun expandedDetailHtml(entry, expanded) =
+  fun expandedDetailHtml(entry: DiagnosticEntry, expanded) =
     if not expanded then ""
     else sourceCardHtml(entry)
 
-  fun sourceCardHtml(entry) =
+  fun sourceCardHtml(entry: DiagnosticEntry) =
     let
       kind = diagnosticKind(entry.diagnostic)
       location = entryLocation(entry)
@@ -228,12 +236,12 @@ class DiagnosticsInspector extends HTMLElement with
       </section>
     """
 
-  fun messageHtml(diagnostic) =
+  fun messageHtml(diagnostic: dyn) =
     """
       <p class="diagnostics-card-message">""" + escapeHtml(diagnosticDetailText(diagnostic)) + """</p>
     """
 
-  fun diagnosticEntries(files) =
+  fun diagnosticEntries(files: Array[dyn]): Array[DiagnosticEntry] =
     let entries = mut []
     if files is ~Absent do
       files.forEach of (fileData, fileIndex) =>
@@ -251,19 +259,19 @@ class DiagnosticsInspector extends HTMLElement with
             )
     entries
 
-  fun scopedDiagnosticEntries(entries) =
+  fun scopedDiagnosticEntries(entries: Array[DiagnosticEntry]) =
     if mode is
       "current" then entries.filter(entry => activeFilePath !== null and entry.filePath === activeFilePath)
       else entries
 
-  fun filteredDiagnosticEntries(entries) =
+  fun filteredDiagnosticEntries(entries: Array[DiagnosticEntry]) =
     entries.filter(entry => enabledKinds.has(diagnosticKind(entry.diagnostic)))
 
-  fun filePathOf(fileData) = if fileData.path is
+  fun filePathOf(fileData: dyn) = if fileData.path is
     Absent then "Unknown file"
     path then path
 
-  fun diagnosticKey(filePath, fileIndex, diagnosticIndex, diagnostic) =
+  fun diagnosticKey(filePath, fileIndex, diagnosticIndex, diagnostic: dyn) =
     filePath + "::" + fileIndex + ":" + diagnosticIndex + ":" + diagnosticMainMessage(diagnostic)
 
   fun entryByKey(key) =
@@ -272,7 +280,7 @@ class DiagnosticsInspector extends HTMLElement with
       if found is null and entry.key === key do set found = entry
     found
 
-  fun diagnosticKind(diagnostic) =
+  fun diagnosticKind(diagnostic: dyn) =
     let kind = if diagnostic.kind is
       Absent then "info"
       value then value
@@ -282,30 +290,30 @@ class DiagnosticsInspector extends HTMLElement with
       "internal" then "internal"
       else "info"
 
-  fun diagnosticSource(diagnostic) = if diagnostic.source is
+  fun diagnosticSource(diagnostic: dyn) = if diagnostic.source is
     Absent then "compiler"
     source then source
 
-  fun diagnosticMainMessage(diagnostic) = if diagnostic.mainMessage is
+  fun diagnosticMainMessage(diagnostic: dyn) = if diagnostic.mainMessage is
     Absent then firstDiagnosticText(diagnostic)
     message then message
 
-  fun firstDiagnosticText(diagnostic) = if
+  fun firstDiagnosticText(diagnostic: dyn) = if
     diagnostic.allMessages is Absent then "Diagnostic"
     diagnostic.allMessages.length === 0 then "Diagnostic"
     else messageText(diagnostic.allMessages.at(0))
 
-  fun diagnosticDetailText(diagnostic) =
+  fun diagnosticDetailText(diagnostic: dyn) =
     let text = ""
     if diagnostic.allMessages is ~Absent as messages do
-      messages.forEach of (message, ...) =>
+      messages.forEach of (message: dyn, ...) =>
         let content = messageText(message)
         if content !== "" do
           if text === "" then set text = content
           else set text += " " + content
     if text === "" then diagnosticMainMessage(diagnostic) else text
 
-  fun diagnosticMarkdown(entry) =
+  fun diagnosticMarkdown(entry: DiagnosticEntry) =
     let location = entryLocation(entry)
     "### " + diagnosticMainMessage(entry.diagnostic) + "\n\n" +
     "- File: `" + entry.filePath + "`\n" +
@@ -317,27 +325,27 @@ class DiagnosticsInspector extends HTMLElement with
     entryExcerpt(entry) + "\n" +
     "```\n"
 
-  fun messageText(message) =
+  fun messageText(message: dyn) =
     let text = ""
     if message.messageBits is ~Absent as bits do
-      bits.forEach of (bit, ...) =>
+      bits.forEach of (bit: dyn, ...) =>
         if bit.text is ~Absent as bitText do set text += bitText
         if bit.code is ~Absent as bitCode do set text += bitCode
     text
 
-  fun primaryLocation(diagnostic) =
+  fun primaryLocation(diagnostic: dyn) =
     let result = null
     if diagnostic.allMessages is ~Absent as messages do
-      messages.forEach of (message, ...) =>
+      messages.forEach of (message: dyn, ...) =>
         if result is null do
           if message.location is ~Absent as location do set result = location
     result
 
-  fun entryLocation(entry) = if entry.diagnostic.line is
+  fun entryLocation(entry: DiagnosticEntry) = if entry.diagnostic.line is
     Absent then computedLocation(entry)
     line then lineColumn(line, 1)
 
-  fun computedLocation(entry) =
+  fun computedLocation(entry: DiagnosticEntry) =
     let location = primaryLocation(entry.diagnostic)
     if location is
       null then lineColumn(1, 1)
@@ -346,7 +354,7 @@ class DiagnosticsInspector extends HTMLElement with
   fun lineColumn(line, column) =
     mut { :line, :column }
 
-  fun getLineAndColumn(text, offset) =
+  fun getLineAndColumn(text: Str, offset) =
     let lines = text.substring(0, offset).split("\n")
     lineColumn(lines.length, lines.at(lines.length - 1).length + 1)
 
@@ -354,18 +362,18 @@ class DiagnosticsInspector extends HTMLElement with
     Absent then ""
     text then text
 
-  fun entryExcerpt(entry) = if entry.diagnostic.excerpt is
+  fun entryExcerpt(entry: DiagnosticEntry) = if entry.diagnostic.excerpt is
     Absent then sourceLine(entry)
     excerpt then excerpt
 
-  fun sourceLine(entry) =
+  fun sourceLine(entry: DiagnosticEntry) =
     let
       location = entryLocation(entry)
       lines = sourceText(entry.filePath).split("\n")
     if location.line <= lines.length then lines.at(location.line - 1)
     else diagnosticMainMessage(entry.diagnostic)
 
-  fun highlightedSourceHtml(entry) =
+  fun highlightedSourceHtml(entry: DiagnosticEntry) =
     let
       text = entryExcerpt(entry)
       location = primaryLocation(entry.diagnostic)
@@ -386,16 +394,16 @@ class DiagnosticsInspector extends HTMLElement with
             after = text.slice(boundedEnd)
           escapeHtml(before) + """<mark>""" + escapeHtml(selected) + """</mark>""" + escapeHtml(after)
 
-  fun sourceLineStartOffset(text, offset) =
+  fun sourceLineStartOffset(text: Str, offset) =
     let index = text.lastIndexOf("\n", Math.max(0, offset - 1))
     if index < 0 then 0 else index + 1
 
-  fun fileCount(entries) =
+  fun fileCount(entries: Array[DiagnosticEntry]) =
     let files = new Set()
     entries.forEach of (entry, ...) => files.add(entry.filePath)
     files.size
 
-  fun footerHtml(entries) =
+  fun footerHtml(entries: Array[DiagnosticEntry]) =
     let problemLabel = if entries.length is 1 then "problem" else "problems"
     let fileLabel = if fileCount(entries) is 1 then "file" else "files"
     """
@@ -427,7 +435,7 @@ class DiagnosticsInspector extends HTMLElement with
         options = mut { :detail }
       document.dispatchEvent(new CustomEvent("open-file-at-location", options))
 
-  fun copyEntryMarkdown(key, button) =
+  fun copyEntryMarkdown(key, button: dyn) =
     if entryByKey(key) is ~null as entry do
       window.navigator.clipboard.writeText(diagnosticMarkdown(entry))
       if button is ~Absent do
@@ -452,7 +460,7 @@ class DiagnosticsInspector extends HTMLElement with
 
   fun attachDocumentListeners() =
     let panel = this
-    document.addEventListener("active-tab-changed", event => panel.setActiveFile(event.detail))
+    document.addEventListener("active-tab-changed", (event: dyn) => panel.setActiveFile(event.detail))
 
   fun severityLabel(kind) = if kind is
     "error" then "Errors"
@@ -466,7 +474,7 @@ class DiagnosticsInspector extends HTMLElement with
     "internal" then "icon-bug"
     else "icon-circle-alert"
 
-  fun capitalize(text) =
+  fun capitalize(text: Str) =
     text.charAt(0).toUpperCase() + text.slice(1)
 
   fun escapeHtml(text) =

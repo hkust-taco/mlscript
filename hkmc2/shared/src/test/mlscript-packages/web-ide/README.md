@@ -8,6 +8,14 @@ multi-file compilation,
 module JavaScript code generation,
 and sandbox execution in local browser.
 
+The IDE and its bundled examples use MLscript `0.3.x`. New `.mls` files start
+with `#lang(0.3.x)`. Opening an existing project preserves its source files.
+
+The package build enables `Config.webPrelude` for the IDE and its imports.
+This loads `WebPrelude.mls` alongside `Prelude.mls` for DOM and worker APIs.
+The compiler running inside the IDE uses the default configuration, so user
+programs only see the base Prelude.
+
 ## Getting Started
 
 - Run `sbt --client hkmc2JVM/test` first.
