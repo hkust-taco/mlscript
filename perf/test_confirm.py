@@ -15,7 +15,6 @@ class CheckoutBaseTests(unittest.TestCase):
             root.mkdir()
             with patch.object(bench, "ROOT", str(root)):
                 confirm.git("init")
-                confirm.git("remote", "add", "origin", ".")
                 for message in ("first", "second"):
                     confirm.git("-c", "user.name=Test", "-c", "user.email=test@example.org",
                                 "commit", "--allow-empty", "-m", message)
@@ -46,6 +45,23 @@ class CheckoutBaseTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     confirm.checkout_base(base, directory)
                 self.assertEqual((directory / "local.txt").read_text(), "keep")
+
+    def test_fetching_a_missing_baseline_preserves_full_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            upstream = Path(tmp) / "upstream"
+            upstream.mkdir()
+            commit = ["-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty"]
+            head = Path(tmp) / "head"
+            with patch.object(bench, "ROOT", str(upstream)):
+                confirm.git("init")
+                confirm.git(*commit, "-m", "parent")
+                confirm.git("clone", "--no-local", upstream, head)
+                confirm.git(*commit, "-m", "baseline")
+                base = confirm.git("rev-parse", "HEAD").strip()
+            with patch.object(bench, "ROOT", str(head)):
+                confirm.checkout_base(base, Path(tmp) / "baseline")
+                self.assertEqual(confirm.git("rev-list", "--count", base).strip(), "2")
+                self.assertEqual(confirm.git("rev-parse", "--is-shallow-repository").strip(), "false")
 
 
 class MeasureAgainTests(unittest.TestCase):

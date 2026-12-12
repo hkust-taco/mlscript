@@ -35,7 +35,12 @@ def git(*args):
 def checkout_base(sha, directory):
     """A worktree of this repository at `sha`, kept between jobs so that sbt compiles incrementally."""
     directory = Path(directory).resolve()
-    git("fetch", "--no-tags", "--depth=1", "origin", sha)
+    present = subprocess.run(["git", "-C", bench.ROOT, "cat-file", "-e", sha + "^{commit}"], capture_output=True)
+    if present.returncode:
+        # CI checks out a shallow clone. A depth-limited fetch in a developer's full clone
+        # would hide the baseline's parents there as well as in the benchmark worktree.
+        depth = ["--depth=1"] if git("rev-parse", "--is-shallow-repository").strip() == "true" else []
+        git("fetch", "--no-tags", *depth, "origin", sha)
     # The lock identifies checkouts created for this cache. Only that detached worktree can
     # discard generated files when switching baselines. Git refuses to add one over an occupied path.
     reason = "MLscript performance baseline"
