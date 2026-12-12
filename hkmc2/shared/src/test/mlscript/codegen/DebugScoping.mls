@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -7,8 +8,6 @@ module DebugMethods with
   @dbg('lowering) fun selected(x) = x
   fun sibling(x) = x
 //│ Lowering.term x⁰ – symbol x⁰
-//│ Expanding term Ref(x⁰)
-//│ ~> Ref(x⁰)
 
 :expect 7
 DebugMethods.selected(7)
@@ -23,13 +22,9 @@ DebugMethods.selected(7)
 //│ Lowering.term { fun member:debug_inner⁰() = 42; fun member:debug_muted⁰() = 43; member:debug_inner⁰() }
 //│ Lowering.term 42
 //│ Lowering.term member:debug_inner⁰()
-//│ Expanding term App(Ref(member:debug_inner⁰),Tup(List()))
-//│ ~> App(Ref(member:debug_inner⁰),Tup(List()))
-//│ Expanding term Ref(member:debug_inner⁰)
-//│ ~> Resolved(Ref(member:debug_inner⁰),term:debug_inner¹)
-//│ Lowering.term member:debug_inner⁰‹term:debug_inner¹› – symbol term:debug_inner¹
-//│ Expanding term Resolved(Ref(member:debug_inner⁰),term:debug_inner¹)
-//│ ~> Resolved(Ref(member:debug_inner⁰),term:debug_inner¹)
+//│ Expanding term App(MemberRef(member:debug_inner⁰),Tup(List()))
+//│ ~> App(MemberRef(member:debug_inner⁰),Tup(List()))
+//│ Lowering.term member:debug_inner⁰ – symbol term:debug_inner¹
 
 
 // Diff-test debug commands trace the whole block. A definition's @dbg annotation that does not
@@ -54,6 +49,30 @@ DebugMethods.selected(7)
 //│ | | ~> x¹
 //│ | ~> x¹
 //│ ~> { fun member:command_elaboration⁰(x¹) = x¹; }
+//│ listenTerm: trm = x¹
+//│ listen: trm = x¹
+//│ listenTerm: trm = x¹
+//│ listen: trm = x¹
+//│ listenBMS: bms = function
+//│ listenedBMS: bms = function
+//│ fromBMS: bms = member:command_elaboration⁰, sh = member:command_elaboration⁰, flow = exposed⁰, markss = List()
+//│ .exit MarkedShape (member:command_elaboration⁰, term:command_elaboration¹, exposed⁰)
+//│ = MarkedShape(member:command_elaboration⁰, ↗⟨term:command_elaboration¹⟩%⟨exposed⁰⟩ϵ)
+//│ PUSH MarkedShape(member:command_elaboration⁰, ↗⟨term:command_elaboration¹⟩%⟨exposed⁰⟩ϵ)
+//│ listenTerm: trm = undefined
+//│ listen: trm = undefined
+//│ .enter UnknownValueShape(x¹) (↗⟨term:command_elaboration¹⟩%⟨exposed⁰⟩ϵ)
+//│ | .enter MarkedShape(UnknownValueShape(x¹), ↘⟨term:command_elaboration¹⟩%⟨exposed⁰⟩ϵ) (ϵ)
+//│ | = MarkedShape(UnknownValueShape(x¹), ↘⟨term:command_elaboration¹⟩%⟨exposed⁰⟩ϵ)
+//│ = MarkedShape(UnknownValueShape(x¹), ↘⟨term:command_elaboration¹⟩%⟨exposed⁰⟩ϵ)
+//│ listenTerm: trm = x¹
+//│ listen: trm = x¹
+//│ .exit MarkedShape(UnknownValueShape(x¹), ↘⟨term:command_elaboration¹⟩%⟨exposed⁰⟩ϵ) (↗⟨term:command_elaboration¹⟩%⟨exposed⁰⟩ϵ)
+//│ | .exit MarkedShape(UnknownValueShape(x¹), ↘⟨term:command_elaboration¹⟩%⟨exposed⁰⟩ϵ) (ϵ)
+//│ | = MarkedShape(UnknownValueShape(x¹), ↘⟨term:command_elaboration¹⟩%⟨exposed⁰⟩ϵ)
+//│ | .exit MarkedShape (MarkedShape(UnknownValueShape(x¹), ↘⟨term:command_elaboration¹⟩%⟨exposed⁰⟩ϵ), term:command_elaboration¹, exposed⁰)
+//│ | = UnknownValueShape(x¹)
+//│ = UnknownValueShape(x¹)
 
 
 // A class's lowering trace includes its superclass reference,
@@ -62,8 +81,6 @@ class DebugParent
 @dbg('lowering, showUids: false) class DebugChild extends DebugParent
 print(1701)
 //│ Lowering.term member:DebugParent⁰ – symbol class:DebugParent¹
-//│ Expanding term Ref(member:DebugParent⁰)
-//│ ~> Resolved(Ref(member:DebugParent⁰),class:DebugParent¹)
 //│ Lowering.term { } (in stmt)
 //│ Lowering.term undefined (in stmt)
 //│ > 1701
@@ -78,11 +95,13 @@ fun after_debug_error(x) = x
 //│ Processing term definition App(Ident(debug_error),Tup(List()))
 //│ Elab term Ident(missing_debug_name)
 //│ | Elab subterm Ident(missing_debug_name)
+//│ | | listenTerm: trm = missing_debug_name‹open›
+//│ | | listen: trm = missing_debug_name‹open›
+//│ | ~> missing_debug_name‹open›
+//│ ~> missing_debug_name‹open›
 //│ ╔══[COMPILATION ERROR] Name not found: missing_debug_name
 //│ ║  l.+2: 	fun debug_error() = missing_debug_name
 //│ ╙──      	                    ^^^^^^^^^^^^^^^^^^
-//│ | ~> <error>
-//│ ~> <error>
 
 
 // Local values lower to assignments; their debug scope must end before the next value.

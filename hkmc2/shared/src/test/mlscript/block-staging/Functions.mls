@@ -1,3 +1,4 @@
+:.
 :js
 :staging
 
@@ -171,9 +172,8 @@ staged module BadArguments with
 //│ ═══[RUNTIME ERROR] Error: MLscript call unexpectedly returned `undefined`, the forbidden value.
 
 
-:fixme
 staged module OtherBlocks with
-  fun scope() =
+  fun localBlock() =
     scope.locally of {
       let a = 1
       a
@@ -183,13 +183,18 @@ staged module OtherBlocks with
       2 then 0
       3 then 0
       else 0
-//│ ═══[COMPILATION ERROR] Value.This not supported in staged module.
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'a'
-//│ ╟── which references the symbol introduced here
-//│ ║  l.+4: 	      let a = 1
-//│ ╙──      	          ^
 //│ > fun ctor_() = ()
-//│ ═══[RUNTIME ERROR] ReferenceError: a is not defined
+//│ > fun localBlock() =
+//│ >   let {a}
+//│ >   a = 1
+//│ >   a
+//│ > fun breakAndLabel() =
+//│ >   let {scrut}
+//│ >   scrut = 1
+//│ >   if scrut is
+//│ >     2 then 0
+//│ >     3 then 0
+//│ >     else 0
 
 staged module ClassDefs with
   class A
@@ -256,18 +261,24 @@ staged module LabelBreak with
 //│ > fun ctor_() = ()
 //│ ═══[RUNTIME ERROR] Error: MLscript call unexpectedly returned `undefined`, the forbidden value.
 
+class C(mut val a)
+
 :e
-class C(val a)
-staged module A with
-  let x = C(1)
-  fun f() = set x.a = 0
-  fun g() = {1 : 2}
+staged module FieldAssignment {
+  fun reset(x: C) = set x.a = 0
+}
 //│ ═══[COMPILATION ERROR] Field assignment is not supported in staged modules: a
+//│ > fun ctor_() = ()
+//│ ═══[RUNTIME ERROR] Error: MLscript call unexpectedly returned `undefined`, the forbidden value.
+
+:e
+staged module Records {
+  fun make() = {1 : 2}
+}
 //│ ╔══[COMPILATION ERROR] Other Results not supported in staged module: class hkmc2.codegen.Record
-//│ ║  l.+5: 	  fun g() = {1 : 2}
-//│ ╙──      	             ^^^^^
-//│ > fun ctor_() =
-//│ >   x = C(1)
+//│ ║  l.+2: 	  fun make() = {1 : 2}
+//│ ╙──      	                ^^^^^
+//│ > fun ctor_() = ()
 //│ ═══[RUNTIME ERROR] Error: MLscript call unexpectedly returned `undefined`, the forbidden value.
 
 :todo

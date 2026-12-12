@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -76,23 +77,30 @@ n.x
 //│ = 12
 
 
-class Foo(x) with
-  fun foo = x + 1
+class Foo(x: Int) with
+  open fun foo: Int = x + 1
   print("Foo", x, foo)
 
-new Foo(123) with { fun foo = 27 }
+new Foo(123) with { override fun foo = 27 }
 //│ > Foo 123 27
 //│ = $anon
 
 :e
 :re
 new (Foo(123)) with { fun foo = 27 }
-//│ ╔══[COMPILATION ERROR] Expected a statically known class; found application of type Foo.
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
 //│ ║  l.+1: 	new (Foo(123)) with { fun foo = 27 }
-//│ ║        	     ^^^^^^^^
-//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
-//│ > Foo 123 124
-//│ ═══[RUNTIME ERROR] TypeError: Class extends value [object Object] is not a constructor or null
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Invalid class expression: application
+//│ ║  l.+1: 	new (Foo(123)) with { fun foo = 27 }
+//│ ╙──      	     ^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new (Foo(123)) with { fun foo = 27 }
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Invalid class expression: application
+//│ ║  l.+1: 	new (Foo(123)) with { fun foo = 27 }
+//│ ╙──      	     ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 new! (Foo(123)) with { fun foo = 27 }
@@ -104,16 +112,23 @@ new! (Foo(123)) with { fun foo = 27 }
 :e
 :re
 new {Foo(123)} with { fun foo = 27 }
-//│ ╔══[COMPILATION ERROR] Expected a statically known class; found application of type Foo.
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
 //│ ║  l.+1: 	new {Foo(123)} with { fun foo = 27 }
-//│ ║        	     ^^^^^^^^
-//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
-//│ > Foo 123 124
-//│ ═══[RUNTIME ERROR] TypeError: Class extends value [object Object] is not a constructor or null
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Invalid class expression: application
+//│ ║  l.+1: 	new {Foo(123)} with { fun foo = 27 }
+//│ ╙──      	     ^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new {Foo(123)} with { fun foo = 27 }
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Invalid class expression: application
+//│ ║  l.+1: 	new {Foo(123)} with { fun foo = 27 }
+//│ ╙──      	     ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 new Foo(123) with
   // fun foo = super.foo + 1 // TODO (super)
-  fun foo = 27
+  override fun foo = 27
   print("Bar", foo)
 //│ > Foo 123 27
 //│ > Bar 27

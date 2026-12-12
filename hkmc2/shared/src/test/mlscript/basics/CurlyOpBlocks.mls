@@ -1,3 +1,4 @@
+:.
 :js
 
 // * Curly-brace operator blocks are delimited: `e {op ...}` means `(e op ...)`,

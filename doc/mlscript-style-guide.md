@@ -34,6 +34,33 @@ fun parity(n) = {
 ```
 
 
+## Braces to Avoid Nested Parentheses
+
+For readability, prefer braces when they can avoid nested parentheses, eg,
+
+```mlscript
+// write
+foo{as Seq}.map(f){as List}.length
+// instead of
+((foo as Seq).map(f) as List).length
+
+// write
+xs{++ ys}.size{+ 1}.toString
+// instead of
+((xs ++ ys).size + 1).toString
+```
+
+
+## Other Ways of Avoiding Nested Parentheses
+
+```mlscript
+// write
+print(f of g of x, y)
+// instead of
+print(f(g(x, y)))
+```
+
+
 ## Tick-Quoted String Literals
 
 Write a short string literal that is a valid identifier with the `'ident` shorthand,

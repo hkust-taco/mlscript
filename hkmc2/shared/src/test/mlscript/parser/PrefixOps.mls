@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -100,9 +101,12 @@ fun (??) foo(x, y) = x + y
 :e
 :re
 ?? 1
-//│ ╔══[COMPILATION ERROR] Expected 2 arguments, got 1
+//│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	?? 1
-//│ ╙──      	   ^
+//│ ║        	^^^^
+//│ ╟── Function 'foo' expected 2 arguments, but got 1
+//│ ║  l.XX: 	fun (??) foo(x, y) = x + y
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] Error: Function 'foo' expected at least 2 arguments but got 1
 
 1

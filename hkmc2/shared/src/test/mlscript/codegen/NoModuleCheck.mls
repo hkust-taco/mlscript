@@ -51,3 +51,36 @@ let bar = Bar in new bar(1)
 :noModuleCheck
 let bar = Bar in new bar(1)
 //│ = Bar(1)
+
+
+// With module checking enabled, a module parameter or result must name a module type.
+:e
+module InvalidResult with
+  fun foo(): module null = M
+//│ ╔══[COMPILATION ERROR] Expected a module type; found null literal.
+//│ ║  l.+2: 	  fun foo(): module null = M
+//│ ║        	                    ^^^^
+//│ ╙── Function marked as returning a 'module' must have a module return type.
+
+:e
+fun f(module m)
+//│ ╔══[COMPILATION ERROR] Module parameter must have explicit type.
+//│ ║  l.+1: 	fun f(module m)
+//│ ╙──      	             ^
+
+:e
+fun f[T](module m: T)
+//│ ╔══[COMPILATION ERROR] Expected a module type; found reference.
+//│ ║  l.+1: 	fun f[T](module m: T)
+//│ ╙──      	                   ^
+//│ ╔══[COMPILATION ERROR] Expected a module type; found reference.
+//│ ║  l.+1: 	fun f[T](module m: T)
+//│ ║        	                   ^
+//│ ╙── Module parameter must have a module type.
+
+:e
+fun f4[T](): module T = M
+//│ ╔══[COMPILATION ERROR] Expected a module type; found reference.
+//│ ║  l.+1: 	fun f4[T](): module T = M
+//│ ║        	                    ^
+//│ ╙── Function marked as returning a 'module' must have a module return type.

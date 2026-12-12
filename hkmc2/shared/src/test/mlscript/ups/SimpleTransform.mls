@@ -1,10 +1,11 @@
+:.
 :js
 
 import "../../mlscript-compile/Option.mls"
 
 open Option.{ Some, None }
 
-open annotations
+open annotations.{ * }
 
 data class Pair[A, B](first: A, second: B)
 

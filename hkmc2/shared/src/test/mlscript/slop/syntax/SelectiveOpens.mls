@@ -18,7 +18,14 @@ fun mixed() =
 mixed()
 //│ = Cons(2, Nil)
 
-// The operator can also come first, with comments and newline-separated members.
+:expect Cons(2, Nil)
+fun operatorFirst() =
+  open Stack.{ ::, Nil }
+  2 :: Nil
+operatorFirst()
+//│ = Cons(2, Nil)
+
+// A newline after the operator and its comment can also separate members.
 :expect Cons(3, Nil)
 fun multiline() =
   open Stack.{

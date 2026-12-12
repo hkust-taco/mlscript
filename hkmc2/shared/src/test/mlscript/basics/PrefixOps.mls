@@ -1,7 +1,8 @@
+:.
 :js
 
 import "../../mlscript-compile/Stack.mls"
-open Stack
+open Stack.{ * }
 
 
 0 *
@@ -68,6 +69,12 @@ let res =
 :e
 | 1
 | 2
+//│ ╔══[COMPILATION ERROR] Resolution error in alternation
+//│ ║  l.+1: 	| 1
+//│ ║        	  ^
+//│ ║  l.+2: 	| 2
+//│ ║        	^^^
+//│ ╙── A type cannot be used as a runtime value.
 //│ ╔══[COMPILATION ERROR] Unexpected term form in expression position (alternation)
 //│ ║  l.+1: 	| 1
 //│ ║        	  ^
@@ -174,13 +181,25 @@ let x = |
 let f = 3
 //│ f = 3
 
-:re
+:e
 (- f)(2)
-//│ ═══[RUNTIME ERROR] TypeError: tmp is not a function
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	(- f)(2)
+//│ ║        	^^^^^^^^
+//│ ╟── Value of type 'Int' cannot be called like a function.
+//│ ║  l.+1: 	(- f)(2)
+//│ ╙──      	 ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-:re
+:e
 (+ f)(2)
-//│ ═══[RUNTIME ERROR] TypeError: tmp1 is not a function
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	(+ f)(2)
+//│ ║        	^^^^^^^^
+//│ ╟── Value of type 'Num' cannot be called like a function.
+//│ ║  l.+1: 	(+ f)(2)
+//│ ╙──      	 ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 fun neg(x)(y) = - x
 
@@ -188,9 +207,13 @@ fun neg(x)(y) = - x
 neg(f)(0)
 //│ = -3
 
-:sjs
+:e
 fun test(x) = (- x)(2)
-//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let test1; test1 = function test(x6) { let tmp2; tmp2 = - x6; return runtime.safeCall(tmp2(2)) };
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	fun test(x) = (- x)(2)
+//│ ║        	              ^^^^^^^^
+//│ ╟── Value of unknown shape cannot be called like a function.
+//│ ╟── The shape of this value is unknown.
+//│ ║  l.+1: 	fun test(x) = (- x)(2)
+//│ ╙──      	               ^^^
 

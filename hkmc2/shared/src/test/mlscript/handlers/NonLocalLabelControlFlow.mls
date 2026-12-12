@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -78,7 +79,7 @@ continueFromNestedFunctionWithEffects()
 //│   return NonLocalLabelEffectbreak⁰(value, resume)
 //│ };
 //│ define NonLocalLabelEffectbreak as fun NonLocalLabelEffectbreak⁰(value, resume) {
-//│   return value
+//│   return (value as! Int⁰)
 //│ };
 //│ define loop as fun loop⁰(scope0$cap, nonLocalHandler$root) {
 //│   let scrut, tmp1, pc;
@@ -94,25 +95,25 @@ continueFromNestedFunctionWithEffects()
 //│   loop main:
 //│     match pc
 //│       2 =>
-//│         do runtime⁰.resumeValue﹖;
+//│         do (runtime⁰.resumeValue﹖ as! Int⁰);
 //│         set pc = 1;
 //│         end
 //│     match pc
 //│       1 =>
 //│         set tmp1 = +⁰(scope0$cap.i$0⁰, 1);
 //│         set scope0$cap.i$0⁰ = tmp1;
-//│         return nonLocalHandler$root.continue﹖()
+//│         return nonLocalHandler$root.continue⁰()
 //│       0 =>
 //│         set scrut = >=⁰(scope0$cap.i$0⁰, 3);
 //│         match scrut
 //│           true =>
-//│             set runtime⁰.resumeValue﹖ = nonLocalHandler$root.break﹖(scope0$cap.i$0⁰);
+//│             set runtime⁰.resumeValue﹖ = nonLocalHandler$root.break⁰(scope0$cap.i$0⁰);
 //│             match runtime⁰.curEffect﹖
 //│               null =>
 //│                 set pc = 2;
 //│                 continue main
 //│               else
-//│                 do runtime⁰.unwind﹖(loop⁰, 2, "NonLocalLabelControlFlow.mls:65:24", null, null, 1, 2, scope0$cap, nonLocalHandler$root, 0);
+//│                 do runtime⁰.unwind﹖(loop⁰, 2, "NonLocalLabelControlFlow.mls:66:24", null, null, 1, 2, scope0$cap, nonLocalHandler$root, 0);
 //│                 return undefined
 //│             end
 //│           else
@@ -129,12 +130,12 @@ continueFromNestedFunctionWithEffects()
 //│   return handleBlock$⁰(scope0$cap, nonLocalHandler$root)
 //│ };
 //│ define NonLocalLabelEffect as class NonLocalLabelEffect⁰ extends runtime⁰.NonLocalReturn⁰ {
-//│   method break⁰ = fun break¹(value) {
+//│   method break¹ = fun break²(value) {
 //│     let suspendRes, NonLocalLabelEffectbreak$here;
 //│     set NonLocalLabelEffectbreak$here = NonLocalLabelEffectbreak$⁰(value);
 //│     return runtime⁰.mkEffect﹖(NonLocalLabelEffect⁰.this, NonLocalLabelEffectbreak$here)
 //│   }
-//│   method continue⁰ = fun continue¹() {
+//│   method continue¹ = fun continue²() {
 //│     let suspendRes;
 //│     return runtime⁰.mkEffect﹖(NonLocalLabelEffect⁰.this, NonLocalLabelEffectcontinue⁰)
 //│   }
@@ -199,7 +200,7 @@ continueFromNestedFunctionWithEffects()
 //│             continue main
 //│         end
 //│       2 =>
-//│         return root$result
+//│         return (root$result as! Int⁰)
 //│       else
 //│         end
 //│     end
@@ -210,7 +211,7 @@ continueFromNestedFunctionWithEffects()
 //│   null =>
 //│     return tmp
 //│   else
-//│     set tmp = runtime⁰.topLevelEffect﹖(false);
+//│     set tmp = (runtime⁰.topLevelEffect﹖(false) as! Int⁰);
 //│     return tmp
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

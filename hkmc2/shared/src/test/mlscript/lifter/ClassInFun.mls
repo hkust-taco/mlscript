@@ -7,7 +7,7 @@
 :effectHandlers
 :expect 3
 abstract class Effect with
-  fun perform()
+  fun perform(): ()
 handle h = Effect with
   fun perform()(k) = k()
 fun f() =
@@ -164,7 +164,7 @@ f().foo()
 //│   return new Good¹(scope0$cap, x, y)
 //│ };
 //│ set tmp = f³();
-//│ return tmp.foo﹖()
+//│ return tmp.foo¹()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 10111
 
@@ -226,7 +226,7 @@ test()
 
 // Note: semicolon required for auxparam before `return this;`
 // :sir
-fun test(f) =
+fun test(f: Int -> Any) =
   class A(x) with
     f(x)
   A(1)
@@ -252,39 +252,37 @@ res.b
 //│ ╔══[COMPILATION ERROR] Spread parameters are not supported in class parameters.
 //│ ║  l.+2: 	  class A(...r) with
 //│ ╙──      	          ^^^^
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'r'
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+5: 	  new A(1, 2, 3)
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╟── Constructor of class 'A' expected 0 arguments, but got 3
+//│ ║  l.+2: 	  class A(...r) with
+//│ ╙──      	  ^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'push_back' has no resolved target
 //│ ║  l.+3: 	    fun a = r.push_back(x)
-//│ ║        	            ^
-//│ ╟── which references the symbol introduced here
-//│ ║  l.+2: 	  class A(...r) with
-//│ ╙──      	             ^
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'r'
-//│ ║  l.+4: 	    fun b = r
-//│ ║        	            ^
-//│ ╟── which references the symbol introduced here
-//│ ║  l.+2: 	  class A(...r) with
-//│ ╙──      	             ^
-//│ ═══[RUNTIME ERROR] ReferenceError: r is not defined
-//│ res = A()
+//│ ╙──      	            ^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ res = undefined
 
 
 
 // *** Mutability ***
 
 
+// The writes to val a exercise runtime freezing. The computed key adds a field to the mutable instance.
 // * Trivial case
 :sir
 :noSanityCheck
 fun main() =
   class C(val a)
   let c = new mut C(123)
-  set c.a = 0
-  set c.b = "hi"
+  @unsafe set c.a = 0
+  set c.("b") = "hi"
   let d = new C(456)
-  set d.a = 0
+  @unsafe set d.a = 0
   let e = C(789)
-  set e.a = 0
-  [c.a, c.b, d.a, e.a]
+  @unsafe set e.a = 0
+  [c.a, c.("b"), d.a, e.a]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let C;
 //│ define C as class C² {
@@ -297,13 +295,13 @@ fun main() =
 //│ define main⁰ as fun main¹() {
 //│   let c, d, e;
 //│   set c = new mut C²(123);
-//│   set c.a﹖ = 0;
-//│   set c.b﹖ = "hi";
+//│   set c.a¹ = 0;
+//│   set c!"b" = "hi";
 //│   set d = new C²(456);
-//│   set d.a﹖ = 0;
+//│   set d.a¹ = 0;
 //│   set e = C¹(789);
-//│   set e.a﹖ = 0;
-//│   return [c.a﹖, c.b﹖, d.a﹖, e.a﹖]
+//│   set e.a¹ = 0;
+//│   return [c.a¹, c!"b", d.a¹, e.a¹]
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -313,18 +311,18 @@ fun main() =
 class C(val a)
 
 let c = new mut C(123)
-set c.a = 0
-set c.b = "hi"
+@unsafe set c.a = 0
+set c.("b") = "hi"
 let d = new C(456)
-set d.a = 0
+@unsafe set d.a = 0
 let e = C(789)
-set e.a = 0
+@unsafe set e.a = 0
 //│ c = C(0)
 //│ d = C(456)
 //│ e = C(789)
 
 :expect [0, "hi", 456, 789]
-[c.a, c.b, d.a, e.a]
+[c.a, c.("b"), d.a, e.a]
 //│ = [0, "hi", 456, 789]
 
 // * Nontrivial case
@@ -334,13 +332,13 @@ fun main(x) =
   class C(val a) with
     fun get = x + a
   let c = new mut C(123)
-  set c.a = 0
-  set c.b = "hi"
+  @unsafe set c.a = 0
+  set c.("b") = "hi"
   let d = new C(456)
-  set d.a = 0
+  @unsafe set d.a = 0
   let e = C(789)
-  set e.a = 0
-  [c.a, c.b, d.a, e.a, c.get, d.get, e.get]
+  @unsafe set e.a = 0
+  [c.a, c.("b"), d.a, e.a, c.get, d.get, e.get]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let C;
 //│ define C as class C⁴ {
@@ -358,13 +356,13 @@ fun main(x) =
 //│ define main² as fun main³(x) {
 //│   let c, d, e;
 //│   set c = new mut C⁴(123, x);
-//│   set c.a﹖ = 0;
-//│   set c.b﹖ = "hi";
+//│   set c.a³ = 0;
+//│   set c!"b" = "hi";
 //│   set d = new C⁴(456, x);
-//│   set d.a﹖ = 0;
+//│   set d.a³ = 0;
 //│   set e = new C⁴(789, x);
-//│   set e.a﹖ = 0;
-//│   return [c.a﹖, c.b﹖, d.a﹖, e.a﹖, c.get﹖, d.get﹖, e.get﹖]
+//│   set e.a³ = 0;
+//│   return [c.a³, c!"b", d.a³, e.a³, c.get¹, d.get¹, e.get¹]
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -381,18 +379,18 @@ class C(val a) with
 //│ x = 42
 
 let c = new mut C(123)
-set c.a = 0
-set c.b = "hi"
+@unsafe set c.a = 0
+set c.("b") = "hi"
 let d = new C(456)
-set d.a = 0
+@unsafe set d.a = 0
 let e = C(789)
-set e.a = 0
+@unsafe set e.a = 0
 //│ c = C(0)
 //│ d = C(456)
 //│ e = C(789)
 
 :expect [0, "hi", 456, 789, 42, 498, 831]
-[c.a, c.b, d.a, e.a, c.get, d.get, e.get]
+[c.a, c.("b"), d.a, e.a, c.get, d.get, e.get]
 //│ = [0, "hi", 456, 789, 42, 498, 831]
 
 

@@ -1,3 +1,4 @@
+:.
 :js
 :staging
 
@@ -19,7 +20,7 @@ staged module DupeFunctionName with
 class C(val x)
 
 staged module Selection with
-  fun f(x) =
+  fun f(x: { call: () -> Any }) =
     x.call()
     C(1).x is Bool
 //│ > fun ctor_() = ()
@@ -27,7 +28,7 @@ staged module Selection with
 //│ >   let {scrut, tmp}
 //│ >   x.call()
 //│ >   tmp = C(1)
-//│ >   scrut = tmp.x
+//│ >   scrut = (tmp.x as!! Int)
 //│ >   if scrut is
 //│ >     Bool then true
 //│ >     else false
