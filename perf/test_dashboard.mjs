@@ -10,6 +10,14 @@ function entry(id, date, name, value, unit) {
   return {commit: {id, url: '/' + id}, date, benches: [{name, value, unit}]};
 }
 
+function renderData(data) {
+  const elements = {};
+  // Capture the generated sections and comparison table. The chart layout needs a browser.
+  const document = {getElementById: id => elements[id] ??= {}, querySelectorAll: () => []};
+  runInNewContext(script, {window: {BENCHMARK_DATA: data}, document, localStorage: {getItem: () => '20'}});
+  return elements;
+}
+
 function render(base) {
   const time = [entry('complete', 1, 'latency', 10, 'ms')];
   // Even the shortest dashboard history setting (20 commits) can hide the complete baseline.
@@ -18,11 +26,7 @@ function render(base) {
   const memory = [entry('complete', 1, 'heap', 30, 'MB'),
                   {...entry('feature', 22, 'heap', 30, 'MB'), pr: true}];
   const data = {pr: {base, number: 1, title: 'Feature'}, entries: {Time: time, Memory: memory}};
-  const elements = {};
-  // Capture the generated header and comparison table. The chart layout needs a browser.
-  const document = {getElementById: id => elements[id] ??= {}, querySelectorAll: () => []};
-  runInNewContext(script, {window: {BENCHMARK_DATA: data}, document, localStorage: {getItem: () => '20'}});
-  return elements;
+  return renderData(data);
 }
 
 test('PR comparisons use the recorded baseline even outside the visible history', () => {
@@ -35,4 +39,108 @@ test('PR pages with no recorded baseline omit comparisons with hkmc2', () => {
   const {meta, summary} = render(null);
   assert.match(meta.innerHTML, /no hkmc2 results to compare with/);
   assert.doesNotMatch(summary.innerHTML, /vs hkmc2/);
+});
+
+test('A PR keeps the noise range from before its archived chart history', () => {
+  const data = {pr: {base: 'base', noiseRanges: {latency: [90, 115]}}, entries: {
+    Time: [entry('base', 1, 'latency', 100, 'ms'),
+           {...entry('feature', 2, 'latency', 110, 'ms'), pr: true}],
+  }};
+  assert.match(renderData(data).summary.innerHTML, /<td class="same">\+10\.0%/);
+});
+
+function renderHistory(history, prValues) {
+  const time = history.map((v, i) => entry('h' + i, i, 'latency', v, 'ms'));
+  time.push({...entry('feature', history.length, 'latency', prValues.latency, 'ms'), pr: true});
+  const memory = history.map((v, i) => entry('h' + i, i, 'run / peak RSS', 100, 'MB'));
+  memory.push({...entry('feature', history.length, 'run / peak RSS', prValues.rss, 'MB'), pr: true});
+  const data = {pr: {base: 'h' + (history.length - 1), number: 1, title: 'Feature'}, entries: {Time: time, Memory: memory}};
+  return renderData(data).summary.innerHTML;
+}
+
+test('Changes within the recent range of hkmc2 are not marked', () => {
+  // The baseline is 100, but hkmc2 measured up to 112 recently.
+  const summary = renderHistory([112, 95, 100], {latency: 110, rss: 100});
+  assert.match(summary, /latency<\/a><\/td><td>100 ms<\/td><td>110 ms<\/td><td class="same">\+10\.0%/);
+  assert.match(renderHistory([112, 95, 100], {latency: 115, rss: 100}), /<td class="worse">\+15\.0%/);
+});
+
+test('RSS changes are never marked', () => {
+  const summary = renderHistory([100], {latency: 100, rss: 143});
+  assert.match(summary, /run \/ peak RSS<\/a><\/td><td>100 MB<\/td><td>143 MB<\/td><td class="same">\+43\.0%/);
+});
+
+test('A metric that falls to zero has a measurable change', () => {
+  const summary = renderHistory([100], {latency: 0, rss: 100});
+  assert.match(summary, /latency<\/a><\/td><td>100 ms<\/td><td>0\.0 ms<\/td><td class="better">−100\.0%/);
+});
+
+test('A change of exactly five percent is neutral in either direction', () => {
+  for (const latency of [95, 105]) {
+    const summary = renderHistory([100], {latency, rss: 100});
+    assert.match(summary, /<td class="same">[+−]5\.0%/);
+    assert.doesNotMatch(summary, /class="(?:better|worse)"/);
+  }
+});
+
+test('The memory tile is omitted when only RSS memory metrics exist', () => {
+  const time = [entry('h0', 0, 'latency', 100, 'ms')];
+  const memory = [entry('h0', 0, 'run / peak RSS', 100, 'MB')];
+  const elements = renderData({entries: {Time: time, Memory: memory}});
+  assert.match(elements.summary.innerHTML, /All times, geometric mean/);
+  assert.doesNotMatch(elements.summary.innerHTML, /All memory/);
+  assert.doesNotMatch(elements.summary.innerHTML, /NaN/);
+});
+
+test('The worksheet RSS headline shows both changes in neutral colors', () => {
+  const metric = 'worksheet / JS retained RSS';
+  const {summary} = renderData({entries: {Memory: [
+    entry('first', 1, metric, 100, 'MB'), entry('previous', 2, metric, 200, 'MB'),
+    entry('last', 3, metric, 150, 'MB'),
+  ]}});
+  assert.match(summary.innerHTML, /<span class="same">−25\.0%<\/span> vs previous/);
+  assert.match(summary.innerHTML, /<span class="same">\+50\.0%<\/span> over 3/);
+});
+
+test('Allocation and retained heap charts and summary links use the memory section', () => {
+  const latency = 'parsing / compile / JVM warm';
+  const metrics = ['compile / JVM allocated', 'compile / JVM retained heap', 'compile / JS retained heap'];
+  const {sections, summary} = renderData({entries: {
+    Time: [entry('h', 1, latency, 10, 'ms')],
+    Memory: metrics.map(metric => entry('h', 1, 'parsing / ' + metric, 12, 'MB')),
+  }});
+  const [time, memory] = sections.innerHTML.split('<h2 id="memory">');
+  assert.match(time, /data-metric="compile \/ JVM warm"/);
+  for (const metric of metrics) {
+    assert.ok(memory.includes(`data-metric="${metric}"`));
+    assert.ok(summary.innerHTML.includes(`href="#memory">parsing / ${metric}</a>`));
+  }
+});
+
+test('Charts start at zero, zoom to the data, and keep a finite scale for zero samples', () => {
+  const time = entry('first', 1, 'latency', 100, 'ms');
+  const svg = {}, unit = {}, elements = {};
+  const fig = {dataset: {metric: 'latency', apps: ''}, clientWidth: 200, clientHeight: 150,
+               querySelector: () => svg, parentNode: {querySelector: () => unit}};
+  const buttons = ['1', '0'].map(zero => ({
+    dataset: {zero}, setAttribute(name, value) { this[name] = value; },
+    addEventListener(event, handler) { this[event] = handler; },
+  }));
+  const document = {getElementById: id => elements[id] ??= {},
+    querySelectorAll: selector => selector === '.fig' ? [fig] : selector.includes('[data-zero]') ? buttons : []};
+  const store = new Map();
+  runInNewContext(script, {window: {BENCHMARK_DATA: {entries: {Time: [time]}}}, document,
+    localStorage: {getItem: key => store.get(key), setItem: (key, value) => store.set(key, value)},
+    ResizeObserver: class { observe() {} }});
+  const firstTick = () => Number(svg.innerHTML.match(/text-anchor="end">([^<]+)<\/text>/)[1]);
+  assert.equal(firstTick(), 0);
+  assert.equal(buttons[0]['aria-pressed'], true);
+  buttons[1].click();
+  assert.ok(firstTick() > 0 && firstTick() < 100);
+  assert.equal(store.get('perf-zero'), '0');
+  time.benches[0].value = 0;
+  buttons[1].click();
+  assert.doesNotMatch(svg.innerHTML, /NaN|Infinity/);
+  buttons[0].click();
+  assert.equal(firstTick(), 0);
 });
