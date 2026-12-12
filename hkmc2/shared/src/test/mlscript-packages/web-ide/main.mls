@@ -92,12 +92,13 @@ fun shouldCompile(path: Str) =
   if
     not path.endsWith(".mls") then false
     isStandardNode(node) then false
-    isCompiledNode(node) then false
+    isCompiledNode(node) and index.currentOutputs.has(path) then false
     else true
 
 fun isCompilationFile(path: Str) = if
   path.endsWith(".mls") then true
   path.endsWith(".mjs") then true
+  path.endsWith(".js") then true
   else false
 
 fun filesForCompilation() =
@@ -150,8 +151,10 @@ fun collectImportClosure(files, targetPath: Str) =
   if targetPath is ~Absent as path and path !== "" and path.endsWith(".mls") and Reflect.has(files, path) do
     targets.add(path)
     queue.push(path)
-  while queue.length > 0 do
-    let current = queue.shift()
+  let position = 0
+  while position < queue.length do
+    let current = queue.at(position)
+    set position += 1
     importSpecifiers(files.(current)).forEach of (specifier, ...) =>
       if mlsImportTarget(files, current, specifier) is
         ~null as dependency do
@@ -387,7 +390,7 @@ fun compileTarget(targetPath: Str) =
     targetPaths = collected.at(1)
   index.compile(targetPaths, allFiles)
     .then(response =>
-      if compileSuccess(targetPaths, response) and autoRunAfterCompileEnabled() do executeFile(targetPath)
+      if response is ~null and compileSuccess(targetPaths, response) and autoRunAfterCompileEnabled() do executeFile(targetPath)
     )
     .'catch(error => handleCompileFatal(targetPath, error))
 
@@ -426,7 +429,7 @@ fun compileThenExecute(filePath: Str, mjsPath) =
     allFiles = collected.at(0)
     targetPaths = collected.at(1)
     compilePromise = index.compile(targetPaths, allFiles).then of response =>
-      if compileSuccess(targetPaths, response) do runCompiledFile(filePath, mjsPath)
+      if response is ~null and compileSuccess(targetPaths, response) do runCompiledFile(filePath, mjsPath)
   compilePromise.'catch(error => handleCompileFatal(filePath, error))
 
 fun expandConsolePanel() =
@@ -470,6 +473,7 @@ fun switchProject(nextId) =
         //    EditorPanel) react to the `reset` event by clearing their state.
         //    Persistence ignores it, so the outgoing project's files remain
         //    safe in localStorage.
+        runner.terminate()
         fs.resetAll()
         setDiagnostics([])
         // 2. Re-inject the standard library. Std files carry `attrs.std = true`

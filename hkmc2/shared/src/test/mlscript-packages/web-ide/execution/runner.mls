@@ -138,17 +138,12 @@ fun run(execution: Execution, id, mainPath) =
   Logger.debug("Execution", "Files sent to worker", Object.keys(files))
   execution.worker.postMessage(runMessage(id, mainPath, files))
 
-fun isOutdated(id) = if latestExecution is
-  null then true
-  execution and execution.id !== id then true
-  else false
-
 fun handleVmConsole(kind, logMethod, payload) =
   if consolePanel() is
     ~null as panel do panel.log(kind, ...payload)
 
 fun handleWorkerMessage(execution: Execution, id, sourcePath, mainPath, event: dyn) =
-  if isOutdated(id) then
+  if execution !== latestExecution then
     Logger.warn("Execution", "Received message from outdated worker, terminating it")
     execution.worker.terminate()
   else
@@ -181,7 +176,7 @@ fun handleWorkerMessage(execution: Execution, id, sourcePath, mainPath, event: d
       "console.warn" then handleVmConsole("warn", "warn", payload)
       else ()
 
-fun handleWorkerError(execution: Execution, event: dyn) =
+fun handleWorkerError(execution: Execution, event: dyn) = if execution === latestExecution do
   Logger.error("Execution Worker", "Worker error event", workerErrorDetails(event))
   set execution.isRunning = false
   dispatchStatusChange("fatal", null)
@@ -196,7 +191,7 @@ fun handleWorkerError(execution: Execution, event: dyn) =
   if diagnosticsInspector() is
     ~null as panel do panel.setOutput(workerErrorMessage(event))
 
-fun handleMessageError(execution: Execution, event) =
+fun handleMessageError(execution: Execution, event) = if execution === latestExecution do
   Logger.error("Execution Worker", "Worker message error", event)
   set execution.isRunning = false
   dispatchStatusChange("fatal", null)
@@ -228,12 +223,14 @@ fun execute(mainPath, sourcePath) = if cleanupPreviousExecution() do
   set execution.worker.onerror = (event: dyn) => handleWorkerError(execution, event)
   execution.worker.addEventListener("messageerror", (event: dyn) => handleMessageError(execution, event))
 
+// A worker loading its dependencies can request the file tree after a project switch.
+// Detach it even if it has not announced that it is ready to run.
 fun terminate() = if latestExecution is
-  ~null as execution and execution.isRunning do
-    Logger.warn("Execution", "Terminating worker")
-    execution.worker.terminate()
-    set execution.isRunning = false
-    dispatchStatusChange("aborted", null)
-    if consolePanel() is
-      ~null as panel do panel.log("warn", "Execution terminated by user")
+  ~null as execution do
     set latestExecution = null
+    execution.worker.terminate()
+    if execution.isRunning do
+      set execution.isRunning = false
+      dispatchStatusChange("aborted", null)
+      if consolePanel() is
+        ~null as panel do panel.log("warn", "Execution terminated")

@@ -230,6 +230,7 @@ class ToolbarPanel extends HTMLElement with
   fun setCompilationStatus(nextStatus) =
     set isCompiling = nextStatus === "running"
     if nextStatus is
+      "idle" then setStatus("idle", null)
       "running" then setStatus("compiling", null)
       "fatal" then setStatus("fatal", null)
       "error" then setStatus("error", null)

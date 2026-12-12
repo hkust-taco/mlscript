@@ -72,6 +72,11 @@ class PackageTestRunner
             println(s"Compiling: [${fansi.Bold.On(packageName)}] ${fansi.Color.Green(relativeName)}")
           
           compile(file)
+
+      if packageName === "web-ide" then
+        it("keeps worker replies and generated files in the originating workspace"):
+          val script = os.pwd/"hkmc2"/"js"/"src"/"test"/"support"/"web-ide-smoke.mjs"
+          os.proc("node", script).call()
 end PackageTestRunner
 
 object PackageTestRunner:

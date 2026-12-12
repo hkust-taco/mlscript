@@ -108,7 +108,11 @@ fun timestampEntries(files) =
   Object.keys(files).map(path => [path, 0])
 
 fun setFiles(files) =
+  // Project snapshots reuse both paths and timestamps. Discard the previous
+  // compiler's imported symbols along with its pending indexing work.
   set
+    compiler = null
+    indexQueue = mut []
     filesStore = Object.assign(mut {}, files)
     fileTimestamps = Object.fromEntries(timestampEntries(filesStore))
     symbolRecords = mut {}
@@ -270,12 +274,6 @@ fun changePathSet(changes: Array[dyn]) =
     if change.newPath is ~Absent as newPath and newPath.endsWith(".mls") do paths.add(newPath)
   paths
 
-fun recordDependsOnAny(record: dyn, paths: Set[Str]) =
-  let depends = false
-  record.dependencies.forEach of (path, ...) =>
-    if paths.has(path) do set depends = true
-  depends
-
 fun pathHasUnknownDependencies(path, changedPaths: Set[Str]) =
   if changedPaths.has(path) then false
   else if symbolRecords.(path) is
@@ -285,36 +283,34 @@ fun pathHasUnknownDependencies(path, changedPaths: Set[Str]) =
       else true
     else true
 
-fun hasUnknownDependencies(changedPaths: Set[Str]) =
-  let unknown = false
-  allMlsPaths().forEach of (path, ...) =>
-    if pathHasUnknownDependencies(path, changedPaths) do set unknown = true
-  unknown
-
-fun shouldReindexAll(changedPaths: Set[Str]) =
-  if changedPaths.has("/std/Prelude.mls") then true
-  else hasUnknownDependencies(changedPaths)
-
-fun impactedPathShouldBeAdded(path, impacted: Set[Str]) =
-  if impacted.has(path) then false
-  else if symbolRecords.(path) is
-    ~Absent as record then recordDependsOnAny(record, impacted)
-    else false
-
 fun impactedIndexPaths(changes: Array[dyn]) =
-  let changedPaths = changePathSet(changes)
-  if shouldReindexAll(changedPaths) then allMlsPaths()
-  else
-    let
-      impacted = new Set(changedPaths)
-      changed = true
-    while changed do
-      set changed = false
-      allMlsPaths().forEach of (path, ...) =>
-        if impactedPathShouldBeAdded(path, impacted) do
-          impacted.add(path)
-          set changed = true
-    Array.from(impacted).filter(path => shouldAnalyze(path))
+  let
+    impacted = changePathSet(changes)
+    paths = allMlsPaths()
+  if
+    impacted.has("/std/Prelude.mls") then paths
+    paths.some((path, ...) => pathHasUnknownDependencies(path, impacted)) then paths
+    else
+      // Follow reverse edges once. Rescanning the whole project per level of
+      // a long import chain makes editing the deepest dependency quadratic.
+      let
+        importers = new Map[Str, Array[Str]]()
+        queue = Array.from(impacted)
+        position = 0
+      paths.forEach of (path, ...) =>
+        if not impacted.has(path) and symbolRecords.(path) is ~Absent as record do
+          record.dependencies.forEach of (dependency, ...) =>
+            if importers.get(dependency) is
+              Absent then importers.set(dependency, mut [path])
+              users then users.push(path)
+      while position < queue.length do
+        if importers.get(queue.at(position)) is ~Absent as users do
+          users.forEach of (path, ...) =>
+            if not impacted.has(path) do
+              impacted.add(path)
+              queue.push(path)
+        set position += 1
+      queue.filter(path => shouldAnalyze(path))
 
 fun postReady(revision, document) =
   self.postMessage(readyMessage(revision, SymbolTree.normalizeDocument(document, revision)))

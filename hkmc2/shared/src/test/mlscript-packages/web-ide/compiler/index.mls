@@ -15,6 +15,22 @@ val compilerWorker = new Worker("/compiler/worker.mjs", workerOptions())
 
 val callbackMap = new Map[Str, dyn]()
 
+// A persisted "compiled" flag describes one file. Imported definitions may have
+// changed since emission, including definitions inlined into the entry point.
+val currentOutputs = new Set[Str]()
+
+fun cancelPending() = if callbackMap.size > 0 do
+  callbackMap.forEach of (callbacks, ...) => callbacks.resolve(null)
+  callbackMap.clear()
+  dispatchStatus('idle)
+
+fun invalidateCompilation(event: dyn) = if event.'type is
+  "reset" | "create" | "write" | "delete" | "rename" do
+    currentOutputs.clear()
+    cancelPending()
+
+fs.subscribe(invalidateCompilation, unsafe.undefined)
+
 fun statusDetail(status) =
   mut { :status }
 
@@ -63,15 +79,6 @@ fun errorEventStack(event: dyn) = if
   event.error.stack is Absent then String(event.error)
   else String(event.error.stack)
 
-fun errorName(error: dyn) =
-  messageOrFallback(error.name, "CompilerError")
-
-fun errorMessage(error: dyn) =
-  messageOrFallback(error.message, String(error))
-
-fun errorStack(error: dyn) =
-  messageOrFallback(error.stack, "")
-
 fun objectOrEmpty(value) = if
   value is Absent then mut {}
   value is null then mut {}
@@ -81,15 +88,8 @@ fun applyChanges(changes) =
   Object.entries(objectOrEmpty(changes)).forEach of (entry, ...) =>
     fs.write(entry.at(0), entry.at(1))
 
-fun resolveCallback(id, diagnostics, changes) = if callbackMap.get(id) is
-  Absent then Logger.error("Compiler", "No callback found for id", id)
-  callbacks then
-    callbacks.resolve(successResult(diagnostics, changes))
-    callbackMap.delete(id)
-
 fun rejectCallback(id, name, message, stack) = if callbackMap.get(id) is
-  Absent then Logger.error("Compiler", "No callback found for id", id)
-  callbacks then
+  ~Absent as callbacks do
     callbacks.reject(mut
       name: name
       message: message
@@ -105,24 +105,29 @@ fun handleProtocolError(detail, message) =
   Logger.error("Compiler Worker", detail, message)
   rejectAllCallbacks("CompilerWorkerProtocolError", detail, "")
 
-fun handleCompileSuccessWithId(id, message: dyn) =
-  js.try_catch(
-    () =>
-      let
-        result = message.result
-        changes = objectOrEmpty(message.changes)
-        diagnostics = diagnosticsFrom(result)
-      Logger.info("Compiler", "Compilation finished", diagnostics)
-      applyChanges(changes)
-      resolveCallback(id, diagnostics, changes)
-    error => rejectCallback(id, errorName(error), errorMessage(error), errorStack(error))
-  )
+fun handleCompileSuccessWithId(id, message: dyn) = if callbackMap.get(id) is
+  ~Absent as callbacks do
+    // Reject stale replies before touching the live project. Remove this request
+    // first because writing generated files also notifies filesystem subscribers.
+    callbackMap.delete(id)
+    js.try_catch(
+      () =>
+        let
+          result = message.result
+          changes = objectOrEmpty(message.changes)
+          diagnostics = diagnosticsFrom(result)
+        Logger.info("Compiler", "Compilation finished", diagnostics)
+        applyChanges(changes)
+        compiledFilesFrom(result).forEach of (path, ...) => currentOutputs.add(path)
+        callbacks.resolve(successResult(diagnostics, changes))
+      error => callbacks.reject(error)
+    )
 
 fun handleCompileSuccess(message: dyn) = if message.id is
   Absent then handleProtocolError("Compiler worker success message missing callback id", message)
   id then handleCompileSuccessWithId(id, message)
 
-fun handleCompileErrorWithId(id, message: dyn) =
+fun handleCompileErrorWithId(id, message: dyn) = if callbackMap.has(id) do
   let
     name = messageOrFallback(message.name, "CompilerError")
     detail = messageOrFallback(message.message, "Compiler failed without an error message")
@@ -164,6 +169,7 @@ fun makeUniqueID() =
 
 fun compile(filePaths, allFiles) =
   Reflect.construct of Promise, [(resolve, reject) =>
+    cancelPending()
     dispatchStatus("running")
     let id = makeUniqueID()
     callbackMap.set(id, callbackRecord(resolve, reject))
