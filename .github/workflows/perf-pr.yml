@@ -39,13 +39,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          if [ -z "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[] | select(.name == "perf-results") | .id')" ]; then
-            echo "The run has no results."
-            exit 0
-          fi
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name perf-results --dir "$RUNNER_TEMP/results"
-          echo "found=true" >> "$GITHUB_OUTPUT"
+        run: bash perf/download_pr_results.sh
 
       - uses: actions/checkout@v5
         if: steps.results.outputs.found
