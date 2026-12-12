@@ -60,9 +60,15 @@ def checkout_base(sha, directory):
         subprocess.run(["git", "-C", directory, "clean", "-ffdq", "-e", "target/", "-e", "node_modules"], check=True)
     else:
         git("worktree", "add", "--detach", "--lock", "--reason", reason, directory, sha)
-    modules = os.path.join(directory, "node_modules")
-    if not os.path.exists(modules):
-        os.symlink(os.path.join(bench.ROOT, "node_modules"), modules)
+
+
+def install_base_dependencies(directory):
+    """Install the baseline commit's Node dependencies before building and measuring it."""
+    modules = Path(directory, "node_modules")
+    if modules.is_symlink():
+        # npm ci removes the contents of node_modules. A reused cache can link to the head checkout.
+        modules.unlink()
+    subprocess.run(["npm", "ci"], cwd=directory, check=True)
 
 
 def flagged_metrics(results, data):
@@ -123,6 +129,7 @@ def main():
     bench.log(f"Measuring again, alternating with hkmc2 at {commit['id'][:8]}: {', '.join(changes)}")
 
     checkout_base(commit["id"], args.base_dir)
+    install_base_dependencies(args.base_dir)
     bench.build(args.base_dir)
     samples = measure_again(changes, {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()},
                             args.rounds, bench.iterations(False))

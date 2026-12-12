@@ -1,3 +1,5 @@
+import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,7 +22,6 @@ class CheckoutBaseTests(unittest.TestCase):
                                 "commit", "--allow-empty", "-m", message)
                 head = confirm.git("rev-parse", "HEAD").strip()
                 base = confirm.git("rev-parse", "HEAD^").strip()
-                (root / "node_modules").mkdir()
                 directory = root.parent / "baseline"
                 confirm.checkout_base(base, directory)
                 confirm.checkout_base(head, directory)
@@ -62,6 +63,28 @@ class CheckoutBaseTests(unittest.TestCase):
                 confirm.checkout_base(base, Path(tmp) / "baseline")
                 self.assertEqual(confirm.git("rev-list", "--count", base).strip(), "2")
                 self.assertEqual(confirm.git("rev-parse", "--is-shallow-repository").strip(), "false")
+
+
+class DependencyTests(unittest.TestCase):
+    def test_baseline_installs_its_own_locked_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base, head_modules = Path(tmp, "base"), Path(tmp, "head", "node_modules")
+            base.mkdir()
+            head_modules.mkdir(parents=True)
+            (head_modules / "head-only").write_text("keep")
+            (base / "node_modules").symlink_to(head_modules, target_is_directory=True)
+            package = {"name": "fixture", "version": "1.0.0"}
+            (base / "vendor").mkdir()
+            (base / "vendor/package.json").write_text(json.dumps(package))
+            manifest = {"name": "app", "version": "1.0.0", "dependencies": {"fixture": "file:vendor"}}
+            (base / "package.json").write_text(json.dumps(manifest))
+            (base / "package-lock.json").write_text(json.dumps({"lockfileVersion": 3, "packages": {
+                "": manifest, "vendor": package, "node_modules/fixture": {"resolved": "vendor", "link": True}}}))
+            with patch.dict(os.environ, {"npm_config_offline": "true", "npm_config_cache": tmp}):
+                confirm.install_base_dependencies(base)
+            self.assertEqual(json.loads((base / "node_modules/fixture/package.json").read_text()), package)
+            self.assertEqual((head_modules / "head-only").read_text(), "keep")
+            self.assertFalse((head_modules / "fixture").exists())
 
 
 class MeasureAgainTests(unittest.TestCase):
