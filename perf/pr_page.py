@@ -2,7 +2,7 @@
 """Publishes the results of a PR's performance run as a dashboard page, and writes its PR comment.
 
     python3 perf/pr_page.py --pages <gh-pages checkout> --results <results dir>
-        --event <workflow_run event JSON> --out <dir>
+        --event <workflow_run event JSON> --out <dir> [--publish]
 
 Finds the PR of the run with the GitHub API (needs GH_TOKEN), then writes, in the checkout of the
 `gh-pages` branch of mlscript-perf:
@@ -16,6 +16,9 @@ and, in <out>, `pr` (the PR number), `comment.md` (a summary linking the page of
 `summary.md` (every metric, for the job summary). The pages of a PR are kept after it closes, as a
 record of how its commits performed.
 
+With --publish, use a dedicated gh-pages checkout with a Git committer identity and push access
+to origin. A rejected push retries the report against the updated dashboard history.
+
 The results come from a run of the PR's code, which may come from a fork, so they are validated
 here and only ever handled as data.
 """
@@ -27,6 +30,7 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -187,31 +191,16 @@ def comment(results, base, base_commit, commit, page_url, run_url):
     return "\n".join(lines) + "\n"
 
 
-def main():
-    p = argparse.ArgumentParser()
-    for a in ("pages", "results", "event", "out"):
-        p.add_argument("--" + a, required=True)
-    args = p.parse_args()
-
-    results = validate(compare.load_results(args.results))
-    with open(args.event) as f:
-        run = json.load(f)["workflow_run"]
-    pr = find_pr(run)
-    if pr is None:
-        sys.exit(f"Cannot identify a unique PR for {run['html_url']}.")
-    repo = run["repository"]["full_name"]
-    c = api(f"/repos/{repo}/commits/{run['head_sha']}")
-    commit = {"id": c["sha"], "message": c["commit"]["message"], "timestamp": c["commit"]["committer"]["date"],
-              "url": f"https://github.com/{repo}/pull/{pr['number']}/commits/{c['sha']}"}
-
-    data_js = os.path.join(args.pages, "dev", "bench", "data.js")
+def write_report(pages, out, results, run, pr, commit):
+    """Write the PR pages, comment and summary against the history in this gh-pages checkout."""
+    data_js = os.path.join(pages, "dev", "bench", "data.js")
     history = None
     if os.path.exists(data_js):
         with open(data_js) as f:
             history = compare.parse_data(f.read())
     base, base_commit = compare.baseline(history)
 
-    pr_dir = os.path.join(args.pages, "pr", str(pr["number"]))
+    pr_dir = os.path.join(pages, "pr", str(pr["number"]))
     runs_json = os.path.join(pr_dir, "runs.json")
     runs = []
     if os.path.exists(runs_json):
@@ -230,14 +219,51 @@ def main():
     write_page(pr_dir, data)
 
     page_url = f"{compare.PAGES_URL}pr/{pr['number']}/{run_dir}/"
-    os.makedirs(args.out, exist_ok=True)
-    with open(os.path.join(args.out, "pr"), "w") as f:
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "pr"), "w") as f:
         f.write(str(pr["number"]))
-    with open(os.path.join(args.out, "comment.md"), "w") as f:
+    with open(os.path.join(out, "comment.md"), "w") as f:
         f.write(comment(results, base, base_commit, commit, page_url, run["html_url"]))
-    with open(os.path.join(args.out, "summary.md"), "w") as f:
+    with open(os.path.join(out, "summary.md"), "w") as f:
         f.write(f"### Performance of PR #{pr['number']} at `{commit['id'][:8]}`\n\n[Dashboard of this run]({page_url})\n\n"
                 + compare.table(results, base, base_commit))
+
+
+def main():
+    p = argparse.ArgumentParser()
+    for a in ("pages", "results", "event", "out"):
+        p.add_argument("--" + a, required=True)
+    p.add_argument("--publish", action="store_true", help="commit and push the pages to origin/gh-pages")
+    args = p.parse_args()
+
+    results = validate(compare.load_results(args.results))
+    with open(args.event) as f:
+        run = json.load(f)["workflow_run"]
+    pr = find_pr(run)
+    if pr is None:
+        sys.exit(f"Cannot identify a unique PR for {run['html_url']}.")
+    repo = run["repository"]["full_name"]
+    c = api(f"/repos/{repo}/commits/{run['head_sha']}")
+    commit = {"id": c["sha"], "message": c["commit"]["message"], "timestamp": c["commit"]["committer"]["date"],
+              "url": f"https://github.com/{repo}/pull/{pr['number']}/commits/{c['sha']}"}
+
+    git = ["git", "-C", args.pages]
+    for attempt in range(5):
+        if attempt:
+            # perf.yml can publish a new hkmc2 baseline between our checkout and push. Build the
+            # next report on the remote tip so its pages, comment and summary all use that history.
+            time.sleep(attempt * 5)
+            subprocess.run([*git, "fetch", "origin", "refs/heads/gh-pages"], check=True)
+            subprocess.run([*git, "checkout", "--detach", "FETCH_HEAD"], check=True)
+        write_report(args.pages, args.out, results, run, pr, commit)
+        if not args.publish:
+            return
+        subprocess.run([*git, "add", "pr"], check=True)
+        subprocess.run([*git, "commit", "-m", f"Add the results of PR #{pr['number']} at {commit['id']}"], check=True)
+        push = subprocess.run([*git, "push", "origin", "HEAD:refs/heads/gh-pages"])
+        if push.returncode == 0:
+            return
+    sys.exit("Could not push the PR report to gh-pages after five attempts.")
 
 
 if __name__ == "__main__":

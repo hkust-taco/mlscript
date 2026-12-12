@@ -1,3 +1,9 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -131,3 +137,54 @@ class DataTests(unittest.TestCase):
         self.assertEqual(time[-1], {"commit": {"id": "p"}, "date": 1, "pr": True, "benches": [bench("t", 1)]})
         self.assertEqual(data["entries"]["Memory"][-1]["benches"], [])
         self.assertIsNone(data["pr"]["base"])
+
+
+class PublishTests(unittest.TestCase):
+    def test_rejected_push_regenerates_pages_comment_and_summary(self):
+        identity = {"GIT_AUTHOR_NAME": "Test", "GIT_COMMITTER_NAME": "Test",
+                    "GIT_AUTHOR_EMAIL": "test@example.org", "GIT_COMMITTER_EMAIL": "test@example.org",
+                    "GIT_CONFIG_GLOBAL": os.devnull}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, identity):
+            root = Path(tmp)
+            pages, remote, out = root / "pages", root / "remote.git", root / "report"
+
+            def git(cwd, *args):
+                return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+            git(root, "init", "--bare", "-b", "gh-pages", remote)
+            git(root, "clone", remote, pages)
+            git(pages, "commit", "--allow-empty", "-m", "Initial dashboard")
+            base = {"id": "new-base", "url": "https://example.org/base"}
+            history = {"entries": {"Time": [{"commit": base, "benches": [bench("t", 10)]}],
+                                   "Memory": [{"commit": base, "benches": [bench("m", 20, "MB")]}]}}
+            pr_page.write_page(pages / "dev/bench", history)
+            git(pages, "add", "dev")
+            git(pages, "commit", "-m", "Publish hkmc2 measurements")
+            git(pages, "push", "origin", "gh-pages")
+            # The publisher checked out gh-pages before the hkmc2 measurements arrived.
+            git(pages, "checkout", "--detach", "HEAD^")
+
+            (root / "time.json").write_text(json.dumps([bench("t", 15)]))
+            (root / "memory.json").write_text(json.dumps([bench("m", 20, "MB")]))
+            pr = {"number": 7, "title": "Feature", "html_url": "https://example.org/pr/7"}
+            commit = {"sha": "0123456789", "commit": {"message": "Feature", "committer": {"date": "2026-01-01"}}}
+            run = {"head_sha": commit["sha"], "html_url": "https://example.org/run",
+                   "repository": {"id": 1, "full_name": "org/repo"},
+                   "pull_requests": [{"number": 7, "base": {"repo": {"id": 1}}}]}
+            event = root / "event.json"
+            event.write_text(json.dumps({"workflow_run": run}))
+            argv = ["pr_page.py", "--publish", "--pages", str(pages), "--out", str(out),
+                    "--event", str(event), "--results", str(root)]
+            with patch.object(sys, "argv", argv), patch.object(pr_page, "api", side_effect=[pr, commit]), \
+                    patch.object(pr_page.time, "sleep") as sleep:
+                pr_page.main()
+            sleep.assert_called_once()
+
+            for path in ("pr/7/data.js", "pr/7/01234567/data.js"):
+                data = pr_page.compare.parse_data(git(remote, "show", "gh-pages:" + path))
+                self.assertEqual(data["pr"]["base"], base["id"])
+                self.assertEqual([e["commit"]["id"] for e in data["entries"]["Time"]], [base["id"], commit["sha"]])
+            for name in ("comment.md", "summary.md"):
+                report = (out / name).read_text()
+                self.assertIn(base["url"], report)
+                self.assertIn("+50.0%", report)

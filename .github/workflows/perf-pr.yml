@@ -55,31 +55,16 @@ jobs:
           token: ${{ secrets.PERF_DASHBOARD_TOKEN }}
           path: pages
 
-      - name: Write the pages
+      - name: Publish the pages
         if: steps.results.outputs.found
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 perf/pr_page.py --pages pages --results "$RUNNER_TEMP/results" \
+          git -C pages config user.name "github-actions[bot]"
+          git -C pages config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 perf/pr_page.py --publish --pages pages --results "$RUNNER_TEMP/results" \
             --event "$GITHUB_EVENT_PATH" --out "$RUNNER_TEMP/report"
           cat "$RUNNER_TEMP/report/summary.md" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Publish the pages
-        if: steps.results.outputs.found
-        working-directory: pages
-        run: |
-          git add pr
-          # The rebase of a rejected push recreates the commit, so it needs the identity as well.
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Add the results of PR #$(cat "$RUNNER_TEMP/report/pr") at ${{ github.event.workflow_run.head_sha }}"
-          # perf.yml pushes the results of hkmc2 to the same branch, possibly at the same time.
-          for i in 1 2 3 4 5; do
-            if git push origin gh-pages; then exit 0; fi
-            sleep $((i * 5))
-            git pull --rebase origin gh-pages
-          done
-          exit 1
 
       - name: Comment on the PR
         if: steps.results.outputs.found
