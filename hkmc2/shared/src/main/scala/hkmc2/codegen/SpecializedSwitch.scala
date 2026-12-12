@@ -75,7 +75,7 @@ private object PostCondRes:
 // that could possibly come before this result must be discarded.
 // isAbortive: indicates whether the result was computed for an abortive block. When merging results from
 // different branches, the results for this must be discarded.
-private case class PostCondRes(isImpure: Bool, isAbortive: Bool, varsMap: Map[ValueSymbol, Literal]):
+private case class PostCondRes(isImpure: Bool, isAbortive: Bool, varsMap: Map[ValueSymbol, Opt[Literal]]):
   def markImpure = copy(isImpure = true)
 
 // Combines postconditions from different branches.
@@ -101,7 +101,7 @@ extension (r: PostCondRes)
     if r.isAbortive then r
     else if r2.isImpure then r2
     else PostCondRes(r.isImpure, r2.isAbortive, r.varsMap ++ r2.varsMap)
-  def +(v: ValueSymbol -> Literal): PostCondRes = PostCondRes(r.isImpure, r.isAbortive, r.varsMap + v)
+  def +(v: ValueSymbol -> Opt[Literal]): PostCondRes = PostCondRes(r.isImpure, r.isAbortive, r.varsMap + v)
 
 // Analyzes postconditions for a block. Namely, determines variables that are
 // definitely set to a certain literal.
@@ -118,8 +118,9 @@ private[codegen] final class PostCondAnalysis extends CachedAnalysis[Block, Post
   private def res(lhs: Opt[ValueSymbol], rhs: Result, rest: Block) =
     if rhs.isPure then lhs match
       case Some(lhs) => rhs match
-        case Value.Lit(lit) => PostCondRes(false, false, Map(lhs -> lit)) >=> analyze(rest)
-        case _ => analyze(rest)
+        case Value.Lit(lit) => PostCondRes(false, false, Map(lhs -> S(lit))) >=> analyze(rest)
+        // A pure non-literal right-hand side kills any earlier fact about `lhs`.
+        case _ => PostCondRes(false, false, Map(lhs -> N)) >=> analyze(rest)
       case None => analyze(rest)
     else analyze(rest).markImpure
   
@@ -187,8 +188,8 @@ private def findMatchChainRec(
     def unapply(b: Block) =
       if b.isAbortive then N
       else postCondAnalysis.analyze(b).varsMap.get(scrutRef.sym) match
-        case S(value) => S(value)
-        case N => N
+        case S(S(value)) => S(value)
+        case _ => N
   
   
   // Whether the current match may have a non-empty default case.
