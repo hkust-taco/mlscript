@@ -333,6 +333,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     case Value.This(sym) => scope.findThis_!(sym)
     case Value.Lit(Tree.StrLit(value)) => makeStringLiteral(value)
     case Value.MemberRef(_, obj: ObjectSymbol) if obj.associatedCls is Elaborator.ctx.builtins.Unit => unitValue
+    case Value.MemberRef(_, Elaborator.ctx.builtins.Unit) => doc"$unitValue.class"
     case Value.Lit(lit) => literal(lit)
     case Value.MemberRef(bms, disamb) =>
       if disamb.shouldBeLifted then doc"${scope.lookup_!(bms, bms.toLoc)}.class"
