@@ -182,9 +182,12 @@ object A
 
 :e
 fun foo(x) = if x is A() then 0
-//│ ╔══[COMPILATION ERROR] Class A does not have a parameter list
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
 //│ ║  l.+1: 	fun foo(x) = if x is A() then 0
-//│ ╙──      	                     ^
+//│ ║        	                     ^^^
+//│ ╟── Object definition 'A' does not take pattern arguments.
+//│ ║  l.XX: 	object A
+//│ ╙──      	^^^^^^^^
 
 :e
 fun foo(x) = if x is A(y) then y

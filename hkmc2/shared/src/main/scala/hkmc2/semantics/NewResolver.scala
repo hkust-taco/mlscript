@@ -3389,9 +3389,8 @@ class NewResolver:
         case N => Nil
         case S(args) => cls.paramsOpt match
           case N =>
-            if args.nonEmpty || (cls.kind is syntax.Cls) then
-              rctx.markError(res)
-              resolError(res, msg"${cls.describe.capitalize} does not take pattern arguments." -> cls.headerLoc :: Nil)
+            rctx.markError(res)
+            resolError(res, msg"${cls.describe.capitalize} does not take pattern arguments." -> cls.headerLoc :: Nil)
             Nil
           case S(ps) =>
             // Elaboration reports and removes rest parameters of class-like definitions,
