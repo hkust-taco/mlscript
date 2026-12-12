@@ -1,0 +1,9 @@
+:.
+
+// Exercise the emitted consumer, including its own binding with the same name.
+:silent
+import "../../mlscript-compile/slop/CaptureClient.mjs"
+
+:expect [42, 43, 100]
+CaptureClient()
+//│ = [42, 43, 100]
