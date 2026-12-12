@@ -518,3 +518,103 @@ fun nestedImplication(tag, gate) =
 
 [nestedImplication(1, false)(true), nestedImplication(2, "s")(true)]
 //│ Type: Object & {0: true, 1: true | 1}
+
+// Each returned forall captures its own outer argument, including in its bounds.
+class InvariantWitness[T]()
+fun oneWitness: InvariantWitness[1]
+fun wordWitness: InvariantWitness['word]
+fun bounded: [A] -> InvariantWitness[A] -> ([B extends A] -> B -> B)
+let forOne = bounded(oneWitness)
+let forWord = bounded(wordWitness)
+
+forOne(1)
+//│ Type: 1
+
+forWord('word)
+//│ Type: "word"
+
+:e
+forOne('word)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	forOne('word)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  "word"  <:  'B
+//│ ╟── because: cannot constrain  "word"  <:  'A
+//│ ╙── because: cannot constrain  "word"  <:  1
+//│ Type: 'B
+//│ Where:
+//│   "word" <: 'B
+//│   'B <: 'A
+//│   "word" <: 'A
+//│   1 <: 'A
+//│   'A <: 1
+
+fun keepFirst: [A] -> A -> ([B] -> B -> A)
+let keepOne = keepFirst(1)
+let keepWord = keepFirst('word)
+
+keepOne('word) as 1
+//│ Type: 1
+
+keepWord(1) as 'word
+//│ Type: "word"
+
+:e
+keepOne(2) as 'word
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type "word"
+//│ ║  l.+1: 	keepOne(2) as 'word
+//│ ║        	^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  "word"
+//│ ╙── because: cannot constrain  1  <:  "word"
+//│ Type: "word"
+
+// Checking the returned lambda opens the inner binder while keeping A rigid.
+fun chooseFirst: [A] -> A -> ([B] -> B -> A)
+fun chooseFirst(x) = y => x
+
+:e
+fun chooseSecond: [A] -> A -> ([B] -> B -> A)
+fun chooseSecond(x) = y => y
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type A
+//│ ║  l.+2: 	fun chooseSecond(x) = y => y
+//│ ║        	                           ^
+//│ ╙── because: cannot constrain  B  <:  A
+
+// An inferred arrow with a higher-rank parameter may return a scheme that captures x.
+fun applyFirst(f: [A] -> A -> ([B] -> B -> A), x) = f(x)
+let selectedOne = applyFirst(a => b => a, 1)
+let selectedWord = applyFirst(a => b => a, 'word)
+//│ Signature of applyFirst: ['A] -> ([outer, 'A1] -> ('A1) -> [outer outer1, 'B] -> ('B) -> 'A1, 'A) -> [outer outer2, 'B1] -> ('B1) -> 'A
+
+selectedOne(true) as 1
+//│ Type: 1
+
+selectedWord(false) as 'word
+//│ Type: "word"
+
+:e
+selectedWord(1) as 1
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type 1
+//│ ║  l.+1: 	selectedWord(1) as 1
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  1
+//│ ╙── because: cannot constrain  "word"  <:  1
+//│ Type: 1
+
+// Recursive calls check the declared polymorphic parameter before generalization.
+fun recur(f: [A] -> A -> A, ready: Bool) =
+  if ready is true then f(1) else recur(x => x, true)
+//│ Signature of recur: ([outer, 'A] -> ('A) -> 'A, Bool) -> 1
+
+recur(x => x, false) as 1
+//│ Type: 1
+
+:e
+fun badRec(f: [A] -> A -> A, ready: Bool) =
+  if ready is true then f(1) else badRec(x => 2, true)
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type A
+//│ ║  l.+2: 	  if ready is true then f(1) else badRec(x => 2, true)
+//│ ║        	                                              ^
+//│ ╟── because: cannot constrain  Bool  <:  true
+//│ ╙── because: cannot constrain  2  <:  A
+//│ Signature of badRec: ([outer, 'A1] -> ('A1) -> 'A1, Bool) -> 1

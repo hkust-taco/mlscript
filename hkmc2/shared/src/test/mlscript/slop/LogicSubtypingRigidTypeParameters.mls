@@ -57,7 +57,4 @@ fun capture(container) = (() => container) as [A] -> (() -> Container[A])
 //│ ╔══[COMPILATION ERROR] Checking this polymorphic signature would constrain a captured value using a type local to the body.
 //│ ║  l.+1: 	fun capture(container) = (() => container) as [A] -> (() -> Container[A])
 //│ ╙──      	                          ^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Expected a monomorphic type or an instantiable type here, but ('container) -> [outer, 'A] -> () -> Container['A] found
-//│ ║  l.+1: 	fun capture(container) = (() => container) as [A] -> (() -> Container[A])
-//│ ╙──      	           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ Signature of capture: ⊥
+//│ Signature of capture: (⊤) -> [outer, 'A] -> () -> Container['A]

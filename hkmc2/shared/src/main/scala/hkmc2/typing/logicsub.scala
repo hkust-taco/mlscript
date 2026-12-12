@@ -169,7 +169,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private def fundef(td: TermDefinition, lam: Term)
       (using ctx: InfCtx, cctx: CCtx, scope: Scope) = lam match
-    case Term.Lam(params, body) =>
+    case fn @ Term.Lam(PlainParamList(params), body) =>
       val sym = td.sym
       val signature = td.fullSignature match
         case S(_) => S(ctx.env(sym).value)
@@ -183,49 +183,108 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case N =>
         val outer = freshOuter(TempSymbol(S(lam), N, "outer"))(using ctx)
         given InfCtx = ctx.nestWithOuter(outer)
-        val funTyV = freshVar(sym)
-        ctx += sym -> funTyV // for recursive functions
-        val (res, _) = typeCheck(lam)
-        val funTy = tryMkMono(res, lam)
-        {
-          given CCtx = CCtx.init(lam, N)
-          constrain(funTy, funTyV)
-          val signature = generalize(funTy, S(outer), ctx.lvl + 1)
-          ctx += sym -> signature.scheme
-          onInferredSignature(sym, signature)
-        }
+        val locals = summon[InfCtx].nest
+        given CCtx = CCtx.init(fn, N)
+        val args = bindParams(params)(using locals)
+        val funTy =
+          if args.exists(mono(_).isEmpty) then
+            // Recursive calls must check higher-rank arguments against their
+            // declared binders. Such an arrow cannot be a monomorphic bound.
+            val ret = freshVar(body, "ret")
+            val eff = freshVar(body, "eff")
+            ctx += sym -> PolyFunType(args, ret, eff)
+            val inferred = inferLambda(fn, params, args)(using locals)
+            constrain(recursiveResult(inferred.ret, body), ret)
+            constrain(inferred.eff, eff)
+            inferred
+          else
+            val funTyV = freshVar(sym)
+            ctx += sym -> funTyV // for recursive functions
+            val inferred = inferLambda(fn, params, args)(using locals)
+            mono(inferred) match
+              case S(t) =>
+                constrain(t, funTyV)
+                t
+              case N =>
+                val ret = recursiveResult(inferred.ret, body)
+                constrain(InfCtx.funTy(args.map(monoOrErr(_, fn)), ret, inferred.eff), funTyV)
+                inferred
+        val signature = generalize(funTy, S(outer), ctx.lvl + 1)
+        ctx += sym -> signature.scheme
+        onInferredSignature(sym, signature)
     case _ =>
       error(msg"Function definition shape not yet supported for ${td.sym.nme}" -> lam.toLoc :: Nil)
 
-  private class Subst(map: Map[InfVarSymbol, InfVar]) extends TypeMap:
-    override def apply(pol: Bool)(t: Type) = t.toBasic match
-      case v @ InfVar(_, s, _) => map.get(s).getOrElse(v)
-      case t => super.apply(pol)(t)
+  /** A monomorphic result that recursive calls may observe before a definition
+    * is generalized. The published arrow retains the result's full binders. */
+  private def recursiveResult(ty: InfType, term: Term)(using InfCtx, CCtx, Scope): Type = ty match
+    case p: PolyType => recursiveResult(instantiate(p), term)
+    case w: WhenInhabited[InfType] =>
+      nameResult(w.domain, recursiveResult(w.value, term), term, "app")
+    case t => mono(t).getOrElse(Top)
 
-  private def substMono(map: Map[InfVarSymbol, InfVar])(x: Type): Type =
-    Subst(map)(true)(x)
+  /** Renames a scheme's body and bounds together, preserving shared type nodes.
+    * Symbol renaming is independent of polarity. In particular an invariant
+    * argument's two endpoints share the same copy even in deeply nested types. */
+  private class SchemeRenaming(val names: Map[InfVarSymbol, InfVar], nestedLevel: Int) extends TypeMap:
+    private val types = new java.util.IdentityHashMap[Type, Type]
+    private val clauses = new java.util.IdentityHashMap[SubOr, SubOr]
+    private val general = new java.util.IdentityHashMap[InfType, InfType]
 
-  private def substMono(map: Map[InfVarSymbol, InfVar])(x: SubOr): SubOr = Subst(map)(x)
+    override def apply(pol: Bool)(t: Type): Type =
+      val prior = types.get(t)
+      if prior != null then prior else
+        val result = t.toBasic match
+          case v: InfVar => names.getOrElse(v.sym, v)
+          case other => super.apply(pol)(other)
+        types.put(t, result)
+        result
 
-  private def subst(map: Map[InfVarSymbol, InfVar])(x: InfType): InfType =
-    x match
-      case w: WhenInhabited[InfType] => WhenInhabited.mapped(w, substMono(map), subst(map)(w.value))
-      case _: PolyType => ???
-      case PolyFunType(args, ret, eff) =>
-        PolyFunType(args.map(subst(map)), subst(map)(ret), substMono(map)(eff))
-      case x: Type => substMono(map)(x)
+    override def apply(c: SubOr): SubOr =
+      val prior = clauses.get(c)
+      if prior != null then prior else
+        val result = super.apply(c)
+        clauses.put(c, result)
+        result
+
+    def body(t: InfType)(using InfCtx, CCtx): InfType =
+      val prior = general.get(t)
+      if prior != null then prior else
+        val result = t match
+          case mono: Type => apply(true)(mono)
+          case w: WhenInhabited[InfType] => WhenInhabited.mapped(w, apply(true), body(w.value))
+          case p: PolyType => copyScheme(p, names, nestedLevel)._1
+          case PolyFunType(args, ret, eff) => PolyFunType(args.map(body), body(ret), apply(true)(eff))
+        general.put(t, result)
+        result
+
+  /** Copies a quantified value without opening it. A nested binder owns its
+    * own variables and their bounds, which can also refer to enclosing binders. */
+  private def copyScheme(p: PolyType, enclosing: Map[InfVarSymbol, InfVar], level: Int)
+      (using InfCtx, CCtx): (PolyType, Map[InfVar, InfVar]) =
+    val fresh = (p.tvs.iterator ++ p.outer).map: v =>
+      v -> InfVar(level, InfVarSymbol(v.sym.origin, v.sym.hint), v.isSkolem)
+    .toMap
+    val map = enclosing ++ fresh.iterator.map((v, copy) => v.sym -> copy)
+    val rename = SchemeRenaming(map, level + 1)
+    copyBounds(p.tvs, rename, N)
+    PolyType(p.tvs.map(fresh), p.outer.map(fresh), p.xbds.map(rename.apply), rename.body(p.body)) -> fresh
 
   /** Copies live scheme bounds onto fresh variables, preserving their order.
-    * Each copied upper bound gets its own entry in the caller's store, so
-    * selecting a fallback here leaves the frozen scheme available to other calls. */
-  private def copyBounds(tvs: Ls[InfVar], map: Map[InfVarSymbol, InfVar])(using ctx: InfCtx, cc: CCtx): Unit =
+    * An open instance registers its guarded bounds in the caller's scope.
+    * A frozen scheme keeps private entries until a caller opens it. */
+  private def copyBounds(tvs: Ls[InfVar], rename: SchemeRenaming, active: Opt[ConstraintScope])
+      (using ctx: InfCtx, cc: CCtx): Unit =
     tvs.foreach: v =>
       ctx.varSt.get(v.sym).foreach: st =>
         val ns = new InfVarState
-        ctx.varSt += map(v.sym).sym -> ns
+        ctx.varSt += rename.names(v.sym).sym -> ns
         st.upperBounds.reverseIterator.foreach: c =>
-          ctx.constraintScope.store(substMono(map)(c), ns.upperBounds)
-        ns.lowerBounds = st.lowerBounds.map(substMono(map))
+          val bound = rename(c)
+          active match
+            case S(scope) => scope.store(bound, ns.upperBounds)
+            case N => ns.upperBounds.prepend(bound)
+        ns.lowerBounds = st.lowerBounds.map(rename(true))
 
   private def openScheme(x: PolyType)(using ctx: InfCtx, cctx: CCtx) =
     val PolyType(tvs, outer, xbds, body) = x
@@ -235,40 +294,57 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       tl.log(s"instantiate ${v.showDbg} ~> ${nv.showDbg}")
       v.sym -> nv
     )).toMap
-    copyBounds(tvs, map)
+    val rename = SchemeRenaming(map, ctx.lvl + 1)
+    copyBounds(tvs, rename, S(ctx.constraintScope))
     // TODO bound scheme
-    xbds.foreach(k => ctx.constrain(substMono(map)(k)))
-    (subst(map)(body), map)
+    xbds.foreach(k => ctx.constrain(rename(k)))
+    (rename.body(body), map)
 
   private def instantiate(x: PolyType)(using InfCtx, CCtx) = openScheme(x)._1
 
-  private def skolemize(x: PolyType)(using ctx: InfCtx, cctx: CCtx) =
+  private def skolemize(x: PolyType, outerBinding: Opt[(InfVarSymbol, InfVar)])(using ctx: InfCtx, cctx: CCtx) =
     val PolyType(tvs, outer, xbds, body) = x
     // * Note that by this point, the state is supposed to be frozen/treated as immutable
-    // * `outer` is already skolemized when it is declared
     val map = tvs.map(v =>
       val sk = InfVar(ctx.lvl, InfVarSymbol(InstSymbol(v.sym), v.sym.hint), true)
       tl.log(s"skolemize ${v.showDbg} ~> ${sk.showDbg}")
       v.sym -> sk
-    ).toMap
-    copyBounds(tvs, map)
-    // xbds.foreach(k => ctx.constrain(substMono(map)(k)))
-    subst(map)(body)
+    ).toMap ++ outerBinding
+    val rename = SchemeRenaming(map, ctx.lvl + 1)
+    copyBounds(tvs, rename, S(ctx.constraintScope))
+    // xbds.foreach(k => ctx.constrain(rename(k)))
+    rename.body(body)
 
   /** Quantifies the function's inference variables at its definition level.
     * Bounds and their fallbacks can mention variables absent from the function
     * type; each instantiation needs fresh copies of those variables as well. */
-  private def generalize(ty: Type, outer: Opt[InfVar], lvl: Int)(using ctx: InfCtx): InferredSignature =
+  private def generalize(ty: InfType, outer: Opt[InfVar], lvl: Int)(using ctx: InfCtx, cc: CCtx): InferredSignature =
     val vars = List.newBuilder[InfVar]
     object Collect extends BoundTraverser:
+      private val bound = HashSet.empty[InfVar]
+      override def visitType(t: InfType): Unit = t match
+        case p: PolyType =>
+          bound ++= p.tvs
+          bound ++= p.outer
+          super.visitType(p)
+        case t => super.visitType(t)
       override def visitVariable(v: InfVar): Unit =
-        if v.lvl === lvl && !v.isSkolem then
+        if bound(v) then super.visitVariable(v)
+        else if v.lvl === lvl && !v.isSkolem then
           vars += v
           super.visitVariable(v)
     Collect.visitType(ty)
     val bounds = ctx.constraintScope.extruded.reverseIterator.toList
     bounds.foreach(Collect.visitBound)
-    TypeSimplifier.scheme(ty, vars.result(), outer, bounds)
+    val quantified = vars.result()
+    ty match
+      case t: Type => TypeSimplifier.scheme(t, quantified, outer, bounds)
+      case _ =>
+        // The monomorphic simplifier cannot eliminate an outer variable using
+        // facts local to a nested forall. Freeze the original scoped graph.
+        val raw = PolyType(quantified, outer, bounds, ty)
+        val (scheme, fresh) = copyScheme(raw, Map.empty, lvl)
+        InferredSignature(raw, scheme, fresh)
 
   private type Effects = Vector[WhenInhabited[Type]]
   private case class Synthesis private (result: WhenInhabited[InfType], effects: Effects)
@@ -587,11 +663,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         if fn === ctx.prim.fnSym =>
       checked(lhs, PolyFunType(args.refinement.values.toList, ret.posPart, eff.posPart))
     case (term, pt @ PolyType(_, outer, _, _)) => // * generalize
-      val nextCtx = outer match
-        case S(outer) => ctx.nestWithOuter(outer)
-        case N => ctx.nextLevel
+      val outerBinding = outer.map(v => v.sym -> freshOuter(v.sym)(using ctx))
+      val nextCtx = outerBinding.fold(ctx.nextLevel)(binding => ctx.nestWithOuter(binding._2))
       given InfCtx = nextCtx
-      val inner = checked(term, skolemize(pt))
+      val inner = checked(term, skolemize(pt, outerBinding))
       constrain(inner.effect, Bot) // * never generalize terms with effects
       // Checking a written forall has no inferred scheme in which to retain
       // residual constraints. A captured value cannot silently acquire a type
@@ -681,6 +756,26 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         val (value, eff) = typeTerm(t)
         Synthesis(WhenInhabited.always(value), effects(eff))
 
+  private def bindParams(params: Ls[Param])(using ctx: InfCtx, cc: CCtx): Ls[InfType] =
+    params.map: param =>
+      val ty = param.sign.map(typeType).getOrElse(freshVar(param.sym))
+      ctx += param.sym -> ty
+      ty
+
+  private def inferLambda(lam: Term.Lam, params: Ls[Param], tvs: Ls[InfType])
+      (using InfCtx, CCtx, Scope): PolyFunType =
+    // A callable arrow already witnesses every component of its domain.
+    // Only its returned value and latent effects can use this assumption.
+    val live = CallDomain.of(tvs.iterator.flatMap(mono))
+    val (bodyTy, eff) = finish(synthesize(annotatedBody(lam)), live, lam.body)
+    val inferred = params.lazyZip(tvs).collect { case (p, v: InfVar) if p.sign.isEmpty => p -> v }.toList
+    val empty = TypeSimplifier.emptyParameters(inferred.map(_._2))
+    inferred.foreach: (param, v) =>
+      if empty(v) then raise(WarningReport(
+        msg"No value can satisfy the inferred type of parameter ${param.sym.nme}." -> param.toLoc ::
+        msg"This function body is unreachable." -> lam.body.toLoc :: Nil))
+    PolyFunType(tvs, bodyTy, eff)
+
   private def typeTerm(t: Term)(using ctx: InfCtx, scope: Scope): (InfType, Type) =
   trace[(InfType, Type)](s"${ctx.lvl}. Typing ${t.showDbg}", r => s": (${r._1.showDbg}, ${r._2.showDbg})"):
     given CCtx = CCtx.init(t, N)
@@ -707,25 +802,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         (InfCtx.refinedObj(fs), eff)
       case Term.IfLike(_, IfLikeForm.ReturningIf, split) =>
         typeSplit(split.getExpandedSplit, N)
-      case lam @ Lam(PlainParamList(params), body) =>
-        val nestCtx = ctx.nest
-        given InfCtx = nestCtx
-        val tvs = params.map:
-          case Param(sym = sym, sign = sign) =>
-            val ty = sign.map(s => typeType(s)(using nestCtx)).getOrElse(freshVar(sym))
-            nestCtx += sym -> ty
-            ty
-        // A callable arrow already witnesses every component of its domain.
-        // Only its returned value and latent effects can use this assumption.
-        val live = CallDomain.of(tvs.iterator.flatMap(mono))
-        val (bodyTy, eff) = finish(synthesize(annotatedBody(lam)), live, body)
-        val inferred = params.lazyZip(tvs).collect { case (p, v: InfVar) if p.sign.isEmpty => p -> v }.toList
-        val empty = TypeSimplifier.emptyParameters(inferred.map(_._2))
-        inferred.foreach: (param, v) =>
-          if empty(v) then raise(WarningReport(
-            msg"No value can satisfy the inferred type of parameter ${param.sym.nme}." -> param.toLoc ::
-            msg"This function body is unreachable." -> body.toLoc :: Nil))
-        (PolyFunType(tvs, bodyTy, eff), Bot)
+      case lam @ Lam(PlainParamList(params), _) =>
+        given InfCtx = ctx.nest
+        (inferLambda(lam, params, bindParams(params)), Bot)
       case Term.New(cls, args, N) => newobj(cls, args)
       case Term.Asc(term, ty) =>
         val res = typeType(ty)(using ctx)
