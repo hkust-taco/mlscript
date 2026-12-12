@@ -3373,8 +3373,12 @@ class NewResolver:
     val head = lhs.withoutCaptures
     // The namespaces of a pattern head come from its scrutinees (see scrutineeNamespaces).
     chainRoot(lhs).foreach(ref => rctx.state.implicitNamespaces.get(ref).foreach(_.scrutinized = true))
-    def select(sym: DefinitionSymbol[?])(using ResolutionContext): Bool =
-      head match
+    // `named` tells whether the head names the declaration of `sym`, in which case the head resolves to `sym`
+    // as well. A head that names a value holding a class or its constructor function resolves to that value:
+    // generated code reads it from its own storage, which a private member keeps apart from a public property
+    // of its name. `sym` then tells the pattern compiler which of the two the value is (see ClassValueTarget).
+    def select(sym: DefinitionSymbol[?], named: Bool)(using ResolutionContext): Bool =
+      if named then head match
         case trm: NewResolvable =>
           rctx.recordResolution(trm, trm.resolvedTargets.contains(sym))(trm.resolvedTargets ::= sym)
         case _ => ()
@@ -3385,7 +3389,8 @@ class NewResolver:
     def reject(sh: ShapeObserver.Value)(using ResolutionContext): Unit =
       rctx.markError(res)
       resolError(res, sh.diagnostic(msg"${sh.describe.capitalize} cannot be used as a constructor pattern."))
-    def classPattern(cls: ClassDef)(using ResolutionContext): Unit = if select(cls.sym) then
+    def classPattern(target: ClassValueTarget, named: Bool)(using ResolutionContext): Unit = if select(target, named) then
+      val cls = ClassValueShape.definitionOf(target)
       val assoc = res.arguments match
         case N => Nil
         case S(args) => cls.paramsOpt match
@@ -3428,15 +3433,22 @@ class NewResolver:
         // An ambiguous lookup can publish several constructors. Pair each
         // declaration only with its own references; the lookup diagnoses
         // competing candidates independently of this shape subscription.
-        // The pattern already selected its class target above; this subscription
+        // The pattern already selected its class target above, and a head that names a value
+        // records the target of that value where it receives the value's shape. This subscription
         // recovers capture marks without adding the operand's term target.
         listenClass(lhs, recordTargets = false)(ref =>
           if ref.definition eq cls then publish(ref.marks)
         , _ => (), _ => ())
     def valuePattern(sh: ShapeObserver.Value)(using ResolutionContext): Unit = shapeParts(sh).value match
-      // Only a reference to an object's declaration can select its class for a pattern.
-      case Marked(ds: DefnShape, _) => ds.clsDef match
-        case S(cls: ClassDef) if cls.kind is syntax.Cls => classPattern(cls)
+      // A value supplies the class of a pattern where it is that class, or where it is the constructor
+      // function of that class and a member or a record field holds it: such a member stands for the
+      // parameterized class that it re-exports (`val Some = Option.Some`). A local variable that holds a
+      // constructor function is rejected, as it names a function value and no class. A stored object is an
+      // instance, which does not select its class.
+      case Marked(ds: DefnShape, _) => ds.defn match
+        case cls: ClassDef if cls.kind is syntax.Cls => classPattern(cls.sym, named = false)
+        case TermDefinition(tsym = ctor: ClassCtorSymbol) if !head.isInstanceOf[SimpleRef] =>
+          classPattern(ctor, named = false)
         case _ => reject(sh)
       case _ => reject(sh)
     head match
@@ -3451,17 +3463,17 @@ class NewResolver:
             val bms = sh.sym
             bms.onComplete: () =>
               bms.asPat.orElse(bms.asCls) match
-                case S(sym: PatternSymbol) => select(sym)
+                case S(sym: PatternSymbol) => select(sym, named = true)
                 // A local can carry its initializer's overload set. Check the value it stores
                 // before using it as a constructor. It may hold an instance or a companion function.
                 case S(sym: ClassSymbol) if !head.isInstanceOf[SimpleRef] =>
                   sym.defn match
-                    case S(cls: ClassDef) => classPattern(cls)
+                    case S(cls: ClassDef) => classPattern(cls.sym, named = true)
                     case _ => softAssert(false, "Completed pattern member has no definition")
                 case _ =>
                   val site = FlowSymbol.pat()(using rctx.owner)
                   lexicalBinders(lhs).foreach(rctx.recordSiteBinders(site, _))
-                  fromBMS(bms, site, sh.markss, ShapeObserver.values(valuePattern), lhs, _ => (), false)
+                  fromBMS(bms, site, sh.markss, ShapeObserver.values(valuePattern), lhs, recordValueTarget(lhs, _), false)
           case sh: TermShape => ShapeObserver.dispatch(sh)(valuePattern, _ => ())
   
   /** Pattern bodies are resolved before their runtime matching code is generated.
@@ -3498,7 +3510,8 @@ class NewResolver:
         msg"The output shape of this pattern is not yet known." -> pattern.toLoc :: Nil))
     def isNominal(ctor: Pattern.Constructor): Bool =
       ctor.resolvedTargets.nonEmpty && ctor.resolvedTargets.forall:
-        case _: ClassSymbol | _: ModuleSymbol => true
+        // A constructor function stands for its class in a pattern whose head holds that function.
+        case _: ClassSymbol | _: ClassCtorSymbol | _: ModuleSymbol => true
         case _ => false
     def preservesInput(pat: Pattern): Bool = pat match
       case Pattern.Wildcard() | Pattern.Literal(_) | Pattern.Range(_, _, _) | Pattern.Negation(_) => true

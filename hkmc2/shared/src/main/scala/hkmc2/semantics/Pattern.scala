@@ -150,6 +150,23 @@ object Pattern:
     self: Pattern.Constructor =>
     
     var resolvedTargets: Ls[DefinitionSymbol[?] | VarSymbol] = Nil
+    
+    /** The symbol that the head of this pattern denotes: a pattern, a pattern parameter, or the class-like
+      * definition whose instances the pattern matches. The new resolver records it in `resolvedTargets`,
+      * where the head resolves to a value when it holds the class instead of naming its declaration, and
+      * where a constructor function stands for its class when the head holds that function (see
+      * NewResolver.constructorPattern). The legacy resolver records it on the head and leaves
+      * `resolvedTargets` empty. The result is empty for an ambiguous or unresolved head, and for a head
+      * that resolution rejected: the symbol of such a head is not one that a pattern can denote.
+      */
+    def denotedSymbol(using codegen.Erasure): Opt[Symbol] = resolvedTargets.distinct match
+      // A pattern with a recorded target can be erroneous for another reason, such as the number of its
+      // arguments. Its head still denotes that target.
+      case Nil if isErroneous => N
+      case Nil => target.resolvedSym
+      case (ctor: ClassCtorSymbol) :: Nil => S(ctor.associatedCls)
+      case symbol :: Nil => S(symbol)
+      case _ => N
   
   /** Add a mutable field to the `Alias` pattern to store the symbol for the
    *  variable. Note that NOT every `Alias` pattern has a symbol. */

@@ -14,7 +14,7 @@ import scala.collection.immutable.SeqMap
 object Instantiator:
   type Subst = Map[VarSymbol, Pat]
 
-class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise):
+class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise) extends ucs.TermSynthesizer:
   import tl.*
   
   /** The map contains all instantiated patterns. The key is a pattern symbol
@@ -74,13 +74,13 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
   
   /** Instantiate the given pattern with a substitution map. */
   def instantiate(pattern: SP)(using subst: Map[VarSymbol, Pat]): Pat = pattern match
-    case SP.Constructor(target, arguments) => target.resolvedSym match
+    case ctor @ SP.Constructor(target, arguments) => ctor.denotedSymbol match
       // Look up the corresponding pattern from the substitution.
       case S(symbol: VarSymbol) => subst(symbol)
       // Recursively instantiate the arguments of constructor patterns.
       case S(symbol) => symbol.asClsLike match
         case S(symbol: ClassSymbol) =>
-          val head = ClassLikeHead(symbol, target)
+          val head = ClassLikeHead(symbol, classTerm(ctor))
           val keyedArguments = symbol.defn.get.paramsOpt match
             case S(ParamList(_, params, _)) => arguments match
               case S(arguments) =>
@@ -119,6 +119,8 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
           val instantiation = Instantiation(symbol, patternArguments)(pattern.toLoc)
           Synonym(schedule(instantiation))
         case N => lastWords(s"Expected target symbol to be a Class-like Symbol, got ${symbol.getClass.getSimpleName}")
+      // Resolution rejected the head of this pattern and reported the reason. The pattern matches no value.
+      case N if ctor.isErroneous => Never
       case N => lastWords(s"Missing symbol for constructor pattern `${target.showAsTree}`")
     case SP.Composition(true, left, right) => instantiate(left) or instantiate(right)
     case SP.Composition(false, left, right) => instantiate(left) and instantiate(right)

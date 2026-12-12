@@ -30,6 +30,17 @@ trait TermSynthesizer(using State):
     sel.resolvedTargets = target :: Nil
     sel.resolvedMembers = member :: Nil
     sel
+  /** A term that evaluates to the class of the constructor pattern `ctor`, which matches the instances of
+    * a class. The head of such a pattern evaluates to the class, unless resolution found it to hold the
+    * constructor function of the class (see NewResolver.constructorPattern). A constructor function holds
+    * its class in its property `class`, which has no member declaration. The selection of that property
+    * resolves to the class, whose parameter lists an instantiation of the result fills. */
+  protected final def classTerm(ctor: Pattern.Constructor): Term = ctor.resolvedTargets match
+    case (function: ClassCtorSymbol) :: Nil =>
+      val cls = sel(ctor.target, "class")
+      cls.resolvedTargets = function.associatedCls :: Nil
+      cls
+    case _ => ctor.target
   /** The selection of the generated method `method` of a pattern definition on `p`, a reference to that
     * pattern. A call of the selection takes the signature that erasure assigned to the method. */
   protected final def sel(p: Term, method: PatternSymbol#Method): Term.NewSel =

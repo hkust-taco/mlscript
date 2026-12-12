@@ -897,9 +897,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       // A common symbol key identifies the runtime property even when its declarations have different names.
       case target :: Nil if sel.keyAccess.nonEmpty => k(prefix, id, S(target))
       case target :: Nil =>
-        // For `r = {make: C}`, the pattern head `r.make` resolves to class C,
-        // but the generated property read must use `make`. resolvedMembers holds
-        // the property names; target identifies the definition used by the pattern.
+        // resolvedMembers holds the members that the selected name finds, whose name is the property
+        // to read; the target identifies the definition. The two names differ for a symbolic-suffix
+        // name such as `value_?!`, which is stored under its base name `value`.
         sel.resolvedMembers.map(_.nme).distinct match
           case name :: Nil =>
             k(prefix, storageIdent(name, S(id)), S(target))

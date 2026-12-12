@@ -149,7 +149,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         parameters: Map[VarSymbol, Bool],
         visiting: Set[PatternSymbol]
     ): Bool = pattern match
-      case Constructor(target, arguments) => target.resolvedSym match
+      case ctor @ Constructor(_, arguments) => ctor.denotedSymbol match
         case S(symbol: VarSymbol) =>
           arguments.isEmpty && parameters.getOrElse(symbol, false)
         case symbolOption => symbolOption.flatMap(_.asClsLike) match
@@ -802,6 +802,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         resolvedConstructor(ctor) match
           case S(classSymbol: ClassSymbol) =>
             makeMatchClassSplit(scrutinee, target, classSymbol, arguments, outputNeeded)
+          // The head holds the constructor function of the class.
+          case S(function: ClassCtorSymbol) =>
+            makeMatchClassSplit(scrutinee, classTerm(ctor), function.associatedCls, arguments, outputNeeded)
           case S(objectSymbol: ModuleSymbol) =>
             makeMatchObjectSplit(pattern.toLoc, scrutinee, target, objectSymbol, arguments)
           case S(patternSymbol: PatternSymbol) =>

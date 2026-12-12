@@ -1,38 +1,130 @@
 :.
 :js
 
+open annotations.{ * }
 
-// A pattern can name its class through a member that holds the class.
 
-class C {
-  fun tag = 1
+// A pattern can name its class through a member that holds the class, the constructor function of a
+// parameterized class, or the class value of one. Generated code reads such a member from its own
+// storage, which is private for a private member.
+
+// Each definition below is used in the block that defines it: a later worksheet block that inlines
+// one of its methods cannot reach the private storage of a definition that an earlier block emitted.
+
+class C
+
+class P(val x: Int)
+
+:sjs
+:expect [true, false]
+module Storage {
+  private val K = C
+  fun test(x) = x is K
 }
+[Storage.test(new C), Storage.test(0)]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ const K$accessorSymbol = globalThis.Symbol("K");
+//│ let Storage1, tmp, inlinedVal;
+//│ (class Storage {
+//│   static {
+//│     Storage1 = this
+//│   }
+//│   static #K;
+//│   static get [K$accessorSymbol]() { return Storage.#K; }
+//│   static set [K$accessorSymbol](value) { Storage.#K = value; }
+//│   static {
+//│     Storage.#K = C1;
+//│   }
+//│   static test(x) {
+//│     if (x instanceof Storage.#K) {
+//│       return true
+//│     }
+//│     return false;
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["class", "Storage"];
+//│ });
+//│ tmp = globalThis.Object.freeze(new C1());
+//│ if (tmp instanceof Storage1[K$accessorSymbol]) {
+//│   inlinedVal = true;
+//│ } else {
+//│   inlinedVal = false;
+//│ }
+//│ if (0 instanceof Storage1[K$accessorSymbol]) {
+//│   return globalThis.Object.freeze([
+//│     inlinedVal,
+//│     true
+//│   ])
+//│ }
+//│ return globalThis.Object.freeze([ inlinedVal, false ]);
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [true, false]
 
-module Public {
-  val K = C
-  fun test(x) = if x is K then 1 else 0
-}
-
-:expect [1, 0]
-[Public.test(new C), Public.test(0)]
-//│ = [1, 0]
-
+:expect [1, 5, 0, 6, 0]
 module Private {
   private val K = C
-  fun make = new K
-  fun test(x) = if x is K then 1 else 0
+  private val KP = P
+  private val KC = P.class
+  fun test(x) = if x is K then 1 else if x is KP(n) then n else 0
+  fun viaClass(x) = if x is KC(n) then n else 0
+}
+[Private.test(new C), Private.test(P(5)), Private.test(0), Private.viaClass(P(6)), Private.viaClass(0)]
+//│ = [1, 5, 0, 6, 0]
+
+// A selection names the private member like its bare name does.
+:expect [1, 2, 0]
+module Selected {
+  private val K = C
+  private val KP = P
+  fun test(x) = if x is Selected.K then 1 else if x is Selected.KP(n) then n else 0
+}
+[Selected.test(new C), Selected.test(P(2)), Selected.test(0)]
+//│ = [1, 2, 0]
+
+// A private member of a class instance is read from that instance.
+:expect [1, 7, 0, 8]
+class Box(val n: Int) {
+  private val K = C
+  private val KP = P
+  fun test(x) = if x is K then 1 else if x is this.KP(m) then m + n else 0
+}
+[Box(0).test(new C), Box(0).test(P(7)), Box(0).test(0), Box(1).test(P(7))]
+//│ = [1, 7, 0, 8]
+
+// A pattern that rebuilds its value instantiates the class that the private member holds.
+data class Pair(val a: Int, val b: Int)
+
+module Rebuilt {
+  private val Hidden = Pair
+  fun bump(x) = if x is (Hidden(_, b => b + 1) as p) then p else 0
+}
+[Rebuilt.bump(Pair(1, 2)), Rebuilt.bump(0)]
+//│ = [Pair(1, 3), 0]
+
+// A compiled pattern reads the private member in the matcher that it generates.
+:expect [true, false, false]
+module Compiled {
+  private val KP = P
+  fun test(x) = if x is @compile KP(3) then true else false
+}
+[Compiled.test(P(3)), Compiled.test(P(4)), Compiled.test(0)]
+//│ = [true, false, false]
+
+// The public members of a module hold the same values.
+module Public {
+  val K = C
+  val KP = P
+  val KC = P.class
+  fun Getter = C
+  fun test(x) = if x is K then 1 else if x is KP(n) then n else 0
+  fun viaClass(x) = if x is KC(n) then n else 0
+  fun viaGetter(x) = if x is Getter then 1 else 0
 }
 
-:expect 1
-Private.make.tag
-//│ = 1
-
-// [test:pattern-through-private-member]
-// FIXME: The pattern reads the public property of the module that has the name of the private
-// member. The class that the member holds is not private, and code generation takes the storage
-// of the selected member from that class.
-:fixme
-:expect [1, 0]
-[Private.test(new C), Private.test(0)]
-//│ ═══[RUNTIME ERROR] TypeError: Right-hand side of 'instanceof' is not an object
-//│ ═══[RUNTIME ERROR] Expected: '[1, 0]', got: 'undefined'
+:expect [1, 5, 0, 6, 0, 1, 0]
+[
+  Public.test(new C), Public.test(P(5)), Public.test(0),
+  Public.viaClass(P(6)), Public.viaClass(0),
+  Public.viaGetter(new C), Public.viaGetter(0)
+]
+//│ = [1, 5, 0, 6, 0, 1, 0]
