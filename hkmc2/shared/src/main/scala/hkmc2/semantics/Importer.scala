@@ -19,10 +19,8 @@ class Importer extends NewResolver:
     val path = rawPath.value
     val resolved = cctx.moduleResolver.tryResolveModulePath(path, wd).getOrElse:
       val file = io.Path.resolve(wd, path)
-      if path.startsWith(".") || path.startsWith("/") then
-        val target = cctx.moduleResolver.targetPathForSource(file).getOrElse(file)
-        ModuleResolver.ResolvedModule.File(file, target, file.baseName)
-      else ModuleResolver.ResolvedModule.Verbatim(path, file.baseName)
+      val target = cctx.moduleResolver.targetPathForSource(file).getOrElse(file)
+      ModuleResolver.ResolvedModule.File(file, target, file.baseName)
 
     val nme = resolved.moduleName
     val id = alias.getOrElse(new Ident(nme))
@@ -40,6 +38,14 @@ class Importer extends NewResolver:
     case ModuleResolver.ResolvedModule.File(file, target, _) =>
       log(dbg"importing $file")
 
+      // Generated .mjs files may not exist yet when compilation jobs run in parallel.
+      // Runtime.mls in particular must load its helpers without elaborating them,
+      // since every other source first needs the runtime's symbols.
+      def generated = file.ext === "mjs" && cctx.fs.exists(file.up / io.RelPath(file.baseName + ".mls"))
+      if !cctx.fs.exists(file) && !generated then
+        raise(ErrorReport(msg"Cannot resolve the import path $path" -> rawPath.toLoc :: Nil))
+        return Import(sym, path, file)(loc)
+      
       file.ext match
       
       case "mjs" | "js" => dynamicImport(file, target.toString)

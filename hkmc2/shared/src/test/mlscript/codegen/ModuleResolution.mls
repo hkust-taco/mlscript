@@ -1,0 +1,37 @@
+:.
+:js
+
+import "std/Stack.mls"
+
+open Stack.{ * }
+
+1 :: 2 :: 3 :: Nil
+//│ = Cons(1, Cons(2, Cons(3, Nil)))
+
+:silent
+import "fs"
+
+fs.readdirSync
+//│ = fun readdirSync
+
+:silent
+import "node:url"
+
+// Note that the prefix `node:` is removed by the module resolver.
+url.pathToFileURL
+//│ = fun pathToFileURL
+
+// Importing packages in node_modules will be checked.
+
+:silent
+import "typescript"
+
+typescript.version is Str
+//│ = true
+
+:!js
+:e
+import "hooray"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path hooray
+//│ ║  l.+1: 	import "hooray"
+//│ ╙──      	       ^^^^^^^^

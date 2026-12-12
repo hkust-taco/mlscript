@@ -78,4 +78,4 @@ final class Paths(prelude: Str, runtime: Str, runtimeSource: Str, term: Str, std
   val runtimeFile = Path(runtime)
   val runtimeSourceFile = Path(runtimeSource)
   val termFile = Path(term)
-  def moduleResolver(using io.FileSystem): ModuleResolver = new ModuleResolver.StandardLibrary(Path(std))
+  def moduleResolver(using io.FileSystem): ModuleResolver = WebModuleResolver(Path(std))

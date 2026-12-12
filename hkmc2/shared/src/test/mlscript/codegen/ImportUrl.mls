@@ -1,0 +1,7 @@
+:.
+
+// Inspect the lowered imports without asking Node to fetch it.
+:sir
+import "https://esm.sh/@floating-ui/dom"
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ import "..." as dom; end
