@@ -1,0 +1,22 @@
+#config(language: Language(typeCheck: TypeChecking()))
+
+class Cell[T](val get: () -> T, val put: T -> ())
+class Holder[T](val cell: Cell[T])
+
+// A holder may contain a Cell[Int]. Its writable input must survive projection.
+:breakme
+:e
+fun writeString: Holder[in Int out (Int | Str)] -> ()
+fun writeString(holder) = holder.Holder#cell.Cell#put('wrong)
+
+fun writeInt: Holder[in Int out (Int | Str)] -> ()
+fun writeInt(holder) = holder.Holder#cell.Cell#put(1)
+
+:e
+fun writeDirect: Cell[Int] -> ()
+fun writeDirect(cell) = cell.Cell#put('wrong)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+2: 	fun writeDirect(cell) = cell.Cell#put('wrong)
+//│ ║        	                        ^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  "wrong"  <:  'T
+//│ ╙── because: cannot constrain  "wrong"  <:  Int
