@@ -270,8 +270,13 @@ class Lifter(topLevelBlk: Block)(using State, Raise, Config):
           // If B extends A, then A -> B is an edge
           parentPath match
             case None => ()
-            case Some(ParentDefn(s)) =>
-              if nestedScopes.contains(s) then inheritanceTree += (s -> isym)
+            case Some(parent @ ParentDefn(s)) =>
+              // An instance member belongs to a particular receiver. Even when its declaration
+              // is outside this scope tree, moving the subclass to the top level would lose
+              // that receiver. Keep both definitions where the selection can read the member.
+              val instanceMember = parent.isInstanceOf[Select] && s.owner.exists(_.isInstanceOf[ClassSymbol])
+              if instanceMember then ignored += s
+              if instanceMember || nestedScopes.contains(s) then inheritanceTree += (s -> isym)
             case _ if !ignored.contains(isym) =>
               raise(WarningReport(
                 msg"Cannot yet lift definition `${sym.nme}` as it extends an expression." -> N :: Nil,
