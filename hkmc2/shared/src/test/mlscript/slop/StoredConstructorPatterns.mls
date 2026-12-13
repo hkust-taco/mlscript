@@ -171,3 +171,29 @@ pattern Steps = @compile (Step as Steps | _)
 :expect Pair(1, 2)
 if Pair(0, 2) is Steps as p then p else 0
 //│ = Pair(1, 2)
+
+
+// Only the first parameter list supplies positional patterns. A match that preserves
+// its input keeps the values from every parameter list.
+class Curried(val first: Int)(val second: Int)
+module Values { val Saved = Curried.class }
+
+:expect [1, 2, true]
+let originalCurried = Curried(1)(2)
+if originalCurried is Values.Saved(a) as p then [a, p.second, p === originalCurried] else 0
+//│ = [1, 2, true]
+//│ originalCurried = Curried(1)
+
+// [test:rebuild-curried-class]
+// FIXME: Rebuilding supplies only the first parameter list. Partial application gives
+// the match a function as its output even though the pattern should produce an instance.
+:fixme
+:expect [true, true, true]
+fun viaDirect(x) = if x is Curried(a => a + 1) as p then p else 0
+fun viaSaved(x) = if x is Values.Saved(a => a + 1) as p then p else 0
+fun compiledSaved(x) = if x is (@compile Values.Saved(a => a + 1)) as p then p else 0
+[viaDirect(originalCurried) is Curried,
+ viaSaved(originalCurried) is Curried,
+ compiledSaved(originalCurried) is Curried]
+//│ ═══[RUNTIME ERROR] Expected: '[true, true, true]', got: '[false, false, false]'
+//│ = [false, false, false]
