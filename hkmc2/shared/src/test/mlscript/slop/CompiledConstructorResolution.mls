@@ -56,3 +56,14 @@ fun absent(x) = x is @compile Left.Missing
 :expect false
 absent(0)
 //│ = false
+
+// Inside the definition the compiled matcher has no argument for the enclosing pattern parameter.
+// The corresponding call-site matches live in ups/parametric/HigherOrderPattern.mls.
+:e
+pattern Parametric(pattern T) = @compile T
+//│ ╔══[COMPILATION ERROR] Cannot compile a match on pattern parameter 'T' without its argument.
+//│ ║  l.+1: 	pattern Parametric(pattern T) = @compile T
+//│ ║        	                                         ^
+//│ ╟── Apply @compile to the use of the parameterized pattern.
+//│ ║  l.+1: 	pattern Parametric(pattern T) = @compile T
+//│ ╙──      	                           ^
