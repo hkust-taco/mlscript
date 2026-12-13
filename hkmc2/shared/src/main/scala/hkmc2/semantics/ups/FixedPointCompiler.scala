@@ -916,7 +916,7 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
         Split.Let(rebuiltSymbol,
           Term.SynthIf(
             Branch(unchangedSymbol.safeRef, Split.Else(nodeSym.safeRef)) ~:
-            Split.Else(`new`(constructorTerm(cls), tup(List.tabulate(cls.paramCount)(child)) :: Nil, s"rebuilt ${cls.symbol.nme}"))),
+            Split.Else(`new`(constructorTerm(cls), tup(List.tabulate(cls.paramCount)(child)) :: Nil, cls.symbol))),
           matchRedex(rebuiltSymbol.safeRef,
             contractum => perform((
               setStmt(stackSymbol, tailSym.safeRef) ::

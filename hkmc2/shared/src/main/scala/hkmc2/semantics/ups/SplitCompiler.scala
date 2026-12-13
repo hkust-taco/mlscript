@@ -405,7 +405,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             val rebuiltTerm = `new`(
               classTerm,
               tup(rebuiltArguments.reverseIterator.map(scrut => scrut() |> fld).toSeq*) :: Nil,
-              s"rebuilt ${classSymbol.name}"
+              classSymbol
             )
             rebuiltOutput.toLet(rebuiltTerm, makeConsequent(rebuiltOutput, bindings))
           else

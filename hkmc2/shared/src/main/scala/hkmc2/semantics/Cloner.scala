@@ -643,7 +643,8 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
           scope.definition(declaration) match
             case copy: ClassDef => copy.sym -> copy.body
             case _ => lastWords("A cloned refinement must remain a class")
-        copyResolution(term, New(cls.cloned, args.map(_.cloned), refinement)(term.resSym, term.typ))
+        copyResolution(term, New(cls.cloned, args.map(_.cloned), refinement)(
+          term.resSym, term.typ, term.knownClass.map(_.subst)))
       case DynNew(cls, args) => DynNew(cls.cloned, args.map(_.cloned))
       case term @ SelProj(prefix, cls, proj) =>
         copySelection(term, SelProj(prefix.cloned, cls.cloned, proj)(term.sym.map(_.subst), term.resSym, term.typ, term.originalCtx))
