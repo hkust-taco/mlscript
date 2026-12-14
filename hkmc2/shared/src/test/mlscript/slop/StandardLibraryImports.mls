@@ -31,8 +31,9 @@ Sibling.value
 import "./MissingSibling.mls" as Sibling
 open Sibling.{ helper }
 fun viaFunction() = Sibling.value + helper(1)
-module Uses with
+module Uses {
   val member = Sibling.other(Sibling)
+}
 print(viaFunction())
 //│ ╔══[COMPILATION ERROR] Cannot resolve the import path './MissingSibling.mls'
 //│ ║  l.+1: 	import "./MissingSibling.mls" as Sibling

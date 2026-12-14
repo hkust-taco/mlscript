@@ -16,7 +16,8 @@ class Importer extends NewResolver:
 
   /** Resolve an import and return its local binding name, along with the import statement.
     * An explicit alias takes precedence over the resolver's suggested name.
-    * A missing file is reported as an error and has no statement. */
+    * An import of a missing file or of a file with an unsupported extension is reported as an
+    * error and has no statement. */
   def importPath(rawPath: StrLit, alias: Opt[Ident])(loc: Opt[Loc])
         (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): (Str, Opt[Import]) =
     val path = rawPath.value
@@ -93,6 +94,6 @@ class Importer extends NewResolver:
         
       case _ =>
         raise(ErrorReport(msg"Unsupported file extension: ${file.ext}" -> rawPath.toLoc :: Nil))
-        Import(sym, path, file)(loc)
+        return (id.name, N)
     
     (id.name, S(stmt))
