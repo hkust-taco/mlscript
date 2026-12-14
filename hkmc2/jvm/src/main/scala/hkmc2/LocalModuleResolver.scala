@@ -41,7 +41,8 @@ class LocalModuleResolver(vendors: Ls[Vendor], nodeModulesPath: Opt[io.Path])(us
   protected def tryFile(rawPath: Str): Opt[ResolvedModule] =
     vendors.iterator.map:
       case vendor @ Vendor(prefix, path, patterns) if rawPath.startsWith(prefix) =>
-        val relativePath = io.RelPath(rawPath.drop(prefix.length))
+        // A repeated separator after the prefix must not turn the suffix into an absolute path.
+        val relativePath = io.RelPath(rawPath.drop(prefix.length).dropWhile(_ === '/'))
         val absolutePath = path / relativePath
         if vendor.contains(absolutePath) then
           S(ResolvedModule.File(absolutePath, absolutePath, relativePath.baseName))
@@ -82,13 +83,15 @@ object LocalModuleResolver:
     *      + Meaning: Package name with optional `node:` prefix
     *      + Example: `@my-org/foo/bar` → `"foo"`
     *      + Example: `mypkg/test` → `"mypkg"`
-    * 3. **Group 3:** `\/(.*)`
-    *      + Meaning: The remaining text after the first slash
+    * 3. **Group 3:** `\/([^\/].*)`
+    *      + Meaning: The remaining text after the first slash, which is a relative path:
+    *        it is not empty and does not start with another slash
     *      + Example: `@my-org/foo/bar/baz` → `"bar/baz"`
     *      + Example: `mypkg/sub/path` → `"sub/path"`
     *      + Example: `mypkg` → `null`
+    *      + Example: `mypkg/` and `mypkg//sub` do not match
     */
-  private val r = """^(?:@([a-z0-9-~][a-z0-9-._~]*)\/)?((?:node:)?[a-z0-9-~][a-z0-9-._~]*)(?:\/(.*))?$""".r
+  private val r = """^(?:@([a-z0-9-~][a-z0-9-._~]*)\/)?((?:node:)?[a-z0-9-~][a-z0-9-._~]*)(?:\/([^\/].*))?$""".r
   
   /**
     * An incomplete list of allowed Node.js built-in modules. Add more as needed.

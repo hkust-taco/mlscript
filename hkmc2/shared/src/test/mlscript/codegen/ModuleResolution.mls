@@ -35,3 +35,26 @@ import "hooray"
 //│ ╔══[COMPILATION ERROR] Cannot resolve the import path hooray
 //│ ║  l.+1: 	import "hooray"
 //│ ╙──      	       ^^^^^^^^
+
+// A package sub-path is a relative path: it is not empty and does not start with a separator.
+
+:!js
+:e
+import "fs/"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path fs/
+//│ ║  l.+1: 	import "fs/"
+//│ ╙──      	       ^^^^^
+
+:!js
+:e
+import "fs//promises"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path fs//promises
+//│ ║  l.+1: 	import "fs//promises"
+//│ ╙──      	       ^^^^^^^^^^^^^^
+
+:!js
+:e
+import "std//Missing.mls"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path std//Missing.mls
+//│ ║  l.+1: 	import "std//Missing.mls"
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^
