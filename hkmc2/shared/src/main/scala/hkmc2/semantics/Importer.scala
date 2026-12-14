@@ -24,22 +24,22 @@ class Importer extends NewResolver:
       if path.startsWith(".") || path.startsWith("/") then
         cctx.moduleResolver.resolveFile(file)
       else ModuleResolver.ResolvedModule.Verbatim(path, file.baseName)
-
+    
     val id = alias.getOrElse(new Ident(resolved.moduleName))
-
+    
     lazy val sym = VarSymbol(id, erasedType = N, mut = false)
-
+    
     def dynamicImport(file: io.Path, specifier: Str): Import =
       if newResolution then sym.currentShapes.add(DynShape())
       Import(sym, specifier, file)(loc)
-
+    
     val stmt = resolved match
     case ModuleResolver.ResolvedModule.Verbatim(specifier, name) =>
       dynamicImport(wd / io.RelPath(name), specifier)
-
+    
     case ModuleResolver.ResolvedModule.File(file, target, _) =>
       log(dbg"importing $file")
-
+      
       file.ext match
       
       case "mjs" | "js" => dynamicImport(file, target.toString)
@@ -48,7 +48,7 @@ class Importer extends NewResolver:
         cctx.recordMissingSource(file)
         raise(ErrorReport(msg"Cannot resolve the import path $path" -> rawPath.toLoc :: Nil))
         return N
-
+        
       case "mls" =>
         def reportCycle(files: Ls[io.Path]): Import =
           raise:
@@ -72,11 +72,11 @@ class Importer extends NewResolver:
               msg"Cannot import ${artifact.config.target.displayName} source '$path' from a ${cfg.target.displayName} compilation unit" ->
                 loc :: Nil,
               source = Diagnostic.Source.Compilation))
-
+            
             val jsPath = artifact.compilationUnit.modulePath
             softAssert(target === file || target.toString === jsPath,
               s"Import '$path' resolves to '$target' but the compiler emits '$jsPath'")
-
+            
             // Only the lexical binding takes the resolver's name or alias. The file's
             // basename determines its default export. Keeping the original symbol lets
             // resolution follow its published shapes directly, without a separate shape
@@ -85,12 +85,12 @@ class Importer extends NewResolver:
               val nme = file.baseName
               raise(ErrorReport(msg"File '$path' does not define a default export named '$nme'" -> id.toLoc :: Nil))
               BlockMemberSymbol(nme, Nil)
-
+            
             cctx.recordSourceImport(importedSym, file, artifact, loc)
             Import(importedSym, jsPath, file)(loc)
-
+        
       case _ =>
         raise(ErrorReport(msg"Unsupported file extension: ${file.ext}" -> rawPath.toLoc :: Nil))
         Import(sym, path, file)(loc)
-
+    
     S(id.name -> stmt)
