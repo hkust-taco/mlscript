@@ -211,11 +211,27 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       assert(compiler.compileModule(dir/"Main.mls") && diagnostics.isEmpty)
 
       os.remove(dir/"Leaf.mls")
-      assert(!compiler.compileModule(dir/"Main.mls") && diagnostics.nonEmpty)
+      assert(!compiler.compileModule(dir/"Main.mls"))
+      assert(diagnostics.exists(_.theMsg.contains("Cannot resolve the import path")))
 
       diagnostics.clear()
+      // A directory with the missing source's name cannot satisfy the import. Only a
+      // regular file should invalidate the cached missing dependency and trigger a read.
+      os.makeDir(dir/"Leaf.mls")
+      assert(!compiler.compileModule(dir/"Main.mls"))
+      assert(!diagnostics.exists(_.theMsg.contains("Cannot resolve the import path")))
+      diagnostics.clear()
+      os.remove(dir/"Leaf.mls")
       os.write(dir/"Leaf.mls", leaf)
       assert(compiler.compileModule(dir/"Main.mls") && diagnostics.isEmpty)
+
+      // Replacing a cached source with an older directory must invalidate it even
+      // when no compilation observes the intermediate deletion.
+      os.remove(dir/"Leaf.mls")
+      os.makeDir(dir/"Leaf.mls")
+      os.mtime.set(dir/"Leaf.mls", 0L)
+      assert(!compiler.compileModule(dir/"Main.mls"))
+      assert(diagnostics.exists(_.theMsg.contains("Cannot resolve the import path")))
     finally os.remove.all(dir)
 
   test("WASM roots share cached dependencies and restore deleted outputs"):

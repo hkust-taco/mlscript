@@ -4,7 +4,7 @@
 :e
 import "../slop" as Directory
 Directory.value
-//│ ╔══[COMPILATION ERROR] Unsupported file extension: 
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path '../slop'
 //│ ║  l.+1: 	import "../slop" as Directory
 //│ ╙──      	       ^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
@@ -12,7 +12,7 @@ Directory.value
 // The root directory has no name for the import to bind.
 :e
 import "/"
-//│ ╔══[COMPILATION ERROR] Unsupported file extension: 
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path '/'
 //│ ║  l.+1: 	import "/"
 //│ ╙──      	       ^^^
 

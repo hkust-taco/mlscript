@@ -5,6 +5,13 @@ import "std//Example.mls" as Library
 Library.inc(41)
 //│ = 42
 
+// The host loads this file by URL. The space, # and % belong to its directory name.
+:noInline
+:expect 42
+import "std/slop/a # % ü/Answer.mls"
+Answer()
+//│ = 42
+
 :e
 import "std/MissingModule.mls"
 //│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'std/MissingModule.mls'

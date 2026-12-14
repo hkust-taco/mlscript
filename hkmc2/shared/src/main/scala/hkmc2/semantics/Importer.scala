@@ -16,8 +16,8 @@ class Importer extends NewResolver:
 
   /** Resolve an import and return its local binding name, along with the import statement.
     * An explicit alias takes precedence over the resolver's suggested name.
-    * An import of a missing file or of a file with an unsupported extension is reported as an
-    * error and has no statement. */
+    * An import of a path that names no file, or of a file with an unsupported extension, is
+    * reported as an error and has no statement. */
   def importPath(rawPath: StrLit, alias: Opt[Ident])(loc: Opt[Loc])
         (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): (Str, Opt[Import]) =
     val path = rawPath.value
@@ -44,7 +44,10 @@ class Importer extends NewResolver:
       // Runtime.mls in particular must load its helpers without elaborating them,
       // since every other source first needs the runtime's symbols.
       def generated = file.ext === "mjs" && cctx.fs.exists(file.up / io.RelPath(file.baseName + ".mls"))
-      if !cctx.fs.exists(file) && !generated then
+      // A cached artifact stays valid while `sourceTimestamp` finds no file at the paths recorded
+      // as missing below, so the same test decides that this import fails. In particular, a
+      // directory at `file` counts as missing.
+      if cctx.sourceTimestamp(file).isEmpty && !generated then
         cctx.recordMissingSource(file)
         raise(ErrorReport(msg"Cannot resolve the import path '$path'" -> rawPath.toLoc :: Nil))
         return (id.name, N)
