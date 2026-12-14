@@ -167,10 +167,12 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       "‹MISSING_PRIVATE_EXPORT_NAME›"
   
   /** Emit a module specifier as a JavaScript string. Compiled files use paths relative to
-    * their output directory, while worksheets load absolute paths. Host specifiers already
-    * have their own meaning, including any query or fragment. */
+    * their output directory, while worksheets load absolute paths. */
   private def importLiteral(path: Str, wd: Opt[io.Path]): Str =
-    if !path.startsWith("/") then makeStringLiteral(path)
+    if !path.startsWith("/") then
+      // Host specifiers already have their own meaning, including any query or fragment.
+      // So, we do not use `encodeFilePath`, here.
+      makeStringLiteral(path)
     else
       val file = wd.flatMap(base => io.Path(path).relativeTo(base)) match
         case S(relative) => "./" + relative.toString
