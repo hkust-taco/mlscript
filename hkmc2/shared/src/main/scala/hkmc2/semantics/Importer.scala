@@ -46,7 +46,7 @@ class Importer extends NewResolver:
         
       case "mls" if !cctx.fs.exists(file) =>
         cctx.recordMissingSource(file)
-        raise(ErrorReport(msg"Cannot resolve the import path $path" -> rawPath.toLoc :: Nil))
+        raise(ErrorReport(msg"Cannot resolve the import path '$path'" -> rawPath.toLoc :: Nil))
         return N
         
       case "mls" =>

@@ -7,6 +7,25 @@ Library.inc(41)
 
 :e
 import "std/MissingModule.mls"
-//│ ╔══[COMPILATION ERROR] Cannot resolve the import path std/MissingModule.mls
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'std/MissingModule.mls'
 //│ ║  l.+1: 	import "std/MissingModule.mls"
 //│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^
+
+// A relative path and a `std/` path to the same source share its definitions.
+:expect true
+import "std/Option.mls"
+import "../../mlscript-compile/Option.mls" as Relative
+Option.Some(1) is Relative.Some
+//│ = true
+
+// A missing import binds no name.
+:e
+import "./MissingSibling.mls" as Sibling
+Sibling.value
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path './MissingSibling.mls'
+//│ ║  l.+1: 	import "./MissingSibling.mls" as Sibling
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Name not found: Sibling
+//│ ║  l.+2: 	Sibling.value
+//│ ╙──      	^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
