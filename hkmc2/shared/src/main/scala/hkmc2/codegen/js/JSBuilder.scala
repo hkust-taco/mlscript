@@ -324,7 +324,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
   @tailrec
   private def isWasmIntrinsic(path: Path): Bool = path match
     case Select(qual, _) => isWasmIntrinsic(qual)
-    case Value.SimpleRef(sym) => sym is State.wasmSymbol
+    case Value.MemberRef(_, Elaborator.ctx.builtins.wasm.module) => true
     case _ => false
 
   def result(r: Result)(using Raise, Scope): Document = r match
@@ -1036,16 +1036,20 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
   // *    Currently, it may raise if the IR is invalid (symbol not defined).
   // *    Instead, run an IR well-formedness checking pass before the backend codegen.
   def program(exprt: Opt[BlockMemberSymbol], modulePath: io.Path)(using Raise, Scope): Document =
+    // Only a worksheet has a caller to receive the final expression. A module
+    // evaluates it for effects, leaving returns inside functions untouched.
+    val main = p.main.mapReturn:
+      case Return(res) => Assign(NoSymbol, res, End())
     scope.allocateName(State.definitionMetadataSymbol)
     scope.allocateName(State.prettyPrintSymbol)
     doc"""const ${scope.lookup_!(State.definitionMetadataSymbol, N)} = globalThis.Symbol.for("mlscript.definitionMetadata");"""
       :/: doc"""const ${scope.lookup_!(State.prettyPrintSymbol, N)} = globalThis.Symbol.for("mlscript.prettyPrint");"""
-      :/: programBodyImpl(exprt, modulePath.up, exportPrivates = true)
+      :/: programBodyImpl(main, exprt, modulePath.up, exportPrivates = true)
   
   def programBody(exprt: Opt[BlockMemberSymbol], wd: io.Path)(using Raise, Scope): Document =
-    programBodyImpl(exprt, wd, exportPrivates = false)
+    programBodyImpl(p.main, exprt, wd, exportPrivates = false)
 
-  private def programBodyImpl(exprt: Opt[BlockMemberSymbol], wd: io.Path, exportPrivates: Bool)
+  private def programBodyImpl(main: Block, exprt: Opt[BlockMemberSymbol], wd: io.Path, exportPrivates: Bool)
       (using Raise, Scope): Document =
     allocatePrivateAccessorNames()
     reserveNames()
@@ -1057,7 +1061,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     val privateImps = imports.privates.map: (sym, path) =>
       val relPath = relativeImportPath(path, wd)
       doc"""import { ${modulePrivateExportName(sym)} as ${scope.lookup_!(sym, N)} } from "${relPath}";"""
-    val bodyDoc = nonNestedScoped(p.main)(block(_, endSemi = false)).stripBreaks
+    val bodyDoc = nonNestedScoped(main)(block(_, endSemi = false)).stripBreaks
     val privateExports = (if exportPrivates then ownCompilationUnitSymbols else Nil).map: sym =>
       doc"""export { ${scope.lookup_!(sym, sym.toLoc)} as ${modulePrivateExportName(sym)} };"""
     withPrivateAccessorDecls((imps ::: privateImps).mkDocument(doc" # "))
