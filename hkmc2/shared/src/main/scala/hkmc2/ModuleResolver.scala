@@ -5,16 +5,18 @@ import ModuleResolver.*
 
 trait ModuleResolver:
   /**
-    * Try to resolve path if it refers to a module or a source file in a module.
+    * Resolve the path of an `import` statement to the module it denotes.
     *
-    * @param path the import path
-    * @return the resolved path and module identifier, if any.
+    * @param path the import path, as written in the importing source.
+    * @param from the directory of the importing source file. It lets a resolver give the same
+    *             path different meanings in different places, as with the dependencies that
+    *             each package of a project declares for itself.
+    * @return the denoted module and the name it suggests for the import's binding, or `N` if this
+    *         resolver assigns no meaning to `path`. The importer then takes a path starting with
+    *         `.` or `/` as the path of a file, relative to `from` unless it is absolute, and any
+    *         other path as a specifier that the host resolves when it loads the compiled module.
     */
-  def tryResolveModulePath(path: Str): Opt[ResolvedModule]
-  
-  /** Try to resolve a module path from a specific source directory. */
-  def tryResolveModulePath(path: Str, from: io.Path): Opt[ResolvedModule] =
-    tryResolveModulePath(path)
+  def tryResolveModulePath(path: Str, from: io.Path): Opt[ResolvedModule]
   
   /**
     * Return the deployment path of a relocated MLscript output or JavaScript asset.
@@ -34,7 +36,8 @@ trait ModuleResolver:
 object ModuleResolver:
   /** Resolve standard-library sources in a virtual or host filesystem. */
   class StandardLibrary(root: io.Path) extends ModuleResolver:
-    def tryResolveModulePath(path: Str): Opt[ResolvedModule] =
+    def tryResolveModulePath(path: Str, from: io.Path): Opt[ResolvedModule] =
+      // A `std/` path denotes the same file under `root` wherever the import is written.
       if path.startsWith("std/") then
         // A repeated separator after the prefix must not turn the suffix into an absolute path.
         val file = root / io.RelPath(path.drop(4).dropWhile(_ === '/'))

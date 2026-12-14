@@ -119,7 +119,7 @@ class CompilerTest extends AnyFunSuite:
     // The worksheet resolver always uses the filename as the binding name.
     val fs = new CountingFileSystem(loadStandardLibrary())
     val resolver = new ModuleResolver:
-      def tryResolveModulePath(path: Str): Opt[ModuleResolver.ResolvedModule] =
+      def tryResolveModulePath(path: Str, from: Path): Opt[ModuleResolver.ResolvedModule] =
         if path === "pkg" then
           val source = Path("/Lib.mls")
           S(ModuleResolver.ResolvedModule.File(source, "Public"))
