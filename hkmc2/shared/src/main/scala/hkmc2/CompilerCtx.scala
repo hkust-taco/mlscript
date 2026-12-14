@@ -76,25 +76,31 @@ class CompilerCtx(
     dependencyRecorder.foreach(_.noteResolution(path, from, result))
     result
 
-  /** Check whether the import denotes a file, including a JavaScript module that
-    * another compilation job can generate from the corresponding MLscript source. */
-  private[hkmc2] def importFileExists(path: io.Path): Bool =
-    val present = checkImportFile(path)
+  /** For a file import, return the source to elaborate or the deployed JavaScript
+    * module to load. Return none if the file is missing and cannot be generated. */
+  private[hkmc2] def importFileTarget(path: io.Path): Opt[io.Path] =
+    val target = lookupImportFile(path)
     // Elaborating an MLscript source records its timestamp. Other files are never
     // elaborated, so their removal would otherwise leave a cached import valid.
-    if !present || path.ext =/= "mls" then
-      dependencyRecorder.foreach(_.noteFile(path, present))
-    present
+    if target.isEmpty || path.ext =/= "mls" then
+      dependencyRecorder.foreach(_.noteFile(path, target))
+    target
 
-  private def checkImportFile(path: io.Path): Bool =
+  private def lookupImportFile(path: io.Path): Opt[io.Path] =
     // Generated .mjs files may not exist yet when compilation jobs run in parallel.
     // Runtime.mls in particular must load its helpers without elaborating them,
     // since every other source first needs the runtime's symbols.
     // Check for a missing output first. An existing directory at either path cannot
     // satisfy the import, and a concurrent writer may create the output at any time.
     if path.ext === "mjs" && !fs.exists(path) then
-      sourceTimestamp(path.up / io.RelPath(path.baseName + ".mls")).isDefined
-    else sourceTimestamp(path).isDefined
+      val source = path.up / io.RelPath(path.baseName + ".mls")
+      // The emitter assigns the output by the source's path, which may move it
+      // away from the .mjs path written in this import.
+      sourceTimestamp(source).map(_ => moduleResolver.jsTarget(source))
+    else if sourceTimestamp(path).isEmpty then N
+    else path.ext match
+      case "mjs" | "js" => S(moduleResolver.targetPathForSource(path).getOrElse(path))
+      case _ => S(path)
   
   /** The source file's modification time, or none if the path is missing or names a directory.
     * Import resolution and cache validation must agree on which paths denote sources. */
@@ -287,7 +293,7 @@ class CompilerCtx(
           && sourceIsCurrent(cachedFile, art.lastChangedTimestamp)
           && art.dependencies.forall {
             case SourceDependency.Present(path, timestamp) => sourceIsCurrent(path, timestamp)
-            case SourceDependency.FilePresence(path, present) => checkImportFile(path) == present
+            case SourceDependency.FileTarget(path, target) => lookupImportFile(path) == target
             case SourceDependency.Resolution(path, from, previous) =>
               moduleResolver.tryResolveModulePath(path, from) == previous
           },
@@ -381,8 +387,8 @@ object CompilerCtx:
       dependencies += SourceDependency.Present(path, artifact.lastChangedTimestamp)
       dependencies ++= artifact.dependencies
 
-    def noteFile(path: io.Path, present: Bool): Unit =
-      dependencies += SourceDependency.FilePresence(path, present)
+    def noteFile(path: io.Path, target: Opt[io.Path]): Unit =
+      dependencies += SourceDependency.FileTarget(path, target)
 
     def noteResolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule]): Unit =
       dependencies += SourceDependency.Resolution(path, from, result)
@@ -458,11 +464,11 @@ object CompilerCache:
   /** @param loc The location of the import statement in the importing unit. */
   final case class SourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc])
 
-  /** A source version, file presence or module lookup observed while building an artifact
+  /** A source version, file target or module lookup observed while building an artifact
     * or one of its transitive dependencies. */
   enum SourceDependency:
     case Present(path: io.Path, lastChangedTimestamp: Long)
-    case FilePresence(path: io.Path, present: Bool)
+    case FileTarget(path: io.Path, target: Opt[io.Path])
     case Resolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule])
 
   class PreludeArtifact(

@@ -93,6 +93,29 @@ class CompilerTest extends AnyFunSuite:
     assert(main.contains("from \"./vendor%231/data%3F.js\""), main)
     assert(main.linesIterator.exists(line => line.contains("modulePrivate") && line.contains("./vendor%231/lib%25.mjs")), main)
 
+  test("a JavaScript import can precede compilation of its relocated MLscript source"):
+    // A worksheet cannot assign the generated helper a different deployment path.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver.StandardLibrary(Path("/std")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/src/Helper.mls" => S(Path("/dist/vendor/helper.mjs"))
+        case "/src/Main.mls" => S(Path("/dist/main.mjs"))
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    fs.write("/src/Helper.mls", "#lang(0.3.x)\nfun Helper() = 42")
+    fs.write("/src/Main.mls", "#lang(0.3.x)\nimport \"./Helper.mjs\"\nfun Main() = Helper()")
+    val main = compiler.compile("/src/Main.mls")
+    assert(main.diagnostics.isEmpty, js.JSON.stringify(main))
+    assert(fs.readCount(Path("/src/Helper.mls")) == 0)
+    assert(compiler.compile("/src/Helper.mls").diagnostics.isEmpty)
+    assert(fs.exists(Path("/dist/vendor/helper.mjs")))
+    assert(fs.read("/dist/main.mjs").contains("from \"./vendor/helper.mjs\""))
+
+    // A real asset at the requested path takes precedence over the generated fallback.
+    fs.write("/src/Helper.mjs", "export default () => 0;")
+    assert(compiler.compile("/src/Main.mls").diagnostics.isEmpty)
+    assert(fs.read("/dist/main.mjs").contains("from \"./../src/Helper.mjs\""))
+
   test("relocated WASM modules load their dependencies from deployed paths"):
     // Worksheets cannot relocate modules.
     val fs = new InMemoryFileSystem(loadStandardLibrary())

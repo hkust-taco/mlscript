@@ -40,16 +40,18 @@ class Importer extends NewResolver:
     case ModuleResolver.ResolvedModule.File(file, _) =>
       log(dbg"importing $file")
       
-      if !cctx.importFileExists(file) then
-        raise(ErrorReport(msg"Cannot resolve the import path '$path'" -> rawPath.toLoc :: Nil))
-        return (id.name, N)
+      val target = cctx.importFileTarget(file) match
+        case S(target) => target
+        case N =>
+          raise(ErrorReport(msg"Cannot resolve the import path '$path'" -> rawPath.toLoc :: Nil))
+          return (id.name, N)
       
       file.ext match
       
       case "mjs" | "js" =>
         // Importers load a JavaScript asset from the path the resolver deploys it at, which is
         // the asset's own path unless the resolver relocates it.
-        dynamicImport(file, cctx.moduleResolver.targetPathForSource(file).getOrElse(file).toString)
+        dynamicImport(file, target.toString)
         
       case "mls" =>
         def reportCycle(files: Ls[io.Path]): Import =
