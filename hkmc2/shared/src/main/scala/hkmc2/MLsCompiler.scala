@@ -44,7 +44,7 @@ object MLsCompiler:
     def runtimeFile: io.Path
     def runtimeSourceFile: io.Path
     def termFile: io.Path
-    def moduleResolver(using io.FileSystem): ModuleResolver
+    def moduleResolver: ModuleResolver
 
 /**
   * Compiles an MLscript source module using its configured JavaScript or WASM target.

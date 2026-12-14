@@ -335,7 +335,7 @@ object CompilerCtx:
     paths
 
   def fresh(fs: io.FileSystem, paths: MLsCompiler.Paths, rootConfig: Config): CompilerCtx =
-    CompilerCtx(N, Set.empty, fs, paths.moduleResolver(using fs), new PlatformCompilerCache, N, paths, rootConfig)
+    CompilerCtx(N, Set.empty, fs, paths.moduleResolver, new PlatformCompilerCache, N, paths, rootConfig)
 
   /** @param report The `Raise` of the outermost request, to which the artifacts requested while
     *   building the recorder's artifact report their diagnostics. */

@@ -199,7 +199,7 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       val standardPaths = TestFolders.compilerPaths(os.pwd)
       val paths = new MLsCompiler.Paths:
         export standardPaths.{preludeFile, runtimeFile, runtimeSourceFile, termFile}
-        def moduleResolver(using io.FileSystem): ModuleResolver = new ModuleResolver.StandardLibrary(dir)
+        def moduleResolver: ModuleResolver = new ModuleResolver.StandardLibrary(dir)
       given CompilerCtx = CompilerCtx.fresh(io.FileSystem.default, paths, Config.default(dir))
       val diagnostics = collection.mutable.ArrayBuffer.empty[Diagnostic]
       val compiler = MLsCompiler(_ => diagnostic => diagnostics += diagnostic)

@@ -42,7 +42,7 @@ class CompilerTest extends AnyFunSuite:
   private def compilerWithResolver(fs: InMemoryFileSystem, resolver: ModuleResolver): Compiler =
     val sessionPaths = new MLsCompiler.Paths:
       export paths.{preludeFile, runtimeFile, runtimeSourceFile, termFile}
-      def moduleResolver(using io.FileSystem): ModuleResolver = resolver
+      def moduleResolver: ModuleResolver = resolver
     given CompilerCtx = CompilerCtx.fresh(fs, sessionPaths, Config.default(Path("/")))
     new Compiler
 
