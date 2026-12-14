@@ -269,6 +269,13 @@ marks, while the `finally` clause runs for effects. `throw` and `continue` suppl
 no normal result. `newres/ControlFlowResults.mls` checks these contracts, including
 backtracking assignment and independent calls through cleanup blocks.
 
+For example, `try read() finally close()` returns the result of `read()`
+when both calls succeed. The JavaScript backend also runs `close()` when
+`read()` throws or the protected body returns early. A cleanup that throws
+replaces any pending result or exception. Enclosing cleanup blocks then
+run from innermost to outermost. See `slop/SourceFinally.mls` for executable
+examples using the source syntax.
+
 ## Overloads, foreign declarations, and lowering
 
 Ordinary values select function/constructor overloads; selection receivers select
