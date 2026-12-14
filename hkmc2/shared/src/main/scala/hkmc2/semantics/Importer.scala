@@ -14,41 +14,46 @@ class Importer extends NewResolver:
   import tl.*
 
 
+  /** Resolve an import and return its local binding name, along with the import statement.
+    * An explicit alias takes precedence over the resolver's suggested name.
+    * A missing file is reported as an error and has no statement. */
   def importPath(rawPath: StrLit, alias: Opt[Ident])(loc: Opt[Loc])
-        (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): Import =
+        (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): (Str, Opt[Import]) =
     val path = rawPath.value
     val resolved = cctx.moduleResolver.tryResolveModulePath(path, wd).getOrElse:
       val file = io.Path.resolve(wd, path)
-      val target = cctx.moduleResolver.targetPathForSource(file).getOrElse(file)
-      ModuleResolver.ResolvedModule.File(file, target, file.baseName)
-
-    val nme = resolved.moduleName
-    val id = alias.getOrElse(new Ident(nme))
-
+      ModuleResolver.ResolvedModule.File(file, file.baseName)
+    
+    val id = alias.getOrElse(new Ident(resolved.moduleName))
+    
     lazy val sym = VarSymbol(id, erasedType = N, mut = false)
-
+    
     def dynamicImport(file: io.Path, specifier: Str): Import =
       if newResolution then sym.currentShapes.add(DynShape())
       Import(sym, specifier, file)(loc)
-
-    resolved match
+    
+    val stmt = resolved match
     case ModuleResolver.ResolvedModule.Verbatim(specifier, name) =>
       dynamicImport(wd / io.RelPath(name), specifier)
-
-    case ModuleResolver.ResolvedModule.File(file, target, _) =>
+    
+    case ModuleResolver.ResolvedModule.File(file, _) =>
       log(dbg"importing $file")
-
+      
       // Generated .mjs files may not exist yet when compilation jobs run in parallel.
       // Runtime.mls in particular must load its helpers without elaborating them,
       // since every other source first needs the runtime's symbols.
       def generated = file.ext === "mjs" && cctx.fs.exists(file.up / io.RelPath(file.baseName + ".mls"))
       if !cctx.fs.exists(file) && !generated then
-        raise(ErrorReport(msg"Cannot resolve the import path $path" -> rawPath.toLoc :: Nil))
-        return Import(sym, path, file)(loc)
+        cctx.recordMissingSource(file)
+        raise(ErrorReport(msg"Cannot resolve the import path '$path'" -> rawPath.toLoc :: Nil))
+        return (id.name, N)
       
       file.ext match
       
-      case "mjs" | "js" => dynamicImport(file, target.toString)
+      case "mjs" | "js" =>
+        // Importers load a JavaScript asset from the path the resolver deploys it at, which is
+        // the asset's own path unless the resolver relocates it.
+        dynamicImport(file, cctx.moduleResolver.targetPathForSource(file).getOrElse(file).toString)
         
       case "mls" =>
         def reportCycle(files: Ls[io.Path]): Import =
@@ -73,18 +78,21 @@ class Importer extends NewResolver:
               msg"Cannot import ${artifact.config.target.displayName} source '$path' from a ${cfg.target.displayName} compilation unit" ->
                 loc :: Nil,
               source = Diagnostic.Source.Compilation))
-
-            val jsPath = artifact.compilationUnit.modulePath
-
-            // Alias only the lexical binding. Both resolution and WASM linking follow the
-            // original definition, even when two aliases refer to the same source.
+            
+            // Only the lexical binding takes the resolver's name or alias. The file's
+            // basename determines its default export. Keeping the original symbol lets
+            // resolution follow its published shapes directly, without a separate shape
+            // subscription, and lets WASM link two aliases to the same definition.
             val importedSym = artifact.compilationUnit.defaultExport.getOrElse:
+              val nme = file.baseName
               raise(ErrorReport(msg"File '$path' does not define a default export named '$nme'" -> id.toLoc :: Nil))
               BlockMemberSymbol(nme, Nil)
-
+            
             cctx.recordSourceImport(importedSym, file, artifact, loc)
-            Import(importedSym, jsPath, file)(loc)
-
+            Import(importedSym, artifact.compilationUnit.modulePath, file)(loc)
+        
       case _ =>
         raise(ErrorReport(msg"Unsupported file extension: ${file.ext}" -> rawPath.toLoc :: Nil))
         Import(sym, path, file)(loc)
+    
+    (id.name, S(stmt))

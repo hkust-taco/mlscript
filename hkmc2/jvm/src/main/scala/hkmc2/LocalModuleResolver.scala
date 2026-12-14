@@ -45,14 +45,15 @@ class LocalModuleResolver(vendors: Ls[Vendor], nodeModulesPath: Opt[io.Path])(us
         val relativePath = io.RelPath(rawPath.drop(prefix.length).dropWhile(_ === '/'))
         val absolutePath = path / relativePath
         if vendor.contains(absolutePath) then
-          S(ResolvedModule.File(absolutePath, absolutePath, relativePath.baseName))
+          S(ResolvedModule.File(absolutePath, relativePath.baseName))
         else
           N
       case _ => N
     .collectFirst:
       case S(resolved) => resolved
   
-  def tryResolveModulePath(path: Str): Opt[ResolvedModule] =
+  def tryResolveModulePath(path: Str, from: io.Path): Opt[ResolvedModule] =
+    // The vendor roots and the package directory are fixed for the resolver, so `from` plays no role.
     ModuleResolver.tryResolveUrl(path) orElse tryVerbatim(path) orElse tryFile(path)
 
 object LocalModuleResolver:
@@ -66,8 +67,8 @@ object LocalModuleResolver:
     private val matchers = patterns.map(pattern => FileSystems.getDefault.getPathMatcher(s"glob:$pattern"))
 
     def contains(file: io.Path)(using fs: io.FileSystem): Bool =
-      val root: os.Path = path
-      val candidate: os.Path = file
+      val root = os.Path(path.toString)
+      val candidate = os.Path(file.toString)
       candidate.startsWith(root) && fs.exists(file) && {
         val relative = root.toNIO.relativize(candidate.toNIO)
         matchers.exists(_.matches(relative))

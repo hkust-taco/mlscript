@@ -39,6 +39,69 @@ class CompilerTest extends AnyFunSuite:
     given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
     (fs, new Compiler)
 
+  private def compilerWithResolver(fs: InMemoryFileSystem, resolver: ModuleResolver): Compiler =
+    val sessionPaths = new MLsCompiler.Paths:
+      export paths.{preludeFile, runtimeFile, runtimeSourceFile, termFile}
+      def moduleResolver(using io.FileSystem): ModuleResolver = resolver
+    given CompilerCtx = CompilerCtx.fresh(fs, sessionPaths, Config.default(Path("/")))
+    new Compiler
+
+  test("relocated standard library imports share the source cache and use deployed JavaScript paths"):
+    // Worksheets cannot relocate modules or count reads of a source reached by two specifiers.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver.StandardLibrary(Path("/lib")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/lib/Library.mls" => S(Path("/dist/vendor/lib.mjs"))
+        case "/lib/value.js" => S(Path("/dist/vendor/data.js"))
+        case "/src/Main.mls" => S(Path("/dist/main.mjs"))
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    fs.write("/lib/value.js", "export default 42;")
+    fs.write("/lib/Library.mls", """#lang(0.3.x)
+                                   |import "std/value.js"
+                                   |fun helper() = "This body is deliberately too large for automatic inlining."
+                                   |module Library {
+                                   |  fun read() = helper() + value
+                                   |}
+                                   |""".stripMargin)
+    fs.write("/src/Main.mls", """#lang(0.3.x)
+                                |import "std/Library.mls"
+                                |import "../lib/Library.mls" as Other
+                                |Library.read() + Other.read()
+                                |""".stripMargin)
+
+    for file <- "/src/Main.mls" :: "/lib/Library.mls" :: Nil do
+      val result = compiler.compile(file)
+      assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    assert(fs.readCount(Path("/lib/Library.mls")) == 1)
+    val library = fs.read("/dist/vendor/lib.mjs")
+    val main = fs.read("/dist/main.mjs")
+    assert(library.contains("from \"./data.js\""))
+    assert(main.contains("from \"./vendor/data.js\""))
+    assert(main.linesIterator.exists(line => line.contains("modulePrivate") && line.contains("./vendor/lib.mjs")), main)
+
+  test("relocated WASM modules load their dependencies from deployed paths"):
+    // Worksheets cannot relocate modules.
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver.StandardLibrary(Path("/lib")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/lib/Library.mls" => S(Path("/dist/vendor/lib.mjs"))
+        case "/src/Main.mls" => S(Path("/dist/main.mjs"))
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+    fs.write("/lib/Library.mls", wasm + "fun Library() = 42")
+    fs.write("/src/Main.mls", wasm + "import \"std/Library.mls\"\nfun Main() = Library()")
+
+    val result = compiler.compile("/src/Main.mls")
+    assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    val outputs = fs.allFiles.keySet.filter(path => path.startsWith("/dist/") || path.startsWith("/src/") || path.startsWith("/lib/"))
+    assert(outputs == Set("/lib/Library.mls", "/src/Main.mls",
+      "/dist/main.mjs", "/dist/main.wat", "/dist/vendor/lib.mjs", "/dist/vendor/lib.wat"))
+    val main = fs.read("/dist/main.mjs")
+    assert(main.contains("wat: \"./main.wat\"") && main.contains("dependencies: [\"./vendor/lib.mjs\"]"), main)
+    assert(fs.read("/dist/vendor/lib.mjs").contains("wat: \"./lib.wat\""))
+
   test("compiler parses each compilation unit only once"):
     val fs = new CountingFileSystem(loadStandardLibrary())
     given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
@@ -51,6 +114,26 @@ class CompilerTest extends AnyFunSuite:
 
     assert(fs.readCount(inputPath) == 1,
       "The first compilation should parse the source once and the second should reuse its artifact")
+
+  test("resolver names and explicit aliases bind the same physical source"):
+    // The worksheet resolver always uses the filename as the binding name.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver:
+      def tryResolveModulePath(path: Str, from: Path): Opt[ModuleResolver.ResolvedModule] =
+        if path === "pkg" then
+          val source = Path("/Lib.mls")
+          S(ModuleResolver.ResolvedModule.File(source, "Public"))
+        else N
+    val compiler = compilerWithResolver(fs, resolver)
+    fs.write("/Lib.mls", "#lang(0.3.x)\nfun Lib() = 21")
+    fs.write("/Main.mls", """#lang(0.3.x)
+                            |import "pkg"
+                            |import "pkg" as Other
+                            |fun Main() = Public() + Other()
+                            |""".stripMargin)
+    val result = compiler.compile("/Main.mls")
+    assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    assert(fs.readCount(Path("/Lib.mls")) == 1)
 
   test("WASM artifacts use the virtual filesystem and invalidate with their dependencies"):
     val fs = new CountingFileSystem(loadStandardLibrary())
@@ -70,6 +153,20 @@ class CompilerTest extends AnyFunSuite:
     assert(fs.readCount(a) == 2 && fs.readCount(b) == 2)
     assert(fs.read(Path("/B.wat")) != before, "Inlined dependency changes must regenerate the importer")
   
+  test("creating a missing standard library source invalidates transitive importers"):
+    // A worksheet cannot add a source between requests to the same compiler cache.
+    val (fs, compiler) = createCompiler()
+    val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+    fs.write("/Main.mls", wasm + "import \"./Middle.mls\"\nfun Main() = Middle()")
+    fs.write("/Middle.mls", wasm + "import \"std/Added.mls\"\nfun Middle() = Added()")
+    val missing = compiler.compile("/Main.mls")
+    assert(!missing.compiled && missing.diagnostics.nonEmpty, js.JSON.stringify(missing))
+
+    fs.write("/std/Added.mls", wasm + "fun Added() = 42")
+    val repaired = compiler.compile("/Main.mls")
+    assert(repaired.compiled && repaired.diagnostics.isEmpty, js.JSON.stringify(repaired))
+    assert(fs.exists(Path("/std/Added.wat")))
+
   test("compiler can compile a simple program"):
     val (fs, compiler) = createCompiler()
     
