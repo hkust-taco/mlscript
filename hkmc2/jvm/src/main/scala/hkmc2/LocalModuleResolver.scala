@@ -27,7 +27,12 @@ class LocalModuleResolver(vendors: Ls[Vendor], nodeModulesPath: Opt[io.Path])(us
   protected def tryVerbatim(path: Str): Opt[ResolvedModule.Verbatim] = path match
     case r(rawOrgName, modName, rawSubPath) =>
       val importedName = Opt(rawSubPath) match
-        case S(subPath) => io.RelPath(subPath).baseName
+        case S(subPath) =>
+          // A nonempty spelling such as "promises/.." can normalize to a path
+          // without a final segment. There is no module name to extract from it.
+          val relative = os.RelPath(subPath)
+          if relative.lastOpt.isEmpty then return N
+          relative.baseName
         case N if modName.startsWith("node:") => modName.drop(5)
         case N => modName
       val exists = Opt(rawOrgName) match
