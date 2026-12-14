@@ -23,7 +23,7 @@ class Importer extends NewResolver:
     val resolved = cctx.moduleResolver.tryResolveModulePath(path, wd).getOrElse:
       val file = io.Path.resolve(wd, path)
       if path.startsWith(".") || path.startsWith("/") then
-        cctx.moduleResolver.resolveFile(file)
+        ModuleResolver.ResolvedModule.File(file, file.baseName)
       else ModuleResolver.ResolvedModule.Verbatim(path, file.baseName)
     
     val id = alias.getOrElse(new Ident(resolved.moduleName))
@@ -38,12 +38,15 @@ class Importer extends NewResolver:
     case ModuleResolver.ResolvedModule.Verbatim(specifier, name) =>
       dynamicImport(wd / io.RelPath(name), specifier)
     
-    case ModuleResolver.ResolvedModule.File(file, target, _) =>
+    case ModuleResolver.ResolvedModule.File(file, _) =>
       log(dbg"importing $file")
       
       file.ext match
       
-      case "mjs" | "js" => dynamicImport(file, target.toString)
+      case "mjs" | "js" =>
+        // Importers load a JavaScript asset from the path the resolver deploys it at, which is
+        // the asset's own path unless the resolver relocates it.
+        dynamicImport(file, cctx.moduleResolver.targetPathForSource(file).getOrElse(file).toString)
         
       case "mls" if !cctx.fs.exists(file) =>
         cctx.recordMissingSource(file)
@@ -74,10 +77,6 @@ class Importer extends NewResolver:
                 loc :: Nil,
               source = Diagnostic.Source.Compilation))
             
-            val jsPath = artifact.compilationUnit.modulePath
-            softAssert(target === file || target.toString === jsPath,
-              s"Import '$path' resolves to '$target' but the compiler emits '$jsPath'")
-            
             // Only the lexical binding takes the resolver's name or alias. The file's
             // basename determines its default export. Keeping the original symbol lets
             // resolution follow its published shapes directly, without a separate shape
@@ -88,7 +87,7 @@ class Importer extends NewResolver:
               BlockMemberSymbol(nme, Nil)
             
             cctx.recordSourceImport(importedSym, file, artifact, loc)
-            Import(importedSym, jsPath, file)(loc)
+            Import(importedSym, artifact.compilationUnit.modulePath, file)(loc)
         
       case _ =>
         raise(ErrorReport(msg"Unsupported file extension: ${file.ext}" -> rawPath.toLoc :: Nil))

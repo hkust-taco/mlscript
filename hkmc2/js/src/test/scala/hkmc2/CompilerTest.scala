@@ -122,7 +122,7 @@ class CompilerTest extends AnyFunSuite:
       def tryResolveModulePath(path: Str): Opt[ModuleResolver.ResolvedModule] =
         if path === "pkg" then
           val source = Path("/Lib.mls")
-          S(ModuleResolver.ResolvedModule.File(source, source, "Public"))
+          S(ModuleResolver.ResolvedModule.File(source, "Public"))
         else N
     val compiler = compilerWithResolver(fs, resolver)
     fs.write("/Lib.mls", "#lang(0.3.x)\nfun Lib() = 21")

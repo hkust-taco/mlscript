@@ -31,13 +31,6 @@ trait ModuleResolver:
     // into other compilation units all take the path from here, so that they cannot disagree.
     targetPathForSource(file).getOrElse(file.up / io.RelPath(file.baseName + ".mjs"))
 
-  /** Resolve a physical file identically through a library prefix or a local path. */
-  private[hkmc2] final def resolveFile(file: io.Path): ResolvedModule.File =
-    // The cached compilation unit supplies the target for MLscript. JavaScript
-    // assets have no compilation unit, so resolve their deployment path here.
-    val target = if file.ext === "mls" then file else targetPathForSource(file).getOrElse(file)
-    ResolvedModule.File(file, target, file.baseName)
-
 object ModuleResolver:
   /** Resolve standard-library sources in a virtual or host filesystem. */
   class StandardLibrary(root: io.Path) extends ModuleResolver:
@@ -45,7 +38,7 @@ object ModuleResolver:
       if path.startsWith("std/") then
         // A repeated separator after the prefix must not turn the suffix into an absolute path.
         val file = root / io.RelPath(path.drop(4).dropWhile(_ === '/'))
-        S(resolveFile(file))
+        S(ResolvedModule.File(file, file.baseName))
       else N
 
   /** The result of module resolution. */
@@ -65,10 +58,9 @@ object ModuleResolver:
     /**
       * The module is resolved to a local file.
       *
-      * @param sourcePath the physical MLscript source or JavaScript asset.
-      * @param targetPath the JavaScript import target. For MLscript, pass `sourcePath`
-      *                   to use the compilation unit's target. An explicit output path
-      *                   must agree with `jsTarget(sourcePath)` for inlined references.
+      * @param sourcePath the physical MLscript source or JavaScript asset. Importers load the
+      *                   JavaScript module at the path that the resolver deploys it to
+      *                   (see `jsTarget` and `targetPathForSource`).
       * @param moduleName the module's name, to be used as the identifier.
       */
-    case File(sourcePath: io.Path, targetPath: io.Path, moduleName: Str)
+    case File(sourcePath: io.Path, moduleName: Str)
