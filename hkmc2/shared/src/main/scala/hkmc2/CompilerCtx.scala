@@ -17,6 +17,9 @@ class CompilerCtx(
     val importing: Opt[(io.Path, CompilerCtx)],
     val beingCompiled: Set[io.Path],
     val fs: io.FileSystem,
+    /** Maps import specifiers to sources, and sources to the paths of the JavaScript modules compiled
+      * from them. Fixed for the compilation session like `paths`: a cached unit records the paths of
+      * its own module and of the modules it imports, which the units that inline its code import too. */
     val moduleResolver: ModuleResolver,
     cache: CompilerCache,
     /** Build-local sink for artifacts requested while elaborating the caller, if any. */

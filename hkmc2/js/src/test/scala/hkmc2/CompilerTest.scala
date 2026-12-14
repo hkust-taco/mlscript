@@ -80,6 +80,28 @@ class CompilerTest extends AnyFunSuite:
     assert(main.contains("from \"./vendor/data.js\""))
     assert(main.linesIterator.exists(line => line.contains("modulePrivate") && line.contains("./vendor/lib.mjs")), main)
 
+  test("relocated WASM modules load their dependencies from deployed paths"):
+    // Worksheets cannot relocate modules.
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver.StandardLibrary(Path("/lib")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/lib/Library.mls" => S(Path("/dist/vendor/lib.mjs"))
+        case "/src/Main.mls" => S(Path("/dist/main.mjs"))
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+    fs.write("/lib/Library.mls", wasm + "fun Library() = 42")
+    fs.write("/src/Main.mls", wasm + "import \"std/Library.mls\"\nfun Main() = Library()")
+
+    val result = compiler.compile("/src/Main.mls")
+    assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    val outputs = fs.allFiles.keySet.filter(path => path.startsWith("/dist/") || path.startsWith("/src/") || path.startsWith("/lib/"))
+    assert(outputs == Set("/lib/Library.mls", "/src/Main.mls",
+      "/dist/main.mjs", "/dist/main.wat", "/dist/vendor/lib.mjs", "/dist/vendor/lib.wat"))
+    val main = fs.read("/dist/main.mjs")
+    assert(main.contains("wat: \"./main.wat\"") && main.contains("dependencies: [\"./vendor/lib.mjs\"]"), main)
+    assert(fs.read("/dist/vendor/lib.mjs").contains("wat: \"./lib.wat\""))
+
   test("compiler parses each compilation unit only once"):
     val fs = new CountingFileSystem(loadStandardLibrary())
     given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))

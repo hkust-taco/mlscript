@@ -22,8 +22,13 @@ trait ModuleResolver:
     */
   def targetPathForSource(sourcePath: io.Path): Opt[io.Path] = N
 
-  /** The emitter and the provenance of inlined references must agree on the deployed path. */
+  /** The path of the JavaScript module that the compiler writes for the MLscript source `file`:
+    * the path given by [[targetPathForSource]] if this resolver relocates the source, and the
+    * `.mjs` file beside the source otherwise. For a Wasm source, it is the path of the JavaScript
+    * loader of the Wasm module. */
   final def jsTarget(file: io.Path): io.Path =
+    // The JavaScript emitter, the Wasm loader and the import provenance of references inlined
+    // into other compilation units all take the path from here, so that they cannot disagree.
     targetPathForSource(file).getOrElse(file.up / io.RelPath(file.baseName + ".mjs"))
 
   /** Resolve a physical file identically through a library prefix or a local path. */

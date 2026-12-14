@@ -41,10 +41,18 @@ object WasmCompiler:
 final class WasmCompiler(using cctx: CompilerCtx, tl: TraceLogger):
   private val runtimeLoaderPath = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.mjs"
 
-  private def output(source: io.Path, extension: Str): io.Path = source.up / (source.baseName + extension)
+  /** The JavaScript loader of the Wasm module compiled from `source`. Importers and hosts load a
+    * Wasm compilation unit through its loader, so the loader is written where the session's module
+    * resolver deploys the JavaScript output of `source`. */
+  private def loaderPath(source: io.Path): io.Path = cctx.moduleResolver.jsTarget(source)
+
+  /** The WAT text of the module that `loader` instantiates. */
+  private def watPath(loader: io.Path): io.Path =
+    // The loader refers to its WAT by a relative URL, so a relocated loader takes its WAT along.
+    loader.up / (loader.baseName + ".wat")
 
   private def emitFailureLoader(file: io.Path, artifact: Artifact): Unit =
-    val out = output(file, ".mjs")
+    val out = loaderPath(file)
     // The host runtime comes from RuntimeWasm.mls and must never become a failed Wasm source's loader.
     if out =/= runtimeLoaderPath then
       val message = makeStringLiteral(s"Cannot run ${file.last} because its compilation failed.")
@@ -102,7 +110,7 @@ export default undefined;
       val failed = mutable.Set.empty[Artifact]
 
       def build(path: io.Path, art: Artifact): Opt[CompiledWasmFile] =
-        val out = output(path, ".mjs")
+        val out = loaderPath(path)
         if out == support.path then
           report(path)(ErrorReport(
             msg"The output path '${support.path.toString}' is reserved for WASM runtime support" -> N :: Nil,
@@ -126,21 +134,24 @@ export default undefined;
             WatBuilder.fresh(FileCompilation(bindings, sourceSymbols)).fileModule(
               art.ir.copy(imports = art.ir.imports.filterNot(_._1 == State.runtimeSymbol)), art.compilationUnit.defaultExport, path.up)
         .map: compiled =>
-          val watPath = output(path, ".wat")
+          val wat = watPath(out)
+          // The loader resolves these URLs against its own location, which a module resolver
+          // may place in another directory than the source.
+          val outDir = out.up
           val dependencyPaths = imported.iterator.map { case (source, _) =>
-            makeStringLiteral(specifier(output(source, ".mjs"), path.up))
+            makeStringLiteral(specifier(loaderPath(source), outDir))
           }.mkString("[", ", ", "]")
-          val metadata = s"""{ runtime: { path: ${makeStringLiteral(specifier(support.watPath, path.up))}, entry: ${makeStringLiteral(support.compiled.module.entryName)} },
-  wat: ${makeStringLiteral(specifier(watPath, path.up))}, entry: ${makeStringLiteral(compiled.module.entryName)}, pages: ${compiled.module.systemMemMinPages},
+          val metadata = s"""{ runtime: { path: ${makeStringLiteral(specifier(support.watPath, outDir))}, entry: ${makeStringLiteral(support.compiled.module.entryName)} },
+  wat: ${makeStringLiteral(specifier(wat, outDir))}, entry: ${makeStringLiteral(compiled.module.entryName)}, pages: ${compiled.module.systemMemMinPages},
   dependencies: $dependencyPaths, export: ${facade(compiled.interface)} }"""
           // RuntimeWasm owns loading, initialization, and host wrappers. Only ESM syntax
           // and the ABI data extracted from this compilation unit are emitted here.
-          val loader = s"""import RuntimeWasm from ${makeStringLiteral(specifier(support.path, path.up))};
+          val loader = s"""import RuntimeWasm from ${makeStringLiteral(specifier(support.path, outDir))};
 const loaded = await RuntimeWasm.loadModule(import.meta.url, $metadata, ${WasmCompiler.nativeBridge});
 export const wasmExports = loaded.wasmExports;
 export default loaded.defaultExport;
 """
-          art.materialize(Ls(watPath -> compiled.module.wat.mkString(100), out -> loader))
+          art.materialize(Ls(wat -> compiled.module.wat.mkString(100), out -> loader))
           compiled
       end build
 
