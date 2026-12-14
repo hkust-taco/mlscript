@@ -46,6 +46,17 @@ class CompilerTest extends AnyFunSuite:
     given CompilerCtx = CompilerCtx.fresh(fs, sessionPaths, Config.default(Path("/")))
     new Compiler
 
+  test("the Node source cache distinguishes files from directories and missing paths"):
+    // JVM worksheets cannot exercise Node's native stat errors or distinguish them from
+    // a successful stat of a directory at the same path.
+    val root = Path(node.process.cwd())
+    val fs = io.FileSystem.default
+    val ctx = CompilerCtx.fresh(fs, paths, Config.default(root))
+    assert(fs.exists(root))
+    assert(ctx.sourceTimestamp(root).isEmpty)
+    assert(ctx.sourceTimestamp(root / "build.sbt").isDefined)
+    assert(ctx.sourceTimestamp(root / "build.sbt" / "Missing.mls").isEmpty)
+
   test("relocated standard library imports share the source cache and use deployed JavaScript paths"):
     // Worksheets cannot relocate modules or count reads of a source reached by two specifiers.
     // The output filenames contain literal URL delimiters and a percent sign. Both direct and

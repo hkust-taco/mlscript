@@ -7,6 +7,10 @@ import scala.scalajs.js.annotation._
 
 import hkmc2.utils.*, shorthands.*
 
+@js.native
+@JSImport("fs", "statSync")
+private def statSync(path: Str): Stats = js.native
+
 /**
  * JavaScript implementation of [[FileSystem]] using Node.js fs module.
  */
@@ -24,4 +28,7 @@ private[io] class NodeFileSystem extends FileSystem:
     fs.existsSync(path.toString)
   
   def getLastChangedTimestamp(path: Path): Long =
-    fs.lstatSync(path.toString).mtime.getTime().toLong
+    // Follow symlinks so the cache checks the same file that readFileSync opens.
+    val stat = statSync(path.toString)
+    if !stat.isFile() then throw new FileSystem.FileNotFoundException(path)
+    stat.mtime.getTime().toLong

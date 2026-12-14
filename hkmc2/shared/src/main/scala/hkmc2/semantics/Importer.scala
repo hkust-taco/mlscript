@@ -49,7 +49,7 @@ class Importer extends NewResolver:
         // the asset's own path unless the resolver relocates it.
         dynamicImport(file, cctx.moduleResolver.targetPathForSource(file).getOrElse(file).toString)
         
-      case "mls" if !cctx.fs.exists(file) =>
+      case "mls" if cctx.sourceTimestamp(file).isEmpty =>
         cctx.recordMissingSource(file)
         raise(ErrorReport(msg"Cannot resolve the import path '$path'" -> rawPath.toLoc :: Nil))
         return (id.name, N)

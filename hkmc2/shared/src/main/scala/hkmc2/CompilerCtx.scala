@@ -72,6 +72,16 @@ class CompilerCtx(
   private[hkmc2] def recordMissingSource(path: io.Path): Unit =
     dependencyRecorder.foreach(_.noteMissing(path))
   
+  /** The source file's modification time, or none if the path is missing or names a directory.
+    * Import resolution and cache validation must agree on which paths denote sources. */
+  private[hkmc2] def sourceTimestamp(path: io.Path): Opt[Long] =
+    try S(fs.getLastChangedTimestamp(path))
+    catch
+      case _: io.FileSystem.FileNotFoundException => N
+      // Host filesystems can throw native errors for a deleted dependency. Check
+      // for deletion only on failure, keeping cache hits to one stat per source.
+      case scala.util.control.NonFatal(_) if !fs.exists(path) => N
+
   /** Elaborate (and, when compiler paths are set, lower) a compilation unit, caching the result.
     *
     * Note that the importer's configuration is deliberately not a parameter: a compilation unit's
@@ -248,17 +258,12 @@ class CompilerCtx(
         softAssert(art.rootConfig === rootConfig,
           s"Cached artifact for $cachedFile was elaborated under a different root configuration")
         def sourceIsCurrent(path: io.Path, timestamp: Long): Bool =
-          try timestamp >= fs.getLastChangedTimestamp(path)
-          catch
-            case _: io.FileSystem.FileNotFoundException => false
-            // Host filesystems can throw native errors for a deleted dependency. Check
-            // for deletion only on failure, keeping cache hits to one stat per source.
-            case scala.util.control.NonFatal(_) if !fs.exists(path) => false
+          sourceTimestamp(path).exists(timestamp >= _)
         (art.ctx is prelude)
           && sourceIsCurrent(cachedFile, art.lastChangedTimestamp)
           && art.dependencies.forall {
             case SourceDependency.Present(path, timestamp) => sourceIsCurrent(path, timestamp)
-            case SourceDependency.Missing(path) => !fs.exists(path)
+            case SourceDependency.Missing(path) => sourceTimestamp(path).isEmpty
           },
       create = mk,
     )
