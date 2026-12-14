@@ -115,6 +115,31 @@ class CompilerTest extends AnyFunSuite:
     assert(main.contains("wat: \"./main.wat\"") && main.contains("dependencies: [\"./vendor/lib.mjs\"]"), main)
     assert(fs.read("/dist/vendor/lib.mjs").contains("wat: \"./lib.wat\""))
 
+  test("relocated WASM modules cannot overwrite a dependency's WAT or loader"):
+    // Only a custom resolver can assign sibling .js and .mjs loaders with a shared WAT.
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver.StandardLibrary(Path("/lib")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/lib/Library.mls" | "/Alias.mls" | "/Broken.mls" => S(Path("/dist/app.mjs"))
+        case "/Main.mls" => S(Path("/dist/app.js"))
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+    fs.write("/lib/Library.mls", wasm + "fun Library() = 42")
+    assert(compiler.compile("/lib/Library.mls").compiled)
+    val wat = fs.read("/dist/app.wat")
+    val loader = fs.read("/dist/app.mjs")
+    for name <- "Main" :: "Alias" :: "Broken" :: Nil do
+      val file = s"/$name.mls"
+      // A frontend error skips dependency compilation but can still write a diagnostic loader.
+      val body = if name === "Broken" then "missing" else "Library()"
+      fs.write(file, wasm + s"import \"std/Library.mls\"\nfun $name() = $body")
+      val result = compiler.compile(file)
+      assert(!result.compiled && result.diagnostics.nonEmpty, js.JSON.stringify(result))
+      assert(fs.read("/dist/app.wat") == wat, s"$file overwrote its dependency's WAT")
+      assert(fs.read("/dist/app.mjs") == loader, s"$file overwrote its dependency's loader")
+      assert(!fs.exists(Path("/dist/app.js")), "A conflicting graph must not emit loaders")
+
   test("relocated WASM host library is imported and protected from replacement"):
     // A worksheet cannot change the host library's deployment path or inspect a failed build's files.
     val fs = new InMemoryFileSystem(loadStandardLibrary())

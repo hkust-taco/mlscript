@@ -189,6 +189,9 @@ earlier module.
 
 The compiler reserves the host library's output path and the shared runtime's
 `RuntimeWasm.wat`. It rejects a WASM source module that would overwrite either file.
+Within a compilation graph, each loader and WAT file needs a distinct output path.
+For example, loaders named `app.js` and `app.mjs` in the same directory would
+both write `app.wat`. The compiler rejects such a graph before writing any files.
 
 Generated loaders contain ABI metadata and a small native ES-module bridge to
 `RuntimeWasm.loadModule`. The bridge supplies `import.meta.url`, dynamic `import()`,
@@ -245,9 +248,9 @@ exports the usual default and `wasmExports` bindings so static imports reach tha
 error, and it does not load the runtime or dependencies. The compilation result
 remains `false`, and no WAT is emitted for the failed module. A successful rebuild
 replaces the diagnostic loader. Failed compilation retains existing `.wat` files,
-including `RuntimeWasm.wat` when runtime compilation fails. The reserved
-`RuntimeWasm.mjs` host library never receives a diagnostic loader, even when a
-source module collides with its path.
+including `RuntimeWasm.wat` when runtime compilation fails. A graph with an output
+path collision produces no diagnostic loaders, so a failed build cannot replace
+the host library or a dependency sharing the same path.
 
 Dependencies compiled successfully during the request may already have been written;
 failure does not roll back those writes. Existing output can therefore be stale or

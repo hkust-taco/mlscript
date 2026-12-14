@@ -58,16 +58,13 @@ final class WasmCompiler(using cctx: CompilerCtx, tl: TraceLogger):
 
   private def emitFailureLoader(file: io.Path, artifact: Artifact): Unit =
     val out = loaderPath(file)
-    // A failed compilation can write a loader even before the runtime has been built.
-    // Neither the host library nor the shared runtime WAT may become a failure loader.
-    if !reserved(out) then
-      val message = makeStringLiteral(s"Cannot run ${file.last} because its compilation failed.")
-      // Declare the normal exports so static imports reach this error during evaluation.
-      val loader = s"""throw new Error($message);
+    val message = makeStringLiteral(s"Cannot run ${file.last} because its compilation failed.")
+    // Declare the normal exports so static imports reach this error during evaluation.
+    val loader = s"""throw new Error($message);
 export const wasmExports = undefined;
 export default undefined;
 """
-      artifact.materialize((out -> loader) :: Nil)
+    artifact.materialize((out -> loader) :: Nil)
 
   private def specifier(path: io.Path, from: io.Path): Str =
     val relative = path.relativeTo(from).getOrElse:
@@ -94,6 +91,35 @@ export default undefined;
       artifact.materialize((runtimeWatPath -> compiled.module.wat.mkString(100)) :: Nil)
       WasmRuntime(runtimeLoaderPath, runtimeWatPath, compiled)
 
+  /** Check that each module in the import graph can write its loader and WAT without
+    * replacing another output or either of the two runtime files. */
+  private def distinctOutputs(file: io.Path, artifact: Artifact, report: io.Path => Raise): Bool =
+    // Check both outputs in a single table. A resolver can assign distinct loader names
+    // with the same stem, such as app.js and app.mjs. Both would write app.wat.
+    val owners = mutable.HashMap.empty[io.Path, io.Path]
+    val seen = mutable.Set.empty[Artifact]
+    def claim(source: io.Path, output: io.Path): Bool =
+      def reject(reason: Message): Bool =
+        report(source)(ErrorReport(reason -> N :: Nil, source = Diagnostic.Source.Compilation))
+        false
+      if reserved(output) then
+        reject(msg"The output path '${output.toString}' is reserved for WASM runtime support")
+      else owners.get(output) match
+        case S(other) if other == source =>
+          reject(msg"The WASM loader and WAT file have the same output path '${output.toString}'")
+        case S(other) =>
+          reject(msg"The WASM output path '${output.toString}' is already in use by '${other.toString}'")
+        case N =>
+          owners(output) = source
+          true
+    def visit(path: io.Path, art: Artifact): Bool =
+      if !seen.add(art) then true
+      else
+        val out = loaderPath(path)
+        art.sourceImports.forall(dep => visit(dep.path, dep.artifact))
+          && claim(path, out) && claim(path, watPath(out))
+    visit(file, artifact)
+
   /** Compiles the Wasm modules of `artifact` and of the artifacts it imports, transitively, and writes their outputs.
     * Each module reports its diagnostics to `report` applied to its source path.
     *
@@ -101,8 +127,12 @@ export default undefined;
     * has errors, which the request that built the artifact reported, if compiling it reports an error, or if the
     * module of one of its imports could not be compiled, which it reports at that import.
     * Failed modules replace their loaders with diagnostic loaders that throw on import, retaining any existing WAT.
+    * If output paths collide, the compiler rejects the graph before writing any files.
     */
   def compile(file: io.Path, artifact: Artifact, report: io.Path => Raise): Opt[WasmGraph] =
+    // Even a failed frontend or runtime build can write a diagnostic loader without compiling
+    // dependencies. Protect their outputs and the runtime files before any such write.
+    if !distinctOutputs(file, artifact, report) then return N
     val runtimeResult = runtime()(using report(cctx.paths.runtimeSourceFile))
     if runtimeResult.isEmpty then emitFailureLoader(file, artifact)
     runtimeResult.flatMap: support =>
@@ -111,15 +141,7 @@ export default undefined;
 
       def build(path: io.Path, art: Artifact): Opt[CompiledWasmFile] =
         val out = loaderPath(path)
-        // A resolver can assign distinct loader names with the same stem, such as
-        // RuntimeWasm.js and RuntimeWasm.mjs. Both would write RuntimeWasm.wat.
         val wat = watPath(out)
-        if reserved(out) || reserved(wat) then
-          val conflict = if reserved(out) then out else wat
-          report(path)(ErrorReport(
-            msg"The output path '${conflict.toString}' is reserved for WASM runtime support" -> N :: Nil,
-            source = Diagnostic.Source.Compilation))
-          return N
         val dependencies = mutable.LinkedHashMap.empty[Artifact, (io.Path, CompiledWasmFile)]
         def include(a: Artifact): Unit = a.sourceImports.foreach: dep =>
           if !dependencies.contains(dep.artifact) then
