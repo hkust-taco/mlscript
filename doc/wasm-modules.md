@@ -28,9 +28,10 @@ fun Main() = N.answer()
 ```
 
 `MLsCompiler.compileModule` compiles the requested source and its source dependency
-graph. It writes a `.wat` and `.mjs` beside each source, and returns whether it
-emitted the requested module's code; a diagnostic loader for a failed build does
-not count. As with JavaScript
+graph. It writes each JavaScript loader at the resolver's output path, by
+default a `.mjs` beside the source, and writes the `.wat` beside the loader
+with the same base name. It returns whether it emitted the requested module's
+code. A diagnostic loader for a failed build does not count. As with JavaScript
 compilation, a definition named after the file is its default export. A root
 without such a definition is an entry-only module; importing it as MLscript source
 reports a missing-default diagnostic.
@@ -186,8 +187,8 @@ worksheet sessions. Each file and worksheet instance receives its own literal
 memory and decoder closure. A later module cannot overwrite strings used by an
 earlier module.
 
-The compiler reserves the host library's output path and rejects a WASM source
-module that would overwrite it.
+The compiler reserves the host library's output path and the shared runtime's
+`RuntimeWasm.wat`. It rejects a WASM source module that would overwrite either file.
 
 Generated loaders contain ABI metadata and a small native ES-module bridge to
 `RuntimeWasm.loadModule`. The bridge supplies `import.meta.url`, dynamic `import()`,

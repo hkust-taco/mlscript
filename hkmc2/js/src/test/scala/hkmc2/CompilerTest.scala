@@ -126,6 +126,27 @@ class CompilerTest extends AnyFunSuite:
     assert(!collision.compiled && collision.diagnostics.nonEmpty, js.JSON.stringify(collision))
     assert(fs.read(host) == original, "Neither a module nor its failure loader may overwrite the host library")
 
+  test("relocated WASM outputs cannot replace the shared runtime WAT"):
+    // Two different JavaScript filenames can have the same sibling WAT in a custom deployment.
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    val runtimeWat = Path("/std/RuntimeWasm.wat")
+    val resolver = new ModuleResolver.StandardLibrary(Path("/std")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/Main.mls" => S(Path("/std/RuntimeWasm.js"))
+        case "/Broken.mls" => S(runtimeWat)
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+    fs.write("/OK.mls", wasm + "fun OK() = 0")
+    assert(compiler.compile("/OK.mls").compiled)
+    val original = fs.read(runtimeWat)
+    fs.write("/Main.mls", wasm + "fun Main() = 42")
+    fs.write("/Broken.mls", wasm + "fun Broken() = missing")
+    for file <- "/Main.mls" :: "/Broken.mls" :: Nil do
+      val result = compiler.compile(file)
+      assert(!result.compiled && result.diagnostics.nonEmpty, js.JSON.stringify(result))
+      assert(fs.read(runtimeWat) == original, s"Compiling $file replaced the shared runtime")
+
   test("compiler parses each compilation unit only once"):
     val fs = new CountingFileSystem(loadStandardLibrary())
     given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))

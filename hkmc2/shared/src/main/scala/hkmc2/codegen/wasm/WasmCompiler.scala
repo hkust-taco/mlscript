@@ -42,6 +42,9 @@ final class WasmCompiler(using cctx: CompilerCtx, tl: TraceLogger):
   // The JavaScript compiler emits the host library from RuntimeWasm.mls. The import and the
   // overwrite checks must refer to that output even when the resolver renames or moves it.
   private val runtimeLoaderPath = cctx.moduleResolver.jsTarget(cctx.paths.runtimeSourceFile.up / "RuntimeWasm.mls")
+  private val runtimeWatPath = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.wat"
+
+  private def reserved(path: io.Path): Bool = path == runtimeLoaderPath || path == runtimeWatPath
 
   /** The JavaScript loader of the Wasm module compiled from `source`. Importers and hosts load a
     * Wasm compilation unit through its loader, so the loader is written where the session's module
@@ -55,8 +58,9 @@ final class WasmCompiler(using cctx: CompilerCtx, tl: TraceLogger):
 
   private def emitFailureLoader(file: io.Path, artifact: Artifact): Unit =
     val out = loaderPath(file)
-    // The host runtime comes from RuntimeWasm.mls and must never become a failed Wasm source's loader.
-    if out =/= runtimeLoaderPath then
+    // A failed compilation can write a loader even before the runtime has been built.
+    // Neither the host library nor the shared runtime WAT may become a failure loader.
+    if !reserved(out) then
       val message = makeStringLiteral(s"Cannot run ${file.last} because its compilation failed.")
       // Declare the normal exports so static imports reach this error during evaluation.
       val loader = s"""throw new Error($message);
@@ -89,13 +93,12 @@ export default undefined;
     val prelude = cctx.getPrelude(cctx.paths.preludeFile).ctx
     val artifact = cctx.getElaboratedBlock(source, prelude)
     if artifact.hasErrors then return N
-    val wat = source.up / "RuntimeWasm.wat"
     artifact.compiledWasm:
       WasmCompiler.unlessFailed(summon[Raise]): raise =>
         WatBuilder.runtimeModule(using artifact.ctx, tl, artifact.state, raise)
     .map: compiled =>
-      artifact.materialize((wat -> compiled.module.wat.mkString(100)) :: Nil)
-      WasmRuntime(runtimeLoaderPath, wat, compiled)
+      artifact.materialize((runtimeWatPath -> compiled.module.wat.mkString(100)) :: Nil)
+      WasmRuntime(runtimeLoaderPath, runtimeWatPath, compiled)
 
   /** Compiles the Wasm modules of `artifact` and of the artifacts it imports, transitively, and writes their outputs.
     * Each module reports its diagnostics to `report` applied to its source path.
@@ -114,9 +117,13 @@ export default undefined;
 
       def build(path: io.Path, art: Artifact): Opt[CompiledWasmFile] =
         val out = loaderPath(path)
-        if out == support.path then
+        // A resolver can assign distinct loader names with the same stem, such as
+        // RuntimeWasm.js and RuntimeWasm.mjs. Both would write RuntimeWasm.wat.
+        val wat = watPath(out)
+        if reserved(out) || reserved(wat) then
+          val conflict = if reserved(out) then out else wat
           report(path)(ErrorReport(
-            msg"The output path '${support.path.toString}' is reserved for WASM runtime support" -> N :: Nil,
+            msg"The output path '${conflict.toString}' is reserved for WASM runtime support" -> N :: Nil,
             source = Diagnostic.Source.Compilation))
           return N
         val dependencies = mutable.LinkedHashMap.empty[Artifact, (io.Path, CompiledWasmFile)]
@@ -137,7 +144,6 @@ export default undefined;
             WatBuilder.fresh(FileCompilation(bindings, sourceSymbols)).fileModule(
               art.ir.copy(imports = art.ir.imports.filterNot(_._1 == State.runtimeSymbol)), art.compilationUnit.defaultExport, path.up)
         .map: compiled =>
-          val wat = watPath(out)
           // The loader resolves these URLs against its own location, which a module resolver
           // may place in another directory than the source.
           val outDir = out.up
