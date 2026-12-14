@@ -102,6 +102,30 @@ class CompilerTest extends AnyFunSuite:
     assert(main.contains("wat: \"./main.wat\"") && main.contains("dependencies: [\"./vendor/lib.mjs\"]"), main)
     assert(fs.read("/dist/vendor/lib.mjs").contains("wat: \"./lib.wat\""))
 
+  test("relocated WASM host library is imported and protected from replacement"):
+    // A worksheet cannot change the host library's deployment path or inspect a failed build's files.
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    val host = Path("/dist/.support/host.mjs")
+    val resolver = new ModuleResolver.StandardLibrary(Path("/std")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/std/RuntimeWasm.mls" | "/src/Collision.mls" => S(host)
+        case "/src/Main.mls" => S(Path("/dist/main.mjs"))
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+    fs.write("/src/Main.mls", wasm + "fun Main() = 42")
+    fs.write("/src/Collision.mls", wasm + "fun Collision() = 0")
+    val library = compiler.compile("/std/RuntimeWasm.mls")
+    assert(library.compiled && library.diagnostics.isEmpty, js.JSON.stringify(library))
+    val original = fs.read(host)
+    val main = compiler.compile("/src/Main.mls")
+    assert(main.compiled && main.diagnostics.isEmpty, js.JSON.stringify(main))
+    val loader = fs.read("/dist/main.mjs")
+    assert(loader.contains("import RuntimeWasm from \"./.support/host.mjs\""), loader)
+    val collision = compiler.compile("/src/Collision.mls")
+    assert(!collision.compiled && collision.diagnostics.nonEmpty, js.JSON.stringify(collision))
+    assert(fs.read(host) == original, "Neither a module nor its failure loader may overwrite the host library")
+
   test("compiler parses each compilation unit only once"):
     val fs = new CountingFileSystem(loadStandardLibrary())
     given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))

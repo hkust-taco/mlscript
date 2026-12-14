@@ -39,7 +39,9 @@ object WasmCompiler:
 /** Materializes a graph of cached frontend artifacts. Backend memoization and output writing
   * are separate: a valid memoized artifact must still restore missing output files. */
 final class WasmCompiler(using cctx: CompilerCtx, tl: TraceLogger):
-  private val runtimeLoaderPath = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.mjs"
+  // The JavaScript compiler emits the host library from RuntimeWasm.mls. The import and the
+  // overwrite checks must refer to that output even when the resolver renames or moves it.
+  private val runtimeLoaderPath = cctx.moduleResolver.jsTarget(cctx.paths.runtimeSourceFile.up / "RuntimeWasm.mls")
 
   /** The JavaScript loader of the Wasm module compiled from `source`. Importers and hosts load a
     * Wasm compilation unit through its loader, so the loader is written where the session's module
@@ -73,7 +75,8 @@ export default undefined;
       if n >= 65 && n <= 90 || n >= 97 && n <= 122 || n >= 48 && n <= 57 || "-._~/".contains(n.toChar)
       then n.toChar.toString else f"%%$n%02X"
     .mkString
-    if encoded.startsWith(".") then encoded else "./" + encoded
+    // An ES import of a hidden file or directory also needs an explicit relative prefix.
+    if encoded.startsWith("../") || encoded.startsWith("./") then encoded else "./" + encoded
 
   /** The runtime module, which every Wasm module imports, or `None` if its source has errors or building it reports one.
     *

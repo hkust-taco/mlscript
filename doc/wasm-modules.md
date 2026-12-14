@@ -175,18 +175,19 @@ runtime source. It owns intrinsic implementations, canonical Unit storage/RTTI,
 and the exception tag. Its main block defines the Unit object, which its entry
 function initializes like a file's entry function initializes that file's
 singletons; the host library runs it before instantiating any other module. The host
-library `RuntimeWasm.mjs` in that directory is compiled from `RuntimeWasm.mls` by
+library is compiled from `RuntimeWasm.mls` in that directory by
 the main compilation tests. Git ignores this generated file; `hkmc2WasmTests/test`
 runs the main compilation suite before executing WASM diff tests so a fresh
-checkout generates it automatically. Distributions must include it alongside the
-runtime sources. Its MLscript source handles Binaryen validation
+checkout generates it automatically. Distributions must include the library at
+the resolver's output path for that source, by default `RuntimeWasm.mjs` beside
+the runtime sources. Its MLscript source handles Binaryen validation
 and disposal, runtime initialization, dependency loading, export wrappers, and
 worksheet sessions. Each file and worksheet instance receives its own literal
 memory and decoder closure. A later module cannot overwrite strings used by an
 earlier module.
 
-`RuntimeWasm.mjs` in that directory is reserved for the host library; a WASM source
-module that would overwrite it is rejected.
+The compiler reserves the host library's output path and rejects a WASM source
+module that would overwrite it.
 
 Generated loaders contain ABI metadata and a small native ES-module bridge to
 `RuntimeWasm.loadModule`. The bridge supplies `import.meta.url`, dynamic `import()`,
