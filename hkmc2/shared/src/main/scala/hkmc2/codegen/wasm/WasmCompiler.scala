@@ -7,7 +7,7 @@ import hkmc2.Message.MessageContext
 import semantics.*, Elaborator.State
 import CompilerCache.Artifact
 import text.*
-import js.JSBuilder.makeStringLiteral
+import js.JSBuilder.{encodeFilePath, makeStringLiteral}
 import scala.collection.mutable
 
 final case class WasmRuntime(path: io.Path, watPath: io.Path, compiled: CompiledWasmFile)
@@ -72,13 +72,7 @@ export default undefined;
   private def specifier(path: io.Path, from: io.Path): Str =
     val relative = path.relativeTo(from).getOrElse:
       lastWords(s"Cannot form a relative WASM module URL from $from to $path")
-    // URL escaping is separate from JavaScript string escaping. In particular, # and % in
-    // actual filenames must not turn into a fragment or an already-encoded URL component.
-    val encoded = relative.toString.replace('\\', '/').getBytes("UTF-8").iterator.map: byte =>
-      val n = byte & 255
-      if n >= 65 && n <= 90 || n >= 97 && n <= 122 || n >= 48 && n <= 57 || "-._~/".contains(n.toChar)
-      then n.toChar.toString else f"%%$n%02X"
-    .mkString
+    val encoded = encodeFilePath(relative.toString.replace('\\', '/'))
     // An ES import of a hidden file or directory also needs an explicit relative prefix.
     if encoded.startsWith("../") || encoded.startsWith("./") then encoded else "./" + encoded
 

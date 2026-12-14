@@ -166,10 +166,16 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
         )
       "‹MISSING_PRIVATE_EXPORT_NAME›"
   
-  private def relativeImportPath(path: Str, wd: io.Path): Str =
-    if path.startsWith("/")
-    then "./" + io.Path(path).relativeTo(wd).map(_.toString).getOrElse(path)
-    else path
+  /** Emit a module specifier as a JavaScript string. Compiled files use paths relative to
+    * their output directory, while worksheets load absolute paths. Host specifiers already
+    * have their own meaning, including any query or fragment. */
+  private def importLiteral(path: Str, wd: Opt[io.Path]): Str =
+    if !path.startsWith("/") then makeStringLiteral(path)
+    else
+      val file = wd.flatMap(base => io.Path(path).relativeTo(base)) match
+        case S(relative) => "./" + relative.toString
+        case N => path
+      makeStringLiteral(encodeFilePath(file))
   
   private case class Imports(
     defaults: Ls[ImportSymbol -> Str],
@@ -1056,11 +1062,9 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     val imports = bindImports()
     // Generate import statements.
     val imps = imports.defaults.map: (sym, path) =>
-      val relPath = relativeImportPath(path, wd)
-      doc"""import ${scope.lookup_!(sym, N)} from "${relPath}";"""
+      doc"""import ${scope.lookup_!(sym, N)} from ${importLiteral(path, S(wd))};"""
     val privateImps = imports.privates.map: (sym, path) =>
-      val relPath = relativeImportPath(path, wd)
-      doc"""import { ${modulePrivateExportName(sym)} as ${scope.lookup_!(sym, N)} } from "${relPath}";"""
+      doc"""import { ${modulePrivateExportName(sym)} as ${scope.lookup_!(sym, N)} } from ${importLiteral(path, S(wd))};"""
     val bodyDoc = nonNestedScoped(main)(block(_, endSemi = false)).stripBreaks
     val privateExports = (if exportPrivates then ownCompilationUnitSymbols else Nil).map: sym =>
       doc"""export { ${scope.lookup_!(sym, sym.toLoc)} as ${modulePrivateExportName(sym)} };"""
@@ -1083,9 +1087,9 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       imports.symbols.map(sym => sym -> scope.lookup_!(sym, N))
     val imps =
       imports.defaults.map: (sym, path) =>
-        doc"""${scope.lookup_!(sym, N)} = await import("${path}").then(m => m.default ?? m);"""
+        doc"""${scope.lookup_!(sym, N)} = await import(${importLiteral(path, N)}).then(m => m.default ?? m);"""
       ::: imports.privates.map: (sym, path) =>
-        doc"""${scope.lookup_!(sym, N)} = await import("${path}").then(m => m.${modulePrivateExportName(sym)});"""
+        doc"""${scope.lookup_!(sym, N)} = await import(${importLiteral(path, N)}).then(m => m.${modulePrivateExportName(sym)});"""
     p.main match
     case Scoped(syms, body) =>
       val fvs = body.freeVars
@@ -1251,6 +1255,18 @@ object JSBuilder:
     case syntax.MachineNum.Float32(value) => value.toDouble.toString
     case syntax.MachineNum.Float64(value) => value.toString
   
+  /** Encode a filesystem path as a URL path for an ES module import or a loader resource. */
+  private[codegen] def encodeFilePath(path: Str): Str =
+    // URL escaping is separate from JavaScript string escaping. In particular, # and % in
+    // actual filenames must not turn into a fragment or an already-encoded URL component.
+    def unreserved(n: Int): Bool =
+      n >= 65 && n <= 90 || n >= 97 && n <= 122 || n >= 48 && n <= 57 || "-._~/".contains(n.toChar)
+    if path.forall(c => unreserved(c.toInt)) then path
+    else path.getBytes("UTF-8").iterator.map: byte =>
+      val n = byte & 255
+      if unreserved(n) then n.toChar.toString else f"%%$n%02X"
+    .mkString
+
   def makeStringLiteral(s: Str): Str =
     s"\"${escapeStringCharacters(s)}\""
   

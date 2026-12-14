@@ -48,11 +48,13 @@ class CompilerTest extends AnyFunSuite:
 
   test("relocated standard library imports share the source cache and use deployed JavaScript paths"):
     // Worksheets cannot relocate modules or count reads of a source reached by two specifiers.
+    // The output filenames contain literal URL delimiters and a percent sign. Both direct and
+    // inlined imports must identify these files when the host resolves the emitted URL.
     val fs = new CountingFileSystem(loadStandardLibrary())
     val resolver = new ModuleResolver.StandardLibrary(Path("/lib")):
       override def targetPathForSource(source: Path): Opt[Path] = source.toString match
-        case "/lib/Library.mls" => S(Path("/dist/vendor/lib.mjs"))
-        case "/lib/value.js" => S(Path("/dist/vendor/data.js"))
+        case "/lib/Library.mls" => S(Path("/dist/vendor#1/lib%.mjs"))
+        case "/lib/value.js" => S(Path("/dist/vendor#1/data?.js"))
         case "/src/Main.mls" => S(Path("/dist/main.mjs"))
         case _ => N
     val compiler = compilerWithResolver(fs, resolver)
@@ -74,11 +76,11 @@ class CompilerTest extends AnyFunSuite:
       val result = compiler.compile(file)
       assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
     assert(fs.readCount(Path("/lib/Library.mls")) == 1)
-    val library = fs.read("/dist/vendor/lib.mjs")
+    val library = fs.read("/dist/vendor#1/lib%.mjs")
     val main = fs.read("/dist/main.mjs")
-    assert(library.contains("from \"./data.js\""))
-    assert(main.contains("from \"./vendor/data.js\""))
-    assert(main.linesIterator.exists(line => line.contains("modulePrivate") && line.contains("./vendor/lib.mjs")), main)
+    assert(library.contains("from \"./data%3F.js\""), library)
+    assert(main.contains("from \"./vendor%231/data%3F.js\""), main)
+    assert(main.linesIterator.exists(line => line.contains("modulePrivate") && line.contains("./vendor%231/lib%25.mjs")), main)
 
   test("relocated WASM modules load their dependencies from deployed paths"):
     // Worksheets cannot relocate modules.
