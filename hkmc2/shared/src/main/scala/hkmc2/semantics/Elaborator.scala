@@ -489,7 +489,7 @@ object Elaborator:
         */
       val primitivelyRepresentedRoots: Set[TypeSymbol] = Set(Num, Str, Bool)
   
-  type RefSymbol = SimpleRefSymbol | TermSymbol | BlockMemberSymbol | ThisSymbol
+  type RefSymbol = SimpleRefSymbol | TermSymbol | BlockMemberSymbol | ThisSymbol | ErrorSymbol
   
   object Ctx:
     /** A receiver whose members can supply otherwise unbound names, except those in `excluded`.
@@ -2993,8 +2993,12 @@ extends Importer:
         val (newCtx, newAcc) = pathAndAlias match
           case S((path: StrLit, alias)) =>
             importPath(path, alias)(statementLoc) match
-            case S((name, stmt)) => (ctx + (name -> stmt.sym), stmt :: acc)
-            case N => (ctx, acc)
+            case (name, S(stmt)) => (ctx + (name -> stmt.sym), stmt :: acc)
+            // The import was reported as missing. New resolution treats references to an error
+            // symbol as errors that need no report of their own. The legacy resolver cannot
+            // lower such references, so it leaves the name unbound and reports each use.
+            case (name, N) if newResolution => (ctx + (name -> ErrorSymbol(name, path)), acc)
+            case (_, N) => (ctx, acc)
           case S((pathArg, _)) =>
             raise(ErrorReport(
               msg"Expected string literal after 'import' keyword" ->

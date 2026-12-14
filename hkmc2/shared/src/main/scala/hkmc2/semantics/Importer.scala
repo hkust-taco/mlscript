@@ -14,10 +14,11 @@ class Importer extends NewResolver:
   import tl.*
 
 
-  /** Resolve an import and return its local binding name and statement, if available.
-    * An explicit alias takes precedence over the resolver's suggested name. */
+  /** Resolve an import and return its local binding name, along with the import statement.
+    * An explicit alias takes precedence over the resolver's suggested name.
+    * A missing MLscript source is reported as an error and has no statement. */
   def importPath(rawPath: StrLit, alias: Opt[Ident])(loc: Opt[Loc])
-        (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): Opt[(Str, Import)] =
+        (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): (Str, Opt[Import]) =
     val path = rawPath.value
     val resolved = cctx.moduleResolver.tryResolveModulePath(path, wd).getOrElse:
       val file = io.Path.resolve(wd, path)
@@ -47,7 +48,7 @@ class Importer extends NewResolver:
       case "mls" if !cctx.fs.exists(file) =>
         cctx.recordMissingSource(file)
         raise(ErrorReport(msg"Cannot resolve the import path '$path'" -> rawPath.toLoc :: Nil))
-        return N
+        return (id.name, N)
         
       case "mls" =>
         def reportCycle(files: Ls[io.Path]): Import =
@@ -93,4 +94,4 @@ class Importer extends NewResolver:
         raise(ErrorReport(msg"Unsupported file extension: ${file.ext}" -> rawPath.toLoc :: Nil))
         Import(sym, path, file)(loc)
     
-    S(id.name -> stmt)
+    (id.name, S(stmt))
