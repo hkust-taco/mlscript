@@ -68,6 +68,14 @@ class CompilerCtx(
   private[hkmc2] def recordSourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc]): Unit =
     dependencyRecorder.foreach(_.sourceImports += SourceImport(sym, path, artifact, loc))
 
+  /** Resolve a specifier and remember the decision for cached importers.
+    * An unsuccessful lookup matters too. Installing a package or a vendor file can
+    * change which module wins even when the fallback path has not changed. */
+  private[hkmc2] def resolveImport(path: Str, from: io.Path): Opt[ModuleResolver.ResolvedModule] =
+    val result = moduleResolver.tryResolveModulePath(path, from)
+    dependencyRecorder.foreach(_.noteResolution(path, from, result))
+    result
+
   /** Invalidate this unit and its importers if a missing source becomes available. */
   private[hkmc2] def recordMissingSource(path: io.Path): Unit =
     dependencyRecorder.foreach(_.noteMissing(path))
@@ -264,6 +272,8 @@ class CompilerCtx(
           && art.dependencies.forall {
             case SourceDependency.Present(path, timestamp) => sourceIsCurrent(path, timestamp)
             case SourceDependency.Missing(path) => sourceTimestamp(path).isEmpty
+            case SourceDependency.Resolution(path, from, previous) =>
+              moduleResolver.tryResolveModulePath(path, from) == previous
           },
       create = mk,
     )
@@ -358,6 +368,9 @@ object CompilerCtx:
     def noteMissing(path: io.Path): Unit =
       dependencies += SourceDependency.Missing(path)
 
+    def noteResolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule]): Unit =
+      dependencies += SourceDependency.Resolution(path, from, result)
+
     def result: Set[SourceDependency] = dependencies.toSet
   
   
@@ -429,10 +442,12 @@ object CompilerCache:
   /** @param loc The location of the import statement in the importing unit. */
   final case class SourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc])
 
-  /** The version or absence of one transitive source observed while building an artifact. */
+  /** A source version, missing file or module lookup observed while building an artifact
+    * or one of its transitive dependencies. */
   enum SourceDependency:
     case Present(path: io.Path, lastChangedTimestamp: Long)
     case Missing(path: io.Path)
+    case Resolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule])
 
   class PreludeArtifact(
     val tree: syntax.Tree.Block,

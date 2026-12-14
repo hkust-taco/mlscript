@@ -21,7 +21,7 @@ class Importer extends NewResolver:
   def importPath(rawPath: StrLit, alias: Opt[Ident])(loc: Opt[Loc])
         (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): (Str, Opt[Import]) =
     val path = rawPath.value
-    val resolved = cctx.moduleResolver.tryResolveModulePath(path, wd).getOrElse:
+    val resolved = cctx.resolveImport(path, wd).getOrElse:
       val file = io.Path.resolve(wd, path)
       ModuleResolver.ResolvedModule.File(file, file.baseName)
     

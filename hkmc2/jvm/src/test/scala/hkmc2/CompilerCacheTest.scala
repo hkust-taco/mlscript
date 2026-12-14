@@ -234,6 +234,49 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       assert(diagnostics.exists(_.theMsg.contains("Cannot resolve the import path")))
     finally os.remove.all(dir)
 
+  // A worksheet cannot install or remove dependencies between requests to one compiler cache.
+  private def withLocalImports(run: (os.Path, () => List[String]) => Unit): Unit =
+    import io.PlatformPath.given
+    val dir = os.temp.dir(prefix = "compiler-local-imports-")
+    try
+      val standardPaths = TestFolders.compilerPaths(os.pwd)
+      val paths = new MLsCompiler.Paths:
+        export standardPaths.{preludeFile, runtimeFile, runtimeSourceFile, termFile}
+        def moduleResolver(using io.FileSystem): ModuleResolver =
+          LocalModuleResolver(dir/"lib", Some(dir/"node_modules"))
+      given CompilerCtx = CompilerCtx.fresh(io.FileSystem.default, paths, Config.default(dir))
+      val errors = collection.mutable.ListBuffer.empty[String]
+      val compiler = MLsCompiler(_ => diagnostic => errors += diagnostic.theMsg)
+      def compile(): List[String] =
+        errors.clear()
+        assert(compiler.compileModule(dir/"Main.mls"))
+        errors.toList
+      run(dir, () => compile())
+    finally os.remove.all(dir)
+
+  test("local imports notice a newly installed vendor file through a cached importer"):
+    withLocalImports: (dir, compile) =>
+      os.write(dir/"Main.mls", "#lang(0.3.x)\nimport \"./Middle.mls\"\nfun Main() = Middle()")
+      os.write(dir/"Middle.mls", "#lang(0.3.x)\nimport \"std/Leaf.mls\"\nfun Middle() = Leaf()")
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
+      os.makeDir(dir/"lib")
+      os.write(dir/"lib"/"Leaf.mls", "#lang(0.3.x)\nfun Leaf() = 42")
+      assert(compile().isEmpty)
+      assert(os.read(dir/"Main.mjs").contains("./Middle.mjs"))
+      os.remove(dir/"lib"/"Leaf.mls")
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
+
+  test("local imports notice installation and removal of a scoped package"):
+    withLocalImports: (dir, compile) =>
+      val pkg = dir/"node_modules"/"@example"/"pkg"
+      os.write(dir/"Main.mls", "#lang(0.3.x)\nimport \"@example/pkg/sub\"\nfun Main() = sub")
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
+      os.makeDir.all(pkg)
+      assert(compile().isEmpty)
+      assert(os.read(dir/"Main.mjs").contains("from \"@example/pkg/sub\""))
+      os.remove(pkg)
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
+
   test("WASM roots share cached dependencies and restore deleted outputs"):
     import io.PlatformPath.given
     val tempDir = os.temp.dir(prefix = "wasm-cache-")
