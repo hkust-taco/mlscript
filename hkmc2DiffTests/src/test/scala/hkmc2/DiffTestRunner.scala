@@ -48,8 +48,17 @@ object DiffTestRunner:
       * Other imported files can be fixtures whose diagnostics the importing test is expected to show.
       */
     def importedModules(file: os.Path): Ls[os.Path] =
+      val dir: io.Path = file / os.up
       predefPath :: importPattern.findAllMatchIn(os.read(file))
-        .map(m => os.Path(m.group(1), file / os.up))
+        .map: m =>
+          val path = m.group(1)
+          // * A test can import a path with more `..` segments than `dir` is deep, to show the
+          // * compiler's diagnostic. `io.Path.resolve`, which the importer also uses, stops such
+          // * segments at the root, whereas `os.Path` throws when given the unresolved path.
+          val source = cctx.moduleResolver.tryResolveModulePath(path, dir) match
+            case S(ModuleResolver.ResolvedModule.File(source, _)) => source
+            case _ => io.Path.resolve(dir, path)
+          os.Path(source.toString)
         .filter(module => module.segments.contains("mlscript-compile") && os.isFile(module))
         .toList
     

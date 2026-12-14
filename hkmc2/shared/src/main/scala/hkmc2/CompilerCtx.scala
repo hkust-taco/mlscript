@@ -17,6 +17,10 @@ class CompilerCtx(
     val importing: Opt[(io.Path, CompilerCtx)],
     val beingCompiled: Set[io.Path],
     val fs: io.FileSystem,
+    /** Maps import specifiers to sources, and sources to the paths of the JavaScript modules compiled
+      * from them. Fixed for the compilation session like `paths`: a cached unit records the paths of
+      * its own module and of the modules it imports, which the units that inline its code import too. */
+    val moduleResolver: ModuleResolver,
     cache: CompilerCache,
     /** Build-local sink for artifacts requested while elaborating the caller, if any. */
     private val dependencyRecorder: Opt[CompilerCtx.DependencyRecorder],
@@ -57,13 +61,27 @@ class CompilerCtx(
     case N => request
   
   private def derive(newFile: io.Path, recorder: CompilerCtx.DependencyRecorder): CompilerCtx =
-    CompilerCtx(S(newFile, this), beingCompiled + newFile, fs, cache, S(recorder), paths, rootConfig)
+    CompilerCtx(S(newFile, this), beingCompiled + newFile, fs, moduleResolver, cache, S(recorder), paths, rootConfig)
 
   /** Record explicit source imports separately from internal runtime/cache dependencies.
     * Keep the artifact itself: its symbols, rather than a second path lookup, own the import. */
   private[hkmc2] def recordSourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc]): Unit =
     dependencyRecorder.foreach(_.sourceImports += SourceImport(sym, path, artifact, loc))
+
+  /** Invalidate this unit and its importers if a missing source becomes available. */
+  private[hkmc2] def recordMissingSource(path: io.Path): Unit =
+    dependencyRecorder.foreach(_.noteMissing(path))
   
+  /** The source file's modification time, or none if the path is missing or names a directory.
+    * Import resolution and cache validation must agree on which paths denote sources. */
+  private[hkmc2] def sourceTimestamp(path: io.Path): Opt[Long] =
+    try S(fs.getLastChangedTimestamp(path))
+    catch
+      case _: io.FileSystem.FileNotFoundException => N
+      // Host filesystems can throw native errors for a deleted dependency. Check
+      // for deletion only on failure, keeping cache hits to one stat per source.
+      case scala.util.control.NonFatal(_) if !fs.exists(path) => N
+
   /** Elaborate (and, when compiler paths are set, lower) a compilation unit, caching the result.
     *
     * Note that the importer's configuration is deliberately not a parameter: a compilation unit's
@@ -88,7 +106,7 @@ class CompilerCtx(
     def mk =
       given reporter: Diagnostic.Reporter = new Diagnostic.Reporter(report)
       val dependencies = new CompilerCtx.DependencyRecorder(report)
-      val modulePath = (file.up / io.RelPath(file.baseName + ".mjs")).toString
+      val modulePath = moduleResolver.jsTarget(file).toString
       val debug = new DebugContext
       val state = new Elaborator.State
       given Elaborator.State = state
@@ -240,11 +258,13 @@ class CompilerCtx(
         softAssert(art.rootConfig === rootConfig,
           s"Cached artifact for $cachedFile was elaborated under a different root configuration")
         def sourceIsCurrent(path: io.Path, timestamp: Long): Bool =
-          try timestamp >= fs.getLastChangedTimestamp(path)
-          catch case _: io.FileSystem.FileNotFoundException => false
+          sourceTimestamp(path).exists(timestamp >= _)
         (art.ctx is prelude)
           && sourceIsCurrent(cachedFile, art.lastChangedTimestamp)
-          && art.dependencies.forall(dep => sourceIsCurrent(dep.path, dep.lastChangedTimestamp)),
+          && art.dependencies.forall {
+            case SourceDependency.Present(path, timestamp) => sourceIsCurrent(path, timestamp)
+            case SourceDependency.Missing(path) => sourceTimestamp(path).isEmpty
+          },
       create = mk,
     )
     dependencyRecorder.foreach(_.note(file, artifact))
@@ -320,7 +340,7 @@ object CompilerCtx:
     paths
 
   def fresh(fs: io.FileSystem, paths: MLsCompiler.Paths, rootConfig: Config): CompilerCtx =
-    CompilerCtx(N, Set.empty, fs, new PlatformCompilerCache, N, paths, rootConfig)
+    CompilerCtx(N, Set.empty, fs, paths.moduleResolver, new PlatformCompilerCache, N, paths, rootConfig)
 
   /** @param report The `Raise` of the outermost request, to which the artifacts requested while
     *   building the recorder's artifact report their diagnostics. */
@@ -332,8 +352,11 @@ object CompilerCtx:
     private val dependencies = MutSet.empty[SourceDependency]
 
     def note(path: io.Path, artifact: Artifact): Unit =
-      dependencies += SourceDependency(path, artifact.lastChangedTimestamp)
+      dependencies += SourceDependency.Present(path, artifact.lastChangedTimestamp)
       dependencies ++= artifact.dependencies
+
+    def noteMissing(path: io.Path): Unit =
+      dependencies += SourceDependency.Missing(path)
 
     def result: Set[SourceDependency] = dependencies.toSet
   
@@ -406,8 +429,10 @@ object CompilerCache:
   /** @param loc The location of the import statement in the importing unit. */
   final case class SourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc])
 
-  /** The version of one transitive source dependency observed while building an artifact. */
-  final case class SourceDependency(path: io.Path, lastChangedTimestamp: Long)
+  /** The version or absence of one transitive source observed while building an artifact. */
+  enum SourceDependency:
+    case Present(path: io.Path, lastChangedTimestamp: Long)
+    case Missing(path: io.Path)
 
   class PreludeArtifact(
     val tree: syntax.Tree.Block,

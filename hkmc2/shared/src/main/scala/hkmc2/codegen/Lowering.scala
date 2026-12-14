@@ -96,10 +96,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   private def erroneousRef(ref: NewResolvable): Bool =
     ref.isErroneous || ref.resolvedTargets.exists(_.defn.exists(_.isErroneous))
   
-  /** Selections on a name already reported as missing (see NewResolver.settleUnboundReferences)
-    * have no target either, which needs no other error. */
+  /** Selections on a name already reported as missing (see NewResolver.settleUnboundReferences),
+    * or on a name bound to an error symbol because its definition was reported as failing
+    * (such as the name of a missing import), have no target either, which needs no other error. */
   private def missingName(prefix: Term): Bool = prefix.withoutCaptures match
     case ref: UnresolvedRef => ref.isErroneous
+    case MemberRef(_: ErrorSymbol) => true
     case _ => false
   
   /** Lowering introduces references after resolution has finished. Their known
