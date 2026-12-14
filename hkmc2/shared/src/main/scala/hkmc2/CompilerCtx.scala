@@ -76,9 +76,25 @@ class CompilerCtx(
     dependencyRecorder.foreach(_.noteResolution(path, from, result))
     result
 
-  /** Invalidate this unit and its importers if a missing source becomes available. */
-  private[hkmc2] def recordMissingSource(path: io.Path): Unit =
-    dependencyRecorder.foreach(_.noteMissing(path))
+  /** Check whether the import denotes a file, including a JavaScript module that
+    * another compilation job can generate from the corresponding MLscript source. */
+  private[hkmc2] def importFileExists(path: io.Path): Bool =
+    val present = checkImportFile(path)
+    // Elaborating an MLscript source records its timestamp. Other files are never
+    // elaborated, so their removal would otherwise leave a cached import valid.
+    if !present || path.ext =/= "mls" then
+      dependencyRecorder.foreach(_.noteFile(path, present))
+    present
+
+  private def checkImportFile(path: io.Path): Bool =
+    // Generated .mjs files may not exist yet when compilation jobs run in parallel.
+    // Runtime.mls in particular must load its helpers without elaborating them,
+    // since every other source first needs the runtime's symbols.
+    // Check for a missing output first. An existing directory at either path cannot
+    // satisfy the import, and a concurrent writer may create the output at any time.
+    if path.ext === "mjs" && !fs.exists(path) then
+      sourceTimestamp(path.up / io.RelPath(path.baseName + ".mls")).isDefined
+    else sourceTimestamp(path).isDefined
   
   /** The source file's modification time, or none if the path is missing or names a directory.
     * Import resolution and cache validation must agree on which paths denote sources. */
@@ -271,7 +287,7 @@ class CompilerCtx(
           && sourceIsCurrent(cachedFile, art.lastChangedTimestamp)
           && art.dependencies.forall {
             case SourceDependency.Present(path, timestamp) => sourceIsCurrent(path, timestamp)
-            case SourceDependency.Missing(path) => sourceTimestamp(path).isEmpty
+            case SourceDependency.FilePresence(path, present) => checkImportFile(path) == present
             case SourceDependency.Resolution(path, from, previous) =>
               moduleResolver.tryResolveModulePath(path, from) == previous
           },
@@ -365,8 +381,8 @@ object CompilerCtx:
       dependencies += SourceDependency.Present(path, artifact.lastChangedTimestamp)
       dependencies ++= artifact.dependencies
 
-    def noteMissing(path: io.Path): Unit =
-      dependencies += SourceDependency.Missing(path)
+    def noteFile(path: io.Path, present: Bool): Unit =
+      dependencies += SourceDependency.FilePresence(path, present)
 
     def noteResolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule]): Unit =
       dependencies += SourceDependency.Resolution(path, from, result)
@@ -442,11 +458,11 @@ object CompilerCache:
   /** @param loc The location of the import statement in the importing unit. */
   final case class SourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc])
 
-  /** A source version, missing file or module lookup observed while building an artifact
+  /** A source version, file presence or module lookup observed while building an artifact
     * or one of its transitive dependencies. */
   enum SourceDependency:
     case Present(path: io.Path, lastChangedTimestamp: Long)
-    case Missing(path: io.Path)
+    case FilePresence(path: io.Path, present: Bool)
     case Resolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule])
 
   class PreludeArtifact(

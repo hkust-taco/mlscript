@@ -277,6 +277,28 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       os.remove(pkg)
       assert(compile().exists(_.contains("Cannot resolve the import path")))
 
+  test("JavaScript imports notice asset removal and replacement"):
+    withLocalImports: (dir, compile) =>
+      os.write(dir/"Main.mls", "#lang(0.3.x)\nimport \"./Helper.js\"\nfun Main() = Helper")
+      os.write(dir/"Helper.js", "export default 42;")
+      assert(compile().isEmpty)
+      os.remove(dir/"Helper.js")
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
+      os.write(dir/"Helper.js", "export default 43;")
+      assert(compile().isEmpty)
+      assert(os.read(dir/"Main.mjs").contains("from \"./Helper.js\""))
+
+  test("JavaScript imports notice the source of a generated module appearing and disappearing"):
+    withLocalImports: (dir, compile) =>
+      os.write(dir/"Main.mls", "#lang(0.3.x)\nimport \"./Helper.mjs\"\nfun Main() = Helper")
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
+      os.write(dir/"Helper.mls", "#lang(0.3.x)\nfun Helper() = 42")
+      assert(compile().isEmpty)
+      assert(os.read(dir/"Main.mjs").contains("from \"./Helper.mjs\""))
+      os.remove(dir/"Helper.mls")
+      os.makeDir(dir/"Helper.mls")
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
+
   test("WASM roots share cached dependencies and restore deleted outputs"):
     import io.PlatformPath.given
     val tempDir = os.temp.dir(prefix = "wasm-cache-")

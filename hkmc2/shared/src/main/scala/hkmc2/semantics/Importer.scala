@@ -40,15 +40,7 @@ class Importer extends NewResolver:
     case ModuleResolver.ResolvedModule.File(file, _) =>
       log(dbg"importing $file")
       
-      // Generated .mjs files may not exist yet when compilation jobs run in parallel.
-      // Runtime.mls in particular must load its helpers without elaborating them,
-      // since every other source first needs the runtime's symbols.
-      def generated = file.ext === "mjs" && cctx.fs.exists(file.up / io.RelPath(file.baseName + ".mls"))
-      // A cached artifact stays valid while `sourceTimestamp` finds no file at the paths recorded
-      // as missing below, so the same test decides that this import fails. In particular, a
-      // directory at `file` counts as missing.
-      if cctx.sourceTimestamp(file).isEmpty && !generated then
-        cctx.recordMissingSource(file)
+      if !cctx.importFileExists(file) then
         raise(ErrorReport(msg"Cannot resolve the import path '$path'" -> rawPath.toLoc :: Nil))
         return (id.name, N)
       
