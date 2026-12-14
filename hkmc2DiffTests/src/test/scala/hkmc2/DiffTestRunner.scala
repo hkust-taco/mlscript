@@ -52,7 +52,7 @@ object DiffTestRunner:
         .map: m =>
           val path = m.group(1)
           cctx.moduleResolver.tryResolveModulePath(path, file / os.up) match
-          case S(ModuleResolver.ResolvedModule.File(source, _)) => source: os.Path
+          case S(ModuleResolver.ResolvedModule.File(source, _)) => os.Path(source.toString)
           case _ => os.Path(path, file / os.up)
         .filter(module => module.segments.contains("mlscript-compile") && os.isFile(module))
         .toList
