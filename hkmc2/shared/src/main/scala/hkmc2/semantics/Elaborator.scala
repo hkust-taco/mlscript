@@ -2994,7 +2994,7 @@ extends Importer:
           case S((path: StrLit, alias)) =>
             importPath(path, alias)(statementLoc) match
             case (name, S(stmt)) => (ctx + (name -> stmt.sym), stmt :: acc)
-            // The import was reported as missing. New resolution treats references to an error
+            // The import was reported as an error. New resolution treats references to an error
             // symbol as errors that need no report of their own. The legacy resolver cannot
             // lower such references, so it leaves the name unbound and reports each use.
             case (name, N) if newResolution => (ctx + (name -> ErrorSymbol(name, path)), acc)
