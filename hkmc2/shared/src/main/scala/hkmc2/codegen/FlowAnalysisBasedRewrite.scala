@@ -22,21 +22,21 @@ class FlowAnalysisBasedRewrite(
     def args: Ls[Arg] = params.params.map(p => Arg(N, p.sym.asSimpleRef)) :::
       params.restParam.toList.map(p => Arg(S(SpreadKind.Eager), p.sym.asSimpleRef))
   
-  // the targets of each param list that eta expansion appends to `id`, with the target params dpe eliminates
-  private def etaTargetLists(id: ConcreteFunId, existingParams: Ls[LoweredParamList]): Ls[(EtaTargets, Set[Int])] =
+  // the targets of each param list that eta expansion appends to `instance`, with the target params dpe eliminates
+  private def etaTargetLists(instance: FunSiteInstance, existingParams: Ls[LoweredParamList]): Ls[(EtaTargets, Set[Int])] =
     def eliminableParamsOf(targets: EtaTargets): Set[Int] =
       val paramInfos = targets.funProds.map(_.paramInfo)
       assert(paramInfos.forall(_ === targets.paramInfo),
         s"eta expansion level disagrees with its targets on arity: ${targets.pp} -> $paramInfos")
       val eliminable = targets.funProds.map: target =>
-        deadParamElimSolver.eliminableParams(target.concreteId)
+        deadParamElimSolver.eliminableParams(target.siteInstance)
       assert(eliminable.size <= 1,
         s"eta expansion targets disagree on eliminable parameters: " +
         s"${targets.pp} -> $eliminable")
       eliminable.headOption.getOrElse(Set.empty)
     end eliminableParamsOf
     
-    etaExpansionSolver.etaExpandedFunShape.get(id).toList.flatMap: targetShape =>
+    etaExpansionSolver.etaExpandedFunShape.get(instance).toList.flatMap: targetShape =>
       val existingShape = existingParams.map: pl =>
         (pl.params.size, pl.paramCountLB, pl.restParam.isDefined)
       if targetShape.map(_.paramInfo).startsWith(existingShape) then
@@ -48,9 +48,9 @@ class FlowAnalysisBasedRewrite(
   // an eta param stands for the `i`-th param of every target, so it takes all their types
   private def etaParamType(targets: EtaTargets, i: Int): Opt[ErasedValueType] =
     // the params of the targets' param lists, read from their definitions, which keep up with lifting
-    def targetParams(target: FunProd): Ls[Param] = target.exprId match
+    def targetParams(target: FunProd): Ls[Param] = target.site match
       case (fun: TermSymbol, idx: Int) => pre.res.funSymToFunDefn(fun).params(idx).params
-      case lamId: ResultId => lamId.getResult match
+      case lambdaSite: ResultSite => lambdaSite.getResult match
         case lam: Lambda => lam.params.params
         case other => lastWords(s"expected lambda result, got $other")
     val types = targets.funProds.toList.map(targetParams(_)(i).sym.erasedType)
@@ -67,13 +67,13 @@ class FlowAnalysisBasedRewrite(
           else keptParams.append(param)
       LoweredParamList(pl.flags, keptParams.toList, pl.restParam)(pl.toLoc) -> removed.toSet
   
-  private def filterFunParams(funSym: TermSymbol, params: Ls[LoweredParamList], instId: InstantiationId): (Ls[LoweredParamList], Set[VarSymbol]) =
+  private def filterFunParams(funSym: TermSymbol, params: Ls[LoweredParamList], instPath: InstantiationPath.Absolute): (Ls[LoweredParamList], Set[VarSymbol]) =
     val removed = MutSet.empty[VarSymbol]
     var changed = false
     val params2 = params.zipWithIndex.map:
       case (pl, whichParamList) =>
         val (pl2, removed2) =
-          filterParamList(pl, deadParamElimSolver.eliminableParams(ConcreteId((funSym, whichParamList), instId)))
+          filterParamList(pl, deadParamElimSolver.eliminableParams(SiteInstance((funSym, whichParamList), instPath)))
         if pl2 isnt pl then changed = true
         removed ++= removed2
         pl2
@@ -97,7 +97,7 @@ class FlowAnalysisBasedRewrite(
         val restParam = Option.when(targets.hasRestParam)(etaParam("rest", N))
         EtaParamList(LoweredParamList(ParamListFlags.empty, params, restParam)(N))
   
-  class Rewriter(instId: InstantiationId, refreshSymbolMappingForCopy: Opt[collection.Map[Symbol, Symbol]]) extends InstantiationRewriter(instId, refreshSymbolMappingForCopy):
+  class Rewriter(instPath: InstantiationPath.Absolute, refreshSymbolMappingForCopy: Opt[collection.Map[Symbol, Symbol]]) extends InstantiationRewriter(instPath, refreshSymbolMappingForCopy):
     
     // dead parameter elimination states and helper functions
     private val activeEliminatedParams = MutSet.empty[VarSymbol]
@@ -123,7 +123,7 @@ class FlowAnalysisBasedRewrite(
     
     
     override def rewriteFunDefn(fun: FunDefn): RewrittenFunDefn =
-      val rewrite = functionRewrites.get(instId -> fun.dSym).orElse(functionRewrites.get(Nil -> fun.dSym))
+      val rewrite = functionRewrites.get(instPath -> fun.dSym).orElse(functionRewrites.get(InstantiationPath.Absolute(Nil) -> fun.dSym))
       val signature = rewrite.fold(fun.signature)(_.signature)
       val params2 = signature.params.mapConserve(applyParamList)
       val signature2 = if params2 is signature.params then signature else signature.copy(params = params2)
@@ -197,17 +197,17 @@ class FlowAnalysisBasedRewrite(
       end rewriteArgs
       
       r match
-      case ctorSite@CtorProducer(_, args, selectedFrom)
-        if deadConstructorElimSolver.deadCtors.contains(ConcreteId(ctorSite.uid, instId)) =>
+      case ctor@CtorProducer(_, args, selectedFrom)
+        if deadConstructorElimSolver.deadCtors.contains(SiteInstance(ctor.site, instPath)) =>
         (args.reverseIterator.map(_.value) ++ selectedFrom)
           .filterNot(_.isPure)
-          .foldLeft(k(Value.Lit(Tree.UnitLit(false))(ctorSite.toLoc))): (rest, p) =>
+          .foldLeft(k(Value.Lit(Tree.UnitLit(false))(ctor.toLoc))): (rest, p) =>
             applyPath(p)(Assign.discard(_, rest))
       case c@Call(fun, argss) =>
         def rewriteArgss(argLists: Iterator[(Ls[Arg], Int)])(k: Ls[Ls[Arg]] => Block): Block = argLists.nextOption() match
           case N => k(Nil)
           case S((args, whichArgList)) =>
-            val eliminable = deadParamElimSolver.eliminableCallSiteArgs(ConcreteId((c.uid, whichArgList), instId))
+            val eliminable = deadParamElimSolver.eliminableCallSiteArgs(SiteInstance((c.site, whichArgList), instPath))
             rewriteArgs(args, eliminable): args2 =>
               rewriteArgss(argLists): rest2 =>
                 k(args2 :: rest2)
@@ -218,7 +218,7 @@ class FlowAnalysisBasedRewrite(
               else Call(fun2, argss2.ne_!)(c.metadata, c.toLoc)
             )
       case i@Instantiate(mut, cls, args :: restArgss) if args.forall(_.spread.isEmpty) =>
-        val eliminable = deadParamElimSolver.eliminableCallSiteArgs(ConcreteId((i.uid, 0), instId))
+        val eliminable = deadParamElimSolver.eliminableCallSiteArgs(SiteInstance((i.site, 0), instPath))
         applyPath(cls): cls2 =>
           rewriteArgs(args, eliminable): args2 =>
             k(
@@ -254,10 +254,10 @@ class FlowAnalysisBasedRewrite(
         then fun else FunDefn(own2, sym2, dSym2, signature2, body2)(fun.configOverride, annotations)
     
     override def applyLam(lam: Lambda): Lambda =
-      val lamId: ConcreteFunId = ConcreteId(lam.uid, instId)
-      val etaParams = etaParamLists(etaTargetLists(lamId, lam.params :: Nil))
+      val lambdaInstance: FunSiteInstance = SiteInstance(lam.site, instPath)
+      val etaParams = etaParamLists(etaTargetLists(lambdaInstance, lam.params :: Nil))
       val (params2, removed) =
-        filterParamList(lam.params, deadParamElimSolver.eliminableParams(lamId))
+        filterParamList(lam.params, deadParamElimSolver.eliminableParams(lambdaInstance))
       val body2 = withEliminatedParams(removed):
         withEtaArgss(etaParams.map(_.args)):
           applyFunBodyLikeBlock(lam.body)
@@ -273,10 +273,10 @@ class FlowAnalysisBasedRewrite(
   def solvers: Iterable[FlowAnalysisSolverResult] =
     deadParamElimSolver :: etaExpansionSolver :: deadConstructorElimSolver :: Nil
   
-  def mkRewriter(instId: InstantiationId, refreshSymbolMappingForCopy: Opt[collection.Map[Symbol, Symbol]]) = new Rewriter(instId, refreshSymbolMappingForCopy)
+  def mkRewriter(instPath: InstantiationPath.Absolute, refreshSymbolMappingForCopy: Opt[collection.Map[Symbol, Symbol]]) = new Rewriter(instPath, refreshSymbolMappingForCopy)
   
   def mkRootRewriter(rewrittenInPlace: Map[TermSymbol, RewrittenFunDefn]) =
-    new Rewriter(Nil, N):
+    new Rewriter(InstantiationPath.Absolute(Nil), N):
       override def applyFunDefn(fun: FunDefn): FunDefn =
         rewrittenInPlace.get(fun.dSym) match
           case S((signature, body, annotations)) =>
@@ -291,14 +291,14 @@ class FlowAnalysisBasedRewrite(
   
   // Compute the rewritten parameters and signatures before rewriting function bodies.
   // Reuse these signatures for recursive and forward calls and their target definitions.
-  private lazy val functionRewrites: LinkedHashMap[(InstantiationId, TermSymbol), FunctionRewrite] =
-    val res = LinkedHashMap.empty[(InstantiationId, TermSymbol), FunctionRewrite]
-    val funIds =
-      deadParamElimSolver.eliminableParamsById.keysIterator ++ etaExpansionSolver.etaExpandedFunShape.keysIterator
-    for case ConcreteId((fun: TermSymbol, _), instId) <- funIds if !res.contains(instId -> fun) do
+  private lazy val functionRewrites: LinkedHashMap[(InstantiationPath.Absolute, TermSymbol), FunctionRewrite] =
+    val res = LinkedHashMap.empty[(InstantiationPath.Absolute, TermSymbol), FunctionRewrite]
+    val funInstances =
+      deadParamElimSolver.eliminableParamsByInstance.keysIterator ++ etaExpansionSolver.etaExpandedFunShape.keysIterator
+    for case SiteInstance((fun: TermSymbol, _), instPath) <- funInstances if !res.contains(instPath -> fun) do
       val original = pre.res.funSymToFunDefn(fun)
-      val (kept, removed) = filterFunParams(fun, original.params, instId)
-      val eta = etaTargetLists(ConcreteId((fun, 0), instId), original.params)
+      val (kept, removed) = filterFunParams(fun, original.params, instPath)
+      val eta = etaTargetLists(SiteInstance((fun, 0), instPath), original.params)
       val etaParams = etaParamLists(eta)
       val params = kept ::: etaParams.map(_.params)
       val signature = if eta.isEmpty then
@@ -306,20 +306,20 @@ class FlowAnalysisBasedRewrite(
       else
         assert(!original.async && !original.generator, "Cannot eta-expand a wrapped result")
         val results = eta.last._1.funProds.toList.map: target =>
-          target.exprId match
+          target.site match
             case (targetFun: TermSymbol, idx: Int)
               if idx == pre.res.funSymToFunDefn(targetFun).params.size - 1
               && !etaExpansionSolver.etaExpandedFunShape.contains(
-                ConcreteId((targetFun, 0), target.concreteId.instId)) =>
+                SiteInstance((targetFun, 0), target.siteInstance.instantiationPath)) =>
               targetFun.declaredResultType
             case _ => N
         val result = if results.forall(_.isDefined) then S(ErasedType.Union.mk(results.flatten)) else N
         FunDefn.Signature.fromParams(params, ErasedResult.Direct(result))
-      res(instId -> fun) = FunctionRewrite(signature, removed, etaParams.size)
+      res(instPath -> fun) = FunctionRewrite(signature, removed, etaParams.size)
     res
   
-  lazy val rewrittenSignatures: Map[(InstantiationId, TermSymbol), FunDefn.Signature] =
-    collection.immutable.ListMap.from(functionRewrites.iterator.map((id, rewrite) => id -> rewrite.signature))
+  lazy val rewrittenSignatures: Map[(InstantiationPath.Absolute, TermSymbol), FunDefn.Signature] =
+    collection.immutable.ListMap.from(functionRewrites.iterator.map((key, rewrite) => key -> rewrite.signature))
   // ====== end: implements the abstract members of `PolyInstantiationRewrite` ======
   
 end FlowAnalysisBasedRewrite

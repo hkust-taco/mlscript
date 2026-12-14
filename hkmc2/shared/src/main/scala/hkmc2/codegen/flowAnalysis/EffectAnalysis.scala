@@ -25,8 +25,8 @@ object EffectAnalysis:
     given symbolPrinter: SymbolPrinter = solver.preAnalyzer.traceSymbolPrinter
     given ShowCfg = ShowCfg.internal
     
-    def showFunction(id: ConcreteId[FunId]): Str =
-      s"function ${id.showConcreteFunId}"
+    def showFunction(instance: SiteInstance[FunSite]): Str =
+      s"function ${instance.showFunSiteInstance}"
     
     def showPath(path: Path): Str = path match
       case Value.SimpleRef(sym) => symbolPrinter.printSymbol(sym)
@@ -34,20 +34,20 @@ object EffectAnalysis:
       case Select(_, name) => name.name
       case _ => "<dynamic>"
     
-    def showCall(id: ConcreteId[CallId]): Str =
-      val (exprId, whichArgList) = id.exprId
-      val call = exprId.getResult match
-        case Call(fun, _) => s"call ${showPath(fun)}@${exprId.showRefSite}"
-        case Instantiate(_, cls, _) => s"instantiate ${showPath(cls)}@${exprId.showRefSite}"
-        case other => s"call $other@${exprId.showRefSite}"
-      s"$call#$whichArgList @ ${id.instId.showInstId}"
+    def showCall(instance: SiteInstance[CallSite]): Str =
+      val (site, whichArgList) = instance.site
+      val call = site.getResult match
+        case Call(fun, _) => s"call ${showPath(fun)}@${site.showRefSite}"
+        case Instantiate(_, cls, _) => s"instantiate ${showPath(cls)}@${site.showRefSite}"
+        case other => s"call $other@${site.showRefSite}"
+      s"$call#$whichArgList @ ${instance.instantiationPath.showInstPath}"
     
     tl.log(">>> effect-analysis results >>>")
-    solver.functionEffectVars.iterator.map: (id, effect) =>
-      s"${showFunction(id)} -> ${summarize(effect)}"
+    solver.functionEffectVars.iterator.map: (instance, effect) =>
+      s"${showFunction(instance)} -> ${summarize(effect)}"
     .toSeq.sorted.foreach(tl.log(_))
-    solver.callEffectVars.iterator.map: (id, effect) =>
-      s"${showCall(id)} -> ${summarize(effect)}"
+    solver.callEffectVars.iterator.map: (instance, effect) =>
+      s"${showCall(instance)} -> ${summarize(effect)}"
     .toSeq.sorted.foreach(tl.log(_))
     tl.log("<<< effect-analysis results <<<")
   end logResults

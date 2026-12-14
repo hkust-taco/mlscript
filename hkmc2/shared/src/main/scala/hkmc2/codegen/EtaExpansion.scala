@@ -16,21 +16,21 @@ case class EtaTargets(paramCount: Int, requiredParamCount: Int, hasRestParam: Bo
   def ppParamInfo: Str =
     val opt = if requiredParamCount < paramCount then s"(${paramCount - requiredParamCount} optional)" else ""
     if hasRestParam then s"$paramCount$opt+rest" else s"$paramCount$opt"
-  def pp: Str = s"$ppParamInfo${funProds.map(_.exprId).mkString("<", ", ", ">")}"
+  def pp: Str = s"$ppParamInfo${funProds.map(_.site).mkString("<", ", ", ">")}"
 
 abstract class EtaExpansionResult extends FlowAnalysisSolverResult:
-  def etaExpandedFunShape: collection.Map[ConcreteFunId, Ls[EtaTargets]]
+  def etaExpandedFunShape: collection.Map[FunSiteInstance, Ls[EtaTargets]]
 
   final def hasWorkToDo: Bool = etaExpandedFunShape.nonEmpty
 
-  final def polyInstIds: Iterator[InstantiationId] =
-    etaExpandedFunShape.keysIterator.map(_.instId)
+  final def polyInstPaths: Iterator[InstantiationPath.Absolute] =
+    etaExpandedFunShape.keysIterator.map(_.instantiationPath)
 
 end EtaExpansionResult
 
 
 object NoEtaExpansion extends EtaExpansionResult:
-  val etaExpandedFunShape = Map.empty[ConcreteFunId, Ls[EtaTargets]]
+  val etaExpandedFunShape = Map.empty[FunSiteInstance, Ls[EtaTargets]]
 
 
 class EtaExpansionSolver(val constraintSolver: FlowConstraintSolver, tl: TraceLogger) extends EtaExpansionResult:
@@ -50,22 +50,22 @@ class EtaExpansionSolver(val constraintSolver: FlowConstraintSolver, tl: TraceLo
     given newProcessing: Set[FunProd] = processing + pf
     def funResShape(res: ValProd) =
       def isDeclaredNextParamList(resPf: FunProd): Bool =
-        (pf.exprId, resPf.exprId) match
+        (pf.site, resPf.site) match
         case ((funSym1: TermSymbol, idx1: Int), (funSym2: TermSymbol, idx2: Int)) =>
           (funSym1 is funSym2) && idx2 === (idx1 + 1)
         case _ => false
       end isDeclaredNextParamList
       
       def funProdIsAffine(pf: FunProd) =
-        pf.exprId match
-        case lamId: ResultId =>
-          lamId.getResult match
+        pf.site match
+        case lambdaSite: ResultSite =>
+          lambdaSite.getResult match
             case lamDef: Lambda => lamDef.affine
             case other => lastWords(s"expected lambda result, got $other")
         case (fSym: TermSymbol, whichPl: Int) =>
           val fnDefn = constraintSolver.collector.preAnalyzer.res.funSymToFunDefn(fSym)
           fnDefn.affineInfo.contains(whichPl)
-        case (sym, _) => lastWords(s"funProdIsAffine: expected TermSymbol funId, got $sym")
+        case (sym, _) => lastWords(s"funProdIsAffine: expected TermSymbol funSite, got $sym")
       end funProdIsAffine
       
       res match
@@ -127,25 +127,25 @@ class EtaExpansionSolver(val constraintSolver: FlowConstraintSolver, tl: TraceLo
         Nil
   end etaExpansionTargetShapes
 
-  val etaExpandedFunShape: LinkedHashMap[ConcreteFunId, Ls[EtaTargets]] = LinkedHashMap.empty
+  val etaExpandedFunShape: LinkedHashMap[FunSiteInstance, Ls[EtaTargets]] = LinkedHashMap.empty
 
 
-  for pf <- constraintSolver.funProdsWithDsts do
+  for pf <- constraintSolver.funProdsWithDsts if !pf.inConstructor do
     def addFunShapeIfChanged(): Unit =
-      def isEtaExpanded(funId: FunId, shape: Ls[EtaTargets]): Bool = funId match
+      def isEtaExpanded(funSite: FunSite, shape: Ls[EtaTargets]): Bool = funSite match
         case (funSym: TermSymbol, _) =>
           val prev = constraintSolver.preAnalyzer.res.funSymToFunDefn(funSym).params.size
           val now = shape.size
           now > prev
-        case _: ResultId => shape.size > 1
+        case _: ResultSite => shape.size > 1
       end isEtaExpanded
-      val id = pf.concreteId
-      if !etaExpandedFunShape.contains(id) then
+      val instance = pf.siteInstance
+      if !etaExpandedFunShape.contains(instance) then
         val shape = etaExpansionTargetShapes(pf)(using Set.empty)
-        if isEtaExpanded(id.exprId, shape) then etaExpandedFunShape(id) = shape
+        if isEtaExpanded(instance.site, shape) then etaExpandedFunShape(instance) = shape
     end addFunShapeIfChanged
-    pf.exprId match
-    case _: ResultId => addFunShapeIfChanged()
+    pf.site match
+    case _: ResultSite => addFunShapeIfChanged()
     case (_: TermSymbol, 0) => addFunShapeIfChanged()
     case _ => ()
 
@@ -153,8 +153,8 @@ class EtaExpansionSolver(val constraintSolver: FlowConstraintSolver, tl: TraceLo
     given ShowCfg = ShowCfg.internal
     
     tl.log(">>> eta-expansion targets shapes >>>")
-    for (id, shape) <- etaExpandedFunShape do
-      tl.log(dbg"${id.showConcreteFunId}: ${shape.map(_.ppParamInfo).mkString("[", ", ", "]")}")
+    for (instance, shape) <- etaExpandedFunShape do
+      tl.log(dbg"${instance.showFunSiteInstance}: ${shape.map(_.ppParamInfo).mkString("[", ", ", "]")}")
     tl.log("<<< eta-expansion targets shapes <<<")
   end if
 end EtaExpansionSolver

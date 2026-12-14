@@ -8,33 +8,33 @@ import hkmc2.codegen.flowAnalysis.*
 import scala.collection.mutable.{LinkedHashMap, Buffer}
 
 
-type ConcreteCallSiteId = ConcreteId[CallId]
+type CallSiteInstance = SiteInstance[CallSite]
 
 
 
 abstract class DeadParamElimResult extends FlowAnalysisSolverResult:
-  def eliminableParamsById: collection.Map[ConcreteFunId, Set[Int]]
-  def eliminableCallSiteArgsById: collection.Map[ConcreteCallSiteId, Set[Int]]
+  def eliminableParamsByInstance: collection.Map[FunSiteInstance, Set[Int]]
+  def eliminableCallSiteArgsByInstance: collection.Map[CallSiteInstance, Set[Int]]
 
   final def hasWorkToDo: Bool =
-    eliminableParamsById.nonEmpty || eliminableCallSiteArgsById.nonEmpty
+    eliminableParamsByInstance.nonEmpty || eliminableCallSiteArgsByInstance.nonEmpty
 
-  final def polyInstIds: Iterator[InstantiationId] =
-    eliminableParamsById.keysIterator.map(_.instId) ++
-    eliminableCallSiteArgsById.keysIterator.map(_.instId)
+  final def polyInstPaths: Iterator[InstantiationPath.Absolute] =
+    eliminableParamsByInstance.keysIterator.map(_.instantiationPath) ++
+    eliminableCallSiteArgsByInstance.keysIterator.map(_.instantiationPath)
 
-  final def eliminableParams(id: ConcreteFunId): Set[Int] =
-    eliminableParamsById.getOrElse(id, Set.empty)
+  final def eliminableParams(instance: FunSiteInstance): Set[Int] =
+    eliminableParamsByInstance.getOrElse(instance, Set.empty)
     
-  final def eliminableCallSiteArgs(id: ConcreteCallSiteId): Set[Int] =
-    eliminableCallSiteArgsById.getOrElse(id, Set.empty)
+  final def eliminableCallSiteArgs(instance: CallSiteInstance): Set[Int] =
+    eliminableCallSiteArgsByInstance.getOrElse(instance, Set.empty)
 
 end DeadParamElimResult
 
 
 object NoDeadParamElim extends DeadParamElimResult:
-  val eliminableParamsById = Map.empty[ConcreteFunId, Set[Int]]
-  val eliminableCallSiteArgsById = Map.empty[ConcreteCallSiteId, Set[Int]]
+  val eliminableParamsByInstance = Map.empty[FunSiteInstance, Set[Int]]
+  val eliminableCallSiteArgsByInstance = Map.empty[CallSiteInstance, Set[Int]]
 
 
 class DeadParamElimSolver(val constraintSolver: FlowConstraintSolver, traceLogger: TraceLogger) extends DeadParamElimResult:
@@ -53,7 +53,7 @@ class DeadParamElimSolver(val constraintSolver: FlowConstraintSolver, traceLogge
     val prodRoots = Buffer.empty[(FunProd, Int)]
     val consRoots = Buffer.empty[(FunCons, Int)]
     for funProd <- funProds do
-      if funProd.dsts.contains(UnknownCons) then
+      if funProd.inConstructor || funProd.dsts.contains(UnknownCons) then
         funProd.params.indices.foreach: i =>
           prodRoots += funProd -> i
       else
@@ -65,7 +65,7 @@ class DeadParamElimSolver(val constraintSolver: FlowConstraintSolver, traceLogge
             prodRoots += funProd -> i
 
     for funCons <- funConss do
-      if funCons.srcs.contains(UnknownProd) then
+      if funCons.inConstructor || funCons.srcs.contains(UnknownProd) then
         funCons.params.indices.foreach: i =>
           consRoots += funCons -> i
       else
@@ -92,32 +92,39 @@ class DeadParamElimSolver(val constraintSolver: FlowConstraintSolver, traceLogge
     (result.markedProducers, result.markedConsumers)
   end val
   
-  val eliminableParamsById: LinkedHashMap[ConcreteFunId, Set[Int]] = LinkedHashMap.empty
-  val eliminableCallSiteArgsById: LinkedHashMap[ConcreteCallSiteId, Set[Int]] = LinkedHashMap.empty
+  val eliminableParamsByInstance: LinkedHashMap[FunSiteInstance, Set[Int]] = LinkedHashMap.empty
+  val eliminableCallSiteArgsByInstance: LinkedHashMap[CallSiteInstance, Set[Int]] = LinkedHashMap.empty
   
   for funProd <- funProds do
     val eliminable = funProd.params.indices.filterNot: i =>
       liveParams.contains(funProd -> i)
     if eliminable.nonEmpty then
-      eliminableParamsById.get(funProd.concreteId) match
-      case None => eliminableParamsById(funProd.concreteId) = eliminable.toSet
+      eliminableParamsByInstance.get(funProd.siteInstance) match
+      case None => eliminableParamsByInstance(funProd.siteInstance) = eliminable.toSet
       case S(existing) => assert(existing.toList.sorted === eliminable)
   
   for funCons <- funConss do
     val eliminable = funCons.params.indices.filterNot: i =>
       liveCallSiteParams.contains(funCons -> i)
     if eliminable.nonEmpty then
-      eliminableCallSiteArgsById.get(funCons.concreteId) match
-      case None => eliminableCallSiteArgsById(funCons.concreteId) = eliminable.toSet
+      eliminableCallSiteArgsByInstance.get(funCons.siteInstance) match
+      case None => eliminableCallSiteArgsByInstance(funCons.siteInstance) = eliminable.toSet
       case S(existing) => assert(existing.toList.sorted === eliminable)
   
   if tl.isTracing then
     given ShowCfg = ShowCfg.internal
 
-    assert(eliminableCallSiteArgsById.nonEmpty === eliminableParamsById.nonEmpty)
+    for
+      funCons <- funConss
+      case funProd: FunProd <- funCons.srcs
+    do
+      val args = eliminableCallSiteArgs(funCons.siteInstance)
+      val params = eliminableParams(funProd.siteInstance)
+      for i <- 0 until (funCons.params.size min funProd.params.size) do
+        assert(args(i) === params(i))
     tl.log(">>> dead-param-elim results >>>")
-    for (id, elim) <- eliminableParamsById do
-      tl.log(dbg"${id.showConcreteFunId} -> eliminable: {${elim.toSeq.sorted.mkString(", ")}}")
+    for (instance, elim) <- eliminableParamsByInstance do
+      tl.log(dbg"${instance.showFunSiteInstance} -> eliminable: {${elim.toSeq.sorted.mkString(", ")}}")
     tl.log("<<< dead-param-elim results <<<")
   end if
 end DeadParamElimSolver

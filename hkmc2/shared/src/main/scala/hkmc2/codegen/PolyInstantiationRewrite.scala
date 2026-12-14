@@ -15,7 +15,7 @@ import hkmc2.syntax.Fun
 
 abstract class FlowAnalysisSolverResult:
   def hasWorkToDo: Bool
-  def polyInstIds: Iterator[InstantiationId]
+  def polyInstPaths: Iterator[InstantiationPath.Absolute]
 end FlowAnalysisSolverResult
 
 
@@ -32,9 +32,9 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
   // the subclass's rewriter
   protected type Rewriter <: InstantiationRewriter
   
-  // the rewriter for the program as seen from `instId`: in place if `refreshSymbolMappingForCopy` is `N`,
+  // the rewriter for the program as seen from `instPath`: in place if `refreshSymbolMappingForCopy` is `N`,
   // otherwise into a copy whose symbols are refreshed by the map
-  def mkRewriter(instId: InstantiationId, refreshSymbolMappingForCopy: Opt[collection.Map[Symbol, Symbol]]): Rewriter
+  def mkRewriter(instPath: InstantiationPath.Absolute, refreshSymbolMappingForCopy: Opt[collection.Map[Symbol, Symbol]]): Rewriter
   
   // the rewriter for the main block, which may change fun defns in place
   def mkRootRewriter(rewrittenInPlace: Map[TermSymbol, RewrittenFunDefn]): Rewriter
@@ -44,7 +44,7 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
   
   // Complete signatures after parameter removal or eta expansion. Copied and in-place definitions
   // must use the same convention without mutating the source symbol's write-once signature.
-  def rewrittenSignatures: Map[(InstantiationId, TermSymbol), FunDefn.Signature]
+  def rewrittenSignatures: Map[(InstantiationPath.Absolute, TermSymbol), FunDefn.Signature]
   // ====== the abstract members ======
   
   
@@ -56,8 +56,8 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
   given pre: FlowPreAnalyzer = constraintSolver.preAnalyzer
   
   
-  protected def signatureAt(instId: InstantiationId, fun: TermSymbol): FunDefn.Signature =
-    rewrittenSignatures.get(instId -> fun).orElse(rewrittenSignatures.get(Nil -> fun))
+  protected def signatureAt(instPath: InstantiationPath.Absolute, fun: TermSymbol): FunDefn.Signature =
+    rewrittenSignatures.get(instPath -> fun).orElse(rewrittenSignatures.get(InstantiationPath.Absolute(Nil) -> fun))
       .getOrElse(pre.res.funSymToFunDefn(fun).signature)
   
   final def apply(): Program =
@@ -67,16 +67,16 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
       if newBody is pre.pgrm.main then pre.pgrm
       else Program(pre.pgrm.imports, newBody)
   
-  lazy val newPolyFnSyms : LinkedHashMap[InstantiationId, Map[TermSymbol, (BlockMemberSymbol, TermSymbol)]] =
-    val res = LinkedHashMap.empty[InstantiationId, Map[TermSymbol, (BlockMemberSymbol, TermSymbol)]]
-    def funSymsToBeCopiedAt(path: InstantiationId): Iterator[TermSymbol] =
-      collector.synthesizedInstIdToFunSym.get(path) match
+  lazy val newPolyFnSyms : LinkedHashMap[InstantiationPath.Absolute, Map[TermSymbol, (BlockMemberSymbol, TermSymbol)]] =
+    val res = LinkedHashMap.empty[InstantiationPath.Absolute, Map[TermSymbol, (BlockMemberSymbol, TermSymbol)]]
+    def funSymsToBeCopiedAt(path: InstantiationPath.Absolute): Iterator[TermSymbol] =
+      collector.synthesizedInstPathToFunSym.get(path) match
       case S(entry) => collector.funToScc(entry).iterator.filterNot(_ is entry)
-      case N => collector.funToScc(path.last.getReferredFun.get).iterator
+      case N => collector.funToScc(path.sites.last.getReferredFun.get).iterator
     for
-      instId <- solvers.iterator.flatMap(_.polyInstIds)
-      path <- instId.inits
-      if path.nonEmpty && !res.contains(path)
+      instPath <- solvers.iterator.flatMap(_.polyInstPaths)
+      path <- instPath.inits
+      if !res.contains(path)
       copied = funSymsToBeCopiedAt(path)
       if copied.nonEmpty
     do
@@ -94,18 +94,18 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
     
     val newPolyFuns =
       for
-        (instId, funSymMap) <- newPolyFnSyms
+        (instPath, funSymMap) <- newPolyFnSyms
         (referringFun, (bms, tSym)) <- funSymMap.toList.sortBy(_._1.uid)
       yield
         val original = pre.res.funSymToFunDefn(referringFun)
-        val (signature, body, annotations) = mkCopyRewriter(instId, signatureAt(instId, referringFun).params, original.body, Map.empty).rewriteFunDefn(original)
+        val (signature, body, annotations) = mkCopyRewriter(instPath, signatureAt(instPath, referringFun).params, original.body, Map.empty).rewriteFunDefn(original)
         FunDefn(N, bms, tSym, signature, body)(original.configOverride, Annot.Private :: annotations)
     
     val newFuns = newPolyFuns ++ otherNewFunDefns
     
     val rewrittenInPlace = Map.from[TermSymbol, RewrittenFunDefn]:
-      for (selfInstId, funSym) <- collector.synthesizedInstIdToFunSym yield
-        funSym -> mkRewriter(selfInstId, N).rewriteFunDefn(pre.res.funSymToFunDefn(funSym))
+      for (selfInstPath, funSym) <- collector.synthesizedInstPathToFunSym yield
+        funSym -> mkRewriter(selfInstPath, N).rewriteFunDefn(pre.res.funSymToFunDefn(funSym))
     
     val newMainBody = Scoped(
       Set.from(newFuns.map(_.sym)),
@@ -118,48 +118,36 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
   
   // the rewriter of a copy of `params` and `body`, which maps symbol defined in `initMapping`
   // and refreshes symbols bound in `body` so that a copy never rebinds an original symbol
-  protected final def mkCopyRewriter(instId: InstantiationId, params: Ls[LoweredParamList], body: Block, initMapping: Map[LocalVarSymbol, LocalVarSymbol]): Rewriter =
+  protected final def mkCopyRewriter(instPath: InstantiationPath.Absolute, params: Ls[LoweredParamList], body: Block, initMapping: Map[LocalVarSymbol, LocalVarSymbol]): Rewriter =
     val mapping = MutMap.from[Symbol, Symbol](initMapping)
     val walker = new SymbolRefresherWalker(mapping):
-      override protected def functionSignature(fun: FunDefn): FunDefn.Signature = signatureAt(instId, fun.dSym)
+      override protected def functionSignature(fun: FunDefn): FunDefn.Signature = signatureAt(instPath, fun.dSym)
     params.foreach(walker.refreshParamList)
     walker.applyBlock(body)
-    mkRewriter(instId, S(mapping))
+    mkRewriter(instPath, S(mapping))
 
 
-  // rewrites the program as seen from one instantiation path `instId`: in place if `refreshSymbolMappingForCopy` is `N`,
+  // rewrites the program as seen from one instantiation path `instPath`: in place if `refreshSymbolMappingForCopy` is `N`,
   // otherwise into a copy whose symbols are refreshed by the map
   // helps subclass compute the symbol for the instantiated fun defns
   // A definition rewritten in place keeps its symbol, including when its signature changes (see `TermSymbol.irErasure`).
-  protected abstract class InstantiationRewriter(val instId: InstantiationId, val refreshSymbolMappingForCopy: Opt[collection.Map[Symbol, Symbol]])
+  protected abstract class InstantiationRewriter(val instPath: InstantiationPath.Absolute, val refreshSymbolMappingForCopy: Opt[collection.Map[Symbol, Symbol]])
     extends SymbolMapTransformer(refreshSymbolMappingForCopy.getOrElse(Map.empty)):
     
     def rewriteFunDefn(fun: FunDefn): RewrittenFunDefn
     
-    extension (resId: ResultId) def concreteId = ConcreteId(resId, instId)
+    extension (site: ResultSite) def instance = SiteInstance(site, instPath)
     
-    private def newRefId(refId: ResultId, refSym: TermSymbol): InstantiationId =
-      instId match
-      case Nil => refId :: Nil
-      case pathTo :+ called =>
-        val lastRefedSymbol = called.getReferredFun.get
-        val funToSccRepMap = collector.funToSccRep
-        (funToSccRepMap(lastRefedSymbol), funToSccRepMap(refSym)) match
-          case (S(a), S(b)) if a is b => instId
-          case _ => instId :+ refId
-      case _ => lastWords(s"newRefId: impossible InstantiationId shape $instId")
+    private val sccCopies = newPolyFnSyms.getOrElse(instPath, Map.empty)
     
     object PolyFnRef:
       def unapply(p: Path): Opt[Value.MemberRef] = p match
         case ref@FunRef(f, _) =>
-          val path = newRefId(ref.uid, f)
-          for
-            newSymsMap <- newPolyFnSyms.get(path)
-            (bms, tSym) <- newSymsMap.get(f).orElse:
-              if collector.synthesizedInstIdToFunSym.get(path).contains(f) then N
-              else lastWords(s"no copy of ${f.nme} at an instantiation path of its group")
-          yield
-            bms.asMemberRef(tSym)
+          // Only references across SCCs start a new instantiation. A recursive
+          // reference to a function rewritten in place finds no copy in either map.
+          val copy = sccCopies.get(f).orElse:
+            newPolyFnSyms.get(InstantiationPath.Absolute(instPath.sites :+ ref.site)).map(_(f))
+          copy.map((bms, tSym) => bms.asMemberRef(tSym))
         case _ => N
   
   end InstantiationRewriter

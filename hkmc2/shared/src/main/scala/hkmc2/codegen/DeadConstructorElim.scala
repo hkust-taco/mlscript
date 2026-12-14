@@ -10,21 +10,21 @@ import hkmc2.codegen.flowAnalysis.*
 import semantics.*
 
 
-type ConcreteCtorId = ConcreteId[ResultId]
+type CtorSiteInstance = SiteInstance[ResultSite]
 
 
 abstract class DeadConstructorElimResult extends FlowAnalysisSolverResult:
-  def deadCtors: collection.Set[ConcreteCtorId]
+  def deadCtors: collection.Set[CtorSiteInstance]
   
   final def hasWorkToDo: Bool = deadCtors.nonEmpty
   
-  final def polyInstIds: Iterator[InstantiationId] = deadCtors.iterator.map(_.instId)
+  final def polyInstPaths: Iterator[InstantiationPath.Absolute] = deadCtors.iterator.map(_.instantiationPath)
   
 end DeadConstructorElimResult
 
 
 object NoDeadConstructorElim extends DeadConstructorElimResult:
-  val deadCtors = Set.empty[ConcreteCtorId]
+  val deadCtors = Set.empty[CtorSiteInstance]
 
 
 /** NOTE: This entire object is dirty slop written by Codex to reverse-engineer constructors.
@@ -127,29 +127,29 @@ class DeadConstructorElimSolver(val constraintSolver: FlowConstraintSolver, trac
   
   val deadCtors =
     
-    def isRemovable(ctorSite: Result): Bool = ctorSite match
+    def isRemovable(ctor: Result): Bool = ctor match
       case _: Tuple => true
       case CtorProducer(cls: ClassSymbol, _, _) => ConstructorElision.isHarmless(cls)
       case _ => false
     
-    val allCtorStrats = collector.allRealCtors.filter(_.instantiationId.isDefined)
+    val allCtorStrats = collector.allRealCtors
     
-    val liveCtorConcreteIds = allCtorStrats.iterator
+    val liveCtorInstances = allCtorStrats.iterator
       .filter: c =>
-        c.dsts.exists(_.isConcreteConsumer)
-      .map(_.concreteId)
+        c.inConstructor || c.dsts.exists(_.isConcreteConsumer)
+      .map(_.siteInstance)
       .toSet
     
     LinkedHashSet.from:
       allCtorStrats.iterator
-        .filter(c => isRemovable(c.exprId.getResult))
-        .map(_.concreteId)
-        .filterNot(liveCtorConcreteIds)
+        .filter(c => isRemovable(c.site.getResult))
+        .map(_.siteInstance)
+        .filterNot(liveCtorInstances)
   end deadCtors
   
   if tl.isTracing then
     tl.log(">>> dead-constructor-elim results >>>")
-    for ctorStr <- deadCtors.toSeq.map(_.exprId.getResult.showDbg).sorted do
+    for ctorStr <- deadCtors.toSeq.map(_.site.getResult.showDbg).sorted do
       tl.log(dbg"eliminable: $ctorStr")
     tl.log("<<< dead-constructor-elim results <<<")
   end if

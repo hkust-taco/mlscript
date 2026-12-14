@@ -1,0 +1,11 @@
+:.
+
+:noInline
+:flowBasedOpt debugDpe poly
+:expect 42
+private fun pick(a, dead) = a
+class C() { val result = pick(42, -42) }
+C().result
+//│ dead-param-elim > >>> dead-param-elim results >>>
+//│ dead-param-elim > <<< dead-param-elim results <<<
+//│ = 42

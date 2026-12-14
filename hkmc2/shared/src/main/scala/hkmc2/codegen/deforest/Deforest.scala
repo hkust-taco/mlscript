@@ -9,11 +9,11 @@ import scala.collection.mutable.{Set as MutSet, Map as MutMap, LinkedHashMap}
 import hkmc2.codegen.flowAnalysis.*
 import hkmc2.utils.Scope
 
-type CtorDtorId = ConcreteId[ResultId]
+type CtorDtorInstance = SiteInstance[ResultSite]
 
 sealed abstract class FinalDest
-case class FinalDestMatch(dtor: CtorDtorId, sels: Set[CtorDtorId]) extends FinalDest
-case class FinalDestSel(dtors: Set[CtorDtorId], field: SelField) extends FinalDest
+case class FinalDestMatch(dtor: CtorDtorInstance, sels: Set[CtorDtorInstance]) extends FinalDest
+case class FinalDestSel(dtors: Set[CtorDtorInstance], field: SelField) extends FinalDest
 
 extension (f: SelField) def erasedFieldType(using Raise): Opt[ErasedValueType] = f match
   case tSym: TermSymbol => tSym.erasedType
@@ -27,24 +27,24 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
   given tl: TraceLogger = constraintSolver.tl
   given Raise = preAnalyzer.raise
 
-  private def pp(id: CtorDtorId): Str =
+  private def pp(instance: CtorDtorInstance): Str =
     given ShowCfg = ShowCfg.internal
     given symbolPrinter: SymbolPrinter = constraintSolver.preAnalyzer.symbolPrinter
     given dbgScope: Scope = symbolPrinter.dbgScp
-    new codegen.Printer().print(id.exprId.getResult).mkString()
+    new codegen.Printer().print(instance.site.getResult).mkString()
 
   private def pp(field: SelField): Str =
     field match
       case field: TermSymbol => field.nme
       case idx: Int => idx.toString
 
-  private def selAndDtorIsSameConsumer(dtor: CtorDtorId, sels: Iterable[CtorDtorId]): Boolean =
+  private def selAndDtorIsSameConsumer(dtor: CtorDtorInstance, sels: Iterable[CtorDtorInstance]): Boolean =
     sels.forall:
-      case ConcreteId(selExpr, instId) =>
-        instId == dtor.instId &&
-        preAnalyzer.res.getEnclosingMatchesForSel(selExpr).exists(_._1 == dtor.exprId) &&
+      case SiteInstance(selExpr, instPath) =>
+        instPath == dtor.instantiationPath &&
+        preAnalyzer.res.getEnclosingMatchesForSel(selExpr).exists(_._1 == dtor.site) &&
         selExpr.getResult.matches:
-          case TrackableSelect(from, _, _) => from === dtor.exprId.getResult
+          case TrackableSelect(from, _, _) => from === dtor.site.getResult
   
   /** Determines whether a constructor's result satisfies a match case without creating the value.
     * Returns `N` when its class or tuple length does not determine the answer.
@@ -61,8 +61,8 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
     * This lets fusion replace the match with the selected body.
     * Returns `N` if the choice is unknown, or an empty block if the match falls through.
     */
-  def selectedBranch(ctor: CtorCls, dtor: CtorDtorId): Opt[Block] =
-    val matched = preAnalyzer.res.matchScrutToMatchBlock(dtor.exprId)
+  def selectedBranch(ctor: CtorCls, dtor: CtorDtorInstance): Opt[Block] =
+    val matched = preAnalyzer.res.matchScrutToMatchBlock(dtor.site)
     def loop(arms: Ls[Case -> Block]): Opt[Block] = arms match
       case (cse, body) :: rest => matches(ctor, cse) match
         case S(true) => S(body)
@@ -72,28 +72,28 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
       case Nil => S(matched.dflt.getOrElse(End()))
     loop(matched.arms)
 
-  val finalCtorDests = LinkedHashMap.empty[CtorDtorId, FinalDest]
-  val finalDtorSrcs = LinkedHashMap.empty[CtorDtorId, Set[CtorDtorId]]
-  val fusingCtorInfo = MutMap.empty[CtorDtorId, Ctor]
-  val fusingDtorInfo = MutMap.empty[CtorDtorId, CtorCons]
+  val finalCtorDests = LinkedHashMap.empty[CtorDtorInstance, FinalDest]
+  val finalDtorSrcs = LinkedHashMap.empty[CtorDtorInstance, Set[CtorDtorInstance]]
+  val fusingCtorInfo = MutMap.empty[CtorDtorInstance, Ctor]
+  val fusingDtorInfo = MutMap.empty[CtorDtorInstance, CtorCons]
 
   def hasWorkToDo: Bool = finalCtorDests.nonEmpty || finalDtorSrcs.nonEmpty
 
-  def polyInstIds: Iterator[InstantiationId] = finalCtorDests.iterator.flatMap:
+  def polyInstPaths: Iterator[InstantiationPath.Absolute] = finalCtorDests.iterator.flatMap:
     case (ctor, FinalDestSel(dtors, _)) =>
-      (dtors + ctor).toList.sortBy(_.exprId.uid).map(_.instId)
+      (dtors + ctor).toList.sortBy(_.site.uid).map(_.instantiationPath)
     case (ctor, FinalDestMatch(dtor, _)) =>
-      ctor.instId :: dtor.instId :: Nil
+      ctor.instantiationPath :: dtor.instantiationPath :: Nil
 
   locally {
     // TODO: improve this code – inefficient (useless intermediate sets) and nondeterministic (set `head` access)
     def mergeDests(ctor: Ctor, dests: Set[CtorCons | MarkerConsStrat]): Opt[FinalDest] =
       def selsSelectingTheSameSymbol(sels: Set[FieldSel]) =
         sels.map(s => s.field).size == 1
-      val canSkipConstruction = ctor.exprId.getResult match
+      val canSkipConstruction = ctor.site.getResult match
         // Fusion omits the constructor body and qualifier, so neither may have effects.
         // Matching argument counts prevents the rewrite from dropping argument evaluations.
-        case CtorProducer(_, args, selectedFrom) => args.length == ctor.args.length &&
+        case CtorProducer(_, args, selectedFrom) => !ctor.inConstructor && args.length == ctor.args.length &&
           selectedFrom.forall(_.isPure) && ConstructorElision.isHarmless(ctor.ctor)
         case _ => false
       if !canSkipConstruction || dests.exists(_.isInstanceOf[MarkerConsStrat]) then
@@ -106,19 +106,19 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
         if sels.nonEmpty && !ConstructorElision.preservesParameterFields(ctor) then N
         else if dtors.size == 0 && selsSelectingTheSameSymbol(sels) then
           S(FinalDestSel(
-            sels.map(_.concreteId),
+            sels.map(_.siteInstance),
             sels.head.field
           ))
         else if dtors.size != 1 then N
         else
           val dtor = dtors.head
           if selAndDtorIsSameConsumer(
-            dtor.concreteId,
-            sels.map(s => s.concreteId)
-          ) && selectedBranch(ctor.ctor, dtor.concreteId).isDefined then
+            dtor.siteInstance,
+            sels.map(s => s.siteInstance)
+          ) && selectedBranch(ctor.ctor, dtor.siteInstance).isDefined then
             S(FinalDestMatch(
-              dtor.concreteId,
-              sels.map(_.concreteId)
+              dtor.siteInstance,
+              sels.map(_.siteInstance)
             ))
           else N
     end mergeDests
@@ -131,11 +131,10 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
     val consRoots =
       for
         dtor <- constraintSolver.ctorConssWithSrcs
-        if dtor.srcs.contains(UnknownProd)
+        if dtor.inConstructor || dtor.srcs.contains(UnknownProd)
       yield dtor
 
-    val unconsumed = constraintSolver.collector.allRealCtors.iterator.filter: ctor =>
-      ctor.instantiationId.isDefined && ctor.dsts.isEmpty
+    val unconsumed = constraintSolver.collector.allRealCtors.iterator.filter(_.dsts.isEmpty)
 
     // constructors stored in `c`'s field that must stay unfused when `c` is unfused,
     // as `c`'s fields keep their declared types
@@ -171,16 +170,16 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
       ctor <- constraintSolver.ctorProdsWithDsts
       if !toRemoveCtor(ctor)
     do
-      finalCtorDests(ctor.concreteId) = mergeDests(ctor, ctor.dsts.toSet).get
-      fusingCtorInfo(ctor.concreteId) = ctor
+      finalCtorDests(ctor.siteInstance) = mergeDests(ctor, ctor.dsts.toSet).get
+      fusingCtorInfo(ctor.siteInstance) = ctor
     for
       dtor <- constraintSolver.ctorConssWithSrcs
       if !toRemoveDtor(dtor)
     do
-      finalDtorSrcs(dtor.concreteId) =
+      finalDtorSrcs(dtor.siteInstance) =
         // srcs are always Ctors after constraint solving
-        dtor.srcs.iterator.map(_.asInstanceOf[Ctor].concreteId).toSet
-      fusingDtorInfo(dtor.concreteId) = dtor
+        dtor.srcs.iterator.map(_.asInstanceOf[Ctor].siteInstance).toSet
+      fusingDtorInfo(dtor.siteInstance) = dtor
   }
 
   tl.log(">>> fusing >>>")
@@ -189,7 +188,7 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
     dest match
     case FinalDestMatch(dtor, sels) =>
       tl.log(dbg"\tmatch: ${pp(dtor)}")
-      for s <- sels.toSeq.sortBy(_.exprId.uid) do tl.log(dbg"\tfields: ${pp(s)}")
+      for s <- sels.toSeq.sortBy(_.site.uid) do tl.log(dbg"\tfields: ${pp(s)}")
     case FinalDestSel(dtors, field) =>
       tl.log(dbg"\tselect: ${pp(field)}")
   tl.log("<<< fusing <<<")

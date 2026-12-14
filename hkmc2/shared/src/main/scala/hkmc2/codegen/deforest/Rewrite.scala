@@ -15,23 +15,23 @@ import hkmc2.codegen.flowAnalysis.*
 class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbols: Set[LocalVarSymbol])(using Raise, Elaborator.Ctx, Config)
   extends PolyInstantiationRewrite(solver.constraintSolver):
   
-  type MatchOrLabelId = ResultId | LabelSymbol
+  type MatchOrLabelId = ResultSite | LabelSymbol
   /** Identifies the specialized branch function for a match and a constructor. */
-  type BranchId = CtorDtorId -> CtorCls
-  type LabelId = LabelSymbol -> InstantiationId
-  type RestFunId = CtorDtorId | LabelId
+  type BranchId = CtorDtorInstance -> CtorCls
+  type LabelId = LabelSymbol -> InstantiationPath.Absolute
+  type RestFunId = CtorDtorInstance | LabelId
   
-  extension (restFunId: RestFunId) def withoutInstId: MatchOrLabelId =
+  extension (restFunId: RestFunId) def withoutInstPath: MatchOrLabelId =
     restFunId match
-    case ConcreteId(exprId, instId) => exprId
+    case SiteInstance(site, instPath) => site
     case l: LabelId => l._1
-  extension (restFunId: RestFunId) def getInstId = restFunId match
-    case ConcreteId(exprId, instId) => instId
+  extension (restFunId: RestFunId) def getInstPath = restFunId match
+    case SiteInstance(site, instPath) => instPath
     case l: LabelId => l._2
-  extension (matchOrLabelId: MatchOrLabelId) def withInstId(instId: InstantiationId): RestFunId =
+  extension (matchOrLabelId: MatchOrLabelId) def withInstPath(instPath: InstantiationPath.Absolute): RestFunId =
     matchOrLabelId match
-    case l: LabelSymbol => l -> instId
-    case scrutId: ResultId => ConcreteId(scrutId, instId)
+    case l: LabelSymbol => l -> instPath
+    case scrutSite: ResultSite => SiteInstance(scrutSite, instPath)
   extension (vs: Ls[VarSymbol]) def asParamList: LoweredParamList =
     LoweredParamList(ParamListFlags.empty, vs.map(Param.simple), N)(N)
   extension (c: CtorCls) def ctorClsName: String = c match
@@ -46,10 +46,10 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
   ): (Iterator[Label | Match], Block) =
     val ctx = matchOrLabelId match
       case label: LabelSymbol => pre.res.labelSymToCtxOfLabel(label)
-      case dtorId: ResultId => pre.res.matchScrutToCtxOfMatch(dtorId)
+      case dtorSite: ResultSite => pre.res.matchScrutToCtxOfMatch(dtorSite)
     val simpleRest = matchOrLabelId match
       case label: LabelSymbol => pre.res.labelSymToLabelBlk(label).rest
-      case dtorId: ResultId => pre.res.matchScrutToMatchBlock(dtorId).rest
+      case dtorSite: ResultSite => pre.res.matchScrutToMatchBlock(dtorSite).rest
     def it = ctx.iterator
       .takeWhile:
         case _: (pre.InCtx.Fn | pre.InCtx.ModCtor | pre.InCtx.Cls | pre.InCtx.ClsPreCtor | pre.InCtx.ClsCtor | pre.InCtx.TopLvl) => false
@@ -73,10 +73,10 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
   private val PrivateModifier = Annot.Modifier(syntax.Keyword.`private`)(N)
   private val AffineAnnotForBranchFns = Annot.Affine(1)(N)
   
-  val branchSelSyms = MutMap.empty[CtorDtorId, VarSymbol]
+  val branchSelSyms = MutMap.empty[CtorDtorInstance, VarSymbol]
   // branch fun params for fields (which share the same symbol in `branchSelSyms`)
   val branchFunParamFieldSyms = MutMap.empty[BranchId, Ls[VarSymbol]]
-  val ctorWhichBranch = MutMap.empty[CtorDtorId, BranchId]
+  val ctorWhichBranch = MutMap.empty[CtorDtorInstance, BranchId]
   
   // Symbols of branch functions
   // the content of those functions should be
@@ -92,7 +92,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
   val restFunSyms = LinkedHashMap.empty[RestFunId, (BlockMemberSymbol, TermSymbol)]
   
   // original bodies of a branch
-  val branchOriginalBodies = MutMap.empty[ResultId -> CtorCls, Block]
+  val branchOriginalBodies = MutMap.empty[ResultSite -> CtorCls, Block]
   // original rest function bodies and their parent matches (if any)
   val restOriginalBodiesAndParentRest = MutMap.empty[MatchOrLabelId, Block -> Opt[MatchOrLabelId]]
   
@@ -134,7 +134,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
           locally:
             val branchName = s"_${whichBranch.ctorClsName}"
             val scrutName = dest._1.getReferredSym.nme
-            val branchFnNme = s"${dest.instId.mkFunName}$$$scrutName$branchName"
+            val branchFnNme = s"${dest.instantiationPath.mkFunName}$$$scrutName$branchName"
             new BlockMemberSymbol(branchFnNme, Nil, true)
             -> new TermSymbol(Fun, N, Tree.Ident(branchFnNme))
         )
@@ -143,27 +143,27 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
           destBranchId,
           locally:
             val completeArgs: Ls[SelField] = ctorInfo.args.unzip._1
-            val selsInfos: Map[SelField, CtorDtorId] = sels
+            val selsInfos: Map[SelField, CtorDtorInstance] = sels
               .iterator
               .map: sel =>
                 solver.fusingDtorInfo(sel).asInstanceOf[FieldSel].field -> sel
               .toMap
             completeArgs.map: selField =>
               selsInfos.get(selField) match
-              case Some(selId) => branchSelSyms(selId)
+              case Some(selInstance) => branchSelSyms(selInstance)
               case None => VarSymbol(Tree.Ident(s"_${selField.fieldName}"), erasedType = selField.erasedFieldType, mut = false)
         )
         
-        val (parents, _) = getParentLabelOrMatchesAndRestBefore(dest.exprId)
+        val (parents, _) = getParentLabelOrMatchesAndRestBefore(dest.site)
         for needRest <- Iterator.single(pre.res.matchScrutToMatchBlock(dest._1)) ++ parents do
           val (matchOrLabelId, nme): MatchOrLabelId -> Str = needRest match
-            case Match(scrut, arms, dflt, rest) => scrut.uid -> scrut.uid.getReferredSym.nme
+            case Match(scrut, arms, dflt, rest) => scrut.site -> scrut.site.getReferredSym.nme
             case Label(label, loop, body, rest) => label -> label.nme
-          val restFunId = matchOrLabelId.withInstId(dest.instId)
+          val restFunId = matchOrLabelId.withInstPath(dest.instantiationPath)
           restFunSyms.getOrElseUpdate(
             restFunId,
             locally:
-              val restFunName = dest.instId.mkFunName + s"$$${nme}_rest"
+              val restFunName = dest.instantiationPath.mkFunName + s"$$${nme}_rest"
               new BlockMemberSymbol(restFunName, Nil, true)
               -> new TermSymbol(Fun, N, Tree.Ident(restFunName))
           )
@@ -172,7 +172,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
             matchOrLabelId,
             restBeforeParent
             -> ps.nextOption().map:
-              case Match(scrut, arms, dflt, rest) => scrut.uid
+              case Match(scrut, arms, dflt, rest) => scrut.site
               case Label(label, loop, body, rest) => label
           )
         
@@ -184,7 +184,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
   }
   
   // compute free vars after we know new symbols
-  val dtorBranchFnFvs = MutMap.empty[CtorDtorId, Ls[LocalVarSymbol]]
+  val dtorBranchFnFvs = MutMap.empty[CtorDtorInstance, Ls[LocalVarSymbol]]
   val restFnFvs = MutMap.empty[RestFunId, Ls[LocalVarSymbol]]
   locally {
     val allBranchesOfDtor = branchFunSyms.keys.groupBy(_._1)
@@ -192,14 +192,14 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
       // ctx should be the branch fun parameters corresponding to ctor fields 
       def deforestFreeVars(
         ctx: collection.Set[LocalVarSymbol],
-        instId: InstantiationId
+        instPath: InstantiationPath.Absolute
       ): LinkedHashSet[LocalVarSymbol] =
-        val traverser = new FreeVarTraverser(ctx, instId)
+        val traverser = new FreeVarTraverser(ctx, instPath)
         traverser.applyBlock(b)
         traverser.freeVars
         
-    class FreeVarTraverser(ctx: collection.Set[LocalVarSymbol], instId: InstantiationId) extends BlockTraverser:
-      extension (resId: ResultId) def concreteId = ConcreteId(resId, instId)
+    class FreeVarTraverser(ctx: collection.Set[LocalVarSymbol], instPath: InstantiationPath.Absolute) extends BlockTraverser:
+      extension (site: ResultSite) def instance = SiteInstance(site, instPath)
       val inCtx = MutSet.from[LocalVarSymbol]:
         ctx
         ++ (eState.runtimeSymbol :: Nil : Ls[LocalVarSymbol])
@@ -211,7 +211,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
       val freeVars = LinkedHashSet.empty[LocalVarSymbol]
       
       private def handleTrackableSel(s: Result) =
-        val toBeSubstSymbol = branchSelSyms(s.uid.concreteId)
+        val toBeSubstSymbol = branchSelSyms(s.site.instance)
         if !inCtx(toBeSubstSymbol) then freeVars.add(toBeSubstSymbol)
       
       override def applyValue(v: Value): Unit =
@@ -224,7 +224,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
       
       override def applyResult(r: Result): Unit =
         r match
-        case s@TrackableSelect(_, _, _) if branchSelSyms.isDefinedAt(s.uid.concreteId) =>
+        case s@TrackableSelect(_, _, _) if branchSelSyms.isDefinedAt(s.site.instance) =>
           handleTrackableSel(s)
         case Lambda(params, body) =>
           for p <- params.allParams do inCtx.add(p.sym)
@@ -234,15 +234,15 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
       
       override def applyPath(p: Path): Unit =
         p match
-        case s@TrackableSelect(_, _, _) if branchSelSyms.isDefinedAt(s.uid.concreteId) =>
+        case s@TrackableSelect(_, _, _) if branchSelSyms.isDefinedAt(s.site.instance) =>
           handleTrackableSel(s)
         case _ => super.applyPath(p)
       
       override def applyBlock(b: Block): Unit =
         b match
-        case m: Match if solver.finalDtorSrcs.isDefinedAt(m.scrut.uid.concreteId) =>
+        case m: Match if solver.finalDtorSrcs.isDefinedAt(m.scrut.site.instance) =>
           for
-            fv <- fvsForDtor(m.scrut.uid.concreteId)
+            fv <- fvsForDtor(m.scrut.site.instance)
             if !inCtx(fv)
           do freeVars.add(fv)
           super.applyPath(m.scrut)
@@ -260,30 +260,30 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
         softAssert(false, s"deforestation copying the definition ${defn.sym.nme}")
     end FreeVarTraverser
     
-    def fvsForDtor(dtorId: CtorDtorId): Ls[LocalVarSymbol] =
-      dtorBranchFnFvs.get(dtorId) match
+    def fvsForDtor(dtorInstance: CtorDtorInstance): Ls[LocalVarSymbol] =
+      dtorBranchFnFvs.get(dtorInstance) match
       case Some(fvs) => fvs
       case None =>
         val fvsOfBranches = LinkedHashSet.empty[LocalVarSymbol]
-        for branchId <- allBranchesOfDtor(dtorId) do
+        for branchId <- allBranchesOfDtor(dtorInstance) do
           fvsOfBranches.addAll:
             branchOriginalBodies(branchId._1._1 -> branchId._2)
               .deforestFreeVars(
                 branchFunParamFieldSyms(branchId).toSet,
                 branchId._1._2)
-        val fvsOfRest = fvsForRest(dtorId)
+        val fvsOfRest = fvsForRest(dtorInstance)
         val fvs = fvsOfBranches.addAll(fvsOfRest).toList
-        dtorBranchFnFvs(dtorId) = fvs
+        dtorBranchFnFvs(dtorInstance) = fvs
         fvs
     
     def fvsForRest(restFunId: RestFunId): Ls[LocalVarSymbol] =
       restFnFvs.get(restFunId) match
       case Some(fvs) => fvs
       case None =>
-        val instId = restFunId.getInstId
-        val (restBody, parentRest) = restOriginalBodiesAndParentRest(restFunId.withoutInstId)
-        val fvOfRestBody = restBody.deforestFreeVars(Set.empty, restFunId.getInstId)
-        val fvOfRestParent = parentRest.fold(List.empty)(pr => fvsForRest(pr.withInstId(instId)))
+        val instPath = restFunId.getInstPath
+        val (restBody, parentRest) = restOriginalBodiesAndParentRest(restFunId.withoutInstPath)
+        val fvOfRestBody = restBody.deforestFreeVars(Set.empty, restFunId.getInstPath)
+        val fvOfRestParent = parentRest.fold(List.empty)(pr => fvsForRest(pr.withInstPath(instPath)))
         val fvs = (fvOfRestBody.iterator ++ fvOfRestParent.iterator.filterNot(fvOfRestBody)).toList
         restFnFvs(restFunId) = fvs
         fvs
@@ -310,9 +310,9 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
     syms._2.initializeErasure(S(signature.erasure))
     restId -> signature
   
-  // Rewrites the program under a specific instantiation id
+  // Rewrites the program under a specific instantiation path
   // from the polymorphic analysis
-  protected class Rewriter(instId: InstantiationId, refreshSymbolMappingForCopy: Opt[collection.Map[Symbol, Symbol]]) extends InstantiationRewriter(instId, refreshSymbolMappingForCopy):
+  protected class Rewriter(instPath: InstantiationPath.Absolute, refreshSymbolMappingForCopy: Opt[collection.Map[Symbol, Symbol]]) extends InstantiationRewriter(instPath, refreshSymbolMappingForCopy):
     
     private var returnType: Opt[ErasedValueType] = N
     private def returningInto[A](tpe: Opt[ErasedValueType])(rewrite: => A): A =
@@ -341,34 +341,34 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
     override def applyResult(r: Result)(k: Result => Block): Block =
       r match
       case s@TrackableSelect(from, _, _) =>
-        if branchSelSyms.isDefinedAt(s.uid.concreteId) then
-          k(branchSelSyms(s.uid.concreteId).subst.asSimpleRef)
-        else if solver.finalDtorSrcs.contains(s.uid.concreteId) then
+        if branchSelSyms.isDefinedAt(s.site.instance) then
+          k(branchSelSyms(s.site.instance).subst.asSimpleRef)
+        else if solver.finalDtorSrcs.contains(s.site.instance) then
           applyPath(from)(k)
         else
           super.applyResult(r)(k)
       case ctor@CtorProducer(cls, args, _) =>
-        def mkCtorFieldSyms(ctorDtorId: CtorDtorId): Ls[TempSymbol] =
-          val ctorInfo = solver.fusingCtorInfo(ctorDtorId)
+        def mkCtorFieldSyms(ctorInstance: CtorDtorInstance): Ls[TempSymbol] =
+          val ctorInfo = solver.fusingCtorInfo(ctorInstance)
           val clsNme = ctorInfo.ctor.ctorClsName
           ctorInfo.args.unzip._1.map: f =>
             new TempSymbol(N, initErasedType = f.erasedFieldType, s"${clsNme}_${f.fieldName}")
         end mkCtorFieldSyms
         
-        solver.finalCtorDests.get(ctor.uid.concreteId) match
+        solver.finalCtorDests.get(ctor.site.instance) match
         case None => super.applyResult(ctor)(k)
         case Some(FinalDestSel(_, field)) =>
-          val ctorInfo = solver.fusingCtorInfo(ctor.uid.concreteId)
+          val ctorInfo = solver.fusingCtorInfo(ctor.site.instance)
           val idx = ctorInfo.args.unzip._1.indexOf(field)
-          val fieldSyms = mkCtorFieldSyms(ctor.uid.concreteId)
+          val fieldSyms = mkCtorFieldSyms(ctor.site.instance)
           args.zip(fieldSyms).foldRight(k(fieldSyms(idx).asSimpleRef)):
             case (Arg(N, a) -> s, rest) =>
               applyPath(a): fusedField =>
                 Scoped(Set.single(s), Assign(s, fusedField, rest))
             case _ => TODO("spread args are not supported")
         case Some(_: FinalDestMatch) =>
-          val fieldSyms = mkCtorFieldSyms(ctor.uid.concreteId)
-          val (branchFunBms, branchFunTSym) = branchFunSyms(ctorWhichBranch(ctor.uid.concreteId))
+          val fieldSyms = mkCtorFieldSyms(ctor.site.instance)
+          val (branchFunBms, branchFunTSym) = branchFunSyms(ctorWhichBranch(ctor.site.instance))
           args.zip(fieldSyms).foldRight(mkCall(branchFunBms.asMemberRef(branchFunTSym), fieldSyms)(k)):
             case (Arg(N, a) -> fieldSym, rest) =>
               applyPath(a): fusedField =>
@@ -379,9 +379,9 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
     override def applyPath(p: Path)(k: Path => Block): Block =
       p match
       case PolyFnRef(specializedRef) => k(specializedRef)
-      case ctor@CtorProducer(_, args, _) if solver.finalCtorDests.isDefinedAt(ctor.uid.concreteId) =>
+      case ctor@CtorProducer(_, args, _) if solver.finalCtorDests.isDefinedAt(ctor.site.instance) =>
         assert(args.isEmpty)
-        val (branchFunBms, branchFunTSym) = branchFunSyms(ctorWhichBranch(ctor.uid.concreteId))
+        val (branchFunBms, branchFunTSym) = branchFunSyms(ctorWhichBranch(ctor.site.instance))
         mkCall(branchFunBms.asMemberRef(branchFunTSym), Nil): callBranchFun =>
           val lambdaSym = new TempSymbol(N, initErasedType = callBranchFun.erasedType, "deforest$lam")
           Scoped(
@@ -392,9 +392,9 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
               k(lambdaSym.asSimpleRef)
           ))
       case s@TrackableSelect(from, _, _) =>
-        if branchSelSyms.isDefinedAt(s.uid.concreteId) then
-          k(branchSelSyms(s.uid.concreteId).subst.asSimpleRef)
-        else if solver.finalDtorSrcs.contains(s.uid.concreteId) then
+        if branchSelSyms.isDefinedAt(s.site.instance) then
+          k(branchSelSyms(s.site.instance).subst.asSimpleRef)
+        else if solver.finalDtorSrcs.contains(s.site.instance) then
           applyPath(from)(k)
         else
           super.applyPath(s)(k)
@@ -410,11 +410,11 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
       
     override def applyBlock(b: Block): Block =
       b match
-      case m@Match(scrut, _, _, _) if solver.finalDtorSrcs.isDefinedAt(scrut.uid.concreteId) =>
+      case m@Match(scrut, _, _, _) if solver.finalDtorSrcs.isDefinedAt(scrut.site.instance) =>
         applyPath(scrut): newScrut =>
-          mkCall(newScrut, dtorBranchFnFvs(scrut.uid.concreteId))(returnCall)
+          mkCall(newScrut, dtorBranchFnFvs(scrut.site.instance))(returnCall)
       case Break(label) =>
-        val labelRestFunId = label.withInstId(instId)
+        val labelRestFunId = label.withInstPath(instPath)
         restFunSyms.get(labelRestFunId) match
         case None => super.applyBlock(b)
         case Some((bms, tSym)) =>
@@ -437,44 +437,44 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
   // ====== start: implements the abstract members of `PolyInstantiationRewrite` ======
   def solvers: Iterable[FlowAnalysisSolverResult] = solver :: Nil
   
-  val rewrittenSignatures: Map[(InstantiationId, TermSymbol), FunDefn.Signature] = Map.empty
+  val rewrittenSignatures: Map[(InstantiationPath.Absolute, TermSymbol), FunDefn.Signature] = Map.empty
   
-  def mkRewriter(instId: InstantiationId, refreshSymbolMappingForCopy: Opt[collection.Map[Symbol, Symbol]]) = new Rewriter(instId, refreshSymbolMappingForCopy)
+  def mkRewriter(instPath: InstantiationPath.Absolute, refreshSymbolMappingForCopy: Opt[collection.Map[Symbol, Symbol]]) = new Rewriter(instPath, refreshSymbolMappingForCopy)
   
   def otherNewFunDefns: Iterable[FunDefn] =
     
     // the rewriter of an extracted part (branch body functions and match rest functions),
     // whose free variables `fvs` become the `fv_` parameters it returns
-    def mkExtractedBodyRewriter(instId: InstantiationId, body: Block, fvs: Ls[LocalVarSymbol],
+    def mkExtractedBodyRewriter(instPath: InstantiationPath.Absolute, body: Block, fvs: Ls[LocalVarSymbol],
         signature: FunDefn.Signature): Rewriter =
       val fvParams = signature.params.last.paramSyms
-      mkCopyRewriter(instId, Nil, body, Map.from(fvs.iterator.zip(fvParams)))
+      mkCopyRewriter(instPath, Nil, body, Map.from(fvs.iterator.zip(fvParams)))
   
     // Functions for fused match branches; each runs one arm and then its rest
     val newBranchFuns =
-      for (branchId@(dtorId, whichBranch), (bms, tSym)) <- branchFunSyms yield
-        val instId = dtorId.getInstId
-        val ogBody = branchOriginalBodies(dtorId.exprId -> whichBranch)
-        val (restFunBms, restFunTSym) = restFunSyms(dtorId)
+      for (branchId@(dtorInstance, whichBranch), (bms, tSym)) <- branchFunSyms yield
+        val instPath = dtorInstance.getInstPath
+        val ogBody = branchOriginalBodies(dtorInstance.site -> whichBranch)
+        val (restFunBms, restFunTSym) = restFunSyms(dtorInstance)
         val signature = branchSignatures(branchId)
-        val rewriter = mkExtractedBodyRewriter(instId, ogBody, dtorBranchFnFvs(branchId._1), signature)
+        val rewriter = mkExtractedBodyRewriter(instPath, ogBody, dtorBranchFnFvs(branchId._1), signature)
         val actualBody = Begin(
           rewriter.applyBlock(ogBody),
-          rewriter.mkCall(restFunBms.asMemberRef(restFunTSym), restFnFvs(dtorId))(Return(_)))
+          rewriter.mkCall(restFunBms.asMemberRef(restFunTSym), restFnFvs(dtorInstance))(Return(_)))
         FunDefn(N, bms, tSym, signature, actualBody)(N, AffineAnnotForBranchFns :: PrivateModifier :: Nil)
     end newBranchFuns
     
     // Continuation functions for the code after fused matches or labels
     val newRestFuns =
       for (restFunId, (bms, tsym)) <- restFunSyms yield
-        val instId = restFunId.getInstId
-        val (ogBody, parent) = restOriginalBodiesAndParentRest(restFunId.withoutInstId)
+        val instPath = restFunId.getInstPath
+        val (ogBody, parent) = restOriginalBodiesAndParentRest(restFunId.withoutInstPath)
         val signature = restSignatures(restFunId)
-        val rewriter = mkExtractedBodyRewriter(instId, ogBody, restFnFvs(restFunId), signature)
+        val rewriter = mkExtractedBodyRewriter(instPath, ogBody, restFnFvs(restFunId), signature)
         val transformedOgBody = rewriter.applyBlock(ogBody)
         val actualBody = parent match
           case Some(parentRestId) =>
-            val parentRestFunId = parentRestId.withInstId(instId)
+            val parentRestFunId = parentRestId.withInstPath(instPath)
             val (parentFunBms, parentFunTSym) = restFunSyms(parentRestFunId)
             val parentFunFvs = restFnFvs(parentRestFunId)
             Begin(
@@ -490,7 +490,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
   end otherNewFunDefns
   
   def mkRootRewriter(rewrittenInPlace: Map[TermSymbol, RewrittenFunDefn]) =
-    new Rewriter(Nil, N):
+    new Rewriter(InstantiationPath.Absolute(Nil), N):
       override def applyFunDefn(fun: FunDefn): FunDefn =
         rewrittenInPlace.get(fun.dSym) match
           case Some((signature, rewrittenBody, _)) =>

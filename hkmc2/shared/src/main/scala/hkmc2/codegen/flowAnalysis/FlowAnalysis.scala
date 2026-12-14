@@ -19,12 +19,12 @@ object FlowAnalysis:
     val Effects = "flow-analysis/effects"
 
   class State(using val eState: Elaborator.State):
-    val resultToResultId = new java.util.IdentityHashMap[Result, ResultId].asScala
+    val resultToSite = new java.util.IdentityHashMap[Result, ResultSite].asScala
     
     /** This buffer is currently only used internally for logging (`logNonAffineSyms` and `logAccumulatorSyms`) */
     val stratVars = mutable.Buffer.empty[ValVar]
 
-    private def resultIdName(result: Result): Str = result match
+    private def siteName(result: Result): Str = result match
       case FunRef(fun, _) => fun.nme
       case Lambda(_, _) => "lambda"
       case Value.SimpleRef(sym) => sym.nme
@@ -32,46 +32,46 @@ object FlowAnalysis:
       case Value.This(sym) => sym.nme
       case _ => "result"
   
-    extension (instId: InstantiationId)
+    extension (instPath: InstantiationPath.Absolute)
       def mkFunName(using Elaborator.State): String =
-        instId
+        instPath.sites
           .map: i =>
             i.getReferredFun.get.name
           .mkString("_")
-      def showInstId(using SymbolPrinter, Raise, ShowCfg): Str =
-        if instId.isEmpty then "<root>" else instId.map(_.showRefSite).mkString(".")
+      def showInstPath(using SymbolPrinter, Raise, ShowCfg): Str =
+        if instPath.sites.isEmpty then "<root>" else instPath.sites.map(_.showRefSite).mkString(".")
     
-    extension (resultId: ResultId)
-      def getResult = resultId.result
+    extension (site: ResultSite)
+      def getResult = site.result
       def getReferredSym: Symbol =
-        resultId.getReferredSymOpt.getOrElse(lastWords(s"assumption failed: ${resultId.getResult} is not a SimpleRef, MemberRef, or ThisRef"))
+        site.getReferredSymOpt.getOrElse(lastWords(s"assumption failed: ${site.getResult} is not a SimpleRef, MemberRef, or ThisRef"))
       def getReferredSymOpt: Opt[Symbol] =
-        resultId.getResult match
+        site.getResult match
         case Value.SimpleRef(s) => S(s)
         case Value.MemberRef(bms, _) => S(bms)
         case Value.This(sym) => S(sym)
         case e => N
       def getReferredFun(using Elaborator.State): Option[TermSymbol] =
-        resultId.getResult match
+        site.getResult match
         case FunRef(f, _) => Some(f)
         case _ => None
       def showRefSite(using SymbolPrinter, Raise, ShowCfg): Str =
-        summon[SymbolPrinter].printSymbol(resultId)
+        summon[SymbolPrinter].printSymbol(site)
     
-    extension (id: ConcreteFunId)
-      def showConcreteFunId(using SymbolPrinter, Raise, ShowCfg): Str =
-        val funStr = id.exprId match
+    extension (instance: FunSiteInstance)
+      def showFunSiteInstance(using SymbolPrinter, Raise, ShowCfg): Str =
+        val funStr = instance.site match
           case (funSym: TermSymbol, whichParamList) => s"${summon[SymbolPrinter].printSymbol(funSym)}#$whichParamList"
-          case lamId: ResultId => lamId.showRefSite
-        s"$funStr @ ${id.instId.showInstId}"
+          case lambdaSite: ResultSite => lambdaSite.showRefSite
+        s"$funStr @ ${instance.instantiationPath.showInstPath}"
     
     extension (r: Result)
-      def uid = resultToResultId.get(r) match
+      def site = resultToSite.get(r) match
         case None =>
-          val id = ResultId(r, resultIdName(r))
-          resultToResultId(r) = id
-          id
-        case Some(id) => id
+          val site = ResultSite(r, siteName(r))
+          resultToSite(r) = site
+          site
+        case Some(site) => site
   
   
   def apply(
@@ -126,20 +126,50 @@ object FlowAnalysis:
 end FlowAnalysis
 
 
-class ResultId(val result: Result, name: Str)(using eState: Elaborator.State) extends Symbol(using eState):
+class ResultSite(val result: Result, name: Str)(using eState: Elaborator.State) extends Symbol(using eState):
   def nme: Str = name
-  def subst(using SymbolSubst): ResultId = this
+  def subst(using SymbolSubst): ResultSite = this
   def toLoc: Opt[Loc] = result.toLoc
 
-type InstantiationId = Ls[ResultId]
+/** A list of reference sites that identify an instantiation.
+  *
+  * - `Relative` paths start at the SCC that [[StratScheme]] being built.
+  * - `Absolute` paths start at the program root.
+  *
+  * On instantiation, the instantiator appends the current relative path at the
+  * SCC to a absolute path, if the instantiator is at the program root, or a
+  * relative path, if the instantiator is at another polymorphic SCC, to build
+  * an instantiated new path.
+  */
+enum InstantiationPath:
+  case Relative(sites: Ls[ResultSite])
+  case Absolute(sites: Ls[ResultSite])
+
+  def sites: Ls[ResultSite]
+
+  def :+(site: ResultSite): InstantiationPath = this match
+      // ? Performance?
+      case Relative(prefix) => Relative(prefix ::: site :: Nil)
+      case Absolute(prefix) => Absolute(prefix ::: site :: Nil)
+
+  def ++(suffix: Relative): InstantiationPath = this match
+      // ? Performance?
+      case Relative(prefix) => Relative(prefix ::: suffix.sites)
+      case Absolute(prefix) => Absolute(prefix ::: suffix.sites)
+
+object InstantiationPath:
+  extension (path: Absolute)
+    def inits: Iterator[Absolute] =
+      for init <- path.sites.inits if init.nonEmpty yield Absolute(init)
+
 /** Either the class or the length of a tuple. */
 type CtorCls = ClassLikeSymbol | Int
 /** Either a selection's symbol or a constant index. */
 type SelField = TermSymbol | Int
-type FunId = (funSym: TermSymbol, whichParamList: Int) | ResultId
-type CallId = (exprId: ResultId, whichArgList: Int)
-type OriginId = ResultId | FunId | CallId
-type ConcreteFunId = ConcreteId[FunId]
+type FunSite = (funSym: TermSymbol, whichParamList: Int) | ResultSite
+type CallSite = (site: ResultSite, whichArgList: Int)
+type FlowSite = ResultSite | FunSite | CallSite
+type FunSiteInstance = SiteInstance[FunSite]
 
 
 object TrackableFieldSelect:
@@ -172,7 +202,7 @@ object TrackableSelect:
     given fState: FlowAnalysis.State = pre.fState
     s match
     case sel@PossibleTrackableTupleSelect((ref@Value.SimpleRef(scrut)) -> ith) =>
-      pre.res.getEnclosingMatchesForSel(sel.uid).find(_._1.getReferredSymOpt.contains(scrut)).flatMap:
+      pre.res.getEnclosingMatchesForSel(sel.site).find(_._1.getReferredSymOpt.contains(scrut)).flatMap:
         case (_, Some(tupSize: Int)) => S(ref, ith, tupSize)
         case _ => N
     case TrackableFieldSelect(qual, field -> owner) =>
@@ -233,20 +263,49 @@ object StratVar:
 
 final case class VarBinding[Var <: Strat](external: StratVar[Var], proxy: StratVar[Var])
 
-/** A strategy tied to a specific IR site (`exprId`) and polymorphic call path (`instantiationId`).
- *  `instantiationId` is `N` while the strategy lives inside an abstract [[StratScheme]], and
- *  `S(...)` after instantiation so rewrites can key on [[concreteId]].
- */
-sealed trait StratWithOrigin[A <: OriginId]:
-  def exprId: A
-  def instantiationId: Opt[InstantiationId]
-  def concreteId: ConcreteId[A] = ConcreteId(exprId, instantiationId.get)
+/** A strategy tied to an IR site. */
+sealed trait StratAtSite[S <: FlowSite]:
+  /** The IR site that ties to this strategy.
+   *
+   *  For example, for a [[FunProd]], the site is the function definition; for a
+   *  [[FunCons]], the site is the function call (with the index of the
+   *  parameter list called).
+   */
+  def site: S
 
-case class ConcreteId[A <: OriginId](exprId: A, instId: InstantiationId):
-  def pp(using FlowAnalysis.State): Str = exprId match
+  /** The path of instantiations leading to this site.
+   *
+   *  The program's root path is `Absolute(Nil)`. In polymorphic analysis, the
+   *  SCC's own strategies start at `Relative(Nil)`. Entering a constructor
+   *  appends its site to the current path. Instantiating a function scheme
+   *  appends the function reference, followed by the scheme's own strategies'
+   *  relative paths.
+   */
+  def instantiationPath: InstantiationPath
+
+  /** An instance identifying this site under a particular instantiation in the
+    * global analysis. It requires an absolute instantiation path, of course.
+    */
+  def siteInstance: SiteInstance[S] = instantiationPath match
+    case path: InstantiationPath.Absolute => SiteInstance(site, path)
+    case path: InstantiationPath.Relative => lastWords("a relative path has no global site instance")
+
+  /** Whether this strategy's instantiation path contains a constructor reference.
+    * This includes strategies in the constructor body and in functions
+    * instantiated (either directly or indirectly) from it.
+    *
+    * Since we do not specialize constructors, we do not specialize functions
+    * instantiated (either directly or indirectly) from constructor bodies as
+    * well.
+    */
+  def inConstructor(using FlowAnalysis.State, Elaborator.State): Bool =
+    instantiationPath.sites.exists(_.getReferredFun.isEmpty)
+
+case class SiteInstance[S <: FlowSite](site: S, instantiationPath: InstantiationPath.Absolute):
+  def pp(using FlowAnalysis.State): Str = site match
     case (sym: TermSymbol, idx: Int) => s"${sym.nme}#$idx"
-    case (r: ResultId, idx: Int) => s"${r.getResult}#$idx"
-    case r: ResultId => s"${r.getResult}"
+    case (r: ResultSite, idx: Int) => s"${r.getResult}#$idx"
+    case r: ResultSite => s"${r.getResult}"
 
 
 // * Value Flow
@@ -295,12 +354,12 @@ case object Accumulator extends MarkerConsStrat
 /** A constructor-consuming IR site (such as a destructuring match or field access) that records
  *  every [[Ctor]] or [[MarkerProdStrat]] flowing into it in [[srcs]].
  */
-sealed trait CtorCons extends ValCons with StratWithOrigin[ResultId]:
+sealed trait CtorCons extends ValCons with StratAtSite[ResultSite]:
   val srcs: mutable.Set[Ctor | MarkerProdStrat] = MutSet.empty
 
 class FunProd(
-  val exprId: FunId,
-  val instantiationId: Opt[InstantiationId]
+  val site: FunSite,
+  val instantiationPath: InstantiationPath,
 )(
   val params: Ls[ValCons],
   /** The number of leading `params` that are not optional (see `LoweredParamList.paramCountLB`). */
@@ -309,39 +368,39 @@ class FunProd(
   val res: ValProd,
   val capturedVarUpperbound: ValVar,
   val effect: OptEffVar,
-) extends ValProd with StratWithOrigin[FunId]:
+) extends ValProd with StratAtSite[FunSite]:
   def paramInfo: (Int, Int, Bool) = (params.size, requiredParamCount, restParam.isDefined)
   val dsts: mutable.Set[FunCons | MarkerConsStrat] = MutSet.empty
   override def toString(): String =
     s"(${params.map(_.toString()).mkString(", ")}) -> ${res.toString()}"
 
 class Ctor(
-  val exprId: ResultId,
-  val instantiationId: Opt[InstantiationId]
+  val site: ResultSite,
+  val instantiationPath: InstantiationPath,
 )(
   val ctor: CtorCls,
   val args: Ls[SelField -> ValProd]
-) extends ValProd with StratWithOrigin[ResultId]:
+) extends ValProd with StratAtSite[ResultSite]:
   val dsts: mutable.Set[CtorCons | MarkerConsStrat] = MutSet.empty
   override def toString(): String =
     s"$ctor(${args.map(_.toString()).mkString(", ")})"
 
 
 class FunCons(
-  val exprId: CallId,
-  val instantiationId: Opt[InstantiationId],
+  val site: CallSite,
+  val instantiationPath: InstantiationPath,
 )(
   val params: Ls[ValProd],
   val res: ValCons,
   val effect: OptEffVar,
-) extends ValCons with StratWithOrigin[CallId]:
+) extends ValCons with StratAtSite[CallSite]:
   val srcs: mutable.Set[FunProd | MarkerProdStrat] = MutSet.empty
   override def toString(): String =
     s"(${params.map(_.toString()).mkString(", ")}) -> ${res.toString()}"
 
 class FieldSel(
-  val exprId: ResultId,
-  val instantiationId: Opt[InstantiationId]
+  val site: ResultSite,
+  val instantiationPath: InstantiationPath,
 )(
   val field: SelField,
   val selectsFrom: CtorCls,
@@ -349,8 +408,8 @@ class FieldSel(
 ) extends CtorCons
 
 class Dtor(
-  val exprId: ResultId,
-  val instantiationId: Opt[InstantiationId]
+  val site: ResultSite,
+  val instantiationPath: InstantiationPath,
 ) extends CtorCons
 
 
@@ -450,21 +509,21 @@ class FlowPreAnalyzer(val pgrm: Program)(using
     val rootFunDefns = LinkedHashMap.empty[TermSymbol, FunDefn]
     val rootValDefns = LinkedHashMap.empty[TermSymbol, ValDefn]
     val funSymToFunDefn = MutMap.empty[TermSymbol, FunDefn]
-    val matchScrutToMatchBlock = MutMap.empty[ResultId, Match]
+    val matchScrutToMatchBlock = MutMap.empty[ResultSite, Match]
     val labelSymToLabelBlk = MutMap.empty[Symbol, Label]
-    val matchScrutToCtxOfMatch = MutMap.empty[ResultId, Ls[InCtx]]
+    val matchScrutToCtxOfMatch = MutMap.empty[ResultSite, Ls[InCtx]]
     val labelSymToCtxOfLabel = MutMap.empty[Symbol, Ls[InCtx]]
-    val selToCtxOfSel = MutMap.empty[ResultId, Ls[InCtx]]
+    val selToCtxOfSel = MutMap.empty[ResultSite, Ls[InCtx]]
     val modSymToBms = MutMap.empty[Symbol, BlockMemberSymbol]
     val generatedVars = LinkedHashMap.empty[Symbol, ValVar] // TODO: tighten `Symbol` type!
     val generatedEffects = LinkedHashMap.empty[Symbol, OptEffVar] // TODO: tighten `Symbol` type! // TODO: populate for getters!
-    val capturedVars = LinkedHashMap.empty[FunId, LinkedHashSet[Symbol]]
+    val capturedVars = LinkedHashMap.empty[FunSite, LinkedHashSet[Symbol]]
     val affinityCounts = MutMap.empty[Symbol, Int].withDefaultValue(0)
-    def getEnclosingMatchesForSel(selExprId: ResultId) =
-      selToCtxOfSel.get(selExprId).fold(Iterator.empty):
+    def getEnclosingMatchesForSel(selSite: ResultSite) =
+      selToCtxOfSel.get(selSite).fold(Iterator.empty):
         _.iterator
         .collect:
-          case InCtx.MtchBody(m, cse) => m.scrut.uid -> cse
+          case InCtx.MtchBody(m, cse) => m.scrut.site -> cse
     lazy val nonAffineSyms: Set[Symbol] = affinityCounts
       .iterator
       .collect:
@@ -544,8 +603,8 @@ class FlowPreAnalyzer(val pgrm: Program)(using
     
     inline def inMatchBody(m: Match, cse: Opt[CtorCls])(inline body: => Any): Unit =
       withCtx(InCtx.MtchBody(m, cse))(body):
-        res.matchScrutToMatchBlock.addOne(m.scrut.uid -> m)
-        res.matchScrutToCtxOfMatch.addOne(m.scrut.uid -> ctx)
+        res.matchScrutToMatchBlock.addOne(m.scrut.site -> m)
+        res.matchScrutToCtxOfMatch.addOne(m.scrut.site -> ctx)
     
     def isEnclosingMatchScrutSym(sym: Symbol): Boolean =
       ctx.exists:
@@ -564,7 +623,7 @@ class FlowPreAnalyzer(val pgrm: Program)(using
     inline def inLam(lam: Lambda)(inline body: => Any) =
       val locallyDefined = MutSet.empty[Symbol]
       lam.params.paramSyms.foreach(locallyDefined += _)
-      withCtx(InCtx.Lam(lam))(withCaptureInfo(lam.uid, locallyDefined)(body))()
+      withCtx(InCtx.Lam(lam))(withCaptureInfo(lam.site, locallyDefined)(body))()
     
     inline def inTopLvl(inline body: => Any) =
       assert(ctx.isEmpty)
@@ -599,7 +658,7 @@ class FlowPreAnalyzer(val pgrm: Program)(using
       if !capInfo.locallyDefined.contains(l) then
         capInfo.captured += l
 
-  private def withCaptureInfo(owner: FunId, locallyDefined: MutSet[Symbol])(body: => Any): Unit =
+  private def withCaptureInfo(owner: FunSite, locallyDefined: MutSet[Symbol])(body: => Any): Unit =
     val outerCapInfo = currentCaptureInfo
     val newCapInfo = CaptureTrackingInfo(locallyDefined, LinkedHashSet.empty)
     currentCaptureInfo = S(newCapInfo)
@@ -683,7 +742,7 @@ class FlowPreAnalyzer(val pgrm: Program)(using
   
   override def applyResult(r: Result): Unit = r match
     case tupSel@PossibleTrackableTupleSelect(_, _) =>
-      res.selToCtxOfSel.addOne(tupSel.uid -> ctxTracker.getAllCtx)
+      res.selToCtxOfSel.addOne(tupSel.site -> ctxTracker.getAllCtx)
     case Call(fun, argss) =>
       applyPath(fun)
       argss.foreach(_.foreach(applyArg))
@@ -718,7 +777,7 @@ class FlowPreAnalyzer(val pgrm: Program)(using
   
   override def applyPath(p: Path): Unit = p match
     case p@TrackableFieldSelect(qual, _ -> _) =>
-      res.selToCtxOfSel.addOne(p.uid -> ctxTracker.getAllCtx)
+      res.selToCtxOfSel.addOne(p.site -> ctxTracker.getAllCtx)
       qual match
       case v@Value.SimpleRef(l)
         if ctxTracker.isEnclosingMatchScrutSym(l) =>
@@ -815,6 +874,7 @@ class FlowConstraintsCollector(
     result: ValCons,
     fun: Opt[FunCtx],
     suppressEffect: Bool, // e.g., if @pure
+    instPath: InstantiationPath, // the current instantiation path
   ):
     def currentEffect: OptEffVar =
       if suppressEffect then NoEffVar else fun.fold[OptEffVar](NoEffVar)(_.effect)
@@ -827,7 +887,11 @@ class FlowConstraintsCollector(
       paramLists.exists(_.paramSyms.contains(sym))
   
   private object Ctx:
-    val default = Ctx(result = UnknownCons, fun = N, suppressEffect = false)
+    def default(using cc: ConstraintScope): Ctx =
+      val path = if cc.forScc.isDefined
+        then InstantiationPath.Relative(Nil)
+        else InstantiationPath.Absolute(Nil)
+      Ctx(result = UnknownCons, fun = N, suppressEffect = false, instPath = path)
   
   
   /** [[ConstraintScope]] represents the current scope of constraints being
@@ -864,8 +928,6 @@ class FlowConstraintsCollector(
     val valVars: LinkedHashMap[ValVar, ValVar],
     val effVars: LinkedHashMap[EffVar, EffVar],
   ):
-    val instId: Opt[InstantiationId] = forScc.fold(S(Nil))(_ => N)
-    
     def constrain[Var <: Strat](p: ProdStrat[Var], c: ConsStrat[Var]): Unit =
       constraints.append(Constraint(p, c))
     
@@ -931,7 +993,7 @@ class FlowConstraintsCollector(
   def funToSccRep(tSym: TermSymbol): Option[TermSymbol] = funToScc.get(tSym).map(_.head)
   
   // for fusing strictly internal parts of functions
-  val synthesizedInstIdToFunSym = LinkedHashMap.empty[InstantiationId, TermSymbol]
+  val synthesizedInstPathToFunSym = LinkedHashMap.empty[InstantiationPath.Absolute, TermSymbol]
 
   val allRealCtors = mutable.Buffer.empty[Ctor]
   private def registerCtor(c: Ctor)(using cc: ConstraintScope): Ctor =
@@ -954,13 +1016,13 @@ class FlowConstraintsCollector(
     * ([[FunProd]]), represented by a polymorphic splitting scheme
     * ([[StratScheme]]).
     * 
-    * @param referSite The reference site that is instantiating the scheme.
+    * @param refSite The function reference at which to instantiate the scheme.
     * @param referringTo The symbol of the function being instantiated.
    */
   private class Instantiator(
-    referSite: ResultId,
+    refSite: ResultSite,
     referringTo: TermSymbol,
-  )(using cc: ConstraintScope):
+  )(using cc: ConstraintScope, ctx: Ctx):
     
     // The representative of the SCC of the function being instantiated.
     private val groupRep: TermSymbol = funToSccRep(referringTo).get
@@ -977,9 +1039,14 @@ class FlowConstraintsCollector(
     
     private val existingVars = MutSet.empty[StratVar[?]]
 
-    private def newInstantiation(instId: Opt[InstantiationId]): InstantiationId =
-      referSite :: instId.getOrElse(Nil)
-    
+    private val prefix = ctx.instPath :+ refSite
+
+    private def newInstantiationPathOf(s: StratAtSite[?]): InstantiationPath = s.instantiationPath match
+      case suffix: InstantiationPath.Relative =>
+        prefix ++ suffix
+      case suffix: InstantiationPath.Absolute =>
+        lastWords("a scheme contains an absolute instantiation path")
+
     private def duplicateProdStrat[Var <: Strat](s: ProdStrat[Var]): ProdStrat[Var] = s match
       case v: ValVar => duplicateStratVar(v)
       case v: EffVar => duplicateStratVar(v)
@@ -1008,7 +1075,7 @@ class FlowConstraintsCollector(
         case s: EffVar => copiesOfEffVar.getOrElseUpdate(s, registerCopy(EffVar.fresh(s.name, s.sourceSymbol, cc.forFun)))
     
     private def duplicateFunProd(p: FunProd): FunProd = copiesOfFunProd.getOrElseUpdate(p, locally:
-      val copy = new FunProd(p.exprId, S(newInstantiation(p.instantiationId)))(
+      val copy = new FunProd(p.site, newInstantiationPathOf(p))(
         p.params.map(duplicateConsStrat),
         p.requiredParamCount,
         p.restParam.map(duplicateConsStrat),
@@ -1021,7 +1088,7 @@ class FlowConstraintsCollector(
     )
 
     private def duplicateFunCons(c: FunCons): FunCons = copiesOfFunCons.getOrElseUpdate(c, locally:
-      val copy = new FunCons(c.exprId, S(newInstantiation(c.instantiationId)))(
+      val copy = new FunCons(c.site, newInstantiationPathOf(c))(
         c.params.map(duplicateProdStrat), 
         duplicateConsStrat(c.res), 
         c.effect.map(duplicateStratVar)
@@ -1031,7 +1098,7 @@ class FlowConstraintsCollector(
     )
 
     private def duplicateCtor(c: Ctor): Ctor = copiesOfCtor.getOrElseUpdate(c, locally:
-      val copy = registerCtor(new Ctor(c.exprId, S(newInstantiation(c.instantiationId)))(
+      val copy = registerCtor(new Ctor(c.site, newInstantiationPathOf(c))(
         c.ctor, 
         c.args.map((a, b) => a -> duplicateProdStrat(b))
       ))
@@ -1040,13 +1107,13 @@ class FlowConstraintsCollector(
     )
 
     private def duplicateDtor(c: Dtor): Dtor = copiesOfDtor.getOrElseUpdate(c, locally:
-      val copy = new Dtor(c.exprId, S(newInstantiation(c.instantiationId)))
+      val copy = new Dtor(c.site, newInstantiationPathOf(c))
       cc.strategies += copy
       copy
     )
 
     private def duplicateFieldSel(c: FieldSel): FieldSel = copiesOfFieldSel.getOrElseUpdate(c, locally:
-      val copy = new FieldSel(c.exprId, S(newInstantiation(c.instantiationId)))(
+      val copy = new FieldSel(c.site, newInstantiationPathOf(c))(
         c.field, 
         c.selectsFrom, 
         duplicateStratVar(c.consVar)
@@ -1132,10 +1199,10 @@ class FlowConstraintsCollector(
   
   private def instantiate(
     scheme: StratScheme,
-    referSite: ResultId,
+    refSite: ResultSite,
     referringTo: TermSymbol,
-  )(using cc: ConstraintScope): ValVar =
-    new Instantiator(referSite, referringTo).instantiate(scheme)
+  )(using cc: ConstraintScope, ctx: Ctx): ValVar =
+    new Instantiator(refSite, referringTo).instantiate(scheme)
   
   /** Maps a function (symbol) to its corresponding polymorphic splitting scheme. */
   private val funToScheme = MutMap.empty[TermSymbol, StratScheme]
@@ -1199,10 +1266,11 @@ class FlowConstraintsCollector(
   private def collect(): Unit =
     // collect constraints from the top-level block
     globalScope.givenIn: cc ?=>
+      given ctx: Ctx = Ctx.default
       cc.constrain(preAnalyzer.res.primitiveStratVar, UnknownCons)
       cc.constrain(UnknownProd, preAnalyzer.res.primitiveStratVar)
       cc.constrain(UnsafeEta, unknownEffect)
-      processBlock(preAnalyzer.pgrm.main)(using cc, Ctx.default)
+      processBlock(preAnalyzer.pgrm.main)
 
       // this places non-affine constraints correctly:
       // - in mono mode there are no per-scc collectors,
@@ -1231,12 +1299,11 @@ class FlowConstraintsCollector(
       else
         for (funSym, fun) <- preAnalyzer.res.rootFunDefns do
           val scheme = funToScheme(funSym)
-          val synthesizedRefUid =
-            preAnalyzer.res.funSymToFunDefn(funSym).sym.asMemberRef(funSym).uid
-          val selfProd = instantiate(scheme, synthesizedRefUid, funSym)
+          val synthesizedRefSite =
+            preAnalyzer.res.funSymToFunDefn(funSym).sym.asMemberRef(funSym).site
+          val selfProd = instantiate(scheme, synthesizedRefSite, funSym)
           cc.constrain(selfProd, UnknownCons)
-          val selfInstId = synthesizedRefUid :: Nil
-          synthesizedInstIdToFunSym(selfInstId) = funSym
+          synthesizedInstPathToFunSym(InstantiationPath.Absolute(synthesizedRefSite :: Nil)) = funSym
     
   end collect
     
@@ -1244,24 +1311,24 @@ class FlowConstraintsCollector(
     resName: String,
     params: NELs[LoweredParamList],
     body: Block,
-    funLamId: FunId,
+    funOrLambdaSite: FunSite,
     annotations: Ls[Annot],
   )(using cc: ConstraintScope, ctx: Ctx): ValProd =
-    def paramListFunId(whichParamList: Int): FunId =
-      funLamId match
+    def paramListSite(whichParamList: Int): FunSite =
+      funOrLambdaSite match
         case (sym: TermSymbol, -1) => (sym, whichParamList)
-        case lambdaExprId: ResultId =>
+        case lambdaSite: ResultSite =>
           assert(whichParamList == 0)
-          lambdaExprId
-        case other => lastWords(s"unexpected funLamId shape: $other")
+          lambdaSite
+        case other => lastWords(s"unexpected funOrLambdaSite shape: $other")
     val res = ValVar.fresh(resName, N, cc.forFun)
-    val sourceSymbol = funLamId match
+    val sourceSymbol = funOrLambdaSite match
       case (sym: TermSymbol, _) => S(sym)
-      case _: ResultId => N
+      case _: ResultSite => N
     val suppressEffect = annotations.exists(_.isInstanceOf[Annot.Pure])
     val effect: OptEffVar =
       if suppressEffect then NoEffVar
-      else EffVar.fresh(s"effect_$funLamId", sourceSymbol, cc.forFun)
+      else EffVar.fresh(s"effect_$funOrLambdaSite", sourceSymbol, cc.forFun)
     params.foreach: ps =>
       ps.restParam.foreach: p =>
         cc.constrainOpaque(generatedVars(p.sym))
@@ -1271,19 +1338,19 @@ class FlowConstraintsCollector(
         cc.constrain(UnknownProd, generatedVars(p.sym))
     val funValueStrat = params.zipWithIndex.foldRight[ValProd](res):
       case ((ps, whichParamList), acc) =>
-        val plFunId = paramListFunId(whichParamList)
+        val funSite = paramListSite(whichParamList)
         // A declared curried function runs its body only at the final list.
         // Applying earlier parameter lists only captures arguments and is pure.
         val effectParamList: OptEffVar =
           if whichParamList == params.size - 1 then effect
           else NoEffVar
-        val capUB = ValVar.fresh(s"cap_ub_$plFunId", N, cc.forFun)
+        val capUB = ValVar.fresh(s"cap_ub_$funSite", N, cc.forFun)
         for
-          v <- preAnalyzer.res.capturedVars(plFunId)
+          v <- preAnalyzer.res.capturedVars(funSite)
           capturedSymStrat <- preAnalyzer.res.generatedVars.get(v)
         do
           cc.constrain(cc.variable(capturedSymStrat), capUB)
-        new FunProd(plFunId, cc.instId)(
+        new FunProd(funSite, ctx.instPath)(
           ps.params.map(p => generatedVars(p.sym)),
           ps.paramCountLB,
           ps.restParam.map(p => generatedVars(p.sym)),
@@ -1291,12 +1358,12 @@ class FlowConstraintsCollector(
           capUB,
           effectParamList)
     
-    given ctx: Ctx = Ctx(
+    val bodyCtx = ctx.copy(
       result = res,
       fun = S(FunCtx(effect, params)),
       suppressEffect = suppressEffect
     )
-    processBlock(body)
+    processBlock(body)(using cc, bodyCtx)
     funValueStrat
 
   private def processFunctionDefn(fun: FunDefn)(using cc: ConstraintScope, ctx: Ctx): Unit =
@@ -1308,12 +1375,12 @@ class FlowConstraintsCollector(
         else cc.forActualRootFun(fun.dSym) // If mono mode: create scope
       fun.params match
       case Nil =>
-        given ctx: Ctx = Ctx(
+        val bodyCtx = ctx.copy(
           result = generatedVars(fun.dSym),
           fun = S(FunCtx(generatedEffects(fun.dSym), Nil)), 
           suppressEffect = fun.annotations.exists(_.isInstanceOf[Annot.Pure])
         )
-        processBlock(fun.body)(using cc, ctx)
+        processBlock(fun.body)(using cc, bodyCtx)
       case nel: NELs[?] =>
         val funProdStrat = processFunctionBody(
           s"${fun.dSym.nme}_res",
@@ -1332,9 +1399,20 @@ class FlowConstraintsCollector(
     cls.methods.foreach: fun =>
       cc.constrainOpaque(generatedVars(fun.dSym))
       fun.params.foreach(_.allParams.foreach(p => cc.constrainOpaque(generatedVars(p.sym))))
-      processBlock(fun.body)(using cc, Ctx(UnknownCons, S(FunCtx(cc.variable(unknownEffect), fun.params)), fun.annotations.exists(_.isInstanceOf[Annot.Pure])) /* methods are always considered impure; we don't track their effects */)
-    processBlock(cls.preCtor)(using cc, Ctx(UnknownCons, S(FunCtx(cc.variable(unknownEffect), Nil)), suppressEffect = false) /* FIXME: ctor effects should NOT be discarded */)
-    processBlock(cls.ctor)(using cc, Ctx(UnknownCons, S(FunCtx(cc.variable(unknownEffect), Nil)), suppressEffect = false) /* FIXME: ctor effects should NOT be discarded */)
+      val methodCtx = ctx.copy(
+        result = UnknownCons,
+        fun = S(FunCtx(cc.variable(unknownEffect), fun.params)),
+        suppressEffect = fun.annotations.exists(_.isInstanceOf[Annot.Pure])
+      )
+      processBlock(fun.body)(using cc, methodCtx /* methods are always considered impure; we don't track their effects */)
+    val ctorCtx = ctx.copy(
+      result = UnknownCons,
+      fun = S(FunCtx(cc.variable(unknownEffect), Nil)),
+      suppressEffect = false,
+      instPath = ctx.instPath :+ cls.sym.asMemberRef(cls.isym).site
+    )
+    processBlock(cls.preCtor)(using cc, ctorCtx /* FIXME: ctor effects should NOT be discarded */)
+    processBlock(cls.ctor)(using cc, ctorCtx /* FIXME: ctor effects should NOT be discarded */)
     cls.companion.foreach: mod =>
       mod.methodKeys.valuesIterator.foreach(constrainOpaqueResult)
       mod.privateFields.foreach: sym => 
@@ -1343,7 +1421,8 @@ class FlowConstraintsCollector(
         cc.constrainOpaque(generatedVars(tsym))
       mod.methods.foreach: fun =>
         processFunctionDefn(fun)
-      processBlock(mod.ctor)(using cc, Ctx(UnknownCons, S(FunCtx(cc.variable(unknownEffect), Nil)), suppressEffect = false) /* FIXME: ctor effects should NOT be discarded */)
+      val modCtx = ctx.copy(result = UnknownCons, fun = S(FunCtx(cc.variable(unknownEffect), Nil)), suppressEffect = false)
+      processBlock(mod.ctor)(using cc, modCtx /* FIXME: ctor effects should NOT be discarded */)
   
   private def constrainOpaqueResult(r: Result)(using cc: ConstraintScope, ctx: Ctx): Unit =
     cc.constrain(processResult(r), UnknownCons)
@@ -1352,7 +1431,6 @@ class FlowConstraintsCollector(
     ctx.currentEffect.foreach(effect => cc.constrain(prod, effect))
 
   private def processBlock(b: Block)(using cc: ConstraintScope, ctx: Ctx): Unit =
-    val instId = cc.instId
     b match
     case Return(res) => cc.constrain(processResult(res), ctx.result)
     case Throw(exc, annotations) =>
@@ -1367,7 +1445,7 @@ class FlowConstraintsCollector(
         constrainOpaqueResult(exc)
     case Match(scrut, arms, dflt, rest) =>
       val scrutStrat = processResult(scrut)
-      cc.constrain(scrutStrat, new Dtor(scrut.uid, instId))
+      cc.constrain(scrutStrat, new Dtor(scrut.site, ctx.instPath))
       for case (Case.Cls(cls, path), _) <- arms do
         cc.constrain(processResult(path), UnknownCons)
       (arms.map(_._2) ++ dflt).foreach(processBlock)
@@ -1422,7 +1500,6 @@ class FlowConstraintsCollector(
     case Unreachable(_) => ()
     
   private def processResult(r: Result)(using cc: ConstraintScope, ctx: Ctx): ValProd =
-    val instId = cc.instId
     def freshCallEffect(): EffVar =
       val effect = EffVar.fresh("call_effect", N, cc.forFun)
       // A call's effect contributes to the enclosing function's latent effect.
@@ -1435,7 +1512,7 @@ class FlowConstraintsCollector(
         case _ => false
       // Constructor bodies are not modeled here; instantiation may have effects.
       if unsafeEta then constrainEffect(UnsafeEta)
-    def handleCallLike(callId: CallId, fStrat: ValProd, args: List[Arg]): ValProd =
+    def handleCallLike(callSite: CallSite, fStrat: ValProd, args: List[Arg]): ValProd =
       val argsStrat = args.map(a => processResult(a.value))
       if args.exists(_.spread.isDefined) then
         // TODO: preserve callee-effect precision for spread calls
@@ -1446,10 +1523,10 @@ class FlowConstraintsCollector(
         UnknownProd
       else
         val callRes = ValVar.fresh("call_res", N, cc.forFun)
-        val effect: OptEffVar = callId.exprId.getResult match
-          case call: Call if FlowAnalysis.hasPureAnnotation(call, callId.whichArgList) => NoEffVar
+        val effect: OptEffVar = callSite.site.getResult match
+          case call: Call if FlowAnalysis.hasPureAnnotation(call, callSite.whichArgList) => NoEffVar
           case _ => freshCallEffect()
-        cc.constrain(fStrat, new FunCons(callId, instId)(
+        cc.constrain(fStrat, new FunCons(callSite, ctx.instPath)(
           argsStrat,
           callRes,
           effect,
@@ -1462,7 +1539,7 @@ class FlowConstraintsCollector(
         val selRes = ValVar.fresh("sel_res", N, cc.forFun)
         cc.constrain(
           fromStrat,
-          new FieldSel(sel.uid, instId)(field, owner, selRes))
+          new FieldSel(sel.site, ctx.instPath)(field, owner, selRes))
         selRes
       case c@CtorProducer(ctor, args, selectedFrom) if args.forall(_.spread.isEmpty) =>
         constrainConstructorEffect(c)
@@ -1477,7 +1554,7 @@ class FlowConstraintsCollector(
             val clsParams = cls.tree.clsParams.head // TODO use irDefn here and elsewhere
             // TODO: properly check the parameter lists, which may change after passes like lifting
             // softTODO(argsStrat.size === clsParams.size, s"mismatched ctor arg and cls param sizes")
-            registerCtor(new Ctor(c.uid, instId)(ctor, clsParams.zip(argsStrat)))
+            registerCtor(new Ctor(c.site, ctx.instPath)(ctor, clsParams.zip(argsStrat)))
           case _ =>
             // - the size of 0 means we don't know the cls param symbols,
             // so we constrain args with UnknownCons and this CtorProducer gives UnknownProd
@@ -1485,9 +1562,9 @@ class FlowConstraintsCollector(
             //   constrain args with UnknownCons and this CtorProducer gives UnknownProd
             for a <- argsStrat do cc.constrain(a, UnknownCons)
             UnknownProd
-        case _: ModuleOrObjectSymbol => registerCtor(new Ctor(c.uid, instId)(ctor, Nil))
+        case _: ModuleOrObjectSymbol => registerCtor(new Ctor(c.site, ctx.instPath)(ctor, Nil))
         case tupSize: Int =>
-          registerCtor(new Ctor(c.uid, instId)(tupSize, (0 until tupSize).zip(argsStrat).toList))
+          registerCtor(new Ctor(c.site, ctx.instPath)(tupSize, (0 until tupSize).zip(argsStrat).toList))
       case c@CtorProducer(_, args, selectedFrom) =>
         constrainEffect(UnsafeEta)
         for qual <- selectedFrom do
@@ -1497,14 +1574,14 @@ class FlowConstraintsCollector(
       case c@Call(fun, argss) =>
         // each later arg list applies the result of the previous one
         argss.iterator.zipWithIndex.foldLeft(processResult(fun)):
-          case (fStrat, (args, whichArgList)) => handleCallLike((c.uid, whichArgList), fStrat, args)
+          case (fStrat, (args, whichArgList)) => handleCallLike((c.site, whichArgList), fStrat, args)
       case i@Instantiate(_, cls, argss) =>
         constrainConstructorEffect(i)
         constrainOpaqueResult(cls)
         argss.flatten.foreach(a => constrainOpaqueResult(a.value))
         UnknownProd
       case lam@Lambda(ps, body) =>
-        processFunctionBody("lam_res", ps ne_:: Nil, body, lam.uid, Nil)
+        processFunctionBody("lam_res", ps ne_:: Nil, body, lam.site, Nil)
       case _: Tuple => lastWords("should be handled in CtorProducer")
       case Record(_, fields) =>
         if fields.exists(_.spread) then constrainEffect(UnsafeEta)
@@ -1513,12 +1590,12 @@ class FlowConstraintsCollector(
             idx.foreach(p => cc.constrain(processResult(p), UnknownCons))
             cc.constrain(processResult(value), UnknownCons)
         UnknownProd
-      case refSite @ FunRef(f, selectedFrom) =>
+      case ref @ FunRef(f, selectedFrom) =>
         // ? [todo:harry-0]
         // ? It's a special case for module getters but I'm not sure if
         // ? this is good enough. It just conservatively marks it unsafe.
         if f.irFunDefn.fold(!f.isAccessPure)(_.params.isEmpty) then constrainEffect(UnsafeEta)
-        refSite match
+        ref match
           case DynSelect(_, key, DynSelectKind.Member(_)) => cc.constrain(processResult(key), UnknownCons)
           case SuperSelect(_, base, key) =>
             cc.constrain(processResult(base), UnknownCons)
@@ -1528,7 +1605,7 @@ class FlowConstraintsCollector(
           cc.constrain(processResult(qual), UnknownCons)
         funToScheme.get(f) match
         case Some(fScheme) =>
-          instantiate(fScheme, refSite.uid, f)
+          instantiate(fScheme, ref.site, f)
         case None => generatedVars(f)
       case s @ SuperSelect(qual, base, key) =>
         constrainEffect(UnsafeEta)
@@ -1605,19 +1682,19 @@ class FlowConstraintSolver(
   val funProdsWithDsts = mutable.Buffer.empty[FunProd]
   val funConssWithSrcs = mutable.Buffer.empty[FunCons]
   
-  val functionEffectVars = LinkedHashMap.empty[ConcreteId[FunId], OptEffVar]
-  val callEffectVars = LinkedHashMap.empty[ConcreteId[CallId], OptEffVar]
+  val functionEffectVars = LinkedHashMap.empty[SiteInstance[FunSite], OptEffVar]
+  val callEffectVars = LinkedHashMap.empty[SiteInstance[CallSite], OptEffVar]
   
   // * Used for logging and for avoiding double registration into the buffers above.
   private val registered: mutable.Set[Strat] = MutSet.empty
   
   private def register(strat: Strat): Unit = strat match
     case p: FunProd =>
-      if p.instantiationId.isDefined then functionEffectVars(p.concreteId) = p.effect
+      if scope.forScc.isEmpty then functionEffectVars(p.siteInstance) = p.effect
       if p.dsts.nonEmpty && registered.add(p) then funProdsWithDsts += p
       register(p.res) // for curried functions
     case c: FunCons =>
-      if c.instantiationId.isDefined then callEffectVars(c.concreteId) = c.effect
+      if scope.forScc.isEmpty then callEffectVars(c.siteInstance) = c.effect
       if c.srcs.nonEmpty && registered.add(c) then funConssWithSrcs += c
     case c: Ctor =>
       if c.dsts.nonEmpty && registered.add(c) then ctorProdsWithDsts += c
@@ -1870,8 +1947,8 @@ class FlowConstraintSolver(
 
   def assertConcrete(): Unit =
     foreachStrategy:
-      case s: StratWithOrigin[?] =>
-        assert(s.instantiationId.isDefined, "abstract strategy escaped its scheme")
+      case s: StratAtSite[?] =>
+        assert(s.instantiationPath.isInstanceOf[InstantiationPath.Absolute], "relative instantiation path escaped its scheme")
       case _ => ()
     
   
