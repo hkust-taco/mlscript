@@ -130,7 +130,7 @@ test('Allocation and retained heap charts and summary links use the memory secti
   }
 });
 
-function renderChart(time, metric, apps) {
+function renderChart(time, metric, apps, pr) {
   const range = {checked: true};
   // Time and memory have separate legends for the same applications.
   const toggles = [0, 1].flatMap(() => apps.split(',').filter(Boolean).map(app => ({dataset: {app}})));
@@ -147,7 +147,7 @@ function renderChart(time, metric, apps) {
     querySelectorAll: selector => selector === '.fig' ? [fig] : selector.includes('[data-zero]') ? buttons :
       selector.includes('[data-app]') ? toggles : []};
   const store = new Map();
-  runInNewContext(script, {window: {BENCHMARK_DATA: {entries: {Time: [time]}}}, document,
+  runInNewContext(script, {window: {BENCHMARK_DATA: {pr, entries: {Time: time}}}, document,
     localStorage: {getItem: key => store.get(key), setItem: (key, value) => store.set(key, value)},
     innerWidth: 800, ResizeObserver: class { observe() {} }});
   return {svg, buttons, store, range, toggles, fig, unit, elements};
@@ -155,7 +155,7 @@ function renderChart(time, metric, apps) {
 
 test('Charts start at zero, zoom to the data, and keep a finite scale for zero samples', () => {
   const time = entry('first', 1, 'latency', 100, 'ms');
-  const {svg, buttons, store} = renderChart(time, 'latency', '');
+  const {svg, buttons, store} = renderChart([time], 'latency', '');
   const firstTick = () => Number(svg.innerHTML.match(/text-anchor="end">([^<]+)<\/text>/)[1]);
   assert.equal(firstTick(), 0);
   assert.equal(buttons[0]['aria-pressed'], true);
@@ -167,6 +167,25 @@ test('Charts start at zero, zoom to the data, and keep a finite scale for zero s
   assert.doesNotMatch(svg.innerHTML, /NaN|Infinity/);
   buttons[0].click();
   assert.equal(firstTick(), 0);
+});
+
+test('The baseline connects to the first PR measurement of each series and later gaps break the line', () => {
+  const metric = 'compile / JVM warm (40 warm-ups)';
+  const parsing = 'parsing / ' + metric, nofib = 'nofib / ' + metric;
+  const base = entry('base', 1, parsing, 1400, 'ms');
+  base.benches.push({name: nofib, value: 1300, unit: 'ms'});
+  const time = [base, {...entry('early', 2, 'parsing / compile / JVM warm', 1600, 'ms'), pr: true},
+                {...entry('first', 3, nofib, 1290, 'ms'), pr: true},
+                {...entry('second', 4, parsing, 1410, 'ms'), pr: true},
+                {...entry('third', 5, nofib, 1310, 'ms'), pr: true}];
+  const lines = base => {
+    const {svg} = renderChart(time, metric, 'parsing,nofib', {number: 1, base});
+    // M starts a subpath and L connects to the preceding point.
+    return Array.from(svg.innerHTML.matchAll(/<path d="([^"]*)"[^>]*stroke-dasharray=/g),
+                      match => match[1].replace(/[^ML]/g, ''));
+  };
+  assert.deepEqual(lines('base'), ['ML', 'MLM']);
+  assert.deepEqual(lines(null), ['M', 'MM']);
 });
 
 test('The current JVM window comes first and older windows keep their compilation numbers', () => {
@@ -186,7 +205,7 @@ test('Application selection updates chart bounds, bars and tooltips without chan
   const time = entry('pair', 1, 'parsing / ' + metric, 1300, 'ms');
   time.benches[0].range = '1200 .. 1400';
   time.benches.push({name: 'nofib / ' + metric, value: 400, range: '300 .. 500', unit: 'ms'});
-  const {buttons, toggles, fig, unit, elements, svg} = renderChart(time, metric, 'parsing,nofib');
+  const {buttons, toggles, fig, unit, elements, svg} = renderChart([time], metric, 'parsing,nofib');
   const [parsing, nofib, otherParsing] = toggles;
   const summary = elements.summary.innerHTML;
   const toggle = box => { box.checked = !box.checked; box.onchange(); };
@@ -218,7 +237,7 @@ test('Warm charts include the measured range in the scale and can hide it', () =
                         'compile / JVM warm', 'compile / JS warm']) {
     const time = entry('first', 1, 'parsing / ' + metric, 100, metric.includes('allocated') ? 'MB' : 'ms');
     time.benches[0].range = '80.5 .. 160';
-    const {svg, buttons, range} = renderChart(time, metric, 'parsing');
+    const {svg, buttons, range} = renderChart([time], metric, 'parsing');
     for (const b of buttons) {
       b.click();
       const bar = svg.innerHTML.match(/class="sample-range" d="[^"]*?M[\d.]+,([\d.]+)V([\d.]+)/);
@@ -237,7 +256,7 @@ test('Missing or inconsistent ranges leave the median visible', () => {
   const time = entry('first', 1, 'nofib / ' + metric, 100, 'ms');
   for (const range of [undefined, '70 .. 80', '110 .. 90', '1..0 .. 200']) {
     time.benches[0].range = range;
-    const {svg} = renderChart(time, metric, 'nofib');
+    const {svg} = renderChart([time], metric, 'nofib');
     assert.doesNotMatch(svg.innerHTML, /sample-range|NaN|Infinity/);
     assert.match(svg.innerHTML, /<circle /);
   }
