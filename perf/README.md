@@ -45,7 +45,12 @@ compiling `hkmc2Perf/bench/Worksheet.mls`.
 | `worksheet / JS retained RSS` | Resident memory over an empty Node.js process |
 | `worksheet / JVM retained heap` | JVM heap after GC retained by the session |
 
-Times are medians. Each point's tooltip includes the sample range when available.
+Times are medians. The warm JVM charts show the compilation numbers for each window,
+with the headline window first. Use the `parsing` and `nofib` checkboxes above the charts
+to isolate an application across time and memory. The axes and tooltips follow the visible
+series. The summary and regression checks always include both applications.
+
+Each point's tooltip includes the sample range when available.
 **Warm samples (min–max)** draws bars from the smallest to the largest sample contributing
 to each warm compilation time or JVM allocation median. Clearing the checkbox restores the
 median-only view. These bars describe the observed spread within a run. Compilations in one

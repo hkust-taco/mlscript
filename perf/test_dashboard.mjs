@@ -132,20 +132,25 @@ test('Allocation and retained heap charts and summary links use the memory secti
 
 function renderChart(time, metric, apps) {
   const range = {checked: true};
-  const svg = {}, unit = {}, elements = {'warm-ranges': range};
+  // Time and memory have separate legends for the same applications.
+  const toggles = [0, 1].flatMap(() => apps.split(',').filter(Boolean).map(app => ({dataset: {app}})));
+  const svg = {querySelector: () => ({setAttribute() {}})}, unit = {};
+  const elements = {'warm-ranges': range, tip: {style: {}}};
   const fig = {dataset: {metric, apps}, clientWidth: 200, clientHeight: 150,
                querySelector: () => svg, parentNode: {querySelector: () => unit}};
+  fig.getBoundingClientRect = () => ({left: 0});
   const buttons = ['1', '0'].map(zero => ({
     dataset: {zero}, setAttribute(name, value) { this[name] = value; },
     addEventListener(event, handler) { this[event] = handler; },
   }));
   const document = {getElementById: id => elements[id] ??= {},
-    querySelectorAll: selector => selector === '.fig' ? [fig] : selector.includes('[data-zero]') ? buttons : []};
+    querySelectorAll: selector => selector === '.fig' ? [fig] : selector.includes('[data-zero]') ? buttons :
+      selector.includes('[data-app]') ? toggles : []};
   const store = new Map();
   runInNewContext(script, {window: {BENCHMARK_DATA: {entries: {Time: [time]}}}, document,
     localStorage: {getItem: key => store.get(key), setItem: (key, value) => store.set(key, value)},
-    ResizeObserver: class { observe() {} }});
-  return {svg, buttons, store, range};
+    innerWidth: 800, ResizeObserver: class { observe() {} }});
+  return {svg, buttons, store, range, toggles, fig, unit, elements};
 }
 
 test('Charts start at zero, zoom to the data, and keep a finite scale for zero samples', () => {
@@ -162,6 +167,50 @@ test('Charts start at zero, zoom to the data, and keep a finite scale for zero s
   assert.doesNotMatch(svg.innerHTML, /NaN|Infinity/);
   buttons[0].click();
   assert.equal(firstTick(), 0);
+});
+
+test('The current JVM window comes first and older windows keep their compilation numbers', () => {
+  const metric = 'parsing / compile / JVM warm';
+  const history = [entry('first', 1, metric, 10, 'ms'),
+                   entry('next', 2, metric + ' (12 warm-ups)', 9, 'ms'),
+                   entry('pr', 3, metric + ' (40 warm-ups)', 8, 'ms')];
+  const memory = entry('pr', 3, 'parsing / compile / JVM allocated (40 warm-ups)', 2, 'MB');
+  const {sections, summary} = renderData({entries: {Time: history, Memory: [memory]}});
+  assert.doesNotMatch(summary.innerHTML, /NaN/);
+  assert.match(sections.innerHTML, /compilations 41–50[\s\S]*compilations 4–11[\s\S]*compilations 13–16/);
+  assert.match(sections.innerHTML, /type="checkbox" data-app="parsing"/);
+});
+
+test('Application selection updates chart bounds, bars and tooltips without changing summary statistics', () => {
+  const metric = 'compile / JVM warm (40 warm-ups)';
+  const time = entry('pair', 1, 'parsing / ' + metric, 1300, 'ms');
+  time.benches[0].range = '1200 .. 1400';
+  time.benches.push({name: 'nofib / ' + metric, value: 400, range: '300 .. 500', unit: 'ms'});
+  const {buttons, toggles, fig, unit, elements, svg} = renderChart(time, metric, 'parsing,nofib');
+  const [parsing, nofib, otherParsing] = toggles;
+  const summary = elements.summary.innerHTML;
+  const toggle = box => { box.checked = !box.checked; box.onchange(); };
+  const barCount = () => (svg.innerHTML.match(/class="sample-range"/g) || []).length;
+  assert.equal(barCount(), 2);
+  assert.equal(unit.textContent, 's');
+  toggle(parsing);
+  assert.equal(otherParsing.checked, false);
+  assert.equal(barCount(), 1);
+  assert.doesNotMatch(svg.innerHTML, /var\(--s1\)/);
+  assert.equal(unit.textContent, 'ms');
+  buttons[1].click();
+  assert.equal(parsing.checked, false);
+  fig.onmousemove({clientX: 100, clientY: 80});
+  assert.match(elements.tip.innerHTML, /nofib/);
+  assert.doesNotMatch(elements.tip.innerHTML, /parsing/);
+  toggle(nofib);
+  assert.match(svg.innerHTML, /Select an application/);
+  assert.equal(fig.onmousemove, null);
+  toggle(otherParsing);
+  assert.equal(parsing.checked, true);
+  assert.equal(barCount(), 1);
+  assert.doesNotMatch(svg.innerHTML, /var\(--s2\)/);
+  assert.equal(elements.summary.innerHTML, summary);
 });
 
 test('Warm charts include the measured range in the scale and can hide it', () => {
