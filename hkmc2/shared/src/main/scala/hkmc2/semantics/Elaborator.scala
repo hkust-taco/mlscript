@@ -1780,7 +1780,7 @@ extends Importer:
       case _ => subterm(lhs, Tpe)
     
     def mkNew(cls: Term, args: Ls[Term], rft: Opt[ClassSymbol -> ObjBody])(typ: Opt[typing.Type]): Term.New =
-      val res = withTypeBinders(new Term.New(cls, args, rft)(FlowSymbol.neww(), typ).withLocOf(tree))
+      val res = withTypeBinders(new Term.New(cls, args, rft)(FlowSymbol.neww(), typ, N).withLocOf(tree))
       // The synthetic parent of an anonymous refinement (below) instantiates the same class at the same site,
       // so only this expression accesses the class's constructor.
       if newResolution then rctx.recordAccessSite(res, ctx.scope)
@@ -1793,7 +1793,7 @@ extends Importer:
         // which `resolveNew` consults when instantiating the parent class.
         def captured(term: Term): Term = if newResolution then Term.Capture(term, symbol) else term
         val parent = withTypeBinders(
-          new Term.New(captured(cls), args.map(captured), N)(FlowSymbol.neww(), typ).withLocOf(tree))
+          new Term.New(captured(cls), args.map(captured), N)(FlowSymbol.neww(), typ, N).withLocOf(tree))
         if newResolution then resolveNew(parent, asParent = true)
         // The header of an anonymous class is its instantiation, `new C(args)`, without the refinement body.
         val headerLoc = tree.toLoc.map(_.left ++ Loc(cls :: args))
@@ -1945,7 +1945,7 @@ extends Importer:
       val parent = if newResolution then
         val instance = withTypeBinders(new Term.New(
           Term.Capture(cp, derivedClsSym), args.map(Term.Capture(_, derivedClsSym)), N
-        )(FlowSymbol.neww(), N).withLocOf(c))
+        )(FlowSymbol.neww(), N, N).withLocOf(c))
         rctx.recordAccessSite(instance, ctx.scope)
         resolveNew(instance, asParent = true)
         S(instance)

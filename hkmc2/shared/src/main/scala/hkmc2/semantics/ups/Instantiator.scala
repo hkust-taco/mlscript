@@ -14,7 +14,7 @@ import scala.collection.immutable.SeqMap
 object Instantiator:
   type Subst = Map[VarSymbol, Pat]
 
-class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise) extends ucs.TermSynthesizer:
+class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends ucs.TermSynthesizer:
   import tl.*
   
   /** The map contains all instantiated patterns. The key is a pattern symbol
@@ -74,9 +74,14 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
   
   /** Instantiate the given pattern with a substitution map. */
   def instantiate(pattern: SP)(using subst: Map[VarSymbol, Pat]): Pat = pattern match
-    case ctor @ SP.Constructor(target, arguments) => ctor.denotedSymbol match
-      // Look up the corresponding pattern from the substitution.
-      case S(symbol: VarSymbol) => subst(symbol)
+    case ctor @ SP.Constructor(target, arguments) => ctor.checkedSymbol match
+      // A call to a parameterized pattern supplies the substitution. An @compile inside its
+      // definition can refer to an enclosing parameter whose argument is only known at runtime.
+      case S(symbol: VarSymbol) => subst.getOrElse(symbol, {
+        error(msg"Cannot compile a match on pattern parameter '${symbol.nme}' without its argument." -> target.toLoc,
+          msg"Apply @compile to the use of the parameterized pattern." -> symbol.toLoc)
+        Never
+      })
       // Recursively instantiate the arguments of constructor patterns.
       case S(symbol) => symbol.asClsLike match
         case S(symbol: ClassSymbol) =>
@@ -120,7 +125,7 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
           Synonym(schedule(instantiation))
         case N => lastWords(s"Expected target symbol to be a Class-like Symbol, got ${symbol.getClass.getSimpleName}")
       // Resolution rejected the head of this pattern and reported the reason. The pattern matches no value.
-      case N if ctor.isErroneous => Never
+      case N if config.language.useNewResolution || ctor.isErroneous => Never
       case N => lastWords(s"Missing symbol for constructor pattern `${target.showAsTree}`")
     case SP.Composition(true, left, right) => instantiate(left) or instantiate(right)
     case SP.Composition(false, left, right) => instantiate(left) and instantiate(right)

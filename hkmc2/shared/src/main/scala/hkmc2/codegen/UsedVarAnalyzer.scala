@@ -154,15 +154,13 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
         // When the class symbol is referenced once, that symbol may be used in
         // arbitrary ways, which includes calling any of this class's methods.
         val own = blkAccessesShallow(c.preCtor) ++ blkAccessesShallow(c.ctor)
-        // A class that extends a singleton reads its parent from the singleton where the class is
-        // defined, like every reference to the class of a singleton: the class needs the singleton,
-        // and its parent is no definition that a lifted scope can receive.
-        val (res, parentClsSym) = c.parentPath match
-          case S(parentPath @ RefOfDefn(SDSym(parentCls), _)) => scopeData.getNode(parentCls).obj match
-            case parent: ScopedObject.Class if parent.isObj => (own ++ pathAccessesShallow(parentPath), N)
-            case _ => (own, S(parentCls))
-          case _ => (own, N)
-        res.copy(refdDefns = res.refdDefns ++ c.methods.map(_.dSym) ++ parentClsSym)
+        // A class reads its parent where the class is defined. A direct reference to the class
+        // of a singleton needs the singleton, and a selection needs its receiver even when the
+        // parent declaration comes from another unit. A lifted parent contributes a definition edge.
+        val res = c.parentPath match
+          case S(parentPath) => own ++ pathAccessesShallow(parentPath)
+          case N => own
+        res.copy(refdDefns = res.refdDefns ++ c.methods.map(_.dSym))
       case ScopedObject.ClassCtor(cls) =>
         // Recall that we interpret the ctor as just another function in the same scope
         // as the corresponding class, and initializes the class.

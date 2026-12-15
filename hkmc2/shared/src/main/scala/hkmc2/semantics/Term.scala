@@ -166,7 +166,7 @@ sealed trait ResolvableImpl extends ShapeHost, PossiblyErroneous:
       case t: Term.SynthSel => t.copy()(t.sym, t.resSym, t.typ, t.originalCtx)
       case t: Term.LeadingDotSel => t.copy()(t.originalCtx)
       case t: Term.SelProj => t.copy()(t.sym, t.resSym, t.typ, t.originalCtx)
-      case t: Term.New => t.copy()(t.resSym, t.typ)
+      case t: Term.New => t.copy()(t.resSym, t.typ, t.knownClass)
     .withLocOf(this)
     .asInstanceOf
   
@@ -189,7 +189,7 @@ sealed trait ResolvableImpl extends ShapeHost, PossiblyErroneous:
       case t: Term.SynthSel => t.copy()(t.sym, t.resSym, S(typ), t.originalCtx)
       case _: Term.LeadingDotSel => lastWords(s"Cannot attach a type to leading dot selection: ${this.showDbg}")
       case t: Term.SelProj => t.copy()(t.sym, t.resSym, S(typ), t.originalCtx)
-      case t: Term.New => t.copy()(t.resSym, S(typ))
+      case t: Term.New => t.copy()(t.resSym, S(typ), t.knownClass)
     .withLocOf(this)
     .asInstanceOf
   
@@ -416,8 +416,11 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
   case Rcd(mut: Bool, stats: Ls[Statement]) extends Term, ShapeHost
   case Quoted(body: Term)
   case Unquoted(body: Term)
+  /** Instantiate the class obtained by evaluating `cls`. For constructions synthesized after resolution,
+    * `knownClass` can supply the constructor signature independently of the term that holds the class.
+    * Source constructions obtain this information from resolution of the operand and the construction. */
   case New(cls: Term, args: Ls[Term], rft: Opt[ClassSymbol -> ObjBody])
-    (val resSym: FlowSymbol, val typ: Opt[Type]) extends Term, ResolvableImpl
+    (val resSym: FlowSymbol, val typ: Opt[Type], val knownClass: Opt[ClassSymbol]) extends Term, ResolvableImpl
   case DynNew(cls: Term, args: Ls[Term])
   /** A source type ascription. Its erased target identifies the runtime representation of the result. */
   case Asc(term: Term, ty: Term) extends Term, HasDelayedErasedType[ErasedValueType]

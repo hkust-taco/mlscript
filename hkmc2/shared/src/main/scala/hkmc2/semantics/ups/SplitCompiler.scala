@@ -405,7 +405,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             val rebuiltTerm = `new`(
               classTerm,
               tup(rebuiltArguments.reverseIterator.map(scrut => scrut() |> fld).toSeq*) :: Nil,
-              s"rebuilt ${classSymbol.name}"
+              classSymbol
             )
             rebuiltOutput.toLet(rebuiltTerm, makeConsequent(rebuiltOutput, bindings))
           else
@@ -726,27 +726,6 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       // Here we go!
       wrapPatternArgumentDefinitions(wrapUnapply(wrapDestruction(consequent)))
   
-  /** Validate recorded constructor candidates for both full and prefix matching. */
-  private def resolvedConstructor(ctor: Constructor): Opt[Symbol] =
-    val target = ctor.target.withoutCaptures
-    val ambiguousReceiver = target match
-      case ref: Term.UnresolvedRef => ref.resolvedMembers.distinct.sizeCompare(1) > 0
-      case _ => false
-    val erroneousTarget = target match
-      case ref: NewResolvable => ref.isErroneous
-      case Term.Error() => true
-      case _ => false
-    val targets = ctor.resolvedTargets.distinct
-    if ctor.isErroneous || erroneousTarget then N
-    else if ambiguousReceiver || targets.sizeCompare(1) > 0 then
-      error(msg"Constructor pattern is ambiguous." -> ctor.toLoc)
-      N
-    else targets match
-      case sym :: Nil => S(sym)
-      case _ =>
-        error(msg"Cannot use this ${target.describe} as a pattern." -> ctor.toLoc)
-        N
-
   /** Report errors when pattern parameters are used incorrectly. */
   private def validatePatternParameter[A](
       parameterTerm: Term,
@@ -799,12 +778,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   def makeMatchSplit(scrutinee: Scrut, pattern: SP, outputNeeded: Bool): MakeSplit =
     pattern match
       case ctor @ Constructor(target, arguments) if newResolution =>
-        resolvedConstructor(ctor) match
+        ctor.checkedSymbol match
           case S(classSymbol: ClassSymbol) =>
-            makeMatchClassSplit(scrutinee, target, classSymbol, arguments, outputNeeded)
-          // The head holds the constructor function of the class.
-          case S(function: ClassCtorSymbol) =>
-            makeMatchClassSplit(scrutinee, classTerm(ctor), function.associatedCls, arguments, outputNeeded)
+            makeMatchClassSplit(scrutinee, classTerm(ctor), classSymbol, arguments, outputNeeded)
           case S(objectSymbol: ModuleSymbol) =>
             makeMatchObjectSplit(pattern.toLoc, scrutinee, target, objectSymbol, arguments)
           case S(patternSymbol: PatternSymbol) =>
@@ -1101,7 +1077,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       pattern: SP,
   )(using Raise): MakePrefixSplit = pattern match
     case ctor @ Constructor(target, arguments) =>
-      (if newResolution then resolvedConstructor(ctor) else target.resolvedSym) match
+      ctor.checkedSymbol match
         // The case when the target refers to a pattern parameter.
         case S(symbol: VarSymbol) =>
           makeMatchPrefixPatternParameterSplit(scrutinee, target, symbol, arguments, pattern.toLoc)

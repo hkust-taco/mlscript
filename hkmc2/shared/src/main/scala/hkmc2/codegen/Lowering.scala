@@ -1651,7 +1651,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         case nwtrm @ New(c, a, r) => (false, c, a, r, nwtrm)
         case Mut(nwtrm @ New(c, a, r)) => (true, c, a, r, nwtrm)
         case _ => spuriousWarning
-      classOf(cls, nwtrm): (sr, params) =>
+      def instantiate(sr: Path, params: ConstructorParams): Block =
         rft match
         case N => lowerMultiInstantiate(mut, sr, params, as, annots, trm.toLoc)(k)
         case S((isym, rft)) =>
@@ -1664,8 +1664,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                 val pctor = parentConstructor(params, as, nw.toLoc)
                 ClsLikeDefn(N, isym, sym, N, syntax.Cls, N, Nil, S(parent),
                   mtds, privateFlds, publicFlds, pctor, ctor, N, N, N, keys)(N, Nil)
-              val inner = new New(resolvedMemberRef(sym, isym), Nil, N)(FlowSymbol.neww(), N)
+              val inner = new New(resolvedMemberRef(sym, isym), Nil, N)(FlowSymbol.neww(), N, N)
               Define(clsDef, term_nonTail(if mut then Mut(inner) else inner)(k))
+      nwtrm.knownClass match
+        case S(sym) if newResolution =>
+          subTerm(cls)(p => instantiate(p, classParamLists(sym.defn.get)))
+        case _ => classOf(cls, nwtrm)(instantiate)
       
     case Try(sub, finallyDo) =>
       val l = loweringCtx.registerTempSymbol(S(sub), erasedType = N)

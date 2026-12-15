@@ -326,11 +326,10 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
                 makeBindings(spreads ::: currentBindings)
             val output =
               if rebuildNeeded then
-                `new`(
-                  constructor,
-                  tup(fields.reverseIterator.map(_._2 |> fld).toSeq*) :: Nil,
-                  s"rebuilt ${head.symbol.nme}"
-                )
+                val cls = head.symbol match
+                  case cls: ClassSymbol => cls
+                  case _: ModuleSymbol => lastWords("A module has no constructor fields to rebuild")
+                `new`(constructor, tup(fields.reverseIterator.map(_._2 |> fld).toSeq*) :: Nil, cls)
               else
                 scrutinee.safeRef
             makeConsequent(output, bindings)

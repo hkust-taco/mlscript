@@ -154,7 +154,7 @@ object FixedPointCompiler:
   * machine compilation does not support get a warning and fall back to the
   * naive backtracking translation.
   */
-class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise) extends TermSynthesizer:
+class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
   import FixedPointCompiler.*, tl.*
 
   /** Try to compile the given `@compile`-annotated pattern into a fixed-point
@@ -916,7 +916,7 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
         Split.Let(rebuiltSymbol,
           Term.SynthIf(
             Branch(unchangedSymbol.safeRef, Split.Else(nodeSym.safeRef)) ~:
-            Split.Else(`new`(constructorTerm(cls), tup(List.tabulate(cls.paramCount)(child)) :: Nil, s"rebuilt ${cls.symbol.nme}"))),
+            Split.Else(`new`(constructorTerm(cls), tup(List.tabulate(cls.paramCount)(child)) :: Nil, cls.symbol))),
           matchRedex(rebuiltSymbol.safeRef,
             contractum => perform((
               setStmt(stackSymbol, tailSym.safeRef) ::

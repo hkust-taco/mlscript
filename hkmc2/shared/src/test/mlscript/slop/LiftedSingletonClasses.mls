@@ -221,3 +221,45 @@ let check = holder.checker
 :expect 10
 holder.child(2)
 //│ = 10
+
+
+// The receiver of a selected parent can belong to a different function from the subclass.
+// Each call must extend the object on its own receiver, including inside a lifted function.
+:w
+:expect [11, 12]
+class Owner(val k: Int) {
+  open object Token {
+    fun size = k
+  }
+}
+fun selectedParent(h: Owner) = {
+  fun make() = {
+    class Child extends h.Token
+    class Grandchild extends Child
+    new Grandchild()
+  }
+  let saved = make
+  saved().size
+}
+[selectedParent(Owner(11)), selectedParent(Owner(12))]
+//│ ╔══[WARNING] Objects are not yet lifted.
+//│ ║  l.+2: 	  open object Token {
+//│ ╙──      	              ^^^^^
+//│ ═══[WARNING] Cannot yet lift definition `Child` as it extends an unliftable class.
+//│ ═══[WARNING] Cannot yet lift definition `Grandchild` as it extends an unliftable class.
+//│ = [11, 12]
+
+:w
+:expect 13
+fun localReceiver(k) = {
+  let h = Holder(k)
+  fun make() = {
+    class Child extends h.Unit
+    new Child()
+  }
+  let saved = make
+  saved().size
+}
+localReceiver(13)
+//│ ═══[WARNING] Cannot yet lift definition `Child` as it extends an unliftable class.
+//│ = 13
