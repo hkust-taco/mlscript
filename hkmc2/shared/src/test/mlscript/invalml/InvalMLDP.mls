@@ -1,10 +1,11 @@
+:.
 :js
 
 :global
 :invalml
 
 
-declare class Array[T]
+import "../../mlscript-compile/StrOps.mls"
 
 fun mkArray: [T] -> () -> Array[T]
 fun mkArray() = @untyped globalThis.Array()
@@ -40,10 +41,10 @@ fun debug(s) = @untyped print(s)
 fun (;) seq(_, res) = res
 
 fun toString: Any -> Str
-fun toString(x) = @untyped x.toString()
+fun toString(x) = @untyped String(x)
 
 fun concat: (Str, Str) -> Str
-fun concat(x, y) = @untyped x + y
+fun concat(x, y) = @untyped StrOps.concat2(x, y)
 
 fun println: Str -> ()
 fun println(s) = @untyped print(s)
@@ -81,16 +82,17 @@ fun next(it) =
 //│   i = it.i.value;
 //│   scrut = i == it.end;
 //│   if (scrut === true) {
-//│     return None1() /* as! Option */
+//│     return None1()
 //│   }
 //│   {
-//│     let xs, inlinedVal;
+//│     let xs, i1, inlinedVal;
 //│     xs = it.arr;
-//│     inlinedVal = runtime.safeCall(xs.at(i));
+//│     i1 = i /* as! Int */;
+//│     inlinedVal = runtime.safeCall(xs.at(i1));
 //│     res = Some1(inlinedVal);
 //│     tmp = i /* as! Int */ + it.step;
 //│     it.i.value = tmp;
-//│     return res /* as! Option */;
+//│     return res;
 //│   }
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

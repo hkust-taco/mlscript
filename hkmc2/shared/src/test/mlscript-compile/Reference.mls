@@ -1,0 +1,4 @@
+#lang(0.3.x)
+
+module Reference with
+  fun read(r) = !(r)

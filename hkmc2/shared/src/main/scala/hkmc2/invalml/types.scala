@@ -164,9 +164,13 @@ sealed abstract class BasicType extends Type:
       // case ty if ty == allocSkolem => ""
       case _ => s"{${eff.show}}"
     this match
-    case ClassLikeType(sym, Nil) if sym is invalctx.getCls("Unit") => "()"
-    case ClassLikeType(name, targs) =>
-      if targs.isEmpty then s"${name.nme}" else s"${name.nme}[${targs.map(_.show).mkString(", ")}]"
+    case ClassLikeType(sym, Nil) if sym is invalctx.builtins.unit => "()"
+    case ClassLikeType(sym, targs) =>
+      val name = sym match
+        case cls: ClassSymbol if (cls isnt invalctx.builtins.ref) && (cls isnt invalctx.builtins.region) =>
+          cls.defn.flatMap(_.owner).fold(cls.nme)(owner => s"${owner.nme}.${cls.nme}")
+        case _ => sym.nme
+      if targs.isEmpty then name else s"$name[${targs.map(_.show).mkString(", ")}]"
     case v @ InfVar(lvl, uid, _, isSkolem) =>
       val name = scope.lookup(v.sym).getOrElse(scope.allocateName(v.sym, v.hint))
       if isSkolem then name else s"'${name}"
@@ -235,7 +239,7 @@ object BasicType:
     case ty :: Nil => ty
     case ty :: tys => ComposedType(ty, inter(tys), false)
 
-case class ClassLikeType(name: TypeSymbol | ModuleOrObjectSymbol, targs: Ls[TypeArg]) extends BasicType with CachedNorm[ClassLikeType]:
+case class ClassLikeType(name: TypeSymbol, targs: Ls[TypeArg]) extends BasicType with CachedNorm[ClassLikeType]:
   def mkNorm(using TL): ClassLikeType =
     ClassLikeType(name,
       targs.map:

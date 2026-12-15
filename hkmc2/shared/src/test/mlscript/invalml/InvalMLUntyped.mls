@@ -1,3 +1,4 @@
+:.
 :invalml
 :js
 
@@ -7,9 +8,15 @@
 //│ = 1
 //│ Type: ⊥
 
-:re
+:e
 (@untyped 1)(2)
-//│ ═══[RUNTIME ERROR] TypeError: 1 is not a function
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	(@untyped 1)(2)
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── Integer literal cannot be called like a function.
+//│ ║  l.+1: 	(@untyped 1)(2)
+//│ ╙──      	          ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ Type: ⊥
 
 @untyped

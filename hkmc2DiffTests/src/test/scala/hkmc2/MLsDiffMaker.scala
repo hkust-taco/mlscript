@@ -178,6 +178,7 @@ abstract class MLsDiffMaker extends DiffMaker:
       rewriteWhileLoops = rewriteWhile.isSet,
 
       qqEnabled = importQQ.isSet,
+      invalML = false,
       funcToCls = funcToCls.isSet,
       commentGeneratedCode = debug.isSet,
       noFreeze = noFreeze.isSet,
@@ -401,7 +402,7 @@ abstract class MLsDiffMaker extends DiffMaker:
     val imprtSymbol =
       semantics.TopLevelSymbol("import#"+file.baseName)
     given Elaborator.Ctx = curCtx.nestLocal("import:"+file.baseName, isTopLevel = true)
-    val elab = Elaborator(etl, wd, Ctx.empty)
+    val elab = Elaborator(etl, file.up, prelude)
     try
       val resBlk = new syntax.Tree.Block(res)
       val (e, newCtx) = elab.importFrom(resBlk, resBlk.definedSymbols.iterator.map(_._2).toList)

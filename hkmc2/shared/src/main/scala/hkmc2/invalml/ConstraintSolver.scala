@@ -102,7 +102,7 @@ class ConstraintSolver(infVarState: InfVarUid.State, elState: Elaborator.State, 
           // raise(ErrorReport(msg"Cannot solve ${conj.i.toString()} ∧ ¬⊥" -> N :: Nil))
           cctx.err
         case (Inter(S(ClassLikeType(cls1, targs1))), Union(f, ClassLikeType(cls2, targs2) :: rest)) =>
-          if cls1.uid === cls2.uid then
+          if cls1 is cls2 then
             targs1.zip(targs2).foreach: (ta1, ta2) =>
               constrainArgs(ta1, ta2)
           else constrainConj(Conj(conj.i, Union(f, rest), Nil))

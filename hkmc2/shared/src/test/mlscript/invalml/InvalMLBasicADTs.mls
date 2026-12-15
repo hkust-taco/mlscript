@@ -1,3 +1,4 @@
+:.
 
 :global
 :invalml
@@ -25,6 +26,12 @@ class Foo with
 
 :e
 Nil(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	Nil(1)
+//│ ║        	^^^^^^
+//│ ╟── Class 'Nil' must be instantiated with 'new'.
+//│ ║  l.XX: 	    Nil
+//│ ╙──      	    ^^^
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	Nil(1)
 //│ ║        	^^^^^^
@@ -33,6 +40,12 @@ Nil(1)
 
 :e
 Nil()
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	Nil()
+//│ ║        	^^^^^
+//│ ╟── Class 'Nil' must be instantiated with 'new'.
+//│ ║  l.XX: 	    Nil
+//│ ╙──      	    ^^^
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	Nil()
 //│ ║        	^^^^^
@@ -290,7 +303,7 @@ fun foo(x) =
 //│ ╔══[COMPILATION ERROR] Mixing ADT pattern matching and general matching is not supported yet.
 //│ ║  l.+5: 	    42 then 42
 //│ ╙──      	    ^^^^^^^^^^
-//│ ═══[COMPILATION ERROR] Variable not found: arg$Some$0$
+//│ ═══[COMPILATION ERROR] No InvalML type for this reference.
 
 
 fun foo(x) =
