@@ -16,16 +16,31 @@ files or glob patterns relative to that path.
 ## How imports reach the output
 
 The compiler parses each selected source to discover transitive imports.
-Relative imports resolve next to their source. Prefixes use the manifest
-of the package containing that source. A nested package can therefore use
-its own vendor prefixes. Each reachable source compiles once under
-`vendors/<prefix>/`, and generated imports point to that shared copy.
+Relative imports resolve next to their source, with or without a leading
+`./`. Prefixes use the manifest of the package containing that source.
+A nested package can therefore use its own vendor prefixes. Each reachable
+source compiles once under `vendors/<prefix>/`, and generated imports point
+to that shared copy. After compiling a vendored source, the runner checks
+that every source and JavaScript file it depends on has a path in the package.
 
 The build also includes the runtime and quotation support from `std/`.
 It copies static `.js` and `.mjs` files from declared roots, excluding
 generated outputs with corresponding MLscript sources and nested `vendors/`
 directories. It does not scan JavaScript for dependencies.
 
-In the fixture, the manifest selects only `slop/VendorImports.mls`. The
-package can import `std/Example.mls` because that selected source imports
+The build fails if a manifest lists a file that does not exist, if two
+vendored files would be written to the same path, as when two packages
+give one prefix to different directories that both contain a file of that
+name, or if a manifest gives the `std/` prefix to a directory other than
+the standard library.
+
+## Fixtures
+
+In `import-discovery`, the manifest selects only `slop/VendorImports.mls`.
+The package can import `std/Example.mls` because that selected source imports
 it. Import-like text in comments and strings contributes no dependencies.
+
+`nested-packages` vendors `nested-packages-library`, a package with its own
+manifest. The library imports a sibling source by a path without `./`,
+a JavaScript file, and a source of `nested-packages-dependency` through a
+prefix that only the library's manifest declares.

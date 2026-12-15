@@ -71,27 +71,35 @@ class PackageModuleResolver(
   private def collectVendorClosure(): VendorClosure =
     val mlsTargets = MutLinkedHashMap.empty[os.Path, os.Path]
     val jsTargets = MutLinkedHashMap.empty[os.Path, os.Path]
-    val copiedTargetPaths = MutSet.empty[os.Path]
+    val sourceForTarget = MutMap.empty[os.Path, os.Path]
     val targetForSource = MutMap.empty[os.Path, os.Path]
     val pendingMls = MutQueue.empty[os.Path]
     
-    // Add one discovered MLscript vendor file and enqueue it for import scanning.
+    // Two vendor roots share a target directory when different packages give them the same
+    // prefix. Files at the same relative path in both would then be written to one path,
+    // and the importers of the first would load the second.
+    def claimTarget(source: os.Path, target: os.Path): Unit =
+      val owner = sourceForTarget.getOrElseUpdate(target, source)
+      if owner =/= source then
+        throw new Exception(s"Vendored files $owner and $source would both be written to $target")
+    
+    // Add one discovered vendor file. An MLscript source is also queued for import scanning.
+    // A file that does not exist is left to the compiler, which reports the import that names it.
     def include(path: os.Path): Unit =
       ownerFor(path) match
         case S(vendor) =>
-          // A clean checkout has sources but no generated JS yet.
-          if !os.exists(path) && !(path.ext === "mjs" && os.exists(path / os.up / s"${path.baseName}.mls")) then
-            throw new Exception(s"Vendored import does not exist: $path")
           path.ext match
             case "mls" =>
-              val target = targetFor(vendor, path)
-              if !mlsTargets.contains(path) then
+              if !mlsTargets.contains(path) && os.isFile(path) then
+                val target = targetFor(vendor, path)
+                claimTarget(path, target)
                 mlsTargets += path -> target
                 targetForSource += path -> target
                 pendingMls.enqueue(path)
             case "mjs" =>
+              // A clean checkout has sources but no generated JS yet.
               val sourceMls = path / os.up / s"${path.baseName}.mls"
-              if os.exists(sourceMls) then
+              if os.isFile(sourceMls) then
                 include(sourceMls)
                 targetForSource += path -> targetFor(vendor, sourceMls)
               else
@@ -101,12 +109,14 @@ class PackageModuleResolver(
             case _ => ()
         case N => ()
     
+    // `vendor` is the owner of `path`, so that a file inside nested vendor roots has one target
+    // whether an import or the scan of either root finds it first.
     def includeStatic(vendor: VendorRoot, path: os.Path): Unit =
-      val target = targetFor(vendor, path)
-      if !jsTargets.contains(path) && !copiedTargetPaths(target) then
+      if !jsTargets.contains(path) && os.isFile(path) then
+        val target = targetFor(vendor, path)
+        claimTarget(path, target)
         jsTargets += path -> target
-        copiedTargetPaths += target
-      targetForSource += path -> target
+        targetForSource += path -> target
     
     rootScope.vendors.foreach: vendor =>
       matchedVendorFiles(vendor).foreach(include)
@@ -117,23 +127,23 @@ class PackageModuleResolver(
         resolveSourceImport(source, rawImport.stripSuffix("/*")).foreach(include)
     
     uniqueVendorRoots.foreach: vendor =>
-      staticJavaScriptFiles(vendor).foreach: source =>
-        includeStatic(vendor, source)
-    
-    val compiledTargets = mlsTargets.values.toSet
-    val copiedJsTargets = jsTargets.filterNot:
-      case (_, target) => compiledTargets.contains(target)
+      staticJavaScriptFiles(vendor).foreach(include)
     
     VendorClosure(
       collection.immutable.VectorMap.from(mlsTargets),
-      collection.immutable.VectorMap.from(copiedJsTargets),
+      collection.immutable.VectorMap.from(jsTargets),
       targetForSource.toMap,
     )
   
   /** Expand manifest file patterns under a vendor root. */
   private def matchedVendorFiles(vendor: VendorRoot): Ls[os.Path] =
     val (literalPatterns, globPatterns) = vendor.patterns.partition(pattern => !hasGlobMeta(pattern))
-    val literalFiles = literalPatterns.map(pattern => vendor.root / os.RelPath(pattern)).filter(os.isFile)
+    val literalFiles = literalPatterns.map: pattern =>
+      val file = vendor.root / os.RelPath(pattern)
+      // Skipping the file would only show later, as an import that cannot be resolved.
+      if !os.isFile(file) then
+        throw new Exception(s"Vendor '${vendor.prefix}' lists a file that does not exist: $file")
+      file
     if globPatterns.isEmpty then literalFiles
     else
       import java.nio.file.FileSystems
@@ -173,13 +183,19 @@ class PackageModuleResolver(
         ImportSelection.fileRoot(arg).foreach(path => visit(path.value))
       case _ => ()
   
-  /** Resolve an import seen while scanning a vendored source file. */
+  /** Find the file that an import in a vendored source denotes, if it denotes one. The steps
+    * are those of compilation: a vendor prefix of the importing package, then a module that
+    * the host provides, which is no file, then a path relative to the importing source. */
   private def resolveSourceImport(currentFile: os.Path, rawPath: Str): Opt[os.Path] =
     val from = currentFile / os.up
-    if rawPath.startsWith("./") || rawPath.startsWith("../") || rawPath.startsWith("/") then
-      S(os.Path(io.Path.resolve(from, rawPath).toString))
-    else
-      vendorSource(rawPath, scopeForDirectory(from))
+    vendorSource(rawPath, scopeForDirectory(from)) match
+      case source @ S(_) => source
+      case N => super.tryResolveModulePath(rawPath, from) match
+        case S(ModuleResolver.ResolvedModule.File(file, _)) => S(os.Path(file.toString))
+        case S(_: ModuleResolver.ResolvedModule.Verbatim) => N
+        // The importer reads a path that the resolver gives no meaning to as the path of a
+        // file, so `import "Sibling.mls"` is a dependency like `import "./Sibling.mls"`.
+        case N => S(os.Path(io.Path.resolve(from, rawPath).toString))
   
   /** Find which declared vendor root owns a filesystem path. */
   private def ownerFor(path: os.Path): Opt[VendorRoot] =
@@ -224,6 +240,11 @@ class PackageModuleResolver(
         case S(_) =>
           roots.map:
             case root if root.prefix === StandardLibraryPrefix =>
+              // Every module imports the runtime that `standardLibraryRoot` provides. Another
+              // library under this prefix would take the runtime's place in `vendors/`.
+              if identityPath(root.root) =/= identityPath(standardLibraryRoot) then
+                throw new Exception(
+                  s"Prefix '$StandardLibraryPrefix' must name $standardLibraryRoot, but names ${root.root}")
               root.copy(patterns = (supportFiles ::: root.patterns).distinct)
             case root => root
         case N =>
@@ -265,14 +286,8 @@ class PackageModuleResolver(
 
 object PackageModuleResolver:
   val StandardLibraryPrefix: Str = "std/"
-  private val RuntimeSourceFile: Str = "Runtime.mls"
-  private val TermSourceFile: Str = "Term.mls"
-  
-  def runtimeTarget(packageDir: os.Path): os.Path =
-    vendorTargetRoot(packageDir, StandardLibraryPrefix) / "Runtime.mjs"
-
-  def termTarget(packageDir: os.Path): os.Path =
-    vendorTargetRoot(packageDir, StandardLibraryPrefix) / "Term.mjs"
+  val RuntimeSourceFile: Str = "Runtime.mls"
+  val TermSourceFile: Str = "Term.mls"
   
   /** Resolve a manifest path relative to the package directory. */
   private def resolvePackagePath(packageDir: os.Path, path: Str): os.Path =
