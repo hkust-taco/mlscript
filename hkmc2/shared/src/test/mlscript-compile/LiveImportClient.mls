@@ -1,0 +1,23 @@
+#lang(0.3.x)
+
+import "../js/LiveImportBindings.mjs" as current
+import "../js/LiveImportBindings.mjs/*".{ start, advance, count, read, reader }
+
+module LiveImportClient {
+  fun readOperands() = {
+    start(1)
+    [current, count, advance(), count, current]
+  }
+
+  fun readInClosure() = {
+    start(2)
+    fun evaluate() = [current, count, advance(), read(), current]
+    evaluate()
+  }
+
+  fun passToGetter() = {
+    start(1)
+    let host = reader
+    host.run(current) === current
+  }
+}

@@ -1,0 +1,25 @@
+:.
+
+// Exercise imports in an ordinary compiled client. Each test initializes its own state.
+import "../../mlscript-compile/LiveImportClient.mjs" as Client
+
+// The default and named exports are two views of the same live binding.
+// FIXME: Lowering moves advance() ahead of the first two reads.
+:fixme
+:expect [1, 1, 2, 2, 2]
+Client.readOperands()
+//│ ═══[RUNTIME ERROR] Expected: '[1, 1, 2, 2, 2]', got: '[2, 2, 2, 2, 2]'
+//│ = [2, 2, 2, 2, 2]
+
+// A captured method also needs its namespace receiver to read the updated count.
+// FIXME: The same reordering occurs inside the local function.
+:fixme
+:expect [2, 2, 3, 3, 3]
+Client.readInClosure()
+//│ ═══[RUNTIME ERROR] Expected: '[2, 2, 3, 3, 3]', got: '[3, 3, 3, 3, 3]'
+//│ = [3, 3, 3, 3, 3]
+
+// Looking up the method advances the counter before its argument reads the default.
+:expect true
+Client.passToGetter()
+//│ = true
