@@ -1,3 +1,4 @@
+:.
 :js
 
 import "../../../mlscript-compile/Iter.mls"
@@ -5,7 +6,7 @@ import "../../../mlscript-compile/Iter.mls"
 pattern TailLines(pattern L) =
   | ("\n" ~ (Lines(L) as t)) => t
   | "" => []
-pattern Lines(pattern L) = 
+pattern Lines(pattern L) =
   | (((L as h) ~ (TailLines(L) as t)) => [h, ...t])
   | "" => []
 
@@ -25,28 +26,45 @@ pattern Digit = "0" ..= "9"
 
 pattern Integer = Digit ~ (Integer | "")
 
+:expect true
 "12345" is Integer
 //│ = true
 
 Integer.unapplyStringPrefix("123")
 //│ = MatchSuccess(["123", ""], null)
 
-// Beautiful!
+:expect true
 "123\n456\n789" is Lines of Integer
 //│ = true
 
 fun parseIntegers(input) =
   if input is (Lines of (Integer as n) => parseInt(n, 10)) as n then n
 
+:expect [123, 456, 789]
 parseIntegers of "123\n456\n789"
 //│ = [123, 456, 789]
 
-:e
+pattern Decimal = (Integer as digits) => parseInt(digits, 10)
+
+:expect [123, 456, 789]
+Lines.apply(Decimal, "123\n456\n789")
+//│ = [123, 456, 789]
+
 :re
-// We may need a shorthand syntax to obtain the result of pattern matching.
-// `t through P` means match `t` against `P` and returns the result.
-"123\n456\n789" through Lines(Integer) // ==> [123, 456, 789]
+Lines.apply(Decimal, "123\nx")
+//│ ═══[RUNTIME ERROR] Error: match error
+
+// The proposed infix shorthand is outside the pattern application syntax.
+:noCodeGen
+:e
+"123\n456\n789" through Lines(Integer)
 //│ ╔══[COMPILATION ERROR] Illegal juxtaposition right-hand side (identifier).
-//│ ║  l.+1: 	"123\n456\n789" through Lines(Integer) // ==> [123, 456, 789]
+//│ ║  l.+1: 	"123\n456\n789" through Lines(Integer)
 //│ ╙──      	                ^^^^^^^
-//│ ═══[RUNTIME ERROR] TypeError: Lines1 is not a function
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	"123\n456\n789" through Lines(Integer)
+//│ ║        	                        ^^^^^^^^^^^^^^
+//│ ╟── Pattern 'Lines' cannot be called like a function.
+//│ ║  l.XX: 	pattern Lines(pattern L) =
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── A pattern is applied to a value through its method 'apply', as in `Lines.apply(...)`.

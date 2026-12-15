@@ -9,10 +9,10 @@ open Option.{ Some, None }
 
 module MutMap with ...
 
-class MutMap[A, B](val underlying: Map[A, B]) with
-  
-  set this.(Symbol.iterator) =
-    () => underlying.(Symbol.iterator)()
+class MutMap[A, B](val underlying: Map[A, B]) {
+  @annotations.jsSymbol(Symbol.iterator)
+  fun iterator(): IterableIterator[[A, B]] = underlying.iterator()
+}
 
 fun get[A, B](key: A)(m: MutMap[A, B]): Option[B] =
   // Map.get also admits undefined for absent keys; has excludes that case.

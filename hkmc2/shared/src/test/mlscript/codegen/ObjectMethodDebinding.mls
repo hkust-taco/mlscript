@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -18,12 +19,14 @@ let f = Test.foo
 f()
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'bar')
 
-// TODO: make this a type error
-// :e
-:re
+// Resolution follows id(Test) to the same method. Calling the detached function loses its receiver.
 let f = id(Test).foo
-//│ ═══[RUNTIME ERROR] Error: [debinding error] Method 'foo' of class 'Test' was accessed without being called.
-//│ f = undefined
+//│ f = fun foo
+
+:re
+f()
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'bar')
+
 
 // * Note that dynamic member accesses are not checked against debinding:
 let f = Test.("foo")

@@ -1,5 +1,11 @@
 :.
 
+:e
+class Id(name: UnboundName)
+//│ ╔══[COMPILATION ERROR] Name not found: UnboundName
+//│ ║  l.+1: 	class Id(name: UnboundName)
+//│ ╙──      	               ^^^^^^^^^^^
+
 // Wildcard lookup waits for the module's type members.
 open Types.{ * }
 fun double(n: Scalar): Scalar = n + n

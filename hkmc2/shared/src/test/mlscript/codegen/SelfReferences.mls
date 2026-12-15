@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -29,16 +30,12 @@ Foo.self
 //│ = class Foo { self: ref'1 } as ref'1
 
 
-:e
 module Foo with
   val self = this
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful reference of type Foo.
-//│ ║  l.+2: 	  val self = this
-//│ ║        	             ^^^^
-//│ ╙── Value must be marked as returning a 'module' in order to return a module.
 
-Foo.self
-//│ = class Foo { self: ref'1 } as ref'1
+:expect true
+Foo.self === Foo
+//│ = true
 
 
 object Foo with

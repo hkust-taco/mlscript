@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -117,11 +118,14 @@ fun bar(n, acc) = if n == 0 then acc else bar(n - 1, n + acc)
 
 // * Make sure effect handlers with stack safety can be enabled in one go:
 
+abstract class ConfigEffect with
+  fun call(): Any
+
 // * Here, handlers are not enabled
 :sir
-fun foo(x) = { x.call(), print(42) }
+fun foo(x: ConfigEffect) = { x.call(), print(42) }
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define foo² as fun foo³(x) { do x.call﹖(); return Predef⁰.print⁰(42) }; end
+//│ define foo² as fun foo³(x) { do x.call⁰(); return Predef⁰.print⁰(42) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
@@ -135,8 +139,8 @@ print(h)
 #config(liftDefns: Some(LiftDefns)) // * Needed by effect handlers instrumentation
 
 // * Now, they are
-fun foo(x) = { x.call(), print(42) }
-handle h = Object with
+fun foo(x: ConfigEffect) = { x.call(), print(42) }
+handle h = ConfigEffect with
   fun call()(resume) = "Aborted!"
 foo(h)
 //│ = "Aborted!"
@@ -189,7 +193,7 @@ fstConfig(Pair(1, 2))
 //│ deforest > <<< non-affine syms <<<
 
 fun fst(p) = if p is Pair(x, y) then x
-fun applyTwice(f, x) = f(x) + f(x)
+fun applyTwice(f: Pair -> Int, x: Pair) = f(x) + f(x)
 applyTwice(fst, Pair(1, 2))
 //│ deforest > >>> non-affine syms >>>
 //│ deforest > cap_ub_(term:applyTwice,0)_for_applyTwice⁰

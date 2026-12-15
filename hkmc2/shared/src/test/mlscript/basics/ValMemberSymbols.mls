@@ -1,43 +1,46 @@
+:.
 :js
 :noSanityCheck
 
 
 
 :sir
-class A(val x)
+class A(val x: Int -> Int)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define A⁰ as class A² { val x⁰; constructor A¹(x) { define x⁰ as val x¹ = x; end } }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-let a = A(1)
-//│ a = A(1)
+let a = A(n => n + 1)
+//│ a = A(fun)
 
-// * Currently, we don't get a symbol here, yet
+// The plain selection, qualified selection, and unbound call all target the same field.
 :sir
 a.x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ return a⁰.x﹖
+//│ return a⁰.x¹
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = 1
+//│ = fun
 
-// * Check that the symbol here is the one we expect: `x¹`, from `define x⁰ as val x¹` above
+// The qualifier names the declaring class.
 :sir
 a.A#x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ return a⁰.x¹
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = 1
+//│ = fun
 
 // * Idem
 :sir
-A::x
+:expect 2
+A::x(a, 1)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda;
-//│ @private
-//│ define lambda as fun lambda⁰(self, ...args) { return self.x¹(...args) };
-//│ return lambda⁰
+//│ define lambda as fun lambda⁰(self, ...args) {
+//│   return (self.x¹(...args) as! Int⁰)
+//│ };
+//│ return lambda⁰(a⁰, 1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = fun
+//│ = 2
 
 // * Idem
 :sir
@@ -62,39 +65,41 @@ case A(x) then x
 
 
 :sir
-class A()(val x)
+class A()(val x: Int -> Int)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define A³ as class A⁵ { val x²; constructor A⁴(x) { define x² as val x³ = x; end } }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-let a = A()(1)
+let a = A()(n => n + 1)
 //│ a = A()
 
 :sir
 a.x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ return a¹.x﹖
+//│ return a¹.x³
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = 1
+//│ = fun
 
 :sir
 a.A#x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ return a¹.x³
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = 1
-
-:sir
-A::x
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let lambda;
-//│ @private
-//│ define lambda as fun lambda²(self, ...args) { return self.x³(...args) };
-//│ return lambda²
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
-// * Note: no symbol info here, yet
+:sir
+:expect 2
+A::x(a, 1)
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let lambda;
+//│ define lambda as fun lambda²(self, ...args) {
+//│   return (self.x³(...args) as! Int⁰)
+//│ };
+//│ return lambda²(a¹, 1)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 2
+
+// Select the field on the value bound by the pattern.
 :sir
 case A as a then a.x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -104,8 +109,8 @@ case A as a then a.x
 //│   let a;
 //│   match caseScrut
 //│     A⁵ =>
-//│       set a = caseScrut;
-//│       return a.x﹖
+//│       set a = (caseScrut as! A⁵);
+//│       return a.x³
 //│     else
 //│       throw new globalThis⁰.Error⁰("match error")
 //│   end

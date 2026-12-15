@@ -1,8 +1,9 @@
+:.
 :js
 
 import "../../mlscript-compile/ObjectBuffer.mls"
-open ObjectBuffer
-open annotations
+open ObjectBuffer.{ * }
+open annotations.{ * }
 
 
 :fixme // TODO: fix IR rebinding issue (each symbol should be bound at most once)

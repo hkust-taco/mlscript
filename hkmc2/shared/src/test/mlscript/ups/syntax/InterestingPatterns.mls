@@ -1,22 +1,23 @@
+:.
 :js
 
 import "../../../mlscript-compile/Stack.mls"
 import "../../../mlscript-compile/Option.mls"
 
-open Stack
+open Stack.{ * }
 open Option.{ Some, None }
 
 pattern DropZ = ((:x, :y, :z)) => ({x: x, y: y})
 
 :ucs ups
 pattern SumList = (Nil => 0) | ((Int as hd) :: (SumList as tl)) => hd + tl
-//│ elaborated pattern body: Nil => 0 ∨ Cons(Int as hd‹hd⁰›, SumList as tl‹tl⁰›) => builtin:+⁰(hd¹, tl¹)
+//│ elaborated pattern body: Nil‹open› => 0 ∨ ::‹open›(member:Int⁰ as hd‹hd⁰›, member:SumList⁰ as tl‹tl⁰›) => builtin:+⁰(hd¹, tl¹)
 
 // Flatten the nested tuples. Note that it makes use of biased union.
 pattern Flatten = ([Flatten as hd, ...Flatten as tl] => Array.concat(hd, tl)) | _
 
 object Leaf
-data class Node[A](value: A, left: Node[A], right: Node[A])
+data class Node[A](value: A, left: Node[A] | Leaf, right: Node[A] | Leaf)
 
 pattern TreeDepth = (Leaf => 0) | (Node(_, TreeDepth as left, TreeDepth as right) => 1 + Math.max(left, right))
 
@@ -33,7 +34,7 @@ pattern Transpose = (null => null) | (([[a, b], [c, d]]) => [[a, c], [b, d]])
 // Return the middle element of a list. It won't match if the length is even.
 :ucs ups
 pattern Middle = ([x] => x) | ([x, ...(Middle as m), y] => m)
-//│ elaborated pattern body: [x‹x⁰›] => x¹ ∨ [x‹x²›, ...Middle as m‹m⁰›, y‹y⁰›] => m¹
+//│ elaborated pattern body: [x‹x⁰›] => x¹ ∨ [x‹x²›, ...member:Middle⁰ as m‹m⁰›, y‹y⁰›] => m¹
 
 // Return the leaves of a tree.
 pattern Leaves = (null => Nil) | ([x] => x :: Nil) | ([Leaves as left, Leaves as right] => left ::: right)
@@ -63,9 +64,22 @@ pattern TreeMin =
   | Node(x, TreeMin as left, TreeMin as right) => min(min(left, x), right)
 
 // Check if a binary tree is balanced
-pattern IsBalanced =
-  | Leaf => true
-  | Node(_, IsBalanced as left, IsBalanced as right) => Math.abs(TreeDepth(left) - TreeDepth(right)) <= 1
+pattern Balance =
+  | Leaf => [0, true]
+  | Node(_, Balance as [lh, lb], Balance as [rh, rb]) =>
+    [1 + Math.max(lh, rh), lb && rb && Math.abs(lh - rh) <= 1]
+pattern IsBalanced = (Balance as [_, balanced]) => balanced
+
+:expect [2, true, false, false]
+let one = Node(0, Leaf, Leaf)
+let two = Node(0, one, Leaf)
+let three = Node(0, two, Leaf)
+[TreeDepth.apply(two), IsBalanced.apply(two), IsBalanced.apply(three),
+ IsBalanced.apply(Node(0, three, three))]
+//│ = [2, true, false, false]
+//│ one = Node(0, Leaf, Leaf)
+//│ three = Node(0, Node(0, Node(0, Leaf, Leaf), Leaf), Leaf)
+//│ two = Node(0, Node(0, Leaf, Leaf), Leaf)
 
 // Extract the path from root to a target value in a binary tree
 pattern PathToValue(pattern Target) = 

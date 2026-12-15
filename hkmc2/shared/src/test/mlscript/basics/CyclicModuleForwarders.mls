@@ -1,12 +1,25 @@
+:.
 :js
+
+:e
+module WrongA with
+  fun forward: module WrongB = WrongB.forward
+module WrongB with
+  fun forward: module WrongA = WrongA.forward
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'module WrongA' at an unrelated type 'module WrongB'
+//│ ║  l.+2: 	  fun forward: module WrongB = WrongB.forward
+//│ ╙──      	                               ^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'module WrongB' at an unrelated type 'module WrongA'
+//│ ║  l.+4: 	  fun forward: module WrongA = WrongA.forward
+//│ ╙──      	                               ^^^^^^^^^^^^^^
 
 fun f: module M2 = M1.List
 module M1 with
   fun List: module M2 = M2.List
 module M2 with
-  fun List: module M1 = M1.List
+  fun List: module M2 = M1.List
 
-:breakme // TODO: init error
+:breakme // Both getters are defined. Calling either one recurses without a base case.
 :e
 f
 //│ ═══[RUNTIME ERROR] RangeError: Maximum call stack size exceeded

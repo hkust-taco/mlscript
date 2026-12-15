@@ -1,26 +1,47 @@
+:.
 :js
 
 import "../../mlscript-compile/StrOps.mls"
 
 
-StrOps.{~}
-//│ = fun concat2
+// The local open exposes concat2 and from. The builtin unary ~ has priority over wildcard imports.
+:expect "a123"
+StrOps.{concat2("a", from(123))}
+//│ = "a123"
 
+StrOps.{~}
+//│ = fun
+
+:e
 StrOps.{~}("a", "b")
-//│ = "ab"
+//│ ╔══[COMPILATION ERROR] Builtin '~' is not a binary operator
+//│ ║  l.+1: 	StrOps.{~}("a", "b")
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^
+//│ ═══[COMPILATION ERROR] Cannot call non-binary builtin symbol '~'
+//│ ═══[RUNTIME ERROR] Error: Cannot call non-binary builtin symbol '~'
 
 :e
 StrOps.{~}("a", "b", "c")
-//│ ╔══[COMPILATION ERROR] Expected 2 arguments, got 3
+//│ ╔══[COMPILATION ERROR] Unexpected arguments for builtin symbol '~'
 //│ ║  l.+1: 	StrOps.{~}("a", "b", "c")
 //│ ╙──      	          ^^^^^^^^^^^^^^^
-//│ = "ab"
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+:e
 StrOps.{"a" ~ "b"}
-//│ = "ab"
+//│ ╔══[COMPILATION ERROR] Builtin '~' is not a binary operator
+//│ ║  l.+1: 	StrOps.{"a" ~ "b"}
+//│ ╙──      	        ^^^^^^^^^
+//│ ═══[COMPILATION ERROR] Cannot call non-binary builtin symbol '~'
+//│ ═══[RUNTIME ERROR] Error: Cannot call non-binary builtin symbol '~'
 
+:e
 StrOps.{"a" ~ from(123)}
-//│ = "a123"
+//│ ╔══[COMPILATION ERROR] Builtin '~' is not a binary operator
+//│ ║  l.+1: 	StrOps.{"a" ~ from(123)}
+//│ ╙──      	        ^^^^^^^^^^^^^^^
+//│ ═══[COMPILATION ERROR] Cannot call non-binary builtin symbol '~'
+//│ ═══[RUNTIME ERROR] Error: Cannot call non-binary builtin symbol '~'
 
 
 // Lexed as Str .~
@@ -33,9 +54,6 @@ StrOps.~
 //│ ╔══[COMPILATION ERROR] Name not found: .~
 //│ ║  l.+1: 	StrOps.~
 //│ ╙──      	      ^^
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful reference of type StrOps.
-//│ ║  l.+1: 	StrOps.~
-//│ ╙──      	^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 

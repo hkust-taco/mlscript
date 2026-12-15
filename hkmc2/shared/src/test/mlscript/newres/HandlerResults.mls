@@ -2,7 +2,7 @@
 :lift
 :effectHandlers
 
-// FIXME: Propagate the possible results of resumptive handlers. This handler
+// FIXME (#657): Propagate the possible results of resumptive handlers. This handler
 // aborts with {answer: 42}; the handled body's final record is unreachable.
 :fixme
 :expect 42

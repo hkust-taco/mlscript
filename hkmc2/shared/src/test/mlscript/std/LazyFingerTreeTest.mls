@@ -1,10 +1,11 @@
+:.
 :js
 
 import "../../mlscript-compile/LazyFingerTree.mls"
 import "../../mlscript-compile/FingerTreeList.mls"
 import "../../mlscript-compile/MutMap.mls"
 
-open LazyFingerTree
+open LazyFingerTree.{ mk, concat, dropLeftRight, equals, __concat, __split }
 
 // Splices
 

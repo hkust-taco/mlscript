@@ -1,8 +1,9 @@
+:.
 :js
 :effectHandlers
 :lift
 
-open annotations
+open annotations.{ * }
 
 :w
 handle h = Object with

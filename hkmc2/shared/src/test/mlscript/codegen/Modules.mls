@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -22,27 +23,32 @@ None
 //│ = class None
 
 :sjs
-:re
+:e
 None()
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	None()
+//│ ║        	^^^^^^
+//│ ╟── Module 'None' cannot be called like a function.
+//│ ║  l.XX: 	module None
+//│ ╙──      	^^^^^^^^^^^
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ return runtime.safeCall(None1())
+//│ throw "This code cannot be run as its compilation yielded an error."
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ ═══[RUNTIME ERROR] TypeError: Class constructor None cannot be invoked without 'new'
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 new None
-//│ ╔══[COMPILATION ERROR] Expected a statically known class; found reference of type None.
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
 //│ ║  l.+1: 	new None
-//│ ║        	    ^^^^
-//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
-//│ = None
+//│ ║        	^^^^^^^^
+//│ ╟── Module 'None' cannot be instantiated with keyword 'new'.
+//│ ║  l.XX: 	module None
+//│ ╙──      	^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :sjs
-:e
+:expect None
 new! None
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful reference of type None.
-//│ ║  l.+1: 	new! None
-//│ ╙──      	     ^^^^
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ return globalThis.Object.freeze(new None1())
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -107,10 +113,13 @@ M.y
 :e
 :re
 M.oops
-//│ ╔══[COMPILATION ERROR] Module 'M' does not contain member 'oops'
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	M.oops
-//│ ╙──      	 ^^^^^
-//│ ═══[RUNTIME ERROR] Error: Access to required field 'oops' yielded 'undefined'
+//│ ║        	^^^^^^
+//│ ╟── Module 'M' does not contain member 'oops'
+//│ ║  l.XX: 	module M with
+//│ ╙──      	^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // Note: this used to fail, but we now set the module's own binding as the first thing in the static ctor

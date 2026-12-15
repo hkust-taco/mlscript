@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -23,12 +24,8 @@ let s = Example.f
 s(123)
 //│ = [123, 456]
 
-:e
+:expect [123, 456]
 Example |>. s(123)
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful reference of type Example.
-//│ ║  l.+1: 	Example |>. s(123)
-//│ ║        	^^^^^^^
-//│ ╙── Module argument passed to a non-module parameter.
 //│ = [123, 456]
 
 

@@ -1,3 +1,4 @@
+:.
 :js
 
 // This is an interesting experiment in evaluation context.
@@ -6,7 +7,7 @@
 
 import "../../../mlscript-compile/Option.mls"
 
-open annotations
+open annotations.{ * }
 open Option.{ Some, None }
 
 
@@ -24,16 +25,34 @@ data class Term with
   let _freeVars = None
   
   // Compute free variables. Retrieve the cache if it exists.
-  fun freeVars = if _freeVars is
+  fun freeVars: Set[Ident] = if _freeVars is
     Some(fv) then fv
     None then
       let fv = if this is
+        Lit(_) then mkSet()
         Var(name) then mkSet of name
-        App(lhs, rhs) then lhs.freeVars.union(rhs.freeVars)
+        App(lhs, rhs) | Add(lhs, rhs) then lhs.freeVars.union(rhs.freeVars)
         Abs(name, body) then body.freeVars.difference(mkSet of name)
       set _freeVars = Some(fv)
       fv
   
+  // Identifiers compare by object identity. A fresh binder can keep its printed name.
+  fun subst(name: Ident, value: Term): Term = {
+    let replacements = new Map([[name, value]])
+    fun visit(term: Term): Term = if term is
+      Lit(_) then term
+      Var(id) then if replacements.get(id) is Term as replacement then replacement else term
+      App(lhs, rhs) then App(visit(lhs), visit(rhs))
+      Add(lhs, rhs) then Add(visit(lhs), visit(rhs))
+      Abs(id, body) then
+        let previous = replacements.get(id)
+        let binder = if value.freeVars.has(id) then Ident(id.name) else id
+        replacements.set(id, Var(binder))
+        let result = Abs(binder, visit(body))
+        if previous is Term then replacements.set(id, previous) else replacements.delete(id)
+        result
+    visit(this)
+  }
   // Pretty-print the term.
   fun show =
     fun par(t) = if t is
@@ -73,7 +92,7 @@ module CBV with
   pattern Steps = Step as Steps | _
 
 
-fun eval(term) =
+fun eval(term: Term) =
   print("Evaluating:", term.show)
   if term is
     CBV.Step(next) then eval(next)
@@ -127,4 +146,26 @@ eval(x)
 //│ > Evaluating: 2
 //│ > Done.
 
+
+:expect true
+let xId = Ident('x)
+let yId = Ident('y)
+let identity = Abs(yId, Var(yId))
+let application = App(Abs(xId, Var(xId)), identity)
+assert application is CBV.Step(result), result === identity
+//│ = true
+//│ application = App(Abs(Ident("x"), Var(Ident("x"))), Abs(Ident("y"), Var(Ident("y"))))
+//│ identity = Abs(Ident("y"), Var(Ident("y")))
+//│ xId = Ident("x")
+//│ yId = Ident("y")
+
+:expect true
+Abs(yId, App(Var(xId), Var(yId))).subst(xId, Var(yId)) is
+  Abs(binder, App(Var(free), Var(bound))) where free === yId && bound === binder && binder !== free
+//│ = true
+
+:expect true
+Abs(xId, Var(xId)).subst(xId, Lit(42)) is
+  Abs(binder, Var(bound)) where binder === bound
+//│ = true
 

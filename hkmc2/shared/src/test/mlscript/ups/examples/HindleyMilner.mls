@@ -1,3 +1,4 @@
+:.
 :js
 
 // Hindley-Milner type inference implementation
@@ -6,7 +7,7 @@ import "../../../mlscript-compile/Option.mls"
 import "../../../mlscript-compile/Iter.mls"
 import "../../../mlscript-compile/Runtime.mls"
 
-open annotations
+open annotations.{ * }
 open Option.{ Some, None }
 
 data class Type with
@@ -31,7 +32,7 @@ data class Type with
   let _freeVars = None
   
   // Get free type variables
-  fun freeVars = if _freeVars is
+  fun freeVars: Set[Str] = if _freeVars is
     Some(vars) then vars
     None then
       let vars = if this is
@@ -90,7 +91,7 @@ data class Subst(map: Map[Str, Type]) with
       if vars.has(key) is false then newMap.set(key, value)
     Subst(newMap).apply(typ)
   
-  fun compose(that) =
+  fun compose(that: Subst) =
     let newMap = new Map()
     that.map Iter.each of case [key, value] then
       newMap.set(key, apply(value))
@@ -107,15 +108,17 @@ data class Subst(map: Map[Str, Type]) with
 let emptySub = Subst(new Map())
 //│ emptySub = Subst(Map(0) {})
 
-fun (~>) applyPattern(x, P) =
+fun (~>) applyPattern[A, B](x: A, P: Runtime.Pattern[A, B]): B =
   if P.unapply(x) is Runtime.MatchSuccess(result, _) then result
 
+fun unify'(t1: Type, t2: Type): Subst = [t1, t2] ~> Unify
+//
 // Note that how we use `where` clauses in disjunction patterns with bindings.
 pattern Unify =
   (
     ([TFun(l1, r1), TFun(l2, r2)]) =>
-      let s1 = [l1, l2] ~> Unify
-      let s2 = [s1.apply(r1), s1.apply(r2)] ~> Unify
+      let s1 = unify'(l1, l2)
+      let s2 = unify'(s1.apply(r1), s1.apply(r2))
       s2.compose(s1)
   ) | (
     (
@@ -132,9 +135,7 @@ pattern Unify =
     ([TPrim(name1), TPrim(name2)] where name1 === name2) => emptySub
   )
 
-fun unify'(t1, t2) = [t1, t2] ~> Unify
-
-fun unify(t1, t2) = if
+fun unify(t1: Type, t2: Type): Subst = if
   t1 is TVar(name1) and t2 is TVar(name2) and name1 === name2 then emptySub
   t1 is TVar(name) and
     t2.hasFreeVar(name) then throw new Error("Occurs check failed")
@@ -177,7 +178,6 @@ unify(TVar("t1"), TFun(TVar("t1"), TInt)).show
 unify'(TVar("t1"), TFun(TVar("t1"), TInt)).show
 //│ ═══[RUNTIME ERROR] Error: match error
 
-// Note: missing type arguments for `Map`.
 data class Env(bindings: Map[Str, Scheme]) with
   fun lookup(name) =
     if bindings.has(name) then bindings.get(name)
@@ -188,22 +188,27 @@ data class Env(bindings: Map[Str, Scheme]) with
     newBindings.set(name, scheme)
     Env(newBindings)
   
-  fun freeVars =
+  fun freeVars: Set[Str] =
     let vars = new Set([])
     bindings.values() Iter.each of scheme =>
-      scheme => scheme.typ.freeVars Iter.each of v => vars.add(v)
+      scheme.typ.freeVars.difference(scheme.vars) Iter.each of v => vars.add(v)
     vars
   
-  fun generalize(typ) =
-    let envFree = freeVars
-    let typeFree = typ.freeVars
-    let genVars = new Set([])
-    typeFree Iter.each of v =>
-      if envFree.has(v) is false then genVars.add(v)
-    Scheme(genVars, typ)
+  fun generalize(typ: Type) =
+    Scheme(typ.freeVars.difference(freeVars), typ)
 
 let emptyEnv = Env(new Map())
 //│ emptyEnv = Env(Map(0) {})
+
+:expect [true, false]
+let scheme = Scheme(mkSet('a), TFun(TVar('a), TVar('b)))
+let env = emptyEnv.extend('f, scheme)
+let generalized = env.generalize(scheme.typ)
+[generalized.vars.has('a), generalized.vars.has('b)]
+//│ = [true, false]
+//│ env = Env(Map(1) {"f" => Scheme(Set(1) {"a"}, TFun(TVar("a"), TVar("b")))})
+//│ generalized = Scheme(Set(1) {"a"}, TFun(TVar("a"), TVar("b")))
+//│ scheme = Scheme(Set(1) {"a"}, TFun(TVar("a"), TVar("b")))
 
 class Gen with
   let counter = 0
@@ -222,7 +227,10 @@ class Gen with
     set counter += 1
     TVar(name)
 
-fun infer(env, term)(using gen: Gen) = if term is
+// Recursive calls to infer require automatic insertion of the contextual Gen.
+#lang(0.2.x)
+
+fun infer(env: Env, term: Term)(using gen: Gen): [Subst, Type] = if term is
   IntLit then [emptySub, TInt]
   BoolLit then [emptySub, TBool]
   Var(name) and env.lookup(name) is Scheme(vars, typ) then
@@ -245,11 +253,11 @@ fun infer(env, term)(using gen: Gen) = if term is
     infer(env1, body) is [s, t] then [s, TFun(s.apply(tv), t)]
 
 // Type inference with generalization
-fun inferTop(env, name, term)(using Gen) =
+fun inferTop(env: Env, name, term: Term)(using Gen) =
   if infer(env, term) is [subst, typ] then...
   [subst, env.generalize(typ)]
 
-fun (|-) inferType(env, term) =
+fun (|-) inferType(env: Env, term: Term) =
   using Gen = new Gen
   env.generalize(infer(env, term).1).show
 

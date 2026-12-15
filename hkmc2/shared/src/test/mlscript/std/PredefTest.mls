@@ -19,6 +19,17 @@ id()
 //│ ╙──      	^^^^^^^^^
 //│ ═══[RUNTIME ERROR] Error: MLscript call unexpectedly returned `undefined`, the forbidden value.
 
+:noCodeGen
+:e
+id(1, 2)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	id(1, 2)
+//│ ║        	^^^^^^^^
+//│ ╟── Function 'id' expected 1 argument, but got 2
+//│ ║  in ../../mlscript-compile/Predef.mls
+//│ ║  l.XX: 	fun id(x) = x
+//│ ╙──      	^^^^^^^^^
+
 
 print(1, 2, 3)
 //│ > 1 2 3

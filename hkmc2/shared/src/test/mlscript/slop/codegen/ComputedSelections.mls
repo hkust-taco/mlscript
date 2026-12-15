@@ -1,5 +1,4 @@
 :.
-:js
 
 open annotations.{ fresh, jsSymbol, inline }
 

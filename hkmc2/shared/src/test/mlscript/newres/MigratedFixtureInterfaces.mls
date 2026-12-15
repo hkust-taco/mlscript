@@ -92,3 +92,27 @@ iteratorValue(specialized)
 //│ = 7
 //│ items = Set(1) {SpecialItem { value: 7 }}
 //│ specialized = Iterator {}
+
+
+import "../../mlscript-compile/MutMap.mls"
+import "../../mlscript-compile/Iter.mls"
+
+// Iterating a map supplies both entry types to the callback.
+:expect [42]
+fun totals(m: MutMap.MutMap[Str, Item]) =
+  Iter.mapping(m, case [key, item] then key.length + item.value)
+val entries: MutMap.MutMap[Str, Item] = MutMap.empty
+entries |> MutMap.insert("ab", Item(40))
+[...totals(entries)]
+//│ = [42]
+//│ entries = MutMap(Map(1) {"ab" => Item(40)})
+
+:e
+fun invalid(m: MutMap.MutMap[Str, Item]) =
+  Iter.filtering(m, case [key, item] then item.toUpperCase() == key)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	  Iter.filtering(m, case [key, item] then item.toUpperCase() == key)
+//│ ║        	                                          ^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Item' does not contain member 'toUpperCase'
+//│ ║  l.+1: 	fun invalid(m: MutMap.MutMap[Str, Item]) =
+//│ ╙──      	                                  ^^^^

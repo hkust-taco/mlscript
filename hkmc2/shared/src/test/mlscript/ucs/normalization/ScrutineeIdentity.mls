@@ -1,3 +1,4 @@
+:.
 :js
 
 data class Box(value)
@@ -12,7 +13,7 @@ fun classify(x) = if
   else "unboxed"
 //│ Normalized:
 //│ >  ‹if|while›
-//│ >    x is Box(arg$Box$0$) and
+//│ >    x is member:Box⁰^term:classify⁰(arg$Box$0$) and
 //│ >      tmp:arg$Box$0$ is 0 then "zero"
 //│ >      tmp:arg$Box$0$ is 1 then "one"
 //│ >      else "other"
@@ -71,9 +72,9 @@ fun shadow(x) = if
   else -1
 //│ Normalized:
 //│ >  ‹if|while›
-//│ >    x is Box(arg$Box$0$) and
+//│ >    x is member:Box⁰^term:shadow⁰(arg$Box$0$) and
 //│ >      let x = tmp:arg$Box$0$⁰
-//│ >      x is Box(arg$Box$0$) and
+//│ >      x is member:Box⁰^term:shadow⁰(arg$Box$0$) and
 //│ >        let y = tmp:arg$Box$0$¹
 //│ >        else y¹
 //│ >      else builtin:-⁰(1)

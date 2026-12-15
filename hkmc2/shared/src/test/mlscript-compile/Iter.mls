@@ -138,7 +138,7 @@ fun adaptIterable(iterable, makeNext: Function) = IterableImpl of () =>
   IteratorImpl of makeNext of iterator
 
 fun mapping[A, B](xs: Iterable[A], op: A -> B) =
-  xs adaptIterable of (iterator: Iterator) => () =>
+  xs adaptIterable of (iterator: Iterator[A]) => () =>
     let next = iterator.next()
     if next.done then
       Result.Done
@@ -178,7 +178,7 @@ fun flattening(xss) =
           else Result.Next of next.value
 
 fun filtering[A](xs: Iterable[A], op: A -> Bool) =
-  xs adaptIterable of (iterator: Iterator) => () =>
+  xs adaptIterable of (iterator: Iterator[A]) => () =>
     let next = iterator.next()
     while next.done is false and op(next.value) is false do
       set next = iterator.next()

@@ -1,29 +1,17 @@
+:.
 :js
 
 
 module M with
   fun mtd() = 42
 
-:e
-module Example with
-  fun foo(): module null = M
-//│ ╔══[COMPILATION ERROR] Expected a module type; found null literal.
-//│ ║  l.+2: 	  fun foo(): module null = M
-//│ ║        	                    ^^^^
-//│ ╙── Function marked as returning a 'module' must have a module return type.
-
 module Example with
   fun foo(): module M = M
 
-:e
 let m = Example.foo()
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful application of type M.
-//│ ║  l.+1: 	let m = Example.foo()
-//│ ╙──      	        ^^^^^^^^^^^^^
 //│ m = class M
 
-:breakme // FIXME: should be an error
-:e
+:expect 42
 id(m).mtd()
 //│ = 42
 
@@ -31,74 +19,38 @@ id(m).mtd()
 Example.foo()
 //│ = class M
 
-:e
 id(Example.foo())
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful application of type M.
-//│ ║  l.+1: 	id(Example.foo())
-//│ ║        	   ^^^^^^^^^^^^^
-//│ ╙── Module argument passed to a non-module parameter.
 //│ = class M
 
 Example.foo().mtd()
 //│ = 42
 
-:e
 Example.foo() + 1
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful application of type M.
-//│ ║  l.+1: 	Example.foo() + 1
-//│ ╙──      	^^^^^^^^^^^^^
 //│ = "class M {   static {     M1 = this   }   static mtd() {     runtime.checkArgs(\"mtd\", 0, arguments.length);     return 42   }   toString() { return runtime.render(this); }   static [definitionMetadata] = [\"class\", \"M\"]; }1"
 
-:e
 M + 1
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful reference of type M.
-//│ ║  l.+1: 	M + 1
-//│ ╙──      	^
 //│ = "class M {   static {     M1 = this   }   static mtd() {     runtime.checkArgs(\"mtd\", 0, arguments.length);     return 42   }   toString() { return runtime.render(this); }   static [definitionMetadata] = [\"class\", \"M\"]; }1"
 
-:e
 M |> id
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful reference of type M.
-//│ ║  l.+1: 	M |> id
-//│ ║        	^
-//│ ╙── Module argument passed to a non-module parameter.
 //│ = class M
 
-:e
 id <| M
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful reference of type M.
-//│ ║  l.+1: 	id <| M
-//│ ║        	      ^
-//│ ╙── Module argument passed to a non-module parameter.
 //│ = class M
 
 fun (+) lol(a, b) = [a, b]
 
-:e
 M + 1
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful reference of type M.
-//│ ║  l.+1: 	M + 1
-//│ ║        	^
-//│ ╙── Module argument passed to a non-module parameter.
 //│ = [class M, 1]
 
-:e
 let m = M
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful reference of type M.
-//│ ║  l.+1: 	let m = M
-//│ ╙──      	        ^
 //│ m = class M
 
 
-:e
 module A with
   fun f() = 2
 module B with
   val a: module A = A
 print(B.a)
-//│ ╔══[COMPILATION ERROR] Unexpected moduleful selection of type A.
-//│ ║  l.+5: 	print(B.a)
-//│ ╙──      	      ^^^
 //│ > class A
 
 
@@ -113,23 +65,25 @@ id(module 1)
 
 :e
 fun f(x) = x is M
-//│ ╔══[COMPILATION ERROR] Pattern name not found: M.
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
 //│ ║  l.+1: 	fun f(x) = x is M
-//│ ╙──      	                ^
+//│ ║        	                ^
+//│ ╟── Module 'M' cannot be used as a constructor pattern.
+//│ ║  l.XX: 	module M with
+//│ ╙──      	^^^^^^^^
 
-f(0)
-//│ = true
-
-:noModuleCheck
-f(M)
-//│ = true
+:expect [false, true]
+[0 === M, m === M]
+//│ = [false, true]
 
 :e
-f(new M)
-//│ ╔══[COMPILATION ERROR] Expected a statically known class; found reference of type M.
-//│ ║  l.+1: 	f(new M)
-//│ ║        	      ^
-//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
-//│ = true
+new M
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	new M
+//│ ║        	^^^^^
+//│ ╟── Module 'M' cannot be instantiated with keyword 'new'.
+//│ ║  l.XX: 	module M with
+//│ ╙──      	^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 

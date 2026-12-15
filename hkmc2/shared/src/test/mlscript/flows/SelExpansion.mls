@@ -1,193 +1,131 @@
+:.
 :js
-:flow
-// :df
 
 :global
-:sf
+:sr
 
 
 class Foo with
   val a = 123
 module Foo with
   fun foo(x: Foo) = x.a
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   class Foo⁰::Foo¹ {
 //│     val a⁰::a¹ ‹flow:a⁰› = 123
 //│   },
-//│   module Foo⁰::Foo² {
-//│     fun foo⁰::foo¹(x⁰: Foo⁰^foo¹) ‹flow:foo⁰› = x⁰.aˀˀˀ{ ~> x⁰.a⁰ }
-//│   }
-//│ where
-//│     x⁰  <~  type Foo
-//│     flow:a⁰  <~  123
-//│     flow:foo⁰  <~  ((type Foo) -> flow:a⁰)
+//│   module Foo⁰::Foo² { fun foo⁰::foo¹(x⁰: Foo⁰^foo¹) ‹flow:foo⁰› = x⁰.a⁰ }
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 let f = new Foo()
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   let f⁰,
-//│   f⁰ = new Foo⁰()
-//│ where
-//│     f⁰  <~  Foo()
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   let f⁰, f⁰ = new Foo⁰()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ f = Foo { a: 123 }
 
 f.a
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   f⁰.a⁰{ ~> f⁰.a⁰ }
-//│ where
-//│     f⁰  <~  Foo()
-//│     f⁰  ~>  {a: ⋅a⁰}
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   f⁰.a⁰
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 123
 
 :e
 :re
 f.a.b
-//│ ╔══[COMPILATION ERROR] Unresolved selection:
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	f.a.b
 //│ ║        	^^^^^
-//│ ╟── Type `123` does not contain member 'b'
+//│ ╟── Integer literal does not contain member 'b'
 //│ ║  l.XX: 	  val a = 123
 //│ ╙──      	          ^^^
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   f⁰.a⁰{ ~> f⁰.a⁰ }.bˀˀˀ
-//│ where
-//│     f⁰  <~  Foo()
-//│     f⁰  ~>  {a: ⋅a⁰}  {a: ⋅a¹}
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   f⁰.a⁰.bˀˀˀ
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+// Companion functions take the receiver explicitly.
 :sjs
-f.foo
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   f⁰.Foo⁰.foo⁰{ ~> Foo⁰.foo⁰(f⁰)‹app⁰› }
-//│ where
-//│     f⁰  <~  Foo()
-//│     f⁰  ~>  {a: ⋅a⁰}  {a: ⋅a¹}  {foo: ⋅foo⁰}
+Foo.foo(f)
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   Foo⁰.foo⁰(f⁰)‹app⁰›
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ return runtime.safeCall(Foo1.foo(f))
+//│ let x; x = f; return x.a
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 123
 
 
 fun id(x) = x
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   fun id⁰::id¹(x¹) ‹flow:id⁰› = x¹
-//│ where
-//│     flow:id⁰  <~  ((x¹) -> x¹)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-id(f).foo
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   id⁰(f⁰)‹app¹›.Foo⁰.foo⁰{ ~> Foo⁰.foo⁰(id⁰(f⁰)‹app¹›)‹app²› }
-//│ where
-//│     f⁰  <~  Foo()
-//│     f⁰  ~>  {a: ⋅a⁰}  {a: ⋅a¹}  {foo: ⋅foo⁰}
-//│     f⁰  ->  x¹
-//│     app¹  <~  Foo()
-//│     app¹  ~>  {foo: ⋅foo¹}
+Foo.foo(id(f))
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   Foo⁰.foo⁰(id⁰(f⁰)‹app¹›)‹app²›
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 123
 
 
 let id(x) = x
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   let id²,
-//│   id² = (x²) => x²
-//│ where
-//│     id²  <~  ((x²) -> x²)
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   let id², id² = (x²) => x²
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ id = fun id
 
-id(f).foo
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   id²(f⁰)‹app³›.Foo⁰.foo⁰{ ~> Foo⁰.foo⁰(id²(f⁰)‹app³›)‹app⁴› }
-//│ where
-//│     f⁰  <~  Foo()
-//│     f⁰  ~>  {a: ⋅a⁰}  {a: ⋅a¹}  {foo: ⋅foo⁰}
-//│     f⁰  ->  x¹  x²
-//│     id²  <~  ((x²) -> x²)
-//│     id²  ~>  ((f⁰) -> app³)
-//│     app³  <~  Foo()
-//│     app³  ~>  {foo: ⋅foo²}
+Foo.foo(id(f))
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   Foo⁰.foo⁰(id²(f⁰)‹app³›)‹app⁴›
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 123
 
 
 fun id(x) = x
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   fun id³::id⁴(x³) ‹flow:id¹› = x³
-//│ where
-//│     flow:id¹  <~  ((x³) -> x³)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 id(0)
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   id³(0)‹app⁵›
-//│ where
-//│     app⁵  <~  0
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 0
 
-// * Note the flow confusion due to lack of polymorphism:
-:e
-id(f).foo
-//│ ╔══[COMPILATION ERROR] Unresolved selection:
-//│ ║  l.+1: 	id(f).foo
-//│ ║        	^^^^^^^^^
-//│ ╟── Type `0` does not contain member 'foo'
-//│ ║  l.XX: 	id(0)
-//│ ╙──      	   ^
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   id³(f⁰)‹app⁶›.Foo⁰.foo⁰{ ~> Foo⁰.foo⁰(id³(f⁰)‹app⁶›)‹app⁷› }
-//│ where
-//│     f⁰  <~  Foo()
-//│     f⁰  ~>  {a: ⋅a⁰}  {a: ⋅a¹}  {foo: ⋅foo⁰}
-//│     f⁰  ->  x¹  x²  x³
-//│     app⁶  <~  0  Foo()
-//│     app⁶  ~>  {foo: ⋅foo³}
+// The call with 0 must not affect the field lookup through this call.
+:expect 123
+id(f).a
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   id³(f⁰)‹app⁶›.a⁰
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 123
 
 
 :e
-fun test(g) = g.foo
-//│ ╔══[COMPILATION ERROR] Cannot resolve selection
-//│ ║  l.+1: 	fun test(g) = g.foo
-//│ ╙──      	              ^^^^^
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   fun test⁰::test¹(g⁰) ‹flow:test⁰› = g⁰.fooˀˀˀ
-//│ where
-//│     g⁰  ~>  {foo: ⋅foo⁴}
-//│     flow:test⁰  <~  ((g⁰) -> ⋅foo⁴)
+fun test(g) = g.a
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun test(g) = g.a
+//│ ║        	              ^^^
+//│ ╟── Cannot resolve member 'a' of a value with unknown shape.
+//│ ╟── Parameter 'g' admits values of unknown shape.
+//│ ║  l.+1: 	fun test(g) = g.a
+//│ ║        	         ^
+//│ ╟── 'test' is exposed by this compilation unit.
+//│ ║  l.+1: 	fun test(g) = g.a
+//│ ╙──      	^^^^^^^^^^^
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   fun test⁰::test¹(g⁰) ‹flow:test⁰› = g⁰.aˀˀˀ
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :re
 test(f)
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   test⁰(f⁰)‹app⁸›
-//│ where
-//│     f⁰  <~  Foo()
-//│     f⁰  ~>  {a: ⋅a⁰}  {a: ⋅a¹}  {foo: ⋅foo⁰}
-//│     f⁰  ->  x¹  x²  x³  g⁰
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   test⁰(f⁰)‹app⁷›
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ ═══[RUNTIME ERROR] Error: Access to required field 'foo' yielded 'undefined'
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-fun test(g) = g.foo
+private fun test(g) = g.a
 test(f)
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   fun test²::test³(g¹) ‹flow:test¹› = g¹.Foo⁰.foo⁰{ ~> Foo⁰.foo⁰(g¹)‹app⁹› },
-//│   test²(f⁰)‹app¹⁰›
-//│ where
-//│     f⁰  <~  Foo()
-//│     f⁰  ~>  {a: ⋅a⁰}  {a: ⋅a¹}  {foo: ⋅foo⁰}
-//│     f⁰  ->  x¹  x²  x³  g⁰  g¹
-//│     g¹  <~  Foo()
-//│     g¹  ~>  {foo: ⋅foo⁵}
-//│     flow:test¹  <~  ((g¹) -> ⋅foo⁵)
-//│     flow:test¹  ~>  ((f⁰) -> app¹⁰)
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   @private fun test²::test³(g¹) ‹flow:test¹› = g¹.a⁰, test²(f⁰)‹app⁸›
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 123
 
@@ -197,44 +135,32 @@ module AA with
       val x: Int = 1
     module CC with
       fun getX(self: CC) = self.x
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   module AA⁰::AA¹ {
 //│     module BB⁰::BB¹ {
 //│       class CC⁰::CC¹ {
 //│         val x⁴::x⁵: Int⁰^CC¹^x⁵ ‹flow:x⁰› = 1
 //│       },
-//│       module CC⁰::CC² {
-//│         fun getX⁰::getX¹(self⁰: ⟨BB¹.⟩CC⁰^getX¹) ‹flow:getX⁰› = self⁰.xˀˀˀ{ ~> self⁰.x⁴ }
-//│       }
+//│       module CC⁰::CC² { fun getX⁰::getX¹(self⁰: BB¹.this.CC⁰^getX¹) ‹flow:getX⁰› = self⁰.x⁴ }
 //│     }
 //│   }
-//│ where
-//│     self⁰  <~  type CC
-//│     flow:x⁰  <~  1
-//│     flow:getX⁰  <~  ((type CC) -> flow:x⁰)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :sjs
 new AA.BB.CC().x
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   new AA⁰.BB⁰.CC⁰().xˀˀˀ{ ~> new AA⁰.BB⁰.CC⁰().x⁴ }
-//│ where
-//│     
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   new AA⁰.BB⁰.CC⁰().x⁴
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let tmp1; tmp1 = globalThis.Object.freeze(new AA1.BB.CC()); return tmp1.x
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
 
 :sjs
-new AA.BB.CC().getX
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   new AA⁰.BB⁰.CC⁰().AA⁰.BB⁰.CC⁰.getX⁰{ ~> AA⁰.BB⁰.CC⁰.getX⁰(new AA⁰.BB⁰.CC⁰())‹app¹¹› }
-//│ where
-//│     
+AA.BB.CC.getX(new AA.BB.CC())
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   AA⁰.BB⁰.CC⁰.getX⁰(new AA⁰.BB⁰.CC⁰())‹app⁹›
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let tmp2;
-//│ tmp2 = globalThis.Object.freeze(new AA1.BB.CC());
-//│ return runtime.safeCall(AA1.BB.CC.getX(tmp2))
+//│ let tmp2; tmp2 = globalThis.Object.freeze(new AA1.BB.CC()); return tmp2.x
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
 
@@ -244,34 +170,23 @@ let foo =
   module A with
     fun test(a) = 1
   new A
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   let foo²,
-//│   foo² = {
-//│     class A⁰::A¹ {
-//│       
-//│     },
-//│     module A⁰::A² {
-//│       fun test⁴::test⁵(a²) ‹flow:test²› = 1
-//│     },
-//│     new A⁰
-//│   }
-//│ where
-//│     foo²  <~  A
-//│     flow:test²  <~  ((a²) -> 1)
+//│   foo² = { class A⁰::A¹ {  }, module A⁰::A² { fun test⁴::test⁵(a²) ‹flow:test²› = 1 }, new A⁰ }
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ foo = A
 
 :e
 :re
 foo.test
-//│ ╔══[COMPILATION ERROR] Cannot access companion A from the context of this selection
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	foo.test
-//│ ╙──      	^^^^^^^^
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
+//│ ║        	^^^^^^^^
+//│ ╟── Instance of class 'A' does not contain member 'test'
+//│ ║  l.XX: 	  new A
+//│ ╙──      	  ^^^^^
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   foo².testˀˀˀ
-//│ where
-//│     foo²  <~  A
-//│     foo²  ~>  {test: ⋅test⁰}
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
@@ -280,37 +195,30 @@ let foo =
   class A
   module A with
     fun test(a) = new A
-  new A().test
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
+  A.test(new A())
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   let foo³,
 //│   foo³ = {
 //│     class A³::A⁴ {
 //│       
 //│     },
-//│     module A³::A⁵ {
-//│       fun test⁶::test⁷(a³) ‹flow:test³› = new A³
-//│     },
-//│     new A³().A³.test⁶{ ~> A³.test⁶(new A³())‹app¹²› }
+//│     module A³::A⁵ { fun test⁶::test⁷(a³) ‹flow:test³› = new A³^test⁷ },
+//│     A³.test⁶(new A³())‹app¹⁰›
 //│   }
-//│ where
-//│     foo³  <~  A
-//│     a³  <~  A()
-//│     flow:test³  <~  ((a³) -> A)
-//│     flow:test³  ~>  ((A()) -> ⋅test¹)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ foo = A
 
 :e
 :re
 foo.test
-//│ ╔══[COMPILATION ERROR] Cannot access companion A from the context of this selection
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	foo.test
-//│ ╙──      	^^^^^^^^
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
+//│ ║        	^^^^^^^^
+//│ ╟── Instance of class 'A' does not contain member 'test'
+//│ ║  l.XX: 	    fun test(a) = new A
+//│ ╙──      	                  ^^^^^
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   foo³.testˀˀˀ
-//│ where
-//│     foo³  <~  A
-//│     foo³  ~>  {test: ⋅test²}
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
@@ -318,84 +226,67 @@ foo.test
 class CC(val x: Int)
 module CC with
   fun getX(self: CC) = self.x
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   fun CC³
 //│   class CC⁴::CC⁵(val x⁶: Int⁰^CC⁵) {
-//│     val x⁷::x⁸ ‹flow:x¹› = x⁶
+//│     val x⁷::x⁸ ‹flow:x¹› = x⁶^x⁸
 //│   },
-//│   module CC⁴::CC⁶ {
-//│     fun getX²::getX³(self¹: CC⁴^getX³) ‹flow:getX¹› = self¹.xˀˀˀ{ ~> self¹.x⁷ }
-//│   }
-//│ where
-//│     x⁶  <~  type Int
-//│     x⁶  ->  flow:x¹
-//│     self¹  <~  type CC
-//│     flow:x¹  <~  type Int
-//│     flow:getX¹  <~  ((type CC) -> flow:x¹)
+//│   module CC⁴::CC⁶ { fun getX²::getX³(self¹: CC⁴^getX³) ‹flow:getX¹› = self¹.x⁷ }
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // The companion path selects the class overload, including after lifting.
 :expect 123
-CC(123).getX
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   CC⁴(123)‹app¹³›.CC⁴.getX²{ ~> CC⁴.getX²(CC⁴(123)‹app¹³›)‹app¹⁴› }
-//│ where
-//│     app¹³  <~  CC
-//│     app¹³  ~>  {getX: ⋅getX⁰}
+CC.getX(CC(123))
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   CC⁴.getX²(CC⁴(123)‹app¹¹›)‹app¹²›
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 123
 
 
-:breakme // TODO: warn when this happens (accidental infinite recursion)
+// A missing instance member cannot implicitly recurse into its companion function.
+:e
 class CC
 module CC with
   fun oops(x: CC) = x.oops
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   class CC⁷::CC⁸ {
-//│     
-//│   },
-//│   module CC⁷::CC⁹ {
-//│     fun oops⁰::oops¹(x⁹: CC⁷^oops¹) ‹flow:oops⁰› = x⁹.CC⁷.oops⁰{ ~> CC⁷.oops⁰(x⁹)‹app¹⁵› }
-//│   }
-//│ where
-//│     x⁹  <~  type CC
-//│     x⁹  ~>  {oops: ⋅oops⁰}
-//│     flow:oops⁰  <~  ((type CC) -> ⋅oops⁰)
-//│     flow:oops⁰  ~>  ((CC) -> ⋅oops⁰)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+3: 	  fun oops(x: CC) = x.oops
+//│ ║        	                    ^^^^^^
+//│ ╟── Value of type 'CC' does not contain member 'oops'
+//│ ║  l.+3: 	  fun oops(x: CC) = x.oops
+//│ ╙──      	              ^^
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   class CC⁷::CC⁸ {  }, module CC⁷::CC⁹ { fun oops⁰::oops¹(x⁹: CC⁷^oops¹) ‹flow:oops⁰› = x⁹.oopsˀˀˀ }
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
+:e
 :re
 new CC().oops
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   new CC⁷().CC⁷.oops⁰{ ~> CC⁷.oops⁰(new CC⁷())‹app¹⁶› }
-//│ where
-//│     
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	new CC().oops
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Instance of class 'CC' does not contain member 'oops'
+//│ ║  l.+1: 	new CC().oops
+//│ ╙──      	^^^^^^^^
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   new CC⁷().oopsˀˀˀ
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ ═══[RUNTIME ERROR] RangeError: Maximum call stack size exceeded
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 class CC with
   val okay = 123
 module CC with
   fun okay(x: CC) = x.okay
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   class CC¹⁰::CC¹¹ {
 //│     val okay⁰::okay¹ ‹flow:okay⁰› = 123
 //│   },
-//│   module CC¹⁰::CC¹² {
-//│     fun okay²::okay³(x¹⁰: CC¹⁰^okay³) ‹flow:okay¹› = x¹⁰.okayˀˀˀ{ ~> x¹⁰.okay⁰ }
-//│   }
-//│ where
-//│     x¹⁰  <~  type CC
-//│     flow:okay⁰  <~  123
-//│     flow:okay¹  <~  ((type CC) -> flow:okay⁰)
+//│   module CC¹⁰::CC¹² { fun okay²::okay³(x¹⁰: CC¹⁰^okay³) ‹flow:okay¹› = x¹⁰.okay⁰ }
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 new CC().okay
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   new CC¹⁰().okayˀˀˀ{ ~> new CC¹⁰().okay⁰ }
-//│ where
-//│     
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   new CC¹⁰().okay⁰
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 123
 
@@ -404,42 +295,28 @@ module Example with
   class Test(val field: Int)
   module Test with
     fun next(self: Test) = Test(self.field + 1)
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
 //│   module Example⁰::Example¹ {
 //│     fun Test⁰
 //│     class Test¹::Test²(val field⁰: Int⁰^Test²) {
-//│       val field¹::field² ‹flow:field⁰› = field⁰
+//│       val field¹::field² ‹flow:field⁰› = field⁰^field²
 //│     },
 //│     module Test¹::Test³ {
-//│       fun next⁰::next¹(self²: ⟨Example¹.⟩Test¹^next¹) ‹flow:next⁰› = ⟨Example¹.⟩Test¹(+(self².fieldˀˀˀ{ ~> self².field¹ }, 1)‹app¹⁷›)‹app¹⁸›{ ~> ⟨Example¹.⟩Test¹(+(self².field¹, 1)‹app¹⁷›)‹app¹⁸› }
+//│       fun next⁰::next¹(self²: Example¹.this.Test¹^next¹) ‹flow:next⁰› = Example¹.this.Test¹^next¹(+(self².field¹, 1)‹app¹³›)‹app¹⁴›
 //│     }
 //│   }
-//│ where
-//│     field⁰  <~  type Int
-//│     field⁰  ->  flow:field⁰
-//│     self²  <~  type Test
-//│     app¹⁸  <~  Test
-//│     app¹⁷  ~>  type Int
-//│     flow:field⁰  <~  type Int
-//│     flow:next⁰  <~  ((type Test) -> app¹⁸)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 let e = new Example.Test(123)
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   let e⁰,
-//│   e⁰ = new Example⁰.Test¹(123)
-//│ where
-//│     e⁰  <~  Test(123)
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   let e⁰, e⁰ = new Example⁰.Test¹(123)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ e = Test(123)
 
 :expect Test(124)
-e.next
-//│ —————————————————| Flowed |—————————————————————————————————————————————————————————————————————————
-//│   e⁰.Example⁰.Test¹.next⁰{ ~> Example⁰.Test¹.next⁰(e⁰)‹app¹⁹› }
-//│ where
-//│     e⁰  <~  Test(123)
-//│     e⁰  ~>  {next: ⋅next⁰}
+Example.Test.next(e)
+//│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
+//│   Example⁰.Test¹.next⁰(e⁰)‹app¹⁵›
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = Test(124)
 

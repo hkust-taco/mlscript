@@ -1,3 +1,4 @@
+:.
 :js
 :noInline
 
@@ -13,7 +14,7 @@ fun withVal =
 //│   let x, y, tmp;
 //│   set x = 1;
 //│   set tmp = +⁰(x, 1);
-//│   set y = Predef⁰.id⁰(tmp);
+//│   set y = (Predef⁰.id⁰(tmp) as! Int⁰);
 //│   return Predef⁰.print⁰(y)
 //│ };
 //│ end
@@ -29,7 +30,7 @@ fun withLet =
 //│   let x, y, tmp;
 //│   set x = 1;
 //│   set tmp = +⁰(x, 1);
-//│   set y = Predef⁰.id⁰(tmp);
+//│   set y = (Predef⁰.id⁰(tmp) as! Int⁰);
 //│   return Predef⁰.print⁰(y)
 //│ };
 //│ end
@@ -103,11 +104,11 @@ fun countDown(n) =
 //│       else
 //│         set tmp = -⁰(x, 1);
 //│         set tmp1 = loop(tmp);
-//│         return +⁰(1, tmp1)
+//│         return (+⁰(1, tmp1) as! Int⁰)
 //│     end
 //│   };
 //│   set loop = lambda⁰;
-//│   return loop(n)
+//│   return (loop(n) as! Int⁰)
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -154,7 +155,12 @@ fun typed(input): Int =
   val x: Int = input
   x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define typed⁰ as fun typed¹(input: ?): Int⁰ { let x: Int⁰; set x = (input as! Int⁰); return x }; end
+//│ define typed⁰ as fun typed¹(input: Unknown): Int⁰ {
+//│   let x: Int⁰;
+//│   set x = (input as! Int⁰);
+//│   return x
+//│ };
+//│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :expect 42
@@ -170,7 +176,11 @@ fun earlyReturn(input): Int =
     return input
   x
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define earlyReturn⁰ as fun earlyReturn¹(input: ?): Int⁰ { let x: ?; return (input as! Int⁰) }; end
+//│ define earlyReturn⁰ as fun earlyReturn¹(input: Unknown): Int⁰ {
+//│   let x: Unknown;
+//│   return (input as! Int⁰)
+//│ };
+//│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 :expect 42

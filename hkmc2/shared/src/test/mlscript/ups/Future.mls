@@ -1,11 +1,16 @@
+:.
 :js
 
 :e
 // Hypothetical syntax: parameterized patterns declared by type parameters.
 pattern Rep0[A] = "" | A ~ Rep0[A]
-//│ ╔══[COMPILATION ERROR] Pattern name not found: A.
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
 //│ ║  l.+1: 	pattern Rep0[A] = "" | A ~ Rep0[A]
-//│ ╙──      	                       ^
+//│ ║        	                       ^
+//│ ╟── Value of a type parameter cannot be used as a constructor pattern.
+//│ ╟── Type parameter 'A' does not specify a member interface.
+//│ ║  l.+1: 	pattern Rep0[A] = "" | A ~ Rep0[A]
+//│ ╙──      	             ^
 //│ ╔══[COMPILATION ERROR] Unrecognized pattern (application).
 //│ ║  l.+1: 	pattern Rep0[A] = "" | A ~ Rep0[A]
 //│ ╙──      	                           ^^^^^^^
@@ -17,12 +22,12 @@ pattern Rep0[pattern A] = "" | A ~ Rep0[A]
 //│ ╔══[COMPILATION ERROR] Unsupported type parameter shape: type definition
 //│ ║  l.+1: 	pattern Rep0[pattern A] = "" | A ~ Rep0[A]
 //│ ╙──      	             ^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Pattern name not found: A.
-//│ ║  l.+1: 	pattern Rep0[pattern A] = "" | A ~ Rep0[A]
-//│ ╙──      	                               ^
 //│ ╔══[COMPILATION ERROR] Unrecognized pattern (application).
 //│ ║  l.+1: 	pattern Rep0[pattern A] = "" | A ~ Rep0[A]
 //│ ╙──      	                                   ^^^^^^^
+//│ ╔══[COMPILATION ERROR] Name not found: A
+//│ ║  l.+1: 	pattern Rep0[pattern A] = "" | A ~ Rep0[A]
+//│ ╙──      	                               ^
 
 :e
 // Hypothetical syntax: separate parameter list for the extraction.
@@ -186,19 +191,12 @@ if 0 is ((Test as r) where (r is x)) then print(x)
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-:fixme // TODO This should work!
+// A pattern name can appear in a constructor parameter type.
+:expect true
 pattern Test = 0 | 1
 class Id(name: Test)
-//│ ╔══[COMPILATION ERROR] Expected a non-module type; found reference.
-//│ ║  l.+2: 	class Id(name: Test)
-//│ ╙──      	               ^^^^
-//│ ╔══[COMPILATION ERROR] Expected a non-module type; found reference.
-//│ ║  l.+2: 	class Id(name: Test)
-//│ ║        	               ^^^^
-//│ ╙── Non-module parameter must have a non-module type.
-//│ ╔══[COMPILATION ERROR] Expected a non-module type; found reference.
-//│ ║  l.+2: 	class Id(name: Test)
-//│ ╙──      	               ^^^^
+Id(1) is Id
+//│ = true
 
 
 // * TODO: maybe we could allow this more lightweight alternative syntax?
@@ -235,6 +233,10 @@ pattern StatementBased =
 //│ ╔══[COMPILATION ERROR] Illegal constraint syntax.
 //│ ║  l.+1: 	| [x] => 1
 //│ ╙──      	   ^
+//│ ╔══[COMPILATION ERROR] Resolution error in constrained type
+//│ ║  l.+1: 	| [x] => 1
+//│ ║        	         ^
+//│ ╙── A type cannot be used as a runtime value.
 //│ ╔══[COMPILATION ERROR] Unexpected term form in expression position (constrained type)
 //│ ║  l.+1: 	| [x] => 1
 //│ ╙──      	         ^

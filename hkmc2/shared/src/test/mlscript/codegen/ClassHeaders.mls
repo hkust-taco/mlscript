@@ -10,7 +10,7 @@ class Base with
   val value = 11
 @noInline fun computedParent() = Base
 
-:expect [11, 7]
+:expect [11, 7, true]
 let parent = computedParent()
 private class Child extends parent with
   let x = 3
@@ -18,6 +18,18 @@ private class Child extends parent with
 private module Child with
   let x = 4
   fun sum(child) = child.getX + x
-[new Child().value, Child.sum(new Child)]
-//│ = [11, 7]
+[new Child().value, Child.sum(new Child), new Child is Base]
+//│ = [11, 7, true]
 //│ parent = class Base
+
+// The argument list in an extends clause applies to the base constructor.
+:noCodeGen
+:e
+class Invalid extends id(Base)
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	class Invalid extends id(Base)
+//│ ║        	                      ^^^^^^^^
+//│ ╟── Function 'id' cannot be instantiated with keyword 'new'.
+//│ ║  in ../../mlscript-compile/Predef.mls
+//│ ║  l.XX: 	fun id(x) = x
+//│ ╙──      	^^^^^^^^^

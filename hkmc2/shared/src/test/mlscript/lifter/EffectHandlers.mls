@@ -13,7 +13,7 @@ class Test with
   f()
   val a = 1
 
-class Eff
+abstract class Eff { fun perform(x: Int): Int }
 
 :effectHandlers
 :expect 7

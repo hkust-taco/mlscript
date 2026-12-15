@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -28,24 +29,31 @@ module Foo with
 
 :e
 open Foo.{ y }
-//│ ╔══[COMPILATION ERROR] Module 'Foo' does not contain member 'y'
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	open Foo.{ y }
-//│ ╙──      	           ^
+//│ ║        	           ^
+//│ ╟── Module 'Foo' does not contain member 'y'
+//│ ║  l.XX: 	module Foo with
+//│ ╙──      	^^^^^^^^^^
 
-:sjs
+:e
 y
-//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ return Foo1.y
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	y
+//│ ║        	^
+//│ ╟── Module 'Foo' does not contain member 'y'
+//│ ║  l.XX: 	module Foo with
+//│ ╙──      	^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 val Oops = "oops"
 //│ Oops = "oops"
 
-:e
-open Oops
-//│ ╔══[COMPILATION ERROR] Wildcard 'open' not supported for this kind of symbol.
-//│ ║  l.+1: 	open Oops
-//│ ╙──      	     ^^^^
+open Oops.{ * }
+
+:expect 4
+length
+//│ = 4
 
 

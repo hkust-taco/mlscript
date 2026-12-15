@@ -1,4 +1,4 @@
-#lang(0.2.x)
+#lang(0.3.x)
 
 import "../../MutMap.mls"
 import "../../Iter.mls"
@@ -11,7 +11,7 @@ import "./Tree.mls"
 
 open Option.{ Some, None }
 open Predef.{ check, tuple }
-open Stack
+open Stack.{ * }
 
 module ParseRule with ...
 

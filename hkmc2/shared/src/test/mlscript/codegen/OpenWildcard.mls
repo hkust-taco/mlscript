@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -8,7 +9,7 @@ module OtherModule with
 
 
 :sjs
-open Option
+open Option.{ * }
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ 
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -36,24 +37,92 @@ None === Option.None
 
 fun none() = None
 
-open OtherModule
+open OtherModule.{ * }
 
+:e
 None === Option.None
-//│ = false
+//│ ╔══[COMPILATION ERROR] Wildcard-open reference 'None' is ambiguous
+//│ ║  l.+1: 	None === Option.None
+//│ ║        	^^^^
+//│ ╟── candidate: object 'None' defined here
+//│ ║  in ../../mlscript-compile/Option.mls
+//│ ║  l.XX: 	object None
+//│ ║        	^^^^^^^^^^^
+//│ ╟── Opened here
+//│ ║  in OpenWildcard.mls:XX
+//│ ║  l.XX: 	open Option.{ * }
+//│ ║        	     ^^^^^^
+//│ ╟── candidate: value 'None' defined here
+//│ ║  l.XX: 	  val None = 123
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╟── Opened here
+//│ ║  l.XX: 	open OtherModule.{ * }
+//│ ╙──      	     ^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 none() === Option.None
 //│ = true
 
 
-open Option
+:e
+open Option.{ * }
 fun none() = None
 console.log(None)
-open OtherModule
+open OtherModule.{ * }
 console.log(None)
 none()
-//│ > None {}
-//│ > 123
-//│ = None
+//│ ╔══[COMPILATION ERROR] Wildcard-open reference 'None' is ambiguous
+//│ ║  l.+2: 	fun none() = None
+//│ ║        	             ^^^^
+//│ ╟── candidate: value 'None' defined here
+//│ ║  l.XX: 	  val None = 123
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╟── Opened here
+//│ ║  l.XX: 	open OtherModule.{ * }
+//│ ║        	     ^^^^^^^^^^^
+//│ ╟── candidate: object 'None' defined here
+//│ ║  in ../../mlscript-compile/Option.mls
+//│ ║  l.XX: 	object None
+//│ ║        	^^^^^^^^^^^
+//│ ╟── Opened here
+//│ ║  in OpenWildcard.mls:+1
+//│ ║  l.+1: 	open Option.{ * }
+//│ ╙──      	     ^^^^^^
+//│ ╔══[COMPILATION ERROR] Wildcard-open reference 'None' is ambiguous
+//│ ║  l.+3: 	console.log(None)
+//│ ║        	            ^^^^
+//│ ╟── candidate: value 'None' defined here
+//│ ║  l.XX: 	  val None = 123
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╟── Opened here
+//│ ║  l.XX: 	open OtherModule.{ * }
+//│ ║        	     ^^^^^^^^^^^
+//│ ╟── candidate: object 'None' defined here
+//│ ║  in ../../mlscript-compile/Option.mls
+//│ ║  l.XX: 	object None
+//│ ║        	^^^^^^^^^^^
+//│ ╟── Opened here
+//│ ║  in OpenWildcard.mls:+1
+//│ ║  l.+1: 	open Option.{ * }
+//│ ╙──      	     ^^^^^^
+//│ ╔══[COMPILATION ERROR] Wildcard-open reference 'None' is ambiguous
+//│ ║  l.+5: 	console.log(None)
+//│ ║        	            ^^^^
+//│ ╟── candidate: object 'None' defined here
+//│ ║  in ../../mlscript-compile/Option.mls
+//│ ║  l.XX: 	object None
+//│ ║        	^^^^^^^^^^^
+//│ ╟── Opened here
+//│ ║  in OpenWildcard.mls:+1
+//│ ║  l.+1: 	open Option.{ * }
+//│ ║        	     ^^^^^^
+//│ ╟── candidate: value 'None' defined here
+//│ ║  l.XX: 	  val None = 123
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╟── Opened here
+//│ ║  l.+4: 	open OtherModule.{ * }
+//│ ╙──      	     ^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // * `open` statements are hygienic and are not affected by redefinitions
@@ -76,7 +145,7 @@ module Option with
   val None = 123
 
 :sjs
-open Option
+open Option.{ * }
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ 
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -89,10 +158,34 @@ Some
 //│ = fun Some { class: class Some }
 
 :sjs
+:e
 None
+//│ ╔══[COMPILATION ERROR] Wildcard-open reference 'None' is ambiguous
+//│ ║  l.+1: 	None
+//│ ║        	^^^^
+//│ ╟── candidate: object 'None' defined here
+//│ ║  in ../../mlscript-compile/Option.mls
+//│ ║  l.XX: 	object None
+//│ ║        	^^^^^^^^^^^
+//│ ╟── Opened here
+//│ ║  in OpenWildcard.mls:XX
+//│ ║  l.XX: 	open Option.{ * }
+//│ ║        	     ^^^^^^
+//│ ╟── candidate: value 'None' defined here
+//│ ║  l.XX: 	  val None = 123
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╟── Opened here
+//│ ║  l.XX: 	open OtherModule.{ * }
+//│ ║        	     ^^^^^^^^^^^
+//│ ╟── candidate: value 'None' defined here
+//│ ║  l.XX: 	  val None = 123
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╟── Opened here
+//│ ║  l.XX: 	open Option.{ * }
+//│ ╙──      	     ^^^^^^
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ return Option3.None
+//│ throw "This code cannot be run as its compilation yielded an error."
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = 123
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
