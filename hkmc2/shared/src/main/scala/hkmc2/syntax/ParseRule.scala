@@ -400,7 +400,11 @@ class ParseRules(using State):
     prefixed(`throw`),
     prefixed(`yield`),
     prefixed(`yield*`),
-    prefixed(`import`, standaloneExprOrBlk*),
+    // * `import` has no block alternative, so the parser distributes the keyword over the lines of an
+    // * indented block (see the handling of prefix keywords followed by blocks in `Parser.parseRuleImpl`)
+    // * and each line imports its own selector. With a block alternative, the elaborator would receive
+    // * the whole block as a single selector, which it rejects.
+    prefixed(`import`),
     // * A prefix `=>` followed by an indented or curly-brace block takes the whole block as its body,
     // * so that `=> { x: _, y: _ }` means `(a, b) => { x: a, y: b }`.
     // * Without the block alternative, the parser would distribute the keyword over the block's elements
