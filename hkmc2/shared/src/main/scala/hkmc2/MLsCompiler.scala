@@ -44,7 +44,9 @@ object MLsCompiler:
     def runtimeFile: io.Path
     def runtimeSourceFile: io.Path
     def termFile: io.Path
-    def moduleResolver: ModuleResolver
+    /** The module resolver of a compilation session that uses these paths. The given file
+      * system is the session's, for resolvers that check which files exist. */
+    def moduleResolver(using io.FileSystem): ModuleResolver
 
 /**
   * Compiles an MLscript source module using its configured JavaScript or WASM target.

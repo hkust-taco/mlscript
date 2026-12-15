@@ -23,7 +23,7 @@ class CompilerTest extends AnyFunSuite:
     val compilePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript-compile")
     val preludePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript", "decls", "Prelude.mls")
     
-    node.fs.readdirSync(compilePath).filter(_.endsWith(".mls")).toSeq.flatMap: fileName =>
+    node.fs.readdirSync(compilePath).filter(name => name.endsWith(".mls") || name == "RuntimeJS.mjs").iterator.flatMap: fileName =>
       val filePath = node.path.join(compilePath, fileName)
       if node.fs.existsSync(filePath) then
         Some(s"/std/$fileName" -> node.fs.readFileSync(filePath, "utf-8"))
@@ -42,7 +42,7 @@ class CompilerTest extends AnyFunSuite:
   private def compilerWithResolver(fs: InMemoryFileSystem, resolver: ModuleResolver): Compiler =
     val sessionPaths = new MLsCompiler.Paths:
       export paths.{preludeFile, runtimeFile, runtimeSourceFile, termFile}
-      def moduleResolver: ModuleResolver = resolver
+      def moduleResolver(using io.FileSystem): ModuleResolver = resolver
     given CompilerCtx = CompilerCtx.fresh(fs, sessionPaths, Config.default(Path("/")))
     new Compiler
 
@@ -56,6 +56,24 @@ class CompilerTest extends AnyFunSuite:
     assert(ctx.sourceTimestamp(root).isEmpty)
     assert(ctx.sourceTimestamp(root / "build.sbt").isDefined)
     assert(ctx.sourceTimestamp(root / "build.sbt" / "Missing.mls").isEmpty)
+
+  test("HTTP imports retain the full URL when the binding name needs escaping"):
+    // Worksheet IR hides specifiers and showing generated JavaScript also executes it.
+    // Inspect the compiled module without asking the host to load a remote dependency.
+    val (fs, compiler) = createCompiler()
+    val url = "http://example.invalid/assets/3d-kit.mjs?version=1.2#latest"
+    val reservedUrl = "https://example.invalid/await"
+    fs.write("/Main.mls", s"""#lang(0.3.x)
+                             |import "$url"
+                             |import "$reservedUrl"
+                             |fun Main() = [_3d_kit_mjs, id"await"]
+                             |""".stripMargin)
+    val result = compiler.compile("/Main.mls")
+    assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    val main = fs.read("/Main.mjs")
+    assert(main.contains(s"from \"$url\""), main)
+    assert(main.contains(s"from \"$reservedUrl\""), main)
+    assert(!main.contains("import await from"), main)
 
   test("relocated standard library imports share the source cache and use deployed JavaScript paths"):
     // Worksheets cannot relocate modules or count reads of a source reached by two specifiers.
@@ -92,6 +110,29 @@ class CompilerTest extends AnyFunSuite:
     assert(library.contains("from \"./data%3F.js\""), library)
     assert(main.contains("from \"./vendor%231/data%3F.js\""), main)
     assert(main.linesIterator.exists(line => line.contains("modulePrivate") && line.contains("./vendor%231/lib%25.mjs")), main)
+
+  test("a JavaScript import can precede compilation of its relocated MLscript source"):
+    // A worksheet cannot assign the generated helper a different deployment path.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver.StandardLibrary(Path("/std")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/src/Helper.mls" => S(Path("/dist/vendor/helper.mjs"))
+        case "/src/Main.mls" => S(Path("/dist/main.mjs"))
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    fs.write("/src/Helper.mls", "#lang(0.3.x)\nfun Helper() = 42")
+    fs.write("/src/Main.mls", "#lang(0.3.x)\nimport \"./Helper.mjs\"\nfun Main() = Helper()")
+    val main = compiler.compile("/src/Main.mls")
+    assert(main.diagnostics.isEmpty, js.JSON.stringify(main))
+    assert(fs.readCount(Path("/src/Helper.mls")) == 0)
+    assert(compiler.compile("/src/Helper.mls").diagnostics.isEmpty)
+    assert(fs.exists(Path("/dist/vendor/helper.mjs")))
+    assert(fs.read("/dist/main.mjs").contains("from \"./vendor/helper.mjs\""))
+
+    // A real asset at the requested path takes precedence over the generated fallback.
+    fs.write("/src/Helper.mjs", "export default () => 0;")
+    assert(compiler.compile("/src/Main.mls").diagnostics.isEmpty)
+    assert(fs.read("/dist/main.mjs").contains("from \"./../src/Helper.mjs\""))
 
   test("relocated WASM modules load their dependencies from deployed paths"):
     // Worksheets cannot relocate modules.
@@ -420,6 +461,8 @@ class CompilerTest extends AnyFunSuite:
           |  fun exposed() = helper() + $importedName
           |""".stripMargin
 
+    fs.write("/Alpha.js", "export default 1;")
+    fs.write("/Zulu.js", "export default 2;")
     fs.write("/Z.mls", source("Z", "Alpha"))
     fs.write("/A.mls", source("A", "Zulu"))
     // Reverse source order makes UID-only ordering expose state-local UID ties from the two

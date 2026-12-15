@@ -68,9 +68,39 @@ class CompilerCtx(
   private[hkmc2] def recordSourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc]): Unit =
     dependencyRecorder.foreach(_.sourceImports += SourceImport(sym, path, artifact, loc))
 
-  /** Invalidate this unit and its importers if a missing source becomes available. */
-  private[hkmc2] def recordMissingSource(path: io.Path): Unit =
-    dependencyRecorder.foreach(_.noteMissing(path))
+  /** Resolve a specifier and remember the decision for cached importers.
+    * An unsuccessful lookup matters too. Installing a package or a vendor file can
+    * change which module wins even when the fallback path has not changed. */
+  private[hkmc2] def resolveImport(path: Str, from: io.Path): Opt[ModuleResolver.ResolvedModule] =
+    val result = moduleResolver.tryResolveModulePath(path, from)
+    dependencyRecorder.foreach(_.noteResolution(path, from, result))
+    result
+
+  /** For a file import, return the source to elaborate or the deployed JavaScript
+    * module to load. Return none if the file is missing and cannot be generated. */
+  private[hkmc2] def importFileTarget(path: io.Path): Opt[io.Path] =
+    val target = lookupImportFile(path)
+    // Elaborating an MLscript source records its timestamp. Other files are never
+    // elaborated, so their removal would otherwise leave a cached import valid.
+    if target.isEmpty || path.ext =/= "mls" then
+      dependencyRecorder.foreach(_.noteFile(path, target))
+    target
+
+  private def lookupImportFile(path: io.Path): Opt[io.Path] =
+    // Generated .mjs files may not exist yet when compilation jobs run in parallel.
+    // Runtime.mls in particular must load its helpers without elaborating them,
+    // since every other source first needs the runtime's symbols.
+    // Check for a missing output first. An existing directory at either path cannot
+    // satisfy the import, and a concurrent writer may create the output at any time.
+    if path.ext === "mjs" && !fs.exists(path) then
+      val source = path.up / io.RelPath(path.baseName + ".mls")
+      // The emitter assigns the output by the source's path, which may move it
+      // away from the .mjs path written in this import.
+      sourceTimestamp(source).map(_ => moduleResolver.jsTarget(source))
+    else if sourceTimestamp(path).isEmpty then N
+    else path.ext match
+      case "mjs" | "js" => S(moduleResolver.targetPathForSource(path).getOrElse(path))
+      case _ => S(path)
   
   /** The source file's modification time, or none if the path is missing or names a directory.
     * Import resolution and cache validation must agree on which paths denote sources. */
@@ -263,7 +293,9 @@ class CompilerCtx(
           && sourceIsCurrent(cachedFile, art.lastChangedTimestamp)
           && art.dependencies.forall {
             case SourceDependency.Present(path, timestamp) => sourceIsCurrent(path, timestamp)
-            case SourceDependency.Missing(path) => sourceTimestamp(path).isEmpty
+            case SourceDependency.FileTarget(path, target) => lookupImportFile(path) == target
+            case SourceDependency.Resolution(path, from, previous) =>
+              moduleResolver.tryResolveModulePath(path, from) == previous
           },
       create = mk,
     )
@@ -340,7 +372,7 @@ object CompilerCtx:
     paths
 
   def fresh(fs: io.FileSystem, paths: MLsCompiler.Paths, rootConfig: Config): CompilerCtx =
-    CompilerCtx(N, Set.empty, fs, paths.moduleResolver, new PlatformCompilerCache, N, paths, rootConfig)
+    CompilerCtx(N, Set.empty, fs, paths.moduleResolver(using fs), new PlatformCompilerCache, N, paths, rootConfig)
 
   /** @param report The `Raise` of the outermost request, to which the artifacts requested while
     *   building the recorder's artifact report their diagnostics. */
@@ -355,8 +387,11 @@ object CompilerCtx:
       dependencies += SourceDependency.Present(path, artifact.lastChangedTimestamp)
       dependencies ++= artifact.dependencies
 
-    def noteMissing(path: io.Path): Unit =
-      dependencies += SourceDependency.Missing(path)
+    def noteFile(path: io.Path, target: Opt[io.Path]): Unit =
+      dependencies += SourceDependency.FileTarget(path, target)
+
+    def noteResolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule]): Unit =
+      dependencies += SourceDependency.Resolution(path, from, result)
 
     def result: Set[SourceDependency] = dependencies.toSet
   
@@ -429,10 +464,12 @@ object CompilerCache:
   /** @param loc The location of the import statement in the importing unit. */
   final case class SourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc])
 
-  /** The version or absence of one transitive source observed while building an artifact. */
+  /** A source version, file target or module lookup observed while building an artifact
+    * or one of its transitive dependencies. */
   enum SourceDependency:
     case Present(path: io.Path, lastChangedTimestamp: Long)
-    case Missing(path: io.Path)
+    case FileTarget(path: io.Path, target: Opt[io.Path])
+    case Resolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule])
 
   class PreludeArtifact(
     val tree: syntax.Tree.Block,

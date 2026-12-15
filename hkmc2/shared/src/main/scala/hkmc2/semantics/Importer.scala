@@ -16,16 +16,14 @@ class Importer extends NewResolver:
 
   /** Resolve an import and return its local binding name, along with the import statement.
     * An explicit alias takes precedence over the resolver's suggested name.
-    * An import of a missing MLscript source or of a file with an unsupported extension is
+    * An import of a path that names no file, or of a file with an unsupported extension, is
     * reported as an error and has no statement. */
   def importPath(rawPath: StrLit, alias: Opt[Ident])(loc: Opt[Loc])
         (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): (Str, Opt[Import]) =
     val path = rawPath.value
-    val resolved = cctx.moduleResolver.tryResolveModulePath(path, wd).getOrElse:
+    val resolved = cctx.resolveImport(path, wd).getOrElse:
       val file = io.Path.resolve(wd, path)
-      if path.startsWith(".") || path.startsWith("/") then
-        ModuleResolver.ResolvedModule.File(file, file.baseName)
-      else ModuleResolver.ResolvedModule.Verbatim(path, file.baseName)
+      ModuleResolver.ResolvedModule.File(file, file.baseName)
     
     val id = alias.getOrElse(new Ident(resolved.moduleName))
     
@@ -42,17 +40,18 @@ class Importer extends NewResolver:
     case ModuleResolver.ResolvedModule.File(file, _) =>
       log(dbg"importing $file")
       
+      val target = cctx.importFileTarget(file) match
+        case S(target) => target
+        case N =>
+          raise(ErrorReport(msg"Cannot resolve the import path '$path'" -> rawPath.toLoc :: Nil))
+          return (id.name, N)
+      
       file.ext match
       
       case "mjs" | "js" =>
         // Importers load a JavaScript asset from the path the resolver deploys it at, which is
         // the asset's own path unless the resolver relocates it.
-        dynamicImport(file, cctx.moduleResolver.targetPathForSource(file).getOrElse(file).toString)
-        
-      case "mls" if cctx.sourceTimestamp(file).isEmpty =>
-        cctx.recordMissingSource(file)
-        raise(ErrorReport(msg"Cannot resolve the import path '$path'" -> rawPath.toLoc :: Nil))
-        return (id.name, N)
+        dynamicImport(file, target.toString)
         
       case "mls" =>
         def reportCycle(files: Ls[io.Path]): Import =

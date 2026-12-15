@@ -1184,7 +1184,8 @@ object JSBuilder:
   def isValidFieldName(s: Str): Bool = identifierPattern.matches(s)
   
   val keywords: Set[Str] = Set(
-    // Reserved keywords as of ECMAScript 2015
+    // Module code reserves await even outside async functions.
+    "await",
     "break",
     "case",
     "catch",
@@ -1196,8 +1197,10 @@ object JSBuilder:
     "delete",
     "do",
     "else",
+    "enum",
     "export",
     "extends",
+    "false",
     "finally",
     "for",
     "function",
@@ -1206,11 +1209,13 @@ object JSBuilder:
     "in",
     "instanceof",
     "new",
+    "null",
     "return",
     "super",
     "switch",
     "this",
     "throw",
+    "true",
     "try",
     "typeof",
     "var",
@@ -1218,11 +1223,18 @@ object JSBuilder:
     "while",
     "with",
     "yield",
-    // The following are reserved as future keywords by the ECMAScript specification.
-    // They have no special functionality at present, but they might at some future time,
-    // so they cannot be used as identifiers. These are always reserved:
-    "enum",
-    // The following are only reserved when they are found in strict mode code:
+    // Strict mode applies to all ES modules and forbids these binding names.
+    "implements",
+    "interface",
+    "let",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "static",
+    "arguments",
+    "eval",
+    // Keep escaping words reserved by earlier ECMAScript editions.
     "abstract",
     "boolean",
     "byte",
@@ -1231,21 +1243,14 @@ object JSBuilder:
     "final",
     "float",
     "goto",
-    "implements",
     "int",
     "long",
     "native",
-    "package",
-    "protected",
     "short",
-    "static",
     "synchronized",
     "throws",
     "transient",
     "volatile",
-    // not a keyword, but cannot be declared as identifier in strict mode
-    "arguments",
-    "eval",
   )
   
   /** The JS expression of the fixed-size number `num`: a `BigInt` for an `Int64`, and otherwise a number,
