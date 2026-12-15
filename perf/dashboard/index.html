@@ -396,8 +396,12 @@ function drawChart(fig, rows, baselineIndex) {
       s += hkPts.filter((pt, i) => pt && (rows.length <= 30 || (!hkPts[i - 1] && !hkPts[i + 1])))
         .map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${COLORS[a]}"/>`).join('');
       if (p >= 0) {
-        // Connect the PR's marked points to the baseline when its measurement is visible.
-        const prPts = pts.slice(p), from = pts[baselineIndex];
+        // Earlier PR runs can predate this metric. Connect the visible baseline
+        // to the first measurement, preserving gaps between later measurements.
+        let first = p;
+        while (first < pts.length && !pts[first]) first++;
+        if (first === pts.length) continue;
+        const prPts = pts.slice(first), from = pts[baselineIndex];
         s += `<path d="${path(from ? [from, ...prPts] : prPts)}" fill="none" stroke="${COLORS[a]}" stroke-width="2" stroke-dasharray="5 3" stroke-linejoin="round"/>`;
         s += prPts.filter(Boolean).map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="var(--bg)" stroke="${COLORS[a]}" stroke-width="2"/>`).join('');
       }
