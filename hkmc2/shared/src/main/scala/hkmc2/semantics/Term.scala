@@ -353,7 +353,7 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
   case Super(receiver: Term, owner: InnerSymbol, id: Tree.Ident)(val resSym: FlowSymbol) extends Term, NewResolvableImpl, ShapeHost
   /** An optional class selection fixes the lookup scope for an explicit member projection. */
   case NewSel(prefix: Term, id: Tree.Ident, cls: Opt[NewSel])(val resSym: FlowSymbol) extends Term, NewSelImpl, ShapeHost
-  /** A name without an explicit binding, looked up in the wildcard opens visible where it is written
+  /** A name without an explicit binding, looked up in the wildcard imports visible where it is written
     * (`prefixes`, possibly none) or in implicit namespaces, as `lookup` specifies. */
   case UnresolvedRef(prefixes: Ls[Term], id: Tree.Ident)(val resSym: FlowSymbol, val lookup: NameLookup)
     extends Term, UnresolvedRefImpl, ShapeHost
@@ -796,10 +796,10 @@ final case class SetConfig(modify: hkmc2.Config => hkmc2.Config)(val toLoc: Opt[
 
 /** Where an UnresolvedRef looks up its name (see NewResolver.unresolvedRef). */
 enum NameLookup:
-  /** Only in wildcard opens. */
-  case Opens
-  /** In the implicit namespaces that flow reveals, and otherwise in wildcard opens. */
-  case NamespacesThenOpens
+  /** Only in wildcard imports. */
+  case Wildcards
+  /** In the implicit namespaces that flow reveals, and otherwise in wildcard imports. */
+  case NamespacesThenWildcards
   /** Only in implicit namespaces, for a leading-dot selection `.name`, which never
     * consults the scope where it is written. */
   case LeadingDot

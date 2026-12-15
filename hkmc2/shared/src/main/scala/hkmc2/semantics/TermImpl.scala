@@ -83,7 +83,7 @@ trait UnresolvedRefImpl extends NewResolvableImpl:
   var namespacePrefixes: Ls[Term] = Nil
   /** The value of this reference before its namespace is known (see NamespaceProbe). */
   lazy val namespaceProbe: NamespaceProbe = NamespaceProbe(this)
-  def implicitNamespacing: Bool = self.lookup isnt NameLookup.Opens
+  def implicitNamespacing: Bool = self.lookup isnt NameLookup.Wildcards
   /** The written name, for diagnostics. */
   def writtenName: Str = if self.lookup is NameLookup.LeadingDot then "." + self.id.name else self.id.name
 

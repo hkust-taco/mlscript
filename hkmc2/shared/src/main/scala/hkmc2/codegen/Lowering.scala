@@ -859,7 +859,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           source = Diagnostic.Source.Compilation)
 
   /** Consume wildcard lookup results, retaining the receiver selected by resolution. */
-  private def openSelection(ref: UnresolvedRef)(k: (Term, Opt[BlockMemberSymbol], Opt[DefinitionSymbol[?]]) => Block)(using LoweringCtx): Block =
+  private def wildcardImportSelection(ref: UnresolvedRef)(k: (Term, Opt[BlockMemberSymbol], Opt[DefinitionSymbol[?]]) => Block)(using LoweringCtx): Block =
     // A dynamic candidate also covers known fields on the same receiver. Keep
     // other receivers distinct: a wildcard name must identify which object to read.
     val dynamic = ref.dynamicPrefixes.distinct
@@ -1306,7 +1306,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
               , S(t), source = Diagnostic.Source.Compilation)
         else ref(t, annots, N, inStmtPos = inStmtPos)(k)
     case ref: UnresolvedRef =>
-      openSelection(ref)((prefix, member, target) =>
+      wildcardImportSelection(ref)((prefix, member, target) =>
         setupNamedSelection(prefix, memberIdent(ref.id, member), target, ref.keyAccess, ref.toLoc)(k))
     case t @ st.Ref(sym) =>
       ref(t, annots, N, inStmtPos = inStmtPos)(k)
@@ -1462,7 +1462,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case sel: NewSel => newSelection(sel): (prefix, name, target) =>
         subTerm_nonTail(prefix): p =>
           selectionPath(sel, p, name, target)(conclude)
-      case ref: UnresolvedRef => openSelection(ref): (prefix, member, target) =>
+      case ref: UnresolvedRef => wildcardImportSelection(ref): (prefix, member, target) =>
         subTerm_nonTail(prefix): p =>
           namedSelection(p, memberIdent(ref.id, member), target, ref.keyAccess, ref.toLoc, false)(conclude)
       case sel @ Sel(prefix, nme) =>
@@ -1547,7 +1547,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
             ErrorReport(msg"Assignment requires one resolved member" -> ref.toLoc :: Nil,
               source = Diagnostic.Source.Compilation)
       case ref: UnresolvedRef =>
-        openSelection(ref): (prefix, member, target) =>
+        wildcardImportSelection(ref): (prefix, member, target) =>
           assignSelected(prefix, memberIdent(ref.id, member), ref, target, ref.dynamicPrefixes.nonEmpty)
       case sel: NewSel => newSelection(sel): (prefix, name, target) =>
         sel.tupleIndex match

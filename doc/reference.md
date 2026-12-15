@@ -2336,7 +2336,7 @@ open Option.{ * }
 open Stack.{ Cons, Nil }           // selective import
 open Iter.{ * }                    // import all members
 
-Stack.{ print(Nil) }               // local `open`
+Stack.{ print(Nil) }               // local import
 type AnyList =
   Stack.{ Cons | Nil }
 ```
@@ -2500,7 +2500,7 @@ reports it as an error instead, which qualifying the name resolves.
 Names without explicit bindings that are not found at all are reported at the
 same point, whether or not they are capitalized.
 
-### `open M in` Scope
+### Local Import Scope
 
 ```mlscript
 M.{expr}                     // evaluate expr with M in scope
@@ -2523,7 +2523,7 @@ Unbound method reference (like `Class.method` in other languages):
 Foo::method                  // unbound method reference
 Foo::method(instance, args)  // call with explicit receiver
 instance Foo::method(args)   // receiver-first syntax
-instance.Foo#method()        // hash syntax (inside open scope)
+instance.Foo#method()        // hash syntax (inside a local import)
 ```
 
 ### `open annotations.{ compile }`
@@ -2778,7 +2778,7 @@ virtual fun area: Num            // must be overridden
 abstract class Shape             // cannot be instantiated
 ```
 
-### `open ... in ...` (Explicit Selections)
+### Local Imports (Explicit Selections)
 
 ```mlscript
 M.{expr}                 // evaluate expr with M's members in scope

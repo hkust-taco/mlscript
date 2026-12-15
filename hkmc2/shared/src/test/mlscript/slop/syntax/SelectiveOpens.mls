@@ -135,7 +135,7 @@ fun readTwice() =
 readTwice()
 //│ = [1, 2]
 
-// A local-open expression opens the entire qualified receiver path.
+// A local-import expression imports the members of the entire qualified receiver path.
 :expect 43
 Paths.Inner.{ answer + 1 }
 //│ = 43

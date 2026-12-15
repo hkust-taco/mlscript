@@ -455,7 +455,7 @@ end TermShape
 
 
 /** Missing means definitely absent; Unknown must not be treated as a miss when
-  * searching wildcard opens, since it can introduce an additional candidate. */
+  * searching wildcard imports, since it can introduce an additional candidate. */
 enum MemberLookup:
   // A structural intersection can give one source name several runtime keys.
   // Retain each target so selection reports ambiguity instead of choosing one.
@@ -939,7 +939,7 @@ enum TypeInterfaceReason:
       case _ => result
 
 /** A declared type with an empty member interface. Lookup contributes no candidates
-  * to intersections or wildcard opens; hidden runtime fields remain inaccessible.
+  * to intersections or wildcard imports; hidden runtime fields remain inaccessible.
   * Spreading such a value can still overwrite fields, so record spreads retain
   * their separate unknown-value barrier. The diagnostic reason is excluded from
   * the semantic key so alternative witnesses do not add inference flow.

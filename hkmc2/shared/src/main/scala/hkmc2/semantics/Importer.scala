@@ -23,7 +23,7 @@ object ImportSelection:
   def fileRoot(tree: Tree): Opt[StrLit] = tree match
     case path: StrLit => S(path)
     case Tree.Sel(prefix, _) => fileRoot(prefix)
-    case Tree.OpenIn(prefix, _) => fileRoot(prefix)
+    case Tree.ImportIn(prefix, _) => fileRoot(prefix)
     case Tree.Reft(prefix, _) => fileRoot(prefix)
     case Tree.Jux(prefix, _: Tree.Block) => fileRoot(prefix)
     case Tree.InfixApp(prefix, Tree.Keywrd(Keyword.`as`), _) => fileRoot(prefix)
