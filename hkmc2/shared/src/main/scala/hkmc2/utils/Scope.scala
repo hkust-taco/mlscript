@@ -72,9 +72,6 @@ case class Scope
     existingNames += fullName -> symbol
     fullName
   
-  def getBindings: Iterator[(Symbol, String)] =
-    bindings.iterator.map((sym, binding) => sym -> bindingName(binding))
-  
   def findThis_!(thisSym: ThisSymbol)(using Raise): Str =
     // println(s"findThis_! $thisSym")
     // Compilation-unit receivers denote the global object. The scope we reached
