@@ -1,9 +1,9 @@
 #lang(0.3.x)
 
-import "fs"
-import "process"
-import "path"
-import "url"
+// Predef exposes meta in both the browser and Node. Load Node's builtins
+// only when quotation code actually needs filesystem paths or file IO.
+// TODO: make this a `lazy val` when these are supported
+private fun nodeBuiltin(name: Str): dyn = process.'getBuiltinModule(name)
 
 import "./Predef.mls"
 import "./StrOps.mls"
@@ -139,7 +139,9 @@ fun show(t: Term, ctx: Context): Str =
     Ref(sym) then ctx.get(sym)
     CSRef(Symbol(name), baseFile, file) then
       if file is unsafe.undefined then ctx.depends(baseFile)
-      else ctx.depends(path.join of path.dirname(baseFile), file)
+      else
+        let path = nodeBuiltin("path")
+        ctx.depends(path.join of path.dirname(baseFile), file)
       name
     Lit(lit) then String(lit)
     Builtin(name) then name
@@ -162,10 +164,14 @@ fun print(t: Term) =
 
 
 fun genImport(base: Str, p: Str): Str =
+  let path = nodeBuiltin("path")
+  let url = nodeBuiltin("url")
   StrOps.concat of "import \"./", path.relative(base, url.fileURLToPath(p)).slice(0, -4), ".mls\""
 
 
 fun codegen(t: Term, file: Str) =
+  let path = nodeBuiltin("path")
+  let fs = nodeBuiltin("fs")
   let ctx = Context(new Map(), new Map(), new Set(), false)
   let moduleName = path.parse(file).name
   let fullpath = path.join of process.cwd(), file

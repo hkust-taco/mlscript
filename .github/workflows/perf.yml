@@ -29,7 +29,7 @@ jobs:
       (github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'labeled') ||
       (github.event.action == 'labeled' && github.event.label.name == 'perf')
     runs-on: [ self-hosted, macOS, perf ]
-    timeout-minutes: 90
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -57,6 +57,15 @@ jobs:
       - name: Measure
         # caffeinate keeps the machine awake while it measures.
         run: caffeinate -dimsu python3 perf/bench.py --build --out perf/results
+
+      # A flagged change may come from the state of the machine when hkmc2 was measured. Measuring
+      # the flagged metrics again on the PR and on the hkmc2 baseline, alternately, in this job
+      # tells such noise from a real change. The PR comment reports both.
+      - name: Measure flagged metrics again, alternating with hkmc2
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: caffeinate -dimsu python3 perf/confirm.py --results perf/results
 
       - name: Test the benchmark harness
         run: |

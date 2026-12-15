@@ -1,0 +1,6 @@
+#lang(0.3.x)
+#config(effectHandlers: Some(EffectHandlers(debug: true)))
+
+// If f suspends, unwinding needs the debug metadata allocated for this function.
+@annotations.inline
+fun WithHandlerDebug(f: () -> Int): Int = f() + 1

@@ -5,16 +5,17 @@
 :e
 :sir
 import "./Missing.mjs".{}
-//│ ╔══[COMPILATION ERROR] Cannot resolve the import path ./Missing.mjs
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path './Missing.mjs'
 //│ ║  l.+1: 	import "./Missing.mjs".{}
 //│ ╙──      	       ^^^^^^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ import "..." as Missing; end
+//│ end
 
 :e
-import "./Missing.mjs".{ first, second }
-//│ ╔══[COMPILATION ERROR] Cannot resolve the import path ./Missing.mjs
-//│ ║  l.+1: 	import "./Missing.mjs".{ first, second }
+import "./Missing.mjs".{ first as alias, second }
+[alias, second]
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path './Missing.mjs'
+//│ ║  l.+1: 	import "./Missing.mjs".{ first as alias, second }
 //│ ╙──      	       ^^^^^^^^^^^^^^^
 
 

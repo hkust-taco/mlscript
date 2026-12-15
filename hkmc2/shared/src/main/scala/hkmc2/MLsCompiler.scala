@@ -44,6 +44,8 @@ object MLsCompiler:
     def runtimeFile: io.Path
     def runtimeSourceFile: io.Path
     def termFile: io.Path
+    /** The module resolver of a compilation session that uses these paths. The given file
+      * system is the session's, for resolvers that check which files exist. */
     def moduleResolver(using io.FileSystem): ModuleResolver
 
 /**

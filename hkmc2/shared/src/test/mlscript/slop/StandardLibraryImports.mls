@@ -1,0 +1,72 @@
+:.
+
+:expect 42
+import "std//Example.mls" as Library
+Library.inc(41)
+//│ = 42
+
+// The host loads this file by URL. The space, # and % belong to its directory name.
+:noInline
+:expect 42
+import "std/slop/a # % ü/Answer.mls"
+Answer()
+//│ = 42
+
+:e
+import "std/MissingModule.mls"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'std/MissingModule.mls'
+//│ ║  l.+1: 	import "std/MissingModule.mls"
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^
+
+// A relative path and a `std/` path to the same source share its definitions.
+:expect true
+import "std/Option.mls"
+import "../../mlscript-compile/Option.mls" as Relative
+Option.Some(1) is Relative.Some
+//│ = true
+
+// Uses of the name of a missing import are not reported as errors of their own.
+:e
+import "./MissingSibling.mls" as Sibling
+Sibling.value
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path './MissingSibling.mls'
+//│ ║  l.+1: 	import "./MissingSibling.mls" as Sibling
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+import "./MissingSibling.mls" as Sibling
+open Sibling.{ helper }
+fun viaFunction() = Sibling.value + helper(1)
+module Uses {
+  val member = Sibling.other(Sibling)
+}
+print(viaFunction())
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path './MissingSibling.mls'
+//│ ║  l.+1: 	import "./MissingSibling.mls" as Sibling
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Types, patterns and parent classes selected from a missing import are reported, as they are for unbound names.
+:e
+import "./MissingSibling.mls" as Sibling
+fun describe(x: Sibling.Shape) = if x is
+  Sibling.Circle(r) then r
+  else 0
+class Square(side) extends Sibling.Base(side)
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path './MissingSibling.mls'
+//│ ║  l.+1: 	import "./MissingSibling.mls" as Sibling
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	fun describe(x: Sibling.Shape) = if x is
+//│ ║        	                ^^^^^^^^^^^^^
+//│ ╟── This type has no resolved target
+//│ ║  l.+2: 	fun describe(x: Sibling.Shape) = if x is
+//│ ╙──      	                ^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Cannot use this selection as a pattern.
+//│ ║  l.+3: 	  Sibling.Circle(r) then r
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Cannot resolve the class instantiated here
+//│ ║  l.+5: 	class Square(side) extends Sibling.Base(side)
+//│ ╙──      	                           ^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

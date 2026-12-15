@@ -489,7 +489,7 @@ object Elaborator:
         */
       val primitivelyRepresentedRoots: Set[TypeSymbol] = Set(Num, Str, Bool)
   
-  type RefSymbol = SimpleRefSymbol | TermSymbol | BlockMemberSymbol | ThisSymbol
+  type RefSymbol = SimpleRefSymbol | TermSymbol | BlockMemberSymbol | ThisSymbol | ErrorSymbol
   
   object Ctx:
     /** A receiver whose members can supply otherwise unbound names, except those in `excluded`.
@@ -831,7 +831,6 @@ object Elaborator:
     val termSymbol = VarSymbol(Ident("Term"), erasedType = N, mut = false)
     val blockSymbol = VarSymbol(Ident("Block"), erasedType = N, mut = false)
     val optionSymbol = VarSymbol(Ident("option"), erasedType = N, mut = false)
-    val wasmSymbol = TempSymbol(N, initErasedType = N, "wasm")
     lazy val nonLocalRetHandlerTrm =
       val id = new Ident("NonLocalReturn")
       val sym = ClassSymbol(DummyTypeDef(syntax.Cls), id)
@@ -2548,7 +2547,7 @@ extends Importer:
     case Wildcard(path: OpenPath)
     case Hidden(path: OpenPath)
   
-  private case class Selector(keyword: Keyword, file: Opt[Import])
+  private case class Selector(keyword: Keyword, fileRoot: Opt[OpenPath])
 
   /** Bring selected paths into scope and return the one file dependency, if present.
     * A string supplies a receiver directly, without exposing an intermediate binding.
@@ -2560,13 +2559,25 @@ extends Importer:
         raise(WarningReport(msg"Wildcard '${keyword.name}' without an explicit '*' is deprecated; use '${keyword.name} ${id.name}.{ * }'." -> id.toLoc :: Nil))
       (wildcardOpen(id), N)
     case _ =>
-      val file = ImportSelection.fileRoot(tree).map: path =>
+      def select(root: Opt[OpenPath]): Ctx =
+        applyOpenImports(openImports(tree, N, Selector(keyword, root), wildcards = true))
+      ImportSelection.fileRoot(tree) match
+      case N => (select(N), N)
+      case S(path) =>
         val alias = tree match
           case InfixApp(_: StrLit, Keywrd(Keyword.`as`), id: Ident) => S(id)
           case _ => N
-        importPath(path, alias)(loc)
-      val imports = openImports(tree, N, Selector(keyword, file), wildcards = true)
-      (applyOpenImports(imports), file)
+        val (id, file) = importPath(path, alias)(loc)
+        def selectFrom(sym: RefSymbol): Ctx =
+          select(S(OpenPath(Ctx.RefElem(sym)(S(id)), id, N)))
+        val imported = file match
+          case S(stmt) => selectFrom(stmt.sym)
+          // The importer reported the missing file. Resolve its selections against an
+          // error symbol so uses need no further diagnostic. The legacy resolver cannot
+          // lower such references, so it leaves the names unbound.
+          case N if newResolution => selectFrom(ErrorSymbol(id.name, path))
+          case N => ctx
+        (imported, file)
 
   /** Resolve an imported path relative to its enclosing group, retaining its receiver
     * so aliases and wildcard exclusions refer to the same member. */
@@ -2575,10 +2586,7 @@ extends Importer:
       val sym = if newResolution then N else resolveField(id, prefix.symbol, id)
       OpenPath(Ctx.SelElem(prefix, id, sym), id, S(prefix))
     path match
-    case path: StrLit if base.isEmpty && selector.file.isDefined =>
-      val sym = selector.file.get.sym
-      val id = new Ident(sym.nme).withLocOf(path)
-      S(OpenPath(Ctx.RefElem(sym)(S(id)), id, N))
+    case _: StrLit if base.isEmpty => selector.fileRoot
     case id: Ident =>
       val resolved = base match
         case S(prefix) => S(select(prefix, id))

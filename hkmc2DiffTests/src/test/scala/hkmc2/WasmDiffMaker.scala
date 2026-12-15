@@ -27,8 +27,7 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
   /** Outputs the compiled module as folded text (i.e. S-expression). */
   val fwat = NullaryCommand("fwat")
 
-  private val baseScp: utils.Scope =
-    utils.Scope.empty(utils.Scope.Cfg.default)
+  private val wasmSuppNme = "wasm"
   private val wasmWorksheetNme = s"${wasmSuppNme}Worksheet"
   private val worksheetInterfaces = mutable.ArrayBuffer.empty[FileInterface]
   private var wasmSessionInitialized = false
@@ -70,7 +69,6 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
 
 
   final lazy val wasmSuppFile: io.Path = predefFile.up / "wasm" / "Wasm.mjs"
-  final lazy val wasmSuppNme = baseScp.allocateName(Elaborator.State.wasmSymbol)(using throw _)
   final lazy val loadWasm: Unit =
     host.execute(
       s"const $wasmSuppNme = (await import(\"${wasmSuppFile}\")).default;",
@@ -201,7 +199,7 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
         if !executeSetup(s"const $wasmWorksheetNme = await $wasmSuppNme.worksheet($runtimeUrl, $entry, ${WasmCompiler.nativeBridge});") then return
         wasmSessionInitialized = true
       val files = linkedFiles.valuesIterator.map: (source, _) =>
-        val out = source.up / (source.baseName + ".mjs")
+        val out = cctx.moduleResolver.jsTarget(source)
         JSBuilder.makeStringLiteral(new java.io.File(out.toString).toURI.toASCIIString)
       .mkString("[", ", ", "]")
       if !executeSetup(s"await $wasmWorksheetNme.loadFiles($files);") then return

@@ -5,34 +5,43 @@ import ModuleResolver.*
 
 trait ModuleResolver:
   /**
-    * Try to resolve path if it refers to a module or a source file in a module.
+    * Resolve the path of an `import` statement to the module it denotes.
     *
-    * @param path the import path
-    * @return the resolved path and module identifier, if any.
+    * @param path the import path, as written in the importing source.
+    * @param from the directory of the importing source file. It lets a resolver give the same
+    *             path different meanings in different places, as with the dependencies that
+    *             each package of a project declares for itself.
+    * @return the denoted module and the name it suggests for the import's binding, or `N` if this
+    *         resolver assigns no meaning to `path`. The importer then takes `path` as the path
+    *         of a file, relative to `from` unless it is absolute.
     */
-  def tryResolveModulePath(path: Str): Opt[ResolvedModule]
-  
-  /** Try to resolve a module path from a specific source directory. */
-  def tryResolveModulePath(path: Str, from: io.Path): Opt[ResolvedModule] =
-    tryResolveModulePath(path)
+  def tryResolveModulePath(path: Str, from: io.Path): Opt[ResolvedModule]
   
   /**
-    * Return the generated JavaScript target path for a source file when it is
-    * compiled somewhere other than beside the source.
+    * Return the deployment path of a relocated MLscript output or JavaScript asset.
+    * The mapping must be stable for the lifetime of the compilation session.
     */
   def targetPathForSource(sourcePath: io.Path): Opt[io.Path] = N
 
-  /** The emitter and the provenance of inlined references must agree on the deployed path. */
+  /** The path of the JavaScript module that the compiler writes for the MLscript source `file`:
+    * the path given by [[targetPathForSource]] if this resolver relocates the source, and the
+    * `.mjs` file beside the source otherwise. For a Wasm source, it is the path of the JavaScript
+    * loader of the Wasm module. */
   final def jsTarget(file: io.Path): io.Path =
+    // The JavaScript emitter, the Wasm loader and the import provenance of references inlined
+    // into other compilation units all take the path from here, so that they cannot disagree.
     targetPathForSource(file).getOrElse(file.up / io.RelPath(file.baseName + ".mjs"))
 
 object ModuleResolver:
+  val stdPrefix = "std/"
   /** Resolve standard-library sources in a virtual or host filesystem. */
   class StandardLibrary(root: io.Path) extends ModuleResolver:
-    def tryResolveModulePath(path: Str): Opt[ResolvedModule] =
-      if path.startsWith("std/") then
-        val file = root / io.RelPath(path.drop(4))
-        S(ResolvedModule.File(file, file, file.baseName))
+    def tryResolveModulePath(path: Str, from: io.Path): Opt[ResolvedModule] =
+      // The paths that this resolver handles denote the same module wherever the import is written, so `from` is not used.
+      if path.startsWith(stdPrefix) then
+        // A repeated separator after the prefix must not turn the suffix into an absolute path.
+        val file = root / io.RelPath(path.stripPrefix(stdPrefix).dropWhile(_ === '/'))
+        S(ResolvedModule.File(file, file.baseName))
       else path match
         // These standard-library dependencies are provided by the host when
         // compiling outside a package or a local Node.js installation.
@@ -74,9 +83,9 @@ object ModuleResolver:
     /**
       * The module is resolved to a local file.
       *
-      * @param sourcePath the path to the source code, ending with `.mls`.
-      * @param targetPath the path to the compiled code, used in the import
-      *                   statements in the generated JavaScript files.
+      * @param sourcePath the physical MLscript source or JavaScript asset. Importers load the
+      *                   JavaScript module at the path that the resolver deploys it to
+      *                   (see `jsTarget` and `targetPathForSource`).
       * @param moduleName the module's name, to be used as the identifier.
       */
-    case File(sourcePath: io.Path, targetPath: io.Path, moduleName: Str)
+    case File(sourcePath: io.Path, moduleName: Str)

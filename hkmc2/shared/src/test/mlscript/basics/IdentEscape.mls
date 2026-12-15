@@ -53,6 +53,31 @@ fun id"$0"(x) = x + 2
 id"0"(20) + id"$0"(20)
 //│ = 43
 
+// ES modules reserve these names. Renaming await must keep it distinct from await1.
+:sjs
+fun reserved(await1, id"await", id"let", id"interface", id"private", id"public", id"null", id"true", id"false") =
+  [await1, id"await", id"let", id"interface", id"private", id"public", id"null", id"true", id"false"]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let reserved;
+//│ reserved = function reserved(await1, await2, let1, interface1, private1, public1, null1, true1, false1) {
+//│   return globalThis.Object.freeze([
+//│     await1,
+//│     await2,
+//│     let1,
+//│     interface1,
+//│     private1,
+//│     public1,
+//│     null1,
+//│     true1,
+//│     false1
+//│   ])
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [1, 2, 3, 4, 5, 6, 7, 8, 9]
+reserved(1, 2, 3, 4, 5, 6, 7, 8, 9)
+//│ = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+
 // Use the same escape sequences as strings, including alternate spellings of a name.
 :js
 :expect 42

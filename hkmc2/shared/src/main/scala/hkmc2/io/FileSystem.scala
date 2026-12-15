@@ -27,7 +27,8 @@ trait FileSystem:
   /**
     * Get the last changed timestamp of the file at the given path. The meaning
     * of the timestamp is platform-dependent. The caller should ensure that the
-    * file exists before calling this method.
+    * file exists before calling this method. If a directory replaces the file,
+    * throw [[FileSystem.FileNotFoundException]] so callers invalidate cached reads.
     */
   def getLastChangedTimestamp(path: Path): Long
   
