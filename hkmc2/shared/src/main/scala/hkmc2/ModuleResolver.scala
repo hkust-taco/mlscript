@@ -33,13 +33,14 @@ trait ModuleResolver:
     targetPathForSource(file).getOrElse(file.up / io.RelPath(file.baseName + ".mjs"))
 
 object ModuleResolver:
+  val stdPrefix = "std/"
   /** Resolve standard-library sources in a virtual or host filesystem. */
   class StandardLibrary(root: io.Path) extends ModuleResolver:
     def tryResolveModulePath(path: Str, from: io.Path): Opt[ResolvedModule] =
-      // The paths that this resolver handles denote the same module wherever the import is written.
-      if path.startsWith("std/") then
+      // The paths that this resolver handles denote the same module wherever the import is written, so `from` is not used.
+      if path.startsWith(stdPrefix) then
         // A repeated separator after the prefix must not turn the suffix into an absolute path.
-        val file = root / io.RelPath(path.drop(4).dropWhile(_ === '/'))
+        val file = root / io.RelPath(path.stripPrefix(stdPrefix).dropWhile(_ === '/'))
         S(ResolvedModule.File(file, file.baseName))
       else path match
         // These standard-library dependencies are provided by the host when

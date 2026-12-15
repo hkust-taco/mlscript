@@ -63,7 +63,7 @@ class LocalModuleResolver(vendors: Ls[Vendor], nodeModulesPath: Opt[io.Path])(us
 
 object LocalModuleResolver:
   def apply(stdPath: io.Path, nodeModulesPath: Opt[io.Path])(using fs: io.FileSystem): LocalModuleResolver =
-    val vendors = Vendor("std/", stdPath, Ls("*.mls", "**/*.mls")) :: Nil
+    val vendors = Vendor(ModuleResolver.stdPrefix, stdPath, Ls("*.mls", "**/*.mls")) :: Nil
     new LocalModuleResolver(vendors, nodeModulesPath)
   
   import java.nio.file.FileSystems

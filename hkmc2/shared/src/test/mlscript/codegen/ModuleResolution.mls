@@ -29,30 +29,30 @@ import "typescript"
 typescript.version is Str
 //│ = true
 
-:!js
+:sjs
 :e
 import "hooray"
 //│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'hooray'
 //│ ║  l.+1: 	import "hooray"
 //│ ╙──      	       ^^^^^^^^
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ 
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // A package sub-path is a relative path: it is not empty and does not start with a separator.
 
-:!js
 :e
 import "fs/"
 //│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'fs/'
 //│ ║  l.+1: 	import "fs/"
 //│ ╙──      	       ^^^^^
 
-:!js
 :e
 import "fs//promises"
 //│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'fs//promises'
 //│ ║  l.+1: 	import "fs//promises"
 //│ ╙──      	       ^^^^^^^^^^^^^^
 
-:!js
 :e
 import "std//Missing.mls"
 //│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'std//Missing.mls'
@@ -60,21 +60,18 @@ import "std//Missing.mls"
 //│ ╙──      	       ^^^^^^^^^^^^^^^^^^
 
 // Normalization can also leave a package sub-path without a final component.
-:!js
 :e
 import "fs/."
 //│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'fs/.'
 //│ ║  l.+1: 	import "fs/."
 //│ ╙──      	       ^^^^^^
 
-:!js
 :e
 import "node:fs/promises/.." as Empty
 //│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'node:fs/promises/..'
 //│ ║  l.+1: 	import "node:fs/promises/.." as Empty
 //│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^
 
-:!js
 :e
 import "std/."
 //│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'std/.'
