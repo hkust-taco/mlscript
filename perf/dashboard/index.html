@@ -41,6 +41,9 @@ nav.toc{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px s
 nav.toc a{text-decoration:none;white-space:nowrap;flex:none}
 nav.toc a:hover{text-decoration:underline}
 .legend{display:flex;gap:16px;font-size:14px;color:var(--ink2);margin:-4px 0 8px;flex-wrap:wrap}
+.legend label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;min-height:28px;color:var(--ink)}
+.legend input{margin:0;width:16px;height:16px;cursor:inherit}
+.legend label:has(input:not(:checked)){color:var(--ink2)}
 .legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
 .legend i.pr{height:0;border-top:3px dashed var(--ink2);border-radius:0;background:none}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:10px}
@@ -68,6 +71,9 @@ footer{margin-top:32px;color:var(--ink2);font-size:13px}
     <div class="controls" role="group" aria-label="Y axes">Y axes:
       <button data-zero="1">From 0</button><button data-zero="0">Zoomed</button>
     </div>
+    <label title="Bars show the smallest and largest samples used for each warm median.">
+      <input id="warm-ranges" type="checkbox" checked> Warm samples (min–max)
+    </label>
     </div>
   </header>
   <p class="meta" id="meta">Loading…</p>
@@ -135,13 +141,22 @@ function split(name) {
 const scaleFor = (unit, max) => unit === 'ms' && max >= 1000 ? ['s', 1 / 1000] : unit === 'MB' && max >= 1000 ? ['GB', 1 / 1024] : [unit, 1];
 const chartTitle = m => m.replace(/^compile \/ (.*)$/, 'Compile, $1').replace(/^run \/ JS$/, 'Run, emitted JS')
   .replace(/^run \/ (.*)$/, 'Run, $1').replace(/^worksheet \/ load \/ (.*)$/, 'Load, $1').replace(/^worksheet \/ /, '');
+// Historical series have fixed windows. For a future window with an unknown
+// sample count, retain the published warm-up label.
+function chartHeading(metric) {
+  const match = /^compile \/ JVM (warm|allocated)(?: \((\d+) warm-ups\))?$/.exec(metric);
+  if (!match) return chartTitle(metric);
+  const numbers = {3: '4–11', 12: '13–16', 40: '41–50'}[match[2] || 3];
+  return numbers ? `JVM ${match[1]} · compilations ${numbers}` : chartTitle(metric);
+}
+
 const fmt = (v, unit) => {
   if (v == null || isNaN(v)) return '–';
   if (unit === 'ms' && v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 1 : 2) + ' s';
   if (unit === 'MB' && v >= 1000) return (v / 1024).toFixed(2) + ' GB';
   return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + unit;
 };
-const pct = r => (r > 0 ? '+' : r < 0 ? '−' : '±') + Math.abs(r * 100).toFixed(1) + '%';
+const pct = r => !Number.isFinite(r) ? '–' : (r > 0 ? '+' : r < 0 ? '−' : '±') + Math.abs(r * 100).toFixed(1) + '%';
 // Allow for floating-point rounding of samples exactly at the threshold, as in compare.py.
 const exceedsThreshold = r => Math.abs(r) > THRESHOLD + Number.EPSILON;
 const cls = r => exceedsThreshold(r) ? (r > 0 ? 'worse' : 'better') : 'same';
@@ -166,6 +181,9 @@ function noiseRanges(prev) {
   return ranges;
 }
 
+// The chart legends share visibility across sections. Summary statistics and
+// change flags always cover the whole benchmark suite.
+const hiddenApps = new Set();
 let N = 50;
 try { N = +(localStorage.getItem('perf-n') ?? 50); } catch (e) {}
 // Whether the y axes of the charts start at 0, which shows changes in proportion to the values,
@@ -221,14 +239,21 @@ function render() {
     const label = unit === 'ms' ? 'All times, geometric mean' : 'All memory but RSS, geometric mean';
     const series = rows.map(r => geomean(counted(unit).map(n => (val(r, n) && val(first, n)) ? val(r, n) / val(first, n) : NaN).filter(x => x > 0)) * 100);
     const rp = prev ? index(unit, prev) : 1, rf = index(unit, first);
-    tiles.push(tile(label, (rf * 100).toFixed(1), rp, rf, series, cls, 'first shown = 100'));
+    // A partial publication can leave the first commit without any samples for this unit.
+    const value = Number.isFinite(rf) ? (rf * 100).toFixed(1) : '–';
+    tiles.push(tile(label, value, rp, rf, series, cls, 'first shown = 100'));
   }
-  for (const [label, metric, apps] of HEADLINES) {
+  // Prefer the longer warm-up when available. Compare only like windows, even
+  // when the baseline predates that measurement and has only the early series.
+  const lateJVM = Object.keys(last.values).map(n => split(n)[1]).find(m => /^compile \/ JVM warm \(\d+ warm-ups\)$/.test(m));
+  for (const [label, key, apps] of HEADLINES) {
+    const metric = key === 'compile / JVM warm' && lateJVM ? lateJVM : key;
     const ns = apps.map(a => a ? `${a} / ${metric}` : metric).filter(n => names.includes(n));
     if (!ns.length) continue;
     const unit = unitOf(ns[0]);
     const agg = r => geomean(ns.map(n => val(r, n)).filter(x => x > 0));
-    tiles.push(tile(label + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), prev ? agg(last) / agg(prev) : 1, agg(last) / agg(first), rows.map(agg),
+    const caption = metric === lateJVM ? chartTitle(metric) : label;
+    tiles.push(tile(caption + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), prev ? agg(last) / agg(prev) : 1, agg(last) / agg(first), rows.map(agg),
       informational(metric) ? () => 'same' : cls));
   }
   const changes = names.map(n => ({n, a: val(prev, n), b: val(last, n), u: unitOf(n)}))
@@ -251,16 +276,24 @@ function render() {
     if (!charts.has(metric)) charts.set(metric, []);
     charts.get(metric).push(app);
   }
+  // Lead with the same window as the headline, even on pages with older PR runs.
+  const primary = new Set(lateJVM ? [lateJVM, lateJVM.replace('warm', 'allocated')] : []);
   const present = SECTIONS.filter(s => groups.has(s.id));
   $('toc').innerHTML = `<a href="#summary">Summary</a><a href="#changes">Biggest changes</a>` + present.map(s => `<a href="#${s.id}">${esc(s.short)}</a>`).join('');
   $('sections').innerHTML = present.map(s => {
-    const charts = [...groups.get(s.id)];
+    const section = groups.get(s.id);
+    const charts = [...section].filter(([metric]) => !primary.has(metric));
+    for (const metric of primary) if (section.has(metric)) charts.unshift([metric, section.get(metric)]);
     const apps = [...new Set(charts.flatMap(([, a]) => a))];
     const prKey = PR ? `<span><i class="pr"></i>PR #${esc(PR.number)}</span>` : '';
-    const legend = apps.length > 1 || apps[0] || PR ? `<div class="legend">${apps.map(a => `<span><i style="background:${COLORS[a]}"></i>${esc(a || 'value')}</span>`).join('')}${prKey}</div>` : '';
+    const keys = apps.map(a => a
+      ? `<label><input type="checkbox" data-app="${a}" style="accent-color:${COLORS[a]}">${esc(a)}</label>`
+      : `<span><i style="background:${COLORS[a]}"></i>value</span>`).join('');
+    const legend = apps.length > 1 || apps[0] || PR
+      ? `<div class="legend" role="group" aria-label="${esc(s.short)} chart series">${keys}${prKey}</div>` : '';
     return `<h2 id="${s.id}">${esc(s.title)}</h2>${legend}<div class="grid">${charts.map(([metric, as]) =>
-      `<div class="card"><h3>${esc(chartTitle(metric))}<span class="unit"></span></h3>
-       <div class="fig" data-metric="${esc(metric)}" data-apps="${esc(as.join(','))}"><svg role="img" aria-label="${esc(metric)} over commits"></svg></div></div>`).join('')}</div>`;
+      `<div class="card"><h3>${esc(chartHeading(metric))}<span class="unit"></span></h3>
+       <div class="fig" data-metric="${esc(metric)}" data-apps="${esc(as.join(','))}"><svg role="img" aria-label="${esc(chartHeading(metric))} over commits"></svg></div></div>`).join('')}</div>`;
   }).join('');
   function sectionOf(n) {
     const metric = split(n)[1], unit = unitOf(n);
@@ -268,18 +301,57 @@ function render() {
   }
 
   const baselineIndex = PR ? rows.indexOf(prev) : -1;
-  for (const fig of document.querySelectorAll('.fig')) drawChart(fig, rows, baselineIndex);
+  const redraws = Array.from(document.querySelectorAll('.fig'), fig => drawChart(fig, rows, baselineIndex));
+  const toggles = document.querySelectorAll('.legend input[data-app]');
+  for (const box of toggles) {
+    const app = box.dataset.app;
+    box.checked = !hiddenApps.has(app);
+    box.onchange = () => {
+      if (box.checked) hiddenApps.delete(app);
+      else hiddenApps.add(app);
+      for (const other of toggles) if (other.dataset.app === app) other.checked = box.checked;
+      for (const redraw of redraws) redraw();
+    };
+  }
+}
+
+// The published range is the min and max of the same samples as the median.
+// Older results can omit it. Ignore malformed or inconsistent bounds.
+function warmRange(b) {
+  const match = /^(\d+(?:\.\d+)?) \.\. (\d+(?:\.\d+)?)$/.exec(b.range);
+  if (!match) return null;
+  const lo = Number(match[1]), hi = Number(match[2]);
+  return lo <= b.value && b.value <= hi && Number.isFinite(hi) ? [lo, hi] : null;
 }
 
 function drawChart(fig, rows, baselineIndex) {
-  const metric = fig.dataset.metric, apps = fig.dataset.apps.split(',');
+  const metric = fig.dataset.metric, available = fig.dataset.apps.split(',');
   const key = a => a ? `${a} / ${metric}` : metric;
   const svg = fig.querySelector('svg');
+  const showRanges = $('warm-ranges').checked &&
+    /^compile \/ (?:JS warm|JVM (?:warm|allocated)(?: \(\d+ warm-ups\))?)$/.test(metric);
+  const byApp = new Map();
+  for (const app of available) {
+    const name = key(app);
+    byApp.set(app, rows.map(row => {
+      const b = row.values[name];
+      return b ? {value: b.value, unit: b.unit, range: showRanges ? warmRange(b) : null} : null;
+    }));
+  }
   const draw = () => {
     const W = fig.clientWidth, H = fig.clientHeight, L = 48, R = 8, T = 6, B = 20;
-    const vals = rows.flatMap(r => apps.map(a => r.values[key(a)]?.value)).filter(v => v != null);
-    if (!vals.length) { svg.innerHTML = ''; return; }
-    const unit = rows.map(r => r.values[key(apps[0])]?.unit).find(Boolean) || '';
+    const apps = available.filter(a => !hiddenApps.has(a));
+    const series = apps.map(app => byApp.get(app));
+    const samples = series.flat().filter(Boolean);
+    if (!samples.length) {
+      fig.parentNode.querySelector('.unit').textContent = '';
+      fig.onmousemove = fig.onmouseleave = fig.onclick = null;
+      const message = apps.length ? 'No samples in view' : 'Select an application above';
+      svg.innerHTML = `<text x="50%" y="50%" text-anchor="middle">${message}</text>`;
+      return;
+    }
+    const unit = samples[0].unit;
+    const vals = samples.flatMap(p => p.range || [p.value]);
     let lo = Math.min(...vals), hi = Math.max(...vals);
     if (ZERO || hi === 0) {
       lo = 0; hi = hi * 1.1 || 1;
@@ -304,12 +376,25 @@ function drawChart(fig, rows, baselineIndex) {
       s = `<rect x="${x0}" y="${T}" width="${Math.max(0, W - R - x0)}" height="${H - T - B}" fill="var(--panel)"/>` + s;
     }
     s += `<text x="${L}" y="${H - 4}">${esc(short(rows[0].commit))}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${esc(short(rows[rows.length - 1].commit))}</text>`;
-    for (const a of apps) {
-      const pts = rows.map((r, i) => r.values[key(a)] ? [x(i), y(r.values[key(a)].value)] : null);
+    // Draw the bars behind both lines. Shrink the caps on crowded histories.
+    const cap = Math.max(0, Math.min(3, (W - L - R) / Math.max(1, rows.length) / 3));
+    if (showRanges) series.forEach((points, j) => {
+      const bars = points.map((point, i) => {
+        if (!point?.range) return '';
+        const [low, high] = point.range.map(y);
+        const left = x(i) - cap, right = x(i) + cap;
+        return `M${left},${low}H${right}M${x(i)},${low}V${high}M${left},${high}H${right}`;
+      }).join('');
+      if (bars) s += `<path class="sample-range" d="${bars}" fill="none" stroke="${COLORS[apps[j]]}" stroke-opacity="0.55"/>`;
+    });
+    for (const [j, a] of apps.entries()) {
+      const pts = series[j].map((point, i) => point ? [x(i), y(point.value)] : null);
       const path = ps => ps.map((p, i) => p ? (i && ps[i - 1] ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1) : '').join('');
       const hkPts = p >= 0 ? pts.slice(0, p) : pts;
       s += `<path d="${path(hkPts)}" fill="none" stroke="${COLORS[a]}" stroke-width="2" stroke-linejoin="round"/>`;
-      if (rows.length <= 30) s += hkPts.filter(Boolean).map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${COLORS[a]}"/>`).join('');
+      // A single point has no line segment, even on a long history.
+      s += hkPts.filter((pt, i) => pt && (rows.length <= 30 || (!hkPts[i - 1] && !hkPts[i + 1])))
+        .map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${COLORS[a]}"/>`).join('');
       if (p >= 0) {
         // Connect the PR's marked points to the baseline when its measurement is visible.
         const prPts = pts.slice(p), from = pts[baselineIndex];
@@ -326,7 +411,7 @@ function drawChart(fig, rows, baselineIndex) {
       xh.setAttribute('x1', x(i)); xh.setAttribute('x2', x(i)); xh.setAttribute('visibility', 'visible');
       const tip = $('tip');
       tip.innerHTML = `${r.pr ? `PR #${esc(PR.number)}: ` : ''}<b>${esc(short(r.commit))}</b> <span class="m">${esc(new Date(r.commit.timestamp).toLocaleDateString())}</span><br>${esc(title(r.commit))}<br>` +
-        apps.map(a => { const b = r.values[key(a)]; return b ? `${a ? esc(a) + ': ' : ''}<b>${esc(fmt(b.value, b.unit))}</b>${b.range ? ` <span class="m">(${esc(b.range)})</span>` : ''}` : ''; }).filter(Boolean).join('<br>') +
+        apps.map(a => { const b = r.values[key(a)]; return b ? `${a ? esc(a) + ': ' : ''}<b>${esc(fmt(b.value, b.unit))}</b>${b.range ? ` <span class="m">(${esc(b.range)} ${esc(b.unit)})</span>` : ''}` : ''; }).filter(Boolean).join('<br>') +
         `<br><span class="m">Click to open the commit</span>`;
       tip.style.display = 'block';
       const tx = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8);
@@ -338,6 +423,7 @@ function drawChart(fig, rows, baselineIndex) {
   };
   draw();
   if (!fig._ro) { fig._ro = new ResizeObserver(draw); fig._ro.observe(fig); }
+  return draw;
 }
 
 if (PR) {
@@ -348,6 +434,7 @@ for (const b of document.querySelectorAll('.controls button[data-n]'))
   b.addEventListener('click', () => { N = +b.dataset.n; try { localStorage.setItem('perf-n', N); } catch (e) {} render(); });
 for (const b of document.querySelectorAll('.controls button[data-zero]'))
   b.addEventListener('click', () => { ZERO = b.dataset.zero === '1'; try { localStorage.setItem('perf-zero', b.dataset.zero); } catch (e) {} render(); });
+$('warm-ranges').onchange = render;
 if (data) render(); else $('meta').textContent = 'No results yet.';
 }
 </script>
