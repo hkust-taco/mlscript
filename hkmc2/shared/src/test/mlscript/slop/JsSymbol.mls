@@ -561,22 +561,23 @@ let ftcKeyed = new FtcKeyed
 let ftcNext = ftcKeyed.next
 [ftcKeyed.next(73), ftcNext(74)]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp, tmp1, Function$, tmp2;
+//│ let tmp, tmp1, method, Function$, tmp2;
 //│ define FtcKeyed⁰ as class FtcKeyed¹ {
 //│   method next⁰ = fun next¹(x) {
 //│     return +⁰(x, 1)
 //│   }
 //│ };
 //│ set ftcKeyed⁰ = new FtcKeyed¹();
-//│ define Function$ as class Function$⁰ extends globalThis⁰.Function⁰ {
-//│   method call⁰ = fun call¹(x) {
-//│     return ftcKeyed⁰.[Keys⁰.second⁰](x)
+//│ set method = ftcKeyed⁰.[Keys⁰.second⁰];
+//│ define Function$ as class Function$⁰ extends runtime⁰.Callable⁰ {
+//│   method call⁰ = fun call¹(thisArg, x) {
+//│     return method.call﹖(thisArg, x)
 //│   }
 //│ };
 //│ set tmp2 = new Function$⁰();
 //│ set ftcNext⁰ = tmp2;
 //│ set tmp = ftcKeyed⁰.[Keys⁰.second⁰](73);
-//│ set tmp1 = ftcNext⁰.call﹖(74);
+//│ set tmp1 = ftcNext⁰.call﹖(undefined, 74);
 //│ return [tmp, tmp1]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [74, 75]

@@ -58,6 +58,7 @@ declare module BigInt
 declare open class Function[A /* extends Array */, B]: ((...A) -> B) {
   val name: Str
   fun bind(thisArg: Object | null | (), ...args: Array[Any]): Function
+  fun call(thisArg: Object | null | (), ...args: A): B
   fun apply(thisArg: Object | null | (), args: A): B
 }
 declare module Function

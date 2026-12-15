@@ -193,6 +193,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     });
     Runtime.short_and = RuntimeJS.short_and;
     Runtime.short_or = RuntimeJS.short_or;
+    Runtime.Callable = RuntimeJS.Callable;
     Runtime.bitand = RuntimeJS.bitand;
     Runtime.bitnot = RuntimeJS.bitnot;
     Runtime.bitor = RuntimeJS.bitor;
