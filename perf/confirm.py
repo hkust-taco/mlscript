@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import statistics
 import subprocess
+import sys
 
 import bench
 import compare
@@ -89,7 +90,7 @@ def install_base_dependencies(directory):
     if modules.is_symlink():
         # npm ci removes the contents of node_modules. A reused cache can link to the head checkout.
         modules.unlink()
-    subprocess.run(["npm", "ci"], cwd=directory, check=True)
+    subprocess.run(["npm", "ci"], cwd=directory, check=True, stdout=sys.stderr)
 
 
 def flagged_metrics(results, data):
@@ -101,11 +102,9 @@ def flagged_metrics(results, data):
     return {c[0]["name"]: c[2] for c in big[:MAX_METRICS]}, commit, {c[0]["name"]: c[0]["unit"] for c in big}
 
 
-def measure_again(names, checkouts, rounds, n):
-    """`{side: {name: [median of each round]}}` for the metrics `names`, measured on each checkout
-    of `checkouts` (`{side: bench.Checkout}`), alternating their order from one round to the next."""
+def alternating_runs(names, checkouts, rounds, n):
+    """Yield each side and its results, reversing the checkout order after each pair."""
     plan = [(step, app) for step, app, metrics in bench.steps() if set(metrics) & set(names)]
-    samples = {side: {name: [] for name in names} for side in checkouts}
     for app in {app for step, app in plan if step is bench.run}:
         # The emitted modules that the `run` step executes are written by a compilation.
         for c in checkouts.values():
@@ -121,9 +120,16 @@ def measure_again(names, checkouts, rounds, n):
                 except SystemExit as e:
                     # The baseline's compiler may predate a measurement mode of this harness.
                     bench.log(f"  {step.__name__} failed on {side}: {e}")
-            for name in names:
-                if name in results.samples:
-                    samples[side][name].append(statistics.median(results.samples[name]))
+            yield side, results
+
+
+def measure_again(names, checkouts, rounds, n):
+    """Collect the median of each round for each requested metric and checkout."""
+    samples = {side: {name: [] for name in names} for side in checkouts}
+    for side, results in alternating_runs(names, checkouts, rounds, n):
+        for name in names:
+            if name in results.samples:
+                samples[side][name].append(statistics.median(results.samples[name]))
     return samples
 
 

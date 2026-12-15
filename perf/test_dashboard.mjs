@@ -102,6 +102,18 @@ test('The worksheet RSS headline shows both changes in neutral colors', () => {
   assert.match(summary.innerHTML, /<span class="same">\+50\.0%<\/span> over 3/);
 });
 
+test('The JVM headline compares only runs with the same warm-up window', () => {
+  const early = 'parsing / compile / JVM warm', late = early + ' (12 warm-ups)';
+  const time = [entry('first', 1, early, 200, 'ms'), entry('next', 2, early, 200, 'ms')];
+  const summary = () => renderData({entries: {Time: time}}).summary.innerHTML;
+  assert.match(summary(), /Compile time, JVM warm<\/div><div class="v">200 ms/);
+  time[1].benches.push({name: late, value: 150, unit: 'ms'});
+  assert.match(summary(), /JVM warm \(12 warm-ups\)<\/div><div class="v">150 ms/);
+  assert.doesNotMatch(summary(), /NaN|−25\.0%/);
+  time.push(entry('last', 3, late, 165, 'ms'));
+  assert.match(summary(), /\+10\.0%<\/span> vs previous/);
+});
+
 test('Allocation and retained heap charts and summary links use the memory section', () => {
   const latency = 'parsing / compile / JVM warm';
   const metrics = ['compile / JVM allocated', 'compile / JVM retained heap', 'compile / JS retained heap'];

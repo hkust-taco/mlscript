@@ -141,7 +141,7 @@ const fmt = (v, unit) => {
   if (unit === 'MB' && v >= 1000) return (v / 1024).toFixed(2) + ' GB';
   return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + unit;
 };
-const pct = r => (r > 0 ? '+' : r < 0 ? '−' : '±') + Math.abs(r * 100).toFixed(1) + '%';
+const pct = r => !Number.isFinite(r) ? '–' : (r > 0 ? '+' : r < 0 ? '−' : '±') + Math.abs(r * 100).toFixed(1) + '%';
 // Allow for floating-point rounding of samples exactly at the threshold, as in compare.py.
 const exceedsThreshold = r => Math.abs(r) > THRESHOLD + Number.EPSILON;
 const cls = r => exceedsThreshold(r) ? (r > 0 ? 'worse' : 'better') : 'same';
@@ -223,12 +223,17 @@ function render() {
     const rp = prev ? index(unit, prev) : 1, rf = index(unit, first);
     tiles.push(tile(label, (rf * 100).toFixed(1), rp, rf, series, cls, 'first shown = 100'));
   }
-  for (const [label, metric, apps] of HEADLINES) {
+  // Prefer the longer warm-up when available. Compare only like windows, even
+  // when the baseline predates that measurement and has only the early series.
+  const lateJVM = Object.keys(last.values).map(n => split(n)[1]).find(m => /^compile \/ JVM warm \(\d+ warm-ups\)$/.test(m));
+  for (const [label, key, apps] of HEADLINES) {
+    const metric = key === 'compile / JVM warm' && lateJVM ? lateJVM : key;
     const ns = apps.map(a => a ? `${a} / ${metric}` : metric).filter(n => names.includes(n));
     if (!ns.length) continue;
     const unit = unitOf(ns[0]);
     const agg = r => geomean(ns.map(n => val(r, n)).filter(x => x > 0));
-    tiles.push(tile(label + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), prev ? agg(last) / agg(prev) : 1, agg(last) / agg(first), rows.map(agg),
+    const caption = metric === lateJVM ? chartTitle(metric) : label;
+    tiles.push(tile(caption + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), prev ? agg(last) / agg(prev) : 1, agg(last) / agg(first), rows.map(agg),
       informational(metric) ? () => 'same' : cls));
   }
   const changes = names.map(n => ({n, a: val(prev, n), b: val(last, n), u: unitOf(n)}))

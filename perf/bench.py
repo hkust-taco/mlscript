@@ -37,6 +37,12 @@ APPS = {
 
 MB = 1024 * 1024
 
+# The old series covers compilations 4-11, while the JVM is often still warming up.
+# Derive it from the same processes so a change of window cannot look like a speedup.
+EARLY = slice(3, 11)
+LATE = slice(12, 16)
+LATE_SUFFIX = f" ({LATE.start} warm-ups)"
+
 # The Scala.js compiler recurses deeply; Node's default stack is too small for it.
 # 4000 KB stays within the default 8 MB stack of the main thread on macOS and Linux.
 NODE = ["node", "--stack-size=4000"]
@@ -52,15 +58,13 @@ def maxrss_bytes(ru):
 
 
 def iterations(quick):
-    # Each process of the warm JVM and JS steps compiles the app as many times as the single process
-    # that measured them before these steps used several processes, so that the medians and the
-    # peak RSS stay comparable with the earlier results on the dashboard. Fewer compilations per
-    # process lower the peak RSS (by up to 16% for JS) and drop the fastest, latest compilations.
+    # Keep three independent JVMs. Four measured compilations after twelve warm-ups
+    # cost five extra compilations per process relative to the original 3 + 8.
     return dict(
         jvm_cold=1 if quick else 3,      # fresh JVM processes, each compiling the app once
         jvm_warm_procs=1 if quick else 3,  # JVM processes, each compiling the app repeatedly
-        jvm_warm=2 if quick else 8,      # measured compilations in each, after `warmup` dropped ones
-        warmup=1 if quick else 3,
+        jvm_warm=2 if quick else LATE.stop - LATE.start,
+        warmup=1 if quick else LATE.start,
         retain=1 if quick else 2,        # processes measuring the heap retained after a compilation
         js_procs=1 if quick else 3,      # Node.js processes, each compiling the app repeatedly
         js_compile=2 if quick else 4,    # compilations in each; the first one is the cold one
@@ -167,6 +171,7 @@ class Results:
 
     def __init__(self):
         self.time, self.memory, self.samples = [], [], {}
+        self.jvm_times_ms = {}
 
     def add(self, name, unit, samples, extra=""):
         value = statistics.median(samples)
@@ -206,15 +211,35 @@ def jvm_cold(c, r, app, files, n):
 def jvm_warm(c, r, app, files, n):
     """Repeated compilations in one JVM, each in a fresh compiler context, in several JVMs."""
     times, allocated, rss = [], [], []
+    count = n["warmup"] + n["jvm_warm"]
     for _ in range(n["jvm_warm_procs"]):
-        _, peak, res = c.measure(c.java + ["compile", str(n["warmup"] + n["jvm_warm"])] + files)
-        times += res["times_ms"][n["warmup"]:]
+        _, peak, res = c.measure(c.java + ["compile", str(count)] + files)
+        if len(res["times_ms"]) != count:
+            raise ValueError(f"Expected {count} compilations for {app}")
+        times.append(res["times_ms"])
         # Older versions of PerfMain, measured as a baseline by perf/confirm.py, do not report it.
-        allocated += res.get("allocated_bytes", [])[n["warmup"]:]
+        if "allocated_bytes" in res:
+            if len(res["allocated_bytes"]) != count:
+                raise ValueError(f"Expected {count} allocation samples for {app}")
+            allocated.append(res["allocated_bytes"])
         rss.append(peak)
-    r.ms(f"{app} / compile / JVM warm", times, f"after {n['warmup']} warm-up compilations")
-    if allocated:
-        r.mb(f"{app} / compile / JVM allocated", allocated, "bytes allocated by a warm compilation")
+    r.jvm_times_ms[app] = times
+
+    def report(window, suffix):
+        # Slice each JVM separately before pooling. The allocation samples correspond
+        # to the same compilations as the time samples.
+        r.ms(f"{app} / compile / JVM warm{suffix}", [t for process in times for t in process[window]],
+             f"after {window.start} warm-up compilations")
+        if len(allocated) == len(times):
+            r.mb(f"{app} / compile / JVM allocated{suffix}", [b for process in allocated for b in process[window]],
+                 f"bytes allocated after {window.start} warm-up compilations")
+
+    if n["warmup"] == LATE.start and count == LATE.stop:
+        report(EARLY, "")
+        report(LATE, LATE_SUFFIX)
+    else:
+        # The quick smoke test finishes before either full window.
+        report(slice(n["warmup"], count), "")
     r.mb(f"{app} / compile / JVM warm peak RSS", rss)
 
 
@@ -282,7 +307,8 @@ def worksheet(c, r, app, files, n):
 # In the order of a full run: `run` executes the modules written by the compilations before it.
 APP_STEPS = [
     (jvm_cold, ["compile / JVM cold (process)", "compile / JVM cold", "compile / JVM cold peak RSS"]),
-    (jvm_warm, ["compile / JVM warm", "compile / JVM allocated", "compile / JVM warm peak RSS"]),
+    (jvm_warm, ["compile / JVM warm", "compile / JVM allocated", "compile / JVM warm peak RSS",
+                f"compile / JVM warm{LATE_SUFFIX}", f"compile / JVM allocated{LATE_SUFFIX}"]),
     (jvm_retain, ["compile / JVM retained heap"]),
     (js_compile, ["compile / JS cold", "compile / JS warm", "compile / JS peak RSS"]),
     (js_retain, ["compile / JS retained heap"]),
@@ -324,7 +350,7 @@ def write(results, out, n):
     with open(os.path.join(out, "memory.json"), "w") as f:
         json.dump(results.memory, f, indent=2)
     with open(os.path.join(out, "raw.json"), "w") as f:
-        json.dump({"meta": meta, "samples": results.samples}, f, indent=2)
+        json.dump({"meta": meta, "samples": results.samples, "jvm_times_ms": results.jvm_times_ms}, f, indent=2)
 
 
 def main():

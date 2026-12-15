@@ -26,8 +26,9 @@ For each application:
 |---|---|
 | `compile / JVM cold (process)` | Wall time of a fresh JVM that compiles the app once, startup included |
 | `compile / JVM cold` | The compilation alone, in that fresh JVM |
-| `compile / JVM warm` | Median compilation time after warm-up compilations, each in a fresh compiler context |
-| `compile / JVM allocated` | Bytes allocated by a warm compilation (the compiler runs on one thread) |
+| `compile / JVM warm (12 warm-ups)` | Median time for compilations 13–16 in each of three fresh JVMs, pooled across processes |
+| `compile / JVM allocated (12 warm-ups)` | Bytes allocated by the compiler thread during the same compilations |
+| `compile / JVM warm`, `JVM allocated` | The original time and allocation series for compilations 4–11 in those same JVMs |
 | `compile / JVM retained heap`, `JS retained heap` | Heap held by the compiler context of a compilation, after GC, excluding what a first compilation initializes |
 | `compile / JS cold`, `JS warm` | The same with the Scala.js build of the compiler, under Node.js |
 | `... peak RSS` | Peak resident memory of the process (median of several processes) |
@@ -45,6 +46,36 @@ compiling `hkmc2Perf/bench/Worksheet.mls`.
 | `worksheet / JVM retained heap` | JVM heap after GC retained by the session |
 
 Times are medians; the dashboard shows the range of the samples in each point's tooltip.
+
+## JVM warm-up
+
+Both applications kept getting faster through compilation 11 on the worker. Each JVM now compiles
+one application 16 times, with a fresh compiler context each time. The longer warm-up adds five
+compilations per JVM, 30 across the suite. The two windows have distinct metric names so the
+dashboard never interprets a change in warm-up as a compiler speedup. The headline uses the later
+window when available. Each window contributes to comparisons once both runs include it.
+The `--quick` smoke test keeps one warm-up and two measured compilations.
+
+Inspect `jvm_times_ms` in `raw.json` for all timings, including warm-ups, grouped by application and
+then by JVM in execution order. Check whether times still fall towards the end of each process
+before treating a small change as a difference in sustained compilation speed.
+
+### Comparing two revisions
+
+For a small or cumulative change below the alert threshold, run **Performance** manually on the
+branch under investigation and set `jvm_baseline` to the full SHA of an ancestor. Leave the field
+empty for the usual benchmark. The comparison runs only the JVM compiler. It writes a job summary
+and `jvm-comparison.json` in the `perf-results` artifact and skips dashboard publication.
+
+For each application the runner starts six pairs of JVMs, one per revision in each pair, reversing
+the order on alternate pairs. The table shows each pair's relative change in median compilation
+time and the median of those six changes, separately for each window. A positive value means the
+head was slower. Check consistency across pairs and both orders. A change confined to the early
+window may reflect warm-up. The comparison uses each revision's own benchmark sources, so check
+that the workload is comparable.
+
+To run locally after `npm ci`, use `python3 perf/compare_jvm.py <full-ancestor-sha>`. As with
+automatic confirmation, the script builds the baseline in a dedicated `../perf-base` worktree.
 
 ## Noise
 
