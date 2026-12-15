@@ -4422,10 +4422,10 @@ class NewResolver:
           case S((selected, origin)) =>
             msg"It was resolved to '${selected.nme}.${name}', selected by this ${witnessKind(origin.witness)}." ->
               origin.witness.toLoc
-          case N => msg"It was resolved to the '${name}' of this wildcard open." -> prefix.toLoc
+          case N => msg"It was resolved to the '${name}' of this wildcard import." -> prefix.toLoc
       val reason =
         if namespaces.fellBack then
-          msg"Wildcard opens only supply a capitalized name if no implicit namespace is known for it once the rest of its block is resolved."
+          msg"Wildcard imports only supply a capitalized name if no implicit namespace is known for it once the rest of its block is resolved."
         else msg"Implicit namespaces are only taken into account until the block of the reference is resolved."
       rctx.report(ErrorReport(
         msg"${subject(ref)} was resolved before flow revealed its implicit namespace ${module.describeKind} '${module.nme}'." -> ref.toLoc ::

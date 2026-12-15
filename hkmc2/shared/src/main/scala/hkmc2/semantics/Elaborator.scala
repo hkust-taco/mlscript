@@ -2613,7 +2613,7 @@ extends Importer:
         ctx.withImports(sym.modOrObjTree.get.definedSymbols.iterator.filterNot((nme, _) => source.excluded.contains(nme)).map:
           case (nme, sym) => nme -> Ctx.SelElem(source.elem, Ident(sym.nme), S(sym)))
       case _ =>
-        raise(ErrorReport(msg"Wildcard 'open' not supported for this kind of symbol." -> source.id.toLoc :: Nil))
+        raise(ErrorReport(msg"Wildcard import not supported for this kind of symbol." -> source.id.toLoc :: Nil))
         ctx
   
   private def openImports(tree: Tree, base: Opt[OpenPath], selector: Selector, wildcards: Bool): Ctxl[Ls[OpenImport]] =

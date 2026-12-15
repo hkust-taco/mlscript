@@ -23,17 +23,17 @@ Example
 // The JavaScript module may have a member named `inc`, as `Example.mls` does.
 :e
 inc(1)
-//│ ╔══[COMPILATION ERROR] Wildcard-open reference 'inc' is ambiguous
+//│ ╔══[COMPILATION ERROR] Wildcard-import reference 'inc' is ambiguous
 //│ ║  l.+1: 	inc(1)
 //│ ║        	^^^
-//│ ╟── The value opened here contains member 'inc'
+//│ ╟── The value imported here contains member 'inc'
 //│ ║  l.XX: 	import "../../mlscript-compile/Example.mls".{ * }
 //│ ║        	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Function 'inc' is defined here
+//│ ╟── Member 'inc' is defined here
 //│ ║  in ../../mlscript-compile/Example.mls
 //│ ║  l.XX: 	fun inc(x) = x + 1
 //│ ║        	^^^^^^^^^^^^^^^^^^
-//│ ╟── The value opened here has an unknown shape and may contain member 'inc'
+//│ ╟── The value imported here has an unknown shape and may contain member 'inc'
 //│ ║  in ImportWildcardCandidates.mls:XX
 //│ ║  l.XX: 	import "../../js/ImportBindings.mjs".{ * }
 //│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -45,13 +45,13 @@ import "../../js/Test.mjs".{ * }
 
 :e
 Example
-//│ ╔══[COMPILATION ERROR] Wildcard-open reference 'Example' is ambiguous
+//│ ╔══[COMPILATION ERROR] Wildcard-import reference 'Example' is ambiguous
 //│ ║  l.+1: 	Example
 //│ ║        	^^^^^^^
-//│ ╟── The value opened here has an unknown shape and may contain member 'Example'
+//│ ╟── The value imported here has an unknown shape and may contain member 'Example'
 //│ ║  l.XX: 	import "../../js/ImportBindings.mjs".{ * }
 //│ ║        	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── The value opened here has an unknown shape and may contain member 'Example'
+//│ ╟── The value imported here has an unknown shape and may contain member 'Example'
 //│ ║  l.XX: 	import "../../js/Test.mjs".{ * }
 //│ ╙──      	       ^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

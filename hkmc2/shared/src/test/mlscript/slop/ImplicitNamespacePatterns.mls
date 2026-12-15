@@ -148,8 +148,8 @@ fun typedLater(y: Option[Int]) = later(y)
 //│ ╟── Its scrutinee has this type; the companion module 'Option' of type 'Option' would have selected 'Option.Some'.
 //│ ║  l.+1: 	fun typedLater(y: Option[Int]) = later(y)
 //│ ║        	                  ^^^^^^^^^^^
-//│ ╟── It was resolved to the 'Some' of this wildcard open.
+//│ ╟── It was resolved to the 'Some' of this wildcard import.
 //│ ║  l.XX: 	  open AltOption.{ * }
 //│ ║        	       ^^^^^^^^^
-//│ ╟── Wildcard opens only supply a capitalized name if no implicit namespace is known for it once the rest of its block is resolved.
+//│ ╟── Wildcard imports only supply a capitalized name if no implicit namespace is known for it once the rest of its block is resolved.
 //│ ╙── Write 'Option.Some' to select it explicitly.

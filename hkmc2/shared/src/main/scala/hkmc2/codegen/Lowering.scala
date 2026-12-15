@@ -877,23 +877,25 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           case S(target) => k(prefix, member, S(target))
           case N if targets.nonEmpty && !strictResolution => dynamicSelection(ref)(k(prefix, member, N))
           case N => fail:
-            ErrorReport(msg"Wildcard-open reference '${ref.id.name}' requires one resolved definition" -> ref.toLoc ::
+            ErrorReport(msg"Wildcard-import reference '${ref.id.name}' requires one resolved definition" -> ref.toLoc ::
               targets.map(target => msg"target: ${target.describeKind}" -> target.toLoc),
               source = Diagnostic.Source.Compilation)
       case Nil => fail:
-        ErrorReport(msg"Name not found in wildcard opens: ${ref.id.name}" -> ref.toLoc :: Nil,
+        ErrorReport(msg"Name not found in wildcard imports: ${ref.id.name}" -> ref.toLoc :: Nil,
           source = Diagnostic.Source.Compilation)
       case candidates => fail:
-        // The note at each opened value states what that value contributes: a member that resolution
-        // found in it, or any name when its shape is unknown. A note that only says "opened here" makes
-        // a value of unknown shape read as a second opening of the candidate listed before it.
-        ErrorReport(msg"Wildcard-open reference '${ref.id.name}' is ambiguous" -> ref.toLoc ::
+        // Diagnostics call the receiver of a wildcard an imported value, whether an `open` or an `import`
+        // statement names it. The note at each imported value states what that value contributes:
+        // a member that resolution found in it, or any name when its shape is unknown. A note that only
+        // says "imported here" makes a value of unknown shape read as a second import of the candidate
+        // listed before it.
+        ErrorReport(msg"Wildcard-import reference '${ref.id.name}' is ambiguous" -> ref.toLoc ::
           candidates.flatMap:
             case (prefix, S(member)) =>
-              (msg"The value opened here contains member '${member.nme}'" -> prefix.toLoc) ::
-                (msg"${member.describe.capitalize} '${member.nme}' is defined here" -> member.toLoc) :: Nil
+              (msg"The value imported here contains member '${member.nme}'" -> prefix.toLoc) ::
+                (msg"Member '${member.nme}' is defined here" -> member.toLoc) :: Nil
             case (prefix, N) =>
-              (msg"The value opened here has an unknown shape and may contain member '${ref.id.name}'" -> prefix.toLoc) :: Nil
+              (msg"The value imported here has an unknown shape and may contain member '${ref.id.name}'" -> prefix.toLoc) :: Nil
           ,
           source = Diagnostic.Source.Compilation)
 

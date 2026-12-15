@@ -82,7 +82,7 @@ fun invalidValue() = {
   Alias
 }
 invalidValue()
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+3: 	  Alias
 //│ ║        	  ^^^^^
 //│ ╙── Expected a term; got type alias 'Alias'

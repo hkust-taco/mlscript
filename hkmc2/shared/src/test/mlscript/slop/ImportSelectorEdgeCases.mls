@@ -110,16 +110,16 @@ import "../../js/Test.mjs".{ * }
 // Note: The repeated `import "../../js/Test.mjs".{ * }` location is from different lines.
 :e
 greet
-//│ ╔══[COMPILATION ERROR] Wildcard-open reference 'greet' is ambiguous
+//│ ╔══[COMPILATION ERROR] Wildcard-import reference 'greet' is ambiguous
 //│ ║  l.+1: 	greet
 //│ ║        	^^^^^
-//│ ╟── The value opened here has an unknown shape and may contain member 'greet'
+//│ ╟── The value imported here has an unknown shape and may contain member 'greet'
 //│ ║  l.XX: 	import "../../js/Test.mjs".{ * }
 //│ ║        	       ^^^^^^^^^^^^^^^^^^^
-//│ ╟── The value opened here has an unknown shape and may contain member 'greet'
+//│ ╟── The value imported here has an unknown shape and may contain member 'greet'
 //│ ║  l.XX: 	import "../../js/ImportBindings.mjs".{ * }
 //│ ║        	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── The value opened here has an unknown shape and may contain member 'greet'
+//│ ╟── The value imported here has an unknown shape and may contain member 'greet'
 //│ ║  l.XX: 	import "../../js/Test.mjs".{ * }
 //│ ╙──      	       ^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

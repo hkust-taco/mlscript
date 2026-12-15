@@ -153,7 +153,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case MemberRef(sym) => "member reference"
       case ref: UnresolvedRef if ref.lookup is NameLookup.LeadingDot => "leading-dot selection"
       case UnresolvedRef(Nil, _) => "reference"
-      case UnresolvedRef(_, _) => "wildcard-open reference"
+      case UnresolvedRef(_, _) => "wildcard-import reference"
       case App(lhs, rhs) => "application"
       case TyApp(lhs, targs) => "type application"
       case _: Super => "super reference"

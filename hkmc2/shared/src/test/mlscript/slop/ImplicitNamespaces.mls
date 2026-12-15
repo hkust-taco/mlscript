@@ -269,10 +269,10 @@ fun piped() =
 //│ ╟── Its value is required to have this type; the companion module 'Option' of type 'Option' would have selected 'Option.Some'.
 //│ ║  l.XX: 	  class Wrap(val inner: Option[Int])
 //│ ║        	                        ^^^^^^^^^^^
-//│ ╟── It was resolved to the 'Some' of this wildcard open.
+//│ ╟── It was resolved to the 'Some' of this wildcard import.
 //│ ║  l.+3: 	  open AltOption.{ * }
 //│ ║        	       ^^^^^^^^^
-//│ ╟── Wildcard opens only supply a capitalized name if no implicit namespace is known for it once the rest of its block is resolved.
+//│ ╟── Wildcard imports only supply a capitalized name if no implicit namespace is known for it once the rest of its block is resolved.
 //│ ╙── Write 'Option.Some' to select it explicitly.
 
 
@@ -290,10 +290,10 @@ get(early())
 //│ ╟── Its value is required to have this type; the companion module 'Option' of type 'Option' would have selected 'Option.Some'.
 //│ ║  l.XX: 	fun get(x: Option[Int]) = if x is Option.Some(v) then v else 0
 //│ ║        	           ^^^^^^^^^^^
-//│ ╟── It was resolved to the 'Some' of this wildcard open.
+//│ ╟── It was resolved to the 'Some' of this wildcard import.
 //│ ║  l.XX: 	  open AltOption.{ * }
 //│ ║        	       ^^^^^^^^^
-//│ ╟── Wildcard opens only supply a capitalized name if no implicit namespace is known for it once the rest of its block is resolved.
+//│ ╟── Wildcard imports only supply a capitalized name if no implicit namespace is known for it once the rest of its block is resolved.
 //│ ╙── Write 'Option.Some' to select it explicitly.
 //│ = 0
 

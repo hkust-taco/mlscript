@@ -96,7 +96,7 @@ fun forwardWildcard() =
   fun inner(x) = x
   inner(6)
 module Future { object noInline }
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+3: 	  @noInline
 //│ ║        	  ^^^^^^^^^
 //│ ╙── An annotation's main symbol must be uniquely known when the annotation is elaborated.
@@ -123,7 +123,7 @@ fun ambiguousAnnotation() =
   @marker
   fun inner(x) = x
   inner(8)
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+6: 	  @marker
 //│ ║        	  ^^^^^^^
 //│ ╙── An annotation's main symbol must be uniquely known when the annotation is elaborated.
@@ -137,7 +137,7 @@ fun lateAmbiguity() =
   fun inner(x) = x
   inner(9)
 module Last { object noInline }
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+4: 	  @noInline
 //│ ║        	  ^^^^^^^^^
 //│ ╙── An annotation's main symbol must be uniquely known when the annotation is elaborated.

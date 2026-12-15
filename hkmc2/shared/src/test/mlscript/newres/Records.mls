@@ -213,7 +213,7 @@ fun unknownOpen() =
   open knownKeys.{ * }
   a
 unknownOpen()
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+6: 	  a
 //│ ║        	  ^
 //│ ╟── Cannot resolve member 'a' across a computed key or unknown record spread.
@@ -293,7 +293,7 @@ fun unknownValueOpen(input) =
   open fallbackValue.{ * }
   answer3
 unknownValueOpen({answer3: 2})
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+8: 	  answer3
 //│ ║        	  ^^^^^^^
 //│ ╟── Cannot resolve member 'answer3' of a value with unknown shape.
@@ -401,19 +401,19 @@ fun ambiguousRecordOpen() =
   open secondRecord.{ * }
   shared
 ambiguousRecordOpen()
-//│ ╔══[COMPILATION ERROR] Wildcard-open reference 'shared' is ambiguous
+//│ ╔══[COMPILATION ERROR] Wildcard-import reference 'shared' is ambiguous
 //│ ║  l.+7: 	  shared
 //│ ║        	  ^^^^^^
-//│ ╟── The value opened here contains member 'shared'
+//│ ╟── The value imported here contains member 'shared'
 //│ ║  l.+5: 	  open firstRecord.{ * }
 //│ ║        	       ^^^^^^^^^^^
-//│ ╟── Record field 'shared' is defined here
+//│ ╟── Member 'shared' is defined here
 //│ ║  l.+2: 	  let original = {shared: 1}
 //│ ║        	                  ^^^^^^
-//│ ╟── The value opened here contains member 'shared'
+//│ ╟── The value imported here contains member 'shared'
 //│ ║  l.+6: 	  open secondRecord.{ * }
 //│ ║        	       ^^^^^^^^^^^^
-//│ ╟── Record field 'shared' is defined here
+//│ ╟── Member 'shared' is defined here
 //│ ║  l.+4: 	  let secondRecord = {shared: 2}
 //│ ╙──      	                      ^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
