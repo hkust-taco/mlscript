@@ -125,6 +125,10 @@ object Elaborator:
     
     def outer: OuterCtx = scope.outer
 
+    def isTopLevel: Bool = outer match
+      case scope: OuterCtx.LocalScope => scope.isTopLevel
+      case _ => false
+
     /** A nominal member can refer to enclosing binders even when its own
       * signature does not mention them, for example through a local type alias.
       */
@@ -3689,10 +3693,7 @@ extends Importer:
         go(Directive(prefix, args) :: sts, annotations, acc)(statementLoc)
       case (directive @ Directive(Ident("config"), Tup(args))) :: sts =>
         reportUnusedAnnotations
-        val isTopLevel = ctx.outer match
-          case scope: OuterCtx.LocalScope => scope.isTopLevel
-          case _ => false
-        val modify = ConfigParser.parseOverrides(args, allowCompilationTarget = isTopLevel)
+        val modify = ConfigParser.parseOverrides(args, allowCompilationTarget = ctx.isTopLevel)
         go(sts, Nil, SetConfig(modify)(statementLoc) :: acc)(N)
       case (directive @ Directive(Ident("lang"), Tup(args))) :: sts =>
         reportUnusedAnnotations

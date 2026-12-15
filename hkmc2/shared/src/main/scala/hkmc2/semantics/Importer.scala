@@ -52,6 +52,12 @@ class Importer extends NewResolver:
     // The receiver denotes the file. Keep its location on the path for loader and
     // backend diagnostics. The selector retains the written alias for lexical errors.
     val id = new Ident(alias.fold(resolved.moduleName)(_.name)).withLocOf(rawPath)
+    // A nested file import cannot supply a runtime binding. Use the same error
+    // recovery as for a missing file so references never reach codegen unbound.
+    if !ctx.isTopLevel then
+      raise(ErrorReport(msg"Imports must be at the top level" -> loc :: Nil,
+        source = Diagnostic.Source.Compilation))
+      return (id, N)
     val kind = if namespace then ImportKind.Namespace else ImportKind.DefaultOrNamespace
     
     lazy val sym = VarSymbol(id, erasedType = N, mut = false)
