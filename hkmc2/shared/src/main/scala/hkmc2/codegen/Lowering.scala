@@ -884,9 +884,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         ErrorReport(msg"Name not found in wildcard imports: ${ref.id.name}" -> ref.toLoc :: Nil,
           source = Diagnostic.Source.Compilation)
       case candidates => fail:
-        // Diagnostics call the receiver of a wildcard an imported member, whether an `open` or an `import`
-        // statement names it. The note at each receiver states what it contributes: a member that
-        // resolution found in it, or any name when its shape is unknown. A note that only says
+        // Diagnostics call a wildcard an import, whether an `open` or an `import` statement introduces it.
+        // The note at each wildcard states what that wildcard contributes: a member that resolution found
+        // in its receiver, or any name when the shape of the receiver is unknown. A note that only says
         // "imported here" makes a receiver of unknown shape read as a second import of the candidate
         // listed before it.
         ErrorReport(msg"Wildcard-import reference '${ref.id.name}' is ambiguous" -> ref.toLoc ::
@@ -894,10 +894,10 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
             case (prefix, S(member)) =>
               // A member symbol without a definition has no kind to report.
               val kind = if member.symbols.isEmpty then "Member" else member.describe.capitalize
-              (msg"The member imported here contains member '${member.nme}'" -> prefix.toLoc) ::
+              (msg"The wildcard import here imports member '${member.nme}'" -> prefix.toLoc) ::
                 (msg"${kind} '${member.nme}' is defined here" -> member.toLoc) :: Nil
             case (prefix, N) =>
-              (msg"The member imported here has an unknown shape and may contain member '${ref.id.name}'" -> prefix.toLoc) :: Nil
+              (msg"The wildcard import here may import member '${ref.id.name}' from a value of unknown shape" -> prefix.toLoc) :: Nil
           ,
           source = Diagnostic.Source.Compilation)
 

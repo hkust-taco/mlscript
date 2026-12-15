@@ -113,13 +113,13 @@ greet
 //│ ╔══[COMPILATION ERROR] Wildcard-import reference 'greet' is ambiguous
 //│ ║  l.+1: 	greet
 //│ ║        	^^^^^
-//│ ╟── The member imported here has an unknown shape and may contain member 'greet'
+//│ ╟── The wildcard import here may import member 'greet' from a value of unknown shape
 //│ ║  l.XX: 	import "../../js/Test.mjs".{ * }
 //│ ║        	       ^^^^^^^^^^^^^^^^^^^
-//│ ╟── The member imported here has an unknown shape and may contain member 'greet'
+//│ ╟── The wildcard import here may import member 'greet' from a value of unknown shape
 //│ ║  l.XX: 	import "../../js/ImportBindings.mjs".{ * }
 //│ ║        	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── The member imported here has an unknown shape and may contain member 'greet'
+//│ ╟── The wildcard import here may import member 'greet' from a value of unknown shape
 //│ ║  l.XX: 	import "../../js/Test.mjs".{ * }
 //│ ╙──      	       ^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

@@ -102,13 +102,13 @@ ambiguous()
 //│ ╔══[COMPILATION ERROR] Wildcard-import reference 'extra' is ambiguous
 //│ ║  l.+4: 	  extra
 //│ ║        	  ^^^^^
-//│ ╟── The member imported here contains member 'extra'
+//│ ╟── The wildcard import here imports member 'extra'
 //│ ║  l.+2: 	  open Values.{ * }
 //│ ║        	       ^^^^^^
 //│ ╟── Value 'extra' is defined here
 //│ ║  l.XX: 	  val extra = 3
 //│ ║        	  ^^^^^^^^^^^^^
-//│ ╟── The member imported here contains member 'extra'
+//│ ╟── The wildcard import here imports member 'extra'
 //│ ║  l.+3: 	  open Selected.{ * }
 //│ ║        	       ^^^^^^^^
 //│ ╟── Value 'extra' is defined here
@@ -231,13 +231,13 @@ twoInstances()
 //│ ╔══[COMPILATION ERROR] Wildcard-import reference 'value' is ambiguous
 //│ ║  l.+6: 	  value
 //│ ║        	  ^^^^^
-//│ ╟── The member imported here contains member 'value'
+//│ ╟── The wildcard import here imports member 'value'
 //│ ║  l.+4: 	  open first.{ * }
 //│ ║        	       ^^^^^
 //│ ╟── Value 'value' is defined here
 //│ ║  l.XX: 	  module M { val value = n }
 //│ ║        	             ^^^^^^^^^^^^^
-//│ ╟── The member imported here contains member 'value'
+//│ ╟── The wildcard import here imports member 'value'
 //│ ║  l.+5: 	  open second.{ * }
 //│ ║        	       ^^^^^^
 //│ ╟── Value 'value' is defined here
@@ -313,13 +313,13 @@ ambiguousReversed()
 //│ ╔══[COMPILATION ERROR] Wildcard-import reference 'extra' is ambiguous
 //│ ║  l.+4: 	  extra
 //│ ║        	  ^^^^^
-//│ ╟── The member imported here contains member 'extra'
+//│ ╟── The wildcard import here imports member 'extra'
 //│ ║  l.+2: 	  open Selected.{ * }
 //│ ║        	       ^^^^^^^^
 //│ ╟── Value 'extra' is defined here
 //│ ║  l.XX: 	module Selected { val extra = 6 }
 //│ ║        	                  ^^^^^^^^^^^^^
-//│ ╟── The member imported here contains member 'extra'
+//│ ╟── The wildcard import here imports member 'extra'
 //│ ║  l.+3: 	  open Values.{ * }
 //│ ║        	       ^^^^^^
 //│ ╟── Value 'extra' is defined here
@@ -382,13 +382,13 @@ inheritedAmbiguity()
 //│ ╔══[COMPILATION ERROR] Wildcard-import reference 'extra' is ambiguous
 //│ ║  l.+4: 	  fun nested() = extra
 //│ ║        	                 ^^^^^
-//│ ╟── The member imported here contains member 'extra'
+//│ ╟── The wildcard import here imports member 'extra'
 //│ ║  l.+2: 	  open Values.{ * }
 //│ ║        	       ^^^^^^
 //│ ╟── Value 'extra' is defined here
 //│ ║  l.XX: 	  val extra = 3
 //│ ║        	  ^^^^^^^^^^^^^
-//│ ╟── The member imported here contains member 'extra'
+//│ ╟── The wildcard import here imports member 'extra'
 //│ ║  l.+3: 	  open Selected.{ * }
 //│ ║        	       ^^^^^^^^
 //│ ╟── Value 'extra' is defined here

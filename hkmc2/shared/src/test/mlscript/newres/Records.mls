@@ -404,13 +404,13 @@ ambiguousRecordOpen()
 //│ ╔══[COMPILATION ERROR] Wildcard-import reference 'shared' is ambiguous
 //│ ║  l.+7: 	  shared
 //│ ║        	  ^^^^^^
-//│ ╟── The member imported here contains member 'shared'
+//│ ╟── The wildcard import here imports member 'shared'
 //│ ║  l.+5: 	  open firstRecord.{ * }
 //│ ║        	       ^^^^^^^^^^^
 //│ ╟── Record field 'shared' is defined here
 //│ ║  l.+2: 	  let original = {shared: 1}
 //│ ║        	                  ^^^^^^
-//│ ╟── The member imported here contains member 'shared'
+//│ ╟── The wildcard import here imports member 'shared'
 //│ ║  l.+6: 	  open secondRecord.{ * }
 //│ ║        	       ^^^^^^^^^^^^
 //│ ╟── Record field 'shared' is defined here
