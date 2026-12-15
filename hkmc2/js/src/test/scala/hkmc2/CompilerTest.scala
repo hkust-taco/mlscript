@@ -62,10 +62,18 @@ class CompilerTest extends AnyFunSuite:
     // Inspect the compiled module without asking the host to load a remote dependency.
     val (fs, compiler) = createCompiler()
     val url = "http://example.invalid/assets/3d-kit.mjs?version=1.2#latest"
-    fs.write("/Main.mls", s"#lang(0.3.x)\nimport \"$url\"\nfun Main() = _3d_kit_mjs")
+    val reservedUrl = "https://example.invalid/await"
+    fs.write("/Main.mls", s"""#lang(0.3.x)
+                             |import "$url"
+                             |import "$reservedUrl"
+                             |fun Main() = [_3d_kit_mjs, id"await"]
+                             |""".stripMargin)
     val result = compiler.compile("/Main.mls")
     assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
-    assert(fs.read("/Main.mjs").contains(s"from \"$url\""))
+    val main = fs.read("/Main.mjs")
+    assert(main.contains(s"from \"$url\""), main)
+    assert(main.contains(s"from \"$reservedUrl\""), main)
+    assert(!main.contains("import await from"), main)
 
   test("relocated standard library imports share the source cache and use deployed JavaScript paths"):
     // Worksheets cannot relocate modules or count reads of a source reached by two specifiers.
