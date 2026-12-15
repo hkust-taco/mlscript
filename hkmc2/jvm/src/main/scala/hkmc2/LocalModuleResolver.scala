@@ -27,7 +27,12 @@ class LocalModuleResolver(vendors: Ls[Vendor], nodeModulesPath: Opt[io.Path])(us
   protected def tryVerbatim(path: Str): Opt[ResolvedModule.Verbatim] = path match
     case r(rawOrgName, modName, rawSubPath) =>
       val importedName = Opt(rawSubPath) match
-        case S(subPath) => io.RelPath(subPath).baseName
+        case S(subPath) =>
+          // A nonempty spelling such as "promises/.." can normalize to a path
+          // without a final segment. There is no module name to extract from it.
+          val relative = os.RelPath(subPath)
+          if relative.lastOpt.isEmpty then return N
+          relative.baseName
         case N if modName.startsWith("node:") => modName.drop(5)
         case N => modName
       val exists = Opt(rawOrgName) match
@@ -41,22 +46,24 @@ class LocalModuleResolver(vendors: Ls[Vendor], nodeModulesPath: Opt[io.Path])(us
   protected def tryFile(rawPath: Str): Opt[ResolvedModule] =
     vendors.iterator.map:
       case vendor @ Vendor(prefix, path, patterns) if rawPath.startsWith(prefix) =>
-        val relativePath = io.RelPath(rawPath.drop(prefix.length))
+        // A repeated separator after the prefix must not turn the suffix into an absolute path.
+        val relativePath = io.RelPath(rawPath.drop(prefix.length).dropWhile(_ === '/'))
         val absolutePath = path / relativePath
         if vendor.contains(absolutePath) then
-          S(ResolvedModule.File(absolutePath, absolutePath, relativePath.baseName))
+          S(ResolvedModule.File(absolutePath, relativePath.baseName))
         else
           N
       case _ => N
     .collectFirst:
       case S(resolved) => resolved
   
-  def tryResolveModulePath(path: Str): Opt[ResolvedModule] =
+  def tryResolveModulePath(path: Str, from: io.Path): Opt[ResolvedModule] =
+    // The vendor roots and the package directory are fixed for the resolver, so `from` plays no role.
     ModuleResolver.tryResolveUrl(path) orElse tryVerbatim(path) orElse tryFile(path)
 
 object LocalModuleResolver:
   def apply(stdPath: io.Path, nodeModulesPath: Opt[io.Path])(using fs: io.FileSystem): LocalModuleResolver =
-    val vendors = Vendor("std/", stdPath, Ls("*.mls", "**/*.mls")) :: Nil
+    val vendors = Vendor(ModuleResolver.stdPrefix, stdPath, Ls("*.mls", "**/*.mls")) :: Nil
     new LocalModuleResolver(vendors, nodeModulesPath)
   
   import java.nio.file.FileSystems
@@ -65,8 +72,8 @@ object LocalModuleResolver:
     private val matchers = patterns.map(pattern => FileSystems.getDefault.getPathMatcher(s"glob:$pattern"))
 
     def contains(file: io.Path)(using fs: io.FileSystem): Bool =
-      val root: os.Path = path
-      val candidate: os.Path = file
+      val root = os.Path(path.toString)
+      val candidate = os.Path(file.toString)
       candidate.startsWith(root) && fs.exists(file) && {
         val relative = root.toNIO.relativize(candidate.toNIO)
         matchers.exists(_.matches(relative))
@@ -82,13 +89,15 @@ object LocalModuleResolver:
     *      + Meaning: Package name with optional `node:` prefix
     *      + Example: `@my-org/foo/bar` → `"foo"`
     *      + Example: `mypkg/test` → `"mypkg"`
-    * 3. **Group 3:** `\/(.*)`
-    *      + Meaning: The remaining text after the first slash
+    * 3. **Group 3:** `\/([^\/].*)`
+    *      + Meaning: The remaining text after the first slash, which is a relative path:
+    *        it is not empty and does not start with another slash
     *      + Example: `@my-org/foo/bar/baz` → `"bar/baz"`
     *      + Example: `mypkg/sub/path` → `"sub/path"`
     *      + Example: `mypkg` → `null`
+    *      + Example: `mypkg/` and `mypkg//sub` do not match
     */
-  private val r = """^(?:@([a-z0-9-~][a-z0-9-._~]*)\/)?((?:node:)?[a-z0-9-~][a-z0-9-._~]*)(?:\/(.*))?$""".r
+  private val r = """^(?:@([a-z0-9-~][a-z0-9-._~]*)\/)?((?:node:)?[a-z0-9-~][a-z0-9-._~]*)(?:\/([^\/].*))?$""".r
   
   /**
     * An incomplete list of allowed Node.js built-in modules. Add more as needed.

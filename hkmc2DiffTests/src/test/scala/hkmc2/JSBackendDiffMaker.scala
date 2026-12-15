@@ -88,7 +88,7 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
     def definedValues(includeNonTerms: Bool): Ls[(Str, ScopedSymbol, N)] =
       import Elaborator.Ctx.*
       curCtx.env.iterator.flatMap:
-        // Open aliases reuse their target's storage; they do not declare another REPL binding.
+        // Import aliases reuse their target's storage; they do not declare another REPL binding.
         case (nme, RefElem(sym = sym)) =>
           sym match
           case ts: TermSymbol =>

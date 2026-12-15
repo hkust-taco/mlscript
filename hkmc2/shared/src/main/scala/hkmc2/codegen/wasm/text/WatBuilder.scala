@@ -2241,7 +2241,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     */
   private def wasmIntrinsicName(path: Path): Opt[Str] =
     def loop(p: Path, acc: Ls[Str]): Opt[Str] = p match
-      case Select(Value.SimpleRef(sym), ident) if sym eq sym.getState.wasmSymbol =>
+      case Select(Value.MemberRef(_, elabCtx.builtins.wasm.module), ident) =>
         S((ident.name :: acc).mkString("."))
       case Select(qual, ident) =>
         loop(qual, ident.name :: acc)

@@ -3,6 +3,8 @@
 //
 //   node perf/run-js.mjs compile <bundle> <iterations> <file>...
 //     Compiles the files `iterations` times with the Scala.js compiler, each time in a fresh context.
+//   node --expose-gc perf/run-js.mjs retain <bundle> <file>...
+//     The heap retained by the compiler context of a compilation of the files.
 //   node --expose-gc perf/run-js.mjs worksheet <bundle>
 //     The memory retained by a worksheet session of the Scala.js compiler,
 //     including the memory taken by loading the compiler itself.
@@ -31,6 +33,16 @@ switch (mode) {
     const perf = await importFile(target);
     const times = Array.from(perf.timeCompile(files, Number(iterations)));
     result = { times_ms: times };
+    break;
+  }
+  case "retain": {
+    const perf = await importFile(target);
+    // A first compilation initializes what every compilation shares, which is not counted.
+    perf.compileFiles(rest);
+    const before = settle();
+    const kept = perf.compileFiles(rest);
+    const after = settle();
+    result = { retained_heap_bytes: after.heapUsed - before.heapUsed, kept: kept === undefined ? 0 : 1 };
     break;
   }
   case "worksheet": {
@@ -72,7 +84,7 @@ switch (mode) {
     break;
   }
   default:
-    console.error("usage: run-js.mjs compile|worksheet|run ...");
+    console.error("usage: run-js.mjs compile|retain|worksheet|run ...");
     process.exit(2);
 }
 

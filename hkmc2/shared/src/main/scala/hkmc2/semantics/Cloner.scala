@@ -570,7 +570,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
           if index >= 0 then clonedPrefixes(index)
           else
             val namespace = term.namespacePrefixes.indexWhere(_ is receiver)
-            assert(namespace >= 0, "A candidate must belong to an opened prefix or an implicit namespace")
+            assert(namespace >= 0, "A candidate must belong to the prefix of a wildcard import or to an implicit namespace")
             clonedNamespaces(namespace)
         copy.namespacePrefixes = clonedNamespaces
         copy.resolvedMembers = term.resolvedMembers.map((receiver, member) => cloneReceiver(receiver) -> member.subst)
