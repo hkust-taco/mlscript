@@ -24,6 +24,7 @@ private[hkmc2] class ModuleParser(file: io.Path, val block: Str)(using Elaborato
     def doPrintDbg(msg: => Str): Unit = ()
   
   val result = parser.parseAll(parser.block(allowNewlines = true))
+  val resultBlk = new syntax.Tree.Block(result)
 
 class ParserSetup(file: io.Path, outputHandler: DebugOutputHandler)
     (using Elaborator.State, Raise, CompilerCtx, Config, DebugPrinter)
@@ -38,8 +39,6 @@ class ParserSetup(file: io.Path, outputHandler: DebugOutputHandler)
     )
   else DebugOutputHandler.showParsedDefinitions(result, effectiveConfig, file.up): (tree, out) =>
     outputHandler.emit(out, s"Parsed tree\n${tree.showAsTree}")
-  
-  val resultBlk = new syntax.Tree.Block(result)
 
 object MLsCompiler:
   /** The class contains the necessary paths to files for the MLscript compiler. */
@@ -48,6 +47,8 @@ object MLsCompiler:
     def runtimeFile: io.Path
     def runtimeSourceFile: io.Path
     def termFile: io.Path
+    /** The module resolver of a compilation session that uses these paths. The given file
+      * system is the session's, for resolvers that check which files exist. */
     def moduleResolver(using io.FileSystem): ModuleResolver
 
 /**

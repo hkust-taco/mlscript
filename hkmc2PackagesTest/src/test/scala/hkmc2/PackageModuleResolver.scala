@@ -40,31 +40,25 @@ class PackageModuleResolver(
   val copiedVendorFiles: Ls[VendoredFile] = closure.jsTargets.toList.map:
     case (source, target) => VendoredFile(source, target)
   
-  /** Tell the compiler where a vendored source should emit its .mjs output. */
+  /** Return the deployed path of a vendored source's output or a copied JavaScript asset. */
   override def targetPathForSource(sourcePath: io.Path): Opt[io.Path] =
-    val source: os.Path = sourcePath
-    closure.targetForSource.get(source) match
+    closure.targetForSource.get(os.Path(sourcePath.toString)) match
       case Some(target) => S(target)
       case None => N
   
-  /** Resolve package vendor prefixes before falling back to local/node resolution. */
-  override def tryResolveModulePath(path: Str): Opt[ModuleResolver.ResolvedModule] =
-    tryResolveModulePath(path, packageDir)
-  
-  /** Resolve package vendor prefixes using the manifest of the importing file. */
+  /** Resolve vendor prefixes in the importing file's manifest before local or Node resolution. */
   override def tryResolveModulePath(path: Str, from: io.Path): Opt[ModuleResolver.ResolvedModule] =
-    tryVendorFile(path, scopeForDirectory(from)) orElse super.tryResolveModulePath(path)
+    vendorSource(path, scopeForDirectory(os.Path(from.toString))) match
+      case S(source) if closure.targetForSource.contains(source) =>
+        S(ModuleResolver.ResolvedModule.File(source, source.baseName))
+      case _ => super.tryResolveModulePath(path, from)
   
-  /** Resolve a prefixed import to its source file and generated target path. */
-  private def tryVendorFile(rawPath: Str, scope: PackageScope): Opt[ModuleResolver.ResolvedModule] =
-    scope.vendors.iterator.collectFirst:
-      case vendor if rawPath.startsWith(vendor.prefix) =>
-        val relativePath = os.RelPath(rawPath.drop(vendor.prefix.length))
-        val source = vendor.root / relativePath
-        closure.targetForSource.get(source) match
-          case Some(target) => S(ModuleResolver.ResolvedModule.File(source, target, source.baseName))
-          case None => N
-    .flatten
+  /** Find the source of a prefixed import, including during discovery before targets are known. */
+  private def vendorSource(rawPath: Str, scope: PackageScope): Opt[os.Path] =
+    scope.vendors.find(vendor => rawPath.startsWith(vendor.prefix)).map: vendor =>
+      // Repeated separators after the prefix must leave the suffix relative to the vendor root.
+      val suffix = rawPath.drop(vendor.prefix.length).dropWhile(_ === '/')
+      os.Path(io.Path.resolve(vendor.root, suffix).toString)
   
   /** Collected vendored files, preserving manifest/discovery order. */
   private case class VendorClosure(
@@ -168,32 +162,24 @@ class PackageModuleResolver(
   
   /** Visit each top-level import once, even if it binds several names. */
   private def foreachImport(file: os.Path)(visit: Str => Unit): Unit =
-    import syntax.{Keyword, Tree}
-    import syntax.Tree.*
+    import semantics.ImportSelection
     // The resolver needs its source-to-target map before compilation starts.
     // Parse each queued source in isolation and let compilation report diagnostics
     // with the rest of the source's errors once its imports can be resolved.
     given semantics.Elaborator.State = new semantics.Elaborator.State
     given Raise = _ => ()
-    def walk(node: Tree): Unit = node match
-      case Annotated(_, target) => walk(target)
-      case PrefixApp(Keywrd(Keyword.`import`), arg) =>
-        semantics.ImportSelection.parse(arg) match
-          case (StrLit(path), _ :: _) => visit(path)
-          case _ => ()
+    ModuleParser(file, fs.read(file)).resultBlk.desugStmts.foreach:
+      case syntax.PossiblyAnnotated(_, ImportSelection(_, arg)) =>
+        ImportSelection.fileRoot(arg).foreach(path => visit(path.value))
       case _ => ()
-    ModuleParser(file, fs.read(file)).result.foreach(walk)
   
   /** Resolve an import seen while scanning a vendored source file. */
   private def resolveSourceImport(currentFile: os.Path, rawPath: Str): Opt[os.Path] =
-    if rawPath.startsWith("./") || rawPath.startsWith("../") then
-      S(currentFile / os.up / os.RelPath(rawPath))
-    else if rawPath.startsWith("/") then
-      S(os.Path(rawPath))
+    val from = currentFile / os.up
+    if rawPath.startsWith("./") || rawPath.startsWith("../") || rawPath.startsWith("/") then
+      S(os.Path(io.Path.resolve(from, rawPath).toString))
     else
-      scopeForDirectory(currentFile / os.up).vendors.find(vendor => rawPath.startsWith(vendor.prefix)) match
-        case Some(vendor) => S(vendor.root / os.RelPath(rawPath.drop(vendor.prefix.length)))
-        case None => N
+      vendorSource(rawPath, scopeForDirectory(from))
   
   /** Find which declared vendor root owns a filesystem path. */
   private def ownerFor(path: os.Path): Opt[VendorRoot] =
@@ -208,8 +194,7 @@ class PackageModuleResolver(
     if source.ext === "mls" then target / os.up / s"${target.baseName}.mjs"
     else target
   
-  private def scopeForDirectory(from: io.Path): PackageScope =
-    val dir: os.Path = from
+  private def scopeForDirectory(dir: os.Path): PackageScope =
     packageScopesByDepthDesc
       .find(scope => dir.startsWith(scope.root))
       .getOrElse(rootScope)

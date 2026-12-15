@@ -78,7 +78,7 @@ hidden(a: 1, b: 2, extra: 3)
 //│ ╙──      	          ^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// A wildcard open reads a single runtime field even when two records declare it.
+// A wildcard import reads a single runtime field even when two records declare it.
 :expect 7
 fun opened(value: {shared: Int} & {shared: Int, extra: Bool}) =
   open value.{ * }

@@ -8,6 +8,6 @@ import "./MissingFromString.mls"
 """
 
 // Package discovery must follow this import even with an intervening comment.
-import /* library */ "../Example.mls" { Example as E }
+import /* library */ "../Example.mls".{ inc as increment }
 
-fun VendorImports(x) = E.inc(x)
+fun VendorImports(x) = increment(x)

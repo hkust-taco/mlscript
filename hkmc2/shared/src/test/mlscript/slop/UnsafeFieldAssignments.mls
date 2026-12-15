@@ -147,7 +147,7 @@ fun nestedReceiver(a: Public) =
 //│ ║  l.XX: 	class Public(val value)
 //│ ╙──      	                 ^^^^^
 
-// Wildcard opens must obey the same rule as explicit selections.
+// Wildcard imports must obey the same rule as explicit selections.
 :ge
 fun opened(a: Public) =
   open a.{ * }

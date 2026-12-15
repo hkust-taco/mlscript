@@ -26,9 +26,12 @@ For each application:
 |---|---|
 | `compile / JVM cold (process)` | Wall time of a fresh JVM that compiles the app once, startup included |
 | `compile / JVM cold` | The compilation alone, in that fresh JVM |
-| `compile / JVM warm` | Median compilation time after warm-up compilations, each in a fresh compiler context |
+| `compile / JVM warm (40 warm-ups)` | Median time for compilations 41–50, pooled across the JVMs for this application |
+| `compile / JVM allocated (40 warm-ups)` | Bytes allocated by the compiler thread during the same compilations |
+| `compile / JVM warm`, `JVM allocated` | The original time and allocation series for compilations 4–11 in those same JVMs |
+| `compile / JVM retained heap`, `JS retained heap` | Heap held by the compiler context of a compilation, after GC, excluding what a first compilation initializes |
 | `compile / JS cold`, `JS warm` | The same with the Scala.js build of the compiler, under Node.js |
-| `... peak RSS` | Peak resident memory of the process |
+| `... peak RSS` | Peak resident memory of the process (median when several processes run) |
 | `run / JS` | Median time of the app's `run()` in the emitted JavaScript, after warm-up runs |
 
 And a worksheet session, which is what a live environment such as Recho keeps in memory:
@@ -42,7 +45,76 @@ compiling `hkmc2Perf/bench/Worksheet.mls`.
 | `worksheet / JS retained RSS` | Resident memory over an empty Node.js process |
 | `worksheet / JVM retained heap` | JVM heap after GC retained by the session |
 
-Times are medians; the dashboard shows the range of the samples in each point's tooltip.
+Times are medians. The warm JVM charts show the compilation numbers for each window,
+with the headline window first. Use the `parsing` and `nofib` checkboxes above the charts
+to isolate an application across time and memory. The axes and tooltips follow the visible
+series. The summary and regression checks always include both applications.
+
+Each point's tooltip includes the sample range when available.
+**Warm samples (min–max)** draws bars from the smallest to the largest sample contributing
+to each warm compilation time or JVM allocation median. Clearing the checkbox restores the
+median-only view. These bars describe the observed spread within a run. Compilations in one
+process share JVM state, so the bars cannot establish confidence in a difference between commits.
+
+## JVM warm-up
+
+Each warm JVM compiles one application 50 times, with a fresh compiler context each time.
+In a [worker experiment](https://github.com/hkust-taco/mlscript/actions/runs/49457329370)
+both applications compiled about 4% more slowly at iterations 13–16 than at 41–50.
+PRs measure the final ten compilations of one JVM per application. Pushes to `hkmc2` and
+full local runs use two JVMs per application and pool the 20 samples. The extra process
+reduces the variability of a baseline that many PRs share.
+
+The harness also records compilations 4–11 from the same processes for comparison with
+historical results. The two windows have distinct metric names so the
+dashboard never interprets a change in warm-up as a compiler speedup. The headline uses the later
+window when available. Each window contributes to comparisons once both runs include it.
+The `--quick` smoke test keeps one warm-up and two measured compilations.
+
+Inspect `jvm_times_ms` in `raw.json` for all timings, including warm-ups, grouped by application and
+then by JVM in execution order. Check whether times still fall towards the end of each process
+before treating a small change as a difference in sustained compilation speed.
+
+### Comparing two revisions
+
+For a small or cumulative change below the alert threshold, run **Performance** manually on the
+branch under investigation and set `jvm_baseline` to the full SHA of an ancestor. Leave the field
+empty for the usual benchmark. The comparison runs only the JVM compiler. It writes a job summary
+and `jvm-comparison.json` in the `perf-results` artifact and skips dashboard publication.
+
+For each application the runner starts four pairs of JVMs, one per revision in each pair, reversing
+the order on alternate pairs. The table shows each pair's relative change in median compilation
+time and the median of those four changes, separately for each window. A positive value means the
+head was slower. Check consistency across pairs and both orders. A change confined to the early
+window may reflect warm-up. The comparison uses each revision's own benchmark sources, so check
+that the workload is comparable.
+
+To run locally after `npm ci`, use `python3 perf/compare_jvm.py <full-ancestor-sha>`. As with
+automatic confirmation, the script builds the baseline in a dedicated `../perf-base` worktree.
+
+## Noise
+
+Peak RSS depends on when the garbage collectors of the JVM and of V8 run and grow their heaps, so
+it varies by 10-40% between runs of the same code. For example, the peak RSS of running the nofib
+app alternates between about 219 MB and 313 MB. RSS metrics are therefore shown but never flagged,
+and are left out of the geometric means. The allocated and retained heap metrics track the memory
+use of the compiler without that noise.
+
+The PR comments and the dashboards flag a change of a metric only if it is larger than 5% relative
+to the baseline *and* the new value lies outside the range of that metric over the last 20 `hkmc2`
+commits up to the baseline. A metric that varies by 10% between runs of `hkmc2` is thus flagged only
+when it leaves that range (see `compare.significant`).
+
+When a PR's run flags some metrics, `perf/confirm.py` checks out the `hkmc2` baseline in a worktree
+next to the repository (`../perf-base`, kept between jobs so that sbt compiles incrementally),
+builds it, and repeats only the steps behind the five largest flags. Four rounds alternate
+the order of the two revisions (base, head, head, base, ...) to reduce the effect of drift.
+Each JVM step uses one fresh JVM per revision per round, with all 50 compilations for the
+warm step. Node steps keep their usual sample counts. Worksheet measurements run separately
+by platform. The baseline build skips Scala.js linking unless a selected step loads the
+Scala.js compiler. The PR comment reports the change measured this way and counts it
+as reproduced only if the medians differ by more than 5% and every head sample lies beyond every
+base sample in the direction of the original change.
 
 ## Running it locally
 
@@ -51,12 +123,13 @@ each application's source dependencies, including the MLscript sources of genera
 such as `Term.mjs`, before Node loads the emitted application. A clean checkout is sufficient.
 
 ```
-python3 perf/bench.py --build          # full run, about 10 minutes
+python3 perf/bench.py --build          # full run, about 13 minutes on the worker
 python3 perf/bench.py --build --quick  # few iterations, to check that everything works
 ```
 
 Results go to `perf/results/` (`time.json`, `memory.json` and every sample in `raw.json`).
-`python3 perf/compare.py perf/results` compares them with the dashboard.
+`python3 perf/compare.py perf/results` compares them with the dashboard, and
+`python3 perf/confirm.py --results perf/results` measures the flagged metrics again (see above).
 `python3 -m unittest discover -s perf` tests the scripts (the benchmark test needs a build).
 `node --test perf/test_dashboard.mjs` tests the comparisons shown on PR dashboards.
 
@@ -106,7 +179,8 @@ The first push to `hkmc2` after that creates the dashboard. A manual run of the 
 
 `perf/dashboard/index.html` is the dashboard: a static page that reads the `data.js` that
 github-action-benchmark maintains next to it, and shows a summary of the latest changes, then one
-chart per metric with both sample applications. Each run on `hkmc2` copies it to
+chart per metric with both sample applications. The y axes start at 0, so that changes appear in
+proportion to the values; the *Zoomed* toggle fits them to the range of the values instead. Each run on `hkmc2` copies it to
 `dev/bench/index.html` on the `gh-pages` branch of `mlscript-perf`. The pages of PRs use the same
 file, as it is on `hkmc2`, with the PR's commits drawn dashed on a shaded band. The page and
 comment compare against the latest `hkmc2` commit with both time and memory results. A change

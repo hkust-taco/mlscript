@@ -4168,12 +4168,12 @@ class NewResolver:
         resolError(host, provenance.diagnostic(message, N))
       case _ => ()
 
-  /** A name without an explicit binding is looked up in the wildcard opens visible where it is
-    * written, in `scope`. Like for imports in Scala, wildcard opens do not provide the members
-    * that are inaccessible from `scope`: another opened definition may provide an accessible member.
+  /** A name without an explicit binding is looked up in the wildcard imports visible where it is
+    * written, in `scope`. Like for imports in Scala, wildcard imports do not provide the members
+    * that are inaccessible from `scope`: another imported definition may provide an accessible member.
     * The reference is diagnosed once the rest of its block is resolved (see settleUnboundReferences).
     *
-    * A capitalized value (NameLookup.NamespacesThenOpens) can also name a member of an implicit
+    * A capitalized value (NameLookup.NamespacesThenWildcards) can also name a member of an implicit
     * namespace of a type that flow requires of its value. For example, where a parameter has
     * type `Option[Int]`, an argument `Some(1)` selects `Option.Some` if `Some` has no explicit
     * binding. The implicit namespaces of a type are the companion modules or objects of the
@@ -4181,14 +4181,14 @@ class NewResolver:
     * parents of its classes and of the bodies of its aliases, in this order of priority (see
     * typeNamespaces). The reference can also be the root of a chain of selections and
     * applications, such as `Red.lighter` or `Hex("f00").lighter`, whose result determines the
-    * namespace. Implicit namespaces take precedence over wildcard opens, so the opens of these
+    * namespace. Implicit namespaces take precedence over wildcard imports, so the imports of these
     * references are only consulted once the rest of their block is resolved, and only if no
     * namespace was found. The reference initially publishes its NamespaceProbe, whose arrival
     * at declared types reveals namespaces and immediately publishes their candidates (see
     * requireTypeNamespaces and consultNamespace). A constructor pattern's head names a member
     * of an implicit namespace of the values that
     * reach its scrutinee (see scrutineeNamespaces). A leading-dot selection `.name`
-    * (NameLookup.LeadingDot) has no opens: it only names members of implicit namespaces,
+    * (NameLookup.LeadingDot) has no wildcard imports: it only names members of implicit namespaces,
     * whatever its capitalization.
     */
   def unresolvedRef(ref: UnresolvedRef, scope: SrcScope)(using ResolutionContext): Unit =
@@ -4197,7 +4197,7 @@ class NewResolver:
       publishActivated(ref, ref.namespaceProbe)
     else ref.prefixes.foreach(resolveThrough(ref, _, scope))
 
-  /** Look up the name of `ref`, written in `scope`, as a member of `prefix`: a wildcard open
+  /** Look up the name of `ref`, written in `scope`, as a member of `prefix`: a wildcard import
     * or an implicit namespace. A namespace is a module, whose members are shared by all paths
     * to it; a member that `ref` already selects through another prefix is not another candidate.
     */
@@ -4406,7 +4406,7 @@ class NewResolver:
       decided(consulted.status.provides)
     module.whenDefined(defined)
 
-  /** A namespace found after `ref` fell back to its wildcard opens, or after it was settled,
+  /** A namespace found after `ref` fell back to its wildcard imports, or after it was settled,
     * cannot change its candidates: other code already depends on them. If the namespace provides
     * another member with the reference's name, report that this member would have been
     * selected, had flow revealed the namespace in time.
@@ -4422,10 +4422,10 @@ class NewResolver:
           case S((selected, origin)) =>
             msg"It was resolved to '${selected.nme}.${name}', selected by this ${witnessKind(origin.witness)}." ->
               origin.witness.toLoc
-          case N => msg"It was resolved to the '${name}' of this wildcard open." -> prefix.toLoc
+          case N => msg"It was resolved to the '${name}' of this wildcard import." -> prefix.toLoc
       val reason =
         if namespaces.fellBack then
-          msg"Wildcard opens only supply a capitalized name if no implicit namespace is known for it once the rest of its block is resolved."
+          msg"Wildcard imports only supply a capitalized name if no implicit namespace is known for it once the rest of its block is resolved."
         else msg"Implicit namespaces are only taken into account until the block of the reference is resolved."
       rctx.report(ErrorReport(
         msg"${subject(ref)} was resolved before flow revealed its implicit namespace ${module.describeKind} '${module.nme}'." -> ref.toLoc ::
@@ -4452,7 +4452,7 @@ class NewResolver:
     if ref.lookup is NameLookup.LeadingDot then msg"Leading-dot selection '${ref.writtenName}'"
     else msg"Reference '${ref.writtenName}'"
 
-  /** Let `ref` fall back to its wildcard opens if no implicit namespace supplied a candidate. */
+  /** Let `ref` fall back to its wildcard imports if no implicit namespace supplied a candidate. */
   private def fallBack(ref: UnresolvedRef, namespaces: ImplicitNamespaces)(using ResolutionContext): Unit =
     if !namespaces.fellBack && ref.resolvedMembers.isEmpty && ref.prefixes.nonEmpty then
       namespaces.fellBack = true
@@ -4460,10 +4460,10 @@ class NewResolver:
 
   /** Settle the references without explicit bindings of the block just elaborated, then
     * diagnose them. A capitalized reference without an implicit namespace now falls back to
-    * its wildcard opens. This happens in source order, as the candidates of one reference
-    * can reveal the namespaces of the following ones: in `Wrap(Some(1))`, where an open
+    * its wildcard imports. This happens in source order, as the candidates of one reference
+    * can reveal the namespaces of the following ones: in `Wrap(Some(1))`, where a wildcard import
     * supplies `Wrap`, the type of its parameter can be the namespace of `Some`. A namespace
-    * revealed after a reference fell back cannot override its opens (see lateNamespace).
+    * revealed after a reference fell back cannot override its wildcard imports (see lateNamespace).
     * Interface exposure checks and block completion must observe the settled candidates.
     */
   def settleUnboundReferences()(using ResolutionContext): Unit =
@@ -5308,7 +5308,7 @@ class NewResolver:
 
   /** Annotation identity is needed before elaborating the annotated body. Read
     * the main symbol now, without waiting for a value or inspecting unfinished
-    * definitions. Keep validating selections/opens: a later distinct candidate
+    * definitions. Keep validating selections/imports: a later distinct candidate
     * must be an error, since it cannot change an already interpreted annotation.
     */
   private def staticAnnotationSymbol(trm: Term): Opt[Symbol] = trm.withoutCaptures match
@@ -5423,7 +5423,7 @@ class NewResolver:
 
   /** Values prefer the function/constructor overload; selection receivers prefer
     * the module overload. Keep that choice through captures so nested functions
-    * and opened names use the same interpretation as direct references.
+    * and imported names use the same interpretation as direct references.
     */
   private[semantics] def valueTarget(member: BlockMemberSymbol, receiver: Bool): Opt[DefinitionSymbol[?]] =
     if receiver then member.asModOrObj.orElse(member.asTrm).orElse(member.asCls).orElse(member.asPat)
@@ -5530,7 +5530,7 @@ class NewResolver:
     listenValue(trm, false)(listener)
 
   /** Member lookups only receive actual values. A namespace probe (see NamespaceProbe) has no
-    * members: wildcard opens ignore it, and selections pass it on (see newSel). */
+    * members: wildcard imports ignore it, and selections pass it on (see newSel). */
   def listenReceiver(trm: Term)(listener: ValueListener)(using ResolutionContext): Unit =
     listenReceiverOrProbe(trm)(listener, _ => ())
 

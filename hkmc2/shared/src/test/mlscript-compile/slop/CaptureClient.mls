@@ -1,0 +1,11 @@
+#lang(0.3.x)
+
+import "./CapturedLocal.mls" as Store
+
+let messages = mut [100]
+
+fun CaptureClient() =
+  let before = Store.first()
+  let read = Store.reader()
+  Store.replace(43)
+  [before, read(), messages.at(0)]

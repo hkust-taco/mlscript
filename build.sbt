@@ -202,6 +202,10 @@ lazy val hkmc2AllTests = project.in(file("hkmc2AllTests"))
         .dependsOn(hkmc2JVM / Test / test)
         .dependsOn(hkmc2JS / Test / test)
         .dependsOn(hkmc2Benchmarks / Test / compile)
+        // The performance harness is only run by the Performance workflow. Compiling it here
+        // makes a change to the compiler's API that breaks it fail this task too.
+        .dependsOn(hkmc2PerfJVM / Compile / compile)
+        .dependsOn(hkmc2PerfJS / Compile / compile)
     ).value
   )
 

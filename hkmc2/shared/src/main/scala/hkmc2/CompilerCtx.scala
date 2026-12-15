@@ -17,6 +17,9 @@ class CompilerCtx(
     val importing: Opt[(io.Path, CompilerCtx)],
     val beingCompiled: Set[io.Path],
     val fs: io.FileSystem,
+    /** Maps import specifiers to sources, and sources to the paths of the JavaScript modules compiled
+      * from them. Fixed for the compilation session like `paths`: a cached unit records the paths of
+      * its own module and of the modules it imports, which the units that inline its code import too. */
     val moduleResolver: ModuleResolver,
     cache: CompilerCache,
     /** Build-local sink for artifacts requested while elaborating the caller, if any. */
@@ -64,7 +67,51 @@ class CompilerCtx(
     * Keep the artifact itself: its symbols, rather than a second path lookup, own the import. */
   private[hkmc2] def recordSourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc]): Unit =
     dependencyRecorder.foreach(_.sourceImports += SourceImport(sym, path, artifact, loc))
+
+  /** Resolve a specifier and remember the decision for cached importers.
+    * An unsuccessful lookup matters too. Installing a package or a vendor file can
+    * change which module wins even when the fallback path has not changed. */
+  private[hkmc2] def resolveImport(path: Str, from: io.Path): Opt[ModuleResolver.ResolvedModule] =
+    val result = moduleResolver.tryResolveModulePath(path, from)
+    dependencyRecorder.foreach(_.noteResolution(path, from, result))
+    result
+
+  /** For a file import, return the source to elaborate or the deployed JavaScript
+    * module to load. Return none if the file is missing and cannot be generated. */
+  private[hkmc2] def importFileTarget(path: io.Path): Opt[io.Path] =
+    val target = lookupImportFile(path)
+    // Elaborating an MLscript source records its timestamp. Other files are never
+    // elaborated, so their removal would otherwise leave a cached import valid.
+    if target.isEmpty || path.ext =/= "mls" then
+      dependencyRecorder.foreach(_.noteFile(path, target))
+    target
+
+  private def lookupImportFile(path: io.Path): Opt[io.Path] =
+    // Generated .mjs files may not exist yet when compilation jobs run in parallel.
+    // Runtime.mls in particular must load its helpers without elaborating them,
+    // since every other source first needs the runtime's symbols.
+    // Check for a missing output first. An existing directory at either path cannot
+    // satisfy the import, and a concurrent writer may create the output at any time.
+    if path.ext === "mjs" && !fs.exists(path) then
+      val source = path.up / io.RelPath(path.baseName + ".mls")
+      // The emitter assigns the output by the source's path, which may move it
+      // away from the .mjs path written in this import.
+      sourceTimestamp(source).map(_ => moduleResolver.jsTarget(source))
+    else if sourceTimestamp(path).isEmpty then N
+    else path.ext match
+      case "mjs" | "js" => S(moduleResolver.targetPathForSource(path).getOrElse(path))
+      case _ => S(path)
   
+  /** The source file's modification time, or none if the path is missing or names a directory.
+    * Import resolution and cache validation must agree on which paths denote sources. */
+  private[hkmc2] def sourceTimestamp(path: io.Path): Opt[Long] =
+    try S(fs.getLastChangedTimestamp(path))
+    catch
+      case _: io.FileSystem.FileNotFoundException => N
+      // Host filesystems can throw native errors for a deleted dependency. Check
+      // for deletion only on failure, keeping cache hits to one stat per source.
+      case scala.util.control.NonFatal(_) if !fs.exists(path) => N
+
   /** Elaborate (and, when compiler paths are set, lower) a compilation unit, caching the result.
     *
     * Note that the importer's configuration is deliberately not a parameter: a compilation unit's
@@ -118,7 +165,9 @@ class CompilerCtx(
       val dtl = new PhaseTraceLogger(debug):
         protected def phaseEnabled(config: Config.Debug): Bool = config.optimizations
 
-      given Elaborator.Ctx = prelude
+      // An import can shadow a prelude name such as `fs`, but cannot displace a
+      // definition in the importing file. Keep the two lexical scopes distinct.
+      given Elaborator.Ctx = prelude.nestLocal(file.baseName, isTopLevel = true)
       val artifactCtx = derive(parse.origin.fileName, dependencies)
       val elab =
         given CompilerCtx = artifactCtx
@@ -241,11 +290,15 @@ class CompilerCtx(
         softAssert(art.rootConfig === rootConfig,
           s"Cached artifact for $cachedFile was elaborated under a different root configuration")
         def sourceIsCurrent(path: io.Path, timestamp: Long): Bool =
-          try timestamp >= fs.getLastChangedTimestamp(path)
-          catch case _: io.FileSystem.FileNotFoundException => false
+          sourceTimestamp(path).exists(timestamp >= _)
         (art.ctx is prelude)
           && sourceIsCurrent(cachedFile, art.lastChangedTimestamp)
-          && art.dependencies.forall(dep => sourceIsCurrent(dep.path, dep.lastChangedTimestamp)),
+          && art.dependencies.forall {
+            case SourceDependency.Present(path, timestamp) => sourceIsCurrent(path, timestamp)
+            case SourceDependency.FileTarget(path, target) => lookupImportFile(path) == target
+            case SourceDependency.Resolution(path, from, previous) =>
+              moduleResolver.tryResolveModulePath(path, from) == previous
+          },
       create = mk,
     )
     dependencyRecorder.foreach(_.note(file, artifact))
@@ -334,8 +387,14 @@ object CompilerCtx:
     private val dependencies = MutSet.empty[SourceDependency]
 
     def note(path: io.Path, artifact: Artifact): Unit =
-      dependencies += SourceDependency(path, artifact.lastChangedTimestamp)
+      dependencies += SourceDependency.Present(path, artifact.lastChangedTimestamp)
       dependencies ++= artifact.dependencies
+
+    def noteFile(path: io.Path, target: Opt[io.Path]): Unit =
+      dependencies += SourceDependency.FileTarget(path, target)
+
+    def noteResolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule]): Unit =
+      dependencies += SourceDependency.Resolution(path, from, result)
 
     def result: Set[SourceDependency] = dependencies.toSet
   
@@ -408,8 +467,12 @@ object CompilerCache:
   /** @param loc The location of the import statement in the importing unit. */
   final case class SourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc])
 
-  /** The version of one transitive source dependency observed while building an artifact. */
-  final case class SourceDependency(path: io.Path, lastChangedTimestamp: Long)
+  /** A source version, file target or module lookup observed while building an artifact
+    * or one of its transitive dependencies. */
+  enum SourceDependency:
+    case Present(path: io.Path, lastChangedTimestamp: Long)
+    case FileTarget(path: io.Path, target: Opt[io.Path])
+    case Resolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule])
 
   class PreludeArtifact(
     val tree: syntax.Tree.Block,

@@ -1,0 +1,58 @@
+:.
+:!js
+
+// A path needs validation once per statement, even with no bindings.
+:e
+:sir
+import "./Missing.mjs".{}
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path './Missing.mjs'
+//│ ║  l.+1: 	import "./Missing.mjs".{}
+//│ ╙──      	       ^^^^^^^^^^^^^^^
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ end
+
+:e
+import "./Missing.mjs".{ first as alias, second }
+[alias, second]
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path './Missing.mjs'
+//│ ║  l.+1: 	import "./Missing.mjs".{ first as alias, second }
+//│ ╙──      	       ^^^^^^^^^^^^^^^
+
+
+// The alias is valid. The imported name must be an identifier.
+:e
+import "../../js/Test.mjs".{ 42 as answer }
+//│ ╔══[COMPILATION ERROR] Illegal 'import' statement base.
+//│ ║  l.+1: 	import "../../js/Test.mjs".{ 42 as answer }
+//│ ╙──      	                             ^^
+
+// A file path can only occur at the root.
+:e
+import "../../mlscript-compile/Example.mls".{ "../../js/Test.mjs".greet }
+//│ ╔══[COMPILATION ERROR] Illegal 'import' statement base.
+//│ ║  l.+1: 	import "../../mlscript-compile/Example.mls".{ "../../js/Test.mjs".greet }
+//│ ╙──      	                                              ^^^^^^^^^^^^^^^^^^^
+
+// Validate every source selection even if no later expression uses the alias.
+:e
+import "../../mlscript-compile/Example.mls".{ absent as unused }
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	import "../../mlscript-compile/Example.mls".{ absent as unused }
+//│ ║        	                                              ^^^^^^
+//│ ╟── Module 'Example' does not contain member 'absent'
+//│ ║  in ../../mlscript-compile/Example.mls
+//│ ║  l.XX: 	module Example with ...
+//│ ╙──      	^^^^^^^^^^^^^^
+
+:w
+import "../../mlscript-compile/Example.mls" { inc as deprecated }
+//│ ╔══[WARNING] Selective 'import' without a dot is deprecated; add '.' after this path.
+//│ ║  l.+1: 	import "../../mlscript-compile/Example.mls" { inc as deprecated }
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+// A string can load a file in a selector statement. A local expression needs a receiver in scope.
+:e
+"./Missing.mjs".{ 42 }
+//│ ╔══[COMPILATION ERROR] Illegal 'open' statement base.
+//│ ║  l.+1: 	"./Missing.mjs".{ 42 }
+//│ ╙──      	^^^^^^^^^^^^^^^
