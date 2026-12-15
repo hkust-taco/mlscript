@@ -45,7 +45,11 @@ compiling `hkmc2Perf/bench/Worksheet.mls`.
 | `worksheet / JS retained RSS` | Resident memory over an empty Node.js process |
 | `worksheet / JVM retained heap` | JVM heap after GC retained by the session |
 
-Times are medians; the dashboard shows the range of the samples in each point's tooltip.
+Times are medians. Each point's tooltip includes the sample range when available.
+**Warm samples (min–max)** draws bars from the smallest to the largest sample contributing
+to each warm compilation time or JVM allocation median. Clearing the checkbox restores the
+median-only view. These bars describe the observed spread within a run. Compilations in one
+process share JVM state, so the bars cannot establish confidence in a difference between commits.
 
 ## JVM warm-up
 

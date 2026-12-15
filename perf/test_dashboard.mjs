@@ -103,13 +103,14 @@ test('The worksheet RSS headline shows both changes in neutral colors', () => {
 });
 
 test('The JVM headline compares only runs with the same warm-up window', () => {
-  const early = 'parsing / compile / JVM warm', late = early + ' (12 warm-ups)';
+  const early = 'parsing / compile / JVM warm', late = early + ' (40 warm-ups)';
   const time = [entry('first', 1, early, 200, 'ms'), entry('next', 2, early, 200, 'ms')];
   const summary = () => renderData({entries: {Time: time}}).summary.innerHTML;
   assert.match(summary(), /Compile time, JVM warm<\/div><div class="v">200 ms/);
+  time[0].benches.push({name: early + ' (12 warm-ups)', value: 180, unit: 'ms'});
   time[1].benches.push({name: late, value: 150, unit: 'ms'});
-  assert.match(summary(), /JVM warm \(12 warm-ups\)<\/div><div class="v">150 ms/);
-  assert.doesNotMatch(summary(), /NaN|−25\.0%/);
+  assert.match(summary(), /JVM warm \(40 warm-ups\)<\/div><div class="v">150 ms/);
+  assert.doesNotMatch(summary(), /NaN|−25\.0%|−16\.7%/);
   time.push(entry('last', 3, late, 165, 'ms'));
   assert.match(summary(), /\+10\.0%<\/span> vs previous/);
 });
@@ -129,10 +130,10 @@ test('Allocation and retained heap charts and summary links use the memory secti
   }
 });
 
-test('Charts start at zero, zoom to the data, and keep a finite scale for zero samples', () => {
-  const time = entry('first', 1, 'latency', 100, 'ms');
-  const svg = {}, unit = {}, elements = {};
-  const fig = {dataset: {metric: 'latency', apps: ''}, clientWidth: 200, clientHeight: 150,
+function renderChart(time, metric, apps) {
+  const range = {checked: true};
+  const svg = {}, unit = {}, elements = {'warm-ranges': range};
+  const fig = {dataset: {metric, apps}, clientWidth: 200, clientHeight: 150,
                querySelector: () => svg, parentNode: {querySelector: () => unit}};
   const buttons = ['1', '0'].map(zero => ({
     dataset: {zero}, setAttribute(name, value) { this[name] = value; },
@@ -144,6 +145,12 @@ test('Charts start at zero, zoom to the data, and keep a finite scale for zero s
   runInNewContext(script, {window: {BENCHMARK_DATA: {entries: {Time: [time]}}}, document,
     localStorage: {getItem: key => store.get(key), setItem: (key, value) => store.set(key, value)},
     ResizeObserver: class { observe() {} }});
+  return {svg, buttons, store, range};
+}
+
+test('Charts start at zero, zoom to the data, and keep a finite scale for zero samples', () => {
+  const time = entry('first', 1, 'latency', 100, 'ms');
+  const {svg, buttons, store} = renderChart(time, 'latency', '');
   const firstTick = () => Number(svg.innerHTML.match(/text-anchor="end">([^<]+)<\/text>/)[1]);
   assert.equal(firstTick(), 0);
   assert.equal(buttons[0]['aria-pressed'], true);
@@ -155,4 +162,34 @@ test('Charts start at zero, zoom to the data, and keep a finite scale for zero s
   assert.doesNotMatch(svg.innerHTML, /NaN|Infinity/);
   buttons[0].click();
   assert.equal(firstTick(), 0);
+});
+
+test('Warm charts include the measured range in the scale and can hide it', () => {
+  for (const metric of ['compile / JVM warm (40 warm-ups)', 'compile / JVM allocated (40 warm-ups)',
+                        'compile / JVM warm', 'compile / JS warm']) {
+    const time = entry('first', 1, 'parsing / ' + metric, 100, metric.includes('allocated') ? 'MB' : 'ms');
+    time.benches[0].range = '80.5 .. 160';
+    const {svg, buttons, range} = renderChart(time, metric, 'parsing');
+    for (const b of buttons) {
+      b.click();
+      const bar = svg.innerHTML.match(/class="sample-range" d="[^"]*?M[\d.]+,([\d.]+)V([\d.]+)/);
+      assert.ok(bar, metric);
+      const median = Number(svg.innerHTML.match(/<circle [^>]*cy="([\d.]+)"/)[1]);
+      assert.ok(6 <= +bar[2] && +bar[2] < median && median < +bar[1] && +bar[1] <= 130);
+    }
+    range.checked = false;
+    range.onchange();
+    assert.doesNotMatch(svg.innerHTML, /sample-range/);
+  }
+});
+
+test('Missing or inconsistent ranges leave the median visible', () => {
+  const metric = 'compile / JVM warm (40 warm-ups)';
+  const time = entry('first', 1, 'nofib / ' + metric, 100, 'ms');
+  for (const range of [undefined, '70 .. 80', '110 .. 90', '1..0 .. 200']) {
+    time.benches[0].range = range;
+    const {svg} = renderChart(time, metric, 'nofib');
+    assert.doesNotMatch(svg.innerHTML, /sample-range|NaN|Infinity/);
+    assert.match(svg.innerHTML, /<circle /);
+  }
 });
