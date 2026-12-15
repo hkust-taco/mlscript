@@ -49,7 +49,9 @@ class Importer extends NewResolver:
       val file = io.Path.resolve(wd, path)
       ModuleResolver.ResolvedModule.File(file, file.baseName)
     
-    val id = alias.getOrElse(new Ident(resolved.moduleName).withLocOf(rawPath))
+    // The receiver denotes the file. Keep its location on the path for loader and
+    // backend diagnostics. The selector retains the written alias for lexical errors.
+    val id = new Ident(alias.fold(resolved.moduleName)(_.name)).withLocOf(rawPath)
     val kind = if namespace then ImportKind.Namespace else ImportKind.DefaultOrNamespace
     
     lazy val sym = VarSymbol(id, erasedType = N, mut = false)

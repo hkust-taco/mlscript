@@ -14,3 +14,19 @@ import "../../../mlscript-compile/wasm/modules/Numbers.mls/*".{ answer as hostAn
 //│ ╔══[COMPILATION ERROR] Import of symbol `../../../mlscript-compile/wasm/modules/Numbers.mjs` not implemented yet
 //│ ║  l.+1: 	import "../../../mlscript-compile/wasm/modules/Numbers.mls/*".{ answer as hostAnswer }
 //│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+// An alias cannot change which module failed to supply a default export.
+:e
+:ge
+import "../../../mlscript-compile/wasm/modules/NoDefault.mls" as Alias
+//│ ╔══[COMPILATION ERROR] File '../../../mlscript-compile/wasm/modules/NoDefault.mls' does not define a default export named 'NoDefault'
+//│ ║  l.+1: 	import "../../../mlscript-compile/wasm/modules/NoDefault.mls" as Alias
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Wasm result:
+//│ = {}
+
+:ge
+import "node:fs" as IO
+//│ ╔══[COMPILATION ERROR] Import of symbol `node:fs` not implemented yet
+//│ ║  l.+1: 	import "node:fs" as IO
+//│ ╙──      	       ^^^^^^^^^
