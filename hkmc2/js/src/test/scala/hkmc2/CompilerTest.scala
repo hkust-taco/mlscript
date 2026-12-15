@@ -73,7 +73,7 @@ class CompilerTest extends AnyFunSuite:
     val main = fs.read("/Main.mjs")
     assert(main.contains(s"from \"$url\""), main)
     assert(main.contains(s"from \"$reservedUrl\""), main)
-    assert(!main.contains("import await from"), main)
+    assert(!main.contains("import * as await from"), main)
 
   test("relocated standard library imports share the source cache and use deployed JavaScript paths"):
     // Worksheets cannot relocate modules or count reads of a source reached by two specifiers.
@@ -475,12 +475,11 @@ class CompilerTest extends AnyFunSuite:
     compiler.compile("/B.mls")
 
     val js = fs.read("/B.mjs")
-    val defaultDependencies = js.linesIterator.filter: line =>
-      line.startsWith("import Alpha") || line.startsWith("import Zulu")
+    val hostDependencies = js.linesIterator.filter(_.startsWith("import * as "))
     val privateDependencies = js.linesIterator.filter(_.contains("modulePrivate")).toList
-    assert(defaultDependencies.toList == List(
-      "import Alpha from \"./Alpha.js\";",
-      "import Zulu from \"./Zulu.js\";",
+    assert(hostDependencies.toList == List(
+      "import * as Alpha from \"./Alpha.js\";",
+      "import * as Zulu from \"./Zulu.js\";",
     ))
     assert(privateDependencies == List(
       "import { _$_modulePrivate_$_helper as helper } from \"./A.mjs\";",

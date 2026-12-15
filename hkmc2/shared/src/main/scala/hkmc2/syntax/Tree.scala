@@ -104,7 +104,7 @@ enum Tree extends AutoLocated:
   case TypeDef(k: TypeDefKind, head: Tree, rhs: Opt[Tree])(using State)
     extends Tree with TypeDefImpl
   case Open(opened: Tree)
-  case OpenIn(opened: Tree, body: Tree)
+  case ImportIn(imported: Tree, body: Tree)
   /** `dynamic` is false only for `obj.[idx]`, an array index checked during resolution. */
   case DynAccess(obj: Tree, fld: Tree, dynamic: Bool)
   case Modified(modifier: Keywrd[Keyword.Modifier], body: Tree)
@@ -201,7 +201,7 @@ enum Tree extends AutoLocated:
     case Sel(prefix, name) => Vector.double(prefix, name)
     case DynAccess(prefix, fld, _) => Vector.double(prefix, fld)
     case Open(bod) => Vector.single(bod)
-    case OpenIn(opened, body) => Vector.double(opened, body)
+    case ImportIn(imported, body) => Vector.double(imported, body)
     case Def(lhs, rhs) => Vector.double(lhs, rhs)
     case Spread(kw, body) => Vector.single(kw) ++ body.toVector
     case Optional(body) => Vector.single(body)
@@ -273,7 +273,7 @@ enum Tree extends AutoLocated:
     case Pun(eql, id) => "pun"
     case SplitPoint() => "split point"
     case OpSplit(lhs, ops_rhss) => "operator split"
-    case OpenIn(opened, body) => "open-in"
+    case ImportIn(imported, body) => "local import"
     case Assert(_, _, _, _) => "assertion"
     case TryFinally(_, _) => "try-finally"
     case Trm(t) => t.describe + " term"

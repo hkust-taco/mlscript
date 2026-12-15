@@ -118,12 +118,16 @@ object Elaborator:
       env: Map[Str, Ctx.Elem],
       mode: Mode,
       labels: Map[LabelSymbol, LabelBinding],
-      wildcardOpens: Ls[Ctx.OpenSource],
+      wildcardImports: Ls[Ctx.WildcardSource],
   ):
     
     override def toString: Str = s"${parent.fold("")(_.toString+"/")}${outer.showDbg}"
     
     def outer: OuterCtx = scope.outer
+
+    def isTopLevel: Bool = outer match
+      case scope: OuterCtx.LocalScope => scope.isTopLevel
+      case _ => false
 
     /** A nominal member can refer to enclosing binders even when its own
       * signature does not mention them, for example through a local type alias.
@@ -176,15 +180,15 @@ object Elaborator:
     def nestLocal(nameHint: Str, isTopLevel: Bool): Ctx = nest(OuterCtx.LocalScope(nameHint, isTopLevel))
     def nestInner(inner: InnerSymbol): Ctx = nest(OuterCtx.InnerScope(inner))
     
-    /** Explicit bindings in any enclosing scope take precedence over every wildcard open. */
+    /** Explicit bindings in any enclosing scope take precedence over every wildcard import. */
     def get(name: Str)(using config: Config): Opt[Ctx.Elem] =
       get(name, config.language.useNewResolution)
 
     def get(name: Str, captureScopes: Bool)(using config: Config): Opt[Ctx.Elem] =
       getExplicit(name, captureScopes).orElse:
         if config.language.useNewResolution then
-          val sources = visibleWildcardOpens.iterator.filterNot(_.excluded.contains(name)).distinctBy(_.elem.importKey).toList
-          if sources.isEmpty then N else S(Ctx.WildcardElem(Ident(name), sources, NameLookup.Opens))
+          val sources = visibleWildcardImports.iterator.filterNot(_.excluded.contains(name)).distinctBy(_.elem.importKey).toList
+          if sources.isEmpty then N else S(Ctx.WildcardElem(Ident(name), sources, NameLookup.Wildcards))
         else N
 
     private def getExplicit(name: Str, captureScopes: Bool)(using config: Config): Opt[Ctx.Elem] =
@@ -206,9 +210,9 @@ object Elaborator:
       if owns || labels.valuesIterator.exists(_.nonLocalHandlerSymbol is symbol) then S(Ctx.RefElem(symbol)(N))
       else parent.flatMap(_.controlHandler(symbol)).map(capture)
 
-    private lazy val visibleWildcardOpens: Ls[Ctx.OpenSource] =
-      val inherited = parent.toList.flatMap(_.visibleWildcardOpens)
-      wildcardOpens ::: inherited.map(source => Ctx.OpenSource(capture(source.elem), source.excluded)(source.id))
+    private lazy val visibleWildcardImports: Ls[Ctx.WildcardSource] =
+      val inherited = parent.toList.flatMap(_.visibleWildcardImports)
+      wildcardImports ::: inherited.map(source => Ctx.WildcardSource(capture(source.elem), source.excluded)(source.id))
     
     def lookupLabel(name: Str): LabelLookup =
       @tailrec
@@ -493,9 +497,9 @@ object Elaborator:
   
   object Ctx:
     /** A receiver whose members can supply otherwise unbound names, except those in `excluded`.
-      * The opening site identifies the import in diagnostics and does not affect equality.
+      * The import site identifies the import in diagnostics and does not affect equality.
       */
-    final case class OpenSource(elem: Elem, excluded: Set[Str])(val id: Ident)
+    final case class WildcardSource(elem: Elem, excluded: Set[Str])(val id: Ident)
 
     /** A binding or deferred lookup that constructs fresh references in the current context.
       * Saved identifiers locate path segments when selections reconstruct their receivers. */
@@ -564,12 +568,12 @@ object Elaborator:
         else
           Term.SynthSel(prefix, name)(symOpt, FlowSymbol.synthSel(nme.name), N, S(summon)).withLocOf(name)
       def symbol = symOpt
-    /** A name looked up in the wildcard opens `sources` and,
+    /** A name looked up in the wildcard imports `sources` and,
       * depending on `lookup`, in implicit namespaces (see Term.UnresolvedRef).
       * Explicitly importing it fixes the lookup name and policy for subsequent uses of its alias. */
-    final case class WildcardElem(nme: Ident, sources: Ls[OpenSource], lookup: NameLookup) extends Elem:
+    final case class WildcardElem(nme: Ident, sources: Ls[WildcardSource], lookup: NameLookup) extends Elem:
       def ref(id: Opt[Ident])(using Elaborator.State, Ctx, Config, NewResolver, ResolutionContext): Term =
-        // Each ref is fresh. Locate its outer capture at the opening site too;
+        // Each ref is fresh. Locate its outer capture at the import site too;
         // a chained wildcard reference may already have attached this location.
         val prefixes = sources.map(source => source.elem.ref(S(source.id)).withoutLoc.withLocOf(source.id))
         val name = nameAt(nme, id)
@@ -607,7 +611,7 @@ object Elaborator:
     /** The receiver of a selection. The root of a chain of selections of a value or a
       * pattern is `chained`: like the value or pattern head itself, it can name a member
       * of an implicit namespace (see NewResolver.unresolvedRef). The selections of types
-      * and annotations are paths through explicit bindings and wildcard opens only.
+      * and annotations are paths through explicit bindings and wildcard imports only.
       */
     case Rcvr(chained: Bool)
     /** Interprets a class operand, such as `P` in `new P(args)`. With `allowImplicitNamespaces`,
@@ -624,7 +628,7 @@ object Elaborator:
     case Annt
 
     /** Whether a name without an explicit binding can name a member of an implicit namespace
-      * (see NewResolver.unresolvedRef), rather than only consult the visible wildcard opens. */
+      * (see NewResolver.unresolvedRef), rather than only consult the visible wildcard imports. */
     def implicitNamespacing: Bool = this match
       case Trm | Ptrn => true
       case Rcvr(chained) => chained
@@ -751,13 +755,13 @@ object Elaborator:
     modulePath: Str,
     defaultExport: Opt[BlockMemberSymbol],
     config: Config,
-    importedModulePaths: Map[ImportSymbol, Str],
+    importedModulePaths: Map[ImportSymbol, (Str, ImportKind)],
   ):
     def externalImport(sym: ImportSymbol, isForeign: Bool): Opt[ExternalModuleImport] =
       importedModulePaths.get(sym) match
-      case S(path) => S(ExternalModuleImport.Default(sym, path))
+      case S((path, kind)) => S(ExternalModuleImport.Public(sym, path, kind))
       case N if defaultExport.contains(sym) =>
-        S(ExternalModuleImport.Default(sym, modulePath))
+        S(ExternalModuleImport.Public(sym, modulePath, ImportKind.Default))
       case N => sym match
         case sym: BlockMemberSymbol if isForeign =>
           S(ExternalModuleImport.Private(sym, modulePath))
@@ -771,7 +775,7 @@ object Elaborator:
   )
   
   enum ExternalModuleImport:
-    case Default(sym: ImportSymbol, modulePath: Str)
+    case Public(sym: ImportSymbol, modulePath: Str, kind: ImportKind)
     case Private(sym: BlockMemberSymbol, modulePath: Str)
   
   class State:
@@ -2458,11 +2462,11 @@ extends Importer:
     case Open(op) =>
       raise(ErrorReport(msg"Illegal position for 'open' statement." -> tree.toLoc :: Nil))
       error
-    case OpenIn(op, body) =>
-      // Local opens expose the path's members. A statement `open A.b` imports
-      // only `b`, so it cannot serve as the expansion of the local open `A.b.{ ... }`.
+    case ImportIn(op, body) =>
+      // Local imports expose the path's members. A statement `open A.b` imports
+      // only `b`, so it cannot serve as the expansion of the local import `A.b.{ ... }`.
       ctx.nestLocal("‹block›", isTopLevel = false).givenIn:
-        wildcardOpen(op).givenIn:
+        wildcardImport(op).givenIn:
           subterm(body, interp)
     case DynAccess(obj, rhs, dynamic) =>
       rhs match
@@ -2539,64 +2543,99 @@ extends Importer:
   
   
   
-  private case class OpenPath(elem: Ctx.Elem, id: Ident, prefix: Opt[Ctx.Elem]):
-    def source: Ctx.OpenSource = Ctx.OpenSource(elem, Set.empty)(id)
+  private case class SelectorPath(elem: Ctx.Elem, id: Ident, prefix: Opt[Ctx.Elem]):
+    def source: Ctx.WildcardSource = Ctx.WildcardSource(elem, Set.empty)(id)
   
-  private enum OpenImport:
-    case Named(path: OpenPath, name: Ident)
-    case Wildcard(path: OpenPath)
-    case Hidden(path: OpenPath)
+  private enum ImportEntry:
+    case Named(path: SelectorPath, name: Ident)
+    case Wildcard(path: SelectorPath)
+    case Hidden(path: SelectorPath)
+  
+  private case class Selector(keyword: Keyword, fileRoot: Opt[SelectorPath])
+  
+  /** Bring selected paths into scope and return the one file dependency, if present.
+    * A string supplies a receiver directly, without exposing an intermediate binding.
+    * All selectors retain their receivers, including aliases for methods and types. */
+  private def importSelector(keyword: Keyword, tree: Tree, loc: Opt[Loc]): Ctxl[(Ctx, Opt[Import])] =
+    tree match
+    case id: Ident =>
+      if lang.warnLegacyImportSyntax then
+        raise(WarningReport(msg"Wildcard '${keyword.name}' without an explicit '*' is deprecated; use '${keyword.name} ${id.name}.{ * }'." -> id.toLoc :: Nil))
+      (wildcardImport(id), N)
+    case _ =>
+      def select(root: Opt[SelectorPath]): Ctx =
+        applyImportEntries(importEntries(tree, N, Selector(keyword, root), wildcards = true))
+      ImportSelection.fileRoot(tree) match
+      case N => (select(N), N)
+      case S(path) =>
+        val alias = tree match
+          case InfixApp(_: StrLit, Keywrd(Keyword.`as`), id: Ident) => S(id)
+          case _ => N
+        val (id, file) = importPath(path, alias)(loc)
+        def selectFrom(sym: RefSymbol): Ctx =
+          select(S(SelectorPath(Ctx.RefElem(sym)(S(id)), id, N)))
+        val imported = file match
+          case S(stmt) => selectFrom(stmt.sym)
+          // The importer reported the missing file. Resolve its selections against an
+          // error symbol so uses need no further diagnostic. The legacy resolver cannot
+          // lower such references, so it leaves the names unbound.
+          case N if newResolution => selectFrom(ErrorSymbol(id.name, path))
+          case N => ctx
+        (imported, file)
   
   /** Resolve an imported path relative to its enclosing group, retaining its receiver
     * so aliases and wildcard exclusions refer to the same member. */
-  private def openPath(path: Tree, base: Opt[Ctx.Elem]): Ctxl[Opt[OpenPath]] =
-    def select(prefix: Ctx.Elem, id: Ident): OpenPath =
+  private def selectorPath(path: Tree, base: Opt[Ctx.Elem], selector: Selector): Ctxl[Opt[SelectorPath]] =
+    def select(prefix: Ctx.Elem, id: Ident): SelectorPath =
       val sym = if newResolution then N else resolveField(id, prefix.symbol, id)
-      OpenPath(Ctx.SelElem(prefix, id, sym), id, S(prefix))
+      SelectorPath(Ctx.SelElem(prefix, id, sym), id, S(prefix))
     path match
+    // Only a selector statement loads a file. A local expression such as M.{ ... }
+    // needs a receiver in scope, so a string there is an illegal base.
+    case _: StrLit if base.isEmpty && selector.fileRoot.nonEmpty => selector.fileRoot
     case id: Ident =>
       val resolved = base match
         case S(prefix) => S(select(prefix, id))
-        case N => ctx.get(id.name).map(elem => OpenPath(elem.withIdent(id), id, N))
+        case N => ctx.get(id.name).map(elem => SelectorPath(elem.withIdent(id), id, N))
       if resolved.isEmpty then
         raise(ErrorReport(msg"Name not found: ${id.name}" -> id.toLoc :: Nil))
       resolved
     case Sel(prefix, id) =>
-      openPath(prefix, base).map(path => select(path.elem, id))
-    case Bra(Round, id @ Ident("*")) => openPath(id, base)
+      selectorPath(prefix, base, selector).map(path => select(path.elem, id))
+    case Bra(Round, id @ Ident("*")) => selectorPath(id, base, selector)
     case _ =>
-      raise(ErrorReport(msg"Illegal 'open' statement base." -> path.toLoc :: Nil))
+      raise(ErrorReport(msg"Illegal '${selector.keyword.name}' statement base." -> path.toLoc :: Nil))
       N
   
-  private def wildcardOpen(path: Tree): Ctxl[Ctx] = openPath(path, N) match
-    case S(path) => openWildcardSource(path.source)
+  private def wildcardImport(path: Tree): Ctxl[Ctx] = selectorPath(path, N, Selector(Keyword.`open`, N)) match
+    case S(path) => importWildcardSource(path.source)
     case N => ctx
   
-  private def openWildcardSource(source: Ctx.OpenSource): Ctxl[Ctx] =
+  private def importWildcardSource(source: Ctx.WildcardSource): Ctxl[Ctx] =
     if newResolution then
-      ctx.copy(wildcardOpens = source :: ctx.wildcardOpens)
+      ctx.copy(wildcardImports = source :: ctx.wildcardImports)
     else source.elem.symbol match
       case S(sym: BlockMemberSymbol) if sym.modOrObjTree.isDefined =>
         ctx.withImports(sym.modOrObjTree.get.definedSymbols.iterator.filterNot((nme, _) => source.excluded.contains(nme)).map:
           case (nme, sym) => nme -> Ctx.SelElem(source.elem, Ident(sym.nme), S(sym)))
       case _ =>
-        raise(ErrorReport(msg"Wildcard 'open' not supported for this kind of symbol." -> source.id.toLoc :: Nil))
+        raise(ErrorReport(msg"Wildcard import not supported for this kind of symbol." -> source.id.toLoc :: Nil))
         ctx
   
-  private def openImports(tree: Tree, base: Opt[OpenPath], wildcards: Bool): Ctxl[Ls[OpenImport]] =
-    def members(prefix: Tree, names: Ls[Tree], legacySyntax: Bool): Ls[OpenImport] =
-      if legacySyntax && lang.warnLegacyOpenSyntax then
-        raise(WarningReport(msg"Selective 'open' without a dot is deprecated; add '.' after this path." -> prefix.toLoc :: Nil))
-      openPath(prefix, base.map(_.elem)) match
+  private def importEntries(tree: Tree, base: Opt[SelectorPath], selector: Selector, wildcards: Bool): Ctxl[Ls[ImportEntry]] =
+    def members(prefix: Tree, names: Ls[Tree], legacySyntax: Bool): Ls[ImportEntry] =
+      if legacySyntax && lang.warnLegacyImportSyntax then
+        raise(WarningReport(msg"Selective '${selector.keyword.name}' without a dot is deprecated; add '.' after this path." -> prefix.toLoc :: Nil))
+      selectorPath(prefix, base.map(_.elem), selector) match
       case S(path) =>
         // Even an empty selection must validate a written receiver path.
         if newResolution && names.isEmpty then path.elem.ref(S(path.id))
         // Older undotted lists retain their literal operator names; dotted lists
         // admit wildcard entries in every version without changing resolver modes.
-        names.flatMap(openImports(_, S(path), wildcards = !legacySyntax || lang.warnLegacyOpenSyntax))
+        names.flatMap(importEntries(_, S(path), selector, wildcards = !legacySyntax || lang.warnLegacyImportSyntax))
       case N => Nil
-    def selected(tree: Tree, renamed: Bool, alias: Opt[Ident]): Ls[OpenImport] =
-      openPath(tree, base.map(_.elem)) match
+    def selected(tree: Tree, renamed: Bool, alias: Opt[Ident]): Ls[ImportEntry] =
+      selectorPath(tree, base.map(_.elem), selector) match
       case S(path) =>
         // Validate selected and hidden names even when their bindings are unused.
         if newResolution then path.elem.ref(S(path.id))
@@ -2605,24 +2644,24 @@ extends Importer:
           case S(name) =>
             if ctx.env.get(name.name).exists(!_.isImport) then
               raise(WarningReport(msg"Imported name '${name.name}' is shadowed by a name already defined in the same scope" -> name.toLoc :: Nil))
-            OpenImport.Named(path, name) :: Nil
+            ImportEntry.Named(path, name) :: Nil
           case N => Nil
-        if renamed then OpenImport.Hidden(path) :: entries else entries
+        if renamed then ImportEntry.Hidden(path) :: entries else entries
       case N => Nil
-    def wildcard(path: OpenPath): Ls[OpenImport] =
+    def wildcard(path: SelectorPath): Ls[ImportEntry] =
       if newResolution then path.elem.ref(S(path.id))
-      OpenImport.Wildcard(path) :: Nil
+      ImportEntry.Wildcard(path) :: Nil
     def isWildcard(tree: Tree): Bool = wildcards && (tree match
       case Ident("*") => base.isDefined
       case Sel(_, Ident("*")) => true
       case _ => false)
     tree match
-    case OpenIn(prefix, Block(names)) => members(prefix, names, legacySyntax = false)
+    case ImportIn(prefix, Block(names)) => members(prefix, names, legacySyntax = false)
     case Reft(prefix, Block(names)) => members(prefix, names, legacySyntax = true)
     case Jux(prefix, Block(names)) => members(prefix, names, legacySyntax = true)
     case Ident("*") if wildcards && base.isDefined => wildcard(base.get)
     case Sel(prefix, Ident("*")) if wildcards =>
-      openPath(prefix, base.map(_.elem)) match
+      selectorPath(prefix, base.map(_.elem), selector) match
       case S(path) => wildcard(path)
       case N => Nil
     case InfixApp(path, Keywrd(Keyword.`as`), alias) =>
@@ -2634,24 +2673,25 @@ extends Importer:
         case _: Under => selected(path, renamed = true, alias = N)
         case _: Error => Nil
         case _ =>
-          raise(ErrorReport(msg"Expected an identifier or '_' after 'as' in 'open'." -> alias.toLoc :: Nil))
+          raise(ErrorReport(msg"Expected an identifier or '_' after 'as' in '${selector.keyword.name}'." -> alias.toLoc :: Nil))
           Nil
+    case _: StrLit if base.isEmpty => selected(tree, renamed = false, alias = N)
     case _: Sel | _: Ident => selected(tree, renamed = false, alias = N)
     case Bra(Round, Ident("*")) => selected(tree, renamed = false, alias = N)
     case _ =>
-      val msg = if base.isDefined then msg"Illegal 'open' statement element." else msg"Illegal 'open' statement shape."
+      val msg = if base.isDefined then msg"Illegal '${selector.keyword.name}' statement element." else msg"Illegal '${selector.keyword.name}' statement shape."
       raise(ErrorReport(msg -> tree.toLoc :: Nil))
       Nil
   
   /** Apply one statement's imports from left to right, then add them to the enclosing context.
     * Renames and exclusions remove earlier imports of the same member only within this statement. */
-  private def applyOpenImports(imports: Ls[OpenImport]): Ctxl[Ctx] =
-    val (names, sources) = imports.foldLeft((Map.empty[Str, Ctx.Elem], Ls.empty[Ctx.OpenSource])):
-      case ((names, sources), OpenImport.Named(path, name)) =>
+  private def applyImportEntries(imports: Ls[ImportEntry]): Ctxl[Ctx] =
+    val (names, sources) = imports.foldLeft((Map.empty[Str, Ctx.Elem], Ls.empty[Ctx.WildcardSource])):
+      case ((names, sources), ImportEntry.Named(path, name)) =>
         (names.updated(name.name, path.elem), sources)
-      case ((names, sources), OpenImport.Wildcard(path)) =>
+      case ((names, sources), ImportEntry.Wildcard(path)) =>
         (names, path.source :: sources)
-      case ((names, sources), OpenImport.Hidden(path)) =>
+      case ((names, sources), ImportEntry.Hidden(path)) =>
         val remaining =
           if names.get(path.id.name).exists(_.importKey == path.elem.importKey) then names - path.id.name else names
         val filtered = sources.map: source =>
@@ -2659,10 +2699,10 @@ extends Importer:
             source.copy(excluded = source.excluded + path.id.name)(source.id)
           else source
         (remaining, filtered)
-    val openedCtx = sources.reverseIterator.foldLeft(ctx): (opened, source) =>
-      opened.givenIn:
-        openWildcardSource(source)
-    openedCtx.withImports(names)
+    val importedCtx = sources.reverseIterator.foldLeft(ctx): (imported, source) =>
+      imported.givenIn:
+        importWildcardSource(source)
+    importedCtx.withImports(names)
   
   def block(sts: Ls[Tree], hasResult: Bool)(using UnderCtx): Ctxl[(Blk, Ctx)] =
     block(new Block(sts), hasResult, Trm)
@@ -2968,45 +3008,11 @@ extends Importer:
           raise(ErrorReport(msg"'constructor(...)' declarations are only allowed in class bodies"
             -> ctorParams.toLoc :: Nil))
           go(sts, Nil, acc)(N)
-      case Open(bod) :: sts =>
+      case ImportSelection(keyword, arg) :: sts =>
         reportUnusedAnnotations
-        val openedCtx = bod match
-          case id: Ident =>
-            if lang.warnLegacyOpenSyntax then
-              raise(WarningReport(msg"Wildcard 'open' without an explicit '*' is deprecated; use 'open ${id.name}.{ * }'." -> id.toLoc :: Nil))
-            wildcardOpen(bod)
-          case _ => applyOpenImports(openImports(bod, N, wildcards = true))
-        openedCtx.givenIn:
-          go(sts, Nil, acc)(N)
-      case (m @ PrefixApp(Keywrd(Keyword.`import`), arg)) :: sts =>
-        reportUnusedAnnotations
-        val pathAndAlias: Opt[(Tree, Opt[Ident])] = arg match
-          case InfixApp(pathArg, Keywrd(Keyword.`as`), alias: Ident) => S((pathArg, S(alias)))
-          case InfixApp(pathArg, Keywrd(Keyword.`as`), Error()) => N
-          case InfixApp(_, Keywrd(Keyword.`as`), badAlias) =>
-            raise(ErrorReport(
-              msg"Expected identifier after 'as' in import statement" ->
-              badAlias.toLoc :: Nil))
-            N
-          case pathArg => S((pathArg, N))
-        val (newCtx, newAcc) = pathAndAlias match
-          case S((path: StrLit, alias)) =>
-            importPath(path, alias)(statementLoc) match
-            case (name, S(stmt)) => (ctx + (name -> stmt.sym), stmt :: acc)
-            // The import was reported as an error. New resolution treats references to an error
-            // symbol as errors that need no report of their own. The legacy resolver cannot
-            // lower such references, so it leaves the name unbound and reports each use.
-            case (name, N) if newResolution => (ctx + (name -> ErrorSymbol(name, path)), acc)
-            case (_, N) => (ctx, acc)
-          case S((pathArg, _)) =>
-            raise(ErrorReport(
-              msg"Expected string literal after 'import' keyword" ->
-              pathArg.toLoc :: Nil))
-            (ctx, acc)
-          case N => // errors have been reported above.
-            (ctx, acc)
-        newCtx.givenIn:
-          go(sts, Nil, newAcc)(N)
+        val (importedCtx, file) = importSelector(keyword, arg, statementLoc)
+        importedCtx.givenIn:
+          go(sts, Nil, file.fold(acc)(_ :: acc))(N)
       
       case (spread @ Spread(Keywrd(Keyword.`...`), S(body))) :: sts =>
         reportUnusedAnnotations
@@ -3687,10 +3693,7 @@ extends Importer:
         go(Directive(prefix, args) :: sts, annotations, acc)(statementLoc)
       case (directive @ Directive(Ident("config"), Tup(args))) :: sts =>
         reportUnusedAnnotations
-        val isTopLevel = ctx.outer match
-          case scope: OuterCtx.LocalScope => scope.isTopLevel
-          case _ => false
-        val modify = ConfigParser.parseOverrides(args, allowCompilationTarget = isTopLevel)
+        val modify = ConfigParser.parseOverrides(args, allowCompilationTarget = ctx.isTopLevel)
         go(sts, Nil, SetConfig(modify)(statementLoc) :: acc)(N)
       case (directive @ Directive(Ident("lang"), Tup(args))) :: sts =>
         reportUnusedAnnotations
@@ -4104,14 +4107,14 @@ extends Importer:
         state.builtinOpsMap.get(id.name) match
           case S(bi) => S(Ctx.RefElem(bi)(N).ref(S(id)))
           case N if newResolution =>
-            // New resolution looks the name up in the visible wildcard opens, if any, and
+            // New resolution looks the name up in the visible wildcard imports, if any, and
             // reports a missing name once its block is resolved, uniformly. A capitalized
             // value, instantiated class, or pattern head, or the root of a chain of selections
             // of one, can also name a member of an implicit namespace (see
-            // Interpretation.implicitNamespacing). Types and their paths only consult their opens.
+            // Interpretation.implicitNamespacing). Types and their paths only consult their wildcard imports.
             val sources = candidate.collect { case wildcard: Ctx.WildcardElem => wildcard.sources }.getOrElse(Nil)
-            val lookup = if id.name.isCapitalized && interp.implicitNamespacing then NameLookup.NamespacesThenOpens
-              else NameLookup.Opens
+            val lookup = if id.name.isCapitalized && interp.implicitNamespacing then NameLookup.NamespacesThenWildcards
+              else NameLookup.Wildcards
             S(Ctx.WildcardElem(id, sources, lookup).ref(S(id)))
           case N => candidate.map(_.ref(S(id)))
       case S(elem) => S(elem.ref(S(id)))

@@ -80,7 +80,7 @@ object AccessPath:
       case _ => N
     val imported = target.bms.exists: sym =>
       sym.getState.externalModuleImport(sym, state) match
-        case S(_: Elaborator.ExternalModuleImport.Default) => true
+        case S(_: Elaborator.ExternalModuleImport.Public) => true
         case S(_: Elaborator.ExternalModuleImport.Private) => sym.getState.compilationUnitPrivateName(sym).nonEmpty
         case N => false
     val global = scope.exists(_.outer.inner.isEmpty) && target.defn.exists(_.hasDeclareModifier.nonEmpty)

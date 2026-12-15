@@ -9,7 +9,7 @@ type MaybeAnswer = Hidden | {answer: Int}
 private fun missingFirst(value: MaybeAnswer) =
   open value.{ * }
   answer
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+3: 	  answer
 //│ ║        	  ^^^^^^
 //│ ╟── Value with an empty interface does not contain member 'answer'
@@ -23,7 +23,7 @@ private fun missingFirst(value: MaybeAnswer) =
 private fun missingLast(value: {answer: Int} | Hidden) =
   open value.{ * }
   answer
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+3: 	  answer
 //│ ║        	  ^^^^^^
 //│ ╟── Value with an empty interface does not contain member 'answer'
@@ -38,7 +38,7 @@ private fun missingLast(value: {answer: Int} | Hidden) =
 private fun concrete(value: {other: Int} | {answer: Int}) =
   open value.{ * }
   answer
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+3: 	  answer
 //│ ║        	  ^^^^^^
 //│ ╟── Record type does not contain member 'answer'
@@ -49,7 +49,7 @@ private fun concrete(value: {other: Int} | {answer: Int}) =
 private fun nullable(value: () | {answer: Int}) =
   open value.{ * }
   answer
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+3: 	  answer
 //│ ║        	  ^^^^^^
 //│ ╟── Unit value does not contain member 'answer'
@@ -61,7 +61,7 @@ private fun nullable(value: () | {answer: Int}) =
 private fun dynamic(value: Hidden | dyn) =
   open value.{ * }
   answer
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+3: 	  answer
 //│ ║        	  ^^^^^^
 //│ ╟── Value with an empty interface does not contain member 'answer'
@@ -71,13 +71,13 @@ private fun dynamic(value: Hidden | dyn) =
 //│ ║  l.XX: 	declare type Hidden
 //│ ╙──      	             ^^^^^^
 
-// Inferred alternatives can arrive in either order, after the open is visited.
+// Inferred alternatives can arrive in either order, after the wildcard import is visited.
 :e
 private fun laterMatch(value) =
   open value.{ * }
   answer
 [laterMatch(other: 0), laterMatch(answer: 1)]
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+3: 	  answer
 //│ ║        	  ^^^^^^
 //│ ╟── Record literal does not contain member 'answer'
@@ -90,7 +90,7 @@ private fun laterMiss(value) =
   open value.{ * }
   answer
 [laterMiss(answer: 2), laterMiss(other: 0)]
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+3: 	  answer
 //│ ║        	  ^^^^^^
 //│ ╟── Record literal does not contain member 'answer'
@@ -98,7 +98,7 @@ private fun laterMiss(value) =
 //│ ╙──      	                                ^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// Neither order of opening a wholly nonmatching union obscures another source.
+// Neither order of importing from a wholly nonmatching union obscures another source.
 :expect [3, 4]
 private fun ignoredFirst(value: Hidden | {other: Int}) =
   let known = {answer: 3}
@@ -160,7 +160,7 @@ unique(answer: 9)
 private fun eager(value: MaybeAnswer) =
   open value.{ * }
   answer
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+4: 	  answer
 //│ ║        	  ^^^^^^
 //│ ╟── Value with an empty interface does not contain member 'answer'
@@ -176,7 +176,7 @@ private fun eager(value: MaybeAnswer) =
 :!js
 #lang(strictResolution: false, eagerResolution: false)
 import "../../../test-fixtures/WildcardUnionExposure.mls"
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.XX: 	    answer
 //│ ║        	    ^^^^^^
 //│ ╟── Parameter 'x' admits values of unknown shape.

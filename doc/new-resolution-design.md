@@ -215,7 +215,7 @@ and provenance for unannotated fields instead of specializing them from local ca
 
 Dynamic selections have no fabricated nominal definition. Lowering retains the
 runtime receiver and property name. Dynamic values propagate through record/tuple
-spreads and unique wildcard opens; competing wildcard receivers still need
+spreads and unique wildcard imports; competing wildcard receivers still need
 disambiguation. Class projections, constructor patterns, and type references require
 known, unambiguous identities. See `newres/Dynamic.mls`, `Records.mls`,
 `SpreadCalls.mls`, and `loose/Targets.mls`.
@@ -279,7 +279,7 @@ examples using the source syntax.
 ## Overloads, foreign declarations, and lowering
 
 Ordinary values select function/constructor overloads; selection receivers select
-companion modules. Preserve this distinction through nested captures and opens.
+companion modules. Preserve this distinction through nested captures and wildcard imports.
 `newres/OverloadedCalls.mls` covers direct, generic, stored-function, module-member,
 and captured uses.
 
@@ -325,7 +325,7 @@ applications, type applications, and instantiations (with `new` or `new!`).
 Chained selection receivers (`Rcvr(chained = true)`) and the class operand of an ordinary
 `new` expression (`Clss(allowImplicitNamespaces = true)`) can use an implicit namespace.
 For `extends P(args)`, `Parent` marks the synthetic construction. Its operand `P` uses
-explicit bindings and wildcard opens, as do types and annotations.
+explicit bindings and wildcard imports, as do types and annotations.
 
 The probe is not a value, wherever it arrives: as a value, or as the view of a type
 variable that it reached. `ShapeObserver` dispatches observed shapes to distinct value
@@ -381,7 +381,7 @@ or found late.
 
 `settleUnboundReferences` runs before interface exposure and block completion, and takes
 the references of the current block from `accessSites`. It lets capitalized references
-without namespaces fall back to their wildcard opens in source order, then diagnoses
+without namespaces fall back to their wildcard imports in source order, then diagnoses
 missing and ambiguous names. Namespaces revealed afterwards are reported against the
 settled candidates and never change them; `AccessPath.reachable` checks their paths
 without building them. `LeadingDotSelections.mls` and the `ImplicitNamespace*.mls` files

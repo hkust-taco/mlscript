@@ -230,7 +230,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       val sym: ImportSymbol = imp.sym match
         case s: VarSymbol => s.subst
         case s: BlockMemberSymbol => s.subst
-      Import(sym, imp.str, imp.file)(imp.toLoc)
+      Import(sym, imp.str, imp.file, imp.kind)(imp.toLoc)
     case LetDecl(sym, annotations) =>
       val copy: LocalVarSymbol | TermSymbol = sym match
         case s: LocalVarSymbol => s.subst
@@ -570,7 +570,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
           if index >= 0 then clonedPrefixes(index)
           else
             val namespace = term.namespacePrefixes.indexWhere(_ is receiver)
-            assert(namespace >= 0, "A candidate must belong to an opened prefix or an implicit namespace")
+            assert(namespace >= 0, "A candidate must belong to the prefix of a wildcard import or to an implicit namespace")
             clonedNamespaces(namespace)
         copy.namespacePrefixes = clonedNamespaces
         copy.resolvedMembers = term.resolvedMembers.map((receiver, member) => cloneReceiver(receiver) -> member.subst)

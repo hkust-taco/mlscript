@@ -503,7 +503,7 @@ module LeftPatterns with
 module RightPatterns with
   pattern Coin = 0 | 1
 fun ambiguous(x: Coin) = x
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+7: 	fun ambiguous(x: Coin) = x
 //│ ║        	                 ^^^^
 //│ ╟── This type is ambiguous, as it has multiple resolved targets

@@ -353,7 +353,7 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
   case Super(receiver: Term, owner: InnerSymbol, id: Tree.Ident)(val resSym: FlowSymbol) extends Term, NewResolvableImpl, ShapeHost
   /** An optional class selection fixes the lookup scope for an explicit member projection. */
   case NewSel(prefix: Term, id: Tree.Ident, cls: Opt[NewSel])(val resSym: FlowSymbol) extends Term, NewSelImpl, ShapeHost
-  /** A name without an explicit binding, looked up in the wildcard opens visible where it is written
+  /** A name without an explicit binding, looked up in the wildcard imports visible where it is written
     * (`prefixes`, possibly none) or in implicit namespaces, as `lookup` specifies. */
   case UnresolvedRef(prefixes: Ls[Term], id: Tree.Ident)(val resSym: FlowSymbol, val lookup: NameLookup)
     extends Term, UnresolvedRefImpl, ShapeHost
@@ -796,10 +796,10 @@ final case class SetConfig(modify: hkmc2.Config => hkmc2.Config)(val toLoc: Opt[
 
 /** Where an UnresolvedRef looks up its name (see NewResolver.unresolvedRef). */
 enum NameLookup:
-  /** Only in wildcard opens. */
-  case Opens
-  /** In the implicit namespaces that flow reveals, and otherwise in wildcard opens. */
-  case NamespacesThenOpens
+  /** Only in wildcard imports. */
+  case Wildcards
+  /** In the implicit namespaces that flow reveals, and otherwise in wildcard imports. */
+  case NamespacesThenWildcards
   /** Only in implicit namespaces, for a leading-dot selection `.name`, which never
     * consults the scope where it is written. */
   case LeadingDot
@@ -1017,13 +1017,35 @@ case class ObjBody(blk: Term.Blk):
 end ObjBody
 
 
-/** `sym` is a `BlockMemberSymbol` or a `VarSymbol` when the import is made by the user
-  * and can be referred to by name (it's either the BMS of the imported module
-  * or the VarSymbol of the alias, in an aliased import `import "..." as alias`),
-  * in which case it is a `BlockMemberSymbol` when importing files explicitly
-  * and a `TermSymbol` when the import is made implicitly by the compiler (eg, importing "Predef").
-  * Note that the `file` Path may not represent a real file; eg when importing "fs". */
-case class Import(sym: ImportSymbol, str: Str, file: io.Path)(val toLoc: Opt[Loc]) extends Statement
+/** Which value of a JavaScript module an import binds.
+  * The compiler knows the exports of the modules that it compiles from MLscript sources.
+  * The exports of any other module are only known to the JavaScript loader. */
+enum ImportKind:
+  /** The default export, which the module must have.
+    * Imports of MLscript sources and of the compiler's runtime modules use this kind. */
+  case Default
+  /** The default export if the module has one, including one whose value is `null` or `undefined`,
+    * and the module namespace object otherwise.
+    * Imports of JavaScript files and of host modules use this kind. */
+  case DefaultOrNamespace
+  /** The module namespace object, whose members are the named exports and `default`.
+    * Imports whose path ends with the namespace marker (a slash followed by a star) use this kind,
+    * including those of MLscript sources. */
+  case Namespace
+
+/** The import of one JavaScript module, whose value of kind `kind` the symbol `sym` denotes.
+  *
+  * `sym` is the `BlockMemberSymbol` of the definition that an MLscript source exports when `kind` is
+  * `Default`, so that resolution and WASM linking reach that definition, and aliases of one source
+  * denote the same definition. An import of the runtime modules uses the symbol that the compiler
+  * predefines for it. Any other import has its own `VarSymbol`, named after the alias or the module.
+  *
+  * `str` is the JavaScript module specifier to emit: the path of the JavaScript file to load,
+  * where a module resolver deploys it, or a host specifier such as `"fs"` or a URL.
+  *
+  * `file` is the MLscript source or the JavaScript file that the program imports.
+  * For a host specifier, it is a path made from the module name, which names no file. */
+case class Import(sym: ImportSymbol, str: Str, file: io.Path, kind: ImportKind)(val toLoc: Opt[Loc]) extends Statement
 
 
 /** Declaration spans come from the syntax that introduced them, never from semantic
