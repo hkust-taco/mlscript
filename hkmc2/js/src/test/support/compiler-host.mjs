@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../..");
 const scalaVersion = fs.readFileSync(path.join(repoRoot, "build.sbt"), "utf8").match(/val scala3Version = "([^"]+)"/)[1];
@@ -8,29 +8,53 @@ const modulePath = process.argv[2] ?? path.join(repoRoot, `hkmc2/js/target/scala
 const compilePath = path.join(repoRoot, "hkmc2/shared/src/test/mlscript-compile");
 const preludePath = path.join(repoRoot, "hkmc2/shared/src/test/mlscript/decls/Prelude.mls");
 
-const { BrowserCompiler, DummyFileSystem, Paths } = await import(path.toNamespacedPath(modulePath));
+// A Windows path is not a valid module specifier, but its file URL is.
+const { BrowserCompiler, DummyFileSystem, Paths } = await import(pathToFileURL(modulePath).href);
 
 export const files = new Map();
 export const writes = [];
+export const reads = [];
+
+// The compiler reuses a cached source unless its timestamp has increased,
+// so each change to a path gives it a larger one.
+const versions = new Map();
+let failingWrite = null;
+
+/** Create or replace a file as the host's user would, outside of any compilation request. */
+export function setFile(filePath, content) {
+  files.set(filePath, content);
+  versions.set(filePath, (versions.get(filePath) ?? 0) + 1);
+}
+
+/** Make the compiler's next write fail once with the given error, as a full storage would. */
+export function failNextWrite(error) {
+  failingWrite = error;
+}
 
 for (const fileName of fs.readdirSync(compilePath)) {
   if (fileName.endsWith(".mls") || fileName.endsWith(".mjs")) {
-    files.set(`/std/${fileName}`, fs.readFileSync(path.join(compilePath, fileName), "utf8"));
+    setFile(`/std/${fileName}`, fs.readFileSync(path.join(compilePath, fileName), "utf8"));
   }
 }
 
-files.set("/std/Prelude.mls", fs.readFileSync(preludePath, "utf8"));
+setFile("/std/Prelude.mls", fs.readFileSync(preludePath, "utf8"));
 
 const virtualFs = {
   read(filePath) {
     if (!files.has(filePath)) {
       throw new Error(`File not found: ${filePath}`);
     }
+    reads.push(filePath);
     return files.get(filePath);
   },
   write(filePath, content) {
+    if (failingWrite !== null) {
+      const error = failingWrite;
+      failingWrite = null;
+      throw error;
+    }
     writes.push(filePath);
-    files.set(filePath, content);
+    setFile(filePath, content);
   },
   exists(filePath) {
     return files.has(filePath);
@@ -39,7 +63,7 @@ const virtualFs = {
     if (!files.has(filePath)) {
       throw new Error(`File not found: ${filePath}`);
     }
-    return 0;
+    return versions.get(filePath);
   },
 };
 
