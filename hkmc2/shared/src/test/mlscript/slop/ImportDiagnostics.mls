@@ -49,3 +49,10 @@ import "../../mlscript-compile/Example.mls" { inc as deprecated }
 //│ ╔══[WARNING] Selective 'import' without a dot is deprecated; add '.' after this path.
 //│ ║  l.+1: 	import "../../mlscript-compile/Example.mls" { inc as deprecated }
 //│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+// A string can load a file in a selector statement. A local expression needs a receiver in scope.
+:e
+"./Missing.mjs".{ 42 }
+//│ ╔══[COMPILATION ERROR] Illegal 'open' statement base.
+//│ ║  l.+1: 	"./Missing.mjs".{ 42 }
+//│ ╙──      	^^^^^^^^^^^^^^^

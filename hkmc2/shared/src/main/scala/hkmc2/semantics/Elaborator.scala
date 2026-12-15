@@ -2586,7 +2586,9 @@ extends Importer:
       val sym = if newResolution then N else resolveField(id, prefix.symbol, id)
       SelectorPath(Ctx.SelElem(prefix, id, sym), id, S(prefix))
     path match
-    case _: StrLit if base.isEmpty => selector.fileRoot
+    // Only a selector statement loads a file. A local expression such as M.{ ... }
+    // needs a receiver in scope, so a string there is an illegal base.
+    case _: StrLit if base.isEmpty && selector.fileRoot.nonEmpty => selector.fileRoot
     case id: Ident =>
       val resolved = base match
         case S(prefix) => S(select(prefix, id))
