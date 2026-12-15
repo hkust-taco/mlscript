@@ -102,18 +102,18 @@ ambiguous()
 //│ ╔══[COMPILATION ERROR] Wildcard-open reference 'extra' is ambiguous
 //│ ║  l.+4: 	  extra
 //│ ║        	  ^^^^^
-//│ ╟── candidate: value 'extra' defined here
-//│ ║  l.XX: 	  val extra = 3
-//│ ║        	  ^^^^^^^^^^^^^
-//│ ╟── Opened here
+//│ ╟── The value opened here contains member 'extra'
 //│ ║  l.+2: 	  open Values.{ * }
 //│ ║        	       ^^^^^^
-//│ ╟── candidate: value 'extra' defined here
-//│ ║  l.XX: 	module Selected { val extra = 6 }
-//│ ║        	                  ^^^^^^^^^^^^^
-//│ ╟── Opened here
+//│ ╟── Value 'extra' is defined here
+//│ ║  l.XX: 	  val extra = 3
+//│ ║        	  ^^^^^^^^^^^^^
+//│ ╟── The value opened here contains member 'extra'
 //│ ║  l.+3: 	  open Selected.{ * }
-//│ ╙──      	       ^^^^^^^^
+//│ ║        	       ^^^^^^^^
+//│ ╟── Value 'extra' is defined here
+//│ ║  l.XX: 	module Selected { val extra = 6 }
+//│ ╙──      	                  ^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
@@ -231,18 +231,18 @@ twoInstances()
 //│ ╔══[COMPILATION ERROR] Wildcard-open reference 'value' is ambiguous
 //│ ║  l.+6: 	  value
 //│ ║        	  ^^^^^
-//│ ╟── candidate: value 'value' defined here
-//│ ║  l.XX: 	  module M { val value = n }
-//│ ║        	             ^^^^^^^^^^^^^
-//│ ╟── Opened here
+//│ ╟── The value opened here contains member 'value'
 //│ ║  l.+4: 	  open first.{ * }
 //│ ║        	       ^^^^^
-//│ ╟── candidate: value 'value' defined here
+//│ ╟── Value 'value' is defined here
 //│ ║  l.XX: 	  module M { val value = n }
 //│ ║        	             ^^^^^^^^^^^^^
-//│ ╟── Opened here
+//│ ╟── The value opened here contains member 'value'
 //│ ║  l.+5: 	  open second.{ * }
-//│ ╙──      	       ^^^^^^
+//│ ║        	       ^^^^^^
+//│ ╟── Value 'value' is defined here
+//│ ║  l.XX: 	  module M { val value = n }
+//│ ╙──      	             ^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ first = class M { value: 16 }
 //│ second = class M { value: 17 }
@@ -313,18 +313,18 @@ ambiguousReversed()
 //│ ╔══[COMPILATION ERROR] Wildcard-open reference 'extra' is ambiguous
 //│ ║  l.+4: 	  extra
 //│ ║        	  ^^^^^
-//│ ╟── candidate: value 'extra' defined here
-//│ ║  l.XX: 	module Selected { val extra = 6 }
-//│ ║        	                  ^^^^^^^^^^^^^
-//│ ╟── Opened here
+//│ ╟── The value opened here contains member 'extra'
 //│ ║  l.+2: 	  open Selected.{ * }
 //│ ║        	       ^^^^^^^^
-//│ ╟── candidate: value 'extra' defined here
-//│ ║  l.XX: 	  val extra = 3
-//│ ║        	  ^^^^^^^^^^^^^
-//│ ╟── Opened here
+//│ ╟── Value 'extra' is defined here
+//│ ║  l.XX: 	module Selected { val extra = 6 }
+//│ ║        	                  ^^^^^^^^^^^^^
+//│ ╟── The value opened here contains member 'extra'
 //│ ║  l.+3: 	  open Values.{ * }
-//│ ╙──      	       ^^^^^^
+//│ ║        	       ^^^^^^
+//│ ╟── Value 'extra' is defined here
+//│ ║  l.XX: 	  val extra = 3
+//│ ╙──      	  ^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
@@ -382,18 +382,18 @@ inheritedAmbiguity()
 //│ ╔══[COMPILATION ERROR] Wildcard-open reference 'extra' is ambiguous
 //│ ║  l.+4: 	  fun nested() = extra
 //│ ║        	                 ^^^^^
-//│ ╟── candidate: value 'extra' defined here
-//│ ║  l.XX: 	  val extra = 3
-//│ ║        	  ^^^^^^^^^^^^^
-//│ ╟── Opened here
+//│ ╟── The value opened here contains member 'extra'
 //│ ║  l.+2: 	  open Values.{ * }
 //│ ║        	       ^^^^^^
-//│ ╟── candidate: value 'extra' defined here
-//│ ║  l.XX: 	module Selected { val extra = 6 }
-//│ ║        	                  ^^^^^^^^^^^^^
-//│ ╟── Opened here
+//│ ╟── Value 'extra' is defined here
+//│ ║  l.XX: 	  val extra = 3
+//│ ║        	  ^^^^^^^^^^^^^
+//│ ╟── The value opened here contains member 'extra'
 //│ ║  l.+3: 	  open Selected.{ * }
-//│ ╙──      	       ^^^^^^^^
+//│ ║        	       ^^^^^^^^
+//│ ╟── Value 'extra' is defined here
+//│ ║  l.XX: 	module Selected { val extra = 6 }
+//│ ╙──      	                  ^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // One receiver can supply several members under a name, such as a member and its override. The reference then

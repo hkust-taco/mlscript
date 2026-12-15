@@ -884,10 +884,16 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         ErrorReport(msg"Name not found in wildcard opens: ${ref.id.name}" -> ref.toLoc :: Nil,
           source = Diagnostic.Source.Compilation)
       case candidates => fail:
+        // The note at each opened value states what that value contributes: a member that resolution
+        // found in it, or any name when its shape is unknown. A note that only says "opened here" makes
+        // a value of unknown shape read as a second opening of the candidate listed before it.
         ErrorReport(msg"Wildcard-open reference '${ref.id.name}' is ambiguous" -> ref.toLoc ::
-          candidates.flatMap: (prefix, member) =>
-            member.toList.map(member => msg"candidate: ${member.describe} '${member.nme}' defined here" -> member.toLoc) :::
-              (msg"Opened here" -> prefix.toLoc) :: Nil
+          candidates.flatMap:
+            case (prefix, S(member)) =>
+              (msg"The value opened here contains member '${member.nme}'" -> prefix.toLoc) ::
+                (msg"${member.describe.capitalize} '${member.nme}' is defined here" -> member.toLoc) :: Nil
+            case (prefix, N) =>
+              (msg"The value opened here has an unknown shape and may contain member '${ref.id.name}'" -> prefix.toLoc) :: Nil
           ,
           source = Diagnostic.Source.Compilation)
 

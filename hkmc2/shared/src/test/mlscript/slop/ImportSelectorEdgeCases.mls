@@ -113,13 +113,13 @@ greet
 //│ ╔══[COMPILATION ERROR] Wildcard-open reference 'greet' is ambiguous
 //│ ║  l.+1: 	greet
 //│ ║        	^^^^^
-//│ ╟── Opened here
+//│ ╟── The value opened here has an unknown shape and may contain member 'greet'
 //│ ║  l.XX: 	import "../../js/Test.mjs".{ * }
 //│ ║        	       ^^^^^^^^^^^^^^^^^^^
-//│ ╟── Opened here
+//│ ╟── The value opened here has an unknown shape and may contain member 'greet'
 //│ ║  l.XX: 	import "../../js/ImportBindings.mjs".{ * }
 //│ ║        	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Opened here
+//│ ╟── The value opened here has an unknown shape and may contain member 'greet'
 //│ ║  l.XX: 	import "../../js/Test.mjs".{ * }
 //│ ╙──      	       ^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
