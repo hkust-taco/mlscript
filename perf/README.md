@@ -26,12 +26,12 @@ For each application:
 |---|---|
 | `compile / JVM cold (process)` | Wall time of a fresh JVM that compiles the app once, startup included |
 | `compile / JVM cold` | The compilation alone, in that fresh JVM |
-| `compile / JVM warm (12 warm-ups)` | Median time for compilations 13–16 in each of three fresh JVMs, pooled across processes |
-| `compile / JVM allocated (12 warm-ups)` | Bytes allocated by the compiler thread during the same compilations |
+| `compile / JVM warm (40 warm-ups)` | Median time for compilations 41–50, pooled across the JVMs for this application |
+| `compile / JVM allocated (40 warm-ups)` | Bytes allocated by the compiler thread during the same compilations |
 | `compile / JVM warm`, `JVM allocated` | The original time and allocation series for compilations 4–11 in those same JVMs |
 | `compile / JVM retained heap`, `JS retained heap` | Heap held by the compiler context of a compilation, after GC, excluding what a first compilation initializes |
 | `compile / JS cold`, `JS warm` | The same with the Scala.js build of the compiler, under Node.js |
-| `... peak RSS` | Peak resident memory of the process (median of several processes) |
+| `... peak RSS` | Peak resident memory of the process (median when several processes run) |
 | `run / JS` | Median time of the app's `run()` in the emitted JavaScript, after warm-up runs |
 
 And a worksheet session, which is what a live environment such as Recho keeps in memory:
@@ -49,9 +49,15 @@ Times are medians; the dashboard shows the range of the samples in each point's 
 
 ## JVM warm-up
 
-Both applications kept getting faster through compilation 11 on the worker. Each JVM now compiles
-one application 16 times, with a fresh compiler context each time. The longer warm-up adds five
-compilations per JVM, 30 across the suite. The two windows have distinct metric names so the
+Each warm JVM compiles one application 50 times, with a fresh compiler context each time.
+In a [worker experiment](https://github.com/hkust-taco/mlscript/actions/runs/49457329370)
+both applications compiled about 4% more slowly at iterations 13–16 than at 41–50.
+PRs measure the final ten compilations of one JVM per application. Pushes to `hkmc2` and
+full local runs use two JVMs per application and pool the 20 samples. The extra process
+reduces the variability of a baseline that many PRs share.
+
+The harness also records compilations 4–11 from the same processes for comparison with
+historical results. The two windows have distinct metric names so the
 dashboard never interprets a change in warm-up as a compiler speedup. The headline uses the later
 window when available. Each window contributes to comparisons once both runs include it.
 The `--quick` smoke test keeps one warm-up and two measured compilations.
@@ -67,9 +73,9 @@ branch under investigation and set `jvm_baseline` to the full SHA of an ancestor
 empty for the usual benchmark. The comparison runs only the JVM compiler. It writes a job summary
 and `jvm-comparison.json` in the `perf-results` artifact and skips dashboard publication.
 
-For each application the runner starts six pairs of JVMs, one per revision in each pair, reversing
+For each application the runner starts four pairs of JVMs, one per revision in each pair, reversing
 the order on alternate pairs. The table shows each pair's relative change in median compilation
-time and the median of those six changes, separately for each window. A positive value means the
+time and the median of those four changes, separately for each window. A positive value means the
 head was slower. Check consistency across pairs and both orders. A change confined to the early
 window may reflect warm-up. The comparison uses each revision's own benchmark sources, so check
 that the workload is comparable.
@@ -92,9 +98,12 @@ when it leaves that range (see `compare.significant`).
 
 When a PR's run flags some metrics, `perf/confirm.py` checks out the `hkmc2` baseline in a worktree
 next to the repository (`../perf-base`, kept between jobs so that sbt compiles incrementally),
-builds it, and measures the flagged metrics again on both commits, 5 times, alternating the order
-(base, head, head, base, ...). This cancels the drift of the machine between the day of the
-baseline and the day of the PR. The PR comment reports the change measured this way and counts it
+builds it, and repeats only the steps behind the five largest flags. Four rounds alternate
+the order of the two revisions (base, head, head, base, ...) to reduce the effect of drift.
+Each JVM step uses one fresh JVM per revision per round, with all 50 compilations for the
+warm step. Node steps keep their usual sample counts. Worksheet measurements run separately
+by platform. The baseline build skips Scala.js linking unless a selected step loads the
+Scala.js compiler. The PR comment reports the change measured this way and counts it
 as reproduced only if the medians differ by more than 5% and every head sample lies beyond every
 base sample in the direction of the original change.
 
@@ -105,7 +114,7 @@ each application's source dependencies, including the MLscript sources of genera
 such as `Term.mjs`, before Node loads the emitted application. A clean checkout is sufficient.
 
 ```
-python3 perf/bench.py --build          # full run, about 10 minutes
+python3 perf/bench.py --build          # full run, about 13 minutes on the worker
 python3 perf/bench.py --build --quick  # few iterations, to check that everything works
 ```
 

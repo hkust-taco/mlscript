@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import bench
 import pr_page
@@ -32,22 +32,34 @@ class ResultsTests(unittest.TestCase):
 
 
 class WarmWindowTests(unittest.TestCase):
-    def test_both_windows_use_the_same_three_processes_and_keep_their_boundaries(self):
+    @patch.dict(os.environ, GITHUB_EVENT_NAME="push")
+    def test_both_windows_use_the_same_two_baseline_processes_and_keep_their_boundaries(self):
         checkout = Mock(java=["java"])
-        curves = [list(range(offset + 1, offset + 17)) for offset in (0, 100, 200)]
+        curves = [list(range(offset + 1, offset + 51)) for offset in (0, 100)]
         checkout.measure.side_effect = [
             (0, bench.MB, {"times_ms": times, "allocated_bytes": [t * bench.MB for t in times]})
             for times in curves]
         results = bench.Results()
         bench.jvm_warm(checkout, results, "parsing", [], bench.iterations(False))
-        self.assertEqual(checkout.measure.call_count, 3)
-        checkout.measure.assert_called_with(["java", "compile", "16"])
+        self.assertEqual(checkout.measure.call_count, 2)
+        checkout.measure.assert_called_with(["java", "compile", "50"])
         self.assertEqual(results.jvm_times_ms["parsing"], curves)
         for metric in ("JVM warm", "JVM allocated"):
             name = "parsing / compile / " + metric
             self.assertEqual(results.samples[name], [v for times in curves for v in times[3:11]])
-            self.assertEqual(results.samples[name + " (12 warm-ups)"], [v for times in curves for v in times[12:]])
-        self.assertEqual(results.samples["parsing / compile / JVM warm peak RSS"], [1, 1, 1])
+            self.assertEqual(results.samples[name + " (40 warm-ups)"], [v for times in curves for v in times[40:]])
+        self.assertEqual(results.samples["parsing / compile / JVM warm peak RSS"], [1, 1])
+        self.assertEqual(results.time[1]["range"], "41 .. 150")
+
+    @patch.dict(os.environ, GITHUB_EVENT_NAME="pull_request")
+    def test_pr_times_one_jvm_and_excludes_warmup_from_median_and_range(self):
+        checkout = Mock(java=["java"])
+        checkout.measure.return_value = (0, bench.MB, {"times_ms": [9999] * 40 + list(range(1, 11))})
+        results = bench.Results()
+        bench.jvm_warm(checkout, results, "nofib", [], bench.iterations(False))
+        checkout.measure.assert_called_once_with(["java", "compile", "50"])
+        late = next(b for b in results.time if b["name"] == "nofib / compile / JVM warm (40 warm-ups)")
+        self.assertEqual((late["value"], late["range"]), (5.5, "1 .. 10"))
 
     def test_quick_run_without_allocations_does_not_claim_a_long_warmup(self):
         checkout = Mock(java=["java"])

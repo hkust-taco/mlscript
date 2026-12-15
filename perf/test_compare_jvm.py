@@ -18,16 +18,16 @@ class ComparisonTests(unittest.TestCase):
             self.assertIs(step, bench.jvm_warm)
             self.assertEqual(n["jvm_warm_procs"], 1)
             early, late = next(samples)
-            results.jvm_times_ms[app] = [[999] * 3 + [early] * 8 + [999] + [late] * 4]
+            results.jvm_times_ms[app] = [[999] * 3 + [early] * 8 + [999] * 29 + [late] * 10]
 
         output = io.StringIO()
-        with patch.object(bench, "APPS", {"parsing": "app"}), patch.object(compare_jvm, "PAIRS", 2), \
+        with patch.object(bench, "APPS", {"parsing": "app"}), patch.object(compare_jvm.confirm, "PAIRS", 2), \
                 patch.object(bench, "run_step", side_effect=run_step), contextlib.redirect_stdout(output):
             curves = compare_jvm.measure({"base": "base", "head": "head"})
             compare_jvm.report("abcdef12", "12345678", curves)
         self.assertEqual(calls, ["base", "head", "head", "base"])
         self.assertIn("| parsing | 4–11 | +0.00% | +0.00% | +0.00% |", output.getvalue())
-        self.assertIn("| parsing | 13–16 | -4.00% | +2.00% | -10.00% |", output.getvalue())
+        self.assertIn("| parsing | 41–50 | -4.00% | +2.00% | -10.00% |", output.getvalue())
 
     def test_missing_measurement_stops_the_comparison(self):
         with patch.object(bench, "run_step", side_effect=SystemExit("failed")):

@@ -40,7 +40,7 @@ MB = 1024 * 1024
 # The old series covers compilations 4-11, while the JVM is often still warming up.
 # Derive it from the same processes so a change of window cannot look like a speedup.
 EARLY = slice(3, 11)
-LATE = slice(12, 16)
+LATE = slice(40, 50)
 LATE_SUFFIX = f" ({LATE.start} warm-ups)"
 
 # The Scala.js compiler recurses deeply; Node's default stack is too small for it.
@@ -58,20 +58,23 @@ def maxrss_bytes(ru):
 
 
 def iterations(quick):
-    # Keep three independent JVMs. Four measured compilations after twelve warm-ups
-    # cost five extra compilations per process relative to the original 3 + 8.
+    # Many PRs compare against the same hkmc2 baseline. Spend the extra JVM there
+    # and use independent paired measurements to confirm flags on a PR.
+    pr = os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
     return dict(
         jvm_cold=1 if quick else 3,      # fresh JVM processes, each compiling the app once
-        jvm_warm_procs=1 if quick else 3,  # JVM processes, each compiling the app repeatedly
+        jvm_warm_procs=1 if quick or pr else 2,
         jvm_warm=2 if quick else LATE.stop - LATE.start,
         warmup=1 if quick else LATE.start,
-        retain=1 if quick else 2,        # processes measuring the heap retained after a compilation
+        jvm_retain=1 if quick else 2,
+        js_retain=1 if quick else 2,
         js_procs=1 if quick else 3,      # Node.js processes, each compiling the app repeatedly
         js_compile=2 if quick else 4,    # compilations in each; the first one is the cold one
         run_procs=1 if quick else 5,     # Node.js processes running the emitted code
         run_warmup=1 if quick else 3,
         run=2 if quick else 10,
-        worksheet=1 if quick else 3,
+        jvm_worksheet=1 if quick else 3,
+        js_worksheet=1 if quick else 3,
     )
 
 
@@ -81,11 +84,12 @@ def java_major():
     return int(m.group(1)) if m else 0
 
 
-def build(root=ROOT):
-    log(f"Building the JVM and Scala.js compilers in {root}...")
-    subprocess.run(
-        ["sbt", "-batch", "hkmc2PerfJVM/compile", "hkmc2PerfJS/fullLinkJS"],
-        cwd=root, check=True, stdout=sys.stderr)
+def build(root, *, scala_js):
+    tasks = ["hkmc2PerfJVM/compile"]
+    if scala_js:
+        tasks.append("hkmc2PerfJS/fullLinkJS")
+    log(f"Building {' and '.join(tasks)} in {root}...")
+    subprocess.run(["sbt", "-batch", *tasks], cwd=root, check=True, stdout=sys.stderr)
 
 
 # Terminal control sequences, such as the `ESC[0J` that some sbt launchers print on stdout to clear
@@ -244,7 +248,7 @@ def jvm_warm(c, r, app, files, n):
 
 
 def jvm_retain(c, r, app, files, n):
-    heap = [c.measure(c.java + ["retain"] + files)[2]["retained_heap_bytes"] for _ in range(n["retain"])]
+    heap = [c.measure(c.java + ["retain"] + files)[2]["retained_heap_bytes"] for _ in range(n["jvm_retain"])]
     r.mb(f"{app} / compile / JVM retained heap", heap, "heap held by a compilation's context, after GC")
 
 
@@ -263,7 +267,7 @@ def js_compile(c, r, app, files, n):
 
 def js_retain(c, r, app, files, n):
     cmd = NODE + ["--expose-gc", RUN_JS, "retain", c.js_bundle] + files
-    heap = [c.measure(cmd)[2]["retained_heap_bytes"] for _ in range(n["retain"])]
+    heap = [c.measure(cmd)[2]["retained_heap_bytes"] for _ in range(n["js_retain"])]
     r.mb(f"{app} / compile / JS retained heap", heap, "heap held by a compilation's context, after GC")
 
 
@@ -279,25 +283,30 @@ def run(c, r, app, files, n):
     r.mb(f"{app} / run / peak RSS", rss)
 
 
-def worksheet(c, r, app, files, n):
-    """Worksheet sessions: the memory retained once the Prelude, Predef and a few modules are loaded."""
+def jvm_worksheet(c, r, app, files, n):
+    """Measure JVM session load time and memory after loading the Prelude, Predef and a few modules."""
     jvm_time, jvm_heap, jvm_rss = [], [], []
-    js_time, js_heap, js_session_heap, js_rss, js_peak = [], [], [], [], []
-    for _ in range(n["worksheet"]):
+    for _ in range(n["jvm_worksheet"]):
         _, peak, res = c.measure(c.java + ["worksheet"])
         jvm_time.append(res["time_ms"])
         jvm_heap.append(res["session_heap_bytes"])
         jvm_rss.append(peak)
+    r.ms("worksheet / load / JVM", jvm_time)
+    r.mb("worksheet / JVM retained heap", jvm_heap, "heap after GC, minus the heap before loading")
+    r.mb("worksheet / JVM peak RSS", jvm_rss)
+
+
+def js_worksheet(c, r, app, files, n):
+    """Measure Scala.js session load time and memory, including the compiler in Node.js."""
+    js_time, js_heap, js_session_heap, js_rss, js_peak = [], [], [], [], []
+    for _ in range(n["js_worksheet"]):
         _, peak, res = c.measure(NODE + ["--expose-gc", RUN_JS, "worksheet", c.js_bundle])
         js_time.append(res["load_ms"] + res["session_ms"])
         js_heap.append(res["worksheet_heap_bytes"])
         js_session_heap.append(res["session_heap_bytes"])
         js_rss.append(res["worksheet_rss_bytes"])
         js_peak.append(peak)
-    r.ms("worksheet / load / JVM", jvm_time)
     r.ms("worksheet / load / JS", js_time, "loading the compiler and the session")
-    r.mb("worksheet / JVM retained heap", jvm_heap, "heap after GC, minus the heap before loading")
-    r.mb("worksheet / JVM peak RSS", jvm_rss)
     r.mb("worksheet / JS retained heap", js_heap, "compiler code and session, heap after GC")
     r.mb("worksheet / JS session heap", js_session_heap, "session only, excluding the compiler's code")
     r.mb("worksheet / JS retained RSS", js_rss, "RSS increase over an empty Node.js process")
@@ -314,10 +323,10 @@ APP_STEPS = [
     (js_retain, ["compile / JS retained heap"]),
     (run, ["run / JS", "run / peak RSS"]),
 ]
-WORKSHEET_METRICS = [
-    "worksheet / load / JVM", "worksheet / load / JS", "worksheet / JVM retained heap", "worksheet / JVM peak RSS",
-    "worksheet / JS retained heap", "worksheet / JS session heap", "worksheet / JS retained RSS",
-    "worksheet / JS peak RSS",
+WORKSHEET_STEPS = [
+    (jvm_worksheet, ["worksheet / load / JVM", "worksheet / JVM retained heap", "worksheet / JVM peak RSS"]),
+    (js_worksheet, ["worksheet / load / JS", "worksheet / JS retained heap", "worksheet / JS session heap",
+                    "worksheet / JS retained RSS", "worksheet / JS peak RSS"]),
 ]
 
 
@@ -326,7 +335,8 @@ def steps():
     for app in APPS:
         for step, metrics in APP_STEPS:
             yield step, app, [f"{app} / {m}" for m in metrics]
-    yield worksheet, None, WORKSHEET_METRICS
+    for step, metrics in WORKSHEET_STEPS:
+        yield step, None, metrics
 
 
 def run_step(checkout, results, step, app, n):
@@ -361,7 +371,7 @@ def main():
     args = ap.parse_args()
 
     if args.build:
-        build()
+        build(ROOT, scala_js=True)
 
     n = iterations(args.quick)
     checkout, results = Checkout(), Results()

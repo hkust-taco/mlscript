@@ -13,18 +13,13 @@ import bench
 import confirm
 
 
-# Each pair starts two fresh JVMs per app. Even counts balance which revision runs first.
-PAIRS = 6
-
-
 def measure(checkouts):
     """Keep each JVM's complete time series, including warm-up, in pair order."""
-    n = dict(bench.iterations(False), jvm_warm_procs=1)
     curves = {}
     for app in bench.APPS:
         curves[app] = {side: [] for side in checkouts}
-        name = f"{app} / compile / JVM warm{bench.LATE_SUFFIX}"
-        for side, results in confirm.alternating_runs([name], checkouts, PAIRS, n):
+        plan = [(bench.jvm_warm, app)]
+        for side, results in confirm.alternating_runs(plan, checkouts, confirm.PAIRS):
             # A skipped run would pair subsequent samples with the wrong partner.
             if app not in results.jvm_times_ms:
                 sys.exit(f"Missing JVM measurement for {app} on {side}")
@@ -37,13 +32,13 @@ def report(base, head, curves):
     print(f"## JVM compilation on `{head[:8]}` relative to `{base[:8]}`")
     print("\nEach cell compares the two JVMs in a pair. Positive means slower. "
           "Odd pairs run the baseline first, even pairs run the head first.\n")
-    columns = ["Application", "Compilations", "Median change"] + [f"Pair {i + 1}" for i in range(PAIRS)]
+    columns = ["Application", "Compilations", "Median change"] + [f"Pair {i + 1}" for i in range(confirm.PAIRS)]
     print("| " + " | ".join(columns) + " |")
     print("|---|" + "---:|" * (len(columns) - 1))
     for app, runs in curves.items():
         for window in (bench.EARLY, bench.LATE):
             changes = [statistics.median(runs["head"][i][window]) / statistics.median(runs["base"][i][window]) - 1
-                       for i in range(PAIRS)]
+                       for i in range(confirm.PAIRS)]
             cells = [app, f"{window.start + 1}–{window.stop}", f"{statistics.median(changes):+.2%}"]
             print("| " + " | ".join(cells + [f"{d:+.2%}" for d in changes]) + " |")
 
@@ -66,7 +61,7 @@ def main():
     confirm.install_base_dependencies(args.base_dir)
     checkouts = {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()}
     for checkout in checkouts.values():
-        subprocess.run(["sbt", "-batch", "hkmc2PerfJVM/compile"], cwd=checkout.root, check=True, stdout=sys.stderr)
+        bench.build(checkout.root, scala_js=False)
         # Resolve both classpaths before timing so no sbt build separates the first pair.
         _ = checkout.java
 
