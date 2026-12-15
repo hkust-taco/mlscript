@@ -22,7 +22,7 @@ fun asynchronous() = 2
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// Explicit and wildcard opens identify the same built-in annotation symbol.
+// Explicit and wildcard imports identify the same built-in annotation symbol.
 :soir
 fun explicitAnnotation(x) =
   open annotations.{ noInline }

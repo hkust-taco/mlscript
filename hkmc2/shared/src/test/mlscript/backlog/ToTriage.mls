@@ -191,10 +191,10 @@ set (x += 1; ())
 
 import "../../mlscript-compile/Stack.mls"
 
-// A selective open can start with an operator name.
+// A selective import can start with an operator name.
 open Stack.{ ::, Nil }
 
-// Selective opens require bare member names.
+// Selective imports require bare member names.
 open Stack.{ (::), Nil }
 //│ ╔══[COMPILATION ERROR] Illegal 'open' statement element.
 //│ ║  l.+1: 	open Stack.{ (::), Nil }

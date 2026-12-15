@@ -551,7 +551,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case Super(_, owner, id) => s"super[${owner.showDbg}].${id.name}"
     case NewSel(pre, nme, cls) => s"${pre.showDbg}.${cls.fold("")(c => s"${c.showDbg}#")}${nme.name}"
     case ref: UnresolvedRef if ref.lookup is NameLookup.LeadingDot => ref.writtenName
-    case UnresolvedRef(_, id) => s"${id.name}‹open›"
+    case UnresolvedRef(_, id) => s"${id.name}‹import›"
     case DynSel(pre, fld, _, _) => s"${pre.showDbg}[${fld.showDbg}]"
     case IfLike(kw, _, split) => s"${kw.name} { ${split.showDbg} }"
     case SynthIf(split) => s"if { ${split.showDbg} }"

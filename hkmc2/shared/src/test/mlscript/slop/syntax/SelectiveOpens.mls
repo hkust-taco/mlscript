@@ -51,7 +51,7 @@ oldBraces()
 //│ ╙──      	       ^^^^^
 //│ = Cons(5, Nil)
 
-// A selective open contains names, not expressions to evaluate.
+// A selective import contains names, not expressions to evaluate.
 :e
 open Stack.{ 1 + 2 }
 //│ ╔══[COMPILATION ERROR] Illegal 'open' statement element.
@@ -91,7 +91,7 @@ fun importedConstructor() =
 importedConstructor()
 //│ = 5
 
-// A qualified module leaf does not implicitly open that module's members.
+// A qualified module leaf does not implicitly import that module's members.
 :e
 fun noWildcard() =
   open Paths.Inner
@@ -221,7 +221,7 @@ fun previousIndentation() =
 previousIndentation()
 //│ = 42
 
-// The first numbered version with dotted opens warns on either old spelling.
+// The first numbered version with dotted imports warns on either old spelling.
 #lang(0.3.2)
 
 :w
@@ -247,7 +247,7 @@ numberedIndentation()
 //│ ╙──      	       ^^^^^^^^^^^
 //│ = 42
 
-// Dotted syntax and bare wildcard opens need no migration warning.
+// Dotted syntax and bare wildcard imports need no migration warning.
 :expect 126
 fun currentSyntax() =
   open Paths.{ * }

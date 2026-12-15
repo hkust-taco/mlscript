@@ -52,7 +52,7 @@ read(wrap({answer: 9})).answer
 read(wrap({different: 10})).different
 //│ = 10
 
-// Both selective and wildcard opens can expose record properties.
+// Both selective and wildcard imports can expose record properties.
 :expect 11
 let record = {answer: 11}
 open record.{answer}
@@ -204,7 +204,7 @@ nestedWrap({second: 23}).value.second
 
 
 // A missing member in a spread must fall through to earlier fields; an unknown
-// member must not. This also holds when wildcard opens offer another candidate.
+// member must not. This also holds when wildcard imports offer another candidate.
 :fixme
 let unknownKeys = {(key): 0}
 fun unknownOpen() =
@@ -282,7 +282,7 @@ recursiveRecord(2).answer
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// Unknown mutable values in an open must not disappear in favor of another source.
+// Unknown mutable values in a wildcard import must not disappear in favor of another source.
 :e
 fun unknownValueOpen(input) =
   let unknownValue = mut {value: {answer3: 0}}
@@ -306,7 +306,7 @@ unknownValueOpen({answer3: 2})
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// A known-absent name in one open does not mask a later source that supplies it.
+// A known-absent name in one wildcard import does not mask a later source that supplies it.
 :expect 28
 fun knownMissingOpen() =
   let unrelated = {...{other: 0}}
@@ -390,8 +390,8 @@ set mutableNested.value = {after: 34}
 //│ mutableNested = {value: {after: 34}}
 //│ stableNested = {value: {before: 33}}
 
-// Both opened records have a `shared` field. Locate each declaration and the corresponding open,
-// including when an opened record copies its field from another record.
+// Both imported records have a `shared` field. Locate each declaration and the corresponding import,
+// including when an imported record copies its field from another record.
 :e
 fun ambiguousRecordOpen() =
   let original = {shared: 1}

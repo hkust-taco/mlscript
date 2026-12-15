@@ -2,7 +2,7 @@
 :js
 
 
-// A dynamic alternative in a wildcard open must not turn a private access into an inherited public access.
+// A dynamic alternative in a wildcard import must not turn a private access into an inherited public access.
 :e
 class OpenBase with
   val secret = "base"
@@ -24,7 +24,7 @@ module OpenMixed with
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// A wildcard open with one private target is still allowed inside the companion.
+// A wildcard import with one private target is still allowed inside the companion.
 :expect "private"
 class OpenSingle with
   private val secret = "private"

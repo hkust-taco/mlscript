@@ -1,5 +1,5 @@
 :.
-// The test harness imports and opens Predef.mls; print's body is outside this program.
+// The test harness imports Predef.mls and its members; print's body is outside this program.
 :lift
 #config(flowBasedOpt: Some(FlowBasedOpt(logEffects: true, mono: true)), inlining: None)
 //│ flow-analysis > >>> effect-analysis results >>>

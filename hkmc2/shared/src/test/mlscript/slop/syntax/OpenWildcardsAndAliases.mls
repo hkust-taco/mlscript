@@ -67,7 +67,7 @@ fun replacedLocalAndCaptured(value: Int) =
 [replacedLocalAndCaptured(11)(), replacedLocalAndCaptured(22)()]
 //│ = [12, 23]
 
-// Opening a module through its alias does not create a second candidate.
+// Importing from a module through its alias does not create a second candidate.
 :expect 10
 fun repeatedAlias() =
   open Members as Same
@@ -212,7 +212,7 @@ fun nestedNameIsHidden() =
 //│ ║  l.+3: 	  m
 //│ ╙──      	  ^
 
-// A new statement cannot remove names supplied by an earlier open or a local.
+// A new statement cannot remove names supplied by an earlier import or a local.
 :expect 10
 fun earlierWildcard() =
   open Members.{ * }

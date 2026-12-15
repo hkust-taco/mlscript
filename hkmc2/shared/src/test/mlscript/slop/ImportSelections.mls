@@ -25,7 +25,7 @@ open "../../mlscript-compile/Example.mls".inc as alsoAddOne
 alsoAddOne(41)
 //│ = 42
 
-// Compare opening the default export with opening the JavaScript module namespace.
+// Compare importing from the default export with importing from the JavaScript module namespace.
 :js
 :sjs
 import "../../js/ImportBindings.mjs" as Lib

@@ -48,7 +48,7 @@ fun name(c: Color) = if c is
 //│ = [4, "red", "green"]
 
 
-// Implicit namespaces take precedence over wildcard opens, but not over explicit bindings.
+// Implicit namespaces take precedence over wildcard imports, but not over explicit bindings.
 type AltOption[A] = AltOption.{ Some[A] | None }
 module AltOption with
   data class Some[T](value: T)
@@ -66,7 +66,7 @@ fun viaBinding(x: Option[Int]) =
 [viaNamespace(Option.Some(5)), viaBinding(Option.Some(5))]
 //│ = [5, 0]
 
-// Without a known scrutinee value, the wildcard opens supply pattern heads.
+// Without a known scrutinee value, the wildcard imports supply pattern heads.
 fun viaOpen(x) =
   open AltOption.{ * }
   if x is Some(v) then v else 0

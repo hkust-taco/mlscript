@@ -90,7 +90,7 @@ open
 //│ ║  l.+2: 	  Parts.{ left as first }
 //│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^
 
-// A wildcard at a file root opens the default export of an MLscript file.
+// A wildcard at a file root imports the members of the default export of an MLscript file.
 :expect [42, "int"]
 import "../../mlscript-compile/Example.mls".{ * }
 [inc(41), test(1)]

@@ -177,7 +177,7 @@ local()(Inside)
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// Implicit namespaces take precedence over wildcard opens, but not over explicit bindings.
+// Implicit namespaces take precedence over wildcard imports, but not over explicit bindings.
 type AltOption[A] = AltOption.{ Some[A] | None }
 module AltOption with
   data class Some[T](value: T)
@@ -200,7 +200,7 @@ fun viaBinding() =
 alt(viaBinding())
 //│ = 11
 
-// Without a required type, the wildcard opens supply the name.
+// Without a required type, the wildcard imports supply the name.
 fun viaOpen() =
   open AltOption.{ * }
   Some(12)
@@ -241,7 +241,7 @@ either(Some(14))
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// Wildcard opens are only consulted once the rest of the block is resolved.
+// Wildcard imports are only consulted once the rest of the block is resolved.
 // Following references, in source order, can find namespaces through their candidates.
 module Wrappers with
   class Wrap(val inner: Option[Int])
@@ -255,7 +255,7 @@ fun wrapped() =
 get(wrapped())
 //│ = 15
 
-// A namespace that flow reveals only after a reference fell back to its opens
+// A namespace that flow reveals only after a reference fell back to its wildcard imports
 // cannot change the selected definition. Here, the argument of the pipe is settled
 // before the function that requires its namespace.
 :e
@@ -319,7 +319,7 @@ alt(settled)
 
 
 // Annotations are interpreted when they are elaborated, before flow can reveal
-// implicit namespaces: their names fall back to their wildcard opens immediately.
+// implicit namespaces: their names fall back to their wildcard imports immediately.
 module Marks with
   class Custom(value: Int)
   object Plain

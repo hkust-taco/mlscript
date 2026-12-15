@@ -203,8 +203,8 @@ private fun get(x) = x.v
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// * Explicit opens can name inaccessible members, but not use them,
-// * while wildcard opens do not provide them.
+// * Explicit imports can name inaccessible members, but not use them,
+// * while wildcard imports do not provide them.
 
 module Lib1 with
   private fun hidden = 1

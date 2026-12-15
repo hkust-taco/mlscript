@@ -16,7 +16,7 @@ Oops.Int32
 //│ = fun Int32 { class: class Int32 }
 
 
-// Explicitly bound names, such as those of the builtin classes, take precedence over wildcard opens.
+// Explicitly bound names, such as those of the builtin classes, take precedence over wildcard imports.
 open Oops.{ * }
 
 :e
@@ -41,7 +41,7 @@ Oops.Int32(1) is Int32
 //│ = false
 
 
-// Opening the name explicitly shadows the builtin class.
+// Importing the name explicitly shadows the builtin class.
 open Oops.Int32
 
 Int32

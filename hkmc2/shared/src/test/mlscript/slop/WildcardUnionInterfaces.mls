@@ -71,7 +71,7 @@ private fun dynamic(value: Hidden | dyn) =
 //│ ║  l.XX: 	declare type Hidden
 //│ ╙──      	             ^^^^^^
 
-// Inferred alternatives can arrive in either order, after the open is visited.
+// Inferred alternatives can arrive in either order, after the wildcard import is visited.
 :e
 private fun laterMatch(value) =
   open value.{ * }
@@ -98,7 +98,7 @@ private fun laterMiss(value) =
 //│ ╙──      	                                ^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// Neither order of opening a wholly nonmatching union obscures another source.
+// Neither order of importing from a wholly nonmatching union obscures another source.
 :expect [3, 4]
 private fun ignoredFirst(value: Hidden | {other: Int}) =
   let known = {answer: 3}
