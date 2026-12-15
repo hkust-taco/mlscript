@@ -16,7 +16,6 @@ import semantics.*
 import semantics.Term.*
 import sem.Elaborator.{Ctx, State}
 
-case class ImportSpec(local: ImportSymbol, specifier: Str, kind: ImportKind)
 
 /* Important design notes.
 
@@ -67,6 +66,10 @@ also disabled by default for performance reasons.
 
 */
 
+
+/** An import of a lowered program: in the program's blocks, `local` denotes the value of kind `kind`
+  * of the JavaScript module that `specifier` names (see `semantics.Import`, whose `str` it is). */
+case class ImportSpec(local: ImportSymbol, specifier: Str, kind: ImportKind)
 
 case class Program(imports: Ls[ImportSpec], main: Block)
 

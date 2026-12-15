@@ -118,13 +118,13 @@ case class Scope
   private def lookupBinding(l: Symbol): Opt[Binding] =
     // curThis.filter(_ is l).map(_ => thisProxy) orElse
     bindings.get(l).orElse(parent.flatMap(_.lookupBinding(l)))
-
+  
   def lookup(l: Symbol): Opt[Str] =
     lookupBinding(l).map(bindingName)
   
   def lookup_!(l: Symbol, loc: Opt[Loc])(using Raise): Str =
     bindingName(lookupBinding_!(l, loc))
-
+  
   /** Resolve a reference, preserving how to read the allocated JavaScript binding. */
   def lookupBinding_!(l: Symbol, loc: Opt[Loc])(using Raise): Binding =
     lookupBinding(l).getOrElse:
@@ -144,8 +144,11 @@ case class Scope
   private def lookupImport(key: (Str, ImportKind)): Opt[Str] =
     importBindings.get(key).orElse(parent.flatMap(_.lookupImport(key)))
 
-  /** Reuse the JS name when two symbols denote the same export, including references
-    * inlined from cached IR. Different exports and the namespace need distinct names. */
+  /** Bind the import symbol `l` to the JS name holding the value of kind `kind` of the module at `path`,
+    * and return whether the caller must emit the import statement that defines this name.
+    * Symbols that denote the same export of the same module share one name, which the first of them defines.
+    * This includes the symbols of references inlined from the cached IR of another compilation unit.
+    * The default export and the namespace of a module have distinct names. */
   def bindImport(l: Symbol, path: Str, kind: ImportKind)(using Raise): Bool =
     // Both host forms bind the namespace. Each symbol retains its own read rule.
     val key = (path, if kind == ImportKind.DefaultOrNamespace then ImportKind.Namespace else kind)
@@ -221,7 +224,7 @@ object Scope:
     * the default export from the namespace that the name denotes. */
   type Binding = Str | DefaultOrNamespace
   final case class DefaultOrNamespace(name: Str)
-
+  
   private def bindingName(binding: Binding): Str = binding match
     case name: Str => name
     case DefaultOrNamespace(name) => name

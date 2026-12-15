@@ -2548,7 +2548,7 @@ extends Importer:
     case Hidden(path: OpenPath)
   
   private case class Selector(keyword: Keyword, fileRoot: Opt[OpenPath])
-
+  
   /** Bring selected paths into scope and return the one file dependency, if present.
     * A string supplies a receiver directly, without exposing an intermediate binding.
     * All selectors retain their receivers, including aliases for methods and types. */
@@ -2578,7 +2578,7 @@ extends Importer:
           case N if newResolution => selectFrom(ErrorSymbol(id.name, path))
           case N => ctx
         (imported, file)
-
+  
   /** Resolve an imported path relative to its enclosing group, retaining its receiver
     * so aliases and wildcard exclusions refer to the same member. */
   private def openPath(path: Tree, base: Opt[Ctx.Elem], selector: Selector): Ctxl[Opt[OpenPath]] =

@@ -16,7 +16,7 @@ object ImportSelection:
     case Tree.Open(body) => S(Keyword.`open` -> body)
     case Tree.PrefixApp(Tree.Keywrd(Keyword.`import`), body) => S(Keyword.`import` -> body)
     case _ => N
-
+  
   /** The file at the root of a selector, if any. A nested group selects relative to
     * its enclosing path, so its elements cannot introduce file dependencies. */
   @scala.annotation.tailrec
@@ -116,7 +116,7 @@ class Importer extends NewResolver:
                 val nme = file.baseName
                 raise(ErrorReport(msg"File '$path' does not define a default export named '$nme'" -> id.toLoc :: Nil))
                 BlockMemberSymbol(nme, Nil)
-            
+              
               cctx.recordSourceImport(importedSym, file, artifact, loc)
               Import(importedSym, jsPath, file, ImportKind.Default)(loc)
         

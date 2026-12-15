@@ -1017,15 +1017,34 @@ case class ObjBody(blk: Term.Blk):
 end ObjBody
 
 
-/** A source file supplies its known default export. For a host module the
-  * presence of a default export is known only to the JavaScript loader. */
+/** Which value of a JavaScript module an import binds.
+  * The compiler knows the exports of the modules that it compiles from MLscript sources.
+  * The exports of any other module are only known to the JavaScript loader. */
 enum ImportKind:
+  /** The default export, which the module must have.
+    * Imports of MLscript sources and of the compiler's runtime modules use this kind. */
   case Default
+  /** The default export if the module has one, including one whose value is `null` or `undefined`,
+    * and the module namespace object otherwise.
+    * Imports of JavaScript files and of host modules use this kind. */
   case DefaultOrNamespace
+  /** The module namespace object, whose members are the named exports and `default`.
+    * Imports whose path ends with the namespace marker (a slash followed by a star) use this kind,
+    * including those of MLscript sources. */
   case Namespace
 
-/** A source import keeps the defining file and symbol for resolution and WASM linking.
-  * `str` is the possibly relocated JS specifier. Runtime-only imports have no source file. */
+/** The import of one JavaScript module, whose value of kind `kind` the symbol `sym` denotes.
+  *
+  * `sym` is the `BlockMemberSymbol` of the definition that an MLscript source exports when `kind` is
+  * `Default`, so that resolution and WASM linking reach that definition, and aliases of one source
+  * denote the same definition. An import of the runtime modules uses the symbol that the compiler
+  * predefines for it. Any other import has its own `VarSymbol`, named after the alias or the module.
+  *
+  * `str` is the JavaScript module specifier to emit: the path of the JavaScript file to load,
+  * where a module resolver deploys it, or a host specifier such as `"fs"` or a URL.
+  *
+  * `file` is the MLscript source or the JavaScript file that the program imports.
+  * For a host specifier, it is a path made from the module name, which names no file. */
 case class Import(sym: ImportSymbol, str: Str, file: io.Path, kind: ImportKind)(val toLoc: Opt[Loc]) extends Statement
 
 
