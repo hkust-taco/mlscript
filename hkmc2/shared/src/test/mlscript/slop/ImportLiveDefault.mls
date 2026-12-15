@@ -23,3 +23,29 @@ Client.readInClosure()
 :expect true
 Client.passToGetter()
 //│ = true
+
+// The argument replaces the named export. Only the second call uses its replacement.
+:fixme
+:expect [13, -1]
+Client.replaceMethod()
+//│ ═══[RUNTIME ERROR] Expected: '[13, -1]', got: '[-1, -1]'
+//│ = [-1, -1]
+
+// Looking up the same method through a local namespace alias obeys the same ordering.
+:fixme
+:expect 12
+Client.callThroughAlias()
+//│ ═══[RUNTIME ERROR] Expected: '12', got: '-1'
+//│ = -1
+
+// The argument replaces the default object. The first call needs the old receiver.
+:fixme
+:expect [42, 12]
+Client.replaceReceiver()
+//│ ═══[RUNTIME ERROR] Expected: '[42, 12]', got: '[12, 12]'
+//│ = [12, 12]
+
+// A computed member call passes the namespace as its receiver, even with an effectful argument.
+:expect [10, 11]
+Client.computedCall()
+//│ = [10, 11]
