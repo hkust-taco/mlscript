@@ -884,18 +884,20 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         ErrorReport(msg"Name not found in wildcard imports: ${ref.id.name}" -> ref.toLoc :: Nil,
           source = Diagnostic.Source.Compilation)
       case candidates => fail:
-        // Diagnostics call the receiver of a wildcard an imported value, whether an `open` or an `import`
-        // statement names it. The note at each imported value states what that value contributes:
-        // a member that resolution found in it, or any name when its shape is unknown. A note that only
-        // says "imported here" makes a value of unknown shape read as a second import of the candidate
+        // Diagnostics call the receiver of a wildcard an imported member, whether an `open` or an `import`
+        // statement names it. The note at each receiver states what it contributes: a member that
+        // resolution found in it, or any name when its shape is unknown. A note that only says
+        // "imported here" makes a receiver of unknown shape read as a second import of the candidate
         // listed before it.
         ErrorReport(msg"Wildcard-import reference '${ref.id.name}' is ambiguous" -> ref.toLoc ::
           candidates.flatMap:
             case (prefix, S(member)) =>
-              (msg"The value imported here contains member '${member.nme}'" -> prefix.toLoc) ::
-                (msg"Member '${member.nme}' is defined here" -> member.toLoc) :: Nil
+              // A member symbol without a definition has no kind to report.
+              val kind = if member.symbols.isEmpty then "Member" else member.describe.capitalize
+              (msg"The member imported here contains member '${member.nme}'" -> prefix.toLoc) ::
+                (msg"${kind} '${member.nme}' is defined here" -> member.toLoc) :: Nil
             case (prefix, N) =>
-              (msg"The value imported here has an unknown shape and may contain member '${ref.id.name}'" -> prefix.toLoc) :: Nil
+              (msg"The member imported here has an unknown shape and may contain member '${ref.id.name}'" -> prefix.toLoc) :: Nil
           ,
           source = Diagnostic.Source.Compilation)
 

@@ -102,16 +102,16 @@ ambiguous()
 //│ ╔══[COMPILATION ERROR] Wildcard-import reference 'extra' is ambiguous
 //│ ║  l.+4: 	  extra
 //│ ║        	  ^^^^^
-//│ ╟── The value imported here contains member 'extra'
+//│ ╟── The member imported here contains member 'extra'
 //│ ║  l.+2: 	  open Values.{ * }
 //│ ║        	       ^^^^^^
-//│ ╟── Member 'extra' is defined here
+//│ ╟── Value 'extra' is defined here
 //│ ║  l.XX: 	  val extra = 3
 //│ ║        	  ^^^^^^^^^^^^^
-//│ ╟── The value imported here contains member 'extra'
+//│ ╟── The member imported here contains member 'extra'
 //│ ║  l.+3: 	  open Selected.{ * }
 //│ ║        	       ^^^^^^^^
-//│ ╟── Member 'extra' is defined here
+//│ ╟── Value 'extra' is defined here
 //│ ║  l.XX: 	module Selected { val extra = 6 }
 //│ ╙──      	                  ^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
@@ -231,16 +231,16 @@ twoInstances()
 //│ ╔══[COMPILATION ERROR] Wildcard-import reference 'value' is ambiguous
 //│ ║  l.+6: 	  value
 //│ ║        	  ^^^^^
-//│ ╟── The value imported here contains member 'value'
+//│ ╟── The member imported here contains member 'value'
 //│ ║  l.+4: 	  open first.{ * }
 //│ ║        	       ^^^^^
-//│ ╟── Member 'value' is defined here
+//│ ╟── Value 'value' is defined here
 //│ ║  l.XX: 	  module M { val value = n }
 //│ ║        	             ^^^^^^^^^^^^^
-//│ ╟── The value imported here contains member 'value'
+//│ ╟── The member imported here contains member 'value'
 //│ ║  l.+5: 	  open second.{ * }
 //│ ║        	       ^^^^^^
-//│ ╟── Member 'value' is defined here
+//│ ╟── Value 'value' is defined here
 //│ ║  l.XX: 	  module M { val value = n }
 //│ ╙──      	             ^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
@@ -313,16 +313,16 @@ ambiguousReversed()
 //│ ╔══[COMPILATION ERROR] Wildcard-import reference 'extra' is ambiguous
 //│ ║  l.+4: 	  extra
 //│ ║        	  ^^^^^
-//│ ╟── The value imported here contains member 'extra'
+//│ ╟── The member imported here contains member 'extra'
 //│ ║  l.+2: 	  open Selected.{ * }
 //│ ║        	       ^^^^^^^^
-//│ ╟── Member 'extra' is defined here
+//│ ╟── Value 'extra' is defined here
 //│ ║  l.XX: 	module Selected { val extra = 6 }
 //│ ║        	                  ^^^^^^^^^^^^^
-//│ ╟── The value imported here contains member 'extra'
+//│ ╟── The member imported here contains member 'extra'
 //│ ║  l.+3: 	  open Values.{ * }
 //│ ║        	       ^^^^^^
-//│ ╟── Member 'extra' is defined here
+//│ ╟── Value 'extra' is defined here
 //│ ║  l.XX: 	  val extra = 3
 //│ ╙──      	  ^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
@@ -382,16 +382,16 @@ inheritedAmbiguity()
 //│ ╔══[COMPILATION ERROR] Wildcard-import reference 'extra' is ambiguous
 //│ ║  l.+4: 	  fun nested() = extra
 //│ ║        	                 ^^^^^
-//│ ╟── The value imported here contains member 'extra'
+//│ ╟── The member imported here contains member 'extra'
 //│ ║  l.+2: 	  open Values.{ * }
 //│ ║        	       ^^^^^^
-//│ ╟── Member 'extra' is defined here
+//│ ╟── Value 'extra' is defined here
 //│ ║  l.XX: 	  val extra = 3
 //│ ║        	  ^^^^^^^^^^^^^
-//│ ╟── The value imported here contains member 'extra'
+//│ ╟── The member imported here contains member 'extra'
 //│ ║  l.+3: 	  open Selected.{ * }
 //│ ║        	       ^^^^^^^^
-//│ ╟── Member 'extra' is defined here
+//│ ╟── Value 'extra' is defined here
 //│ ║  l.XX: 	module Selected { val extra = 6 }
 //│ ╙──      	                  ^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
