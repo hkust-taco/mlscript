@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measures the flagged metrics of a PR's run again, alternating with the hkmc2 baseline.
 
-    python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 5]
+    python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 4]
 
 Compares the results that bench.py wrote in <results> with the latest hkmc2 results on the
 dashboard, with the rule of compare.py. If some metrics are flagged, it checks out the baseline
@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import statistics
 import subprocess
+import sys
 
 import bench
 import compare
@@ -28,6 +29,8 @@ import compare
 REASON = "MLscript performance baseline"
 # The PR comment lists at most this many flagged metrics, so only those are measured again.
 MAX_METRICS = 5
+# An even number of pairs balances which revision runs first.
+PAIRS = 4
 
 
 def git(*args):
@@ -89,7 +92,7 @@ def install_base_dependencies(directory):
     if modules.is_symlink():
         # npm ci removes the contents of node_modules. A reused cache can link to the head checkout.
         modules.unlink()
-    subprocess.run(["npm", "ci"], cwd=directory, check=True)
+    subprocess.run(["npm", "ci"], cwd=directory, check=True, stdout=sys.stderr)
 
 
 def flagged_metrics(results, data):
@@ -101,11 +104,17 @@ def flagged_metrics(results, data):
     return {c[0]["name"]: c[2] for c in big[:MAX_METRICS]}, commit, {c[0]["name"]: c[0]["unit"] for c in big}
 
 
-def measure_again(names, checkouts, rounds, n):
-    """`{side: {name: [median of each round]}}` for the metrics `names`, measured on each checkout
-    of `checkouts` (`{side: bench.Checkout}`), alternating their order from one round to the next."""
-    plan = [(step, app) for step, app, metrics in bench.steps() if set(metrics) & set(names)]
-    samples = {side: {name: [] for name in names} for side in checkouts}
+def selected_steps(names):
+    """Select each measurement once, even if several of its metrics were flagged."""
+    wanted = set(names)
+    return [(step, app) for step, app, metrics in bench.steps() if not wanted.isdisjoint(metrics)]
+
+
+def alternating_runs(plan, checkouts, rounds):
+    """Yield each side and its results, reversing the checkout order after each pair."""
+    # Each round supplies an independent JVM for each selected JVM measurement.
+    # Preserve the full warm-up in that process and the ordinary Node sample counts.
+    n = dict(bench.iterations(False), jvm_warm_procs=1, jvm_cold=1, jvm_retain=1, jvm_worksheet=1)
     for app in {app for step, app in plan if step is bench.run}:
         # The emitted modules that the `run` step executes are written by a compilation.
         for c in checkouts.values():
@@ -121,9 +130,16 @@ def measure_again(names, checkouts, rounds, n):
                 except SystemExit as e:
                     # The baseline's compiler may predate a measurement mode of this harness.
                     bench.log(f"  {step.__name__} failed on {side}: {e}")
-            for name in names:
-                if name in results.samples:
-                    samples[side][name].append(statistics.median(results.samples[name]))
+            yield side, results
+
+
+def measure_again(names, plan, checkouts, rounds):
+    """Collect the median of each round for each requested metric and checkout."""
+    samples = {side: {name: [] for name in names} for side in checkouts}
+    for side, results in alternating_runs(plan, checkouts, rounds):
+        for name in names:
+            if name in results.samples:
+                samples[side][name].append(statistics.median(results.samples[name]))
     return samples
 
 
@@ -139,7 +155,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--results", required=True)
     ap.add_argument("--base-dir", default=os.path.join(os.path.dirname(bench.ROOT), "perf-base"))
-    ap.add_argument("--rounds", type=int, default=5)
+    ap.add_argument("--rounds", type=int, default=PAIRS)
     args = ap.parse_args()
 
     results = compare.load_results(args.results)
@@ -151,9 +167,13 @@ def main():
 
     checkout_base(commit["id"], args.base_dir)
     install_base_dependencies(args.base_dir)
-    bench.build(args.base_dir)
-    samples = measure_again(changes, {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()},
-                            args.rounds, bench.iterations(False))
+    plan = selected_steps(changes)
+    # The run step uses JavaScript emitted by the JVM compiler. Only steps that
+    # load the Scala.js compiler under Node need its linked bundle.
+    scala_js = any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet) for step, _ in plan)
+    bench.build(args.base_dir, scala_js=scala_js)
+    checkouts = {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()}
+    samples = measure_again(changes, plan, checkouts, args.rounds)
     metrics = complete_metrics(changes, units, samples, args.rounds)
     with open(os.path.join(args.results, "confirm.json"), "w") as f:
         json.dump({"base": commit["id"], "rounds": args.rounds, "metrics": metrics}, f, indent=2)

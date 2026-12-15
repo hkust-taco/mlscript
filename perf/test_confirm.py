@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import bench
+import compare
 import confirm
 
 
@@ -121,13 +122,61 @@ class MeasureAgainTests(unittest.TestCase):
                         results.samples.setdefault(name, [1.0 if checkout == "base" else 2.0])
 
         names = ["nofib / compile / JVM warm", "nofib / compile / JVM allocated"]
+        plan = confirm.selected_steps(names)
         with patch.object(bench, "run_step", side_effect=run_step):
-            samples = confirm.measure_again(names, {"base": "base", "head": "head"}, 3, bench.iterations(True))
+            samples = confirm.measure_again(names, plan, {"base": "base", "head": "head"}, 3)
         self.assertEqual(calls, [("base", "jvm_warm", "nofib"), ("head", "jvm_warm", "nofib"),
                                  ("head", "jvm_warm", "nofib"), ("base", "jvm_warm", "nofib"),
                                  ("base", "jvm_warm", "nofib"), ("head", "jvm_warm", "nofib")])
         self.assertEqual(samples["base"], {name: [1.0] * 3 for name in names})
         self.assertEqual(samples["head"], {name: [2.0] * 3 for name in names})
+
+
+class ConfirmationPlanTests(unittest.TestCase):
+    def run_confirmation(self, names):
+        # Exercise the default confirmation command and capture the actual build tasks
+        # and processes. A JVM-only worksheet must work without a linked JS bundle.
+        commands = []
+
+        def measure(checkout, cmd):
+            commands.append((Path(checkout.root).name, cmd))
+            return 1, 1, {"times_ms": list(range(1, 51)), "time_ms": 1, "allocated_bytes": [1] * 50,
+                          "retained_heap_bytes": 1, "session_heap_bytes": 1, "worksheet_heap_bytes": 1,
+                          "worksheet_rss_bytes": 1, "session_ms": 1, "load_ms": 1}
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("sys.argv", ["confirm", "--base-dir", "baseline", "--results", tmp]), \
+                patch.object(compare, "load_results"), patch.object(compare, "fetch_data"), \
+                patch.object(confirm, "flagged_metrics", return_value=(
+                    dict.fromkeys(names, 0.1), {"id": "a" * 40}, dict.fromkeys(names, "ms"))), \
+                patch.object(confirm, "checkout_base"), patch.object(confirm, "install_base_dependencies"), \
+                patch.object(bench, "closure", return_value=["app.mls"]), \
+                patch.object(bench.Checkout, "java", ["java"]), \
+                patch.object(bench.Checkout, "measure", measure), patch.object(subprocess, "run") as build:
+            confirm.main()
+            report = json.loads(Path(tmp, "confirm.json").read_text())
+            self.assertEqual(report["rounds"], 4)
+            self.assertCountEqual([m["name"] for m in report["metrics"]], names)
+            build.assert_called_once()
+            return build.call_args.args[0], commands
+
+    def test_jvm_flags_only_build_jvm_and_use_one_process_per_step_per_side(self):
+        tasks, cmds = self.run_confirmation([
+            "parsing / compile / JVM cold", "parsing / compile / JVM warm (40 warm-ups)",
+            "parsing / compile / JVM allocated (40 warm-ups)", "parsing / compile / JVM retained heap",
+            "worksheet / load / JVM"])
+        self.assertEqual(tasks, ["sbt", "-batch", "hkmc2PerfJVM/compile"])
+        head = Path(bench.ROOT).name
+        order = ["baseline", head, head, "baseline"] * 2
+        steps = [["java", "compile", "1", "app.mls"], ["java", "compile", "50", "app.mls"],
+                 ["java", "retain", "app.mls"], ["java", "worksheet"]]
+        self.assertEqual(cmds, [(side, step) for side in order for step in steps])
+
+    def test_mixed_worksheet_flags_link_the_js_bundle(self):
+        tasks, cmds = self.run_confirmation(["worksheet / load / JVM", "worksheet / load / JS"])
+        self.assertIn("hkmc2PerfJS/fullLinkJS", tasks)
+        self.assertEqual(sum(cmd[0] == "java" for _, cmd in cmds), 8)
+        self.assertEqual(sum(cmd[0] == "node" for _, cmd in cmds), 24)
 
 
 class FlaggedTests(unittest.TestCase):
