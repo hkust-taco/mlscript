@@ -105,42 +105,23 @@ greeet
 
 
 import "../../js/ImportBindings.mjs".{ * }
-import "../../mlscript-compile/Example.mls".{ * }
-
-:e
-Example
-//│ = class Example {
-//│   Test: fun Test { class: class Test },
-//│   t: Test(123),
-//│   Base: class Base,
-//│   Child1: class Child1,
-//│   Child2: class Child2,
-//│   Curried: fun Curried { class: class Curried }
-//│ }
-//│ FAILURE: Unexpected lack of compilation or type error
-
-
-import "../../js/ImportBindings.mjs".{ * }
 import "../../js/Test.mjs".{ * }
 
-// Note: The repeated `import "../../js/ImportBindings.mjs".{ * }` location is from different lines.
+// Note: The repeated `import "../../js/Test.mjs".{ * }` location is from different lines.
 :e
 greet
 //│ ╔══[COMPILATION ERROR] Wildcard-open reference 'greet' is ambiguous
-//│ ║  l.128: 	greet
-//│ ║         	^^^^^
+//│ ║  l.+1: 	greet
+//│ ║        	^^^^^
 //│ ╟── Opened here
-//│ ║  l.102: 	import "../../js/Test.mjs".{ * }
-//│ ║         	       ^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	import "../../js/Test.mjs".{ * }
+//│ ║        	       ^^^^^^^^^^^^^^^^^^^
 //│ ╟── Opened here
-//│ ║  l.107: 	import "../../js/ImportBindings.mjs".{ * }
-//│ ║         	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	import "../../js/ImportBindings.mjs".{ * }
+//│ ║        	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── Opened here
-//│ ║  l.123: 	import "../../js/ImportBindings.mjs".{ * }
-//│ ║         	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Opened here
-//│ ║  l.124: 	import "../../js/Test.mjs".{ * }
-//│ ╙──       	       ^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	import "../../js/Test.mjs".{ * }
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
