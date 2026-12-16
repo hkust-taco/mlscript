@@ -456,7 +456,7 @@ object Pattern:
     */
   final case class Extract[+K <: Kind.Complete](
       pattern: Pattern[K],
-      correspondence: Map[VarSymbol, VarSymbol],
+      correspondence: Ls[(VarSymbol, VarSymbol)],
       term: Term
   ) extends Pattern[K]
   

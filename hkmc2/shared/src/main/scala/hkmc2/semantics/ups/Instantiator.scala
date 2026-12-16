@@ -4,7 +4,7 @@ package ups
 
 import hkmc2.utils.*, shorthands.*
 import Elaborator.{Ctx, State, ctx}
-import Message.MessageContext, ucs.{error, warn}
+import Message.MessageContext, ucs.{TermSynthesizer, error, safeRef, warn}
 import semantics.Pattern as SP, Pattern.*
 import syntax.Tree, Tree.{StrLit, Ident, IntLit}
 import collection.mutable.{Map as MutMap, Queue as MutQueue}
@@ -14,7 +14,7 @@ import scala.collection.immutable.SeqMap
 object Instantiator:
   type Subst = Map[VarSymbol, Pat]
 
-class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise):
+class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise) extends TermSynthesizer:
   import tl.*
   
   /** The map contains all instantiated patterns. The key is a pattern symbol
@@ -48,7 +48,19 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
       else
         val subst = defn.patternParams.iterator.map(_.sym).zip(instantiation.arguments).toMap
         log("Instantiating " + instantiation.showDbg)
-        val instantiated = instantiate(defn.pattern)(using subst)
+        val body = instantiate(defn.pattern)(using subst)
+        // Extraction parameters select the declared bindings even when the
+        // caller omits the extraction arguments. Keep this projection inside
+        // the synonym so enclosing patterns see its output at every use.
+        val instantiated = defn.extractionParams match
+          case Nil => body
+          case params =>
+            val bindings = params.map: param =>
+              param.sym -> VarSymbol(param.sym.id, erasedType = N, mut = false)
+            val output = bindings match
+              case (_, sole) :: Nil => sole.safeRef
+              case several => tup(several.map(_._2.safeRef))
+            Extract(body, bindings, output)
         log(dbg"Instantiated ${instantiation.showDbg}\n" +
           s"arity = ${instantiation.symbol.defn.get.patternParams.size}\n" +
           s"arguments = ${instantiation.arguments.iterator.map(_.showDbg).mkString(", ")}\n" +
@@ -156,7 +168,7 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
       case S(symbol) => Rename(instantiate(pattern), symbol)
     // Pattern arguments are accessible throughout the pattern.
     case SP.Transform(pattern, parameters, transform) =>
-      Extract(instantiate(pattern), parameters.toMap, transform)
+      Extract(instantiate(pattern), parameters, transform)
     case SP.Annotated(pattern, annotations) =>
       // Currently, we only support `@compile` annotation, so here we only
       // check whether this annotation exists, and report an error for all

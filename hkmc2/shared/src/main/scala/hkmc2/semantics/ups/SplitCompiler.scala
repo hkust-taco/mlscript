@@ -165,6 +165,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             arguments.forall(_.forall(loop(_, parameters)))
           case S(symbol: PatternSymbol) => symbol.defn match
             case N => false
+            // A definition can project or reorder fields even without a transform.
+            case S(defn) if defn.extractionParams.nonEmpty => false
             case S(defn) =>
               val args = arguments.getOrElse(Nil)
               val params = defn.patternParams

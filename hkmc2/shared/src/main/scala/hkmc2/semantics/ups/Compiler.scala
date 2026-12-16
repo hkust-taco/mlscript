@@ -569,13 +569,11 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
         // The transform function takes a single record as the argument.
         val bindingsSymbol = VarSymbol(Ident("args"), erasedType = N, mut = false)
         val params = paramList(param(bindingsSymbol))
-        // Because we pass the extracted values using recoreds. We need to bind
-        // each property to its corresponding variable which is accessible from
-        // then `term`.
-        val letBindings = pattern.symbols.flatMap: symbol =>
-          val termSymbol = correspondence(symbol)
+        // The bindings record can contain more fields than the transformation
+        // consumes. A declared extraction projects only its own parameters.
+        val letBindings = correspondence.flatMap: (symbol, termSymbol) =>
           LetDecl(termSymbol, Nil)(N) ::
-          DefineVar(termSymbol, sel(bindingsSymbol.safeRef, termSymbol.name))(N) :: Nil
+          DefineVar(termSymbol, sel(bindingsSymbol.safeRef, symbol.name))(N) :: Nil
         val makeSplit = completePattern(pattern, scrutinee, subScrutinees, Nil)
         (makeConsequent, alternative) => Split.Let(
           sym = transformSymbol,
