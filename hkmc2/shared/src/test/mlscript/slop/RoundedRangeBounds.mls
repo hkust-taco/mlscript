@@ -14,3 +14,12 @@ pattern Rounded = ((9007199254740993 ..= 9007199254740994) => 'range) | (9007199
 [Rounded.apply(9007199254740992), if 9007199254740992 is @compile Rounded as r then r else 'other]
 //│ ═══[RUNTIME ERROR] Expected: '["range", "range"]', got: '["range", "literal"]'
 //│ = ["range", "literal"]
+
+// Rounding the exclusive upper bound makes this interval empty.
+pattern Below = ((9007199254740992 ..< 9007199254740993) => 'range) | (9007199254740992 => 'literal)
+
+:fixme
+:expect ["literal", "literal"]
+[Below.apply(9007199254740992), if 9007199254740992 is @compile Below as r then r else 'other]
+//│ ═══[RUNTIME ERROR] Expected: '["literal", "literal"]', got: '["literal", "range"]'
+//│ = ["literal", "range"]
