@@ -72,7 +72,8 @@ different inputs across fields, calls or iterations.
 
 The [identity tests](../hkmc2/shared/src/test/mlscript/ups/transformation/PatternIdentity.mls)
 check the values separately from the implementation's allocation choices.
-This example makes sharing visible by mutating a result **after** the match.
+The [mutable-cell regression](../hkmc2/shared/src/test/mlscript/slop/PatternAllocationSharing.mls)
+makes sharing visible by mutating a result **after** the match.
 
 ```mlscript
 open annotations.{ compile }
