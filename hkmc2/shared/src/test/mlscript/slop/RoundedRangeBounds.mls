@@ -23,3 +23,15 @@ pattern Below = ((9007199254740992 ..< 9007199254740993) => 'range) | (900719925
 [Below.apply(9007199254740992), if 9007199254740992 is @compile Below as r then r else 'other]
 //│ ═══[RUNTIME ERROR] Expected: '["literal", "literal"]', got: '["literal", "range"]'
 //│ = ["literal", "range"]
+
+
+// The ranges share a runtime value. A fixed-point matcher that tests
+// the second range only after the rewrite to 0 misses the input itself.
+pattern Shrink = (9007199254740993 ..= 9007199254740994) => 0
+pattern Large = Shrink as Large | (9007199254740991 ..= 9007199254740992)
+
+:fixme
+:expect [true, true]
+[9007199254740992 is Large, 9007199254740992 is @compile Large]
+//│ ═══[RUNTIME ERROR] Expected: '[true, true]', got: '[true, false]'
+//│ = [true, false]
