@@ -28,11 +28,11 @@ enum SymbolOrigin(val wireName: Str):
   case Source extends SymbolOrigin("source")
   /** The declaration is located in another file. */
   case Import extends SymbolOrigin("import")
-  /** The compiler generated the declaration from one of the analyzed file, or named it. The generated
-    * declarations are the field that a class parameter declares, the type that a pattern declares
-    * under its name, the `apply` method of a pattern that takes pattern parameters, and the
-    * parameters of that method. A case function and a placeholder lambda also have generated
-    * parameters. A placeholder has a source span, but an implicit scrutinee has none. */
+  /** The compiler generated the declaration or its name. Generated declarations include the field
+    * that a class parameter declares, the type that a pattern declares under its name, the `apply`
+    * method of a pattern that takes pattern parameters, and the parameters of that method. A case
+    * function and a placeholder lambda also have generated parameters. A placeholder has a source
+    * span, but an implicit scrutinee has none. */
   case Synthetic extends SymbolOrigin("synthetic")
   case Error extends SymbolOrigin("error")
 
@@ -75,9 +75,9 @@ final case class DependencyInfo(
 
 /** Properties of the declaration of a [[SymbolNode]].
   *
-  * @param exported Whether the declaration is visible outside of its owner, which is the case of
-  *   a definition without the `private` modifier. It is false for a parameter: the field that a
-  *   class parameter declares has its own node.
+  * @param exported True for a definition without the `private` modifier, even when its enclosing
+  *   scope limits its visibility. It is false for a parameter. The field that a class parameter
+  *   declares has its own node.
   * @param overloaded Whether the source has several definitions of the declared name in the same
   *   block, such as a signature and its implementation.
   * @param mutable Whether the declaration is a `mut val` or a `mut` parameter.
@@ -102,7 +102,7 @@ final case class SourceInfo(
 /** A node of the outline of a file: the file, a definition or a parameter. A definition or a
   * parameter that the compiler generates has a node as well (see [[SymbolOrigin.Synthetic]]).
   *
-  * @param id Identifies the node in its document. It differs between the documents of two requests.
+  * @param id Identifies the node within its document. Different requests can reuse the same identifier.
   * @param stableId Identifies the node by its kind, its name and its source location, and by those
   *   of its owners. The node of a declaration keeps its `stableId` from one request to the next
   *   until an edit moves the declaration or one of its owners in the text of the file.
@@ -113,8 +113,9 @@ final case class SourceInfo(
   * @param selectionRange The span of the declared name, or `range` if the name has no location.
   * @param signature Empty: the analyzer does not compute it.
   * @param detail A description of the kind of declaration, such as `"function"` or `"mutable value"`.
-  * @param children The parameters of the declaration, followed by the definitions nested in it,
-  *   each in source order.
+  * @param children The type and value parameters of the declaration, followed by the definitions
+  *   nested in it, each in source order. An anonymous function inside an expression has no node
+  *   of its own and does not contribute parameters to the enclosing declaration.
   * @param source The syntax of the declaration. A parameter has none. */
 final case class SymbolNode(
     id: Str,

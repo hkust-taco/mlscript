@@ -8,7 +8,7 @@ import hkmc2.syntax.Tree
 import hkmc2.utils.*, shorthands.*
 
 /** Builds the outline of one source file from its elaborated statements: a tree with one node for
-  * each definition and each parameter of the file (see [[SymbolNode]]), and the list of the file's
+  * each definition and each of its named parameters (see [[SymbolNode]]), and the list of the file's
   * import statements. The definitions that the elaborator generates from those written in the
   * file have nodes too, whose origin is [[SymbolOrigin.Synthetic]].
   *
