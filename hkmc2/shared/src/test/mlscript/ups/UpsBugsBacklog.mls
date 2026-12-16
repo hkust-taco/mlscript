@@ -17,21 +17,6 @@ if "a b c" is Input as chars then chars
 
 // ——— ——— ———
 
-pattern Bin =
-  [(1 => true) | (_ => false)]
-
-fun f(x) = if x is Bin as res then res
-
-:expect [false]
-f([0])
-//│ = [false]
-
-:expect [true]
-f([1])
-//│ = [true]
-
-// ——— ——— ———
-
 pattern Parse = 0
 
 let tokens
