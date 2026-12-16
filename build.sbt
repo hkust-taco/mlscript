@@ -96,10 +96,15 @@ lazy val hkmc2 = crossProject(JSPlatform, JVMPlatform).in(file("hkmc2"))
     compilerSmokeTest := {
       val linkedDirectory = (Compile / fastLinkJS / scalaJSLinkerOutputDirectory).value
       (Compile / fastLinkJS).value
-      val script = baseDirectory.value / "src" / "test" / "support" / "compile-smoke.mjs"
-      val command = Seq("node", script.getPath, (linkedDirectory / "MLscript.mjs").getPath)
-      val exitCode = scala.sys.process.Process(command, (ThisBuild / baseDirectory).value).!(streams.value.log)
-      if (exitCode != 0) sys.error(s"The compiler smoke test failed with exit code $exitCode")
+      val support = baseDirectory.value / "src" / "test" / "support"
+      val log = streams.value.log
+      val workingDirectory = (ThisBuild / baseDirectory).value
+      // Each script gets its own Node.js process, and so its own compiler session and virtual file system.
+      Seq("compile-smoke.mjs", "analyze-smoke.mjs").foreach { scriptName =>
+        val command = Seq("node", (support / scriptName).getPath, (linkedDirectory / "MLscript.mjs").getPath)
+        val exitCode = scala.sys.process.Process(command, workingDirectory).!(log)
+        if (exitCode != 0) sys.error(s"The compiler smoke test $scriptName failed with exit code $exitCode")
+      }
     },
     Test / test := (Test / test).dependsOn(compilerSmokeTest).value,
   )

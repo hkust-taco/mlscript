@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
-  BrowserCompiler, InMemoryFileSystem, compiler, failNextWrite, files, paths, reads, setFile, writes,
+  BrowserCompiler, DummyFileSystem, InMemoryFileSystem, compiler, failNextWrite, files, paths, reads, setFile,
+  virtualFs, writes,
 } from "./compiler-host.mjs";
 
 const messages = result =>
@@ -41,6 +42,24 @@ const storageFull = new Error("storage is full");
 failNextWrite(storageFull);
 assert.throws(() => compiler.compile("/Failing.mls"), error => error === storageFull);
 assert.deepEqual(compiler.compile("/Clean.mls").diagnostics, []);
+
+// A host can compile another source synchronously when the first output arrives.
+// Each caller must receive only its own diagnostics, even while the other call is in progress.
+setFile("/Outer.mls", "#lang(0.3.x)\nval Outer = missingOuter\n");
+setFile("/Inner.mls", "#lang(0.3.x)\nval Inner = missingInner\n");
+let inner;
+const nested = new BrowserCompiler(new DummyFileSystem({
+  ...virtualFs,
+  write(filePath, content) {
+    virtualFs.write(filePath, content);
+    if (filePath === "/Outer.mjs") {
+      inner = nested.compile("/Inner.mls");
+    }
+  },
+}), paths);
+const outer = nested.compile("/Outer.mls");
+assert.deepEqual(inner.diagnostics.map(group => group.path), ["/Inner.mls"]);
+assert.deepEqual(outer.diagnostics.map(group => group.path), ["/Outer.mls"]);
 
 // The compiler accepts any of its file systems. A host without storage of its own
 // can let the compiler keep the files in memory and read the output back from there.
