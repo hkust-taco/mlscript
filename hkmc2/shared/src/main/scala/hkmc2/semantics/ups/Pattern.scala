@@ -538,8 +538,10 @@ extension (pattern: ExPat)
     * can succeed independently of which head matched.
     */
   def specialize(head: Opt[Head], matchedClasses: Set[ClassLikeHead]): SpPat = pattern.map:
-    case Literal(lit) if head.contains(lit) => Wildcard
-    case Literal(_) => Never
+    case Literal(lit) => head match
+      // Distinct spellings such as 1 and 1.0 can dispatch to the same branch.
+      case S(other: syntax.Literal) if syntax.Literal.sameValue(lit, other).contains(true) => Wildcard
+      case _ => Never
     case range: Range =>
       // The branch of a literal knows its input, which the bounds of the range may already place.
       val known = head match
