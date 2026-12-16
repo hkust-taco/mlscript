@@ -3,6 +3,7 @@ package hkmc2.analysis
 import hkmc2.{Diagnostic, Loc}
 import hkmc2.utils.*, shorthands.*
 
+/** What a [[SymbolNode]] stands for. `wireName` is the name of the kind in a serialized document. */
 enum SymbolKind(val wireName: Str):
   case File extends SymbolKind("file")
   case Module extends SymbolKind("module")
@@ -20,12 +21,18 @@ enum SymbolKind(val wireName: Str):
   case Field extends SymbolKind("field")
   case Unknown extends SymbolKind("unknown")
 
+/** Where the declaration of a [[SymbolNode]] comes from: the analyzed file (`Source`), another
+  * file (`Import`), or the compiler, for a declaration that the source does not name (`Synthetic`).
+  * `wireName` is the name of the origin in a serialized document. */
 enum SymbolOrigin(val wireName: Str):
   case Source extends SymbolOrigin("source")
   case Import extends SymbolOrigin("import")
   case Synthetic extends SymbolOrigin("synthetic")
   case Error extends SymbolOrigin("error")
 
+/** A span of the text of `file`. `start` and `end` are zero-based offsets into the text, in UTF-16
+  * code units, and `end` is exclusive. Lines and columns are one-based. The end line and column
+  * are those of the offset `end`, which is the position that follows the span. */
 final case class SourceRange(
     file: Str,
     start: Int,
@@ -60,6 +67,15 @@ final case class DependencyInfo(
     range: Opt[SourceRange],
 )
 
+/** Properties of the declaration of a [[SymbolNode]].
+  *
+  * @param exported Whether the declaration is visible outside of its owner: a definition without
+  *   the `private` modifier, or a class parameter that declares a public field.
+  * @param overloaded Whether the source has several definitions of the declared name in the same
+  *   block, such as a signature and its implementation.
+  * @param mutable Whether the declaration is a `mut val` or a `mut` parameter.
+  * @param hasBody Whether a term or type definition has a right-hand side, and whether the body of
+  *   a class, an object or a module has statements. It is false for a pattern and for a parameter. */
 final case class SymbolFlags(
     exported: Bool,
     overloaded: Bool,
@@ -67,11 +83,30 @@ final case class SymbolFlags(
     hasBody: Bool,
 )
 
+/** The syntax of the first definition of a [[SymbolNode]]'s declaration. `treeKind` is `"TermDef"`,
+  * `"TypeDef"`, or `"Block"` for the node of the file, and `description` is a phrase such as
+  * `"term definition"`. */
 final case class SourceInfo(
     treeKind: Str,
     description: Str,
 )
 
+/** A node of the outline of a file: the file, a definition or a parameter.
+  *
+  * @param id Identifies the node in its document. It differs between the documents of two requests.
+  * @param stableId Identifies the node by its kind, its name and its source location, and by those
+  *   of its owners. The node of a declaration keeps its `stableId` from one request to the next
+  *   until an edit moves the declaration or one of its owners in the text of the file.
+  * @param name The declared name. For the node of the file, it is the last segment of its path.
+  * @param displayName The text to show for the node: the path of the file for its node, and
+  *   `name` for any other node.
+  * @param range The span of the whole declaration, if it has a location.
+  * @param selectionRange The span of the declared name, or `range` if the name has no location.
+  * @param signature Empty: the analyzer does not compute it.
+  * @param detail A description of the kind of declaration, such as `"function"` or `"mutable value"`.
+  * @param children The parameters of the declaration, followed by the definitions nested in it,
+  *   each in source order.
+  * @param source The syntax of the declaration. A parameter has none. */
 final case class SymbolNode(
     id: Str,
     stableId: Str,
@@ -115,6 +150,15 @@ object FileDiagnostics:
     def result: Ls[FileDiagnostics] =
       groups.iterator.map((path, diagnostics) => FileDiagnostics(path, diagnostics.toList)).toList
 
+/** The result of one analysis request (see [[Analyzer.analyze]]).
+  *
+  * @param schema The name of the document format, `"mlscript.symbol-tree"`.
+  * @param version The version of the document format.
+  * @param revision Empty: the analyzer does not compute it.
+  * @param rootFile The path of the analyzed file.
+  * @param root The outline of the analyzed file, whose root is the node of the file.
+  * @param diagnostics The diagnostics of the request, grouped by file (see [[FileDiagnostics.Collector]]).
+  * @param dependencies The import statements of the analyzed file, in source order. */
 final case class AnalysisDocument(
     schema: Str,
     version: Int,

@@ -7,10 +7,16 @@ import hkmc2.syntax
 import hkmc2.syntax.Tree
 import hkmc2.utils.*, shorthands.*
 
+/** Builds the outline of one source file from its elaborated statements: a tree with one node for
+  * each definition and each parameter written in the file (see [[SymbolNode]]), and the list of the
+  * file's import statements.
+  *
+  * @param rootFile The analyzed file.
+  * @param origin The origin of the locations in `rootFile`, which gives the extent of its text.
+  * @param elaborated The elaborated statements of `rootFile`. */
 class SymbolTreeBuilder(
     rootFile: io.Path,
     origin: Origin,
-    parsed: Tree.Block,
     elaborated: Term.Blk,
 ):
   private var nextId: Int = 0
@@ -49,21 +55,37 @@ class SymbolTreeBuilder(
   private def fileRange(): SourceRange =
     SourceRange.fromLoc(Loc(0, origin.fph.blockStr.length, origin))
 
+  /** The nodes of the definitions written in `stats`, in source order. A definition nested in a
+    * statement that has no node, such as the initializer of a `let` binding or a branch of a
+    * conditional, is listed like a statement of `stats`. */
   private def definitionNodes(stats: Ls[Statement], ownerStableId: Str): Ls[SymbolNode] =
     val nodes = List.newBuilder[SymbolNode]
-    def visit(statement: Statement, index: Int): Unit = statement match
-      case definition: TermDefinition =>
-        nodes += termDefinitionNode(definition, ownerStableId, index)
-      case definition: ClassLikeDef =>
-        nodes += classLikeNode(definition, ownerStableId, index)
-      case definition: hkmc2.semantics.TypeDef =>
-        nodes += typeDefinitionNode(definition, ownerStableId, index)
-      case _ =>
-        // A statement such as a let binding can contain blocks with declarations.
-        // Stop at each definition above so only its own node collects its children.
-        statement.subStatements.iterator.zipWithIndex.foreach(visit)
-    stats.iterator.zipWithIndex.foreach(visit)
+    // Numbers the nodes of this owner, which tells apart its definitions that have no location (see `memberStableId`).
+    var nodeCount = 0
+    def visit(statement: Statement): Unit = statement match
+      case definition: Definition =>
+        if !isGenerated(definition) then
+          nodes += (definition match
+            case definition: TermDefinition => termDefinitionNode(definition, ownerStableId, nodeCount)
+            case definition: ClassLikeDef => classLikeNode(definition, ownerStableId, nodeCount)
+            case definition: hkmc2.semantics.TypeDef => typeDefinitionNode(definition, ownerStableId, nodeCount))
+          nodeCount += 1
+      // The traversal stops at each definition above: the node of a definition lists the definitions nested in it.
+      case _ => statement.subStatements.foreach(visit)
+    stats.foreach(visit)
     nodes.result()
+
+  /** Whether the elaborator generated `definition`, which then stands for no definition written in
+    * the source: the field of a class parameter, the `apply` method of a pattern that takes pattern
+    * parameters, or the type that a pattern declares under its name (see `PatternDef.matchedType`).
+    * The node of the parameter or of the pattern represents each of these in the outline. */
+  private def isGenerated(definition: Definition): Bool =
+    // A generated member has a symbol of its own, which has no syntax tree.
+    definition.bsym.trees.isEmpty || (definition match
+      // The type of a pattern shares the member symbol of the pattern, which has the pattern's syntax tree.
+      case declaration: hkmc2.semantics.TypeDef =>
+        declaration.bsym.asPat.flatMap(_.defn).exists(_.matchedType.exists(_ is declaration))
+      case _ => false)
 
   private def termDefinitionNode(definition: TermDefinition, ownerStableId: Str, index: Int): SymbolNode =
     val stableId = memberStableId(ownerStableId, definition.sym.nme, kindForTerm(definition), definition.toLoc, index)
@@ -93,12 +115,14 @@ class SymbolTreeBuilder(
   private def classLikeNode(definition: ClassLikeDef, ownerStableId: Str, index: Int): SymbolNode =
     val stableId = memberStableId(ownerStableId, definition.bsym.nme, kindForClassLike(definition), definition.toLoc, index)
     val parameterChildren = definition match
-      // Patterns keep their source parameters separately from the generated methods.
+      // A pattern has no constructor: `parameters` holds the parameters written in its header.
       case pattern: PatternDef => parametersInList(pattern.parameters, stableId)
-      case _ =>
-        (definition.paramsOpt.iterator ++ definition.auxParams.iterator)
-          .flatMap(params => parametersInList(params.allParams, stableId)).toList
+      case _ => parameterNodes(definition.paramsOpt.toList ::: definition.auxParams, stableId)
     val memberChildren = definitionNodes(definition.body.blk.stats, stableId)
+    // The fields that the elaborator generates for the parameters are no statements of the source.
+    val hasBody = definition.body.blk.stats.exists:
+      case member: Definition => !isGenerated(member)
+      case _ => true
     SymbolNode(
       allocateId(stableId),
       stableId,
@@ -114,7 +138,7 @@ class SymbolTreeBuilder(
         exported = isExported(definition.annotations),
         overloaded = definition.bsym.trees.distinct.length > 1,
         mutable = false,
-        hasBody = definition.body.blk.stats.nonEmpty,
+        hasBody = hasBody,
       ),
       parameterChildren ::: memberChildren,
       sourceInfo(definition.bsym),
@@ -163,7 +187,14 @@ class SymbolTreeBuilder(
           param.sym.toLoc.map(SourceRange.fromLoc).orElse(param.toLoc.map(SourceRange.fromLoc)),
           N,
           N,
-          SymbolFlags(exported = false, overloaded = false, mutable = param.flags.mut, hasBody = false),
+          SymbolFlags(
+            // A class parameter such as `val x` declares a field of the same name. The elaborator
+            // generates the definition of that field, which has no node (see `isGenerated`).
+            exported = param.fldSym.flatMap(_.asTrm).flatMap(_.defn).exists(_.visibility is Visibility.Public),
+            overloaded = false,
+            mutable = param.flags.mut,
+            hasBody = false,
+          ),
           Nil,
           N,
         )
