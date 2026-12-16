@@ -50,4 +50,18 @@ const missing = await compile(3, { "/app/Root.mls": '#lang(0.3.x)\nimport "./Mis
 assert.equal(missing.type, "compile-success", missing.message);
 assert.deepEqual(missing.result.targetPaths, ["/app/Root.mls"]);
 assert(missing.result.diagnostics.length > 0);
+
+// Each target can replay the same imported diagnostics. The two occurrences in Leaf
+// have the same text but different source locations, and both must reach Problems once.
+const diamond = await compile(4, {
+  "/app/Root.mls": '#lang(0.3.x)\nimport "./Left.mls"\nimport "./Right.mls"\nval Root = [Left, Right]',
+  "/app/Left.mls": '#lang(0.3.x)\nimport "./Leaf.mls"\nval Left = Leaf',
+  "/app/Right.mls": '#lang(0.3.x)\nimport "./Leaf.mls"\nval Right = Leaf',
+  "/app/Leaf.mls": "#lang(0.3.x)\nfun Leaf() = [missingName, missingName]",
+});
+assert.equal(diamond.type, "compile-success", diamond.message);
+const leafErrors = diamond.result.diagnostics.flatMap(group => group.diagnostics)
+  .filter(diagnostic => diagnostic.mainMessage.includes("missingName"));
+assert.equal(leafErrors.length, 2);
+assert.notEqual(leafErrors[0].allMessages[0].location.start, leafErrors[1].allMessages[0].location.start);
 console.log("Web IDE compiler worker smoke passed");

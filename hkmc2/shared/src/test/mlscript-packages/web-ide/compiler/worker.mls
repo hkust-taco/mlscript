@@ -68,9 +68,30 @@ fun resetCompilerState(allFiles) =
     compiler = null
   modifiedFiles.clear()
 
+// Several targets can report the same imported diagnostic. Keep the highest number
+// of occurrences in any single result, including repeats from that result itself.
+// The serialized diagnostic includes all locations and notes, so equal messages
+// at different positions remain separate problems.
+fun mergeDiagnostics(byPath: Map[Str, dyn], reported: Map[Str, Int], groups: dyn) =
+  fun occurrences(table: Map[Str, Int], key: Str) =
+    if table.has(key) then table.get(key) else 0
+  let counts = new Map[Str, Int]()
+  groups.forEach of (group: dyn, ...) =>
+    let path = group.path
+    if not byPath.has(path) do byPath.set(path, mut { :path, diagnostics: mut [] })
+    group.diagnostics.forEach of (diagnostic: dyn, ...) =>
+      let
+        key = JSON.stringify([path, diagnostic])
+        count = occurrences(counts, key) + 1
+      counts.set(key, count)
+      if count > occurrences(reported, key) do
+        reported.set(key, count)
+        byPath.get(path).diagnostics.push(diagnostic)
+
 fun compileFiles(filePaths: Array[Str]) =
   let
-    diagnosticsPerFile = mut []
+    diagnosticsByPath = new Map[Str, dyn]()
+    reported = new Map[Str, Int]()
     compiledFiles = mut []
     seen = new Set[Str](filePaths)
     targets = Array.from(seen)
@@ -79,7 +100,7 @@ fun compileFiles(filePaths: Array[Str]) =
     let
       filePath = targets.at(position)
       result = compiler.compile(filePath)
-    diagnosticsPerFile.push(...result.diagnostics)
+    mergeDiagnostics(diagnosticsByPath, reported, result.diagnostics)
     if result.compiled do compiledFiles.push(filePath)
     // Compile first so diagnostics from imported modules reach the caller
     // before analysis can populate the shared compilation cache.
@@ -89,7 +110,7 @@ fun compileFiles(filePaths: Array[Str]) =
         seen.add(path)
         targets.push(path)
     set position += 1
-  successResult(diagnosticsPerFile, compiledFiles, targets)
+  successResult(Array.from(diagnosticsByPath.values()), compiledFiles, targets)
 
 fun collectChanges() =
   let changes = mut {}
