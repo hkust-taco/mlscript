@@ -1466,6 +1466,19 @@ GuardedPalindrome.apply([1, 2, 1])    // [1, 2, 1]
 [1, 2, 3, 1] is GuardedPalindrome    // false
 ```
 
+The guard already preserves the tuple. Here `=> xs` keeps `first`, `last`
+and `xs` local to the recursive alternative. A guard alone leaves its
+bindings visible, and all alternatives of `|` must bind the same names.
+The two base cases bind none.
+
+Naming the recursive alternative gives its endpoint bindings their own
+scope, so the pattern needs no transformation.
+
+```mlscript
+pattern PlainPalindrome = [] | [_] | MatchingEnds
+pattern MatchingEnds = [first, ...PlainPalindrome, last] where first == last
+```
+
 `@compile` currently rejects tuple patterns with spreads.
 
 ### Record Patterns
