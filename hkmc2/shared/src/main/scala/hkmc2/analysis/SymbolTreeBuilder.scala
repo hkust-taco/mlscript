@@ -50,25 +50,25 @@ class SymbolTreeBuilder(
     SourceRange.fromLoc(Loc(0, origin.fph.blockStr.length, origin))
 
   private def definitionNodes(stats: Ls[Statement], ownerStableId: Str): Ls[SymbolNode] =
-    stats.zipWithIndex.flatMap:
-      case (statement, index) =>
-        definitionNode(statement, ownerStableId, index)
-
-  private def definitionNode(statement: Statement, ownerStableId: Str, index: Int): Opt[SymbolNode] =
-    statement match
+    val nodes = List.newBuilder[SymbolNode]
+    def visit(statement: Statement, index: Int): Unit = statement match
       case definition: TermDefinition =>
-        S(termDefinitionNode(definition, ownerStableId, index))
+        nodes += termDefinitionNode(definition, ownerStableId, index)
       case definition: ClassLikeDef =>
-        S(classLikeNode(definition, ownerStableId, index))
+        nodes += classLikeNode(definition, ownerStableId, index)
       case definition: hkmc2.semantics.TypeDef =>
-        S(typeDefinitionNode(definition, ownerStableId, index))
+        nodes += typeDefinitionNode(definition, ownerStableId, index)
       case _ =>
-        N
+        // A statement such as a let binding can contain blocks with declarations.
+        // Stop at each definition above so only its own node collects its children.
+        statement.subStatements.iterator.zipWithIndex.foreach(visit)
+    stats.iterator.zipWithIndex.foreach(visit)
+    nodes.result()
 
   private def termDefinitionNode(definition: TermDefinition, ownerStableId: Str, index: Int): SymbolNode =
     val stableId = memberStableId(ownerStableId, definition.sym.nme, kindForTerm(definition), definition.toLoc, index)
     val parameterChildren = parameterNodes(definition.params, stableId)
-    val nestedChildren = definition.body.toList.flatMap(nestedDefinitionNodes(_, stableId))
+    val nestedChildren = definitionNodes(definition.body.toList, stableId)
     SymbolNode(
       allocateId(stableId),
       stableId,
@@ -137,13 +137,6 @@ class SymbolTreeBuilder(
       Nil,
       sourceInfo(definition.bsym),
     )
-
-  private def nestedDefinitionNodes(term: Term, ownerStableId: Str): Ls[SymbolNode] =
-    term match
-      case Term.Blk(stats, res) =>
-        definitionNodes(stats, ownerStableId) ::: nestedDefinitionNodes(res, ownerStableId)
-      case _ =>
-        term.subTerms.toList.flatMap(nestedDefinitionNodes(_, ownerStableId))
 
   private def parameterNodes(params: Ls[ParamList], ownerStableId: Str): Ls[SymbolNode] =
     params.zipWithIndex.flatMap:

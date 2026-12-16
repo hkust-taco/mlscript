@@ -52,6 +52,24 @@ abstract class AnalysisTestBase extends AnyFunSuite:
       assert(child(module, "top").kind === analysis.SymbolKind.Function)
       assert(document.diagnostics.isEmpty)
 
+  test("the outline includes local definitions in statement initializers in source order"):
+    withSession: (session, dir) =>
+      val source = dir / "Locals.mls"
+      session.fs.write(source,
+        """|#lang(0.3.x)
+           |fun Locals() = {
+           |  let y = {
+           |    fun nested() = 2
+           |    nested()
+           |  }
+           |  fun after() = y
+           |  after()
+           |}
+           |""".stripMargin)
+      val document = new analysis.Analyzer(using session).analyze(source)
+      assert(document.diagnostics.isEmpty)
+      assert(child(document.root.get, "Locals").children.map(_.name) === ("nested" :: "after" :: Nil))
+
   test("analysis reports only the current edit and leaves compilation free to emit the root"):
     withSession: (session, dir) =>
       given CompilerCtx = session
