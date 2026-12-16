@@ -1,0 +1,113 @@
+:.
+
+// `module T` in an annotation selects the module declaration named `T`; a plain `T` prefers a class of that name.
+// See also OverloadedModulesInSignatures.mls.
+
+
+class Pair { val who = 'class }
+module Pair { val who = 'module }
+
+module Outer {
+  class Nested { val who = 'class }
+  module Nested { val who = 'module }
+}
+
+
+// The marker applies to the last name of a qualified type.
+fun qualified(module m: Outer.Nested) = m.who
+fun qualifiedInstance(m: Outer.Nested) = m.who
+
+:expect ["module", "class"]
+[qualified(Outer.Nested), qualifiedInstance(new Outer.Nested)]
+//│ = ["module", "class"]
+
+// Fields, class parameters, and lambda parameters.
+val field: module Pair = Pair
+//│ field = class Pair { who: "module" }
+
+class Holder(module held: Pair) { fun who = held.who }
+
+let lambda = (module m: Pair) => m.who
+//│ lambda = fun lambda
+
+:expect ["module", "module", "module"]
+[field.who, new Holder(Pair).who, lambda(Pair)]
+//│ = ["module", "module", "module"]
+
+// A signature written apart from its definition, and one inherited by an implementation.
+fun separate: module Pair
+fun separate = Pair
+
+abstract class Reader { fun read(module m: Pair): Str }
+class WhoReader extends Reader { fun read(m) = m.who }
+
+:expect ["module", "module"]
+[separate.who, new WhoReader().read(Pair)]
+//│ = ["module", "module"]
+
+// Each annotation rejects the other declaration of the name.
+fun marked(module m: Pair) = m.who
+fun unmarked(m: Pair) = m.who
+
+:e
+marked(new Pair)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Pair' at an unrelated type 'module Pair'
+//│ ║  l.+1: 	marked(new Pair)
+//│ ╙──      	       ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+unmarked(Pair)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'module Pair' at an unrelated type 'Pair'
+//│ ║  l.+1: 	unmarked(Pair)
+//│ ╙──      	         ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// An object is not a module.
+object Single { val who = 'object }
+
+:e
+fun ofObject(module m: Single) = m
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	fun ofObject(module m: Single) = m
+//│ ║        	                       ^^^^^^
+//│ ╟── A module type annotation must name a module.
+//│ ║  l.+1: 	fun ofObject(module m: Single) = m
+//│ ╙──      	                       ^^^^^^
+
+// The marker requires one module name: an alias and a union of modules are rejected.
+type PairAlias = Pair
+
+:e // TODO: allow?
+fun ofAlias(module m: PairAlias) = m
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	fun ofAlias(module m: PairAlias) = m
+//│ ║        	                      ^^^^^^^^^
+//│ ╟── A module type annotation must name a module.
+//│ ║  l.+1: 	fun ofAlias(module m: PairAlias) = m
+//│ ╙──      	                      ^^^^^^^^^
+
+:e // TODO: allow?
+fun ofUnion(module m: Pair | Outer.Nested) = m
+//│ ╔══[COMPILATION ERROR] Resolution error in alternation
+//│ ║  l.+1: 	fun ofUnion(module m: Pair | Outer.Nested) = m
+//│ ║        	                      ^^^^^^^^^^^^^^^^^^^
+//│ ╟── A module type annotation must name a module.
+//│ ║  l.+1: 	fun ofUnion(module m: Pair | Outer.Nested) = m
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^^^
+
+
+// The marker is only read on a parameter and on a result annotation.
+:e // TODO: allow?
+fun ascribed(x) = (x : module Pair)
+//│ ╔══[COMPILATION ERROR] Illegal type declaration in term position.
+//│ ║  l.+1: 	fun ascribed(x) = (x : module Pair)
+//│ ╙──      	                       ^^^^^^^^^^^
+
+:e // TODO: allow?
+fun arrow: (module m: Pair) -> Str
+//│ ╔══[COMPILATION ERROR] Illegal type declaration in term position.
+//│ ║  l.+1: 	fun arrow: (module m: Pair) -> Str
+//│ ╙──      	            ^^^^^^^^^^^^^^
+

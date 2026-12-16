@@ -1,3 +1,4 @@
+:.
 :js
 
 
@@ -10,18 +11,23 @@ type TypMod = Int
 module TypMod with
   val whoami = "module"
 
-:e
-fun TrmMod = 42
+fun TrmMod() = 42
 module TrmMod with
   val whoami = "module"
+
+:e
+fun BadCompanion = 42
+module BadCompanion with
+  val whoami = "module"
 //│ ╔══[COMPILATION ERROR] A module companion must be a function with a parameter list
-//│ ║  l.+1: 	fun TrmMod = 42
-//│ ║        	^^^^^^^^^^^^^^^
-//│ ╟── Arbitrary values cannot be overloaded with module 'TrmMod'
-//│ ║  l.+2: 	module TrmMod with
-//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	fun BadCompanion = 42
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Arbitrary values cannot be overloaded with module 'BadCompanion'
+//│ ║  l.+2: 	module BadCompanion with
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ║  l.+3: 	  val whoami = "module"
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^
+
 
 :e
 fun f: ClsMod = 42
@@ -29,134 +35,92 @@ fun f: ClsMod = 42
 //│ ║  l.+1: 	fun f: ClsMod = 42
 //│ ╙──      	                ^^
 
-// The rejected definition remains available for resolution diagnostics.
-:!js
-:rt
-f
-//│ ——————————————| Resolved tree |—————————————————————————————————————————————————————————————————————
-//│ Blk:
-//│   res = Resolved{sym=term:f⁰,typ=class:ClsMod⁰}:
-//│     t = Ref{sym=member:f¹} of member:f¹
-//│     sym = term:f⁰
+:expect "class"
+fun f: ClsMod = new ClsMod
+f.whoami
+//│ = "class"
 
-:js
+:expect "module"
 fun f: module ClsMod = ClsMod
+f.whoami
+//│ = "module"
 
-:rt
-f
-//│ ——————————————| Resolved tree |—————————————————————————————————————————————————————————————————————
-//│ Blk:
-//│   res = Resolved{sym=term:f²,typ=module:ClsMod¹}:
-//│     t = Ref{sym=member:f³} of member:f³
-//│     sym = term:f²
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = class ClsMod { whoami: "module" }
-
+:expect 42
 fun f: TypMod = 42
-
-:rt
 f
-//│ ——————————————| Resolved tree |—————————————————————————————————————————————————————————————————————
-//│ Blk:
-//│   res = Resolved{sym=term:f⁴,typ=type:TypMod⁰}:
-//│     t = Ref{sym=member:f⁵} of member:f⁵
-//│     sym = term:f⁴
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 42
 
+:expect "module"
 fun f: module TypMod = TypMod
-
-:rt
-f
-//│ ——————————————| Resolved tree |—————————————————————————————————————————————————————————————————————
-//│ Blk:
-//│   res = Resolved{sym=term:f⁶,typ=module:TypMod¹}:
-//│     t = Ref{sym=member:f⁷} of member:f⁷
-//│     sym = term:f⁶
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = class TypMod { whoami: "module" }
+f.whoami
+//│ = "module"
 
 :e
 fun f: TrmMod = 42
-//│ ╔══[COMPILATION ERROR] Expected a non-module type; found reference of type TrmMod denoting module 'TrmMod'.
-//│ ║  l.+1: 	fun f: TrmMod = 42
-//│ ║        	       ^^^^^^
-//│ ╙── Function must be marked as returning a 'module' in order to have a module return type.
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'module TrmMod'
 //│ ║  l.+1: 	fun f: TrmMod = 42
 //│ ╙──      	                ^^
 
-:sjs
+:expect [42, "module"]
 fun f = TrmMod
-//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let f5; f5 = function f() { return 42 };
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+[f(), TrmMod.whoami]
+//│ = [42, "module"]
 
-:expect 42
-f
-//│ = 42
-
-:sjs
+:e
 fun f: module TrmMod = TrmMod
-//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let f6; f6 = function f() { return TrmMod1.class };
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Function' at an unrelated type 'module TrmMod'
+//│ ║  l.+1: 	fun f: module TrmMod = TrmMod
+//│ ╙──      	                       ^^^^^^
+
 
 fun assertModule(module m: ClsMod): module ClsMod = m
 
+:expect "module"
 assertModule(ClsMod).whoami
 //│ = "module"
 
-// FIXME: It should be a resolver error or so. 
-// Now the flow analyzer just treat this as an internal error.
-:breakme
-:fixme
-assertModule(TypMod).whoami
-//│ /!!!\ Uncaught error: java.lang.Exception: Internal Error: type aliases should not occur as runtime member references
-
 :noInline
-print(assertModule(TrmMod).whoami)
-//│ > undefined
-
-// TODO: handle
-print(assertModule(TrmMod).whoami)
-//│ > undefined
-
-
-fun assertNonModule(m) = m
-
-// FIXME: should not resolve to module's `.whoami`, hence should be an error
-:breakme
-assertNonModule(ClsMod).whoami
+:expect "module"
+assertModule(ClsMod).whoami
 //│ = "module"
 
-// FIXME: should not resolve to module's `.whoami`, hence should be an error
-// FIXME: It should be a resolver error or so. 
-// Now the flow analyzer just treat this as an internal error.
-:breakme
-:fixme
-assertNonModule(TypMod).whoami
-//│ /!!!\ Uncaught error: java.lang.Exception: Internal Error: type aliases should not occur as runtime member references
+:e
+:!js
+assertModule(TypMod).whoami
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'module TypMod' at an unrelated type 'module ClsMod'
+//│ ║  l.+1: 	assertModule(TypMod).whoami
+//│ ╙──      	             ^^^^^^
 
-// FIXME: should not resolve to module's `.whoami`, hence should be an error
-// FIXME: Should module-check as the term module (or probably we will remove module-checks before that)
-:breakme
-:fixme
-assertNonModule(TrmMod).whoami
-//│ ═══[RUNTIME ERROR] Error: Access to required field 'whoami' yielded 'undefined'
+:e
+print(assertModule(TrmMod).whoami)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Function' at an unrelated type 'module ClsMod'
+//│ ║  l.+1: 	print(assertModule(TrmMod).whoami)
+//│ ╙──      	                   ^^^^^^
 
 
+:js
+fun identity(m) = m
+
+:expect ["module", "module"]
+[identity(ClsMod).whoami, identity(TypMod).whoami]
+//│ = ["module", "module"]
+
+:e
+:!js
+identity(TrmMod).whoami
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	identity(TrmMod).whoami
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function 'TrmMod' does not contain member 'whoami'
+//│ ║  l.XX: 	fun TrmMod() = 42
+//│ ╙──      	^^^^^^^^^^^^
+
+
+:js
 type Foo[A] = Int
 module Foo
 
-:e
 fun f(x: Foo): Foo = x
-//│ ╔══[COMPILATION ERROR] Expected 1 type arguments, got none
-//│ ║  l.+1: 	fun f(x: Foo): Foo = x
-//│ ╙──      	         ^^^
-//│ ╔══[COMPILATION ERROR] Expected 1 type arguments, got none
-//│ ║  l.+1: 	fun f(x: Foo): Foo = x
-//│ ╙──      	               ^^^
 
 fun f(x: Foo[Int]): Foo[Int] = x
 
@@ -164,11 +128,100 @@ fun f(module x: Foo): module Foo = x
 
 :e
 fun f(module x: Foo[Int]): module Foo[Int] = x
-//│ ╔══[COMPILATION ERROR] Expected no type arguments, got 1
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
 //│ ║  l.+1: 	fun f(module x: Foo[Int]): module Foo[Int] = x
-//│ ╙──      	                ^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Expected no type arguments, got 1
+//│ ║        	                ^^^^^^^^
+//│ ╟── Type 'Foo' accepts at most 0 type arguments, but got 1.
 //│ ║  l.+1: 	fun f(module x: Foo[Int]): module Foo[Int] = x
-//│ ╙──      	                                  ^^^^^^^^
+//│ ║        	                ^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.XX: 	module Foo
+//│ ╙──      	^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	fun f(module x: Foo[Int]): module Foo[Int] = x
+//│ ║        	                                  ^^^^^^^^
+//│ ╟── Type 'Foo' accepts at most 0 type arguments, but got 1.
+//│ ║  l.+1: 	fun f(module x: Foo[Int]): module Foo[Int] = x
+//│ ║        	                                  ^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.XX: 	module Foo
+//│ ╙──      	^^^^^^^^^^
 
 
+// Both annotations refer to a companion declared later in the same block.
+:expect 42
+fun forward(module m: Later): module Later = m
+type Later = Str
+module Later { val value = 42 }
+forward(Later).value
+//│ = 42
+
+
+// The implementation declares the module result on the returned function's parameter list.
+:expect 42
+type HasValue = {value: Int}
+fun curried: Int -> (Int -> HasValue)
+fun curried(x)(y): module Later = Later
+curried(1)(2).value
+//│ = 42
+
+
+// The module marker selects Echo. Its argument TypMod denotes Int.
+type Echo[A] = A
+module Echo[A] with
+  fun echo(x: A): A = x
+
+:expect 42
+fun echo(module m: Echo[TypMod]): module Echo[TypMod] = m
+echo(Echo[TypMod]).echo(42)
+//│ = 42
+
+
+import "../mlscript-compile/PrivateLibrary.mls"
+
+open PrivateLibrary.{Implementation}
+
+fun factory(module m: PrivateLibrary.Implementation): module Implementation = m
+
+// The public companion exposes make even though its companion class is private.
+:expect Implementation
+factory(Implementation).make()
+//│ = Implementation
+
+
+// An explicit module type requires a module declaration at the head of the annotation.
+:e
+fun intResult(): module Int = 42
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	fun intResult(): module Int = 42
+//│ ║        	                        ^^^
+//│ ╟── A module type annotation must name a module.
+//│ ║  l.+1: 	fun intResult(): module Int = 42
+//│ ╙──      	                        ^^^
+
+:e
+fun nullResult(): module null = null
+//│ ╔══[COMPILATION ERROR] Resolution error in null literal
+//│ ║  l.+1: 	fun nullResult(): module null = null
+//│ ║        	                         ^^^^
+//│ ╟── A module type annotation must name a module.
+//│ ║  l.+1: 	fun nullResult(): module null = null
+//│ ╙──      	                         ^^^^
+
+:e
+fun typeParameter[A](module x: A) = x
+//│ ╔══[COMPILATION ERROR] Resolution error in reference
+//│ ║  l.+1: 	fun typeParameter[A](module x: A) = x
+//│ ║        	                               ^
+//│ ╟── A module type annotation must name a module.
+//│ ║  l.+1: 	fun typeParameter[A](module x: A) = x
+//│ ╙──      	                               ^
+
+:e
+fun arrow(module f: (Int -> Int)) = f
+//│ ╔══[COMPILATION ERROR] Resolution error in function type
+//│ ║  l.+1: 	fun arrow(module f: (Int -> Int)) = f
+//│ ║        	                     ^^^^^^^^^^
+//│ ╟── A module type annotation must name a module.
+//│ ║  l.+1: 	fun arrow(module f: (Int -> Int)) = f
+//│ ╙──      	                     ^^^^^^^^^^
