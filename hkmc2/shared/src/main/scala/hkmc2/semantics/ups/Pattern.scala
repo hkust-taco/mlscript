@@ -31,15 +31,10 @@ private[ups] object Kind:
 sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   import Pattern.*
   
-  infix def and[L >: K <: Kind.Complete](that: Pattern[L]): Pattern[L] = this match
-    // A source wildcard contributes one output even though its own list
-    // of tests is empty.
-    case And(patterns) if patterns.nonEmpty => that match
-      case And(patterns2) if patterns2.nonEmpty => And(patterns ++ patterns2)
-      case _ => And[L](patterns appended that)
-    case _ => that match
-      case And(patterns) if patterns.nonEmpty => And(this :: patterns)
-      case _ => And[L](this :: that :: Nil)
+  // Each source conjunction produces a pair. Flattening loses the grouping
+  // of nested pairs and drops the output of a wildcard operand (And(Nil)).
+  infix def and[L >: K <: Kind.Complete](that: Pattern[L]): Pattern[L] =
+    And(this :: that :: Nil)
   
   infix def or[L >: K <: Kind.Complete](that: Pattern[L]): Pattern[L] = this match
     case Or(patterns) => that match
