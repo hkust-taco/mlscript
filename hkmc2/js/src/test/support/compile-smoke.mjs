@@ -82,4 +82,15 @@ assert.deepEqual(stored.diagnostics, []);
 assert.equal(stored.compiled, true);
 assert.match(memory.read("/Stored.mjs"), /export default Stored/);
 
+// The host can supply a malformed prelude. Bootstrapping must stop before reading
+// any imported source, and a later request can use the repaired prelude.
+const preludePath = "/std/Prelude.mls";
+const prelude = files.get(preludePath);
+setFile("/std/Bootstrap.mls", "#lang(0.3.x)\nval Bootstrap = 1\n");
+setFile(preludePath, prelude + '\nimport "./Bootstrap.mls"\n');
+assert.throws(() => compiler.compile("/Clean.mls"));
+assert.equal(readCount("/std/Bootstrap.mls"), 0);
+setFile(preludePath, prelude);
+assert.deepEqual(compiler.compile("/Clean.mls").diagnostics, []);
+
 console.log("compile smoke passed");

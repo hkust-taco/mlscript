@@ -428,7 +428,13 @@ class CompilerCtx(
         val initCtx = State.init.nestLocal("prelude", isTopLevel = true).withMembers(parse.resultBlk.definedSymbols)
         val elab =
           given Config = elaborationConfig
-          Elaborator(etl, file.up, initCtx)
+          // The prelude cache depends only on this file. Even looking up a missing import
+          // would introduce an untracked dependency, and compiling a source here would
+          // require the very builtin definitions whose erasure we have yet to compute.
+          new Elaborator(etl, file.up, initCtx):
+            override def importPath(path: syntax.Tree.StrLit, alias: Opt[syntax.Tree.Ident])(loc: Opt[Loc])
+                  (using Config, Ctx, ResolutionContext): Nothing =
+              lastWords(s"The prelude must be self-contained, but $file imports '${path.value}'")
         val (blk, ctx) = elaborationConfig.givenIn(elab.importFrom(parse.resultBlk, Nil)(using initCtx))
         // Prelude declarations have no executable program, but their signatures and nominal hierarchy
         // must be erased before any compilation unit can use them.
