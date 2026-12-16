@@ -12,7 +12,7 @@ data class Node(left: Tree, value: Int, right: Tree)
 type Tree = Leaf | Node
 
 data class Empty
-data class Thunk(n: Int, thunk: Function[(), Generator])
+data class Thunk(n: Int, thunk: Function[[], Generator])
 type Generator = Empty | Thunk
 
 fun make(n: Int): Tree =
@@ -29,7 +29,7 @@ fun iterate(h: Eff, t: Tree): () = if t is
     h.yld(v)
     iterate(h, r)
 
-fun generate(f: Function[(), ()]): Generator =
+fun generate(f: Function[[Eff], ()]): Generator =
   handle h = Eff with
     fun yld(x)(k) = Thunk(x, () => k(()))
   f(h)

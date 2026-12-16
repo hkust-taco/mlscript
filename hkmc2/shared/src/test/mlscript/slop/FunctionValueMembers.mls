@@ -1,0 +1,248 @@
+:.
+
+// A function value has the members of `Function`. Its `call` and `apply` members take the
+// arguments and give the result of an ordinary application of that function.
+
+class Counter(val n: Int) {
+  fun add(x: Int): Int = n + x
+}
+module Tools {
+  fun twice(x) = x * 2
+  val stored = x => x + 1
+}
+fun inc(x) = x + 1
+fun adder(n) = x => x + n
+
+// The receiver can be a module member, a stored lambda, a returned closure or a method reference.
+:expect [4, 3, "twice", 3, 3, 11, 21]
+let counter = new Counter(10)
+let add = counter.add
+[Tools.twice.call(null, 2), Tools.stored.apply(null, [2]), Tools.twice.name,
+  adder(1).call(null, 2), adder.call(null, 1)(2),
+  add.call(counter, 1), counter.add.apply(new Counter(20), [1])]
+//│ = [4, 3, "twice", 3, 3, 11, 21]
+//│ add = fun add
+//│ counter = Counter(10)
+
+// A binding can hold either of two functions with different parameter lists.
+:expect [[2, 3, "inc"], [2, 4, ""]]
+fun choose(flag: Bool) = {
+  let chosen = if flag then inc else (x, y?) => x * 2
+  [chosen.call(null, 1), chosen.apply(null, [2]), chosen.name]
+}
+[choose(true), choose(false)]
+//│ = [[2, 3, "inc"], [2, 4, ""]]
+
+// A function can call itself and its neighbors through these members.
+:expect [4, 1, 0, "selfName"]
+fun countdown(n) = if n == 0 then "done" else countdown.call(null, n - 1)
+fun ping(n) = if n == 0 then 0 else pong.apply(null, [n - 1])
+fun pong(n) = if n == 0 then 1 else ping.call(null, n - 1)
+fun selfName(x) = selfName.name
+[countdown(3).length, ping(3), pong(3), selfName(1)]
+//│ = [4, 1, 0, "selfName"]
+
+// Optional and rest parameters accept the same argument counts as in a direct call.
+:expect [1, 3, 1, 3, 0, 2]
+fun optional(a, b?) = if b is null then a else a + b
+fun total(...xs) = xs.length
+fun fromArray(xs: Array[Int]) = total.apply(null, xs)
+[optional.call(null, 1), optional.call(null, 1, 2), optional.apply(null, [1]), optional.apply(null, [1, 2]),
+  total.call(null), fromArray([1, 2])]
+//│ = [1, 3, 1, 3, 0, 2]
+
+:e
+optional.call(null, 1, 2, 3)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	optional.call(null, 1, 2, 3)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Function 'optional' expected 1 to 2 arguments, but got 3
+//│ ║  l.XX: 	fun optional(a, b?) = if b is null then a else a + b
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ = 3
+
+:e
+optional.apply(null, [])
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	optional.apply(null, [])
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── Function 'optional' expected 1 to 2 arguments, but got 0
+//│ ║  l.XX: 	fun optional(a, b?) = if b is null then a else a + b
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] Error: Function 'optional' expected at least 1 argument but got 0
+
+
+// The parameter of a private function takes the shapes of the arguments it receives. Arguments
+// that arrive through `call` and `apply` count, including elements of an array of unknown length.
+
+:expect ["a", "b", "c"]
+private fun show(x) = x.text
+[show.call(null, {text: 'a}), show.apply(null, [{text: 'b}]), show.call.call(show, null, {text: 'c})]
+//│ = ["a", "b", "c"]
+
+:e
+private fun showElement(x) = x.text
+fun showArray(xs: Array[Int]) = showElement.apply(null, xs)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private fun showElement(x) = x.text
+//│ ║        	                             ^^^^^^
+//│ ╟── Value of type 'Int' does not contain member 'text'
+//│ ║  l.+2: 	fun showArray(xs: Array[Int]) = showElement.apply(null, xs)
+//│ ╙──      	                        ^^^
+
+:e
+private fun showNested(x) = x.text
+showNested.call.call(showNested, null, {other: 1})
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private fun showNested(x) = x.text
+//│ ║        	                            ^^^^^^
+//│ ╟── Record literal does not contain member 'text'
+//│ ║  l.+2: 	showNested.call.call(showNested, null, {other: 1})
+//│ ╙──      	                                        ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A bound function and a detached `call` can be invoked with arguments that resolution does not see.
+
+:e
+private fun showBound(x) = x.text
+let bound = showBound.bind(null)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private fun showBound(x) = x.text
+//│ ║        	                           ^^^^^^
+//│ ╟── Cannot resolve member 'text' of a value with unknown shape.
+//│ ╟── Parameter 'x' admits values of unknown shape.
+//│ ║  l.+1: 	private fun showBound(x) = x.text
+//│ ║        	                      ^
+//│ ╟── The bound function can receive arguments of unknown shape.
+//│ ║  l.+2: 	let bound = showBound.bind(null)
+//│ ╙──      	            ^^^^^^^^^^^^^^
+//│ bound = fun bound showBound
+
+:e
+private fun showDetached(x) = x.text
+let detached = showDetached.call
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private fun showDetached(x) = x.text
+//│ ║        	                              ^^^^^^
+//│ ╟── Cannot resolve member 'text' of a value with unknown shape.
+//│ ╟── This value is exposed by this compilation unit.
+//│ ║  l.+2: 	let detached = showDetached.call
+//│ ╙──      	               ^^^^^^^^^^^^^^^^^
+//│ detached = fun call
+
+
+// A parameter with an arrow type checks the number of arguments at each use.
+:e
+fun arrowArity(f: Int -> Int) = [f(), f(1, 2), f.call(null), f.apply(null, [1, 2])]
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	fun arrowArity(f: Int -> Int) = [f(), f(1, 2), f.call(null), f.apply(null, [1, 2])]
+//│ ║        	                                 ^^^
+//│ ╟── Function with a declared signature expected 1 argument, but got 0
+//│ ║  l.+1: 	fun arrowArity(f: Int -> Int) = [f(), f(1, 2), f.call(null), f.apply(null, [1, 2])]
+//│ ╙──      	                  ^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	fun arrowArity(f: Int -> Int) = [f(), f(1, 2), f.call(null), f.apply(null, [1, 2])]
+//│ ║        	                                      ^^^^^^^
+//│ ╟── Function with a declared signature expected 1 argument, but got 2
+//│ ║  l.+1: 	fun arrowArity(f: Int -> Int) = [f(), f(1, 2), f.call(null), f.apply(null, [1, 2])]
+//│ ╙──      	                  ^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	fun arrowArity(f: Int -> Int) = [f(), f(1, 2), f.call(null), f.apply(null, [1, 2])]
+//│ ║        	                                               ^^^^^^
+//│ ╟── Function with a declared signature expected 1 argument, but got 0
+//│ ║  l.+1: 	fun arrowArity(f: Int -> Int) = [f(), f(1, 2), f.call(null), f.apply(null, [1, 2])]
+//│ ╙──      	                  ^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	fun arrowArity(f: Int -> Int) = [f(), f(1, 2), f.call(null), f.apply(null, [1, 2])]
+//│ ║        	                                                             ^^^^^^^
+//│ ╟── Function with a declared signature expected 1 argument, but got 2
+//│ ║  l.+1: 	fun arrowArity(f: Int -> Int) = [f(), f(1, 2), f.call(null), f.apply(null, [1, 2])]
+//│ ╙──      	                  ^^^^^^^^^^
+
+// A parameter typed `Function[[Int], Int]` receives its arguments as one tuple. Resolution does not
+// compare the length of a tuple with a tuple type, here or for a tuple passed to a tuple-typed parameter.
+// TODO: report the number of arguments as for an arrow type?
+fun functionArity(f: Function[[Int], Int]) = [f(), f(1, 2), f.call(null), f.apply(null, [1, 2])]
+
+:re
+functionArity(x => x)
+//│ ═══[RUNTIME ERROR] Error: Function expected at least 1 argument but got 0
+
+// When the function passed for that parameter is known, its own parameter list is checked.
+:e
+fun twoArguments(f: Function[[Int, Int], Str]) = f(1, 2).length
+twoArguments(x => "" + x)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+2: 	twoArguments(x => "" + x)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function literal expected 1 argument, but got 2
+//│ ║  l.+2: 	twoArguments(x => "" + x)
+//│ ╙──      	             ^^^^^^^^^^^
+//│ = 1
+
+
+// A constructor function has these members too.
+:expect ["Plain", 3, 4]
+data class Plain(val value)
+[Plain.name, Plain.call(null, 3).value, Plain.apply(null, [4]).value]
+//│ = ["Plain", 3, 4]
+
+// With a companion module, a selection on the shared name reads the members of the module only.
+:e // TODO: allow?
+data class Paired(val value)
+module Paired {
+  val zero = 0
+}
+[Paired.zero, Paired.name]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+5: 	[Paired.zero, Paired.name]
+//│ ║        	              ^^^^^^^^^^^
+//│ ╟── Module 'Paired' does not contain member 'name'
+//│ ║  l.+2: 	module Paired {
+//│ ╙──      	^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// `bind` gives a function of unknown parameters and result.
+:e
+fun boundResult(f: Int -> Str) = f.bind(null)(1).length
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun boundResult(f: Int -> Str) = f.bind(null)(1).length
+//│ ║        	                                 ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'length' of a value with unknown shape.
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	  fun bind(thisArg: Object | null | (), ...args: Array[Any]): Function
+//│ ║        	                                                              ^^^^^^^^
+//│ ╙── The 'Function' type does not specify a return type.
+
+:expect -1
+fun boundCall(f: (Int, Int) -> Int) = f.bind(null, 1)(2)
+boundCall((a, b) => a - b)
+//│ = -1
+
+// A subclass of `Function` reads these members with its own type arguments.
+:e
+class Callback[A] extends Function[[A], A]
+fun callbackResult(f: Callback[Str]) = f.call(null, 'a).missingOnStr
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	fun callbackResult(f: Callback[Str]) = f.call(null, 'a).missingOnStr
+//│ ║        	                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Str' does not contain member 'missingOnStr'
+//│ ║  l.+2: 	fun callbackResult(f: Callback[Str]) = f.call(null, 'a).missingOnStr
+//│ ╙──      	                               ^^^
+
+
+// An optional tuple element before a spread of required elements cannot be omitted:
+// index zero below is never the first Int of the spread.
+// TODO: reject the marker here, as for a required element that follows an optional one?
+:e
+fun beforeFixedSpread(t: [Str?, ...[Int, Int], Bool]) = t.0.missingOnHead
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun beforeFixedSpread(t: [Str?, ...[Int, Int], Bool]) = t.0.missingOnHead
+//│ ║        	                                                        ^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Str' does not contain member 'missingOnHead'
+//│ ║  l.+1: 	fun beforeFixedSpread(t: [Str?, ...[Int, Int], Bool]) = t.0.missingOnHead
+//│ ║        	                          ^^^
+//│ ╟── Null literal does not contain member 'missingOnHead'
+//│ ║  l.+1: 	fun beforeFixedSpread(t: [Str?, ...[Int, Int], Bool]) = t.0.missingOnHead
+//│ ╙──      	                          ^^^^

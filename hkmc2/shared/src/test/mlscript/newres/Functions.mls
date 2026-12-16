@@ -268,14 +268,161 @@ f is Int -> Int
 //│ ╙──      	     ^^^^^^^^^^
 //│ = true
 
-:fixme
+:expect fun apply
 (f as Int -> Int).apply
+//│ = fun apply
+
+:expect 42
+(f as Int -> Int).apply(null, [42])
+//│ = 42
+
+
+fun plain(x) = x
+fun add(x: Int)(y: Int) = x + y
+
+:expect [42, 42, 42, 3]
+[plain.call(null, 42), add(40).apply(null, [2]), add(40)(2), plain('abc).length]
+//│ = [42, 42, 42, 3]
+
+:expect 42
+fun invoke(f: Int -> Str) = f.call(null, 42).length
+invoke(x => "a".repeat(x))
+//│ = 42
+
+// Calling the first list returns a function with the second list's interface.
+:expect 2
+fun suffix(x: Str)(y: Str): Str = x + y
+suffix.call(null, 'a).apply(null, ['b]).length
+//│ = 2
+
+// The function's result can refer to a type parameter of the caller.
+:expect 3
+fun twice[A](f: A -> A, x: A): A = f.apply(null, [f.call(null, x)])
+twice((s: Str) => s + 'x, 'a).length
+//│ = 3
+
+// The rest parameter keeps its array type when apply receives the argument tuple.
+:expect 2
+fun count(...xs: Array[Str]): Int = xs.length
+count.apply(null, ['a, 'b])
+//│ = 2
+
+// Specialization fixes the result type before the function member is selected.
+:expect 3
+fun keep[A](x: A): A = x
+keep[Str].call(null, 'abc).length
+//│ = 3
+
+:e
+add(40)(2).apply
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	(f as Int -> Int).apply
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Function with a declared signature does not contain member 'apply'
-//│ ║  l.+1: 	(f as Int -> Int).apply
-//│ ╙──      	      ^^^^^^^^^^
+//│ ║  l.+1: 	add(40)(2).apply
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Int' does not contain member 'apply'
+//│ ║  l.XX: 	fun add(x: Int)(y: Int) = x + y
+//│ ╙──      	                          ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// All three calls infer their result from the argument at that call site.
+:expect [3, 3, 3]
+[plain('abc).length, plain.call(null, 'abc).length, plain.apply(null, ['abc]).length]
+//│ = [3, 3, 3]
+
+// The receiver and the packed arguments can both arrive through a spread.
+:expect [3, 3]
+val words = ['abc]
+[plain.call(...[null, ...words]).length, plain.apply(...[null, words]).length]
+//│ = [3, 3]
+//│ words = ["abc"]
+
+// Infer a fresh type argument from each invocation of the generic function.
+:expect [3, 42]
+[keep.apply(null, ['abc]).length, keep.call(null, 41) + 1]
+//│ = [3, 42]
+
+// A typed array supplies elements even when its length is unknown.
+:expect 3
+fun fromArray(xs: Array[Str]) = plain.apply(null, xs).length
+fromArray(['abc])
+//│ = 3
+
+// Two callers of the same apply site supply different closures and argument tuples.
+:expect [3, 42]
+private fun invokeWith(f, args) = f.apply(null, args)
+[invokeWith(x => x, ['abc]).length, invokeWith(x => x, [41]) + 1]
+//│ = [3, 42]
+
+// User-defined call and apply methods use their own parameter lists.
+:expect [42, 3]
+object Methods with
+  fun call(x) = x + 1
+  fun apply(x) = x
+[Methods.call(41), Methods.apply('abc).length]
+//│ = [42, 3]
+
+:e
+:!js
+plain.call(null, 1, 2)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	plain.call(null, 1, 2)
+//│ ║        	^^^^^^^^^^
+//│ ╟── Function 'plain' expected 1 argument, but got 2
+//│ ║  l.XX: 	fun plain(x) = x
+//│ ╙──      	^^^^^^^^^^^^
+
+:e
+plain.apply(null, [])
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	plain.apply(null, [])
+//│ ║        	^^^^^^^^^^^
+//│ ╟── Function 'plain' expected 1 argument, but got 0
+//│ ║  l.XX: 	fun plain(x) = x
+//│ ╙──      	^^^^^^^^^^^^
+
+
+// Reading a function property does not invoke it.
+:js
+:expect "plain"
+plain.name
+//│ = "plain"
+
+:e
+plain.missingMember
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	plain.missingMember
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function 'plain' does not contain member 'missingMember'
+//│ ║  l.XX: 	fun plain(x) = x
+//│ ╙──      	^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+class Pair(val x)(val y)
+
+:expect Pair(1)
+let finish = new Pair(1)
+finish.call(null, 2)
+//│ = Pair(1)
+//│ finish = fun finish
+
+:e
+new Pair(1)(2).call
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	new Pair(1)(2).call
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── Instance of class 'Pair' does not contain member 'call'
+//│ ║  l.+1: 	new Pair(1)(2).call
+//│ ╙──      	^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
+// The direct call passes an Item. The indirect call passes a record without an item field.
+:e
+class Item(val item)
+private fun readItem(x) = x.item
+readItem(Item(42))
+readItem.call(null, {})
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	private fun readItem(x) = x.item
+//│ ║        	                          ^^^^^^
+//│ ╙── Record literal does not contain member 'item'
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

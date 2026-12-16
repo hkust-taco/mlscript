@@ -207,7 +207,7 @@ final class NewResolverState(val owner: Elaborator.State):
   // through that owner (see NewResolver.lexicalBinders), so an unowned term is
   // one that was never recorded. A synthesized record standing in for a tuple's
   // named fields is recorded by the resolver when it creates the record.
-  private[semantics] val lexicalTermBinders: Cache[Term, Set[VarSymbol]] =
+  private[semantics] val lexicalTermBinders: Cache[Term, Opt[Set[VarSymbol]]] =
     new Cache(_.lexicalTermBinders, identity)
   // The explicit type binders in scope at the site a flow symbol identifies,
   // for every site where a by-name definition can be instantiated: a reference
@@ -312,6 +312,10 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.appliedTypeTemplates, identity)
   val contextualTypes: Cache[ContextualType, DeclaredType] =
     new Cache(_.contextualTypes, identity)
+  // One invocation can pass the same polymorphic value to two independently typed parameters.
+  // Use the interpreted Function arguments: two applications of one alias share its source syntax.
+  val callableInterfaces: Cache[(ShapeIdentity.Key, Opt[Term], Ls[TypeArgument], TypeSubstitution), NominalInstanceView] =
+    new Cache(_.callableInterfaces, identity)
   val tupleArrayParents: Cache[TupleShape, NominalInstanceView] =
     new Cache(_.tupleArrayParents, identity)
   val parameterTypes: Cache[TypeShape.Parameter, DeclaredType] =
@@ -786,8 +790,7 @@ final class ResolutionContext private[semantics] (
           def showDbg(using DebugPrinter): Str = s"assignments to ${symbol.nme}"
       ))(using state.context)
   def recordLexicalBinders(term: Term, binders: Set[VarSymbol]): Unit =
-    term.initialData(state)
-    state.lexicalTermBinders.update(term, binders)(using state.context)
+    recordTermScope(term, S(binders))
     // A reference or selection is also the site where it invokes a by-name definition.
     val site = term match
       case ref: MemberRef => S(ref.resSym)
@@ -796,7 +799,13 @@ final class ResolutionContext private[semantics] (
       case sup: Super => S(sup.resSym)
       case _ => N
     site.foreach(recordSiteBinders(_, binders))
-  private[semantics] def lexicalBindersOf(term: Term): Opt[Set[VarSymbol]] =
+  /** A synthesized application can depend on an open signature. Record its unknown scope
+    * explicitly so projecting substitutions retains every potentially relevant binder. */
+  private[semantics] def recordTermScope(term: Term, binders: Opt[Set[VarSymbol]]): Unit =
+    term.initialData(state)
+    state.lexicalTermBinders.update(term, binders)(using state.context)
+  private[semantics] def lexicalBindersOf(term: Term): Opt[Set[VarSymbol]] = recordedTermScope(term).flatten
+  private[semantics] def recordedTermScope(term: Term): Opt[Opt[Set[VarSymbol]]] =
     val graph = term.originalData.owner
     if graph == null then N else lexicalTermBinders.get(term)(using inGraph(graph.context))
   def recordSiteBinders(site: FlowSymbol, binders: Set[VarSymbol]): Unit =
