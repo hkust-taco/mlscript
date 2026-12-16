@@ -42,7 +42,10 @@ private[hkmc2] final class SourceDeclarations(root: Statement):
       case Pattern.Constructor(target, arguments) =>
         visit(target)
         arguments.foreach(_.foreach(pattern))
-      case Pattern.Composition(_, left, right) => pattern(left); pattern(right)
+      case composition @ Pattern.Composition(_, left, right) =>
+        pattern(left)
+        pattern(right)
+        composition.joins.foreach(variable)
       case Pattern.Negation(inner) => pattern(inner)
       case _: (Pattern.Wildcard | Pattern.Literal | Pattern.Range) => ()
       case Pattern.Concatenation(left, right) => pattern(left); pattern(right)
@@ -54,7 +57,7 @@ private[hkmc2] final class SourceDeclarations(root: Statement):
       case Pattern.Record(fields) => fields.foreach((_, inner) => pattern(inner))
       case Pattern.Chain(first, second) => pattern(first); pattern(second)
       case alias @ Pattern.Alias(inner, _) =>
-        alias.symbolOption.foreach(variable)
+        variable(alias.symbol)
         pattern(inner)
       case Pattern.Transform(inner, parameters, transform) =>
         pattern(inner)

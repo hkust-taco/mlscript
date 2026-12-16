@@ -69,12 +69,19 @@ fun read(value) = if value is Length(n) then n else 0
 read(Later("abcd"))
 //│ = 4
 
-// Each alternative supplies the same extraction symbol to its own guard.
+// Both guards read the matched string and export it through the same parameter.
 :expect ["a", "ab", "no"]
 pattern Text(s) = (Str as s where s.length is 1) | (Str as s where s.length is 2)
 fun read(value) = if value is Text(s) then s else "no"
 [read("a"), read("ab"), read("abc")]
 //│ = ["a", "ab", "no"]
+
+// A guard sees the shape of its own alternative, even when another
+// alternative can return a different type through the same parameter.
+:expect ["ab", 42, false, false]
+pattern Mixed(s) = (Str as s where s.length > 0) | (Int as s where s > 0)
+[Mixed.apply("ab"), Mixed.apply(42), "" is Mixed, 0 is Mixed]
+//│ = ["ab", 42, false, false]
 
 // A transform's inner binding is distinct from the outer extraction binding
 // with the same spelling. The inner s is a string; the extracted s is its length.

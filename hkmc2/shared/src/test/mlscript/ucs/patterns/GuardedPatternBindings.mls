@@ -1,6 +1,8 @@
 :.
 :js
 
+open annotations.{ compile }
+
 
 :w
 pattern PlainPair = [x, y]
@@ -23,6 +25,43 @@ pattern Symmetry =
 
 [1, 2] is Symmetry
 //│ = false
+
+// If the first guard fails, the second guard must read the other position.
+pattern PositiveAtEitherEnd(x) = ([x, _] where x > 0) | ([_, x] where x > 0)
+
+:expect [3, 2, false]
+[PositiveAtEitherEnd.apply([3, 1]), PositiveAtEitherEnd.apply([0, 2]), [0, 0] is PositiveAtEitherEnd]
+//│ = [3, 2, false]
+
+// A transformation after the disjunction reads the common name.
+pattern SignedItem = (([x] where x > 0) | ([_, x] where x < 0)) => x
+
+:expect [3, -1, false]
+[SignedItem.apply([3]), SignedItem.apply([0, -1]), [0, 1] is SignedItem]
+//│ = [3, -1, false]
+
+// Both alternatives bind the same x. The first succeeds on every pair.
+:expect 1
+if [1, 2] is ([x, _] | [_, x]) then x
+//│ = 1
+
+:expect 1
+if [1, 2] is @compile ([x, _] | [_, x]) then x
+//│ = 1
+
+// A guard outside the disjunction sees the value from the successful arm.
+pattern FromEither(x) = ([0, x] | [x, 0]) where x > 0
+
+:expect [1, 2, false]
+[FromEither.apply([0, 1]), FromEither.apply([2, 0]), [0, -1] is FromEither]
+//│ = [1, 2, false]
+
+// An inner disjunction has its own join before the next alternative.
+pattern Three(x) = (([x] | [_, x]) where x > 0) | [x, _, _]
+
+:expect [1, 2, -3, false]
+[Three.apply([1]), Three.apply([0, 2]), Three.apply([-3, 0, 0]), [0, -2] is Three]
+//│ = [1, 2, -3, false]
 
 // We should check the free variables in `where` guards.
 :w

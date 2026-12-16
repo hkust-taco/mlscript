@@ -3581,10 +3581,7 @@ class NewResolver:
     pattern match
       case al @ Pattern.Alias(pat, _) =>
         matchObservedShapePat(shape, pat): sh =>
-          // Rejected duplicate/negated bindings have no allocated symbol. Pattern
-          // validation already reports them; only valid bindings receive flow.
-          al.symbolOption.foreach: symbol =>
-            publishActivated(symbol, sh)
+          publishActivated(al.symbol, sh)
           matched(sh)
       case Pattern.Wildcard() | Pattern.Literal(_) | Pattern.Range(_, _, _) => matched(shape)
       case Pattern.Chain(left, right) =>
@@ -3595,7 +3592,10 @@ class NewResolver:
         matchObservedShapePat(shape, left)(_ => ())
         matchObservedShapePat(shape, right)(_ => ())
         matched(unknownOutput)
-      case Pattern.Composition(true, left, right) =>
+      case union @ Pattern.Composition(true, left, right) =>
+        union.joins.foreach: join =>
+          listenValueHost(join.left.symbol)(publishActivated(join, _))
+          listenValueHost(join.right.symbol)(publishActivated(join, _))
         matchObservedShapePat(shape, left)(matched)
         matchObservedShapePat(shape, right)(matched)
       case Pattern.Negation(pat) =>
