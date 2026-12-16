@@ -36,7 +36,7 @@ assert.ok(messages(compiler.compile("/Importer.mls")).some(message => message.in
 assert.equal(readCount("/Dependency.mls"), 2);
 
 // An error thrown by a host callback reaches the caller of `compile`, and the diagnostics
-// that the failed request had collected are not reported by the next request.
+// that the failed request had collected do not leak into an unrelated request.
 setFile("/Failing.mls", "#lang(0.3.x)\nval Failing = missingBeforeFailure\n");
 const storageFull = new Error("storage is full");
 failNextWrite(storageFull);
@@ -45,8 +45,15 @@ assert.deepEqual(compiler.compile("/Clean.mls").diagnostics, []);
 // The failed request leaves the source it elaborated in the cache. A new request for
 // that source reuses it and reports its diagnostics, which the host never received.
 const retried = compiler.compile("/Failing.mls");
-assert.ok(messages(retried).some(message => message.includes("missingBeforeFailure")));
+// The cached error precedes the diagnostic that code generation raises again for the export.
+assert.deepEqual(messages(retried), [
+  "Name not found: missingBeforeFailure",
+  "No definition found in scope for member 'Failing'",
+]);
 assert.equal(readCount("/Failing.mls"), 1);
+// Analysis reads the requested file afresh and stops before code generation.
+assert.deepEqual(messages(compiler.analyze("/Failing.mls")), ["Name not found: missingBeforeFailure"]);
+assert.equal(readCount("/Failing.mls"), 2);
 
 // A host can compile another source synchronously when the first output arrives.
 // Each caller must receive only its own diagnostics, even while the other call is in progress.
