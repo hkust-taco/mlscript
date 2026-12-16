@@ -53,6 +53,12 @@ sealed trait Literal extends AutoLocated:
   // def children: List[Located] = Nil
 
 object Literal:
+  /** Whether binary64 represents this integer exactly and no other integer rounds to it.
+    * JavaScript represents ordinary integer literals as numbers, so proofs about exact
+    * integer comparisons apply directly only within this range.
+    */
+  def isSafeInteger(value: BigInt): Bool = value.abs.bitLength <= 53
+
   /** Whether the literals `l1` and `l2` denote the same value, or `N` when comparing them does not decide it, which is
     * the case when only one of them, or both but of different types, are literals of fixed-size number types
     * (see [[Literal.comparesStructurally]]).
