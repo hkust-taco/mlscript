@@ -224,6 +224,29 @@ abstract class AnalysisTestBase extends AnyFunSuite:
       assert(!child(root, "Field").flags.hasBody)
       assert(child(root, "Initialized").flags.hasBody)
 
+  test("implicit parameters are synthetic even when a placeholder has a source range"):
+    withSession: (session, dir) =>
+      val source = dir / "Implicit.mls"
+      session.fs.write(source,
+        """|#lang(0.3.x)
+           |fun byCase: Int -> Int = case {
+           |  0 then 1
+           |  else 2
+           |}
+           |fun byPlaceholder: Int -> Int = => _ + 1
+           |fun explicit(_0: Int) = _0
+           |fun byLambda: Int -> Int = x => x
+           |""".stripMargin)
+      val document = new analysis.Analyzer(using session).analyze(source)
+      assert(document.diagnostics.isEmpty)
+      val root = document.root.get
+      def parameter(name: Str): analysis.SymbolNode = child(root, name).children.head
+      assert(parameter("byCase").origin is analysis.SymbolOrigin.Synthetic)
+      assert(parameter("byPlaceholder").origin is analysis.SymbolOrigin.Synthetic)
+      assert(parameter("byPlaceholder").range.nonEmpty)
+      assert(parameter("explicit").origin is analysis.SymbolOrigin.Source)
+      assert(parameter("byLambda").origin is analysis.SymbolOrigin.Source)
+
   test("analysis lets an import shadow a prelude name in the file's own scope"):
     withSession: (session, dir) =>
       given CompilerCtx = session

@@ -31,7 +31,8 @@ enum SymbolOrigin(val wireName: Str):
   /** The compiler generated the declaration from one of the analyzed file, or named it. The generated
     * declarations are the field that a class parameter declares, the type that a pattern declares
     * under its name, the `apply` method of a pattern that takes pattern parameters, and the
-    * parameters of that method. Each has the location of the declaration that it comes from. */
+    * parameters of that method. A case function and a placeholder lambda also have generated
+    * parameters. A placeholder has a source span, but an implicit scrutinee has none. */
   case Synthetic extends SymbolOrigin("synthetic")
   case Error extends SymbolOrigin("error")
 

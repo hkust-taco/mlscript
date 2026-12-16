@@ -194,7 +194,10 @@ class SymbolTreeBuilder(
   private def parameterNodes(params: Ls[ParamList], ownerStableId: Str): Ls[SymbolNode] =
     params.zipWithIndex.flatMap:
       case (paramList, listIndex) =>
-        parametersInList(paramList.allParams, s"$ownerStableId/params:$listIndex")
+        val nodes = parametersInList(paramList.allParams, s"$ownerStableId/params:$listIndex")
+        // A case function or placeholder lambda has no written parameter list.
+        // Its individual placeholders can have locations despite their generated names.
+        if paramList.toLoc.isEmpty then nodes.map(synthetic) else nodes
 
   private def parametersInList(params: Ls[Param], ownerStableId: Str): Ls[SymbolNode] =
     params.zipWithIndex.map:
