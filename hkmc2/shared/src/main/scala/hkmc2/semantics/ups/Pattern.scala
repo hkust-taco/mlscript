@@ -378,21 +378,22 @@ object Pattern:
   ) extends NonCompositional[Kind.Specialized]:
     /** The first and the last of the integers that the interval contains, or of the code units of the
       * characters that it contains. The first is greater than the last if the interval is empty.
-      * `N` for an interval of decimal numbers: the matcher compares these as floating-point
-      * numbers, whose rounding the exact bounds do not predict.
+      * Return `N` for decimal numbers and integer bounds outside the safe range of binary64.
+      * Rounding can make a literal equal to a neighbouring bound, or two intervals overlap.
       */
     private def discreteBounds: Opt[(BigInt, BigInt)] =
       def closed(first: BigInt, upper: BigInt) = S((first, if rightInclusive then upper else upper - 1))
       (lower, upper) match
-        case (Tree.IntLit(lower), Tree.IntLit(upper)) => closed(lower, upper)
+        case (Tree.IntLit(lower), Tree.IntLit(upper))
+            if syntax.Literal.isSafeInteger(lower) && syntax.Literal.isSafeInteger(upper) => closed(lower, upper)
         case (StrLit(lower), StrLit(upper)) if lower.length === 1 && upper.length === 1 =>
           closed(BigInt(lower.head.toInt), BigInt(upper.head.toInt))
         case _ => N
     /** Whether a value equal to `literal` is in the interval, if the bounds decide it (see
-      * `discreteBounds`): `N` for an interval of decimal numbers, and for a literal whose kind
-      * differs from that of the bounds. */
+      * `discreteBounds`). A literal of another kind can match the same value. */
     def contains(literal: syntax.Literal): Opt[Bool] = discreteBounds.flatMap: (first, last) =>
       (lower, literal) match
+        // No integer outside the safe range can round into an interval with safe bounds.
         case (_: Tree.IntLit, Tree.IntLit(value)) => S(first <= value && value <= last)
         case (_: StrLit, StrLit(value)) =>
           S(value.length === 1 && first <= value.head.toInt && value.head.toInt <= last)
@@ -537,8 +538,10 @@ extension (pattern: ExPat)
     * can succeed independently of which head matched.
     */
   def specialize(head: Opt[Head], matchedClasses: Set[ClassLikeHead]): SpPat = pattern.map:
-    case Literal(lit) if head.contains(lit) => Wildcard
-    case Literal(_) => Never
+    case Literal(lit) => head match
+      // Distinct spellings such as 1 and 1.0 can dispatch to the same branch.
+      case S(other: syntax.Literal) if syntax.Literal.sameValue(lit, other).contains(true) => Wildcard
+      case _ => Never
     case range: Range =>
       // The branch of a literal knows its input, which the bounds of the range may already place.
       val known = head match

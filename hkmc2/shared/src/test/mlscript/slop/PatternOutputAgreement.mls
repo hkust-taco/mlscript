@@ -96,23 +96,25 @@ let nan = 0 / 0
 [1 is 1.0, 1 is @compile 1.0, 1.0 is 1, 1.0 is @compile 1]
 //│ = [true, true, true, true]
 
-// FIXME: Both matchers consider that a number that passed the test of an integer literal
-// or of `Int` fails the test of every decimal literal, and conversely.
+// After the first alternative fails, the same number can also match a decimal literal.
 pattern IntOrDecimal = (1 & 2) | 1.0
 
-:fixme
 :expect [true, true]
 [1 is IntOrDecimal, 1 is @compile IntOrDecimal]
-//│ ═══[RUNTIME ERROR] Expected: '[true, true]', got: '[false, false]'
-//│ = [false, false]
+//│ = [true, true]
+
+// Both literal heads denote the same value even when the source integers differ.
+pattern RoundedHeads = (9007199254740992 & 0) | 9007199254740993
+
+:expect [true, true]
+[9007199254740992 is RoundedHeads, 9007199254740992 is @compile RoundedHeads]
+//│ = [true, true]
 
 pattern DecimalAndInt = 2.0 & Int
 
-:fixme
 :expect [true, true]
 [2 is DecimalAndInt, 2 is @compile DecimalAndInt]
-//│ ═══[RUNTIME ERROR] Expected: '[true, true]', got: '[false, false]'
-//│ = [false, false]
+//│ = [true, true]
 
 
 // A pattern can be a negative literal, but a range has no negative bounds.
@@ -140,3 +142,11 @@ pattern AroundZero = -1.5 ..= 1.5
 //│ ╔══[COMPILATION ERROR] Cannot use this reference as a pattern.
 //│ ║  l.+1: 	pattern AroundZero = -1.5 ..= 1.5
 //│ ╙──      	                     ^^^^^^^^^^^^
+
+// The second call uses the same definition with a transforming argument.
+pattern Id(pattern P) = P
+pattern DifferentArguments = [Id(_), Id((1 => 2))]
+
+:expect [[0, 2], [0, 2]]
+[DifferentArguments.apply([0, 1]), if [0, 1] is @compile DifferentArguments as result then result]
+//│ = [[0, 2], [0, 2]]
