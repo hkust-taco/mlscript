@@ -623,22 +623,6 @@ declare module runtime {
 }
 
 
-// HTML DOM API definitions.
-// Move them to a separate Prelude file when there are enough of them.
-declare val document: dyn
-declare val customElements: dyn
-// Preserve the nominal superclass while its host members remain dynamic.
-declare open class HTMLElement {
-  mut val textContent: dyn
-  val innerHTML: dyn
-  val shadowRoot: dyn
-  val appendChild: dyn
-  val attachShadow: dyn
-  val addEventListener: dyn
-  val querySelector: dyn
-  val classList: dyn
-}
-
 //│ ————————————————————————————————————————————————————————————————————————————————
 
 // Shared read interfaces for arrays, strings, and lazy views. Element types are

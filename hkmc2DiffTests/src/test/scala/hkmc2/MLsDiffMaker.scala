@@ -147,6 +147,7 @@ abstract class MLsDiffMaker extends DiffMaker:
     Config(
       language = Config.Language.default,
       baseDir = wd,
+      webPrelude = cctx.rootConfig.webPrelude,
       sanityChecks = Opt.when(noSanityCheck.isUnset)(SanityChecks(light = true, checkUnreachable = true)),
       checkCasts = Config.default.checkCasts && !noCheckCasts.isSet,
       effectHandlers = Opt.when(effectHandlers.isSet)(EffectHandlers(
