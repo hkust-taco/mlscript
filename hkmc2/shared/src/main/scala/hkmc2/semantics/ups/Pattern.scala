@@ -47,7 +47,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   // TODO: Associate with locations.
   protected def children: Vector[Located] = this match
     case Literal(lit) => Vector.single(lit)
-    case range: DecimalRange => Vector.double(range.lower, range.upper)
+    case range: Range => Vector.double(range.lower, range.upper)
     case ClassLike(head, arguments) => head +: arguments.fold(Vector.empty):
       _.map((id, p) => p).toVector
     case MatchedClassLike(head, entries) => head +: entries.values.toVector
@@ -62,7 +62,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Synonym(pattern) => pattern.symbol +: pattern.arguments.toVector
   
   lazy val symbols: Ls[VarSymbol] = this match
-    case Literal(_) | _: DecimalRange => Nil
+    case Literal(_) | _: Range => Nil
     case ClassLike(_, arguments) =>
       arguments.fold(Nil)(_.values.flatMap(_.symbols).toList)
     case MatchedClassLike(_, entries) => entries.values.flatMap(_.symbols).toList
@@ -92,7 +92,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     // visits even when they lead back to a recursive definition.
     lazy val seen = collection.mutable.HashSet.empty[Instantiation]
     def loop(pattern: Pat): Bool = pattern match
-      case Literal(_) | _: DecimalRange => true
+      case Literal(_) | _: Range => true
       case ClassLike(_, arguments) =>
         arguments.fold(true)(_.valuesIterator.forall(loop))
       case MatchedClassLike(_, entries) =>
@@ -134,14 +134,15 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
         // A pattern that is total only through a cycle matches nothing.
         !visiting.contains(instantiation) &&
           loop(instantiation.body, visiting + instantiation)
-      case Literal(_) | _: DecimalRange | ClassLike(_, _) | MatchedClassLike(_, _) |
+      case Literal(_) | _: Range | ClassLike(_, _) | MatchedClassLike(_, _) |
         Record(_) | Tuple(_, _) | Not(_) => false
     loop(this, Set.empty)
 
   /** An over-approximation of the heads of the values this pattern can match:
     * `S(heads)` means the heads *cover* the pattern — every value matching it
-    * is an instance of one of these classes, or is one of these literals —
-    * whereas `N` means we know nothing and a value of any shape may match.
+    * is an instance of one of these classes, is one of these literals, or lies
+    * in one of these ranges — whereas `N` means we know nothing and a value of
+    * any shape may match.
     *
     * Note that covering is deliberately weaker than "the head is one of
     * these": a value matching `ClassLike(Parent)` may well have a subclass of
@@ -159,10 +160,11 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     * A cycle contributes no head: matching through it would take an infinite
     * derivation, so a value matching the pattern matches it some other way.
     */
-  def matchableHeads(using Context, Raise): Opt[Set[Head]] =
-    def loop(pattern: Pat, visiting: Set[Instantiation]): Opt[Set[Head]] = pattern match
+  def matchableHeads(using Context, Raise): Opt[Set[Head | Range]] =
+    def loop(pattern: Pat, visiting: Set[Instantiation]): Opt[Set[Head | Range]] = pattern match
       case Literal(lit) => S(Set(lit))
-      case range: DecimalRange => S(Set.single(range.domain))
+      // The range covers its values more precisely than its domain does.
+      case range: Range => S(Set.single(range))
       case ClassLike(sym, _) => S(Set(sym))
       case MatchedClassLike(sym, _) => S(Set(sym))
       case Record(_) => N
@@ -175,7 +177,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
       // conjunction is `Wildcard`, which no set of heads covers.
       // A disjunction needs every disjunct's cover, since a value may match
       // through any of them.
-      case Or(patterns) => patterns.foldLeft(S(Set.empty): Opt[Set[Head]]):
+      case Or(patterns) => patterns.foldLeft(S(Set.empty): Opt[Set[Head | Range]]):
         (accumulated, pattern) => accumulated.flatMap: heads =>
           loop(pattern, visiting).map(heads ++ _)
       case And(patterns) =>
@@ -221,7 +223,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   // before emitting branches; hash iteration order must not order generated code.
   def heads: Iterator[Head] = components.collect:
     case Literal(lit) => lit
-    case range: DecimalRange => range.domain
+    case range: Range => range.domain
     case ClassLike(head, _) => head
 
   def fields: Iterator[Ident] = components.flatMap:
@@ -242,7 +244,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   
   /** Simplify the pattern by removing `Never` patterns. */
   def simplify: Pattern[K] = this match
-    case _: (Literal | DecimalRange) => this
+    case _: (Literal | Range) => this
     case ClassLike(head, arguments) =>
       ClassLike(head, arguments.map(_.map((id, p) => (id, p.simplify))))
     case MatchedClassLike(head, entries) =>
@@ -311,7 +313,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case pattern: ClassLike => pattern
     case pattern: Record => pattern
     case pattern: Tuple => pattern
-    case pattern: (Literal | DecimalRange) => pattern
+    case pattern: (Literal | Range) => pattern
     case _: MatchedClassLike => lastWords("MatchedClassLike encountered during expansion")
   
   /** Unwrap `Rename` patterns until we reach a non-`Rename` pattern. Collect
@@ -323,7 +325,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   
   def showDbg(using DebugPrinter): Str = this match
     case Literal(lit) => lit.idStr
-    case range: DecimalRange =>
+    case range: Range =>
       val op = if range.rightInclusive then "..=" else "..<"
       s"${range.lower.idStr} $op ${range.upper.idStr}"
     case ClassLike(head, arguments) =>
@@ -365,13 +367,41 @@ object Pattern:
   
   final case class Literal(lit: syntax.Literal) extends NonCompositional[Kind.Expanded]
 
-  /** An interval of numbers. Dispatch checks the `Num` domain, including
-    * in branches for integer and literal subcases. The bounds remain to
-    * be checked inside each such branch.
+  /** An interval of integers, of numbers or of characters, according to the kind of literal of its
+    * bounds. `domain` is the class of the values that the interval can contain: `Int`, `Num` or `Str`.
+    * Dispatch tests `domain`, including in the branches of its subclasses and of the literals that the
+    * interval may contain. The matcher then compares its input with both bounds in each of these
+    * branches, so its size does not depend on the number of values in the interval.
     */
-  final case class DecimalRange(
-      domain: ClassLikeHead, lower: Tree.DecLit, upper: Tree.DecLit, rightInclusive: Bool
-  ) extends NonCompositional[Kind.Specialized]
+  final case class Range(
+      domain: ClassLikeHead, lower: syntax.Literal, upper: syntax.Literal, rightInclusive: Bool
+  ) extends NonCompositional[Kind.Specialized]:
+    /** The first and the last of the integers that the interval contains, or of the code units of the
+      * characters that it contains. The first is greater than the last if the interval is empty.
+      * `N` for an interval of decimal numbers: the matcher compares these as floating-point
+      * numbers, whose rounding the exact bounds do not predict.
+      */
+    private def discreteBounds: Opt[(BigInt, BigInt)] =
+      def closed(first: BigInt, upper: BigInt) = S((first, if rightInclusive then upper else upper - 1))
+      (lower, upper) match
+        case (Tree.IntLit(lower), Tree.IntLit(upper)) => closed(lower, upper)
+        case (StrLit(lower), StrLit(upper)) if lower.length === 1 && upper.length === 1 =>
+          closed(BigInt(lower.head.toInt), BigInt(upper.head.toInt))
+        case _ => N
+    /** Whether a value equal to `literal` is in the interval, if the bounds decide it (see
+      * `discreteBounds`): `N` for an interval of decimal numbers, and for a literal whose kind
+      * differs from that of the bounds. */
+    def contains(literal: syntax.Literal): Opt[Bool] = discreteBounds.flatMap: (first, last) =>
+      (lower, literal) match
+        case (_: Tree.IntLit, Tree.IntLit(value)) => S(first <= value && value <= last)
+        case (_: StrLit, StrLit(value)) =>
+          S(value.length === 1 && first <= value.head.toInt && value.head.toInt <= last)
+        case _ => N
+    /** Whether the bounds prove that no value is in both intervals. `false` if they do not decide it. */
+    def excludes(that: Range): Bool = domain == that.domain &&
+      discreteBounds.exists: (first, last) =>
+        that.discreteBounds.exists: (thatFirst, thatLast) =>
+          first > last || thatFirst > thatLast || last < thatFirst || thatLast < first
 
   /** A source-preserving constructor head. Equality is intentionally based on
     * the resolved symbol alone so specialization still groups different source
@@ -509,7 +539,15 @@ extension (pattern: ExPat)
   def specialize(head: Opt[Head], matchedClasses: Set[ClassLikeHead]): SpPat = pattern.map:
     case Literal(lit) if head.contains(lit) => Wildcard
     case Literal(_) => Never
-    case range: DecimalRange => if matchedClasses.contains(range.domain) then range else Never
+    case range: Range =>
+      // The branch of a literal knows its input, which the bounds of the range may already place.
+      val known = head match
+        case S(literal: syntax.Literal) => range.contains(literal)
+        case _ => N
+      known match
+        case S(true) => Wildcard
+        case S(false) => Never
+        case N => if matchedClasses.contains(range.domain) then range else Never
     // A class test with arguments must also match its fields. Keep the
     // source constructor for reconstruction even in a subclass branch.
     case ClassLike(cls, arguments) if matchedClasses.contains(cls) =>

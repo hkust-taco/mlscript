@@ -386,7 +386,7 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
     case Not(pattern) => mentions(pattern, target)
     case Rename(pattern, _) => mentions(pattern, target)
     case Extract(pattern, _, _) => mentions(pattern, target)
-    case Literal(_) | _: DecimalRange => false
+    case Literal(_) | _: Range => false
 
   /** Instantiate the pattern groups with a shared `Instantiator`,
     * monomorphizing higher-order patterns such as `Ctx(Redex)` into
@@ -451,10 +451,22 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
     def flattenClassLike(head: ClassLikeHead): FlatPattern =
       FlatPattern.ClassLike(
         Compiler.preservedReference(head.constructor), head.symbol, N, false)(Tree.Dummy)
+    def disjointHeads(left: Head, right: Head): Bool =
+      ucs.Normalization.areProvablyDisjoint(flatten(left), flatten(right))
+    // The bounds of a range can exclude a literal or another range of its own domain.
+    // Its domain otherwise stands for the range.
+    def disjoint(left: Head | Range, right: Head | Range): Bool = (left, right) match
+      case (left: Range, right: Range) => left.excludes(right) || disjointHeads(left.domain, right.domain)
+      case (range: Range, literal: syntax.Literal) => disjointFromLiteral(range, literal)
+      case (literal: syntax.Literal, range: Range) => disjointFromLiteral(range, literal)
+      case (range: Range, head: ClassLikeHead) => disjointHeads(range.domain, head)
+      case (head: ClassLikeHead, range: Range) => disjointHeads(head, range.domain)
+      case (left: Head, right: Head) => disjointHeads(left, right)
+    def disjointFromLiteral(range: Range, literal: syntax.Literal): Bool =
+      range.contains(literal).contains(false) || disjointHeads(range.domain, literal)
     (left.matchableHeads, right.matchableHeads) match
       case (S(leftHeads), S(rightHeads)) => leftHeads.exists: leftHead =>
-        rightHeads.exists: rightHead =>
-          !ucs.Normalization.areProvablyDisjoint(flatten(leftHead), flatten(rightHead))
+        rightHeads.exists(rightHead => !disjoint(leftHead, rightHead))
       case _ => true
 
   /** Whether the single post-pattern test the machine performs — against the

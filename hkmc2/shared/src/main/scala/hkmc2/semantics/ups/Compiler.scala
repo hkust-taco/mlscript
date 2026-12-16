@@ -445,10 +445,10 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       aliases: Ls[VarSymbol]
   )(using ResultMode): MakeSplit = trace(pre = s"completePattern: ${pattern.showDbg}"):
     pattern match
-    case range: DecimalRange =>
+    case range: Range =>
       val success = completePattern(Wildcard, scrutinee, subScrutinees, aliases)
       (makeConsequent, alternative) =>
-        makeRangeTest(scrutinee.safeRef, range.lower, range.upper, range.rightInclusive,
+        makeRangeMembershipTest(scrutinee.safeRef, range.lower, range.upper, range.rightInclusive,
           success(makeConsequent, Split.End)) ~~: alternative
     case MatchedClassLike(head, fields) =>
       val components = fields.iterator.map((field, pattern) => subScrutinees.named(field) -> pattern)
