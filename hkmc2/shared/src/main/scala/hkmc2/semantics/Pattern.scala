@@ -110,21 +110,16 @@ object Pattern:
       Variables(HashMap.empty, locals, invalidVars appendedAll varMap.valuesIterator.flatMap(_.aliases.map(_ -> reason)))
     
     /** Report all invalid variables. */
-    def report(using Raise): Unit =
-      locals.foreach: local =>
-        local.binding.aliases.foreach: alias =>
-          error(msg"Found an inconsistent variable in disjunction patterns." -> alias.id.toLoc,
-            msg"The variable is missing from this sub-pattern." -> local.missingFrom.toLoc)
-      invalidVars.foreach:
-        case (Alias(_, id), Duplicated(previous)) => raise(ErrorReport(
-          msg"Duplicated pattern variable." -> id.toLoc ::
-          msg"The previous definition ${if previous.size === 1 then "is" else "are"} as follows." -> previous.head.toLoc ::
-          previous.tail.map(msg"" -> _.toLoc)))
-        case (Alias(pattern, id), Negated(negation)) => error(
-          pattern match
-            case Wildcard() => msg"This variable cannot be accessed." -> id.toLoc
-            case _: Pattern => msg"This pattern cannot be bound." -> pattern.toLoc,
-          msg"Because the pattern it belongs to is negated." -> negation.toLoc)
+    def report(using Raise): Unit = invalidVars.foreach:
+      case (Alias(_, id), Duplicated(previous)) => raise(ErrorReport(
+        msg"Duplicated pattern variable." -> id.toLoc ::
+        msg"The previous definition ${if previous.size === 1 then "is" else "are"} as follows." -> previous.head.toLoc ::
+        previous.tail.map(msg"" -> _.toLoc)))
+      case (Alias(pattern, id), Negated(negation)) => error(
+        pattern match
+          case Wildcard() => msg"This variable cannot be accessed." -> id.toLoc
+          case _: Pattern => msg"This pattern cannot be bound." -> pattern.toLoc,
+        msg"Because the pattern it belongs to is negated." -> negation.toLoc)
     
   object Variables:
     lazy val empty: Variables = Variables(HashMap.empty, Vector.empty, Nil)

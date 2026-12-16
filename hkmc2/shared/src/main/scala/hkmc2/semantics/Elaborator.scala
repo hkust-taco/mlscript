@@ -4362,10 +4362,20 @@ extends Importer:
     def used(binding: Binding): Bool = usedInGuards.contains(binding) || (binding match
       case join: Join => used(join.left) || used(join.right)
       case _: Alias => false)
+    def warnIfUnused(binding: Binding): Unit =
+      if !used(binding) then
+        raise(WarningReport(msg"Unused pattern binding: ${binding.symbol.name}." -> binding.first.toLoc :: Nil))
     extractionBindings.foreach: parameters =>
       variables.varMap.foreach: (name, binding) =>
-        if !parameters.contains(name) && !used(binding) then
-          raise(WarningReport(msg"Unused pattern binding: $name." -> binding.first.toLoc :: Nil))
+        if !parameters.contains(name) then warnIfUnused(binding)
+    variables.locals.foreach: local =>
+      val name = local.binding.symbol.name
+      // Another field can supply a same-named extraction. Its symbol is
+      // independent of this local and its guards.
+      if extractionBindings.exists(_.contains(name)) && !variables.varMap.contains(name) then
+        error(msg"Extraction parameter '$name' must be bound in every alternative." -> local.binding.first.id.toLoc,
+          msg"The variable is missing from this sub-pattern." -> local.missingFrom.toLoc)
+      else warnIfUnused(local.binding)
     result
   
   private def typeParams(t: TyTup): Ls[Param] = t.tys.flatMap:

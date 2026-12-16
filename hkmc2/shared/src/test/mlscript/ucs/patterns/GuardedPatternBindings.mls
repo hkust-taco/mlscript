@@ -63,6 +63,74 @@ pattern Three(x) = (([x] | [_, x]) where x > 0) | [x, _, _]
 [Three.apply([1]), Three.apply([0, 2]), Three.apply([-3, 0, 0]), [0, -2] is Three]
 //│ = [1, 2, -3, false]
 
+// A name bound in both alternatives can escape. Each guard can also use
+// its own local name, even when the other alternative omits it.
+pattern Pick(value) = ([value, right] where value > right) | ([left, value] where value > left)
+
+:expect [3, 2, false]
+[Pick.apply([3, 1]), Pick.apply([1, 2]), [2, 2] is Pick]
+//│ = [3, 2, false]
+
+// A local binding cannot supply the extraction parameter in another field.
+pattern Outer(x) = [x, ([] | ([x] where x > 0))]
+
+:expect [7, 8, false]
+[Outer.apply([7, [1]]), Outer.apply([8, []]), [9, [0]] is Outer]
+//│ = [7, 8, false]
+
+// Only y is unused. The empty alternative needs neither binding.
+:w
+pattern OptionalPair = [] | ([x, y] where x > 0)
+//│ ╔══[WARNING] Unused pattern binding: y.
+//│ ║  l.+1: 	pattern OptionalPair = [] | ([x, y] where x > 0)
+//│ ╙──      	                                 ^
+
+:expect [true, true, false]
+[[] is OptionalPair, [1, 2] is OptionalPair, [0, 2] is OptionalPair]
+//│ = [true, true, false]
+
+:w
+pattern OptionalItem = [item] | []
+//│ ╔══[WARNING] Unused pattern binding: item.
+//│ ║  l.+1: 	pattern OptionalItem = [item] | []
+//│ ╙──      	                        ^^^^
+
+:expect [true, true, false]
+[[1] is @compile OptionalItem, [] is @compile OptionalItem, [1, 2] is @compile OptionalItem]
+//│ = [true, true, false]
+
+// Only the outer x may contribute a field to the compiled result.
+:w
+:expect 7
+if [7, [1]] is @compile ([x, ([] | [x])]) then x
+//│ ╔══[WARNING] Unused pattern binding: x.
+//│ ║  l.+1: 	if [7, [1]] is @compile ([x, ([] | [x])]) then x
+//│ ╙──      	                                    ^
+//│ = 7
+
+// Both sides introduce a local x. Only the first guard reads its x.
+:w
+pattern Nested = ([x] where x > 0) | ([] | [x, _])
+//│ ╔══[WARNING] Unused pattern binding: x.
+//│ ║  l.+1: 	pattern Nested = ([x] where x > 0) | ([] | [x, _])
+//│ ╙──      	                                            ^
+
+// A guard inside the alternative can see x. An enclosing term cannot.
+:e
+fun outside(p) = if p is (([x] where x > 0) | []) then x else 0
+//│ ╔══[COMPILATION ERROR] Name not found: x
+//│ ║  l.+1: 	fun outside(p) = if p is (([x] where x > 0) | []) then x else 0
+//│ ╙──      	                                                       ^
+
+:e
+pattern Missing(x) = [] | ([x] where x > 0)
+//│ ╔══[COMPILATION ERROR] Extraction parameter 'x' must be bound in every alternative.
+//│ ║  l.+1: 	pattern Missing(x) = [] | ([x] where x > 0)
+//│ ║        	                            ^
+//│ ╟── The variable is missing from this sub-pattern.
+//│ ║  l.+1: 	pattern Missing(x) = [] | ([x] where x > 0)
+//│ ╙──      	                     ^^
+
 // We should check the free variables in `where` guards.
 :w
 pattern PairSum = [x, y] where {let x = true, let y = x, y}

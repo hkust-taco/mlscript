@@ -95,24 +95,23 @@ pattern MatchingEnds = [first, ...PlainPalindrome, last] where first == last
 PlainPalindrome.apply([1, 2, 2, 1])
 //│ = [1, 2, 2, 1]
 
-// Inlining the arm exposes first and last to the disjunction. Neither
-// base case binds them, even though the guard is their only consumer.
-:e
+// Only the recursive alternative needs first and last. Its guard
+// preserves the tuple without an explicit transformation or helper.
 pattern InlinePalindrome =
   | [] | [_]
   | ([first, ...InlinePalindrome, last] where first == last)
-//│ ╔══[COMPILATION ERROR] Found an inconsistent variable in disjunction patterns.
-//│ ║  l.+3: 	  | ([first, ...InlinePalindrome, last] where first == last)
-//│ ║        	                                  ^^^^
-//│ ╟── The variable is missing from this sub-pattern.
-//│ ║  l.+2: 	  | [] | [_]
-//│ ╙──      	    ^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Found an inconsistent variable in disjunction patterns.
-//│ ║  l.+3: 	  | ([first, ...InlinePalindrome, last] where first == last)
-//│ ║        	      ^^^^^
-//│ ╟── The variable is missing from this sub-pattern.
-//│ ║  l.+2: 	  | [] | [_]
-//│ ╙──      	    ^^^^^^^^
+
+:expect [true, true, true, true]
+[[] is InlinePalindrome, [1] is InlinePalindrome, [1, 2, 1] is InlinePalindrome, [1, 1] is InlinePalindrome]
+//│ = [true, true, true, true]
+
+:expect [false, false]
+[[1, 2] is InlinePalindrome, [1, 2, 3, 1] is InlinePalindrome]
+//│ = [false, false]
+
+:expect [1, 2, 2, 1]
+InlinePalindrome.apply([1, 2, 2, 1])
+//│ = [1, 2, 2, 1]
 
 
 // The middle output supplies zero or more elements between the other outputs.

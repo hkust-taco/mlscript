@@ -1458,26 +1458,17 @@ with a guard and return the tuple. Returning a Boolean would make the
 next recursive spread attempt to splice a Boolean.
 
 ```mlscript
-pattern GuardedPalindrome =
+pattern InlinePalindrome =
   | [] | [_]
-  | (([first, ...GuardedPalindrome, last] as xs where first == last) => xs)
+  | ([first, ...InlinePalindrome, last] where first == last)
 
-GuardedPalindrome.apply([1, 2, 1])    // [1, 2, 1]
-[1, 2, 3, 1] is GuardedPalindrome    // false
+InlinePalindrome.apply([1, 2, 1])    // [1, 2, 1]
+[1, 2, 3, 1] is InlinePalindrome    // false
 ```
 
-The guard already preserves the tuple. Here `=> xs` keeps `first`, `last`
-and `xs` local to the recursive alternative. A guard alone leaves its
-bindings visible, and all alternatives of `|` must bind the same names.
-The two base cases bind none.
-
-Naming the recursive alternative gives its endpoint bindings their own
-scope, so the pattern needs no transformation.
-
-```mlscript
-pattern PlainPalindrome = [] | [_] | MatchingEnds
-pattern MatchingEnds = [first, ...PlainPalindrome, last] where first == last
-```
+The guard preserves the tuple. Only the recursive alternative binds
+`first` and `last`, and its guard can use both. Neither base case needs
+to supply endpoints.
 
 `@compile` currently rejects tuple patterns with spreads.
 
@@ -1531,6 +1522,24 @@ fun suffixes(l) = if l is
 ```
 
 ### Disjunction Pattern (`|`)
+
+A name bound by every alternative denotes one binding after `|`. The
+first successful alternative supplies its value. For example, both
+alternatives in `[x, _] | [_, x]` match `[1, 2]`, so the first one wins
+and `x` is `1`.
+
+Each alternative can use its other bindings in its own `where` guard.
+Those names stay local to the alternative. The compiler warns about
+unused local bindings. A declared extraction parameter must have a value
+on every successful path.
+
+```mlscript
+pattern Pick(value) = ([value, right] where value > right) | ([left, value] where value > left)
+Pick.apply([1, 2])    // 2
+```
+
+Here both alternatives bind `value`, each at a different position.
+The first guard can read `right` and the second can read `left`.
 
 The first successful alternative supplies the result. Once an alternative
 succeeds, the matcher must skip transformations in later alternatives.
