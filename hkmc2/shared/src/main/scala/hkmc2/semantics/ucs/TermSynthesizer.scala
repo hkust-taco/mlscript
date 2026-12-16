@@ -182,6 +182,18 @@ trait TermSynthesizer(using State):
     val s = TempSymbol(N, initErasedType = S(codegen.ErasedType.Bool), dbgName)
     Split.Let(s, cond, Branch(s.safeRef, inner) ~: Split.End)
 
+  /** Check both bounds after the caller has established that the input is
+    * in the range's domain. Fall through on either failed comparison.
+    */
+  protected final def makeRangeTest(
+      input: => Term.SimpleRef, lo: syntax.Literal, hi: syntax.Literal, rightInclusive: Bool, innerSplit: Split
+  ): Split =
+    val lteq = State.builtinOpsMap("<=")
+    val test1 = app(lteq.safeRef, tup(fld(Term.Lit(lo)), fld(input)), "isGreaterThanLower")
+    val upperOp = if rightInclusive then lteq else State.builtinOpsMap("<")
+    val test2 = app(upperOp.safeRef, tup(fld(input), fld(Term.Lit(hi))), "isLessThanUpper")
+    plainTest(test1, "isGreaterThanLower")(plainTest(test2, "isLessThanUpper")(innerSplit))
+
   protected final def makeBindings(fields: Ls[RcdField | RcdSpread]): Term =
     if fields.isEmpty then `null` else Term.Rcd(false, fields)
   

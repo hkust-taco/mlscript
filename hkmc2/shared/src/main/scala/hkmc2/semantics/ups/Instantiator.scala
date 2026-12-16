@@ -138,10 +138,12 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
     case SP.Wildcard() => Wildcard
     case SP.Literal(literal) => Literal(literal)
     case SP.Range(lower, upper, rightInclusive) =>
-      // Currently, we expand the range pattern into a list of literals. After
-      // the `where` clause or chain patterns are implemented, we could directly
-      // expand the range pattern into a range test.
+      // Discrete ranges give specialization the exact literal heads.
+      // Decimal intervals need a numeric test and two comparisons.
       (lower, upper) match
+        case (lo: Tree.DecLit, hi: Tree.DecLit) =>
+          val num = ctx.builtins.Num
+          DecimalRange(ClassLikeHead(num, ref(num)), lo, hi, rightInclusive)
         case (StrLit(lower), StrLit(upper)) =>
           val chars = if rightInclusive then lower.head to upper.head else lower.head until upper.head
           Or(chars.iterator.map(c => Literal(StrLit(c.toString))).toList)

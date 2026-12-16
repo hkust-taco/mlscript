@@ -1407,8 +1407,8 @@ bound. `..<` excludes the upper bound and `..=` includes it.
 "ab" is ("a"..="z")     // false
 ```
 
-`@compile` currently supports integer and character ranges. It rejects
-decimal ranges at compile time.
+The same rules apply to `@compile`. For example, `1.5 is @compile (0.0 ..< 3.0)`
+succeeds, and `1.5 is @compile (0 ..< 3)` fails.
 
 ### Wildcard Pattern
 

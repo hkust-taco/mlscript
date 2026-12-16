@@ -132,7 +132,6 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   
   val newResolution: Bool = config.language.useNewResolution
   
-  private lazy val lteq = State.builtinOpsMap("<=")
   private lazy val lt = State.builtinOpsMap("<")
   private lazy val add = State.builtinOpsMap("+")
 
@@ -271,13 +270,6 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         matchParametersWithArguments(defn, arguments, target.toLoc, reportErrors = false)
       extractionMatches.exists(_.nonEmpty)
     case _ => false
-  
-  private def makeRangeTest(scrut: Scrut, lo: syntax.Literal, hi: syntax.Literal, rightInclusive: Bool, innerSplit: Split) =
-    def scrutFld = fld(scrut())
-    val test1 = app(lteq.safeRef, tup(fld(Term.Lit(lo)), scrutFld), "isGreaterThanLower")
-    val upperOp = if rightInclusive then lteq else lt
-    val test2 = app(upperOp.safeRef, tup(scrutFld, fld(Term.Lit(hi))), "isLessThanUpper")
-    plainTest(test1, "isGreaterThanLower")(plainTest(test2, "isLessThanUpper")(innerSplit))
   
   extension (patterns: Ls[SP])
     /**
@@ -884,7 +876,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case Range(lower, upper, rightInclusive) => (makeConsequent, alternative) =>
         // Relational operators can coerce unrelated values into the interval.
         // Check the domain before comparing bounds or reading a string's length.
-        val bounds = makeRangeTest(scrutinee, lower, upper, rightInclusive, makeConsequent(scrutinee, SeqMap.empty))
+        val bounds = makeRangeTest(scrutinee(), lower, upper, rightInclusive, makeConsequent(scrutinee, SeqMap.empty))
         val (domain, test) = lower match
           case _: Tree.IntLit => (ctx.builtins.Int, bounds)
           case _: Tree.DecLit => (ctx.builtins.Num, bounds)
@@ -1218,7 +1210,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         Branch(nonEmptySymbol.safeRef,
           Split.Let(stringHeadSymbol, callStringGet(scrutinee(), 0, "head"),
             Split.Let(stringTailSymbol, callStringDrop(scrutinee(), 1, "tail"),
-              makeRangeTest(stringHeadSymbol.toScrut, lower, upper, rightInclusive,
+              makeRangeTest(stringHeadSymbol.safeRef, lower, upper, rightInclusive,
                 makeConsequent(stringHeadSymbol.toScrut, stringTailSymbol.toScrut, SeqMap.empty))))
         ) ~: alternative)
     // Other range patterns cannot be string prefixes.

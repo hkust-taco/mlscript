@@ -60,6 +60,51 @@ pattern Fraction = 0.0 ..< 2.0
 [1 is Fraction, 1.5 is Fraction, "1" is Fraction]
 //│ = [true, true, false]
 
+fun inFraction(x) = x is @compile Fraction
+
+:expect [true, true, true, false]
+[inFraction(0), inFraction(1), inFraction(1.5), inFraction(2)]
+//│ = [true, true, true, false]
+
+:expect [false, false, false, false, false]
+[inFraction("1"), inFraction(false), inFraction(null), inFraction([]), inFraction(-0.5)]
+//│ = [false, false, false, false, false]
+
+:expect [true, false, false]
+[1.5 is @compile (1.5 ..= 1.5), 1.5 is @compile (1.5 ..< 1.5), 1.5 is @compile (2.0 ..= 1.0)]
+//│ = [true, false, false]
+
+// Bounds also apply inside more specific dispatch branches. A failed
+// comparison must allow the next alternative to supply its output.
+pattern Classify =
+  | ((Fraction as x) => x + 10)
+  | (1.5 => 100)
+  | (Int => 200)
+  | (Num => 300)
+fun classify(x) = if x is @compile Classify as y then y else false
+
+:expect [11, 11.5, 200, 300, false]
+[classify(1), classify(1.5), classify(2), classify(2.5), classify("1")]
+//│ = [11, 11.5, 200, 300, false]
+
+pattern BoundedPair = [(0.25 ..= 0.75), Fraction]
+
+:expect [0.75, 1.5]
+if [0.75, 1.5] is @compile BoundedPair as pair then pair
+//│ = [0.75, 1.5]
+
+:expect false
+[0.1, 1.5] is @compile BoundedPair
+//│ = false
+
+// A fixed-point matcher must recheck the interval on each new value.
+pattern Advance = (Fraction as x) => x + 1
+pattern AdvanceAll = @compile (Advance as AdvanceAll | _)
+
+:expect [2.5, 2, 3.5]
+[AdvanceAll.apply(0.5), AdvanceAll.apply(1), AdvanceAll.apply(3.5)]
+//│ = [2.5, 2, 3.5]
+
 // The kinds of both literals determine the domain, even for integral bounds.
 :e
 pattern MixedNumbers = 0 ..< 3.0

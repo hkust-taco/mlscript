@@ -47,6 +47,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   // TODO: Associate with locations.
   protected def children: Vector[Located] = this match
     case Literal(lit) => Vector.single(lit)
+    case range: DecimalRange => Vector.double(range.lower, range.upper)
     case ClassLike(head, arguments) => head +: arguments.fold(Vector.empty):
       _.map((id, p) => p).toVector
     case MatchedClassLike(head, entries) => head +: entries.values.toVector
@@ -61,7 +62,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Synonym(pattern) => pattern.symbol +: pattern.arguments.toVector
   
   lazy val symbols: Ls[VarSymbol] = this match
-    case Literal(lit) => Nil
+    case Literal(_) | _: DecimalRange => Nil
     case ClassLike(_, arguments) =>
       arguments.fold(Nil)(_.values.flatMap(_.symbols).toList)
     case MatchedClassLike(_, entries) => entries.values.flatMap(_.symbols).toList
@@ -91,7 +92,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     // visits even when they lead back to a recursive definition.
     lazy val seen = collection.mutable.HashSet.empty[Instantiation]
     def loop(pattern: Pat): Bool = pattern match
-      case Literal(_) => true
+      case Literal(_) | _: DecimalRange => true
       case ClassLike(_, arguments) =>
         arguments.fold(true)(_.valuesIterator.forall(loop))
       case MatchedClassLike(_, entries) =>
@@ -133,7 +134,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
         // A pattern that is total only through a cycle matches nothing.
         !visiting.contains(instantiation) &&
           loop(instantiation.body, visiting + instantiation)
-      case Literal(_) | ClassLike(_, _) | MatchedClassLike(_, _) |
+      case Literal(_) | _: DecimalRange | ClassLike(_, _) | MatchedClassLike(_, _) |
         Record(_) | Tuple(_, _) | Not(_) => false
     loop(this, Set.empty)
 
@@ -161,6 +162,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   def matchableHeads(using Context, Raise): Opt[Set[Head]] =
     def loop(pattern: Pat, visiting: Set[Instantiation]): Opt[Set[Head]] = pattern match
       case Literal(lit) => S(Set(lit))
+      case range: DecimalRange => S(Set.single(range.domain))
       case ClassLike(sym, _) => S(Set(sym))
       case MatchedClassLike(sym, _) => S(Set(sym))
       case Record(_) => N
@@ -219,6 +221,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   // before emitting branches; hash iteration order must not order generated code.
   def heads: Iterator[Head] = components.collect:
     case Literal(lit) => lit
+    case range: DecimalRange => range.domain
     case ClassLike(head, _) => head
 
   def fields: Iterator[Ident] = components.flatMap:
@@ -239,7 +242,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   
   /** Simplify the pattern by removing `Never` patterns. */
   def simplify: Pattern[K] = this match
-    case _: Literal => this
+    case _: (Literal | DecimalRange) => this
     case ClassLike(head, arguments) =>
       ClassLike(head, arguments.map(_.map((id, p) => (id, p.simplify))))
     case MatchedClassLike(head, entries) =>
@@ -308,7 +311,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case pattern: ClassLike => pattern
     case pattern: Record => pattern
     case pattern: Tuple => pattern
-    case pattern: Literal => pattern
+    case pattern: (Literal | DecimalRange) => pattern
     case _: MatchedClassLike => lastWords("MatchedClassLike encountered during expansion")
   
   /** Unwrap `Rename` patterns until we reach a non-`Rename` pattern. Collect
@@ -320,6 +323,9 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   
   def showDbg(using DebugPrinter): Str = this match
     case Literal(lit) => lit.idStr
+    case range: DecimalRange =>
+      val op = if range.rightInclusive then "..=" else "..<"
+      s"${range.lower.idStr} $op ${range.upper.idStr}"
     case ClassLike(head, arguments) =>
       val argumentsText = arguments.fold(""):
         _.iterator.map((id, p) => s"${id.name}: ${p.showDbg}").mkString(" { ", ", ", " }")
@@ -358,6 +364,14 @@ object Pattern:
   sealed trait NonCompositional[+K <: Kind.Complete] extends Pattern[K]
   
   final case class Literal(lit: syntax.Literal) extends NonCompositional[Kind.Expanded]
+
+  /** An interval of numbers. Dispatch checks the `Num` domain, including
+    * in branches for integer and literal subcases. The bounds remain to
+    * be checked inside each such branch.
+    */
+  final case class DecimalRange(
+      domain: ClassLikeHead, lower: Tree.DecLit, upper: Tree.DecLit, rightInclusive: Bool
+  ) extends NonCompositional[Kind.Specialized]
 
   /** A source-preserving constructor head. Equality is intentionally based on
     * the resolved symbol alone so specialization still groups different source
@@ -495,6 +509,7 @@ extension (pattern: ExPat)
   def specialize(head: Opt[Head], matchedClasses: Set[ClassLikeHead]): SpPat = pattern.map:
     case Literal(lit) if head.contains(lit) => Wildcard
     case Literal(_) => Never
+    case range: DecimalRange => if matchedClasses.contains(range.domain) then range else Never
     // A class test with arguments must also match its fields. Keep the
     // source constructor for reconstruction even in a subclass branch.
     case ClassLike(cls, arguments) if matchedClasses.contains(cls) =>
