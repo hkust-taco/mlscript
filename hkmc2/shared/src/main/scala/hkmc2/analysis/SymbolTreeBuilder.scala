@@ -92,7 +92,12 @@ class SymbolTreeBuilder(
 
   private def classLikeNode(definition: ClassLikeDef, ownerStableId: Str, index: Int): SymbolNode =
     val stableId = memberStableId(ownerStableId, definition.bsym.nme, kindForClassLike(definition), definition.toLoc, index)
-    val parameterChildren = definition.paramsOpt.toList.flatMap(parametersInList(_, stableId, SymbolKind.Parameter))
+    val parameterChildren = definition match
+      // Patterns keep their source parameters separately from the generated methods.
+      case pattern: PatternDef => parametersInList(pattern.parameters, stableId)
+      case _ =>
+        (definition.paramsOpt.iterator ++ definition.auxParams.iterator)
+          .flatMap(params => parametersInList(params.allParams, stableId)).toList
     val memberChildren = definitionNodes(definition.body.blk.stats, stableId)
     SymbolNode(
       allocateId(stableId),
@@ -141,18 +146,18 @@ class SymbolTreeBuilder(
   private def parameterNodes(params: Ls[ParamList], ownerStableId: Str): Ls[SymbolNode] =
     params.zipWithIndex.flatMap:
       case (paramList, listIndex) =>
-        parametersInList(paramList, s"$ownerStableId/params:$listIndex", SymbolKind.Parameter)
+        parametersInList(paramList.allParams, s"$ownerStableId/params:$listIndex")
 
-  private def parametersInList(paramList: ParamList, ownerStableId: Str, kind: SymbolKind): Ls[SymbolNode] =
-    paramList.allParams.zipWithIndex.map:
+  private def parametersInList(params: Ls[Param], ownerStableId: Str): Ls[SymbolNode] =
+    params.zipWithIndex.map:
       case (param, index) =>
-        val stableId = memberStableId(ownerStableId, param.sym.nme, kind, param.toLoc, index)
+        val stableId = memberStableId(ownerStableId, param.sym.nme, SymbolKind.Parameter, param.toLoc, index)
         SymbolNode(
           allocateId(stableId),
           stableId,
           param.sym.nme,
           param.sym.nme,
-          kind,
+          SymbolKind.Parameter,
           originFor(param.sym.name.nonEmpty, param.toLoc),
           param.toLoc.map(SourceRange.fromLoc),
           param.sym.toLoc.map(SourceRange.fromLoc).orElse(param.toLoc.map(SourceRange.fromLoc)),

@@ -86,6 +86,24 @@ abstract class AnalysisTestBase extends AnyFunSuite:
       assert(compiler.compileModule(source))
       assert(session.fs.exists(output))
 
+  test("the outline includes every constructor list and the parameters of a pattern"):
+    withSession: (session, dir) =>
+      val source = dir / "Pair.mls"
+      session.fs.write(source,
+        """|#lang(0.3.x)
+           |class Pair(first)(second) {}
+           |pattern PairLike(x, y) = [x, y]
+           |""".stripMargin)
+      val document = new analysis.Analyzer(using session).analyze(source)
+      assert(document.diagnostics.isEmpty)
+      val root = document.root.get
+      def parameters(node: analysis.SymbolNode): Ls[Str] =
+        node.children.collect:
+          case param if param.kind is analysis.SymbolKind.Parameter => param.name
+      assert(parameters(child(root, "Pair")) === ("first" :: "second" :: Nil))
+      val pattern = root.children.find(_.kind is analysis.SymbolKind.Pattern).get
+      assert(parameters(pattern) === ("x" :: "y" :: Nil))
+
   test("analysis lets an import shadow a prelude name in the file's own scope"):
     withSession: (session, dir) =>
       given CompilerCtx = session
