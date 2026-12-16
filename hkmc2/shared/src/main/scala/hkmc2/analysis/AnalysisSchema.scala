@@ -84,10 +84,35 @@ final case class SymbolNode(
     source: Opt[SourceInfo],
 )
 
+/** The diagnostics of one request that are about the file at `path`. */
 final case class FileDiagnostics(
     path: Str,
     diagnostics: Ls[Diagnostic],
 )
+object FileDiagnostics:
+  
+  /** Collects the diagnostics of one request and groups them by the file that each is about.
+    *
+    * A request reports the diagnostics of every source it builds, including the imports of the
+    * requested file, and the source offsets of a diagnostic only make sense in the file that
+    * its locations belong to. A diagnostic is therefore about the file of its first message
+    * that has a location, which is the main message whenever that one has a location. */
+  final class Collector:
+    private val groups = collection.mutable.LinkedHashMap.empty[Str, collection.mutable.ListBuffer[Diagnostic]]
+    
+    /** The `Raise` to use while processing `file`,
+      * which is the file of the diagnostics that have no location at all. */
+    def raiseFor(file: hkmc2.io.Path): hkmc2.Raise = diagnostic =>
+      val located = diagnostic.allMsgs.collectFirst:
+        case (_, S(loc)) => loc.origin.fileName
+      groups.getOrElseUpdate(located.getOrElse(file).toString, collection.mutable.ListBuffer.empty) += diagnostic
+    
+    /** The groups, in the order in which their files first received a diagnostic. */
+    def result: Ls[FileDiagnostics] =
+      groups.iterator.map((path, diagnostics) => FileDiagnostics(path, diagnostics.toList)).toList
+    
+    /** Forget the collected diagnostics, so that the next request starts without any. */
+    def clear(): Unit = groups.clear()
 
 final case class AnalysisDocument(
     schema: Str,

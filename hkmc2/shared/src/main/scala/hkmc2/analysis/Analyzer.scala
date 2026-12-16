@@ -11,13 +11,11 @@ import hkmc2.utils.*, shorthands.*
 class Analyzer(using cctx: CompilerCtx):
 
   /** Elaborate a source without emitting JavaScript or publishing a partial root artifact.
-    * Diagnostics belong to this request only and follow the first report for each file. */
+    * Diagnostics belong to this request only and are grouped by the file that each is about
+    * (see [[FileDiagnostics.Collector]]). */
   def analyze(file: io.Path): AnalysisDocument =
-    val diagnostics = collection.mutable.LinkedHashMap.empty[Str, collection.mutable.ListBuffer[Diagnostic]]
-    given Raise = diagnostic =>
-      val path = diagnostic.allMsgs.collectFirst:
-        case (_, S(loc)) => loc.origin.fileName
-      diagnostics.getOrElseUpdate(path.getOrElse(file).toString, collection.mutable.ListBuffer.empty) += diagnostic
+    val diagnostics = new FileDiagnostics.Collector
+    given Raise = diagnostics.raiseFor(file)
     given State = new State
     given DebugPrinter = new DebugPrinter
     given TL = TraceLogger.silent
@@ -47,7 +45,7 @@ class Analyzer(using cctx: CompilerCtx):
       N,
       file.toString,
       S(builder.buildRoot()),
-      diagnostics.iterator.map((path, reports) => FileDiagnostics(path, reports.toList)).toList,
+      diagnostics.result,
       builder.dependencies(),
     )
 

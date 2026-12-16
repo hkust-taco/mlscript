@@ -98,11 +98,10 @@ object AnalysisJsCodec:
               case Message.Text(text) => js.Dynamic.literal(text = text)
               case Message.Code(ty) => ty.showIn(0)(using ctx)
             .toJSArray,
+            // The offsets of a location index into the location's own file, which can
+            // differ from the file of the group for a message about another file.
             location = loc match
-              case S(loc) => js.Dynamic.literal(
-                start = loc.spanStart,
-                end = loc.spanEnd,
-              )
+              case S(loc) => sourceRange(SourceRange.fromLoc(loc))
               case N => null
           )
       .toJSArray,

@@ -8,27 +8,18 @@ import hkmc2.utils.shorthands._
 import scala.util.matching.Regex
 import scala.scalajs.js, js.JSConverters.*
 import scala.collection.immutable
-import scala.collection.mutable.Map as MutMap
 
 import io.*
 import analysis.*
-import scala.collection.mutable.Buffer
 
 @JSExportTopLevel("Compiler")
 class Compiler(using cctx: CompilerCtx):
   
-  private val pathDiagnosticsMap = MutMap.empty[Str, (Int, Buffer[Diagnostic])]
+  // The diagnostics of the compilation request in progress. Each request reads and then clears them.
+  private val requestDiagnostics = new FileDiagnostics.Collector
   
-  private def mkRaise(path: io.Path): Raise = d =>
-    pathDiagnosticsMap.getOrElseUpdate(path.toString, (pathDiagnosticsMap.size, Buffer.empty))._2 += d
-  
-  private val compiler = MLsCompiler(mkRaise)
+  private val compiler = MLsCompiler(requestDiagnostics.raiseFor)
   private val analyzer = new Analyzer
-
-  private def collectDiagnosticFiles(): Ls[FileDiagnostics] =
-    pathDiagnosticsMap.toList.sortBy(_._2._1).map:
-      case (path, (_, diagnostics)) =>
-        FileDiagnostics(path, diagnostics.toList)
 
   @JSExport
   def analyze(filePath: Str): js.Dynamic =
@@ -38,11 +29,11 @@ class Compiler(using cctx: CompilerCtx):
   def compile(filePath: Str): CompilationResult =
     try
       val written = compiler.compileModule(Path(filePath))
-      val perFileDiagnostics = collectDiagnosticFiles().iterator.map(AnalysisJsCodec.fileDiagnostics).toJSArray
+      val perFileDiagnostics = requestDiagnostics.result.iterator.map(AnalysisJsCodec.fileDiagnostics).toJSArray
       new CompilationResult:
         val compiled = written
         val diagnostics = perFileDiagnostics
-    finally pathDiagnosticsMap.clear()
+    finally requestDiagnostics.clear()
 
 /** The result of [[Compiler.compile]], a plain JavaScript object. */
 trait CompilationResult extends js.Object:
@@ -50,7 +41,10 @@ trait CompilationResult extends js.Object:
     * A request that reuses a cached WASM artifact with errors reports no diagnostics, so only this distinguishes it
     * from a successful compilation. */
   val compiled: Bool
-  /** The diagnostics reported by this request, grouped by file, in the order in which the files first reported one. */
+  /** The diagnostics reported by this request, including those of the imported sources that it built.
+    * Each group has the `path` of the file that its `diagnostics` are about, and the groups are in the order
+    * in which their files first received one. Every location of a message names its own `file`, which
+    * differs from the group's `path` when a message refers to another file. */
   val diagnostics: js.Array[js.Dynamic]
 
 /** Compile sources from a host-provided filesystem using the supplied library paths.

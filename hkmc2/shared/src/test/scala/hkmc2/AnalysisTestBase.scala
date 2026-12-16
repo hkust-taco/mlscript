@@ -67,3 +67,19 @@ abstract class AnalysisTestBase extends AnyFunSuite:
       val compiler = MLsCompiler(_ => diagnostic => fail(diagnostic.theMsg))
       assert(compiler.compileModule(source))
       assert(session.fs.exists(output))
+
+  test("analysis groups the diagnostics of an imported source under that source"):
+    withSession: (session, dir) =>
+      val dependency = dir / "BrokenDependency.mls"
+      val importer = dir / "DependencyImporter.mls"
+      session.fs.write(dependency, "#lang(0.3.x)\nval BrokenDependency = missingName\n")
+      session.fs.write(importer,
+        """|#lang(0.3.x)
+           |import "./BrokenDependency.mls"
+           |val DependencyImporter = BrokenDependency
+           |""".stripMargin)
+      val document = new analysis.Analyzer(using session).analyze(importer)
+      // The offsets of these diagnostics index into the dependency, so an editor
+      // that marked them in the importer would underline unrelated text.
+      assert(document.diagnostics.map(_.path) === (dependency.toString :: Nil))
+      assert(document.diagnostics.flatMap(_.diagnostics).map(_.theMsg) === ("Name not found: missingName" :: Nil))
