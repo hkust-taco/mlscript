@@ -78,3 +78,68 @@ if [[1], 'b] is [[(1 => 'a) | (2 => 'c)], _] as [[x], y] then [x.toUpperCase(), 
 :expect [2, "B"]
 if [1, 'b] is [Increment, _] as xs then [xs.length, xs.1.toUpperCase()]
 //│ = [2, "B"]
+
+
+// A tuple pattern with a spread also returns a new tuple when a sub-pattern changes its
+// input. Selections on the result must see the outputs, not the matched elements.
+:expect "ZERO"
+if [0, 'a] is [(0 => 'zero), ...rest] as res then res.0.toUpperCase()
+//│ = "ZERO"
+
+:e
+if ['a, 1] is [(Str => 0), ...rest] as res then res.0.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if ['a, 1] is [(Str => 0), ...rest] as res then res.0.toUpperCase()
+//│ ║        	                                                ^^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	if ['a, 1] is [(Str => 0), ...rest] as res then res.0.toUpperCase()
+//│ ╙──      	                       ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The elements of the middle output take the place of the matched slice.
+:expect "XY"
+if [0, 1, 'a] is [0, ...([_] => ['x, 'y]), (Str => 5)] as res then res.1.toUpperCase() + res.2.toUpperCase()
+//│ = "XY"
+
+:e
+if [0, 1, 'a] is [0, ...([_] => ['x, 'y]), (Str => 5)] as res then res.3.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if [0, 1, 'a] is [0, ...([_] => ['x, 'y]), (Str => 5)] as res then res.3.toUpperCase()
+//│ ║        	                                                                   ^^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	if [0, 1, 'a] is [0, ...([_] => ['x, 'y]), (Str => 5)] as res then res.3.toUpperCase()
+//│ ╙──      	                                                   ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A spread pattern that changes nothing returns its input, which stays mutable.
+:expect [true, 4]
+let numbers = mut [1, 2, 3]
+if numbers is [1, ...rest] as res then [res === numbers, res.push(4)]
+//│ = [true, 4]
+//│ numbers = [1, 2, 3, 4]
+
+// FIXME: The output of a named pattern has no shape. A tuple that spreads such an output
+// has none either, so lowering rejects selections on it without a resolution error.
+pattern Duplicate = [x, y] => [x, x, y]
+
+:expect [0, 1, 1, 2]
+if [0, 1, 2] is [0, ...Duplicate] as res then res
+//│ = [0, 1, 1, 2]
+
+:fixme
+:expect 4
+if [0, 1, 2] is [0, ...Duplicate] as res then res.length
+//│ ╔══[COMPILATION ERROR] This selection of member 'length' has no resolved target
+//│ ║  l.+1: 	if [0, 1, 2] is [0, ...Duplicate] as res then res.length
+//│ ╙──      	                                              ^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '4', got: 'undefined'
+
+:fixme
+:expect "2"
+if 1 is Increment as n then n.toString()
+//│ ╔══[COMPILATION ERROR] This selection of member 'toString' has no resolved target
+//│ ║  l.+1: 	if 1 is Increment as n then n.toString()
+//│ ╙──      	                            ^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '"2"', got: 'undefined'

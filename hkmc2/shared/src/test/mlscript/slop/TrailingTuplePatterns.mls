@@ -52,3 +52,8 @@ LastTwo.apply([0, 1, 2])
 :expect [0, "a", "b"]
 Mark.apply([0, 1, 2])
 //│ = [0, "a", "b"]
+
+// Resolution reads the rebuilt tuple's fields at the same positions.
+:expect "AB"
+if [0, 1, 2] is [..., (1 => 'a), (2 => 'b)] as marked then marked.1.toUpperCase() + marked.2.toUpperCase()
+//│ = "AB"
