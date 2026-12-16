@@ -138,7 +138,8 @@ class SymbolTreeBuilder(
       // A pattern has no constructor: `parameters` holds the parameters written in its header.
       case pattern: PatternDef => parametersInList(pattern.parameters, stableId)
       case _ => parameterNodes(definition.paramsOpt.toList ::: definition.auxParams, stableId)
-    val memberChildren = definitionNodes(definition.body.blk.stats, stableId)
+    // Parent arguments can contain local definitions before the first body member.
+    val memberChildren = definitionNodes(definition.ext.toList ::: definition.body.blk.stats, stableId)
     // Exclude both forms of generated constructor bindings. A non-field parameter
     // of `constructor(x)` introduces a lexical declaration and its initializer.
     val hasBody = definition.body.blk.stats.exists:

@@ -105,6 +105,24 @@ abstract class AnalysisTestBase extends AnyFunSuite:
       assert(run.children.map(_.name) === ("perform" :: Nil))
       assert(child(run, "perform").children.map(_.name) === ("arg" :: "k" :: "local" :: Nil))
 
+  test("the outline visits parent arguments before the class body"):
+    withSession: (session, dir) =>
+      val source = dir / "Derived.mls"
+      session.fs.write(source,
+        """|#lang(0.3.x)
+           |open class Base(x) {}
+           |class Derived extends Base({
+           |  fun initializer() = 1
+           |  initializer()
+           |}) {
+           |  val member = 42
+           |}
+           |""".stripMargin)
+      val document = new analysis.Analyzer(using session).analyze(source)
+      assert(document.diagnostics.isEmpty)
+      val derived = child(document.root.get, "Derived")
+      assert(derived.children.map(_.name) === ("initializer" :: "member" :: Nil))
+
   test("analysis reports only the current edit and leaves compilation free to emit the root"):
     withSession: (session, dir) =>
       given CompilerCtx = session
