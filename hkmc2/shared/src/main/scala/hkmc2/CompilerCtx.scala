@@ -66,7 +66,13 @@ class CompilerCtx(
   /** Analyze a document without caching its incomplete IR. Its imports share the
     * session cache and participate in the same cycle checks as compiled files. */
   private[hkmc2] def forAnalysis(file: io.Path)(using Raise): CompilerCtx =
-    derive(file, new CompilerCtx.DependencyRecorder(summon[Raise]))
+    derive(file, new CompilerCtx.DependencyRecorder(summon[Raise], dependencyRecorder))
+
+  /** A circular import has no artifact to supply its transitive dependencies.
+    * Any link of the cycle could change before the next request, so restrict
+    * reuse of the recovery binding and its importers to this request. */
+  private[hkmc2] def recordImportCycle(): Unit =
+    dependencyRecorder.foreach(_.noteCycle())
 
   /** Record explicit source imports separately from internal runtime/cache dependencies.
     * Keep the artifact itself: its symbols, rather than a second path lookup, own the import. */
@@ -140,7 +146,7 @@ class CompilerCtx(
     
     def mk =
       given reporter: Diagnostic.Reporter = new Diagnostic.Reporter(report)
-      val dependencies = new CompilerCtx.DependencyRecorder(report)
+      val dependencies = new CompilerCtx.DependencyRecorder(report, dependencyRecorder)
       val modulePath = moduleResolver.jsTarget(file).toString
       val debug = new DebugContext
       val state = new Elaborator.State
@@ -303,6 +309,8 @@ class CompilerCtx(
             case SourceDependency.FileTarget(path, target) => lookupImportFile(path) == target
             case SourceDependency.Resolution(path, from, previous) =>
               moduleResolver.tryResolveModulePath(path, from) == previous
+            case SourceDependency.CircularImport(requestId) =>
+              dependencyRecorder.exists(_.requestId is requestId)
           },
       create = mk,
     )
@@ -384,7 +392,10 @@ object CompilerCtx:
 
   /** @param report The `Raise` of the outermost request, to which the artifacts requested while
     *   building the recorder's artifact report their diagnostics. */
-  private[hkmc2] final class DependencyRecorder(val report: Raise):
+  private[hkmc2] final class DependencyRecorder(val report: Raise, parent: Opt[DependencyRecorder]):
+    // Preserve symbol sharing on repeated imports within a request. Only the token,
+    // never the request's diagnostic sink or build state, can outlive it in the cache.
+    val requestId: Object = parent.fold(new Object)(_.requestId)
     val sourceImports = collection.mutable.ArrayBuffer.empty[SourceImport]
     // Keep the timestamp in the set element rather than mapping paths to timestamps. If a source
     // changes while one artifact is being built and two branches observe different versions, both
@@ -397,6 +408,9 @@ object CompilerCtx:
 
     def noteFile(path: io.Path, target: Opt[io.Path]): Unit =
       dependencies += SourceDependency.FileTarget(path, target)
+
+    def noteCycle(): Unit =
+      dependencies += SourceDependency.CircularImport(requestId)
 
     def noteResolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule]): Unit =
       dependencies += SourceDependency.Resolution(path, from, result)
@@ -472,9 +486,10 @@ object CompilerCache:
   /** @param loc The location of the import statement in the importing unit. */
   final case class SourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc])
 
-  /** A source version, file target or module lookup observed while building an artifact
-    * or one of its transitive dependencies. */
+  /** A source version, file target, module lookup or import cycle observed while building
+    * an artifact or one of its transitive dependencies. */
   enum SourceDependency:
+    case CircularImport(requestId: Object)
     case Present(path: io.Path, lastChangedTimestamp: Long)
     case FileTarget(path: io.Path, target: Opt[io.Path])
     case Resolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule])

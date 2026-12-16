@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { compiler, files, setFile, writes } from "./compiler-host.mjs";
+import { compiler, files, reads, setFile, writes } from "./compiler-host.mjs";
 
 setFile(
   "/some-file.mls",
@@ -92,5 +92,20 @@ assert.deepEqual(emitted.match(/^import .* from "\.\/Foo\.js";$/gm), ['import * 
 assert.match(emitted, /= F;$/m);
 assert.match(emitted, /= \("default" in F \? F\.default : F\)\.value;$/m);
 assert.match(emitted, /= \("default" in F \? F\.default : F\);$/m);
+
+// Analysis builds C while A is already on the import stack. Both requests for C
+// must share one recovery artifact, but a later compilation needs a real binding for A.
+setFile("/A.mls", '#lang(0.3.x)\nimport "./B.mls"\nval A = B\n');
+setFile("/B.mls", '#lang(0.3.x)\nimport "./C.mls"\nimport "./C.mls" as AlsoC\nval B = [C, AlsoC]\n');
+setFile("/C.mls", '#lang(0.3.x)\nimport "./A.mls"\nval C = A\n');
+const cycle = compiler.analyze("/A.mls");
+assert.ok(messages(cycle).some(([, , message]) => message.includes("Circular imports")));
+assert.equal(reads.filter(path => path === "/C.mls").length, 1);
+
+// Editing only B breaks the cycle. Neither C nor its direct import A has changed.
+setFile("/B.mls", "#lang(0.3.x)\nval B = 42\n");
+const repaired = compiler.compile("/C.mls");
+assert.deepEqual(repaired.diagnostics, []);
+assert.match(files.get("/C.mjs"), /from "\.\/A\.mjs";/);
 
 console.log("analyze and compile smoke passed");
