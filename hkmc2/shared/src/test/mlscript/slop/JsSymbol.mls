@@ -176,7 +176,7 @@ class MutablePrefix {
 //│ ║  l.+2: 	  @jsSymbol(changing.key) fun read() = 0
 //│ ╙──      	            ^^^^^^^^^^^^
 
-// The annotation is a prelude declaration, usable through ordinary opens.
+// The annotation is a prelude declaration, usable through ordinary imports.
 :expect [50, 51]
 private fun opened() =
   open annotations.{ jsSymbol }
@@ -340,7 +340,7 @@ set localCell(0).value = 63
 //│ ╙──      	         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// Opened calls must use the same checked key lowering as explicit selections.
+// Calls of wildcard-imported names must use the same checked key lowering as explicit selections.
 :e
 private fun openedEscaped() =
   val instance = moduleKey(0)

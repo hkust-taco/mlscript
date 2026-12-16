@@ -466,7 +466,7 @@ final class ResolutionContext private[semantics] (
         if eager || unresolved then messages else Nil)
 
   /** A wildcard source can publish a matching alternative after its first miss.
-    * Keep one witness per reference and opened source until the block completes;
+    * Keep one witness per reference and imported source until the block completes;
     * a source with no matching alternatives contributes nothing to the lookup.
     * Only eager lookup records these misses. Unknown public inputs retain their
     * separate error path, even when a different source supplies a candidate.
@@ -626,7 +626,7 @@ final class ResolutionContext private[semantics] (
           case _ => target.describeKind
         kind -> definition
     /** Lowering compiles a reference with several targets, or with a receiver of unknown shape, to a property access
-      * (see Lowering.newSelection and Lowering.openSelection). That access cannot reach private storage, so it would
+      * (see Lowering.newSelection and Lowering.wildcardImportSelection). That access cannot reach private storage, so it would
       * silently select another member for the receivers whose private member is accessible.
       * Since private members are never overridden, no other target can stand for a private target either. */
     def checkPrivateMix(ref: NewResolvable): Ls[Diagnostic] =
@@ -914,10 +914,10 @@ private[semantics] final class ImplicitNamespaces(val scope: SrcScope):
     * probes, whereas provided types also follow inference inputs, hence the direction flag. */
   val observedTypes = mutable.HashSet.empty[(DeclaredType, Bool)]
   val observedClasses = mutable.HashSet.empty[ClassLikeDef]
-  /** Whether the reference fell back to its wildcard opens when its block was elaborated
+  /** Whether the reference fell back to its wildcard imports when its block was elaborated
     * because no namespace was known then. A namespace found later cannot override them. */
   var fellBack: Bool = false
-  /** Whether the reference's block was elaborated, deciding between namespaces and wildcard opens. */
+  /** Whether the reference's block was elaborated, deciding between namespaces and wildcard imports. */
   var settled: Bool = false
   /** Whether the reference is the head of a constructor pattern, whose namespaces are those of
     * its scrutinees rather than of the types required of its value. */

@@ -111,7 +111,7 @@ module Foo with
 fun foo(x) = if x is Foo.
   Bar then "Bar"
   Foo then "Foo"
-//│ ╔══[COMPILATION ERROR] Unrecognized pattern split (open-in).
+//│ ╔══[COMPILATION ERROR] Unrecognized pattern split (local import).
 //│ ║  l.+1: 	fun foo(x) = if x is Foo.
 //│ ║        	                     ^^^^
 //│ ║  l.+2: 	  Bar then "Bar"

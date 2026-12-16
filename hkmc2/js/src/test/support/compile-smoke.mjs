@@ -1,15 +1,54 @@
 import assert from "node:assert/strict";
-import { compiler, files, writes } from "./compiler-host.mjs";
+import {
+  BrowserCompiler, InMemoryFileSystem, compiler, failNextWrite, files, paths, reads, setFile, writes,
+} from "./compiler-host.mjs";
 
-files.set("/Main.mls", '#lang(0.3.x)\nimport "std/Example.mls"\nval Main = Example.inc(41)\n');
+const messages = result =>
+  result.diagnostics.flatMap(group => group.diagnostics.map(diagnostic => diagnostic.mainMessage));
+const readCount = filePath => reads.filter(read => read === filePath).length;
+
+setFile("/Main.mls", '#lang(0.3.x)\nimport "std/Example.mls"\nval Main = Example.inc(41)\n');
 const result = compiler.compile("/Main.mls");
 assert.deepEqual(result.diagnostics, []);
 assert.equal(result.compiled, true);
 assert.ok(writes.includes("/Main.mjs"));
 assert.match(files.get("/Main.mjs"), /export default Main/);
 
-files.set("/Broken.mls", "#lang(0.3.x)\nval Broken = missingName\n");
+setFile("/Broken.mls", "#lang(0.3.x)\nval Broken = missingName\n");
 assert.ok(compiler.compile("/Broken.mls").diagnostics.length > 0);
-files.set("/Clean.mls", "#lang(0.3.x)\nval Clean = 1\n");
+setFile("/Clean.mls", "#lang(0.3.x)\nval Clean = 1\n");
 assert.deepEqual(compiler.compile("/Clean.mls").diagnostics, []);
+
+// One compiler instance is one session: later requests reuse the sources that earlier ones elaborated.
+for (const shared of ["/std/Prelude.mls", "/std/Runtime.mls", "/std/Example.mls"]) {
+  assert.equal(readCount(shared), 1, shared);
+}
+
+// A source whose timestamp has increased is compiled again, and so are its importers.
+setFile("/Dependency.mls", "#lang(0.3.x)\nfun Dependency() = 1\n");
+setFile("/Importer.mls", '#lang(0.3.x)\nimport "./Dependency.mls"\nfun Importer() = Dependency()\n');
+assert.deepEqual(compiler.compile("/Importer.mls").diagnostics, []);
+assert.deepEqual(compiler.compile("/Importer.mls").diagnostics, []);
+assert.equal(readCount("/Dependency.mls"), 1);
+setFile("/Dependency.mls", "#lang(0.3.x)\nfun Dependency() = missingAfterEdit\n");
+assert.ok(messages(compiler.compile("/Importer.mls")).some(message => message.includes("missingAfterEdit")));
+assert.equal(readCount("/Dependency.mls"), 2);
+
+// An error thrown by a host callback reaches the caller of `compile`, and the diagnostics
+// that the failed request had collected are not reported by the next request.
+setFile("/Failing.mls", "#lang(0.3.x)\nval Failing = missingBeforeFailure\n");
+const storageFull = new Error("storage is full");
+failNextWrite(storageFull);
+assert.throws(() => compiler.compile("/Failing.mls"), error => error === storageFull);
+assert.deepEqual(compiler.compile("/Clean.mls").diagnostics, []);
+
+// The compiler accepts any of its file systems. A host without storage of its own
+// can let the compiler keep the files in memory and read the output back from there.
+const memory = InMemoryFileSystem([...files].filter(([filePath]) => filePath.startsWith("/std/")));
+memory.write("/Stored.mls", '#lang(0.3.x)\nimport "std/Example.mls"\nval Stored = Example.inc(41)\n');
+const stored = new BrowserCompiler(memory, paths).compile("/Stored.mls");
+assert.deepEqual(stored.diagnostics, []);
+assert.equal(stored.compiled, true);
+assert.match(memory.read("/Stored.mjs"), /export default Stored/);
+
 console.log("compile smoke passed");

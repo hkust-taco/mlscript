@@ -86,16 +86,18 @@ class FindPRTests(unittest.TestCase):
 
 class CommentTests(unittest.TestCase):
     commit = {"id": "0123456789abcdef", "url": "https://example.com/c"}
-    base_commit = {"id": "fedcba9876543210", "url": "https://example.com/b"}
+    base_commit = {"id": "fedcba9876543210" * 2 + "fedcba98", "url": "https://example.com/b"}
 
-    def comment(self, results, base):
-        return pr_page.comment(results, base, self.base_commit, self.commit, "https://example.com/page", "https://example.com/run")
+    def comment(self, results, base, ranges=None, confirmation=None):
+        return pr_page.comment(results, base, self.base_commit, ranges or {}, confirmation, self.commit,
+                               "https://example.com/page", "https://example.com/run")
 
     def test_lists_the_largest_changes_over_the_threshold(self):
         results = {"time": [bench(f"t{i}", 100 + 10 * i) for i in range(8)], "memory": [bench("m", 100, "MB")]}
         base = {**{f"t{i}": 100 for i in range(8)}, "m": 100}
         text = self.comment(results, base)
-        self.assertIn("7 metrics changed by more than 5%; the 5 largest:", text)
+        self.assertIn("7 metrics changed by more than 5% and beyond its range over the last 20 `hkmc2` commits; "
+                      "the 5 largest:", text)
         self.assertIn("| t7 | 100.0 ms | 170.0 ms | +70.0% ⚠️ |", text)
         self.assertNotIn("| t2 |", text)
         self.assertIn("memory +0.0%", text)
@@ -103,12 +105,86 @@ class CommentTests(unittest.TestCase):
 
     def test_says_when_nothing_changed(self):
         text = self.comment({"time": [bench("t", 101)], "memory": []}, {"t": 100})
-        self.assertIn("No metric changed by more than 5%.", text)
+        self.assertIn("No metric changed by more than 5%", text)
         self.assertNotIn("memory", text)
 
+    def test_ignores_changes_within_the_recent_range_and_rss(self):
+        results = {"time": [bench("t", 110)], "memory": [bench("nofib / run / peak RSS", 313, "MB")]}
+        text = self.comment(results, {"t": 100, "nofib / run / peak RSS": 218}, {"t": (95, 112)})
+        self.assertIn("No metric changed", text)
+        # RSS is left out of the geometric mean of memory, which then has no metric.
+        self.assertNotIn("memory", text)
+
+    def test_reports_the_alternating_measurements(self):
+        results = {"time": [bench("t", 120), bench("u", 130)], "memory": []}
+        confirmation = {"base": self.base_commit["id"], "rounds": 3, "metrics": [
+            {"name": "t", "unit": "ms", "base": [100, 101, 99], "head": [100, 102, 98]},
+            {"name": "u", "unit": "ms", "base": [100, 101, 99], "head": [130, 129, 131]}]}
+        text = self.comment(results, {"t": 100, "u": 100}, confirmation=confirmation)
+        self.assertIn("All were measured again 3 times, alternating with `hkmc2` in the same job; "
+                      "1 of 2 reproduced the change.", text)
+        self.assertIn("| t | 100.0 ms | 120.0 ms | +20.0% | +0.0% (not reproduced) |", text)
+        self.assertIn("| u | 100.0 ms | 130.0 ms | +30.0% ⚠️ | +30.0% (reproduced) |", text)
+
+    def test_counts_only_the_metrics_measured_again(self):
+        # perf/confirm.py measures only the COMMENT_CHANGES largest flagged changes.
+        results = {"time": [bench(f"t{i}", 110 + i) for i in range(7)], "memory": []}
+        shown = [f"t{i}" for i in range(2, 7)]
+        confirmation = {"base": self.base_commit["id"], "rounds": 2, "metrics": [
+            {"name": name, "unit": "ms", "base": [100, 100], "head": [120, 120]} for name in shown]}
+        text = self.comment(results, {f"t{i}": 100 for i in range(7)}, confirmation=confirmation)
+        self.assertIn("7 metrics changed", text)
+        self.assertIn("The 5 largest were measured again 2 times, alternating with `hkmc2` in the same job; "
+                      "5 of 5 reproduced the change.", text)
+
+    def test_reversed_changes_are_not_reproduced(self):
+        results = {"time": [bench("t", 120), bench("u", 80)], "memory": []}
+        confirmation = {"base": self.base_commit["id"], "rounds": 2, "metrics": [
+            {"name": "t", "unit": "ms", "base": [100, 100], "head": [80, 80]},
+            {"name": "u", "unit": "ms", "base": [100, 100], "head": [120, 120]}]}
+        text = self.comment(results, {"t": 100, "u": 100}, confirmation=confirmation)
+        self.assertIn("0 of 2 reproduced", text)
+        self.assertIn("+20.0% | -20.0% (not reproduced)", text)
+        self.assertIn("-20.0% | +20.0% (not reproduced)", text)
+
+    def test_single_change_measured_again(self):
+        confirmation = {"base": self.base_commit["id"], "rounds": 5, "metrics": [
+            {"name": "t", "unit": "ms", "base": [1500] * 5, "head": [1495] * 5}]}
+        text = self.comment({"time": [bench("t", 1498)], "memory": []}, {"t": 1417}, confirmation=confirmation)
+        self.assertIn("It was measured again 5 times", text)
+        self.assertIn("| t | 1417.0 ms | 1498.0 ms | +5.7% | -0.3% (not reproduced) |", text)
+
+    def test_ignores_measurements_against_another_baseline(self):
+        confirmation = {"base": "0" * 40, "rounds": 3,
+                        "metrics": [{"name": "t", "unit": "ms", "base": [100], "head": [100]}]}
+        text = self.comment({"time": [bench("t", 120)], "memory": []}, {"t": 100}, confirmation=confirmation)
+        self.assertIn("| t | 100.0 ms | 120.0 ms | +20.0% ⚠️ |", text)
+        self.assertNotIn("measured again", text)
+
     def test_without_baseline(self):
-        text = pr_page.comment({"time": [bench("t", 1)], "memory": []}, {}, None, self.commit, "p", "r")
+        text = pr_page.comment({"time": [bench("t", 1)], "memory": []}, {}, None, {}, None, self.commit, "p", "r")
         self.assertIn("No `hkmc2` results are available to compare with yet.", text)
+
+
+class ConfirmationTests(unittest.TestCase):
+    valid = {"base": "a" * 40, "rounds": 1, "other": 1,
+             "metrics": [{"name": "nofib / run / JS", "unit": "ms", "base": [1.5], "head": [2], "x": 0}]}
+
+    def test_keeps_the_known_fields(self):
+        self.assertEqual(pr_page.validate_confirmation(self.valid),
+                         {"base": "a" * 40, "rounds": 1,
+                          "metrics": [{"name": "nofib / run / JS", "unit": "ms", "base": [1.5], "head": [2]}]})
+
+    def test_rejects_malformed_input(self):
+        metric = self.valid["metrics"][0]
+        for bad in ({**self.valid, "base": "<b>"}, {**self.valid, "rounds": True},
+                    {**self.valid, "metrics": [{**metric, "name": "a | b"}]},
+                    {**self.valid, "metrics": [{**metric, "head": []}]},
+                    {**self.valid, "metrics": [{**metric, "base": [float("nan")]}]},
+                    # Fewer samples than rounds, after a failed step.
+                    {**self.valid, "rounds": 2}):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                pr_page.validate_confirmation(bad)
 
 
 class DataTests(unittest.TestCase):
@@ -119,9 +195,11 @@ class DataTests(unittest.TestCase):
         timing = entry("base", "latency", 10)
         memory = entry("base", "heap", 30)
         recent = [entry(str(i), "latency", 20) for i in range(pr_page.HISTORY)]
-        history = {"entries": {"Time": [timing, *recent], "Memory": [memory]}}
+        history = {"entries": {"Time": [entry("older", "latency", 15), timing, *recent], "Memory": [memory]}}
         _, base = pr_page.compare.baseline(history)
-        page = pr_page.pr_data(history, [], {"number": 1, "title": "T", "html_url": "u"}, base)
+        ranges = pr_page.compare.noise_ranges(history, base)
+        page = pr_page.pr_data(history, [], {"number": 1, "title": "T", "html_url": "u"}, base, ranges)
+        self.assertEqual(page["pr"]["noiseRanges"]["latency"], (10, 15))
         self.assertEqual(page["pr"]["base"], "base")
         self.assertEqual(page["entries"], {"Time": [timing, *recent], "Memory": [memory]})
 
@@ -130,7 +208,7 @@ class DataTests(unittest.TestCase):
                                "Memory": []}}
         runs = [{"commit": {"id": "p"}, "date": 1, "benches": {"time": [bench("t", 1)], "memory": []}}]
         pr = {"number": 7, "title": "T", "html_url": "u"}
-        data = pr_page.pr_data(history, runs, pr, None)
+        data = pr_page.pr_data(history, runs, pr, None, {})
         time = data["entries"]["Time"]
         self.assertEqual(len(time), pr_page.HISTORY + 1)
         self.assertEqual(time[0]["commit"]["id"], "5")

@@ -83,7 +83,7 @@ trait UnresolvedRefImpl extends NewResolvableImpl:
   var namespacePrefixes: Ls[Term] = Nil
   /** The value of this reference before its namespace is known (see NamespaceProbe). */
   lazy val namespaceProbe: NamespaceProbe = NamespaceProbe(this)
-  def implicitNamespacing: Bool = self.lookup isnt NameLookup.Opens
+  def implicitNamespacing: Bool = self.lookup isnt NameLookup.Wildcards
   /** The written name, for diagnostics. */
   def writtenName: Str = if self.lookup is NameLookup.LeadingDot then "." + self.id.name else self.id.name
 
@@ -153,7 +153,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case MemberRef(sym) => "member reference"
       case ref: UnresolvedRef if ref.lookup is NameLookup.LeadingDot => "leading-dot selection"
       case UnresolvedRef(Nil, _) => "reference"
-      case UnresolvedRef(_, _) => "wildcard-open reference"
+      case UnresolvedRef(_, _) => "wildcard-import reference"
       case App(lhs, rhs) => "application"
       case TyApp(lhs, targs) => "type application"
       case _: Super => "super reference"
@@ -551,7 +551,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case Super(_, owner, id) => s"super[${owner.showDbg}].${id.name}"
     case NewSel(pre, nme, cls) => s"${pre.showDbg}.${cls.fold("")(c => s"${c.showDbg}#")}${nme.name}"
     case ref: UnresolvedRef if ref.lookup is NameLookup.LeadingDot => ref.writtenName
-    case UnresolvedRef(_, id) => s"${id.name}‹open›"
+    case UnresolvedRef(_, id) => s"${id.name}‹import›"
     case DynSel(pre, fld, _, _) => s"${pre.showDbg}[${fld.showDbg}]"
     case IfLike(kw, _, split) => s"${kw.name} { ${split.showDbg} }"
     case SynthIf(split) => s"if { ${split.showDbg} }"

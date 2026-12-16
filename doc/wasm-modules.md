@@ -28,9 +28,10 @@ fun Main() = N.answer()
 ```
 
 `MLsCompiler.compileModule` compiles the requested source and its source dependency
-graph. It writes a `.wat` and `.mjs` beside each source, and returns whether it
-emitted the requested module's code; a diagnostic loader for a failed build does
-not count. As with JavaScript
+graph. It writes each JavaScript loader at the resolver's output path, by
+default a `.mjs` beside the source, and writes the `.wat` beside the loader
+with the same base name. It returns whether it emitted the requested module's
+code. A diagnostic loader for a failed build does not count. As with JavaScript
 compilation, a definition named after the file is its default export. A root
 without such a definition is an entry-only module; importing it as MLscript source
 reports a missing-default diagnostic.
@@ -175,18 +176,22 @@ runtime source. It owns intrinsic implementations, canonical Unit storage/RTTI,
 and the exception tag. Its main block defines the Unit object, which its entry
 function initializes like a file's entry function initializes that file's
 singletons; the host library runs it before instantiating any other module. The host
-library `RuntimeWasm.mjs` in that directory is compiled from `RuntimeWasm.mls` by
+library is compiled from `RuntimeWasm.mls` in that directory by
 the main compilation tests. Git ignores this generated file; `hkmc2WasmTests/test`
 runs the main compilation suite before executing WASM diff tests so a fresh
-checkout generates it automatically. Distributions must include it alongside the
-runtime sources. Its MLscript source handles Binaryen validation
+checkout generates it automatically. Distributions must include the library at
+the resolver's output path for that source, by default `RuntimeWasm.mjs` beside
+the runtime sources. Its MLscript source handles Binaryen validation
 and disposal, runtime initialization, dependency loading, export wrappers, and
 worksheet sessions. Each file and worksheet instance receives its own literal
 memory and decoder closure. A later module cannot overwrite strings used by an
 earlier module.
 
-`RuntimeWasm.mjs` in that directory is reserved for the host library; a WASM source
-module that would overwrite it is rejected.
+The compiler reserves the host library's output path and the shared runtime's
+`RuntimeWasm.wat`. It rejects a WASM source module that would overwrite either file.
+Within a compilation graph, each loader and WAT file needs a distinct output path.
+For example, loaders named `app.js` and `app.mjs` in the same directory would
+both write `app.wat`. The compiler rejects such a graph before writing any files.
 
 Generated loaders contain ABI metadata and a small native ES-module bridge to
 `RuntimeWasm.loadModule`. The bridge supplies `import.meta.url`, dynamic `import()`,
@@ -243,9 +248,9 @@ exports the usual default and `wasmExports` bindings so static imports reach tha
 error, and it does not load the runtime or dependencies. The compilation result
 remains `false`, and no WAT is emitted for the failed module. A successful rebuild
 replaces the diagnostic loader. Failed compilation retains existing `.wat` files,
-including `RuntimeWasm.wat` when runtime compilation fails. The reserved
-`RuntimeWasm.mjs` host library never receives a diagnostic loader, even when a
-source module collides with its path.
+including `RuntimeWasm.wat` when runtime compilation fails. A graph with an output
+path collision produces no diagnostic loaders, so a failed build cannot replace
+the host library or a dependency sharing the same path.
 
 Dependencies compiled successfully during the request may already have been written;
 failure does not roll back those writes. Existing output can therefore be stale or
