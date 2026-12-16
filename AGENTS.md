@@ -47,6 +47,10 @@ Before adding new diff tests, make sure they are not already covered by existing
 All new diff-test files you create should go into `hkmc2/shared/src/test/mlscript/slop/`
 unless there is a good reason to put them elsewhere.
 
+When reporting or documenting a compiler finding from a temporary example, check that
+a committed diff test exercises the same observable behavior. If coverage is missing,
+retain the example and its golden output. Link the regression when reporting the finding.
+
 The legacy resolver (the `0.2.x` language, used whenever new resolution is disabled,
 including diff tests that do not import their directory's `.mls` configuration with `:.`)
 will be sunset soon. Do not spend effort fixing, extending, or adding tests for behavior
