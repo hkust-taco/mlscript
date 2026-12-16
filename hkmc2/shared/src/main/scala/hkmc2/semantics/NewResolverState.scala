@@ -281,6 +281,10 @@ final class NewResolverState(val owner: Elaborator.State):
   // in recursive pattern calls, where hosts compare source identities.
   private[semantics] val patternOutputs: Cache[Pattern, UnknownValueShape] =
     new Cache(_.patternOutputs, identity)
+  // Each rebuilt tuple has one positional layout. Its fields receive the outputs of
+  // individual sub-patterns, so alternatives never form a product of tuple candidates.
+  private[semantics] val tuplePatternOutputs: Cache[Pattern.Tuple, (Tup, Vector[TempSymbol])] =
+    new Cache(_.tuplePatternOutputs, identity)
   // The site and diagnostic source of the field reads of each record pattern, recorded by
   // the elaborator, which knows the type binders in scope (see NewResolver.matchShapePat).
   private[semantics] val recordPatternReads: Cache[Pattern.Record, (FlowSymbol, Term)] =
@@ -865,6 +869,19 @@ final class ResolutionContext private[semantics] (
     instances
   def patternOutput(pattern: Pattern)(make: => UnknownValueShape): UnknownValueShape =
     canonical(pattern, _.patternOutputs, pattern)(make)
+  /** Give a rebuilt tuple pattern a tuple literal whose fields track the element outputs.
+    * Allocate its field bindings once at the pattern site, in the scope of its type parameters.
+    */
+  def recordTuplePatternOutput(pattern: Pattern.Tuple, binders: Set[VarSymbol]): Unit =
+    pattern.initialData(state)
+    val slots = pattern.leading.iterator.map(_ => TempSymbol(N, initErasedType = N, "element")(using owner)).toVector
+    val tuple = new Tup(slots.iterator.map(slot => PlainFld(SimpleRef(slot)(N))).toList)(syntax.Tree.DummyTup).withLocOf(pattern)
+    recordLexicalBinders(tuple, binders)
+    state.tuplePatternOutputs.update(pattern, (tuple, slots))(using state.context)
+  def tuplePatternOutput(pattern: Pattern.Tuple): Opt[(Tup, Vector[TempSymbol])] =
+    val graph = pattern.originalData.owner
+    val defining = if graph == null then this else inGraph(graph.context)
+    defining.state.tuplePatternOutputs.get(pattern)(using defining)
   /** Record where the record pattern `pattern` reads its fields, written where `binders` are in scope. */
   def recordPatternReads(pattern: Pattern.Record, binders: Set[VarSymbol]): Unit =
     pattern.initialData(state)

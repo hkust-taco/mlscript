@@ -22,17 +22,13 @@ pattern Bin =
 
 fun f(x) = if x is Bin as res then res
 
-:todo
 :expect [false]
 f([0])
-//│ ═══[RUNTIME ERROR] Expected: '[false]', got: '[0]'
-//│ = [0]
+//│ = [false]
 
-:todo
 :expect [true]
 f([1])
-//│ ═══[RUNTIME ERROR] Expected: '[true]', got: '[1]'
-//│ = [1]
+//│ = [true]
 
 // ——— ——— ———
 

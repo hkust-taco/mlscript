@@ -4198,7 +4198,7 @@ extends Importer:
       pattern.variables.report // Report all invalid variables we found in `pattern`.
       Transform(pattern, correspondence, term(rhs, Trm)(using ctx ++ contextEntries))
     /** Elaborate tuple patterns like `[p1, p2, ...ps, pn]`. */
-    def tuple(ts: Ls[Tree]): Ctxl[Pattern.Tuple] =
+    def tuple(ts: Ls[Tree], source: Tree): Ctxl[Pattern.Tuple] =
       // We are accumulating two components: the leading patterns, the spread
       // part including the trailing patterns.
       val z = (Ls[Pattern](), N: Opt[(SpreadKind, Pattern, Ls[Pattern])])
@@ -4222,7 +4222,10 @@ extends Importer:
           // Found a tuple field while the spread pattern has been set. Add the
           // elaborated pattern to the trailing patterns.
           (leading, S((spreadKind, spread, go(t) :: trailing)))
-      Tuple(leading.reverse, spread)
+      val res = new Tuple(leading.reverse, spread).withLocOf(source)
+      if newResolution && spread.isEmpty && !preservesInput(res) then
+        rctx.recordTuplePatternOutput(res, ctx.typeBinders)
+      res
     /** Elaborate record patterns like `(a: p1, b: p2, ...pn)`. */
     def record(ps: Ls[Tree]): Ctxl[Pattern.Record] =
       val entries = ps.iterator.map(_.desugared).foldLeft(List[(Ident, Pattern)]()):
@@ -4252,8 +4255,8 @@ extends Importer:
       // Brackets.
       case Bra(BracketKind.Round | BracketKind.Curly, t) => go(t)
       // Tuple patterns like `[p1, p2, ...ps, pn]`. Their location spans the brackets, which no sub-pattern covers.
-      case TyTup(ps) => tuple(ps).withLocOf(t)
-      case Tup(ps) => tuple(ps).withLocOf(t)
+      case TyTup(ps) => tuple(ps, t)
+      case Tup(ps) => tuple(ps, t)
       case t: syntax.Literal => Literal(t)
       case Keywrd(Keyword.`undefined`) => Literal(bareUndefined(t))
       // Negation patterns: `~p`

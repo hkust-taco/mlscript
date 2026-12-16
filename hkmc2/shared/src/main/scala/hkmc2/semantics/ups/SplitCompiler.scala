@@ -144,6 +144,12 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * scrutinee as the produced output.
     */
   private def preservesOriginalScrutinee(pattern: SP): Bool =
+    // Definitions such as Pn = [Pn-1, Pn-1] share their sub-patterns. Expanding the
+    // definition tree at each occurrence would take exponential time. A recursive
+    // back edge assumes preservation on the current path, so only cache answers
+    // that did not depend on such an assumption.
+    lazy val known = HashMap.empty[(PatternSymbol, Map[VarSymbol, Bool]), Bool]
+    var backEdges = 0
     def loop(
         pattern: SP,
         parameters: Map[VarSymbol, Bool],
@@ -158,7 +164,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           case S(symbol: PatternSymbol) => symbol.defn match
             case N => false
             case S(defn) =>
-              if visiting contains symbol then true
+              if visiting contains symbol then
+                backEdges += 1
+                true
               else
                 val allArguments = arguments.getOrElse(Nil)
                 if allArguments.length < defn.patternParams.length then false
@@ -168,7 +176,13 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
                     defn.patternParams.iterator.map(_.sym).zip(
                       patternArguments.iterator.map(loop(_, parameters, visiting))
                     ).toMap
-                  loop(defn.pattern, parameterBindings, visiting + symbol)
+                  val key = symbol -> parameterBindings
+                  known.getOrElse(key, {
+                    val before = backEdges
+                    val result = loop(defn.pattern, parameterBindings, visiting + symbol)
+                    if backEdges == before then known(key) = result
+                    result
+                  })
           case N => false
       case Composition(_, left, right) =>
         loop(left, parameters, visiting) && loop(right, parameters, visiting)
@@ -308,6 +322,35 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         case (pattern, index) => new TempSymbol(N, initErasedType = N, s"patternArgument${index}$$") -> pattern
       .toList
   
+  /** Match positional sub-patterns from left to right, accumulating their bindings.
+    * When a component can change and the caller needs the result, rebuild the enclosing
+    * value from the successful outputs in their original positions.
+    */
+  private def matchComponents(
+      scrutinee: Scrut,
+      components: Ls[(SP, SymbolScrut)],
+      rebuildNeeded: Bool,
+      nameHint: Str,
+      makeConsequent: MakeConsequent
+  )(rebuild: Term.Tup => Term): Split =
+    def finish(outputs: Ls[Scrut], bindings: BindingMap): Split =
+      if rebuildNeeded then
+        val output = new LazyScrut(S(nameHint))
+        def arguments: Term.Tup = Term.Tup(outputs.reverseIterator.map(value => fld(value())).toList)(Tree.DummyTup)
+        output.toLet(rebuild(arguments), makeConsequent(output, bindings))
+      else makeConsequent(scrutinee, bindings)
+    val start = components.foldRight(finish):
+      case ((pattern, input), next) =>
+        val needsOutput = rebuildNeeded && !preservesOriginalScrutinee(pattern)
+        (outputs, bindings) => makeMatchSplit(input, pattern, needsOutput)(
+          (output, newBindings) =>
+            val accumulated =
+              if rebuildNeeded then (if needsOutput then output else input) :: outputs
+              else outputs
+            next(accumulated, bindings ++ newBindings),
+          Split.End)
+    start(Nil, SeqMap.empty)
+
   /**
     * Check whether the number of parameters in class-like patterns matches the
     * number in their definition, and whether each parameter is accessible.
@@ -386,43 +429,14 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           false
         case N => true
     if successful then (makeConsequent, alternative) =>
-      val argumentInfos = allArguments.iterator.zipWithIndex.map:
-        case (argument, index) =>
-          val subScrutinee = scrutinee.getSubScrutinee(classSymbol)(index)
-          (argument, subScrutinee, preservesOriginalScrutinee(argument))
+      val components = allArguments.iterator.zipWithIndex.map:
+        case (argument, index) => argument -> scrutinee.getSubScrutinee(classSymbol)(index)
       .toList
-      val destructuringArguments = arguments.map(_.iterator.zipWithIndex.map:
-        case (argument, index) => (scrutinee.getSubScrutinee(classSymbol)(index).symbol, argument.toLoc)
-      .toList)
-      def buildConsequent(
-          infos: Ls[(SP, SymbolScrut, Bool)],
-          rebuiltArguments: Ls[Scrut],
-          bindings: BindingMap
-      ): Split = infos match
-        case Nil =>
-          if rebuildNeeded then
-            val rebuiltOutput = new LazyScrut(S(s"${classSymbol.name}Output"))
-            val rebuiltTerm = `new`(
-              classTerm,
-              tup(rebuiltArguments.reverseIterator.map(scrut => scrut() |> fld).toSeq*) :: Nil,
-              s"rebuilt ${classSymbol.name}"
-            )
-            rebuiltOutput.toLet(rebuiltTerm, makeConsequent(rebuiltOutput, bindings))
-          else
-            makeConsequent(scrutinee, bindings)
-        case (argument, subScrutinee, preserves) :: rest =>
-          val childOutputNeeded = rebuildNeeded && !preserves
-          makeMatchSplit(subScrutinee, argument, childOutputNeeded)(
-            (argumentOutput, argumentBindings) =>
-              val nextArguments =
-                if rebuildNeeded then
-                  (if preserves then subScrutinee else argumentOutput) :: rebuiltArguments
-                else
-                  rebuiltArguments
-              buildConsequent(rest, nextArguments, bindings ++ argumentBindings),
-            Split.End)
+      val destructuringArguments = arguments.map(_ => components.map((arg, input) => input.symbol -> arg.toLoc))
+      val consequent = matchComponents(scrutinee, components, rebuildNeeded, s"${classSymbol.name}Output", makeConsequent): args =>
+        `new`(classTerm, args :: Nil, s"rebuilt ${classSymbol.name}")
       val pattern = FlatPattern.ClassLike(classTerm, classSymbol, destructuringArguments, false)(Tree.Dummy)
-      Branch(scrutinee(), pattern, buildConsequent(argumentInfos, Nil, SeqMap.empty)) ~: alternative
+      Branch(scrutinee(), pattern, consequent) ~: alternative
     else RejectSplit
   
   /**
@@ -892,11 +906,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           alternative
         )
       case tuple @ Tuple(elements, N) => (makeConsequent, alternative) =>
-        // Fixed-length tuple patterns are similar to constructor patterns.
-        val (subScrutinees, makeChainedConsequent) =
-          elements.folded(makeConsequent)(scrutinee.getTupleLeadSubScrutinee)
-        val consequent = makeChainedConsequent(scrutinee, SeqMap.empty)
-        makeTupleBranch(scrutinee(), subScrutinees.map(_._1), consequent, alternative, tuple.toLoc)
+        val components = elements.iterator.zipWithIndex.foldRight(Ls.empty[(SP, SymbolScrut)]):
+          case ((element, index), rest) => (element -> scrutinee.getTupleLeadSubScrutinee(index)) :: rest
+        val rebuildNeeded = outputNeeded && !preservesOriginalScrutinee(tuple)
+        val consequent = matchComponents(scrutinee, components, rebuildNeeded, "tupleOutput", makeConsequent)(identity)
+        makeTupleBranch(scrutinee(), components.map(_._2.symbol), consequent, alternative, tuple.toLoc)
       case tuple @ Tuple(leading, S((_, spread, trailing))) => (makeConsequent, alternative) =>
         val trailingSize = trailing.size
         val (trailSubScrutinees, makeConsequent0) = trailing.folded(makeConsequent):

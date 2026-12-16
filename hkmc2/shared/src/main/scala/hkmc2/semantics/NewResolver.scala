@@ -3480,6 +3480,39 @@ class NewResolver:
       msg"Pattern '${definition.sym.nme}' accepts values of unknown shape." -> definition.headerLoc :: Nil))
     matchShapePat(unknown, definition.pattern)(_ => ())
 
+  private def isNominal(ctor: Pattern.Constructor): Bool =
+    ctor.resolvedTargets.nonEmpty && ctor.resolvedTargets.forall:
+      case _: ClassSymbol | _: ModuleOrObjectSymbol => true
+      case _ => false
+
+  /** Whether the resolved pattern is known to return its input unchanged on success.
+    * An unresolved constructor could be a transforming pattern, so allow for a new output
+    * until its target is known.
+    */
+  protected def preservesInput(pat: Pattern): Bool = pat match
+    case Pattern.Wildcard() | Pattern.Literal(_) | Pattern.Range(_, _, _) | Pattern.Negation(_) => true
+    case Pattern.Alias(inner, _) => preservesInput(inner)
+    case Pattern.Guarded(inner, _) => preservesInput(inner)
+    case Pattern.Annotated(inner, _) => preservesInput(inner)
+    case Pattern.Composition(true, left, right) => preservesInput(left) && preservesInput(right)
+    case Pattern.Tuple(leading, N) => leading.forall(preservesInput)
+    case ctor: Pattern.Constructor =>
+      isNominal(ctor) && ctor.arguments.forall(_.forall(preservesInput))
+    case _ => false
+
+  /** A visible transformation forces reconstruction even if other sub-patterns have
+    * unresolved targets. Named patterns can only be classified after resolution.
+    */
+  private def transformsElement(pattern: Pattern): Bool = pattern match
+    case Pattern.Transform(_, _, _) => true
+    case Pattern.Alias(inner, _) => transformsElement(inner)
+    case Pattern.Guarded(inner, _) => transformsElement(inner)
+    case Pattern.Annotated(inner, _) => transformsElement(inner)
+    case Pattern.Composition(_, left, right) => transformsElement(left) || transformsElement(right)
+    case Pattern.Chain(left, right) => transformsElement(left) || transformsElement(right)
+    case Pattern.Tuple(elements, N) => elements.exists(transformsElement)
+    case _ => false
+
   /** Propagate possible values to pattern bindings. Constructor tests filter by
     * nominal class; guards and literal tests may conservatively retain shapes.
     * Both scrutinee and constructor shapes can arrive after this registration.
@@ -3502,18 +3535,6 @@ class NewResolver:
     def unknownOutput: UnknownValueShape = rctx.patternOutput(pattern):
       UnknownValueShape(Term.Error().withLocOf(pattern), fromPublicInterface = false)(ShapeProvenance(
         msg"The output shape of this pattern is not yet known." -> pattern.toLoc :: Nil))
-    def isNominal(ctor: Pattern.Constructor): Bool =
-      ctor.resolvedTargets.nonEmpty && ctor.resolvedTargets.forall:
-        case _: ClassSymbol | _: ModuleOrObjectSymbol => true
-        case _ => false
-    def preservesInput(pat: Pattern): Bool = pat match
-      case Pattern.Wildcard() | Pattern.Literal(_) | Pattern.Range(_, _, _) | Pattern.Negation(_) => true
-      case Pattern.Alias(inner, _) => preservesInput(inner)
-      case Pattern.Guarded(inner, _) => preservesInput(inner)
-      case Pattern.Annotated(inner, _) => preservesInput(inner)
-      case ctor: Pattern.Constructor =>
-        isNominal(ctor) && ctor.arguments.forall(_.forall(preservesInput))
-      case _ => false
     // Negation filters the input, never a transformed output. Only discard a
     // candidate when the whole shape must match the excluded pattern. In
     // particular, failing to prove membership in a class is not proof of its
@@ -3730,9 +3751,20 @@ class NewResolver:
               case sh: TermShape => narrow(sh)
               case sh: SymShape => fromSymbol(sh, narrow, ctor.target, _ => (), false)
         ctor.subscribeToShapes(listenConstructor)
-      case Pattern.Tuple(leading, spread) =>
+      case pat @ Pattern.Tuple(leading, spread) =>
         val trailing = spread.fold(Nil)(_._3)
         val required = leading.length + trailing.length
+        val reuseInput = spread.nonEmpty || preservesInput(pat)
+        val output = if reuseInput then N else rctx.tuplePatternOutput(pat)
+        def matchElement(value: TermShape, element: Pattern, index: Int)(using ResolutionContext): Unit =
+          matchShapePat(value, element): result =>
+            output.foreach((_, slots) => publishActivated(slots(index), result))
+        // An array stays an array even when an opaque pattern changes an element. Other
+        // collections keep their own interface only if the match returns the original input.
+        def result(input: TermShape, array: Bool)(using ResolutionContext): Unit = output match
+          case S((tuple, _)) if array || transformsElement(pat) => listenTerm(tuple)(matched)
+          case N if reuseInput => matched(input)
+          case _ => matched(unknownOutput)
         def matchSlice(rest: Pattern)(using ResolutionContext): Unit =
           val slice = appliedType(prelude.builtins.Indexable, new ::(TypeArgument.invariant(extremeType(true)), Nil))
           // A reference to the helper's prelude result type crosses the pattern's lexical scopes.
@@ -3748,17 +3780,17 @@ class NewResolver:
             zipTupleShapes(Nil, arity, tuple, marks): (index, value) =>
               if tuple.collection.isDefined && spread.nonEmpty && index == leading.length then matchSlice(patterns(index))
               else value match
-                case value: TermShape => matchShapePat(value, patterns(index))(_ => ())
+                case value: TermShape => matchElement(value, patterns(index), index)
                 case NoShape => ()
-            matched(input)
+            result(input, array = tuple.collection.isEmpty)
         // The tuple guard also accepts IterableBase instances. Their indexing and slice implementations
         // provide the indexed elements and the slice, whose representation can differ from the input.
         def collectionBindings(input: TermShape, element: TermShape)(using ResolutionContext): Unit =
-          leading.foreach(matchShapePat(element, _)(_ => ()))
+          leading.iterator.zipWithIndex.foreach((p, index) => matchElement(element, p, index))
           spread.foreach: (_, rest, trailing) =>
             matchSlice(rest)
             trailing.foreach(matchShapePat(element, _)(_ => ()))
-          matched(input)
+          result(input, array = false)
         def narrow(value: TermShape)(using ResolutionContext): Unit = value match
           case Marked(tuple: TupleShape, marks) => tupleBindings(tuple, marks, value)
           case Marked(_: UnknownValueShape | _: DynShape, _) => collectionBindings(value, value)

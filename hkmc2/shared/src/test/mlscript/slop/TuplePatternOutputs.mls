@@ -1,0 +1,80 @@
+:.
+:checkIR
+
+// Only the selected alternative transforms the element, once per match.
+pattern P = [1 | (2 => print("!"); 3)]
+
+:expect [3]
+P.apply([2])
+//│ > !
+//│ = [3]
+
+:expect [3]
+if [2] is P(x) then x
+//│ > !
+//│ = [3]
+
+:expect [3]
+if [2] is P as x then x
+//│ > !
+//│ = [3]
+
+:expect [1]
+P.apply([1])
+//│ = [1]
+
+:expect false
+[4] is P
+//│ = false
+
+
+// Rebuilding keeps the other fields and leaves the input untouched.
+:expect [[0, [2], 4], [0, [3], 4]]
+let input = [0, [2], 4]
+if input is [_, P, _] as output then [input, output]
+//│ > !
+//│ = [[0, [2], 4], [0, [3], 4]]
+//│ input = [0, [2], 4]
+
+// No component changes, so the result is the original tuple.
+:expect true
+if input is [0, [1 | 2], Int] as output then output === input
+//│ = true
+
+// Each result belongs to its own position.
+:expect [2, 1]
+pattern Increment = (Int as x) => x + 1
+pattern MapBoth(pattern F) = [F, F]
+MapBoth.apply(Increment, [1, 0])
+//│ = [2, 1]
+
+// Checking a match alone does not demand a transformed tuple.
+:expect true
+[2] is [2 => print("unexpected"); 3]
+//│ = true
+
+
+// A chain tests the transformed element, which may have a different type.
+:expect "A"
+if [0] is [(0 => 'a)] as [x] then x.toUpperCase()
+//│ = "A"
+
+:e
+if ["a"] is [(Str => 0)] as [x] then x.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if ["a"] is [(Str => 0)] as [x] then x.toUpperCase()
+//│ ║        	                                     ^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	if ["a"] is [(Str => 0)] as [x] then x.toUpperCase()
+//│ ╙──      	                     ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A transformation may change one nested field while a sibling keeps its interface.
+:expect ["A", "B"]
+if [[1], 'b] is [[(1 => 'a) | (2 => 'c)], _] as [[x], y] then [x.toUpperCase(), y.toUpperCase()]
+//│ = ["A", "B"]
+
+// A named element matcher can change one field without changing the array interface.
+:expect [2, "B"]
+if [1, 'b] is [Increment, _] as xs then [xs.length, xs.1.toUpperCase()]
+//│ = [2, "B"]
