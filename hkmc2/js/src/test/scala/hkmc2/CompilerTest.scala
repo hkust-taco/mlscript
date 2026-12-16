@@ -18,20 +18,7 @@ class CompilerTest extends AnyFunSuite:
 
     def readCount(path: Path): Int = readCounts.getOrElse(path, 0)
 
-  private def loadStandardLibrary(): Map[String, String] =
-    val projectRoot = node.process.cwd()
-    val compilePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript-compile")
-    val preludePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript", "decls", "Prelude.mls")
-    
-    node.fs.readdirSync(compilePath).filter(name => name.endsWith(".mls") || name == "RuntimeJS.mjs").iterator.flatMap: fileName =>
-      val filePath = node.path.join(compilePath, fileName)
-      if node.fs.existsSync(filePath) then
-        Some(s"/std/$fileName" -> node.fs.readFileSync(filePath, "utf-8"))
-      else
-        None
-    .toMap + ("/std/Prelude.mls" -> node.fs.readFileSync(preludePath, "utf-8"))
-  
-  private val paths = new Paths("/std/Prelude.mls", "/std/Runtime.mjs", "/std/Runtime.mls", "/std/Term.mjs")
+  import CompilerTest.*
   
   private def createCompiler(): (InMemoryFileSystem, Compiler) =
     val stdLib = loadStandardLibrary()
@@ -700,6 +687,30 @@ class CompilerTest extends AnyFunSuite:
     
     assert(hasErrors, "Compilation should report errors")
 
+  test("diagnostics of an imported source name that source in their group and locations"):
+    // A worksheet prints diagnostics as text, so it cannot check the structured result that
+    // a JavaScript host receives. A host marks the reported offsets in the file they name.
+    val (fs, compiler) = createCompiler()
+    val dependency = "#lang(0.3.x)\n\n\nval Dependency = missingName\n"
+    fs.write("/Dependency.mls", dependency)
+    fs.write("/Importer.mls", "#lang(0.3.x)\nimport \"./Dependency.mls\"\nval Importer = Dependency\n")
+    val result = compiler.compile("/Importer.mls")
+    val groups = result.diagnostics
+    assert(groups.map(_.path.toString).toList == ("/Dependency.mls" :: Nil), js.JSON.stringify(result))
+    val locations =
+      for
+        group <- groups
+        diagnostic <- group.diagnostics.asInstanceOf[js.Array[js.Dynamic]]
+        message <- diagnostic.allMessages.asInstanceOf[js.Array[js.Dynamic]]
+        if message.location != null
+      yield message.location
+    assert(locations.nonEmpty, js.JSON.stringify(result))
+    locations.foreach: location =>
+      assert(location.file is "/Dependency.mls", js.JSON.stringify(result))
+      val marked = dependency.substring(location.start.asInstanceOf[Int], location.end.asInstanceOf[Int])
+      assert(marked == "missingName", js.JSON.stringify(result))
+      assert(location.startLine is 4, js.JSON.stringify(result))
+
   test("compiler says whether it wrote a WASM module whose cached errors it reports again"):
     val (fs, compiler) = createCompiler()
     fs.write("/Broken.mls", "#lang(0.3.x)\n#config(target: Wasm)\nfun Broken() = missing")
@@ -767,3 +778,19 @@ class CompilerTest extends AnyFunSuite:
     val second = compiler.compile(source)
     assert(!second.compiled && second.diagnostics.nonEmpty, js.JSON.stringify(second))
     assert(fs.read(loader) == hostLibrary, "A failed WASM source must not overwrite the host library")
+
+object CompilerTest:
+  private[hkmc2] def loadStandardLibrary(): Map[String, String] =
+    val projectRoot = node.process.cwd()
+    val compilePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript-compile")
+    val preludePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript", "decls", "Prelude.mls")
+    
+    node.fs.readdirSync(compilePath).filter(name => name.endsWith(".mls") || name == "RuntimeJS.mjs").iterator.flatMap: fileName =>
+      val filePath = node.path.join(compilePath, fileName)
+      if node.fs.existsSync(filePath) then
+        Some(s"/std/$fileName" -> node.fs.readFileSync(filePath, "utf-8"))
+      else
+        None
+    .toMap + ("/std/Prelude.mls" -> node.fs.readFileSync(preludePath, "utf-8"))
+  
+  private[hkmc2] val paths = new Paths("/std/Prelude.mls", "/std/Runtime.mjs", "/std/Runtime.mls", "/std/Term.mjs")

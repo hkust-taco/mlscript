@@ -64,6 +64,32 @@ class CompilerCtx(
   private def derive(newFile: io.Path, recorder: CompilerCtx.BuildRecorder): CompilerCtx =
     CompilerCtx(S(newFile, this), beingCompiled + newFile, fs, moduleResolver, cache, S(recorder), paths, rootConfig)
 
+  /** Parses and elaborates `file` for an analysis request (see `analysis.Analyzer`), as a
+    * compilation of `file` does before it erases and lowers the result (see `elaborate`).
+    *
+    * The request neither reads nor adds a cache entry for `file`. The files that `file` imports
+    * are requested from this session's cache, as for a compilation: the given `Raise` receives
+    * their diagnostics whether the request builds or reuses them (see `getElaboratedBlock`),
+    * and an import chain that leads back to `file` is reported as a cycle. */
+  private[hkmc2] def elaborateForAnalysis(file: io.Path)(using Raise): CompilerCtx.ElaboratedSource =
+    val state = new Elaborator.State
+    given SymbolPrinter = symbolPrinter(using state)
+    val prelude = getPrelude(paths.preludeFile)(using TraceLogger.silent, summon[Raise]).ctx
+    // The log of this recorder is dropped with it: no artifact is made for `file`, whose own
+    // diagnostics go to the given `Raise` on every analysis.
+    val dependencies = new CompilerCtx.BuildRecorder(outermostRequest)
+    elaborate(file, prelude, dependencies, state, new DebugContext)
+
+  /** The outermost request that a request made through this context belongs to: that of the
+    * artifact build that the context serves, or else a new one, which reports to the given `Raise`. */
+  private def outermostRequest(using Raise): CompilerCtx.Request =
+    buildRecorder.fold(new CompilerCtx.Request(summon[Raise]))(_.request)
+
+  /** Records that an import of the artifact being built closes a cycle of source imports, which
+    * limits the reuse of the artifact to the current request (see `SourceDependency.CircularImport`). */
+  private[hkmc2] def recordImportCycle(): Unit =
+    buildRecorder.foreach(_.noteCycle())
+
   /** Record explicit source imports separately from internal runtime/cache dependencies.
     * Keep the artifact itself: its symbols, rather than a second path lookup, own the import. */
   private[hkmc2] def recordSourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc]): Unit =
@@ -113,6 +139,78 @@ class CompilerCtx(
       // for deletion only on failure, keeping cache hits to one stat per source.
       case scala.util.control.NonFatal(_) if !fs.exists(path) => N
 
+  /** The printer of the symbols of one source file in its debug output. */
+  private def symbolPrinter(using Elaborator.State): SymbolPrinter =
+    new SymbolPrinter(
+      Scope.empty(Scope.Cfg.default.copy(
+        escapeChars = false,
+        useSuperscripts = true,
+        includeZero = true,
+      ))
+    )
+
+  /** Emits the debug output of a compilation phase to the destination `out`, which the directives
+    * of the source select. */
+  private def display(title: Str, contents: Str, out: Config.DebugOutput): Unit =
+    outputHandler.emit(out, s"${title}\n${contents}")
+
+  /** Parses and elaborates the source at `file`, and prints the debug output that the directives
+    * of `file` request for these two phases. A compilation and an analysis request both start
+    * with this step, so the two report the same diagnostics for it and bind the same names.
+    *
+    * @param prelude The prelude context, in which the scope of `file` is nested.
+    * @param dependencies Records the artifacts and the files that the elaboration of `file` requests.
+    * @param state The owner of the symbols that the elaboration creates for `file`.
+    * @param debug Receives the debug settings that the directives of `file` configure, which the
+    *   trace loggers of the later phases of a compilation also read. */
+  private def elaborate
+        (file: io.Path, prelude: Ctx, dependencies: CompilerCtx.BuildRecorder, state: Elaborator.State, debug: DebugContext)
+        (using Raise, SymbolPrinter)
+        : CompilerCtx.ElaboratedSource =
+    given Elaborator.State = state
+    given Config = rootConfig
+    
+    val parse =
+      given CompilerCtx = this
+      ParserSetup(file, outputHandler)
+    val parsed = parse.resultBlk
+    val phaseConfig = Config.elaborationConfig(parsed, file.up)
+    debug.configure(phaseConfig.debug)
+    val etl = new PhaseTraceLogger(debug):
+      protected def phaseEnabled(config: Config.Debug): Bool = config.elaboration
+    
+    // An import can shadow a prelude name such as `fs`, but cannot displace a
+    // definition in the importing file. Keep the two lexical scopes distinct.
+    val scope = prelude.nestLocal(file.baseName, isTopLevel = true)
+    given Elaborator.Ctx = scope
+    val artifactCtx = derive(parse.origin.fileName, dependencies)
+    val elab =
+      given CompilerCtx = artifactCtx
+      given Config = phaseConfig
+      Elaborator(etl, file.up, prelude)
+    
+    val nme = file.baseName
+    val exportedSymbol = parsed.definedSymbols.find(_._1 === nme).map(_._2)
+    val isRuntime = file.toString === paths.runtimeSourceFile.toString
+    // Elaboration synthesizes references to runtime definitions (e.g. assertFail).
+    // The runtime itself supplies these symbols once its own body is elaborated.
+    if !isRuntime then
+      state.initRuntimeSymbolsFromFile(paths.runtimeSourceFile, prelude)(
+        using etl, summon[Raise], artifactCtx)
+    val (term, _) = phaseConfig.givenIn(elab.importFrom(parsed, exportedSymbol.toList))
+    if isRuntime then
+      state.initRuntimeSymbolsFromBlock(term)
+    
+    val config = Config.extractConfigFromStats(term)
+    DebugOutputHandler.showElaboratedTree(term, config)(display)
+    DebugOutputHandler.showElaboratedTerm(term, config, 100)(display)(using
+      Scope.empty(Scope.Cfg.default.copy(escapeChars = false, useSuperscripts = true, includeZero = true)),
+      summon[Raise])
+    if !config.language.useNewResolution then config.givenIn:
+      val resolver = Resolver(TraceLogger.silent)
+      resolver.traverseBlock(term)(using Resolver.ICtx.empty)
+    CompilerCtx.ElaboratedSource(parse.origin, parsed, term, config, exportedSymbol, scope)
+
   /** Elaborate (and, when compiler paths are set, lower) a compilation unit, caching the result.
     *
     * Note that the importer's configuration is deliberately not a parameter: a compilation unit's
@@ -139,7 +237,7 @@ class CompilerCtx(
         : Artifact =
     
     val lastMod = fs.getLastChangedTimestamp(file)
-    val request = buildRecorder.fold(new CompilerCtx.Request(summon[Raise]))(_.request)
+    val request = outermostRequest
     
     def mk =
       val dependencies = new CompilerCtx.BuildRecorder(request)
@@ -151,39 +249,19 @@ class CompilerCtx(
 
       given Config = rootConfig
 
-      given SymbolPrinter = new SymbolPrinter(
-        Scope.empty(Scope.Cfg.default.copy(
-          escapeChars = false,
-          useSuperscripts = true,
-          includeZero = true,
-        ))
-      )
-      val backendTL = TraceLogger.silent
+      given SymbolPrinter = symbolPrinter
 
-      val parse =
-        given CompilerCtx = this
-        ParserSetup(file, outputHandler)
-      val parsed = parse.resultBlk
-      val phaseConfig = Config.elaborationConfig(parsed, file.up)
-      debug.configure(phaseConfig.debug)
-      val etl = new PhaseTraceLogger(debug):
-        protected def phaseEnabled(config: Config.Debug): Bool = config.elaboration
+      val source = elaborate(file, prelude, dependencies, state, debug)
+      given Elaborator.Ctx = source.scope
+      val parsed = source.tree
+      val blk0 = source.term
+      val artifactConfig = source.config
+      val exportedSymbol = source.exportedSymbol
       val ltl = new PhaseTraceLogger(debug):
         protected def phaseEnabled(config: Config.Debug): Bool = config.lowering
       val dtl = new PhaseTraceLogger(debug):
         protected def phaseEnabled(config: Config.Debug): Bool = config.optimizations
 
-      // An import can shadow a prelude name such as `fs`, but cannot displace a
-      // definition in the importing file. Keep the two lexical scopes distinct.
-      given Elaborator.Ctx = prelude.nestLocal(file.baseName, isTopLevel = true)
-      val artifactCtx = derive(parse.origin.fileName, dependencies)
-      val elab =
-        given CompilerCtx = artifactCtx
-        given Config = phaseConfig
-        Elaborator(etl, file.up, prelude)
-
-      val nme = file.baseName
-      val exportedSymbol = parsed.definedSymbols.find(_._1 === nme).map(_._2)
       def collectCompilationUnitSymbols(program: codegen.Program): Set[codegen.ScopedSymbol] =
         program.main match
         case codegen.Scoped(syms, _) =>
@@ -191,27 +269,6 @@ class CompilerCtx(
             case sym: BlockMemberSymbol => sym
           .toSet
         case _ => Set.empty
-      val isRuntime = file.toString === paths.runtimeSourceFile.toString
-      // Elaboration synthesizes references to runtime definitions (e.g. assertFail).
-      // The runtime itself supplies these symbols once its own body is elaborated.
-      if !isRuntime then
-        state.initRuntimeSymbolsFromFile(paths.runtimeSourceFile, prelude)(
-          using etl, summon[Raise], artifactCtx)
-      val (blk0, _) = phaseConfig.givenIn(elab.importFrom(parsed, exportedSymbol.toList))
-      if isRuntime then
-        state.initRuntimeSymbolsFromBlock(blk0)
-
-      val artifactConfig = Config.extractConfigFromStats(blk0)
-      def display(title: Str, contents: Str, out: Config.DebugOutput): Unit =
-        outputHandler.emit(out, s"${title}\n${contents}")
-      DebugOutputHandler.showElaboratedTree(blk0, artifactConfig)(display)
-      DebugOutputHandler.showElaboratedTerm(blk0, artifactConfig, 100)(display)(using
-        Scope.empty(Scope.Cfg.default.copy(escapeChars = false, useSuperscripts = true, includeZero = true)),
-        summon[Raise])
-      if !artifactConfig.language.useNewResolution then artifactConfig.givenIn:
-        given Elaborator.State = state
-        val resolver = Resolver(backendTL)
-        resolver.traverseBlock(blk0)(using Resolver.ICtx.empty)
       def findQuote(t: semantics.Statement): Bool = t match
         case Term.Quoted(_) | Term.Unquoted(_) => true
         case Term.Ref(sym) => sym === State.termSymbol
@@ -308,6 +365,7 @@ class CompilerCtx(
             case SourceDependency.FileTarget(path, target) => lookupImportFile(path) == target
             case SourceDependency.Resolution(path, from, previous) =>
               moduleResolver.tryResolveModulePath(path, from) == previous
+            case SourceDependency.CircularImport(requestId) => request.id is requestId
           },
       create = mk,
     )
@@ -400,12 +458,34 @@ object CompilerCtx:
   def fresh(fs: io.FileSystem, paths: MLsCompiler.Paths, rootConfig: Config): CompilerCtx =
     CompilerCtx(N, Set.empty, fs, paths.moduleResolver(using fs), new PlatformCompilerCache, N, paths, rootConfig)
 
+  /** A source file after parsing and elaboration (see `CompilerCtx.elaborate`).
+    *
+    * @param origin The origin of the locations in the file, which holds its text.
+    * @param tree The parsed statements of the file.
+    * @param term The elaborated statements of the file.
+    * @param config The configuration of the file: that of the session, as changed by the file's directives.
+    * @param exportedSymbol The definition named after the file, which its importers refer to, if any.
+    * @param scope The scope in which the statements of the file were elaborated, nested in the prelude's. */
+  private[hkmc2] final class ElaboratedSource(
+    val origin: Origin,
+    val tree: syntax.Tree.Block,
+    val term: Term.Blk,
+    val config: Config,
+    val exportedSymbol: Opt[BlockMemberSymbol],
+    val scope: Ctx,
+  )
+
   /** The diagnostics sink of one outermost artifact request, which the artifact builds that the
     * request starts share. It passes the diagnostics of each artifact to `raise` once, however
     * many importers request that artifact while the request lasts.
     *
     * A request and the builds it starts run on one thread, so the set below needs no lock. */
   private[hkmc2] final class Request(raise: Raise):
+    /** Identifies this request. An artifact that cut an import cycle keeps the token among its
+      * dependencies (see `SourceDependency.CircularImport`). The token refers to nothing, so a
+      * cached artifact retains neither `raise` nor the artifacts delivered to the request that built it. */
+    val id: Object = new Object
+    
     // The artifacts whose build logs `raise` has received, from their builds or from `deliver`.
     private val delivered = MutSet.empty[Artifact]
     
@@ -448,6 +528,9 @@ object CompilerCtx:
 
     def noteFile(path: io.Path, target: Opt[io.Path]): Unit =
       dependencies += SourceDependency.FileTarget(path, target)
+
+    def noteCycle(): Unit =
+      dependencies += SourceDependency.CircularImport(request.id)
 
     def noteResolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule]): Unit =
       dependencies += SourceDependency.Resolution(path, from, result)
@@ -554,9 +637,20 @@ object CompilerCache:
   /** @param loc The location of the import statement in the importing unit. */
   final case class SourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc])
 
-  /** A source version, file target or module lookup observed while building an artifact
-    * or one of its transitive dependencies. */
+  /** A source version, file target, module lookup or import cycle observed while building
+    * an artifact or one of its transitive dependencies. */
   enum SourceDependency:
+    /** An import that closes a cycle of source imports, in the request that `requestId` identifies
+      * (see `Request.id`). No artifact exists yet for the imported file, so the
+      * importing unit reports an error and binds the import to a placeholder.
+      *
+      * Which import of a cycle closes it depends on the file that the request starts from, and the
+      * importing unit records no dependency on the files of the cycle that are still being built.
+      * No timestamp can therefore tell when the placeholder is out of date. An artifact with this
+      * dependency is current only for the request that built it, in which repeated imports of one
+      * file must share one artifact and its symbols. A later request builds the artifact again:
+      * it reports the cycle again, or links the import if an edit has removed the cycle. */
+    case CircularImport(requestId: Object)
     case Present(path: io.Path, lastChangedTimestamp: Long)
     case FileTarget(path: io.Path, target: Opt[io.Path])
     case Resolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule])
