@@ -39,7 +39,7 @@ for (const fileName of fs.readdirSync(compilePath)) {
 
 setFile("/std/Prelude.mls", fs.readFileSync(preludePath, "utf8"));
 
-const virtualFs = {
+export const virtualFs = {
   read(filePath) {
     if (!files.has(filePath)) {
       throw new Error(`File not found: ${filePath}`);

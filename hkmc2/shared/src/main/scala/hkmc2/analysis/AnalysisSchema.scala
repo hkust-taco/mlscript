@@ -114,9 +114,6 @@ object FileDiagnostics:
     /** The groups, in the order in which their files first received a diagnostic. */
     def result: Ls[FileDiagnostics] =
       groups.iterator.map((path, diagnostics) => FileDiagnostics(path, diagnostics.toList)).toList
-    
-    /** Forget the collected diagnostics, so that the next request starts without any. */
-    def clear(): Unit = groups.clear()
 
 final case class AnalysisDocument(
     schema: Str,

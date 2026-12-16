@@ -15,10 +15,6 @@ import analysis.*
 @JSExportTopLevel("Compiler")
 class Compiler(using cctx: CompilerCtx):
   
-  // The diagnostics of the compilation request in progress. Each request reads and then clears them.
-  private val requestDiagnostics = new FileDiagnostics.Collector
-  
-  private val compiler = MLsCompiler(requestDiagnostics.raiseFor)
   private val analyzer = new Analyzer
 
   @JSExport
@@ -27,13 +23,13 @@ class Compiler(using cctx: CompilerCtx):
 
   @JSExport
   def compile(filePath: Str): CompilationResult =
-    try
-      val written = compiler.compileModule(Path(filePath))
-      val perFileDiagnostics = requestDiagnostics.result.iterator.map(AnalysisJsCodec.fileDiagnostics).toJSArray
-      new CompilationResult:
-        val compiled = written
-        val diagnostics = perFileDiagnostics
-    finally requestDiagnostics.clear()
+    // Host callbacks can start a nested compilation before this one returns.
+    // The requests share the session cache, but each needs its own diagnostic sink.
+    val collector = new FileDiagnostics.Collector
+    val written = MLsCompiler(collector.raiseFor).compileModule(Path(filePath))
+    new CompilationResult:
+      val compiled = written
+      val diagnostics = collector.result.iterator.map(AnalysisJsCodec.fileDiagnostics).toJSArray
 
 /** The result of [[Compiler.compile]], a plain JavaScript object. */
 trait CompilationResult extends js.Object:
