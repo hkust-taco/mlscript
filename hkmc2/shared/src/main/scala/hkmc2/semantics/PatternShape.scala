@@ -20,9 +20,8 @@ sealed abstract class PatternShape extends ValueKey:
   *
   * The matcher returns the input of the pattern unless a sub-pattern returns another value than
   * the field that it matches. It then returns a new instance of `cls`, made from the outputs of
-  * all the sub-patterns. `output` is the term that makes this instance and the slots that receive
-  * these outputs, in the order of `fs`. It is empty if no sub-pattern writes a transformation,
-  * which alone tells that a sub-pattern returns another value. `src` and `cls` determine it.
+  * all the sub-patterns, which `output` describes. `output` is empty if the sub-patterns are
+  * known to return their fields when the head of `src` is resolved. `src` and `cls` determine it.
   */
 final case class CtorPatternShape(
     cls: ClassDef | ModuleOrObjectDef,
@@ -30,7 +29,7 @@ final case class CtorPatternShape(
     src: Pattern.Constructor,
     resSym: FlowSymbol,
     marks: Ls[Marks],
-    output: Opt[(Term.New, Vector[TempSymbol])],
+    output: Opt[RebuiltOutput[Term.New]],
 ) extends PatternShape:
   protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(cls), fs.hashCode,
     System.identityHashCode(src), System.identityHashCode(resSym), marks.hashCode)
@@ -41,10 +40,12 @@ final case class CtorPatternShape(
   def showDbg(using DebugPrinter): Str = src.showDbg
 
 
-/** The head of the constructor pattern `src` names the pattern definition `defn`. A value that
-  * the definition returns reaches `src` by crossing the lexical scopes of `marks`, which lists
-  * the crossings from the definition to `src`. `instances` are the type instances of the
-  * activation that reaches the definition, which the returned value then refers to.
+/** The head of the constructor pattern `src` names the pattern definition `defn`, which matches
+  * the input of `src` like a function applied to this input. `marks` lists the lexical scopes
+  * that a value crosses from the pattern of the definition to `src`, starting with the scope of
+  * the definition, which the value leaves at the site of `src`. The input of `src` crosses them
+  * the other way. `instances` are the type instances of the activation that reaches the
+  * definition, which a returned value then refers to.
   */
 final case class DefinedPatternShape(defn: PatternDef, src: Pattern.Constructor, marks: Ls[Marks],
     instances: TypeSubstitution) extends PatternShape:
@@ -57,10 +58,12 @@ final case class DefinedPatternShape(defn: PatternDef, src: Pattern.Constructor,
   def showDbg(using DebugPrinter): Str = src.showDbg
 
 
-/** The head of the constructor pattern `src` is a pattern parameter of the enclosing pattern
-  * definition. It stands for the pattern objects that the uses of the definition supply.
+/** The head of the constructor pattern `src` is `parameter`, which holds a pattern object. It is
+  * a pattern parameter of the enclosing pattern definition, which stands for the arguments of the
+  * patterns that name the definition (see `PatternParameter`), or a parameter of the method
+  * `apply` of a pattern, which receives a pattern object as a value.
   */
-final case class ParameterPatternShape(src: Pattern.Constructor) extends PatternShape:
+final case class ParameterPatternShape(src: Pattern.Constructor, parameter: VarSymbol) extends PatternShape:
   protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(src))
   protected def sameValue(other: ValueKey): Bool = other match
     case that: ParameterPatternShape => src eq that.src
@@ -68,12 +71,54 @@ final case class ParameterPatternShape(src: Pattern.Constructor) extends Pattern
   def showDbg(using DebugPrinter): Str = src.showDbg
 
 
-/** The results of a pattern definition, as the patterns that name the definition read them
+/** Whether a class, tuple or record pattern returns its input. The matcher returns the input of
+  * such a pattern if every sub-pattern returns the part of the input that it matches, and
+  * otherwise a new value made from the outputs of the sub-patterns. Which one it does depends on
+  * the definitions that the heads of the sub-patterns name, so resolution learns it as these heads
+  * are resolved (see `NewResolver.listenPreservation`).
+  *
+  * The host receives `true` once the pattern is known to return its input, and `false` once it is
+  * known to return a new value. It receives both for a pattern whose result depends on a pattern
+  * that resolution does not know, such as the pattern of a definition elaborated under legacy
+  * resolution.
+  */
+final class PatternDecision extends Host[Bool]:
+  def showDbg(using DebugPrinter): Str = "pattern decision"
+
+
+/** The value that the matcher makes where a class, tuple or record pattern returns another value
+  * than its input.
+  *
+  * @param term makes the value from `slots`: an instantiation of the class of a class pattern,
+  *   a tuple literal or a record literal
+  * @param slots receive the outputs of the sub-patterns, in the order of the sub-patterns
+  * @param decision tells whether the pattern returns its input or the value of `term`
+  */
+final class RebuiltOutput[+T <: Term](val term: T, val slots: Vector[TempSymbol], val decision: PatternDecision)
+
+
+/** The input and the output of a pattern definition, which stand to the patterns that name the
+  * definition as the parameter and the result of a function stand to its calls
   * (see `NewResolver.checkPatternDefinition`).
   *
-  * @param returned holds a value when the pattern of the definition can return its input unchanged
-  * @param produced a term whose values are the other values that the definition returns: the new
-  *   values that its pattern produces or, for a definition with extraction parameters, the values
-  *   that it extracts
+  * @param input receives the inputs of the patterns that name the definition
+  * @param output a term whose values are the values that the definition returns: the outputs of
+  *   its pattern or, for a definition with extraction parameters, the values that it extracts
+  * @param objectInput the input of unknown shape that the definition receives where a term refers
+  *   to the object of the pattern, whose methods match values that resolution does not follow
   */
-final class PatternResults(val returned: TempSymbol, val produced: Term)
+final class PatternResults(val input: TempSymbol, val output: Term, val objectInput: TermShape)
+
+
+/** The values that a pattern definition exchanges with the arguments of one of its pattern
+  * parameters. The definition matches a value against the parameter as a function calls a
+  * function that it takes as an argument: each pattern that names the definition matches the
+  * value against its own argument, whose output the definition receives.
+  *
+  * @param inputs receives the values that the definition matches against the parameter
+  * @param outputs receives the outputs of the arguments for these values
+  * @param objectOutput the output of unknown shape that the definition receives where a term
+  *   refers to the object of the pattern, whose methods take pattern objects that resolution
+  *   does not follow
+  */
+final class PatternParameter(val inputs: TempSymbol, val outputs: TempSymbol, val objectOutput: TermShape)

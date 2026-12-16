@@ -67,12 +67,15 @@ object Elaborator:
       * In C's method, referring to the outer C constructor crosses the old instance
       * boundary too. That capture cancels the old instance exit when the method's
       * result is consumed; the fresh constructor exit belongs to the new instance.
+      * A pattern definition matches each of its inputs in an activation of its own, like a
+      * function applied to this input (see `NewResolver.checkPatternDefinition`).
       */
     def resolutionBoundary: Opt[AnyDefinitionSymbol] = this match
       case NonReturnContext(S(_: TypeAliasSymbol)) => N
       case NonReturnContext(sym) => sym
       case InnerScope(sym: ClassSymbol) => S(sym)
       case InnerScope(sym: ModuleOrObjectSymbol) if sym.tree.k is syntax.Obj => S(sym)
+      case InnerScope(sym: PatternSymbol) => S(sym)
       case _ => N
     
     def inner: Opt[InnerSymbol] = this match
@@ -4231,6 +4234,7 @@ extends Importer:
         (spreadKind, middle, trailing.reverse)).withLocOf(source)
       if newResolution && !preservesInput(res) then
         rctx.recordTuplePatternOutput(res, ctx.typeBinders)
+        rctx.tuplePatternOutput(res).foreach(decideOutput(_, res :: Nil))
       res
     /** Elaborate record patterns like `(a: p1, b: p2, ...pn)`. */
     def record(ps: Ls[Tree]): Ctxl[Pattern.Record] =
@@ -4247,8 +4251,11 @@ extends Importer:
       // may invoke generic parameterless functions, so record the enclosing type
       // parameters that their inferred type arguments can depend on.
       if newResolution && res.fields.nonEmpty then rctx.recordPatternReads(res, ctx.typeBinders)
-      // Only a written transformation makes a sub-pattern transform its field for certain.
-      if newResolution && writesTransform(res, _ => true) then rctx.recordRecordPatternOutput(res, ctx.typeBinders)
+      // The heads of the sub-patterns are not resolved here, so each of them may name a pattern
+      // definition that returns another value than its input (see `listenPreservation`).
+      if newResolution && !preservesInput(res) then
+        rctx.recordRecordPatternOutput(res, ctx.typeBinders)
+        rctx.recordPatternOutput(res).foreach(decideOutput(_, res :: Nil))
       res
     /** Elaborate a pattern argument. */
     def arg(t: Tree): Ctxl[Pattern \/ Pattern] = t match

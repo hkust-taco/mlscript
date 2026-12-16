@@ -138,6 +138,10 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
 
   private def member(symbol: BlockMemberSymbol, marks: Ls[Marks], path: Path)(using ResolutionContext): Unit =
     alias(symbol, path)
+    // Other compilation units match their own values against an exposed pattern definition.
+    if symbol.getState is rctx.owner then
+      symbol.asPat.flatMap(_.defn).filter(InterfaceExposure.isPublic).foreach: pattern =>
+        if watched.add((pattern.sym, marks, rctx)) then resolver.exposePatternInput(pattern, source(symbol), marks, path)
     if (symbol.getState is rctx.owner) && (symbol.asModOrObj.isDefined || symbol.asTrm.isDefined || symbol.asCls.isDefined) then
       val ref = source(symbol)
       def interpretation(receiver: Bool): Unit =

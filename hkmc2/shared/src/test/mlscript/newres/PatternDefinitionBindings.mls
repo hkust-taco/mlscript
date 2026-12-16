@@ -48,7 +48,16 @@ read("abc")
 //│ ╟── Cannot resolve member 'length' of a value with unknown shape.
 //│ ╟── Pattern 'Bad' accepts values of unknown shape.
 //│ ║  l.+1: 	pattern Bad = s => s.length
-//│ ╙──      	^^^^^^^^^^^
+//│ ║        	^^^^^^^^^^^
+//│ ╟── 'Bad' is exposed by this compilation unit.
+//│ ║  l.+1: 	pattern Bad = s => s.length
+//│ ║        	^^^^^^^^^^^
+//│ ╟── Parameter 'value' admits values of unknown shape.
+//│ ║  l.+2: 	fun read(value) = if value is Bad(n) then n else 0
+//│ ║        	         ^^^^^
+//│ ╟── 'read' is exposed by this compilation unit.
+//│ ║  l.+2: 	fun read(value) = if value is Bad(n) then n else 0
+//│ ╙──      	^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // A wrong member is rejected on the narrowed type, rather than left unresolved.

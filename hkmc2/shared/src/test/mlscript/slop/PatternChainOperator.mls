@@ -31,23 +31,23 @@ if 12 is Half >> n then n else -1
 
 :ucs ups
 pattern Test = Half >> 1 | 2
-//│ elaborated pattern body: member:Half⁰ >> 1 ∨ 2
+//│ elaborated pattern body: member:Half⁰^pattern:Test⁰ >> 1 ∨ 2
 
 :ucs ups
 pattern Test = 1 | Half >> 2
-//│ elaborated pattern body: 1 ∨ member:Half⁰ >> 2
+//│ elaborated pattern body: 1 ∨ member:Half⁰^pattern:Test¹ >> 2
 
 :ucs ups
 pattern Test = Half >> Int & 2
-//│ elaborated pattern body: member:Half⁰ >> member:Int⁰ ∧ 2
+//│ elaborated pattern body: member:Half⁰^pattern:Test² >> member:Int⁰^pattern:Test² ∧ 2
 
 :ucs ups
 pattern Test = Half >> Half >> 1
-//│ elaborated pattern body: (member:Half⁰ >> member:Half⁰) >> 1
+//│ elaborated pattern body: (member:Half⁰^pattern:Test³ >> member:Half⁰^pattern:Test³) >> 1
 
 :ucs ups
 pattern Test = Half >> 0 ..= 9
-//│ elaborated pattern body: member:Half⁰ >> (0 to 9)
+//│ elaborated pattern body: member:Half⁰^pattern:Test⁴ >> (0 to 9)
 
 :ucs ups
 pattern Test = "a" ~ "b" >> "ab"
@@ -66,7 +66,7 @@ pattern Test = Half as n >> Half
 //│ ╔══[WARNING] Unused pattern binding: n.
 //│ ║  l.+1: 	pattern Test = Half as n >> Half
 //│ ╙──      	                       ^
-//│ elaborated pattern body: member:Half⁰ >> (n‹n⁰› >> member:Half⁰)
+//│ elaborated pattern body: member:Half⁰^pattern:Test⁵ >> (n‹n⁰› >> member:Half⁰^pattern:Test⁵)
 
 :expect [6, 3]
 if 12 is Half as n >> Half(m) then [n, m] else []
@@ -77,11 +77,11 @@ if 12 is Half as n >> Half(m) then [n, m] else []
 
 :ucs ups
 pattern Test = Half >> Half
-//│ elaborated pattern body: member:Half⁰ >> member:Half⁰
+//│ elaborated pattern body: member:Half⁰^pattern:Test⁶ >> member:Half⁰^pattern:Test⁶
 
 :ucs ups
 pattern Test = Half as Half
-//│ elaborated pattern body: member:Half⁰ >> member:Half⁰
+//│ elaborated pattern body: member:Half⁰^pattern:Test⁷ >> member:Half⁰^pattern:Test⁷
 
 
 // A pattern chained to itself iterates to a fixed point.
