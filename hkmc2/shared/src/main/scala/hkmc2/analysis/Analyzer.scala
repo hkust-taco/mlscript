@@ -13,9 +13,10 @@ class Analyzer(using cctx: CompilerCtx):
   /** Parses and elaborates `file`, and describes the result.
     *
     * The request runs the first two phases of a compilation of `file` and stops there (see
-    * `CompilerCtx.elaborateForAnalysis`). It writes no output file, and reports none of the
-    * diagnostics of the later phases (erasure, lowering and code generation). It reads `file` on
-    * every call and adds no cache entry for it, so a later compilation of `file` builds it in full.
+    * `CompilerCtx.elaborateForAnalysis`). It emits no module for `file` and reports none of the
+    * diagnostics of the later phases (erasure, lowering and code generation). Debug directives
+    * for parsing and elaboration can write to their configured destinations, including files.
+    * Each call reads `file` and adds no cache entry for it, so a later compilation builds it in full.
     *
     * The files that `file` imports are built and cached as for a compilation, which reports
     * their diagnostics in the request that builds them (see `CompilerCtx.getElaboratedBlock`).

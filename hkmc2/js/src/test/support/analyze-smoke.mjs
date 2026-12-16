@@ -46,6 +46,16 @@ assert.ok(moduleNode.children.some((node) => node.name === "top" && node.kind ==
 assert.equal(files.has("/some-file.mjs"), false);
 assert.deepEqual(writes.filter((filePath) => filePath.endsWith(".mjs")), []);
 
+// An explicit debug destination receives elaboration output even when analysis emits no module.
+setFile("/Traced.mls", `#lang(0.3.x)
+#dbg(showElaboratedTerm: true, out: File("Trace.log"))
+val Traced = 42
+`);
+const traced = compiler.analyze("/Traced.mls");
+assert.deepEqual(traced.diagnostics, []);
+assert.match(files.get("/Trace.log"), /Elaborated term/);
+assert.equal(files.has("/Traced.mjs"), false);
+
 // Analysis must report the physical dependency without the namespace marker.
 // Compiling a separate consumer also checks the import kinds recovered from
 // inlined code across compilation units in the browser's virtual filesystem.
