@@ -9,3 +9,28 @@
 if [0, 'a] is [(0 => 1), _] as left and [0, 41] is [(0 => 1), _] as right then
   [left.1.toUpperCase(), right.1 + 1]
 //│ = ["A", 42]
+
+
+import "../../mlscript-compile/FingerTreeList.mls"
+data class Box(value)
+
+// A transformation inside the constructor rebuilds the enclosing tuple.
+let boxes = FingerTreeList.mk(Box(1))
+//│ boxes = [Box(1)]
+
+:expect [Box(2)]
+if boxes is [Box((1 => 2))] as result then result
+//│ = [Box(2)]
+
+:fixme
+:expect 1
+if boxes is [Box((1 => 2))] as result then result.length
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if boxes is [Box((1 => 2))] as result then result.length
+//│ ║        	                                           ^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'length' of a value with unknown shape.
+//│ ╟── The output shape of this pattern is not yet known.
+//│ ║  l.+1: 	if boxes is [Box((1 => 2))] as result then result.length
+//│ ╙──      	            ^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '1', got: 'undefined'
