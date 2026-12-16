@@ -205,4 +205,6 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
             acc
           case N => true
       loop(pattern)
-    case _: SP.Guarded => TODO("instantiate for Guarded")
+    case SP.Guarded(_, guard) =>
+      error(msg"Pattern compilation does not support `where` guards." -> guard.toLoc)
+      Never

@@ -1816,6 +1816,15 @@ fun foo(x) = if x is @compile Box then "yes" else "no"
 fun foo(x) = if x is @compile 42 then "yes" else "no"
 ```
 
+Pattern compilation currently rejects `where` guards, including those in
+named patterns that it expands. A guard outside the annotation can read
+the bindings of a compiled pattern.
+
+```mlscript
+fun positiveEnd(p) = if p is ((@compile ([0, x] | [x, 0])) where x > 0) then x else false
+positiveEnd([2, 0])    // 2
+```
+
 ---
 
 ## 12. Algebraic Effects and Handlers

@@ -83,6 +83,20 @@ pattern Mixed(s) = (Str as s where s.length > 0) | (Int as s where s > 0)
 [Mixed.apply("ab"), Mixed.apply(42), "" is Mixed, 0 is Mixed]
 //│ = ["ab", 42, false, false]
 
+:fixme
+:expect ["ab", 42, false, false]
+open annotations.{ compile }
+fun mixed(x) = if x is @compile Mixed as value then value else false
+[mixed("ab"), mixed(42), mixed(""), mixed(0)]
+//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
+//│ ║  l.XX: 	pattern Mixed(s) = (Str as s where s.length > 0) | (Int as s where s > 0)
+//│ ╙──      	                                   ^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
+//│ ║  l.XX: 	pattern Mixed(s) = (Str as s where s.length > 0) | (Int as s where s > 0)
+//│ ╙──      	                                                                   ^^^^^
+//│ ═══[RUNTIME ERROR] Expected: '["ab", 42, false, false]', got: '[false, false, false, false]'
+//│ = [false, false, false, false]
+
 // A transform's inner binding is distinct from the outer extraction binding
 // with the same spelling. The inner s is a string; the extracted s is its length.
 :expect 3
