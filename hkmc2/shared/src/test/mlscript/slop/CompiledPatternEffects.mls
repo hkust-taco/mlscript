@@ -1,0 +1,56 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile }
+
+// Structural tests may share work. An alternative that the matcher never
+// tries must not run a transformation just because the first field matches.
+let calls = 0
+fun bump() =
+  set calls += 1
+  calls
+pattern Later = [1] | [(1 => bump())]
+//│ calls = 0
+
+:expect [[1], 0]
+[Later.apply([1]), calls]
+//│ = [[1], 0]
+
+:fixme
+:expect [[1], 0]
+if [1] is @compile Later as result then [result, calls]
+//│ ═══[RUNTIME ERROR] Expected: '[[1], 0]', got: '[[1], 1]'
+//│ = [[1], 1]
+
+
+// Once an earlier field rejects the input, later fields are unreachable.
+data class Pair(first, second)
+pattern Rejected = Pair(0, (1 => bump()))
+
+:expect 0
+set calls = 0
+if Pair(1, 1) is Rejected as result then result else calls
+//│ = 0
+
+:fixme
+:expect 0
+set calls = 0
+if Pair(1, 1) is @compile Rejected as result then result else calls
+//│ ═══[RUNTIME ERROR] Expected: '0', got: '1'
+//│ = 1
+
+
+// A successful earlier transformation happens even if a later field fails.
+// Deferring all effects until the entire match succeeds would lose this call.
+pattern Attempt = [(1 => bump()), 0]
+
+:expect 1
+set calls = 0
+if [1, 1] is Attempt as result then result else calls
+//│ = 1
+
+:expect 1
+set calls = 0
+if [1, 1] is @compile Attempt as result then result else calls
+//│ = 1
