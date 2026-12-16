@@ -52,7 +52,7 @@ fun sum2 = case
 //│ sum2 = function sum2() {
 //│   let lambda;
 //│   lambda = (undefined, function (caseScrut) {
-//│     let lastElement1$3, element0$, tmp5, tmp6, tmp7;
+//│     let element0$, lastElement1$3, tmp5, tmp6, tmp7;
 //│     if (runtime.Tuple.isArrayLike(caseScrut) && caseScrut.length === 0) {
 //│       return 0
 //│     } else if (runtime.Tuple.isArrayLike(caseScrut) && caseScrut.length >= 2) {
@@ -138,7 +138,7 @@ private fun rest(xs) = if xs is [_, ..ys] then ys
 //│ let tmp: Array⁰, tmp1: Unknown, tmp2: Unknown, tmp3: ?, tmp4: Array⁰, tmp5: Array⁰, tmp6: Unknown, tmp7: ?;
 //│ @private
 //│ define rest⁰ as fun rest¹(xs: Unknown): Unknown {
-//│   let ys: Unknown, middleElements: ?, element0$: ?;
+//│   let ys: Unknown, element0$: ?, middleElements: ?;
 //│   match xs
 //│     Array(1+) =>
 //│       set element0$ = runtime⁰.Tuple⁰.get⁰(xs, 0);

@@ -262,7 +262,7 @@ fun f() = case [...x, y, z] then x
 //│ do runtime⁰.resetEffects﹖();
 //│ @private
 //│ define lambda as fun lambda⁰(caseScrut) {
-//│   let x, y, z, lastElement1$, lastElement2$, middleElements;
+//│   let x, y, z, lastElement2$, lastElement1$, middleElements;
 //│   match caseScrut
 //│     Array(2+) =>
 //│       set middleElements = runtime⁰.Tuple⁰.slice⁰(caseScrut, 0, 2);

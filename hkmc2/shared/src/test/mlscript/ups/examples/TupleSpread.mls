@@ -78,6 +78,41 @@ pattern GuardedPalindrome =
 GuardedPalindrome.apply([1, 2, 2, 1])
 //│ = [1, 2, 2, 1]
 
+
+// The middle output supplies zero or more elements between the other outputs.
+pattern Duplicate = [x, y] => [x, x, y]
+pattern Grow = [(0 => 5), ...Duplicate, (9 => 4)]
+pattern Remove = [0, ...([_] => []), 9]
+
+:expect [5, 1, 1, 2, 4]
+Grow.apply([0, 1, 2, 9])
+//│ = [5, 1, 1, 2, 4]
+
+:expect [0, 9]
+if [0, 1, 9] is Remove as result then result
+//│ = [0, 9]
+
+:expect false
+[0, 1, 9] is Grow
+//│ = false
+
+// No leading or trailing fields. The alias captures the same middle
+// output that the lazy spread contributes to the enclosing tuple.
+pattern LazyMiddle = ([..Duplicate as mid] as whole) => [mid, whole]
+
+:expect [[1, 1, 2], [1, 1, 2]]
+LazyMiddle.apply([1, 2])
+//│ = [[1, 1, 2], [1, 1, 2]]
+
+// A scalar cannot be spread. Rebuilding the tuple must raise the ordinary
+// spread error rather than turning a successful match into a rejection.
+pattern Total = [x, y] => x + y
+pattern Broken = [0, ...Total, 9]
+
+:re
+Broken.apply([0, 1, 2, 9])
+//│ ═══[RUNTIME ERROR] TypeError: output6 is not iterable
+
 import "../../../mlscript-compile/Stack.mls"
 
 open Stack.{ * }

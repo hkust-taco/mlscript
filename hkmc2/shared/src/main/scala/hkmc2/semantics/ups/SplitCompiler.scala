@@ -917,34 +917,34 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
               alternative),
           alternative
         )
-      case tuple @ Tuple(elements, N) => (makeConsequent, alternative) =>
-        val components = elements.iterator.zipWithIndex.foldRight(Ls.empty[(SP, SymbolScrut)]):
+      case tuple @ Tuple(leading, rest) => (makeConsequent, alternative) =>
+        val before = leading.iterator.zipWithIndex.foldRight(Ls.empty[(SP, SymbolScrut)]):
           case ((element, index), rest) => (element -> scrutinee.getTupleLeadSubScrutinee(index)) :: rest
         val rebuildNeeded = outputNeeded && !preservesOriginalScrutinee(tuple)
-        val consequent = matchComponents(scrutinee, components, rebuildNeeded, "tupleOutput", makeConsequent)(values => tup(values))
-        makeTupleBranch(scrutinee(), components.map(_._2.symbol), consequent, alternative, tuple.toLoc)
-      case tuple @ Tuple(leading, S((_, spread, trailing))) => (makeConsequent, alternative) =>
-        val trailingSize = trailing.size
-        val (trailSubScrutinees, makeConsequent0) = trailing.folded(makeConsequent):
-          index => scrutinee.getTupleLastSubScrutinee(trailingSize - index)
-        // Tuple.slice delegates to the matched collection's slice method, which can return another collection.
-        val spreadSubScrutinee = TempSymbol(N, initErasedType = N, "middleElements")
-        val makeConsequent1: MakeConsequent = (outerOutput, outerBindings) =>
-          makeMatchSplit(spreadSubScrutinee.toScrut, spread, false)(
-            (_spreadOutput, spreadBindings) => makeConsequent0(
-              outerOutput,
-              outerBindings ++ spreadBindings),
-            Split.End)
-        val (leadingSubScrutinees, makeConsequent2) = leading.folded(makeConsequent1):
-          index => scrutinee.getTupleLeadSubScrutinee(index)
-        makeTupleBranch(
-          scrutinee(),
-          leadingSubScrutinees.map(_._1),
-          spreadSubScrutinee,
-          trailSubScrutinees.map(_._1),
-          makeConsequent2(scrutinee, SeqMap.empty),
-          alternative,
-          tuple.toLoc)
+        val leadingSymbols = before.map(_._2.symbol)
+        rest match
+          case N =>
+            val consequent = matchComponents(scrutinee, before, rebuildNeeded, "tupleOutput", makeConsequent)(values => tup(values))
+            makeTupleBranch(scrutinee(), leadingSymbols, consequent, alternative, tuple.toLoc)
+          case S((kind, spread, trailing)) =>
+            val trailingSize = trailing.size
+            val after = trailing.iterator.zipWithIndex.map: (element, index) =>
+              element -> scrutinee.getTupleLastSubScrutinee(trailingSize - index)
+            .toList
+            // Tuple.slice delegates to the matched collection's slice method, which can return another collection.
+            val middle = TempSymbol(N, initErasedType = N, "middleElements").toScrut
+            val components = before ::: ((spread -> middle) :: after)
+            val consequent = matchComponents(scrutinee, components, rebuildNeeded, "tupleOutput", makeConsequent): outputs =>
+              // The middle pattern has one input and one output. Only the
+              // enclosing tuple construction iterates that output, which
+              // may supply a different number of elements than the input.
+              val spreadIndex = leading.size
+              val fields = outputs.zipWithIndex.map:
+                case (value, index) if index === spreadIndex => Spd(kind, value, false)
+                case (value, _) => fld(value)
+              Term.Tup(fields.toList)(Tree.DummyTup)
+            makeTupleBranch(scrutinee(), leadingSymbols, middle.symbol, after.map(_._2.symbol),
+              consequent, alternative, tuple.toLoc)
       case record @ Record(fields) => (makeConsequent, alternative) =>
         val components = fields.map((name, pattern) => pattern -> scrutinee.getFieldScrutinee(name))
         val entries = fields.lazyZip(components).map((field, component) => field._1 -> component._2.symbol)

@@ -31,7 +31,7 @@ fun lead_and_last(xs) = if xs is
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let lead_and_last;
 //│ lead_and_last = function lead_and_last(xs) {
-//│   let lastElement1$, element0$;
+//│   let element0$, lastElement1$;
 //│   if (runtime.Tuple.isArrayLike(xs) && xs.length >= 2) {
 //│     let tmp2;
 //│     element0$ = runtime.Tuple.get(xs, 0);
@@ -66,7 +66,7 @@ fun nested_tuple_patterns(xs) = if xs is
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let nested_tuple_patterns;
 //│ nested_tuple_patterns = function nested_tuple_patterns(xs) {
-//│   let lastElement1$, element0$, element1$, element0$1, tmp6, tmp7;
+//│   let element0$, lastElement1$, element1$, element0$1, tmp6, tmp7;
 //│   if (runtime.Tuple.isArrayLike(xs) && xs.length >= 2) {
 //│     let inlinedVal, tmp8;
 //│     element0$ = runtime.Tuple.get(xs, 0);

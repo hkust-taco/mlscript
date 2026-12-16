@@ -1436,6 +1436,38 @@ if xs is
   [..]         then "non-empty"
 ```
 
+A tuple pattern matches a spread against the entire middle slice, once.
+The tuple result contains the leading outputs, the elements of the spread
+output, and the trailing outputs. The spread follows the corresponding
+tuple expression rules for `...` or `..`. The result can change length.
+
+```mlscript
+pattern Duplicate = [x, y] => [x, x, y]
+pattern Grow = [(0 => 5), ...Duplicate, (9 => 4)]
+Grow.apply([0, 1, 2, 9])    // [5, 1, 1, 2, 4]
+```
+
+A scalar such as `3` is ill-typed as a spread output. If unchecked code
+tries to spread it with `...`, tuple construction throws an error. The
+matcher cannot recover by trying another alternative. An enclosing
+transformation can use a binding from the middle without constructing
+the surrounding tuple. This does not make an ill-typed spread valid.
+
+For example, a recursive palindrome pattern should check the endpoints
+with a guard and return the tuple. Returning a Boolean would make the
+next recursive spread attempt to splice a Boolean.
+
+```mlscript
+pattern GuardedPalindrome =
+  | [] | [_]
+  | (([first, ...GuardedPalindrome, last] as xs where first == last) => xs)
+
+GuardedPalindrome.apply([1, 2, 1])    // [1, 2, 1]
+[1, 2, 3, 1] is GuardedPalindrome    // false
+```
+
+`@compile` currently rejects tuple patterns with spreads.
+
 ### Record Patterns
 
 ```mlscript
