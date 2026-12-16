@@ -891,10 +891,11 @@ final class ResolutionContext private[semantics] (
     * returns another value than its element: one field per leading and trailing sub-pattern and,
     * between them, a spread of the middle pattern's output with the pattern's spread kind. The
     * fields read slots that receive the sub-patterns' outputs, listed in the order of the
-    * sub-patterns. Allocate them once at the pattern site, in the scope of its type parameters,
-    * with the decision that tells whether the pattern returns its input (see `RebuiltOutput`).
+    * sub-patterns. Allocate them once at the pattern site with the decision that tells whether
+    * the pattern returns its input (see `RebuiltOutput`). The caller elaborates the returned
+    * tuple in the scope of the pattern's type parameters.
     */
-  def recordTuplePatternOutput(pattern: Pattern.Tuple, binders: Set[VarSymbol]): Unit =
+  def recordTuplePatternOutput(pattern: Pattern.Tuple): RebuiltOutput[Tup] =
     pattern.initialData(state)
     def slot(): TempSymbol = TempSymbol(N, initErasedType = N, "element")(using owner)
     val leading = pattern.leading.map(_ => slot())
@@ -903,8 +904,9 @@ final class ResolutionContext private[semantics] (
       Iterator.single(Spd(kind, SimpleRef(middle)(N), false)) ++ trailing.iterator.map(slot => PlainFld(SimpleRef(slot)(N)))
     val slots = leading.iterator ++ rest.iterator.flatMap((_, middle, trailing) => middle :: trailing)
     val tuple = new Tup(fields.toList)(syntax.Tree.DummyTup).withLocOf(pattern)
-    recordLexicalBinders(tuple, binders)
-    state.tuplePatternOutputs.update(pattern, RebuiltOutput(tuple, slots.toVector, new PatternDecision))(using state.context)
+    val output = RebuiltOutput(tuple, slots.toVector, new PatternDecision)
+    state.tuplePatternOutputs.update(pattern, output)(using state.context)
+    output
   /** The output that recordTuplePatternOutput gave `pattern`, if `pattern` has one.
     * A unit that matches a pattern of an imported definition gets that of the defining unit.
     */

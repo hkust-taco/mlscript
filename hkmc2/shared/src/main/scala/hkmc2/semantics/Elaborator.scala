@@ -4233,8 +4233,11 @@ extends Importer:
       val res = new Tuple(leading.reverse, spread.map: (spreadKind, middle, trailing) =>
         (spreadKind, middle, trailing.reverse)).withLocOf(source)
       if newResolution && !preservesInput(res) then
-        rctx.recordTuplePatternOutput(res, ctx.typeBinders)
-        rctx.tuplePatternOutput(res).foreach(decideOutput(_, res :: Nil))
+        val output = rctx.recordTuplePatternOutput(res)
+        // A lazy spread needs the runtime constructor's interface as well as its positions.
+        // The output slots already supply every operand, so there are no lambda placeholders.
+        tupleLiteral(output.term, Trm)(using ctx, UnderCtx.none)
+        decideOutput(output, res :: Nil)
       res
     /** Elaborate record patterns like `(a: p1, b: p2, ...pn)`. */
     def record(ps: Ls[Tree]): Ctxl[Pattern.Record] =
