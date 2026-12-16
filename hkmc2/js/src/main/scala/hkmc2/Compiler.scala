@@ -37,8 +37,9 @@ trait CompilationResult extends js.Object:
   val compiled: Bool
   /** The diagnostics of the requested file and of the sources it imports. They are complete on every request,
     * including the ones for unchanged sources.
-    * Each group has the `path` of the file that its `diagnostics` are about, and the groups are in the order
-    * in which their files first received one. Every location of a message names its own `file`, which
+    * Each diagnostic's `origin` names the source that produced it, also the `path` of its group.
+    * Groups follow the order in which their files first reported a diagnostic.
+    * Every location of a message names its own `file`, which
     * differs from the group's `path` when a message refers to another file. */
   val diagnostics: js.Array[js.Dynamic]
 

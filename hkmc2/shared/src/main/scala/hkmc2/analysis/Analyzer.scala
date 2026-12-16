@@ -23,10 +23,10 @@ class Analyzer(using cctx: CompilerCtx):
     * (see `CompilerCtx.getElaboratedBlock`).
     *
     * The diagnostics of the result are those of `file` and of the files it imports, grouped by
-    * the file that each is about (see [[FileDiagnostics.Collector]]). */
+    * the source that produced each diagnostic (see [[FileDiagnostics.Collector]]). */
   def analyze(file: io.Path): AnalysisDocument =
     val diagnostics = new FileDiagnostics.Collector
-    val source = cctx.elaborateForAnalysis(file)(using diagnostics.raiseFor(file))
+    val source = cctx.elaborateForAnalysis(file, diagnostics.raiseFor)
     val builder = SymbolTreeBuilder(file, source.origin, source.term)
     AnalysisDocument(
       "mlscript.symbol-tree",

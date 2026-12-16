@@ -68,22 +68,23 @@ class CompilerCtx(
     * compilation of `file` does before it erases and lowers the result (see `elaborate`).
     *
     * The request neither reads nor adds a cache entry for `file`. The files that `file` imports
-    * are requested from this session's cache, as for a compilation: the given `Raise` receives
-    * their diagnostics whether the request builds or reuses them (see `getElaboratedBlock`),
+    * are requested from this session's cache, as for a compilation. Each source reports through
+    * its own `mkRaise` sink whether the request builds or reuses it (see `getElaboratedBlock`),
     * and an import chain that leads back to `file` is reported as a cycle. */
-  private[hkmc2] def elaborateForAnalysis(file: io.Path)(using Raise): CompilerCtx.ElaboratedSource =
+  private[hkmc2] def elaborateForAnalysis(file: io.Path, mkRaise: io.Path => Raise): CompilerCtx.ElaboratedSource =
+    given Raise = mkRaise(file)
     val state = new Elaborator.State
     given SymbolPrinter = symbolPrinter(using state)
-    val prelude = getPrelude(paths.preludeFile)(using TraceLogger.silent, summon[Raise]).ctx
+    val prelude = getPrelude(paths.preludeFile)(using TraceLogger.silent, mkRaise(paths.preludeFile)).ctx
     // The log of this recorder is dropped with it: no artifact is made for `file`, whose own
     // diagnostics go to the given `Raise` on every analysis.
-    val dependencies = new CompilerCtx.BuildRecorder(outermostRequest)
+    val dependencies = new CompilerCtx.BuildRecorder(file, outermostRequest(mkRaise))
     elaborate(file, prelude, dependencies, state, new DebugContext)
 
   /** The outermost request that a request made through this context belongs to: that of the
-    * artifact build that the context serves, or else a new one, which reports to the given `Raise`. */
-  private def outermostRequest(using Raise): CompilerCtx.Request =
-    buildRecorder.fold(new CompilerCtx.Request(summon[Raise]))(_.request)
+    * artifact build that the context serves, or else a new one with a sink for each source. */
+  private def outermostRequest(mkRaise: io.Path => Raise): CompilerCtx.Request =
+    buildRecorder.fold(new CompilerCtx.Request(mkRaise))(_.request)
 
   /** Records that an import of the artifact being built closes a cycle of source imports, which
     * limits the reuse of the artifact to the current request (see `SourceDependency.CircularImport`). */
@@ -235,12 +236,21 @@ class CompilerCtx(
         (file: io.Path, prelude: Ctx)
         (using TL, Raise)
         : Artifact =
+    requestArtifact(file, prelude, _ => summon[Raise])
+
+  /** Fetch a compilation unit and report each diagnostic through the sink for its producing
+    * source, including diagnostics replayed from dependencies. A nested request inherits the
+    * sinks of the outermost request so imported errors never mark the importer as failed. */
+  private[hkmc2] def requestArtifact
+        (file: io.Path, prelude: Ctx, mkRaise: io.Path => Raise)
+        (using TL, Raise)
+        : Artifact =
     
     val lastMod = fs.getLastChangedTimestamp(file)
-    val request = outermostRequest
+    val request = outermostRequest(mkRaise)
     
     def mk =
-      val dependencies = new CompilerCtx.BuildRecorder(request)
+      val dependencies = new CompilerCtx.BuildRecorder(file, request)
       given reporter: Diagnostic.Reporter = new Diagnostic.Reporter(dependencies.report)
       val modulePath = moduleResolver.jsTarget(file).toString
       val debug = new DebugContext
@@ -476,21 +486,27 @@ object CompilerCtx:
   )
 
   /** The diagnostics sink of one outermost artifact request, which the artifact builds that the
-    * request starts share. It passes the diagnostics of each artifact to `raise` once, however
+    * request starts share. It passes the diagnostics of each artifact to its sink once, however
     * many importers request that artifact while the request lasts.
     *
     * A request and the builds it starts run on one thread, so the set below needs no lock. */
-  private[hkmc2] final class Request(raise: Raise):
+  private[hkmc2] final class Request(mkRaise: io.Path => Raise):
     /** Identifies this request. An artifact that cut an import cycle keeps the token among its
       * dependencies (see `SourceDependency.CircularImport`). The token refers to nothing, so a
-      * cached artifact retains neither `raise` nor the artifacts delivered to the request that built it. */
+      * cached artifact retains neither `mkRaise` nor the artifacts delivered to the request that built it. */
     val id: Object = new Object
     
-    // The artifacts whose build logs `raise` has received, from their builds or from `deliver`.
+    // The artifacts whose build logs this request has received, from their builds or from `deliver`.
     private val delivered = MutSet.empty[Artifact]
     
-    /** Pass on a diagnostic of an artifact that the request is building. */
-    def report(diagnostic: Diagnostic): Unit = raise(diagnostic)
+    /** Route both fresh and replayed diagnostics by the source that produced them. */
+    def report(event: BuildEvent.Reported): Unit =
+      given Raise = mkRaise(event.file)
+      // A note can point into another file. Only the main message identifies the problem site.
+      event.diagnostic.allMsgs.headOption.flatMap(_._2).foreach: loc =>
+        softAssert(loc.origin.fileName === event.file,
+          s"Diagnostic for ${event.file} has its main location in ${loc.origin.fileName}")
+      raise(event.diagnostic)
     
     /** Note that the build of `artifact`, which this request ran, reported the artifact's log. */
     def received(artifact: Artifact): Unit = delivered += artifact
@@ -498,20 +514,22 @@ object CompilerCtx:
     /** Replay the build log of `artifact` unless the request has already received it. */
     def deliver(artifact: Artifact): Unit =
       if delivered.add(artifact) then artifact.buildLog.foreach:
-        case BuildEvent.Reported(diagnostic) => raise(diagnostic)
+        case event: BuildEvent.Reported => report(event)
         case BuildEvent.Requested(requested) => deliver(requested)
   
   /** Records what one artifact build depends on and what it reports. A build runs on one thread.
+    * @param file The source of this build, including diagnostics that have no location.
     * @param request The outermost request, which receives the diagnostics of this build and of
     *   the artifacts requested during it. */
-  private[hkmc2] final class BuildRecorder(val request: Request):
+  private[hkmc2] final class BuildRecorder(file: io.Path, val request: Request):
     val sourceImports = collection.mutable.ArrayBuffer.empty[SourceImport]
     private val events = collection.mutable.ListBuffer.empty[BuildEvent]
     
     /** Reports a diagnostic of the artifact being built: records it and passes it to the request. */
     val report: Raise = diagnostic =>
-      events += BuildEvent.Reported(diagnostic)
-      request.report(diagnostic)
+      val event = new BuildEvent.Reported(file, diagnostic)
+      events += event
+      request.report(event)
     
     /** What the build has reported and requested so far, in order. */
     def buildLog: Ls[BuildEvent] = events.toList
@@ -629,8 +647,8 @@ object CompilerCache:
 
   /** One step of an artifact build that matters to the diagnostics of the requests using the artifact. */
   enum BuildEvent:
-    /** The build reported `diagnostic`, which is about the artifact's own source. */
-    case Reported(diagnostic: Diagnostic)
+    /** The build of `file` reported `diagnostic`. Locations on notes can refer to other sources. */
+    case Reported(file: io.Path, diagnostic: Diagnostic)
     /** The build requested `artifact`, whose own log holds what that request reported at this point. */
     case Requested(artifact: Artifact)
 
