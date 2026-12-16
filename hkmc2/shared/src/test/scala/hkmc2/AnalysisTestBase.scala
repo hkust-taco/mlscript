@@ -109,22 +109,42 @@ abstract class AnalysisTestBase extends AnyFunSuite:
       assert(parameters(pattern) === ("x" :: "y" :: Nil))
 
       // The elaborator generates a field for each class parameter, a type for each pattern, and an
-      // `apply` method for a pattern with pattern parameters. The outline has one node for each
-      // declaration of the source, so none of these definitions has a node.
-      import analysis.SymbolKind.*
-      def children(node: analysis.SymbolNode): Ls[(analysis.SymbolKind, Str)] =
-        node.children.map(child => child.kind -> child.name)
-      assert(children(root) ===
-        (Class -> "Pair") :: (Pattern -> "PairLike") :: (Class -> "Point") :: (Pattern -> "Nullable") :: Nil)
-      assert(children(child(root, "Pair")) === (Parameter -> "first") :: (Parameter -> "second") :: Nil)
-      assert(children(child(root, "PairLike")) === (Parameter -> "x") :: (Parameter -> "y") :: Nil)
+      // `apply` method for a pattern with pattern parameters. Their nodes have the origin `Synthetic`,
+      // as do the nodes of the parameters of a generated method.
+      def outline(node: analysis.SymbolNode, indent: Str): Ls[Str] =
+        val origin = if node.origin is analysis.SymbolOrigin.Synthetic then " (synthetic)" else ""
+        s"$indent${node.kind.wireName} ${node.name}$origin" :: node.children.flatMap(outline(_, indent + "  "))
+      assert(root.children.flatMap(outline(_, "")).mkString("\n") ===
+        """|class Pair
+           |  parameter first
+           |  parameter second
+           |  value first (synthetic)
+           |  value second (synthetic)
+           |type PairLike (synthetic)
+           |pattern PairLike
+           |  parameter x
+           |  parameter y
+           |class Point
+           |  parameter x
+           |  parameter y
+           |  value x (synthetic)
+           |  mutable-value y (synthetic)
+           |  function sum
+           |type Nullable (synthetic)
+           |pattern Nullable
+           |  parameter T
+           |  function apply (synthetic)
+           |    parameter T (synthetic)
+           |    parameter input (synthetic)""".stripMargin)
+      // A `val` parameter declares a public field, and any other class parameter a private one.
+      def fields(cls: analysis.SymbolNode): Ls[(Str, Bool, Bool)] =
+        cls.children.collect:
+          case field if field.origin is analysis.SymbolOrigin.Synthetic =>
+            (field.name, field.flags.exported, field.flags.mutable)
       val point = child(root, "Point")
-      assert(children(point) === (Parameter -> "x") :: (Parameter -> "y") :: (Function -> "sum") :: Nil)
-      assert(children(child(root, "Nullable")) === (Parameter -> "T") :: Nil)
-      // A `val` parameter is a public field of its class.
-      assert(point.children.map(_.flags.exported) === (true :: true :: true :: Nil))
-      assert(point.children.map(_.flags.mutable) === (false :: true :: false :: Nil))
-      assert(child(root, "Pair").children.map(_.flags.exported) === (false :: false :: Nil))
+      assert(fields(point) === ("x", true, false) :: ("y", true, true) :: Nil)
+      assert(fields(child(root, "Pair")) === ("first", false, false) :: ("second", false, false) :: Nil)
+      // A generated field is no statement of the body that the source gives the class.
       assert(!child(root, "Pair").flags.hasBody && point.flags.hasBody)
       val stableIds = Iterator.unfold(root :: Nil):
         case node :: rest => S(node.stableId -> (node.children ::: rest))

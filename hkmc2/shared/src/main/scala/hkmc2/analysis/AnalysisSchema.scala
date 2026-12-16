@@ -21,12 +21,17 @@ enum SymbolKind(val wireName: Str):
   case Field extends SymbolKind("field")
   case Unknown extends SymbolKind("unknown")
 
-/** Where the declaration of a [[SymbolNode]] comes from: the analyzed file (`Source`), another
-  * file (`Import`), or the compiler, for a declaration that the source does not name (`Synthetic`).
-  * `wireName` is the name of the origin in a serialized document. */
+/** Where the declaration of a [[SymbolNode]] comes from. `wireName` is the name of the origin in
+  * a serialized document. */
 enum SymbolOrigin(val wireName: Str):
+  /** The declaration is written in the analyzed file. */
   case Source extends SymbolOrigin("source")
+  /** The declaration is located in another file. */
   case Import extends SymbolOrigin("import")
+  /** The compiler generated the declaration from one of the analyzed file, or named it. The generated
+    * declarations are the field that a class parameter declares, the type that a pattern declares
+    * under its name, the `apply` method of a pattern that takes pattern parameters, and the
+    * parameters of that method. Each has the location of the declaration that it comes from. */
   case Synthetic extends SymbolOrigin("synthetic")
   case Error extends SymbolOrigin("error")
 
@@ -69,13 +74,15 @@ final case class DependencyInfo(
 
 /** Properties of the declaration of a [[SymbolNode]].
   *
-  * @param exported Whether the declaration is visible outside of its owner: a definition without
-  *   the `private` modifier, or a class parameter that declares a public field.
+  * @param exported Whether the declaration is visible outside of its owner, which is the case of
+  *   a definition without the `private` modifier. It is false for a parameter: the field that a
+  *   class parameter declares has its own node.
   * @param overloaded Whether the source has several definitions of the declared name in the same
   *   block, such as a signature and its implementation.
   * @param mutable Whether the declaration is a `mut val` or a `mut` parameter.
   * @param hasBody Whether a term or type definition has a right-hand side, and whether the body of
-  *   a class, an object or a module has statements. It is false for a pattern and for a parameter. */
+  *   a class, an object or a module has statements other than generated definitions. It is false
+  *   for a pattern and for a parameter. */
 final case class SymbolFlags(
     exported: Bool,
     overloaded: Bool,
@@ -91,7 +98,8 @@ final case class SourceInfo(
     description: Str,
 )
 
-/** A node of the outline of a file: the file, a definition or a parameter.
+/** A node of the outline of a file: the file, a definition or a parameter. A definition or a
+  * parameter that the compiler generates has a node as well (see [[SymbolOrigin.Synthetic]]).
   *
   * @param id Identifies the node in its document. It differs between the documents of two requests.
   * @param stableId Identifies the node by its kind, its name and its source location, and by those

@@ -8,8 +8,9 @@ import hkmc2.syntax.Tree
 import hkmc2.utils.*, shorthands.*
 
 /** Builds the outline of one source file from its elaborated statements: a tree with one node for
-  * each definition and each parameter written in the file (see [[SymbolNode]]), and the list of the
-  * file's import statements.
+  * each definition and each parameter of the file (see [[SymbolNode]]), and the list of the file's
+  * import statements. The definitions that the elaborator generates from those written in the
+  * file have nodes too, whose origin is [[SymbolOrigin.Synthetic]].
   *
   * @param rootFile The analyzed file.
   * @param origin The origin of the locations in `rootFile`, which gives the extent of its text.
@@ -55,8 +56,8 @@ class SymbolTreeBuilder(
   private def fileRange(): SourceRange =
     SourceRange.fromLoc(Loc(0, origin.fph.blockStr.length, origin))
 
-  /** The nodes of the definitions written in `stats`, in source order. A definition nested in a
-    * statement that has no node, such as the initializer of a `let` binding or a branch of a
+  /** The nodes of the definitions in `stats`, in the order of the statements. A definition nested
+    * in a statement that has no node, such as the initializer of a `let` binding or a branch of a
     * conditional, is listed like a statement of `stats`. */
   private def definitionNodes(stats: Ls[Statement], ownerStableId: Str): Ls[SymbolNode] =
     val nodes = List.newBuilder[SymbolNode]
@@ -64,21 +65,20 @@ class SymbolTreeBuilder(
     var nodeCount = 0
     def visit(statement: Statement): Unit = statement match
       case definition: Definition =>
-        if !isGenerated(definition) then
-          nodes += (definition match
-            case definition: TermDefinition => termDefinitionNode(definition, ownerStableId, nodeCount)
-            case definition: ClassLikeDef => classLikeNode(definition, ownerStableId, nodeCount)
-            case definition: hkmc2.semantics.TypeDef => typeDefinitionNode(definition, ownerStableId, nodeCount))
-          nodeCount += 1
+        val node = definition match
+          case definition: TermDefinition => termDefinitionNode(definition, ownerStableId, nodeCount)
+          case definition: ClassLikeDef => classLikeNode(definition, ownerStableId, nodeCount)
+          case definition: hkmc2.semantics.TypeDef => typeDefinitionNode(definition, ownerStableId, nodeCount)
+        nodes += (if isGenerated(definition) then synthetic(node) else node)
+        nodeCount += 1
       // The traversal stops at each definition above: the node of a definition lists the definitions nested in it.
       case _ => statement.subStatements.foreach(visit)
     stats.foreach(visit)
     nodes.result()
 
-  /** Whether the elaborator generated `definition`, which then stands for no definition written in
-    * the source: the field of a class parameter, the `apply` method of a pattern that takes pattern
-    * parameters, or the type that a pattern declares under its name (see `PatternDef.matchedType`).
-    * The node of the parameter or of the pattern represents each of these in the outline. */
+  /** Whether the elaborator generated `definition` from another declaration of the source: the
+    * field of a class parameter, the `apply` method of a pattern that takes pattern parameters, or
+    * the type that a pattern declares under its name (see `PatternDef.matchedType`). */
   private def isGenerated(definition: Definition): Bool =
     // A generated member has a symbol of its own, which has no syntax tree.
     definition.bsym.trees.isEmpty || (definition match
@@ -86,6 +86,11 @@ class SymbolTreeBuilder(
       case declaration: hkmc2.semantics.TypeDef =>
         declaration.bsym.asPat.flatMap(_.defn).exists(_.matchedType.exists(_ is declaration))
       case _ => false)
+
+  /** `node` and its descendants, with the origin of generated declarations: the parameters and
+    * the nested definitions of a generated definition are generated along with it. */
+  private def synthetic(node: SymbolNode): SymbolNode =
+    node.copy(origin = SymbolOrigin.Synthetic, children = node.children.map(synthetic))
 
   private def termDefinitionNode(definition: TermDefinition, ownerStableId: Str, index: Int): SymbolNode =
     val stableId = memberStableId(ownerStableId, definition.sym.nme, kindForTerm(definition), definition.toLoc, index)
@@ -119,7 +124,7 @@ class SymbolTreeBuilder(
       case pattern: PatternDef => parametersInList(pattern.parameters, stableId)
       case _ => parameterNodes(definition.paramsOpt.toList ::: definition.auxParams, stableId)
     val memberChildren = definitionNodes(definition.body.blk.stats, stableId)
-    // The fields that the elaborator generates for the parameters are no statements of the source.
+    // The fields that the elaborator generates for the parameters are no statements of the source's body.
     val hasBody = definition.body.blk.stats.exists:
       case member: Definition => !isGenerated(member)
       case _ => true
@@ -187,14 +192,7 @@ class SymbolTreeBuilder(
           param.sym.toLoc.map(SourceRange.fromLoc).orElse(param.toLoc.map(SourceRange.fromLoc)),
           N,
           N,
-          SymbolFlags(
-            // A class parameter such as `val x` declares a field of the same name. The elaborator
-            // generates the definition of that field, which has no node (see `isGenerated`).
-            exported = param.fldSym.flatMap(_.asTrm).flatMap(_.defn).exists(_.visibility is Visibility.Public),
-            overloaded = false,
-            mutable = param.flags.mut,
-            hasBody = false,
-          ),
+          SymbolFlags(exported = false, overloaded = false, mutable = param.flags.mut, hasBody = false),
           Nil,
           N,
         )
