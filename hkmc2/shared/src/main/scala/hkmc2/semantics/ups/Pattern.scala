@@ -89,29 +89,32 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     * preserving so the traversal stays well-founded on recursive patterns.
     */
   def preservesOriginalScrutinee(using Context, Raise): Bool =
-    def loop(pattern: Pat, visiting: Set[Instantiation]): Bool = pattern match
+    // Each argument is part of the instantiation key. A transformation
+    // anywhere in this graph fails the entire query, so siblings can share
+    // visits even when they lead back to a recursive definition.
+    lazy val seen = collection.mutable.HashSet.empty[Instantiation]
+    def loop(pattern: Pat): Bool = pattern match
       case Literal(_) => true
       case ClassLike(_, arguments) =>
-        arguments.fold(true)(_.valuesIterator.forall(loop(_, visiting)))
+        arguments.fold(true)(_.valuesIterator.forall(loop))
       case MatchedClassLike(_, entries) =>
-        entries.valuesIterator.forall(loop(_, visiting))
+        entries.valuesIterator.forall(loop)
       case Record(entries) =>
-        entries.valuesIterator.forall(loop(_, visiting))
+        entries.valuesIterator.forall(loop)
       case Tuple(leading, spread) =>
-        leading.forall(loop(_, visiting)) &&
+        leading.forall(loop) &&
           spread.forall: (_, middle, trailing) =>
-            loop(middle, visiting) && trailing.forall(loop(_, visiting))
+            loop(middle) && trailing.forall(loop)
       case And(patterns) =>
-        patterns.forall(loop(_, visiting))
+        patterns.forall(loop)
       case Or(patterns) =>
-        patterns.forall(loop(_, visiting))
+        patterns.forall(loop)
       case Not(_) => true
-      case Rename(pattern, _) => loop(pattern, visiting)
+      case Rename(pattern, _) => loop(pattern)
       case Extract(_, _, _) => false
       case Synonym(instantiation) =>
-        if visiting contains instantiation then true
-        else loop(instantiation.body, visiting + instantiation)
-    loop(this, Set.empty)
+        !seen.add(instantiation) || loop(instantiation.body)
+    loop(this)
   
   /** Whether this pattern matches every value. Only the plainly total shapes
     * are recognized — a wildcard, possibly reached through synonyms, renamings
@@ -222,25 +225,21 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Literal(lit) => lit
     case ClassLike(head, _) => head
 
-  def fields: Iterator[Ident | Int] = components.flatMap:
+  def fields: Iterator[Ident] = components.flatMap:
     case MatchedClassLike(_, entries) => entries.keysIterator
     case Record(entries) => entries.keysIterator
-    case Tuple(leading, spread) =>
-      val n = leading.size + spread.fold(0)(_._3.size)
-      // if this is strict, then a condition is imposed on field n
-      Iterator.range(0, if spread.isEmpty then n + 1 else n)
     case _ => Iterator.empty
 
-  def collectSubPatterns(field: Ident | Int): Iterator[Pat] = field match
-    case id: Ident => components.flatMap:
-        // TODO: raise a warning
-      case ClassLike(_, arguments) => arguments.iterator.flatMap(_.get(id))
-      case MatchedClassLike(_, entries) => entries.get(id).iterator
-      case Record(entries) => entries.get(id).iterator
-      case _ => Iterator.empty
-    case n: Int => components.flatMap:
-      case Tuple(leading, S(_, _, trailing)) => trailing.lift(n).iterator
-      case _ => Iterator.empty
+  def collectSubPatterns(id: Ident): Iterator[Pat] = components.flatMap:
+    // TODO: raise a warning
+    case ClassLike(_, arguments) => arguments.iterator.flatMap(_.get(id))
+    case MatchedClassLike(_, entries) => entries.get(id).iterator
+    case Record(entries) => entries.get(id).iterator
+    case _ => Iterator.empty
+
+  /** Fixed-length tuples testing this scrutinee, including empty tuples. */
+  def fixedTuples: Iterator[Tuple] = components.collect:
+    case tuple @ Tuple(_, N) => tuple
   
   /** Simplify the pattern by removing `Never` patterns. */
   def simplify: Pattern[K] = this match
@@ -425,12 +424,8 @@ object Pattern:
       entries: SeqMap[Ident, Pat]
   ) extends NonCompositional[Kind.Specialized]
 
-  /** @param entries is the ordered list of patterns, from left to right
-    * @param strict is true if we matchexactly these fields, and no more,
-    * it is false, if we are allowed to have more fields.
-    *
-    * Tuple([p0, ..., p(n-1)], true) <~> {0:p0, ..., n-1: p(n-1)} & Not({n:_})
-    * Tuple([p0, ..., p(n-1)], false) <~> {0:p0, ..., n-1: p(n-1)}
+  /** Match exactly the leading elements in order, or, with a spread, also
+    * match the middle slice and the trailing elements after it.
     */
   final case class Tuple(
       leading: List[Pat],
