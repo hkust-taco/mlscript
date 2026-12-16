@@ -3480,6 +3480,11 @@ class NewResolver:
       msg"Pattern '${definition.sym.nme}' accepts values of unknown shape." -> definition.headerLoc :: Nil))
     matchShapePat(unknown, definition.pattern)(_ => ())
 
+  /** Whether every resolved target of the head of `ctor` is a class, a module or an object.
+    * Such a pattern tests the nominal type of its input, whereas a head that names a pattern
+    * definition matches its input against that definition, which can return another value.
+    * False while the head has no resolved target.
+    */
   private def isNominal(ctor: Pattern.Constructor): Bool =
     ctor.resolvedTargets.nonEmpty && ctor.resolvedTargets.forall:
       case _: ClassSymbol | _: ModuleOrObjectSymbol => true

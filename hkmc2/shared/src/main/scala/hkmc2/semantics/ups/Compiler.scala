@@ -54,6 +54,11 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     if isMatchOnly then result
     else rcd(RcdField(str("input"), input), RcdField(str("result"), result))
 
+  /** Apply the sub-matcher `matcher` to `input`, the value of one field or tuple element of the
+    * scrutinee, and make the value that a `MatcherResult` reads: what the sub-matcher returns
+    * and, except in match-only mode, `input` itself, which the patterns that return the field
+    * unchanged need.
+    */
   private def matchField(matcher: LocalVarSymbol, input: LocalVarSymbol)(using ResultMode): Term =
     matcherResult(input.safeRef, app(matcher.safeRef, tup(fld(input.safeRef)), "result"))
   
@@ -295,7 +300,17 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       Split.Let(resultSymbol, transformTerm, Split.Else(
         makeMatchSuccess(resultSymbol.safeRef)))
   
+  /** The results of matching the scrutinee's elements against the tuple alternatives of one
+    * length. `matches` holds whether the scrutinee is a tuple of that length. `elements` has,
+    * for each position, the result of the matcher that all these alternatives share. Each
+    * element holds its matcher's failure value when `matches` is false: a scrutinee of another
+    * shape has none of its elements read or transformed.
+    */
   private final case class TupleResults(matches: VarSymbol, elements: Ls[MatcherResult])
+  /** The sub-matcher results that the alternatives of one multi-matcher branch share: `named`
+    * has one result for each class parameter or record field that an alternative tests, and
+    * `tuples` has those of the tuple alternatives of each length.
+    */
   private final case class FieldResults(named: Map[Ident, MatcherResult], tuples: Map[Int, TupleResults])
 
   /** Group tuple alternatives by arity and share a matcher for each position
