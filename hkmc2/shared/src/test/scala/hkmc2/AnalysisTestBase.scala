@@ -85,6 +85,18 @@ abstract class AnalysisTestBase extends AnyFunSuite:
       val errors = analyzer.analyze(source).diagnostics.flatMap(_.diagnostics)
       assert(errors.exists(_.kind is Diagnostic.Kind.Error))
 
+  test("outline ranges use one-based coordinates at line starts, inside lines and at EOF"):
+    withSession: (session, dir) =>
+      val source = dir / "Ranges.mls"
+      val text = "#lang(0.3.x)\n\nval Ranges = 1\n"
+      session.fs.write(source, text)
+      val root = new analysis.Analyzer(using session).analyze(source).root.get
+      assert(root.range.contains(analysis.SourceRange(source.toString, 0, text.length, 1, 1, 4, 1)))
+      val value = child(root, "Ranges")
+      assert(value.range.contains(analysis.SourceRange(source.toString, text.indexOf("val"), text.length - 1, 3, 1, 3, 15)))
+      val start = text.indexOf("Ranges")
+      assert(value.selectionRange.contains(analysis.SourceRange(source.toString, start, start + 6, 3, 5, 3, 11)))
+
   test("analysis groups the diagnostics of an imported source under that source"):
     withSession: (session, dir) =>
       val dependency = dir / "BrokenDependency.mls"

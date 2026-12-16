@@ -38,9 +38,12 @@ class FastParseHelpers(val blockStr: Str, val lines: collection.IndexedSeq[Str])
     lineStarts.toArray
   
   def getLineColAt(index: Int): (Int, String, Int) =
-    val lineNum = lineNumberLookup.indexWhere(_ > index) match
-      case -1 => lineNumberLookup.length
-      case n => math.max(1, n)
+    // Outlines look up several endpoints per declaration. Scanning from the first
+    // line for each one would make a file with a declaration per line quadratic.
+    // An exact hit starts a new line. Otherwise the insertion point counts all
+    // line starts before this offset, giving the one-based line number directly.
+    val found = java.util.Arrays.binarySearch(lineNumberLookup, index)
+    val lineNum = if found >= 0 then found + 1 else math.max(1, -found - 1)
     val idx = lineNum.min(lines.length) - 1
     val colNum = index - lineNumberLookup(idx) + 1
     val lineStr = lines(idx)
