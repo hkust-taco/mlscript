@@ -351,12 +351,10 @@ class CompilerCtx(
       state.publishCompilationUnitAbi:
         CompilationUnitAbi:
           CompilerCtx.allocateModulePrivateExportNames(ir)(using state, summon[Raise])
-      val built = Artifact(parsed, blk0, ir, artifactConfig, prelude, state, compilationUnit, rootConfig,
+      Artifact(parsed, blk0, ir, artifactConfig, prelude, state, compilationUnit, rootConfig,
         dependencies.result, dependencies.sourceImports.toList, dependencies.buildLog, reporter.hasErrors, lastMod)
-      request.received(built)
-      built
     
-    val artifact = cache.upsert(file)(
+    val lookup = cache.upsert(file)(
       isCurrent = (cachedFile, art) =>
         // * The root configuration is fixed for a whole compilation session — nothing mutates it —
         // * so a cached artifact was necessarily built with the one we are asking for now.
@@ -379,10 +377,13 @@ class CompilerCtx(
           },
       create = mk,
     )
-    // An artifact that another request built, or an earlier one, has reported nothing to this request.
-    request.deliver(artifact)
-    buildRecorder.foreach(_.note(file, artifact))
-    artifact
+    // A fresh build forwarded its diagnostics as it ran. An artifact built by a concurrent
+    // request can be new to this request even if it waited for that build to finish.
+    lookup match
+      case Lookup.Created(artifact) => request.received(artifact)
+      case Lookup.Reused(artifact) => request.deliver(artifact)
+    buildRecorder.foreach(_.note(file, lookup.value))
+    lookup.value
 
   /** Elaborate the prelude at `file`, caching the result. The given `Raise` receives the
     * diagnostics of the prelude on every request, whether the request elaborates the prelude
@@ -399,15 +400,13 @@ class CompilerCtx(
     // units would keep referring to whichever elaboration came first, and a body inlined
     // across units would then carry prelude symbols that the importing file does not recognize.
     val lastMod = fs.getLastChangedTimestamp(file)
-    var built = false
-    val artifact = cache.upsertPrelude(file)(
+    val lookup = cache.upsertPrelude(file)(
       isCurrent = art =>
         // * See the corresponding assertion in `getElaboratedBlock` above.
         softAssert(art.config === rootConfig,
           s"Cached prelude for $file was elaborated under a different root configuration")
         art.lastChangedTimestamp >= lastMod,
       create =
-        built = true
         val diagnostics = collection.mutable.ListBuffer.empty[Diagnostic]
         given Raise = diagnostic =>
           diagnostics += diagnostic
@@ -437,8 +436,11 @@ class CompilerCtx(
         elaborationConfig.givenIn(codegen.Erasure(blk, summon[Raise]))
         PreludeArtifact(parse.resultBlk, blk, ctx, state, rootConfig, diagnostics.toList, lastMod),
     )
-    if !built then artifact.diagnostics.foreach(raise)
-    artifact
+    lookup match
+      case Lookup.Created(artifact) => artifact
+      case Lookup.Reused(artifact) =>
+        artifact.diagnostics.foreach(raise)
+        artifact
   
   
 object CompilerCtx:
@@ -738,6 +740,13 @@ object CompilerCache:
         try request
         finally unregister(from, to)
 
+  /** Whether this caller built the value or obtained one another caller already published.
+    * Only the creator received diagnostics directly from the build. */
+  enum Lookup[+A]:
+    val value: A
+    case Created(value: A)
+    case Reused(value: A)
+
   /** A cache whose expensive computations are serialized per path rather than globally.
     *
     * The supplied maps provide the platform's concurrency semantics: JVM uses `TrieMap`, while
@@ -751,14 +760,14 @@ object CompilerCache:
     private def pathLock(path: io.Path): AnyRef =
       pathLocks.getOrElseUpdate(path, new Object)
 
-    def getOrCreate(path: io.Path)(isCurrent: A => Bool, create: => A): A =
+    def getOrCreate(path: io.Path)(isCurrent: A => Bool, create: => A): Lookup[A] =
       pathLock(path).synchronized:
         entries.get(path) match
-        case S(entry) if isCurrent(entry) => entry
+        case S(entry) if isCurrent(entry) => Lookup.Reused(entry)
         case _ =>
           val entry = create
           entries(path) = entry
-          entry
+          Lookup.Created(entry)
   
 end CompilerCache
 
@@ -788,14 +797,14 @@ trait CompilerCache:
     * one symbol identity for the same file, while unrelated files remain free to elaborate in
     * parallel. Imports recursively acquire their own path locks rather than holding a cache-wide
     * monitor through the entire rebuilding chain. */
-  def upsert(path: io.Path)(isCurrent: (io.Path, Artifact) => Bool, create: => Artifact): Artifact =
+  def upsert(path: io.Path)(isCurrent: (io.Path, Artifact) => Bool, create: => Artifact): Lookup[Artifact] =
     elabCache.getOrCreate(path)(isCurrent(path, _), create)
 
   /** Diff-test and compile-test runners request the Prelude in parallel.
     *
     * Only the first requester for this path elaborates it; concurrent requesters block on that
     * path alone and reuse the same frozen artifact once it is available. */
-  def upsertPrelude(path: io.Path)(isCurrent: PreludeArtifact => Bool, create: => PreludeArtifact): PreludeArtifact =
+  def upsertPrelude(path: io.Path)(isCurrent: PreludeArtifact => Bool, create: => PreludeArtifact): Lookup[PreludeArtifact] =
     preludeCache.getOrCreate(path)(isCurrent, create)
   
 end CompilerCache

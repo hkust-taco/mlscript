@@ -10,7 +10,7 @@ import scala.jdk.CollectionConverters.*
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.BeforeAndAfterAll
 
-import hkmc2.CompilerCache.{ActiveDependencyGraph, ArtifactCache}
+import hkmc2.CompilerCache.{ActiveDependencyGraph, ArtifactCache, Lookup}
 
 
 class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
@@ -41,7 +41,7 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
     val bothStarted = new CountDownLatch(2)
     val release = new CountDownLatch(1)
 
-    def request(path: io.Path): Future[Entry] = Future:
+    def request(path: io.Path): Future[Lookup[Entry]] = Future:
       cache.getOrCreate(path)(_ => true,
         {
           bothStarted.countDown()
@@ -64,7 +64,7 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
     val buildCount = new AtomicInteger
     val path = io.Path("/A.mls")
 
-    def request(): Future[Entry] = Future:
+    def request(): Future[Lookup[Entry]] = Future:
       cache.getOrCreate(path)(_ => true,
         {
           buildCount.incrementAndGet()
@@ -81,7 +81,11 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
     val secondResult = Await.result(second, completionTimeout)
 
     assert(buildCount.get() == 1, "Concurrent requesters should share one build for a path")
-    assert(firstResult eq secondResult, "Concurrent requesters should observe one artifact identity")
+    // Only the creator receives diagnostics during the build. The waiter must replay them.
+    (firstResult, secondResult) match
+      case (Lookup.Created(created), Lookup.Reused(reused)) =>
+        assert(created eq reused, "Concurrent requesters should observe one artifact identity")
+      case _ => fail("Only the first requester should report a fresh build")
 
   test("active dependency graph detects cycles of more than two artifacts"):
     val graph = new ActiveDependencyGraph
