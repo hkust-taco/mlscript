@@ -6,7 +6,7 @@ import hkmc2.utils.*, shorthands.*
 import Message.MessageContext
 import ucs.{TermSynthesizer, FlatPattern, error, warn, safeRef}, ucs.extractors.*
 import syntax.{Fun, Keyword, Tree}, Tree.{Ident, StrLit}, Keyword.{`as`, `=>`}
-import collection.mutable.{Buffer, HashMap}, collection.immutable.SeqMap
+import collection.mutable.{Buffer, HashMap, HashSet}, collection.immutable.SeqMap
 import codegen.{ErasedType, PrimitiveType}
 import Elaborator.{Ctx, State, ctx}, utils.TL
 import semantics.Pattern as SP // "SP" is short for "semantic patterns"
@@ -144,83 +144,65 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * scrutinee as the produced output.
     */
   private def preservesOriginalScrutinee(pattern: SP): Bool =
-    // Each level of P1 = [P0, P0], P2 = [P1, P1], ... would double the work
-    // without sharing. The matcher cache does not cover this walk through source
-    // definitions. Here only the preservation of each pattern argument matters.
-    //
-    // A recursive call assumes that its active definition preserves the input.
-    // For A = 0 | [B, (1 => 2)] and B = A, checking A first makes B appear to
-    // preserve its input until we reach the transformation. Reuse that answer
-    // only while A is active.
-    type Key = (PatternSymbol, Map[VarSymbol, Bool])
-    lazy val known = HashMap.empty[Key, (Bool, Set[PatternSymbol])]
-    var assumptions = Set.empty[PatternSymbol]
-    def loop(
-        pattern: SP,
-        parameters: Map[VarSymbol, Bool],
-        visiting: Set[PatternSymbol]
-    ): Bool = pattern match
+    // The matcher cache does not cover this walk through source definitions.
+    // Every contributing sub-pattern must preserve its input, so a single
+    // reachable transformation settles the whole query. Visit each definition
+    // once, even when siblings share it or recursion changes its arguments.
+    lazy val seen = HashSet.empty[PatternSymbol | VarSymbol]
+    // A parameter contributes only if its definition uses it in an output
+    // position. Check all arguments supplied to that parameter, whether we
+    // encounter the call site or the use first. Keep each argument's lexical
+    // scope so a recursive call cannot bind a free parameter of the query.
+    lazy val pending = HashMap.empty[VarSymbol, Ls[(SP, Set[VarSymbol])]]
+    def loop(pattern: SP, parameters: Set[VarSymbol]): Bool = pattern match
       case Constructor(target, arguments) => target.resolvedSym match
         case S(symbol: VarSymbol) =>
-          arguments.isEmpty && parameters.getOrElse(symbol, false)
+          if arguments.nonEmpty || !parameters.contains(symbol) then false
+          else if !seen.add(symbol) then true
+          else pending.remove(symbol).exists(_.forall((arg, scope) => loop(arg, scope)))
         case symbolOption => symbolOption.flatMap(_.asClsLike) match
           case S(_: ClassSymbol | _: ModuleOrObjectSymbol) =>
-            arguments.forall(_.forall(loop(_, parameters, visiting)))
+            arguments.forall(_.forall(loop(_, parameters)))
           case S(symbol: PatternSymbol) => symbol.defn match
             case N => false
             case S(defn) =>
-              if visiting contains symbol then
-                assumptions += symbol
-                true
+              val args = arguments.getOrElse(Nil)
+              val params = defn.patternParams
+              if args.length < params.length then false
               else
-                val allArguments = arguments.getOrElse(Nil)
-                if allArguments.length < defn.patternParams.length then false
-                else
-                  val patternArguments = allArguments.take(defn.patternParams.length)
-                  val parameterBindings =
-                    defn.patternParams.iterator.map(_.sym).zip(
-                      patternArguments.iterator.map(loop(_, parameters, visiting))
-                    ).toMap
-                  val key = symbol -> parameterBindings
-                  known.get(key) match
-                    case S((result, required)) if required.subsetOf(visiting) =>
-                      assumptions ++= required
-                      result
-                    case _ =>
-                      val outer = assumptions
-                      assumptions = Set.empty
-                      val result = loop(defn.pattern, parameterBindings, visiting + symbol)
-                      // Completing this body discharges its own assumption. Propagate
-                      // only the dependencies on definitions further up the call stack,
-                      // so a self-recursive P0 can share its result in P1 and beyond.
-                      val required = assumptions - symbol
-                      known(key) = result -> required
-                      assumptions = outer ++ required
-                      result
+                // Trailing extraction arguments match separate outputs.
+                val argsPreserve = params.isEmpty || params.lazyZip(args).forall: (param, arg) =>
+                  if seen.contains(param.sym) then loop(arg, parameters)
+                  else
+                    pending(param.sym) = (arg, parameters) :: pending.getOrElse(param.sym, Nil)
+                    true
+                if !argsPreserve then false
+                else if !seen.add(symbol) then true
+                else loop(defn.pattern, params.iterator.map(_.sym).toSet)
           case N => false
       case Composition(_, left, right) =>
-        loop(left, parameters, visiting) && loop(right, parameters, visiting)
+        loop(left, parameters) && loop(right, parameters)
       case Negation(_) => true
       case Wildcard() | Literal(_) | Range(_, _, _) => true
       case Concatenation(left, right) =>
-        loop(left, parameters, visiting) && loop(right, parameters, visiting)
+        loop(left, parameters) && loop(right, parameters)
       case Tuple(leading, spread) =>
-        leading.forall(loop(_, parameters, visiting)) &&
+        leading.forall(loop(_, parameters)) &&
           spread.forall: (_, middle, trailing) =>
-            loop(middle, parameters, visiting) &&
-              trailing.forall(loop(_, parameters, visiting))
+            loop(middle, parameters) &&
+              trailing.forall(loop(_, parameters))
       case Record(fields) =>
-        fields.iterator.forall((_, pattern) => loop(pattern, parameters, visiting))
+        fields.iterator.forall((_, pattern) => loop(pattern, parameters))
       case Chain(first, second) =>
-        loop(first, parameters, visiting) && loop(second, parameters, visiting)
+        loop(first, parameters) && loop(second, parameters)
       case Alias(pattern, _) =>
-        loop(pattern, parameters, visiting)
+        loop(pattern, parameters)
       case Transform(_, _, _) => false
       case Annotated(pattern, _) =>
-        loop(pattern, parameters, visiting)
+        loop(pattern, parameters)
       case Guarded(pattern, _) =>
-        loop(pattern, parameters, visiting)
-    loop(pattern, Map.empty, Set.empty)
+        loop(pattern, parameters)
+    loop(pattern, Set.empty)
 
   private def explicitlyDiscardsOutput(pattern: SP): Bool = pattern match
     case Alias(_, id) if id.name == "_" => true

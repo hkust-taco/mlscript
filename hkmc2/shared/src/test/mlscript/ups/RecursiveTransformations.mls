@@ -116,8 +116,8 @@ arr is
 //│ = true
 
 
-// Checking the argument of Ignore reaches B through A, before the transformation
-// in A. Only the second field uses B's output, which must include that transformation.
+// Following the unused argument of Ignore would reach B through A before
+// seeing its transformation. Only the second field uses B's output.
 pattern Ignore(pattern T) = _
 pattern A = 0 | [B, (1 => 2)]
 pattern B = A
@@ -126,6 +126,30 @@ pattern RewriteRight = [Ignore(A), B]
 :expect [0, [0, 2]]
 RewriteRight.apply([0, [0, 1]])
 //│ = [0, [0, 2]]
+
+:expect true
+let unchanged = [0]
+if unchanged is [Ignore(A)] as output then output === unchanged
+//│ = true
+//│ unchanged = [0]
+
+
+// The initial argument preserves its input, but the recursive call replaces it.
+pattern Step(pattern T) = T | [Step(1 => 2)]
+pattern Nested = [Step(0)]
+
+:expect [[2]]
+Nested.apply([[1]])
+//│ = [[2]]
+
+// The recursive call precedes the use of T. While compiling Forward itself,
+// the caller supplies T and its output may change at every depth.
+pattern Forward(pattern T) = [Forward(T)] | T
+pattern Deep = [Forward(1 => 2)]
+
+:expect [[[2]]]
+Deep.apply([[[1]]])
+//│ = [[[2]]]
 
 
 // Each level shares its child eight times. Expanding the definitions to decide
