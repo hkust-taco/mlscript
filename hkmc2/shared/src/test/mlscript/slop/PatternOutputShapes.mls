@@ -98,6 +98,27 @@ if new Cell(0) is Cell((0 => new Whisper(1))) as res then res.content.whisper
 //│ ╙──      	                                         ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+// Like a written instantiation, the new instance also supplies the fields that the pattern
+// keeps to the parameters of its class. Those of an input of unknown shape are unknown.
+:e // TODO: allow?
+private class Sized(val items, val label) { fun size = items.length }
+fun relabel(x) = if x is Sized(_, (Str as s) => s + "!") as res then res.size else 0
+relabel(new Sized([1, 2], 'two))
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private class Sized(val items, val label) { fun size = items.length }
+//│ ║        	                                                       ^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'length' of a value with unknown shape.
+//│ ╟── This constructor field may contain a value of unknown shape.
+//│ ║  l.+1: 	private class Sized(val items, val label) { fun size = items.length }
+//│ ║        	                        ^^^^^
+//│ ╟── Parameter 'x' admits values of unknown shape.
+//│ ║  l.+2: 	fun relabel(x) = if x is Sized(_, (Str as s) => s + "!") as res then res.size else 0
+//│ ║        	            ^
+//│ ╟── 'relabel' is exposed by this compilation unit.
+//│ ║  l.+2: 	fun relabel(x) = if x is Sized(_, (Str as s) => s + "!") as res then res.size else 0
+//│ ╙──      	^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 
 // A record pattern returns its input where its sub-patterns return the fields that they match.
 :expect "B"
