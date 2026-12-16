@@ -205,6 +205,24 @@ abstract class AnalysisTestBase extends AnyFunSuite:
       .toList
       assert(stableIds.distinct === stableIds)
 
+  test("type parameters precede value parameters and members in source outlines"):
+    withSession: (session, dir) =>
+      val source = dir / "Box.mls"
+      session.fs.write(source,
+        """|#lang(0.3.x)
+           |class Box[T](value: T) { fun get() = value }
+           |type Alias[A] = Box[A]
+           |fun identity[X](x: X) = x
+           |""".stripMargin)
+      val document = new analysis.Analyzer(using session).analyze(source)
+      assert(document.diagnostics.isEmpty)
+      val root = document.root.get
+      def parameters(name: Str): Ls[Str] = child(root, name).children.collect:
+        case node if node.kind is analysis.SymbolKind.Parameter => node.name
+      assert(parameters("Box") === ("T" :: "value" :: Nil))
+      assert(parameters("Alias") === ("A" :: Nil))
+      assert(parameters("identity") === ("X" :: "x" :: Nil))
+
   test("auxiliary constructor parameters alone do not give a class a body"):
     withSession: (session, dir) =>
       val source = dir / "Constructors.mls"

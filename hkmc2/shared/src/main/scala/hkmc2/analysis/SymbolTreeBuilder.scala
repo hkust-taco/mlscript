@@ -109,6 +109,7 @@ class SymbolTreeBuilder(
 
   private def termDefinitionNode(definition: TermDefinition, ownerStableId: Str, index: Int): SymbolNode =
     val stableId = memberStableId(ownerStableId, definition.sym.nme, kindForTerm(definition), definition.toLoc, index)
+    val typeParameters = parametersInList(definition.tparams.getOrElse(Nil), stableId)
     val parameterChildren = parameterNodes(definition.params, stableId)
     val nestedChildren = definitionNodes(definition.body.toList, stableId)
     SymbolNode(
@@ -128,7 +129,7 @@ class SymbolTreeBuilder(
         mutable = definition.k is syntax.MutVal,
         hasBody = definition.body.isDefined,
       ),
-      parameterChildren ::: nestedChildren,
+      typeParameters ::: parameterChildren ::: nestedChildren,
       sourceInfo(definition.sym),
     )
 
@@ -164,7 +165,7 @@ class SymbolTreeBuilder(
         mutable = false,
         hasBody = hasBody,
       ),
-      parameterChildren ::: memberChildren,
+      parametersInList(definition.tparams, stableId) ::: parameterChildren ::: memberChildren,
       sourceInfo(definition.bsym),
     )
 
@@ -187,7 +188,7 @@ class SymbolTreeBuilder(
         mutable = false,
         hasBody = definition.rhs.isDefined,
       ),
-      Nil,
+      parametersInList(definition.tparams, stableId),
       sourceInfo(definition.bsym),
     )
 
@@ -199,9 +200,12 @@ class SymbolTreeBuilder(
         // Its individual placeholders can have locations despite their generated names.
         if paramList.toLoc.isEmpty then nodes.map(synthetic) else nodes
 
-  private def parametersInList(params: Ls[Param], ownerStableId: Str): Ls[SymbolNode] =
+  private def parametersInList(params: Ls[Param | TyParam], ownerStableId: Str): Ls[SymbolNode] =
     params.zipWithIndex.map:
       case (param, index) =>
+        val mutable = param match
+          case value: Param => value.flags.mut
+          case _: TyParam => false
         val stableId = memberStableId(ownerStableId, param.sym.nme, SymbolKind.Parameter, param.toLoc, index)
         SymbolNode(
           allocateId(stableId),
@@ -209,12 +213,12 @@ class SymbolTreeBuilder(
           param.sym.nme,
           param.sym.nme,
           SymbolKind.Parameter,
-          originFor(param.sym.name.nonEmpty, param.toLoc),
+          originFor(param.sym.nme.nonEmpty, param.toLoc),
           param.toLoc.map(SourceRange.fromLoc),
           param.sym.toLoc.map(SourceRange.fromLoc).orElse(param.toLoc.map(SourceRange.fromLoc)),
           N,
           N,
-          SymbolFlags(exported = false, overloaded = false, mutable = param.flags.mut, hasBody = false),
+          SymbolFlags(exported = false, overloaded = false, mutable = mutable, hasBody = false),
           Nil,
           N,
         )
