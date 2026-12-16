@@ -279,7 +279,11 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       // can reference the same enclosing locals as the class body.
       val header = cls match
         case pat: PatternDef => pat.parameters.iterator.flatMap(_.subTerms) ++ pat.pattern.subTerms
-        case _ => (cls.paramsOpt.iterator ++ cls.auxParams.iterator).flatMap(_.subTerms)
+        case _ =>
+          val params = (cls.paramsOpt.iterator ++ cls.auxParams.iterator).flatMap(_.subTerms)
+          cls match
+            case c: ClassDef => params ++ c.selfType.iterator
+            case _ => params
       (header ++ cls.ext.iterator ++ Iterator.single(cls.body.blk) ++ cls.annotations.iterator.flatMap(_.subTerms)).toVector
     case td: TypeDef =>
       td.rhs.toVector ++ td.annotations.flatMap(_.subTerms).toVector
@@ -413,6 +417,9 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
             case _ => doc"")
           :: cld.paramsOpt.map(_.show).toList.mkDocument()
           :: cld.auxParams.map(_.show).mkDocument()
+          :: (cld match
+            case cd: ClassDef => cd.selfType.fold(doc"")(t => doc": ${t.show}")
+            case _ => doc"")
           :: cld.ext.fold(doc"")(e => doc" extends ${e.show}")
           :: doc" ${cld.body.blk.show}"
       case imp: Import =>

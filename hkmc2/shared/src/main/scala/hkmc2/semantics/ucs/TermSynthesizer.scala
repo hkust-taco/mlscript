@@ -106,7 +106,7 @@ trait TermSynthesizer(using State):
     // lowering reads to define the class and the cloner reads to copy the term (see `Elaborator.mkNew`).
     val extension = new Term.New(parent, Nil, N)(FlowSymbol.neww(), N)
     val definition = ClassDef.Plain(N, syntax.Cls, symbol, BlockMemberSymbol(symbol.nme, Nil), Nil,
-      S(extension), body, N, Nil, Nil, N, ctorAnnotations = Nil)(loc, loc, N)
+      S(extension), body, N, Nil, Nil, N, ctorAnnotations = Nil, selfType = N)(loc, loc, N)
     symbol.defn = S(definition)
     definition.bsym.complete()
     new Term.New(parent, Nil, S(symbol -> body))(FlowSymbol.neww(), N).withLoc(loc)
