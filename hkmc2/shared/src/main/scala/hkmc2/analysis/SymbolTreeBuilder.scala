@@ -72,6 +72,21 @@ class SymbolTreeBuilder(
         nodes += (if isGenerated(definition) then synthetic(node) else node)
         nodeCount += 1
       // The traversal stops at each definition above: the node of a definition lists the definitions nested in it.
+      // For these expressions subStatements flattens the members to their subterms.
+      // Visit the original declarations so their parameters and local definitions stay under them.
+      case Term.Rcd(_, statements) => statements.foreach(visit)
+      case Term.New(cls, args, S((_, refinement))) =>
+        visit(cls)
+        args.foreach(visit)
+        visit(refinement.blk)
+      case handler: Term.Handle if !handler.isAbortive =>
+        visit(handler.rhs)
+        handler.args.foreach(visit)
+        handler.defs.foreach: method =>
+          // The handler stores a copy without the resumption parameter or annotations.
+          // Its symbol retains the complete definition as written in the source.
+          visit(method.td.tsym.defn.getOrElse(method.td))
+        visit(handler.body)
       case _ => statement.subStatements.foreach(visit)
     stats.foreach(visit)
     nodes.result()

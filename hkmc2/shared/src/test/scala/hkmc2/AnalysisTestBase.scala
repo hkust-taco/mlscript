@@ -70,6 +70,41 @@ abstract class AnalysisTestBase extends AnyFunSuite:
       assert(document.diagnostics.isEmpty)
       assert(child(document.root.get, "Locals").children.map(_.name) === ("nested" :: "after" :: Nil))
 
+  test("the outline preserves the owners of definitions inside expressions"):
+    withSession: (session, dir) =>
+      val source = dir / "Nested.mls"
+      session.fs.write(source,
+        """|#lang(0.3.x)
+           |val record = {
+           |  fun local() = 42
+           |  answer: local()
+           |}
+           |open class Base {}
+           |val refined = new Base with {
+           |  fun answer(x) = {
+           |    fun helper() = x
+           |    helper()
+           |  }
+           |}
+           |abstract class Effect { fun perform(arg: Str): Str }
+           |fun run() = handle h = Effect {
+           |  fun perform(arg)(k) = {
+           |    fun local() = arg
+           |    k(local())
+           |  }
+           |} in h.perform("done")
+           |""".stripMargin)
+      val document = new analysis.Analyzer(using session).analyze(source)
+      assert(document.diagnostics.isEmpty)
+      val root = document.root.get
+      assert(child(root, "record").children.map(_.name) === ("local" :: Nil))
+      val refined = child(root, "refined")
+      assert(refined.children.map(_.name) === ("answer" :: Nil))
+      assert(child(refined, "answer").children.map(_.name) === ("x" :: "helper" :: Nil))
+      val run = child(root, "run")
+      assert(run.children.map(_.name) === ("perform" :: Nil))
+      assert(child(run, "perform").children.map(_.name) === ("arg" :: "k" :: "local" :: Nil))
+
   test("analysis reports only the current edit and leaves compilation free to emit the root"):
     withSession: (session, dir) =>
       given CompilerCtx = session
