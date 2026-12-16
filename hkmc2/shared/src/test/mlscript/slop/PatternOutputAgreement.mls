@@ -140,3 +140,11 @@ pattern AroundZero = -1.5 ..= 1.5
 //│ ╔══[COMPILATION ERROR] Cannot use this reference as a pattern.
 //│ ║  l.+1: 	pattern AroundZero = -1.5 ..= 1.5
 //│ ╙──      	                     ^^^^^^^^^^^^
+
+// The second call uses the same definition with a transforming argument.
+pattern Id(pattern P) = P
+pattern DifferentArguments = [Id(_), Id((1 => 2))]
+
+:expect [[0, 2], [0, 2]]
+[DifferentArguments.apply([0, 1]), if [0, 1] is @compile DifferentArguments as result then result]
+//│ = [[0, 2], [0, 2]]
