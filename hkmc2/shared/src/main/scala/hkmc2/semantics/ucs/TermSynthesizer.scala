@@ -41,8 +41,15 @@ trait TermSynthesizer(using State):
   protected final def str(s: Str) = Term.Lit(StrLit(s))
   protected final def `null` = Term.Lit(UnitLit(true))
   protected final def fld(t: Term) = Fld(FldFlags.empty, t, N)
-  protected final def tup(xs: List[Term]): Term.Tup =
+  protected final def tup(xs: IterableOnce[Term]): Term.Tup =
     Term.Tup(xs.iterator.map(fld).toList)(DummyTup)
+  /** Rebuild a record from the outputs of its field patterns. The matcher
+    * supplies one value per field in the same order as the names.
+    */
+  protected final def recordOutput(names: Iterator[Ident], values: Iterator[Term])(using Raise): Term.Rcd =
+    val fields = names.zip(values).map((name, value) => RcdField(str(name.name), value)).toList
+    softAssert(!names.hasNext && !values.hasNext, "Record field and output counts must agree")
+    Term.Rcd(false, fields)
   protected final def tup(xs: Fld*): Term.Tup = Term.Tup(xs.toList)(DummyTup)
   protected final def app(l: Term, r: Term, label: Str): Term.App = app(l, r, FlowSymbol(label))
   protected final def app(l: Term, r: Term, s: FlowSymbol): Term.App =

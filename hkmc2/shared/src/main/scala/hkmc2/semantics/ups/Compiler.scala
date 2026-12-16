@@ -353,14 +353,14 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
             Branch(resultSymbol.safeRef,
               makeInnerSplit(makeConsequent, Split.End)) ~: alternative)
 
-  /** Combine the results of positional submatchers in source order. Keep the
+  /** Combine the results of field submatchers in source order. Keep the
     * original input when all fields preserve it, and rebuild once otherwise.
     */
   private def completeComponents(
       scrutinee: LocalVarSymbol,
       fields: Iterator[(MatcherResult, Pat)],
       aliases: Ls[VarSymbol]
-  )(rebuild: Term.Tup => Term)(using ResultMode): MakeSplit =
+  )(rebuild: Iterator[Term] => Term)(using ResultMode): MakeSplit =
     if isMatchOnly then testFields(scrutinee, fields)
     else
       val makeMakeSplit = fields.foldRight(
@@ -370,6 +370,8 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
             def finish(output: Usable): Split =
               val currentBindings = aliases.map:
                 alias => RcdField(str(alias.name), output.use)
+              // Merge the field bindings with the aliases of the enclosing
+              // value. A lone bindings record needs no copy when there are no aliases.
               val bindings = bindingsSymbols match
                 case Nil => makeBindings(currentBindings)
                 case bindingsSymbol :: Nil =>
@@ -383,7 +385,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
               makeConsequent(output, bindings)
             if !rebuildNeeded then finish(scrutinee)
             else
-              val output = rebuild(Term.Tup(outputs.reverseIterator.map(fld).toList)(Tree.DummyTup))
+              val output = rebuild(outputs.reverseIterator)
               // An alias and the match result must refer to the same rebuilt value.
               if aliases.isEmpty then finish(output)
               else tempLet("rebuilt", output)(finish)
@@ -431,12 +433,12 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     case MatchedClassLike(head, fields) =>
       val components = fields.iterator.map((field, pattern) => subScrutinees.named(field) -> pattern)
       completeComponents(scrutinee, components, aliases): arguments =>
-        `new`(Compiler.preservedReference(head.constructor), arguments :: Nil, s"rebuilt ${head.symbol.nme}")
+        `new`(Compiler.preservedReference(head.constructor), tup(arguments) :: Nil, s"rebuilt ${head.symbol.nme}")
     case Tuple(leading, N) =>
       val results = subScrutinees.tuples(leading.length)
       // The arity group supplies exactly one matcher result per position.
       val components = results.elements.iterator.zip(leading.iterator)
-      val complete = completeComponents(scrutinee, components, aliases)(identity)
+      val complete = completeComponents(scrutinee, components, aliases)(values => tup(values))
       (makeConsequent, alternative) =>
         Branch(results.matches.safeRef, complete(makeConsequent, Split.End)) ~: alternative
     case Record(fields) if fields.isEmpty =>
@@ -445,71 +447,10 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       val success = completePattern(Wildcard, scrutinee, subScrutinees, aliases)
       (makeConsequent, alternative) =>
         Branch(scrutinee.safeRef, FlatPattern.Record(Nil), success(makeConsequent, Split.End)) ~: alternative
-    case Record(fields) if isMatchOnly =>
-      testFields(scrutinee, fields.iterator.map((field, pattern) => subScrutinees.named(field) -> pattern))
     case Record(fields) =>
-      // Input: a record pattern made of several fields.
-      // Output: a record, each field of which is the output of the
-      //   corresponding field's pattern.
-      // Construct a conjunction of tests for each field.
-      val makeMakeSplit = fields.iterator.foldRight(
-        (fields: Ls[RcdField], bindingsSymbols: Ls[TempSymbol]) =>
-          ((makeConsequent, alternative) =>
-            log(dbg"current bindings: " + aliases.map(_.name).mkString("{", ", ", "}"))
-            // The current pattern's bindings.
-            val currentBindings = aliases.map:
-              alias => RcdField(str(alias.name), scrutinee.safeRef)
-            // Here, we need to merge the current bindings with previously
-            // accumulated bindings. Some special cases here are to make the
-            // generated code more concise and efficient.
-            val bindings = bindingsSymbols match
-              case Nil => makeBindings(currentBindings)
-              case bindingsSymbol :: Nil =>
-                if currentBindings.isEmpty then bindingsSymbol.safeRef
-                else makeBindings(RcdSpread(bindingsSymbol.safeRef) :: currentBindings)
-              case _ =>
-                // Spread the previously accumulated bindings.
-                val spreads = bindingsSymbols.reverseIterator.map:
-                  _.safeRef |> RcdSpread.apply
-                .toList
-                // Append the current bindings to the spreads.
-                makeBindings(spreads ::: currentBindings)
-            makeConsequent(Rcd(false, fields.reverse), bindings)
-          ): MakeSplit
-      ):
-        case ((field, pattern), makeInnerSplit) =>
-          val label = pattern.label
-          val target = subScrutinees.named(field).select(label)
-          // This is the symbol for `MatchSuccess`.
-          val resultSymbol = TempSymbol(N, initErasedType = N, s"result$label$$")
-          // This is the symbol for the output of the pattern.
-          val outputSymbol = TempSymbol(N, initErasedType = N, s"output$label$$")
-          val outputField = RcdField(str(field.name), outputSymbol.safeRef)
-          // This is the bindings of the current field.
-          val fieldAliases = pattern.aliases
-          val fieldBindingsSymbol = TempSymbol(N, initErasedType = N, "fieldBindings")
-          val fieldBindingsTerm = makeBindings(fieldAliases.map:
-            alias => RcdField(str(alias.name), outputSymbol.safeRef))
-          (outputFields: Ls[RcdField], bindingsSymbols: Ls[TempSymbol]) =>
-            ((makeConsequent, alternative) =>
-              val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
-              val accumulatedBindings =
-                val withFieldAliases =
-                  if fieldAliases.isEmpty then bindingsSymbols
-                  else fieldBindingsSymbol :: bindingsSymbols
-                if pattern.symbols.isEmpty then withFieldAliases
-                else bindingsSymbol :: withFieldAliases
-              val innerSplit =
-                makeInnerSplit(outputField :: outputFields, accumulatedBindings)
-                  (makeConsequent, Split.End)
-              Split.Let(resultSymbol, target, Branch(
-                scrutinee = resultSymbol.safeRef,
-                pattern = matchSuccessPattern(S(outputSymbol :: bindingsSymbol :: Nil)),
-                continuation =
-                  if fieldAliases.isEmpty then innerSplit
-                  else Split.Let(fieldBindingsSymbol, fieldBindingsTerm, innerSplit)
-              ) ~: alternative)): MakeSplit
-      makeMakeSplit(Nil, Nil)
+      val components = fields.iterator.map((field, pattern) => subScrutinees.named(field) -> pattern)
+      completeComponents(scrutinee, components, aliases): outputs =>
+        recordOutput(fields.keysIterator, outputs)
     case Tuple(_, S(_)) => (_, _) =>
       // TODO: Think about how to handle the spread pattern.
       error(msg"Tuple patterns with spreads are not supported yet." -> pattern.toLoc)

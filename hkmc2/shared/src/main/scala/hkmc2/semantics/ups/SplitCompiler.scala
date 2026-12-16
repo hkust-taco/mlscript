@@ -322,7 +322,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         case (pattern, index) => new TempSymbol(N, initErasedType = N, s"patternArgument${index}$$") -> pattern
       .toList
   
-  /** Match positional sub-patterns from left to right, accumulating their bindings.
+  /** Match sub-patterns from left to right, accumulating their bindings.
     * When a component can change and the caller needs the result, rebuild the enclosing
     * value from the successful outputs in their original positions.
     */
@@ -332,12 +332,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       rebuildNeeded: Bool,
       nameHint: Str,
       makeConsequent: MakeConsequent
-  )(rebuild: Term.Tup => Term): Split =
+  )(rebuild: Iterator[Term] => Term): Split =
     def finish(outputs: Ls[Scrut], bindings: BindingMap): Split =
       if rebuildNeeded then
         val output = new LazyScrut(S(nameHint))
-        def arguments: Term.Tup = Term.Tup(outputs.reverseIterator.map(value => fld(value())).toList)(Tree.DummyTup)
-        output.toLet(rebuild(arguments), makeConsequent(output, bindings))
+        output.toLet(rebuild(outputs.reverseIterator.map(value => value())), makeConsequent(output, bindings))
       else makeConsequent(scrutinee, bindings)
     val start = components.foldRight(finish):
       case ((pattern, input), next) =>
@@ -434,7 +433,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       .toList
       val destructuringArguments = arguments.map(_ => components.map((arg, input) => input.symbol -> arg.toLoc))
       val consequent = matchComponents(scrutinee, components, rebuildNeeded, s"${classSymbol.name}Output", makeConsequent): args =>
-        `new`(classTerm, args :: Nil, s"rebuilt ${classSymbol.name}")
+        `new`(classTerm, tup(args) :: Nil, s"rebuilt ${classSymbol.name}")
       val pattern = FlatPattern.ClassLike(classTerm, classSymbol, destructuringArguments, false)(Tree.Dummy)
       Branch(scrutinee(), pattern, consequent) ~: alternative
     else RejectSplit
@@ -909,7 +908,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val components = elements.iterator.zipWithIndex.foldRight(Ls.empty[(SP, SymbolScrut)]):
           case ((element, index), rest) => (element -> scrutinee.getTupleLeadSubScrutinee(index)) :: rest
         val rebuildNeeded = outputNeeded && !preservesOriginalScrutinee(tuple)
-        val consequent = matchComponents(scrutinee, components, rebuildNeeded, "tupleOutput", makeConsequent)(identity)
+        val consequent = matchComponents(scrutinee, components, rebuildNeeded, "tupleOutput", makeConsequent)(values => tup(values))
         makeTupleBranch(scrutinee(), components.map(_._2.symbol), consequent, alternative, tuple.toLoc)
       case tuple @ Tuple(leading, S((_, spread, trailing))) => (makeConsequent, alternative) =>
         val trailingSize = trailing.size
@@ -933,23 +932,12 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           makeConsequent2(scrutinee, SeqMap.empty),
           alternative,
           tuple.toLoc)
-      case Record(fields) => (makeConsequent, alternative) =>
-        // This case is similar to the `Constructor` case.
-        val z = (Nil: Ls[(Ident, LocalVarSymbol)], makeConsequent)
-        // TODO: Deduplicate the code with the `Constructor` case.
-        val (entries, makeChainedConsequent) = fields.iterator.zipWithIndex.foldRight(z):
-          case (((key, pattern), index), (fields, makeInnerSplit)) =>
-            val subScrutinee = scrutinee.getFieldScrutinee(key)
-            val makeThisSplit: MakeConsequent = (outerOutput, outerBindings) =>
-              makeMatchSplit(subScrutinee, pattern, false)(
-                (fieldOutput, fieldBindings) => makeInnerSplit(
-                  fieldOutput, // TODO: Combine `outerOutput` and `fieldOutput`
-                  outerBindings ++ fieldBindings),
-                alternative) // We fill in the alternative here. This is
-                             // different from the `Constructor` case.
-            ((key, subScrutinee.symbol) :: fields, makeThisSplit)
-        // END TODO
-        val consequent = makeChainedConsequent(scrutinee, SeqMap.empty)
+      case record @ Record(fields) => (makeConsequent, alternative) =>
+        val components = fields.map((name, pattern) => pattern -> scrutinee.getFieldScrutinee(name))
+        val entries = fields.lazyZip(components).map((field, component) => field._1 -> component._2.symbol)
+        val rebuildNeeded = outputNeeded && !preservesOriginalScrutinee(record)
+        val consequent = matchComponents(scrutinee, components, rebuildNeeded, "recordOutput", makeConsequent): outputs =>
+          recordOutput(fields.iterator.map(_._1), outputs)
         Branch(scrutinee(), FlatPattern.Record(entries), consequent) ~: alternative
       case Chain(first, second) => (makeConsequent, alternative) =>
         makeMatchSplit(scrutinee, first, true)(
