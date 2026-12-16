@@ -47,3 +47,8 @@ if boxes is [..., Box((1 => 2))] as result then result.length
 //│ ╙──      	            ^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ ═══[RUNTIME ERROR] Expected: '1', got: 'undefined'
+
+// A transformation directly under an alternative does force reconstruction.
+:expect 1
+if FingerTreeList.mk(1) is [1 | (2 => 3)] as result then result.length
+//│ = 1
