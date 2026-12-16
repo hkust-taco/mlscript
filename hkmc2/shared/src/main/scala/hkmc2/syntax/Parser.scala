@@ -309,6 +309,28 @@ abstract class Parser(
     val rest = cur.dropWhile(tk => (tk._1 === SPACE || tk._1 === NEWLINE) && { consume; true })
     printDbg(s"Continued with $res, $rest")
     (res, rest)
+
+  /** Rejoin a layout continuation without turning `else` into a new statement.
+    * The enclosing expression may be inside parentheses where statement
+    * newlines are disabled, but its conditional still owns this `else`.
+    */
+  private def rejoinIndented(rest: LTL): Unit = rest match
+    case (KEYWORD(Keyword.`else`), _) :: _ => cur = rest ::: cur
+    case (_, loc) :: _ => cur = (NEWLINE, loc.left) :: rest ::: cur
+    case Nil => ()
+
+  /** An indented expression can end at its enclosing conditional's `else`.
+    * Explicit braces close the expression and never let tokens escape.
+    * Other leftovers remain errors in the block where they were written.
+    */
+  private def expressionBlock(br: BRACKETS): Ls[Tree] =
+    val nested = rec(bracketContents(br), S(br.innerLoc), br.describe)
+    if br.k is Curly then nested.concludeWith(_.block(allowNewlines = true)) else
+      val (body, rest) = nested.continueWith(_.block(allowNewlines = true))
+      rest match
+        case (KEYWORD(Keyword.`else`), _) :: _ => rejoinIndented(rest)
+        case _ => nested.concludeWith(_ => ())
+      body
   
   
   final def maybeIndented[R](f: (Parser, Bool) => R): R =
@@ -615,7 +637,7 @@ abstract class Parser(
         case S(exprAlt) =>
           consume
           if verbose then printDbg("$ found blockAlt; proceed with block")
-          val stmts = rec(toks, S(br.innerLoc), br.describe).concludeWith(_.block(allowNewlines = true))
+          val stmts = expressionBlock(br)
           val e = locatedBlock(br, loc, stmts)
           blockContinuation(e, prec, exprAlt.infixes, exprAlt.rest).map(exprAlt.k.tupled)
         case N =>
@@ -1017,9 +1039,7 @@ abstract class Parser(
   private def indentedExprCont(br: BRACKETS, acc: Tree, prec: Int, allowNewlines: Bool): Tree =
     val (res, rest) = rec(br.contents, S(br.innerLoc), br.describe).continueWith:
       _.exprCont(acc, prec, allowNewlines = true)
-    rest match
-      case (_, l) :: _ => cur = (NEWLINE, l.left) :: rest ::: cur
-      case _ =>
+    rejoinIndented(rest)
     exprCont(res, prec, allowNewlines = allowNewlines)
   
   
