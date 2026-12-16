@@ -24,6 +24,26 @@ if [1] is @compile Later as result then [result, calls]
 //│ = [[1], 1]
 
 
+// Even a transformation with no mutable state can turn success into an
+// error if a matcher evaluates it before choosing an alternative.
+pattern Zero = 0
+pattern Choice = [1] | [(x => Zero.apply(x))]
+
+:expect [1]
+Choice.apply([1])
+//│ = [1]
+
+:fixme
+:expect [1]
+if [1] is @compile Choice as result then result
+//│ ═══[RUNTIME ERROR] Error: match error
+//│ ═══[RUNTIME ERROR] Expected: '[1]', got: 'undefined'
+
+:expect [0]
+if [0] is @compile Choice as result then result
+//│ = [0]
+
+
 // Once an earlier field rejects the input, later fields are unreachable.
 data class Pair(first, second)
 pattern Rejected = Pair(0, (1 => bump()))

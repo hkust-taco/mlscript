@@ -1487,6 +1487,25 @@ fun suffixes(l) = if l is
 
 ### Disjunction Pattern (`|`)
 
+The first successful alternative supplies the result. Once an alternative
+succeeds, the matcher must skip transformations in later alternatives.
+Likewise, if an earlier field fails, the matcher must skip transformations
+in subsequent fields of that alternative. A transformation can be necessary
+to decide a match, for example when a guard tests its output, even if the
+guard ultimately fails.
+
+```mlscript
+pattern Zero = 0
+pattern Choice = [1] | [(x => Zero.apply(x))]
+Choice.apply([1])    // [1]
+Choice.apply([0])    // [0]
+```
+
+On `[1]`, evaluating `Zero.apply(1)` would raise a match error. The first
+alternative succeeds without that call. The current `@compile` implementation
+can evaluate field transformations too early. For example, it raises a match
+error in `if [1] is @compile Choice as result then result`.
+
 ```mlscript
 fun foo(x) = x is Pair | Int
 // matches if x is either a Pair or an Int
