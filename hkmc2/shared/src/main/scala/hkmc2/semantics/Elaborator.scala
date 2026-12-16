@@ -1296,21 +1296,28 @@ extends Importer:
   protected def shorthandSplit(tree: Tree)(using UnderCtx): Ctxl[SimpleSplit] =
     val affirmative = Else(Term.Lit(BoolLit(true)))(N)
     val negative = Else(Term.Lit(BoolLit(false)))(N)
-    val (scrutinee, pattern) :: matches = disaggregate(tree)
-    subterm(scrutinee).reference: scrutinee =>
-      lazy val innerSplit: Ctxl[SimpleSplit] = expandMatches(matches)(affirmative)
-      pattern match
-        case Block(Nil) =>
-          val recordPattern = Pattern.Record(Nil).withLocOf(pattern)
-          mkMatch(scrutinee(), recordPattern, innerSplit) ~: negative
-        case Block(trees) => trees.foldRight(negative):
-          case (pattern, alternative) =>
-            mkMatch(scrutinee(), this.pattern(pattern), innerSplit) ~: alternative
-        case _ =>
-          val firstPattern = this.pattern(pattern)
-          firstPattern.variables.report
-          (ctx ++ firstPattern.variables.allocate).givenIn:
-            mkMatch(scrutinee(), firstPattern, innerSplit) ~: negative
+    tree match
+      case lhs `or` rhs =>
+        // Only exact true skips the right operand. Keeping its split in the
+        // alternative also preserves short-circuiting for effectful operands.
+        subterm(lhs).reference: scrutinee =>
+          mkMatch(scrutinee(), this.pattern(BoolLit(true)), affirmative) ~: shorthandSplit(rhs)
+      case _ =>
+        val (scrutinee, pattern) :: matches = disaggregate(tree)
+        subterm(scrutinee).reference: scrutinee =>
+          lazy val innerSplit: Ctxl[SimpleSplit] = expandMatches(matches)(affirmative)
+          pattern match
+            case Block(Nil) =>
+              val recordPattern = Pattern.Record(Nil).withLocOf(pattern)
+              mkMatch(scrutinee(), recordPattern, innerSplit) ~: negative
+            case Block(trees) => trees.foldRight(negative):
+              case (pattern, alternative) =>
+                mkMatch(scrutinee(), this.pattern(pattern), innerSplit) ~: alternative
+            case _ =>
+              val firstPattern = this.pattern(pattern)
+              firstPattern.variables.report
+              (ctx ++ firstPattern.variables.allocate).givenIn:
+                mkMatch(scrutinee(), firstPattern, innerSplit) ~: negative
   
   /** Desugar a list of trees as a term split. The returned function takes a
     * function, which takes a `Ctx` and returns a `SimpleSplit` representing
@@ -1442,6 +1449,8 @@ extends Importer:
     case App(ctor: ucs.Ctor, Tup(rhss)) =>
       val nl = (t: Tree) => mk(App(ctor, Tup(t :: Nil)))
       patternBranch(scrutinee, Block(rhss), nl)
+    case InfixApp(lhs, Keywrd(Keyword.backslash), rhs) =>
+      patternBranch(scrutinee, backslashApp(lhs, rhs, delimitArgument = false)(using ctx, UnderCtx.none), mk)
     case Annotated(annotation, target) =>
       patternBranch(scrutinee, target, Annotated(annotation, _) |> mk)
     case patternAndMatches ~> consequentTree =>
@@ -1502,9 +1511,6 @@ extends Importer:
   private def disaggregate(tree: Tree): ::[TT] =
     def go(tree: Tree, acc: TT => ::[TT]): () => ::[TT] = tree match
       case lhs `and` rhs  => go(lhs, ::(_, go(rhs, acc)()))
-      case lhs `or` rhs   =>
-        error(msg"Logical `or` is not yet supported." -> tree.toLoc)
-        go(lhs, ::(_, go(rhs, acc)())) // FIXME: this is currently copy-pasted from the `and` case
       case scrut `is` pat => () => acc((scrut, pat))
       case test           => () => acc((test, Tree.BoolLit(true)))
     go(tree, ::(_, Nil))()
@@ -1659,8 +1665,11 @@ extends Importer:
     * Parentheses are not transparent, as they delimit subexpressions: `(f \ a) \ b` means `f(a)(b)`.
     * With the new underscore syntax, the argument delimits its own implicit lambda,
     * so that `xs.map \ _ + 1` means `xs.map(x => x + 1)`; this is done here rather than in
-    * `Tree.desugared`, which does not know the language version. */
-  private def backslashApp(lhs: Tree, rhs: Tree)(using Ctx, UnderCtx): Tree.App =
+    * `Tree.desugared`, which does not know the language version.
+    * Pattern applications reuse the argument accumulation with `delimitArgument = false`:
+    * their underscores are wildcard patterns and their names can introduce pattern bindings.
+    * Operator operands likewise stay as syntax in patterns instead of being elaborated as terms. */
+  private def backslashApp(lhs: Tree, rhs: Tree, delimitArgument: Bool)(using Ctx, UnderCtx): Tree.App =
     // These delimiters are implicit: synthesizing a prefix `=>` would also
     // suspend arguments without placeholders instead of passing their values.
     def delimited(value: Tree): Tree =
@@ -1668,11 +1677,12 @@ extends Importer:
     // * Field-shaped arguments, such as `key: a` and `...xs` (see `fld`), are not expressions,
     // * so only their values delimit implicit lambdas.
     val arg =
-      if lang.newUnderscoreAndApplicationSyntax then mapArgumentValue(rhs)(delimited)
+      if delimitArgument && lang.newUnderscoreAndApplicationSyntax then mapArgumentValue(rhs)(delimited)
       else rhs
     def withAppendedArg(lhs: Tree): Opt[Tree.App] = lhs.desugared match
-      case InfixApp(lhs, Keywrd(Keyword.backslash), rhs) => withAppendedArg(backslashApp(lhs, rhs))
-      case op: (PrefixOpApp | OpApp) => withAppendedArg(operatorApp(op))
+      case InfixApp(lhs, Keywrd(Keyword.backslash), rhs) =>
+        withAppendedArg(backslashApp(lhs, rhs, delimitArgument))
+      case op: (PrefixOpApp | OpApp) if delimitArgument => withAppendedArg(operatorApp(op))
       case App(f, Tup(args)) => S(App(f, Tup(args :+ arg)))
       case Bra(BracketKind.Curly, Block(stmt :: Nil)) => withAppendedArg(stmt)
       case _ => N
@@ -2100,7 +2110,7 @@ extends Importer:
     case InfixApp(lhs, op @ Keywrd(Keyword.`&`), rhs) =>
       Term.CompType(subterm(lhs, Tpe), subterm(rhs, Tpe), false)//.withLocOf(tree)
     case tree @ InfixApp(lhs, Keywrd(Keyword.backslash), rhs) =>
-      subterm(backslashApp(lhs, rhs).withLocOf(tree), interp)
+      subterm(backslashApp(lhs, rhs, delimitArgument = true).withLocOf(tree), interp)
     case InfixApp(lhs, kw, rhs) =>
       raise:
         ErrorReport(msg"Unexpected infix use of keyword '${kw.name}' here" -> tree.toLoc :: Nil)
@@ -4269,6 +4279,8 @@ extends Importer:
       case InfixApp(lhs, Keywrd(op @ (Keyword.`|` | Keyword.`&`)), rhs) =>
         Composition(op is Keyword.`|`, go(lhs), go(rhs))
       // Constructor patterns with pattern arguments and arguments.
+      case InfixApp(lhs, Keywrd(Keyword.backslash), rhs) =>
+        go(backslashApp(lhs, rhs, delimitArgument = false)(using ctx, UnderCtx.none).withLocOf(t))
       case App(ctor: Ctor, Tup(argTrees)) => // TODO: rm this weird `: Ctor` guard
         // A literal of a fixed-size number type, as in `Int32(42)`, matches the value it denotes.
         machineNumLiteralApp(ctor, argTrees) match

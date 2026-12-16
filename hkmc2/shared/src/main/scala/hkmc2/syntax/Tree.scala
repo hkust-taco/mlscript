@@ -154,6 +154,9 @@ enum Tree extends AutoLocated:
    *  them: using that split as an ordinary term must report invalid source syntax. */
   def splitOn(acc: Tree)(using Raise): Tree = this match
     case SplitPoint() => acc
+    // A wildcard branch is a fallback for the whole operator split. It has
+    // no operand to replace, and must remain a catch-all for termBranch.
+    case under: Under => under
     case Sel(pre, id) => Sel(pre.splitOn(acc), id)
     case App(lhs, rhs) => App(lhs.splitOn(acc), rhs)
     case OpApp(lhs, op, rhss) => OpApp(lhs.splitOn(acc), op, rhss)
