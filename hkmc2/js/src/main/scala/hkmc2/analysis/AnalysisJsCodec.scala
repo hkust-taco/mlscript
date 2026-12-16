@@ -68,14 +68,10 @@ object AnalysisJsCodec:
     )
 
   private def dependencyInfo(info: DependencyInfo): js.Dynamic =
-    val result = js.Dynamic.literal(
+    js.Dynamic.literal(
       file = info.file,
-      kind = info.kind,
       range = info.range.map(sourceRange).orNull,
     )
-    info.importedName.foreach: importedName =>
-      result.updateDynamic("importedName")(importedName)
-    result
 
   private[hkmc2] def fileDiagnostics(file: FileDiagnostics): js.Dynamic =
     js.Dynamic.literal(

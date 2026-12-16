@@ -113,11 +113,13 @@ val Consumer = [L.namespace(), L.named(), L.ordinary()]
 
 const analysis = compiler.analyze("/Library.mls");
 assert.deepEqual(analysis.diagnostics, []);
-assert.deepEqual(analysis.dependencies.map(({ file, kind }) => [file, kind]), [
-  ["/Foo.js", "namespace"],
-  ["/Foo.js", "named"],
-  ["/Foo.js", "default"],
+// Each import statement is one dependency, located at the statement.
+assert.deepEqual(analysis.dependencies.map(({ file, range }) => [file, range.startLine]), [
+  ["/Foo.js", 2],
+  ["/Foo.js", 3],
+  ["/Foo.js", 4],
 ]);
+assert.deepEqual(Object.keys(analysis.dependencies[0]).sort(), ["file", "range"]);
 assert.equal(files.has("/Library.mjs"), false);
 const compiled = compiler.compile("/Consumer.mls");
 assert.deepEqual(compiled.diagnostics, []);
