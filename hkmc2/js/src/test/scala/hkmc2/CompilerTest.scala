@@ -19,7 +19,7 @@ class CompilerTest extends AnyFunSuite:
     def readCount(path: Path): Int = readCounts.getOrElse(path, 0)
 
   import CompilerTest.*
-
+  
   private def createCompiler(): (InMemoryFileSystem, Compiler) =
     val stdLib = loadStandardLibrary()
     val fs = new InMemoryFileSystem(stdLib)

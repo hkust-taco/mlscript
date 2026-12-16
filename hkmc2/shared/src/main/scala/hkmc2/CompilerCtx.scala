@@ -63,14 +63,16 @@ class CompilerCtx(
   private def derive(newFile: io.Path, recorder: CompilerCtx.DependencyRecorder): CompilerCtx =
     CompilerCtx(S(newFile, this), beingCompiled + newFile, fs, moduleResolver, cache, S(recorder), paths, rootConfig)
 
-  /** Analyze a document without caching its incomplete IR. Its imports share the
-    * session cache and participate in the same cycle checks as compiled files. */
+  /** The context in which an analysis request elaborates `file` (see `analysis.Analyzer`).
+    * The caller elaborates `file` itself, so the request neither reads nor adds a cache entry for
+    * `file`. The files that `file` imports are requested from this session's cache, as for a
+    * compilation: they report their diagnostics to the given `Raise`, and an import chain that
+    * leads back to `file` is reported as a cycle. */
   private[hkmc2] def forAnalysis(file: io.Path)(using Raise): CompilerCtx =
     derive(file, new CompilerCtx.DependencyRecorder(summon[Raise], dependencyRecorder))
 
-  /** A circular import has no artifact to supply its transitive dependencies.
-    * Any link of the cycle could change before the next request, so restrict
-    * reuse of the recovery binding and its importers to this request. */
+  /** Records that an import of the artifact being built closes a cycle of source imports, which
+    * limits the reuse of the artifact to the current request (see `SourceDependency.CircularImport`). */
   private[hkmc2] def recordImportCycle(): Unit =
     dependencyRecorder.foreach(_.noteCycle())
 
@@ -391,10 +393,13 @@ object CompilerCtx:
     CompilerCtx(N, Set.empty, fs, paths.moduleResolver(using fs), new PlatformCompilerCache, N, paths, rootConfig)
 
   /** @param report The `Raise` of the outermost request, to which the artifacts requested while
-    *   building the recorder's artifact report their diagnostics. */
+    *   building the recorder's artifact report their diagnostics.
+    * @param parent The recorder of the build that requests the recorder's artifact, if any. */
   private[hkmc2] final class DependencyRecorder(val report: Raise, parent: Opt[DependencyRecorder]):
-    // Preserve symbol sharing on repeated imports within a request. Only the token,
-    // never the request's diagnostic sink or build state, can outlive it in the cache.
+    /** Identifies the outermost request: all the recorders created while serving it share this token.
+      * An artifact that cut an import cycle keeps the token among its dependencies (see
+      * `SourceDependency.CircularImport`). The token refers to nothing, so a cached artifact
+      * retains neither the diagnostics nor the dependency sets of the request that built it. */
     val requestId: Object = parent.fold(new Object)(_.requestId)
     val sourceImports = collection.mutable.ArrayBuffer.empty[SourceImport]
     // Keep the timestamp in the set element rather than mapping paths to timestamps. If a source
@@ -489,6 +494,16 @@ object CompilerCache:
   /** A source version, file target, module lookup or import cycle observed while building
     * an artifact or one of its transitive dependencies. */
   enum SourceDependency:
+    /** An import that closes a cycle of source imports, in the request that `requestId` identifies
+      * (see `DependencyRecorder.requestId`). No artifact exists yet for the imported file, so the
+      * importing unit reports an error and binds the import to a placeholder.
+      *
+      * Which import of a cycle closes it depends on the file that the request starts from, and the
+      * importing unit records no dependency on the files of the cycle that are still being built.
+      * No timestamp can therefore tell when the placeholder is out of date. An artifact with this
+      * dependency is current only for the request that built it, in which repeated imports of one
+      * file must share one artifact and its symbols. A later request builds the artifact again:
+      * it reports the cycle again, or links the import if an edit has removed the cycle. */
     case CircularImport(requestId: Object)
     case Present(path: io.Path, lastChangedTimestamp: Long)
     case FileTarget(path: io.Path, target: Opt[io.Path])

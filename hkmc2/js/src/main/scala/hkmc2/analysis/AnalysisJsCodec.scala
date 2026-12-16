@@ -6,6 +6,8 @@ import js.JSConverters.*
 import hkmc2.{Diagnostic, Message, ShowCtx}
 import hkmc2.utils.*, shorthands.*
 
+/** Converts an [[AnalysisDocument]] and its parts to plain JavaScript objects with the same field
+  * names. An absent root or range is `null`, and any other absent field is left out. */
 object AnalysisJsCodec:
 
   def document(document: AnalysisDocument): js.Dynamic =

@@ -16,11 +16,11 @@ import analysis.*
 class Compiler(using cctx: CompilerCtx):
   
   private val analyzer = new Analyzer
-
+  
   @JSExport
   def analyze(filePath: Str): js.Dynamic =
     AnalysisJsCodec.document(analyzer.analyze(Path(filePath)))
-
+  
   @JSExport
   def compile(filePath: Str): CompilationResult =
     // Host callbacks can start a nested compilation before this one returns.

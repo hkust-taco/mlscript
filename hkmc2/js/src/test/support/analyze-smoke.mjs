@@ -93,8 +93,9 @@ assert.match(emitted, /= F;$/m);
 assert.match(emitted, /= \("default" in F \? F\.default : F\)\.value;$/m);
 assert.match(emitted, /= \("default" in F \? F\.default : F\);$/m);
 
-// Analysis builds C while A is already on the import stack. Both requests for C
-// must share one recovery artifact, but a later compilation needs a real binding for A.
+// A imports B, B imports C twice, and C imports A. The analysis of A elaborates B and then C,
+// whose import of A closes the cycle: C reports the error and binds A to a placeholder.
+// Both imports of C in B must refer to the one artifact that this request builds for C.
 setFile("/A.mls", '#lang(0.3.x)\nimport "./B.mls"\nval A = B\n');
 setFile("/B.mls", '#lang(0.3.x)\nimport "./C.mls"\nimport "./C.mls" as AlsoC\nval B = [C, AlsoC]\n');
 setFile("/C.mls", '#lang(0.3.x)\nimport "./A.mls"\nval C = A\n');
@@ -111,7 +112,8 @@ assert.deepEqual(chain.map(note => note.messageBits.map(bit => bit.text).join(""
 ]);
 assert.equal(reads.filter(path => path === "/C.mls").length, 1);
 
-// Editing only B breaks the cycle. Neither C nor its direct import A has changed.
+// Editing only B removes the cycle. Neither C nor its import A has changed, so no timestamp makes the
+// artifact of C out of date. This compilation must still build C again to link its import of A.
 setFile("/B.mls", "#lang(0.3.x)\nval B = 42\n");
 const repaired = compiler.compile("/C.mls");
 assert.deepEqual(repaired.diagnostics, []);
