@@ -144,12 +144,17 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * scrutinee as the produced output.
     */
   private def preservesOriginalScrutinee(pattern: SP): Bool =
-    // Definitions such as Pn = [Pn-1, Pn-1] share their sub-patterns. Expanding the
-    // definition tree at each occurrence would take exponential time. A recursive
-    // back edge assumes preservation on the current path, so only cache answers
-    // that did not depend on such an assumption.
-    lazy val known = HashMap.empty[(PatternSymbol, Map[VarSymbol, Bool]), Bool]
-    var backEdges = 0
+    // Each level of P1 = [P0, P0], P2 = [P1, P1], ... would double the work
+    // without sharing. The matcher cache does not cover this walk through source
+    // definitions. Here only the preservation of each pattern argument matters.
+    //
+    // A recursive call assumes that its active definition preserves the input.
+    // For A = 0 | [B, (1 => 2)] and B = A, checking A first makes B appear to
+    // preserve its input until we reach the transformation. Reuse that answer
+    // only while A is active.
+    type Key = (PatternSymbol, Map[VarSymbol, Bool])
+    lazy val known = HashMap.empty[Key, (Bool, Set[PatternSymbol])]
+    var assumptions = Set.empty[PatternSymbol]
     def loop(
         pattern: SP,
         parameters: Map[VarSymbol, Bool],
@@ -165,7 +170,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             case N => false
             case S(defn) =>
               if visiting contains symbol then
-                backEdges += 1
+                assumptions += symbol
                 true
               else
                 val allArguments = arguments.getOrElse(Nil)
@@ -177,12 +182,21 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
                       patternArguments.iterator.map(loop(_, parameters, visiting))
                     ).toMap
                   val key = symbol -> parameterBindings
-                  known.getOrElse(key, {
-                    val before = backEdges
-                    val result = loop(defn.pattern, parameterBindings, visiting + symbol)
-                    if backEdges == before then known(key) = result
-                    result
-                  })
+                  known.get(key) match
+                    case S((result, required)) if required.subsetOf(visiting) =>
+                      assumptions ++= required
+                      result
+                    case _ =>
+                      val outer = assumptions
+                      assumptions = Set.empty
+                      val result = loop(defn.pattern, parameterBindings, visiting + symbol)
+                      // Completing this body discharges its own assumption. Propagate
+                      // only the dependencies on definitions further up the call stack,
+                      // so a self-recursive P0 can share its result in P1 and beyond.
+                      val required = assumptions - symbol
+                      known(key) = result -> required
+                      assumptions = outer ++ required
+                      result
           case N => false
       case Composition(_, left, right) =>
         loop(left, parameters, visiting) && loop(right, parameters, visiting)
