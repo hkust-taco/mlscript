@@ -99,8 +99,9 @@ if new Cell(0) is Cell((0 => new Whisper(1))) as res then res.content.whisper
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Like a written instantiation, the new instance also supplies the fields that the pattern
-// keeps to the parameters of its class. Those of an input of unknown shape are unknown.
-:e // TODO: allow?
+// keeps to the parameters of its class. `relabel` is exposed, so `x` can come from another
+// file: the new instance then takes the `items` of this value, whose shape is unknown.
+:e
 private class Sized(val items, val label) { fun size = items.length }
 fun relabel(x) = if x is Sized(_, (Str as s) => s + "!") as res then res.size else 0
 relabel(new Sized([1, 2], 'two))
