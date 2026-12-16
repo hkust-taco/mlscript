@@ -99,7 +99,16 @@ setFile("/A.mls", '#lang(0.3.x)\nimport "./B.mls"\nval A = B\n');
 setFile("/B.mls", '#lang(0.3.x)\nimport "./C.mls"\nimport "./C.mls" as AlsoC\nval B = [C, AlsoC]\n');
 setFile("/C.mls", '#lang(0.3.x)\nimport "./A.mls"\nval C = A\n');
 const cycle = compiler.analyze("/A.mls");
-assert.ok(messages(cycle).some(([, , message]) => message.includes("Circular imports")));
+assert.deepEqual(messages(cycle), [
+  ["/C.mls", "error", "Circular imports of `mls` files are not yet supported"],
+]);
+const [closingImport, ...chain] = cycle.diagnostics[0].diagnostics[0].allMessages;
+const { file, start, end } = closingImport.location;
+assert.equal(file, "/C.mls");
+assert.equal(files.get(file).slice(start, end), 'import "./A.mls"');
+assert.deepEqual(chain.map(note => note.messageBits.map(bit => bit.text).join("").trim()), [
+  "importing /A.mls", "importing /B.mls", "importing /C.mls", "importing /A.mls",
+]);
 assert.equal(reads.filter(path => path === "/C.mls").length, 1);
 
 // Editing only B breaks the cycle. Neither C nor its direct import A has changed.

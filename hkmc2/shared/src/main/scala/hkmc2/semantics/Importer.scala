@@ -91,12 +91,12 @@ class Importer extends NewResolver:
           cctx.recordImportCycle()
           raise:
             ErrorReport:
-                msg"Circular imports of `mls` files are not yet supported" -> N
+                msg"Circular imports of `mls` files are not yet supported" -> loc
                 :: files.map(f => msg"  importing ${f.toString}" -> N)
           Import(sym, path, file, kind)(loc)
 
         if cctx.beingCompiled.contains(file) then
-          reportCycle(cctx.allFilesBeingImported :+ file)
+          reportCycle((file :: cctx.allFilesBeingImported).reverse)
         else
           cctx.withActiveDependency(file)(reportCycle):
             
