@@ -64,4 +64,19 @@ const leafErrors = diamond.result.diagnostics.flatMap(group => group.diagnostics
   .filter(diagnostic => diagnostic.mainMessage.includes("missingName"));
 assert.equal(leafErrors.length, 2);
 assert.notEqual(leafErrors[0].allMessages[0].location.start, leafErrors[1].allMessages[0].location.start);
+
+// Leaf's own compilation adds an export error to its name error. The prelude is
+// implicit, so no target of its own will supply its diagnostic.
+const implicit = await compile(5, {
+  "/app/Root.mls": '#lang(0.3.x)\nimport "./Leaf.mls"\nval Root = 1',
+  "/app/Leaf.mls": "#lang(0.3.x)\nval Leaf = missingName",
+  "/std/Prelude.mls": std.prelude + "\nval extra = missingPreludeName\n",
+});
+assert.equal(implicit.type, "compile-success", implicit.message);
+assert.deepEqual(implicit.result.targetPaths, ["/app/Root.mls", "/app/Leaf.mls"]);
+assert.deepEqual(implicit.result.diagnostics.flatMap(group => group.diagnostics.map(d => d.mainMessage)), [
+  "Name not found: missingPreludeName",
+  "Name not found: missingName",
+  "No definition found in scope for member 'Leaf'",
+]);
 console.log("Web IDE compiler worker smoke passed");
