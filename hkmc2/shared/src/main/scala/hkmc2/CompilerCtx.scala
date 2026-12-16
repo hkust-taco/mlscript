@@ -91,11 +91,6 @@ class CompilerCtx(
   private[hkmc2] def recordImportCycle(): Unit =
     buildRecorder.foreach(_.noteCycle())
 
-  /** Record explicit source imports separately from internal runtime/cache dependencies.
-    * Keep the artifact itself: its symbols, rather than a second path lookup, own the import. */
-  private[hkmc2] def recordSourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc]): Unit =
-    buildRecorder.foreach(_.sourceImports += SourceImport(sym, path, artifact, loc))
-
   /** Resolve a specifier and remember the decision for cached importers.
     * An unsuccessful lookup matters too. Installing a package or a vendor file can
     * change which module wins even when the fallback path has not changed. */
@@ -210,7 +205,7 @@ class CompilerCtx(
     if !config.language.useNewResolution then config.givenIn:
       val resolver = Resolver(TraceLogger.silent)
       resolver.traverseBlock(term)(using Resolver.ICtx.empty)
-    CompilerCtx.ElaboratedSource(parse.origin, parsed, term, config, exportedSymbol, scope)
+    CompilerCtx.ElaboratedSource(parse.origin, parsed, term, config, exportedSymbol, scope, elab.sourceImports)
 
   /** Elaborate (and, when compiler paths are set, lower) a compilation unit, caching the result.
     *
@@ -352,7 +347,7 @@ class CompilerCtx(
         CompilationUnitAbi:
           CompilerCtx.allocateModulePrivateExportNames(ir)(using state, summon[Raise])
       Artifact(parsed, blk0, ir, artifactConfig, prelude, state, compilationUnit, rootConfig,
-        dependencies.result, dependencies.sourceImports.toList, dependencies.buildLog, reporter.hasErrors, lastMod)
+        dependencies.result, source.sourceImports, dependencies.buildLog, reporter.hasErrors, lastMod)
     
     val lookup = cache.upsert(file)(
       isCurrent = (cachedFile, art) =>
@@ -483,7 +478,8 @@ object CompilerCtx:
     * @param term The elaborated statements of the file.
     * @param config The configuration of the file: that of the session, as changed by the file's directives.
     * @param exportedSymbol The definition named after the file, which its importers refer to, if any.
-    * @param scope The scope in which the statements of the file were elaborated, nested in the prelude's. */
+    * @param scope The scope in which the statements of the file were elaborated, nested in the prelude's.
+    * @param sourceImports The source bindings and their defining artifacts for the linker. */
   private[hkmc2] final class ElaboratedSource(
     val origin: Origin,
     val tree: syntax.Tree.Block,
@@ -491,6 +487,7 @@ object CompilerCtx:
     val config: Config,
     val exportedSymbol: Opt[BlockMemberSymbol],
     val scope: Ctx,
+    val sourceImports: Ls[SourceImport],
   )
 
   /** The diagnostics sink of one outermost artifact request, which the artifact builds that the
@@ -530,7 +527,6 @@ object CompilerCtx:
     * @param request The outermost request, which receives the diagnostics of this build and of
     *   the artifacts requested during it. */
   private[hkmc2] final class BuildRecorder(file: io.Path, val request: Request):
-    val sourceImports = collection.mutable.ArrayBuffer.empty[SourceImport]
     private val events = collection.mutable.ListBuffer.empty[BuildEvent]
     
     /** Reports a diagnostic of the artifact being built: records it and passes it to the request. */

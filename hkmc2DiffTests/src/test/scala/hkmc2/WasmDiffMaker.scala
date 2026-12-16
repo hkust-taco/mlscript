@@ -42,31 +42,24 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
     try super.init()
     finally initializingPrelude = false
 
-  override def processTerm(blk: Blk, inImport: Bool)(using Config, Raise): Unit =
-    if wasm.isSet && config.target == CompilationTarget.Wasm && !inImport && !initializingPrelude then
+  override def processTerm(blk: Blk, imports: Ls[CompilerCache.SourceImport])(using Config, Raise): Unit =
+    if wasm.isSet && config.target == CompilationTarget.Wasm && imports.nonEmpty && !initializingPrelude then
       val compiler = new WasmCompiler(using cctx, ltl)
       // A block is compiled only if the files it imports are. The importer reported a source import of another
       // target when elaborating the block.
       var linkable = true
-      def collect(statement: semantics.Statement): Unit =
-        statement match
-          case imp @ semantics.Import(kind = ImportKind.Default) if imp.file.ext == "mls" =>
-            // Elaborating this import statement requested the same artifact and reported its diagnostics.
-            val artifact = cctx.getElaboratedBlock(imp.file, prelude)(using ltl, _ => ())
-            if !artifact.config.target.sameBackend(config.target) then linkable = false
-            else compiler.compile(imp.file, artifact, _ => summon[Raise]) match
-              case S(graph) =>
-                graph.files.foreach: (art, path, compiled) =>
-                  linkedFiles(art) = path -> compiled
-                sourceImports += imp.sym
-              case N =>
-                raise(WasmCompiler.failedImport(imp.file, imp.toLoc))
-                linkable = false
-          case _ => ()
-        statement.subStatements.foreach(collect)
-      collect(blk)
+      imports.foreach: imp =>
+        if !imp.artifact.config.target.sameBackend(config.target) then linkable = false
+        else compiler.compile(imp.path, imp.artifact, _ => summon[Raise]) match
+          case S(graph) =>
+            graph.files.foreach: (art, path, compiled) =>
+              linkedFiles(art) = path -> compiled
+            sourceImports += imp.sym
+          case N =>
+            raise(WasmCompiler.failedImport(imp.path, imp.loc))
+            linkable = false
       if !linkable then return
-    super.processTerm(blk, inImport)
+    super.processTerm(blk, imports)
 
 
   final lazy val wasmSuppFile: io.Path = predefFile.up / "wasm" / "Wasm.mjs"
