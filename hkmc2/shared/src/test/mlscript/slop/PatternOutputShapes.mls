@@ -1,0 +1,58 @@
+:.
+:js
+:checkIR
+
+
+// What resolution knows about the result of a pattern that changes its input.
+
+
+data class Box(value)
+let record = {a: 0}
+//│ record = {a: 0}
+
+// A class or record pattern that changes a field returns a new value. Resolution does not
+// model the fields of that value, and rejects the selections on it.
+:e // TODO: allow?
+if Box(0) is Box((0 => 'zero)) as res then res.value.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if Box(0) is Box((0 => 'zero)) as res then res.value.toUpperCase()
+//│ ║        	                                           ^^^^^^^^^
+//│ ╟── Cannot resolve member 'value' of a value with unknown shape.
+//│ ╟── The output shape of this pattern is not yet known.
+//│ ║  l.+1: 	if Box(0) is Box((0 => 'zero)) as res then res.value.toUpperCase()
+//│ ╙──      	             ^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
+//│ ║  l.+1: 	if Box(0) is Box((0 => 'zero)) as res then res.value.toUpperCase()
+//│ ╙──      	                                           ^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e // TODO: allow?
+if record is (a: (0 => 'zero)) as res then res.a.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if record is (a: (0 => 'zero)) as res then res.a.toUpperCase()
+//│ ║        	                                           ^^^^^
+//│ ╟── Cannot resolve member 'a' of a value with unknown shape.
+//│ ╟── The output shape of this pattern is not yet known.
+//│ ║  l.+1: 	if record is (a: (0 => 'zero)) as res then res.a.toUpperCase()
+//│ ╙──      	              ^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
+//│ ║  l.+1: 	if record is (a: (0 => 'zero)) as res then res.a.toUpperCase()
+//│ ╙──      	                                           ^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// FIXME: The result of a named pattern supplies no value to the terms that read it.
+// A selection on a value that only comes from such a result has no target, and resolution
+// misses the result among the values that reach another term.
+class Named { fun name = 'named }
+class Anonymous
+pattern Forget = Named => new Anonymous()
+
+// `Anonymous` has no member `name`.
+:breakme
+:e
+private fun nameOf(x) = x.name
+let named = new Named()
+[nameOf(named), if named is Forget as res then nameOf(res)]
+//│ = ["named", undefined]
+//│ named = Named
