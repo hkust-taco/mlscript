@@ -233,14 +233,15 @@ roots can therefore share a dependency without recursively holding backend locks
 Output materialization has its own synchronized step on that artifact and restores
 missing or changed output files even on a cache hit.
 
-Each artifact records whether elaborating its own unit reported an error; the
-request that builds an artifact reports its diagnostics, and a request that
-reuses it reports nothing. A module is compiled only if its artifact and the
-runtime artifact have no errors, and the runtime and the modules of its imports
-are compiled. A module whose import could not be compiled reports an error at
-that import on every request, even when the imported artifact's own errors were
-reported by an earlier request. A backend failure is not memoized, so the next
-request compiles the module again and reports its errors again.
+Each artifact records whether elaborating its own unit reported an error, and
+keeps the diagnostics of that elaboration: a request that reuses the artifact
+reports them again, like the request that built it. A module is compiled only if
+its artifact and the runtime artifact have no errors, and the runtime and the
+modules of its imports are compiled. A module whose import could not be compiled
+reports an error at that import on every request, next to the imported
+artifact's own errors. A backend failure is not memoized, so the next request
+compiles the module again and reports its errors again. A memoized module keeps
+the warnings of its compilation, which every request that reuses it reports.
 
 Failed compilation replaces the failed module's `.mjs` with a diagnostic loader that
 throws `Cannot run <source>.mls because its compilation failed.` on import. It

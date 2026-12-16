@@ -1,0 +1,7 @@
+// A compilation unit for ImportedUnitDiagnostics.mls, in which defining one name twice is an error.
+// Run on its own, this worksheet reads the two definitions as two blocks, and the second shadows the first.
+#lang(0.3.x)
+
+fun ImportedUnitDiagnosticsFixture() = 1
+
+fun ImportedUnitDiagnosticsFixture() = 2

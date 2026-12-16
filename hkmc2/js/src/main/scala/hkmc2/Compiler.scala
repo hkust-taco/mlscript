@@ -65,11 +65,10 @@ class Compiler(using cctx: CompilerCtx):
 
 /** The result of [[Compiler.compile]], a plain JavaScript object. */
 trait CompilationResult extends js.Object:
-  /** Whether the requested module's code was emitted (see `MLsCompiler.compileModule`); a diagnostic loader does not count.
-    * A request that reuses a cached WASM artifact with errors reports no diagnostics, so only this distinguishes it
-    * from a successful compilation. */
+  /** Whether the requested module's code was emitted (see `MLsCompiler.compileModule`); a diagnostic loader does not count. */
   val compiled: Bool
-  /** The diagnostics reported by this request, grouped by file, in the order in which the files first reported one. */
+  /** The diagnostics of the requested file and of the sources it imports, grouped by file, in the order in which the
+    * files first reported one. They are complete on every request, including the ones for unchanged sources. */
   val diagnostics: js.Array[js.Dynamic]
 
 @JSExportTopLevel("Paths")

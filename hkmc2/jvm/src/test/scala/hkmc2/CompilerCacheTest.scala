@@ -214,12 +214,21 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       assert(!compiler.compileModule(dir/"Main.mls"))
       assert(diagnostics.exists(_.theMsg.contains("Cannot resolve the import path")))
 
+      def middleArtifact(): CompilerCache.Artifact =
+        given DebugPrinter = new DebugPrinter(None)
+        given utils.TraceLogger = utils.TraceLogger.silent
+        given Raise = _ => ()
+        val cctx = summon[CompilerCtx]
+        cctx.getElaboratedBlock(dir/"Middle.mls", cctx.getPrelude(cctx.paths.preludeFile).ctx)
+      val importerOfMissingSource = middleArtifact()
       diagnostics.clear()
       // A directory with the missing source's name cannot satisfy the import. Only a
       // regular file should invalidate the cached missing dependency and trigger a read.
       os.makeDir(dir/"Leaf.mls")
       assert(!compiler.compileModule(dir/"Main.mls"))
-      assert(!diagnostics.exists(_.theMsg.contains("Cannot resolve the import path")))
+      assert(middleArtifact() eq importerOfMissingSource, "A directory must not invalidate the importer of a missing source")
+      assert(diagnostics.exists(_.theMsg.contains("Cannot resolve the import path")),
+        "A request that reuses the importer must report the missing import again")
       diagnostics.clear()
       os.remove(dir/"Leaf.mls")
       os.write(dir/"Leaf.mls", leaf)
@@ -232,6 +241,103 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       os.mtime.set(dir/"Leaf.mls", 0L)
       assert(!compiler.compileModule(dir/"Main.mls"))
       assert(diagnostics.exists(_.theMsg.contains("Cannot resolve the import path")))
+    finally os.remove.all(dir)
+
+  // The four tests below check which diagnostics a request receives for artifacts that an earlier
+  // request built. A worksheet imports a module in a compiler session that other tests share and run
+  // in parallel with, so a diff test cannot fix which request builds an artifact and which reuses it.
+  
+  /** Runs `run` in a directory holding a diamond of sources, each with one error of its own:
+    * `Main` imports `Left` and `Right`, which both import `Leaf`. */
+  private def withErroneousDiamond(run: os.Path => Unit): Unit =
+    val dir = os.temp.dir(prefix = "compiler-recorded-diagnostics-")
+    try
+      os.write(dir/"Leaf.mls", "#lang(0.3.x)\nval Leaf = missingInLeaf\n")
+      os.write(dir/"Left.mls", "#lang(0.3.x)\nimport \"./Leaf.mls\"\nval Left = missingInLeft\n")
+      os.write(dir/"Right.mls", "#lang(0.3.x)\nimport \"./Leaf.mls\"\nval Right = missingInRight\n")
+      os.write(dir/"Main.mls",
+        "#lang(0.3.x)\nimport \"./Left.mls\"\nimport \"./Right.mls\"\nval Main = missingInMain\n")
+      run(dir)
+    finally os.remove.all(dir)
+  
+  /** A compilation session for the sources in `dir`, and a function that compiles the source of
+    * the given name in it and returns the main messages of the request's diagnostics, in order. */
+  private def diagnosingCompiler(dir: os.Path, fs: io.FileSystem): (CompilerCtx, String => List[String]) =
+    import io.PlatformPath.given
+    val cctx = CompilerCtx.fresh(fs, TestFolders.compilerPaths(os.pwd), Config.default(dir))
+    val messages = collection.mutable.ListBuffer.empty[String]
+    val compiler = MLsCompiler(_ => diagnostic => messages += diagnostic.theMsg)(using cctx)
+    def compile(name: String): List[String] =
+      messages.clear()
+      compiler.compileModule(dir/s"$name.mls")
+      messages.toList
+    (cctx, compile)
+  
+  private def missingNames(messages: List[String]): List[String] =
+    messages.filter(_.startsWith("Name not found: ")).map(_.stripPrefix("Name not found: "))
+  
+  test("a request reports the diagnostics of the artifacts it reuses, once each and in build order"):
+    withErroneousDiamond: dir =>
+      val (_, compile) = diagnosingCompiler(dir, io.FileSystem.default)
+      val built = compile("Main")
+      // `Right` requests `Leaf` after `Left` did, so the request receives the error of `Leaf` once.
+      assert(missingNames(built) == List("missingInLeaf", "missingInLeft", "missingInRight", "missingInMain"))
+      assert(compile("Main") == built, "A request that reuses every artifact must report what the first one did")
+      assert(missingNames(compile("Leaf")) == List("missingInLeaf"))
+      assert(missingNames(compile("Right")) == List("missingInLeaf", "missingInRight"))
+      
+      // What a request reports must not depend on which artifacts earlier requests built.
+      val (_, compileElsewhere) = diagnosingCompiler(dir, io.FileSystem.default)
+      val right = compileElsewhere("Right")
+      assert(compileElsewhere("Main") == built)
+      assert(compileElsewhere("Right") == right)
+  
+  test("rebuilding one artifact reports its new diagnostics next to those of the artifacts reused"):
+    withErroneousDiamond: dir =>
+      val (_, compile) = diagnosingCompiler(dir, io.FileSystem.default)
+      compile("Main")
+      os.write.over(dir/"Left.mls", "#lang(0.3.x)\nimport \"./Leaf.mls\"\nval Left = missingAfterEdit\n")
+      os.mtime.set(dir/"Left.mls", os.mtime(dir/"Main.mls") + 2000)
+      // The request rebuilds `Left` and `Main`, and reuses `Leaf` and `Right`.
+      assert(missingNames(compile("Main")) == List("missingInLeaf", "missingAfterEdit", "missingInRight", "missingInMain"))
+  
+  test("a request that fails after building artifacts leaves their diagnostics to the next request"):
+    withErroneousDiamond: dir =>
+      import io.PlatformPath.given
+      val hostFailure = new java.io.IOException("The host cannot write this file")
+      var failNextWrite = true
+      val storage = io.FileSystem.default
+      val fs = new io.FileSystem:
+        export storage.{read, append, exists, getLastChangedTimestamp}
+        def write(path: io.Path, content: String): Unit =
+          if failNextWrite then
+            failNextWrite = false
+            throw hostFailure
+          storage.write(path, content)
+      val (_, compile) = diagnosingCompiler(dir, fs)
+      assert(intercept[java.io.IOException](compile("Main")) eq hostFailure)
+      assert(missingNames(compile("Main")) == List("missingInLeaf", "missingInLeft", "missingInRight", "missingInMain"),
+        "The artifacts that the failed request built must report their errors to the request that reuses them")
+  
+  test("every request reports the diagnostics of the prelude"):
+    import io.PlatformPath.given
+    val dir = os.temp.dir(prefix = "compiler-prelude-diagnostics-")
+    try
+      val standardPaths = TestFolders.compilerPaths(os.pwd)
+      os.write(dir/"Prelude.mls", os.read(os.Path(standardPaths.preludeFile.toString)) + "\nval broken = missingInPrelude\n")
+      val paths = new MLsCompiler.Paths:
+        export standardPaths.{runtimeFile, runtimeSourceFile, termFile, moduleResolver}
+        val preludeFile: io.Path = dir/"Prelude.mls"
+      val cctx = CompilerCtx.fresh(io.FileSystem.default, paths, Config.default(dir))
+      given DebugPrinter = new DebugPrinter(None)
+      given utils.TraceLogger = utils.TraceLogger.silent
+      def preludeErrors(): List[String] =
+        val messages = collection.mutable.ListBuffer.empty[String]
+        given Raise = diagnostic => messages += diagnostic.theMsg
+        cctx.getPrelude(paths.preludeFile)
+        missingNames(messages.toList)
+      assert(preludeErrors() == List("missingInPrelude"))
+      assert(preludeErrors() == List("missingInPrelude"), "A request that reuses the prelude must report its errors again")
     finally os.remove.all(dir)
 
   // A worksheet cannot install or remove dependencies between requests to one compiler cache.

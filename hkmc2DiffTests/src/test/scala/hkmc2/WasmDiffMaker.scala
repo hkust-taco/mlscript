@@ -51,7 +51,8 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
       def collect(statement: semantics.Statement): Unit =
         statement match
           case imp @ semantics.Import(kind = ImportKind.Default) if imp.file.ext == "mls" =>
-            val artifact = cctx.getElaboratedBlock(imp.file, prelude)(using ltl, summon[Raise])
+            // Elaborating this import statement requested the same artifact and reported its diagnostics.
+            val artifact = cctx.getElaboratedBlock(imp.file, prelude)(using ltl, _ => ())
             if !artifact.config.target.sameBackend(config.target) then linkable = false
             else compiler.compile(imp.file, artifact, _ => summon[Raise]) match
               case S(graph) =>
