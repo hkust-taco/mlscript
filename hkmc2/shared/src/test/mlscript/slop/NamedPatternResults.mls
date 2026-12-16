@@ -121,24 +121,55 @@ if [Circle(1), Square(2)] is Pair(a, b) then b.radius
 pattern Last = ([x] => x) | ([_, Last as last] => last)
 pattern Depth = (null => 0) | ([_, Depth as depth] => depth + 1)
 
-:expect ["A", "2.0", "2.0"]
-[if [1, ['a]] is Last as last then last.toUpperCase(), if ['a, [2]] is Last as last then last.toFixed(1),
-  if [1, [2, null]] is Depth as depth then depth.toFixed(1)]
-//│ = ["A", "2.0", "2.0"]
+:expect "2.0"
+if [1, [2, null]] is Depth as depth then depth.toFixed(1)
+//│ = "2.0"
+
+:expect ["A", "2.0"]
+private pattern Final = ([x] => x) | ([_, Final as final] => final)
+[if [1, ['a]] is Final as final then final.toUpperCase(), if ['a, [2]] is Final as final then final.toFixed(1)]
+//│ = ["A", "2.0"]
 
 // The value that such an activation returns loses the site of the pattern that started the
 // recursion, like the result of a recursive function. Each pattern that names the definition
-// receives it, so the string of the patterns above resolves this selection.
+// receives it, so the string of the first pattern resolves the selection of the second one.
 :re
-if [1, [2]] is Last as last then last.toUpperCase()
-//│ ═══[RUNTIME ERROR] TypeError: output25.toUpperCase is not a function
+private pattern Final = ([x] => x) | ([_, Final as final] => final)
+[if [1, ['a]] is Final as final then final.toUpperCase(), if [1, [2]] is Final as final then final.toUpperCase()]
+//│ ═══[RUNTIME ERROR] TypeError: output26.toUpperCase is not a function
 
 :re
 private fun lastOf(xs) = if xs is
   [x] then x
   [_, rest] then lastOf(rest)
 [lastOf([1, ['a]]).toUpperCase(), lastOf([1, [2]]).toUpperCase()]
-//│ ═══[RUNTIME ERROR] TypeError: tmp33.toUpperCase is not a function
+//│ ═══[RUNTIME ERROR] TypeError: tmp35.toUpperCase is not a function
+
+// `Last` is exposed, so other files can match any value against it. Because of the same loss,
+// their value of unknown shape reaches the patterns of this file that name `Last`.
+:fixme
+[if [1, ['a]] is Last as last then last.toUpperCase(), if ['a, [2]] is Last as last then last.toFixed(1)]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	[if [1, ['a]] is Last as last then last.toUpperCase(), if ['a, [2]] is Last as last then last.toFixed(1)]
+//│ ║        	                                   ^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ╟── Pattern 'Last' accepts values of unknown shape.
+//│ ║  l.XX: 	pattern Last = ([x] => x) | ([_, Last as last] => last)
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── 'Last' is exposed by this compilation unit.
+//│ ║  l.XX: 	pattern Last = ([x] => x) | ([_, Last as last] => last)
+//│ ╙──      	^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	[if [1, ['a]] is Last as last then last.toUpperCase(), if ['a, [2]] is Last as last then last.toFixed(1)]
+//│ ║        	                                                                                         ^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toFixed' of a value with unknown shape.
+//│ ╟── Pattern 'Last' accepts values of unknown shape.
+//│ ║  l.XX: 	pattern Last = ([x] => x) | ([_, Last as last] => last)
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── 'Last' is exposed by this compilation unit.
+//│ ║  l.XX: 	pattern Last = ([x] => x) | ([_, Last as last] => last)
+//│ ╙──      	^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // A definition receives the values that its patterns test. A private definition receives no other value.
@@ -182,6 +213,44 @@ pattern Exposed = text => text.trim()
 //│ ╟── 'Exposed' is exposed by this compilation unit.
 //│ ║  l.+1: 	pattern Exposed = text => text.trim()
 //│ ╙──      	^^^^^^^^^^^^^^^
+
+// A value that a definition sends into another definition comes back without the site at which
+// it entered the first one. The value of unknown shape that other files supply to an exposed
+// definition then reaches every pattern of this file that names the definition.
+pattern Lower = "a" ..= "z"
+pattern Upper = "A" ..= "Z"
+pattern Cased = Lower | Upper
+
+:fixme
+if 'a is Cased as letter then letter.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if 'a is Cased as letter then letter.toUpperCase()
+//│ ║        	                              ^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ╟── Pattern 'Cased' accepts values of unknown shape.
+//│ ║  l.XX: 	pattern Cased = Lower | Upper
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── 'Cased' is exposed by this compilation unit.
+//│ ║  l.XX: 	pattern Cased = Lower | Upper
+//│ ╙──      	^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The unknown argument of an exposed function reaches the calls of the function in the same way.
+:fixme
+private fun same(x) = x
+fun wrap(x) = same(x)
+wrap({a: 1}).a
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+3: 	wrap({a: 1}).a
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'a' of a value with unknown shape.
+//│ ╟── Parameter 'x' admits values of unknown shape.
+//│ ║  l.+2: 	fun wrap(x) = same(x)
+//│ ║        	         ^
+//│ ╟── 'wrap' is exposed by this compilation unit.
+//│ ║  l.+2: 	fun wrap(x) = same(x)
+//│ ╙──      	^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // The methods of the object of a pattern match their arguments against the definition, which
 // resolution does not follow from the calls of these methods.
@@ -294,6 +363,25 @@ module Shapes {
 //│ = [2, 1]
 
 // So do those of the definitions of another file.
-:expect ["A", "A"]
-[if 'a is Char.Letter as letter then letter.toUpperCase(), if 'a is Char.AnyChar as char then char.toUpperCase()]
-//│ = ["A", "A"]
+:expect "A"
+if 'a is Char.AnyChar as char then char.toUpperCase()
+//│ = "A"
+
+// `Char.Letter` is `Lowercase | Uppercase` (see `Cased` above).
+:fixme
+if 'a is Char.Letter as letter then letter.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if 'a is Char.Letter as letter then letter.toUpperCase()
+//│ ║        	                                    ^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ╟── Pattern 'Letter' accepts values of unknown shape.
+//│ ║  in ../../mlscript-compile/Char.mls
+//│ ║  l.XX: 	  pattern Letter = Lowercase | Uppercase
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╟── Member 'Letter' is accessible here.
+//│ ║  l.XX: 	  pattern Letter = Lowercase | Uppercase
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╟── 'Char' is exposed by this compilation unit.
+//│ ║  l.XX: 	module Char with
+//│ ╙──      	^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

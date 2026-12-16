@@ -162,11 +162,30 @@ pattern ZeroedField = (a: (0 => 'zero))
 //│ = ["ZERO", "ZERO"]
 
 // The new instance has the fields that the other sub-patterns return.
-pattern Relabel = Pair(_, (Str as s) => s + "!")
-
 :expect ["x!", 2]
+private pattern Relabel = Pair(_, (Str as s) => s + "!")
 [if new Pair([1, 2], 'x) is Relabel as res then res.second, if new Pair([1, 2], 'x) is Relabel as res then res.first.length]
 //│ = ["x!", 2]
+
+// Other files can match any value against an exposed definition. The new instance then takes
+// the `first` of this value, whose shape is unknown.
+:e
+pattern Relabeled = Pair(_, (Str as s) => s + "!")
+if new Pair([1, 2], 'x) is Relabeled as res then res.first.length
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	if new Pair([1, 2], 'x) is Relabeled as res then res.first.length
+//│ ║        	                                                 ^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'length' of a value with unknown shape.
+//│ ╟── This constructor field may contain a value of unknown shape.
+//│ ║  l.XX: 	class Pair(val first, val second) { fun describe = 'pair }
+//│ ║        	               ^^^^^
+//│ ╟── Pattern 'Relabeled' accepts values of unknown shape.
+//│ ║  l.+1: 	pattern Relabeled = Pair(_, (Str as s) => s + "!")
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── 'Relabeled' is exposed by this compilation unit.
+//│ ║  l.+1: 	pattern Relabeled = Pair(_, (Str as s) => s + "!")
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // A sub-pattern that names a pattern definition returns its input if the pattern of the

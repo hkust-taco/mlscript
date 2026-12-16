@@ -3609,23 +3609,26 @@ class NewResolver:
   private[semantics] def exposePatternInput(definition: PatternDef, reference: Term.MemberRef, marks: Ls[Marks],
       path: ShapeProvenance)(using ResolutionContext): Unit =
     val entry = ExitMark(ResolutionBoundary(definition.sym), S(reference.resSym), NoMarks) :: marks
+    // Like the arguments of an exposed function (see `InterfaceExposure.parameterInput`), these
+    // values come from an exposed interface: a member selection on one of them is an error even
+    // where the patterns of this unit supply values that resolve the selection.
+    //
+    // A definition that sends its input into another definition, or into itself, gets the value
+    // back without the site at which the value entered: the inner definition is written outside
+    // the scope of the outer one, which the value leaves and enters again. The unknown input
+    // then reaches every pattern that names the definition, as the unknown argument of an
+    // exposed function reaches every call once the function passes it to another function
+    // (see the `:fixme` blocks of `slop/NamedPatternResults.mls`).
+    //
     // These units also supply the arguments of the pattern parameters.
     definition.patternParams.foreach: parameter =>
       rctx.patternParameterOf(parameter.sym).foreach: flow =>
-        UnknownValueShape(SimpleRef(parameter.sym)(N), fromPublicInterface = false)(
+        UnknownValueShape(SimpleRef(parameter.sym)(N), fromPublicInterface = true)(
             path.via(patternParameterOutput(parameter))).enter(entry) match
           case output: TermShape => publishActivated(flow.outputs, output)
           case NoShape => ()
     rctx.patternResultsOf(definition.sym).foreach: results =>
-      // An exposed function reports each member that its unknown arguments do not resolve, even
-      // when its other arguments resolve it. The same rule would reject the common definitions
-      // that name other definitions, as in `pattern Letter = Lowercase | Uppercase`: an input
-      // that a definition sends into another one comes back without the site at which it
-      // entered the first one, so the unknown input reaches every pattern that names `Letter`,
-      // where it would make each member selection on a letter an error. Selections therefore
-      // treat the unknown input as they treat a value that this unit cannot trace: they report
-      // it only where no other value resolves them.
-      val unknown = UnknownValueShape(reference, fromPublicInterface = false)(path.via(
+      val unknown = UnknownValueShape(reference, fromPublicInterface = true)(path.via(
         msg"Pattern '${definition.sym.nme}' accepts values of unknown shape." -> definition.headerLoc))
       unknown.enter(entry) match
         case input: TermShape => publishActivated(results.input, input)
