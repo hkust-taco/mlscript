@@ -20,7 +20,7 @@ class Analyzer(using cctx: CompilerCtx):
     given DebugPrinter = new DebugPrinter
     given TL = TraceLogger.silent
     given Config = cctx.rootConfig
-    given prelude: Ctx = cctx.getPrelude(cctx.paths.preludeFile).ctx
+    val prelude = cctx.getPrelude(cctx.paths.preludeFile).ctx
     val parse = ParserSetup(file, DebugOutputHandler(cctx.fs, println))
     val parsed = parse.resultBlk
     val exports = parsed.definedSymbols.find(_._1 === file.baseName).map(_._2).toList
@@ -32,7 +32,9 @@ class Analyzer(using cctx: CompilerCtx):
       if file =/= cctx.paths.runtimeSourceFile then
         State.initRuntimeSymbolsFromFile(cctx.paths.runtimeSourceFile, prelude)
       val elab = phaseConfig.givenIn(Elaborator(TraceLogger.silent, file.up, prelude))
-      val (result, _) = phaseConfig.givenIn(elab.importFrom(parsed, exports)(using prelude))
+      // As in compilation, an import can shadow a prelude binding but not a definition in this file.
+      given Ctx = prelude.nestLocal(file.baseName, isTopLevel = true)
+      val (result, _) = phaseConfig.givenIn(elab.importFrom(parsed, exports))
       if !phaseConfig.language.useNewResolution then
         Config.extractConfigFromStats(result).givenIn:
           Resolver(TraceLogger.silent).traverseBlock(result)(using Resolver.ICtx.empty)

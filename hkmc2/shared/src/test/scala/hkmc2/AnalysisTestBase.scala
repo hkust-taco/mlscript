@@ -68,6 +68,23 @@ abstract class AnalysisTestBase extends AnyFunSuite:
       assert(compiler.compileModule(source))
       assert(session.fs.exists(output))
 
+  test("analysis lets an import shadow a prelude name in the file's own scope"):
+    withSession: (session, dir) =>
+      given CompilerCtx = session
+      val source = dir / "Shadow.mls"
+      session.fs.write(dir / "Library.mls", "#lang(0.3.x)\nmodule Library { val answer = 42 }\n")
+      session.fs.write(source,
+        """|#lang(0.3.x)
+           |import "./Library.mls" as fs
+           |val Shadow = fs.answer
+           |""".stripMargin)
+      val analyzer = new analysis.Analyzer
+      assert(analyzer.analyze(source).diagnostics.isEmpty)
+      // The prelude's dynamic `fs` would also accept a member missing from Library.
+      session.fs.write(source, session.fs.read(source).replace("fs.answer", "fs.missing"))
+      val errors = analyzer.analyze(source).diagnostics.flatMap(_.diagnostics)
+      assert(errors.exists(_.kind is Diagnostic.Kind.Error))
+
   test("analysis groups the diagnostics of an imported source under that source"):
     withSession: (session, dir) =>
       val dependency = dir / "BrokenDependency.mls"
