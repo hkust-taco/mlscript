@@ -16,8 +16,10 @@ pattern FirstLast = ([x, ..._, y] => [x, y])
 [1] is FirstLast
 //│ = false
 
-// Test if a list is a palindrome. This example is not very good because it
-// outputs a boolean value, rather than rejecting the input.
+// Regression for a Boolean-valued recursive spread. This pattern accepts
+// every input and reports the answer as a Boolean. Its spread is ill-typed
+// because a Boolean cannot supply the middle elements of a tuple. The outer
+// transformation uses m directly, so execution never needs that tuple.
 pattern TestPalindrome =
   | [x, ...TestPalindrome as m, y] => m && x == y
   | ([_] | []) => true
@@ -35,7 +37,8 @@ pattern TestPalindrome =
 [1, 2] is TestPalindrome(true)
 //│ = false
 
-// A better palindrome tuple, which matches palindrome sequences exactly.
+// This version rejects non-palindromes, but its recursive branch also
+// produces a Boolean that cannot be spread into the surrounding tuple.
 pattern Palindrome =
   (([head, ...Palindrome, last] => head === last) as true) | [_] | []
 
@@ -56,6 +59,24 @@ pattern Palindrome =
 
 [1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 3, 2, 1] is Palindrome
 //│ = true
+
+// The guard rejects mismatched ends. Returning the matched tuple keeps
+// the recursive spread iterable and the endpoint bindings local to this arm.
+pattern GuardedPalindrome =
+  | [] | [_]
+  | (([first, ...GuardedPalindrome, last] as xs where first == last) => xs)
+
+:expect [true, true, true, true]
+[[] is GuardedPalindrome, [1] is GuardedPalindrome, [1, 2, 1] is GuardedPalindrome, [1, 1] is GuardedPalindrome]
+//│ = [true, true, true, true]
+
+:expect [false, false]
+[[1, 2] is GuardedPalindrome, [1, 2, 3, 1] is GuardedPalindrome]
+//│ = [false, false]
+
+:expect [1, 2, 2, 1]
+GuardedPalindrome.apply([1, 2, 2, 1])
+//│ = [1, 2, 2, 1]
 
 import "../../../mlscript-compile/Stack.mls"
 
