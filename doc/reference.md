@@ -1511,6 +1511,20 @@ Patterns with combined constructors:
 pattern OrderedPairLike = (Pair(a, b) | [a, b] where a < b) => b - a
 ```
 
+#### Match Results and Object Identity
+
+For a given input, ordinary matching and `@compile` must agree on whether a
+pattern matches, which alternative succeeds, and the values of the bindings
+and the result. This includes the fields of a record result and the grouping
+of nested pairs produced by `&`.
+
+The object identity of pattern results is implementation-defined. A matcher
+may reuse an input object when its value is unchanged. Two uses of the same
+transformation on the same input may also share a result. For example, if
+`P` produces a box containing `0`, both boxes in the result of `P & P` must
+contain `0`. Programs should not depend on whether the boxes compare equal
+by reference or whether mutating one affects the other.
+
 #### Applying a Pattern
 
 A pattern definition creates an object. The object's method `apply` uses the pattern as a

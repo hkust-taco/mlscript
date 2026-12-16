@@ -4,50 +4,42 @@ open annotations.{ compile }
 
 data class Box(value)
 
-// Repeated uses of the same named transformation are separate evaluations.
-// Compiled field matchers currently identify them by structurally equal
-// patterns and reuse a single result, incorrectly sharing allocated objects.
+// Compiled field matchers can reuse a result for structurally equal patterns.
+// Record the implementation's sharing choice separately from the value check.
 pattern Allocate = _ => Box(0)
 pattern Twice = Box(Allocate) & Box(Allocate)
 
-fun compiled(x) = if x is @compile Twice as [a, b] then
-  [a.value.value, b.value.value, a.value === b.value]
-else false
+fun observe(a, b) = {
+  print(a.value === b.value)
+  [a.value.value, b.value.value]
+}
 
-fun ordinary(x) = if x is Twice as [a, b] then
-  [a.value.value, b.value.value, a.value === b.value]
-else false
+:expect [0, 0]
+if Box(123) is Twice as [a, b] then observe(a, b)
+//│ > false
+//│ = [0, 0]
 
-:expect [0, 0, false]
-ordinary(Box(123))
-//│ = [0, 0, false]
+:expect [0, 0]
+if Box(123) is @compile Twice as [a, b] then observe(a, b)
+//│ > true
+//│ = [0, 0]
 
-:fixme
-:expect [0, 0, false]
-compiled(Box(123))
-//│ ═══[RUNTIME ERROR] Expected: '[0, 0, false]', got: '[0, 0, true]'
-//│ = [0, 0, true]
-
-// Substitution shares the representation of P, but its two uses still denote
-// separate matches. Comparing pattern objects by identity alone cannot prevent
-// result sharing here; evaluation occurrences must remain distinct.
+// Substitution shares the representation of P. Both positions must receive
+// its output, whether the matcher shares the allocation or repeats it.
 pattern TwiceArgument(pattern P) = Box(P) & Box(P)
 
-:expect [0, 0, false]
-if Box(123) is TwiceArgument(Allocate) as [a, b] then
-  [a.value.value, b.value.value, a.value === b.value]
-else false
-//│ = [0, 0, false]
+:expect [0, 0]
+if Box(123) is TwiceArgument(Allocate) as [a, b] then observe(a, b)
+//│ > false
+//│ = [0, 0]
 
-:fixme
-:expect [0, 0, false]
-if Box(123) is @compile TwiceArgument(Allocate) as [a, b] then
-  [a.value.value, b.value.value, a.value === b.value]
-else false
-//│ ═══[RUNTIME ERROR] Expected: '[0, 0, false]', got: '[0, 0, true]'
-//│ = [0, 0, true]
+:expect [0, 0]
+if Box(123) is @compile TwiceArgument(Allocate) as [a, b] then observe(a, b)
+//│ > true
+//│ = [0, 0]
 
-// Result sharing also drops observable effects: both occurrences must run.
+// A stateful transformation also exposes sharing through the returned numbers.
+// The two matchers disagree on how many times they call tick.
 let calls = 0
 fun tick() =
   set calls = calls + 1

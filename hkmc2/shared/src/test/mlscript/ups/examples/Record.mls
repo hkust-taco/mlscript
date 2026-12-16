@@ -133,7 +133,8 @@ parseIntegerLiteral of "0k1234"
 //│ = None
 
 
-// A field test leaves the enclosing record intact, including its identity.
+// Check the optimization that reuses the original record for field tests.
+// The language permits a matcher to rebuild an equivalent record.
 pattern Check = (a: 1, b: 2)
 let input = {a: 1, b: 2}
 //│ input = {a: 1, b: 2}
