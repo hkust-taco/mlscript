@@ -133,7 +133,7 @@ class ResultSite(val result: Result, name: Str)(using eState: Elaborator.State) 
 
 /** A list of reference sites that identify an instantiation.
   *
-  * - `Relative` paths start at the SCC that [[StratScheme]] being built.
+  * - `Relative` paths start at the SCC whose [[StratGraph]] is being built.
   * - `Absolute` paths start at the program root.
   *
   * On instantiation, the instantiator appends the current relative path at the
@@ -452,7 +452,26 @@ sealed trait EffectAtom extends EffProd
 case object UnsafeEta extends EffectAtom
 
 
-/** A solved strategy graph rooted at a strategy variable, reusable through
+/** The symbol for member (a function or a constructor) in an SCC. */
+type SccMemberSymbol = TermSymbol | ClassSymbol
+
+/** A strongly connected component of the call graph, with its [[members]] in
+ *  traversal order. In flow analysis, collection and instantiation use the same
+ *  SCC to determine which strategy variables are local.
+ */
+final class Scc(val members: Ls[SccMemberSymbol]):
+  private val set = members.toSet
+  
+  def contains(sym: SccMemberSymbol): Bool =
+    set.contains(sym)
+  
+  def functions: Iterator[TermSymbol] =
+    members.iterator.collect { case f: TermSymbol => f }
+  
+  def constructors: Iterator[ClassSymbol] =
+    members.iterator.collect { case c: ClassSymbol => c }
+
+/** A solved strategy graph shared by the members of an SCC, reusable through
  *  polymorphic instantiation (see `Instantiator`).
  * 
  *  In practice, this is for instantiating a function producer ([[FunProd]]),
@@ -467,18 +486,23 @@ case object UnsafeEta extends EffectAtom
  *  with the strategy variable for the current scope in appropriate bounds of
  *  the instantiated variables.
  * 
- *  @param s The "root" strategy variable that instantiation instantiates and
- *    returns.
+ *  @param scc The SCC producing this graph.
  *  @param strategies The (solved) strategies, containing strategy variables,
  *    producers, or consumers, that need to be duplicated on instantiation.
  *  @param environment A list of environment entries (external strategy variable
  *    -> internal strategy variable).
  */
-class StratScheme(
-  val s: ValVar,
+final class StratGraph(
+  val scc: Scc,
   val strategies: Ls[Strat],
   val environment: Ls[VarBinding[?]],
 )
+
+/** A scheme for polymorphic instantiation of a [[StratGraph]].
+ *  
+ *  Instantiation duplicates the graph and returns the copy of [[root]].
+ */
+final class StratScheme(val graph: StratGraph, val root: ValVar)
 
 class FlowPreAnalyzer(val pgrm: Program)(using
   val tl: TraceLogger,
@@ -900,18 +924,17 @@ class FlowConstraintsCollector(
     * function in an SCC in poly mode `(S, S)`, and the scope of a function in
     * mono mode `(N, S)`. It contains the following information:
     *
-    * @param forScc The symbol of the representative function of the SCC of the
-    *   function being analyzed. 
+    * @param forScc The SCC being analyzed.
     * @param forFun The symbol of the owning root function; (nested functions
     *   retain this).
     * @param constraints The constraints collected in this scope.
     * @param strategies The (solved) strategies from instantiation.
     *   [[constraints]] (endpoints) with [[strategies]] together contribute to
-    *   [[StratScheme.strategies]].
+    *   [[StratGraph.strategies]].
     * @param valEnv The mapping from external value variables to local proxy
-    *   variables, contributing to [[StratScheme.environment]].
+    *   variables, contributing to [[StratGraph.environment]].
     * @param effEnv The mapping from external effect variables to local proxy
-    *   variables, contributing to [[StratScheme.environment]].
+    *   variables, contributing to [[StratGraph.environment]].
     * @param valVars The mapping from original value variables from the
     *   pre-analyzer to value variables local to this SCC. This ensures that
     *   each original variable is not shared between different SCCs.
@@ -919,7 +942,7 @@ class FlowConstraintsCollector(
     *   pre-analyzer to effect variables local to this SCC.
     */
   class ConstraintScope private (
-    val forScc: Opt[TermSymbol],
+    val forScc: Opt[Scc],
     val forFun: Opt[TermSymbol],
     val constraints: mutable.Buffer[Constraint[?]],
     val strategies: mutable.Buffer[Strat],
@@ -955,15 +978,15 @@ class FlowConstraintsCollector(
      *      `v` for this scope and cache it in [[valEnv]] / [[effEnv]].
      */
     def variable[Var <: Strat](v: StratVar[Var]): Var = forScc match
-      case S(forScc) =>
-        val inScc = v.generatedForFun.flatMap(funToSccRep).contains(forScc)
+      case S(scc) =>
+        val inScc = v.generatedForFun.exists(scc.contains)
         v match
           case v: ValVar =>
             if inScc then valVars.getOrElseUpdate(v, new ValVar(v.name, v.sourceSymbol, v.generatedForFun))
-            else valEnv.getOrElseUpdate(v, ValVar.fresh(s"env_${v.name}", N, S(forScc)))
+            else valEnv.getOrElseUpdate(v, ValVar.fresh(s"env_${v.name}", N, N))
           case v: EffVar =>
             if inScc then effVars.getOrElseUpdate(v, new EffVar(v.name, v.sourceSymbol, v.generatedForFun))
-            else effEnv.getOrElseUpdate(v, EffVar.fresh(s"env_${v.name}", N, S(forScc)))
+            else effEnv.getOrElseUpdate(v, EffVar.fresh(s"env_${v.name}", N, N))
       case N => v match
         case v: ValVar => v
         case v: EffVar => v
@@ -976,7 +999,7 @@ class FlowConstraintsCollector(
       new ConstraintScope(forScc, S(forFun), constraints, strategies, valEnv, effEnv, valVars, effVars)
   
   object ConstraintScope:
-    def apply(forScc: Opt[TermSymbol], forFun: Opt[TermSymbol]): ConstraintScope =
+    def apply(forScc: Opt[Scc], forFun: Opt[TermSymbol]): ConstraintScope =
       new ConstraintScope(
         forScc, forFun, 
         constraints = mutable.Buffer.empty,
@@ -989,8 +1012,8 @@ class FlowConstraintsCollector(
   
   val globalScope = ConstraintScope(N, N)
   
-  val funToScc = MutMap.empty[TermSymbol, Ls[TermSymbol]]
-  def funToSccRep(tSym: TermSymbol): Option[TermSymbol] = funToScc.get(tSym).map(_.head)
+  def functionsInScc(fun: TermSymbol): Iterator[TermSymbol] =
+    funToScheme(fun).graph.scc.functions
   
   // for fusing strictly internal parts of functions
   val synthesizedInstPathToFunSym = LinkedHashMap.empty[InstantiationPath.Absolute, TermSymbol]
@@ -1016,16 +1039,15 @@ class FlowConstraintsCollector(
     * ([[FunProd]]), represented by a polymorphic splitting scheme
     * ([[StratScheme]]).
     * 
+    * @param scheme The scheme of the function being instantiated.
     * @param refSite The function reference at which to instantiate the scheme.
-    * @param referringTo The symbol of the function being instantiated.
    */
   private class Instantiator(
+    scheme: StratScheme,
     refSite: ResultSite,
-    referringTo: TermSymbol,
   )(using cc: ConstraintScope, ctx: Ctx):
     
-    // The representative of the SCC of the function being instantiated.
-    private val groupRep: TermSymbol = funToSccRep(referringTo).get
+    private val graph = scheme.graph
     
     // Instantiation copies the strategy graph preserving shared nodes. The
     // following maps ensure that each original strategy is copied once only.
@@ -1066,8 +1088,8 @@ class FlowConstraintsCollector(
       case iPrm: IntoParam => duplicateStratVar(iPrm.s).asIntoParam
 
     private def duplicateStratVar[Var <: Strat](s: StratVar[Var]): Var =
-      assert(s.generatedForFun.flatMap(funToSccRep).contains(groupRep))
       def registerCopy(copy: Var): Var =
+        assert(s.generatedForFun.exists(graph.scc.contains))
         cc.strategies += copy
         copy
       s match
@@ -1140,10 +1162,10 @@ class FlowConstraintsCollector(
       case pAcc: PossibleAccumulator => copiesOfValVar(pAcc.s).asPossibleAccumulator
       case iPrm: IntoParam => copiesOfValVar(iPrm.s).asIntoParam
 
-    def instantiate(scheme: StratScheme): ValVar =
+    def instantiate(): ValVar =
       // Establish mapping from the scheme's proxy strategy variables to the
-      // environment strategy variables. See `StratScheme.environment`.
-      for b <- scheme.environment do
+      // environment strategy variables. See `StratGraph.environment`.
+      for b <- graph.environment do
         def bind[Var <: Strat](b: VarBinding[Var]): Unit =
           if cc.hasVariable(b.external) then existingVars += b.proxy
           b.proxy match
@@ -1154,8 +1176,8 @@ class FlowConstraintsCollector(
       // Traverses the strategy to duplicate the SCC. It copies structural fields and
       // leave solved edges empty until every strategy has a copy, because e.g.,
       // a strategy can be an upper bound of its own result.
-      val s = duplicateStratVar(scheme.s)
-      scheme.strategies.foreach:
+      val root = duplicateStratVar(scheme.root)
+      graph.strategies.foreach:
         case p: ProdStrat[?] => duplicateProdStrat(p)
         case c: ConsStrat[?] => duplicateConsStrat(c)
       
@@ -1193,16 +1215,15 @@ class FlowConstraintsCollector(
           case c: Ctor => copiesOfCtor(c)
           case p: MarkerProdStrat => p
       
-      s
+      root
   
   end Instantiator
   
   private def instantiate(
     scheme: StratScheme,
     refSite: ResultSite,
-    referringTo: TermSymbol,
   )(using cc: ConstraintScope, ctx: Ctx): ValVar =
-    new Instantiator(refSite, referringTo).instantiate(scheme)
+    new Instantiator(scheme, refSite).instantiate()
   
   /** Maps a function (symbol) to its corresponding polymorphic splitting scheme. */
   private val funToScheme = MutMap.empty[TermSymbol, StratScheme]
@@ -1213,8 +1234,7 @@ class FlowConstraintsCollector(
   // TODO: analyze in mono mode too!
   private def analyze(): Unit =
     if !mono then
-      // Computing the StratScheme for each scc group, this way the sccs of the call graph is
-      // never materialized
+      // Compute each SCC's graph without materializing the call graph
       object SccStratSchemeAnalysis extends SccAnalysis[TermSymbol]:
         protected def successors(f: TermSymbol): Ls[TermSymbol] =
           var callees = Ls.empty[TermSymbol]
@@ -1228,9 +1248,8 @@ class FlowConstraintsCollector(
           callees
         protected def isHandled(f: TermSymbol) = funToScheme.contains(f)
         protected def handleScc(groupedFuns: Ls[TermSymbol], sccId: Int): Unit =
-          for f <- groupedFuns do funToScc(f) = groupedFuns
-          val groupRep = groupedFuns.head
-          ConstraintScope(Some(groupRep), N).givenIn: cc ?=>
+          val scc = Scc(groupedFuns)
+          ConstraintScope(S(scc), N).givenIn: cc ?=>
             given Ctx = Ctx.default
             for funSym <- groupedFuns do
               given ConstraintScope = cc.forActualRootFun(funSym)
@@ -1239,7 +1258,7 @@ class FlowConstraintsCollector(
               for
                 sym <- preAnalyzer.res.nonAffineSyms
                 stratVar <- preAnalyzer.res.generatedVars.get(sym)
-                if stratVar.generatedForFun.flatMap(funToSccRep).contains(groupRep)
+                if stratVar.generatedForFun.exists(scc.contains)
               do cc.constrain(cc.variable(stratVar), NonAffine)
             
             val solver = new FlowConstraintSolver(FlowConstraintsCollector.this)(cc)
@@ -1250,9 +1269,9 @@ class FlowConstraintsCollector(
                 cc.constraints.iterator.flatMap(c => Iterator(c.prod, c.cons)) ++
                 cc.strategies.iterator
               ).distinct.toList
-            val environment = cc.envBindings
+            val graph = StratGraph(scc, strategies, cc.envBindings)
             for funSym <- groupedFuns do
-              funToScheme(funSym) = StratScheme(generatedVars(funSym), strategies, environment)
+              funToScheme(funSym) = StratScheme(graph, generatedVars(funSym))
       
       end SccStratSchemeAnalysis
       
@@ -1298,10 +1317,8 @@ class FlowConstraintsCollector(
           cc.constrain(generatedVars(fun.dSym), UnknownCons)
       else
         for (funSym, fun) <- preAnalyzer.res.rootFunDefns do
-          val scheme = funToScheme(funSym)
-          val synthesizedRefSite =
-            preAnalyzer.res.funSymToFunDefn(funSym).sym.asMemberRef(funSym).site
-          val selfProd = instantiate(scheme, synthesizedRefSite, funSym)
+          val synthesizedRefSite = fun.sym.asMemberRef(funSym).site
+          val selfProd = instantiate(funToScheme(funSym), synthesizedRefSite)
           cc.constrain(selfProd, UnknownCons)
           synthesizedInstPathToFunSym(InstantiationPath.Absolute(synthesizedRefSite :: Nil)) = funSym
     
@@ -1604,8 +1621,7 @@ class FlowConstraintsCollector(
         for qual <- selectedFrom do
           cc.constrain(processResult(qual), UnknownCons)
         funToScheme.get(f) match
-        case Some(fScheme) =>
-          instantiate(fScheme, ref.site, f)
+        case Some(scheme) => instantiate(scheme, ref.site)
         case None => generatedVars(f)
       case s @ SuperSelect(qual, base, key) =>
         constrainEffect(UnsafeEta)

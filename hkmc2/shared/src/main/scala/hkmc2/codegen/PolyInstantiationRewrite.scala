@@ -71,8 +71,8 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
     val res = LinkedHashMap.empty[InstantiationPath.Absolute, Map[TermSymbol, (BlockMemberSymbol, TermSymbol)]]
     def funSymsToBeCopiedAt(path: InstantiationPath.Absolute): Iterator[TermSymbol] =
       collector.synthesizedInstPathToFunSym.get(path) match
-      case S(entry) => collector.funToScc(entry).iterator.filterNot(_ is entry)
-      case N => collector.funToScc(path.sites.last.getReferredFun.get).iterator
+      case S(entry) => collector.functionsInScc(entry).filterNot(_ is entry)
+      case N => collector.functionsInScc(path.sites.last.getReferredFun.get)
     for
       instPath <- solvers.iterator.flatMap(_.polyInstPaths)
       path <- instPath.inits
