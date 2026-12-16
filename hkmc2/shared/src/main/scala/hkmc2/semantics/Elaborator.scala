@@ -4222,7 +4222,9 @@ extends Importer:
           // Found a tuple field while the spread pattern has been set. Add the
           // elaborated pattern to the trailing patterns.
           (leading, S((spreadKind, spread, go(t) :: trailing)))
-      val res = new Tuple(leading.reverse, spread).withLocOf(source)
+      // Both accumulators prepend, so each lists its patterns in reverse source order.
+      val res = new Tuple(leading.reverse, spread.map: (spreadKind, middle, trailing) =>
+        (spreadKind, middle, trailing.reverse)).withLocOf(source)
       if newResolution && spread.isEmpty && !preservesInput(res) then
         rctx.recordTuplePatternOutput(res, ctx.typeBinders)
       res

@@ -1,0 +1,54 @@
+:.
+:js
+:checkIR
+
+// The patterns after a spread match the last elements in source order.
+:expect [1, 2]
+if [0, 1, 2] is [..., a, b] then [a, b]
+//│ = [1, 2]
+
+:expect [0, [1], 2, 3]
+if [0, 1, 2, 3] is [a, ...m, b, c] then [a, m, b, c]
+//│ = [0, [1], 2, 3]
+
+fun lastTwo(xs) = if xs is
+  [..., 1, b] then b
+  [..., a, 1] then a
+  else 0
+
+:expect [3, 2, 0]
+[lastTwo([1, 3]), lastTwo([0, 2, 1]), lastTwo([2, 2])]
+//│ = [3, 2, 0]
+
+
+// Resolution gives each binding the element at its own position.
+:expect "A2"
+if [0, 'a, 2] is [..., a, b] then a.toUpperCase() + b
+//│ = "A2"
+
+:e
+if [0, 'a, 2] is [..., a, b] then b.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if [0, 'a, 2] is [..., a, b] then b.toUpperCase()
+//│ ║        	                                  ^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	if [0, 'a, 2] is [..., a, b] then b.toUpperCase()
+//│ ╙──      	           ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// Pattern definitions read the same positions, and a rebuilt tuple keeps them.
+pattern LastTwo = [..., a, b] => [a, b]
+pattern Mark = [..., (1 => 'a), (2 => 'b)]
+
+:expect [1, 2]
+LastTwo.apply([0, 1, 2])
+//│ = [1, 2]
+
+:expect [true, false]
+[[0, 1, 2] is Mark, [0, 2, 1] is Mark]
+//│ = [true, false]
+
+:expect [0, "a", "b"]
+Mark.apply([0, 1, 2])
+//│ = [0, "a", "b"]
