@@ -1596,6 +1596,42 @@ transformation on the same input may also share a result. For example, if
 contain `0`. Programs should not depend on whether the boxes compare equal
 by reference or whether mutating one affects the other.
 
+#### When Transformations Run
+
+The expression after `=>` in a pattern must be observationally pure.
+Its result must depend only on its inputs and captured values. Programs
+cannot rely on effects such as logging or changing a counter, or on the
+order in which independent transformations run. Put effects that must
+happen on success in the selected `then` branch.
+
+A matcher evaluates a transformation only when it needs its value to
+decide a match or supply a requested result or binding. In particular,
+it skips transformations in alternatives it never tries. If a later field
+fails, the matcher must also skip earlier transformations whose only
+purpose was to construct the enclosing result.
+
+```mlscript
+pattern Next = (Int as x) => x + 1
+pattern PairEndingInZero = [Next, 0]
+pattern Small = (Next as n where n < 5)
+
+[1, 2] is PairEndingInZero    // false, no need to compute 1 + 1
+5 is Small                   // false, the guard needs 5 + 1
+Small.apply(1)               // 2, the guard and the result use the same sum
+```
+
+The matcher evaluates a transformation **at most once at each position in
+one match**. A guard, aliases and the returned value can all use the same
+result. In `[Next, Next]` on `[1, 1]`, the two elements are different
+positions even though their values are equal. The matcher may compute
+the sum once and share it, or compute it once per element. A new match
+or a new recursive step can require a new evaluation.
+
+These rules apply even when a transformation is expensive or can throw.
+Both matchers currently compute some field outputs before discovering
+that a later field fails. The compiled matcher can also evaluate a skipped
+alternative, as in the `Choice` example above. Both behaviors are bugs.
+
 #### Applying a Pattern
 
 A pattern definition creates an object. The object's method `apply` uses the pattern as a

@@ -61,16 +61,48 @@ if Pair(1, 1) is @compile Rejected as result then result else calls
 //│ = 1
 
 
-// A successful earlier transformation happens even if a later field fails.
-// Deferring all effects until the entire match succeeds would lose this call.
+// The first field's transformation only builds output. A later failure
+// makes that output unnecessary, even though the first field matched.
 pattern Attempt = [(1 => bump()), 0]
 
-:expect 1
+:fixme
+:expect 0
 set calls = 0
 if [1, 1] is Attempt as result then result else calls
+//│ ═══[RUNTIME ERROR] Expected: '0', got: '1'
 //│ = 1
+
+:fixme
+:expect 0
+set calls = 0
+if [1, 1] is @compile Attempt as result then result else calls
+//│ ═══[RUNTIME ERROR] Expected: '0', got: '1'
+//│ = 1
+
+
+// Counts here instrument evaluation. A guard needs the transformed value
+// even when it rejects. Success must reuse it for the output.
+fun tracked(value) = {
+  set calls += 1
+  value
+}
+pattern Counted = x => tracked(x)
+pattern Guarded = (Counted as x where x == 1)
+
+:expect [1, 1]
+set calls = 0
+if 1 is Guarded as output then [output, calls] else false
+//│ = [1, 1]
 
 :expect 1
 set calls = 0
-if [1, 1] is @compile Attempt as result then result else calls
+if 2 is Guarded as output then [output] else calls
 //│ = 1
+
+// Two aliases read the output of a single transformation at one position.
+pattern Aliases = ((Counted as x) as y) => [x, y]
+
+:expect [[1, 1], 1]
+set calls = 0
+if 1 is @compile Aliases as result then [result, calls] else false
+//│ = [[1, 1], 1]
