@@ -498,33 +498,17 @@ type SpPat = Pattern[Kind.Specialized]
 import Pattern.*
 
 extension (pattern: ExPat)
-  /** Modifies the pattern under the assumption that the scrutinee matches the
-   *  given literal. We decide to not care about literals with fields. (For
-   *  example, wrapped primitives with properties in JavaScript.) */
-  def specialize(lit: syntax.Literal): SpPat = pattern.map:
-    case Literal(`lit`) => Wildcard
-    case _: (Literal | ClassLike) => Never
-    case pattern: (Record | Tuple) => pattern
-    case _: (MatchedClassLike | Synonym) => lastWords("unexpected specialized/complete node in specialize(lit)")
-  
-  /** Modifies the pattern under the assumption that the scrutinee matches the
-   *  given class. */
-  def specialize(head: ClassLikeHead): SpPat = pattern.map:
+  /** Specialize to a dispatch branch and all the class tests it satisfies.
+    * The default branch has no matching literal or class. Structural tests
+    * can succeed independently of which head matched.
+    */
+  def specialize(head: Opt[Head], matchedClasses: Set[ClassLikeHead]): SpPat = pattern.map:
+    case Literal(lit) if head.contains(lit) => Wildcard
     case Literal(_) => Never
-    /** Note that `ClassLike` corresponds the syntax sugar of class patterns
-     *  intersected with record patterns. So, we need to leave the arguments
-     *  part unchanged. If there's no arguments, we return `Wildcard`. */
-    case ClassLike(`head`, arguments) =>
-      arguments.fold(Wildcard)(MatchedClassLike(head, _))
+    // A class test with arguments must also match its fields. Keep the
+    // source constructor for reconstruction even in a subclass branch.
+    case ClassLike(cls, arguments) if matchedClasses.contains(cls) =>
+      arguments.fold(Wildcard)(MatchedClassLike(cls, _))
     case ClassLike(_, _) => Never
-    case pattern: (MatchedClassLike | Record | Tuple) => pattern
-  
-  /** Modifies the pattern under the assumption that the scrutinee matches the
-   *  given literal or class. */
-  def specialize(head: Option[Head]): SpPat = head match
-    case Some(h: syntax.Literal) => pattern.specialize(h)
-    case Some(h: ClassLikeHead) => pattern.specialize(h)
-    case None => pattern.map:
-      case _: (Literal | ClassLike) => Never
-      case pattern: (Record | Tuple) => pattern
-      case _: (MatchedClassLike | Synonym) => lastWords("unexpected specialized/complete node in specialize(None)")
+    case pattern: (Record | Tuple) => pattern
+    case _: (MatchedClassLike | Synonym) => lastWords("unexpected specialized/complete node in specialize")

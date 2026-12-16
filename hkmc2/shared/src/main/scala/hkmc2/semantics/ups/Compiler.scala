@@ -88,10 +88,10 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
   
   extension (patterns: Ls[(Label, ExPat)])
     /** Specialize a set of patterns. Also display them in the debug log. */
-    def specializePatterns(head: Opt[Head]): Ls[(Label, SpPat)] =
+    def specializePatterns(head: Opt[Head], matchedClasses: Set[ClassLikeHead]): Ls[(Label, SpPat)] =
       log(dbg"Specialized patterns of ${head.fold("the case without tags")(_.showDbg)}:")
       patterns.map: (label, pattern) =>
-        val spec = pattern.specialize(head)
+        val spec = pattern.specialize(head, matchedClasses)
         val simp = spec.simplify
         log(dbg"• Label $label")
         log(dbg"  ‣ Expanded: ${spec.showDbg}")
@@ -143,13 +143,30 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       .mkString("{", ", ", "}")}"
   ):
     val expandedPatterns = patterns.map(p => (p.label, p.expand(Set.empty)))
-    val heads = expandedPatterns.iterator.flatMap((_, p) => p.heads).distinct
+    val heads = expandedPatterns.iterator.flatMap((_, p) => p.heads).distinct.toList
+    // A value can satisfy several heads, for example 1, Int and Num.
+    // Dispatch on the most specific one and retain every predicate implied
+    // by that test. Order the alternatives within a branch as in the source.
+    val classes = heads.collect { case cls: ClassLikeHead => cls -> cls.toFlatPattern(N) }
+    def impliedClasses(head: Head, test: FlatPattern): Set[ClassLikeHead] =
+      classes.iterator.collect:
+        case (cls, other) if cls == head || ucs.Normalization.compareCasePattern(test, other) => cls
+      .toSet
+    // Under single inheritance, each strictly more specific class matches
+    // at least one more class head. Keep the sort stable for unrelated heads.
+    val orderedClasses = classes.map((cls, test) => cls -> impliedClasses(cls, test)).sortBy(-_._2.size)
+    // Literal ranges can contribute many heads. Keep them in source order
+    // and dispatch on them before their more general classes.
+    val literals = heads.iterator.collect:
+      case lit: syntax.Literal => lit -> (if classes.isEmpty then Set.empty else impliedClasses(lit, FlatPattern.Lit(lit)))
+    val ordered: Iterator[(Head, Set[ClassLikeHead])] = literals ++ orderedClasses
     // This is the parameter of the current multi-matcher.
     val scrutinee = VarSymbol(Ident("input"), erasedType = N, mut = false)
-    // Allocate branches in source order before the default, but accumulate
+    // Allocate branches in dispatch order before the default, but accumulate
     // them in reverse order so they can be prepended to the default below.
-    val branches = heads.foldLeft(Ls.empty[Branch]): (branches, head) =>
-      val specialized = expandedPatterns.specializePatterns(S(head))
+    val branches = ordered.foldLeft(Ls.empty[Branch]): (branches, entry) =>
+      val (head, matchedClasses) = entry
+      val specialized = expandedPatterns.specializePatterns(S(head), matchedClasses)
       lazy val empty = (N: Opt[Ls[(LocalVarSymbol, Option[Loc])]], Map.empty[Ident, LocalVarSymbol])
       val (classFieldArguments, classFields) = head match
         case head: ClassLikeHead => head.symbol match
@@ -168,7 +185,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       Branch(scrutinee.safeRef, head.toFlatPattern(classFieldArguments), consequent) :: branches
     // Assemble the default branch.
     val default =
-      val specialized = expandedPatterns.specializePatterns(N)
+      val specialized = expandedPatterns.specializePatterns(N, Set.empty)
       Split.Else(multiMatcherBranch(specialized, scrutinee, Map.empty))
     // Make a split that tries all branches in order.
     val topmostSplit = branches.foldLeft(default: Split)((tail, branch) => branch ~: tail)
