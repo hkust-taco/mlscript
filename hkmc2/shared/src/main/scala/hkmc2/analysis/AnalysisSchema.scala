@@ -142,8 +142,8 @@ object FileDiagnostics:
   
   /** Collects the diagnostics of one request and groups them by the file that each is about.
     *
-    * A request reports the diagnostics of every source it builds, including the imports of the
-    * requested file, and the source offsets of a diagnostic only make sense in the file that
+    * A request reports the diagnostics of the requested file and of the sources that this file
+    * imports, and the source offsets of a diagnostic only make sense in the file that
     * its locations belong to. A diagnostic is therefore about the file of its first message
     * that has a location, which is the main message whenever that one has a location. */
   final class Collector:
