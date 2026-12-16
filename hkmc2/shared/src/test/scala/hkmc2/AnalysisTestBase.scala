@@ -152,6 +152,25 @@ abstract class AnalysisTestBase extends AnyFunSuite:
       .toList
       assert(stableIds.distinct === stableIds)
 
+  test("auxiliary constructor parameters alone do not give a class a body"):
+    withSession: (session, dir) =>
+      val source = dir / "Constructors.mls"
+      session.fs.write(source,
+        """|#lang(0.3.x)
+           |class Plain { constructor(x) }
+           |class Field { constructor(val x) }
+           |class Initialized {
+           |  constructor(x)
+           |  let copy = x
+           |}
+           |""".stripMargin)
+      val document = new analysis.Analyzer(using session).analyze(source)
+      assert(document.diagnostics.isEmpty)
+      val root = document.root.get
+      assert(!child(root, "Plain").flags.hasBody)
+      assert(!child(root, "Field").flags.hasBody)
+      assert(child(root, "Initialized").flags.hasBody)
+
   test("analysis lets an import shadow a prelude name in the file's own scope"):
     withSession: (session, dir) =>
       given CompilerCtx = session

@@ -124,9 +124,12 @@ class SymbolTreeBuilder(
       case pattern: PatternDef => parametersInList(pattern.parameters, stableId)
       case _ => parameterNodes(definition.paramsOpt.toList ::: definition.auxParams, stableId)
     val memberChildren = definitionNodes(definition.body.blk.stats, stableId)
-    // The fields that the elaborator generates for the parameters are no statements of the source's body.
+    // Exclude both forms of generated constructor bindings. A non-field parameter
+    // of `constructor(x)` introduces a lexical declaration and its initializer.
     val hasBody = definition.body.blk.stats.exists:
       case member: Definition => !isGenerated(member)
+      case LetDecl(sym: TermSymbol, _) => sym.k isnt syntax.ParamBind
+      case DefineVar(sym: TermSymbol, _) => sym.k isnt syntax.ParamBind
       case _ => true
     SymbolNode(
       allocateId(stableId),
