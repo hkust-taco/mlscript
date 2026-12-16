@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { compiler, files, writes } from "./compiler-host.mjs";
+import { compiler, files, setFile, writes } from "./compiler-host.mjs";
 
-files.set(
+setFile(
   "/some-file.mls",
   [
     'import "/std/Stack.mls"',
@@ -49,8 +49,8 @@ assert.deepEqual(writes.filter((filePath) => filePath.endsWith(".mjs")), []);
 // Analysis must report the physical dependency without the namespace marker.
 // Compiling a separate consumer also checks the import kinds recovered from
 // inlined code across compilation units in the browser's virtual filesystem.
-files.set("/Foo.js", "export default 17; export const value = 42;");
-files.set("/Library.mls", `#lang(0.3.x)
+setFile("/Foo.js", "export default 17; export const value = 42;");
+setFile("/Library.mls", `#lang(0.3.x)
 import "./Foo.js/*" as F
 import "./Foo.js" { value as item }
 import "./Foo.js" as alias
@@ -59,25 +59,38 @@ module Library with
   fun named() = item
   fun ordinary() = alias
 `);
-files.set("/Consumer.mls", `#lang(0.3.x)
+setFile("/Consumer.mls", `#lang(0.3.x)
 import "./Library.mls" as L
 val Consumer = [L.namespace(), L.named(), L.ordinary()]
 `);
 
+const messages = result => result.diagnostics.flatMap(group =>
+  group.diagnostics.map(diagnostic => [group.path, diagnostic.kind, diagnostic.mainMessage]));
+// A member selection whose braces follow the path without a dot is a deprecated spelling.
+const deprecatedSelection =
+  ["/Library.mls", "warning", "Selective 'import' without a dot is deprecated; add '.' after this path."];
+
 const analysis = compiler.analyze("/Library.mls");
-assert.deepEqual(analysis.diagnostics, []);
-assert.deepEqual(analysis.dependencies.map(({ file, kind }) => [file, kind]), [
-  ["/Foo.js", "namespace"],
-  ["/Foo.js", "named"],
-  ["/Foo.js", "default"],
+assert.deepEqual(messages(analysis), [deprecatedSelection]);
+// Each import statement is one dependency, located at the statement.
+// A selection such as `{ value as item }` reads members of the module that its statement loads,
+// and adds no dependency.
+assert.deepEqual(analysis.dependencies.map(({ file, range }) => [file, range.startLine]), [
+  ["/Foo.js", 2],
+  ["/Foo.js", 3],
+  ["/Foo.js", 4],
 ]);
+assert.deepEqual(Object.keys(analysis.dependencies[0]).sort(), ["file", "range"]);
 assert.equal(files.has("/Library.mjs"), false);
 const compiled = compiler.compile("/Consumer.mls");
-assert.deepEqual(compiled.diagnostics, []);
+assert.deepEqual(messages(compiled), [deprecatedSelection]);
 assert.equal(compiled.compiled, true);
 const emitted = files.get("/Consumer.mjs");
-assert.ok(emitted.includes('import * as F from "./Foo.js";'));
-assert.ok(emitted.includes('import { value as item } from "./Foo.js";'));
-assert.ok(emitted.includes('import alias from "./Foo.js";'));
+// The three imports share one binding of the module namespace. Each use of `item` and of `alias`
+// selects the default export from it, since `Foo.js` has one, and `item` is that export's `value` member.
+assert.deepEqual(emitted.match(/^import .* from "\.\/Foo\.js";$/gm), ['import * as F from "./Foo.js";']);
+assert.match(emitted, /= F;$/m);
+assert.match(emitted, /= \("default" in F \? F\.default : F\)\.value;$/m);
+assert.match(emitted, /= \("default" in F \? F\.default : F\);$/m);
 
 console.log("analyze and compile smoke passed");

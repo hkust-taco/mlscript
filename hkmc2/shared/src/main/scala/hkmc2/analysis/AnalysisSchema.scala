@@ -49,10 +49,14 @@ object SourceRange:
       endColumn,
     )
 
+/** One import statement of the analyzed file (see `semantics.Import`).
+  *
+  * `file` is the MLscript source or the JavaScript file that the statement imports.
+  * For a host module such as `"fs"`, it is a path made from the module name, which names no file.
+  *
+  * `range` is the source range of the statement. */
 final case class DependencyInfo(
     file: Str,
-    kind: Str,
-    importedName: Opt[Str],
     range: Opt[SourceRange],
 )
 

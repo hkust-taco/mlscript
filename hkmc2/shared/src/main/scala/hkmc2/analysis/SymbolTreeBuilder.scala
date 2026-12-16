@@ -34,15 +34,13 @@ class SymbolTreeBuilder(
       S(SourceInfo("Block", "file")),
     )
 
+  /** The modules that the root file imports: one entry for each of its import statements, in source order.
+    * A statement that selects members, such as `import "./Foo.js".{ value as item }`, is one entry:
+    * it loads its module once, and the selected names are aliases of members of that module's value. */
   def dependencies(): Ls[DependencyInfo] =
     elaborated.stats.collect:
       case imp: Import =>
-        DependencyInfo(
-          imp.file.toString,
-          importKindName(imp.kind),
-          importedName(imp),
-          imp.toLoc.map(SourceRange.fromLoc),
-        )
+        DependencyInfo(imp.file.toString, imp.toLoc.map(SourceRange.fromLoc))
 
   private def allocateId(stableId: Str): Str =
     nextId += 1
@@ -218,16 +216,5 @@ class SymbolTreeBuilder(
         case _: Tree.TypeDef => "TypeDef"
         case _: Tree.TermDef => "TermDef"
       SourceInfo(treeKind, tree.describe)
-
-  private def importKindName(kind: ImportKind): Str =
-    kind match
-      case ImportKind.Default => "default"
-      case ImportKind.Namespace => "namespace"
-      case ImportKind.Named(_) => "named"
-
-  private def importedName(imp: Import): Opt[Str] =
-    imp.kind match
-      case ImportKind.Named(importedName) => S(importedName)
-      case _ => S(imp.sym.nme)
 
 end SymbolTreeBuilder
