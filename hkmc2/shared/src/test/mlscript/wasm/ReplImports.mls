@@ -155,3 +155,33 @@ let inferred = wasm.i32.const(123)
 inferred
 //│ Wasm result:
 //│ = 123
+
+
+// Imported and local classes with the same name need distinct runtime metadata.
+data class Reused()
+let original = Reused()
+fun isOriginal(value) = value is Reused
+//│ Wasm result:
+//│ = {}
+
+// Trap if either nominal identity was replaced by the other declaration.
+data class Reused()
+let later = Reused()
+if isOriginal(original) and not isOriginal(later) and (later is Reused) and not (original is Reused) then 1
+//│ Wasm result:
+//│ = 1
+
+
+// Inlining an older function can import a shadowed global directly into a new module.
+let version = 1
+fun readEarlierVersion() = version
+//│ Wasm result:
+//│ = {}
+
+let version = 20
+//│ Wasm result:
+//│ = {}
+
+if readEarlierVersion() === 1 and version === 20 then 1
+//│ Wasm result:
+//│ = 1
