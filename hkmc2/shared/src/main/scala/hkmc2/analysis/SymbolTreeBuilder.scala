@@ -110,7 +110,9 @@ class SymbolTreeBuilder(
   private def termDefinitionNode(definition: TermDefinition, ownerStableId: Str, index: Int): SymbolNode =
     val stableId = memberStableId(ownerStableId, definition.sym.nme, kindForTerm(definition), definition.toLoc, index)
     val typeParameters = parametersInList(definition.tparams.getOrElse(Nil), stableId)
-    val parameterChildren = parameterNodes(definition.params, stableId)
+    // A bodiless method can name its parameters in the domains of its signature.
+    // When it has an implementation, use the names bound by that implementation.
+    val parameterChildren = parameterNodes(definition.physicalParams, stableId)
     val nestedChildren = definitionNodes(definition.body.toList, stableId)
     SymbolNode(
       allocateId(stableId),
@@ -201,8 +203,9 @@ class SymbolTreeBuilder(
         if paramList.toLoc.isEmpty then nodes.map(synthetic) else nodes
 
   private def parametersInList(params: Ls[Param | TyParam], ownerStableId: Str): Ls[SymbolNode] =
-    params.zipWithIndex.map:
-      case (param, index) =>
+    // Unlabeled types in an arrow domain have no parameter name to show or select.
+    params.iterator.zipWithIndex.collect:
+      case (param, index) if param.sym.nme.nonEmpty =>
         val mutable = param match
           case value: Param => value.flags.mut
           case _: TyParam => false
@@ -213,7 +216,7 @@ class SymbolTreeBuilder(
           param.sym.nme,
           param.sym.nme,
           SymbolKind.Parameter,
-          originFor(param.sym.nme.nonEmpty, param.toLoc),
+          originFor(true, param.toLoc),
           param.toLoc.map(SourceRange.fromLoc),
           param.sym.toLoc.map(SourceRange.fromLoc).orElse(param.toLoc.map(SourceRange.fromLoc)),
           N,
@@ -222,6 +225,7 @@ class SymbolTreeBuilder(
           Nil,
           N,
         )
+    .toList
 
   private def memberStableId(
       ownerStableId: Str,

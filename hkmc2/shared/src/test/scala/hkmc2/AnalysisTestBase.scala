@@ -223,6 +223,27 @@ abstract class AnalysisTestBase extends AnyFunSuite:
       assert(parameters("Alias") === ("A" :: Nil))
       assert(parameters("identity") === ("X" :: "x" :: Nil))
 
+  test("a bodiless signature contributes its named parameters in declaration order"):
+    withSession: (session, dir) =>
+      val source = dir / "Methods.mls"
+      val text =
+        """|#lang(0.3.x)
+           |abstract class Methods {
+           |  fun pick: (first: Int, Int) -> (last: Int) -> Int
+           |  fun plain: Int -> Int
+           |}
+           |""".stripMargin
+      session.fs.write(source, text)
+      val document = new analysis.Analyzer(using session).analyze(source)
+      assert(document.diagnostics.isEmpty)
+      val methods = child(document.root.get, "Methods")
+      val params = child(methods, "pick").children
+      assert(params.map(_.name) === ("first" :: "last" :: Nil))
+      params.foreach: param =>
+        val range = param.selectionRange.get
+        assert(text.substring(range.start, range.end) === param.name)
+      assert(child(methods, "plain").children.isEmpty)
+
   test("auxiliary constructor parameters alone do not give a class a body"):
     withSession: (session, dir) =>
       val source = dir / "Constructors.mls"
