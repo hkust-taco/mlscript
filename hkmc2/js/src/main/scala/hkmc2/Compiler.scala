@@ -73,10 +73,12 @@ trait CompilationResult extends js.Object:
   /** The diagnostics reported by this request, grouped by file, in the order in which the files first reported one. */
   val diagnostics: js.Array[js.Dynamic]
 
-/** Compile sources from a host-provided filesystem using the supplied library paths.
+/** Compile sources stored in `fs` using the supplied library paths. A JavaScript host
+  * can pass a `DummyFileSystem`, which calls back into its own storage, or an
+  * `InMemoryFileSystem`, which the compiler manages.
   * Reuse one instance to cache unchanged dependencies across requests. */
 @JSExportTopLevel("BrowserCompiler")
-class BrowserCompiler(fs: DummyFileSystem, paths: MLsCompiler.Paths):
+class BrowserCompiler(fs: FileSystem, paths: MLsCompiler.Paths):
   private given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(Path("/")))
   private val compiler = new Compiler
 

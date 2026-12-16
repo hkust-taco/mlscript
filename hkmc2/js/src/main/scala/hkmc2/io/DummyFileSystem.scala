@@ -26,7 +26,10 @@ trait JSFileSystem extends js.Object:
 /** A compiler file system that stores its files in a JavaScript host through the
   * callbacks of a [[JSFileSystem]]. It reports a missing file with
   * [[FileSystem.FileNotFoundException]], as the compiler expects, whatever the
-  * host's own callbacks do for one. */
+  * host's own callbacks do for one.
+  *
+  * TODO: rename this class and its export to `HostFileSystem`. It is the adapter
+  * for a host's real storage, which "dummy" does not say. */
 @JSExportTopLevel("DummyFileSystem")
 class DummyFileSystem(fs: JSFileSystem) extends FileSystem:
   def read(path: Path): String =

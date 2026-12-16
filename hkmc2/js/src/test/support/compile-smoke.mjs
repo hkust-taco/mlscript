@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { compiler, failNextWrite, files, reads, setFile, writes } from "./compiler-host.mjs";
+import {
+  BrowserCompiler, InMemoryFileSystem, compiler, failNextWrite, files, paths, reads, setFile, writes,
+} from "./compiler-host.mjs";
 
 const messages = result =>
   result.diagnostics.flatMap(group => group.diagnostics.map(diagnostic => diagnostic.mainMessage));
@@ -39,5 +41,14 @@ const storageFull = new Error("storage is full");
 failNextWrite(storageFull);
 assert.throws(() => compiler.compile("/Failing.mls"), error => error === storageFull);
 assert.deepEqual(compiler.compile("/Clean.mls").diagnostics, []);
+
+// The compiler accepts any of its file systems. A host without storage of its own
+// can let the compiler keep the files in memory and read the output back from there.
+const memory = InMemoryFileSystem([...files].filter(([filePath]) => filePath.startsWith("/std/")));
+memory.write("/Stored.mls", '#lang(0.3.x)\nimport "std/Example.mls"\nval Stored = Example.inc(41)\n');
+const stored = new BrowserCompiler(memory, paths).compile("/Stored.mls");
+assert.deepEqual(stored.diagnostics, []);
+assert.equal(stored.compiled, true);
+assert.match(memory.read("/Stored.mjs"), /export default Stored/);
 
 console.log("compile smoke passed");

@@ -9,7 +9,7 @@ const compilePath = path.join(repoRoot, "hkmc2/shared/src/test/mlscript-compile"
 const preludePath = path.join(repoRoot, "hkmc2/shared/src/test/mlscript/decls/Prelude.mls");
 
 // A Windows path is not a valid module specifier, but its file URL is.
-const { BrowserCompiler, DummyFileSystem, Paths } = await import(pathToFileURL(modulePath).href);
+export const { BrowserCompiler, DummyFileSystem, InMemoryFileSystem, Paths } = await import(pathToFileURL(modulePath).href);
 
 export const files = new Map();
 export const writes = [];
@@ -67,7 +67,6 @@ const virtualFs = {
   },
 };
 
-export const compiler = new BrowserCompiler(
-  new DummyFileSystem(virtualFs),
-  new Paths("/std/Prelude.mls", "/std/Runtime.mjs", "/std/Runtime.mls", "/std/Term.mjs", "/std"),
-);
+export const paths = new Paths("/std/Prelude.mls", "/std/Runtime.mjs", "/std/Runtime.mls", "/std/Term.mjs", "/std");
+
+export const compiler = new BrowserCompiler(new DummyFileSystem(virtualFs), paths);
