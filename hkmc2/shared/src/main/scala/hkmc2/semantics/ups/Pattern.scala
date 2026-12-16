@@ -32,11 +32,13 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   import Pattern.*
   
   infix def and[L >: K <: Kind.Complete](that: Pattern[L]): Pattern[L] = this match
-    case And(patterns) => that match
-      case And(patterns2) => And(patterns ++ patterns2)
+    // A source wildcard contributes one output even though its own list
+    // of tests is empty.
+    case And(patterns) if patterns.nonEmpty => that match
+      case And(patterns2) if patterns2.nonEmpty => And(patterns ++ patterns2)
       case _ => And[L](patterns appended that)
     case _ => that match
-      case And(patterns) => And(this :: patterns)
+      case And(patterns) if patterns.nonEmpty => And(this :: patterns)
       case _ => And[L](this :: that :: Nil)
   
   infix def or[L >: K <: Kind.Complete](that: Pattern[L]): Pattern[L] = this match
@@ -105,8 +107,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
         leading.forall(loop) &&
           spread.forall: (_, middle, trailing) =>
             loop(middle) && trailing.forall(loop)
-      case And(patterns) =>
-        patterns.forall(loop)
+      case And(patterns) => patterns.isEmpty
       case Or(patterns) =>
         patterns.forall(loop)
       case Not(_) => true
@@ -265,18 +266,12 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
         trailing2.contains(Never) then Never
       else Tuple(leading2, S((spreadKind, middle2, trailing2))).withLocOf(this)
     case And(patterns) =>
-      // TODO: Complete the simplification logic here.
-      // Note that `Wildcard` conjuncts cannot simply be dropped, even though
+      // `Wildcard` conjuncts cannot be dropped, even though
       // they impose no requirement: the output of a conjunction is the tuple
       // of its conjuncts' outputs, and an untransformed conjunct — including
       // one specialization reduced to `Wildcard` — contributes the scrutinee
       // to it (see `ups/SimpleConjunction.mls`).
-      val simplified = patterns.foldRight(Nil: Ls[Pattern[K]]):
-        case (p, acc) => p.simplify match
-          case `Wildcard` => acc match
-            case `Wildcard` :: _ => acc // One consecutive wildcard is enough.
-            case acc => Wildcard :: acc
-          case simplified => simplified :: acc
+      val simplified = patterns.map(_.simplify)
       if simplified contains Never then Never else simplified.foldSingleton(And.apply)(identity)
     case Or(patterns) =>
       // A `Never` alternative can never be chosen, so all of them are

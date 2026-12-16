@@ -30,8 +30,8 @@ print of "2:", show of 2
 print of "3:", show of 3
 print of "42:", show of 42
 //│ > 0: None
-//│ > 1: Some(1)
-//│ > 2: Some(2)
+//│ > 1: Some([1, 1])
+//│ > 2: Some([2, 2])
 //│ > 3: None
 //│ > 42: None
 
@@ -126,3 +126,29 @@ test of {a: 1, b: 2}
 
 test of {a: 3, b: 4}
 //│ = false
+
+
+// Each source operand contributes one output. This includes written
+// wildcards and tests that specialize to wildcards at a literal.
+pattern Duplicate = 1 & 1
+pattern Nested = [Duplicate, (_ & _)]
+
+:expect [[1, 1], [2, 2]]
+Nested.apply([1, 2])
+//│ = [[1, 1], [2, 2]]
+
+:expect [[1, 1], [2, 2]]
+if [1, 2] is @compile Nested as output then output
+//│ = [[1, 1], [2, 2]]
+
+:expect [1, 1]
+if 1 is @compile Duplicate as output then output
+//│ = [1, 1]
+
+// A surrounding alias must capture the pair while both inner bindings
+// remain visible to the transformation.
+pattern Capture = ((((1 => 2) as a) & ((1 => 3) as b)) as both) => [a, b, both]
+
+:expect [2, 3, [2, 3]]
+if 1 is @compile Capture as output then output
+//│ = [2, 3, [2, 3]]

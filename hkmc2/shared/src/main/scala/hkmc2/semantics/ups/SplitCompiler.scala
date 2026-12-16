@@ -182,7 +182,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
                 else if !seen.add(symbol) then true
                 else loop(defn.pattern, params.iterator.map(_.sym).toSet)
           case N => false
-      case Composition(_, left, right) =>
+      // A conjunction returns both outputs, even when each equals the input.
+      case Composition(false, _, _) => false
+      case Composition(true, left, right) =>
         loop(left, parameters) && loop(right, parameters)
       case Negation(_) => true
       case Wildcard() | Literal(_) | Range(_, _, _) => true

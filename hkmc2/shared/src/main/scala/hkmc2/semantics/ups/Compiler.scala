@@ -537,7 +537,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
           alternative = alternative)
     case And(patterns) =>
       val functions = patterns.map: pattern =>
-        pattern -> completePattern(pattern, scrutinee, subScrutinees, aliases)
+        pattern -> completePattern(pattern, scrutinee, subScrutinees, Nil)
       val makeMakeSplit = functions.foldRight(
         (allOutputs: Ls[Usable], allBindings: Ls[Usable]) => (
           (makeConsequent, alternative) =>
@@ -546,9 +546,11 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
             val outputSymbol = TempSymbol(N, initErasedType = N, "combinedOutput")
             val outputTerm = tup(allOutputs.reverseIterator.map(_.use |> fld).toSeq*)
             val bindingsSymbol = TempSymbol(N, initErasedType = N, "combinedBindings")
-            // I think the bindings do not need to be reversed.
-            val bindingsTerm = makeBindings(allBindings.map:
-              binding => RcdSpread(binding.use))
+            // An outer alias captures the combined output. Passing it to
+            // the conjuncts would give two bindings with the same name.
+            val current = aliases.map(alias => RcdField(str(alias.name), outputSymbol.safeRef))
+            val bindingsTerm = makeBindings(allBindings.foldLeft(current: Ls[RcdField | RcdSpread]):
+              (fields, binding) => RcdSpread(binding.use) :: fields)
             splitLet(outputSymbol, outputTerm) <|:
               splitLet(bindingsSymbol, bindingsTerm) <|:
                 makeConsequent(outputSymbol, bindingsSymbol)
@@ -560,7 +562,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
               // Get the output and bindings of the current pattern.
               makeConsequent = (output, bindings) =>
                 val nextBindings =
-                  if aliases.nonEmpty || pattern.symbols.nonEmpty then
+                  if pattern.symbols.nonEmpty then
                     bindings :: accBindings
                   else
                     accBindings
