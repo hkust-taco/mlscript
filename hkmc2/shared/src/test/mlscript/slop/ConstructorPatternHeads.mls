@@ -1,0 +1,121 @@
+:.
+
+open annotations.{ * }
+
+// A constructor pattern tests the class that its head denotes at run time. These tests reach
+// the class through bindings and receivers, with and without `@compile`.
+
+data class Direct(val value)
+class Plain
+object Single
+module Nested {
+  data class Wrapped(val value)
+  class Empty
+}
+class Host(val n: Int) {
+  data class Inner(val value)
+}
+
+// A binding can hold a constructor function, a raw class, a class without parameters or an
+// object. A capitalized name is needed in a pattern without arguments, where a lowercase name
+// introduces a variable.
+let Ctor = Direct
+let Raw = Direct.class
+fun throughBinding(x) = [x is Ctor(3), x is @compile Ctor(3), x is Raw(3), x is @compile Raw(3)]
+[throughBinding(Direct(3)), throughBinding(Direct(4)), throughBinding(3)]
+//│ = [
+//│   [true, true, true, true],
+//│   [false, false, false, false],
+//│   [false, false, false, false]
+//│ ]
+//│ Ctor = fun Direct { class: class Direct }
+//│ Raw = class Direct
+
+let PlainAlias = Plain
+let SingleAlias = Single
+fun withoutArguments(x) = [x is PlainAlias, x is @compile PlainAlias, x is SingleAlias, x is @compile SingleAlias]
+[withoutArguments(new Plain), withoutArguments(Single), withoutArguments(1)]
+//│ = [
+//│   [true, true, false, false],
+//│   [false, false, true, true],
+//│   [false, false, false, false]
+//│ ]
+//│ PlainAlias = class Plain
+//│ SingleAlias = Single
+
+// The module that holds the class can itself be reached through a binding.
+let Module = Nested
+fun throughModule(x) =
+  [x is Module.Wrapped(3), x is @compile Module.Wrapped(3), x is Module.Empty, x is @compile Module.Empty]
+[throughModule(Nested.Wrapped(3)), throughModule(new Nested.Empty), throughModule(Nested.Wrapped(4))]
+//│ = [
+//│   [true, true, false, false],
+//│   [false, false, true, true],
+//│   [false, false, false, false]
+//│ ]
+//│ Module = class Nested { Wrapped: fun Wrapped { class: class Wrapped }, Empty: class Empty }
+
+// Each instance of Host has its own Inner class, so the receiver in the pattern selects the class.
+:expect [[true, false, true, false], [false, true, false, true]]
+let first = new Host(1)
+let second = new Host(2)
+fun perInstance(x) =
+  [x is first.Inner(0), x is second.Inner(0), x is @compile first.Inner(0), x is @compile second.Inner(0)]
+[perInstance(first.Inner(0)), perInstance(second.Inner(0))]
+//│ = [[true, false, true, false], [false, true, false, true]]
+//│ first = Host(1)
+//│ second = Host(2)
+
+:expect [[true, true], [false, false]]
+fun throughParameter(host: Host, x) = [x is host.Inner(0), x is @compile host.Inner(0)]
+[throughParameter(first, first.Inner(0)), throughParameter(second, first.Inner(0))]
+//│ = [[true, true], [false, false]]
+
+// A local class is created by each call, and a local binding of it follows that call.
+:expect [[true, true, true], [false, false, false]]
+fun localClass(n) = {
+  data class Local(val value)
+  let Alias = Local
+  [Local(n) is Alias(1), Local(n) is @compile Alias(1), Local(n) is Local(1)]
+}
+[localClass(1), localClass(2)]
+//│ = [[true, true, true], [false, false, false]]
+
+// A pattern definition can use a binding as the head of its body.
+:expect [[true, true, false], [false, false, true], [false, false, false]]
+pattern Boxed(pattern P) = Ctor(P)
+fun throughDefinition(x) = [x is Boxed(1), x is @compile Boxed(1), x is @compile Boxed(Boxed(1))]
+[throughDefinition(Direct(1)), throughDefinition(Direct(Direct(1))), throughDefinition(1)]
+//│ = [[true, true, false], [false, false, true], [false, false, false]]
+
+:expect [2, 0]
+pattern Incremented = Module.Wrapped(Int as n) => n + 1
+fun incremented(x) = if x is @compile Incremented as result then result else 0
+[incremented(Nested.Wrapped(1)), incremented(Direct(1))]
+//│ = [2, 0]
+
+
+// The transformation in a pattern argument is resolved from the refinements written in that
+// argument, also when the argument is nested in another pattern argument or in a tuple pattern.
+
+pattern Apply(pattern P) = P
+
+:expect [3, 0, 0]
+fun refinedByClass(x) = if x is Apply((Direct(Str as s)) => s.length) as result then result else 0
+[refinedByClass(Direct("abc")), refinedByClass(Direct(1)), refinedByClass("abc")]
+//│ = [3, 0, 0]
+
+:expect ["a", "no"]
+fun besideBinder(x) = if x is [Str as prefix, Apply((Str as s) => s.length)] then prefix else "no"
+[besideBinder(["a", "b"]), besideBinder(["a", 1])]
+//│ = ["a", "no"]
+
+:e
+fun unknownNested(x) = x is Boxed((_ as value) => value.length)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun unknownNested(x) = x is Boxed((_ as value) => value.length)
+//│ ║        	                                                  ^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'length' of a value with unknown shape.
+//│ ╟── Pattern argument to 'Boxed' accepts values of unknown shape.
+//│ ║  l.+1: 	fun unknownNested(x) = x is Boxed((_ as value) => value.length)
+//│ ╙──      	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^

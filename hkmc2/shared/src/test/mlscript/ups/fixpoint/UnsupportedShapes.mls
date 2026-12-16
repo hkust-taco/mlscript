@@ -236,10 +236,8 @@ fun tupleGo(x) = if x is @compile TupleGo(r) then r else "<no match>"
 //│ ╙──      	                                  ^^^^^^^^^^^^^^^^
 
 
-// Not every argument of the constructor is given, so the value could not be
-// put back together after a rewriting.
+// Resolution checks the arity of the constructor before compiling the context.
 :e
-:w
 pattern AritySum = Pair(Lit(a), Lit(b)) => Lit(a + b)
 pattern ArityCtx(pattern H) = H | Pair(ArityCtx(H))
 pattern ArityGo = ArityCtx(AritySum) as ArityGo | _
@@ -250,17 +248,34 @@ fun arityGo(x) = if x is @compile ArityGo(r) then r else "<no match>"
 //│ ╟── Class definition 'Pair' expected 2 pattern arguments, but got 1
 //│ ║  l.XX: 	data class Pair(val first, val second)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Class `Pair` has 2 parameters.
-//│ ║  l.XX: 	data class Pair(val first, val second)
-//│ ║        	                ^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── But 1 arguments were provided.
-//│ ║  l.+2: 	pattern ArityCtx(pattern H) = H | Pair(ArityCtx(H))
-//│ ╙──      	                                       ^^^^^^^^^^^
-//│ ╔══[WARNING] Cannot rebuild `Pair` because not all of its parameters are accessible.
-//│ ║  l.+1: 	pattern AritySum = Pair(Lit(a), Lit(b)) => Lit(a + b)
-//│ ║        	        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ║  l.+2: 	pattern ArityCtx(pattern H) = H | Pair(ArityCtx(H))
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+// The context has the right arity, but rebuilding it needs the private second argument.
+:e
+:w
+class PrivatePair(val first, second)
+pattern HiddenSum = Pair(Lit(a), Lit(b)) => Lit(a + b)
+pattern HiddenCtx(pattern H) = H | PrivatePair(HiddenCtx(H), _)
+pattern HiddenGo = HiddenCtx(HiddenSum) as HiddenGo | _
+fun hiddenGo(x) = if x is @compile HiddenGo(r) then r else "<no match>"
+//│ ╔══[COMPILATION ERROR] Parameter `second` is not accessible.
+//│ ║  l.+1: 	class PrivatePair(val first, second)
+//│ ╙──      	                             ^^^^^^
+//│ ╔══[WARNING] Cannot rebuild `PrivatePair` because not all of its parameters are accessible.
+//│ ║  l.+2: 	pattern HiddenSum = Pair(Lit(a), Lit(b)) => Lit(a + b)
+//│ ║        	        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	pattern HiddenCtx(pattern H) = H | PrivatePair(HiddenCtx(H), _)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This pattern cannot be matched
+//│ ║  l.+3: 	pattern HiddenCtx(pattern H) = H | PrivatePair(HiddenCtx(H), _)
+//│ ║        	                                                             ^
+//│ ╟── because the corresponding parameter `second` is not publicly accessible
+//│ ║  l.+1: 	class PrivatePair(val first, second)
+//│ ║        	                             ^^^^^^
+//│ ╟── because rebuilding the matched `PrivatePair` value requires reading every constructor argument
+//│ ║  l.+3: 	pattern HiddenCtx(pattern H) = H | PrivatePair(HiddenCtx(H), _)
+//│ ║        	                                   ^^^^^^^^^^^
+//│ ╙── Suggestion: mark this parameter with `val` so it becomes accessible
 
 
 // A rewriting alternative placed after one that descends.

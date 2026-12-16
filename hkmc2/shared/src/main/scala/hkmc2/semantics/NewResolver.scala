@@ -3368,15 +3368,11 @@ class NewResolver:
     * A class overload takes precedence over its term companion in this context.
     * Keep every candidate so lowering can diagnose ambiguity independently of
     * the order in which definitions and receiver shapes become available. */
-  def constructorPattern(res: Pattern.Constructor)(using ResolutionContext): Unit = if newResolution then
+  def constructorPattern(res: Pattern.Constructor)(using ResolutionContext, SrcScope): Unit = if newResolution then
     val lhs = res.target
     // The namespaces of a pattern head come from its scrutinees (see scrutineeNamespaces).
     chainRoot(lhs).foreach(ref => rctx.state.implicitNamespaces.get(ref).foreach(_.scrutinized = true))
     def select(sym: DefinitionSymbol[?])(using ResolutionContext): Bool =
-      lhs.withoutCaptures match
-        case trm: NewResolvable =>
-          rctx.recordResolution(trm, trm.resolvedTargets.contains(sym))(trm.resolvedTargets ::= sym)
-        case _ => ()
       if res.resolvedTargets.contains(sym) then false
       else
         rctx.recordResolution(res, false)(res.resolvedTargets ::= sym)
@@ -3384,7 +3380,8 @@ class NewResolver:
     def reject(sh: ShapeObserver.Value)(using ResolutionContext): Unit =
       rctx.markError(res)
       resolError(res, sh.diagnostic(msg"${sh.describe.capitalize} cannot be used as a constructor pattern."))
-    def classPattern(cls: ClassDef | ModuleOrObjectDef)(using ResolutionContext): Unit = if select(cls.sym) then
+    def classPattern(cls: ClassDef | ModuleOrObjectDef, target: ClassValueTarget | ModuleOrObjectSymbol)(
+        using ResolutionContext): Unit = if select(target) then
       val assoc = res.arguments match
         case N => Nil
         case S(args) => cls.paramsOpt match
@@ -3426,13 +3423,10 @@ class NewResolver:
           val psh = CtorPatternShape(cls, assoc, res, site, marks)
           if res.currentShapes.add(psh) then res.notifyShapeListeners(psh)
         cls match
-          // An ambiguous lookup can publish several constructors. Pair each
-          // declaration only with its own references; the lookup diagnoses
-          // competing candidates independently of this shape subscription.
-          // The pattern already selected its class target above; this subscription
-          // recovers capture marks without adding the operand's term target.
+          // Pair the selected runtime constructor with the captures of that reference.
+          // A stored constructor function and its raw class share a declaration.
           case _: ClassDef => listenClass(lhs, recordTargets = false)(ref =>
-            if ref.definition eq cls then publish(ref.marks)
+            if ref.target is target then publish(ref.marks)
           , _ => (), _ => ())
           case _: ModuleOrObjectDef => publish(Nil)
     def valuePattern(sh: ShapeObserver.Value)(using ResolutionContext): Unit = shapeParts(sh).value match
@@ -3440,10 +3434,10 @@ class NewResolver:
       // and the class of the object does not.
       case Marked(value: ClassValueShape, _) if value.ofObject => reject(sh)
       case Marked(ds: DefnShape, _) => ds.defn match
-        case cls: ClassDef => classPattern(cls)
-        case obj: ModuleOrObjectDef if obj.sym.asObj.isDefined => classPattern(obj)
+        case cls: ClassDef => classPattern(cls, cls.sym)
+        case obj: ModuleOrObjectDef if obj.sym.asObj.isDefined => classPattern(obj, obj.sym)
         case td: TermDefinition => td.tsym match
-          case ctor: ClassCtorSymbol => classPattern(ctor.associatedCls.defn.get)
+          case ctor: ClassCtorSymbol => classPattern(ctor.associatedCls.defn.get, ctor)
           case _ => reject(sh)
         case _ => reject(sh)
       case _ => reject(sh)
@@ -3459,15 +3453,30 @@ class NewResolver:
             val bms = sh.sym
             bms.onComplete: () =>
               bms.asPat.orElse(bms.asCls).orElse(bms.asObj) match
-                case S(sym: PatternSymbol) => select(sym)
+                case S(sym: PatternSymbol) =>
+                  recordValueTarget(lhs, sym)
+                  if select(sym) then res.arguments.foreach: args =>
+                    sym.whenDefined: definition =>
+                      // A higher-order pattern chooses the input for each supplied pattern.
+                      // Resolve its guards and transforms from the refinements in the argument itself.
+                      definition.splitArguments(args).foreach: (passed, _) =>
+                        passed.foreach: arg =>
+                          val input = UnknownValueShape(lhs, fromPublicInterface = false)(ShapeProvenance(
+                            msg"Pattern argument to '${sym.nme}' accepts values of unknown shape." -> arg.toLoc :: Nil))
+                          matchShapePat(input, arg)(_ => ())
+                // A local binding holds the term value of its initializer. For a class
+                // with parameters this is its constructor function.
+                case S(_: ClassSymbol) if lhs.classHead.isInstanceOf[Term.SimpleRef] =>
+                  fromSymbol(sh, ShapeObserver.values(valuePattern), lhs, _ => (), false)
                 case S(sym: (ClassSymbol | ModuleOrObjectSymbol)) =>
+                  recordValueTarget(lhs, sym)
                   sym.defn match
-                    case S(cls: (ClassDef | ModuleOrObjectDef)) => classPattern(cls)
+                    case S(cls: (ClassDef | ModuleOrObjectDef)) => classPattern(cls, sym)
                     case _ => softAssert(false, "Completed pattern member has no definition")
                 case N =>
                   val site = FlowSymbol.pat()(using rctx.owner)
                   lexicalBinders(lhs).foreach(rctx.recordSiteBinders(site, _))
-                  fromBMS(bms, site, sh.markss, ShapeObserver.values(valuePattern), lhs, _ => (), false)
+                  fromBMS(bms, site, sh.markss, ShapeObserver.values(valuePattern), lhs, recordValueTarget(lhs, _), false)
           case sh: TermShape => ShapeObserver.dispatch(sh)(valuePattern, _ => ())
   
   /** Pattern bodies are resolved before their runtime matching code is generated.
@@ -3504,7 +3513,7 @@ class NewResolver:
         msg"The output shape of this pattern is not yet known." -> pattern.toLoc :: Nil))
     def isNominal(ctor: Pattern.Constructor): Bool =
       ctor.resolvedTargets.nonEmpty && ctor.resolvedTargets.forall:
-        case _: ClassSymbol | _: ModuleOrObjectSymbol => true
+        case _: ClassSymbol | _: ClassCtorSymbol | _: ModuleOrObjectSymbol => true
         case _ => false
     def preservesInput(pat: Pattern): Bool = pat match
       case Pattern.Wildcard() | Pattern.Literal(_) | Pattern.Range(_, _, _) | Pattern.Negation(_) => true
