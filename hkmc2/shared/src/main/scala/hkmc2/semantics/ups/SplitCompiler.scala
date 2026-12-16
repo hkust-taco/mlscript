@@ -1152,19 +1152,24 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       (makeConsequent, alternative) =>
         makeLeft(makeConsequent, makeRight(makeConsequent, alternative))
     case Composition(false, left, right) => (makeConsequent, alternative) =>
-      // This case is different, as the left pattern should be matched in prefix
-      // mode, but the `right` pattern should be matched in full mode. If the
-      // `right` pattern fails, we should check if `left` can match a different
-      // prefix and retry `right`.
+      // Both sides must match the same input. The left side chooses a prefix,
+      // but its output can be a transformed value of any type. Recover the
+      // input prefix from the suffix and test the right side in full mode.
+      // If it fails, we should check if `left` can match a different prefix.
       // TODO: Implement the correct backtracking behavior.
       makeStringPrefixMatchSplit(scrutinee, left)(
-        (leftOutput, leftRemains, leftBindings) => makeMatchSplit(scrutinee, right)(
-          (rightOutput, rightBindings) => 
-            val productSymbol = TempSymbol(N, initErasedType = S(ErasedType.Array), "product")
-            val productTerm = tup(leftOutput() |> fld, rightOutput() |> fld)
-            Split.Let(productSymbol, productTerm, makeConsequent(
-              productSymbol.toScrut, leftRemains, leftBindings ++ rightBindings)),
-          alternative),
+        (leftOutput, leftRemains, leftBindings) =>
+          val size = app(State.builtinOpsMap("-").safeRef,
+            tup(fld(sel(scrutinee(), "length")), fld(sel(leftRemains(), "length"))), "prefix length")
+          val prefix = TempSymbol(N, initErasedType = S(ErasedType.Str), "prefix")
+          val consumed = app(stringTake, tup(fld(scrutinee()), fld(size)), "matched prefix")
+          Split.Let(prefix, consumed, makeMatchSplit(prefix.toScrut, right)(
+            (rightOutput, rightBindings) =>
+              val productSymbol = TempSymbol(N, initErasedType = S(ErasedType.Array), "product")
+              val productTerm = tup(leftOutput() |> fld, rightOutput() |> fld)
+              Split.Let(productSymbol, productTerm, makeConsequent(
+                productSymbol.toScrut, leftRemains, leftBindings ++ rightBindings)),
+            alternative)),
         alternative)
     case Negation(pattern) =>
       // This case is tricky. The question is how many of characters should be
