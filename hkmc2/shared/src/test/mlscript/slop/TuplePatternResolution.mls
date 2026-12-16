@@ -1,0 +1,11 @@
+:.
+:js
+:checkIR
+
+
+// Identical patterns at separate sites must keep the shapes of their
+// unchanged fields independent.
+:expect ["A", 42]
+if [0, 'a] is [(0 => 1), _] as left and [0, 41] is [(0 => 1), _] as right then
+  [left.1.toUpperCase(), right.1 + 1]
+//│ = ["A", 42]
