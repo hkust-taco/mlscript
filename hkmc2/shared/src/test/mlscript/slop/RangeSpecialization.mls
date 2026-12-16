@@ -16,3 +16,15 @@ fun compiled(x) = if x is @compile RangeFirst as r then r else 'other
 [ordinary(2), compiled(2)]
 //│ ═══[RUNTIME ERROR] Expected: '["range", "range"]', got: '["range", "literal"]'
 //│ = ["range", "literal"]
+
+
+// The step rewrites 5 and the trailing literal 5.0 accepts it.
+// Testing the literal only at the final value 0 loses that match.
+pattern Decrement = ((1 ..= 10) as n) => n - 1
+pattern StopAtFive = Decrement as StopAtFive | 5.0
+
+:fixme
+:expect [5, 5]
+[StopAtFive.apply(8), if 8 is @compile StopAtFive as r then r else 'none]
+//│ ═══[RUNTIME ERROR] Expected: '[5, 5]', got: '[5, "none"]'
+//│ = [5, "none"]
