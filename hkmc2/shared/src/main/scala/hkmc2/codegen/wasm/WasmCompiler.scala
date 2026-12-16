@@ -63,20 +63,16 @@ export default undefined;
     // An ES import of a hidden file or directory also needs an explicit relative prefix.
     if encoded.startsWith("../") || encoded.startsWith("./") then encoded else "./" + encoded
 
-  /** The runtime module, which every Wasm module imports, or `None` if its source has errors or building it reports one.
-    * The given `Raise` receives the diagnostics of building the module. It does not receive those of the prelude
-    * and of the runtime source: whoever requested an artifact that links against the runtime module has received
-    * them, because the build of every other artifact requests the runtime artifact.
+  /** The runtime module for the runtime artifact that supplied the linking unit's symbols.
+    * Returns `None` if its source has errors or building the module reports one.
+    * The given `Raise` receives backend diagnostics. The frontend request already reported
+    * the diagnostics of the prelude and runtime sources.
     *
     * The runtime exports one unit singleton under the prelude object's symbol. All linked files
     * share that prelude and import the same global. Memoizing the module on the runtime artifact lets
     * concurrent importers reuse its interface and invalidates it when the runtime or its dependencies change.
     */
-  def runtime()(using Raise): Opt[WasmRuntime] =
-    val source = cctx.paths.runtimeSourceFile
-    val artifact =
-      given Raise = _ => ()
-      cctx.getElaboratedBlock(source, cctx.getPrelude(cctx.paths.preludeFile).ctx)
+  def runtime(artifact: Artifact)(using Raise): Opt[WasmRuntime] =
     if artifact.hasErrors then return N
     artifact.compiledWasm(summon[Raise]): raise =>
       WatBuilder.runtimeModule(using artifact.ctx, tl, artifact.state, raise)
@@ -126,7 +122,9 @@ export default undefined;
     // Even a failed frontend or runtime build can write a diagnostic loader without compiling
     // dependencies. Protect their outputs and the runtime files before any such write.
     if !distinctOutputs(file, artifact, report) then return N
-    val runtimeResult = runtime()(using report(cctx.paths.runtimeSourceFile))
+    // A second lookup could link against a different revision if the host edited
+    // the runtime after elaboration, bypassing the diagnostics of that revision.
+    val runtimeResult = runtime(artifact.state.runtimeArtifact)(using report(cctx.paths.runtimeSourceFile))
     if runtimeResult.isEmpty then emitFailureLoader(file, artifact)
     runtimeResult.flatMap: support =>
       val done = mutable.LinkedHashMap.empty[Artifact, (io.Path, CompiledWasmFile)]

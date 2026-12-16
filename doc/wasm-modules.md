@@ -217,15 +217,13 @@ source dependency invalidates its importers through the existing cache. The
 compiler version and session configuration are fixed for these in-process
 artifacts; there is no disk cache.
 
-The runtime module defines the Unit object of the runtime source and identifies
-it by that object's symbol, which every artifact takes from the runtime source's
-artifact. So the runtime module is built from that artifact and memoized on it.
-Rebuilding the runtime source's artifact, when the runtime source, a file it
-imports, or the Prelude changes, creates a new Unit symbol; every artifact
-depends on the runtime source, so all of them are rebuilt with a new runtime
-module. Otherwise, the runtime module is built once per compilation session, as
-the modules linked together refer to its bindings by the symbols of its
-interface. The runtime source compiles to JavaScript and no WASM source can
+The runtime module defines the singleton for the prelude's `()` object.
+Every linking unit retains the runtime artifact that supplied its runtime
+symbols. The backend builds the runtime module from that same artifact and
+memoizes it there, so even an edit between elaboration and emission cannot
+change the bindings under a unit. A subsequent request checks the runtime
+source, its imports and the prelude for changes and rebuilds dependent units
+as needed. The runtime source compiles to JavaScript and no WASM source can
 import it, so it has no WASM module of its own.
 
 Dependency requests happen before acquiring a backend artifact's lock. Concurrent

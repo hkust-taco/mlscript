@@ -93,4 +93,33 @@ assert.equal(readCount("/std/Bootstrap.mls"), 0);
 setFile(preludePath, prelude);
 assert.deepEqual(compiler.compile("/Clean.mls").diagnostics, []);
 
+// An editor can change the runtime after elaboration but before WASM emission.
+// Finish linking with the definitions already used by this request. The next request
+// must pick up the edit and explain why the module can no longer be compiled.
+const runtimePath = "/std/Runtime.mls";
+const runtime = files.get(runtimePath);
+setFile("/Snapshot.mls", `#lang(0.3.x)
+#config(target: Wasm)
+#dbg(showElaboratedTerm: true, out: File("Snapshot.log"))
+fun Snapshot() = ()
+`);
+const editing = new BrowserCompiler(new DummyFileSystem({
+  ...virtualFs,
+  write(filePath, content) {
+    virtualFs.write(filePath, content);
+    if (filePath === "/Snapshot.log" && files.get(runtimePath) === runtime) {
+      setFile(runtimePath, runtime + "\nfun brokenRuntime() = missingRuntimeName\n");
+    }
+  },
+}), paths);
+const snapshot = editing.compile("/Snapshot.mls");
+assert.equal(snapshot.compiled, true);
+assert.deepEqual(snapshot.diagnostics, []);
+assert.ok(files.has("/Snapshot.wat"));
+const edited = editing.compile("/Snapshot.mls");
+assert.equal(edited.compiled, false);
+assert.deepEqual(messages(edited), ["Name not found: missingRuntimeName"]);
+assert.equal(edited.diagnostics[0].path, runtimePath);
+setFile(runtimePath, runtime);
+
 console.log("compile smoke passed");

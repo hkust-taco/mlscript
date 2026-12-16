@@ -110,7 +110,7 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
           errored = true
           outerRaise(d)
         case d => outerRaise(d)
-      val runtime = new WasmCompiler(using cctx, ltl).runtime() match
+      val runtime = new WasmCompiler(using cctx, ltl).runtime(summon[Elaborator.State].runtimeArtifact) match
         case S(runtime) => runtime
         case N => return
       val compiled = ltl.givenIn:
