@@ -281,10 +281,20 @@ final class NewResolverState(val owner: Elaborator.State):
   // in recursive pattern calls, where hosts compare source identities.
   private[semantics] val patternOutputs: Cache[Pattern, UnknownValueShape] =
     new Cache(_.patternOutputs, identity)
+  // A pattern argument has one unknown input, for the same reason.
+  private[semantics] val patternArgumentInputs: Cache[Pattern, UnknownValueShape] =
+    new Cache(_.patternArgumentInputs, identity)
   // Each rebuilt tuple has one positional layout. Its fields receive the outputs of
   // individual sub-patterns, so alternatives never form a product of tuple candidates.
   private[semantics] val tuplePatternOutputs: Cache[Pattern.Tuple, (Tup, Vector[TempSymbol])] =
     new Cache(_.tuplePatternOutputs, identity)
+  // Each rebuilt record has one set of fields, for the same reason.
+  private[semantics] val recordPatternOutputs: Cache[Pattern.Record, (Rcd, Vector[TempSymbol])] =
+    new Cache(_.recordPatternOutputs, identity)
+  // The results of each pattern definition, which its own unit records when it elaborates the
+  // definition (see NewResolver.checkPatternDefinition).
+  private[semantics] val patternResults: Cache[PatternSymbol, PatternResults] =
+    new Cache(_.patternResults, identity)
   // The site and diagnostic source of the field reads of each record pattern, recorded by
   // the elaborator, which knows the type binders in scope (see NewResolver.matchShapePat).
   private[semantics] val recordPatternReads: Cache[Pattern.Record, (FlowSymbol, Term)] =
@@ -869,6 +879,9 @@ final class ResolutionContext private[semantics] (
     instances
   def patternOutput(pattern: Pattern)(make: => UnknownValueShape): UnknownValueShape =
     canonical(pattern, _.patternOutputs, pattern)(make)
+  /** The unknown input of the pattern argument `argument` (see NewResolver.argumentInput). */
+  def patternArgumentInput(argument: Pattern)(make: => UnknownValueShape): UnknownValueShape =
+    canonical(argument, _.patternArgumentInputs, argument)(make)
   /** Give a rebuilt tuple pattern the tuple literal that its matcher constructs: one field per
     * leading and trailing sub-pattern and, between them, a spread of the middle pattern's output
     * with the pattern's spread kind. The fields read slots that receive the sub-patterns' outputs,
@@ -894,6 +907,42 @@ final class ResolutionContext private[semantics] (
     val graph = pattern.originalData.owner
     val defining = if graph == null then this else inGraph(graph.context)
     defining.state.tuplePatternOutputs.get(pattern)(using defining)
+  /** Give a rebuilt record pattern the record literal that its matcher constructs: one immutable
+    * field per field of the pattern, which no source declares. The fields read slots that receive
+    * the outputs of the sub-patterns, listed in the order of the pattern's fields. Allocate them
+    * once at the pattern site, in the scope of its type parameters.
+    */
+  def recordRecordPatternOutput(pattern: Pattern.Record, binders: Set[VarSymbol]): Unit =
+    pattern.initialData(state)
+    val slots = pattern.fields.map(_ => TempSymbol(N, initErasedType = N, "field")(using owner))
+    val fields = pattern.fields.lazyZip(slots).map: (entry, slot) =>
+      val name = Term.Lit(syntax.Tree.StrLit(entry._1.name)).withLocOf(entry._1)
+      val field = RcdField(name, SimpleRef(slot)(N))(using owner)
+      // A selection of the field is resolved in the scope of the pattern, as for a written record.
+      state.lexicalTypeBinders.update(field.tsym, binders)(using state.context)
+      field
+    val record: Rcd = Rcd(false, fields)
+    record.withLocOf(pattern)
+    recordLexicalBinders(record, binders)
+    state.recordPatternOutputs.update(pattern, (record, slots.toVector))(using state.context)
+  /** The record literal that recordRecordPatternOutput gave `pattern` and the slots of its
+    * sub-patterns' outputs in the order of the pattern's fields, if `pattern` has them.
+    * A unit that matches a pattern of an imported definition gets those of the defining unit.
+    */
+  def recordPatternOutput(pattern: Pattern.Record): Opt[(Rcd, Vector[TempSymbol])] =
+    val graph = pattern.originalData.owner
+    val defining = if graph == null then this else inGraph(graph.context)
+    defining.state.recordPatternOutputs.get(pattern)(using defining)
+  /** Record `results` as the results of the definition of `pattern`, which this unit elaborates. */
+  def recordPatternResults(pattern: PatternSymbol, results: PatternResults): Unit =
+    assert(pattern.getState is owner, "The unit that defines a pattern records its results")
+    state.patternResults.update(pattern, results)(using state.context)
+  /** The results of the definition of `pattern`, which the unit of the definition records. A
+    * definition elaborated under legacy resolution has none.
+    */
+  def patternResultsOf(pattern: PatternSymbol): Opt[PatternResults] =
+    val graph = pattern.getState.newResolverState
+    graph.patternResults.get(pattern)(using graph.context)
   /** Record where the record pattern `pattern` reads its fields, written where `binders` are in scope. */
   def recordPatternReads(pattern: Pattern.Record, binders: Set[VarSymbol]): Unit =
     pattern.initialData(state)

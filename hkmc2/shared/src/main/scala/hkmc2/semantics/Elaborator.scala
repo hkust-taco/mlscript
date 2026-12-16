@@ -3584,7 +3584,7 @@ extends Importer:
             val pd = PatternDef(owner, patSym, sym, tps, allParams,
               patternParams, extractionParams, pat, ext, applyMethod, matchedType, annotations)(statementLoc, headerLoc)
             patSym.defn = S(pd)
-            if newResolution then checkPatternDefinition(pd)
+            if newResolution then checkPatternDefinition(pd, ctx.typeBinders)
             pd
         case k: (Mod.type | Obj.type) =>
           val modSym = td.symbol.asInstanceOf[ModuleOrObjectSymbol] // TODO: improve `asInstanceOf`
@@ -4247,6 +4247,8 @@ extends Importer:
       // may invoke generic parameterless functions, so record the enclosing type
       // parameters that their inferred type arguments can depend on.
       if newResolution && res.fields.nonEmpty then rctx.recordPatternReads(res, ctx.typeBinders)
+      // Only a written transformation makes a sub-pattern transform its field for certain.
+      if newResolution && writesTransform(res, _ => true) then rctx.recordRecordPatternOutput(res, ctx.typeBinders)
       res
     /** Elaborate a pattern argument. */
     def arg(t: Tree): Ctxl[Pattern \/ Pattern] = t match

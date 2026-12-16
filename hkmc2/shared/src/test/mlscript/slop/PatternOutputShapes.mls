@@ -6,53 +6,208 @@
 // What resolution knows about the result of a pattern that changes its input.
 
 
-data class Box(value)
-let record = {a: 0}
-//│ record = {a: 0}
+class Pair(val first, val second) { fun describe = 'pair }
+class Wide(first, second, val extra) extends Pair(first, second)
+class Cell[T](val content: T)
+let record = {a: 0, b: 'b}
+let nested = {cell: new Cell(0)}
+//│ nested = {cell: Cell(0)}
+//│ record = {a: 0, b: "b"}
 
-// A class or record pattern that changes a field returns a new value. Resolution does not
-// model the fields of that value, and rejects the selections on it.
-:e // TODO: allow?
-if Box(0) is Box((0 => 'zero)) as res then res.value.toUpperCase()
+
+// A class pattern returns its input where its sub-patterns return the fields that they match.
+:expect "E"
+if new Wide(0, 1, 'e) is Pair(0, Int >> Int) as res then res.extra.toUpperCase()
+//│ = "E"
+
+// A class pattern that transforms a field returns a new instance of its class, which has the
+// outputs of the sub-patterns for fields.
+:expect ["ZERO", "X", "pair"]
+if new Pair(0, 'x) is Pair((0 => 'zero), _) as res then [res.first.toUpperCase(), res.second.toUpperCase(), res.describe]
+//│ = ["ZERO", "X", "pair"]
+
+:e
+if new Pair(0, 'x) is Pair((0 => 'zero), _) as res then res.first.toFixed(0)
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if Box(0) is Box((0 => 'zero)) as res then res.value.toUpperCase()
-//│ ║        	                                           ^^^^^^^^^
-//│ ╟── Cannot resolve member 'value' of a value with unknown shape.
-//│ ╟── The output shape of this pattern is not yet known.
-//│ ║  l.+1: 	if Box(0) is Box((0 => 'zero)) as res then res.value.toUpperCase()
-//│ ╙──      	             ^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
-//│ ║  l.+1: 	if Box(0) is Box((0 => 'zero)) as res then res.value.toUpperCase()
-//│ ╙──      	                                           ^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	if new Pair(0, 'x) is Pair((0 => 'zero), _) as res then res.first.toFixed(0)
+//│ ║        	                                                        ^^^^^^^^^^^^^^^^^
+//│ ╟── String literal does not contain member 'toFixed'
+//│ ║  l.+1: 	if new Pair(0, 'x) is Pair((0 => 'zero), _) as res then res.first.toFixed(0)
+//│ ╙──      	                                 ^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-:e // TODO: allow?
-if record is (a: (0 => 'zero)) as res then res.a.toUpperCase()
+// The new instance is no instance of the class of the input.
+:e
+if new Wide(0, 1, 'e) is Pair((0 => 'zero), _) as res then res.extra
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if record is (a: (0 => 'zero)) as res then res.a.toUpperCase()
+//│ ║  l.+1: 	if new Wide(0, 1, 'e) is Pair((0 => 'zero), _) as res then res.extra
+//│ ║        	                                                           ^^^^^^^^^
+//│ ╟── Instance of class 'Pair' does not contain member 'extra'
+//│ ║  l.+1: 	if new Wide(0, 1, 'e) is Pair((0 => 'zero), _) as res then res.extra
+//│ ╙──      	                         ^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect "ZERO"
+if new Cell(0) is Cell((0 => 'zero)) as res then res.content.toUpperCase()
+//│ = "ZERO"
+
+:e
+if new Cell(0) is Cell((0 => 'zero)) as res then res.content.toFixed(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if new Cell(0) is Cell((0 => 'zero)) as res then res.content.toFixed(1)
+//│ ║        	                                                 ^^^^^^^^^^^^^^^^^^^
+//│ ╟── String literal does not contain member 'toFixed'
+//│ ║  l.+1: 	if new Cell(0) is Cell((0 => 'zero)) as res then res.content.toFixed(1)
+//│ ╙──      	                             ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect "ZERO"
+if new Cell(new Cell(0)) is Cell(Cell((0 => 'zero))) as res then res.content.content.toUpperCase()
+//│ = "ZERO"
+
+:expect "ZERO"
+if [new Cell(0), 1] is [Cell((0 => 'zero)), _] as res then res.0.content.toUpperCase()
+//│ = "ZERO"
+
+:expect "zero"
+if new Pair(0, 1) is (Pair((0 => 'zero), _) | Pair(_, 1)) as res then res.first.toString()
+//│ = "zero"
+
+// The class and the values that the transformation captures can be local.
+:expect "1.0"
+private fun local(key) =
+  class Local(val value)
+  if new Local(key) is Local((Int as n) => [n, key]) as res then res.value.1 else 'none
+local(1).toFixed(1)
+//│ = "1.0"
+
+// The body of the class receives the arguments of the new instance.
+:expect "A!"
+private class Shout(val text) { fun shout = text.toUpperCase() }
+if new Shout('a) is Shout((Str as s) => s + "!") as res then res.shout
+//│ = "A!"
+
+:e
+private class Whisper(val text) { fun whisper = text.toLowerCase() }
+if new Cell(0) is Cell((0 => new Whisper(1))) as res then res.content.whisper
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private class Whisper(val text) { fun whisper = text.toLowerCase() }
+//│ ║        	                                                ^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toLowerCase'
+//│ ║  l.+2: 	if new Cell(0) is Cell((0 => new Whisper(1))) as res then res.content.whisper
+//│ ╙──      	                                         ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// A record pattern returns its input where its sub-patterns return the fields that they match.
+:expect "B"
+if record is (a: 0) as res then res.b.toUpperCase()
+//│ = "B"
+
+:expect "0.0"
+if nested is ~(cell: 0) as res then res.cell.content.toFixed(1)
+//│ = "0.0"
+
+// A record pattern that transforms a field returns a record of the outputs of its sub-patterns.
+:expect ["ZERO", "B"]
+if record is (a: (0 => 'zero), b: Str) as res then [res.a.toUpperCase(), res.b.toUpperCase()]
+//│ = ["ZERO", "B"]
+
+// This record only has the fields of the pattern.
+:e
+if record is (a: (0 => 'zero)) as res then res.b
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if record is (a: (0 => 'zero)) as res then res.b
 //│ ║        	                                           ^^^^^
-//│ ╟── Cannot resolve member 'a' of a value with unknown shape.
-//│ ╟── The output shape of this pattern is not yet known.
-//│ ║  l.+1: 	if record is (a: (0 => 'zero)) as res then res.a.toUpperCase()
+//│ ╟── Record literal does not contain member 'b'
+//│ ║  l.+1: 	if record is (a: (0 => 'zero)) as res then res.b
 //│ ╙──      	              ^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
-//│ ║  l.+1: 	if record is (a: (0 => 'zero)) as res then res.a.toUpperCase()
-//│ ╙──      	                                           ^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect ["ZERO", "ZERO"]
+[if new Cell(record) is Cell((a: (0 => 'zero))) as res then res.content.a.toUpperCase(),
+  if nested is (cell: Cell((0 => 'zero))) as res then res.cell.content.toUpperCase()]
+//│ = ["ZERO", "ZERO"]
+
+
+// A pattern definition returns such results as well.
+
+pattern Zeroed = Cell((0 => 'zero))
+pattern ZeroedField = (a: (0 => 'zero))
+
+:expect ["ZERO", "ZERO"]
+[if new Cell(0) is Zeroed as res then res.content.toUpperCase(), if record is ZeroedField as res then res.a.toUpperCase()]
+//│ = ["ZERO", "ZERO"]
+
+// The definition takes the other fields out of an input of unknown shape (see NamedPatternResults.mls).
+pattern Relabel = Pair(_, (Str as s) => s + "!")
+
+:expect "x!"
+if new Pair([1, 2], 'x) is Relabel as res then res.second
+//│ = "x!"
+
+:e // TODO: allow?
+if new Pair([1, 2], 'x) is Relabel as res then res.first.length
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if new Pair([1, 2], 'x) is Relabel as res then res.first.length
+//│ ║        	                                               ^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'length' of a value with unknown shape.
+//│ ╟── This constructor field may contain a value of unknown shape.
+//│ ║  l.XX: 	class Pair(val first, val second) { fun describe = 'pair }
+//│ ║        	               ^^^^^
+//│ ╟── Pattern 'Relabel' accepts values of unknown shape.
+//│ ║  l.XX: 	pattern Relabel = Pair(_, (Str as s) => s + "!")
+//│ ╙──      	^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// FIXME: The result of a named pattern supplies no value to the terms that read it.
-// A selection on a value that only comes from such a result has no target, and resolution
-// misses the result among the values that reach another term.
+// Resolution does not know whether a sub-pattern that names a pattern definition returns its
+// input. The result is then the input or a value of unknown shape, which a selection ignores
+// where the input has the member.
+
+pattern Increment = (Int as n) => n + 1
+pattern Small = 0 | 1
+pattern Spell = (0 => 'zero) | (1 => 'one)
+
+:expect ["2.0", "1.0", "E"]
+[if new Cell(1) is Cell(Increment) as res then res.content.toFixed(1), if new Cell(1) is Cell(Small) as res then res.content.toFixed(1),
+  if new Wide(0, 1, 'e) is Pair(Small, _) as res then res.extra.toUpperCase()]
+//│ = ["2.0", "1.0", "E"]
+
+:expect ["1.0", "B"]
+if record is (a: Increment, b: Str) as res then [res.a.toFixed(1), res.b.toUpperCase()]
+//│ = ["1.0", "B"]
+
+:e // TODO: allow?
+if new Cell(1) is Cell(Spell) as res then res.content.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if new Cell(1) is Cell(Spell) as res then res.content.toUpperCase()
+//│ ║        	                                          ^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	if new Cell(1) is Cell(Spell) as res then res.content.toUpperCase()
+//│ ╙──      	            ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// `Increment` transforms its input, so the result is a new `Pair`, which has no member `extra`.
+:breakme
+:e
+if new Wide(1, 1, 'e) is Pair(Increment, _) as res then res.extra
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'extra')
+
+
+// The result of a named pattern reaches the terms that read it.
 class Named { fun name = 'named }
 class Anonymous
 pattern Forget = Named => new Anonymous()
 
 // `Anonymous` has no member `name`.
-:breakme
 :e
 private fun nameOf(x) = x.name
-let named = new Named()
-[nameOf(named), if named is Forget as res then nameOf(res)]
-//│ = ["named", undefined]
-//│ named = Named
+if new Named() is Forget as res then nameOf(res)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private fun nameOf(x) = x.name
+//│ ║        	                        ^^^^^^
+//│ ╟── Instance of class 'Anonymous' does not contain member 'name'
+//│ ║  l.XX: 	pattern Forget = Named => new Anonymous()
+//│ ╙──      	                          ^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

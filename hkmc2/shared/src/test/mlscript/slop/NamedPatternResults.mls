@@ -1,0 +1,202 @@
+:.
+:js
+:checkIR
+
+import "../../mlscript-compile/Char.mls"
+
+
+// What resolution knows about the result of a pattern that names a pattern definition.
+
+
+class Circle(val radius) { fun describe = 'circle }
+class Square(val side) { fun describe = 'square }
+class Triangle
+
+
+// A definition that returns its input gives each pattern that names it the value that this
+// pattern tests.
+
+pattern Shape = Circle | Square
+pattern Small = 0 | 1
+pattern Nested = null | [_, Nested]
+
+:expect ["circle", 2]
+if Circle(2) is Shape as shape then [shape.describe, shape.radius]
+//│ = ["circle", 2]
+
+:expect "1"
+if 1 is Small as small then small.toString()
+//│ = "1"
+
+:expect 2
+if [1, [2, null]] is Nested as nested then nested.length
+//│ = 2
+
+// Resolution is flow-insensitive: the result keeps the values that the definition rejects.
+:e
+if new Triangle is Shape as shape then shape.describe else 'none
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if new Triangle is Shape as shape then shape.describe else 'none
+//│ ║        	                                       ^^^^^^^^^^^^^^
+//│ ╟── Instance of class 'Triangle' does not contain member 'describe'
+//│ ║  l.+1: 	if new Triangle is Shape as shape then shape.describe else 'none
+//│ ╙──      	   ^^^^^^^^^^^^
+//│ = "none"
+
+
+// A definition also gives these patterns the values that its pattern produces.
+
+pattern Half = (Int as n) => n / 2
+pattern Halves = [Half as a, Half as b] => [a, b]
+pattern Normalize = ("yes" => true) | ("no" => false) | Bool
+pattern Unnamed = Circle => new Triangle
+
+:expect "6.0"
+if 12 is Half as half then half.toFixed(1)
+//│ = "6.0"
+
+:expect "2.0"
+if [4, 6] is Halves as halves then halves.0.toFixed(1)
+//│ = "2.0"
+
+:expect ["true", "false", "true"]
+[if "yes" is Normalize as b then b.toString(), if "no" is Normalize as b then b.toString(),
+  if true is Normalize as b then b.toString()]
+//│ = ["true", "false", "true"]
+
+:e
+if Circle(1) is Unnamed as unnamed then unnamed.describe
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if Circle(1) is Unnamed as unnamed then unnamed.describe
+//│ ║        	                                        ^^^^^^^^^^^^^^^^
+//│ ╟── Instance of class 'Triangle' does not contain member 'describe'
+//│ ║  l.XX: 	pattern Unnamed = Circle => new Triangle
+//│ ╙──      	                            ^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A chain and the sub-pattern of a definition without parameters match these values.
+:expect ["3.0", "6.0", "6.0"]
+[if 12 is Half >> Half as m then m.toFixed(1), if 12 is Half >> n then n.toFixed(1),
+  if 12 is Half(n) then n.toFixed(1)]
+//│ = ["3.0", "6.0", "6.0"]
+
+
+// The pattern of a definition is resolved for inputs of unknown shape, whatever the values
+// that the patterns naming the definition test. A class test gives a part of such an input
+// the interface of its class.
+
+pattern Round = (Circle as circle) => circle
+
+:expect "circle"
+if Circle(1) is Round as round then round.describe
+//│ = "circle"
+
+// A value that a definition takes out of its input has an unknown shape for this reason.
+pattern Radius = Circle(r) => r
+pattern Pair(first, second) = [first, second]
+
+:expect 2
+if [Circle(1), Square(2)] is Pair(a, b) as pair then pair.length
+//│ = 2
+
+:e // TODO: allow?
+if Circle('r) is Radius as radius then radius.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if Circle('r) is Radius as radius then radius.toUpperCase()
+//│ ║        	                                       ^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ╟── This constructor field may contain a value of unknown shape.
+//│ ║  l.XX: 	class Circle(val radius) { fun describe = 'circle }
+//│ ║        	                 ^^^^^^
+//│ ╟── Pattern 'Radius' accepts values of unknown shape.
+//│ ║  l.XX: 	pattern Radius = Circle(r) => r
+//│ ╙──      	^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e // TODO: allow?
+if [Circle(1), Square(2)] is Pair(a, b) then a.describe
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if [Circle(1), Square(2)] is Pair(a, b) then a.describe
+//│ ║        	                                             ^^^^^^^^^^
+//│ ╟── Cannot resolve member 'describe' of a value with unknown shape.
+//│ ╟── Pattern 'Pair' accepts values of unknown shape.
+//│ ║  l.XX: 	pattern Pair(first, second) = [first, second]
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// The output of a pattern parameter is unknown, since each use supplies its own pattern.
+
+pattern Both(pattern P) = [P as a, P as b] => [a, b]
+pattern Nullable(pattern P) = null | P
+
+:expect [2, 2]
+[if [4, 6] is Both(Half) as both then both.length, Both.apply(Half, [4, 6]).length]
+//│ = [2, 2]
+
+:e // TODO: allow?
+if [4, 6] is Both(Half) as both then both.0.toFixed(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if [4, 6] is Both(Half) as both then both.0.toFixed(1)
+//│ ║        	                                     ^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toFixed' of a value with unknown shape.
+//│ ╟── The output shape of this pattern is not yet known.
+//│ ║  l.XX: 	pattern Both(pattern P) = [P as a, P as b] => [a, b]
+//│ ╙──      	                           ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect 1
+if Circle(1) is Nullable(Circle) as circle then circle.radius
+//│ = 1
+
+// A pattern argument is resolved for inputs of unknown shape too.
+:expect ["4", "6"]
+if [4, 6] is Both((Int as n) => n.toString()) as both then both
+//│ = ["4", "6"]
+
+:e
+if [4, 6] is Both((Int as n) => n.radius) as both then both
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if [4, 6] is Both((Int as n) => n.radius) as both then both
+//│ ║        	                                ^^^^^^^^
+//│ ╟── Value of type 'Int' does not contain member 'radius'
+//│ ║  l.+1: 	if [4, 6] is Both((Int as n) => n.radius) as both then both
+//│ ╙──      	                   ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// The values that a definition returns cross the scopes between the definition and the pattern.
+
+:expect ["K", "L"]
+private fun produce(key) =
+  pattern Tagged = Int => new Circle(key)
+  fun inner(value) = if value is Tagged as tagged then tagged.radius else 'none
+  inner(1)
+[produce('k).toUpperCase(), produce('l).toUpperCase()]
+//│ = ["K", "L"]
+
+:expect ["U", "2.0", "U"]
+private class Holder(val tag) {
+  pattern Tagged = Int => new Circle(tag)
+  fun get(value) = if value is Tagged as tagged then tagged.radius else 'none
+}
+let first = new Holder('u)
+let second = new Holder(2)
+[if 1 is first.Tagged as tagged then tagged.radius.toUpperCase(),
+  if 1 is second.Tagged as tagged then tagged.radius.toFixed(1), first.get(1).toUpperCase()]
+//│ = ["U", "2.0", "U"]
+//│ first = Holder("u")
+//│ second = Holder(2)
+
+:expect [2, 1]
+module Shapes {
+  pattern Any = Circle | Square
+  pattern Unit = Int => new Circle(1)
+}
+[if Square(2) is Shapes.Any as shape then shape.side, if 0 is Shapes.Unit as unit then unit.radius]
+//│ = [2, 1]
+
+// So do those of the definitions of another file.
+:expect ["A", "A"]
+[if 'a is Char.Letter as letter then letter.toUpperCase(), if 'a is Char.AnyChar as char then char.toUpperCase()]
+//│ = ["A", "A"]

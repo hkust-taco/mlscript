@@ -3368,7 +3368,7 @@ class NewResolver:
     * A class overload takes precedence over its term companion in this context.
     * Keep every candidate so lowering can diagnose ambiguity independently of
     * the order in which definitions and receiver shapes become available. */
-  def constructorPattern(res: Pattern.Constructor)(using ResolutionContext): Unit = if newResolution then
+  def constructorPattern(res: Pattern.Constructor)(using ResolutionContext, SrcScope): Unit = if newResolution then
     val lhs = res.target
     // The namespaces of a pattern head come from its scrutinees (see scrutineeNamespaces).
     chainRoot(lhs).foreach(ref => rctx.state.implicitNamespaces.get(ref).foreach(_.scrutinized = true))
@@ -3422,19 +3422,77 @@ class NewResolver:
         // Field reads of the matched value can invoke by-name members here.
         val site = FlowSymbol.pat()(using rctx.owner)
         lexicalBinders(lhs).foreach(rctx.recordSiteBinders(site, _))
-        def publish(marks: Ls[Marks])(using ResolutionContext): Unit =
-          val psh = CtorPatternShape(cls, assoc, res, site, marks)
-          if res.currentShapes.add(psh) then res.notifyShapeListeners(psh)
+        def publishClass(marks: Ls[Marks], output: Opt[(Term.New, Vector[TempSymbol])])(using ResolutionContext): Unit =
+          publish(CtorPatternShape(cls, assoc, res, site, marks, output))
         cls match
           // An ambiguous lookup can publish several constructors. Pair each
           // declaration only with its own references; the lookup diagnoses
           // competing candidates independently of this shape subscription.
           // The pattern already selected its class target above; this subscription
           // recovers capture marks without adding the operand's term target.
-          case _: ClassDef => listenClass(lhs, recordTargets = false)(ref =>
-            if ref.definition eq cls then publish(ref.marks)
-          , _ => (), _ => ())
-          case _: ModuleOrObjectDef => publish(Nil)
+          case _: ClassDef =>
+            // The matcher rebuilds the instance with `new` applied to the head of the pattern and
+            // to the outputs of the sub-patterns (see `ups.SplitCompiler.makeMatchClassSplit`).
+            // The term is the same for each reference to the class, like a written instantiation.
+            // Only a written transformation makes a sub-pattern transform its input for certain
+            // (see `transformsElement`). The heads of the sub-patterns can be resolved after `cls`.
+            val output = if !assoc.exists((_, argument) => writesTransform(argument, _ => true)) then N else
+              val slots = assoc.map(_ => TempSymbol(N, initErasedType = N, "argument")(using rctx.owner))
+              val arguments = new Tup(slots.map(slot => PlainFld(SimpleRef(slot)(N))))(Tree.DummyTup).withLocOf(res)
+              val instantiation = new Term.New(lhs, arguments :: Nil, N)(FlowSymbol.neww()(using rctx.owner), N).withLocOf(res)
+              lexicalBinders(lhs).foreach: binders =>
+                rctx.recordLexicalBinders(arguments, binders)
+                rctx.recordLexicalBinders(instantiation, binders)
+              S((instantiation, slots.toVector))
+            listenClass(lhs, recordTargets = false)(ref =>
+              if ref.definition eq cls then
+                output.foreach((instantiation, _) => instantiateClass(instantiation, ref, asParent = false))
+                publishClass(ref.marks, output)
+            , _ => (), _ => ())
+          case _: ModuleOrObjectDef => publishClass(Nil, N)
+    def publish(psh: PatternShape)(using ResolutionContext): Bool =
+      val added = res.currentShapes.add(psh)
+      if added then res.notifyShapeListeners(psh)
+      added
+    // A reference from an inner scope enters each scope between its binding and itself,
+    // starting with the outermost one. `listen` below discards these crossings.
+    def captures(term: Term): Ls[Marks] = term match
+      case Capture(base, thru) => captures(base) ::: EntryMark(ResolutionBoundary(thru), N, NoMarks) :: Nil
+      case _ => Nil
+    def definedPattern(sym: PatternSymbol, reference: SymShape)(using ResolutionContext): Unit =
+      select(sym)
+      sym.defn match
+        case S(defn) =>
+          val instances = reference match
+            case contextual: ContextualSymShape => contextual.instances
+            case _ => TypeSubstitution.empty
+          val use = DefinedPatternShape(defn, res, reference.markss ::: captures(lhs), instances)
+          // The arguments are matched once for each way of reaching the definition,
+          // whatever the values that the pattern tests.
+          if publish(use) then matchUseArguments(use)
+        case N => softAssert(false, "Completed pattern member has no definition")
+    // The matcher reports the arguments that the parameters of the definition do not accept.
+    def matchUseArguments(use: DefinedPatternShape)(using ResolutionContext): Unit =
+      use.defn.useArguments(res.arguments) match
+        case PatternDef.UseArguments.Accepted(patterns, extractions) =>
+          // The definition applies a pattern argument to values that only its own pattern selects.
+          patterns.foreach(argument => matchShapePat(argumentInput(argument), argument)(_ => ()))
+          def matchExtraction(value: TermShape, subPattern: Pattern)(using ResolutionContext): Unit =
+            definedPatternResult(use, value)(matchShapePat(_, subPattern)(_ => ()))
+          for subPatterns <- extractions do rctx.patternResultsOf(use.defn.sym) match
+            case S(results) => use.defn.extractionParams match
+              // The single sub-pattern matches the output of a definition without parameters.
+              // matchObservedOutputs matches it against the inputs that the definition returns.
+              case Nil => subPatterns.foreach: subPattern =>
+                listenTerm(results.produced)(matchExtraction(_, subPattern))
+              case parameters =>
+                // PatternDef.useArguments accepts as many sub-patterns as there are extraction parameters.
+                parameters.lazyZip(subPatterns).foreach: (parameter, subPattern) =>
+                  // The elaborator reports an extraction parameter that the pattern does not bind.
+                  use.defn.pattern.variables.varMap.get(parameter.sym.name).foreach: binding =>
+                    listenValueHost(binding.symbol)(matchExtraction(_, subPattern))
+            case N => subPatterns.foreach(matchShapePat(unknownOutput(res), _)(_ => ()))
+        case _ => ()
     def valuePattern(sh: ShapeObserver.Value)(using ResolutionContext): Unit = shapeParts(sh).value match
       // The pattern of an object reads the `class` property of its operand, which the object has
       // and the class of the object does not.
@@ -3451,15 +3509,17 @@ class NewResolver:
       case Term.Error() => rctx.markError(res)
       case Term.Ref(sym: VarSymbol) if sym.decl.exists(_.isPatternConstructor) =>
         res.resolvedTargets ::= sym
+        publish(ParameterPatternShape(res))
       case Term.SimpleRef(sym: VarSymbol) if sym.decl.exists(_.isPatternConstructor) =>
         res.resolvedTargets ::= sym
+        publish(ParameterPatternShape(res))
       case _ => listen(lhs, discardMarks = true): sh =>
         sh match
           case sh: SymShape =>
             val bms = sh.sym
             bms.onComplete: () =>
               bms.asPat.orElse(bms.asCls).orElse(bms.asObj) match
-                case S(sym: PatternSymbol) => select(sym)
+                case S(sym: PatternSymbol) => definedPattern(sym, sh)
                 case S(sym: (ClassSymbol | ModuleOrObjectSymbol)) =>
                   sym.defn match
                     case S(cls: (ClassDef | ModuleOrObjectDef)) => classPattern(cls)
@@ -3470,15 +3530,68 @@ class NewResolver:
                   fromBMS(bms, site, sh.markss, ShapeObserver.values(valuePattern), lhs, _ => (), false)
           case sh: TermShape => ShapeObserver.dispatch(sh)(valuePattern, _ => ())
   
-  /** Pattern bodies are resolved before their runtime matching code is generated.
-    * Check their bindings against an arbitrary input, so a local caller cannot
-    * supply undeclared assumptions to guards or transformations.
+  /** Resolve the pattern of `definition` and record the results that the definition gives to
+    * the patterns that name it (see `PatternResults`). `binders` are the type parameters in scope
+    * at the definition.
+    *
+    * The pattern is matched against an input of unknown shape, whatever the values that the
+    * patterns naming the definition test: its guards and transformations are compiled once, for
+    * every value that reaches the definition, including through its pattern object. The results
+    * are those of this match. An input that the pattern returns unchanged is the exception: a
+    * pattern that names the definition returns its own input then (see `matchPatternOutputs`).
     */
-  def checkPatternDefinition(definition: PatternDef)(using ResolutionContext, SrcScope): Unit =
+  def checkPatternDefinition(definition: PatternDef, binders: Set[VarSymbol])(using ResolutionContext, SrcScope): Unit =
     val source = Term.MemberRef(definition.bsym)(N, FlowSymbol.pat()(using rctx.owner))
     val unknown = UnknownValueShape(source, fromPublicInterface = false)(ShapeProvenance(
       msg"Pattern '${definition.sym.nme}' accepts values of unknown shape." -> definition.headerLoc :: Nil))
-    matchShapePat(unknown, definition.pattern)(_ => ())
+    def host(name: Str): TempSymbol = TempSymbol(N, initErasedType = N, name)(using rctx.owner)
+    val returned = host("returned")
+    // The elaborator reports an extraction parameter that the pattern does not bind.
+    def extraction(parameter: Param): Term =
+      definition.pattern.variables.varMap.get(parameter.sym.name).fold(Term.Error().withLocOf(parameter)): binding =>
+        SimpleRef(binding.symbol)(N)
+    // The definition returns what `ups.SplitCompiler.compilePattern` makes its `unapply` method
+    // return: the output of the pattern, the value of a single extraction parameter, or a tuple
+    // of the values of several extraction parameters.
+    definition.extractionParams match
+      case Nil =>
+        val produced = host("produced")
+        rctx.recordPatternResults(definition.sym, PatternResults(returned, SimpleRef(produced)(N)))
+        matchPatternOutputs(unknown, definition.pattern): (result, isInput) =>
+          // The unknown input stands for the input of each pattern naming the definition.
+          if isInput then publishActivated(returned, unknown) else publishActivated(produced, result)
+      case parameters =>
+        val produced = parameters match
+          case sole :: Nil => extraction(sole)
+          case _ =>
+            val tuple = new Tup(parameters.map(parameter => PlainFld(extraction(parameter))))(syntax.Tree.DummyTup)
+              .withLocOf(definition.pattern)
+            rctx.recordLexicalBinders(tuple, binders)
+            tuple
+        rctx.recordPatternResults(definition.sym, PatternResults(returned, produced))
+        matchShapePat(unknown, definition.pattern)(_ => ())
+
+  /** Deliver to `receive` the value `value`, which the definition that `use` names returns,
+    * as the pattern of `use` sees it.
+    */
+  private def definedPatternResult(use: DefinedPatternShape, value: TermShape)(receive: Listener)(using ResolutionContext): Unit =
+    transportShape(value, use.marks) match
+      case value: TermShape => receive(instantiateShape(value, use.instances))
+      case NoShape => ()
+
+  /** The shape of the output of `pattern` where resolution does not model this output. A concatenation
+    * and a rebuilt constructor are such patterns: their output has another interface than their input.
+    */
+  private def unknownOutput(pattern: Pattern)(using ResolutionContext): UnknownValueShape = rctx.patternOutput(pattern):
+    UnknownValueShape(Term.Error().withLocOf(pattern), fromPublicInterface = false)(ShapeProvenance(
+      msg"The output shape of this pattern is not yet known." -> pattern.toLoc :: Nil))
+
+  /** The shape of the values that a definition applies the pattern argument `argument` to. The
+    * pattern of the definition selects these values, so a use of the definition knows nothing of them.
+    */
+  private def argumentInput(argument: Pattern)(using ResolutionContext): UnknownValueShape = rctx.patternArgumentInput(argument):
+    UnknownValueShape(Term.Error().withLocOf(argument), fromPublicInterface = false)(ShapeProvenance(
+      msg"This pattern argument accepts values of unknown shape." -> argument.toLoc :: Nil))
 
   /** Whether every resolved target of the head of `ctor` is a class, a module or an object.
     * Such a pattern tests the nominal type of its input, whereas a head that names a pattern
@@ -3500,6 +3613,9 @@ class NewResolver:
     case Pattern.Guarded(inner, _) => preservesInput(inner)
     case Pattern.Annotated(inner, _) => preservesInput(inner)
     case Pattern.Composition(true, left, right) => preservesInput(left) && preservesInput(right)
+    // The second pattern of a chain matches the output of the first one, which is the input here.
+    case Pattern.Chain(first, second) => preservesInput(first) && preservesInput(second)
+    case Pattern.Record(fields) => fields.forall((_, field) => preservesInput(field))
     // A spread tuple returns its input only if the middle pattern returns the slice unchanged.
     case Pattern.Tuple(leading, spread) =>
       leading.forall(preservesInput) && spread.forall: (_, middle, trailing) =>
@@ -3510,18 +3626,32 @@ class NewResolver:
 
   /** A visible transformation forces reconstruction even if other sub-patterns have
     * unresolved targets. Named patterns can only be classified after resolution.
+    * A pattern that this accepts never returns its input, so the matcher rebuilds every pattern
+    * that returns the output of this pattern (see `ups.SplitCompiler.preservesOriginalScrutinee`).
     */
-  private def transformsElement(pattern: Pattern): Bool = pattern match
-    case Pattern.Transform(_, _, _) => true
-    case Pattern.Alias(inner, _) => transformsElement(inner)
-    case Pattern.Guarded(inner, _) => transformsElement(inner)
-    case Pattern.Annotated(inner, _) => transformsElement(inner)
-    case Pattern.Composition(_, left, right) => transformsElement(left) || transformsElement(right)
-    case Pattern.Chain(left, right) => transformsElement(left) || transformsElement(right)
-    case Pattern.Tuple(leading, spread) =>
-      leading.exists(transformsElement) || spread.exists: (_, middle, trailing) =>
-        transformsElement(middle) || trailing.exists(transformsElement)
-    case _ => false
+  private def transformsElement(pattern: Pattern): Bool = writesTransform(pattern, isNominal)
+
+  /** Whether `pattern` contains a transformation at a position whose output `pattern` returns.
+    * Such positions include the arguments of the constructor patterns that `returnsArguments`
+    * accepts. A class pattern returns the outputs of its arguments, whereas a pattern definition
+    * can ignore the output of a pattern argument.
+    */
+  protected def writesTransform(pattern: Pattern, returnsArguments: Pattern.Constructor => Bool): Bool =
+    def loop(pattern: Pattern): Bool = pattern match
+      case Pattern.Transform(_, _, _) => true
+      case Pattern.Alias(inner, _) => loop(inner)
+      case Pattern.Guarded(inner, _) => loop(inner)
+      case Pattern.Annotated(inner, _) => loop(inner)
+      case Pattern.Composition(_, left, right) => loop(left) || loop(right)
+      case Pattern.Chain(left, right) => loop(left) || loop(right)
+      case Pattern.Concatenation(left, right) => loop(left) || loop(right)
+      case Pattern.Tuple(leading, spread) =>
+        leading.exists(loop) || spread.exists: (_, middle, trailing) =>
+          loop(middle) || trailing.exists(loop)
+      case Pattern.Record(fields) => fields.exists((_, field) => loop(field))
+      case ctor: Pattern.Constructor => returnsArguments(ctor) && ctor.arguments.exists(_.exists(loop))
+      case _ => false
+    loop(pattern)
 
   /** Propagate possible values to pattern bindings. Constructor tests filter by
     * nominal class; guards and literal tests may conservatively retain shapes.
@@ -3529,22 +3659,34 @@ class NewResolver:
     * The heads of constructor patterns observe the values reaching their scrutinee
     * (see scrutineeNamespaces). */
   def matchShapePat(shape: Shape, pattern: Pattern)(matched: ShapeListener[Shape])(using ResolutionContext, SrcScope): Unit =
+    matchPatternOutputs(shape, pattern)((output, _) => matched(output))
+
+  /** Receives an output of a pattern, and whether the pattern returns its input unchanged there.
+    * The output is then the shape of this input, which a class test can have narrowed.
+    */
+  private type OutputListener = (Shape, Bool) => ResolutionContext ?=> Unit
+
+  /** Like `matchShapePat`, for a listener that tells the input of the pattern from the other
+    * values that the pattern returns. The definition of a pattern needs the distinction: a
+    * pattern that names the definition returns its own input where the definition returns its input.
+    */
+  private def matchPatternOutputs(shape: Shape, pattern: Pattern)(matched: OutputListener)(using ResolutionContext, SrcScope): Unit =
     scrutineeNamespaces(shape, pattern)
-    matchObservedShapePat(shape, pattern)(matched)
+    matchObservedOutputs(shape, pattern)(matched)
 
   /** Match a value whose namespaces `pattern` already observed (see scrutineeNamespaces). The views
     * of a declared type, and the patterns testing the same scrutinee as `pattern`, observe none. */
   private def matchObservedShapePat(shape: Shape, pattern: Pattern)(matched: ShapeListener[Shape])(using ResolutionContext, SrcScope): Unit =
+    matchObservedOutputs(shape, pattern)((output, _) => matched(output))
+
+  /** Like `matchObservedShapePat`, for an `OutputListener` (see `matchPatternOutputs`). */
+  private def matchObservedOutputs(shape: Shape, pattern: Pattern)(matched: OutputListener)(using ResolutionContext, SrcScope): Unit =
     shape match
       case value @ Marked(_: InstanceShape, _) if pattern.isInstanceOf[Pattern.Constructor] || pattern.isInstanceOf[Pattern.Tuple] =>
-        listenInstanceViews(value)(matchObservedShapePat(_, pattern)(matched))
+        listenInstanceViews(value)(matchObservedOutputs(_, pattern)(matched))
         return
       case _ => ()
-    // Some pattern outputs (notably concatenations and rebuilt constructors)
-    // need a separate output interface. Do not reuse the input's fields for them.
-    def unknownOutput: UnknownValueShape = rctx.patternOutput(pattern):
-      UnknownValueShape(Term.Error().withLocOf(pattern), fromPublicInterface = false)(ShapeProvenance(
-        msg"The output shape of this pattern is not yet known." -> pattern.toLoc :: Nil))
+    def unknownOutput: UnknownValueShape = this.unknownOutput(pattern)
     // Negation filters the input, never a transformed output. Only discard a
     // candidate when the whole shape must match the excluded pattern. In
     // particular, failing to prove membership in a class is not proof of its
@@ -3580,73 +3722,93 @@ class NewResolver:
               case Pattern.Annotated(inner, _) => unrestricted(inner)
               case _ => false
             ctor.subscribeToShapes:
-              case CtorPatternShape(cls, fields, _, _, _) =>
+              case CtorPatternShape(cls = cls, fs = fields) =>
                 // A nominal match alone cannot exclude C(p) when p tests a
                 // field's value. Retain it unless every field accepts anything.
                 if !value.isInstanceOfClass(cls) || !fields.forall((_, p) => unrestricted(p)) then receive(value)
+              // The head of a class test can only get such a target later if the pattern is
+              // ambiguous, which the matcher reports. No test then excludes the input.
+              case _: (DefinedPatternShape | ParameterPatternShape) => receive(value)
           // Guards, extractors, and patterns with transformed intermediate
           // results may fail even on a matching nominal input. Retain their
           // input interfaces until those tests have a definite shape semantics.
           case _ => receive(value)
     pattern match
       case al @ Pattern.Alias(pat, _) =>
-        matchObservedShapePat(shape, pat): sh =>
+        matchObservedOutputs(shape, pat): (sh, isInput) =>
           publishActivated(al.symbol, sh)
-          matched(sh)
-      case Pattern.Wildcard() | Pattern.Literal(_) | Pattern.Range(_, _, _) => matched(shape)
+          matched(sh, isInput)
+      case Pattern.Wildcard() | Pattern.Literal(_) | Pattern.Range(_, _, _) => matched(shape, true)
       case Pattern.Chain(left, right) =>
-        matchObservedShapePat(shape, left)(sh => matchShapePat(sh, right)(matched))
+        // The chain returns its input where both patterns return theirs.
+        matchObservedOutputs(shape, left): (sh, first) =>
+          matchPatternOutputs(sh, right)((output, second) => matched(output, first && second))
       case Pattern.Composition(false, left, right) =>
         // Conjunction tests both sides against the input and produces a pair;
         // only a chain feeds one pattern's output into the next pattern.
         matchObservedShapePat(shape, left)(_ => ())
         matchObservedShapePat(shape, right)(_ => ())
-        matched(unknownOutput)
+        matched(unknownOutput, false)
       case union @ Pattern.Composition(true, left, right) =>
         union.joins.foreach: join =>
           listenValueHost(join.left.symbol)(publishActivated(join, _))
           listenValueHost(join.right.symbol)(publishActivated(join, _))
-        matchObservedShapePat(shape, left)(matched)
-        matchObservedShapePat(shape, right)(matched)
+        matchObservedOutputs(shape, left)(matched)
+        matchObservedOutputs(shape, right)(matched)
       case Pattern.Negation(pat) =>
         matchObservedShapePat(shape, pat)(_ => ())
-        exclude(shape, pat)(matched)
+        exclude(shape, pat)(matched(_, true))
       case Pattern.Concatenation(left, right) =>
         // Prefix matching and concatenating transformed results need their own
         // shape rules. Still check nested bindings; no output interface is assumed.
         val unknown = unknownOutput
         matchShapePat(unknown, left)(_ => ())
         matchShapePat(unknown, right)(_ => ())
-        matched(unknown)
+        matched(unknown, false)
       case record @ Pattern.Record(fields) =>
         // A record pattern reads the fields of its input like selections do, and its nested
         // patterns test these values. An input without a known field interface supplies
         // unknown fields, which nested class tests can refine before guards use their aliases.
         // A field-presence test supplies no interface for its output by itself.
         val unknown = unknownOutput
-        def unknownField(pat: Pattern)(using ResolutionContext): Unit = matchShapePat(unknown, pat)(_ => ())
+        // The matcher returns the input of the pattern unless a sub-pattern returns another value
+        // than its field. It then returns a record of the outputs of the sub-patterns, which
+        // only has the fields of the pattern (see `ups.SplitCompiler.makeMatchSplit`).
+        val output = rctx.recordPatternOutput(record)
+        def matchField(value: Shape, pat: Pattern, index: Int)(using ResolutionContext): Unit =
+          matchShapePat(value, pat): result =>
+            output.foreach((_, slots) => publishActivated(slots(index), result))
         (rctx.patternReads(record), shape) match
           case (S((site, source)), value: TermShape) => listenInstanceViews(value): view =>
-            fields.foreach: (field, pat) =>
-              listenMemberValue(view.getMember(field.name).visibleFrom(_ => false, reportInaccessible = false),
-                site, source, TypeSubstitution.empty, () => unknownField(pat))(matchShapePat(_, pat)(_ => ()))
+            fields.iterator.zipWithIndex.foreach:
+              case ((field, pat), index) =>
+                listenMemberValue(view.getMember(field.name).visibleFrom(_ => false, reportInaccessible = false),
+                  site, source, TypeSubstitution.empty, () => matchField(unknown, pat, index))(matchField(_, pat, index))
           case (reads, _) =>
             softAssert(reads.nonEmpty || fields.isEmpty, "The elaborator records where a record pattern reads its fields")
-            fields.foreach((_, pat) => unknownField(pat))
-        matched(unknown)
+            fields.iterator.zipWithIndex.foreach:
+              case ((_, pat), index) => matchField(unknown, pat, index)
+        if fields.forall((_, pat) => preservesInput(pat)) then matched(shape, true)
+        else output.filter(_ => fields.exists((_, pat) => transformsElement(pat))) match
+          case S((literal, _)) => listenTerm(literal)(matched(_, false))
+          case N =>
+            // As for a class pattern, the matcher returns the input if every definition that the
+            // sub-patterns name returns its own input, and otherwise a record that is not modelled.
+            matched(shape, true)
+            matched(unknown, false)
       case Pattern.Transform(pat, parameters, transform) =>
         // The transform is lowered to a separate lambda. Its source references
         // already name these parameter symbols, not the aliases used by guards.
         parameters.foreach: (binding, parameter) =>
           pipeTerm(Term.SimpleRef(binding)(N), parameter)
         matchObservedShapePat(shape, pat)(_ => ())
-        listenTerm(transform)(matched)
-      case Pattern.Guarded(pat, _) => matchObservedShapePat(shape, pat)(matched)
+        listenTerm(transform)(matched(_, false))
+      case Pattern.Guarded(pat, _) => matchObservedOutputs(shape, pat)(matched)
       // Compilation-strategy annotations do not change the pattern's bindings.
-      case Pattern.Annotated(pat, _) => matchObservedShapePat(shape, pat)(matched)
+      case Pattern.Annotated(pat, _) => matchObservedOutputs(shape, pat)(matched)
       case ctor: Pattern.Constructor =>
         def listenConstructor(psh: PatternShape)(using ResolutionContext): Unit = psh match
-          case CtorPatternShape(cls, fs, _, resSym, constructorMarks) =>
+          case CtorPatternShape(cls = cls, fs = fs, resSym = resSym, marks = constructorMarks, output = output) =>
             // Nominal views already live outside the instance. Cancel the
             // constructor's own exit, retaining its enclosing lexical path.
             // A self-contained value such as unit would discard those outer
@@ -3663,15 +3825,23 @@ class NewResolver:
                   case NoShape => ()
             def check(sh: TermShape, unknown: Opt[TermShape])(using ResolutionContext): Unit =
               if sh.isInstanceOfClass(cls) then
+                // The matcher surely rebuilds the instance where a sub-pattern surely transforms its
+                // field. Like a written instantiation, the new instance supplies its arguments to the
+                // parameters of `cls`. These include the fields of an input of unknown shape.
+                val rebuilt = if fs.exists((_, pat) => transformsElement(pat)) then output else N
                 // Wildcards bind no values and test no field shape. Reading their
                 // fields would instantiate generic views that no listener uses.
-                for (bms, pat) <- fs if !pat.isInstanceOf[Pattern.Wildcard] do
+                // A rebuilt instance takes the output of each sub-pattern, which is the field
+                // that a wildcard matches.
+                for ((bms, pat), index) <- fs.iterator.zipWithIndex if rebuilt.nonEmpty || !pat.isInstanceOf[Pattern.Wildcard] do
+                  def argument(result: Shape)(using ResolutionContext): Unit =
+                    rebuilt.foreach((_, slots) => publishActivated(slots(index), result))
                   def member(info: MemberLookup, instances: TypeSubstitution)(using ResolutionContext): Unit = info match
                     case MemberLookup.All(members) => members.foreach(member(_, instances))
                     case MemberLookup.Contextual(source, substitution) => member(source, instances.withOverrides(substitution))
                     case MemberLookup.Found(sym: BlockMemberSymbol, marks) =>
                       fromBMS(sym, resSym, marks,
-                        field => matchShapePat(instantiateShape(field, instances), pat)(_ => ()), ctor.target, _ => (), false)
+                        field => matchShapePat(instantiateShape(field, instances), pat)(argument), ctor.target, _ => (), false)
                     case MemberLookup.Declared(member, bindings, marks, annotation) =>
                       listenDeclaredMember(member, bindings, resSym, ctor.target, annotation, _ => (), receiver = false, marks, N): field =>
                         // The views below no longer name the declarations of the field's type.
@@ -3685,7 +3855,7 @@ class NewResolver:
                                     msg"This constructor field may contain a value of unknown shape." -> member.toLoc)).exit(marks)
                                 case _ => value
                               field match
-                                case field: TermShape => matchObservedShapePat(field, pat)(_ => ())
+                                case field: TermShape => matchObservedShapePat(field, pat)(argument)
                                 case NoShape => ()
                             case NoShape => ()
                     case _ =>
@@ -3701,7 +3871,16 @@ class NewResolver:
                   // The pattern reads the field of `cls` even when it is private,
                   // ignoring the private members of the same name of `cls`'s subclasses.
                   member(sh.getMember(bms.nme).visibleFrom(_ is cls, reportInaccessible = false), TypeSubstitution.empty)
-                matched(if fs.forall((_, pat) => preservesInput(pat)) then sh else unknownOutput)
+                if fs.forall((_, pat) => preservesInput(pat)) then matched(sh, true) else rebuilt match
+                  case S((instantiation, _)) => listenTerm(instantiation)(matched(_, false))
+                  case N =>
+                    // A sub-pattern names a definition, or its head is not resolved. The matcher returns
+                    // the input if every such definition returns its own input, which is not known
+                    // here. It otherwise returns an instance that resolution does not model: supplying
+                    // the fields of the input to the parameters of `cls` for an instance that the
+                    // matcher may never make would let values of unknown shape into the body of `cls`.
+                    matched(sh, true)
+                    matched(unknownOutput, false)
             // A structural annotation describes possible class instances too.
             // A successful class test supplies the tested class's declared
             // interface even when the input did not have a nominal interface.
@@ -3760,6 +3939,24 @@ class NewResolver:
             shape match
               case sh: TermShape => narrow(sh)
               case sh: SymShape => fromSymbol(sh, narrow, ctor.target, _ => (), false)
+          case use: DefinedPatternShape => rctx.patternResultsOf(use.defn.sym) match
+            case S(results) =>
+              // A use of a definition without parameters can match the output of the definition
+              // against one sub-pattern, which still leaves this output unchanged.
+              val outputPattern = use.defn.useArguments(ctor.arguments) match
+                case PatternDef.UseArguments.Accepted(_, S(subPattern :: Nil)) if use.defn.extractionParams.isEmpty =>
+                  S(subPattern)
+                case _ => N
+              // Where the definition returns its input, the pattern returns `shape`. It keeps the
+              // candidates that the tests of the definition reject, as a guard does.
+              listenValueHost(results.returned): _ =>
+                outputPattern.foreach(matchShapePat(shape, _)(_ => ()))
+                matched(shape, true)
+              listenTerm(results.produced)(definedPatternResult(use, _)(matched(_, false)))
+            // The definition was elaborated under legacy resolution, which records no result.
+            case N => matched(unknownOutput, false)
+          // The pattern objects that a parameter stands for are unknown, and so are their outputs.
+          case _: ParameterPatternShape => matched(unknownOutput, false)
         ctor.subscribeToShapes(listenConstructor)
       case pat @ Pattern.Tuple(leading, spread) =>
         val trailing = spread.fold(Nil)(_._3)
@@ -3774,9 +3971,9 @@ class NewResolver:
         // An array stays an array even when an opaque pattern changes an element. Other
         // collections keep their own interface only if the match returns the original input.
         def result(input: TermShape, array: Bool)(using ResolutionContext): Unit = output match
-          case S((tuple, _)) if array || transformsElement(pat) => listenTerm(tuple)(matched)
-          case N if reuseInput => matched(input)
-          case _ => matched(unknownOutput)
+          case S((tuple, _)) if array || transformsElement(pat) => listenTerm(tuple)(matched(_, false))
+          case N if reuseInput => matched(input, true)
+          case _ => matched(unknownOutput, false)
         def matchSlice(rest: Pattern)(using ResolutionContext): Unit =
           val slice = appliedType(prelude.builtins.Indexable, new ::(TypeArgument.invariant(extremeType(true)), Nil))
           // A reference to the helper's prelude result type crosses the pattern's lexical scopes.
@@ -4818,58 +5015,65 @@ class NewResolver:
     // listenClass preserves captures and supplies the same class-body exit as a
     // constructor value. In particular, a captured constructor already carries
     // that exit; adding a second one here would duplicate its instance boundary.
-    listenClass(nw.cls, recordTargets = true)(ref =>
-      // A subclass can extend any object: Inheritance.validateParent checks the compilation unit
-      // of the subclass. Direct construction requires the object to be open. The erroneous
-      // expression keeps the shape of an instance, so its uses report no further error.
-      ref.definition match
-        case obj: ModuleOrObjectDef if !asParent && !Inheritance.isExtensible(obj) && !rctx.hasError(nw) =>
-          rctx.markError(nw)
-          resolError(nw, msg"Object '${obj.sym.nme}' is not declared 'open', so it cannot be instantiated." -> obj.headerLoc :: Nil)
-        case _ => ()
-      val cd = nw.rft.flatMap(_._1.defn).getOrElse(ref.definition)
-      // Constructor arity is compiled from these shapes even when the runtime
-      // operand is a variable with no resolved class symbol of its own.
-      assert(rctx.canResolve(nw) || ClassValueShape.targetsOf(nw).contains(ref.target),
-        "Inference changed a completed constructor target")
-      val marks = nw.rft.fold(ref.marks): (symbol, _) =>
-        ExitMark(ResolutionBoundary(symbol), S(nw.resSym), NoMarks) :: Nil
-      val callerInstances = rctx.instances
-      listenExt(cd, extsh =>
-        val dsh = constructorShape(cd, extsh)
-        val captured = callerInstances.withOverrides(ref.instances)
-        // Explicit type arguments already consumed this scheme. Otherwise an
-        // unapplied constructor waits for its first term application.
-        val instances = if ref.supplied.nonEmpty || (nw.args.isEmpty && dsh.unappliedParams.nonEmpty) then captured
-          else instantiateDefinition(dsh, nw.resSym, lexicalBinders(nw), marks, captured, N)
-        val sh = newShapes.getOrElseUpdate((ref.target, marks, nw.resSym, ref.supplied),
-          NewShape(dsh, ref.target, marks, nw.args, nw, ref.supplied))
-        if rctx.state.constructorApplications.add((sh, instances)) then
-          // A class without parameter lists still accepts one empty argument tuple.
-          // Zipping alone would silently ignore that tuple, and any lists supplied
-          // after a constructor is saturated. Anonymous refinements forward these
-          // arguments through their synthetic parent New, which checks them there.
-          if nw.rft.isEmpty then
-            val paramCount = dsh.unappliedParams.length
-            val maxLists = paramCount.max(1)
-            if nw.args.length > maxLists then
-              // Like a surplus argument (see `checkArgumentArity`), a surplus list makes the expression erroneous.
-              rctx.markError(nw)
-              resolError(nw, dsh.arityDiagnostic(
-                msg"${cd.kind.desc.capitalize} '${cd.sym.nme}' expected at most ${maxLists} ${"argument list".pluralized(maxLists)}, but got ${nw.args.length}"))
-            if paramCount == 0 then
-              nw.args.headOption.foreach: args =>
-                checkArgumentArity(args, Arity(0, 0, false, 0), nw, dsh)(_ => ())
-          dsh.unappliedParams.lazyZip(nw.args).foreach:
-            case ((ps, _), args) => zipArgsIn(marks, ps, args, nw, dsh, instances)
-        publishViewed(nw, sh, instances)(using rctx.withInstances(callerInstances))
-      )
+    listenClass(nw.cls, recordTargets = true)(instantiateClass(nw, _, asParent)
     , shape =>
         if !rctx.hasError(nw) then
           rctx.markError(nw)
           resolError(nw, shape.diagnostic(msg"${shape.describe.capitalize} cannot be instantiated with keyword 'new'."))
     // As for applications (see applyShape), `new Some(1)` passes on the probe of `Some`.
     , probe => publishActivated(nw, probe))
+
+  /** Give `nw` the instances that it creates of the class that `ref` denotes, and supply the
+    * arguments of `nw` to the parameters of this class. `ref` is a way of resolving the class
+    * operand of `nw`, or the head of the class pattern whose matcher evaluates `nw`
+    * (see `constructorPattern`). `asParent` tells whether `nw` initializes a parent of another class.
+    */
+  private def instantiateClass(nw: Term.New, ref: ClassReference, asParent: Bool)(using ResolutionContext): Unit =
+    // A subclass can extend any object: Inheritance.validateParent checks the compilation unit
+    // of the subclass. Direct construction requires the object to be open. The erroneous
+    // expression keeps the shape of an instance, so its uses report no further error.
+    ref.definition match
+      case obj: ModuleOrObjectDef if !asParent && !Inheritance.isExtensible(obj) && !rctx.hasError(nw) =>
+        rctx.markError(nw)
+        resolError(nw, msg"Object '${obj.sym.nme}' is not declared 'open', so it cannot be instantiated." -> obj.headerLoc :: Nil)
+      case _ => ()
+    val cd = nw.rft.flatMap(_._1.defn).getOrElse(ref.definition)
+    // Constructor arity is compiled from these shapes even when the runtime
+    // operand is a variable with no resolved class symbol of its own.
+    assert(rctx.canResolve(nw) || ClassValueShape.targetsOf(nw).contains(ref.target),
+      "Inference changed a completed constructor target")
+    val marks = nw.rft.fold(ref.marks): (symbol, _) =>
+      ExitMark(ResolutionBoundary(symbol), S(nw.resSym), NoMarks) :: Nil
+    val callerInstances = rctx.instances
+    listenExt(cd, extsh =>
+      val dsh = constructorShape(cd, extsh)
+      val captured = callerInstances.withOverrides(ref.instances)
+      // Explicit type arguments already consumed this scheme. Otherwise an
+      // unapplied constructor waits for its first term application.
+      val instances = if ref.supplied.nonEmpty || (nw.args.isEmpty && dsh.unappliedParams.nonEmpty) then captured
+        else instantiateDefinition(dsh, nw.resSym, lexicalBinders(nw), marks, captured, N)
+      val sh = newShapes.getOrElseUpdate((ref.target, marks, nw.resSym, ref.supplied),
+        NewShape(dsh, ref.target, marks, nw.args, nw, ref.supplied))
+      if rctx.state.constructorApplications.add((sh, instances)) then
+        // A class without parameter lists still accepts one empty argument tuple.
+        // Zipping alone would silently ignore that tuple, and any lists supplied
+        // after a constructor is saturated. Anonymous refinements forward these
+        // arguments through their synthetic parent New, which checks them there.
+        if nw.rft.isEmpty then
+          val paramCount = dsh.unappliedParams.length
+          val maxLists = paramCount.max(1)
+          if nw.args.length > maxLists then
+            // Like a surplus argument (see `checkArgumentArity`), a surplus list makes the expression erroneous.
+            rctx.markError(nw)
+            resolError(nw, dsh.arityDiagnostic(
+              msg"${cd.kind.desc.capitalize} '${cd.sym.nme}' expected at most ${maxLists} ${"argument list".pluralized(maxLists)}, but got ${nw.args.length}"))
+          if paramCount == 0 then
+            nw.args.headOption.foreach: args =>
+              checkArgumentArity(args, Arity(0, 0, false, 0), nw, dsh)(_ => ())
+        dsh.unappliedParams.lazyZip(nw.args).foreach:
+          case ((ps, _), args) => zipArgsIn(marks, ps, args, nw, dsh, instances)
+      publishViewed(nw, sh, instances)(using rctx.withInstances(callerInstances))
+    )
   
   /** Assignments return to the binding's lexical scope before contributing
     * candidates. Reads must see every assigned shape, including assignments

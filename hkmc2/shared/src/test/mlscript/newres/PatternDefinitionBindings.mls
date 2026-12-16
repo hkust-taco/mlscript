@@ -140,14 +140,11 @@ class Box[A](val value: A)
 pattern Bad = (Box(Str as s => s.length) as box) => box.value.toUpperCase()
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+2: 	pattern Bad = (Box(Str as s => s.length) as box) => box.value.toUpperCase()
-//│ ║        	                                                    ^^^^^^^^^
-//│ ╟── Cannot resolve member 'value' of a value with unknown shape.
-//│ ╟── The output shape of this pattern is not yet known.
-//│ ║  l.+2: 	pattern Bad = (Box(Str as s => s.length) as box) => box.value.toUpperCase()
-//│ ╙──      	               ^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
-//│ ║  l.+2: 	pattern Bad = (Box(Str as s => s.length) as box) => box.value.toUpperCase()
-//│ ╙──      	                                                    ^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	                                                    ^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Int' does not contain member 'toUpperCase'
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	  val length: Int
+//│ ╙──      	              ^^^
 
 // FIXME: Concatenation output interfaces are not yet inferred.
 :fixme

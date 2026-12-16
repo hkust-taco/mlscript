@@ -180,7 +180,7 @@ pattern Broken = [0, ...Total, 9]
 
 :re
 Broken.apply([0, 1, 2, 9])
-//│ ═══[RUNTIME ERROR] TypeError: output6 is not iterable
+//│ ═══[RUNTIME ERROR] TypeError: output7 is not iterable
 
 import "../../../mlscript-compile/Stack.mls"
 
