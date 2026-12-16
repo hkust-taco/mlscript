@@ -63,13 +63,18 @@ class CompilerCtx(
   private def derive(newFile: io.Path, recorder: CompilerCtx.DependencyRecorder): CompilerCtx =
     CompilerCtx(S(newFile, this), beingCompiled + newFile, fs, moduleResolver, cache, S(recorder), paths, rootConfig)
 
-  /** The context in which an analysis request elaborates `file` (see `analysis.Analyzer`).
-    * The caller elaborates `file` itself, so the request neither reads nor adds a cache entry for
-    * `file`. The files that `file` imports are requested from this session's cache, as for a
-    * compilation: they report their diagnostics to the given `Raise`, and an import chain that
-    * leads back to `file` is reported as a cycle. */
-  private[hkmc2] def forAnalysis(file: io.Path)(using Raise): CompilerCtx =
-    derive(file, new CompilerCtx.DependencyRecorder(summon[Raise], dependencyRecorder))
+  /** Parses and elaborates `file` for an analysis request (see `analysis.Analyzer`), as a
+    * compilation of `file` does before it erases and lowers the result (see `elaborate`).
+    *
+    * The request neither reads nor adds a cache entry for `file`. The files that `file` imports
+    * are requested from this session's cache, as for a compilation: they report their diagnostics
+    * to the given `Raise`, and an import chain that leads back to `file` is reported as a cycle. */
+  private[hkmc2] def elaborateForAnalysis(file: io.Path)(using Raise): CompilerCtx.ElaboratedSource =
+    val state = new Elaborator.State
+    given SymbolPrinter = symbolPrinter(using state)
+    val prelude = getPrelude(paths.preludeFile)(using TraceLogger.silent, summon[Raise]).ctx
+    val dependencies = new CompilerCtx.DependencyRecorder(summon[Raise], dependencyRecorder)
+    elaborate(file, prelude, dependencies, state, new DebugContext)
 
   /** Records that an import of the artifact being built closes a cycle of source imports, which
     * limits the reuse of the artifact to the current request (see `SourceDependency.CircularImport`). */
@@ -125,6 +130,78 @@ class CompilerCtx(
       // for deletion only on failure, keeping cache hits to one stat per source.
       case scala.util.control.NonFatal(_) if !fs.exists(path) => N
 
+  /** The printer of the symbols of one source file in its debug output. */
+  private def symbolPrinter(using Elaborator.State): SymbolPrinter =
+    new SymbolPrinter(
+      Scope.empty(Scope.Cfg.default.copy(
+        escapeChars = false,
+        useSuperscripts = true,
+        includeZero = true,
+      ))
+    )
+
+  /** Emits the debug output of a compilation phase to the destination `out`, which the directives
+    * of the source select. */
+  private def display(title: Str, contents: Str, out: Config.DebugOutput): Unit =
+    outputHandler.emit(out, s"${title}\n${contents}")
+
+  /** Parses and elaborates the source at `file`, and prints the debug output that the directives
+    * of `file` request for these two phases. A compilation and an analysis request both start
+    * with this step, so the two report the same diagnostics for it and bind the same names.
+    *
+    * @param prelude The prelude context, in which the scope of `file` is nested.
+    * @param dependencies Records the artifacts and the files that the elaboration of `file` requests.
+    * @param state The owner of the symbols that the elaboration creates for `file`.
+    * @param debug Receives the debug settings that the directives of `file` configure, which the
+    *   trace loggers of the later phases of a compilation also read. */
+  private def elaborate
+        (file: io.Path, prelude: Ctx, dependencies: CompilerCtx.DependencyRecorder, state: Elaborator.State, debug: DebugContext)
+        (using Raise, SymbolPrinter)
+        : CompilerCtx.ElaboratedSource =
+    given Elaborator.State = state
+    given Config = rootConfig
+    
+    val parse =
+      given CompilerCtx = this
+      ParserSetup(file, outputHandler)
+    val parsed = parse.resultBlk
+    val phaseConfig = Config.elaborationConfig(parsed, file.up)
+    debug.configure(phaseConfig.debug)
+    val etl = new PhaseTraceLogger(debug):
+      protected def phaseEnabled(config: Config.Debug): Bool = config.elaboration
+    
+    // An import can shadow a prelude name such as `fs`, but cannot displace a
+    // definition in the importing file. Keep the two lexical scopes distinct.
+    val scope = prelude.nestLocal(file.baseName, isTopLevel = true)
+    given Elaborator.Ctx = scope
+    val artifactCtx = derive(parse.origin.fileName, dependencies)
+    val elab =
+      given CompilerCtx = artifactCtx
+      given Config = phaseConfig
+      Elaborator(etl, file.up, prelude)
+    
+    val nme = file.baseName
+    val exportedSymbol = parsed.definedSymbols.find(_._1 === nme).map(_._2)
+    val isRuntime = file.toString === paths.runtimeSourceFile.toString
+    // Elaboration synthesizes references to runtime definitions (e.g. assertFail).
+    // The runtime itself supplies these symbols once its own body is elaborated.
+    if !isRuntime then
+      state.initRuntimeSymbolsFromFile(paths.runtimeSourceFile, prelude)(
+        using etl, summon[Raise], artifactCtx)
+    val (term, _) = phaseConfig.givenIn(elab.importFrom(parsed, exportedSymbol.toList))
+    if isRuntime then
+      state.initRuntimeSymbolsFromBlock(term)
+    
+    val config = Config.extractConfigFromStats(term)
+    DebugOutputHandler.showElaboratedTree(term, config)(display)
+    DebugOutputHandler.showElaboratedTerm(term, config, 100)(display)(using
+      Scope.empty(Scope.Cfg.default.copy(escapeChars = false, useSuperscripts = true, includeZero = true)),
+      summon[Raise])
+    if !config.language.useNewResolution then config.givenIn:
+      val resolver = Resolver(TraceLogger.silent)
+      resolver.traverseBlock(term)(using Resolver.ICtx.empty)
+    CompilerCtx.ElaboratedSource(parse.origin, parsed, term, config, exportedSymbol, scope)
+
   /** Elaborate (and, when compiler paths are set, lower) a compilation unit, caching the result.
     *
     * Note that the importer's configuration is deliberately not a parameter: a compilation unit's
@@ -156,39 +233,19 @@ class CompilerCtx(
 
       given Config = rootConfig
 
-      given SymbolPrinter = new SymbolPrinter(
-        Scope.empty(Scope.Cfg.default.copy(
-          escapeChars = false,
-          useSuperscripts = true,
-          includeZero = true,
-        ))
-      )
-      val backendTL = TraceLogger.silent
+      given SymbolPrinter = symbolPrinter
 
-      val parse =
-        given CompilerCtx = this
-        ParserSetup(file, outputHandler)
-      val parsed = parse.resultBlk
-      val phaseConfig = Config.elaborationConfig(parsed, file.up)
-      debug.configure(phaseConfig.debug)
-      val etl = new PhaseTraceLogger(debug):
-        protected def phaseEnabled(config: Config.Debug): Bool = config.elaboration
+      val source = elaborate(file, prelude, dependencies, state, debug)
+      given Elaborator.Ctx = source.scope
+      val parsed = source.tree
+      val blk0 = source.term
+      val artifactConfig = source.config
+      val exportedSymbol = source.exportedSymbol
       val ltl = new PhaseTraceLogger(debug):
         protected def phaseEnabled(config: Config.Debug): Bool = config.lowering
       val dtl = new PhaseTraceLogger(debug):
         protected def phaseEnabled(config: Config.Debug): Bool = config.optimizations
 
-      // An import can shadow a prelude name such as `fs`, but cannot displace a
-      // definition in the importing file. Keep the two lexical scopes distinct.
-      given Elaborator.Ctx = prelude.nestLocal(file.baseName, isTopLevel = true)
-      val artifactCtx = derive(parse.origin.fileName, dependencies)
-      val elab =
-        given CompilerCtx = artifactCtx
-        given Config = phaseConfig
-        Elaborator(etl, file.up, prelude)
-
-      val nme = file.baseName
-      val exportedSymbol = parsed.definedSymbols.find(_._1 === nme).map(_._2)
       def collectCompilationUnitSymbols(program: codegen.Program): Set[codegen.ScopedSymbol] =
         program.main match
         case codegen.Scoped(syms, _) =>
@@ -196,27 +253,6 @@ class CompilerCtx(
             case sym: BlockMemberSymbol => sym
           .toSet
         case _ => Set.empty
-      val isRuntime = file.toString === paths.runtimeSourceFile.toString
-      // Elaboration synthesizes references to runtime definitions (e.g. assertFail).
-      // The runtime itself supplies these symbols once its own body is elaborated.
-      if !isRuntime then
-        state.initRuntimeSymbolsFromFile(paths.runtimeSourceFile, prelude)(
-          using etl, summon[Raise], artifactCtx)
-      val (blk0, _) = phaseConfig.givenIn(elab.importFrom(parsed, exportedSymbol.toList))
-      if isRuntime then
-        state.initRuntimeSymbolsFromBlock(blk0)
-
-      val artifactConfig = Config.extractConfigFromStats(blk0)
-      def display(title: Str, contents: Str, out: Config.DebugOutput): Unit =
-        outputHandler.emit(out, s"${title}\n${contents}")
-      DebugOutputHandler.showElaboratedTree(blk0, artifactConfig)(display)
-      DebugOutputHandler.showElaboratedTerm(blk0, artifactConfig, 100)(display)(using
-        Scope.empty(Scope.Cfg.default.copy(escapeChars = false, useSuperscripts = true, includeZero = true)),
-        summon[Raise])
-      if !artifactConfig.language.useNewResolution then artifactConfig.givenIn:
-        given Elaborator.State = state
-        val resolver = Resolver(backendTL)
-        resolver.traverseBlock(blk0)(using Resolver.ICtx.empty)
       def findQuote(t: semantics.Statement): Bool = t match
         case Term.Quoted(_) | Term.Unquoted(_) => true
         case Term.Ref(sym) => sym === State.termSymbol
@@ -391,6 +427,23 @@ object CompilerCtx:
 
   def fresh(fs: io.FileSystem, paths: MLsCompiler.Paths, rootConfig: Config): CompilerCtx =
     CompilerCtx(N, Set.empty, fs, paths.moduleResolver(using fs), new PlatformCompilerCache, N, paths, rootConfig)
+
+  /** A source file after parsing and elaboration (see `CompilerCtx.elaborate`).
+    *
+    * @param origin The origin of the locations in the file, which holds its text.
+    * @param tree The parsed statements of the file.
+    * @param term The elaborated statements of the file.
+    * @param config The configuration of the file: that of the session, as changed by the file's directives.
+    * @param exportedSymbol The definition named after the file, which its importers refer to, if any.
+    * @param scope The scope in which the statements of the file were elaborated, nested in the prelude's. */
+  private[hkmc2] final class ElaboratedSource(
+    val origin: Origin,
+    val tree: syntax.Tree.Block,
+    val term: Term.Blk,
+    val config: Config,
+    val exportedSymbol: Opt[BlockMemberSymbol],
+    val scope: Ctx,
+  )
 
   /** @param report The `Raise` of the outermost request, to which the artifacts requested while
     *   building the recorder's artifact report their diagnostics.
