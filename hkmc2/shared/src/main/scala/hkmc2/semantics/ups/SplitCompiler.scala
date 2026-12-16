@@ -882,7 +882,20 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case Literal(literal) => (makeConsequent, alternative) =>
         Branch(scrutinee(), FlatPattern.Lit(literal), makeConsequent(scrutinee, SeqMap.empty)) ~: alternative
       case Range(lower, upper, rightInclusive) => (makeConsequent, alternative) =>
-        makeRangeTest(scrutinee, lower, upper, rightInclusive, makeConsequent(scrutinee, SeqMap.empty)) ~~: alternative
+        // Relational operators can coerce unrelated values into the interval.
+        // Check the domain before comparing bounds or reading a string's length.
+        val bounds = makeRangeTest(scrutinee, lower, upper, rightInclusive, makeConsequent(scrutinee, SeqMap.empty))
+        val (domain, test) = lower match
+          case _: Tree.IntLit => (ctx.builtins.Int, bounds)
+          case _: Tree.DecLit => (ctx.builtins.Num, bounds)
+          case _: StrLit =>
+            // A prefix match passes a single character to makeRangeTest.
+            // A whole match must establish that the entire input is one character.
+            val single = tempLet("length", sel(scrutinee(), "length")): length =>
+              Branch(length.safeRef, FlatPattern.Lit(Tree.IntLit(1)), bounds) ~: Split.End
+            (ctx.builtins.Str, single)
+          case _ => lastWords("Unexpected literal in a range pattern")
+        Branch(scrutinee(), FlatPattern.ClassLike(ref(domain), domain, N, false)(Tree.Dummy), test) ~: alternative
       case Concatenation(left, right) => (makeConsequent, alternative) =>
         makeStringPrefixMatchSplit(scrutinee, left)(
           (consumedOutput, remainingOutput, bindingsFromConsumed) =>

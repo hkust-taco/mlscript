@@ -45,8 +45,25 @@ pattern UnsignedShort = 0 ..< 65536
 "b" is UnsignedShort
 //│ = false
 
+:expect false
 [] is UnsignedShort
-//│ = true
+//│ = false
+
+// Comparing the endpoints alone would coerce all these inputs into range.
+:expect [false, false, false, false]
+[1.5 is UnsignedShort, "1" is UnsignedShort, false is UnsignedShort, null is UnsignedShort]
+//│ = [false, false, false, false]
+
+pattern Fraction = 0.0 ..< 2.0
+
+:expect [true, true, false]
+[1 is Fraction, 1.5 is Fraction, "1" is Fraction]
+//│ = [true, true, false]
+
+// A whole character match and a prefix match consume different inputs.
+:expect [false, false, false, true]
+["ab" is Lower, ["a"] is Lower, 1 is ("0"..="9"), "ab" is (Lower ~ "b")]
+//│ = [false, false, false, true]
 
 // The space between a number and the range operator is optional.
 pattern UnsignedByte = 0..< 256
