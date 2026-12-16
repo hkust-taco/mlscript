@@ -1,6 +1,8 @@
 :.
 :js
 
+open annotations.{ compile }
+
 pattern Lower = "a"..="z"
 
 "a" is Lower
@@ -54,6 +56,26 @@ pattern UnsignedByte = 0..< 256
 
 256 is UnsignedByte
 //│ = false
+
+// Exclusive ranges omit the upper bound even when both bounds coincide.
+fun inSmallRange(x) = x is @compile (1 ..< 3)
+fun inLetterRange(x) = x is @compile ("a" ..< "c")
+
+:expect [true, true, false]
+[inSmallRange(1), inSmallRange(2), inSmallRange(3)]
+//│ = [true, true, false]
+
+:expect [true, true, false]
+[inLetterRange("a"), inLetterRange("b"), inLetterRange("c")]
+//│ = [true, true, false]
+
+:expect [false, true]
+[2 is @compile (2 ..< 2), 2 is @compile (2 ..= 2)]
+//│ = [false, true]
+
+:expect [false, true]
+["a" is @compile ("a" ..< "a"), "a" is @compile ("a" ..= "a")]
+//│ = [false, true]
 
 :e
 pattern BadRange = "s"..=0

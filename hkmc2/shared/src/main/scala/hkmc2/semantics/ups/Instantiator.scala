@@ -143,9 +143,11 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
       // expand the range pattern into a range test.
       (lower, upper) match
         case (StrLit(lower), StrLit(upper)) =>
-          Or((lower.head to upper.head).map(c => Literal(StrLit(c.toString))).toList)
+          val chars = if rightInclusive then lower.head to upper.head else lower.head until upper.head
+          Or(chars.iterator.map(c => Literal(StrLit(c.toString))).toList)
         case (IntLit(lower), IntLit(upper)) =>
-          Or((lower to upper).map(i => Literal(IntLit(i))).toList)
+          val ints = if rightInclusive then lower to upper else lower until upper
+          Or(ints.iterator.map(i => Literal(IntLit(i))).toList)
         case _ =>
           error(msg"Range patterns are not supported in pattern compilation." -> pattern.toLoc)
           Never
