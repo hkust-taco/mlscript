@@ -1390,6 +1390,26 @@ if x is
   false then "no"
 ```
 
+### Range Patterns
+
+Both bounds must be literals of the same kind. Integer bounds match only
+integers. Decimal bounds match numbers, including integers and fractions.
+Character bounds match a single character. Both operators include the lower
+bound. `..<` excludes the upper bound and `..=` includes it.
+
+```mlscript
+1.5 is (0 ..< 3)        // false
+1.5 is (0.0 ..< 3.0)    // true
+1 is (0.0 ..< 3.0)      // true
+3.0 is (0.0 ..< 3.0)    // false
+1.5 is (0 ..< 3.0)      // error, mixed integer and decimal bounds
+"z" is ("a"..="z")      // true
+"ab" is ("a"..="z")     // false
+```
+
+`@compile` currently supports integer and character ranges. It rejects
+decimal ranges at compile time.
+
 ### Wildcard Pattern
 
 ```mlscript

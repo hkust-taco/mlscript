@@ -60,6 +60,13 @@ pattern Fraction = 0.0 ..< 2.0
 [1 is Fraction, 1.5 is Fraction, "1" is Fraction]
 //│ = [true, true, false]
 
+// The kinds of both literals determine the domain, even for integral bounds.
+:e
+pattern MixedNumbers = 0 ..< 3.0
+//│ ╔══[COMPILATION ERROR] The upper and lower bounds of range patterns should be literals of the same type.
+//│ ║  l.+1: 	pattern MixedNumbers = 0 ..< 3.0
+//│ ╙──      	                       ^^^^^^^^^
+
 // A whole character match and a prefix match consume different inputs.
 :expect [false, false, false, true]
 ["ab" is Lower, ["a"] is Lower, 1 is ("0"..="9"), "ab" is (Lower ~ "b")]
