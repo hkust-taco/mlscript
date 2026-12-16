@@ -33,13 +33,13 @@ pattern Test = (0 as x) => 2
 //│ elaborated pattern body: (0 as x‹x¹›) => 2
 
 pattern Test(x) = 0 as x | 1 as x
-//│ elaborated pattern body: 0 as x‹x²› ∨ 1 as x‹x²›
+//│ elaborated pattern body: 0 as x‹x²› ∨ 1 as x‹x³›
 
 pattern Test(x) = 0 as x | (1 as x)
-//│ elaborated pattern body: 0 as x‹x³› ∨ 1 as x‹x³›
+//│ elaborated pattern body: 0 as x‹x⁴› ∨ 1 as x‹x⁵›
 
 pattern Test(x) = 0 as x | (1 as x)
-//│ elaborated pattern body: 0 as x‹x⁴› ∨ 1 as x‹x⁴›
+//│ elaborated pattern body: 0 as x‹x⁶› ∨ 1 as x‹x⁷›
 
 pattern Test(x) = (0 as x) | (1 as x)
-//│ elaborated pattern body: 0 as x‹x⁵› ∨ 1 as x‹x⁵›
+//│ elaborated pattern body: 0 as x‹x⁸› ∨ 1 as x‹x⁹›

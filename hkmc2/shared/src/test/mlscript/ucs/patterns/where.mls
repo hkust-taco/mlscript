@@ -39,7 +39,7 @@ foo(Pair(4, 0))
 //│ = false
 
 
-// Should we report `a` and `b` as inconsistent variables?
+// The guard sees both bindings in its own alternative.
 fun bar(p) = p is
   (Pair(a, b) where a > b) | Int
 
@@ -53,9 +53,17 @@ bar(Pair(4, 3))
 //│ = true
 
 
+// The enclosing guard cannot see names local to the Pair alternative.
 :e
+:w
 fun baz(p) = p is
   (Pair(a, b) | Int) where a > b
+//│ ╔══[WARNING] Unused pattern binding: a.
+//│ ║  l.+2: 	  (Pair(a, b) | Int) where a > b
+//│ ╙──      	        ^
+//│ ╔══[WARNING] Unused pattern binding: b.
+//│ ║  l.+2: 	  (Pair(a, b) | Int) where a > b
+//│ ╙──      	           ^
 //│ ╔══[COMPILATION ERROR] Name not found: a
 //│ ║  l.+2: 	  (Pair(a, b) | Int) where a > b
 //│ ╙──      	                           ^

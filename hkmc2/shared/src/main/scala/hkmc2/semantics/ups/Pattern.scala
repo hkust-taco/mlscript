@@ -72,8 +72,8 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Synonym(_) => Nil
     case And(patterns) => patterns.flatMap(_.symbols)
     case Or(patterns) =>
-      // We have checked that bindings are consistent in the elaboration stage.
-      // Inconsistent bindings are not associated with symbols.
+      // Instantiation projects each alternative to the same join symbols
+      // before specialization can flatten or discard alternatives.
       patterns.find(_ != Never).fold(Nil)(_.symbols)
     case Not(_) => Nil
     case Rename(pattern, name) => name :: pattern.symbols

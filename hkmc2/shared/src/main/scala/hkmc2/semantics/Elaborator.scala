@@ -1309,7 +1309,7 @@ extends Importer:
         case _ =>
           val firstPattern = this.pattern(pattern)
           firstPattern.variables.report
-          (ctx ++ firstPattern.variables.allocate).givenIn:
+          (ctx ++ firstPattern.variables.bindings).givenIn:
             mkMatch(scrutinee(), firstPattern, innerSplit) ~: negative
   
   /** Desugar a list of trees as a term split. The returned function takes a
@@ -1380,7 +1380,7 @@ extends Importer:
         val scrutinee = term(scrutineeTree, Trm)(using curCtx)
         val pattern = this.pattern(patternTree)(using curCtx)
         pattern.variables.report
-        val resCtx = curCtx ++ pattern.variables.allocate
+        val resCtx = curCtx ++ pattern.variables.bindings
         (resCtx, (scrutinee, pattern) :: matches)
     // As `matches` is reversed, we should process it from the left.
     val split = matches.foldLeft(consequent(using innerCtx)):
@@ -1403,7 +1403,7 @@ extends Importer:
         case Under() => innerSplit
         case coda => term(mk(coda), Trm).reference: scrutinee =>
           val pattern = this.pattern(patternTree)
-          val innerCtx = ctx ++ pattern.variables.allocate
+          val innerCtx = ctx ++ pattern.variables.bindings
           mkMatch(scrutinee(), pattern, innerSplit(using innerCtx)) ~: End
       (ctx, split)
     // Handle splits on binary operators.
@@ -1448,7 +1448,7 @@ extends Importer:
       val (firstPatternTree, _) :: matches = disaggregate(patternAndMatches)
       val firstPattern = this.pattern(mk(firstPatternTree))
       firstPattern.variables.report
-      (ctx ++ firstPattern.variables.allocate).givenIn:
+      (ctx ++ firstPattern.variables.bindings).givenIn:
         val split = expandMatches(matches):
           consequentTree match
             case L(tree) =>
@@ -2754,8 +2754,7 @@ extends Importer:
         val args = matchers.map(p => constructor(syntheticLocalRef(p.sym), N, p.sym.id))
         val head = constructor(term(name, Ptrn), S(args), name)
         val output = VarSymbol(new Ident("output").withLocOf(name), mut = false)
-        val matched = head binds output.id
-        matched.symbol = output
+        val matched = Pattern.Alias(head, output.id)(output)
         val branch = mkMatch(syntheticLocalRef(input), matched, Else(syntheticLocalRef(output))(N))
         ifLike(Keyword.`if`, IfLikeForm.ReturningIf, branch ~: End, name.toLoc)
     // The owner is the pattern's object, so the flags are those of an object member.
@@ -3544,9 +3543,8 @@ extends Importer:
               Tree.Under()
             // Elaborate the pattern body with the pattern parameters.
             val extractionBindings = extractionParams.iterator.map(p => p.sym.name -> p.sym).toMap
-            val pat = pattern(rhs, extractionBindings)(
+            val pat = pattern(rhs, S(extractionBindings))(
               using ctx ++ patternParams.iterator.map(p => p.sym.name -> p.sym))
-            // Report all invalid variables we found in the top-level pattern.
             pat.variables.report
             extractionParams.foreach: param =>
               val name = param.sym.name
@@ -3554,21 +3552,11 @@ extends Importer:
               if visible isnt param.sym then
                 raise(ErrorReport(msg"Extraction parameter '$name' has no binding because a later parameter shadows it." ->
                   param.sym.toLoc :: msg"The later parameter is declared here." -> visible.toLoc :: Nil))
-              // An inconsistent or negated binding already has a diagnostic at the offending sub-pattern.
-              else if !pat.variables.varMap.contains(name) && !pat.variables.invalidVars.exists(_._1.id.name == name) then
+              // Local or invalid aliases already have a diagnostic at the offending sub-pattern.
+              else if !pat.variables.varMap.contains(name) && !pat.variables.invalidVars.exists(_._1.id.name == name)
+                  && !pat.variables.locals.exists(_.binding.first.id.name == name) then
                 raise(ErrorReport(msg"Pattern '${patSym.nme}' does not bind extraction parameter '$name'." ->
                   param.sym.toLoc :: Nil))
-            // Pair the remaining variables with the extraction parameters.
-            // Guarded aliases already use these symbols so their elaborated
-            // references remain valid. Extra bindings are harmless and only warrant a warning
-            // when no guard (`where` clause) uses them.
-            val guardedNames = pat.varNamesUsedInGuards
-            pat.variables.varMap.foreach: (name, aliases) =>
-              extractionBindings.get(name) match
-                case S(symbol) => aliases.foreach(_.symbol = symbol)
-                case N if !guardedNames.contains(name) =>
-                  raise(WarningReport(msg"Unused pattern binding: $name." -> aliases.head.toLoc :: Nil))
-                case _ => ()
             scoped("ucs:ups")(log(dbg"elaborated pattern body: ${pat.showDbg}"))
             scoped("ucs:ups:tree")(log(dbg"elaborated pattern body: ${pat.showAsTree}"))
             // A definition without pattern parameters defines a pattern object (see `PatternDef.isPatternObject`):
@@ -4119,7 +4107,7 @@ extends Importer:
           case N => candidate.map(_.ref(S(id)))
       case S(elem) => S(elem.ref(S(id)))
   
-  def pattern(t: Tree): Ctxl[Pattern] = pattern(t, Map.empty)
+  def pattern(t: Tree): Ctxl[Pattern] = pattern(t, N)
 
   /** The constructor pattern that tests a value against `target`, which refers to a class, an
     * object, a pattern, or a pattern parameter. `arguments` are the patterns written in its
@@ -4138,8 +4126,24 @@ extends Importer:
       -> tree.toLoc :: Nil))
     UnitLit(false).withLocOf(tree)
 
-  private def pattern(t: Tree, extractionBindings: Map[Str, VarSymbol]): Ctxl[Pattern] =
-    import ucs.{Ctor, unapply, error}, ucs.extractors.*, Keyword.{constructor as _, *}, Pattern.*, InvalidReason.*
+  /** Elaborate a pattern in one binding scope. A definition exports its declared
+    * extraction parameters. Matches and transformations export every common name.
+    */
+  private def pattern(t: Tree, extractionBindings: Opt[Map[Str, VarSymbol]]): Ctxl[Pattern] =
+    import ucs.{Ctor, unapply, error}, ucs.extractors.*, Keyword.{constructor as _, *}, Pattern.*
+    // Track source occurrences, since nested alternatives can bind unrelated
+    // variables with the same name. Only diagnostics depend on free-name analysis.
+    lazy val usedInGuards = mutable.HashSet.empty[Binding]
+    def bind(pattern: Pattern, id: Ident): Alias =
+      val symbol = extractionBindings.flatMap(_.get(id.name)) match
+        case S(declared) =>
+          // Each occurrence has its own flow and retains the assignment
+          // rules and diagnostic origin of the declared extraction.
+          val site = VarSymbol(declared.id, mut = declared.mut)
+          site.decl = declared.decl
+          site
+        case N => VarSymbol(id, mut = true)
+      Alias(pattern, id)(symbol)
     /** String range bounds must be single characters. */
     def isInvalidStringBounds(lo: StrLit, hi: StrLit)(using Raise): Bool =
       val ds = collection.mutable.Buffer.empty[(Message, Option[Loc])]
@@ -4177,9 +4181,10 @@ extends Importer:
       // A transform consumes its inner bindings; they are not extraction
       // parameters of the surrounding definition, even if their names coincide.
       val pattern = this.pattern(lhs)
+      pattern.variables.report
       // The symbol allocated here will be bound in `split` to the values
       // destructed from the scrutinee.
-      val variables = pattern.variables.allocate
+      val variables = pattern.variables.bindings
       // The `VarSymbol` created here is used as the parameters of the
       // lambda expression generated by extraction (such as `p => t`).
       // To avoid duplicating `t`, we generate a lambda function before the
@@ -4187,7 +4192,7 @@ extends Importer:
       // - `contextEntries` will be added to the context
       // - `correspondence` is mapping from symbols representing variables
       //   in the pattern to symbols for parameters to be used in the `term`.
-      val (contextEntries, correspondence) = variables.iterator.map:
+      val (contextEntries, correspondence) = variables.map:
         case (name, symbol) =>
           // We create a symbol specifically for `Param` for each variable to
           // avoid redundantly redeclaring symbols in `Scope` during code
@@ -4195,7 +4200,6 @@ extends Importer:
           val parameterSymbol = VarSymbol(symbol.id, erasedType = N, mut = false)
           (name -> parameterSymbol, symbol -> parameterSymbol)
       .toList.unzip
-      pattern.variables.report // Report all invalid variables we found in `pattern`.
       Transform(pattern, correspondence, term(rhs, Trm)(using ctx ++ contextEntries))
     /** Elaborate tuple patterns like `[p1, p2, ...ps, pn]`. */
     def tuple(ts: Ls[Tree], source: Tree): Ctxl[Pattern.Tuple] =
@@ -4234,7 +4238,7 @@ extends Importer:
         case (acc, InfixApp(id: Ident, Keywrd(Keyword.`:`), p)) => (id, go(p)) :: acc
         case (acc, InfixApp(key: StrLit, Keywrd(Keyword.`:`), p)) =>
           ((Ident(key.value): Ident).withLocOf(key), go(p)) :: acc
-        case (acc, Pun(false, p)) => (p, Variable(p)) :: acc
+        case (acc, Pun(false, p)) => (p, bind(Pattern.Wildcard(), p)) :: acc
         case (acc, t) =>
           raise(ErrorReport(msg"Unexpected record property pattern." -> t.toLoc :: Nil))
           acc
@@ -4291,21 +4295,24 @@ extends Importer:
       case p as q => q match
         // New resolution distinguishes bindings from constructors by capitalization.
         case id: Ident if newResolution =>
-          if id.name.isUncapitalized then go(p) binds id
+          if id.name.isUncapitalized then bind(go(p), id)
           else Chain(go(p), constructor(term(id, Ptrn), N, id))
         // Legacy resolution classifies the name by eager lookup.
         case id: Ident => ident(id) match
           case S(target) if target.symbol.exists(_.isInstanceOf[VarSymbol]) =>
             // If the target is a variable, we should shadow it. This check is
             // probably insufficient as there are more cases.
-            go(p) binds id
+            bind(go(p), id)
           case S(target) => Chain(go(p), constructor(target, N, id))
-          case N => go(p) binds id // Fallback to alias.
+          case N => bind(go(p), id) // Fallback to alias.
         // `p as q` where `q` is not an identifier is elaborated into chain.
         case _: Tree => Chain(go(p), go(q))
       case p where t =>
         val q = go(p)
-        Guarded(q, term(t, Trm)(using ctx ++ q.variables.allocate(extractionBindings)))
+        val guard = term(t, Trm)(using ctx ++ q.variables.bindings)
+        q.variables.varMap.foreach: (name, binding) =>
+          if guard.freeVars.contains(name) then usedInGuards += binding
+        Guarded(q, guard)
       case Under() => Pattern.Wildcard().withLocOf(t)
       // Singleton blocks like `{1}`.
       case Block(p :: Nil) => go(p)
@@ -4336,7 +4343,7 @@ extends Importer:
       // Constructor patterns can be written in the infix form.
       case OpApp(lhs, op, rhss) => constructor(term(op, Ptrn), S(go(lhs) :: rhss.map(go)), t)
       // Constructor patterns without arguments
-      case id @ Ident(name) if name.isUncapitalized => Variable(id)
+      case id @ Ident(name) if name.isUncapitalized => bind(Pattern.Wildcard(), id)
       case id: Ident if newResolution => constructor(term(id, Ptrn), N, id)
       case id @ Ident(name) => ident(id) match
         case S(target) => constructor(target, N, id)
@@ -4352,7 +4359,26 @@ extends Importer:
       case _: Tree =>
         raise(ErrorReport(msg"Unrecognized pattern (${t.describe})." -> t.toLoc :: Nil))
         Pattern.Wildcard()
-    go(t)
+    val result = go(t)
+    val variables = result.variables
+    def used(binding: Binding): Bool = usedInGuards.contains(binding) || (binding match
+      case join: Join => used(join.left) || used(join.right)
+      case _: Alias => false)
+    def warnIfUnused(binding: Binding): Unit =
+      if !used(binding) then
+        raise(WarningReport(msg"Unused pattern binding: ${binding.symbol.name}." -> binding.first.toLoc :: Nil))
+    extractionBindings.foreach: parameters =>
+      variables.varMap.foreach: (name, binding) =>
+        if !parameters.contains(name) then warnIfUnused(binding)
+    variables.locals.foreach: local =>
+      val name = local.binding.symbol.name
+      // Another field can supply a same-named extraction. Its symbol is
+      // independent of this local and its guards.
+      if extractionBindings.exists(_.contains(name)) && !variables.varMap.contains(name) then
+        error(msg"Extraction parameter '$name' must be bound in every alternative." -> local.binding.first.id.toLoc,
+          msg"The variable is missing from this sub-pattern." -> local.missingFrom.toLoc)
+      else warnIfUnused(local.binding)
+    result
   
   private def typeParams(t: TyTup): Ls[Param] = t.tys.flatMap:
     case id: Ident =>

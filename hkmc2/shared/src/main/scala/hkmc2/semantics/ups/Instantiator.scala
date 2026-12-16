@@ -48,7 +48,9 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
       else
         val subst = defn.patternParams.iterator.map(_.sym).zip(instantiation.arguments).toMap
         log("Instantiating " + instantiation.showDbg)
-        val body = instantiate(defn.pattern)(using subst)
+        val exported = defn.extractionParams.iterator.flatMap: param =>
+          defn.pattern.variables.varMap.get(param.sym.name)
+        val body = inScope(defn.pattern, exported)(using subst)
         // Extraction parameters select the declared bindings even when the
         // caller omits the extraction arguments. Keep this projection inside
         // the synonym so enclosing patterns see its output at every use.
@@ -84,8 +86,21 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
     progress(instantiation)
     instantiation
   
+  /** The matcher returns a record keyed by the names that escape this
+    * scope. Project each contributing site to its final join before
+    * specialization flattens disjunctions. Local aliases must not add
+    * fields, even if an enclosing binding has the same name.
+    */
+  private def inScope(pattern: SP, exported: Iterator[SP.Binding])(using subst: Instantiator.Subst): Pat =
+    val outputs = exported.flatMap: binding =>
+      binding.aliases.map(alias => alias.symbol -> binding.symbol)
+    loop(pattern)(using subst, outputs.toMap)
+
   /** Instantiate the given pattern with a substitution map. */
-  def instantiate(pattern: SP)(using subst: Map[VarSymbol, Pat]): Pat = pattern match
+  def instantiate(pattern: SP)(using Instantiator.Subst): Pat =
+    inScope(pattern, pattern.variables.varMap.valuesIterator)
+
+  private def loop(pattern: SP)(using subst: Instantiator.Subst, outputs: Map[VarSymbol, VarSymbol]): Pat = pattern match
     case SP.Constructor(target, arguments) => target.resolvedSym match
       // Look up the corresponding pattern from the substitution.
       case S(symbol: VarSymbol) => subst(symbol)
@@ -104,7 +119,7 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
                     // The names are not from the source and are retrieved from
                     // parameters in class definitions. Therefore, no `Loc`
                     // should be attached.
-                    S(new Ident(param.sym.id.name) -> instantiate(argument))
+                    S(new Ident(param.sym.id.name) -> loop(argument))
                   case (param, argument) =>
                     error(msg"Parameter `${param.sym.nme}` is not accessible." -> param.toLoc)
                     N
@@ -127,14 +142,14 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
           // TODO(after we defined the semantics of pattern parameters): We need
           // to partition the arguments into pattern arguments and extraction
           // arguments here.
-          val patternArguments = arguments.getOrElse(Nil).map(instantiate(_))
+          val patternArguments = arguments.getOrElse(Nil).map(loop(_))
           val instantiation = Instantiation(symbol, patternArguments)(pattern.toLoc)
           Synonym(schedule(instantiation))
         case N => lastWords(s"Expected target symbol to be a Class-like Symbol, got ${symbol.getClass.getSimpleName}")
       case N => lastWords(s"Missing symbol for constructor pattern `${target.showAsTree}`")
-    case SP.Composition(true, left, right) => instantiate(left) or instantiate(right)
-    case SP.Composition(false, left, right) => instantiate(left) and instantiate(right)
-    case SP.Negation(pattern) => Not(instantiate(pattern))
+    case SP.Composition(true, left, right) => loop(left) or loop(right)
+    case SP.Composition(false, left, right) => loop(left) and loop(right)
+    case SP.Negation(pattern) => Not(loop(pattern))
     case SP.Wildcard() => Wildcard
     case SP.Literal(literal) => Literal(literal)
     case SP.Range(lower, upper, rightInclusive) =>
@@ -159,17 +174,17 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
     case SP.Tuple(leading, spread) =>
       val instantiatedSpread = spread.map:
         case (spreadKind, middle, trailing) =>
-          (spreadKind, instantiate(middle), trailing.map(instantiate(_)))
+          (spreadKind, loop(middle), trailing.map(loop(_)))
       // A tuple pattern's location spans its brackets, which none of its sub-patterns covers.
-      Tuple(leading.map(instantiate(_)), instantiatedSpread).withLocOf(pattern)
+      Tuple(leading.map(loop(_)), instantiatedSpread).withLocOf(pattern)
     case SP.Record(fields) => Record:
-      fields.iterator.map((id, pattern) => (id, instantiate(pattern))).to(SeqMap)
+      fields.iterator.map((id, pattern) => (id, loop(pattern))).to(SeqMap)
     case SP.Chain(first, second) =>
       error(msg"Pattern chaining is not supported in pattern compilation." -> pattern.toLoc)
       Never
-    case alias @ SP.Alias(pattern, id) => alias.symbolOption match
-      case N => instantiate(pattern)
-      case S(symbol) => Rename(instantiate(pattern), symbol)
+    case alias @ SP.Alias(pattern, id) => outputs.get(alias.symbol) match
+      case N => loop(pattern)
+      case S(symbol) => Rename(loop(pattern), symbol)
     // Pattern arguments are accessible throughout the pattern.
     case SP.Transform(pattern, parameters, transform) =>
       Extract(instantiate(pattern), parameters, transform)
@@ -189,5 +204,7 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
               msg"Note: Patterns only support the `@compile` annotation." -> pattern.toLoc)
             acc
           case N => true
-      instantiate(pattern)
-    case _: SP.Guarded => TODO("instantiate for Guarded")
+      loop(pattern)
+    case SP.Guarded(_, guard) =>
+      error(msg"Pattern compilation does not support `where` guards." -> guard.toLoc)
+      Never

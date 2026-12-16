@@ -40,6 +40,27 @@ Moving every transformation to the end of a match would break the guard.
 Evaluating every successful field immediately does needless work and can
 throw or diverge in the first example.
 
+## Which binding does a guard read?
+
+In `([x, _] where x > 0) | ([_, x] where x > 0)`, the guards read
+different elements. On `[0, 2]` the first guard fails and the second
+succeeds. A transformation around the whole disjunction should see `2`.
+Sharing a symbol between those two sites can cause the second guard to
+reuse the first site's value.
+
+Each written alias owns a symbol. For each name common to both arms,
+[`Pattern.Join`](../hkmc2/shared/src/main/scala/hkmc2/semantics/Pattern.scala)
+retains the two incoming bindings. A guard resolves names in the pattern
+it guards. An inner guard sees the corresponding site and an outer guard
+sees the join. This also keeps the shapes inferred for one arm out of the
+other arm's guard.
+
+`SplitCompiler` forwards the successful arm's value under the joined symbol.
+`Instantiator` maps the contributing sites to a common output field before
+specialization flattens alternatives. Neither operation needs to rerun a
+transformation. The [guard tests](../hkmc2/shared/src/test/mlscript/ucs/patterns/GuardedPatternBindings.mls)
+cover both positions and nested joins.
+
 ## Where the implementations share work
 
 * [SplitCompiler](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/SplitCompiler.scala)
