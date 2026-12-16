@@ -160,8 +160,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     // Under single inheritance, each strictly more specific class matches
     // at least one more class head. Keep the sort stable for unrelated heads.
     val orderedClasses = classes.map((cls, test) => cls -> impliedClasses(cls, test)).sortBy(-_._2.size)
-    // Literal ranges can contribute many heads. Keep them in source order
-    // and dispatch on them before their more general classes.
+    // Dispatch on literals in source order before their more general classes.
     val literals = heads.iterator.collect:
       case lit: syntax.Literal => lit -> (if classes.isEmpty then Set.empty else impliedClasses(lit, FlatPattern.Lit(lit)))
     val ordered: Iterator[(Head, Set[ClassLikeHead])] = literals ++ orderedClasses
