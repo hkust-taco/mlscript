@@ -1,0 +1,62 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile }
+
+
+// The ordinary matcher tests the domain of a range and compares its input with both bounds.
+:sjs
+fun inRange(x) = x is (1 ..< 4)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let inRange;
+//│ inRange = function inRange(x) {
+//│   let isGreaterThanLower, isLessThanUpper;
+//│   if (globalThis.Number.isInteger(x)) {
+//│     isGreaterThanLower = 1 <= x;
+//│     if (isGreaterThanLower === true) {
+//│       isLessThanUpper = x < 4;
+//│       if (isLessThanUpper === true) { return true }
+//│       return false;
+//│     }
+//│     return false;
+//│   }
+//│   return false;
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// FIXME: The compiled matcher has one branch for each value of an integer or character range,
+// so its code grows with the range.
+:sjs
+fun inCompiledRange(x) = x is @compile (1 ..< 4)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let inCompiledRange;
+//│ inCompiledRange = function inCompiledRange(x) {
+//│   let matchSuccess, inlinedVal;
+//│   switch (x) {
+//│     case 1:
+//│       inlinedVal = true;
+//│       break;
+//│     case 2:
+//│       inlinedVal = true;
+//│       break;
+//│     case 3:
+//│       inlinedVal = true;
+//│       break;
+//│     default:
+//│       inlinedVal = false;
+//│   }
+//│   matchSuccess = inlinedVal /* as!! Bool */;
+//│   if (matchSuccess === true) { return true }
+//│   return false;
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [false, true, true, false, false]
+[inCompiledRange(0), inCompiledRange(1), inCompiledRange(3), inCompiledRange(4), inCompiledRange(1.5)]
+//│ = [false, true, true, false, false]
+
+// FIXME: Lowering recurses once for each of these branches, and a large range exhausts its stack.
+:fixme
+fun inLargeRange(x) = x is @compile (0 ..< 3000)
+//│ /!!!\ Uncaught error: java.lang.StackOverflowError
