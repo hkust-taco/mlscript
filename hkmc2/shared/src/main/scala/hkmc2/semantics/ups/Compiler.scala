@@ -439,6 +439,12 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       val complete = completeComponents(scrutinee, components, aliases)(identity)
       (makeConsequent, alternative) =>
         Branch(results.matches.safeRef, complete(makeConsequent, Split.End)) ~: alternative
+    case Record(fields) if fields.isEmpty =>
+      // Nonempty records test object membership when reading their fields.
+      // The empty pattern has no field reads to establish this condition.
+      val success = completePattern(Wildcard, scrutinee, subScrutinees, aliases)
+      (makeConsequent, alternative) =>
+        Branch(scrutinee.safeRef, FlatPattern.Record(Nil), success(makeConsequent, Split.End)) ~: alternative
     case Record(fields) if isMatchOnly =>
       testFields(scrutinee, fields.iterator.map((field, pattern) => subScrutinees.named(field) -> pattern))
     case Record(fields) =>
