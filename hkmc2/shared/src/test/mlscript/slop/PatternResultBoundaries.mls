@@ -38,3 +38,20 @@ if 0 is Reader as read then read({answer: 42})
 pattern Delegate(pattern P) = (_ => (x => x.answer)) >> P >> (_ => 0)
 if 0 is Delegate(read => read({answer: 42})) as result then result
 //│ = 0
+
+
+// Returning the pattern object lets callers supply their own inputs to its methods.
+:breakme
+:e
+private pattern Trim = text => text.trim()
+fun exportedPattern() = Trim
+if 'ok is Trim as result then result
+//│ = "ok"
+
+// Returning a method separately also exposes the operation.
+:breakme
+:e
+private pattern Strip = text => text.trim()
+fun exportedMethod() = Strip.apply
+if 'ok is Strip as result then result
+//│ = "ok"
