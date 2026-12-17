@@ -71,20 +71,44 @@ if 0 is Delegate(read => read({answer: 42})) as result then result
 
 
 // Returning the pattern object lets callers supply their own inputs to its methods.
-:breakme
 :e
 private pattern Trim = text => text.trim()
 fun exportedPattern() = Trim
 if 'ok is Trim as result then result
-//│ = "ok"
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private pattern Trim = text => text.trim()
+//│ ║        	                               ^^^^^^^^^
+//│ ╟── Cannot resolve member 'trim' of a value with unknown shape.
+//│ ╟── Pattern 'Trim' accepts values of unknown shape.
+//│ ║  l.+1: 	private pattern Trim = text => text.trim()
+//│ ║        	^^^^^^^^^^^^^^^^^^^^
+//│ ╟── This value is returned here.
+//│ ║  l.+2: 	fun exportedPattern() = Trim
+//│ ║        	                        ^^^^
+//│ ╟── 'exportedPattern' is exposed by this compilation unit.
+//│ ║  l.+2: 	fun exportedPattern() = Trim
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Returning a method separately also exposes the operation.
-:breakme
 :e
 private pattern Strip = text => text.trim()
 fun exportedMethod() = Strip.apply
 if 'ok is Strip as result then result
-//│ = "ok"
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private pattern Strip = text => text.trim()
+//│ ║        	                                ^^^^^^^^^
+//│ ╟── Cannot resolve member 'trim' of a value with unknown shape.
+//│ ╟── Pattern 'Strip' accepts values of unknown shape.
+//│ ║  l.+1: 	private pattern Strip = text => text.trim()
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── This value is returned here.
+//│ ║  l.+2: 	fun exportedMethod() = Strip.apply
+//│ ║        	                       ^^^^^^^^^^^
+//│ ╟── 'exportedMethod' is exposed by this compilation unit.
+//│ ║  l.+2: 	fun exportedMethod() = Strip.apply
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // A string at the first site cannot justify the selection on the integer passed to apply.

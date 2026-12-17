@@ -3655,6 +3655,25 @@ class NewResolver:
   private def patternParameterOutput(parameter: Param): (Message, Opt[Loc]) =
     msg"Pattern parameter '${parameter.sym.nme}' accepts patterns whose outputs have an unknown shape." -> parameter.toLoc
 
+  /** Recover the pattern receiver of an inherited Runtime.Pattern operation, including
+    * when a caller has stored or returned the method. The remaining path leads from
+    * the scope containing the pattern to the consumer of the operation.
+    */
+  private[semantics] def patternReceiver(callable: CallableTypeShape, marks: Ls[Marks])
+      (using ResolutionContext): Opt[(PatternDef, Ls[Marks])] = callable.declaration match
+    case S(origin) if State.runtimeSymbolsInitialized && origin.definition.owner.exists(_ is State.patternClsSymbol) =>
+      // A method on an ordinary subclass follows the same first two exits.
+      // Require the actual pattern singleton immediately outside the parent
+      // instance. A pattern further out could simply enclose the subclass.
+      receiverPath(marks)((_, site) => site) match
+        case ExitMark(method, _, _) :: ExitMark(parent, _, _) :: ExitMark(receiver, _, _) :: outer
+            if (method.symbol is origin.definition.tsym) && (parent.symbol is State.patternClsSymbol) =>
+          receiver.symbol match
+            case pattern: PatternSymbol => pattern.defn.map((_, outer))
+            case _ => N
+        case _ => N
+    case _ => N
+
   /** Admit the inputs that the definition of `pattern` receives through its object, to which a
     * term refers. The methods of the object match their arguments against the definition, and
     * resolution does not follow these arguments from the calls of the methods to the definition.

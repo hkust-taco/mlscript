@@ -346,6 +346,7 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
             if ds.clsDef.isEmpty then
               signature(td, path)
               memberResult(td, marks, path)
+          case pattern: PatternDef => patternInterface(pattern, marks, path)
           case _ => parameters(shape.unappliedParams, path, N)
         ds.clsDef.foreach(exposeClassInterface)
       case intro: IntroShape => intro.trm match
@@ -377,6 +378,11 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
           exposeWrite(td, lookup.instantiate(bindings), writePath)
       case base: BaseShape => exposeClassInterface(base.defn)
       case callable: CallableTypeShape =>
+        // The inherited method belongs to the runtime. Its receiver can be a
+        // local pattern even when the pattern object itself never escapes.
+        resolver.patternReceiver(callable, marks).foreach: (pattern, outer) =>
+          val site = source(pattern.bsym).resSym
+          patternInterface(pattern, ExitMark(ResolutionBoundary(pattern.sym), S(site), NoMarks) :: outer, path)
         callable.declaration.filter(origin => rctx.state.isOwnedSym(origin.definition.tsym)).foreach: origin =>
           val td = origin.definition
           memberInterface(td, path)
