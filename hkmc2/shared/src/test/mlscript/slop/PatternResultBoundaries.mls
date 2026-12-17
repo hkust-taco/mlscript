@@ -231,6 +231,20 @@ if [1, 's] is @compile Both(_) as pair then pair.0.toUpperCase()
 //│ ╙──      	    ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+// A nested call inside the argument loses the distinction between the two uses.
+// This is the same boundary limitation as Wrapped above.
+:breakme
+:e
+if [1, 's] is Both(Identity) as pair then pair.0.toUpperCase()
+//│ ═══[RUNTIME ERROR] TypeError: pair.at(...).toUpperCase is not a function
+
+// A transformation also introduces its own shared parameter for x.
+:breakme
+:e
+if [1, 's] is Both(x => x) as pair then pair.0.toUpperCase()
+//│ ═══[RUNTIME ERROR] TypeError: pair1.at(...).toUpperCase is not a function
+
+
 // Eager resolution checks all candidates reaching each selection.
 #lang(eagerResolution: true)
 
