@@ -60,8 +60,20 @@ throw or diverge in the first example.
   building all field results before selecting an alternative can force
   transformations that no selected path needs.
 
-A compiled guard first calls a matcher for the entire guarded pattern.
-This commits to the winning alternative before evaluating the condition.
+Both matchers finish the inner choice before checking an enclosing guard.
+In `([x, _] | [_, x]) where x > 0` on `[0, 2]`, the first arm binds
+`x` to `0`. The guard rejects the match. Moving the guard into each arm
+would let the second arm succeed with `x` bound to `2`.
+
+In an ordinary split, normalization fills an open end with the next
+alternative. Putting the guard at that open end would let its failure
+retry the choice. For a guarded pattern containing a choice, `SplitCompiler`
+finishes the inner split with the winning bindings and any requested
+outputs, then checks the guard outside it. A prefix match can also pass
+on the unconsumed suffix. Without an inner choice the guard can run
+directly in the success continuation.
+
+A compiled guard calls a matcher for the entire guarded pattern.
 A Boolean caller can require a value-producing matcher for the guard's
 bindings. For example, in `[x, 1 => f()] where x > 0` a Boolean match
 needs the value of `x` but only a test of the second element. The

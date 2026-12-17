@@ -1579,6 +1579,16 @@ fun foo(p) = p is
     a == 0
 ```
 
+A guard on a disjunction checks the bindings of its first successful
+alternative. If the guard fails, the whole guarded pattern fails. To let
+the next alternative run when a condition fails, put the guard inside
+the alternative. Ordinary matching and `@compile` follow the same rule.
+
+```mlscript
+[0, 2] is (([x, _] | [_, x]) where x > 0)    // false
+0 is ((0 where false) | 0)                   // true
+```
+
 ### Named Pattern (`is t` Capture)
 
 ```mlscript

@@ -76,6 +76,85 @@ pattern Fallback = 1 | OnlyZero
 ['text is @compile OnlyZero, 1 is @compile Fallback, 0 is @compile Fallback]
 //│ = [false, true, true]
 
+
+// Both arms match. The outer guard should see the first binding once.
+fun positive(x) = { print(x), x > 0 }
+pattern Checked = ([x, _] | [_, x]) where positive(x)
+
+:expect false
+[0, 2] is Checked
+//│ > 0
+//│ = false
+
+:expect false
+[0, 2] is @compile Checked
+//│ > 0
+//│ = false
+
+
+// Retrying the choice can throw even with a pure guard. The first arm
+// matched 0, so the matcher should never request the second arm's result.
+pattern FailingArm = 0 => Zero.apply(1)
+pattern GuardedChoice = (0 | FailingArm) as x where x > 0
+
+:expect false
+0 is GuardedChoice
+//│ = false
+
+:expect false
+0 is @compile GuardedChoice
+//│ = false
+
+
+// A guard inside the first arm can reject it. A guard outside the
+// disjunction must let the enclosing alternative handle rejection.
+pattern TryNext = (0 where false) | 0 => 2
+pattern Recover = (((0 | FailingArm) as x where x > 0) => x) | 0 => 3
+
+:expect [2, 3]
+[TryNext.apply(0), Recover.apply(0)]
+//│ = [2, 3]
+
+:expect [2, 3]
+if 0 is @compile TryNext as a and 0 is @compile Recover as b then [a, b]
+//│ = [2, 3]
+
+
+// The choice can be inside a tuple field. A successful guard passes
+// both the transformed output and the winning binding to its caller.
+pattern One = 0 => 1
+fun nested(p) = if p is ([(One | FailingArm) as x] where positive(x)) as xs then [xs, x] else false
+
+:expect [[1], 1]
+nested([0])
+//│ > 1
+//│ = [[1], 1]
+
+:expect false
+nested([1])
+//│ = false
+
+
+// A tuple component has no local fallback. A rejected guard must leave
+// the entire choice even when the next arm could have matched.
+:expect false
+[0] is [(0 | FailingArm) as x where x > 0]
+//│ = false
+
+// No bindings or output need to cross the choice.
+:expect false
+0 is ((0 | FailingArm) where false)
+//│ = false
+
+
+// A guard on a string prefix keeps the suffix of the winning arm.
+pattern Prefix = ("a" | "ab") as s where s == "ab"
+
+:expect [false, true]
+["ab!" is Prefix ~ "!", "ab!" is (("a" | "ab") as s where s == "a") ~ "b!"]
+//│ = [false, true]
+
+
 // The guard needs x but a Boolean match has no use for the other output.
 pattern FirstPositive = [x, 1 => Zero.apply(1)] where x > 0
 
