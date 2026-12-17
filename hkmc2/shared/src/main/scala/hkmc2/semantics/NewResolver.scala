@@ -3495,7 +3495,10 @@ class NewResolver:
     case Pattern.Guarded(inner, _) => preservesInput(inner)
     case Pattern.Annotated(inner, _) => preservesInput(inner)
     case Pattern.Composition(true, left, right) => preservesInput(left) && preservesInput(right)
-    case Pattern.Tuple(leading, N) => leading.forall(preservesInput)
+    // A spread tuple returns its input only if the middle pattern returns the slice unchanged.
+    case Pattern.Tuple(leading, spread) =>
+      leading.forall(preservesInput) && spread.forall: (_, middle, trailing) =>
+        preservesInput(middle) && trailing.forall(preservesInput)
     case ctor: Pattern.Constructor =>
       isNominal(ctor) && ctor.arguments.forall(_.forall(preservesInput))
     case _ => false
@@ -3510,7 +3513,9 @@ class NewResolver:
     case Pattern.Annotated(inner, _) => transformsElement(inner)
     case Pattern.Composition(_, left, right) => transformsElement(left) || transformsElement(right)
     case Pattern.Chain(left, right) => transformsElement(left) || transformsElement(right)
-    case Pattern.Tuple(elements, N) => elements.exists(transformsElement)
+    case Pattern.Tuple(leading, spread) =>
+      leading.exists(transformsElement) || spread.exists: (_, middle, trailing) =>
+        transformsElement(middle) || trailing.exists(transformsElement)
     case _ => false
 
   /** Propagate possible values to pattern bindings. Constructor tests filter by
@@ -3754,8 +3759,10 @@ class NewResolver:
       case pat @ Pattern.Tuple(leading, spread) =>
         val trailing = spread.fold(Nil)(_._3)
         val required = leading.length + trailing.length
-        val reuseInput = spread.nonEmpty || preservesInput(pat)
+        val reuseInput = preservesInput(pat)
         val output = if reuseInput then N else rctx.tuplePatternOutput(pat)
+        // `index` is the position of `element` among the leading patterns, the middle pattern
+        // and the trailing patterns, which is also the position of its output slot.
         def matchElement(value: TermShape, element: Pattern, index: Int)(using ResolutionContext): Unit =
           matchShapePat(value, element): result =>
             output.foreach((_, slots) => publishActivated(slots(index), result))
@@ -3769,7 +3776,7 @@ class NewResolver:
           val slice = appliedType(prelude.builtins.Indexable, new ::(TypeArgument.invariant(extremeType(true)), Nil))
           // A reference to the helper's prelude result type crosses the pattern's lexical scopes.
           val captured = summon[SrcScope].captureFromRoot(slice)(captureType)
-          matchShapePat(instanceShape(captured), rest)(_ => ())
+          matchElement(instanceShape(captured), rest, leading.length)
         def tupleBindings(tuple: TupleShape, marks: Marks, input: TermShape)(using ResolutionContext): Unit =
           val segments = tuple.segments
           val known = segments.count(_.isInstanceOf[TupleShape.Fixed])
@@ -3789,7 +3796,7 @@ class NewResolver:
           leading.iterator.zipWithIndex.foreach((p, index) => matchElement(element, p, index))
           spread.foreach: (_, rest, trailing) =>
             matchSlice(rest)
-            trailing.foreach(matchShapePat(element, _)(_ => ()))
+            trailing.iterator.zipWithIndex.foreach((p, index) => matchElement(element, p, leading.length + 1 + index))
           result(input, array = false)
         def narrow(value: TermShape)(using ResolutionContext): Unit = value match
           case Marked(tuple: TupleShape, marks) => tupleBindings(tuple, marks, value)

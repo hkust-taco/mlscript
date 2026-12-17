@@ -869,15 +869,27 @@ final class ResolutionContext private[semantics] (
     instances
   def patternOutput(pattern: Pattern)(make: => UnknownValueShape): UnknownValueShape =
     canonical(pattern, _.patternOutputs, pattern)(make)
-  /** Give a rebuilt tuple pattern a tuple literal whose fields track the element outputs.
-    * Allocate its field bindings once at the pattern site, in the scope of its type parameters.
+  /** Give a rebuilt tuple pattern the tuple literal that its matcher constructs: one field per
+    * leading and trailing sub-pattern and, between them, a spread of the middle pattern's output
+    * with the pattern's spread kind. The fields read slots that receive the sub-patterns' outputs,
+    * listed in the order of the sub-patterns. Allocate them once at the pattern site, in the
+    * scope of its type parameters.
     */
   def recordTuplePatternOutput(pattern: Pattern.Tuple, binders: Set[VarSymbol]): Unit =
     pattern.initialData(state)
-    val slots = pattern.leading.iterator.map(_ => TempSymbol(N, initErasedType = N, "element")(using owner)).toVector
-    val tuple = new Tup(slots.iterator.map(slot => PlainFld(SimpleRef(slot)(N))).toList)(syntax.Tree.DummyTup).withLocOf(pattern)
+    def slot(): TempSymbol = TempSymbol(N, initErasedType = N, "element")(using owner)
+    val leading = pattern.leading.map(_ => slot())
+    val rest = pattern.spread.map((kind, _, trailing) => (kind, slot(), trailing.map(_ => slot())))
+    val fields = leading.iterator.map(slot => PlainFld(SimpleRef(slot)(N))) ++ rest.iterator.flatMap: (kind, middle, trailing) =>
+      Iterator.single(Spd(kind, SimpleRef(middle)(N), false)) ++ trailing.iterator.map(slot => PlainFld(SimpleRef(slot)(N)))
+    val slots = leading.iterator ++ rest.iterator.flatMap((_, middle, trailing) => middle :: trailing)
+    val tuple = new Tup(fields.toList)(syntax.Tree.DummyTup).withLocOf(pattern)
     recordLexicalBinders(tuple, binders)
-    state.tuplePatternOutputs.update(pattern, (tuple, slots))(using state.context)
+    state.tuplePatternOutputs.update(pattern, (tuple, slots.toVector))(using state.context)
+  /** The tuple literal that recordTuplePatternOutput gave `pattern` and the slots of its
+    * sub-patterns' outputs in the order of the sub-patterns, if `pattern` has them.
+    * A unit that matches a pattern of an imported definition gets those of the defining unit.
+    */
   def tuplePatternOutput(pattern: Pattern.Tuple): Opt[(Tup, Vector[TempSymbol])] =
     val graph = pattern.originalData.owner
     val defining = if graph == null then this else inGraph(graph.context)
