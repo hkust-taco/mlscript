@@ -308,6 +308,63 @@ private pattern Later(pattern P) = x =>
 if 'ok is Later(_) as result then result
 //│ = "OK"
 
+// The value of P reaches a nested function as other captured values do.
+:fixme
+:expect "AA"
+private pattern Nested(pattern P) = x =>
+  fun go(y) = P.apply(y)
+  go(x)
+if 'a is Nested(y => (y + y).toUpperCase()) as r then r
+//│ ╔══[COMPILATION ERROR] This selection of member 'apply' has no resolved target
+//│ ║  l.+2: 	  fun go(y) = P.apply(y)
+//│ ╙──      	              ^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'apply' has no resolved target
+//│ ║  l.+2: 	  fun go(y) = P.apply(y)
+//│ ╙──      	              ^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
+//│ ║  l.+4: 	if 'a is Nested(y => (y + y).toUpperCase()) as r then r
+//│ ╙──      	                     ^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
+//│ ║  l.+4: 	if 'a is Nested(y => (y + y).toUpperCase()) as r then r
+//│ ╙──      	                     ^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '"AA"', got: 'undefined'
+
+// An ordinary function receives the value of P as an argument.
+:fixme
+:expect "S"
+private fun applyParameter(p, x) = p.apply(x)
+private pattern Via(pattern P) = x => applyParameter(P, x)
+if 's is Via(y => y.toUpperCase()) as r then r
+//│ ╔══[COMPILATION ERROR] This selection of member 'apply' has no resolved target
+//│ ║  l.+1: 	private fun applyParameter(p, x) = p.apply(x)
+//│ ╙──      	                                   ^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
+//│ ║  l.+3: 	if 's is Via(y => y.toUpperCase()) as r then r
+//│ ╙──      	                  ^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
+//│ ║  l.+3: 	if 's is Via(y => y.toUpperCase()) as r then r
+//│ ╙──      	                  ^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '"S"', got: 'undefined'
+
+// The value of P can also leave the definition as its result.
+:fixme
+:expect "S"
+private pattern Get(pattern P) = _ => P
+if 1 is Get(y => y.toUpperCase()) as p then p.apply('s)
+//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
+//│ ║  l.+2: 	if 1 is Get(y => y.toUpperCase()) as p then p.apply('s)
+//│ ╙──      	                 ^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
+//│ ║  l.+2: 	if 1 is Get(y => y.toUpperCase()) as p then p.apply('s)
+//│ ╙──      	                 ^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'apply' has no resolved target
+//│ ║  l.+2: 	if 1 is Get(y => y.toUpperCase()) as p then p.apply('s)
+//│ ╙──      	                                            ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '"S"', got: 'undefined'
+
 
 // A wildcard passes the caller's type parameter through to the result.
 :expect "OK"
@@ -352,6 +409,28 @@ reboxed[Str](new Box('a)).toFixed(1)
 private fun compiledReboxed[T](box: Box[T]) = if box is @compile Rebox(_) as r then r.content
 compiledReboxed[Str](new Box('a)).toUpperCase()
 //│ = "A"
+
+// Nested constructor patterns and class type parameters keep the caller's type argument too.
+:expect "A"
+private fun innerContent[T](box: Box[Box[T]]) = if box is Box(Box(v)) then v
+innerContent[Str](new Box(new Box('a))).toUpperCase()
+//│ = "A"
+
+:expect "A"
+class Holder[T](val box: Box[T]) {
+  fun content = if box is Box(v) then v
+}
+new Holder(new Box('a)).content.toUpperCase()
+//│ = "A"
+
+// A recursive pattern rebuilds each node around the output of the nested match.
+:expect ["A", "1.0"]
+object Last
+class Node[T](val value: T, val next)
+private pattern Nodes(pattern P) = Node(P, Nodes(P)) | Last
+private fun nodes[T](node: Node[T]) = if node is Nodes(x => x) as r then r
+[nodes[Str](new Node('a, new Node('b, Last))).value.toUpperCase(), nodes[Int](new Node(1, Last)).value.toFixed(1)]
+//│ = ["A", "1.0"]
 
 
 // No range or class test can recover the caller's string here.
@@ -424,6 +503,57 @@ if [1, 's] is BothValues(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase(
 :expect ["1.0", "S"]
 if [1, 's] is @compile BothValues(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
 //│ = ["1.0", "S"]
+
+// Operations other than apply and unapply can invoke the argument without sending it
+// their input. The next two blocks apply a pattern that expects numbers to a string.
+:breakme
+:e
+private pattern Lift(pattern P) = x => P.lift(x)
+private pattern LiftedFixed = n => n.toFixed(1)
+[if 1 is LiftedFixed as r then r, if 's is Lift(LiftedFixed) as r then r]
+//│ ═══[RUNTIME ERROR] TypeError: input.toFixed is not a function
+
+:breakme
+:e
+private pattern Prefix(pattern P) = x => P.unapplyStringPrefix(x)
+private pattern PrefixFixed = n => n.toFixed(1)
+[if 1 is PrefixFixed as r then r, if 'abc is Prefix(PrefixFixed) as r then r]
+//│ ═══[RUNTIME ERROR] TypeError: input.toFixed is not a function
+
+// The generated method of another definition also receives the value of P as a matcher.
+:breakme
+:e
+private pattern Relay(pattern P) = P
+private pattern Relayed(pattern P) = x => Relay.apply(P, x)
+private pattern RelayedFixed = n => n.toFixed(1)
+[if 1 is RelayedFixed as r then r, if 's is Relayed(RelayedFixed) as r then r]
+//│ ═══[RUNTIME ERROR] TypeError: input.toFixed is not a function
+
+// A written Pattern interface applies the matcher that P stands for to an integer.
+:fixme
+:expect ["s", "1.0"]
+private fun applyInt(p: Runtime.Pattern[Int, Str]) = p.apply(1)
+private pattern ApplyInt(pattern P) = x => applyInt(P)
+private pattern Show = x => if x is Int as n then n.toFixed(1) else x
+[Show.apply('s), if 's is ApplyInt(Show) as r then r]
+//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
+//│ ║  l.+3: 	private pattern Show = x => if x is Int as n then n.toFixed(1) else x
+//│ ╙──      	                                                  ^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
+//│ ║  l.+3: 	private pattern Show = x => if x is Int as n then n.toFixed(1) else x
+//│ ╙──      	                                                  ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '["s", "1.0"]', got: 'undefined'
+
+// A public value exposes the argument to other compilation units, which can apply it to any value.
+:breakme
+:e
+private pattern Leak(pattern P) = _ => [P]
+private pattern LeakedFixed = n => n.toFixed(1)
+val tracked = if 1 is LeakedFixed as r then r
+val leaked = if 1 is Leak(LeakedFixed) as r then r
+//│ leaked = [pattern LeakedFixed]
+//│ tracked = "1.0"
 
 :e
 private pattern CheckedTrim = text => text.trim()
@@ -519,6 +649,28 @@ private fun erased(p: Runtime.Pattern[Any, Any]) = p.apply(1)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+// A dynamic selection loses the receiver as well. Here it applies Dynamic to an integer.
+:breakme
+:e
+private pattern Dynamic = text => text.trim()
+[Dynamic.apply('ok), Dynamic.("apply")(1)]
+//│ ═══[RUNTIME ERROR] TypeError: input.trim is not a function
+
+// So does a record annotation that declares apply. Its integer should reach the first branch.
+:fixme
+:expect ["s", "1.0"]
+private pattern ShowRecord = x => if x is Int as n then n.toFixed(1) else x
+private fun viaRecord(p: {apply: Int -> Str}) = p.apply(1)
+[ShowRecord.apply('s), viaRecord(ShowRecord)]
+//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
+//│ ║  l.+1: 	private pattern ShowRecord = x => if x is Int as n then n.toFixed(1) else x
+//│ ╙──      	                                                        ^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
+//│ ║  l.+1: 	private pattern ShowRecord = x => if x is Int as n then n.toFixed(1) else x
+//│ ╙──      	                                                        ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '["s", "1.0"]', got: 'undefined'
+
 :expect "yes"
 private pattern GoodApply = text => text.trim()
 GoodApply.apply('yes)
@@ -531,3 +683,31 @@ if [1, 's] is Both(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
 :expect ["1.0", "S"]
 if [1, 's] is @compile Both(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
 //│ = ["1.0", "S"]
+
+// Two generic callers share the inferred type argument of the Box that Rewrap builds, as the
+// callers of a function that allocates a Box do (see "Omitted-argument contexts" in
+// doc/new-resolution-future-work.md). Each caller then sees the other's type parameter.
+:e // TODO: allow?
+private pattern Rewrap(pattern P) = Box(P)
+private fun firstContent[T](box: Box[T]) = if box is Rewrap(x => x) as r then r.content
+private fun secondContent[U](box: Box[U]) = if box is Rewrap(x => x) as r then r.content
+[firstContent[Str](new Box('a)).toUpperCase(), secondContent[Int](new Box(1)).toFixed(1)]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+4: 	[firstContent[Str](new Box('a)).toUpperCase(), secondContent[Int](new Box(1)).toFixed(1)]
+//│ ║        	 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ║  l.+3: 	private fun secondContent[U](box: Box[U]) = if box is Rewrap(x => x) as r then r.content
+//│ ║        	                                      ^
+//│ ╟── Type parameter 'U' does not specify a member interface.
+//│ ║  l.+3: 	private fun secondContent[U](box: Box[U]) = if box is Rewrap(x => x) as r then r.content
+//│ ╙──      	                          ^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+4: 	[firstContent[Str](new Box('a)).toUpperCase(), secondContent[Int](new Box(1)).toFixed(1)]
+//│ ║        	                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toFixed' of a value with unknown shape.
+//│ ║  l.+2: 	private fun firstContent[T](box: Box[T]) = if box is Rewrap(x => x) as r then r.content
+//│ ║        	                                     ^
+//│ ╟── Type parameter 'T' does not specify a member interface.
+//│ ║  l.+2: 	private fun firstContent[T](box: Box[T]) = if box is Rewrap(x => x) as r then r.content
+//│ ╙──      	                         ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
