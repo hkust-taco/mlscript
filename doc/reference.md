@@ -1562,6 +1562,34 @@ Pick.apply([1, 2])    // 2
 Here both alternatives bind `value`, each at a different position.
 The first guard can read `right` and the second can read `left`.
 
+To extract both elements, bind the same two names in each alternative.
+For a pair of numbers, `StrictlySorted` returns the larger number first.
+If the numbers are equal, both guards fail.
+
+```mlscript
+pattern StrictlySorted(value, other) =
+  ([value, other] where value > other) | ([other, value] where value > other)
+
+StrictlySorted.apply([1, 2])      // [2, 1]
+StrictlySorted.apply([2, 1])      // [2, 1]
+StrictlySorted.unapply([1, 1])    // MatchFailure(null)
+```
+
+Here the extraction parameters `(value, other)` are syntactic sugar for
+explicitly extracting `[value, other]` with `=>` on the whole disjunction.
+The second alternative matches `[1, 2]` and the first matches `[2, 1]`.
+Both bind `value` to `2` and `other` to `1`, so returning the bindings in
+declaration order gives `[2, 1]` either way.
+
+```mlscript
+pattern StrictlySorted =
+  (([value, other] where value > other) | ([other, value] where value > other)) => [value, other]
+
+StrictlySorted.apply([1, 2])      // [2, 1]
+StrictlySorted.apply([2, 1])      // [2, 1]
+StrictlySorted.unapply([1, 1])    // MatchFailure(null)
+```
+
 The first successful alternative supplies the result. Once an alternative
 succeeds, the matcher must skip transformations in later alternatives.
 Likewise, if an earlier field fails, the matcher must skip transformations
