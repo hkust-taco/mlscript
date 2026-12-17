@@ -141,7 +141,9 @@ private final class LabelBodyEffects extends CachedAnalysis[Block, BlockEffects]
     // * A worklist keeps the traversal linear in the size of the body without recursing along statement chains.
     // * The effects of nested label bodies come from the cache, so each label body is traversed once.
     var isImpure = false
-    val writes = Set.newBuilder[ValueSymbol]
+    // Share a nested label's cached write set when adding the outer label's
+    // own writes. A fresh builder per nesting level would copy every inner set.
+    var writes = Set.empty[ValueSymbol]
     val todo = collection.mutable.Stack.empty[Block]
     def stmt(lhs: Opt[ValueSymbol], rhs: Result, rest: Block): Unit =
       if !rhs.isPure then isImpure = true
@@ -152,7 +154,7 @@ private final class LabelBodyEffects extends CachedAnalysis[Block, BlockEffects]
       case Label(body = inner, rest = rest) =>
         val effects = analyze(inner)
         if effects.isImpure then isImpure = true
-        writes ++= effects.writes
+        writes = unionWrites(writes, effects.writes)
         todo.push(rest)
       case m @ Match(arms = arms, dflt = dflt, rest = rest) =>
         if !pureTests(m) then isImpure = true
@@ -182,7 +184,7 @@ private final class LabelBodyEffects extends CachedAnalysis[Block, BlockEffects]
       // * A tail ends the body or jumps elsewhere; the result of a `return` or `throw` never reaches
       // * the code that follows the label.
       case _: BlockTail => ()
-    BlockEffects(isImpure, writes.result())
+    BlockEffects(isImpure, writes)
 
 end LabelBodyEffects
 

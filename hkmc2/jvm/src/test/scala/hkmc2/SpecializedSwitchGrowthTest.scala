@@ -3,7 +3,7 @@ package codegen
 
 import org.scalatest.funsuite.AnyFunSuite
 
-import hkmc2.semantics.{Elaborator, TempSymbol}
+import hkmc2.semantics.{Elaborator, LabelSymbol, TempSymbol}
 import hkmc2.syntax.Tree
 import hkmc2.utils.*, shorthands.*
 
@@ -51,3 +51,8 @@ class SpecializedSwitchGrowthTest extends AnyFunSuite:
       (1 to n).foldLeft[Block](End()): (body, i) =>
         val branch = Assign(TempSymbol(N, N), input, body)
         Match(input, (Case.Lit(Tree.IntLit(i)) -> branch) :: Nil, N, End())
+
+  test("nested labels share their bodies' writes"):
+    checkGrowth(64, 256): n =>
+      (1 to n).foldLeft[Block](End()): (body, _) =>
+        Label(LabelSymbol(N), false, Assign(TempSymbol(N, N), input, body), End())
