@@ -28,6 +28,13 @@ if 'ok is @compile CompiledThrough(_) as result then result
 //│ ═══[RUNTIME ERROR] ReferenceError: P is not defined
 
 
+// The whole-value and string-prefix methods each need their own guard locals.
+:expect [true, false]
+private pattern GuardMatch(pattern P) = x where x is P
+[1 is GuardMatch(Int), 1 is GuardMatch(Str)]
+//│ = [true, false]
+
+
 // Anyone can call the returned closure. A single local argument with an answer field
 // cannot establish that every caller supplies one.
 :e

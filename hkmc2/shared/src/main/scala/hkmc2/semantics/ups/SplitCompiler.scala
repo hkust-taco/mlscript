@@ -836,17 +836,28 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * continues outside the guarded pattern. Prefix matches also pass on the
     * suffix left by the winning arm.
     */
-  private def guarded[A](pattern: SP, guard: Term, make: SplitSequel[A])
+  private def guarded[A](pattern: SP, guard: Term, make: SplitSequel[A], prefix: Bool)
       (result: GuardOutputs[A] => A): SplitSequel[A] = (makeConsequent, alternative) =>
     def check(output: A, bindings: BindingMap): Split =
       val guardSymbol = TempSymbol(N, initErasedType = N, "guardResult")
       val branch = Branch(guardSymbol.safeRef, makeConsequent(output, bindings))
-      val innermost = Split.Let(guardSymbol, guard, branch ~: Split.End)
-      // The creation of bindings here is repeated with the creation of
-      // bindings during desugaring. We can add a piece of information
-      // to the `bindings` map. See tests in `where.mls`.
+      // A whole match may only receive integers while the prefix method
+      // receives strings. Each generated guard needs locals with the
+      // representation of its own inputs and fresh nested match temporaries.
+      val substitution = if !prefix then SymbolSubst.Id else new SymbolSubst:
+        private val locals = bindings.keysIterator.map: symbol =>
+          val local = VarSymbol(symbol.id, erasedType = N, mut = symbol.mut)
+          local.decl = symbol.decl
+          local.sourceAliases = symbol.sourceAliases
+          symbol -> local
+        .toMap
+        override def mapVarSym(sym: VarSymbol): VarSymbol = locals.getOrElse(sym, sym)
+      val condition = if prefix then Cloner(substitution).term(guard) else guard
+      val innermost = Split.Let(guardSymbol, condition, branch ~: Split.End)
+      // Desugaring also introduces bindings for the continuation. The guard
+      // can read a binding even when it does not escape (see `where.mls`).
       bindings.iterator.foldLeft(innermost):
-        case (innerSplit, (symbol, mkTerm)) => Split.Let(symbol, mkTerm(), innerSplit)
+        case (innerSplit, (symbol, mkTerm)) => Split.Let(substitution.mapVarSym(symbol), mkTerm(), innerSplit)
     if !hasChoice(pattern) then make(check, alternative)
     else
       // Normalization fills an open continuation with the next alternative.
@@ -1074,7 +1085,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         else
           makeMatchSplit(scrutinee, pattern, outputNeeded)
       case Guarded(pattern, guard) =>
-        guarded[Scrut](pattern, guard, makeMatchSplit(scrutinee, pattern, outputNeeded)):
+        guarded[Scrut](pattern, guard, makeMatchSplit(scrutinee, pattern, outputNeeded), prefix = false):
           _.request("guardOutput")(identity)
   
   private def makeMatchPrefixPatternSplit(
@@ -1331,7 +1342,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       make.whenAccept:
         val inner: SplitSequel[(Scrut, Scrut)] = (success, failure) =>
           make((output, suffix, bindings) => success((output, suffix), bindings), failure)
-        val test = guarded(pattern, guard, inner): outputs =>
+        val test = guarded(pattern, guard, inner, prefix = true): outputs =>
           (outputs.request("guardOutput")(_._1), outputs.request("guardSuffix")(_._2))
         (success, failure) => test((result, bindings) => success(result._1, result._2, bindings), failure)
     case Annotated(pattern, annotations) =>
