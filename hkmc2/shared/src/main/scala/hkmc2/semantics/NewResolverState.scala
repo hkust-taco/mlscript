@@ -56,6 +56,8 @@ object NewResolverState:
 
   final class Seen[A](select: NewResolverState => Seen[A]):
     private val entries = mutable.Map.empty[ResolutionContext, mutable.Set[A]]
+    /** Count entries retained locally across all contexts for growth tests. */
+    private[semantics] def retainedSize: Int = entries.valuesIterator.map(_.size).sum
     def apply(value: A)(using context: ResolutionContext): Bool =
       assert(this eq select(context.state), "A resolver table must belong to the current consumer")
       val scope = entries.getOrElse(context, null)

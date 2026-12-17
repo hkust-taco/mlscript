@@ -223,6 +223,21 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       val inputs = artifact.state.newResolverState.spreadInputs.retainedSize(_.size)
       assert(inputs <= 16 * k * k, s"$inputs spread inputs for $k recursive suffixes")
 
+  // Each of k unknown-length segments can reach all k positions. Only the
+  // first position binds a value. A diff test cannot observe the space taken
+  // by remembering the other k * (k - 1) field and position pairs.
+  test("tuple pattern wildcards keep field subscriptions linear across variable-length spreads"):
+    for k <- List(4, 8, 16) do
+      val args = (1 to k).map(i => s"p$i: Array[Int]").mkString(", ")
+      val spreads = (1 to k).map(i => s"...p$i").mkString(", ")
+      val pattern = ("head" :: List.fill(k - 1)("_")).mkString(", ")
+      val source = s"""#lang(0.3.x)
+        |fun pick($args) = if [$spreads] is [$pattern] then head else 0
+        |""".stripMargin
+      val artifact = compile(sourceFile(s"WildcardPositions$k", source))
+      val fields = artifact.state.newResolverState.tuplePatternFields.retainedSize
+      assert(fields <= 2 * k, s"$fields subscriptions for $k segments and one binding")
+
   // A constructor test still refines the input when every field is a wildcard,
   // but it needs none of those fields' values. Reading each ignored field used
   // to allocate a view per field and construction site. Keep the cost bounded

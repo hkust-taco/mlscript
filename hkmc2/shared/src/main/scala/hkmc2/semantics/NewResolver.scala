@@ -3794,19 +3794,26 @@ class NewResolver:
           if (uncertain || known >= required) && (spread.nonEmpty || known <= required) then
             val patterns = (leading.iterator ++ spread.iterator.flatMap((_, rest, trailing) => rest :: trailing)).toVector
             val arity = Arity(leading.length, leading.length, spread.nonEmpty, trailing.length)
-            def deliver(index: Int, value: TermShape)(using ResolutionContext): Unit =
+            def deliver(index: Int, element: Pattern, value: TermShape)(using ResolutionContext): Unit =
               value.exit(marks) match
-                case candidate: TermShape => matchElement(candidate, patterns(index), index)
+                case candidate: TermShape => matchElement(candidate, element, index)
                 case NoShape => ()
             // Alternative layouts can place the same field at the same pattern
             // position. Its subscription feeds the pattern's bindings and output
             // slot independently of the other fields in that layout.
-            def fieldAt(index: Int, field: TupleShape.Fixed): Unit =
-              if rctx.state.tuplePatternFields.add((pat, index, field, marks, rctx.instances)) then
-                listenTupleField(field)(deliver(index, _))
+            def fieldAt(index: Int, field: TupleShape.Fixed): Unit = patterns(index) match
+              // These tests bind nothing and pass their input straight through.
+              // Only a rebuilt tuple needs the field for its output slot. Caching
+              // every possible position of every variable-length segment can
+              // otherwise retain quadratically many unused entries.
+              case _: (Pattern.Wildcard | Pattern.Literal | Pattern.Range) if reuseInput => ()
+              case element =>
+                if rctx.state.tuplePatternFields.add((pat, index, field, marks, rctx.instances)) then
+                  listenTupleField(field)(deliver(index, element, _))
             zipTupleFields(arity, tuple)(fieldAt, rest =>
-              if tuple.collection.isDefined then matchSlice(patterns(arity.leading))
-              else deliver(arity.leading, rest))
+              val middle = patterns(arity.leading)
+              if tuple.collection.isDefined then matchSlice(middle)
+              else deliver(arity.leading, middle, rest))
             result(input, array = tuple.collection.isEmpty)
         // The tuple guard also accepts IterableBase instances. Their indexing and slice implementations
         // provide the indexed elements and the slice, whose representation can differ from the input.
