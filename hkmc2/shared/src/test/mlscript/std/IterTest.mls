@@ -111,14 +111,16 @@ tuple of ...xs
 //│ > 3!
 //│ = ["1!", "2!", "3!"]
 
-// * [todo:effectful-spreads]
-// FIXME: doesn't even lower to anything!
+// Discarding the tuple must preserve the effects of iterating through xs.
 :sir
 [...xs]
 ()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ return ()
+//│ do [...xs⁰]; return ()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ > 1!
+//│ > 2!
+//│ > 3!
 
 xs
 //│ = IterableImpl(_)
