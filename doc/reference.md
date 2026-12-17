@@ -1443,7 +1443,7 @@ tuple expression rules for `...` or `..`. The result can change length.
 
 ```mlscript
 pattern Duplicate = [x, y] => [x, x, y]
-pattern Grow = [(0 => 5), ...Duplicate, (9 => 4)]
+pattern Grow = [0 => 5, ...Duplicate, 9 => 4]
 Grow.apply([0, 1, 2, 9])    // [5, 1, 1, 2, 4]
 ```
 
@@ -1550,7 +1550,7 @@ guard ultimately fails.
 
 ```mlscript
 pattern Zero = 0
-pattern Choice = [1] | [(x => Zero.apply(x))]
+pattern Choice = [1] | [x => Zero.apply(x)]
 Choice.apply([1])    // [1]
 Choice.apply([0])    // [0]
 ```

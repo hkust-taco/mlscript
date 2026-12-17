@@ -76,3 +76,11 @@ tuple(
 Write `new C().x` rather than `(new C).x`.
 The parentheses only guard against `new C.x`, which parses as `new (C.x)`,
 and the explicit `()` argument list makes them unnecessary.
+
+
+## Pattern Transformations
+
+Omit parentheses around a transformation when the surrounding syntax already
+delimits it, as in `[0 => 5, ...Duplicate, 9 => 4]`, `Box(1 => 2)`, and
+`0 => false | 1 => true`. Keep them where they determine what the transformation
+matches, as in `(Int as x) => x + 1`.

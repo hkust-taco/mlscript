@@ -36,7 +36,7 @@ pattern One = "a" => 1
 // Both conjuncts test the original prefix. The suffix belongs to the next match.
 pattern Same = "a" & "a"
 pattern Different = "a" & "ab"
-pattern Changed = ("a" => 1) & "a"
+pattern Changed = "a" => 1 & "a"
 
 :expect [true, false]
 ["ab" is Same ~ "b", "ab" is Different ~ "b"]

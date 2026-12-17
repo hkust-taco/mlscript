@@ -64,7 +64,7 @@ pattern Palindrome =
 // the recursive spread iterable and the endpoint bindings local to this arm.
 pattern GuardedPalindrome =
   | [] | [_]
-  | (([first, ...GuardedPalindrome, last] as xs where first == last) => xs)
+  | ([first, ...GuardedPalindrome, last] as xs where first == last) => xs
 
 :expect [true, true, true, true]
 [[] is GuardedPalindrome, [1] is GuardedPalindrome, [1, 2, 1] is GuardedPalindrome, [1, 1] is GuardedPalindrome]
@@ -122,8 +122,8 @@ open annotations.{ compile }
 fun guarded(xs) = if xs is @compile GuardedPalindrome as result then result else false
 [guarded([1, 2, 2, 1]), guarded([1]), guarded([1, 2, 3, 1])]
 //│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	  | (([first, ...GuardedPalindrome, last] as xs where first == last) => xs)
-//│ ╙──      	                                                      ^^^^^^^^^^^^^
+//│ ║  l.XX: 	  | ([first, ...GuardedPalindrome, last] as xs where first == last) => xs
+//│ ╙──      	                                                     ^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] Expected: '[[1, 2, 2, 1], [1], false]', got: '[false, [1], false]'
 //│ = [false, [1], false]
 
@@ -150,8 +150,8 @@ fun inlinePalindrome(xs) = if xs is @compile InlinePalindrome as result then res
 
 // The middle output supplies zero or more elements between the other outputs.
 pattern Duplicate = [x, y] => [x, x, y]
-pattern Grow = [(0 => 5), ...Duplicate, (9 => 4)]
-pattern Remove = [0, ...([_] => []), 9]
+pattern Grow = [0 => 5, ...Duplicate, 9 => 4]
+pattern Remove = [0, ...[_] => [], 9]
 
 :expect [5, 1, 1, 2, 4]
 Grow.apply([0, 1, 2, 9])
