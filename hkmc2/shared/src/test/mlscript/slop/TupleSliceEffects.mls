@@ -122,3 +122,22 @@ private fun countDefinitionSlices(matchInput) =
   countDefinitionSlices(xs => if xs is @compile Middle as middle then [...middle])
 ]
 //│ = [[[1, 3], 0], [[2], 1], [[1, 3], 0], [[2], 1]]
+
+// The guard and transformation read overlapping sets of joined bindings.
+// Either arm must supply their union without forcing the unused middle.
+pattern OrderedEnds =
+  (([0, a, b, c, ..rest, d, e, f] | [1, f, e, d, ..rest, c, b, a])
+    where a < b && b < c && c < d) => [f, d, e]
+
+fun orderedEnds(xs) = if xs is @compile OrderedEnds as result then result else false
+
+:expect [[6, 4, 5], [6, 4, 5], false, 0]
+let events = mut []
+[
+  orderedEnds(Indexed([0, 1, 2, 3, 0, 4, 5, 6], events))
+  orderedEnds(Indexed([1, 6, 5, 4, 0, 3, 2, 1], events))
+  orderedEnds(Indexed([0, 3, 2, 1, 4, 5, 6], events))
+  events.length
+]
+//│ = [[6, 4, 5], [6, 4, 5], false, 0]
+//│ events = []

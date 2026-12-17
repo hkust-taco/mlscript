@@ -141,6 +141,13 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
       binding.aliases.map(alias => alias.symbol -> binding.symbol)
     loop(pattern)(using subst, outputs.toMap)
 
+  /** Select the bindings needed by a guard or transformation in pattern order.
+    * Index the reads once so a wide pattern that uses every binding takes linear time.
+    */
+  private def readBindings(pattern: SP, reads: Iterator[VarSymbol]): Iterator[SP.Binding] =
+    val symbols = reads.toSet
+    pattern.variables.varMap.valuesIterator.filter(binding => symbols.contains(binding.symbol))
+
   private def loop(pattern: SP)(using subst: Instantiator.Subst, outputs: Map[VarSymbol, VarSymbol]): Pat = pattern match
     case SP.Constructor(target, arguments) => target.resolvedSym match
       // Look up the corresponding pattern from the substitution.
@@ -234,8 +241,7 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
     // only those that it reads.
     case SP.Transform(pattern, parameters, transform) =>
       val used = SplitCompiler.transformParameters(parameters, transform)
-      val exported = pattern.variables.varMap.valuesIterator.filter: binding =>
-        used.exists((symbol, _) => symbol is binding.symbol)
+      val exported = readBindings(pattern, used.iterator.map(_._1))
       Extract(inScope(pattern, exported), used, close(transform))
     case SP.Annotated(pattern, annotations) =>
       // Currently, we only support `@compile` annotation, so here we only
@@ -262,6 +268,5 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
       .toList
       val inputs = guardInputs(inner, guard)
       // Only the guard and the enclosing pattern read the bindings of `inner`.
-      val read = inner.variables.varMap.valuesIterator.filter: binding =>
-        inputs.contains(binding.symbol) || exports.exists((symbol, _) => symbol is binding.symbol)
+      val read = readBindings(inner, inputs.iterator ++ exports.iterator.map(_._1))
       Guarded(inScope(inner, read), inputs, exports, close(guard))
