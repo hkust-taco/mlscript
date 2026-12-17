@@ -56,10 +56,10 @@ fun sum2 = case
 //│     if (runtime.Tuple.isArrayLike(caseScrut) && caseScrut.length === 0) {
 //│       return 0
 //│     } else if (runtime.Tuple.isArrayLike(caseScrut) && caseScrut.length >= 2) {
-//│       let inlinedVal, tmp8;
+//│       let inlinedVal, callPrefix;
 //│       element0$ = runtime.Tuple.get(caseScrut, 0);
-//│       tmp8 = caseScrut.length - 1;
-//│       inlinedVal = runtime.safeCall(caseScrut.slice(1, tmp8));
+//│       callPrefix = runtime.safeCall(("default" in LazyArray ? LazyArray.default : LazyArray).dropLeftRight(1, 1));
+//│       inlinedVal = runtime.safeCall(callPrefix(caseScrut));
 //│       lastElement1$3 = runtime.Tuple.get(caseScrut, -1);
 //│       tmp5 = element0$ + lastElement1$3;
 //│       tmp6 = sum2();
@@ -128,10 +128,10 @@ private fun map2(f) = case
 map2(x => x * 2)(arr)
 //│ = [10, 8, 6, 4, 2, 2, 4, 6, 8, 10]
 
-// A lazy spread builds a collection whose slice can keep its lazy representation.
+// A lazy spread pattern takes a view even when the input is an eager array.
 :sir
 :siret
-:expect [false, true]
+:expect [false, false]
 private fun rest(xs) = if xs is [_, ..ys] then ys
 [Array.isArray(rest([0, ..[1, 2]])), Array.isArray(rest([0, ...[1, 2]]))]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -142,7 +142,7 @@ private fun rest(xs) = if xs is [_, ..ys] then ys
 //│   match xs
 //│     Array(1+) =>
 //│       set element0$ = runtime⁰.Tuple⁰.get⁰(xs, 0);
-//│       set middleElements = runtime⁰.Tuple⁰.slice⁰(xs, 1, 0);
+//│       set middleElements = runtime⁰.Tuple⁰.lazySlice⁰(xs, 1, 0);
 //│       set ys = middleElements;
 //│       return ys
 //│     else
@@ -159,4 +159,4 @@ private fun rest(xs) = if xs is [_, ..ys] then ys
 //│ set tmp7 = globalThis⁰.Array¹.isArray⁰(tmp6);
 //│ return [tmp3, tmp7]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = [false, true]
+//│ = [false, false]

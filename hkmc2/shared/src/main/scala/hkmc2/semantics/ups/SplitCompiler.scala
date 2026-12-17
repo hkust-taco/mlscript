@@ -795,6 +795,81 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val consequent = makeConsequent(outputSymbol, SeqMap.empty)
         Branch(matchSuccessSymbol.safeRef, pattern, consequent) ~: alternative
   
+  /** Complete the match with a Boolean before control returns to the caller. */
+  private def matchTest[A](make: SplitSequel[A]): Term =
+    Term.SynthIf(make(
+      (_, _) => Split.Else(Term.Lit(Tree.BoolLit(true))),
+      Split.Else(Term.Lit(Tree.BoolLit(false)))))
+
+  /** Can an unfinished success continuation fall through to another arm
+    * of this match? A named call returns a single result, but its extraction
+    * arguments can contain choices. A nested guard closes its own choices.
+    */
+  private def hasChoice(pattern: SP): Bool = pattern match
+    case Composition(true, _, _) => true
+    case Composition(false, left, right) => hasChoice(left) || hasChoice(right)
+    case Chain(first, second) => hasChoice(first) || hasChoice(second)
+    case Concatenation(left, right) => hasChoice(left) || hasChoice(right)
+    case Constructor(_, args) => args.exists(_.exists(hasChoice))
+    case Tuple(leading, spread) =>
+      leading.exists(hasChoice) || spread.exists: (_, middle, trailing) =>
+        hasChoice(middle) || trailing.exists(hasChoice)
+    case Record(fields) => fields.exists((_, field) => hasChoice(field))
+    case Alias(inner, _) => hasChoice(inner)
+    case Transform(inner, _, _) => hasChoice(inner)
+    case Annotated(inner, _) => hasChoice(inner)
+    case _: (Wildcard | Literal | Range | Negation | Guarded) => false
+
+  /** Select the outputs a continuation needs from the winning arm.
+    * A prefix match can supply the remaining suffix as well as its result.
+    */
+  private final class GuardOutputs[A]:
+    private val slots = Buffer.empty[(LazyScrut, A => Scrut)]
+    def request(name: Str)(read: A => Scrut): Scrut =
+      val slot = new LazyScrut(S(name))
+      slots += slot -> read
+      slot
+    def used: Ls[(TempSymbol, A => Scrut)] =
+      slots.iterator.flatMap((slot, read) => slot.toList.iterator.map(_ -> read)).toList
+
+  /** Check the guard on the first successful match of `pattern`. A rejection
+    * continues outside the guarded pattern. Prefix matches also pass on the
+    * suffix left by the winning arm.
+    */
+  private def guarded[A](pattern: SP, guard: Term, make: SplitSequel[A])
+      (result: GuardOutputs[A] => A): SplitSequel[A] = (makeConsequent, alternative) =>
+    def check(output: A, bindings: BindingMap): Split =
+      val guardSymbol = TempSymbol(N, initErasedType = N, "guardResult")
+      val branch = Branch(guardSymbol.safeRef, makeConsequent(output, bindings))
+      val innermost = Split.Let(guardSymbol, guard, branch ~: Split.End)
+      // The creation of bindings here is repeated with the creation of
+      // bindings during desugaring. We can add a piece of information
+      // to the `bindings` map. See tests in `where.mls`.
+      bindings.iterator.foldLeft(innermost):
+        case (innerSplit, (symbol, mkTerm)) => Split.Let(symbol, mkTerm(), innerSplit)
+    if !hasChoice(pattern) then make(check, alternative)
+    else
+      // Normalization fills an open continuation with the next alternative.
+      // End each arm with a value so a false guard cannot resume the choice.
+      // Build the continuation first to find out which outputs it needs.
+      val outputs = new GuardOutputs[A]
+      val slots = boundVariables(pattern).map(v => v -> TempSymbol(N, initErasedType = N, v.nme).toScrut)
+      val success = check(result(outputs), SeqMap.from(slots))
+      val used = outputs.used
+      val fields = used.map(_._1) ::: slots.map(_._2.symbol)
+      if fields.isEmpty then
+        tempLet("guardMatched", matchTest(make)): matched =>
+          Branch(matched.safeRef, success) ~: alternative
+      else
+        val inner = make(
+          (output, bindings) =>
+            val values = used.iterator.map((_, read) => read(output)()) ++
+              slots.iterator.map((v, _) => bindings(v)())
+            Split.Else(tup(values)),
+          Split.Else(`null`))
+        tempLet("guardInput", Term.SynthIf(inner)): input =>
+          makeTupleBranch(input.safeRef, fields, success, alternative, N)
+
   def makeMatchSplit(scrutinee: Scrut, pattern: SP): MakeSplit =
     makeMatchSplit(scrutinee, pattern, true)
 
@@ -868,9 +943,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           // Swapping it into the inner pattern's consequent would let a match
           // fall through to `success` (notably when a while loop should exit).
           // Complete both inner outcomes before branching on the match result.
-          val test = Term.SynthIf(makeMatchSplit(scrutinee, pattern, false)(
-            (_output, _bindings) => Split.Else(Term.Lit(Tree.BoolLit(true))),
-            Split.Else(Term.Lit(Tree.BoolLit(false)))))
+          val test = matchTest[Scrut](makeMatchSplit(scrutinee, pattern, false))
           tempLet("negated", test): result =>
             Branch(result.safeRef, FlatPattern.Lit(Tree.BoolLit(false)), success) ~: alternative
       // Note that we might duplicate the alternative split here.
@@ -921,12 +994,12 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             val after = trailing.iterator.zipWithIndex.map: (element, index) =>
               element -> scrutinee.getTupleLastSubScrutinee(trailingSize - index)
             .toList
-            // Tuple.slice delegates to the matched collection's slice method, which can return another collection.
+            // A lazy slice can be a view. The collection's own slice method can also return a different type.
             val middle = TempSymbol(N, initErasedType = N, "middleElements").toScrut
             val components = before ::: ((spread -> middle) :: after)
             val consequent = matchComponents(scrutinee, components, rebuildNeeded, "tupleOutput", makeConsequent): outputs =>
               spreadTupleOutput(outputs, leading.size, kind)
-            makeTupleBranch(scrutinee(), leadingSymbols, middle.symbol, after.map(_._2.symbol),
+            makeTupleBranch(scrutinee(), leadingSymbols, kind, middle.symbol, after.map(_._2.symbol),
               consequent, alternative, tuple.toLoc)
       case record @ Record(fields) => (makeConsequent, alternative) =>
         val components = fields.map((name, pattern) => pattern -> scrutinee.getFieldScrutinee(name))
@@ -1000,18 +1073,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           compilePattern(scrutinee, pattern, outputNeeded)
         else
           makeMatchSplit(scrutinee, pattern, outputNeeded)
-      case Guarded(pattern, guard) => (makeConsequent, alternative) =>
-        makeMatchSplit(scrutinee, pattern, true)(
-          (output, bindings) =>
-            val guardSymbol = TempSymbol(N, initErasedType = N, "guardResult")
-            val branch = Branch(guardSymbol.safeRef, makeConsequent(output, bindings))
-            val innermost = Split.Let(guardSymbol, guard, branch ~: Split.End)
-            // The creation of bindings here is repeated with the creation of
-            // bindings during desugaring. We can add a piece of information
-            // to the `bindings` map. See tests in `where.mls`.
-            bindings.iterator.foldLeft(innermost):
-              case (innerSplit, (symbol, mkTerm)) => Split.Let(symbol, mkTerm(), innerSplit),
-          alternative)
+      case Guarded(pattern, guard) =>
+        guarded[Scrut](pattern, guard, makeMatchSplit(scrutinee, pattern, outputNeeded)):
+          _.request("guardOutput")(identity)
   
   private def makeMatchPrefixPatternSplit(
       scrutinee: Scrut,
@@ -1261,17 +1325,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     case Guarded(pattern, guard) =>
       val make = makeStringPrefixMatchSplit(scrutinee, pattern)
       make.whenAccept:
-        (makeConsequent, alternative) => make(
-          (output, remains, bindings) =>
-            val guardSymbol = TempSymbol(N, initErasedType = N, "guardResult")
-            val branch = Branch(guardSymbol.safeRef, makeConsequent(output, remains, bindings))
-            val innermost = Split.Let(guardSymbol, guard, branch ~: Split.End)
-            // The creation of bindings here is repeated with the creation of
-            // bindings during desugaring. We can add a piece of information
-            // to the `bindings` map. See tests in `where.mls`.
-            bindings.iterator.foldLeft(innermost):
-              case (innerSplit, (symbol, mkTerm)) => Split.Let(symbol, mkTerm(), innerSplit),
-          alternative)
+        val inner: SplitSequel[(Scrut, Scrut)] = (success, failure) =>
+          make((output, suffix, bindings) => success((output, suffix), bindings), failure)
+        val test = guarded(pattern, guard, inner): outputs =>
+          (outputs.request("guardOutput")(_._1), outputs.request("guardSuffix")(_._2))
+        (success, failure) => test((result, bindings) => success(result._1, result._2, bindings), failure)
     case Annotated(pattern, annotations) =>
       // Currently, we only support `@compile` annotation, so here we only
       // check whether this annotation exists, and report an error for all
