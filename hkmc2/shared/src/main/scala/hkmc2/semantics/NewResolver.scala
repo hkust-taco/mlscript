@@ -5835,6 +5835,8 @@ class NewResolver:
                   val flow = iterationFlow(term, lexicalBinders(tuple))
                   // The iterator belongs to the operand. Only the resulting
                   // layout depends on the prefix chosen by earlier spreads.
+                  // Each activation observes it under its own substitution,
+                  // as for NewResolverState.tuplePatternFields.
                   val observed = rctx.state.spreadInputs.getOrElseUpdate((flow, rctx.instances), mutable.Set.empty)
                   if observed.add(ShapeIdentity.key(shape)) then listenIterableElements(shape, flow)
                   val element = TupleShape.TypedField(TypeArgument.invariant(declaredType(flow.elements, Map.empty)), Nil)

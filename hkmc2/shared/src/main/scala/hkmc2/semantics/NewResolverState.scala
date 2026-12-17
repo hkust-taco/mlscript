@@ -285,8 +285,13 @@ final class NewResolverState(val owner: Elaborator.State):
   // individual sub-patterns, so alternatives never form a product of tuple candidates.
   private[semantics] val tuplePatternOutputs: Cache[Pattern.Tuple, (Tup, Vector[TempSymbol])] =
     new Cache(_.tuplePatternOutputs, identity)
-  // A subscription made in the base context can be inherited by an activation.
-  // Reading a deferred field there must also apply that activation's substitution.
+  // The deferred fields that each position of a tuple pattern reads, with the marks of the
+  // matched tuple. The layouts of several candidates can place one field at the same position,
+  // and a single subscription feeds that position's bindings and output slot (see
+  // NewResolver.matchShapePat). The key includes the substitution of the subscribing context.
+  // Every context that an activation inherits entries from has an empty substitution, so an
+  // activation never reuses the subscriptions of its base context: its own subscription reads
+  // typed fields through its substitution and publishes the resulting bindings for itself.
   private[semantics] val tuplePatternFields: Seen[(Pattern.Tuple, Int, TupleShape.Fixed, Marks, TypeSubstitution)] =
     new Seen(_.tuplePatternFields)
   // The site and diagnostic source of the field reads of each record pattern, recorded by
