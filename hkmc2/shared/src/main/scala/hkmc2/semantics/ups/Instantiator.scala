@@ -12,9 +12,14 @@ import utils.TL
 import scala.collection.immutable.SeqMap
 
 object Instantiator:
-  type Subst = Map[VarSymbol, Pat]
+  /** A pattern argument can also appear as a value in a guard or transformation.
+    * Materialize its runtime matcher only if such a reference needs it.
+    */
+  final class Argument(val pattern: Pat, matcher: => Term):
+    lazy val value: Term = matcher
+  type Subst = Map[VarSymbol, Argument]
 
-class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise) extends TermSynthesizer:
+class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise) extends TermSynthesizer:
   import tl.*
   
   /** The map contains all instantiated patterns. The key is a pattern symbol
@@ -25,8 +30,38 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
   
   /** We instantiate patterns in a breadth-first manner. The queue contains all
    *  patterns that need to be instantiated. */
-  val worklist: MutQueue[Instantiation] = MutQueue.empty
+  private val worklist = MutQueue.empty[(Instantiation, Ls[Instantiator.Argument])]
+
+  // Term identity participates in matcher equality. Reuse the same closure when
+  // recursive calls supply the same arguments to the same source expression.
+  private val closures = MutMap.empty[(Term, Ls[(VarSymbol, Pat)]), Term]
+
+  /** Close a term over the pattern parameters it reads, including references
+    * inside local functions. The matcher compiler clones the block together
+    * with the body so each use gets fresh local symbols.
+    */
+  private def close(term: Term)(using subst: Instantiator.Subst): Term =
+    if subst.isEmpty then term
+    else
+      val used = collection.mutable.LinkedHashSet.empty[VarSymbol]
+      SplitCompiler.foreachReference(Iterator.single(term)): (symbol, _) =>
+        symbol match
+          case parameter: VarSymbol if subst.contains(parameter) => used += parameter
+          case _ => ()
+      if used.isEmpty then term
+      else
+        val key = used.iterator.map(sym => sym -> subst(sym).pattern).toList
+        closures.getOrElseUpdate((term, key), {
+          val bindings = used.iterator.flatMap: sym =>
+            Iterator(LetDecl(sym, Nil)(N), DefineVar(sym, subst(sym).value)(N))
+          Term.Blk(bindings.toList, term).withLocOf(term)
+        })
   
+  // All specializations of a structure share the same source decision.
+  private val reconstruction = MutMap.empty[Identity[SP], Bool]
+  private def rebuild(pattern: SP): Bool =
+    reconstruction.getOrElseUpdate(Identity(pattern), !splitCompiler.preservesOriginalScrutinee(pattern))
+
   /** Select the pattern bindings that the guard reads. A Boolean
     * matcher may skip transformations supplying all other bindings.
     */
@@ -45,7 +80,7 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
   /** Run the loop to recursively instantiate needed patterns. */
   private def runInstantiationLoop: Context =
     while worklist.nonEmpty do
-      val instantiation = worklist.dequeue()
+      val (instantiation, arguments) = worklist.dequeue()
       val defn = instantiation.symbol.defn.get
       // Check if the number of pattern parameters and pattern arguments match.
       if defn.patternParams.size != instantiation.arguments.size then
@@ -56,7 +91,7 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
         // The entire pattern will not be instantiated. Use never instead.
         progress += (instantiation -> S(Pattern.Never))
       else
-        val subst = defn.patternParams.iterator.map(_.sym).zip(instantiation.arguments).toMap
+        val subst = defn.patternParams.lazyZip(arguments).map((param, arg) => param.sym -> arg).toMap
         log("Instantiating " + instantiation.showDbg)
         val exported = defn.extractionParams.iterator.flatMap: param =>
           defn.pattern.variables.varMap.get(param.sym.name)
@@ -87,10 +122,10 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
     new Context(definitions)
   
   /** Add the instantiation to the queue if it has not been instantiated yet. */
-  def schedule(instantiation: Instantiation): Instantiation =
+  private def schedule(instantiation: Instantiation, arguments: Ls[Instantiator.Argument]): Instantiation =
     if !progress.contains(instantiation) then
       progress += (instantiation -> N)
-      worklist.enqueue(instantiation)
+      worklist.enqueue((instantiation, arguments))
     else
       log(dbg"Already instantiated ${instantiation.showDbg}")
     progress(instantiation)
@@ -109,7 +144,7 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
   private def loop(pattern: SP)(using subst: Instantiator.Subst, outputs: Map[VarSymbol, VarSymbol]): Pat = pattern match
     case SP.Constructor(target, arguments) => target.resolvedSym match
       // Look up the corresponding pattern from the substitution.
-      case S(symbol: VarSymbol) => subst(symbol)
+      case S(symbol: VarSymbol) => subst(symbol).pattern
       // Recursively instantiate the arguments of constructor patterns.
       case S(symbol) => symbol.asClsLike match
         case S(symbol: ClassSymbol) =>
@@ -136,21 +171,31 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
               case S(arguments) =>
                 error(msg"Class `${symbol.nme}` has no parameters." -> Loc(arguments))
                 N
-          ClassLike(head, keyedArguments)
+          ClassLike(head, keyedArguments, rebuild(pattern))
         case S(symbol: ModuleOrObjectSymbol) =>
           val head = ClassLikeHead(symbol, target)
           arguments match
-            case N => ClassLike(head, N)
+            case N => ()
             case S(arguments) => error(
               msg"`${symbol.nme}` is a module, thus it cannot have arguments." -> Loc(arguments))
-          ClassLike(head, N)
+          ClassLike(head, N, rebuild = false)
         case S(symbol: PatternSymbol) =>
           // TODO(after we defined the semantics of pattern parameters): We need
           // to partition the arguments into pattern arguments and extraction
           // arguments here.
-          val patternArguments = arguments.getOrElse(Nil).map(loop(_))
-          val instantiation = Instantiation(symbol, patternArguments)(pattern.toLoc)
-          Synonym(schedule(instantiation))
+          def argument(source: SP): Instantiator.Argument =
+            // Forwarding must keep the original closure. In particular a
+            // recursive call forwarding P must not define P in terms of itself.
+            val forwarded = source match
+              case SP.Constructor(target, N) => target.resolvedSym match
+                case S(sym: VarSymbol) => subst.get(sym)
+                case _ => N
+              case _ => N
+            forwarded.getOrElse:
+              new Instantiator.Argument(loop(source), close(splitCompiler.compileAnonymousPattern(source)))
+          val args = arguments.getOrElse(Nil).map(argument)
+          val instantiation = Instantiation(symbol, args.map(_.pattern))(pattern.toLoc)
+          Synonym(schedule(instantiation, args))
         case N => lastWords(s"Expected target symbol to be a Class-like Symbol, got ${symbol.getClass.getSimpleName}")
       case N => lastWords(s"Missing symbol for constructor pattern `${target.showAsTree}`")
     case SP.Composition(true, left, right) => loop(left) or loop(right)
@@ -174,9 +219,10 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
         case (spreadKind, middle, trailing) =>
           (spreadKind, loop(middle), trailing.map(loop(_)))
       // A tuple pattern's location spans its brackets, which none of its sub-patterns covers.
-      Tuple(leading.map(loop(_)), instantiatedSpread).withLocOf(pattern)
-    case SP.Record(fields) => Record:
-      fields.iterator.map((id, pattern) => (id, loop(pattern))).to(SeqMap)
+      Tuple(leading.map(loop(_)), instantiatedSpread, rebuild(pattern)).withLocOf(pattern)
+    case SP.Record(fields) =>
+      val entries = fields.iterator.map((id, pattern) => (id, loop(pattern))).to(SeqMap)
+      Record(entries, rebuild(pattern))
     case SP.Chain(first, second) =>
       error(msg"Pattern chaining is not supported in pattern compilation." -> pattern.toLoc)
       Never
@@ -190,7 +236,7 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
       val used = SplitCompiler.transformParameters(parameters, transform)
       val exported = pattern.variables.varMap.valuesIterator.filter: binding =>
         used.exists((symbol, _) => symbol is binding.symbol)
-      Extract(inScope(pattern, exported), used, transform)
+      Extract(inScope(pattern, exported), used, close(transform))
     case SP.Annotated(pattern, annotations) =>
       // Currently, we only support `@compile` annotation, so here we only
       // check whether this annotation exists, and report an error for all
@@ -218,4 +264,4 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
       // Only the guard and the enclosing pattern read the bindings of `inner`.
       val read = inner.variables.varMap.valuesIterator.filter: binding =>
         inputs.contains(binding.symbol) || exports.exists((symbol, _) => symbol is binding.symbol)
-      Guarded(inScope(inner, read), inputs, exports, guard)
+      Guarded(inScope(inner, read), inputs, exports, close(guard))

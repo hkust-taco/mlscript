@@ -105,10 +105,17 @@ fun reversedRest(values) = if values is [..rest] then rest.toReversed()
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	fun reversedRest(values) = if values is [..rest] then rest.toReversed()
 //│ ║        	                                                      ^^^^^^^^^^^^^^^
-//│ ╟── Record type does not contain member 'toReversed'
+//│ ╟── Intersection of record types does not contain member 'toReversed'
+//│ ║  in ../../mlscript-compile/Runtime.mls
+//│ ║  l.XX: 	  fun lazySlice[A](xs: Iterable[A], i: Int, j: Int): Indexable[A] & Iterable[A] =
+//│ ║        	                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── This record type contributes to the intersection.
 //│ ║  in ../decls/Prelude.mls
 //│ ║  l.XX: 	type Indexable[out A] = {length: Int, at: Int -> A, slice: Function}
-//│ ╙──      	                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── This record type contributes to the intersection.
+//│ ║  l.XX: 	type Iterable[out A] = {@annotations.jsSymbol(Symbol.iterator) iterator: () -> Iterator[A]}
+//│ ╙──      	                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 // A string in the input union cannot reach the tuple branch.
 :expect ["C", "B"]

@@ -136,8 +136,28 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
   private def alias(symbol: BlockMemberSymbol, path: Path)(using ResolutionContext): Unit =
     symbol.asAls.flatMap(_.defn).filter(InterfaceExposure.isPublic).foreach(_.rhs.foreach(annotation(_, path)))
 
+  /** Follow each way a value crosses an externally callable pattern's interface.
+    * Its result and the inputs it gives to external pattern arguments can both
+    * expose local functions, including functions stored inside other values.
+    */
+  private def patternInterface(pattern: PatternDef, exits: Ls[Marks], path: Path)(using ResolutionContext): Unit =
+    if rctx.state.isOwnedSym(pattern.sym) && watched.add((pattern.sym, exits, rctx)) then
+      resolver.exposePatternInput(pattern, source(pattern.bsym), exits, path)
+      rctx.patternResultsOf(pattern.sym).foreach: results =>
+        watch((results, exits))(resolver.listenPatternResult(results, exits)): shape =>
+          emit(shape.exit(exits), path.via(msg"This pattern returns the value here." -> pattern.pattern.toLoc))
+      pattern.patternParams.foreach: parameter =>
+        rctx.patternParameterOf(parameter.sym).foreach: flow =>
+          term(SimpleRef(flow.inputs)(N), exits,
+            path.via(msg"This pattern argument receives the value." -> parameter.toLoc))
+
   private def member(symbol: BlockMemberSymbol, marks: Ls[Marks], path: Path)(using ResolutionContext): Unit =
     alias(symbol, path)
+    // Other compilation units match their own values against an exposed pattern definition.
+    if symbol.getState is rctx.owner then
+      symbol.asPat.flatMap(_.defn).filter(InterfaceExposure.isPublic).foreach: pattern =>
+        val site = source(symbol).resSym
+        patternInterface(pattern, ExitMark(ResolutionBoundary(pattern.sym), S(site), NoMarks) :: marks, path)
     if (symbol.getState is rctx.owner) && (symbol.asModOrObj.isDefined || symbol.asTrm.isDefined || symbol.asCls.isDefined) then
       val ref = source(symbol)
       def interpretation(receiver: Bool): Unit =
@@ -292,7 +312,17 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
             target.foreach: actual =>
               if rctx.hasExplicitTypeArgument(actual.symbol) then exposeSuppliedArgument(actual, tpe.instances, marks, path)
               else watch((tpe, marks, "type argument"))(resolver.listenTypeParameterValues(actual))(candidate)
-          case TypeShape.Hole(host) => watch((tpe, marks, "inferred argument"))(host.subscribe(_))(candidate)
+          case TypeShape.Domain(host) =>
+            // A client can call the escaped value. The input must re-enter the
+            // same scopes that the callable crossed on its way to the client.
+            val ref = tpe.resolution.source
+            val unknown = UnknownValueShape(ref, fromPublicInterface = true)(path.via(
+              msg"This value accepts inputs of unknown shape." -> ref.toLoc))
+            unknown.enter(marks) match
+              case value: TermShape => host.publish(value)
+              case NoShape => ()
+          case source: TypeShape.ValueSource =>
+            watch((tpe, marks, "inferred argument"))(source.host.subscribe(_))(candidate)
           case TypeShape.Inferred(value) => candidate(value)
           case _ => ()
         resolver.foreachInterfaceComponent(tpe, shape)((part, inner) => bound(part, inner ::: marks))
@@ -327,6 +357,7 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
             if ds.clsDef.isEmpty then
               signature(td, path)
               memberResult(td, marks, path)
+          case pattern: PatternDef => patternInterface(pattern, marks, path)
           case _ => parameters(shape.unappliedParams, path, N)
         ds.clsDef.foreach(exposeClassInterface)
       case intro: IntroShape => intro.trm match
@@ -358,6 +389,11 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
           exposeWrite(td, lookup.instantiate(bindings), writePath)
       case base: BaseShape => exposeClassInterface(base.defn)
       case callable: CallableTypeShape =>
+        // The inherited method belongs to the runtime. Its receiver can be a
+        // local pattern even when the pattern object itself never escapes.
+        resolver.patternReceiver(callable, marks).foreach: (pattern, outer) =>
+          val site = source(pattern.bsym).resSym
+          patternInterface(pattern, ExitMark(ResolutionBoundary(pattern.sym), S(site), NoMarks) :: outer, path)
         callable.declaration.filter(origin => rctx.state.isOwnedSym(origin.definition.tsym)).foreach: origin =>
           val td = origin.definition
           memberInterface(td, path)

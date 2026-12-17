@@ -325,36 +325,21 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
 
   /** List the inputs to the component matchers in source order. Negative
     * indices count back from the end, independently of the slice length.
-    */
-  private def spreadParts(
-      leading: Ls[Pat], kind: SpreadKind, middle: Pat, trailing: Ls[Pat]
-  ): Iterator[(TuplePart, Pat)] =
-    val end = trailing.size
-    val before = leading.iterator.zipWithIndex.map((p, i) => TuplePart.Element(i) -> p)
-    val slice = TuplePart.Slice(kind, leading.size, end) -> middle
-    val after = trailing.iterator.zipWithIndex.map((p, i) => TuplePart.Element(i - end) -> p)
-    before ++ Iterator.single(slice) ++ after
-
-  /** List the parts of a tuple that a match tests, as `spreadParts` does, except a wildcard middle that
-    * the output does not need. A wildcard accepts any slice, and only a rebuilt output reads its value:
-    * omitting it spares the match the slice, which can take linear time.
+    * A wildcard accepts any slice. Omit it unless the matcher rebuilds the
+    * tuple, since computing the slice can take linear time.
     */
   private def testedParts(
-      leading: Ls[Pat], kind: SpreadKind, middle: Pat, trailing: Ls[Pat]
+      leading: Ls[Pat], kind: SpreadKind, middle: Pat, trailing: Ls[Pat], rebuild: Bool
   )(using ResultMode): Iterator[(TuplePart, Pat)] =
-    val parts = spreadParts(leading, kind, middle, trailing)
-    if skipsMiddle(leading, middle, trailing) then parts.filter:
-      case (_: TuplePart.Slice, _) => false
-      case _ => true
-    else parts
+    val end = trailing.size
+    val before = leading.iterator.zipWithIndex.map((p, i) => TuplePart.Element(i) -> p)
+    val after = trailing.iterator.zipWithIndex.map((p, i) => TuplePart.Element(i - end) -> p)
+    if skipsMiddle(middle, rebuild) then before ++ after
+    else before ++ Iterator.single(TuplePart.Slice(kind, leading.size, end) -> middle) ++ after
 
-  /** Whether a match of a tuple with these parts omits the wildcard `middle` (see `testedParts`). The output
-    * of the match is rebuilt only if a component's output can differ from its input (see `completeComponents`).
-    */
-  private def skipsMiddle(leading: Ls[Pat], middle: Pat, trailing: Ls[Pat])(using ResultMode): Bool =
-    middle match
-      case And(Nil) => isMatchOnly || (leading.iterator ++ trailing.iterator).forall(_.preservesOriginalScrutinee)
-      case _ => false
+  private def skipsMiddle(middle: Pat, rebuild: Bool)(using ResultMode): Bool = middle match
+    case And(Nil) => isMatchOnly || !rebuild
+    case _ => false
 
   /** Prepare tuple matchers and return their bindings in reverse emission order.
     * Fixed-length alternatives share a matcher per position and arity. With
@@ -376,10 +361,10 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     def bind(symbol: LocalVarSymbol, value: Term): Unit =
       statements = DefineVar(symbol, value)(N) :: LetDecl(symbol, Nil)(N) :: statements
     tuples.foreach:
-      case tuple @ Tuple(leading, N) =>
+      case tuple @ Tuple(leading, N, _) =>
         groups.getOrElseUpdate(leading.size, collection.mutable.ListBuffer.empty) += tuple
-      case Tuple(leading, S((kind, middle, trailing))) =>
-        testedParts(leading, kind, middle, trailing).foreach: (part, pattern) =>
+      case Tuple(leading, S((kind, middle, trailing)), rebuild) =>
+        testedParts(leading, kind, middle, trailing, rebuild).foreach: (part, pattern) =>
           val key = part -> pattern.label
           // Two alternatives such as [...P, 0] and [...P, 1] may both
           // need P on the same slice. Repeating that recursive descent
@@ -461,12 +446,13 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
   private def completeComponents(
       scrutinee: LocalVarSymbol,
       fields: Iterator[Component],
-      aliases: Ls[VarSymbol]
+      aliases: Ls[VarSymbol],
+      rebuildNeeded: Bool
   )(rebuild: Iterator[Term] => Term)(using ResultMode): MakeSplit =
     if isMatchOnly then testFields(scrutinee, fields)
     else
       val makeMakeSplit = fields.foldRight(
-        (outputs: Ls[Term], bindingsSymbols: Ls[TempSymbol], rebuildNeeded: Bool) =>
+        (outputs: Ls[Term], bindingsSymbols: Ls[TempSymbol]) =>
           ((makeConsequent, alternative) =>
             log(dbg"current bindings: " + aliases.map(_.name).mkString("{", ", ", "}"))
             def finish(output: Usable): Split =
@@ -509,7 +495,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
           val fieldOutput = field match
             case field: MatcherResult if preserve => field.input
             case _ => outputSymbol.safeRef
-          (outputFields: Ls[Term], bindingsSymbols: Ls[TempSymbol], rebuildNeeded: Bool) =>
+          (outputFields: Ls[Term], bindingsSymbols: Ls[TempSymbol]) =>
             ((makeConsequent, alternative) =>
               val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
               val accumulatedBindings =
@@ -519,7 +505,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
                 if pattern.symbols.isEmpty then withFieldAliases
                 else bindingsSymbol :: withFieldAliases
               val innerSplit =
-                makeInnerSplit(fieldOutput :: outputFields, accumulatedBindings, rebuildNeeded || !preserve)
+                makeInnerSplit(fieldOutput :: outputFields, accumulatedBindings)
                   (makeConsequent, Split.End)
               Split.Let(resultSymbol, target, Branch(
                 scrutinee = resultSymbol.safeRef,
@@ -528,7 +514,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
                   if fieldAliases.isEmpty then innerSplit
                   else Split.Let(fieldBindingsSymbol, fieldBindingsTerm, innerSplit)
               ) ~: alternative)): MakeSplit
-      makeMakeSplit(Nil, Nil, false)
+      makeMakeSplit(Nil, Nil)
 
   /** Keep only the outputs needed to bind the variables of a condition.
     * Each retained alias consumes its entire inner value. Elsewhere a
@@ -540,12 +526,15 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       case Extract(_, _, _) | Synonym(_) => Test(p)
       case And(ps) => And(ps.map(project))
       case Or(ps) => Or(ps.map(project))
-      case Tuple(leading, spread) =>
-        Tuple(leading.map(project), spread.map: (kind, middle, trailing) =>
-          (kind, project(middle), trailing.map(project))).withLocOf(p)
-      case ClassLike(head, args) =>
-        ClassLike(head, args.map(_.map((id, field) => id -> project(field))))
-      case Record(fields) => Record(fields.map((id, field) => id -> project(field)))
+      // Only retained aliases consume a whole output. Their subtrees
+      // bypass projection above, so projected structures need no rebuild.
+      case Tuple(leading, spread, _) =>
+        val rest = spread.map: (kind, middle, trailing) =>
+          (kind, project(middle), trailing.map(project))
+        Tuple(leading.map(project), rest, rebuild = false).withLocOf(p)
+      case ClassLike(head, args, _) =>
+        ClassLike(head, args.map(_.map((id, field) => id -> project(field))), rebuild = false)
+      case Record(entries = fields) => Record(fields.map((id, field) => id -> project(field)), rebuild = false)
       case g: Guarded =>
         // A nested guard needs its own inputs as well as the sites
         // supplying the enclosing condition's joins.
@@ -609,37 +598,37 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       (makeConsequent, alternative) =>
         makeRangeMembershipTest(scrutinee.safeRef, range.lower, range.upper, range.rightInclusive,
           success(makeConsequent, Split.End)) ~~: alternative
-    case MatchedClassLike(head, fields) =>
+    case MatchedClassLike(head, fields, rebuild) =>
       val components = fields.iterator.map((field, pattern) => subScrutinees.named(field) -> pattern)
-      completeComponents(scrutinee, components, aliases): arguments =>
+      completeComponents(scrutinee, components, aliases, rebuild): arguments =>
         `new`(Compiler.preservedReference(head.constructor), tup(arguments) :: Nil, s"rebuilt ${head.symbol.nme}")
-    case Tuple(leading, N) =>
+    case Tuple(leading, N, rebuild) =>
       val results = subScrutinees.tuples(leading.length)
       // The arity group supplies exactly one matcher result per position.
       val components = results.elements.iterator.zip(leading.iterator)
-      val complete = completeComponents(scrutinee, components, aliases)(values => tup(values))
+      val complete = completeComponents(scrutinee, components, aliases, rebuild)(values => tup(values))
       (makeConsequent, alternative) =>
         Branch(results.matches.safeRef, complete(makeConsequent, Split.End)) ~: alternative
-    case tuple @ Tuple(leading, S((kind, middle, trailing))) =>
-      val components = testedParts(leading, kind, middle, trailing).map: (part, pattern) =>
+    case tuple @ Tuple(leading, S((kind, middle, trailing)), rebuild) =>
+      val components = testedParts(leading, kind, middle, trailing, rebuild).map: (part, pattern) =>
         spreadResult(scrutinee, part, pattern, subScrutinees) -> pattern
       val start = leading.size
-      val complete = completeComponents(scrutinee, components, aliases): values =>
+      val complete = completeComponents(scrutinee, components, aliases, rebuild): values =>
         // The outputs place the middle at `start`, so they must include it.
-        softAssert(!skipsMiddle(leading, middle, trailing), "Rebuilt a tuple output without its middle")
+        softAssert(!skipsMiddle(middle, rebuild), "Rebuilt a tuple output without its middle")
         spreadTupleOutput(values, start, kind)
       val shape = FlatPattern.Tuple(start + trailing.size, true).withLoc(tuple.toLoc)
       (makeConsequent, alternative) =>
         Branch(scrutinee.safeRef, shape, complete(makeConsequent, Split.End)) ~: alternative
-    case Record(fields) if fields.isEmpty =>
+    case Record(entries = fields) if fields.isEmpty =>
       // Nonempty records test object membership when reading their fields.
       // The empty pattern has no field reads to establish this condition.
       val success = completePattern(Wildcard, scrutinee, subScrutinees, aliases)
       (makeConsequent, alternative) =>
         Branch(scrutinee.safeRef, FlatPattern.Record(Nil), success(makeConsequent, Split.End)) ~: alternative
-    case Record(fields) =>
+    case Record(fields, rebuild) =>
       val components = fields.iterator.map((field, pattern) => subScrutinees.named(field) -> pattern)
-      completeComponents(scrutinee, components, aliases): outputs =>
+      completeComponents(scrutinee, components, aliases, rebuild): outputs =>
         recordOutput(fields.keysIterator, outputs)
     // The wildcard case always succeeds. Thus, the `alternative` is not used.
     case And(Nil) => (makeConsequent, _) =>
@@ -823,11 +812,11 @@ object Compiler:
       case Literal(StrLit(s)) => S(s"str${s.length}")
       case Literal(UnitLit(true)) => S("null")
       case Literal(UnitLit(false)) => S("undefined")
-      case ClassLike(head, arguments) => arguments.fold(S(head.symbol.nme)): arguments =>
+      case ClassLike(head, arguments, _) => arguments.fold(S(head.symbol.nme)): arguments =>
         arguments.iterator.mapOption:
           case (_, pat) => pat.shortName(0)
         .map(_.reverse.mkString(head.symbol.nme + FAKE_LEFT_PAREN, FAKE_COMMA, FAKE_RIGHT_PAREN))
-      case MatchedClassLike(head, entries) =>
+      case MatchedClassLike(head, entries, _) =>
         entries.iterator.mapOption:
           case (_, pat) => pat.shortName(0)
         .map(_.reverse.mkString(head.symbol.nme + FAKE_LEFT_PAREN, FAKE_COMMA, FAKE_RIGHT_PAREN))

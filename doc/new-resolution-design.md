@@ -44,6 +44,28 @@ cycles, reentrant replay, transitive private inference, and bounded copying
 in the presence of unrelated exporter hosts. `newres/GenericMethods.mls` covers
 exported mapped arrays and imported generic functions and methods.
 
+## Resolution is not type checking
+
+Resolution determines what each selection, call, and other reference denotes: the member
+that a selection reads, the function or method that a call invokes, and the overload that
+applies. It does not establish type safety, which is the job of the type checker, and it
+does not try to prevent the runtime errors of programs that the type checker rejects:
+
+- It takes written types as given. It does not check that a value has the written type of
+  the parameter, field, or variable that receives it, or that an override agrees with the
+  signature it overrides.
+- An ill-typed program can compile and misbehave at run time. In `VarianceSoundness.mls`,
+  resolution honors a written `Array[Child]` interface while the execution inserts a `Base`
+  into the array; the type checker must reject that program.
+
+Resolution reports errors for some ill-typed programs: a selection whose candidates include
+a value without the selected member has no target for that value. These errors follow from
+resolving the selection; resolution does not owe them. A resolution bug therefore shows in a
+well-typed program, as a selection or call that resolution rejects, leaves without a target,
+or resolves to the wrong definition. A runtime error of an ill-typed program that compiles is
+no such evidence. Diff tests that keep such a program pin its runtime error with `:re`, without
+`:breakme` or `:fixme`.
+
 ## Flow insensitivity
 
 Resolution is intentionally not flow-sensitive. A variable, field, or expression has one

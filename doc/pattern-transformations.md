@@ -111,6 +111,58 @@ occurrence. A cache keyed solely by input identity would conflate different
 transformations. A cache keyed solely by a pattern label would conflate
 different inputs across fields, calls or iterations.
 
+## Deciding whether to rebuild a result
+
+The [reference](reference.md#when-a-pattern-rebuilds-its-result) puts the
+decision at the constructor, tuple or record in the source. Consider two
+ways to use the same parameter.
+
+```mlscript
+pattern Nullable(pattern P) = null | P
+pattern Boxed(pattern P) = Cell(P)
+```
+
+`Nullable(_)` returns its input on every successful path. It forwards the
+result of `P` directly on the second path. In `Boxed`, the `Cell` pattern
+has to produce a value from a field that `P` may transform. It therefore
+rebuilds a `Cell` even for `Boxed(_)`. An enclosing pattern must use that
+result. Reusing the original enclosing object could restore a subclass
+of `Cell` or fields that the inner match dropped.
+
+* `SplitCompiler.preservesOriginalScrutinee` follows named definitions and
+  their arguments. When it enters a structure, its fields start with no
+  assumptions about the enclosing definition's parameters. Arguments
+  supplied within those fields can still establish preservation, as in
+  `Pair(Nullable(_), _)`.
+* `Instantiator` records the source decision on each structured pattern.
+  The decision participates in matcher equality and survives simplification
+  and head specialization. `Compiler.completeComponents` uses that decision
+  even when all the specialized field matchers return their inputs.
+* `NewResolver.listenPreservation` follows the same rule as pattern heads
+  resolve. The result determines whether member lookup sees the input or
+  the constructed output. See the [class, record and lazy tuple regressions](../hkmc2/shared/src/test/mlscript/slop/PatternOutputShapes.mls).
+
+The intended direction is to use compiled matching by default inside the
+synthetic `unapply`, leaving ordinary matching at the top level. Separate
+compilation means the generated method may receive a pattern object whose
+implementation its compiler has never seen. A decision at the definition
+works both there and at a specialized call site. It requires no runtime
+preservation flag on pattern objects or extra argument through forwarding
+calls. The cost is that even a wildcard argument can cause reconstruction
+and loss of fields.
+
+### Possible type-level extension
+
+A future type for a pattern parameter could guarantee that every successful
+match preserves its input. The type checker would verify the guarantee at
+each call, including calls that forward a parameter. With that evidence the
+resolver and both matchers could keep the original input of `Cell(P)` and
+expose its subclass members. An unconstrained parameter would keep the
+current rule. Equal input and output types alone give no such guarantee.
+A transformation can return a different value of the same type. Comparing
+object identities after a match also cannot establish a guarantee about
+every successful input.
+
 ## Observing allocation sharing
 
 The [identity tests](../hkmc2/shared/src/test/mlscript/ups/transformation/PatternIdentity.mls)

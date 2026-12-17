@@ -246,3 +246,94 @@ if [1, 2, 3] is @compile [_, ..middle, _] then middle.materialize()
 //│ ║  l.+1: 	if [1, 2, 3] is @compile [_, ..middle, _] then middle.materialize()
 //│ ╙──      	   ^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect [1, 0]
+fun middleSize(input: Any) =
+  if input is [_, ..middle, _] then middle.length
+[middleSize([1, 2, 3]), middleSize([1, 2])]
+//│ = [1, 0]
+
+// A statically empty middle has a collection interface even though no
+// element can ever supply a shape.
+:expect [0, 0]
+[if [0, 1] is [_, ..middle, _] then middle.length,
+  if [0, 1] is @compile [_, ..middle, _] then middle.length]
+//│ = [0, 0]
+
+:expect "B"
+fun upperMiddle(input: Array[Str]) =
+  if input is @compile [_, ..middle, _] then middle.at(0).toUpperCase()
+upperMiddle(["a", "b", "c"])
+//│ = "B"
+
+// A slice of a slice keeps both the known positions and the collection interface.
+:expect ["C", "C"]
+if ["a", "b", "c", "d", "e"] is [_, ..[_, ..core, _], _] then
+  [core.0.toUpperCase(), core.at(0).toUpperCase()]
+//│ = ["C", "C"]
+
+// A named pattern can return the captured slice to the caller.
+:expect [[2], [2]]
+[if [1, 2, 3] is Inner as result then [...result],
+  if [1, 2, 3] is @compile Inner as result then [...result]]
+//│ = [[2], [2]]
+
+// A generic caller must keep independent element types at its two uses.
+:expect ["B", "2.0"]
+fun firstMiddle[A](input: Array[A]) =
+  if input is [_, ..middle, _] then middle.at(0)
+[firstMiddle(["a", "b", "c"]).toUpperCase(), firstMiddle([1, 2, 3]).toFixed(1)]
+//│ = ["B", "2.0"]
+
+// Forward the same slice both as positions and as a collection. The caller
+// specializes the element after the slice has left the generic function.
+:expect ["A", "A", "2.0", "2.0"]
+private fun forward[A](x: A) =
+  if [0, x, 0] is [_, ..middle, _] then [...middle, middle]
+private fun compiledForward[A](x: A) =
+  if [0, x, 0] is @compile [_, ..middle, _] then [...middle, middle]
+let text = forward[Str]('a)
+let number = compiledForward[Int](2)
+[text.0.toUpperCase(), text.1.at(0).toUpperCase(),
+  number.0.toFixed(1), number.1.at(0).toFixed(1)]
+//│ = ["A", "A", "2.0", "2.0"]
+//│ number = [2, [2]]
+//│ text = ["a", ["a"]]
+
+:expect [true, false]
+pattern SingletonMiddle = [_, ..middle, _] where middle.length == 1
+[[1, 2, 3] is SingletonMiddle, [1, 2] is @compile SingletonMiddle]
+//│ = [true, false]
+
+// An eager array slice has no materialize method.
+:e
+if [1, 2, 3] is [_, ...middle, _] then middle.materialize()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if [1, 2, 3] is [_, ...middle, _] then middle.materialize()
+//│ ║        	                                       ^^^^^^^^^^^^^^^^^^
+//│ ╟── Tuple literal does not contain member 'materialize'
+//│ ║  l.+1: 	if [1, 2, 3] is [_, ...middle, _] then middle.materialize()
+//│ ╙──      	   ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The JavaScript implementation of the runtime helper must not turn
+// the slice or its elements into dyn.
+:e
+if [1, 2, 3] is [_, ..middle, _] then middle.materialise()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if [1, 2, 3] is [_, ..middle, _] then middle.materialise()
+//│ ║        	                                      ^^^^^^^^^^^^^^^^^^
+//│ ╟── Tuple literal does not contain member 'materialise'
+//│ ║  l.+1: 	if [1, 2, 3] is [_, ..middle, _] then middle.materialise()
+//│ ╙──      	   ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+if [1, 2, 3] is @compile [_, ..middle, _] then middle.at(0).toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if [1, 2, 3] is @compile [_, ..middle, _] then middle.at(0).toUpperCase()
+//│ ║        	                                               ^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	if [1, 2, 3] is @compile [_, ..middle, _] then middle.at(0).toUpperCase()
+//│ ╙──      	       ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

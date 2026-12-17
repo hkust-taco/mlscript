@@ -121,10 +121,12 @@ def load_confirmation(results_dir):
         return validate_confirmation(json.load(f))
 
 
-def api(path):
+def api(path, *, post=None):
     req = urllib.request.Request(
         "https://api.github.com" + path,
-        headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"})
+        data=None if post is None else json.dumps(post).encode(),
+        headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json",
+                 "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode())
 
@@ -206,11 +208,43 @@ def write_page(directory, data):
         f.write("window.BENCHMARK_DATA = " + json.dumps(data, separators=(",", ":"), ensure_ascii=False) + ";\n")
 
 
+def pr_commit_url(repo, pr, sha):
+    return f"https://github.com/{repo}/pull/{pr['number']}/commits/{sha}"
+
+
+def comment_heading(commit):
+    return f"### Performance of [`{commit['id'][:8]}`]({commit['url']})"
+
+
+def confirmed_regressions(repo, pr, body):
+    """Read the slowdowns a bot comment reported as reproduced on the PR's final commit."""
+    sha = pr["head"]["sha"]
+    url = pr_commit_url(repo, pr, sha)
+    lines = body.splitlines()
+    if not lines or lines[0] != comment_heading({"id": sha, "url": url}):
+        return set()
+
+    # Read the published table so this works for existing reports too. A warning
+    # alone can mean the recheck never ran. Mixed runs include a pair count.
+    names = set()
+    for line in lines:
+        if not (line.startswith("| ") and line.endswith(" |")):
+            continue
+        cells = line[2:-2].split(" | ")
+        if len(cells) != 5:
+            continue
+        name, _, _, change, recheck = cells
+        if (NAME.fullmatch(name) and change.startswith("+")
+                and re.fullmatch(r"\+\d+\.\d% \(reproduced(?:, \d+ pairs)?\)", recheck)):
+            names.add(name)
+    return names
+
+
 def comment(results, base, base_commit, ranges, confirmation, commit, page_url, run_url):
     """A short Markdown summary of the run, linking its page. `ranges` are the noise ranges of the
     metrics on hkmc2 (see compare.noise_ranges), and `confirmation` is the validated output of
     perf/confirm.py, or None."""
-    lines = [f"### Performance of [`{commit['id'][:8]}`]({commit['url']})", ""]
+    lines = [comment_heading(commit), ""]
     if not base_commit:
         lines.append("No `hkmc2` results are available to compare with yet.")
     else:
@@ -328,7 +362,7 @@ def main():
     repo = run["repository"]["full_name"]
     c = api(f"/repos/{repo}/commits/{run['head_sha']}")
     commit = {"id": c["sha"], "message": c["commit"]["message"], "timestamp": c["commit"]["committer"]["date"],
-              "url": f"https://github.com/{repo}/pull/{pr['number']}/commits/{c['sha']}"}
+              "url": pr_commit_url(repo, pr, c["sha"])}
 
     git = ["git", "-C", args.pages]
     for attempt in range(5):

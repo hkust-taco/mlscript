@@ -22,31 +22,13 @@ let boxes = FingerTreeList.mk(Box(1))
 if boxes is [Box(1 => 2)] as result then result
 //│ = [Box(2)]
 
-:fixme
 :expect 1
 if boxes is [Box(1 => 2)] as result then result.length
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if boxes is [Box(1 => 2)] as result then result.length
-//│ ║        	                                         ^^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'length' of a value with unknown shape.
-//│ ╟── The output shape of this pattern is not yet known.
-//│ ║  l.+1: 	if boxes is [Box(1 => 2)] as result then result.length
-//│ ╙──      	            ^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '1', got: 'undefined'
+//│ = 1
 
-:fixme
 :expect 1
 if boxes is [..., Box(1 => 2)] as result then result.length
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if boxes is [..., Box(1 => 2)] as result then result.length
-//│ ║        	                                              ^^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'length' of a value with unknown shape.
-//│ ╟── The output shape of this pattern is not yet known.
-//│ ║  l.+1: 	if boxes is [..., Box(1 => 2)] as result then result.length
-//│ ╙──      	            ^^^^^^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '1', got: 'undefined'
+//│ = 1
 
 // A transformation directly under an alternative does force reconstruction.
 :expect 1
@@ -58,33 +40,15 @@ if FingerTreeList.mk(1) is [1 | 2 => 3] as result then result.length
 if FingerTreeList.mk(1) is [(1 & 1)] as result then result
 //│ = [[1, 1]]
 
-:fixme
 :expect 1
 if FingerTreeList.mk(1) is [(1 & 1)] as result then result.length
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if FingerTreeList.mk(1) is [(1 & 1)] as result then result.length
-//│ ║        	                                                    ^^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'length' of a value with unknown shape.
-//│ ╟── The output shape of this pattern is not yet known.
-//│ ║  l.+1: 	if FingerTreeList.mk(1) is [(1 & 1)] as result then result.length
-//│ ╙──      	                           ^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '1', got: 'undefined'
+//│ = 1
 
 // A transformation in a record field also rebuilds the enclosing tuple.
 :expect [{a: 2}]
 if FingerTreeList.mk({a: 1}) is [(a: 1 => 2)] as result then result
 //│ = [{a: 2}]
 
-:fixme
 :expect 1
 if FingerTreeList.mk({a: 1}) is [(a: 1 => 2)] as result then result.length
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if FingerTreeList.mk({a: 1}) is [(a: 1 => 2)] as result then result.length
-//│ ║        	                                                             ^^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'length' of a value with unknown shape.
-//│ ╟── The output shape of this pattern is not yet known.
-//│ ║  l.+1: 	if FingerTreeList.mk({a: 1}) is [(a: 1 => 2)] as result then result.length
-//│ ╙──      	                                ^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '1', got: 'undefined'
+//│ = 1
