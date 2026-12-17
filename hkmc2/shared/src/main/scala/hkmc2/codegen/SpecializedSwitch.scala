@@ -80,12 +80,10 @@ private case class PostCondRes(isImpure: Bool, isAbortive: Bool, varsMap: Map[Va
 
 // Combines postconditions from different branches.
 private def combinePostConds(p1: PostCondRes, p2: PostCondRes) =
-  if p1.isAbortive && p2.isAbortive then
-    PostCondRes(false, false, Map.empty)
-  else if p1.isAbortive then
-    PostCondRes(p2.isImpure, false, p2.varsMap) // We don't care about whether p1 is impure if it is abortive.
-  else if p2.isAbortive then
-    PostCondRes(p1.isImpure, false, p1.varsMap) // Same as above
+  // Ignore an abortive path and its effects. If both abort, the join must
+  // remain abortive so it contributes no path when we fold in another arm.
+  if p1.isAbortive then p2
+  else if p2.isAbortive then p1
   else
     // A variable keeps its literal only if both branches set it to that literal. A variable that only one branch
     // sets, or that the branches set to different values, is unknown after the join. It must map to `N` rather

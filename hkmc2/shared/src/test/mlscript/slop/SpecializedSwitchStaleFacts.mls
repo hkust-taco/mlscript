@@ -200,3 +200,48 @@ conflicting(1)
 set m = 0
 conflicting(0)
 //│ = "one"
+
+
+// Returning branches cannot reach the next test. Joining the default with the
+// first arm must not invent a path that bypasses the assignment in the second.
+:sjs
+fun onlyWriter(y) =
+  if m is 0 do
+    if y is
+      0 do return 'zero
+      1 do set m = 1
+      else do return 'other
+  if m is 1 do return 'one
+  'none
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let onlyWriter;
+//│ onlyWriter = function onlyWriter(y) {
+//│   switch (m) {
+//│     case 0:
+//│       switch (y) {
+//│         case 0:
+//│           return "zero";
+//│         case 1:
+//│           m = 1;
+//│           break;
+//│         default:
+//│           return "other";
+//│       }
+//│     case 1:
+//│       return "one";
+//│   }
+//│   return "none"
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:noInline
+:expect "one"
+set m = 0
+onlyWriter(1)
+//│ = "one"
+
+:noInline
+:expect "other"
+set m = 0
+onlyWriter(2)
+//│ = "other"
