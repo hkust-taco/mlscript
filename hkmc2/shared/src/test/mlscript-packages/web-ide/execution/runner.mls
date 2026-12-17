@@ -129,7 +129,7 @@ type Execution = {id: Str, worker: Worker, mut isRunning: Bool, mut startTime: N
 fun makeExecution(id): Execution =
   mut
     :id
-    worker: new Worker("execution/worker.mjs", workerOptions())
+    worker: new mut Worker("execution/worker.mjs", workerOptions())
     isRunning: false
     startTime: null
 

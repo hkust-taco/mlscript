@@ -24,7 +24,7 @@ fun workerOptions() =
   mut { 'type: 'module }
 
 fun createWorker() =
-  new Worker("/analysis/worker.mjs?v=symbol-index", workerOptions())
+  new mut Worker("/analysis/worker.mjs?v=symbol-index", workerOptions())
 
 fun filesForAnalysis() =
   fs.getAllFiles(unsafe.undefined)

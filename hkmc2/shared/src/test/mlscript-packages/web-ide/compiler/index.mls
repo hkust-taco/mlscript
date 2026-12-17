@@ -11,7 +11,7 @@ module index with...
 fun workerOptions() =
   mut { 'type: 'module }
 
-val compilerWorker = new Worker("/compiler/worker.mjs", workerOptions())
+val compilerWorker = new mut Worker("/compiler/worker.mjs", workerOptions())
 
 val callbackMap = new Map[Str, dyn]()
 
