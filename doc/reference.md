@@ -1544,6 +1544,52 @@ fun suffixes(l) = if l is
 
 ### Disjunction Pattern (`|`)
 
+A name bound by every alternative denotes one binding after `|`. The
+first successful alternative supplies its value. For example, both
+alternatives in `[x, _] | [_, x]` match `[1, 2]`, so the first one wins
+and `x` is `1`.
+
+Each alternative can use its other bindings in its own `where` guard.
+Those names stay local to the alternative. The compiler warns about
+unused local bindings. A declared extraction parameter must have a value
+on every successful path.
+
+```mlscript
+pattern Pick(value) = ([value, right] where value > right) | ([left, value] where value > left)
+Pick.apply([1, 2])    // 2
+```
+
+Here both alternatives bind `value`, each at a different position.
+The first guard can read `right` and the second can read `left`.
+
+To extract both elements, bind the same two names in each alternative.
+For a pair of numbers, `StrictlySorted` returns the larger number first.
+If the numbers are equal, both guards fail.
+
+```mlscript
+pattern StrictlySorted(value, other) =
+  ([value, other] where value > other) | ([other, value] where value > other)
+
+StrictlySorted.apply([1, 2])      // [2, 1]
+StrictlySorted.apply([2, 1])      // [2, 1]
+StrictlySorted.unapply([1, 1])    // MatchFailure(null)
+```
+
+Here the extraction parameters `(value, other)` are syntactic sugar for
+explicitly extracting `[value, other]` with `=>` on the whole disjunction.
+The second alternative matches `[1, 2]` and the first matches `[2, 1]`.
+Both bind `value` to `2` and `other` to `1`, so returning the bindings in
+declaration order gives `[2, 1]` either way.
+
+```mlscript
+pattern StrictlySorted =
+  (([value, other] where value > other) | ([other, value] where value > other)) => [value, other]
+
+StrictlySorted.apply([1, 2])      // [2, 1]
+StrictlySorted.apply([2, 1])      // [2, 1]
+StrictlySorted.unapply([1, 1])    // MatchFailure(null)
+```
+
 The first successful alternative supplies the result. Once an alternative
 succeeds, the matcher must skip transformations in later alternatives.
 Likewise, if an earlier field fails, the matcher must skip transformations
@@ -1827,6 +1873,19 @@ The `@compile` annotation forces compile-time expansion of a pattern:
 open annotations.{ compile }
 fun foo(x) = if x is @compile Box then "yes" else "no"
 fun foo(x) = if x is @compile 42 then "yes" else "no"
+```
+
+A `where` guard can appear inside or outside `@compile`. It runs only
+after its pattern succeeds. A guard on a whole disjunction checks the
+bindings from the first successful alternative. If it rejects them, the
+disjunction does not try a different binding.
+
+```mlscript
+fun firstPositive(p) = if p is @compile (([x, _] | [_, x]) where x > 0) then x else false
+firstPositive([0, 2])    // false
+
+fun eitherPositive(p) = if p is @compile (([x, _] where x > 0) | ([_, x] where x > 0)) then x else false
+eitherPositive([0, 2])   // 2
 ```
 
 ---

@@ -569,10 +569,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       // The split of the constructor pattern reports the arguments that do not fit the definition.
       symbol -> matchParametersWithArguments(defn, ctor.arguments, ctor.target.toLoc, reportErrors = false)._1
   
-  /** A variable that a pattern argument binds: `alias` introduces it in `argument`, which a constructor pattern
-    * passes to the pattern definition of `head`.
+  /** A variable bound inside an argument of `head`. Keep the original
+    * alias for diagnostics when a disjunction gives the variable a new
+    * symbol in the enclosing scope.
     */
-  private final case class ArgumentVariable(alias: Alias, argument: SP, head: PatternSymbol):
+  private final case class ArgumentVariable(alias: Alias, symbol: VarSymbol, argument: SP, head: PatternSymbol):
     def note: (Message, Opt[Loc]) =
       msg"This argument of pattern '${head.nme}' binds it; the pattern may match the argument several times, or never." ->
         argument.toLoc
@@ -597,18 +598,19 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           val nested = go(argument)
           head.filter(_ => patternArguments.exists(_.exists(_ is argument))).fold(nested): head =>
             // `nested` attributes the variables of the pattern arguments inside `argument` to these arguments.
-            val own = argument.variables.varMap.valuesIterator.flatten
-              .filterNot(alias => nested.exists(_.alias is alias)).map(ArgumentVariable(_, argument, head))
+            val own = argument.variables.varMap.valuesIterator
+              .filterNot(binding => nested.exists(_.symbol is binding.symbol))
+              .map(binding => ArgumentVariable(binding.first, binding.symbol, argument, head))
             nested ++ own
       case Guarded(inner, guard) =>
         val variables = go(inner)
-        reportReferences(guard :: Nil, variables.iterator.flatMap(v => v.alias.symbolOption.map(_ -> v)), misuse)
+        reportReferences(guard :: Nil, variables.iterator.map(v => v.symbol -> v), misuse)
         variables
       case Transform(inner, parameters, transform) =>
         val variables = go(inner)
         // The transformation refers to its own parameter for each variable of `inner`.
         reportReferences(transform :: Nil, parameters.iterator.flatMap: (variable, parameter) =>
-          variables.find(_.alias.symbolOption.exists(_ is variable)).map(parameter -> _), misuse)
+          variables.find(_.symbol is variable).map(parameter -> _), misuse)
         // A transformation consumes the variables of its pattern.
         Nil
       case Negation(inner) =>
@@ -617,7 +619,12 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         Nil
       case Alias(inner, _) => go(inner)
       case Annotated(inner, _) => go(inner)
-      case Composition(_, left, right) => go(left) ::: go(right)
+      case union @ Composition(true, left, right) =>
+        // A use after the disjunction refers to its join. If either input
+        // comes from a pattern argument, the join can lack a value.
+        (go(left) ::: go(right)).flatMap: variable =>
+          union.variables.varMap.get(variable.symbol.name).map(binding => variable.copy(symbol = binding.symbol))
+      case Composition(false, left, right) => go(left) ::: go(right)
       case Chain(first, second) => go(first) ::: go(second)
       case Concatenation(left, right) => go(left) ::: go(right)
       case Tuple(leading, spread) => leading.flatMap(go) ::: spread.fold(Nil):
@@ -648,19 +655,18 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     def misuse(variable: ArgumentVariable, use: Term): Unit =
       confined = false
       error(
-        msg"Pattern variable '${variable.alias.id.name}' cannot be used outside of the pattern argument that binds it." ->
+        msg"Pattern variable '${variable.symbol.name}' cannot be used outside of the pattern argument that binds it." ->
           use.toLoc,
         variable.note)
     val variables = argumentVariables(pattern, misuse)
     // Most patterns have no such variable: `scope` is only computed for the others.
     if variables.nonEmpty then
-      reportReferences(scope, variables.iterator.flatMap(v => v.alias.symbolOption.map(_ -> v)), misuse)
-    // Elaboration gives the symbol of an extraction parameter to the variables that are named like it.
+      reportReferences(scope, variables.iterator.map(v => v.symbol -> v), misuse)
     variables.foreach: variable =>
-      if outputs.exists(output => variable.alias.symbolOption.exists(_ is output.sym)) then
+      if outputs.exists(output => pattern.variables.varMap.get(output.sym.name).exists(_.symbol is variable.symbol)) then
         confined = false
         error(
-          msg"Extraction parameter '${variable.alias.id.name}' cannot be bound in a pattern argument." ->
+          msg"Extraction parameter '${variable.symbol.name}' cannot be bound in a pattern argument." ->
             variable.alias.id.toLoc,
           variable.note)
     confined
@@ -669,9 +675,18 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * allocated, except the variables of pattern arguments (see `argumentVariables`).
     */
   private def boundVariables(pattern: SP): Ls[VarSymbol] =
-    val local = argumentVariables(pattern, (_, _) => ()).iterator.flatMap(_.alias.symbolOption).toSet
+    val local = argumentVariables(pattern, (_, _) => ()).iterator.map(_.symbol).toSet
     pattern.variables.symbols.filterNot(local)
   
+  /** Re-key the successful alternative's values by the symbols visible
+    * after the disjunction. This also closes the scope of local aliases.
+    * Variables inside pattern arguments can lack a value in this match.
+    */
+  private def joinedBindings(union: Composition, bindings: BindingMap): BindingMap =
+    if bindings.isEmpty || union.variables.varMap.isEmpty then SeqMap.empty
+    else SeqMap.from(union.joins.flatMap: join =>
+      bindings.get(join.left.symbol).orElse(bindings.get(join.right.symbol)).map(join -> _))
+
   /** The arguments that a match passes to a transformation for `symbols`, the variables of the pattern of the
     * transformation, given the `bindings` of the match.
     */
@@ -909,8 +924,10 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           case N =>
             error(msg"Cannot use this ${target.describe} as a pattern." -> target.toLoc)
             RejectSplit
-      case Composition(true, left, right) =>
-        makeMatchSplit(scrutinee, left, outputNeeded) | makeMatchSplit(scrutinee, right, outputNeeded)
+      case union @ Composition(true, left, right) =>
+        val make = makeMatchSplit(scrutinee, left, outputNeeded) | makeMatchSplit(scrutinee, right, outputNeeded)
+        (makeConsequent, alternative) => make(
+          (output, bindings) => makeConsequent(output, joinedBindings(union, bindings)), alternative)
       case Composition(false, left, right) => (makeConsequent, alternative) =>
         if outputNeeded then
           makeMatchSplit(scrutinee, left, true)(
@@ -1017,15 +1034,10 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             (secondOutput, secondBindings) => makeConsequent(secondOutput, firstBindings ++ secondBindings),
             alternative),
           alternative)
-      case alias @ Alias(pattern, id) => alias.symbolOption match
-        // Ignore those who don't have symbols. `Elaborator` should have
-        // reported errors.
-        case N => makeMatchSplit(scrutinee, pattern, true)
-        case S(symbol) => (makeConsequent, alternative) =>
-          makeMatchSplit(scrutinee, pattern, true)(
-            (output, bindings) =>
-              makeConsequent(output, bindings + (symbol -> output)),
-            alternative)
+      case alias @ Alias(pattern, _) => (makeConsequent, alternative) =>
+        makeMatchSplit(scrutinee, pattern, true)(
+          (output, bindings) => makeConsequent(output, bindings + (alias.symbol -> output)),
+          alternative)
       case Transform(pattern, parameters, transform) =>
         if !outputNeeded then
           makeMatchSplit(scrutinee, pattern, false)
@@ -1199,11 +1211,17 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
                   ) ~: alternative)
           case S(_: ModuleOrObjectSymbol) | S(_: ClassSymbol) | N =>
             RejectPrefixSplit
-    case Composition(true, left, right) =>
+    case union @ Composition(true, left, right) =>
       val makeLeft = makeStringPrefixMatchSplit(scrutinee, left)
       val makeRight = makeStringPrefixMatchSplit(scrutinee, right)
-      (makeConsequent, alternative) =>
-        makeLeft(makeConsequent, makeRight(makeConsequent, alternative))
+      // Preserve rejection so an enclosing guard or transformation can omit
+      // its body from the prefix method. Even a sole viable arm must export
+      // its bindings through the disjunction's joins.
+      if (makeLeft is RejectPrefixSplit) && (makeRight is RejectPrefixSplit) then RejectPrefixSplit
+      else (makeConsequent, alternative) =>
+        val success: MakePrefixConsequent = (output, remaining, bindings) =>
+          makeConsequent(output, remaining, joinedBindings(union, bindings))
+        makeLeft(success, makeRight(success, alternative))
     case Composition(false, left, right) => (makeConsequent, alternative) =>
       // Both sides must match the same input. The left side chooses a prefix,
       // but its output can be a transformed value of any type. Recover the
@@ -1299,18 +1317,12 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
               makeConsequent(secondOutput, firstRemains, firstBindings ++ secondBindings),
             alternative),
         alternative)
-    case alias @ Alias(pattern, id) =>
-      alias.symbolOption match
-        // Ignore those who don't have symbols. `Elaborator` should have
-        // reported errors.
-        case N => makeStringPrefixMatchSplit(scrutinee, pattern)
-        case S(symbol) =>
-          val make = makeStringPrefixMatchSplit(scrutinee, pattern)
-          make.whenAccept:
-            (makeConsequent, alternative) => make(
-              (output, remains, bindings) =>
-                makeConsequent(output, remains, bindings + (symbol -> output)),
-              alternative)
+    case alias @ Alias(pattern, _) =>
+      val make = makeStringPrefixMatchSplit(scrutinee, pattern)
+      make.whenAccept:
+        (makeConsequent, alternative) => make(
+          (output, remains, bindings) => makeConsequent(output, remains, bindings + (alias.symbol -> output)),
+          alternative)
     case Transform(pattern, parameters, transform) =>
       val make = makeStringPrefixMatchSplit(scrutinee, pattern)
       make.whenAccept:
@@ -1527,7 +1539,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // their translation would refer to variables that have no binding.
     val confined = confinesArgumentVariables(pd.pattern, Nil, pd.extractionParams)
     def extractedOutput(output: Scrut, bindings: BindingMap): Term =
-      def getBinding(p: Param) = bindings.get(p.sym).fold(Term.Error().withLocOf(p))(_())
+      def getBinding(p: Param) =
+        pd.pattern.variables.varMap.get(p.sym.name).flatMap(b => bindings.get(b.symbol))
+          .fold(Term.Error().withLocOf(p))(_())
       pd.extractionParams match
         // A pattern without extraction parameters returns its whole output. A single parameter
         // supplies the output directly, and several form a tuple in declaration order.
