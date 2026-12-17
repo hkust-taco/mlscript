@@ -264,7 +264,7 @@ private object LitCases:
     case (S(acc), Case.Lit(litVal) -> b) => S((litVal -> b) :: acc)
     case _ => N
 
-private case class MatchChain(scrut: Value.SimpleRef, cases: List[MatchType], dflt: Opt[Block], rest: Block)
+private case class MatchChain(scrut: Value.Ref, cases: List[MatchType], dflt: Opt[Block], rest: Block)
 
 // Helper that determines whether a default branch is empty
 private def isEmptyDflt(dflt: Opt[Block]) = dflt match
@@ -276,13 +276,13 @@ private def isEmptyDflt(dflt: Opt[Block]) = dflt match
 @tailrec
 private def findMatchChainRec(
   b: Block,
-  scrutRef: Value.SimpleRef,
+  scrutRef: Value.Ref,
   acc: List[MatchType]
 )(using postCondAnalysis: PostCondAnalysis): MatchChain =
   object TailAssign:
     def unapply(b: Block) =
       if b.isAbortive then N
-      else postCondAnalysis.analyze(b).literals.get(scrutRef.sym)
+      else postCondAnalysis.analyze(b).literals.get(scrutRef.symbol)
   
   
   // Whether the current match may have a non-empty default case.
@@ -355,7 +355,7 @@ private def findMatchChainRec(
     case S(_: MatchType.MAbortive) | N => join // OK
     case S(_) => fail
 
-private case class SwitchLike(scrut: Value.SimpleRef, cases: List[SwitchCase], dflt: Opt[Block], rest: Block)
+private case class SwitchLike(scrut: Value.Ref, cases: List[SwitchCase], dflt: Opt[Block], rest: Block)
 
 // Converts a match chain to a switch.
 private def matchChainToSwitch(m: MatchChain): SwitchLike =
@@ -379,14 +379,18 @@ object SpecializedSwitch:
     *   One possibility would be to reuse the copy-propagation analysis, refactored to a reusable analysis.
     */
   def followingAssignment(assign: Assign)(using PostCondAnalysis): Block = assign match
-    case Assign(local: LocalVarSymbol, source: Value.SimpleRef, first: Match)
+    case Assign(local: LocalVarSymbol, source: Value.Ref, first: Match)
       if first.scrut == source && unapply(first).isEmpty =>
       val candidate = first.copy(scrut = Value.SimpleRef(local)(first.scrut.toLoc))
       if unapply(candidate).isDefined then candidate else first
     case _ => assign.rest
   
   def unapply(b: Block)(using PostCondAnalysis) = b match
-    case m @ Match(scrut = r @ Value.SimpleRef(l)) =>
+    // * A `MemberRef` scrutinee denotes an immutable `val` or a function value, so reading it once in a `switch`
+    //   cannot change the outcome: mutable fields are read through selections, and parameterless `fun`s are called.
+    //   It also never heads a fallthrough chain: only locals are assignable, and a `val` defined in a case body
+    //   has its own symbol.
+    case m @ Match(scrut = r: Value.Ref) =>
       val chain = findMatchChainRec(m, r, Nil)
       val SwitchLike(scrut, cases, dflt, rest) = matchChainToSwitch(chain)
       if cases.size < 2 then N
