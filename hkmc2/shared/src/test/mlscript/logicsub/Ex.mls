@@ -181,19 +181,12 @@ class
 fun all2(x) = if x is
   Nil then tru
   Cons then both(x.Cons#hd, all2(x.Cons#tl))
-//│ Signature of all2: ['x, 'eff, 'eff1, 'eff2, 'A, 'eff3, 'res, 'app, 'B] -> ('x) ->{'eff2} 'res
+//│ Signature of all2: ['x, 'eff, 'A, 'res] -> ('x) ->{'eff} 'res
 //│ Where:
 //│   'x <: Nil | Cons
 //│   'x >:< Cons =>
-//│       'eff | 'eff1 <: 'eff2
-//│       'A <: ⊥ ∨
-//│           'eff3 <: 'eff
-//│           'B <: 'x
-//│           'B <: ⊥ ∨
-//│               'res <: 'app
-//│               'eff2 <: 'eff3
-//│           'x & Cons <: Cons[?, out 'B]
-//│       ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: ('A, 'app) ->{'eff1} 'res
+//│       ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: ('A, 'res) ->{'eff} 'res
+//│       'x & Cons <: Cons[?, out 'x]
 //│       'x & Cons <: Cons[out 'A]
 //│   'x >:< Nil => Tru <: 'res
 
@@ -211,25 +204,13 @@ all2(nil)
 //│ Type: Tru
 
 all2(cons(tru, nil))
-//│ Type: 'res
-//│ Where:
-//│   Tru <: 'res
-//│   'res <: 'app
-//│   Tru <: 'app
-//│   'app >:< Fls => Fls <: 'res
-//│   'app <: Tru | Fls
+//│ Type: Tru
 
 all2(cons(tru, cons(tru, nil)))
-//│ Type: 'res
-//│ Where:
-//│   Tru <: 'res
-//│   'res <: 'app
-//│   Tru <: 'app
-//│   'app >:< Fls => Fls <: 'res
-//│   'app <: Tru | Fls
+//│ Type: Tru
 
 all2(cons(tru, cons(fls, nil)))
-//│ Type: Fls | Tru
+//│ Type: Tru | Fls
 
 fun test: Tru -> Tru
 fun test(x) = all2(cons(tru, cons(x, nil)))
@@ -240,24 +221,22 @@ fun test(x) = all2(cons(tru, cons(x, nil)))
 fun foldLeft(xs, y, f) = if xs is
   Nil then y
   Cons then foldLeft(xs.Cons#tl, f(y,xs.Cons#hd), f)
-//│ Signature of foldLeft: ['xs, 'eff, 'eff1, 'eff2, 'B, 'eff3, 'res, 'y, 'f, 'app, 'A] -> ('xs, 'y, 'f) ->{'eff2} 'res
+//│ Signature of foldLeft: ['xs, 'eff, 'eff1, 'B, 'eff2, 'res, 'y, 'f, 'app, 'A] -> ('xs, 'y, 'f) ->{'eff1} 'res
 //│ Where:
 //│   'xs <: Nil | Cons
 //│   'xs >:< Cons =>
-//│       'eff | 'eff1 <: 'eff2
-//│       'B <: ⊥ ∨
-//│           'eff3 <: 'eff
-//│           'app <: ⊥ ∨ 'f <: ⊥ ∨
-//│               'B <: 'xs
-//│               'app <: 'y
-//│               'eff2 <: 'eff1
-//│           'f <: ('y, 'A) ->{'eff3} 'app
-//│           'xs & Cons <: Cons[out 'A]
+//│       'eff2 | 'eff <: 'eff1
+//│       'app <: ⊥ ∨ 'f <: ⊥ ∨
+//│           'B <: 'xs
+//│           'app <: 'y
+//│           'eff1 <: 'eff
+//│       'f <: ('y, 'A) ->{'eff2} 'app
+//│       'xs & Cons <: Cons[out 'A]
 //│       'xs & Cons <: Cons[?, out 'B]
 //│   'xs >:< Nil => 'y <: 'res
 
 fun all3(xs) = foldLeft(xs, tru, both)
-//│ Signature of all3: ['xs, 'xs1, 'eff, 'eff1, 'eff2, 'B, 'eff3, 'app, 'f, 'y, 'A, 'res] -> ('xs) ->{'eff2} 'res
+//│ Signature of all3: ['xs, 'xs1, 'eff, 'eff1, 'eff2, 'app, 'f, 'B, 'y, 'A, 'res] -> ('xs) ->{'eff2} 'res
 //│ Where:
 //│   'xs <: ⊥ ∨ ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: ⊥ ∨
 //│       'xs <: 'xs1
@@ -266,14 +245,12 @@ fun all3(xs) = foldLeft(xs, tru, both)
 //│   'xs1 <: Nil | Cons
 //│   'xs1 >:< Cons =>
 //│       'eff | 'eff1 <: 'eff2
-//│       'B <: ⊥ ∨
-//│           'eff3 <: 'eff
-//│           'app <: ⊥ ∨ 'f <: ⊥ ∨
-//│               'B <: 'xs1
-//│               'app <: 'y
-//│               'eff2 <: 'eff1
-//│           'f <: ('y, 'A) ->{'eff3} 'app
-//│           'xs1 & Cons <: Cons[out 'A]
+//│       'app <: ⊥ ∨ 'f <: ⊥ ∨
+//│           'B <: 'xs1
+//│           'app <: 'y
+//│           'eff2 <: 'eff1
+//│       'f <: ('y, 'A) ->{'eff} 'app
+//│       'xs1 & Cons <: Cons[out 'A]
 //│       'xs1 & Cons <: Cons[?, out 'B]
 //│   'xs1 >:< Nil => 'y <: 'res
 
@@ -298,21 +275,19 @@ let none = new None()
 fun headOption(x) = if x is
   Nil then none
   Cons then new Some(x.Cons#hd)
-//│ Signature of headOption: ['x, 'A, 'A1, 'res] -> ('x) -> 'res
+//│ Signature of headOption: ['x, 'A, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Nil | Cons
 //│   'x >:< Cons =>
-//│       'A <: ⊥ ∨ Some['A1] <: 'res
-//│       'A <: 'A1
+//│       Some['A] <: 'res
 //│       'x & Cons <: Cons[out 'A]
 //│   'x >:< Nil => None <: 'res
 
 headOption
-//│ Type: ['x, 'A, 'A1, 'res] -> ('x) -> 'res
+//│ Type: ['x, 'A, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Nil | Cons
 //│   'x >:< Cons =>
-//│       'A <: ⊥ ∨ Some['A1] <: 'res
-//│       'A <: 'A1
+//│       Some['A] <: 'res
 //│       'x & Cons <: Cons[out 'A]
 //│   'x >:< Nil => None <: 'res

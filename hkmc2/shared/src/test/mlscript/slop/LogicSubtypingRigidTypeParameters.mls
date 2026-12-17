@@ -52,7 +52,15 @@ fun throughLocal(x) = {
 class Container[T](val value: T)
 
 // The type of a captured container cannot depend on the caller's choice of element type.
+// Its required field would have to contain a value of type Nothing.
+:w
 fun capture(container) = (() => container) as [A] -> (() -> Container[A])
+//│ ╔══[WARNING] No value can satisfy the inferred type of parameter container.
+//│ ║  l.+1: 	fun capture(container) = (() => container) as [A] -> (() -> Container[A])
+//│ ║        	            ^^^^^^^^^
+//│ ╟── This function body is unreachable.
+//│ ║  l.+1: 	fun capture(container) = (() => container) as [A] -> (() -> Container[A])
+//│ ╙──      	                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ Signature of capture: (Container[in ⊤ out ⊥]) -> [outer, 'A] -> () -> Container['A]
 
 fun intContainer: Container[Int]

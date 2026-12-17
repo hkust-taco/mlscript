@@ -126,20 +126,17 @@ fun _in(x) = if x is
   Nil then nil()
   Cons then cons(car(x), cdr(x))
 fun _out(x) = x.Ls#prim(() => new Nil(), (x, y) => new Cons(x, y))
-//│ Signature of _in: ['x, 'A, 'res, 'p, 'q, 'B, 'A1, 'A2] -> ('x) -> 'res
+//│ Signature of _in: ['x, 'A, 'res, 'p, 'q, 'A1] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Nil | Cons
 //│   'x >:< Cons =>
-//│       'A1 <: ⊥ ∨ 'B <: ⊥ ∨
-//│           Ls['A] <: 'res
-//│           'A1 <: 'p
-//│           'B <: 'q
-//│       'A1 <: ⊥ ∨ 'x & Cons <: Cons[?, out 'B]
-//│       'x & Cons <: Cons[out 'A1]
+//│       Ls['A] <: 'res
+//│       'x & Cons <: Cons[?, out 'q]
+//│       'x & Cons <: Cons[out 'p]
 //│   'p <: ⊥ ∨ 'q <: ⊥ ∨
 //│       'p <: 'A
 //│       'q <: Ls['A]
-//│   'x >:< Nil => Ls['A2] <: 'res
+//│   'x >:< Nil => Ls['A1] <: 'res
 //│ Signature of _out: ['A, 'A1, 'A2, 'B, 'R] -> (Ls[in 'A out 'A1]) -> 'R
 //│ Where:
 //│   'A1 <: ⊥ ∨

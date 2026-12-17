@@ -324,10 +324,14 @@ case class ClassLikeType(
 
   /** Components that must all have inhabitants for this refined tag to have one.
     * An ordinary type parameter, including a covariant phantom parameter, need
-    * not describe a value stored in the object. Only congruent slots count. */
+    * not describe a value stored in the object. Strict slots provide this
+    * evidence even when several fields share a parameter. */
   def strictComponents: Iterator[Type] =
-    require(args.length === congr.length)
-    refinement.iterator.map(_._2) ++ args.iterator.zip(congr.iterator).collect:
+    val strict = sym match
+      case nominal: NominalTag if args.nonEmpty && ov.isEmpty => nominal.strictSlots
+      case _ => congr
+    // Erasure and display may omit unrestricted trailing slots.
+    refinement.iterator.map(_._2) ++ args.iterator.zip(strict.iterator).collect:
       case (arg, true) => arg.posPart
 
   /** Intersects two views at the same declaration. Missing trailing slots are

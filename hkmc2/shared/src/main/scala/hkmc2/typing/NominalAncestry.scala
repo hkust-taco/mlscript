@@ -70,6 +70,9 @@ final case class LiteralTag(sym: LitSymbol, parent: Opt[NominalTag]) extends Cls
 final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
   def nme = sym.nme
   private lazy val definition = sym.defn.collect { case cls: ClassLikeDef => cls }
+  private[logicsub] lazy val strictSlots: Ls[Bool] =
+    val strict = prim.parameters.strict(this)
+    definition.toList.flatMap(_.tparams).map(p => strict(p.sym))
   private lazy val header = sym match
     case cls: BaseTypeSymbol => cls.irClassHeader.map(_.parent).getOrElse:
       // A separately elaborated prelude can supply a source definition before
@@ -107,6 +110,14 @@ final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
           val interpret = new ParentArguments(prim, bindings)
           params.lazyZip(ts).map(interpret.argument)
         case _ => params.map(_ => Wildcard.empty)
+
+object NominalTag:
+  /** Resolves a class reference in an elaborated type annotation. */
+  private[logicsub] def typeSymbol(head: Term): Opt[TypeSymbol] =
+    head.symbol.flatMap(_.asTpe).orElse(head match
+      case MemberRef(s) => s.asTpe
+      case r: Resolvable => r.defn.flatMap(_.sym.asTpe)
+      case _ => None)
 
 /** Interprets a parent annotation in both polarities at once. A parameter is
   * read at its upper endpoint and consumed at its lower endpoint. Keeping both
@@ -149,11 +160,7 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
       interval(arrow(false), arrow(true))
     case _ =>
       val head = term.classHead
-      val symbol = head.symbol.flatMap(_.asTpe).orElse(head match
-        case MemberRef(s) => s.asTpe
-        case r: Resolvable => r.defn.flatMap(_.sym.asTpe)
-        case _ => None)
-      symbol match
+      NominalTag.typeSymbol(head) match
         case Some(s) if s === prim.builtins.Any => Top
         case Some(s) if s === prim.builtins.Nothing => Bot
         case Some(s) =>

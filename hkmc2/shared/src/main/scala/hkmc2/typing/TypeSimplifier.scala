@@ -482,6 +482,25 @@ private[logicsub] object TypeSimplifier:
         case only :: Nil => only.cs.get // Reuse the suffix without hashing it at each prefix.
         case _ => cs.iterator.flatMap(_.cs.get).distinct.toList
 
+      // Under X >:< C, a direct bound X & C <: Box[out A] witnesses A
+      // whenever Box requires it. Keep the bound itself and discharge only
+      // sibling emptiness tests. A later round can use newly exposed bounds.
+      def dischargeProjections(cs: Ls[SubOr], prefix: Ls[SubOr]): Ls[SubOr] =
+        if !cs.exists(c => c.y === Bot && c.cs.isDefined) then return cs
+        lazy val overlaps = prefix.collect { case SubOr(x, Neg(t), _) => (x, t) }.toSet
+        def witnessed(x: Type): Bool = x.toBasic match
+          case Inter(l, r) => overlaps((l, r)) || overlaps((r, l))
+          case _ => false
+        val live = mutable.HashSet.empty[InfVar]
+        val projections = cs.iterator.collect:
+          case SubOr(x, y: ClassLikeType, None) if witnessed(x) => y
+        CallDomain.foreachFactor(projections):
+          case v: InfVar => live += v
+          case _ => ()
+        if live.isEmpty then cs else cs.flatMap:
+          case SubOr(v: InfVar, Bot, Some(rest)) if live(v) => rest
+          case c => c :: Nil
+
       def group(bs: Ls[Bound], nested: Bool, live: Path): Ls[Bound] =
         if nested && !bs.forall(b => visited.add(b.c)) then return bs
         var path = live
@@ -502,9 +521,10 @@ private[logicsub] object TypeSimplifier:
         def conditional(post: Opt[Ls[SubOr]]): Bound =
           val inner = prefix.head.copy(cs = post)
           head.copy(c = prefix.tail.foldLeft(inner)((c, g) => g.copy(cs = Some(c :: Nil))))
-        val children = if tail.exists(_.cs.isDefined) then
-          groups(tail.map(Bound(_, None)), nested = true, path).map(_.c)
-        else tail
+        val active = dischargeProjections(tail, prefix)
+        val children = if active.exists(_.cs.isDefined) then
+          groups(active.map(Bound(_, None)), nested = true, path).map(_.c)
+        else active
         val normalized = children.iterator.flatMap(c => ConstraintSolver.guardedComponents(c, facts))
           .filterNot(established(path, _)).toList
         val direct = normalized.filter(_.cs.isEmpty)

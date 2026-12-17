@@ -227,6 +227,7 @@ class InfCtx(
 
 class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
   private val tags = HashMap.empty[TypeSymbol, NominalTag]
+  private[logicsub] val parameters = new ClassParameters(this)
   val builtins = ctx.builtins
   /** An interned tag shares the resolved parent chain across occurrences. */
   def classTag(sym: TypeSymbol): NominalTag = tags.getOrElseUpdate(sym, new NominalTag(sym, this))
