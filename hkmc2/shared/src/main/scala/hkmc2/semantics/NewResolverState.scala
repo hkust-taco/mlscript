@@ -16,6 +16,9 @@ object NewResolverState:
     */
   final class Cache[K, V](select: NewResolverState => Cache[K, V], copy: V => V):
     private val entries = mutable.Map.empty[ResolutionContext, mutable.Map[K, V]]
+    /** Count entries retained locally across all contexts for growth tests. */
+    private[semantics] def retainedSize(sizeOf: V => Int): Int =
+      entries.valuesIterator.flatMap(_.valuesIterator).map(sizeOf).sum
     // Null is only a lookup miss; stored values are non-null (including None).
     // Keep hits allocation-free despite looking up both a context and a key.
     private def own(key: K)(using context: ResolutionContext): V | Null =
@@ -285,6 +288,10 @@ final class NewResolverState(val owner: Elaborator.State):
   // individual sub-patterns, so alternatives never form a product of tuple candidates.
   private[semantics] val tuplePatternOutputs: Cache[Pattern.Tuple, (Tup, Vector[TempSymbol])] =
     new Cache(_.tuplePatternOutputs, identity)
+  // A subscription made in the base context can be inherited by an activation.
+  // Reading a deferred field there must also apply that activation's substitution.
+  private[semantics] val tuplePatternFields: Seen[(Pattern.Tuple, Int, TupleShape.Fixed, Marks, TypeSubstitution)] =
+    new Seen(_.tuplePatternFields)
   // The site and diagnostic source of the field reads of each record pattern, recorded by
   // the elaborator, which knows the type binders in scope (see NewResolver.matchShapePat).
   private[semantics] val recordPatternReads: Cache[Pattern.Record, (FlowSymbol, Term)] =

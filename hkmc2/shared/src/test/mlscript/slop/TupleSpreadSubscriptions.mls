@@ -1,0 +1,20 @@
+:.
+:checkIR
+
+// Both callers match the same deferred field. Its value must leave through
+// the call that supplied it, including when the rest has a different length.
+:expect [1, 2]
+class Left(val left: Int)
+class Right(val right: Int)
+private fun pack(x, ys) = [x, ...ys]
+private fun first(xs) = if xs is [head, ...rest] then head else throw "empty"
+[first(pack(Left(1), [])).left, first(pack(Right(2), [0])).right]
+//│ = [1, 2]
+
+// A single unknown-length segment can supply both ends of the pattern.
+:expect [3, 4]
+private fun ends(xs: Array[Left]) = if [...xs] is
+  [first, ...middle, last] then [first.left, last.left]
+  _ then throw "too short"
+ends([Left(3), Left(4)])
+//│ = [3, 4]

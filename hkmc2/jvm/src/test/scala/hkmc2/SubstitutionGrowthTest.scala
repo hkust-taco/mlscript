@@ -183,6 +183,31 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       assert(m.largestSubstitution <= 4)
       assert(m.views < 3500)
 
+  // A diff test cannot observe the subscriptions that propagate field values
+  // across recursive spreads. The two recursive branches of toNodes, followed
+  // by slicing and spreading in concatMiddle, previously installed over 250,000
+  // listeners on source terms. The same field can occur in many layouts.
+  test("recursive tuple spreads share field subscriptions in FingerTreeList"):
+    val artifact = compile(TestFolders.compileTestDir(os.pwd) / "FingerTreeList_StressTest.mls")
+    val terms = new SourceDeclarations(artifact.term).statements
+    val subscriptions = terms.iterator.collect { case term: Term => term.shapeListeners.size }.sum
+    assert(subscriptions < 25000, s"FingerTreeList_StressTest retained $subscriptions listeners")
+
+  // The first spread supplies k layouts. The k arrays at the second spread
+  // contribute to a single element flow, so keeping its inputs for each
+  // prefix separately would retain k² inputs for k output layouts.
+  test("iterator inputs grow linearly across alternative tuple prefixes"):
+    for k <- List(4, 8, 16) do
+      val args = (1 to k).map(i => s"p$i: Array[Int]").mkString(", ")
+      val calls = (1 to k).map(i => s"both([$i], p$i)").mkString(", ")
+      val source = s"""#lang(0.3.x)
+        |private fun both(a, b) = [...a, ...b]
+        |fun use($args) = [$calls]
+        |""".stripMargin
+      val artifact = compile(sourceFile(s"SpreadPrefixes$k", source))
+      val inputs = artifact.state.newResolverState.spreadInputs.retainedSize(_.size)
+      assert(inputs <= 4 * k, s"$inputs spread inputs for $k prefixes and $k arrays")
+
   // A constructor test still refines the input when every field is a wildcard,
   // but it needs none of those fields' values. Reading each ignored field used
   // to allocate a view per field and construction site. Keep the cost bounded
