@@ -572,8 +572,9 @@ private pattern Show = x => if x is Int as n then n.toFixed(1) else x
 //│ ═══[RUNTIME ERROR] Expected: '["s", "1.0"]', got: 'undefined'
 
 // A public value exposes the argument to other compilation units, which can supply their own
-// inputs to its methods, as in exportedPattern above. Interface exposure does not see the value
-// of P outside the definition (see Nested), so it admits no unknown input into LeakedFixed.
+// inputs to its methods, as in exportedPattern above. Interface exposure follows the value of P
+// as an instance of Runtime.Pattern[A, B], not as a pattern object, and admits no unknown input
+// into LeakedFixed.
 :breakme
 :e
 private pattern Leak(pattern P) = _ => [P]
