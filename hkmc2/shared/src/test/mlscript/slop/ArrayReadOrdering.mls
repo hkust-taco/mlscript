@@ -1,0 +1,77 @@
+:.
+:js
+:checkIR
+:lift
+
+import "../../mlscript-compile/Runtime.mls"
+open annotations.{ compile }
+
+// Each call reads the original input and returns a one-shot closure.
+// Calling the closure after a mutation must return the earlier result.
+:expect [[2], [2], 2, 2]
+private fun takeMiddle(xs) =
+  let value = Runtime.Tuple.slice(xs, 1, 1)
+  @affine(0) () => value
+private fun takeArrayMiddle(xs) =
+  let value = Runtime.Tuple.sliceArray(xs, 1, 1)
+  @affine(0) () => value
+private fun takeElement(xs) =
+  let value = Runtime.Tuple.get(xs, 1)
+  @affine(0) () => value
+private fun indexDirectly(xs) =
+  let value = xs.[1]
+  @affine(0) () => value
+fun compareReads() =
+  let xs = mut [1, 2, 3]
+  let middle = takeMiddle(xs)
+  let arrayMiddle = takeArrayMiddle(xs)
+  let element = takeElement(xs)
+  let direct = indexDirectly(xs)
+  set xs.[1] = 42
+  [middle(), arrayMiddle(), element(), direct()]
+compareReads()
+//│ = [[2], [2], 2, 2]
+
+// The match must test the element before the write.
+:expect true
+private fun matchesTwo(xs) =
+  let matched = xs is [_, 2, ...]
+  @affine(0) () => matched
+fun checkElement() =
+  let xs = mut [1, 2, 3]
+  let read = matchesTwo(xs)
+  set xs.[1] = 42
+  read()
+checkElement()
+//│ = true
+
+// Without a checked cast, nothing else prevents delaying the slice.
+:noCheckCasts
+:expect [2]
+private fun matchMiddle(xs) =
+  let middle = if xs is [_, ...v, _] then v else []
+  @affine(0) () => middle
+fun checkMiddle() =
+  let xs = mut [1, 2, 3]
+  let read = matchMiddle(xs)
+  set xs.[1] = 42
+  read()
+checkMiddle()
+//│ = [2]
+
+// The empty pattern reads the length without calling get or slice.
+:expect [true, true]
+private fun empty(xs) =
+  let matched = xs is []
+  @affine(0) () => matched
+private fun compiledEmpty(xs) =
+  let matched = xs is @compile []
+  @affine(0) () => matched
+fun checkEmpty() =
+  let xs = mut []
+  let ordinary = empty(xs)
+  let compiled = compiledEmpty(xs)
+  xs.push(1)
+  [ordinary(), compiled()]
+checkEmpty()
+//│ = [true, true]

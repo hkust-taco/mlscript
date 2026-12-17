@@ -184,7 +184,8 @@ result
 //│ result = "54321"
 
 
-// Tuple matches will not be instrumented
+// Handler lowering checks for effects after each tuple read. The match
+// must retain the slice while it reads the trailing elements.
 :soir
 :effectHandlers
 fun f() = case [...x, y, z] then x
@@ -193,21 +194,78 @@ fun f() = case [...x, y, z] then x
 //│ do runtime⁰.resetEffects﹖();
 //│ @private
 //│ define lambda as fun lambda⁰(caseScrut) {
-//│   match caseScrut
-//│     Array(2+) =>
-//│       let inlinedVal, tmp;
-//│       set tmp = -⁰(caseScrut.length⁰, 2);
-//│       set inlinedVal = caseScrut.slice⁰(0, tmp);
-//│       do runtime⁰.Tuple⁰.get⁰(caseScrut, -2);
-//│       do runtime⁰.Tuple⁰.get⁰(caseScrut, -1);
-//│       return inlinedVal
+//│   let lastElement2$, middleElements, pc;
+//│   match runtime⁰.resumePc﹖
+//│     -1 =>
+//│       set pc = 0;
+//│       end
 //│     else
-//│       throw new globalThis⁰.Error⁰("match error")
+//│       let saveOffset;
+//│       set pc = (runtime⁰.resumePc﹖ as! Int⁰);
+//│       set saveOffset = (runtime⁰.resumeIdx﹖ as! Int⁰);
+//│       set lastElement2$ = runtime⁰.resumeArr﹖.saveOffset;
+//│       set saveOffset = +⁰(saveOffset, 1);
+//│       set middleElements = runtime⁰.resumeArr﹖.saveOffset;
+//│       set runtime⁰.resumePc﹖ = -1;
+//│       end
+//│   match pc
+//│     0 =>
+//│       match caseScrut
+//│         Array(2+) =>
+//│           let inlinedVal, tmp;
+//│           set tmp = -⁰(caseScrut.length⁰, 2);
+//│           set inlinedVal = caseScrut.slice⁰(0, tmp);
+//│           set runtime⁰.resumeValue﹖ = inlinedVal;
+//│           match runtime⁰.curEffect﹖
+//│             null =>
+//│               set pc = 3;
+//│               end
+//│             else
+//│               do runtime⁰.unwind﹖(lambda⁰, 3, null, null, null, 1, 1, caseScrut, 2, lastElement2$, middleElements);
+//│               return undefined
+//│           end
+//│         else
+//│           throw new globalThis⁰.Error⁰("match error")
+//│       end
+//│   match pc
+//│     3 =>
+//│       set middleElements = runtime⁰.resumeValue﹖;
+//│       set runtime⁰.resumeValue﹖ = runtime⁰.Tuple⁰.get⁰(caseScrut, -2);
+//│       match runtime⁰.curEffect﹖
+//│         null =>
+//│           set pc = 2;
+//│           end
+//│         else
+//│           do runtime⁰.unwind﹖(lambda⁰, 2, null, null, null, 1, 1, caseScrut, 2, lastElement2$, middleElements);
+//│           return undefined
+//│       end
+//│   match pc
+//│     2 =>
+//│       set lastElement2$ = runtime⁰.resumeValue﹖;
+//│       set runtime⁰.resumeValue﹖ = runtime⁰.Tuple⁰.get⁰(caseScrut, -1);
+//│       match runtime⁰.curEffect﹖
+//│         null =>
+//│           set pc = 1;
+//│           end
+//│         else
+//│           do runtime⁰.unwind﹖(lambda⁰, 1, null, null, null, 1, 1, caseScrut, 2, lastElement2$, middleElements);
+//│           return undefined
+//│       end
+//│   match pc
+//│     1 =>
+//│       do runtime⁰.resumeValue﹖;
+//│       return middleElements
+//│     else
+//│       end
 //│   end
 //│ };
 //│ define f⁰ as fun f¹() { return lambda⁰ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [1, 2]
+f()([1, 2, 3, 4])
+//│ = [1, 2]
 
 :expect "b"
 handle h = Effect with

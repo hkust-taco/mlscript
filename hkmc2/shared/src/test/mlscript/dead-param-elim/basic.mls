@@ -262,18 +262,88 @@ fun f() = case [...x, y, z] then x
 //│ do runtime⁰.resetEffects﹖();
 //│ @private
 //│ define lambda as fun lambda⁰(caseScrut) {
-//│   let x, y, z, lastElement2$, lastElement1$, middleElements;
-//│   match caseScrut
-//│     Array(2+) =>
-//│       set middleElements = runtime⁰.Tuple⁰.slice⁰(caseScrut, 0, 2);
-//│       set lastElement2$ = runtime⁰.Tuple⁰.get⁰(caseScrut, -2);
-//│       set lastElement1$ = runtime⁰.Tuple⁰.get⁰(caseScrut, -1);
-//│       set z = lastElement1$;
-//│       set y = lastElement2$;
-//│       set x = middleElements;
-//│       return x
+//│   let x, y, z, lastElement2$, lastElement1$, middleElements, pc, curDepth;
+//│   match runtime⁰.resumePc﹖
+//│     -1 =>
+//│       set pc = 0;
+//│       end
 //│     else
-//│       throw new globalThis⁰.Error⁰("match error")
+//│       let saveOffset;
+//│       set pc = (runtime⁰.resumePc﹖ as! Int⁰);
+//│       set saveOffset = (runtime⁰.resumeIdx﹖ as! Int⁰);
+//│       set lastElement2$ = runtime⁰.resumeArr﹖.saveOffset;
+//│       set saveOffset = +⁰(saveOffset, 1);
+//│       set middleElements = runtime⁰.resumeArr﹖.saveOffset;
+//│       set runtime⁰.resumePc﹖ = -1;
+//│       end
+//│   do runtime⁰.checkDepth﹖();
+//│   match runtime⁰.curEffect﹖
+//│     null =>
+//│       set curDepth = +⁰((runtime⁰.stackDepth﹖ as! Int⁰), 1);
+//│       loop main:
+//│         match pc
+//│           0 =>
+//│             block brk0:
+//│               match caseScrut
+//│                 Array(2+) =>
+//│                   set runtime⁰.stackDepth﹖ = curDepth;
+//│                   set runtime⁰.resumeValue﹖ = runtime⁰.Tuple⁰.slice⁰(caseScrut, 0, 2);
+//│                   match runtime⁰.curEffect﹖
+//│                     null =>
+//│                       break brk0
+//│                     else
+//│                       do runtime⁰.unwind﹖(lambda⁰, 3, null, null, null, 1, 1, caseScrut, 2, lastElement2$, middleElements);
+//│                       return undefined
+//│                   end
+//│                 else
+//│                   throw new globalThis⁰.Error⁰("match error")
+//│               end
+//│             set pc = 3;
+//│             end
+//│         match pc
+//│           3 =>
+//│             block brk3:
+//│               set middleElements = runtime⁰.resumeValue﹖;
+//│               set runtime⁰.stackDepth﹖ = curDepth;
+//│               set runtime⁰.resumeValue﹖ = runtime⁰.Tuple⁰.get⁰(caseScrut, -2);
+//│               match runtime⁰.curEffect﹖
+//│                 null =>
+//│                   break brk3
+//│                 else
+//│                   do runtime⁰.unwind﹖(lambda⁰, 2, null, null, null, 1, 1, caseScrut, 2, lastElement2$, middleElements);
+//│                   return undefined
+//│               end
+//│             set pc = 2;
+//│             end
+//│         match pc
+//│           2 =>
+//│             block brk2:
+//│               set lastElement2$ = runtime⁰.resumeValue﹖;
+//│               set runtime⁰.stackDepth﹖ = curDepth;
+//│               set runtime⁰.resumeValue﹖ = runtime⁰.Tuple⁰.get⁰(caseScrut, -1);
+//│               match runtime⁰.curEffect﹖
+//│                 null =>
+//│                   break brk2
+//│                 else
+//│                   do runtime⁰.unwind﹖(lambda⁰, 1, null, null, null, 1, 1, caseScrut, 2, lastElement2$, middleElements);
+//│                   return undefined
+//│               end
+//│             set pc = 1;
+//│             end
+//│         match pc
+//│           1 =>
+//│             set lastElement1$ = runtime⁰.resumeValue﹖;
+//│             set z = lastElement1$;
+//│             set y = lastElement2$;
+//│             set x = middleElements;
+//│             return x
+//│           else
+//│             end
+//│         end
+//│       end
+//│     else
+//│       do runtime⁰.unwind﹖(lambda⁰, pc, null, null, null, 1, 1, caseScrut, 2, lastElement2$, middleElements);
+//│       return undefined
 //│   end
 //│ };
 //│ define f²¹ as fun f²²() { return lambda⁰ };
@@ -295,14 +365,44 @@ fun f(c) = Runtime.Tuple.get(c, 1) + 1
 //│ do runtime⁰.resetEffects﹖();
 //│ define f²³ as fun f²⁴(c) {
 //│   let tmp, pc, curDepth;
+//│   match runtime⁰.resumePc﹖
+//│     -1 =>
+//│       set pc = 0;
+//│       end
+//│     else
+//│       let saveOffset;
+//│       set pc = (runtime⁰.resumePc﹖ as! Int⁰);
+//│       set runtime⁰.resumePc﹖ = -1;
+//│       end
 //│   do runtime⁰.checkDepth﹖();
 //│   match runtime⁰.curEffect﹖
 //│     null =>
 //│       set curDepth = +⁰((runtime⁰.stackDepth﹖ as! Int⁰), 1);
-//│       set tmp = Runtime⁰.Tuple⁰.get⁰(c, 1);
-//│       return +⁰(tmp, 1)
+//│       loop main:
+//│         match pc
+//│           0 =>
+//│             block brk0:
+//│               set runtime⁰.stackDepth﹖ = curDepth;
+//│               set runtime⁰.resumeValue﹖ = Runtime⁰.Tuple⁰.get⁰(c, 1);
+//│               match runtime⁰.curEffect﹖
+//│                 null =>
+//│                   break brk0
+//│                 else
+//│                   do runtime⁰.unwind﹖(f²⁴, 1, "basic.mls:362:12", null, null, 1, 1, c, 0);
+//│                   return undefined
+//│               end
+//│             set pc = 1;
+//│             end
+//│         match pc
+//│           1 =>
+//│             set tmp = runtime⁰.resumeValue﹖;
+//│             return +⁰(tmp, 1)
+//│           else
+//│             end
+//│         end
+//│       end
 //│     else
-//│       do runtime⁰.unwind﹖(f²⁴, -1, "basic.mls:292:1", null, null, 1, 1, c, 0);
+//│       do runtime⁰.unwind﹖(f²⁴, pc, "basic.mls:362:1", null, null, 1, 1, c, 0);
 //│       return undefined
 //│   end
 //│ };
