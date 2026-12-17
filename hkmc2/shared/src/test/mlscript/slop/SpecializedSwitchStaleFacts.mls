@@ -8,24 +8,43 @@
 
 
 // A pure non-literal write: `set m = z` replaces the fact `m = 1` (issue #661).
-let m = 0
-//│ m = 0
-
+// Keep m and replaced in the same block. A separate block fixes m's type to Int
+// and inserts a checked cast on z, which discards the stale fact on its own.
+:sir
 :sjs
+let m = 0
 fun replaced(z) =
   if m is 0 do
     set m = 1
     set m = z
   if m is 1 do return 'A
   'B
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define replaced⁰ as fun replaced¹(z) {
+//│   match m⁰
+//│     0 =>
+//│       set m⁰ = 1;
+//│       set m⁰ = z;
+//│       end
+//│   match m⁰
+//│     1 =>
+//│       return "A"
+//│     else
+//│       return "B"
+//│   end
+//│ };
+//│ set m⁰ = 0;
+//│ end
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let replaced;
+//│ let replaced, m;
 //│ replaced = function replaced(z) {
-//│   if (m === 0) { m = 1; m = z /* as! Int */; }
+//│   if (m === 0) { m = 1; m = z; }
 //│   if (m === 1) { return "A" }
 //│   return "B";
 //│ };
+//│ m = 0;
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ m = 0
 
 :noInline
 :expect "B"
