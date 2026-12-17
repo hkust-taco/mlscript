@@ -206,6 +206,30 @@ trait TermSynthesizer(using State):
     val test2 = app(upperOp.safeRef, tup(fld(input), fld(Term.Lit(hi))), "isLessThanUpper")
     plainTest(test1, "isGreaterThanLower")(plainTest(test2, "isLessThanUpper")(innerSplit))
 
+  /** Make a split that runs `innerSplit` if `input` is in the range from `lo` to `hi`, and falls through
+    * otherwise. The caller has established that `input` is in the domain of the range (see `rangeDomain`).
+    * A string is in a range of characters if it is a single character between the bounds.
+    */
+  protected final def makeRangeMembershipTest(
+      input: => Term.SimpleRef, lo: syntax.Literal, hi: syntax.Literal, rightInclusive: Bool, innerSplit: Split
+  ): Split =
+    val bounds = makeRangeTest(input, lo, hi, rightInclusive, innerSplit)
+    lo match
+      // The relational operators order whole strings, so "ab" lies between "a" and "z".
+      case _: Tree.StrLit => tempLet("length", sel(input, "length")): length =>
+        Branch(length.safeRef, FlatPattern.Lit(Tree.IntLit(1)), bounds) ~: Split.End
+      case _ => bounds
+
+  /** The class of the values that a range with the bound `bound` can contain: `Int`, `Num` or `Str`.
+    * The relational operators coerce their operands, so a range tests this class before it compares
+    * its input with its bounds. `N` if `bound` is not a literal that a range accepts.
+    */
+  protected final def rangeDomain(bound: syntax.Literal)(using ctx: Elaborator.Ctx): Opt[ClassSymbol] = bound match
+    case _: Tree.IntLit => S(ctx.builtins.Int)
+    case _: Tree.DecLit => S(ctx.builtins.Num)
+    case _: Tree.StrLit => S(ctx.builtins.Str)
+    case _ => N
+
   protected final def makeBindings(fields: Ls[RcdField | RcdSpread]): Term =
     if fields.isEmpty then `null` else Term.Rcd(false, fields)
   

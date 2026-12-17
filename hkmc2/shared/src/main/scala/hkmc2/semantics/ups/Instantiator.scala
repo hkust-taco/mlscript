@@ -6,7 +6,7 @@ import hkmc2.utils.*, shorthands.*
 import Elaborator.{Ctx, State, ctx}
 import Message.MessageContext, ucs.{TermSynthesizer, error, safeRef, warn}
 import semantics.Pattern as SP, Pattern.*
-import syntax.Tree, Tree.{StrLit, Ident, IntLit}
+import syntax.Tree, Tree.Ident
 import collection.mutable.{Map as MutMap, Queue as MutQueue}
 import utils.TL
 import scala.collection.immutable.SeqMap
@@ -164,19 +164,11 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
     case SP.Wildcard() => Wildcard
     case SP.Literal(literal) => Literal(literal)
     case SP.Range(lower, upper, rightInclusive) =>
-      // Discrete ranges give specialization the exact literal heads.
-      // Decimal intervals need a numeric test and two comparisons.
-      (lower, upper) match
-        case (lo: Tree.DecLit, hi: Tree.DecLit) =>
-          val num = ctx.builtins.Num
-          DecimalRange(ClassLikeHead(num, ref(num)), lo, hi, rightInclusive)
-        case (StrLit(lower), StrLit(upper)) =>
-          val chars = if rightInclusive then lower.head to upper.head else lower.head until upper.head
-          Or(chars.iterator.map(c => Literal(StrLit(c.toString))).toList)
-        case (IntLit(lower), IntLit(upper)) =>
-          val ints = if rightInclusive then lower to upper else lower until upper
-          Or(ints.iterator.map(i => Literal(IntLit(i))).toList)
-        case _ =>
+      // A range stays one node, which tests its domain and both bounds. Expanding it into the
+      // literals that it contains would make the matcher as large as the range.
+      rangeDomain(lower) match
+        case S(domain) => Range(ClassLikeHead(domain, ref(domain)), lower, upper, rightInclusive)
+        case N =>
           error(msg"Range patterns are not supported in pattern compilation." -> pattern.toLoc)
           Never
     case SP.Concatenation(left, right) =>

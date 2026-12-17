@@ -54,6 +54,11 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     if isMatchOnly then result
     else rcd(RcdField(str("input"), input), RcdField(str("result"), result))
 
+  /** Apply the sub-matcher `matcher` to `input`, the value of one field or tuple element of the
+    * scrutinee, and make the value that a `MatcherResult` reads: what the sub-matcher returns
+    * and, except in match-only mode, `input` itself, which the patterns that return the field
+    * unchanged need.
+    */
   private def matchField(matcher: LocalVarSymbol, input: LocalVarSymbol)(using ResultMode): Term =
     matcherResult(input.safeRef, app(matcher.safeRef, tup(fld(input.safeRef)), "result"))
   
@@ -155,8 +160,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     // Under single inheritance, each strictly more specific class matches
     // at least one more class head. Keep the sort stable for unrelated heads.
     val orderedClasses = classes.map((cls, test) => cls -> impliedClasses(cls, test)).sortBy(-_._2.size)
-    // Literal ranges can contribute many heads. Keep them in source order
-    // and dispatch on them before their more general classes.
+    // Dispatch on literals in source order before their more general classes.
     val literals = heads.iterator.collect:
       case lit: syntax.Literal => lit -> (if classes.isEmpty then Set.empty else impliedClasses(lit, FlatPattern.Lit(lit)))
     val ordered: Iterator[(Head, Set[ClassLikeHead])] = literals ++ orderedClasses
@@ -295,6 +299,12 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       Split.Let(resultSymbol, transformTerm, Split.Else(
         makeMatchSuccess(resultSymbol.safeRef)))
   
+  /** The results of matching the scrutinee's elements against the tuple alternatives of one
+    * length. `matches` holds whether the scrutinee is a tuple of that length. `elements` has,
+    * for each position, the result of the matcher that all these alternatives share. Each
+    * element holds its matcher's failure value when `matches` is false: a scrutinee of another
+    * shape has none of its elements read or transformed.
+    */
   private final case class TupleResults(matches: VarSymbol, elements: Ls[MatcherResult])
   /** The sub-matcher results that the alternatives of one multi-matcher branch share: `named`
     * has one result for each class parameter or record field that an alternative tests, and
@@ -571,10 +581,10 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       aliases: Ls[VarSymbol]
   )(using ResultMode): MakeSplit = trace(pre = s"completePattern: ${pattern.showDbg}"):
     pattern match
-    case range: DecimalRange =>
+    case range: Range =>
       val success = completePattern(Wildcard, scrutinee, subScrutinees, aliases)
       (makeConsequent, alternative) =>
-        makeRangeTest(scrutinee.safeRef, range.lower, range.upper, range.rightInclusive,
+        makeRangeMembershipTest(scrutinee.safeRef, range.lower, range.upper, range.rightInclusive,
           success(makeConsequent, Split.End)) ~~: alternative
     case MatchedClassLike(head, fields) =>
       val components = fields.iterator.map((field, pattern) => subScrutinees.named(field) -> pattern)
