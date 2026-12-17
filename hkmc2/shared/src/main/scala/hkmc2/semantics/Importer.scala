@@ -34,6 +34,14 @@ class Importer extends NewResolver:
   self: Elaborator =>
   import tl.*
 
+  // Keep explicit source imports separate from implicit runtime and cache dependencies.
+  // The linker needs the artifact whose symbols resolution used. A second path lookup
+  // can find a different revision or replay diagnostics the importer already received.
+  private val resolvedImports = collection.mutable.ListBuffer.empty[CompilerCache.SourceImport]
+
+  /** The source bindings resolved by this elaborator, in import order. */
+  private[hkmc2] def sourceImports: Ls[CompilerCache.SourceImport] = resolvedImports.toList
+
 
   /** Resolve a selector's file once and return its local identifier and import statement.
     * An explicit alias takes precedence over the resolver's suggested name.
@@ -126,7 +134,7 @@ class Importer extends NewResolver:
                 raise(ErrorReport(msg"File '$path' does not define a default export named '$nme'" -> id.toLoc :: Nil))
                 BlockMemberSymbol(nme, Nil)
               
-              cctx.recordSourceImport(importedSym, file, artifact, loc)
+              resolvedImports += CompilerCache.SourceImport(importedSym, file, artifact, loc)
               Import(importedSym, jsPath, file, ImportKind.Default)(loc)
         
       case _ =>
