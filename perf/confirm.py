@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measures the flagged metrics of a PR's run again, alternating with the hkmc2 baseline.
+"""Measures flagged metrics again, alternating with the published hkmc2 baseline.
 
     python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 4]
 
@@ -95,12 +95,14 @@ def install_base_dependencies(directory):
     subprocess.run(["npm", "ci"], cwd=directory, check=True, stdout=sys.stderr)
 
 
-def flagged_metrics(results, data):
+def flagged_metrics(results, data, *, regressions_only=False):
     """The signed changes of the flagged metrics of `results` (the largest MAX_METRICS changes),
     the baseline commit, and the units of those metrics."""
     base, commit = compare.baseline(data)
     ranges = compare.noise_ranges(data, commit)
-    big = sorted((c for c in compare.changes(results, base, ranges) if c[3]), key=lambda c: -abs(c[2]))
+    candidates = (c for c in compare.changes(results, base, ranges)
+                  if c[3] and (not regressions_only or c[2] > 0))
+    big = sorted(candidates, key=lambda c: -abs(c[2]))
     return {c[0]["name"]: c[2] for c in big[:MAX_METRICS]}, commit, {c[0]["name"]: c[0]["unit"] for c in big}
 
 
@@ -174,12 +176,20 @@ def main():
     ap.add_argument("--results", required=True)
     ap.add_argument("--base-dir", default=os.path.join(os.path.dirname(bench.ROOT), "perf-base"))
     ap.add_argument("--rounds", type=int, default=PAIRS)
+    ap.add_argument("--regressions-only", action="store_true",
+                    help="On hkmc2 pushes, spend the recheck budget only on regressions.")
     args = ap.parse_args()
     if not 1 <= args.rounds <= 100:
         ap.error("--rounds must be between 1 and 100")
 
     results = compare.load_results(args.results)
-    changes, commit, units = flagged_metrics(results, compare.fetch_data())
+    changes, commit, units = flagged_metrics(results, compare.fetch_data(),
+                                            regressions_only=args.regressions_only)
+    if args.regressions_only and not commit:
+        raise SystemExit("No published baseline available for the hkmc2 regression check.")
+    if args.regressions_only and commit["id"] == git("rev-parse", "HEAD").strip():
+        bench.log("The dashboard already includes this commit.")
+        return
     if not changes:
         bench.log("No metric is flagged; nothing to measure again.")
         return

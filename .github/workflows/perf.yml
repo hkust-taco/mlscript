@@ -73,14 +73,20 @@ jobs:
         # caffeinate keeps the machine awake while it measures.
         run: caffeinate -dimsu python3 perf/bench.py --build --out perf/results
 
-      # A flagged change may come from the state of the machine when hkmc2 was measured. Measuring
-      # the flagged metrics again on the PR and on the hkmc2 baseline, alternately, in this job
-      # tells such noise from a real change. The PR comment reports both.
+      # Compare pushes before publication advances the baseline. Only PRs recheck speedups.
       - name: Measure flagged metrics again, alternating with hkmc2
-        if: github.event_name == 'pull_request'
+        id: confirm
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         continue-on-error: true
         timeout-minutes: 45
-        run: caffeinate -dimsu python3 perf/confirm.py --results perf/results
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then args+=(--regressions-only); fi
+          caffeinate -dimsu python3 perf/confirm.py --results perf/results "${args[@]}"
+
+      - name: Flag an incomplete regression check
+        if: github.event_name == 'push' && steps.confirm.outcome == 'failure'
+        run: echo "::warning::The hkmc2 regression check failed. See the confirmation log."
 
       - name: Test the benchmark harness
         if: ${{ !inputs.jvm_baseline }}
@@ -94,6 +100,27 @@ jobs:
           path: perf/results
 
   # Only the measurements need dedicated hardware. Keep the write credentials on a fresh runner.
+  report:
+    needs: perf
+    if: github.event_name == 'push' && github.ref == 'refs/heads/hkmc2'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: perf-results
+          path: perf/results
+      - name: Report confirmed hkmc2 regressions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 perf/report_main.py perf/results >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     needs: perf
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hkmc2' && !inputs.jvm_baseline

@@ -121,10 +121,12 @@ def load_confirmation(results_dir):
         return validate_confirmation(json.load(f))
 
 
-def api(path):
+def api(path, *, post=None):
     req = urllib.request.Request(
         "https://api.github.com" + path,
-        headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"})
+        data=None if post is None else json.dumps(post).encode(),
+        headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json",
+                 "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode())
 
