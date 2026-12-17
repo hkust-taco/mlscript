@@ -54,13 +54,23 @@ throw or diverge in the first example.
   input.
 * [Compiler](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/Compiler.scala)
   deduplicates patterns into labels and reuses a matcher function for a set
-  of labels. At runtime, a field matcher can return one result for several
+  of labels and a result mode. At runtime, a field matcher can return one result for several
   references to the same label on the same field. `MatchOnly` returns
   success flags. `Full` also produces bindings and outputs. In full mode
   building all field results before selecting an alternative can force
   transformations that no selected path needs.
 
-Keeping one matcher per label set limits code growth. To preserve that
+A compiled guard first calls a matcher for the entire guarded pattern.
+This commits to the winning alternative before evaluating the condition.
+A Boolean caller can require a value-producing matcher for the guard's
+bindings. For example, in `[x, 1 => f()] where x > 0` a Boolean match
+needs the value of `x` but only a test of the second element. The
+compiler keeps aliases read by the guard and requests Boolean matchers
+for unused transformations. It caches these separately from matchers
+that return bindings and outputs. The [compiled guard tests](../hkmc2/shared/src/test/mlscript/slop/CompiledPatternGuards.mls)
+exercise both modes inside one matcher.
+
+Keeping one matcher per label set and mode limits code growth. To preserve that
 sharing, distinguish computing structural tests from requesting the output
 of a successful test. Any deferred computation must retain the correct
 input and captured bindings and reuse its value for every consumer of that

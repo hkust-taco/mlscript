@@ -1478,8 +1478,16 @@ Palindrome.apply([1, 2, 1])    // [1, 2, 1]
 
 The same spread rules apply to `@compile`. For example,
 `if [0, 1, 2, 9] is @compile Grow as result then result` produces
-`[5, 1, 1, 2, 4]`. Compiling `Palindrome` also requires support for
-`where` guards, which the pattern compiler currently lacks.
+`[5, 1, 1, 2, 4]`. The guard in `MatchingEnds` runs on each recursive
+match, so `Palindrome` can also be compiled as a whole.
+
+```mlscript
+open annotations.{ compile }
+pattern CompiledPalindrome = @compile Palindrome
+
+CompiledPalindrome.apply([1, 2, 2, 1])    // [1, 2, 2, 1]
+[1, 2, 3, 1] is CompiledPalindrome        // false
+```
 
 ### Record Patterns
 

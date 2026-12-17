@@ -386,6 +386,8 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
     case Not(pattern) => mentions(pattern, target)
     case Rename(pattern, _) => mentions(pattern, target)
     case Extract(pattern, _, _) => mentions(pattern, target)
+    case guarded: Guarded => mentions(guarded.pattern, target)
+    case Test(pattern) => mentions(pattern, target)
     case Literal(_) | _: Range => false
 
   /** Instantiate the pattern groups with a shared `Instantiator`,
@@ -789,9 +791,8 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
   private def assemble(redexPattern: Pat, classes: Ls[ClassInfo], post: Opt[Pat], requireProgress: Bool)(using Context): Machine =
     // The redex matcher runs in `Full` mode: on success it returns
     // `MatchSuccess(contractum, bindings)` where the output is the rewritten
-    // subterm. Side conditions only need Booleans (`MatchOnly`). The two
-    // modes produce differently-shaped functions and the compiler's matcher
-    // memoization is mode-unaware, so we use two separate instances.
+    // subterm. Side conditions only need Booleans (`MatchOnly`), even
+    // when a guard inside one of them needs local bindings.
     val redexCompiler = new Compiler
     val (redexMatcher, redexImpls) = redexCompiler.buildMatcher(redexPattern, ResultMode.Full)
     val sideCompiler = new Compiler
