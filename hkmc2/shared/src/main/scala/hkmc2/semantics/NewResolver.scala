@@ -2577,11 +2577,7 @@ class NewResolver:
         case member: RecordMember => member.readSources(inner)(initial, (field, path) =>
           listenAssignedValues(field, flow, path)(read)(using rctx.withInstances(instances)))
         case sym: BlockMemberSymbol => initial(sym, inner)
-    case MemberLookup.Declared(member, bound, inner, annotation) =>
-      listenDeclaredMember(member, bound, flow, source, annotation, _ => (), receiver = false, inner, N): value =>
-        transportShape(instantiateShape(value, instances), inner) match
-          case value: TermShape => receive(value)
-          case NoShape => ()
+    case declared: MemberLookup.Declared => listenDeclaredValue(declared, flow, source, instances)(receive)
     case MemberLookup.Typed(tpe = tpe, marks = inner) =>
       receive(instanceShape(transportType(instantiateType(tpe.output, instances), inner)))
     case MemberLookup.Dynamic(inner) => DynShape().exit(inner) match
@@ -2593,6 +2589,17 @@ class NewResolver:
           case value: TermShape => receive(value)
           case NoShape => ()
     case _ => unresolved()
+
+  /** Read a member through its declared interface in the receiver's scope.
+    * Keep the type deferred so callers can specialize it before observing its members.
+    */
+  private def listenDeclaredValue(declared: MemberLookup.Declared, flow: FlowSymbol, source: Term, instances: TypeSubstitution)
+      (receive: Listener)(using ResolutionContext): Unit =
+    val MemberLookup.Declared(member, bound, inner, annotation) = declared
+    listenDeclaredMember(member, bound, flow, source, annotation, _ => (), receiver = false, inner, N): value =>
+      transportShape(instantiateShape(value, instances), inner) match
+        case value: TermShape => receive(value)
+        case NoShape => ()
 
   /** Function constraints reverse the parameter flow and preserve result flow.
     * Read an implementation only while checking it against its declared interface;
@@ -3468,7 +3475,9 @@ class NewResolver:
                 // parameters of `cls`. The outputs of the sub-patterns must not reach these
                 // parameters for an instance that the matcher never makes.
                 output.foreach(rebuilt => listenDecision(rebuilt.decision): keepsInput =>
-                  if !keepsInput then instantiateClass(rebuilt.term, ref, asParent = false))
+                  // A pattern argument may supply a field whose type refers to a caller's
+                  // binders, outside the lexical scope of the synthesized construction.
+                  if !keepsInput then instantiateClass(rebuilt.term, ref, asParent = false, argumentBinders = N))
                 publishClass(ref.marks, output)
             , _ => (), _ => ())
           case _: ModuleOrObjectDef => publishClass(Nil, N)
@@ -4092,22 +4101,23 @@ class NewResolver:
                     case MemberLookup.Found(sym: BlockMemberSymbol, marks) =>
                       fromBMS(sym, resSym, marks,
                         field => matchShapePat(instantiateShape(field, instances), pat)(argument), ctor.target, _ => (), false)
-                    case MemberLookup.Declared(member, bindings, marks, annotation) =>
-                      listenDeclaredMember(member, bindings, resSym, ctor.target, annotation, _ => (), receiver = false, marks, N): field =>
-                        // The views below no longer name the declarations of the field's type.
-                        scrutineeNamespaces(field, pat)
-                        listenInstanceViews(instantiateShape(field, instances)): field =>
-                          transportShape(field, marks) match
-                            case value: TermShape =>
-                              val field = (value.applicationHead._1, unknown) match
-                                case (_: UnknownValueShape, S(Marked(origin: UnknownValueShape, marks))) =>
+                    case declared: MemberLookup.Declared =>
+                      // A binding can carry Box[T]'s field out to a caller that specializes T.
+                      listenDeclaredValue(declared, resSym, ctor.target, instances): field =>
+                        unknown match
+                          case S(Marked(origin: UnknownValueShape, marks)) =>
+                            // A class test on an unknown input supplies unknown type arguments.
+                            // Attach the field to that witness when its type exposes one of them.
+                            scrutineeNamespaces(field, pat)
+                            listenInstanceViews(field): view =>
+                              view.applicationHead._1 match
+                                case _: UnknownValueShape =>
                                   UnknownValueShape(origin.source, origin.fromPublicInterface)(origin.provenance.via(
-                                    msg"This constructor field may contain a value of unknown shape." -> member.toLoc)).exit(marks)
-                                case _ => value
-                              field match
-                                case field: TermShape => matchObservedShapePat(field, pat)(argument)
-                                case NoShape => ()
-                            case NoShape => ()
+                                    msg"This constructor field may contain a value of unknown shape." -> declared.member.toLoc)).exit(marks) match
+                                    case value: TermShape => matchObservedShapePat(value, pat)(argument)
+                                    case NoShape => ()
+                                case _ => matchObservedShapePat(view, pat)(argument)
+                          case _ => matchShapePat(field, pat)(argument)
                     case _ =>
                       // classPattern only publishes fields present in cls.body.
                       // The nominal test above admits only that class's instances,
@@ -5317,7 +5327,7 @@ class NewResolver:
     // listenClass preserves captures and supplies the same class-body exit as a
     // constructor value. In particular, a captured constructor already carries
     // that exit; adding a second one here would duplicate its instance boundary.
-    listenClass(nw.cls, recordTargets = true)(instantiateClass(nw, _, asParent)
+    listenClass(nw.cls, recordTargets = true)(instantiateClass(nw, _, asParent, lexicalBinders(nw))
     , shape =>
         if !rctx.hasError(nw) then
           rctx.markError(nw)
@@ -5329,8 +5339,10 @@ class NewResolver:
     * arguments of `nw` to the parameters of this class. `ref` is a way of resolving the class
     * operand of `nw`, or the head of the class pattern whose matcher evaluates `nw`
     * (see `constructorPattern`). `asParent` tells whether `nw` initializes a parent of another class.
+    * `argumentBinders` bounds the type variables that inferred arguments can depend on.
+    * Use `N` when the arguments can come from an arbitrary caller.
     */
-  private def instantiateClass(nw: Term.New, ref: ClassReference, asParent: Bool)(using ResolutionContext): Unit =
+  private def instantiateClass(nw: Term.New, ref: ClassReference, asParent: Bool, argumentBinders: Binders)(using ResolutionContext): Unit =
     // A subclass can extend any object: Inheritance.validateParent checks the compilation unit
     // of the subclass. Direct construction requires the object to be open. The erroneous
     // expression keeps the shape of an instance, so its uses report no further error.
@@ -5353,7 +5365,7 @@ class NewResolver:
       // Explicit type arguments already consumed this scheme. Otherwise an
       // unapplied constructor waits for its first term application.
       val instances = if ref.supplied.nonEmpty || (nw.args.isEmpty && dsh.unappliedParams.nonEmpty) then captured
-        else instantiateDefinition(dsh, nw.resSym, lexicalBinders(nw), marks, captured, N)
+        else instantiateDefinition(dsh, nw.resSym, argumentBinders, marks, captured, N)
       val sh = newShapes.getOrElseUpdate((ref.target, marks, nw.resSym, ref.supplied),
         NewShape(dsh, ref.target, marks, nw.args, nw, ref.supplied))
       if rctx.state.constructorApplications.add((sh, instances)) then

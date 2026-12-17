@@ -291,34 +291,32 @@ passed[Str]('ok).toUpperCase()
 // whether the match binds the field or rebuilds the instance around it.
 class Box[T](val content: T)
 
-:fixme
+:expect "A"
 private fun contentOf[T](box: Box[T]) = if box is Box(v) then v
 contentOf[Str](new Box('a)).toUpperCase()
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+2: 	contentOf[Str](new Box('a)).toUpperCase()
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
-//│ ║  l.+1: 	private fun contentOf[T](box: Box[T]) = if box is Box(v) then v
-//│ ║        	                                  ^
-//│ ╟── Type parameter 'T' does not specify a member interface.
-//│ ║  l.+1: 	private fun contentOf[T](box: Box[T]) = if box is Box(v) then v
-//│ ╙──      	                      ^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ = "A"
 
-:fixme
+:expect "A"
 private pattern Rebox(pattern P) = Box(P)
 private fun reboxed[T](box: Box[T]) = if box is Rebox(_) as r then r.content
 reboxed[Str](new Box('a)).toUpperCase()
+//│ = "A"
+
+// An explicit type argument restricts the members of the result.
+:e
+reboxed[Str](new Box('a)).toFixed(1)
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+3: 	reboxed[Str](new Box('a)).toUpperCase()
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
-//│ ║  l.XX: 	class Box[T](val content: T)
-//│ ║        	                          ^
-//│ ╟── Type parameter 'T' does not specify a member interface.
-//│ ║  l.+2: 	private fun reboxed[T](box: Box[T]) = if box is Rebox(_) as r then r.content
-//│ ╙──      	                    ^
+//│ ║  l.+1: 	reboxed[Str](new Box('a)).toFixed(1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Str' does not contain member 'toFixed'
+//│ ║  l.+1: 	reboxed[Str](new Box('a)).toFixed(1)
+//│ ╙──      	        ^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect "A"
+private fun compiledReboxed[T](box: Box[T]) = if box is @compile Rebox(_) as r then r.content
+compiledReboxed[Str](new Box('a)).toUpperCase()
+//│ = "A"
 
 
 // No range or class test can recover the caller's string here.
