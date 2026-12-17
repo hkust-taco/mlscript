@@ -383,3 +383,20 @@ if wide is @annotations.compile Fields(_) as value then value.extra
 //│ ║  l.XX: 	private pattern Fields(pattern P) = Pair(P, _)
 //│ ╙──      	                                    ^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// Both outputs of a conjunction are available by position.
+:fixme
+private pattern PairUp = (1 => 'one) & (1 => 2)
+if 1 is PairUp as pair then pair.0.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	if 1 is PairUp as pair then pair.0.toUpperCase()
+//│ ║        	                            ^^^^^^
+//│ ╟── Cannot resolve member '0' of a value with unknown shape.
+//│ ╟── The output shape of this pattern is not yet known.
+//│ ║  l.+1: 	private pattern PairUp = (1 => 'one) & (1 => 2)
+//│ ╙──      	                          ^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
+//│ ║  l.+2: 	if 1 is PairUp as pair then pair.0.toUpperCase()
+//│ ╙──      	                            ^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
