@@ -204,6 +204,9 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case cls: ClassDef => s"class definition '${cls.sym.nme}'"
       case mod: ModuleOrObjectDef => s"module/object definition '${mod.sym.nme}'"
       case td: TypeDef => s"type definition '${td.bsym.nme}'"
+      case pd: PatternDef => s"pattern definition '${pd.bsym.nme}'"
+      case LetDecl(sym, _) => s"variable declaration '${sym.nme}'"
+      case DefineVar(sym, _) => s"variable definition '${sym.nme}'"
       case s => TODO(s)
     this match
       case self: Resolvable => self.resolvedTyp match

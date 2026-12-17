@@ -122,16 +122,19 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 val fs = ts.map(_ => false) // TODO
                 ClassLikeType(ctx.prim.classTag(tpeSym), ts, Nil, fs, N)
             case N => error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil)
-        case FunTy(Term.Tup(params), ret, eff) =>
-          val p = params.map {
-            case Fld(_, p, _) => typeAndSubstType(p, !pol)
-            case spd: Spd => lastWords(s"unexpected spread in function type parameters: $spd")
-          }
-          val e = eff.fold(Bot): e =>
-            typeAndSubstType(e, pol) match
-              case t: Type => t
-              case _ => error(msg"Effect cannot be polymorphic." -> ty.toLoc :: Nil)
-          PolyFunType(p, typeAndSubstType(ret, pol), e)
+        case FunTy(Term.Tup(params), ret, eff) => params.collectFirst { case spd: Spd => spd } match
+          // A function type of this checker has a fixed number of parameters.
+          // A spread parameter accepts any number of arguments.
+          case S(spd) =>
+            error(msg"The logic-subtyping checker does not support spread parameters in function types." ->
+              spd.toLoc :: Nil)
+          case N =>
+            val p = params.collect { case Fld(_, p, _) => typeAndSubstType(p, !pol) }
+            val e = eff.fold(Bot): e =>
+              typeAndSubstType(e, pol) match
+                case t: Type => t
+                case _ => error(msg"Effect cannot be polymorphic." -> ty.toLoc :: Nil)
+            PolyFunType(p, typeAndSubstType(ret, pol), e)
         case f @ Forall(tvs, outer, body) =>
           val outsym = outer.getOrElse(TempSymbol(S(f), N, "outer"))
           val outVar = freshOuter(outsym)(using ctx)
@@ -504,15 +507,30 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           if arr === ctx.prim.arrSym && label.name === "0" => SubOr(a, p)
       case _ => SubOr(InfCtx.tupTy(as), params)
 
+  /** Reports the first spread among the arguments of a call or instantiation,
+    * if any. A spread supplies a number of arguments that the checker does
+    * not track, so it cannot match the arguments with parameters. */
+  private def unsupportedSpread(args: Ls[Elem])(using InfCtx): Opt[Spd] =
+    val spread = args.collectFirst { case spd: Spd => spd }
+    spread.foreach: spd =>
+      error(msg"The logic-subtyping checker does not support spread arguments." -> spd.toLoc :: Nil)
+    spread
+
   private def app(lhs: Value, rhs: Ls[Elem], t: Term)
       (using ctx: InfCtx, cctx: CCtx, scope: Scope): Value =
     val flow = ctx.evaluation
     val target = t match
       case Term.App(fun, _) => fun
       case _ => t // Implicit getter call
-    val fields = rhs.map:
-      case f: Fld => f.term
-      case spd: Spd => TODO(s"spread arguments: $spd")
+    val spread = unsupportedSpread(rhs)
+    val fields = rhs.map(_.term)
+    // Without parameter types to check the arguments against, the call
+    // still evaluates them. They can independently report errors, raise
+    // effects or stop.
+    def unchecked: Value =
+      flow.returned(lhs, target)
+      fields.foreach(evaluate)
+      WhenInhabited.always(ctx.prim.recovery)
     val (callee, fresh) = lhs.value match
       case p: PolyType =>
         val (body, renaming) = openScheme(p)
@@ -521,12 +539,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         (body, if free then p.tvs.iterator.map(v => renaming(v.sym)).toSet else Set.empty[InfVar])
       case ty => (ty, Set.empty[InfVar])
     callee match
-      case ty: Type if ty.toBasic === ctx.prim.recovery =>
-        // An invalid callee has no parameter types to check against. Its
-        // arguments can independently report errors, raise effects or stop.
-        flow.returned(lhs, target)
-        fields.foreach(evaluate)
-        WhenInhabited.always(ctx.prim.recovery)
+      case _ if spread.isDefined => unchecked
+      // An invalid callee has no parameter types.
+      case ty: Type if ty.toBasic === ctx.prim.recovery => unchecked
       case PolyFunType(params, _, _) if params.length != fields.length =>
         WhenInhabited.always(error(msg"Incorrect number of arguments" -> t.toLoc :: Nil))
       // A polymorphic parameter needs bidirectional checking of its argument.
@@ -668,43 +683,63 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case N => 
         error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil)
 
-  private def newobj(cls: Term, args: Ls[Term])(using InfCtx, CCtx, Scope) =
+  /** Types the instantiation `t` of the class `cls` with the argument lists
+    * `args`. A class without a parameter list takes no arguments. */
+  private def newobj(t: Term, cls: Term, args: Ls[Term])(using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
+    // The arguments of an instantiation that the checker cannot check are
+    // still evaluated. They can independently report errors, raise effects
+    // or stop.
+    def unchecked(recovery: Type, args: Ls[Term]): Type =
+      args.foreach(evaluate)
+      recovery
     classSymbol(cls).flatMap(_.defn) match
-    case S(clsDfn: ClassDef.Parameterized) =>
-      require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
-      val argsList = args match
-        case Nil => Nil
-        case Term.Tup(elems) :: Nil => elems.map:
-          case PlainFld(term) => term
-          case _ => ???
-        case _ => ???
-      if argsList.length != clsDfn.params.params.length then
-        error(msg"The number of parameters is incorrect" -> cls.toLoc :: Nil)
-      else
-        val map = HashMap[LocalSymbol, TypeArg]()
-        val targs = clsDfn.tparams.map {
-          case TyParam(_, S(_), targ) =>
-            val ty = freshVar(targ)
-            map += targ -> ty
-            ty
-          case TyParam(_, N, targ) =>
-            // val ty = freshWildcard // FIXME probably not correct
-            val ty = freshVar(targ)
-            map += targ -> ty
-            ty
-        }
-        val bindings = new TypeBindings(map.toMap)
-        require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
-        argsList.iterator.zip(clsDfn.params.params).foreach {
-          case (arg, Param(sign = S(sign))) =>
-            evaluateChecked(arg, typeAndSubstType(sign, pol = true)(using bindings))
-          case _ => ???
-        }
-        val fs = targs.map(_ => false) // TOOD
-        ClassLikeType(summon[InfCtx].prim.classTag(clsDfn.sym), targs, Nil, fs, N)
-    case S(clsDfn: ClassDef.Plain) => ??? // TODO
+    case S(clsDfn) => args match
+      case Nil => construct(clsDfn, cls, Nil)
+      case Term.Tup(elems) :: Nil =>
+        val terms = elems.map(_.term)
+        if unsupportedSpread(elems).isDefined then unchecked(ctx.prim.recovery, terms)
+        else construct(clsDfn, cls, terms)
+      // Only the first parameter list of a class gives parameter types.
+      case _ => unchecked(
+        error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil), args)
     case N => 
       error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil)
+
+  /** Checks the arguments `argsList` against the parameters of the class
+    * `clsDfn` and returns an instance type with fresh type arguments. */
+  private def construct(clsDfn: ClassDef, cls: Term, argsList: Ls[Term])
+      (using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
+    // Elaboration rejects spread parameters in class parameter lists.
+    require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
+    val params = clsDfn.paramsOpt.fold(Nil)(_.params)
+    if argsList.length != params.length then
+      error(msg"The number of parameters is incorrect" -> cls.toLoc :: Nil)
+    else
+      val map = HashMap[LocalSymbol, TypeArg]()
+      val targs = clsDfn.tparams.map {
+        case TyParam(_, S(_), targ) =>
+          val ty = freshVar(targ)
+          map += targ -> ty
+          ty
+        case TyParam(_, N, targ) =>
+          // val ty = freshWildcard // FIXME probably not correct
+          val ty = freshVar(targ)
+          map += targ -> ty
+          ty
+      }
+      val bindings = new TypeBindings(map.toMap)
+      argsList.lazyZip(params).foreach {
+        case (arg, Param(sign = S(sign))) =>
+          evaluateChecked(arg, typeAndSubstType(sign, pol = true)(using bindings))
+        // The class body infers the type of an unannotated parameter
+        // from its uses there. That type does not outlive the class.
+        case (arg, param) =>
+          error(msg"The logic-subtyping checker requires a type annotation for this class parameter." ->
+            param.toLoc :: msg"It cannot check this argument against the parameter otherwise." -> arg.toLoc :: Nil)
+          evaluate(arg)
+      }
+      val fs = targs.map(_ => false) // TOOD
+      ClassLikeType(ctx.prim.classTag(clsDfn.sym), targs, Nil, fs, N)
 
   private def typeSplit
       (split: Split, sign: Opt[InfType])(using ctx: InfCtx, cc: CCtx, scope: Scope)
@@ -958,8 +993,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             goStats(stats) // TODO:
           case (_: SetConfig) :: stats =>
             goStats(stats)
-          case stat :: _ =>
-            TODO(stat)
+          // A reference to an abstract type, such as the type that a pattern
+          // matches, denotes an opaque nominal type. The declaration itself
+          // needs no checking.
+          case semantics.TypeDef(rhs = N) :: stats =>
+            goStats(stats)
+          case stat :: stats =>
+            unsupportedStatement(stat)
+            goStats(stats)
         // Mutually recursive bodies share the types of their separate signatures.
         stats.foreach:
           case td @ TermDefinition(k = Fun, body = S(body)) =>
@@ -973,6 +1014,17 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         synthesize(res)
       case Term.IfLike(_, IfLikeForm.ReturningIf, split) => typeSplit(split.getExpandedSplit, N)
       case other => WhenInhabited.always(typeTerm(other))
+
+  /** Reports a block statement that the checker cannot type. The value that
+    * it defines gets the recovery type, so that its uses raise no further
+    * diagnostics. */
+  private def unsupportedStatement(stat: Statement)(using ctx: InfCtx): Unit =
+    error(msg"The logic-subtyping checker does not support this ${stat.describe}." -> stat.toLoc :: Nil)
+    stat match
+      case td: TermDefinition => ctx += td.sym -> ctx.prim.recovery
+      case pd: PatternDef => ctx += pd.bsym -> ctx.prim.recovery
+      case LetDecl(sym, _) => ctx += sym -> ctx.prim.recovery
+      case _ => ()
 
   /** Check member implementations with the class parameters in scope.
     * Constructor argument checking at each new expression has its own instance. */
@@ -1041,17 +1093,24 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 st.lowerBounds.nonEmpty && st.lowerBounds.forall(_.toBasic === ctx.prim.recovery)) =>
               ctx.prim.recovery
             case _ => unsupported()
-      case Term.Tup(fields) => // TODO tup type
-        val fs = fields.zipWithIndex.map:
-          case (f: Fld, i) =>
-            val value = evaluate(f.term)
-            (Tree.Ident(i.toString): Tree.Ident, tryMkMono(value.value, f))
-          case (spd: Spd, _) => TODO(s"spread arguments: $spd")
-        InfCtx.refinedObj(fs)
+      case Term.Tup(fields) => fields.collectFirst { case spd: Spd => spd } match // TODO tup type
+        // A spread shifts the indices of the elements after it by a number
+        // that the checker does not track.
+        case S(spd) =>
+          val recovery =
+            error(msg"The logic-subtyping checker does not support spreads in tuple literals." -> spd.toLoc :: Nil)
+          fields.foreach(f => evaluate(f.term))
+          recovery
+        case N =>
+          val fs = fields.zipWithIndex.collect:
+            case (f: Fld, i) =>
+              val value = evaluate(f.term)
+              (Tree.Ident(i.toString): Tree.Ident, tryMkMono(value.value, f))
+          InfCtx.refinedObj(fs)
       case lam @ Lam(PlainParamList(params), _) =>
         given InfCtx = ctx.nest
         inferLambda(lam, params, bindParams(params))
-      case Term.New(cls, args, N) => newobj(cls, args)
+      case Term.New(cls, args, N) => newobj(t, cls, args)
       case Term.Asc(term, ty) =>
         val res = typeType(ty)(using ctx)
         checked(term, res).ascribed

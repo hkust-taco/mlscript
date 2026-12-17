@@ -16,3 +16,45 @@ fun bad() = new Count(2)
 
 fun read(c: Count) = c.Count#n
 //│ Signature of read: (Count) -> 1
+
+// A class without a parameter list takes no arguments.
+class Plain
+class Box[T]
+fun plain() = new Plain
+fun plainCall() = new Plain()
+fun box() = new Box
+//│ Signature of plain: () -> Plain
+//│ Signature of plainCall: () -> Plain
+//│ Signature of box: ['T] -> () -> Box['T]
+
+// The class body infers the type of an unannotated parameter from its uses
+// there. An instantiation cannot check its argument without an annotation.
+// It still evaluates the argument.
+class Unannotated(x)
+
+:e
+fun unannotated(f: () ->{Str} Int) = new Unannotated(f())
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker requires a type annotation for this class parameter.
+//│ ║  l.XX: 	class Unannotated(x)
+//│ ║        	                  ^
+//│ ╟── It cannot check this argument against the parameter otherwise.
+//│ ║  l.+1: 	fun unannotated(f: () ->{Str} Int) = new Unannotated(f())
+//│ ╙──      	                                                     ^^^
+//│ Signature of unannotated: (() ->{Str} Int) ->{Str} Unannotated
+
+// Only the first parameter list of a class gives parameter types.
+class Curried(val a: Int)(val b: Int)
+
+:e
+fun curried(f: () ->{Str} Int) = new Curried(1)(f())
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this object instantiation.
+//│ ║  l.+1: 	fun curried(f: () ->{Str} Int) = new Curried(1)(f())
+//│ ╙──      	                                 ^^^^^^^^^^^^^^^^^^^
+//│ Signature of curried: (() ->{Str} Int) ->{Str} ‹error›
+
+:e
+fun spread(f: () ->{Str} Int) = new Count(...[f()])
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spread arguments.
+//│ ║  l.+1: 	fun spread(f: () ->{Str} Int) = new Count(...[f()])
+//│ ╙──      	                                             ^^^^^
+//│ Signature of spread: (() ->{Str} Int) ->{Str} ‹error›

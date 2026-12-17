@@ -1,0 +1,86 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+// The checker reports the statements that it does not support and goes on with
+// the next ones. Uses of the values that they define raise no further diagnostics.
+
+:e
+val v = 1
+v
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'v'.
+//│ ║  l.+1: 	val v = 1
+//│ ╙──      	^^^^^^^^^
+//│ Type: ‹error›
+
+:e
+fun curried(x)(y) = x
+curried(1)(2)
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'curried'.
+//│ ║  l.+1: 	fun curried(x)(y) = x
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+//│ Type: ‹error›
+
+:e
+fun declared(x)
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'declared'.
+//│ ║  l.+1: 	fun declared(x)
+//│ ╙──      	^^^^^^^^^^^^^^^
+
+:e
+let z
+set z = 1
+z
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this variable declaration 'z'.
+//│ ║  l.+1: 	let z
+//│ ╙──      	    ^
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this assignment.
+//│ ║  l.+2: 	set z = 1
+//│ ╙──      	    ^^^^^
+//│ Type: ‹error›
+
+// The checker does not expand an alias. Its uses are opaque.
+:e
+type Alias = Int
+fun useAlias(a: Alias) = a
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this type definition 'Alias'.
+//│ ║  l.+1: 	type Alias = Int
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ Signature of useAlias: (Alias) -> Alias
+
+type Abstract
+fun useAbstract(a: Abstract) = a
+//│ Signature of useAbstract: (Abstract) -> Abstract
+
+:e
+pattern Zero = 0
+fun isZero(z) = if z is Zero then 1 else 2
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this pattern definition 'Zero'.
+//│ ║  l.+1: 	pattern Zero = 0
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ Signature of isZero: (⊤) -> 2 | 1
+
+// A spread supplies a number of elements that the checker does not track.
+// The checker still evaluates the operands of the call or tuple.
+fun takesTwo(a: Int, b: Int) = a
+//│ Signature of takesTwo: (Int, Int) -> Int
+
+:e
+fun spreadArgument(f: () ->{Str} Int) = takesTwo(...[f(), 2])
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spread arguments.
+//│ ║  l.+1: 	fun spreadArgument(f: () ->{Str} Int) = takesTwo(...[f(), 2])
+//│ ╙──      	                                                    ^^^^^^^^
+//│ Signature of spreadArgument: (() ->{Str} Int) ->{Str} ‹error›
+
+:e
+fun spreadElement(f: () ->{Str} Int) = [f(), ...[1]]
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spreads in tuple literals.
+//│ ║  l.+1: 	fun spreadElement(f: () ->{Str} Int) = [f(), ...[1]]
+//│ ╙──      	                                                ^^^
+//│ Signature of spreadElement: (() ->{Str} Int) ->{Str} ‹error›
+
+:e
+fun spreadParameter(f: (...Int) -> Int) = f
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spread parameters in function types.
+//│ ║  l.+1: 	fun spreadParameter(f: (...Int) -> Int) = f
+//│ ╙──      	                           ^^^
+//│ Signature of spreadParameter: (‹error›) -> ‹error›

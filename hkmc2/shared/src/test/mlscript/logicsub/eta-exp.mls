@@ -3,7 +3,9 @@
 
 :fixme
 fun foo(x)(y) = [x as Int, y as Str]
-//│ /!!!\ Uncaught error: scala.NotImplementedError: TermDefinition(Fun,member:foo,term:foo,List(ParamList(‹›,List(Param(‹›,x,None,Modulefulness(None),List())),None), ParamList(‹›,List(Param(‹›,y,None,Modulefulness(None),List())),None)),List(),None,None,Some(Tup(List(Fld(‹›,Asc(Ref(x),Capture(Ref(member:Int),term:foo)),None), Fld(‹›,Asc(Ref(y),Capture(Ref(member:Str),term:foo)),None)))),‹›,Modulefulness(None),List(),None) (of class TermDefinition)
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'foo'.
+//│ ║  l.+1: 	fun foo(x)(y) = [x as Int, y as Str]
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 fun foo(x) = y => [x as Int, y as Str]
 //│ Signature of foo: (Int) -> (Str) -> Object & {0: Int, 1: Str}
