@@ -194,6 +194,13 @@ fun middleSize(input: Any) =
 [middleSize([1, 2, 3]), middleSize([1, 2])]
 //│ = [1, 0]
 
+// A statically empty middle has a collection interface even though no
+// element can ever supply a shape.
+:expect [0, 0]
+[if [0, 1] is [_, ..middle, _] then middle.materialize().length,
+  if [0, 1] is @compile [_, ..middle, _] then middle.length]
+//│ = [0, 0]
+
 :expect "B"
 fun upperMiddle(input: Array[Str]) =
   if input is @compile [_, ..middle, _] then middle.materialize().at(0).toUpperCase()

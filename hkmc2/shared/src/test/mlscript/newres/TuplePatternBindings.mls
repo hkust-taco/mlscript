@@ -106,6 +106,9 @@ fun reversedRest(values) = if values is [..rest] then rest.toReversed()
 //│ ║  l.+1: 	fun reversedRest(values) = if values is [..rest] then rest.toReversed()
 //│ ║        	                                                      ^^^^^^^^^^^^^^^
 //│ ╟── Intersection of record types does not contain member 'toReversed'
+//│ ║  in ../../mlscript-compile/Runtime.mls
+//│ ║  l.XX: 	  fun lazySlice[A](xs: Indexable[A], i: Int, j: Int): IterableIndexable[A] & {materialize: () -> Indexable[A]} =
+//│ ║        	                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── This record type contributes to the intersection.
 //│ ║  in ../decls/Prelude.mls
 //│ ║  l.XX: 	type Indexable[out A] = {length: Int, at: Int -> A, slice: Function}
