@@ -19,8 +19,11 @@ A failed check produces a workflow warning and leaves dashboard publication inde
 For a confirmed regression, a separate GitHub-hosted job comments on the merged PR
 whose merge commit matches the push tip, mentioning its author and @LPTK. If there
 is no unique match, it opens one issue for the commit. Retries check for the bot's
-marker before posting. The report links the full measured range because skipped
-or superseded runs can leave several commits between the two measurements.
+marker before posting. Skipped or superseded runs, and pushes of several commits,
+can leave more than one change between the two measurements. The report states
+whether the baseline is the parent of the measured commit; otherwise it lists the
+commits that `hkmc2` received in between (its first-parent line, up to 20 of them),
+or counts the commits of the range when that line does not lead to the baseline.
 Manual runs never send notifications.
 
 ## What is measured
