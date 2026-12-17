@@ -1,0 +1,90 @@
+:.
+:js
+:checkIR
+
+import "../../mlscript-compile/FingerTreeList.mls"
+
+// Reading the length leaves the elements deferred. A nested spread must
+// reuse the snapshot even when it was constructed before the first read.
+:silent
+fun snapshot() =
+  let source = mut [1]
+  let inner = [0, ..source, 3]
+  let wrapped = [-1, ..inner, 4]
+  let n = inner.length
+  set source.[0] = 2
+  let first = inner.at(-2)
+  set source.[0] = 9
+  [n, first, inner.materialize() === inner.materialize(), [...wrapped], inner.slice(1).toArray()]
+
+:expect [3, 2, true, [-1, 0, 2, 3, 4], [2, 3]]
+snapshot()
+//│ = [3, 2, true, [-1, 0, 2, 3, 4], [2, 3]]
+
+// Check both sides of the construction cutoff, including the representation
+// used when a pattern peels the two ends off the same splice.
+:silent
+fun checkSize(n: Int) =
+  let xs = new mut Array(n - 2).fill(7)
+  let joined = [1, ..xs, 2]
+  let stored = joined.materialize()
+  set xs.[0] = 9
+  if joined is [1, ..middle, 2] then
+    [Array.isArray(stored), Array.isArray(middle), middle.length, middle.at(0), joined.at(-1)]
+
+:expect [[true, true, 29, 7, 2], [true, true, 30, 7, 2], [false, false, 31, 7, 2]]
+[checkSize(31), checkSize(32), checkSize(33)]
+//│ = [[true, true, 29, 7, 2], [true, true, 30, 7, 2], [false, false, 31, 7, 2]]
+
+// A spread of a forced tree can reuse the entire result. Growing the
+// input before the first read also exercises promotion during traversal.
+:silent
+fun reuseTree() =
+  let source = mut [1]
+  let xs = [..source]
+  while source.length < 40 do source.push(2)
+  let stored = xs.materialize()
+  set source.[0] = 9
+  let wrapped = [..xs]
+  [FingerTreeList.isFingerTree(stored), stored.length, wrapped.materialize() === stored, wrapped.at(0)]
+
+:expect [true, 40, true, 1]
+reuseTree()
+//│ = [true, 40, true, 1]
+
+// A tree inside an unforced splice promotes the prefix once. Both the
+// surrounding suffix and the elements following the inner spread must survive.
+:silent
+let tree = FingerTreeList.mk(2, 3)
+let nested = [1, ..tree, 4]
+let mixed = [0, ..nested, ..[5, 6], 7]
+
+:expect [true, [0, 1, 2, 3, 4, 5, 6, 7]]
+[FingerTreeList.isFingerTree(mixed.materialize()), [...mixed]]
+//│ = [true, [0, 1, 2, 3, 4, 5, 6, 7]]
+
+:expect [[], [1, 2, 3]]
+[[..[]].materialize(), [...[1, ..[], 2, ..[], 3]]]
+//│ = [[], [1, 2, 3]]
+
+:re
+[1, ..[2]].at(-3)
+//│ ═══[RUNTIME ERROR] get: index out of bounds
+
+:re
+[1, ..[2]].at(2)
+//│ ═══[RUNTIME ERROR] get: index out of bounds
+
+// A long chain of pending suffixes must fit on the explicit stack.
+:silent
+fun appendMany(n: Int) =
+  let xs = [..[]]
+  let i = 0
+  while i < n do
+    set xs = [..xs, i]
+    set i += 1
+  [xs.length, xs.at(0), xs.at(-1)]
+
+:expect [20000, 0, 19999]
+appendMany(20000)
+//│ = [20000, 0, 19999]
