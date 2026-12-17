@@ -82,6 +82,21 @@ private fun forward[A](xs: Iterable[A], n: Int): Array[A] =
 forward([Box(8)], 3).map(x => x.value)
 //│ = [8]
 
+// A spread operand has one element flow, shared by every activation of its function.
+// The arguments for `prefix` reach the literal in the activation of each call, where
+// the spread of `items` observes that call's element type. Both calls therefore read
+// Box and Str elements, and eager resolution rejects selecting `length` on a Box.
+:e
+private fun append[T](prefix, items: Array[T]) = [...prefix, ...items]
+[append([], [Box(5)]).0.value, append([], ["ab"]).0.length]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	[append([], [Box(5)]).0.value, append([], ["ab"]).0.length]
+//│ ║        	                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Instance of class 'Box' does not contain member 'length'
+//│ ║  l.+2: 	[append([], [Box(5)]).0.value, append([], ["ab"]).0.length]
+//│ ╙──      	             ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 // Ordinary argument spreads use the same element flow as array construction.
 :expect [2, 3]
 private fun lengthsOf(...xs) = xs.map(s => s.length)
