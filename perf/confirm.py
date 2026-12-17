@@ -95,13 +95,13 @@ def install_base_dependencies(directory):
     subprocess.run(["npm", "ci"], cwd=directory, check=True, stdout=sys.stderr)
 
 
-def flagged_metrics(results, data, *, regressions_only=False):
-    """The signed changes of the flagged metrics of `results` (the largest MAX_METRICS changes),
-    the baseline commit, and the units of those metrics."""
+def flagged_metrics(results, data, *, regressions_only, confirmed):
+    """Select up to MAX_METRICS changes, excluding regressions already reported on the PR
+    before ranking the remaining changes. Return their signed changes, baseline and units."""
     base, commit = compare.baseline(data)
     ranges = compare.noise_ranges(data, commit)
     candidates = (c for c in compare.changes(results, base, ranges)
-                  if c[3] and (not regressions_only or c[2] > 0))
+                  if c[3] and (not regressions_only or c[2] > 0) and c[0]["name"] not in confirmed)
     big = sorted(candidates, key=lambda c: -abs(c[2]))
     return {c[0]["name"]: c[2] for c in big[:MAX_METRICS]}, commit, {c[0]["name"]: c[0]["unit"] for c in big}
 
@@ -183,8 +183,11 @@ def main():
         ap.error("--rounds must be between 1 and 100")
 
     results = compare.load_results(args.results)
+    confirmed = set(json.loads(os.environ.get("PR_CONFIRMATIONS") or "[]")) if args.regressions_only else set()
+    if confirmed:
+        bench.log("Already confirmed on the PR: " + ", ".join(sorted(confirmed)))
     changes, commit, units = flagged_metrics(results, compare.fetch_data(),
-                                            regressions_only=args.regressions_only)
+                                            regressions_only=args.regressions_only, confirmed=confirmed)
     if args.regressions_only and not commit:
         raise SystemExit("No published baseline available for the hkmc2 regression check.")
     if args.regressions_only and commit["id"] == git("rev-parse", "HEAD").strip():

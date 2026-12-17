@@ -1,6 +1,9 @@
+import json
+import os
 import unittest
 from unittest.mock import patch
 
+import compare
 import confirm
 import pr_page
 import report_main
@@ -8,6 +11,7 @@ import report_main
 
 BASE = "a" * 40
 HEAD = "b" * 40
+PR_HEAD = "c" * 40
 REPO = "example/mlscript"
 PATH = "/repos/" + REPO
 
@@ -20,19 +24,59 @@ def result():
 
 def pull(author):
     return {"number": 693, "base": {"ref": "hkmc2"}, "merge_commit_sha": HEAD,
+            "head": {"sha": PR_HEAD},
             "merged_at": "today", "user": {"login": author, "type": "User"}}
+
+
+def pr_comment(sha, confirmation):
+    commit = {"id": sha, "url": f"https://github.com/{REPO}/pull/693/commits/{sha}"}
+    values = {"parsing / run / JS": 120, "speedup": 80, "noise": 110, "unchecked": 110}
+    results = {"time": [{"name": k, "unit": "ms", "value": v} for k, v in values.items()], "memory": []}
+    body = pr_page.comment(results, dict.fromkeys(values, 100), {"id": BASE, "url": "base"}, {},
+                           confirmation, commit, "page", "run")
+    return {"body": body, "user": {"login": "github-actions[bot]"}}
 
 
 class MainReportTests(unittest.TestCase):
     def test_rechecks_only_regressions_before_limiting_the_number_of_metrics(self):
-        names = [str(i) for i in range(confirm.MAX_METRICS)] + ["parsing / run / JS"]
+        known = {str(i) for i in range(confirm.MAX_METRICS)}
+        names = [*known, "speedup", "new"]
         old = {"commit": {"id": BASE}, "benches": [{"name": k, "value": 100} for k in names]}
         data = {"entries": {"Time": [old], "Memory": [old]}}
-        results = {"time": [{"name": k, "unit": "ms", "value": 110 if k == names[-1] else 50}
+        results = {"time": [{"name": k, "unit": "ms", "value": {"speedup": 50, "new": 110}.get(k, 120)}
                             for k in names], "memory": []}
-        flags, _, _ = confirm.flagged_metrics(results, data, regressions_only=True)
-        self.assertEqual(flags, {names[-1]: 0.1})
-        self.assertEqual(set(confirm.flagged_metrics(results, data)[0]), set(names[:-1]))
+        flags, _, _ = confirm.flagged_metrics(results, data, regressions_only=True, confirmed=known)
+        self.assertEqual(flags, {"new": 0.1})
+        flags, _, _ = confirm.flagged_metrics(results, data, regressions_only=True, confirmed=set())
+        self.assertEqual(set(flags), known)
+        flags, _, _ = confirm.flagged_metrics(results, data, regressions_only=False, confirmed=set())
+        self.assertIn("speedup", flags)
+
+    def test_only_confirmed_slowdowns_on_the_final_pr_commit_count(self):
+        report = result()
+        report["metrics"] += [
+            {"name": "speedup", "unit": "ms", "base": [100] * 4, "head": [80] * 4},
+            {"name": "noise", "unit": "ms", "base": [100, 101], "head": [101, 120], "stopped_early": True}]
+        final = pr_comment(PR_HEAD, report)
+        ignored = [pr_comment(PR_HEAD[:8] + "d" * 32, report), pr_comment(HEAD, report),
+                   dict(final, user={"login": "contributor"}), pr_comment(PR_HEAD, None)]
+        for comments, expected in [(ignored, set()), (ignored + [final], {"parsing / run / JS"})]:
+            with patch.object(pr_page, "api", side_effect=[[pull("a")], comments]):
+                self.assertEqual(report_main.pr_confirmations(REPO, HEAD), expected)
+
+    def test_no_baseline_checkout_when_all_regressions_were_confirmed(self):
+        with patch.object(pr_page, "api", side_effect=[[pull("a")], [pr_comment(PR_HEAD, result())]]):
+            known = report_main.pr_confirmations(REPO, HEAD)
+        metric = {"name": "parsing / run / JS", "unit": "ms", "value": 100}
+        old = {"commit": {"id": BASE}, "benches": [metric]}
+        data = {"entries": {"Time": [old], "Memory": [old]}}
+        results = {"time": [dict(metric, value=120)], "memory": []}
+        with patch.dict(os.environ, PR_CONFIRMATIONS=json.dumps(sorted(known))), \
+                patch("sys.argv", ["confirm", "--results", "results", "--regressions-only"]), \
+                patch.object(compare, "load_results", return_value=results), \
+                patch.object(compare, "fetch_data", return_value=data), patch.object(confirm, "git", return_value=HEAD), \
+                patch.object(confirm, "checkout_base", side_effect=AssertionError("unexpected checkout")):
+            confirm.main()
 
     def test_no_notification_for_inconclusive_results_or_speedups(self):
         with patch.object(pr_page, "api") as api:
@@ -45,7 +89,7 @@ class MainReportTests(unittest.TestCase):
                 report_main.report_push(report, REPO, HEAD, 1)
             api.assert_not_called()
 
-    def send(self, pulls, previous, status):
+    def send(self, pulls, previous, status, *extra_metrics):
         posts = []
 
         def api(path, *, post=None):
@@ -60,8 +104,18 @@ class MainReportTests(unittest.TestCase):
             return previous
 
         with patch.object(pr_page, "api", side_effect=api), patch("builtins.print"):
-            report_main.report_push(pr_page.validate_confirmation(result()), REPO, HEAD, 1)
+            report = result()
+            report["metrics"].extend(extra_metrics)
+            report_main.report_push(pr_page.validate_confirmation(report), REPO, HEAD, 1)
         return posts
+
+    def test_late_pr_report_suppresses_only_previously_confirmed_rows(self):
+        previous = [pr_comment(PR_HEAD, result())]
+        self.assertEqual(self.send([pull("a")], previous, "ahead"), [])
+        extra = dict(result()["metrics"][0], name="nofib / run / JS")
+        (_, payload), = self.send([pull("a")], previous, "ahead", extra)
+        self.assertNotIn("parsing / run / JS", payload["body"])
+        self.assertIn("nofib / run / JS", payload["body"])
 
     def test_reports_one_table_on_the_merged_pr(self):
         for author in ("LPTK", "contributor"):
@@ -74,6 +128,8 @@ class MainReportTests(unittest.TestCase):
 
     def test_issue_when_no_unique_merge_matches(self):
         for pulls in ([], [dict(pull("a"), merge_commit_sha=BASE)], [pull("a"), pull("b")]):
+            with patch.object(pr_page, "api", side_effect=[pulls]):
+                self.assertEqual(report_main.pr_confirmations(REPO, HEAD), set())
             (target, payload), = self.send(pulls, [], "ahead")
             self.assertEqual(target, PATH + "/issues")
             self.assertIn(HEAD[:8], payload["title"])

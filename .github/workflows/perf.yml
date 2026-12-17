@@ -37,6 +37,7 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -73,12 +74,24 @@ jobs:
         # caffeinate keeps the machine awake while it measures.
         run: caffeinate -dimsu python3 perf/bench.py --build --out perf/results
 
+      # Leave the exclusion list empty if GitHub is unavailable. Keep the token out of builds.
+      - name: Find regressions already confirmed on the merged PR
+        id: previous
+        if: github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 perf/report_main.py --pr-confirmations >> "$GITHUB_OUTPUT"
+
       # Compare pushes before publication advances the baseline. Only PRs recheck speedups.
       - name: Measure flagged metrics again, alternating with hkmc2
         id: confirm
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         continue-on-error: true
         timeout-minutes: 45
+        env:
+          PR_CONFIRMATIONS: ${{ steps.previous.outputs.confirmed }}
         run: |
           args=()
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then args+=(--regressions-only); fi
@@ -119,7 +132,7 @@ jobs:
       - name: Report confirmed hkmc2 regressions
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 perf/report_main.py perf/results >> "$GITHUB_STEP_SUMMARY"
+        run: python3 perf/report_main.py --results perf/results >> "$GITHUB_STEP_SUMMARY"
 
   publish:
     needs: perf

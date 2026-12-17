@@ -253,7 +253,7 @@ class FlaggedTests(unittest.TestCase):
                             "Memory": [{"commit": commit, "benches": [{"name": memory, "value": 100}]}]}}
         results = {"time": [{"name": time, "unit": "ms", "value": 80}],
                    "memory": [{"name": memory, "unit": "MB", "value": 120}]}
-        changes, _, _ = confirm.flagged_metrics(results, data)
+        changes, _, _ = confirm.flagged_metrics(results, data, regressions_only=False, confirmed=set())
         self.assertEqual(changes, {})
         self.assertEqual(compare.geomean_changes(results, {time: 100, memory: 100}),
                          {"time": None, "memory": None})
@@ -265,5 +265,5 @@ class FlaggedTests(unittest.TestCase):
         history = [entry("a", 100, 100), entry("b", 100, 120), entry("c", 100, 100)]
         data = {"entries": {"Time": history, "Memory": history}}
         results = {"time": [{"name": "t", "unit": "ms", "value": 110}], "memory": [{"name": "m", "unit": "MB", "value": 115}]}
-        changes, commit, _ = confirm.flagged_metrics(results, data)
+        changes, commit, _ = confirm.flagged_metrics(results, data, regressions_only=False, confirmed=set())
         self.assertEqual((changes, commit["id"]), ({"t": 0.1}, "c"))
