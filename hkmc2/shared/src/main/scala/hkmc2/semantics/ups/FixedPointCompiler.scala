@@ -154,7 +154,7 @@ object FixedPointCompiler:
   * machine compilation does not support get a warning and fall back to the
   * naive backtracking translation.
   */
-class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise) extends TermSynthesizer:
+class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise) extends TermSynthesizer:
   import FixedPointCompiler.*, tl.*
 
   /** Try to compile the given `@compile`-annotated pattern into a fixed-point
@@ -396,7 +396,7 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
     * the instantiator's cumulative progress, so the context of the last one
     * — which is returned — covers them all. */
   private def instantiateGroups(groups: Ls[Ls[SP]]): (Ls[Ls[Pat]], Context) =
-    val instantiator = new Instantiator
+    val instantiator = new Instantiator(splitCompiler)
     val results = groups.map(_.map(instantiator(_)))
     (results.map(_.map(_._1)), results.flatten.last._2)
 

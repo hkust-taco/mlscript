@@ -533,7 +533,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       split: Split
   ): Split = patternArguments.foldRight(split):
     case ((symbol, pattern), innerSplit) =>
-      Split.Let(symbol, compileAnonymousPattern(Nil, Nil, pattern), innerSplit)
+      Split.Let(symbol, compileAnonymousPattern(pattern), innerSplit)
   
   /** The pattern definition that the head of `ctor` denotes with the pattern arguments of `ctor`: the arguments
     * that `ctor` supplies for the `pattern` parameters of the definition. The result is empty for a constructor
@@ -1374,7 +1374,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // iterative matcher machine instead of the multi-matcher scheme below
     // (see `FixedPointCompiler`). Fixed-point-shaped patterns the machine
     // compilation does not support fall back to the naive translation.
-    FixedPointCompiler().compile(pattern) match
+    FixedPointCompiler(this).compile(pattern) match
       case S(FixedPointCompiler.Outcome.Compiled(machine, outputPattern)) =>
         // A body-annotated definition is fully machine-compiled, so mirror
         // the eager diagnostics of `compilePatternImpl` here. At a match
@@ -1424,7 +1424,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   (makeConsequent, alternative) => scoped("ucs:ups:compilation"):
     warnOnDiscardedExtractionOutputs(pattern)
     // Instantiate the pattern and all patterns used in it.
-    val instantiator = new Instantiator
+    val instantiator = new Instantiator(this)
     val (synonym, context) = instantiator(pattern)
     // The record of bindings that the matcher returns has no field for the variables of pattern arguments.
     val variables = boundVariables(pattern)
@@ -1560,7 +1560,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     unapply :: unapplyStringPrefix :: Nil
   
   /** Translate an anonymous pattern into a pattern object. They are usually pattern arguments. */
-  private def compileAnonymousPattern(patternParams: Ls[Param], params: Ls[Param], pattern: SP): Term = trace(
+  private[ups] def compileAnonymousPattern(pattern: SP): Term = trace(
     pre = s"compileAnonymousPattern <<< $pattern", 
     post = (blk: Term) => s"compileAnonymousPattern >>> $blk"
   ):

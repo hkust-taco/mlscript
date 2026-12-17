@@ -14,18 +14,12 @@ private pattern Through(pattern P) = x =>
 if 'ok is Through(_) as result then result
 //│ = "ok"
 
-:fixme
+:expect "ok"
 private pattern CompiledThrough(pattern P) = x =>
   fun run(y) = if y is P as z then z else 'no
   run(x)
 if 'ok is @compile CompiledThrough(_) as result then result
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'P'
-//│ ║  l.+2: 	  fun run(y) = if y is P as z then z else 'no
-//│ ║        	                       ^
-//│ ╟── which references the symbol introduced here
-//│ ║  l.+1: 	private pattern CompiledThrough(pattern P) = x =>
-//│ ╙──      	                                        ^
-//│ ═══[RUNTIME ERROR] ReferenceError: P is not defined
+//│ = "ok"
 
 
 // The whole-value and string-prefix methods each need their own guard locals.
@@ -33,6 +27,26 @@ if 'ok is @compile CompiledThrough(_) as result then result
 private pattern GuardMatch(pattern P) = x where x is P
 [1 is GuardMatch(Int), 1 is GuardMatch(Str)]
 //│ = [true, false]
+
+
+// Specializations need different pattern objects. A forwarding call keeps
+// the object supplied by its caller, including a transformed output.
+:expect ["yes", "no"]
+private pattern Forward(pattern P) = CompiledThrough(P)
+[if 2 is @compile Forward(2 => 'yes) as r then r,
+  if 1 is @compile Forward(2 => 'yes) as r then r]
+//│ = ["yes", "no"]
+
+:expect [true, false]
+private pattern Checked(pattern P) = x where x is P
+[1 is @compile Checked(Int), 1 is @compile Checked(Str)]
+//│ = [true, false]
+
+:expect ["yes", "no"]
+private pattern Composite(pattern P) = CompiledThrough(P => 'yes)
+[if 'x is @compile Composite("x") as r then r,
+  if 'x is @compile Composite("y") as r then r]
+//│ = ["yes", "no"]
 
 
 // Anyone can call the returned closure. A single local argument with an answer field
