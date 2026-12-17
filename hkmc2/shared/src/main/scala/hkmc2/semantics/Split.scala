@@ -182,6 +182,9 @@ object Split:
     // Separate references to the same local binding must reuse its sub-scrutinees,
     // so normalization can merge repeated tests and field extractions.
     val scrutCache = MutMap.empty[LocalVarSymbol, Scrut]
+    // The references to a pattern variable lie in the consequent of its branch, so the references in the
+    // whole split include them. Only a pending binding needs them (see `SplitCompiler.bindReferenced`).
+    lazy val referenced = SplitCompiler.referencedSymbols(rootSplit.subTerms)
     def go(split: SS): Split = split match
       case SS.Cons(branch, tail) => branch match
         case SS.Head.Match(ref, pattern, consequent) =>
@@ -190,8 +193,7 @@ object Split:
             case _ => lastWords("A simple split scrutinee must refer to a local binding")
           lazy val alternative = go(tail)
           val makeConsequent: MakeConsequent = (output, bindings) =>
-            bindings.iterator.foldLeft(go(consequent)):
-              case (innerSplit, (symbol, mkTerm)) => Let(symbol, mkTerm(), innerSplit)
+            SplitCompiler.bindReferenced(bindings, referenced, go(consequent))
           // Elaboration places the variables of `pattern` in the scope of `consequent`. A branch that uses
           // a variable of a pattern argument there is dropped, like a branch whose pattern is erroneous:
           // its split would refer to a variable that has no binding.

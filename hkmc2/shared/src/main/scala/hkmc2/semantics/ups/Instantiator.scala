@@ -33,14 +33,13 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
   private def guardInputs(pattern: SP, guard: Term): Ls[VarSymbol] =
     val candidates = pattern.variables.symbols
     if candidates.isEmpty then Nil
-    else
-      val used = collection.mutable.HashSet.empty[Symbol]
-      SplitCompiler.foreachReference(Iterator.single(guard))((symbol, _) => used += symbol)
-      candidates.filter(used.contains)
+    else candidates.filter(SplitCompiler.referencedSymbols(Iterator.single(guard)).contains)
 
-  /** Instantiate an anonymous pattern. */
-  def apply(pattern: SP): (Pat, Context) = scoped("ucs:instantiation"):
-    val entryPoint = instantiate(pattern)(using Map.empty)
+  /** Instantiate an anonymous pattern. The instantiated pattern binds the variables in `exported`, which are
+    * bindings of `pattern`, and no other variable of `pattern`.
+    */
+  def apply(pattern: SP, exported: Iterator[SP.Binding]): (Pat, Context) = scoped("ucs:instantiation"):
+    val entryPoint = inScope(pattern, exported)(using Map.empty)
     (entryPoint, runInstantiationLoop)
   
   /** Run the loop to recursively instantiate needed patterns. */
@@ -106,10 +105,6 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
     val outputs = exported.flatMap: binding =>
       binding.aliases.map(alias => alias.symbol -> binding.symbol)
     loop(pattern)(using subst, outputs.toMap)
-
-  /** Instantiate the given pattern with a substitution map. */
-  def instantiate(pattern: SP)(using Instantiator.Subst): Pat =
-    inScope(pattern, pattern.variables.varMap.valuesIterator)
 
   private def loop(pattern: SP)(using subst: Instantiator.Subst, outputs: Map[VarSymbol, VarSymbol]): Pat = pattern match
     case SP.Constructor(target, arguments) => target.resolvedSym match
@@ -188,9 +183,14 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
     case alias @ SP.Alias(pattern, id) => outputs.get(alias.symbol) match
       case N => loop(pattern)
       case S(symbol) => Rename(loop(pattern), symbol)
-    // Pattern arguments are accessible throughout the pattern.
+    // Pattern arguments are accessible throughout the pattern. The variables of
+    // `pattern` are visible only in the transformation, so the match computes
+    // only those that it reads.
     case SP.Transform(pattern, parameters, transform) =>
-      Extract(instantiate(pattern), parameters, transform)
+      val used = SplitCompiler.transformParameters(parameters, transform)
+      val exported = pattern.variables.varMap.valuesIterator.filter: binding =>
+        used.exists((symbol, _) => symbol is binding.symbol)
+      Extract(inScope(pattern, exported), used, transform)
     case SP.Annotated(pattern, annotations) =>
       // Currently, we only support `@compile` annotation, so here we only
       // check whether this annotation exists, and report an error for all
@@ -213,4 +213,9 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
       // can also read bindings that do not escape its alternative.
       val exports = inner.variables.varMap.valuesIterator.flatMap: binding =>
         outputs.get(binding.first.symbol).map(binding.symbol -> _)
-      Guarded(instantiate(inner), guardInputs(inner, guard), exports.toList, guard)
+      .toList
+      val inputs = guardInputs(inner, guard)
+      // Only the guard and the enclosing pattern read the bindings of `inner`.
+      val read = inner.variables.varMap.valuesIterator.filter: binding =>
+        inputs.contains(binding.symbol) || exports.exists((symbol, _) => symbol is binding.symbol)
+      Guarded(inScope(inner, read), inputs, exports, guard)

@@ -335,6 +335,27 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     val after = trailing.iterator.zipWithIndex.map((p, i) => TuplePart.Element(i - end) -> p)
     before ++ Iterator.single(slice) ++ after
 
+  /** List the parts of a tuple that a match tests, as `spreadParts` does, except a wildcard middle that
+    * the output does not need. A wildcard accepts any slice, and only a rebuilt output reads its value:
+    * omitting it spares the match the slice, which can take linear time.
+    */
+  private def testedParts(
+      leading: Ls[Pat], kind: SpreadKind, middle: Pat, trailing: Ls[Pat]
+  )(using ResultMode): Iterator[(TuplePart, Pat)] =
+    val parts = spreadParts(leading, kind, middle, trailing)
+    if skipsMiddle(leading, middle, trailing) then parts.filter:
+      case (_: TuplePart.Slice, _) => false
+      case _ => true
+    else parts
+
+  /** Whether a match of a tuple with these parts omits the wildcard `middle` (see `testedParts`). The output
+    * of the match is rebuilt only if a component's output can differ from its input (see `completeComponents`).
+    */
+  private def skipsMiddle(leading: Ls[Pat], middle: Pat, trailing: Ls[Pat])(using ResultMode): Bool =
+    middle match
+      case And(Nil) => isMatchOnly || (leading.iterator ++ trailing.iterator).forall(_.preservesOriginalScrutinee)
+      case _ => false
+
   /** Prepare tuple matchers and return their bindings in reverse emission order.
     * Fixed-length alternatives share a matcher per position and arity. With
     * spreads, different splits of the same input can overlap. Defer their
@@ -358,7 +379,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       case tuple @ Tuple(leading, N) =>
         groups.getOrElseUpdate(leading.size, collection.mutable.ListBuffer.empty) += tuple
       case Tuple(leading, S((kind, middle, trailing))) =>
-        spreadParts(leading, kind, middle, trailing).foreach: (part, pattern) =>
+        testedParts(leading, kind, middle, trailing).foreach: (part, pattern) =>
           val key = part -> pattern.label
           // Two alternatives such as [...P, 0] and [...P, 1] may both
           // need P on the same slice. Repeating that recursive descent
@@ -600,10 +621,12 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       (makeConsequent, alternative) =>
         Branch(results.matches.safeRef, complete(makeConsequent, Split.End)) ~: alternative
     case tuple @ Tuple(leading, S((kind, middle, trailing))) =>
-      val components = spreadParts(leading, kind, middle, trailing).map: (part, pattern) =>
+      val components = testedParts(leading, kind, middle, trailing).map: (part, pattern) =>
         spreadResult(scrutinee, part, pattern, subScrutinees) -> pattern
       val start = leading.size
       val complete = completeComponents(scrutinee, components, aliases): values =>
+        // The outputs place the middle at `start`, so they must include it.
+        softAssert(!skipsMiddle(leading, middle, trailing), "Rebuilt a tuple output without its middle")
         spreadTupleOutput(values, start, kind)
       val shape = FlatPattern.Tuple(start + trailing.size, true).withLoc(tuple.toLoc)
       (makeConsequent, alternative) =>
