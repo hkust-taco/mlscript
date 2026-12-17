@@ -7,9 +7,34 @@
 // it must forget an earlier literal fact once a later write may have replaced it.
 
 
+// A pure non-literal write: `set m = z` replaces the fact `m = 1` (issue #661).
+let m = 0
+//│ m = 0
+
+:sjs
+fun replaced(z) =
+  if m is 0 do
+    set m = 1
+    set m = z
+  if m is 1 do return 'A
+  'B
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let replaced;
+//│ replaced = function replaced(z) {
+//│   if (m === 0) { m = 1; m = z /* as! Int */; }
+//│   if (m === 1) { return "A" }
+//│   return "B";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:noInline
+:expect "B"
+replaced(2)
+//│ = "B"
+
+
 // A write in only one branch of a pure match: after the match, `x` is 1 or 2.
-// The join of the branches drops `x` without killing the earlier fact `x = 1`,
-// so case 0 falls through into case 1 even when `x` became 2.
+// The join of the branches must not drop `x`, which would keep the earlier fact `x = 1`.
 :sjs
 fun oneSided(x, y) =
   let =x
@@ -24,30 +49,26 @@ fun oneSided(x, y) =
 //│ oneSided = function oneSided(x, y) {
 //│   let x1;
 //│   x1 = x;
-//│   switch (x1) {
-//│     case 0:
-//│       x1 = 1;
-//│       if (y === 0) { x1 = 2; }
-//│     case 1:
-//│       return "x = 1";
+//│   if (x === 0) {
+//│     x1 = 1;
+//│     if (y === 0) { x1 = 2; }
 //│   }
-//│   return "x != 1"
+//│   if (x1 === 1) { return "x = 1" }
+//│   return "x != 1";
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-:fixme
 :expect "x != 1"
 oneSided(0, 0)
-//│ ═══[RUNTIME ERROR] Expected: '"x != 1"', got: '"x = 1"'
-//│ = "x = 1"
+//│ = "x != 1"
 
 :expect "x = 1"
 oneSided(0, 1)
 //│ = "x = 1"
 
 
-// A write inside a pure loop body: the analysis skips `Label` bodies, so the loop's write
-// `x = 2` leaves the earlier fact `x = 1` in place and case 0 falls through into case 1.
+// A write inside a pure loop body: the analysis skips `Label` bodies, so their writes must
+// still replace the earlier fact `x = 1`.
 // `i` is bound before `x` so that the copy `let =x` directly precedes the first test,
 // which `SpecializedSwitch.followingAssignment` requires to recover the scrutinee.
 :sjs
@@ -68,32 +89,81 @@ fun inLoop(x, i) =
 //│   let i1, x1;
 //│   i1 = i;
 //│   x1 = x;
-//│   switch (x1) {
-//│     case 0:
-//│       x1 = 1;
-//│       lbl: while (true) {
-//│         if (i1 === 0) {
-//│           i1 = 1;
-//│           x1 = 2;
-//│           continue lbl
-//│         }
-//│         break;
+//│   if (x === 0) {
+//│     x1 = 1;
+//│     lbl: while (true) {
+//│       if (i1 === 0) {
+//│         i1 = 1;
+//│         x1 = 2;
+//│         continue lbl
 //│       }
-//│     case 1:
-//│       return "x = 1";
+//│       break;
+//│     }
 //│   }
-//│   return "x != 1"
+//│   if (x1 === 1) { return "x = 1" }
+//│   return "x != 1";
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-:fixme
 :expect "x != 1"
 inLoop(0, 0)
-//│ ═══[RUNTIME ERROR] Expected: '"x != 1"', got: '"x = 1"'
-//│ = "x = 1"
+//│ = "x != 1"
 
 :expect "x = 1"
 inLoop(0, 1)
 //│ = "x = 1"
+
+
+// A call inside a loop body: the branch that calls `bump` ends with `continue`, so it is
+// abortive, but it continues into the loop rather than leaving the case body. The call may
+// change `n`, so it must discard the earlier fact `n = 1`.
+let n = 0
+fun bump() = set n = 2
+//│ n = 0
+
+:sjs
+:noInline
+fun loopCall(i) =
+  let =i
+  if n is 0 do
+    set n = 1
+    while i is 0 do
+      set i = 1
+      bump()
+  if n is 1 do
+    return "n = 1"
+  return "n != 1"
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let loopCall;
+//│ loopCall = function loopCall(i) {
+//│   let i1;
+//│   i1 = i;
+//│   if (n === 0) {
+//│     n = 1;
+//│     lbl: while (true) {
+//│       if (i1 === 0) {
+//│         i1 = 1;
+//│         bump();
+//│         continue lbl
+//│       }
+//│       break;
+//│     }
+//│   }
+//│   if (n === 1) { return "n = 1" }
+//│   return "n != 1";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:noInline
+:expect "n != 1"
+set n = 0
+loopCall(0)
+//│ = "n != 1"
+
+:noInline
+:expect "n = 1"
+set n = 0
+loopCall(1)
+//│ = "n = 1"
 
 

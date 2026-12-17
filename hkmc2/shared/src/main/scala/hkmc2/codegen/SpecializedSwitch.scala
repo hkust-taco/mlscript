@@ -87,11 +87,24 @@ private def combinePostConds(p1: PostCondRes, p2: PostCondRes) =
   else if p2.isAbortive then
     PostCondRes(p1.isImpure, false, p1.varsMap) // Same as above
   else
-    // If a variable was set to a different value in either branch, or was only set in one branch, do not include
-    // Otherwise, we can combine them
-    val combined = p1.varsMap.collect:
-      case k -> v1 if p2.varsMap.contains(k) && p2.varsMap(k) == v1 => k -> v1
-    PostCondRes(p1.isImpure || p2.isImpure, false, combined)
+    // A variable keeps its literal only if both branches set it to that literal. A variable that only one branch
+    // sets, or that the branches set to different values, is unknown after the join. It must map to `N` rather
+    // than be left out: `>=>` keeps any fact from before the branches for a variable that the join leaves out.
+    val combined = (p1.varsMap.keysIterator ++ p2.varsMap.keysIterator).map: k =>
+      val v1 = p1.varsMap.getOrElse(k, N)
+      k -> (if v1 == p2.varsMap.getOrElse(k, N) then v1 else N)
+    PostCondRes(p1.isImpure || p2.isImpure, false, combined.toMap)
+
+/** Computes `left ++ right`, where the entries of `right` win, by inserting the smaller map's entries into the
+  * larger map. */
+// Each statement prepends one variable to the facts of its continuation, and `PostCondAnalysis` caches the result
+// for every suffix of a statement sequence: inserting into the continuation's map lets these results share structure,
+// whereas `left ++ right` would copy the continuation's map at every statement, costing O(n²) for n assignments.
+private def rightBiasedUnion[K, V](left: Map[K, V], right: Map[K, V]): Map[K, V] =
+  if left.sizeIs <= right.size then
+    left.foldLeft(right):
+      case (acc, kv @ (k, _)) => if right.contains(k) then acc else acc + kv
+  else left ++ right
 
 extension (r: PostCondRes)
   // For combining postconditions derived in different branches
@@ -100,8 +113,66 @@ extension (r: PostCondRes)
   def >=>(r2: PostCondRes): PostCondRes =
     if r.isAbortive then r
     else if r2.isImpure then r2
-    else PostCondRes(r.isImpure, r2.isAbortive, r.varsMap ++ r2.varsMap)
+    else PostCondRes(r.isImpure, r2.isAbortive, rightBiasedUnion(r.varsMap, r2.varsMap))
   def +(v: ValueSymbol -> Opt[Literal]): PostCondRes = PostCondRes(r.isImpure, r.isAbortive, r.varsMap + v)
+
+/** What a label body may do before control reaches the code that follows the label:
+  * whether it may evaluate an impure result, and which variables it may assign. */
+private case class BlockEffects(isImpure: Bool, writes: Set[ValueSymbol])
+
+/** Over-approximates the effects of label bodies, which `PostCondAnalysis` does not traverse.
+  * The result ignores the order of statements and where `break`s and `continue`s go, and it counts all branches,
+  * abortive ones included: `PostCondAnalysis` may ignore an abortive branch because it leaves the block being
+  * analyzed, whereas a `break` or `continue` in a label body may lead to the code that follows the label.
+  * Each statement is classified as in `PostCondAnalysis`. */
+private final class LabelBodyEffects extends CachedAnalysis[Block, BlockEffects]:
+  
+  override def analyzeUncached(body: Block): BlockEffects =
+    // * A worklist keeps the traversal linear in the size of the body without recursing along statement chains.
+    // * The effects of nested label bodies come from the cache, so each label body is traversed once.
+    var isImpure = false
+    val writes = Set.newBuilder[ValueSymbol]
+    val todo = collection.mutable.Stack.empty[Block]
+    def stmt(lhs: Opt[ValueSymbol], rhs: Result, rest: Block): Unit =
+      if !rhs.isPure then isImpure = true
+      lhs.foreach(writes += _)
+      todo.push(rest)
+    todo.push(body)
+    while todo.nonEmpty do todo.pop() match
+      case Label(body = inner, rest = rest) =>
+        val effects = analyze(inner)
+        if effects.isImpure then isImpure = true
+        writes ++= effects.writes
+        todo.push(rest)
+      case Match(arms = arms, dflt = dflt, rest = rest) =>
+        arms.foreach(arm => todo.push(arm._2))
+        dflt.foreach(todo.push)
+        todo.push(rest)
+      case Scoped(body = inner) => todo.push(inner)
+      case Begin(sub, rest) =>
+        todo.push(sub)
+        todo.push(rest)
+      case TryBlock(sub, finallyDo, rest) =>
+        todo.push(sub)
+        todo.push(finallyDo)
+        todo.push(rest)
+      case Assign(lhs: ValueSymbol, rhs, rest) => stmt(S(lhs), rhs, rest)
+      case Assign(rhs = rhs, rest = rest) => stmt(N, rhs, rest)
+      case AssignField(rhs = rhs, rest = rest) => stmt(N, rhs, rest)
+      case AssignDynField(rhs = rhs, rest = rest) => stmt(N, rhs, rest)
+      case Define(defn, rest) =>
+        defn match
+          case v: ValDefn => stmt(S(v.sym), v.rhs, rest)
+          case c: ClsLikeDefn =>
+            isImpure = true
+            todo.push(rest)
+          case f: FunDefn => todo.push(rest)
+      // * A tail ends the body or jumps elsewhere; the result of a `return` or `throw` never reaches
+      // * the code that follows the label.
+      case _: BlockTail => ()
+    BlockEffects(isImpure, writes.result())
+
+end LabelBodyEffects
 
 // Analyzes postconditions for a block. Namely, determines variables that are
 // definitely set to a certain literal.
@@ -114,6 +185,8 @@ extension (r: PostCondRes)
 // postconditions hold. Otherwise, the results are invalid, which does not matter,
 // because they will be irrelevant in that case anyway.
 private[codegen] final class PostCondAnalysis extends CachedAnalysis[Block, PostCondRes]:
+  
+  private val labelBodyEffects = LabelBodyEffects()
   
   private def res(lhs: Opt[ValueSymbol], rhs: Result, rest: Block) =
     if rhs.isPure then lhs match
@@ -141,9 +214,12 @@ private[codegen] final class PostCondAnalysis extends CachedAnalysis[Block, Post
        * 
        * Not traversing into labels also makes `Block.isAbortive` more useful, as we always know that
        * if a block is abortive, then it aborts out of the "initial" block that `analyze` was called on.
+       * 
+       * The body runs before `rest`, possibly several times or only in part: whatever it may assign is unknown
+       * in `rest`, and if it may be impure, the facts established before the label are discarded.
        */
-      val restRes = analyze(rest)
-      restRes.copy(isImpure = restRes.isImpure || analyze(body).isImpure)
+      val effects = labelBodyEffects.analyze(body)
+      PostCondRes(effects.isImpure, false, effects.writes.iterator.map(_ -> N).toMap) >=> analyze(rest)
     case Match(scrut, arms, dflt, rest) =>
       arms.foldLeft(dflt.map(analyze).getOrElse(PostCondRes.empty)):
         case (acc, (_, blk)) => acc ++ analyze(blk)
