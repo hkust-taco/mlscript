@@ -1282,8 +1282,8 @@ class BlockSimplifier
         case _: End => k(shape)
         case Assign(`target`, rhs, rest) => loop(rest, getShape(rhs))(k)
         case Assign(_, rhs, rest) if rhs.isPure => loop(rest, shape)(k)
-        case AssignField(_, _, _, rest) => loop(rest, shape)(k)
-        case AssignDynField(_, _, _, _, rest) => loop(rest, shape)(k)
+        // A setter can reassign a captured target, even for a constant key and value.
+        case write: (AssignField | AssignDynField) => loop(write.rest, N)(k)
         case Define(_, rest) => loop(rest, shape)(k)
         case Scoped(_, body) => loop(body, shape)(k)
         case Begin(sub, rest) => loop(sub, shape)(loop(rest, _)(k))

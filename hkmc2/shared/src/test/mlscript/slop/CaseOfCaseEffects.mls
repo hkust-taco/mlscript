@@ -1,0 +1,20 @@
+:.
+:js
+
+// Both a named and a computed field write can run a setter between the two matches.
+fun writeField(start, box: dyn) =
+  let state = start
+  Object.defineProperty(box, 'value, ("set": v => set state = v))
+  if start is 0 then
+    set state = 1
+    set box.value = 2
+  else
+    set state = 1
+    set box!value = 3
+  if state is 1 do return 'stale
+  state
+
+:noInline
+:expect [2, 3]
+[writeField(0, mut {}), writeField(1, mut {})]
+//│ = [2, 3]
