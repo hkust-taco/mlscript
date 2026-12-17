@@ -79,3 +79,26 @@ Constant.apply(0).toUpperCase()
 //│ ║  l.XX: 	abstract class Pattern[A, B] {
 //│ ╙──      	                          ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// A wildcard passes the caller's type parameter through to the result.
+:expect "OK"
+private fun direct[T](x: T) = if x is _ as y then y
+direct[Str]('ok).toUpperCase()
+//│ = "OK"
+
+// Giving the wildcard a name should preserve the same type argument.
+:fixme
+private pattern Pass = _
+private fun passed[T](x: T) = if x is Pass as y then y
+passed[Str]('ok).toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+3: 	passed[Str]('ok).toUpperCase()
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ║  l.+2: 	private fun passed[T](x: T) = if x is Pass as y then y
+//│ ║        	                         ^
+//│ ╟── Type parameter 'T' does not specify a member interface.
+//│ ║  l.+2: 	private fun passed[T](x: T) = if x is Pass as y then y
+//│ ╙──      	                   ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
