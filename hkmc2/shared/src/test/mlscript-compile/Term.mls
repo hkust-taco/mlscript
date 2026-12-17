@@ -2,7 +2,8 @@
 
 // Predef exposes meta in both the browser and Node. Load Node's builtins
 // only when quotation code actually needs filesystem paths or file IO.
-private fun nodeBuiltin(name: Str): dyn = process.("getBuiltinModule")(name)
+// TODO: make this a `lazy val` when these are supported
+private fun nodeBuiltin(name: Str): dyn = process.'getBuiltinModule(name)
 
 import "./Predef.mls"
 import "./StrOps.mls"

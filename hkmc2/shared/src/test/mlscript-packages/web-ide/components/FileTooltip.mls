@@ -3,7 +3,7 @@
 import "../filesystem/fs.mls"
 import "../common/JS.mls"
 import "../common/Logger.mls"
-import "https://esm.sh/@floating-ui/dom" { computePosition, shift, offset }
+import "https://esm.sh/@floating-ui/dom/*".{ computePosition, shift, offset }
 
 open JS.{ Absent, escapeHtml }
 

@@ -166,10 +166,18 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
         )
       "‹MISSING_PRIVATE_EXPORT_NAME›"
   
-  private def relativeImportPath(path: Str, wd: io.Path): Str =
-    if path.startsWith("/")
-    then "./" + io.Path(path).relativeTo(wd).map(_.toString).getOrElse(path)
-    else path
+  /** Emit a module specifier as a JavaScript string. Compiled files use paths relative to
+    * their output directory, while worksheets load absolute paths. */
+  private def importLiteral(path: Str, wd: Opt[io.Path]): Str =
+    if !path.startsWith("/") then
+      // Host specifiers already have their own meaning, including any query or fragment.
+      // So, we do not use `encodeFilePath`, here.
+      makeStringLiteral(path)
+    else
+      val file = wd.flatMap(base => io.Path(path).relativeTo(base)) match
+        case S(relative) => "./" + relative.toString
+        case N => path
+      makeStringLiteral(encodeFilePath(file))
   
   private case class Imports(
     bindings: Ls[ImportSpec],
@@ -323,7 +331,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
   @tailrec
   private def isWasmIntrinsic(path: Path): Bool = path match
     case Select(qual, _) => isWasmIntrinsic(qual)
-    case Value.SimpleRef(sym) => sym is State.wasmSymbol
+    case Value.MemberRef(_, Elaborator.ctx.builtins.wasm.module) => true
     case _ => false
 
   def result(r: Result)(using Raise, Scope): Document = r match
@@ -339,7 +347,12 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       else scope.lookup_!(bms, r.toLoc)
     case Value.SimpleRef(l: BuiltinSymbol) =>
       errExpr(msg"Illegal reference to builtin symbol '${l.nme}'")
-    case Value.SimpleRef(l) => scope.lookup_!(l, r.toLoc)
+    case Value.SimpleRef(l) => scope.lookupBinding_!(l, r.toLoc) match
+      case name: Str => name
+      case Scope.DefaultOrNamespace(name) =>
+        // Read the export at the use site. A module in a cycle may not have initialized
+        // it when its importer starts, and an explicit null or undefined is a valid default.
+        doc"""("default" in $name ? $name.default : $name)"""
     case Cast(value, target, check) =>
       val valueDoc = result(value)
       config.target match
@@ -1055,17 +1068,13 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     val imports = bindImports()
     // Generate import statements.
     val imps = imports.bindings.map: imp =>
-      val path = makeStringLiteral(relativeImportPath(imp.specifier, wd))
+      val path = importLiteral(imp.specifier, S(wd))
       val name = scope.lookup_!(imp.local, N)
       imp.kind match
       case ImportKind.Default => doc"import $name from $path;"
-      case ImportKind.Namespace => doc"import * as $name from $path;"
-      case ImportKind.Named(member) =>
-        val exported = if isValidIdentifier(member) then member else makeStringLiteral(member)
-        doc"import { $exported as $name } from $path;"
+      case ImportKind.Namespace | ImportKind.DefaultOrNamespace => doc"import * as $name from $path;"
     val privateImps = imports.privates.map: (sym, path) =>
-      val relPath = makeStringLiteral(relativeImportPath(path, wd))
-      doc"""import { ${modulePrivateExportName(sym)} as ${scope.lookup_!(sym, N)} } from $relPath;"""
+      doc"""import { ${modulePrivateExportName(sym)} as ${scope.lookup_!(sym, N)} } from ${importLiteral(path, S(wd))};"""
     val bodyDoc = nonNestedScoped(main)(block(_, endSemi = false)).stripBreaks
     val privateExports = (if exportPrivates then ownCompilationUnitSymbols else Nil).map: sym =>
       doc"""export { ${scope.lookup_!(sym, sym.toLoc)} as ${modulePrivateExportName(sym)} };"""
@@ -1088,13 +1097,13 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       imports.symbols.map(sym => sym -> scope.lookup_!(sym, N))
     val imps =
       imports.bindings.map: imp =>
-        val load = doc"${scope.lookup_!(imp.local, N)} = await import(${makeStringLiteral(imp.specifier)})"
+        val name = scope.lookup_!(imp.local, N)
+        val load = doc"await import(${importLiteral(imp.specifier, N)})"
         imp.kind match
-        case ImportKind.Default => load :: doc".then(m => m.default ?? m);"
-        case ImportKind.Namespace => load :: doc";"
-        case ImportKind.Named(member) => load :: doc".then(m => m[${makeStringLiteral(member)}]);"
+        case ImportKind.Default => doc"$name = ($load).default;"
+        case ImportKind.Namespace | ImportKind.DefaultOrNamespace => doc"$name = $load;"
       ::: imports.privates.map: (sym, path) =>
-        doc"""${scope.lookup_!(sym, N)} = await import(${makeStringLiteral(path)}).then(m => m.${modulePrivateExportName(sym)});"""
+        doc"""${scope.lookup_!(sym, N)} = (await import(${importLiteral(path, N)})).${modulePrivateExportName(sym)};"""
     p.main match
     case Scoped(syms, body) =>
       val fvs = body.freeVars
@@ -1187,7 +1196,8 @@ object JSBuilder:
   def isValidFieldName(s: Str): Bool = identifierPattern.matches(s)
   
   val keywords: Set[Str] = Set(
-    // Reserved keywords as of ECMAScript 2015
+    // Module code reserves await even outside async functions.
+    "await",
     "break",
     "case",
     "catch",
@@ -1199,8 +1209,10 @@ object JSBuilder:
     "delete",
     "do",
     "else",
+    "enum",
     "export",
     "extends",
+    "false",
     "finally",
     "for",
     "function",
@@ -1209,11 +1221,13 @@ object JSBuilder:
     "in",
     "instanceof",
     "new",
+    "null",
     "return",
     "super",
     "switch",
     "this",
     "throw",
+    "true",
     "try",
     "typeof",
     "var",
@@ -1221,11 +1235,18 @@ object JSBuilder:
     "while",
     "with",
     "yield",
-    // The following are reserved as future keywords by the ECMAScript specification.
-    // They have no special functionality at present, but they might at some future time,
-    // so they cannot be used as identifiers. These are always reserved:
-    "enum",
-    // The following are only reserved when they are found in strict mode code:
+    // Strict mode applies to all ES modules and forbids these binding names.
+    "implements",
+    "interface",
+    "let",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "static",
+    "arguments",
+    "eval",
+    // Keep escaping words reserved by earlier ECMAScript editions.
     "abstract",
     "boolean",
     "byte",
@@ -1234,21 +1255,14 @@ object JSBuilder:
     "final",
     "float",
     "goto",
-    "implements",
     "int",
     "long",
     "native",
-    "package",
-    "protected",
     "short",
-    "static",
     "synchronized",
     "throws",
     "transient",
     "volatile",
-    // not a keyword, but cannot be declared as identifier in strict mode
-    "arguments",
-    "eval",
   )
   
   /** The JS expression of the fixed-size number `num`: a `BigInt` for an `Int64`, and otherwise a number,
@@ -1260,6 +1274,18 @@ object JSBuilder:
     case syntax.MachineNum.Float32(value) => value.toDouble.toString
     case syntax.MachineNum.Float64(value) => value.toString
   
+  /** Encode a filesystem path as a URL path for an ES module import or a loader resource. */
+  private[codegen] def encodeFilePath(path: Str): Str =
+    // URL escaping is separate from JavaScript string escaping. In particular, # and % in
+    // actual filenames must not turn into a fragment or an already-encoded URL component.
+    def unreserved(n: Int): Bool =
+      n >= 65 && n <= 90 || n >= 97 && n <= 122 || n >= 48 && n <= 57 || "-._~/".contains(n.toChar)
+    if path.forall(c => unreserved(c.toInt)) then path
+    else path.getBytes("UTF-8").iterator.map: byte =>
+      val n = byte & 255
+      if unreserved(n) then n.toChar.toString else f"%%$n%02X"
+    .mkString
+
   def makeStringLiteral(s: Str): Str =
     s"\"${escapeStringCharacters(s)}\""
   

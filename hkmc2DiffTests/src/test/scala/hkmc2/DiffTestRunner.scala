@@ -49,12 +49,17 @@ object DiffTestRunner:
       * Other imported files can be fixtures whose diagnostics the importing test is expected to show.
       */
     def importedModules(file: os.Path): Ls[os.Path] =
+      val dir: io.Path = file / os.up
       predefPath :: importPattern.findAllMatchIn(os.read(file))
         .map: m =>
           val path = m.group(1)
-          cctx.moduleResolver.tryResolveModulePath(path, file / os.up) match
-          case S(ModuleResolver.ResolvedModule.File(source, _, _)) => source: os.Path
-          case _ => os.Path(path, file / os.up)
+          // * A test can import a path with more `..` segments than `dir` is deep, to show the
+          // * compiler's diagnostic. `io.Path.resolve`, which the importer also uses, stops such
+          // * segments at the root, whereas `os.Path` throws when given the unresolved path.
+          val source = cctx.moduleResolver.tryResolveModulePath(path, dir) match
+            case S(ModuleResolver.ResolvedModule.File(source, _)) => source
+            case _ => io.Path.resolve(dir, path)
+          os.Path(source.toString)
         .filter(module => module.segments.contains("mlscript-compile") && os.isFile(module))
         .toList
     
@@ -67,8 +72,8 @@ object DiffTestRunner:
       * timed out on slow CI runners while `LazyArray.mls` was being elaborated, and stopping its thread
       * discarded that elaboration, so that the next test importing it timed out too.
       *
-      * The tests importing a module do not see the diagnostics raised while elaborating it here, so the
-      * warm-up prints them. The compile tests fail on them.
+      * The warm-up discards the diagnostics of the modules: each test that imports a module receives them,
+      * and the compile tests fail on them.
       */
     def warmUpImports(files: Iterable[os.Path]): Unit =
       files.groupBy(contexts.forFile).foreach: (ctx, group) =>
@@ -79,12 +84,10 @@ object DiffTestRunner:
       import scala.jdk.CollectionConverters.*
       val start = System.currentTimeMillis()
       val modules = files.iterator.flatMap(importedModules).distinct.toList.sortBy(_.toString)
-      // * Modules are warmed up in parallel; synchronizing each report keeps its lines together.
-      val report = ReportFormatter(System.out.println, dir, colorize = true, wrap = S(body => this.synchronized(body)))
       def warmUp[A](path: os.Path)(obtain: (TL, Raise) ?=> A): Opt[A] =
         given DebugPrinter = new DebugPrinter(N)
         given TL = TraceLogger.silent
-        given Raise = report.mkRaise(path)
+        given Raise = _ => ()
         try S(obtain) catch case err: Throwable =>
           this.synchronized:
             System.err.println(s"Uncaught exception while warming up ${path.relativeTo(dir)}:")

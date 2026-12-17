@@ -18,6 +18,11 @@ object PerfJS:
   def timeCompile(files: js.Array[Str], iterations: Int): js.Array[Double] =
     core.timeCompile(files.toList, iterations).toJSArray
   
+  /** Compiles `files` once in a fresh context and returns the compiler and its context,
+    * so that the caller can measure the memory they retain. */
+  @JSExportTopLevel("compileFiles")
+  def compileFiles(files: js.Array[Str]): js.Any = core.compile(files.toList).asInstanceOf[js.Any]
+  
   /** Loads a worksheet session (see `PerfCore.loadWorksheet`) and returns it, so that the caller retains it. */
   @JSExportTopLevel("loadWorksheet")
   def loadWorksheet(): js.Any = core.loadWorksheet().asInstanceOf[js.Any]

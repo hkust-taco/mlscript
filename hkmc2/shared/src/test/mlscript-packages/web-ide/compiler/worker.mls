@@ -83,15 +83,11 @@ fun compileFiles(filePaths: Array[Str]) =
     // which also checks its exports. Keep the first report for implicit dependencies
     // such as the prelude and runtime, which may never become compilation targets.
     result.diagnostics.forEach of (group: dyn, ...) =>
-      let
-        producer = group.diagnostics.at(0).origin
-        // Bundles predating diagnostic replay supply only the group's path.
-        origin = if typeof(producer) is "string" then producer else group.path
+      let origin = group.diagnostics.at(0).origin
       if origin === filePath then diagnosticsByOrigin.set(origin, group)
       else if not diagnosticsByOrigin.has(origin) do diagnosticsByOrigin.set(origin, group)
     if result.compiled do compiledFiles.push(filePath)
-    // Compile first so diagnostics from imported modules reach the caller
-    // before analysis can populate the shared compilation cache.
+    // Use analysis to discover source dependencies. Compilation already reports their diagnostics.
     compiler.analyze(filePath).dependencies.forEach of (dependency: dyn, ...) =>
       let path = dependency.file
       if path.endsWith(".mls") and virtualFileExists(path) and not seen.has(path) do

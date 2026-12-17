@@ -12,7 +12,10 @@ import hkmc2.io.FileSystem
 case class VendoredFile(source: os.Path, target: os.Path)
 
 /** A manifest vendor entry after resolving source and target roots. */
-case class VendorRoot(prefix: Str, root: os.Path, targetRoot: os.Path, patterns: Ls[Str])
+case class VendorRoot(prefix: Str, root: os.Path, targetRoot: os.Path, patterns: Ls[Str]):
+  // A repeated separator after the prefix must not turn the suffix into an absolute path.
+  def sourceFor(rawPath: Str): os.Path =
+    root / os.RelPath(rawPath.drop(prefix.length).dropWhile(_ === '/'))
 
 // We may use a different module resolver for URL modules in browsers. For
 // example, `import "https://esm.sh/nanoid"` should be accepted.
@@ -48,22 +51,17 @@ class PackageModuleResolver(
       case Some(target) => S(target)
       case None => N
   
-  /** Resolve package vendor prefixes before falling back to local/node resolution. */
-  override def tryResolveModulePath(path: Str): Opt[ModuleResolver.ResolvedModule] =
-    tryResolveModulePath(path, packageDir)
-  
   /** Resolve package vendor prefixes using the manifest of the importing file. */
   override def tryResolveModulePath(path: Str, from: io.Path): Opt[ModuleResolver.ResolvedModule] =
-    tryVendorFile(path, scopeForDirectory(from)) orElse super.tryResolveModulePath(path)
+    tryVendorFile(path, scopeForDirectory(from)) orElse super.tryResolveModulePath(path, from)
   
-  /** Resolve a prefixed import to its source file and generated target path. */
+  /** Resolve a prefixed import to a source with a known deployment target. */
   private def tryVendorFile(rawPath: Str, scope: PackageScope): Opt[ModuleResolver.ResolvedModule] =
     scope.vendors.iterator.collectFirst:
       case vendor if rawPath.startsWith(vendor.prefix) =>
-        val relativePath = os.RelPath(rawPath.drop(vendor.prefix.length))
-        val source = vendor.root / relativePath
+        val source = vendor.sourceFor(rawPath)
         closure.targetForSource.get(source) match
-          case Some(target) => S(ModuleResolver.ResolvedModule.File(source, target, source.baseName))
+          case Some(_) => S(ModuleResolver.ResolvedModule.File(source, source.baseName))
           case None => N
     .flatten
   
@@ -169,7 +167,7 @@ class PackageModuleResolver(
   
   /** Visit each top-level import once, even if it binds several names. */
   private def foreachImport(file: os.Path)(visit: Str => Unit): Unit =
-    import syntax.{Keyword, Tree}
+    import syntax.Tree
     import syntax.Tree.*
     // The resolver needs its source-to-target map before compilation starts.
     // Parse each queued source in isolation and let compilation report diagnostics
@@ -178,10 +176,8 @@ class PackageModuleResolver(
     given Raise = _ => ()
     def walk(node: Tree): Unit = node match
       case Annotated(_, target) => walk(target)
-      case PrefixApp(Keywrd(Keyword.`import`), arg) =>
-        semantics.ImportSelection.parse(arg) match
-          case (StrLit(path), _ :: _) => visit(path)
-          case _ => ()
+      case semantics.ImportSelection(_, arg) =>
+        semantics.ImportSelection.fileRoot(arg).foreach(path => visit(path.value))
       case _ => ()
     ModuleParser(file, fs.read(file)).result.foreach(walk)
   
@@ -193,7 +189,7 @@ class PackageModuleResolver(
       S(os.Path(rawPath))
     else
       scopeForDirectory(currentFile / os.up).vendors.find(vendor => rawPath.startsWith(vendor.prefix)) match
-        case Some(vendor) => S(vendor.root / os.RelPath(rawPath.drop(vendor.prefix.length)))
+        case Some(vendor) => S(vendor.sourceFor(rawPath))
         case None => N
   
   /** Find which declared vendor root owns a filesystem path. */

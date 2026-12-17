@@ -25,7 +25,7 @@ import "./Unrelated.mls"
 """
 import /* actual */ "./Helper.mls" as H
 import "./Helper.mls/*" as Helpers
-import "./Data.js" { abc }
+import "./Data.js".{ abc }
 fun Root() = H() + Helpers.'default() + abc
 `,
   "/app/Helper.mls": '#lang(0.3.x)\nimport /* transitive */ "../lib/Leaf.mls"\nfun Helper() = Leaf()',
@@ -63,6 +63,7 @@ assert.equal(diamond.type, "compile-success", diamond.message);
 const leafErrors = diamond.result.diagnostics.flatMap(group => group.diagnostics)
   .filter(diagnostic => diagnostic.mainMessage.includes("missingName"));
 assert.equal(leafErrors.length, 2);
+assert.ok(leafErrors.every(d => d.origin === "/app/Leaf.mls"));
 assert.notEqual(leafErrors[0].allMessages[0].location.start, leafErrors[1].allMessages[0].location.start);
 
 // Leaf's own compilation adds an export error to its name error. The prelude is

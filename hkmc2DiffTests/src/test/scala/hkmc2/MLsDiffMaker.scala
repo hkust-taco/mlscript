@@ -413,7 +413,7 @@ abstract class MLsDiffMaker extends DiffMaker:
         output(s"Imported ${resBlk.definedSymbols.size} member(s)")
       curCtx = ctxWithImports
       if includeDirectives then extractConfig(e.stats)
-      processTerm(e, inImport = true)
+      processTerm(e, Nil)
     catch
       case err: Throwable =>
         uncaught(err)
@@ -517,11 +517,13 @@ abstract class MLsDiffMaker extends DiffMaker:
         import document.*
         doc" #{ ${e.showTopLevel(using flowScp)} #} ".mkString(output.ColWidth)
     
-    processTerm(e, inImport = false)
+    processTerm(e, elab.sourceImports)
       
   
   
-  def processTerm(trm: semantics.Term.Blk, inImport: Bool)(using Config, Raise): Unit =
+  /** Process an elaborated block with the source imports it needs to link.
+    * Harness imports only populate the environment and have no linking work. */
+  def processTerm(trm: semantics.Term.Blk, imports: Ls[CompilerCache.SourceImport])(using Config, Raise): Unit =
     given Ctx = curCtx
     given Config = Config.extractConfigFromStats(trm)
     debugContext.configure(config.debug)

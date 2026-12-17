@@ -2,7 +2,7 @@
 
 import "../common/JS.mls"
 import "../filesystem/projects.mls"
-import "https://esm.sh/@floating-ui/dom" { computePosition, shift, offset }
+import "https://esm.sh/@floating-ui/dom/*".{ computePosition, shift, offset }
 
 open JS.{ Absent }
 

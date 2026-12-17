@@ -1,13 +1,13 @@
 #lang(0.3.x)
 
-import "https://esm.sh/codemirror@6.0.1" { EditorView, basicSetup }
-import "https://esm.sh/@codemirror/view@^6.0.0?target=es2022" { keymap, Decoration, ViewPlugin, highlightWhitespace }
-import "https://esm.sh/@codemirror/state@^6.0.0?target=es2022" { EditorState, Compartment }
-import "https://esm.sh/@codemirror/commands@^6.0.0?target=es2022" { indentWithTab }
-import "https://esm.sh/@codemirror/lang-javascript@6.2.4" { javascript }
-import "https://esm.sh/@codemirror/lang-markdown@6.3.4" { markdown }
-import "https://esm.sh/@codemirror/language@6.11.3" { StreamLanguage, defaultHighlightStyle, syntaxHighlighting, foldService, indentUnit }
-import "https://esm.sh/@uiw/codemirror-theme-vscode" { vscodeLight, vscodeDark }
+import "https://esm.sh/codemirror@6.0.1/*".{ EditorView, basicSetup }
+import "https://esm.sh/@codemirror/view@^6.0.0?target=es2022/*".{ keymap, Decoration, ViewPlugin, highlightWhitespace }
+import "https://esm.sh/@codemirror/state@^6.0.0?target=es2022/*".{ EditorState, Compartment }
+import "https://esm.sh/@codemirror/commands@^6.0.0?target=es2022/*".{ indentWithTab }
+import "https://esm.sh/@codemirror/lang-javascript@6.2.4/*".{ javascript }
+import "https://esm.sh/@codemirror/lang-markdown@6.3.4/*".{ markdown }
+import "https://esm.sh/@codemirror/language@6.11.3/*".{ StreamLanguage, defaultHighlightStyle, syntaxHighlighting, foldService, indentUnit }
+import "https://esm.sh/@uiw/codemirror-theme-vscode/*".{ vscodeLight, vscodeDark }
 import "./Highlight.mls"
 import "../filesystem/fs.mls"
 import "../common/SettingsStore.mls"

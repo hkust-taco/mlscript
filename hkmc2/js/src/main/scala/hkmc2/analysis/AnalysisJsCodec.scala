@@ -6,6 +6,8 @@ import js.JSConverters.*
 import hkmc2.{Diagnostic, Message, ShowCtx}
 import hkmc2.utils.*, shorthands.*
 
+/** Converts an [[AnalysisDocument]] and its parts to plain JavaScript objects with the same field
+  * names. An absent root or range is `null`, and any other absent field is left out. */
 object AnalysisJsCodec:
 
   def document(document: AnalysisDocument): js.Dynamic =
@@ -76,11 +78,12 @@ object AnalysisJsCodec:
   private[hkmc2] def fileDiagnostics(file: FileDiagnostics): js.Dynamic =
     js.Dynamic.literal(
       path = file.path,
-      diagnostics = file.diagnostics.map(diagnostic).toJSArray,
+      diagnostics = file.diagnostics.iterator.map(diagnostic(file.path, _)).toJSArray,
     )
 
-  private def diagnostic(diagnostic: Diagnostic): js.Dynamic =
+  private def diagnostic(origin: Str, diagnostic: Diagnostic): js.Dynamic =
     js.Dynamic.literal(
+      origin = origin,
       kind = diagnostic.kind.toString().toLowerCase(),
       source = diagnostic.source.toString().toLowerCase(),
       mainMessage = diagnostic.theMsg,
@@ -94,11 +97,10 @@ object AnalysisJsCodec:
               case Message.Text(text) => js.Dynamic.literal(text = text)
               case Message.Code(ty) => ty.showIn(0)(using ctx)
             .toJSArray,
+            // The offsets of a location index into the location's own file, which can
+            // differ from the file of the group for a message about another file.
             location = loc match
-              case S(loc) => js.Dynamic.literal(
-                start = loc.spanStart,
-                end = loc.spanEnd,
-              )
+              case S(loc) => sourceRange(SourceRange.fromLoc(loc))
               case N => null
           )
       .toJSArray,

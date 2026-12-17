@@ -94,3 +94,13 @@ fun readCycle(b: Rec.B): Int64 =
 readCycle(Rec.make().b)
 //│ Wasm result:
 //│ = 42n
+
+// Inlining dispatch copies its wasm.i64.const instruction into this module.
+:soir
+:expect 18n
+#config(inlining: 10)
+Ops.dispatch(Ops.initial)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ let x, tmp; set x = Operations⁰.initial⁰; set tmp = wasm⁰.i64⁰.const⁰(2); return x.add⁰(tmp)
+//│ Wasm result:
+//│ = 18n

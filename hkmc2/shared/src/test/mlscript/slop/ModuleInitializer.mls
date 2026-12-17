@@ -4,6 +4,13 @@
 :silent
 import "../../mlscript-compile/slop/ModuleInitializer.mls/*" as Init
 
+:silent
+import "../../mlscript-compile/slop/ModuleInitializer.mjs" as InitJs
+
+:expect 42
+InitJs().result
+//│ = 42
+
 :expect ["compile-success", 7, 42, 3]
 let message = Init.'default()
 [message.'type, message.id, message.result, message.changes]

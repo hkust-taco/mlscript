@@ -1,4 +1,13 @@
-:sjs
+:.
+
+// Inspect the lowered imports without asking Node to fetch it.
+:sir
 import "https://esm.sh/@floating-ui/dom"
-import "https://esm.sh/@floating-ui/dom" { computePosition, shift }
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ import "..." as dom; end
+
+:sir
+import "https://esm.sh/@floating-ui/dom".{ computePosition, shift }
 import "https://esm.sh/@floating-ui/dom/*" as FloatingUI
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ import "..." as dom1; import "..." as FloatingUI; end

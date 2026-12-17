@@ -1,0 +1,99 @@
+:.
+:js
+
+
+// `SpecializedSwitch` lets a case fall through into the next one when its body ends by
+// setting the scrutinee to the next case's literal. `PostCondAnalysis` decides this, and
+// it must forget an earlier literal fact once a later write may have replaced it.
+
+
+// A write in only one branch of a pure match: after the match, `x` is 1 or 2.
+// The join of the branches drops `x` without killing the earlier fact `x = 1`,
+// so case 0 falls through into case 1 even when `x` became 2.
+:sjs
+fun oneSided(x, y) =
+  let =x
+  if x is 0 do
+    set x = 1
+    if y is 0 do set x = 2
+  if x is 1 do
+    return "x = 1"
+  return "x != 1"
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let oneSided;
+//│ oneSided = function oneSided(x, y) {
+//│   let x1;
+//│   x1 = x;
+//│   switch (x1) {
+//│     case 0:
+//│       x1 = 1;
+//│       if (y === 0) { x1 = 2; }
+//│     case 1:
+//│       return "x = 1";
+//│   }
+//│   return "x != 1"
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:fixme
+:expect "x != 1"
+oneSided(0, 0)
+//│ ═══[RUNTIME ERROR] Expected: '"x != 1"', got: '"x = 1"'
+//│ = "x = 1"
+
+:expect "x = 1"
+oneSided(0, 1)
+//│ = "x = 1"
+
+
+// A write inside a pure loop body: the analysis skips `Label` bodies, so the loop's write
+// `x = 2` leaves the earlier fact `x = 1` in place and case 0 falls through into case 1.
+// `i` is bound before `x` so that the copy `let =x` directly precedes the first test,
+// which `SpecializedSwitch.followingAssignment` requires to recover the scrutinee.
+:sjs
+fun inLoop(x, i) =
+  let =i
+  let =x
+  if x is 0 do
+    set x = 1
+    while i is 0 do
+      set i = 1
+      set x = 2
+  if x is 1 do
+    return "x = 1"
+  return "x != 1"
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let inLoop;
+//│ inLoop = function inLoop(x, i) {
+//│   let i1, x1;
+//│   i1 = i;
+//│   x1 = x;
+//│   switch (x1) {
+//│     case 0:
+//│       x1 = 1;
+//│       lbl: while (true) {
+//│         if (i1 === 0) {
+//│           i1 = 1;
+//│           x1 = 2;
+//│           continue lbl
+//│         }
+//│         break;
+//│       }
+//│     case 1:
+//│       return "x = 1";
+//│   }
+//│   return "x != 1"
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:fixme
+:expect "x != 1"
+inLoop(0, 0)
+//│ ═══[RUNTIME ERROR] Expected: '"x != 1"', got: '"x = 1"'
+//│ = "x = 1"
+
+:expect "x = 1"
+inLoop(0, 1)
+//│ = "x = 1"
+
+

@@ -156,7 +156,7 @@ object Config:
   ):
     def newUnderscoreAndApplicationSyntax: Bool =
       version.exists(_ > Language.v0_3_1.version.get)
-    def warnLegacyOpenSyntax: Bool =
+    def warnLegacyImportSyntax: Bool =
       version.exists(_ >= Language.v0_3_2.version.get)
   end Language
   
