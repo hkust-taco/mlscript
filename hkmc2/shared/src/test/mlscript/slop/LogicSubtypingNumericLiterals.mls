@@ -107,3 +107,32 @@ if 1e400 is 10000000000000000000000000000000000000000000000000000000000000000000
 //│ ╙──      	                                                                                                                                                                                                                                                                                                                                                    ^^^^^^^^^^^
 //│ Type: "same"
 
+// Both decimals round to the same non-integral binary64 value.
+:w
+:js
+if 0.10000000000000001 is 0.1 then 'same else 'different
+//│ = "same"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	if 0.10000000000000001 is 0.1 then 'same else 'different
+//│ ╙──      	                                              ^^^^^^^^^^
+//│ Type: "same"
+
+// The adjacent representable value must remain distinct.
+:w
+:js
+if 0.10000000000000002 is 0.1 then 'same else 'different
+//│ = "different"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	if 0.10000000000000002 is 0.1 then 'same else 'different
+//│ ╙──      	                                   ^^^^^
+//│ Type: "different"
+
+// Underflow reaches the same integer tag as an explicit zero.
+:w
+:js
+if 1e-400 is 0 then 'same else 'different
+//│ = "same"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	if 1e-400 is 0 then 'same else 'different
+//│ ╙──      	                               ^^^^^^^^^^
+//│ Type: "same"
