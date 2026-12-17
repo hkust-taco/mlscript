@@ -167,3 +167,36 @@ loopCall(1)
 //│ = "n = 1"
 
 
+// Both paths overwrite the earlier literal. The conflicting writes must also
+// kill it when neither branch leaves the variable untouched.
+:sjs
+fun conflicting(y) =
+  if m is 0 do
+    set m = 1
+    if y is 0 then set m = 1
+    else set m = 2
+  if m is 1 do return 'one
+  'other
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let conflicting;
+//│ conflicting = function conflicting(y) {
+//│   if (m === 0) {
+//│     m = 1;
+//│     if (y === 0) { m = 1; } else { m = 2; }
+//│   }
+//│   if (m === 1) { return "one" }
+//│   return "other";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:noInline
+:expect "other"
+set m = 0
+conflicting(1)
+//│ = "other"
+
+:noInline
+:expect "one"
+set m = 0
+conflicting(0)
+//│ = "one"
