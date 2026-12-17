@@ -172,7 +172,8 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.selfShapes, identity)
   // An object is one instance of its class. Every read of the object leaves the class body at this
   // site, which tells the object apart from the instances that `new` expressions create at their own sites.
-  val singletonSites: Cache[ModuleOrObjectSymbol, FlowSymbol] =
+  // The object of a pattern leaves the scope of the definition of the pattern at such a site as well.
+  val singletonSites: Cache[ModuleOrObjectSymbol | PatternSymbol, FlowSymbol] =
     new Cache(_.singletonSites, identity)
   val defnShapes: Cache[DefinitionSymbol[?], DefnShape] =
     new Cache(_.defnShapes, identity)
@@ -272,19 +273,36 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.typeApplicationSites, identity)
   private[semantics] val fieldProjectionSites: Cache[BlockMemberSymbol, FlowSymbol] =
     new Cache(_.fieldProjectionSites, identity)
-  val typeViews: Cache[(DeclaredType, TypeView), TermShapeHost] =
+  val typeViews: Cache[(DeclaredType | ContextualType, TypeView), TermShapeHost] =
     new Cache(_.typeViews, identity)
-  val patternTypes: Cache[(Pattern.Constructor, InnerSymbol), DeclaredType] =
+  val patternTypes: Cache[(Pattern, InnerSymbol), DeclaredType] =
     new Cache(_.patternTypes, identity)
   // A pattern's unknown output has one source identity across repeated inputs.
   // Rebuilding its synthetic term on every match would create fresh candidates
   // in recursive pattern calls, where hosts compare source identities.
   private[semantics] val patternOutputs: Cache[Pattern, UnknownValueShape] =
     new Cache(_.patternOutputs, identity)
+  // A pattern argument has one unknown input, for the same reason.
+  private[semantics] val patternArgumentInputs: Cache[Pattern, UnknownValueShape] =
+    new Cache(_.patternArgumentInputs, identity)
   // Each rebuilt tuple has one positional layout. Its fields receive the outputs of
   // individual sub-patterns, so alternatives never form a product of tuple candidates.
-  private[semantics] val tuplePatternOutputs: Cache[Pattern.Tuple, (Tup, Vector[TempSymbol])] =
+  private[semantics] val tuplePatternOutputs: Cache[Pattern.Tuple | Pattern.Composition, RebuiltOutput[Tup]] =
     new Cache(_.tuplePatternOutputs, identity)
+  // Each rebuilt record has one set of fields, for the same reason.
+  private[semantics] val recordPatternOutputs: Cache[Pattern.Record, RebuiltOutput[Rcd]] =
+    new Cache(_.recordPatternOutputs, identity)
+  // The results of each pattern definition, which its own unit records when it elaborates the
+  // definition (see NewResolver.checkPatternDefinition).
+  private[semantics] val patternResults: Cache[PatternSymbol, PatternResults] =
+    new Cache(_.patternResults, identity)
+  // The values that each pattern parameter exchanges with its arguments, recorded before
+  // the definition's guards and transformations can refer to the parameter.
+  private[semantics] val patternParameters: Cache[VarSymbol, PatternParameter] =
+    new Cache(_.patternParameters, identity)
+  // Multiple observations of a reference to a pattern object must share its type arguments.
+  private[semantics] val patternParameterValues: Cache[Term, InstanceShape] =
+    new Cache(_.patternParameterValues, identity)
   // The deferred fields that each position of a tuple pattern reads, with the marks of the
   // matched tuple. The layouts of several candidates can place one field at the same position,
   // and a single subscription feeds that position's bindings and output slot (see
@@ -878,31 +896,94 @@ final class ResolutionContext private[semantics] (
     instances
   def patternOutput(pattern: Pattern)(make: => UnknownValueShape): UnknownValueShape =
     canonical(pattern, _.patternOutputs, pattern)(make)
-  /** Give a rebuilt tuple pattern the tuple literal that its matcher constructs: one field per
-    * leading and trailing sub-pattern and, between them, a spread of the middle pattern's output
-    * with the pattern's spread kind. The fields read slots that receive the sub-patterns' outputs,
-    * listed in the order of the sub-patterns. Allocate them once at the pattern site, in the
-    * scope of its type parameters.
+  /** The unknown input of the pattern argument `argument` (see NewResolver.argumentInput). */
+  def patternArgumentInput(argument: Pattern)(make: => UnknownValueShape): UnknownValueShape =
+    canonical(argument, _.patternArgumentInputs, argument)(make)
+  /** Give a conjunction its result pair, or a tuple pattern the tuple literal that its matcher
+    * constructs when a sub-pattern changes an element. A tuple has one field per leading and trailing sub-pattern and,
+    * between them, a spread of the middle pattern's output with the pattern's spread kind. The
+    * fields read slots that receive the sub-patterns' outputs, listed in the order of the
+    * sub-patterns. Allocate them once at the pattern site with the decision that tells whether
+    * the pattern returns its input (see `RebuiltOutput`). The caller elaborates the returned
+    * tuple in the scope of the pattern's type parameters.
     */
-  def recordTuplePatternOutput(pattern: Pattern.Tuple, binders: Set[VarSymbol]): Unit =
+  def recordTuplePatternOutput(pattern: Pattern.Tuple | Pattern.Composition): RebuiltOutput[Tup] =
     pattern.initialData(state)
     def slot(): TempSymbol = TempSymbol(N, initErasedType = N, "element")(using owner)
-    val leading = pattern.leading.map(_ => slot())
-    val rest = pattern.spread.map((kind, _, trailing) => (kind, slot(), trailing.map(_ => slot())))
+    val (leading, rest) = pattern match
+      case tuple: Pattern.Tuple =>
+        val rest = tuple.spread.map((kind, _, trailing) => (kind, slot(), trailing.map(_ => slot())))
+        (tuple.leading.map(_ => slot()), rest)
+      case conjunction: Pattern.Composition =>
+        // A conjunction always returns a pair, including when either operand is another conjunction.
+        assert(!conjunction.polarity)
+        (slot() :: slot() :: Nil, N)
     val fields = leading.iterator.map(slot => PlainFld(SimpleRef(slot)(N))) ++ rest.iterator.flatMap: (kind, middle, trailing) =>
       Iterator.single(Spd(kind, SimpleRef(middle)(N), false)) ++ trailing.iterator.map(slot => PlainFld(SimpleRef(slot)(N)))
     val slots = leading.iterator ++ rest.iterator.flatMap((_, middle, trailing) => middle :: trailing)
     val tuple = new Tup(fields.toList)(syntax.Tree.DummyTup).withLocOf(pattern)
-    recordLexicalBinders(tuple, binders)
-    state.tuplePatternOutputs.update(pattern, (tuple, slots.toVector))(using state.context)
-  /** The tuple literal that recordTuplePatternOutput gave `pattern` and the slots of its
-    * sub-patterns' outputs in the order of the sub-patterns, if `pattern` has them.
-    * A unit that matches a pattern of an imported definition gets those of the defining unit.
+    val output = RebuiltOutput(tuple, slots.toVector, new PatternDecision)
+    state.tuplePatternOutputs.update(pattern, output)(using state.context)
+    output
+  /** The output that recordTuplePatternOutput gave `pattern`, if `pattern` has one.
+    * A unit that matches a pattern of an imported definition gets that of the defining unit.
     */
-  def tuplePatternOutput(pattern: Pattern.Tuple): Opt[(Tup, Vector[TempSymbol])] =
+  def tuplePatternOutput(pattern: Pattern.Tuple | Pattern.Composition): Opt[RebuiltOutput[Tup]] =
     val graph = pattern.originalData.owner
     val defining = if graph == null then this else inGraph(graph.context)
     defining.state.tuplePatternOutputs.get(pattern)(using defining)
+  /** Give a record pattern the record literal that its matcher constructs where a sub-pattern
+    * returns another value than its field: one immutable field per field of the pattern, which no
+    * source declares. The fields read slots that receive the outputs of the sub-patterns, listed
+    * in the order of the pattern's fields. Allocate them once at the pattern site, in the scope
+    * of its type parameters, with the decision that tells whether the pattern returns its input
+    * (see `RebuiltOutput`).
+    */
+  def recordRecordPatternOutput(pattern: Pattern.Record, binders: Set[VarSymbol]): Unit =
+    pattern.initialData(state)
+    val slots = pattern.fields.map(_ => TempSymbol(N, initErasedType = N, "field")(using owner))
+    val fields = pattern.fields.lazyZip(slots).map: (entry, slot) =>
+      val name = Term.Lit(syntax.Tree.StrLit(entry._1.name)).withLocOf(entry._1)
+      val field = RcdField(name, SimpleRef(slot)(N))(using owner)
+      // A selection of the field is resolved in the scope of the pattern, as for a written record.
+      state.lexicalTypeBinders.update(field.tsym, binders)(using state.context)
+      field
+    val record: Rcd = Rcd(false, fields)
+    record.withLocOf(pattern)
+    recordLexicalBinders(record, binders)
+    state.recordPatternOutputs.update(pattern, RebuiltOutput(record, slots.toVector, new PatternDecision))(using state.context)
+  /** The output that recordRecordPatternOutput gave `pattern`, if `pattern` has one.
+    * A unit that matches a pattern of an imported definition gets that of the defining unit.
+    */
+  def recordPatternOutput(pattern: Pattern.Record): Opt[RebuiltOutput[Rcd]] =
+    val graph = pattern.originalData.owner
+    val defining = if graph == null then this else inGraph(graph.context)
+    defining.state.recordPatternOutputs.get(pattern)(using defining)
+  /** Record `results` as the results of the definition of `pattern`, which this unit elaborates. */
+  def recordPatternResults(pattern: PatternSymbol, results: PatternResults): Unit =
+    assert(pattern.getState is owner, "The unit that defines a pattern records its results")
+    results.initialData(state)
+    state.patternResults.update(pattern, results)(using state.context)
+  /** The results of the definition of `pattern`, which the unit of the definition records. A
+    * definition elaborated under legacy resolution has none.
+    */
+  def patternResultsOf(pattern: PatternSymbol): Opt[PatternResults] =
+    val graph = pattern.getState.newResolverState
+    graph.patternResults.get(pattern)(using graph.context)
+  /** Allocate the channels for a pattern parameter before elaborating its definition's body. */
+  def recordPatternParameter(parameter: VarSymbol): Unit =
+    assert(parameter.getState is owner, "The unit that defines a pattern records its parameters")
+    def host(name: Str): TempSymbol = TempSymbol(N, initErasedType = N, name)(using owner)
+    val flow = PatternParameter(host("argument"), host("result"))
+    flow.initialData(state)
+    state.patternParameters.update(parameter, flow)(using state.context)
+  /** The values that `parameter` exchanges with its arguments, if it is a pattern parameter of a
+    * pattern definition elaborated under new resolution. The parameters of the method `apply` of
+    * a pattern have none: they hold pattern objects that the calls of the method supply as values.
+    */
+  def patternParameterOf(parameter: VarSymbol): Opt[PatternParameter] =
+    val graph = parameter.getState.newResolverState
+    graph.patternParameters.get(parameter)(using graph.context)
   /** Record where the record pattern `pattern` reads its fields, written where `binders` are in scope. */
   def recordPatternReads(pattern: Pattern.Record, binders: Set[VarSymbol]): Unit =
     pattern.initialData(state)

@@ -290,6 +290,17 @@ number of incoming iterator or element alternatives. This prevents products of
 alternatives from multiplying through recursive spreads. Imported producers keep
 their canonical sites while publisher storage remains local to each consumer.
 
+A pattern such as `[_, ..middle, _]` can produce a slice with known positions.
+Its `TupleShape` carries those positions alongside a deferred instance of the
+result of `Runtime.Tuple.lazySlice[A]`. In `[...middle, middle]`, the spread
+copies the positions directly. The last field carries the slice itself, so
+a caller can specialize its element type before selecting `materialize`.
+`listenInstanceFlow` observes the collection interface in the layout's scope
+and preserves the outer marks on the whole tuple. Keeping the written result
+signature until observation also lets an empty slice supply its methods
+without waiting for a first element. The [slice tests](../hkmc2/shared/src/test/mlscript/slop/CompiledTupleSpreads.mls)
+cover both uses.
+
 Arrays use this same protocol through the prelude's symbol-keyed method. Direct
 Array element-bound observation remains useful for array patterns and rest
 constraints, where the operation describes Array storage rather than iteration.

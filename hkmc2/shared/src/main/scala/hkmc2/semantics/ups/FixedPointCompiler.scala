@@ -154,7 +154,7 @@ object FixedPointCompiler:
   * machine compilation does not support get a warning and fall back to the
   * naive backtracking translation.
   */
-class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise) extends TermSynthesizer:
+class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise) extends TermSynthesizer:
   import FixedPointCompiler.*, tl.*
 
   /** Try to compile the given `@compile`-annotated pattern into a fixed-point
@@ -376,10 +376,10 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
     * the recursive occurrences of the context pattern (the "holes"). */
   private def mentions(pattern: Pat, target: Instantiation): Bool = pattern match
     case Synonym(inst) => (inst == target) || inst.arguments.exists(mentions(_, target))
-    case ClassLike(_, arguments) => arguments.exists(_.valuesIterator.exists(mentions(_, target)))
-    case MatchedClassLike(_, entries) => entries.valuesIterator.exists(mentions(_, target))
-    case Record(entries) => entries.valuesIterator.exists(mentions(_, target))
-    case Tuple(leading, spread) => leading.exists(mentions(_, target)) || spread.exists:
+    case ClassLike(arguments = arguments) => arguments.exists(_.valuesIterator.exists(mentions(_, target)))
+    case MatchedClassLike(entries = entries) => entries.valuesIterator.exists(mentions(_, target))
+    case Record(entries = entries) => entries.valuesIterator.exists(mentions(_, target))
+    case Tuple(leading, spread, _) => leading.exists(mentions(_, target)) || spread.exists:
       case (_, middle, trailing) => mentions(middle, target) || trailing.exists(mentions(_, target))
     case And(patterns) => patterns.exists(mentions(_, target))
     case Or(patterns) => patterns.exists(mentions(_, target))
@@ -396,7 +396,7 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
     * the instantiator's cumulative progress, so the context of the last one
     * — which is returned — covers them all. */
   private def instantiateGroups(groups: Ls[Ls[SP]]): (Ls[Ls[Pat]], Context) =
-    val instantiator = new Instantiator
+    val instantiator = new Instantiator(splitCompiler)
     val results = groups.map(_.map(instantiator(_)))
     (results.map(_.map(_._1)), results.flatten.last._2)
 
@@ -595,7 +595,7 @@ class FixedPointCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, 
     val (redexAlternatives, descentAlternatives) =
       alternatives.span(pattern => !mentions(pattern, ctxInst))
     def parse(pattern: Pat): Opt[(ClassLikeHead, ClassSymbol, Int, AltInfo)] = pattern match
-      case ClassLike(head, S(arguments)) => head.symbol match
+      case ClassLike(head, S(arguments), _) => head.symbol match
         case cls: ClassSymbol =>
           val entries = arguments.toList
           val holes = entries.iterator.zipWithIndex.collect:

@@ -67,12 +67,15 @@ object Elaborator:
       * In C's method, referring to the outer C constructor crosses the old instance
       * boundary too. That capture cancels the old instance exit when the method's
       * result is consumed; the fresh constructor exit belongs to the new instance.
+      * A pattern definition matches each of its inputs in an activation of its own, like a
+      * function applied to this input (see `NewResolver.checkPatternDefinition`).
       */
     def resolutionBoundary: Opt[AnyDefinitionSymbol] = this match
       case NonReturnContext(S(_: TypeAliasSymbol)) => N
       case NonReturnContext(sym) => sym
       case InnerScope(sym: ClassSymbol) => S(sym)
       case InnerScope(sym: ModuleOrObjectSymbol) if sym.tree.k is syntax.Obj => S(sym)
+      case InnerScope(sym: PatternSymbol) => S(sym)
       case _ => N
     
     def inner: Opt[InnerSymbol] = this match
@@ -685,6 +688,7 @@ object Elaborator:
       matchFailureTrm: TermSymbol,
       /** The interface of pattern objects (see `Pattern` in Runtime.mls), with its two matching methods. */
       patternCls: ClassSymbol,
+      patternApply: TermSymbol,
       patternUnapply: TermSymbol,
       patternUnapplyStringPrefix: TermSymbol,
   )
@@ -749,6 +753,7 @@ object Elaborator:
         matchFailureCls = cls("MatchFailure"),
         matchFailureTrm = term("MatchFailure"),
         patternCls = pattern,
+        patternApply = classMember(pattern, "apply"),
         patternUnapply = classMember(pattern, "unapply"),
         patternUnapplyStringPrefix = classMember(pattern, "unapplyStringPrefix"),
       )
@@ -872,6 +877,7 @@ object Elaborator:
     def matchFailureClsSymbol: ClassSymbol = runtimeSymbols.matchFailureCls
     def matchFailureTrmSymbol: TermSymbol = runtimeSymbols.matchFailureTrm
     def patternClsSymbol: ClassSymbol = runtimeSymbols.patternCls
+    def patternApplySymbol: TermSymbol = runtimeSymbols.patternApply
     def patternUnapplySymbol: TermSymbol = runtimeSymbols.patternUnapply
     def patternUnapplyStringPrefixSymbol: TermSymbol = runtimeSymbols.patternUnapplyStringPrefix
     val builtinOpsByArity: Map[(Str, BuiltinSymbol.Arity), BuiltinSymbol] =
@@ -3549,6 +3555,7 @@ extends Importer:
               raise(ErrorReport(msg"Pattern definitions must have a body." -> statementLoc :: Nil))
               Tree.Under()
             // Elaborate the pattern body with the pattern parameters.
+            if newResolution then patternParams.foreach(p => rctx.recordPatternParameter(p.sym))
             val extractionBindings = extractionParams.iterator.map(p => p.sym.name -> p).toMap
             val pat = pattern(rhs, S(extractionBindings))(
               using ctx ++ patternParams.iterator.map(p => p.sym.name -> p.sym))
@@ -3591,7 +3598,7 @@ extends Importer:
             val pd = PatternDef(owner, patSym, sym, tps, allParams,
               patternParams, extractionParams, pat, ext, applyMethod, matchedType, annotations)(statementLoc, headerLoc)
             patSym.defn = S(pd)
-            if newResolution then checkPatternDefinition(pd)
+            if newResolution then checkPatternDefinition(pd, ctx.typeBinders)
             pd
         case k: (Mod.type | Obj.type) =>
           val modSym = td.symbol.asInstanceOf[ModuleOrObjectSymbol] // TODO: improve `asInstanceOf`
@@ -4237,7 +4244,11 @@ extends Importer:
       val res = new Tuple(leading.reverse, spread.map: (spreadKind, middle, trailing) =>
         (spreadKind, middle, trailing.reverse)).withLocOf(source)
       if newResolution && !preservesInput(res) then
-        rctx.recordTuplePatternOutput(res, ctx.typeBinders)
+        val output = rctx.recordTuplePatternOutput(res)
+        // A lazy spread needs the runtime constructor's interface as well as its positions.
+        // The output slots already supply every operand, so there are no lambda placeholders.
+        tupleLiteral(output.term, Trm)(using ctx, UnderCtx.none)
+        decideOutput(output, res :: Nil)
       res
     /** Elaborate record patterns like `(a: p1, b: p2, ...pn)`. */
     def record(ps: Ls[Tree]): Ctxl[Pattern.Record] =
@@ -4254,6 +4265,11 @@ extends Importer:
       // may invoke generic parameterless functions, so record the enclosing type
       // parameters that their inferred type arguments can depend on.
       if newResolution && res.fields.nonEmpty then rctx.recordPatternReads(res, ctx.typeBinders)
+      // The heads of the sub-patterns are not resolved here, so each of them may name a pattern
+      // definition that returns another value than its input (see `listenPreservation`).
+      if newResolution && !preservesInput(res) then
+        rctx.recordRecordPatternOutput(res, ctx.typeBinders)
+        rctx.recordPatternOutput(res).foreach(decideOutput(_, res :: Nil))
       res
     /** Elaborate a pattern argument. */
     def arg(t: Tree): Ctxl[Pattern \/ Pattern] = t match
@@ -4283,7 +4299,11 @@ extends Importer:
       case PrefixApp(Keywrd(Keyword.`|` | Keyword.`&`), rhs) =>
         go(rhs) // unary uses of `|` and `&` are no-ops
       case InfixApp(lhs, Keywrd(op @ (Keyword.`|` | Keyword.`&`)), rhs) =>
-        Composition(op is Keyword.`|`, go(lhs), go(rhs))
+        val result = new Composition(op is Keyword.`|`, go(lhs), go(rhs)).withLocOf(t)
+        if newResolution && !result.polarity then
+          val output = rctx.recordTuplePatternOutput(result)
+          tupleLiteral(output.term, Trm)(using ctx, UnderCtx.none)
+        result
       // Constructor patterns with pattern arguments and arguments.
       case App(ctor: Ctor, Tup(argTrees)) => // TODO: rm this weird `: Ctor` guard
         // A literal of a fixed-size number type, as in `Int32(42)`, matches the value it denotes.

@@ -1198,6 +1198,39 @@ case class PatternDef(
   val auxParams: Ls[ParamList] = Nil
   val companion: Opt[CompanionSymbol] = N // TODO support
   val ctorSym: Option[ClassCtorSymbol] = N
+  /** Classify the arguments of a use of this pattern, `P(arguments...)`, by the parameters that receive
+    * them. The use supplies one pattern argument per pattern parameter. It can also supply one sub-pattern
+    * per extraction parameter, which the arguments then list together with the pattern arguments in the
+    * order of the parameters. A use of a definition without parameters can supply a single sub-pattern,
+    * which matches the output of the definition. `arguments` is `N` for a use without an argument list. */
+  def useArguments[A](arguments: Opt[Ls[A]]): PatternDef.UseArguments[A] =
+    import PatternDef.UseArguments.*
+    val count = arguments.fold(0)(_.length)
+    if count < patternParams.length then MissingPatternArguments
+    else arguments match
+      case N => Accepted(Nil, N)
+      case S(arguments) if count == patternParams.length => Accepted(arguments, N)
+      // The arguments are as many as the parameters, which the zipping below relies on.
+      case S(arguments) if count == parameters.length =>
+        val classified = arguments.lazyZip(parameters).map: (argument, parameter) =>
+          if parameter.flags.pat then L(argument) else R(argument)
+        val (patterns, extractions) = classified.partitionMap(identity)
+        Accepted(patterns, S(extractions))
+      case S(output :: Nil) if parameters.isEmpty => Accepted(Nil, S(output :: Nil))
+      case S(_) => MismatchedExtractionArguments
+
+object PatternDef:
+  /** How a use of a pattern definition distributes its arguments (see `PatternDef.useArguments`). */
+  enum UseArguments[+A]:
+    /** `patterns` holds the pattern arguments in the order of the pattern parameters. `extractions` holds
+      * the sub-patterns that match the values that the definition extracts, in the order of the extraction
+      * parameters, or the single sub-pattern that matches the output of a definition without parameters.
+      * It is `N` when the use supplies no such sub-pattern. */
+    case Accepted(patterns: Ls[A], extractions: Opt[Ls[A]])
+    /** The use supplies fewer arguments than the definition has pattern parameters. */
+    case MissingPatternArguments
+    /** The arguments that follow the pattern arguments are not as many as the extraction parameters. */
+    case MismatchedExtractionArguments
 
 
 sealed abstract class ClassDef extends ClassLikeDef:

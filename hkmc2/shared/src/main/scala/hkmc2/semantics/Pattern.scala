@@ -9,6 +9,16 @@ import scala.annotation.tailrec, util.chaining.*
 import hkmc2.document.*
 
 object Pattern:
+  /** The primitive class checked before comparing range bounds. Both matchers
+    * reject coercions, so a successful match supplies this interface.
+    */
+  def rangeDomain(bound: syntax.Literal, builtins: Elaborator.Ctx#MkBuiltins): Opt[ClassSymbol] = bound match
+    case _: Tree.IntLit => S(builtins.Int)
+    case _: Tree.DecLit => S(builtins.Num)
+    case _: Tree.StrLit => S(builtins.Str)
+    case _ => N
+
+
   /** The reason why a variable obtained from `Pattern.variables` is invalid. */
   enum InvalidReason:
     /** The variable shadowed another variable.

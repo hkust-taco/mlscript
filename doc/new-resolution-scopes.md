@@ -11,9 +11,9 @@ The paths describe lexical environments, not the runtime call stack.
 
 ## Scopes and endpoints
 
-Contract the source's scope tree to the boundaries represented by resolution:
-function and method bodies, and class instance bodies. A constructor and its
-class name the same boundary. Local blocks, anonymous lambdas and modules do
+Resolution treats each function, method, pattern definition and class
+instance as a lexical boundary in the source's scope tree. A constructor
+and its class name the same boundary. Local blocks, anonymous lambdas and modules do
 not add boundaries in this analysis. Their bindings live at the nearest
 represented scope. In particular, a type alias performs
 substitution and has no value activation. `OuterCtx.resolutionBoundary` makes
@@ -43,6 +43,62 @@ with their own endpoints: tuple fields, declared type arguments, and the head
 of an applied constructor are examples. Moving the compound delays movement of
 those references until they are observed; it must not reinterpret their hosts
 at the compound's destination.
+
+### Pattern definitions and their arguments
+
+In `pattern Use(pattern P) = P`, matching against `Use(Shout)` sends the
+scrutinee into `Use`. The match against `P` sends it back to the scope
+where the caller supplied `Shout`. The result travels the same path in
+reverse. The parameter introduces no boundary of its own. Each occurrence
+of `P` has its own input and result hosts. In `[P, P]` the first match can
+return a number and the second a string.
+
+A term reference to `P` has the interface `Runtime.Pattern[A, B]`. The
+resolver creates one pair of type arguments per reference. In `P.apply(x)`
+the method's parameter constrains `A` with the input, and the match against
+the caller's argument supplies `B`. Both arguments have stable inference
+hosts from the start. `A` accepts constraints. `B` is a read-only source
+of results, so a caller's expected result type cannot supply an output.
+
+Canonicalizing a type that crosses a scope requires a shape for every node.
+Waiting for the first match result to give `B` a shape would block the very
+call that supplies `A`. The resolver can transport the two hosts before
+either has a value. This also lets `P.lift` return a function and lets a
+written `Runtime.Pattern[Int, Str]` parameter supply the input type `Int`.
+
+When `Relay.apply(P, x)` passes a parameter to another generated matcher,
+the match inside `Relay` constrains the input bound of `A` with `x` and
+reads the output bound of `B`. The path from the supplied matcher to this
+use transports the input in reverse and the result forwards. A call to
+`P.unapplyStringPrefix(x)` remains separate. Its fixed string domain
+does not yet send an input to the matcher.
+
+Reading a named pattern object introduces no input. In
+`Use.apply(Shout, 's)`, the generated method receives the object and the
+match supplies `'s` to `Shout`. A record type that declares `apply`, such as
+`{apply: Int -> Str}`, applies the matcher of the object to the inputs of its
+function type, and the results of the matcher constrain its result type. The
+resolver admits an unknown input when it loses track of the matcher of an
+object: through a selection of another member, such as `lift`, through a
+record type that declares one, or through a type annotation such as
+`Runtime.Pattern[Any, Any]`. Interface exposure separately accounts for
+callers outside the compilation unit.
+
+If a pattern parameter escapes, for example in a public tuple `[P]`, an
+external caller can supply its own input. Interface exposure sends an
+unknown value back through the path of the escaping reference to the
+domain of `P`. It follows the resulting values out through `B`. Inputs
+of private calls are only visible to the client if they also escape, for
+example as results of the matcher.
+
+A field binding in `Box(v)` can carry a deferred type `T` out of a
+function with input `Box[T]`. The caller can then specialize it. The same
+applies to a field of a class rebuilt inside a named pattern. Its inferred
+type arguments can depend on binders from the caller, so the lexical
+binders of the synthesized construction alone cannot bound their support.
+
+[PatternResultBoundaries.mls](../hkmc2/shared/src/test/mlscript/slop/PatternResultBoundaries.mls)
+exercises these paths and records the limits of nested calls.
 
 ## Reduction and its proof
 

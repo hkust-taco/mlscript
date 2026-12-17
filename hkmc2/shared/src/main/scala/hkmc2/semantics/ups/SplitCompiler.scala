@@ -152,7 +152,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   /** Conservatively checks whether a source-level pattern preserves its own
     * scrutinee as the produced output.
     */
-  private def preservesOriginalScrutinee(pattern: SP): Bool =
+  private[ups] def preservesOriginalScrutinee(pattern: SP): Bool =
     // The matcher cache does not cover this walk through source definitions.
     // Every contributing sub-pattern must preserve its input, so a single
     // reachable transformation settles the whole query. Visit each definition
@@ -171,7 +171,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           else pending.remove(symbol).exists(_.forall((arg, scope) => loop(arg, scope)))
         case symbolOption => symbolOption.flatMap(_.asClsLike) match
           case S(_: ClassSymbol | _: ModuleOrObjectSymbol) =>
-            arguments.forall(_.forall(loop(_, parameters)))
+            // Each constructor, tuple or record makes its own decision where
+            // it is written. No caller can constrain its free parameters.
+            arguments.forall(_.forall(loop(_, Set.empty)))
           case S(symbol: PatternSymbol) => symbol.defn match
             case N => false
             // A definition can project or reorder fields even without a transform.
@@ -200,12 +202,12 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case Concatenation(left, right) =>
         loop(left, parameters) && loop(right, parameters)
       case Tuple(leading, spread) =>
-        leading.forall(loop(_, parameters)) &&
+        leading.forall(loop(_, Set.empty)) &&
           spread.forall: (_, middle, trailing) =>
-            loop(middle, parameters) &&
-              trailing.forall(loop(_, parameters))
+            loop(middle, Set.empty) &&
+              trailing.forall(loop(_, Set.empty))
       case Record(fields) =>
-        fields.iterator.forall((_, pattern) => loop(pattern, parameters))
+        fields.iterator.forall((_, pattern) => loop(pattern, Set.empty))
       case Chain(first, second) =>
         loop(first, parameters) && loop(second, parameters)
       case Alias(pattern, _) =>
@@ -502,45 +504,25 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     val argumentCount = arguments.fold(0)(_.length)
     val patternParameterCount = defn.patternParams.length
     val loc = Loc(arguments.getOrElse(Nil)).orElse(patternLoc)
-    if argumentCount < patternParameterCount then
-      // Since pattern parameters are required, if the total number of arguments
-      // is less than this number, the pattern matching is definitely incorrect.
-      if reportErrors then
-        error:
-          msg"Expected ${"pattern argument" countBy patternParameterCount
-          }, but found only ${"pattern argument" countBy argumentCount}." -> loc
-      (Nil, N, true)
-    else arguments match
-      // Now that the number of pattern parameters can definitely be satisfied,
-      // what we need is to properly pair the parameters with the arguments.
-      case N => (Nil, N, false) // This implies `patternParameterCount` is 0.
-      case S(arguments) if argumentCount === patternParameterCount =>
-        // All the arguments satisfy the pattern arguments, with none left over.
-        (arguments, N, false)
-      case S(arguments) =>
+    defn.useArguments(arguments) match
+      case PatternDef.UseArguments.Accepted(patternArguments, extractionSubPatterns) =>
+        (patternArguments, extractionSubPatterns, false)
+      case PatternDef.UseArguments.MissingPatternArguments =>
+        // Pattern parameters are required.
+        if reportErrors then
+          error:
+            msg"Expected ${"pattern argument" countBy patternParameterCount
+            }, but found only ${"pattern argument" countBy argumentCount}." -> loc
+        (Nil, N, true)
+      case PatternDef.UseArguments.MismatchedExtractionArguments =>
         val extractionParameterCount = defn.extractionParams.size
         val extractionArgumentCount = argumentCount - patternParameterCount
-        if extractionArgumentCount === extractionParameterCount then
-          // Match arguments and parameters pairwisely.
-          val (patternArguments, extractionSubPatterns) =
-            arguments.iterator.zip(defn.parameters).toList.partitionMap:
-              case (patternArgument, Param(flags = FldFlags(pat = true))) =>
-                L(patternArgument)
-              case (subPattern, _) => R(subPattern)
-          (patternArguments, S(extractionSubPatterns), false)
-        else arguments match
-          // When the pattern does not have any parameters, the user can provide
-          // an argument as a shorthand of matching the output. For example,
-          // `x is P(Q) === x is P as Q` when `P`` is not parameterized.
-          case outputPattern :: Nil if defn.parameters.isEmpty =>
-            (Nil, S(outputPattern :: Nil), false)
-          case _ :: _ | Nil =>
-            if reportErrors then
-              error:
-                msg"Expected ${"extraction argument" countBy extractionParameterCount
-                }, but found ${if extractionArgumentCount < extractionParameterCount then "only " else ""
-                }${"argument" countBy extractionArgumentCount}." -> loc
-            (Nil, N, true)
+        if reportErrors then
+          error:
+            msg"Expected ${"extraction argument" countBy extractionParameterCount
+            }, but found ${if extractionArgumentCount < extractionParameterCount then "only " else ""
+            }${"argument" countBy extractionArgumentCount}." -> loc
+        (Nil, N, true)
   
   /**
     * Create a split that naively compiles and then binds the pattern arguments.
@@ -553,7 +535,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       split: Split
   ): Split = patternArguments.foldRight(split):
     case ((symbol, pattern), innerSplit) =>
-      Split.Let(symbol, compileAnonymousPattern(Nil, Nil, pattern), innerSplit)
+      Split.Let(symbol, compileAnonymousPattern(pattern), innerSplit)
   
   /** The pattern definition that the head of `ctor` denotes with the pattern arguments of `ctor`: the arguments
     * that `ctor` supplies for the `pattern` parameters of the definition. The result is empty for a constructor
@@ -856,17 +838,28 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * continues outside the guarded pattern. Prefix matches also pass on the
     * suffix left by the winning arm.
     */
-  private def guarded[A](pattern: SP, guard: Term, make: SplitSequel[A])
+  private def guarded[A](pattern: SP, guard: Term, make: SplitSequel[A], prefix: Bool)
       (result: GuardOutputs[A] => A): SplitSequel[A] = (makeConsequent, alternative) =>
     def check(output: A, bindings: BindingMap): Split =
       val guardSymbol = TempSymbol(N, initErasedType = N, "guardResult")
       val branch = Branch(guardSymbol.safeRef, makeConsequent(output, bindings))
-      val innermost = Split.Let(guardSymbol, guard, branch ~: Split.End)
-      // The creation of bindings here is repeated with the creation of
-      // bindings during desugaring. We can add a piece of information
-      // to the `bindings` map. See tests in `where.mls`.
+      // A whole match may only receive integers while the prefix method
+      // receives strings. Each generated guard needs locals with the
+      // representation of its own inputs and fresh nested match temporaries.
+      val substitution = if !prefix then SymbolSubst.Id else new SymbolSubst:
+        private val locals = bindings.keysIterator.map: symbol =>
+          val local = VarSymbol(symbol.id, erasedType = N, mut = symbol.mut)
+          local.decl = symbol.decl
+          local.sourceAliases = symbol.sourceAliases
+          symbol -> local
+        .toMap
+        override def mapVarSym(sym: VarSymbol): VarSymbol = locals.getOrElse(sym, sym)
+      val condition = if prefix then Cloner(substitution).term(guard) else guard
+      val innermost = Split.Let(guardSymbol, condition, branch ~: Split.End)
+      // Desugaring also introduces bindings for the continuation. The guard
+      // can read a binding even when it does not escape (see `where.mls`).
       bindings.iterator.foldLeft(innermost):
-        case (innerSplit, (symbol, mkTerm)) => Split.Let(symbol, mkTerm(), innerSplit)
+        case (innerSplit, (symbol, mkTerm)) => Split.Let(substitution.mapVarSym(symbol), mkTerm(), innerSplit)
     if !hasChoice(pattern) then make(check, alternative)
     else
       // Normalization fills an open continuation with the next alternative.
@@ -1094,7 +1087,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         else
           makeMatchSplit(scrutinee, pattern, outputNeeded)
       case Guarded(pattern, guard) =>
-        guarded[Scrut](pattern, guard, makeMatchSplit(scrutinee, pattern, outputNeeded)):
+        guarded[Scrut](pattern, guard, makeMatchSplit(scrutinee, pattern, outputNeeded), prefix = false):
           _.request("guardOutput")(identity)
   
   private def makeMatchPrefixPatternSplit(
@@ -1351,7 +1344,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       make.whenAccept:
         val inner: SplitSequel[(Scrut, Scrut)] = (success, failure) =>
           make((output, suffix, bindings) => success((output, suffix), bindings), failure)
-        val test = guarded(pattern, guard, inner): outputs =>
+        val test = guarded(pattern, guard, inner, prefix = true): outputs =>
           (outputs.request("guardOutput")(_._1), outputs.request("guardSuffix")(_._2))
         (success, failure) => test((result, bindings) => success(result._1, result._2, bindings), failure)
     case Annotated(pattern, annotations) =>
@@ -1383,7 +1376,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // iterative matcher machine instead of the multi-matcher scheme below
     // (see `FixedPointCompiler`). Fixed-point-shaped patterns the machine
     // compilation does not support fall back to the naive translation.
-    FixedPointCompiler().compile(pattern) match
+    FixedPointCompiler(this).compile(pattern) match
       case S(FixedPointCompiler.Outcome.Compiled(machine, outputPattern)) =>
         // A body-annotated definition is fully machine-compiled, so mirror
         // the eager diagnostics of `compilePatternImpl` here. At a match
@@ -1433,7 +1426,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   (makeConsequent, alternative) => scoped("ucs:ups:compilation"):
     warnOnDiscardedExtractionOutputs(pattern)
     // Instantiate the pattern and all patterns used in it.
-    val instantiator = new Instantiator
+    val instantiator = new Instantiator(this)
     val (synonym, context) = instantiator(pattern)
     // The record of bindings that the matcher returns has no field for the variables of pattern arguments.
     val variables = boundVariables(pattern)
@@ -1569,7 +1562,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     unapply :: unapplyStringPrefix :: Nil
   
   /** Translate an anonymous pattern into a pattern object. They are usually pattern arguments. */
-  private def compileAnonymousPattern(patternParams: Ls[Param], params: Ls[Param], pattern: SP): Term = trace(
+  private[ups] def compileAnonymousPattern(pattern: SP): Term = trace(
     pre = s"compileAnonymousPattern <<< $pattern", 
     post = (blk: Term) => s"compileAnonymousPattern >>> $blk"
   ):

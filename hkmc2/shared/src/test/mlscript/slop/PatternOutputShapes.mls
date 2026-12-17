@@ -6,53 +6,491 @@
 // What resolution knows about the result of a pattern that changes its input.
 
 
-data class Box(value)
-let record = {a: 0}
-//│ record = {a: 0}
+class Pair(val first, val second) { fun describe = 'pair }
+class Wide(first, second, val extra) extends Pair(first, second)
+class Cell[T](val content: T)
+let record = {a: 0, b: 'b}
+let nested = {cell: new Cell(0)}
+//│ nested = {cell: Cell(0)}
+//│ record = {a: 0, b: "b"}
 
-// A class or record pattern that changes a field returns a new value. Resolution does not
-// model the fields of that value, and rejects the selections on it.
-:e // TODO: allow?
-if Box(0) is Box(0 => 'zero) as res then res.value.toUpperCase()
+
+// A class pattern returns its input where its sub-patterns return the fields that they match.
+:expect "E"
+if new Wide(0, 1, 'e) is Pair(0, Int >> Int) as res then res.extra.toUpperCase()
+//│ = "E"
+
+// A class pattern that transforms a field returns a new instance of its class, which has the
+// outputs of the sub-patterns for fields.
+:expect ["ZERO", "X", "pair"]
+if new Pair(0, 'x) is Pair(0 => 'zero, _) as res then [res.first.toUpperCase(), res.second.toUpperCase(), res.describe]
+//│ = ["ZERO", "X", "pair"]
+
+:e
+if new Pair(0, 'x) is Pair(0 => 'zero, _) as res then res.first.toFixed(0)
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if Box(0) is Box(0 => 'zero) as res then res.value.toUpperCase()
-//│ ║        	                                         ^^^^^^^^^
-//│ ╟── Cannot resolve member 'value' of a value with unknown shape.
-//│ ╟── The output shape of this pattern is not yet known.
-//│ ║  l.+1: 	if Box(0) is Box(0 => 'zero) as res then res.value.toUpperCase()
-//│ ╙──      	             ^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
-//│ ║  l.+1: 	if Box(0) is Box(0 => 'zero) as res then res.value.toUpperCase()
-//│ ╙──      	                                         ^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	if new Pair(0, 'x) is Pair(0 => 'zero, _) as res then res.first.toFixed(0)
+//│ ║        	                                                      ^^^^^^^^^^^^^^^^^
+//│ ╟── String literal does not contain member 'toFixed'
+//│ ║  l.+1: 	if new Pair(0, 'x) is Pair(0 => 'zero, _) as res then res.first.toFixed(0)
+//│ ╙──      	                                ^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-:e // TODO: allow?
-if record is (a: 0 => 'zero) as res then res.a.toUpperCase()
+// The new instance is no instance of the class of the input.
+:e
+if new Wide(0, 1, 'e) is Pair(0 => 'zero, _) as res then res.extra
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if record is (a: 0 => 'zero) as res then res.a.toUpperCase()
+//│ ║  l.+1: 	if new Wide(0, 1, 'e) is Pair(0 => 'zero, _) as res then res.extra
+//│ ║        	                                                         ^^^^^^^^^
+//│ ╟── Instance of class 'Pair' does not contain member 'extra'
+//│ ║  l.+1: 	if new Wide(0, 1, 'e) is Pair(0 => 'zero, _) as res then res.extra
+//│ ╙──      	                         ^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect "ZERO"
+if new Cell(0) is Cell(0 => 'zero) as res then res.content.toUpperCase()
+//│ = "ZERO"
+
+:e
+if new Cell(0) is Cell(0 => 'zero) as res then res.content.toFixed(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if new Cell(0) is Cell(0 => 'zero) as res then res.content.toFixed(1)
+//│ ║        	                                               ^^^^^^^^^^^^^^^^^^^
+//│ ╟── String literal does not contain member 'toFixed'
+//│ ║  l.+1: 	if new Cell(0) is Cell(0 => 'zero) as res then res.content.toFixed(1)
+//│ ╙──      	                            ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect "ZERO"
+if new Cell(new Cell(0)) is Cell(Cell(0 => 'zero)) as res then res.content.content.toUpperCase()
+//│ = "ZERO"
+
+:expect "ZERO"
+if [new Cell(0), 1] is [Cell(0 => 'zero), _] as res then res.0.content.toUpperCase()
+//│ = "ZERO"
+
+:expect "zero"
+if new Pair(0, 1) is (Pair(0 => 'zero, _) | Pair(_, 1)) as res then res.first.toString()
+//│ = "zero"
+
+// The class and the values that the transformation captures can be local.
+:expect "1.0"
+private fun local(key) =
+  class Local(val value)
+  if new Local(key) is Local((Int as n) => [n, key]) as res then res.value.1 else 'none
+local(1).toFixed(1)
+//│ = "1.0"
+
+// The body of the class receives the arguments of the new instance.
+:expect "A!"
+private class Shout(val text) { fun shout = text.toUpperCase() }
+if new Shout('a) is Shout((Str as s) => s + "!") as res then res.shout
+//│ = "A!"
+
+:e
+private class Whisper(val text) { fun whisper = text.toLowerCase() }
+if new Cell(0) is Cell(0 => new Whisper(1)) as res then res.content.whisper
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private class Whisper(val text) { fun whisper = text.toLowerCase() }
+//│ ║        	                                                ^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toLowerCase'
+//│ ║  l.+2: 	if new Cell(0) is Cell(0 => new Whisper(1)) as res then res.content.whisper
+//│ ╙──      	                                        ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Like a written instantiation, the new instance also supplies the fields that the pattern
+// keeps to the parameters of its class. `relabel` is exposed, so `x` can come from another
+// file: the new instance then takes the `items` of this value, whose shape is unknown.
+:e
+private class Sized(val items, val label) { fun size = items.length }
+fun relabel(x) = if x is Sized(_, (Str as s) => s + "!") as res then res.size else 0
+relabel(new Sized([1, 2], 'two))
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private class Sized(val items, val label) { fun size = items.length }
+//│ ║        	                                                       ^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'length' of a value with unknown shape.
+//│ ╟── This constructor field may contain a value of unknown shape.
+//│ ║  l.+1: 	private class Sized(val items, val label) { fun size = items.length }
+//│ ║        	                        ^^^^^
+//│ ╟── Parameter 'x' admits values of unknown shape.
+//│ ║  l.+2: 	fun relabel(x) = if x is Sized(_, (Str as s) => s + "!") as res then res.size else 0
+//│ ║        	            ^
+//│ ╟── 'relabel' is exposed by this compilation unit.
+//│ ║  l.+2: 	fun relabel(x) = if x is Sized(_, (Str as s) => s + "!") as res then res.size else 0
+//│ ╙──      	^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// A record pattern returns its input where its sub-patterns return the fields that they match.
+:expect "B"
+if record is (a: 0) as res then res.b.toUpperCase()
+//│ = "B"
+
+:expect "0.0"
+if nested is ~(cell: 0) as res then res.cell.content.toFixed(1)
+//│ = "0.0"
+
+// A record pattern that transforms a field returns a record of the outputs of its sub-patterns.
+:expect ["ZERO", "B"]
+if record is (a: 0 => 'zero, b: Str) as res then [res.a.toUpperCase(), res.b.toUpperCase()]
+//│ = ["ZERO", "B"]
+
+// This record only has the fields of the pattern.
+:e
+if record is (a: 0 => 'zero) as res then res.b
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if record is (a: 0 => 'zero) as res then res.b
 //│ ║        	                                         ^^^^^
-//│ ╟── Cannot resolve member 'a' of a value with unknown shape.
-//│ ╟── The output shape of this pattern is not yet known.
-//│ ║  l.+1: 	if record is (a: 0 => 'zero) as res then res.a.toUpperCase()
+//│ ╟── Record literal does not contain member 'b'
+//│ ║  l.+1: 	if record is (a: 0 => 'zero) as res then res.b
 //│ ╙──      	              ^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
-//│ ║  l.+1: 	if record is (a: 0 => 'zero) as res then res.a.toUpperCase()
-//│ ╙──      	                                         ^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect ["ZERO", "ZERO"]
+[if new Cell(record) is Cell((a: 0 => 'zero)) as res then res.content.a.toUpperCase(),
+  if nested is (cell: Cell(0 => 'zero)) as res then res.cell.content.toUpperCase()]
+//│ = ["ZERO", "ZERO"]
+
+
+// A pattern definition returns such results as well.
+
+pattern Zeroed = Cell(0 => 'zero)
+pattern ZeroedField = (a: 0 => 'zero)
+
+:expect ["ZERO", "ZERO"]
+[if new Cell(0) is Zeroed as res then res.content.toUpperCase(), if record is ZeroedField as res then res.a.toUpperCase()]
+//│ = ["ZERO", "ZERO"]
+
+// The new instance has the fields that the other sub-patterns return.
+:expect ["x!", 2]
+private pattern Relabel = Pair(_, (Str as s) => s + "!")
+[if new Pair([1, 2], 'x) is Relabel as res then res.second, if new Pair([1, 2], 'x) is Relabel as res then res.first.length]
+//│ = ["x!", 2]
+
+// Other files can match any value against an exposed definition. The new instance then takes
+// the `first` of this value, whose shape is unknown.
+:e
+pattern Relabeled = Pair(_, (Str as s) => s + "!")
+if new Pair([1, 2], 'x) is Relabeled as res then res.first.length
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	if new Pair([1, 2], 'x) is Relabeled as res then res.first.length
+//│ ║        	                                                 ^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'length' of a value with unknown shape.
+//│ ╟── This constructor field may contain a value of unknown shape.
+//│ ║  l.XX: 	class Pair(val first, val second) { fun describe = 'pair }
+//│ ║        	               ^^^^^
+//│ ╟── Pattern 'Relabeled' accepts values of unknown shape.
+//│ ║  l.+1: 	pattern Relabeled = Pair(_, (Str as s) => s + "!")
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── 'Relabeled' is exposed by this compilation unit.
+//│ ║  l.+1: 	pattern Relabeled = Pair(_, (Str as s) => s + "!")
+//│ ╙──      	^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// FIXME: The result of a named pattern supplies no value to the terms that read it.
-// A selection on a value that only comes from such a result has no target, and resolution
-// misses the result among the values that reach another term.
+// A sub-pattern that names a pattern definition returns its input if the pattern of the
+// definition does, which resolution learns when the head of the sub-pattern is resolved.
+
+pattern Increment = (Int as n) => n + 1
+pattern Small = 0 | 1
+pattern Spell = 0 => 'zero | 1 => 'one
+pattern Chain = null | Cell(Chain)
+pattern Counted = null => 0 | Cell(Counted)
+
+:expect ["2.0", "1.0", "E", "ONE"]
+[if new Cell(1) is Cell(Increment) as res then res.content.toFixed(1), if new Cell(1) is Cell(Small) as res then res.content.toFixed(1),
+  if new Wide(0, 1, 'e) is Pair(Small, _) as res then res.extra.toUpperCase(),
+  if new Cell(1) is Cell(Spell) as res then res.content.toUpperCase()]
+//│ = ["2.0", "1.0", "E", "ONE"]
+
+:expect ["1.0", "B"]
+if record is (a: Increment, b: Str) as res then [res.a.toFixed(1), res.b.toUpperCase()]
+//│ = ["1.0", "B"]
+
+// `Increment` transforms its input, so the result is a new `Pair`, which has no member `extra`.
+:e
+if new Wide(1, 1, 'e) is Pair(Increment, _) as res then res.extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if new Wide(1, 1, 'e) is Pair(Increment, _) as res then res.extra
+//│ ║        	                                                        ^^^^^^^^^
+//│ ╟── Instance of class 'Pair' does not contain member 'extra'
+//│ ║  l.+1: 	if new Wide(1, 1, 'e) is Pair(Increment, _) as res then res.extra
+//│ ╙──      	                         ^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+if new Cell(1) is Cell(Spell) as res then res.content.toFixed(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if new Cell(1) is Cell(Spell) as res then res.content.toFixed(1)
+//│ ║        	                                          ^^^^^^^^^^^^^^^^^^^
+//│ ╟── String literal does not contain member 'toFixed'
+//│ ║  l.XX: 	pattern Spell = 0 => 'zero | 1 => 'one
+//│ ║        	                     ^^^^^
+//│ ╟── String literal does not contain member 'toFixed'
+//│ ║  l.XX: 	pattern Spell = 0 => 'zero | 1 => 'one
+//│ ╙──      	                                  ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A recursive definition returns its input if no pattern that it reaches returns another value.
+:expect ["E", "0.0"]
+[if new Wide(new Cell(null), 1, 'e) is Pair(Chain, _) as res then res.extra.toUpperCase(),
+  if new Pair(new Cell(null), 1) is Pair(Counted, _) as res then res.first.content.toFixed(1)]
+//│ = ["E", "0.0"]
+
+:e
+if new Wide(new Cell(null), 1, 'e) is Pair(Counted, _) as res then res.extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if new Wide(new Cell(null), 1, 'e) is Pair(Counted, _) as res then res.extra
+//│ ║        	                                                                   ^^^^^^^^^
+//│ ╟── Instance of class 'Pair' does not contain member 'extra'
+//│ ║  l.+1: 	if new Wide(new Cell(null), 1, 'e) is Pair(Counted, _) as res then res.extra
+//│ ╙──      	                                      ^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A tuple pattern and a record pattern return their input or a new value for the same reason.
+:expect [3, "ONE", "ZERO"]
+[if [0, 1, 2] is [Small, ...rest] as res then res.length, if [1, 2] is [Spell, _] as res then res.0.toUpperCase(),
+  if record is (a: Spell) as res then res.a.toUpperCase()]
+//│ = [3, "ONE", "ZERO"]
+
+:e
+if [1, 2] is [Small, _] as res then res.0.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if [1, 2] is [Small, _] as res then res.0.toUpperCase()
+//│ ║        	                                    ^^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	if [1, 2] is [Small, _] as res then res.0.toUpperCase()
+//│ ╙──      	    ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+if record is (a: Small) as res then res.a.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if record is (a: Small) as res then res.a.toUpperCase()
+//│ ║        	                                    ^^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.XX: 	let record = {a: 0, b: 'b}
+//│ ╙──      	                 ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// Nullable passes a successful argument's value through. Boxed must decide whether
+// to rebuild its Cell where P is unconstrained. An enclosing Pair uses that result.
+
+pattern Nullable(pattern P) = null | P
+pattern Boxed(pattern P) = Cell(P)
+
+:expect ["E", false, 2]
+[if new Wide(1, 1, 'e) is Pair(Nullable(Small), _) as res then res.extra.toUpperCase(),
+  if new Wide(new Cell(1), 1, 'e) is Pair(Boxed(Small), _) as res then res is Wide,
+  if new Pair(new Cell(1), 1) is Pair(Boxed(Increment), _) as res then res.first.content]
+//│ = ["E", false, 2]
+
+:e
+if new Wide(1, 1, 'e) is Pair(Nullable(Increment), _) as res then res.extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if new Wide(1, 1, 'e) is Pair(Nullable(Increment), _) as res then res.extra
+//│ ║        	                                                                  ^^^^^^^^^
+//│ ╟── Instance of class 'Pair' does not contain member 'extra'
+//│ ║  l.+1: 	if new Wide(1, 1, 'e) is Pair(Nullable(Increment), _) as res then res.extra
+//│ ╙──      	                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+if new Wide(new Cell(1), 1, 'e) is Pair(Boxed(Increment), _) as res then res.extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if new Wide(new Cell(1), 1, 'e) is Pair(Boxed(Increment), _) as res then res.extra
+//│ ║        	                                                                         ^^^^^^^^^
+//│ ╟── Instance of class 'Pair' does not contain member 'extra'
+//│ ║  l.+1: 	if new Wide(new Cell(1), 1, 'e) is Pair(Boxed(Increment), _) as res then res.extra
+//│ ╙──      	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The result is a new instance if one of the patterns that name the definition supplies an
+// argument that returns another value than its input.
+:e
+if new Wide(1, 1, 'e) is Pair(Nullable(Small), Nullable(Increment)) as res then res.extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if new Wide(1, 1, 'e) is Pair(Nullable(Small), Nullable(Increment)) as res then res.extra
+//│ ║        	                                                                                ^^^^^^^^^
+//│ ╟── Instance of class 'Pair' does not contain member 'extra'
+//│ ║  l.+1: 	if new Wide(1, 1, 'e) is Pair(Nullable(Small), Nullable(Increment)) as res then res.extra
+//│ ╙──      	                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A recursive definition can supply its own parameters to itself.
+pattern Nested(pattern P) = P | Cell(Nested(P))
+
+:expect [false, false]
+[if new Wide(new Cell(1), 1, 'e) is Pair(Nested(Small), _) as res then res is Wide,
+  if new Wide(new Cell(1), 1, 'e) is @annotations.compile Pair(Nested(Small), _) as res then res is Wide]
+//│ = [false, false]
+
+:e
+if new Wide(new Cell(1), 1, 'e) is Pair(Nested(Increment), _) as res then res.extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if new Wide(new Cell(1), 1, 'e) is Pair(Nested(Increment), _) as res then res.extra
+//│ ║        	                                                                          ^^^^^^^^^
+//│ ╟── Instance of class 'Pair' does not contain member 'extra'
+//│ ║  l.+1: 	if new Wide(new Cell(1), 1, 'e) is Pair(Nested(Increment), _) as res then res.extra
+//│ ╙──      	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The pattern of a definition cannot tell which arguments its parameters take, so it returns
+// a new instance where it returns the output of a parameter in a field.
+:expect [false, true]
+let cell = new Cell(1)
+[(if cell is Boxed(Small) as res then res) === cell, (if cell is Nullable(Cell) as res then res) === cell]
+//│ = [false, true]
+//│ cell = Cell(1)
+
+
+// The result of a named pattern reaches the terms that read it.
 class Named { fun name = 'named }
 class Anonymous
 pattern Forget = Named => new Anonymous()
 
 // `Anonymous` has no member `name`.
-:breakme
 :e
 private fun nameOf(x) = x.name
-let named = new Named()
-[nameOf(named), if named is Forget as res then nameOf(res)]
-//│ = ["named", undefined]
-//│ named = Named
+if new Named() is Forget as res then nameOf(res)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private fun nameOf(x) = x.name
+//│ ║        	                        ^^^^^^
+//│ ╟── Instance of class 'Anonymous' does not contain member 'name'
+//│ ║  l.XX: 	pattern Forget = Named => new Anonymous()
+//│ ╙──      	                          ^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// An unconstrained field parameter can change a field. Both matchers rebuild
+// a Pair even when a caller supplies a wildcard.
+private pattern Fields(pattern P) = Pair(P, _)
+let wide = new Wide(1, 2, 'extra)
+//│ wide = Wide(_, _, "extra")
+
+:expect [false, false]
+[if wide is Fields(_) as value then value is Wide,
+  if wide is @annotations.compile Fields(_) as value then value is Wide]
+//│ = [false, false]
+
+// The rebuilt pair has no subclass field.
+:e
+if wide is @annotations.compile Fields(_) as value then value.extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if wide is @annotations.compile Fields(_) as value then value.extra
+//│ ║        	                                                        ^^^^^^^^^^^
+//│ ╟── Instance of class 'Pair' does not contain member 'extra'
+//│ ║  l.XX: 	private pattern Fields(pattern P) = Pair(P, _)
+//│ ╙──      	                                    ^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// A caller can still rely on a transparent pattern that simply forwards
+// the parameter's output without putting it in a structure.
+:expect ["EXTRA", "EXTRA"]
+[if wide is Pair(Nullable(_), _) as r then r.extra.toUpperCase(),
+  if wide is @annotations.compile Pair(Nullable(_), _) as r then r.extra.toUpperCase()]
+//│ = ["EXTRA", "EXTRA"]
+
+// Rebuilding a lazy tuple supplies the lazy collection interface in both matchers.
+:expect [[1, 2], [1, 2]]
+private pattern Items(pattern P) = [P, .._]
+[if [1, 2] is Items(_) as r then r.materialize(),
+  if [1, 2] is @annotations.compile Items(_) as r then r.materialize()]
+//│ = [[1, 2], [1, 2]]
+
+
+// Both outputs of a conjunction are available by position.
+:expect "ONE"
+private pattern PairUp = (1 => 'one) & (1 => 2)
+if 1 is PairUp as pair then pair.0.toUpperCase()
+//│ = "ONE"
+
+
+// Nested conjunctions preserve the position of each pair.
+:expect ["ONE", "2.0"]
+private pattern NestedPair = PairUp & 1
+[if 1 is NestedPair as result then result.0.0.toUpperCase(),
+  if 1 is @annotations.compile NestedPair as result then result.0.1.toFixed(1)]
+//│ = ["ONE", "2.0"]
+
+// A rebuilt instance holds the pair of a conjunction in its field.
+:expect ["ONE", "ONE"]
+[if new Pair(1, 2) is Pair((1 => 'one) & _, _) as r then r.first.0.toUpperCase(),
+  if new Pair(1, 2) is @annotations.compile Pair((1 => 'one) & _, _) as r then r.first.0.toUpperCase()]
+//│ = ["ONE", "ONE"]
+
+
+// A string cannot enter the Int arm. The string result of that arm
+// should not make toUpperCase available on the integer from the Str arm.
+:e
+private pattern Switch = Str => 1 | Int => 'one
+if 's is Switch as value then value.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	if 's is Switch as value then value.toUpperCase()
+//│ ║        	                              ^^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	private pattern Switch = Str => 1 | Int => 'one
+//│ ╙──      	                                ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// Both alternatives are reachable, but at different sites. The string
+// produced at the first site cannot supply a member of the second result.
+:e
+private pattern Flip = Str => 1 | Int => 'hi
+[if 1 is Flip as x then x.toUpperCase(), if 's is Flip as y then y.toUpperCase()]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	[if 1 is Flip as x then x.toUpperCase(), if 's is Flip as y then y.toUpperCase()]
+//│ ║        	                                                                 ^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	private pattern Flip = Str => 1 | Int => 'hi
+//│ ╙──      	                              ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect ["HI", "1.0"]
+private pattern Switched = Str => 1 | Int => 'hi
+[if 1 is @annotations.compile Switched as x then x.toUpperCase(), Switched.apply('s).toFixed(1)]
+//│ = ["HI", "1.0"]
+
+// An extraction parameter is a variable that the pattern of the definition binds. Resolution is
+// not flow-sensitive, so at each use the parameter holds the results of both alternatives,
+// whichever one the input of that use reaches. Default resolution accepts both selections.
+:re
+private pattern FlipTo(x) = (Str => 1 | Int => 'hi) as x
+[if 1 is FlipTo(a) then a.toFixed(1) else 'no, if 's is FlipTo(b) then b.toUpperCase() else 'no]
+//│ ═══[RUNTIME ERROR] TypeError: output33.toFixed is not a function
+
+
+// The choice to rebuild also changes which record fields callers can see.
+// Both matchers should agree on the presence of b.
+private pattern Field(pattern P) = (a: P)
+
+:expect [false, false]
+[if record is Field(_) as value then value is (b: _),
+  if record is @annotations.compile Field(_) as value then value is (b: _)]
+//│ = [false, false]
+
+
+// Eager resolution checks all candidates reaching each selection.
+#lang(eagerResolution: true)
+
+// For the same reason as with FlipTo above, eager resolution checks the results of both
+// alternatives at each use.
+:e
+private pattern FlipBack(x) = (Str => 1 | Int => 'hi) as x
+[if 1 is FlipBack(a) then a.toUpperCase() else 'no, if 's is FlipBack(b) then b.toFixed(1) else 'no]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	[if 1 is FlipBack(a) then a.toUpperCase() else 'no, if 's is FlipBack(b) then b.toFixed(1) else 'no]
+//│ ║        	                                                                              ^^^^^^^^^
+//│ ╟── String literal does not contain member 'toFixed'
+//│ ║  l.+1: 	private pattern FlipBack(x) = (Str => 1 | Int => 'hi) as x
+//│ ╙──      	                                                 ^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	[if 1 is FlipBack(a) then a.toUpperCase() else 'no, if 's is FlipBack(b) then b.toFixed(1) else 'no]
+//│ ║        	                          ^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	private pattern FlipBack(x) = (Str => 1 | Int => 'hi) as x
+//│ ╙──      	                                      ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

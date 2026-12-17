@@ -159,3 +159,12 @@ mixedOpen()
 (1 as dyn)()
 //│ ═══[RUNTIME ERROR] TypeError: 1 is not a function
 
+// Resolution does not follow a call through a dynamic selection. The method receives an integer
+// that its only static call does not supply, and fails at run time.
+:re
+private class Trimmer {
+  fun trim(text) = text.trim()
+}
+[new Trimmer().trim('ok), new Trimmer().("trim")(1)]
+//│ ═══[RUNTIME ERROR] TypeError: text.trim is not a function
+
