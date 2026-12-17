@@ -5645,17 +5645,20 @@ class NewResolver:
       start: shape =>
         if aggregate.currentShapes.add(shape) then aggregate.notifyShapeListeners(shape)
 
+  /** Two activations can contribute to the same result if they agree on every shared binder. */
+  private def compatibleActivations(requested: TypeSubstitution, instances: TypeSubstitution): Bool =
+    requested.forall((parameter, instance) => instances.get(parameter).forall(_ eq instance))
+
   private def activationListener(receive: ShapeListener[Shape])(using ResolutionContext): ShapeListener[ShapeEvent] =
     // A request and event are compatible when their activation maps agree on
     // shared keys; an empty source request accepts all activations. Unwrap the
     // event and supply that activation to the receiving operation, without
     // replacing the enclosed value's independent caller-side substitution.
     val requestedInstances = rctx.instances
-    def compatible(instances: TypeSubstitution): Bool =
-      requestedInstances.forall((parameter, instance) => instances.get(parameter).forall(_ eq instance))
     event => event match
       case ActivatedShapeEvent(value, instances) =>
-        if compatible(instances) then receive(value)(using rctx.withInstances(requestedInstances.withOverrides(instances)))
+        if compatibleActivations(requestedInstances, instances) then
+          receive(value)(using rctx.withInstances(requestedInstances.withOverrides(instances)))
       case value: TermShape => receive(instantiateShape(value, rctx.instances))
       case symbol: SymShape => receive(symbol)
 
@@ -5780,7 +5783,15 @@ class NewResolver:
           TupleShape.ValueField(RecordShape(record, record.stats.collect {
             case field: RcdField => RecordShape.Field(field)
           })(using defining), Nil) :: Nil
-        def expand(elems: Ls[Elem], reversed: Ls[TupleShape.Element])(using ResolutionContext): Unit = elems match
+        // A prefix constrains which later operands can occur with it. Keep its
+        // activation separate from the tuple producer's. In [...prefix, ...items]
+        // with items: Array[T], reading items under the prefix's substitution
+        // would put that caller's T into the element flow shared by all callers.
+        // Publishing the completed layout under it would likewise specialize
+        // the tuple for every listener, including those of other callers.
+        val producer = rctx.instances
+        def expand(elems: Ls[Elem], reversed: Ls[TupleShape.Element], prefix: TypeSubstitution)
+            (using ResolutionContext): Unit = elems match
           case Nil =>
             // A sole eager spread of an array preserves its layout and collection interface.
             // Besides avoiding wrappers, this lets recursive rest forwarding
@@ -5792,11 +5803,13 @@ class NewResolver:
             publish(shape)
           // Lowering evaluates fields in source order, but packs all named
           // fields into one trailing record. Shape positions must match that layout.
-          case Fld(_, _, S(_)) :: rest => expand(rest, reversed)
-          case (field: Fld) :: rest => expand(rest, TupleShape.Field(field, Nil) :: reversed)
+          case Fld(_, _, S(_)) :: rest => expand(rest, reversed, prefix)
+          case (field: Fld) :: rest => expand(rest, TupleShape.Field(field, Nil) :: reversed, prefix)
           case Spd(_, term, _) :: rest =>
             val spreadKey = new Object
-            listenTermViews(term): sh =>
+            def observe(sh: ShapeObserver.Value)(using ResolutionContext): Unit =
+              def extend(operand: TupleShape.Spread): Unit =
+                expand(rest, operand :: reversed, prefix.withOverrides(rctx.instances))(using rctx.withInstances(producer))
               val inputs = rctx.state.spreadInputs.getOrElseUpdate(spreadKey, mutable.Set.empty)
               sh match
                 case Marked(shape: TupleShape, marks) =>
@@ -5814,12 +5827,12 @@ class NewResolver:
                       // Widening can give several inputs the same prefix. Deduplicate
                       // before installing listeners for the remaining operands.
                       if inputs.add(ShapeIdentity.key(Marked(spread, marks))) then
-                        expand(rest, TupleShape.Spread(spread, marks) :: reversed)
-                    else expand(rest, TupleShape.Spread(shape, marks) :: reversed)
+                        extend(TupleShape.Spread(spread, marks))
+                    else extend(TupleShape.Spread(shape, marks))
                 case Marked(_: DynShape, marks) =>
                   if inputs.add(ShapeIdentity.key(sh)) then
                     val spread = TupleShape(term, TupleShape.Unknown(term, TupleShape.ValueField(DynShape(), Nil)) :: Nil)(this)
-                    expand(rest, TupleShape.Spread(spread, marks) :: reversed)
+                    extend(TupleShape.Spread(spread, marks))
                 case shape =>
                   // An iterable spread contributes an unknown number of elements,
                   // so its candidates would differ only in their element values.
@@ -5842,8 +5855,10 @@ class NewResolver:
                   val element = TupleShape.TypedField(TypeArgument.invariant(declaredType(flow.elements, Map.empty)), Nil)
                   val spread = TupleShape(term, TupleShape.Unknown(term, element) :: Nil)(this)
                   if inputs.add(ShapeIdentity.key(spread)) then
-                    expand(rest, TupleShape.Spread(spread, NoMarks) :: reversed)
-        expand(elements, Nil)
+                    extend(TupleShape.Spread(spread, NoMarks))
+            listenTerm(term): value =>
+              if compatibleActivations(prefix, rctx.instances) then listenInstanceViews(value)(observe)
+        expand(elements, Nil, producer)
     case record: Rcd => listenAggregate(record, listener): publish =>
         def expand(stats: Ls[Statement], reversed: Ls[RecordShape.Element])(using ResolutionContext): Unit = stats match
           case Nil =>
