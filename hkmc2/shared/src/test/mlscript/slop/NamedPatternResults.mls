@@ -43,7 +43,7 @@ if new Triangle is Shape as shape then shape.describe else 'none
 
 pattern Half = (Int as n) => n / 2
 pattern Halves = [Half as a, Half as b] => [a, b]
-pattern Normalize = ("yes" => true) | ("no" => false) | Bool
+pattern Normalize = "yes" => true | "no" => false | Bool
 pattern Unnamed = Circle => new Triangle
 
 :expect "6.0"
@@ -118,15 +118,15 @@ if [Circle(1), Square(2)] is Pair(a, b) then b.radius
 
 // A recursive definition matches the parts of its input in further activations.
 
-pattern Last = ([x] => x) | ([_, Last as last] => last)
-pattern Depth = (null => 0) | ([_, Depth as depth] => depth + 1)
+pattern Last = [x] => x | [_, Last as last] => last
+pattern Depth = null => 0 | [_, Depth as depth] => depth + 1
 
 :expect "2.0"
 if [1, [2, null]] is Depth as depth then depth.toFixed(1)
 //│ = "2.0"
 
 :expect ["A", "2.0"]
-private pattern Final = ([x] => x) | ([_, Final as final] => final)
+private pattern Final = [x] => x | [_, Final as final] => final
 [if [1, ['a]] is Final as final then final.toUpperCase(), if ['a, [2]] is Final as final then final.toFixed(1)]
 //│ = ["A", "2.0"]
 
@@ -134,7 +134,7 @@ private pattern Final = ([x] => x) | ([_, Final as final] => final)
 // recursion, like the result of a recursive function. Each pattern that names the definition
 // receives it, so the string of the first pattern resolves the selection of the second one.
 :re
-private pattern Final = ([x] => x) | ([_, Final as final] => final)
+private pattern Final = [x] => x | [_, Final as final] => final
 [if [1, ['a]] is Final as final then final.toUpperCase(), if [1, [2]] is Final as final then final.toUpperCase()]
 //│ ═══[RUNTIME ERROR] TypeError: output26.toUpperCase is not a function
 
@@ -154,20 +154,20 @@ private fun lastOf(xs) = if xs is
 //│ ║        	                                   ^^^^^^^^^^^^^^^^
 //│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
 //│ ╟── Pattern 'Last' accepts values of unknown shape.
-//│ ║  l.XX: 	pattern Last = ([x] => x) | ([_, Last as last] => last)
+//│ ║  l.XX: 	pattern Last = [x] => x | [_, Last as last] => last
 //│ ║        	^^^^^^^^^^^^
 //│ ╟── 'Last' is exposed by this compilation unit.
-//│ ║  l.XX: 	pattern Last = ([x] => x) | ([_, Last as last] => last)
+//│ ║  l.XX: 	pattern Last = [x] => x | [_, Last as last] => last
 //│ ╙──      	^^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	[if [1, ['a]] is Last as last then last.toUpperCase(), if ['a, [2]] is Last as last then last.toFixed(1)]
 //│ ║        	                                                                                         ^^^^^^^^^^^^
 //│ ╟── Cannot resolve member 'toFixed' of a value with unknown shape.
 //│ ╟── Pattern 'Last' accepts values of unknown shape.
-//│ ║  l.XX: 	pattern Last = ([x] => x) | ([_, Last as last] => last)
+//│ ║  l.XX: 	pattern Last = [x] => x | [_, Last as last] => last
 //│ ║        	^^^^^^^^^^^^
 //│ ╟── 'Last' is exposed by this compilation unit.
-//│ ║  l.XX: 	pattern Last = ([x] => x) | ([_, Last as last] => last)
+//│ ║  l.XX: 	pattern Last = [x] => x | [_, Last as last] => last
 //│ ╙──      	^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 

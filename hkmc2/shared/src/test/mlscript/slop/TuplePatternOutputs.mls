@@ -2,7 +2,7 @@
 :checkIR
 
 // Only the selected alternative transforms the element, once per match.
-pattern P = [1 | (2 => print("!"); 3)]
+pattern P = [1 | 2 => print("!"); 3]
 
 :expect [3]
 P.apply([2])
@@ -56,22 +56,22 @@ MapBoth.apply(Increment, [1, 0])
 
 // A chain tests the transformed element, which may have a different type.
 :expect "A"
-if [0] is [(0 => 'a)] as [x] then x.toUpperCase()
+if [0] is [0 => 'a] as [x] then x.toUpperCase()
 //│ = "A"
 
 :e
-if ["a"] is [(Str => 0)] as [x] then x.toUpperCase()
+if ["a"] is [Str => 0] as [x] then x.toUpperCase()
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if ["a"] is [(Str => 0)] as [x] then x.toUpperCase()
-//│ ║        	                                     ^^^^^^^^^^^^^
+//│ ║  l.+1: 	if ["a"] is [Str => 0] as [x] then x.toUpperCase()
+//│ ║        	                                   ^^^^^^^^^^^^^
 //│ ╟── Integer literal does not contain member 'toUpperCase'
-//│ ║  l.+1: 	if ["a"] is [(Str => 0)] as [x] then x.toUpperCase()
-//│ ╙──      	                     ^
+//│ ║  l.+1: 	if ["a"] is [Str => 0] as [x] then x.toUpperCase()
+//│ ╙──      	                    ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // A transformation may change one nested field while a sibling keeps its interface.
 :expect ["A", "B"]
-if [[1], 'b] is [[(1 => 'a) | (2 => 'c)], _] as [[x], y] then [x.toUpperCase(), y.toUpperCase()]
+if [[1], 'b] is [[1 => 'a | 2 => 'c], _] as [[x], y] then [x.toUpperCase(), y.toUpperCase()]
 //│ = ["A", "B"]
 
 // A named element matcher can change one field without changing the array interface.
@@ -83,32 +83,32 @@ if [1, 'b] is [Increment, _] as xs then [xs.length, xs.1.toUpperCase()]
 // A tuple pattern with a spread also returns a new tuple when a sub-pattern changes its
 // input. Selections on the result must see the outputs, not the matched elements.
 :expect "ZERO"
-if [0, 'a] is [(0 => 'zero), ...rest] as res then res.0.toUpperCase()
+if [0, 'a] is [0 => 'zero, ...rest] as res then res.0.toUpperCase()
 //│ = "ZERO"
 
 :e
-if ['a, 1] is [(Str => 0), ...rest] as res then res.0.toUpperCase()
+if ['a, 1] is [Str => 0, ...rest] as res then res.0.toUpperCase()
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if ['a, 1] is [(Str => 0), ...rest] as res then res.0.toUpperCase()
-//│ ║        	                                                ^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	if ['a, 1] is [Str => 0, ...rest] as res then res.0.toUpperCase()
+//│ ║        	                                              ^^^^^^^^^^^^^^^^^
 //│ ╟── Integer literal does not contain member 'toUpperCase'
-//│ ║  l.+1: 	if ['a, 1] is [(Str => 0), ...rest] as res then res.0.toUpperCase()
-//│ ╙──      	                       ^
+//│ ║  l.+1: 	if ['a, 1] is [Str => 0, ...rest] as res then res.0.toUpperCase()
+//│ ╙──      	                      ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // The elements of the middle output take the place of the matched slice.
 :expect "XY"
-if [0, 1, 'a] is [0, ...([_] => ['x, 'y]), (Str => 5)] as res then res.1.toUpperCase() + res.2.toUpperCase()
+if [0, 1, 'a] is [0, ...[_] => ['x, 'y], Str => 5] as res then res.1.toUpperCase() + res.2.toUpperCase()
 //│ = "XY"
 
 :e
-if [0, 1, 'a] is [0, ...([_] => ['x, 'y]), (Str => 5)] as res then res.3.toUpperCase()
+if [0, 1, 'a] is [0, ...[_] => ['x, 'y], Str => 5] as res then res.3.toUpperCase()
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if [0, 1, 'a] is [0, ...([_] => ['x, 'y]), (Str => 5)] as res then res.3.toUpperCase()
-//│ ║        	                                                                   ^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	if [0, 1, 'a] is [0, ...[_] => ['x, 'y], Str => 5] as res then res.3.toUpperCase()
+//│ ║        	                                                               ^^^^^^^^^^^^^^^^^
 //│ ╟── Integer literal does not contain member 'toUpperCase'
-//│ ║  l.+1: 	if [0, 1, 'a] is [0, ...([_] => ['x, 'y]), (Str => 5)] as res then res.3.toUpperCase()
-//│ ╙──      	                                                   ^
+//│ ║  l.+1: 	if [0, 1, 'a] is [0, ...[_] => ['x, 'y], Str => 5] as res then res.3.toUpperCase()
+//│ ╙──      	                                                ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // A spread pattern that changes nothing returns its input, which stays mutable.

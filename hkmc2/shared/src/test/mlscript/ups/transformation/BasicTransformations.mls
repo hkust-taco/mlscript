@@ -19,7 +19,7 @@ assert 1 is P as r, r
 
 // Each alternative supplies the value of the matched tuple element.
 pattern Bin =
-  [(1 => true) | (_ => false)]
+  [1 => true | _ => false]
 
 fun f(x) = if x is Bin as res then res
 

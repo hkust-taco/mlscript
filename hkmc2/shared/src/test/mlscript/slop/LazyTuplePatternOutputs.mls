@@ -11,15 +11,15 @@ let joined = [1, ..[2]]
 //│ joined = [1, 2]
 
 :expect [1, 2]
-if [0, 2] is [(0 => 1), .._] as result then result
+if [0, 2] is [0 => 1, .._] as result then result
 //│ = [1, 2]
 
 :expect 2
-if [0, 2] is [(0 => 1), .._] as result then result.length
+if [0, 2] is [0 => 1, .._] as result then result.length
 //│ = 2
 
 :expect 2
-if [0, 2] is [(0 => 1), .._] as result then result.materialize().length
+if [0, 2] is [0 => 1, .._] as result then result.materialize().length
 //│ = 2
 
 
@@ -27,6 +27,6 @@ if [0, 2] is [(0 => 1), .._] as result then result.materialize().length
 pattern Expand = [1] => ['x, 'y]
 
 :expect [4, "XY", [0, "x", "y", 3]]
-if [0, 1, 2] is [0, ..Expand, (2 => 3)] as result then
+if [0, 1, 2] is [0, ..Expand, 2 => 3] as result then
   [result.length, result.1.toUpperCase() + result.2.toUpperCase(), result.materialize()]
 //│ = [4, "XY", [0, "x", "y", 3]]

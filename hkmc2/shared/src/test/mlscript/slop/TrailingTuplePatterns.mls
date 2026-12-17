@@ -39,7 +39,7 @@ if [0, 'a, 2] is [..., a, b] then b.toUpperCase()
 
 // Pattern definitions read the same positions, and a rebuilt tuple keeps them.
 pattern LastTwo = [..., a, b] => [a, b]
-pattern Mark = [..., (1 => 'a), (2 => 'b)]
+pattern Mark = [..., 1 => 'a, 2 => 'b]
 
 :expect [1, 2]
 LastTwo.apply([0, 1, 2])
@@ -55,5 +55,5 @@ Mark.apply([0, 1, 2])
 
 // Resolution reads the rebuilt tuple's fields at the same positions.
 :expect "AB"
-if [0, 1, 2] is [..., (1 => 'a), (2 => 'b)] as marked then marked.1.toUpperCase() + marked.2.toUpperCase()
+if [0, 1, 2] is [..., 1 => 'a, 2 => 'b] as marked then marked.1.toUpperCase() + marked.2.toUpperCase()
 //│ = "AB"

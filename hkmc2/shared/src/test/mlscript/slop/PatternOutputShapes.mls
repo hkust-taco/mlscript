@@ -23,54 +23,54 @@ if new Wide(0, 1, 'e) is Pair(0, Int >> Int) as res then res.extra.toUpperCase()
 // A class pattern that transforms a field returns a new instance of its class, which has the
 // outputs of the sub-patterns for fields.
 :expect ["ZERO", "X", "pair"]
-if new Pair(0, 'x) is Pair((0 => 'zero), _) as res then [res.first.toUpperCase(), res.second.toUpperCase(), res.describe]
+if new Pair(0, 'x) is Pair(0 => 'zero, _) as res then [res.first.toUpperCase(), res.second.toUpperCase(), res.describe]
 //│ = ["ZERO", "X", "pair"]
 
 :e
-if new Pair(0, 'x) is Pair((0 => 'zero), _) as res then res.first.toFixed(0)
+if new Pair(0, 'x) is Pair(0 => 'zero, _) as res then res.first.toFixed(0)
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if new Pair(0, 'x) is Pair((0 => 'zero), _) as res then res.first.toFixed(0)
-//│ ║        	                                                        ^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	if new Pair(0, 'x) is Pair(0 => 'zero, _) as res then res.first.toFixed(0)
+//│ ║        	                                                      ^^^^^^^^^^^^^^^^^
 //│ ╟── String literal does not contain member 'toFixed'
-//│ ║  l.+1: 	if new Pair(0, 'x) is Pair((0 => 'zero), _) as res then res.first.toFixed(0)
-//│ ╙──      	                                 ^^^^^
+//│ ║  l.+1: 	if new Pair(0, 'x) is Pair(0 => 'zero, _) as res then res.first.toFixed(0)
+//│ ╙──      	                                ^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // The new instance is no instance of the class of the input.
 :e
-if new Wide(0, 1, 'e) is Pair((0 => 'zero), _) as res then res.extra
+if new Wide(0, 1, 'e) is Pair(0 => 'zero, _) as res then res.extra
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if new Wide(0, 1, 'e) is Pair((0 => 'zero), _) as res then res.extra
-//│ ║        	                                                           ^^^^^^^^^
+//│ ║  l.+1: 	if new Wide(0, 1, 'e) is Pair(0 => 'zero, _) as res then res.extra
+//│ ║        	                                                         ^^^^^^^^^
 //│ ╟── Instance of class 'Pair' does not contain member 'extra'
-//│ ║  l.+1: 	if new Wide(0, 1, 'e) is Pair((0 => 'zero), _) as res then res.extra
-//│ ╙──      	                         ^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	if new Wide(0, 1, 'e) is Pair(0 => 'zero, _) as res then res.extra
+//│ ╙──      	                         ^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :expect "ZERO"
-if new Cell(0) is Cell((0 => 'zero)) as res then res.content.toUpperCase()
+if new Cell(0) is Cell(0 => 'zero) as res then res.content.toUpperCase()
 //│ = "ZERO"
 
 :e
-if new Cell(0) is Cell((0 => 'zero)) as res then res.content.toFixed(1)
+if new Cell(0) is Cell(0 => 'zero) as res then res.content.toFixed(1)
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if new Cell(0) is Cell((0 => 'zero)) as res then res.content.toFixed(1)
-//│ ║        	                                                 ^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	if new Cell(0) is Cell(0 => 'zero) as res then res.content.toFixed(1)
+//│ ║        	                                               ^^^^^^^^^^^^^^^^^^^
 //│ ╟── String literal does not contain member 'toFixed'
-//│ ║  l.+1: 	if new Cell(0) is Cell((0 => 'zero)) as res then res.content.toFixed(1)
-//│ ╙──      	                             ^^^^^
+//│ ║  l.+1: 	if new Cell(0) is Cell(0 => 'zero) as res then res.content.toFixed(1)
+//│ ╙──      	                            ^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :expect "ZERO"
-if new Cell(new Cell(0)) is Cell(Cell((0 => 'zero))) as res then res.content.content.toUpperCase()
+if new Cell(new Cell(0)) is Cell(Cell(0 => 'zero)) as res then res.content.content.toUpperCase()
 //│ = "ZERO"
 
 :expect "ZERO"
-if [new Cell(0), 1] is [Cell((0 => 'zero)), _] as res then res.0.content.toUpperCase()
+if [new Cell(0), 1] is [Cell(0 => 'zero), _] as res then res.0.content.toUpperCase()
 //│ = "ZERO"
 
 :expect "zero"
-if new Pair(0, 1) is (Pair((0 => 'zero), _) | Pair(_, 1)) as res then res.first.toString()
+if new Pair(0, 1) is (Pair(0 => 'zero, _) | Pair(_, 1)) as res then res.first.toString()
 //│ = "zero"
 
 // The class and the values that the transformation captures can be local.
@@ -89,13 +89,13 @@ if new Shout('a) is Shout((Str as s) => s + "!") as res then res.shout
 
 :e
 private class Whisper(val text) { fun whisper = text.toLowerCase() }
-if new Cell(0) is Cell((0 => new Whisper(1))) as res then res.content.whisper
+if new Cell(0) is Cell(0 => new Whisper(1)) as res then res.content.whisper
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	private class Whisper(val text) { fun whisper = text.toLowerCase() }
 //│ ║        	                                                ^^^^^^^^^^^^^^^^
 //│ ╟── Integer literal does not contain member 'toLowerCase'
-//│ ║  l.+2: 	if new Cell(0) is Cell((0 => new Whisper(1))) as res then res.content.whisper
-//│ ╙──      	                                         ^
+//│ ║  l.+2: 	if new Cell(0) is Cell(0 => new Whisper(1)) as res then res.content.whisper
+//│ ╙──      	                                        ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Like a written instantiation, the new instance also supplies the fields that the pattern
@@ -132,30 +132,30 @@ if nested is ~(cell: 0) as res then res.cell.content.toFixed(1)
 
 // A record pattern that transforms a field returns a record of the outputs of its sub-patterns.
 :expect ["ZERO", "B"]
-if record is (a: (0 => 'zero), b: Str) as res then [res.a.toUpperCase(), res.b.toUpperCase()]
+if record is (a: 0 => 'zero, b: Str) as res then [res.a.toUpperCase(), res.b.toUpperCase()]
 //│ = ["ZERO", "B"]
 
 // This record only has the fields of the pattern.
 :e
-if record is (a: (0 => 'zero)) as res then res.b
+if record is (a: 0 => 'zero) as res then res.b
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if record is (a: (0 => 'zero)) as res then res.b
-//│ ║        	                                           ^^^^^
+//│ ║  l.+1: 	if record is (a: 0 => 'zero) as res then res.b
+//│ ║        	                                         ^^^^^
 //│ ╟── Record literal does not contain member 'b'
-//│ ║  l.+1: 	if record is (a: (0 => 'zero)) as res then res.b
-//│ ╙──      	              ^^^^^^^^^^^^^^
+//│ ║  l.+1: 	if record is (a: 0 => 'zero) as res then res.b
+//│ ╙──      	              ^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :expect ["ZERO", "ZERO"]
-[if new Cell(record) is Cell((a: (0 => 'zero))) as res then res.content.a.toUpperCase(),
-  if nested is (cell: Cell((0 => 'zero))) as res then res.cell.content.toUpperCase()]
+[if new Cell(record) is Cell((a: 0 => 'zero)) as res then res.content.a.toUpperCase(),
+  if nested is (cell: Cell(0 => 'zero)) as res then res.cell.content.toUpperCase()]
 //│ = ["ZERO", "ZERO"]
 
 
 // A pattern definition returns such results as well.
 
-pattern Zeroed = Cell((0 => 'zero))
-pattern ZeroedField = (a: (0 => 'zero))
+pattern Zeroed = Cell(0 => 'zero)
+pattern ZeroedField = (a: 0 => 'zero)
 
 :expect ["ZERO", "ZERO"]
 [if new Cell(0) is Zeroed as res then res.content.toUpperCase(), if record is ZeroedField as res then res.a.toUpperCase()]
@@ -193,9 +193,9 @@ if new Pair([1, 2], 'x) is Relabeled as res then res.first.length
 
 pattern Increment = (Int as n) => n + 1
 pattern Small = 0 | 1
-pattern Spell = (0 => 'zero) | (1 => 'one)
+pattern Spell = 0 => 'zero | 1 => 'one
 pattern Chain = null | Cell(Chain)
-pattern Counted = (null => 0) | Cell(Counted)
+pattern Counted = null => 0 | Cell(Counted)
 
 :expect ["2.0", "1.0", "E", "ONE"]
 [if new Cell(1) is Cell(Increment) as res then res.content.toFixed(1), if new Cell(1) is Cell(Small) as res then res.content.toFixed(1),
@@ -224,11 +224,11 @@ if new Cell(1) is Cell(Spell) as res then res.content.toFixed(1)
 //│ ║  l.+1: 	if new Cell(1) is Cell(Spell) as res then res.content.toFixed(1)
 //│ ║        	                                          ^^^^^^^^^^^^^^^^^^^
 //│ ╟── String literal does not contain member 'toFixed'
-//│ ║  l.XX: 	pattern Spell = (0 => 'zero) | (1 => 'one)
-//│ ║        	                      ^^^^^
+//│ ║  l.XX: 	pattern Spell = 0 => 'zero | 1 => 'one
+//│ ║        	                     ^^^^^
 //│ ╟── String literal does not contain member 'toFixed'
-//│ ║  l.XX: 	pattern Spell = (0 => 'zero) | (1 => 'one)
-//│ ╙──      	                                     ^^^^
+//│ ║  l.XX: 	pattern Spell = 0 => 'zero | 1 => 'one
+//│ ╙──      	                                  ^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // A recursive definition returns its input if no pattern that it reaches returns another value.
