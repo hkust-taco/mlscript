@@ -544,6 +544,8 @@ test(p, id(CCC(123)))
 //│ deforest > BB⁰(CCC⁰) ->
 //│ deforest > 	match: x²¹
 //│ deforest > 	fields: x²¹.bb⁰
+//│ deforest > CCC⁰(123) ->
+//│ deforest > 	match: y⁶
 //│ deforest > <<< fusing <<<
 //│ = 141
 
@@ -556,19 +558,33 @@ f(id(A)) + f(A)
 //│ deforest > >>> fusing >>>
 //│ deforest > A⁰ ->
 //│ deforest > 	match: x²²
+//│ deforest > A⁰ ->
+//│ deforest > 	match: x²²
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp, tmp1, tmp2, f$x_A, f$x_rest, f$f, deforest$lam;
+//│ let tmp, tmp1, tmp2, f$x_A, f$x_rest, f$x_A1, f$x_rest1, f$f, f$f1, deforest$lam, deforest$lam1;
 //│ @private
 //│ define f$f as fun f$f⁰(x) {
+//│   return x()
+//│ };
+//│ @private
+//│ define f$f1 as fun f$f¹(x) {
 //│   return x()
 //│ };
 //│ @affine(1) @private
 //│ define f$x_A as fun f$x_A⁰()() {
 //│   return 1
 //│ };
+//│ @affine(1) @private
+//│ define f$x_A1 as fun f$x_A¹()() {
+//│   return 1
+//│ };
 //│ @private
 //│ define f$x_rest as fun f$x_rest⁰() {
+//│   return null
+//│ };
+//│ @private
+//│ define f$x_rest1 as fun f$x_rest¹() {
 //│   return null
 //│ };
 //│ define f⁰ as fun f¹(x) {
@@ -579,10 +595,11 @@ f(id(A)) + f(A)
 //│       throw new globalThis⁰.Error⁰("match error")
 //│   end
 //│ };
-//│ set tmp = Predef⁰.id⁰(A⁰);
-//│ set tmp1 = f¹(tmp);
 //│ set deforest$lam = f$x_A⁰();
-//│ set tmp2 = f$f⁰(deforest$lam);
+//│ set tmp = Predef⁰.id⁰(deforest$lam);
+//│ set tmp1 = f$f⁰(tmp);
+//│ set deforest$lam1 = f$x_A¹();
+//│ set tmp2 = f$f¹(deforest$lam1);
 //│ return +⁰(tmp1, tmp2)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 2

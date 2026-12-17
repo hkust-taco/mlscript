@@ -19,11 +19,23 @@ fun enumFromTo(a, b) = if a < b then a :: enumFromTo(a + 1, b) else Nil
 fun testUnzipZip(n) = unzip(zip(id(enumFromTo(1, n)), id(enumFromTo(2, n + 3))))
 testUnzipZip(3)
 //│ deforest > >>> fusing >>>
+//│ deforest > Cons⁰(a⁰, tmp⁰) ->
+//│ deforest > 	match: xs_zip⁰
+//│ deforest > 	fields: xs_zip⁰.h⁰
+//│ deforest > 	fields: xs_zip⁰.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs_zip⁰
+//│ deforest > Cons⁰(a⁰, tmp⁰) ->
+//│ deforest > 	match: ys_zip⁰
+//│ deforest > 	fields: ys_zip⁰.h⁰
+//│ deforest > 	fields: ys_zip⁰.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ys_zip⁰
 //│ deforest > Pair⁰(x⁰, y⁰) ->
 //│ deforest > 	match: arg$Cons$0$⁰
-//│ deforest > 	fields: arg$Cons$0$⁰.a⁰
+//│ deforest > 	fields: arg$Cons$0$⁰.a¹
 //│ deforest > 	fields: arg$Cons$0$⁰.b⁰
-//│ deforest > Cons⁰(tmp⁰, tmp¹) ->
+//│ deforest > Cons⁰(tmp¹, tmp²) ->
 //│ deforest > 	match: ls_unzip⁰
 //│ deforest > 	fields: ls_unzip⁰.h⁰
 //│ deforest > 	fields: ls_unzip⁰.t⁰
@@ -31,11 +43,23 @@ testUnzipZip(3)
 //│ deforest > 	match: ls_unzip⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls_unzip⁰
+//│ deforest > Cons⁰(a⁰, tmp⁰) ->
+//│ deforest > 	match: xs_zip⁰
+//│ deforest > 	fields: xs_zip⁰.h⁰
+//│ deforest > 	fields: xs_zip⁰.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs_zip⁰
+//│ deforest > Cons⁰(a⁰, tmp⁰) ->
+//│ deforest > 	match: ys_zip⁰
+//│ deforest > 	fields: ys_zip⁰.h⁰
+//│ deforest > 	fields: ys_zip⁰.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ys_zip⁰
 //│ deforest > Pair⁰(x⁰, y⁰) ->
 //│ deforest > 	match: arg$Cons$0$⁰
-//│ deforest > 	fields: arg$Cons$0$⁰.a⁰
+//│ deforest > 	fields: arg$Cons$0$⁰.a¹
 //│ deforest > 	fields: arg$Cons$0$⁰.b⁰
-//│ deforest > Cons⁰(tmp⁰, tmp¹) ->
+//│ deforest > Cons⁰(tmp¹, tmp²) ->
 //│ deforest > 	match: ls_unzip⁰
 //│ deforest > 	fields: ls_unzip⁰.h⁰
 //│ deforest > 	fields: ls_unzip⁰.t⁰
@@ -60,30 +84,50 @@ fun testZipUnzip(n) = if unzip(id(makeZippedList(n))) is
   Pair(xs, ys) then zip(xs, ys)
 testZipUnzip(3)
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(a¹, atail⁰) ->
-//│ deforest > 	match: xs_zip⁰
-//│ deforest > 	fields: xs_zip⁰.h⁰
-//│ deforest > 	fields: xs_zip⁰.t⁰
+//│ deforest > Pair⁰(n⁰, tmp³) ->
+//│ deforest > 	match: arg$Cons$0$¹
+//│ deforest > 	fields: arg$Cons$0$¹.a¹
+//│ deforest > 	fields: arg$Cons$0$¹.b⁰
+//│ deforest > Cons⁰(tmp⁴, tmp⁵) ->
+//│ deforest > 	match: ls_unzip¹
+//│ deforest > 	fields: ls_unzip¹.h⁰
+//│ deforest > 	fields: ls_unzip¹.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ls_unzip¹
+//│ deforest > Cons⁰(a², atail⁰) ->
+//│ deforest > 	match: xs_zip¹
+//│ deforest > 	fields: xs_zip¹.h⁰
+//│ deforest > 	fields: xs_zip¹.t⁰
 //│ deforest > Cons⁰(b¹, btail⁰) ->
-//│ deforest > 	match: ys_zip⁰
-//│ deforest > 	fields: ys_zip⁰.h⁰
-//│ deforest > 	fields: ys_zip⁰.t⁰
+//│ deforest > 	match: ys_zip¹
+//│ deforest > 	fields: ys_zip¹.h⁰
+//│ deforest > 	fields: ys_zip¹.t⁰
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: xs_zip⁰
+//│ deforest > 	match: xs_zip¹
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: ys_zip⁰
-//│ deforest > Cons⁰(a¹, atail⁰) ->
-//│ deforest > 	match: xs_zip⁰
-//│ deforest > 	fields: xs_zip⁰.h⁰
-//│ deforest > 	fields: xs_zip⁰.t⁰
+//│ deforest > 	match: ys_zip¹
+//│ deforest > Pair⁰(n⁰, tmp³) ->
+//│ deforest > 	match: arg$Cons$0$¹
+//│ deforest > 	fields: arg$Cons$0$¹.a¹
+//│ deforest > 	fields: arg$Cons$0$¹.b⁰
+//│ deforest > Cons⁰(tmp⁴, tmp⁵) ->
+//│ deforest > 	match: ls_unzip¹
+//│ deforest > 	fields: ls_unzip¹.h⁰
+//│ deforest > 	fields: ls_unzip¹.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ls_unzip¹
+//│ deforest > Cons⁰(a², atail⁰) ->
+//│ deforest > 	match: xs_zip¹
+//│ deforest > 	fields: xs_zip¹.h⁰
+//│ deforest > 	fields: xs_zip¹.t⁰
 //│ deforest > Cons⁰(b¹, btail⁰) ->
-//│ deforest > 	match: ys_zip⁰
-//│ deforest > 	fields: ys_zip⁰.h⁰
-//│ deforest > 	fields: ys_zip⁰.t⁰
+//│ deforest > 	match: ys_zip¹
+//│ deforest > 	fields: ys_zip¹.h⁰
+//│ deforest > 	fields: ys_zip¹.t⁰
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: xs_zip⁰
+//│ deforest > 	match: xs_zip¹
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: ys_zip⁰
+//│ deforest > 	match: ys_zip¹
 //│ deforest > <<< fusing <<<
 //│ = Cons(Pair(3, 4), Cons(Pair(2, 3), Cons(Pair(1, 2), Nil)))
 
@@ -106,7 +150,17 @@ fun testZipMapBothUnzip(n) = if unzip(id(makeZippedList(n))) is
   )
 testZipMapBothUnzip(4)
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(a², atail¹) ->
+//│ deforest > Pair⁰(n¹, tmp⁶) ->
+//│ deforest > 	match: arg$Cons$0$²
+//│ deforest > 	fields: arg$Cons$0$².a¹
+//│ deforest > 	fields: arg$Cons$0$².b⁰
+//│ deforest > Cons⁰(tmp⁷, tmp⁸) ->
+//│ deforest > 	match: ls_unzip²
+//│ deforest > 	fields: ls_unzip².h⁰
+//│ deforest > 	fields: ls_unzip².t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ls_unzip²
+//│ deforest > Cons⁰(a³, atail¹) ->
 //│ deforest > 	match: ls_map⁰
 //│ deforest > 	fields: ls_map⁰.h⁰
 //│ deforest > 	fields: ls_map⁰.t⁰
@@ -118,19 +172,29 @@ testZipMapBothUnzip(4)
 //│ deforest > 	match: ls_map⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls_map⁰
-//│ deforest > Cons⁰(tmp², tmp³) ->
-//│ deforest > 	match: xs_zip¹
-//│ deforest > 	fields: xs_zip¹.h⁰
-//│ deforest > 	fields: xs_zip¹.t⁰
+//│ deforest > Cons⁰(tmp⁹, tmp¹⁰) ->
+//│ deforest > 	match: xs_zip²
+//│ deforest > 	fields: xs_zip².h⁰
+//│ deforest > 	fields: xs_zip².t⁰
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: xs_zip¹
-//│ deforest > Cons⁰(tmp², tmp³) ->
-//│ deforest > 	match: ys_zip¹
-//│ deforest > 	fields: ys_zip¹.h⁰
-//│ deforest > 	fields: ys_zip¹.t⁰
+//│ deforest > 	match: xs_zip²
+//│ deforest > Cons⁰(tmp⁹, tmp¹⁰) ->
+//│ deforest > 	match: ys_zip²
+//│ deforest > 	fields: ys_zip².h⁰
+//│ deforest > 	fields: ys_zip².t⁰
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: ys_zip¹
-//│ deforest > Cons⁰(a², atail¹) ->
+//│ deforest > 	match: ys_zip²
+//│ deforest > Pair⁰(n¹, tmp⁶) ->
+//│ deforest > 	match: arg$Cons$0$²
+//│ deforest > 	fields: arg$Cons$0$².a¹
+//│ deforest > 	fields: arg$Cons$0$².b⁰
+//│ deforest > Cons⁰(tmp⁷, tmp⁸) ->
+//│ deforest > 	match: ls_unzip²
+//│ deforest > 	fields: ls_unzip².h⁰
+//│ deforest > 	fields: ls_unzip².t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ls_unzip²
+//│ deforest > Cons⁰(a³, atail¹) ->
 //│ deforest > 	match: ls_map⁰
 //│ deforest > 	fields: ls_map⁰.h⁰
 //│ deforest > 	fields: ls_map⁰.t⁰
@@ -142,18 +206,18 @@ testZipMapBothUnzip(4)
 //│ deforest > 	match: ls_map⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls_map⁰
-//│ deforest > Cons⁰(tmp², tmp³) ->
-//│ deforest > 	match: xs_zip¹
-//│ deforest > 	fields: xs_zip¹.h⁰
-//│ deforest > 	fields: xs_zip¹.t⁰
+//│ deforest > Cons⁰(tmp⁹, tmp¹⁰) ->
+//│ deforest > 	match: xs_zip²
+//│ deforest > 	fields: xs_zip².h⁰
+//│ deforest > 	fields: xs_zip².t⁰
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: xs_zip¹
-//│ deforest > Cons⁰(tmp², tmp³) ->
-//│ deforest > 	match: ys_zip¹
-//│ deforest > 	fields: ys_zip¹.h⁰
-//│ deforest > 	fields: ys_zip¹.t⁰
+//│ deforest > 	match: xs_zip²
+//│ deforest > Cons⁰(tmp⁹, tmp¹⁰) ->
+//│ deforest > 	match: ys_zip²
+//│ deforest > 	fields: ys_zip².h⁰
+//│ deforest > 	fields: ys_zip².t⁰
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: ys_zip¹
+//│ deforest > 	match: ys_zip²
 //│ deforest > <<< fusing <<<
 //│ = Cons(
 //│   Pair(5, 25),

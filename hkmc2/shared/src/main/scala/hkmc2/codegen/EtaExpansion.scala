@@ -98,7 +98,7 @@ class EtaExpansionSolver(val constraintSolver: FlowConstraintSolver, tl: TraceLo
                 go(S(mergedRes))
               else Nil
             case UnknownProd => Nil
-            case _: Ctor => Nil
+            case _: Ctor | _: CtorFunProd => Nil
         end go
         
         val ubs = constraintSolver.AllUpperBounds(v)
@@ -108,7 +108,7 @@ class EtaExpansionSolver(val constraintSolver: FlowConstraintSolver, tl: TraceLo
         then go(N)
         else Nil
       case UnknownProd => Nil
-      case _: Ctor => Nil
+      case _: Ctor | _: CtorFunProd => Nil
     end funResShape
 
     cache.get(pf) match
@@ -130,7 +130,7 @@ class EtaExpansionSolver(val constraintSolver: FlowConstraintSolver, tl: TraceLo
   val etaExpandedFunShape: LinkedHashMap[FunSiteInstance, Ls[EtaTargets]] = LinkedHashMap.empty
 
 
-  for pf <- constraintSolver.funProdsWithDsts if !pf.inConstructor do
+  for pf <- constraintSolver.funProdsWithDsts if pf.rewritable do
     def addFunShapeIfChanged(): Unit =
       def isEtaExpanded(funSite: FunSite, shape: Ls[EtaTargets]): Bool = funSite match
         case (funSym: TermSymbol, _) =>

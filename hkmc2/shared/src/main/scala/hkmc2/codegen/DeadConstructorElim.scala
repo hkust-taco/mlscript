@@ -108,8 +108,7 @@ private[codegen] object ConstructorElision:
           harmlessBlock(rest, locals)
         case Assign(NoSymbol, Call(Value.SimpleRef(parentCall), argss), rest)
             if (parentCall is Elaborator.State.superSymbol) && argss.forall(_.forall(arg => arg.spread.isEmpty && arg.value.isPure)) =>
-          cls.parentPath.flatMap(_.targetSymbol).collect { case parent: ClassSymbol => parent }
-            .flatMap(_.irClsLikeDefn).exists(harmlessClass(_, next)) && harmlessBlock(rest, locals)
+          cls.parentSymbol.flatMap(_.irClsLikeDefn).exists(harmlessClass(_, next)) && harmlessBlock(rest, locals)
         case Scoped(symbols, body) => harmlessBlock(body, locals ++ symbols)
         case Begin(first, rest) => harmlessBlock(first, locals) && harmlessBlock(rest, locals)
         case End(_) => true
@@ -136,7 +135,7 @@ class DeadConstructorElimSolver(val constraintSolver: FlowConstraintSolver, trac
     
     val liveCtorInstances = allCtorStrats.iterator
       .filter: c =>
-        c.inConstructor || c.dsts.exists(_.isConcreteConsumer)
+        !c.rewritable || c.dsts.exists(_.isConcreteConsumer)
       .map(_.siteInstance)
       .toSet
     

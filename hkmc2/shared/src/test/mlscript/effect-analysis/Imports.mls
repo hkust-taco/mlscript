@@ -13,14 +13,18 @@ fun qualified(x) = Predef.print(x)
 //│ flow-analysis > >>> effect-analysis results >>>
 //│ flow-analysis > function leaf⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function node⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > function print⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function qualified⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > function renderAsStr⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call leaf⁰@result¹#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call map@result³#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call print@result²#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call print@result⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call render@result⁴#0 @ <root> -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<
 
 
-// Passing an imported function as a value must also propagate its unknown effect.
+// Passing an imported function as a value must also propagate its effect.
 private fun invoke(f, x) = f(x)
 fun indirect(x) = invoke(print, x)
 fun pure_callback(x) = invoke(y => y, x)
@@ -28,10 +32,14 @@ fun pure_callback(x) = invoke(y => y, x)
 //│ flow-analysis > function indirect⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function invoke⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function lambda⁰#0 @ <root> -> Pure
+//│ flow-analysis > function print⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function pure_callback⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > function renderAsStr⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call f⁰@result⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call invoke⁰@result²#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call invoke⁰@result¹#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call map@result³#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call render@result⁴#0 @ <root> -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<
 
 
@@ -47,11 +55,23 @@ fun qualified(x) = Predef.print(x)
 //│ flow-analysis > function leaf⁰#0 @ leaf¹ -> UnsafeEta
 //│ flow-analysis > function leaf⁰#0 @ node¹.leaf² -> UnsafeEta
 //│ flow-analysis > function node⁰#0 @ node¹ -> UnsafeEta
+//│ flow-analysis > function print⁰#0 @ leaf¹.print¹ -> UnsafeEta
+//│ flow-analysis > function print⁰#0 @ node¹.leaf².print¹ -> UnsafeEta
+//│ flow-analysis > function print⁰#0 @ qualified¹.print² -> UnsafeEta
 //│ flow-analysis > function qualified⁰#0 @ qualified¹ -> UnsafeEta
-//│ flow-analysis > call leaf⁰@result¹#0 @ node¹ -> UnsafeEta
-//│ flow-analysis > call print@result²#0 @ qualified¹ -> UnsafeEta
+//│ flow-analysis > function renderAsStr⁰#0 @ leaf¹.print¹.renderAsStr¹ -> UnsafeEta
+//│ flow-analysis > function renderAsStr⁰#0 @ node¹.leaf².print¹.renderAsStr¹ -> UnsafeEta
+//│ flow-analysis > function renderAsStr⁰#0 @ qualified¹.print².renderAsStr¹ -> UnsafeEta
+//│ flow-analysis > call leaf⁰@result³#0 @ node¹ -> UnsafeEta
+//│ flow-analysis > call map@result¹#0 @ leaf¹.print¹ -> UnsafeEta
+//│ flow-analysis > call map@result¹#0 @ node¹.leaf².print¹ -> UnsafeEta
+//│ flow-analysis > call map@result¹#0 @ qualified¹.print² -> UnsafeEta
 //│ flow-analysis > call print@result⁰#0 @ leaf¹ -> UnsafeEta
 //│ flow-analysis > call print@result⁰#0 @ node¹.leaf² -> UnsafeEta
+//│ flow-analysis > call print@result⁴#0 @ qualified¹ -> UnsafeEta
+//│ flow-analysis > call render@result²#0 @ leaf¹.print¹.renderAsStr¹ -> UnsafeEta
+//│ flow-analysis > call render@result²#0 @ node¹.leaf².print¹.renderAsStr¹ -> UnsafeEta
+//│ flow-analysis > call render@result²#0 @ qualified¹.print².renderAsStr¹ -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<
 
 
@@ -66,10 +86,14 @@ fun pure_callback(x) = invoke(y => y, x)
 //│ flow-analysis > function invoke⁰#0 @ pure_callback¹.invoke³ -> Pure
 //│ flow-analysis > function lambda⁰#0 @ lambda¹ -> Pure
 //│ flow-analysis > function lambda⁰#0 @ pure_callback¹.lambda² -> Pure
+//│ flow-analysis > function print⁰#0 @ indirect¹.print¹ -> UnsafeEta
 //│ flow-analysis > function pure_callback⁰#0 @ pure_callback¹ -> Pure
+//│ flow-analysis > function renderAsStr⁰#0 @ indirect¹.print¹.renderAsStr¹ -> UnsafeEta
 //│ flow-analysis > call f⁰@result⁰#0 @ indirect¹.invoke² -> UnsafeEta
 //│ flow-analysis > call f⁰@result⁰#0 @ invoke¹ -> UnsafeEta
 //│ flow-analysis > call f⁰@result⁰#0 @ pure_callback¹.invoke³ -> Pure
-//│ flow-analysis > call invoke⁰@result²#0 @ pure_callback¹ -> Pure
 //│ flow-analysis > call invoke⁰@result¹#0 @ indirect¹ -> UnsafeEta
+//│ flow-analysis > call invoke⁰@result⁴#0 @ pure_callback¹ -> Pure
+//│ flow-analysis > call map@result²#0 @ indirect¹.print¹ -> UnsafeEta
+//│ flow-analysis > call render@result³#0 @ indirect¹.print¹.renderAsStr¹ -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<

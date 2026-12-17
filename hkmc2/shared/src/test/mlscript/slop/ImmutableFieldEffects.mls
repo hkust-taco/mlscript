@@ -56,6 +56,7 @@ val before = read_mutable_param(fields)
 set fields.changing = 42
 [before, read_mutable_param(fields)]
 //│ flow-analysis > >>> effect-analysis results >>>
+//│ flow-analysis > function read_mutable_param⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call read_mutable_param⁰@result¹#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call read_mutable_param⁰@result⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<
@@ -67,6 +68,9 @@ set fields.changing = 42
 :expect [41, 41, 41]
 [read_param(fields), read_body(new BodyFields), read_unknown(fields)]
 //│ flow-analysis > >>> effect-analysis results >>>
+//│ flow-analysis > function read_body⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > function read_param⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > function read_unknown⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call read_body⁰@result¹#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call read_param⁰@result⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call read_unknown⁰@result²#0 @ <root> -> UnsafeEta

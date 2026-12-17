@@ -9,3 +9,40 @@ C().result
 //│ dead-param-elim > >>> dead-param-elim results >>>
 //│ dead-param-elim > <<< dead-param-elim results <<<
 //│ = 42
+
+// In mono mode both calls can drop the first argument when we rewrite pick in place.
+:noInline
+:flowBasedOpt debugDpe mono
+:expect [42, 43]
+private fun pick(dead, a) = a
+class C() { val result = pick(-42, 42) }
+[C().result, pick(-43, 43)]
+//│ dead-param-elim > >>> dead-param-elim results >>>
+//│ dead-param-elim > pick⁰#0 @ <root> -> eliminable: {0}
+//│ dead-param-elim > <<< dead-param-elim results <<<
+//│ = [42, 43]
+
+// The object body inherits the enclosing path, so its call can use a specialized pick.
+:noInline
+:flowBasedOpt debugDpe poly
+:expect 42
+private fun pick(dead, a) = a
+object O { val result = pick(-42, 42) }
+O.result
+//│ dead-param-elim > >>> dead-param-elim results >>>
+//│ dead-param-elim > pick⁰#0 @ pick¹ -> eliminable: {0}
+//│ dead-param-elim > <<< dead-param-elim results <<<
+//│ = 42
+
+// The first argument list returns a function. Only the second supplies this.y.
+:noInline
+:flowBasedOpt mono
+:expect [42, 42]
+class Mixed(val x) with
+  constructor(val y)
+  val result = this.y
+fun partial() =
+  let finish = Mixed(0)
+  finish(42).result
+[new Mixed(0)(42).result, partial()]
+//│ = [42, 42]

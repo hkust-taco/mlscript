@@ -1045,6 +1045,8 @@ final case class ClsLikeDefn(
     c.methods.foreach: m =>
       m.dSym.irDefn = S(m)
   val defnSym = S(isym)
+  /** The direct parent class, if the parent path statically identifies one. */
+  def parentSymbol: Opt[ClassSymbol] = parentPath.flatMap(_.targetSymbol).flatMap(_.asCls)
   override def equals(obj: Any): Bool = obj match
     case that: ClsLikeDefn => productIterator.sameElements(that.productIterator) &&
       configOverride == that.configOverride && annotations == that.annotations

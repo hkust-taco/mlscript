@@ -82,6 +82,16 @@ fun maxOpt(ls) = if ls is
       Some(m) then if m > h then Some(m) else Some(h)
 maxOpt(id(1 :: 2 :: Nil))
 //│ deforest > >>> fusing >>>
+//│ deforest > Cons⁰(1, tmp¹) ->
+//│ deforest > 	match: ls⁰
+//│ deforest > 	fields: ls⁰.h⁰
+//│ deforest > 	fields: ls⁰.t⁰
+//│ deforest > Cons⁰(2, Nil⁰) ->
+//│ deforest > 	match: ls⁰
+//│ deforest > 	fields: ls⁰.h⁰
+//│ deforest > 	fields: ls⁰.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ls⁰
 //│ deforest > <<< fusing <<<
 //│ = Some(2)
 
@@ -95,7 +105,7 @@ fun modSome(x, m) = if x is
   None then None
 modSome(Some(17), 3)
 //│ deforest > >>> fusing >>>
-//│ deforest > Some⁰(tmp¹) ->
+//│ deforest > Some⁰(tmp²) ->
 //│ deforest > 	match: x⁴
 //│ deforest > 	fields: x⁴.x⁵
 //│ deforest > Some⁰(17) ->
@@ -157,6 +167,20 @@ fun maxOpt2(ls, x) = if ls is
       else maxOpt2(t, Some(m))
 maxOpt2(id(1 :: 2 :: 3 :: Nil), None)
 //│ deforest > >>> fusing >>>
+//│ deforest > Cons⁰(1, tmp³) ->
+//│ deforest > 	match: ls¹
+//│ deforest > 	fields: ls¹.h⁰
+//│ deforest > 	fields: ls¹.t⁰
+//│ deforest > Cons⁰(2, tmp⁴) ->
+//│ deforest > 	match: ls¹
+//│ deforest > 	fields: ls¹.h⁰
+//│ deforest > 	fields: ls¹.t⁰
+//│ deforest > Cons⁰(3, Nil⁰) ->
+//│ deforest > 	match: ls¹
+//│ deforest > 	fields: ls¹.h⁰
+//│ deforest > 	fields: ls¹.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ls¹
 //│ deforest > <<< fusing <<<
 //│ = Some(3)
 
@@ -170,9 +194,11 @@ zipWith([id(Nil), id(Nil)], (x, y) => x)
 //│ deforest > 	match: xsys⁰
 //│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(xsys⁰, 0)
 //│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(xsys⁰, 1)
-//│ deforest > [tmp², tmp³] ->
+//│ deforest > [tmp⁵, tmp⁶] ->
 //│ deforest > 	match: xsys⁰
 //│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(xsys⁰, 0)
 //│ deforest > 	fields: runtime⁰.Tuple⁰.get⁰(xsys⁰, 1)
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: element0$⁰
 //│ deforest > <<< fusing <<<
 //│ = Nil

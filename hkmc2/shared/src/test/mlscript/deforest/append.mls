@@ -23,6 +23,30 @@ appendThree of
   id(3 :: 4 :: Nil)
   id(5 :: 6 :: Nil)
 //│ deforest > >>> fusing >>>
+//│ deforest > Cons⁰(h⁰, tmp⁰) ->
+//│ deforest > 	match: xs1⁰
+//│ deforest > 	fields: xs1⁰.h¹
+//│ deforest > 	fields: xs1⁰.t⁰
+//│ deforest > Cons⁰(1, tmp¹) ->
+//│ deforest > 	match: xs2⁰
+//│ deforest > 	fields: xs2⁰.h¹
+//│ deforest > 	fields: xs2⁰.t⁰
+//│ deforest > Cons⁰(2, Nil⁰) ->
+//│ deforest > 	match: xs2⁰
+//│ deforest > 	fields: xs2⁰.h¹
+//│ deforest > 	fields: xs2⁰.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs2⁰
+//│ deforest > Cons⁰(3, tmp²) ->
+//│ deforest > 	match: xs1⁰
+//│ deforest > 	fields: xs1⁰.h¹
+//│ deforest > 	fields: xs1⁰.t⁰
+//│ deforest > Cons⁰(4, Nil⁰) ->
+//│ deforest > 	match: xs1⁰
+//│ deforest > 	fields: xs1⁰.h¹
+//│ deforest > 	fields: xs1⁰.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs1⁰
 //│ deforest > <<< fusing <<<
 //│ = Cons(1, Cons(2, Cons(3, Cons(4, Cons(5, Cons(6, Nil))))))
 
@@ -43,6 +67,26 @@ test of
   id(3 :: 4 :: Nil)
   id(5 :: 6 :: Nil)
 //│ deforest > >>> fusing >>>
+//│ deforest > Cons⁰(1, tmp³) ->
+//│ deforest > 	match: xs⁰
+//│ deforest > 	fields: xs⁰.h¹
+//│ deforest > 	fields: xs⁰.t⁰
+//│ deforest > Cons⁰(2, Nil⁰) ->
+//│ deforest > 	match: xs⁰
+//│ deforest > 	fields: xs⁰.h¹
+//│ deforest > 	fields: xs⁰.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs⁰
+//│ deforest > Cons⁰(3, tmp⁴) ->
+//│ deforest > 	match: ys⁰
+//│ deforest > 	fields: ys⁰.h¹
+//│ deforest > 	fields: ys⁰.t⁰
+//│ deforest > Cons⁰(4, Nil⁰) ->
+//│ deforest > 	match: ys⁰
+//│ deforest > 	fields: ys⁰.h¹
+//│ deforest > 	fields: ys⁰.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ys⁰
 //│ deforest > <<< fusing <<<
 //│ = Cons(1, Cons(2, Cons(3, Cons(4, Cons(5, Cons(6, Nil))))))
 
@@ -61,26 +105,56 @@ appendThree of
   id(3 :: 4 :: Nil)
   id(5 :: 6 :: Nil)
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(h⁰, tmp⁰) ->
-//│ deforest > 	match: xs⁰
-//│ deforest > 	fields: xs⁰.h¹
-//│ deforest > 	fields: xs⁰.t⁰
-//│ deforest > Cons⁰(h², tmp¹) ->
-//│ deforest > 	match: xs⁰
-//│ deforest > 	fields: xs⁰.h¹
-//│ deforest > 	fields: xs⁰.t⁰
+//│ deforest > Cons⁰(h², tmp⁵) ->
+//│ deforest > 	match: xs¹
+//│ deforest > 	fields: xs¹.h¹
+//│ deforest > 	fields: xs¹.t⁰
+//│ deforest > Cons⁰(h³, tmp⁶) ->
+//│ deforest > 	match: xs¹
+//│ deforest > 	fields: xs¹.h¹
+//│ deforest > 	fields: xs¹.t⁰
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: xs⁰
-//│ deforest > Cons⁰(h⁰, tmp⁰) ->
-//│ deforest > 	match: xs⁰
-//│ deforest > 	fields: xs⁰.h¹
-//│ deforest > 	fields: xs⁰.t⁰
-//│ deforest > Cons⁰(h², tmp¹) ->
-//│ deforest > 	match: xs⁰
-//│ deforest > 	fields: xs⁰.h¹
-//│ deforest > 	fields: xs⁰.t⁰
+//│ deforest > 	match: xs¹
+//│ deforest > Cons⁰(h², tmp⁵) ->
+//│ deforest > 	match: xs¹
+//│ deforest > 	fields: xs¹.h¹
+//│ deforest > 	fields: xs¹.t⁰
+//│ deforest > Cons⁰(h³, tmp⁶) ->
+//│ deforest > 	match: xs¹
+//│ deforest > 	fields: xs¹.h¹
+//│ deforest > 	fields: xs¹.t⁰
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: xs⁰
+//│ deforest > 	match: xs¹
+//│ deforest > Cons⁰(1, tmp⁷) ->
+//│ deforest > 	match: xs¹
+//│ deforest > 	fields: xs¹.h¹
+//│ deforest > 	fields: xs¹.t⁰
+//│ deforest > Cons⁰(2, Nil⁰) ->
+//│ deforest > 	match: xs¹
+//│ deforest > 	fields: xs¹.h¹
+//│ deforest > 	fields: xs¹.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs¹
+//│ deforest > Cons⁰(3, tmp⁸) ->
+//│ deforest > 	match: l⁰
+//│ deforest > 	fields: l⁰.h¹
+//│ deforest > 	fields: l⁰.t⁰
+//│ deforest > Cons⁰(4, Nil⁰) ->
+//│ deforest > 	match: l⁰
+//│ deforest > 	fields: l⁰.h¹
+//│ deforest > 	fields: l⁰.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: l⁰
+//│ deforest > Cons⁰(5, tmp⁹) ->
+//│ deforest > 	match: l⁰
+//│ deforest > 	fields: l⁰.h¹
+//│ deforest > 	fields: l⁰.t⁰
+//│ deforest > Cons⁰(6, Nil⁰) ->
+//│ deforest > 	match: l⁰
+//│ deforest > 	fields: l⁰.h¹
+//│ deforest > 	fields: l⁰.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: l⁰
 //│ deforest > <<< fusing <<<
 //│ = Cons(1, Cons(2, Cons(3, Cons(4, Cons(5, Cons(6, Nil))))))
 
@@ -98,5 +172,49 @@ concat of id of
   (3 :: 4 :: Nil) ::
   (5 :: 6 :: Nil) :: Nil
 //│ deforest > >>> fusing >>>
+//│ deforest > Cons⁰(tmp¹⁰, tmp¹¹) ->
+//│ deforest > 	match: lss⁰
+//│ deforest > 	fields: lss⁰.h¹
+//│ deforest > 	fields: lss⁰.t⁰
+//│ deforest > Cons⁰(1, tmp¹²) ->
+//│ deforest > 	match: xs²
+//│ deforest > 	fields: xs².h¹
+//│ deforest > 	fields: xs².t⁰
+//│ deforest > Cons⁰(2, Nil⁰) ->
+//│ deforest > 	match: xs²
+//│ deforest > 	fields: xs².h¹
+//│ deforest > 	fields: xs².t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs²
+//│ deforest > Cons⁰(tmp¹³, tmp¹⁴) ->
+//│ deforest > 	match: lss⁰
+//│ deforest > 	fields: lss⁰.h¹
+//│ deforest > 	fields: lss⁰.t⁰
+//│ deforest > Cons⁰(3, tmp¹⁵) ->
+//│ deforest > 	match: xs²
+//│ deforest > 	fields: xs².h¹
+//│ deforest > 	fields: xs².t⁰
+//│ deforest > Cons⁰(4, Nil⁰) ->
+//│ deforest > 	match: xs²
+//│ deforest > 	fields: xs².h¹
+//│ deforest > 	fields: xs².t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs²
+//│ deforest > Cons⁰(tmp¹⁶, Nil⁰) ->
+//│ deforest > 	match: lss⁰
+//│ deforest > 	fields: lss⁰.h¹
+//│ deforest > 	fields: lss⁰.t⁰
+//│ deforest > Cons⁰(5, tmp¹⁷) ->
+//│ deforest > 	match: xs²
+//│ deforest > 	fields: xs².h¹
+//│ deforest > 	fields: xs².t⁰
+//│ deforest > Cons⁰(6, Nil⁰) ->
+//│ deforest > 	match: xs²
+//│ deforest > 	fields: xs².h¹
+//│ deforest > 	fields: xs².t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs²
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: lss⁰
 //│ deforest > <<< fusing <<<
 //│ = Cons(1, Cons(2, Cons(3, Cons(4, Cons(5, Cons(6, Nil))))))

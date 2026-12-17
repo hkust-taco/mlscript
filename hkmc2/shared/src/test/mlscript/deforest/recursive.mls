@@ -90,9 +90,19 @@ fun map(ls, f) = if ls is
   h :: t then f(h) :: map(t, f)
 map(map(id(1 :: 2 :: Nil), x => x + 1), x => x * 2)
 //│ deforest > >>> fusing >>>
+//│ deforest > Cons⁰(1, tmp²) ->
+//│ deforest > 	match: ls²
+//│ deforest > 	fields: ls².h⁰
+//│ deforest > 	fields: ls².t⁰
+//│ deforest > Cons⁰(2, Nil⁰) ->
+//│ deforest > 	match: ls²
+//│ deforest > 	fields: ls².h⁰
+//│ deforest > 	fields: ls².t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls²
-//│ deforest > Cons⁰(tmp², tmp³) ->
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ls²
+//│ deforest > Cons⁰(tmp³, tmp⁴) ->
 //│ deforest > 	match: ls²
 //│ deforest > 	fields: ls².h⁰
 //│ deforest > 	fields: ls².t⁰
@@ -108,7 +118,13 @@ map(x => x + 1, map(x => x * 2, id(enum(3))))
 //│ deforest > >>> fusing >>>
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls³
-//│ deforest > Cons⁰(tmp⁴, tmp⁵) ->
+//│ deforest > Cons⁰(a¹, tmp⁵) ->
+//│ deforest > 	match: ls³
+//│ deforest > 	fields: ls³.h⁰
+//│ deforest > 	fields: ls³.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ls³
+//│ deforest > Cons⁰(tmp⁶, tmp⁷) ->
 //│ deforest > 	match: ls³
 //│ deforest > 	fields: ls³.h⁰
 //│ deforest > 	fields: ls³.t⁰
@@ -130,26 +146,26 @@ fun cons1(a1) = if a1 is
 cons(f(0)) + cons1(f(1))
 //│ deforest > >>> fusing >>>
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: a¹
-//│ deforest > Cons⁰(x⁰, tmp⁶) ->
-//│ deforest > 	match: a¹
-//│ deforest > 	fields: a¹.h⁰
-//│ deforest > 	fields: a¹.t⁰
+//│ deforest > 	match: a²
+//│ deforest > Cons⁰(x⁰, tmp⁸) ->
+//│ deforest > 	match: a²
+//│ deforest > 	fields: a².h⁰
+//│ deforest > 	fields: a².t⁰
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: a¹
-//│ deforest > Cons⁰(y⁰, tmp⁷) ->
-//│ deforest > 	match: a¹
-//│ deforest > 	fields: a¹.h⁰
-//│ deforest > 	fields: a¹.t⁰
+//│ deforest > 	match: a²
+//│ deforest > Cons⁰(y⁰, tmp⁹) ->
+//│ deforest > 	match: a²
+//│ deforest > 	fields: a².h⁰
+//│ deforest > 	fields: a².t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: a1⁰
-//│ deforest > Cons⁰(x⁰, tmp⁶) ->
+//│ deforest > Cons⁰(x⁰, tmp⁸) ->
 //│ deforest > 	match: a1⁰
 //│ deforest > 	fields: a1⁰.h⁰
 //│ deforest > 	fields: a1⁰.t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: a1⁰
-//│ deforest > Cons⁰(y⁰, tmp⁷) ->
+//│ deforest > Cons⁰(y⁰, tmp⁹) ->
 //│ deforest > 	match: a1⁰
 //│ deforest > 	fields: a1⁰.h⁰
 //│ deforest > 	fields: a1⁰.t⁰
@@ -170,7 +186,7 @@ fun f1(ls1) = if ls1 is
   Nil then 2
 f1(to(4))
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(n¹, tmp⁸) ->
+//│ deforest > Cons⁰(n¹, tmp¹⁰) ->
 //│ deforest > 	match: ls1⁰
 //│ deforest > 	fields: ls1⁰.h⁰
 //│ deforest > 	fields: ls1⁰.t⁰
@@ -187,7 +203,7 @@ fun succ(x) = x + 1
 fun double(x) = x * 2
 map(map(1 :: 2 :: Nil, succ), double)
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(1, tmp⁹) ->
+//│ deforest > Cons⁰(1, tmp¹¹) ->
 //│ deforest > 	match: ls⁴
 //│ deforest > 	fields: ls⁴.h⁰
 //│ deforest > 	fields: ls⁴.t⁰
@@ -199,7 +215,7 @@ map(map(1 :: 2 :: Nil, succ), double)
 //│ deforest > 	match: ls⁴
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls⁴
-//│ deforest > Cons⁰(tmp¹⁰, tmp¹¹) ->
+//│ deforest > Cons⁰(tmp¹², tmp¹³) ->
 //│ deforest > 	match: ls⁴
 //│ deforest > 	fields: ls⁴.h⁰
 //│ deforest > 	fields: ls⁴.t⁰
@@ -217,13 +233,13 @@ fun f2(ls) = if ls is
 fun wrap(n) = to(n)
 f1(wrap(4)) + f2(wrap(5))
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(n², tmp¹²) ->
+//│ deforest > Cons⁰(n², tmp¹⁴) ->
 //│ deforest > 	match: ls⁵
 //│ deforest > 	fields: ls⁵.h⁰
 //│ deforest > 	fields: ls⁵.t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls⁵
-//│ deforest > Cons⁰(n², tmp¹²) ->
+//│ deforest > Cons⁰(n², tmp¹⁴) ->
 //│ deforest > 	match: ls⁶
 //│ deforest > 	fields: ls⁶.h⁰
 //│ deforest > 	fields: ls⁶.t⁰
@@ -272,7 +288,7 @@ fun double(x) = x * 2
 fun triple(x) = x * 3
 map(map(map(1 :: 2 :: Nil, succ), double), triple)
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(1, tmp¹³) ->
+//│ deforest > Cons⁰(1, tmp¹⁵) ->
 //│ deforest > 	match: ls⁹
 //│ deforest > 	fields: ls⁹.h⁰
 //│ deforest > 	fields: ls⁹.t⁰
@@ -284,13 +300,13 @@ map(map(map(1 :: 2 :: Nil, succ), double), triple)
 //│ deforest > 	match: ls⁹
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls⁹
-//│ deforest > Cons⁰(tmp¹⁴, tmp¹⁵) ->
+//│ deforest > Cons⁰(tmp¹⁶, tmp¹⁷) ->
 //│ deforest > 	match: ls⁹
 //│ deforest > 	fields: ls⁹.h⁰
 //│ deforest > 	fields: ls⁹.t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls⁹
-//│ deforest > Cons⁰(tmp¹⁴, tmp¹⁵) ->
+//│ deforest > Cons⁰(tmp¹⁶, tmp¹⁷) ->
 //│ deforest > 	match: ls⁹
 //│ deforest > 	fields: ls⁹.h⁰
 //│ deforest > 	fields: ls⁹.t⁰
@@ -312,7 +328,13 @@ fun incr(x) = x + 1
 fun double(x) = x * 2
 map1(incr, map(double, id(mk(5))))
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(tmp¹⁶, tmp¹⁷) ->
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ls_map²
+//│ deforest > Cons⁰(n⁴, tmp¹⁸) ->
+//│ deforest > 	match: ls_map²
+//│ deforest > 	fields: ls_map².h⁰
+//│ deforest > 	fields: ls_map².t⁰
+//│ deforest > Cons⁰(tmp¹⁹, tmp²⁰) ->
 //│ deforest > 	match: ls_map1⁰
 //│ deforest > 	fields: ls_map1⁰.h⁰
 //│ deforest > 	fields: ls_map1⁰.t⁰
@@ -330,7 +352,7 @@ fun map(ls) = if ls is
   h :: t then (h + 4) :: map(t)
 map(enumFromTo(1, 4))
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(a², tmp¹⁸) ->
+//│ deforest > Cons⁰(a³, tmp²¹) ->
 //│ deforest > 	match: ls¹⁰
 //│ deforest > 	fields: ls¹⁰.h⁰
 //│ deforest > 	fields: ls¹⁰.t⁰
@@ -346,7 +368,7 @@ fun sum(ls) = if ls is
   h :: t then h + sum(t)
 sum(enumFromTo(1,10))
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(a³, tmp¹⁹) ->
+//│ deforest > Cons⁰(a⁴, tmp²²) ->
 //│ deforest > 	match: ls¹¹
 //│ deforest > 	fields: ls¹¹.h⁰
 //│ deforest > 	fields: ls¹¹.t⁰
@@ -363,7 +385,7 @@ fun map(f, ls) =
     h :: t then f(h) :: map(f, t)
 map(x => x + 4, enumFromTo(1, 4))
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(a⁴, tmp²⁰) ->
+//│ deforest > Cons⁰(a⁵, tmp²³) ->
 //│ deforest > 	match: ls¹²
 //│ deforest > 	fields: ls¹².h⁰
 //│ deforest > 	fields: ls¹².t⁰
@@ -381,7 +403,7 @@ fun map(f, ls) =
   )(f)
 map(x => x + 4, enumFromTo(1, 4))
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(a⁵, tmp²¹) ->
+//│ deforest > Cons⁰(a⁶, tmp²⁴) ->
 //│ deforest > 	match: ls¹³
 //│ deforest > 	fields: ls¹³.h⁰
 //│ deforest > 	fields: ls¹³.t⁰
@@ -399,7 +421,7 @@ fun sum(ls, a) = if ls is
   h :: t then sum(t, h + a)
 sum(enumFromTo(1, 10), 0)
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(a⁶, tmp²²) ->
+//│ deforest > Cons⁰(a⁷, tmp²⁵) ->
 //│ deforest > 	match: ls¹⁴
 //│ deforest > 	fields: ls¹⁴.h⁰
 //│ deforest > 	fields: ls¹⁴.t⁰
@@ -421,6 +443,12 @@ fun rev(xs_rev, acc) = if xs_rev is
   Nil then acc
 map(incr, rev(id(mk(5)), Nil))
 //│ deforest > >>> fusing >>>
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs_rev⁰
+//│ deforest > Cons⁰(n⁵, tmp²⁶) ->
+//│ deforest > 	match: xs_rev⁰
+//│ deforest > 	fields: xs_rev⁰.h⁰
+//│ deforest > 	fields: xs_rev⁰.t⁰
 //│ deforest > Cons⁰(x¹, acc¹) ->
 //│ deforest > 	match: xs_map⁰
 //│ deforest > 	fields: xs_map⁰.h⁰
@@ -444,11 +472,17 @@ fun rev(xs_rev, acc) = if xs_rev is
 rev(map(incr, id(mk(3))), Nil)
 //│ deforest > >>> fusing >>>
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: xs_rev⁰
-//│ deforest > Cons⁰(tmp²³, tmp²⁴) ->
-//│ deforest > 	match: xs_rev⁰
-//│ deforest > 	fields: xs_rev⁰.h⁰
-//│ deforest > 	fields: xs_rev⁰.t⁰
+//│ deforest > 	match: xs_map¹
+//│ deforest > Cons⁰(n⁶, tmp²⁷) ->
+//│ deforest > 	match: xs_map¹
+//│ deforest > 	fields: xs_map¹.h⁰
+//│ deforest > 	fields: xs_map¹.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs_rev¹
+//│ deforest > Cons⁰(tmp²⁸, tmp²⁹) ->
+//│ deforest > 	match: xs_rev¹
+//│ deforest > 	fields: xs_rev¹.h⁰
+//│ deforest > 	fields: xs_rev¹.t⁰
 //│ deforest > <<< fusing <<<
 //│ = Cons(1, Cons(2, Cons(3, Cons(4, Nil))))
 
@@ -497,9 +531,21 @@ fun flatten(ls_flatten) = if ls_flatten is
   x :: xs then append(x, flatten(xs))
 sum(flatten(id(mk2d(4))))
 //│ deforest > >>> fusing >>>
+//│ deforest > Cons⁰(tmp³⁰, tmp³¹) ->
+//│ deforest > 	match: ls_flatten⁰
+//│ deforest > 	fields: ls_flatten⁰.h⁰
+//│ deforest > 	fields: ls_flatten⁰.t⁰
+//│ deforest > Cons⁰(n⁷, tmp³²) ->
+//│ deforest > 	match: xs⁰
+//│ deforest > 	fields: xs⁰.h⁰
+//│ deforest > 	fields: xs⁰.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ls_flatten⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls_sum⁰
-//│ deforest > Cons⁰(x², tmp²⁵) ->
+//│ deforest > Cons⁰(x², tmp³³) ->
 //│ deforest > 	match: ls_sum⁰
 //│ deforest > 	fields: ls_sum⁰.h⁰
 //│ deforest > 	fields: ls_sum⁰.t⁰
@@ -516,7 +562,7 @@ fun rev(a, ys) = if ys is
   Nil then a
 count(0, rev(Nil, 1 :: 2 :: Nil))
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(1, tmp²⁶) ->
+//│ deforest > Cons⁰(1, tmp³⁴) ->
 //│ deforest > 	match: ys⁰
 //│ deforest > 	fields: ys⁰.h⁰
 //│ deforest > 	fields: ys⁰.t⁰
@@ -526,12 +572,12 @@ count(0, rev(Nil, 1 :: 2 :: Nil))
 //│ deforest > 	fields: ys⁰.t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ys⁰
-//│ deforest > Cons⁰(h¹, a⁷) ->
-//│ deforest > 	match: xs⁰
-//│ deforest > 	fields: xs⁰.h⁰
-//│ deforest > 	fields: xs⁰.t⁰
+//│ deforest > Cons⁰(h¹, a⁸) ->
+//│ deforest > 	match: xs¹
+//│ deforest > 	fields: xs¹.h⁰
+//│ deforest > 	fields: xs¹.t⁰
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: xs⁰
+//│ deforest > 	match: xs¹
 //│ deforest > <<< fusing <<<
 //│ = 2
 
@@ -557,20 +603,20 @@ fun map(f, xs_map) = if xs_map is
   x :: xs then f(x) :: map(f, xs)
 map(x => if x is A then 1 else 0, A :: B :: Nil)
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(A⁰, tmp²⁷) ->
-//│ deforest > 	match: xs_map¹
-//│ deforest > 	fields: xs_map¹.h⁰
-//│ deforest > 	fields: xs_map¹.t⁰
+//│ deforest > Cons⁰(A⁰, tmp³⁵) ->
+//│ deforest > 	match: xs_map²
+//│ deforest > 	fields: xs_map².h⁰
+//│ deforest > 	fields: xs_map².t⁰
 //│ deforest > A⁰ ->
 //│ deforest > 	match: x³
 //│ deforest > Cons⁰(B⁰, Nil⁰) ->
-//│ deforest > 	match: xs_map¹
-//│ deforest > 	fields: xs_map¹.h⁰
-//│ deforest > 	fields: xs_map¹.t⁰
+//│ deforest > 	match: xs_map²
+//│ deforest > 	fields: xs_map².h⁰
+//│ deforest > 	fields: xs_map².t⁰
 //│ deforest > B⁰ ->
 //│ deforest > 	match: x³
 //│ deforest > Nil⁰ ->
-//│ deforest > 	match: xs_map¹
+//│ deforest > 	match: xs_map²
 //│ deforest > <<< fusing <<<
 //│ = Cons(1, Cons(0, Nil))
 
@@ -586,31 +632,31 @@ fun c(x) = if x is
   L then L
 c(T(A, T(B, L, L), T(A, L, L)))
 //│ deforest > >>> fusing >>>
-//│ deforest > T⁰(A⁰, tmp²⁸, tmp²⁹) ->
+//│ deforest > T⁰(A⁰, tmp³⁶, tmp³⁷) ->
 //│ deforest > 	match: x⁴
-//│ deforest > 	fields: x⁴.n⁴
+//│ deforest > 	fields: x⁴.n⁸
 //│ deforest > 	fields: x⁴.l⁰
 //│ deforest > 	fields: x⁴.r⁰
 //│ deforest > A⁰ ->
-//│ deforest > 	match: n⁵
+//│ deforest > 	match: n⁹
 //│ deforest > T⁰(B⁰, L⁰, L⁰) ->
 //│ deforest > 	match: x⁴
-//│ deforest > 	fields: x⁴.n⁴
+//│ deforest > 	fields: x⁴.n⁸
 //│ deforest > 	fields: x⁴.l⁰
 //│ deforest > 	fields: x⁴.r⁰
 //│ deforest > B⁰ ->
-//│ deforest > 	match: n⁵
+//│ deforest > 	match: n⁹
 //│ deforest > L⁰ ->
 //│ deforest > 	match: x⁴
 //│ deforest > L⁰ ->
 //│ deforest > 	match: x⁴
 //│ deforest > T⁰(A⁰, L⁰, L⁰) ->
 //│ deforest > 	match: x⁴
-//│ deforest > 	fields: x⁴.n⁴
+//│ deforest > 	fields: x⁴.n⁸
 //│ deforest > 	fields: x⁴.l⁰
 //│ deforest > 	fields: x⁴.r⁰
 //│ deforest > A⁰ ->
-//│ deforest > 	match: n⁵
+//│ deforest > 	match: n⁹
 //│ deforest > L⁰ ->
 //│ deforest > 	match: x⁴
 //│ deforest > L⁰ ->
@@ -627,19 +673,19 @@ fun max(ms, m) = if ms is
   Nil then m
 max(3 :: 2 :: 4 :: 1 :: 0 :: Nil, 0)
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(3, tmp³⁰) ->
+//│ deforest > Cons⁰(3, tmp³⁸) ->
 //│ deforest > 	match: ms⁰
 //│ deforest > 	fields: ms⁰.h⁰
 //│ deforest > 	fields: ms⁰.t⁰
-//│ deforest > Cons⁰(2, tmp³¹) ->
+//│ deforest > Cons⁰(2, tmp³⁹) ->
 //│ deforest > 	match: ms⁰
 //│ deforest > 	fields: ms⁰.h⁰
 //│ deforest > 	fields: ms⁰.t⁰
-//│ deforest > Cons⁰(4, tmp³²) ->
+//│ deforest > Cons⁰(4, tmp⁴⁰) ->
 //│ deforest > 	match: ms⁰
 //│ deforest > 	fields: ms⁰.h⁰
 //│ deforest > 	fields: ms⁰.t⁰
-//│ deforest > Cons⁰(1, tmp³³) ->
+//│ deforest > Cons⁰(1, tmp⁴¹) ->
 //│ deforest > 	match: ms⁰
 //│ deforest > 	fields: ms⁰.h⁰
 //│ deforest > 	fields: ms⁰.t⁰
@@ -669,6 +715,28 @@ fun last(ls_last) =
 fun lastFilter(ls, f) = last(filter(ls, f))
 lastFilter(id(1 :: 2 :: 3 :: 4 :: 5 :: Nil), x => (x % 2 == 0))
 //│ deforest > >>> fusing >>>
+//│ deforest > Cons⁰(1, tmp⁴²) ->
+//│ deforest > 	match: ls¹⁵
+//│ deforest > 	fields: ls¹⁵.h⁰
+//│ deforest > 	fields: ls¹⁵.t⁰
+//│ deforest > Cons⁰(2, tmp⁴³) ->
+//│ deforest > 	match: ls¹⁵
+//│ deforest > 	fields: ls¹⁵.h⁰
+//│ deforest > 	fields: ls¹⁵.t⁰
+//│ deforest > Cons⁰(3, tmp⁴⁴) ->
+//│ deforest > 	match: ls¹⁵
+//│ deforest > 	fields: ls¹⁵.h⁰
+//│ deforest > 	fields: ls¹⁵.t⁰
+//│ deforest > Cons⁰(4, tmp⁴⁵) ->
+//│ deforest > 	match: ls¹⁵
+//│ deforest > 	fields: ls¹⁵.h⁰
+//│ deforest > 	fields: ls¹⁵.t⁰
+//│ deforest > Cons⁰(5, Nil⁰) ->
+//│ deforest > 	match: ls¹⁵
+//│ deforest > 	fields: ls¹⁵.h⁰
+//│ deforest > 	fields: ls¹⁵.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: ls¹⁵
 //│ deforest > <<< fusing <<<
 //│ = Some(4)
 
@@ -966,11 +1034,11 @@ fun g(a) = if a is A(y) then f(y - 1) else 1
 f(3)
 //│ deforest > >>> fusing >>>
 //│ deforest > A¹(x⁸) ->
-//│ deforest > 	match: a⁸
-//│ deforest > 	fields: a⁸.x⁹
+//│ deforest > 	match: a⁹
+//│ deforest > 	fields: a⁹.x⁹
 //│ deforest > A¹(x⁸) ->
-//│ deforest > 	match: a⁸
-//│ deforest > 	fields: a⁸.x⁹
+//│ deforest > 	match: a⁹
+//│ deforest > 	fields: a⁹.x⁹
 //│ deforest > <<< fusing <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let f$a_A, f$a_A1, f$f, f$g, f$g1;

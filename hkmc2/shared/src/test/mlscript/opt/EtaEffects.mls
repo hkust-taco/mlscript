@@ -49,8 +49,10 @@ fun node() =
   leaf
 node()()
 //│ flow-analysis > >>> effect-analysis results >>>
+//│ flow-analysis > function effect⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function leaf⁰#0 @ <root> -> Pure
 //│ flow-analysis > function node⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call +⁰@result³#0 @ <root> -> Pure
 //│ flow-analysis > call baseCall⁰@result²#0 @ <root> -> Pure
 //│ flow-analysis > call effect⁰@result⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call node⁰@result¹#0 @ <root> -> UnsafeEta
@@ -96,9 +98,11 @@ node()()()
 fun node() = leaf_1
 node()()()
 //│ flow-analysis > >>> effect-analysis results >>>
+//│ flow-analysis > function effect⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function leaf_1⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function leaf_2⁰#0 @ <root> -> Pure
 //│ flow-analysis > function node⁰#0 @ <root> -> Pure
+//│ flow-analysis > call +⁰@result⁴#0 @ <root> -> Pure
 //│ flow-analysis > call baseCall⁰@result²#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call callPrefix⁰@result³#0 @ <root> -> Pure
 //│ flow-analysis > call effect⁰@result⁰#0 @ <root> -> UnsafeEta

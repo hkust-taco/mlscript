@@ -258,14 +258,54 @@ fun length(ls) = if ls is
 fun from(n, acc) = if n == 0 then acc else from(n - 1, n :: acc)
 length(from(5, Nil))
 //│ deforest > >>> non-affine syms >>>
+//│ deforest > Predef_for_lambda$_for_from²
+//│ deforest > Predef_for_lambda$_for_from³
+//│ deforest > Predef_for_lambda$_for_from¹
+//│ deforest > Predef_for_lambda$_for_from⁰
+//│ deforest > a_for_equals_for_from¹
+//│ deforest > a_for_equals_for_from⁰
+//│ deforest > a_for_lambda$_for_from¹
+//│ deforest > a_for_lambda$_for_from⁰
+//│ deforest > a_for_lambda_for_from¹
+//│ deforest > a_for_lambda_for_from⁰
+//│ deforest > ac_for_equals_for_from¹
+//│ deforest > ac_for_equals_for_from⁰
+//│ deforest > b_for_equals_for_from¹
+//│ deforest > b_for_equals_for_from⁰
+//│ deforest > b_for_lambda$_for_from²
+//│ deforest > b_for_lambda$_for_from³
+//│ deforest > b_for_lambda$_for_from¹
+//│ deforest > b_for_lambda$_for_from⁰
 //│ deforest > call_res_for_from¹
 //│ deforest > call_res_for_from⁰
+//│ deforest > call_res_for_lambda_for_from¹
+//│ deforest > call_res_for_lambda_for_from⁰
 //│ deforest > cap_ub_(term:from,0)_for_from⁰
+//│ deforest > cap_ub_(term:lambda$,1)_for_lambda$_for_from²
+//│ deforest > cap_ub_(term:lambda$,1)_for_lambda$_for_from³
+//│ deforest > cap_ub_(term:lambda$,1)_for_lambda$_for_from¹
+//│ deforest > cap_ub_(term:lambda$,1)_for_lambda$_for_from⁰
+//│ deforest > cap_ub_(term:lambda,0)_for_lambda_for_from²
+//│ deforest > cap_ub_(term:lambda,0)_for_lambda_for_from³
+//│ deforest > cap_ub_(term:lambda,0)_for_lambda_for_from¹
+//│ deforest > cap_ub_(term:lambda,0)_for_lambda_for_from⁰
 //│ deforest > cap_ub_(term:length,0)_for_length⁰
+//│ deforest > field_for_lambda$_for_from¹
+//│ deforest > field_for_lambda$_for_from⁰
+//│ deforest > field_for_lambda_for_from¹
+//│ deforest > field_for_lambda_for_from⁰
+//│ deforest > lambda_for_lambda_for_from²
+//│ deforest > lambda_for_lambda_for_from³
+//│ deforest > lambda_for_lambda_for_from¹
+//│ deforest > lambda_for_lambda_for_from⁰
+//│ deforest > md_for_equals_for_from¹
+//│ deforest > md_for_equals_for_from⁰
 //│ deforest > n_for_from¹
 //│ deforest > n_for_from⁰
 //│ deforest > tmp_for_from¹
 //│ deforest > tmp_for_from⁰
+//│ deforest > tmp_for_lambda_for_from¹
+//│ deforest > tmp_for_lambda_for_from⁰
 //│ deforest > <<< non-affine syms <<<
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > acc_for_from¹
@@ -291,13 +331,19 @@ length(append(id(1 :: Nil), 2 :: Nil))
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(h⁰, tmp¹) ->
+//│ deforest > Cons⁰(1, Nil⁰) ->
+//│ deforest > 	match: xs⁰
+//│ deforest > 	fields: xs⁰.h⁰
+//│ deforest > 	fields: xs⁰.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs⁰
+//│ deforest > Cons⁰(h¹, tmp¹) ->
 //│ deforest > 	match: ls⁰
-//│ deforest > 	fields: ls⁰.h¹
+//│ deforest > 	fields: ls⁰.h⁰
 //│ deforest > 	fields: ls⁰.t⁰
 //│ deforest > Cons⁰(2, Nil⁰) ->
 //│ deforest > 	match: ls⁰
-//│ deforest > 	fields: ls⁰.h¹
+//│ deforest > 	fields: ls⁰.h⁰
 //│ deforest > 	fields: ls⁰.t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls⁰
@@ -331,13 +377,23 @@ length(ping(id(1 :: 2 :: Nil), 3 :: 4 :: Nil))
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(3, tmp²) ->
+//│ deforest > Cons⁰(1, tmp²) ->
+//│ deforest > 	match: a⁰
+//│ deforest > 	fields: a⁰.h⁰
+//│ deforest > 	fields: a⁰.t⁰
+//│ deforest > Cons⁰(2, Nil⁰) ->
+//│ deforest > 	match: a¹
+//│ deforest > 	fields: a¹.h⁰
+//│ deforest > 	fields: a¹.t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: a⁰
+//│ deforest > Cons⁰(3, tmp³) ->
 //│ deforest > 	match: ls¹
-//│ deforest > 	fields: ls¹.h¹
+//│ deforest > 	fields: ls¹.h⁰
 //│ deforest > 	fields: ls¹.t⁰
 //│ deforest > Cons⁰(4, Nil⁰) ->
 //│ deforest > 	match: ls¹
-//│ deforest > 	fields: ls¹.h¹
+//│ deforest > 	fields: ls¹.h⁰
 //│ deforest > 	fields: ls¹.t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls¹
@@ -363,9 +419,11 @@ sum(append(id(Nil), Nil), 0)
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(h², tmp³) ->
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs¹
+//│ deforest > Cons⁰(h², tmp⁴) ->
 //│ deforest > 	match: ls²
-//│ deforest > 	fields: ls².h¹
+//│ deforest > 	fields: ls².h⁰
 //│ deforest > 	fields: ls².t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls²
@@ -408,9 +466,21 @@ length(flatten(id((1 :: Nil) :: Nil)))
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(h³, tmp⁴) ->
+//│ deforest > Cons⁰(tmp⁵, Nil⁰) ->
+//│ deforest > 	match: xss⁰
+//│ deforest > 	fields: xss⁰.h⁰
+//│ deforest > 	fields: xss⁰.t⁰
+//│ deforest > Cons⁰(1, Nil⁰) ->
+//│ deforest > 	match: xs²
+//│ deforest > 	fields: xs².h⁰
+//│ deforest > 	fields: xs².t⁰
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xs²
+//│ deforest > Nil⁰ ->
+//│ deforest > 	match: xss⁰
+//│ deforest > Cons⁰(h³, tmp⁶) ->
 //│ deforest > 	match: ls³
-//│ deforest > 	fields: ls³.h¹
+//│ deforest > 	fields: ls³.h⁰
 //│ deforest > 	fields: ls³.t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls³
@@ -426,7 +496,7 @@ fun alias_then_patmat(x) =
 alias_then_patmat(Cons(12, 13))
 //│ deforest > >>> non-affine syms >>>
 //│ deforest > cap_ub_(term:alias_then_patmat,0)_for_alias_then_patmat⁰
-//│ deforest > tmp⁵
+//│ deforest > tmp⁷
 //│ deforest > x_for_alias_then_patmat¹
 //│ deforest > x_for_alias_then_patmat⁰
 //│ deforest > <<< non-affine syms <<<
@@ -452,9 +522,9 @@ foo of AA of () => 1
 //│ deforest > <<< accumulator syms <<<
 //│ deforest > >>> fusing >>>
 //│ deforest > AA⁰(lambda⁰) ->
-//│ deforest > 	match: a⁰
-//│ deforest > 	fields: a⁰.x⁰
-//│ deforest > 	fields: a⁰.x⁰
+//│ deforest > 	match: a²
+//│ deforest > 	fields: a².x⁰
+//│ deforest > 	fields: a².x⁰
 //│ deforest > <<< fusing <<<
 //│ = 2
 
@@ -479,8 +549,8 @@ foo of AA of () => 1
 //│ deforest > <<< accumulator syms <<<
 //│ deforest > >>> fusing >>>
 //│ deforest > AA⁰(lambda¹) ->
-//│ deforest > 	match: a¹
-//│ deforest > 	fields: a¹.x⁰
+//│ deforest > 	match: a³
+//│ deforest > 	fields: a³.x⁰
 //│ deforest > <<< fusing <<<
 //│ = 2
 
@@ -523,7 +593,7 @@ c(mk(7))
 //│ deforest > p_for_g_for_c⁰
 //│ deforest > p_for_g⁰
 //│ deforest > tmp_for_mk⁰
-//│ deforest > tmp⁵
+//│ deforest > tmp⁷
 //│ deforest > <<< non-affine syms <<<
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
@@ -580,7 +650,7 @@ c(AA(7), AA(8))
 //│ deforest > p_for_g_for_c¹
 //│ deforest > p_for_g_for_c⁰
 //│ deforest > p_for_g⁰
-//│ deforest > tmp⁵
+//│ deforest > tmp⁷
 //│ deforest > <<< non-affine syms <<<
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
@@ -626,7 +696,7 @@ c(mk(7))
 //│ deforest > p_for_g_for_c⁰
 //│ deforest > p_for_g⁰
 //│ deforest > tmp_for_mk⁰
-//│ deforest > tmp⁵
+//│ deforest > tmp⁷
 //│ deforest > <<< non-affine syms <<<
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<
@@ -671,7 +741,7 @@ fun callTwice(f) = f() + f()
 //│ deforest > >>> fusing >>>
 //│ deforest > <<< fusing <<<
 
-// a closure that escapes to unknown code (here `callTwice` from an earlier block) may be called many times,
+// `callTwice` from the earlier block calls the closure twice,
 // so its captured `p` is not affine
 :flowBasedOpt
 :noInline
@@ -682,6 +752,9 @@ fun mk(x) = AA(expensive(x))
 fun c(p) = callTwice(() => if p is AA(v) then v)
 c(mk(7))
 //│ deforest > >>> non-affine syms >>>
+//│ deforest > callTwice_for_callTwice⁰
+//│ deforest > call_res_for_c¹
+//│ deforest > call_res_for_c⁰
 //│ deforest > call_res_for_expensive_for_mk⁰
 //│ deforest > call_res_for_mk⁰
 //│ deforest > call_res⁰
@@ -695,7 +768,11 @@ c(mk(7))
 //│ deforest > cap_ub_(term:mk,0)_for_mk⁰
 //│ deforest > expensive_for_expensive⁰
 //│ deforest > expensive_res_for_expensive_for_mk⁰
+//│ deforest > f_for_callTwice_for_c¹
+//│ deforest > f_for_callTwice_for_c⁰
 //│ deforest > lambda$_for_lambda$⁰
+//│ deforest > lambda$here_for_c¹
+//│ deforest > lambda$here_for_c⁰
 //│ deforest > lambda_for_lambda⁰
 //│ deforest > mk_res_for_mk⁰
 //│ deforest > p_for_c¹
@@ -704,7 +781,7 @@ c(mk(7))
 //│ deforest > p_for_lambda$_for_c⁰
 //│ deforest > p_for_lambda$⁰
 //│ deforest > tmp_for_mk⁰
-//│ deforest > tmp⁵
+//│ deforest > tmp⁷
 //│ deforest > <<< non-affine syms <<<
 //│ deforest > >>> accumulator syms >>>
 //│ deforest > <<< accumulator syms <<<

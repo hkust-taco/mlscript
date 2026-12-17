@@ -13,7 +13,11 @@ class MutableField(mut val value: Int)
 class Effectful() { print("constructed") }
 declare class External()
 //│ flow-analysis > >>> effect-analysis results >>>
-//│ flow-analysis > call print@result⁰#0 @ Effectful⁰ -> UnsafeEta
+//│ flow-analysis > function print⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > function renderAsStr⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call map@result¹#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call print@result⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call render@result²#0 @ <root> -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<
 
 
@@ -29,7 +33,12 @@ fun external() = new External()
 //│ flow-analysis > function instantiated⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function mutable_field⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function nested⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > function print⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > function renderAsStr⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function stored⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call map@result¹#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call print@result⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call render@result²#0 @ <root> -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<
 
 
@@ -50,10 +59,10 @@ fun callback(run: () -> Int) = Callback(run)
 //│ flow-analysis > function observed⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function update⁰#0 @ <root> -> UnsafeEta
 //│ flow-analysis > function written⁰#0 @ <root> -> UnsafeEta
-//│ flow-analysis > call +⁰@result²#0 @ Written⁰ -> Pure
+//│ flow-analysis > call +⁰@result²#0 @ <root> -> Pure
 //│ flow-analysis > call +⁰@result⁰#0 @ <root> -> Pure
-//│ flow-analysis > call run@result³#0 @ Callback⁰ -> UnsafeEta
-//│ flow-analysis > call update⁰@result¹#0 @ Called⁰ -> UnsafeEta
+//│ flow-analysis > call run@result³#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call update⁰@result¹#0 @ <root> -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<
 //│ state = 0
 
@@ -75,8 +84,11 @@ class Child() extends Parent()
 fun inherited() = Child()
 //│ flow-analysis > >>> effect-analysis results >>>
 //│ flow-analysis > function inherited⁰#0 @ <root> -> UnsafeEta
-//│ flow-analysis > call print@result⁰#0 @ Parent⁰ -> UnsafeEta
-//│ flow-analysis > call super⁰@result¹#0 @ Child⁰ -> UnsafeEta
+//│ flow-analysis > function print⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > function renderAsStr⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call map@result¹#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call print@result⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > call render@result²#0 @ <root> -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<
 
 
@@ -95,7 +107,7 @@ val saved = make()
 //│ flow-analysis > function keep⁰#0 @ <root> -> Pure
 //│ flow-analysis > function keep⁰#1 @ <root> -> UnsafeEta
 //│ flow-analysis > function make⁰#0 @ <root> -> UnsafeEta
-//│ flow-analysis > call +⁰@result¹#0 @ Counted⁰ -> Pure
+//│ flow-analysis > call +⁰@result¹#0 @ <root> -> Pure
 //│ flow-analysis > call keep⁰@result⁰#0 @ <root> -> Pure
 //│ flow-analysis > call make⁰@result²#0 @ <root> -> UnsafeEta
 //│ flow-analysis > call saved⁰@result³#0 @ <root> -> UnsafeEta
@@ -127,7 +139,7 @@ saved_snapshot()
 //│ saved_snapshot = fun
 
 
-// Recursive function/constructor dependencies share one effect fixed point.
+// Recursive function/constructor dependencies share one SCC.
 #config(flowBasedOpt: Some(FlowBasedOpt(logEffects: true, mono: false)))
 //│ flow-analysis > >>> effect-analysis results >>>
 //│ flow-analysis > <<< effect-analysis results <<<
@@ -139,12 +151,18 @@ class Recursive(val value, val n) {
 fun build(n) = Recursive(n, n)
 build(3).value
 //│ flow-analysis > >>> effect-analysis results >>>
-//│ flow-analysis > function build⁰#0 @ Recursive⁰.build¹ -> UnsafeEta
+//│ flow-analysis > function build⁰#0 @ Recursive⁰ -> UnsafeEta
 //│ flow-analysis > function build⁰#0 @ build² -> UnsafeEta
-//│ flow-analysis > function build⁰#0 @ build³ -> UnsafeEta
+//│ flow-analysis > function build⁰#0 @ build¹ -> UnsafeEta
 //│ flow-analysis > call -⁰@result¹#0 @ Recursive⁰ -> Pure
+//│ flow-analysis > call -⁰@result¹#0 @ build² -> Pure
+//│ flow-analysis > call -⁰@result¹#0 @ build¹ -> Pure
 //│ flow-analysis > call >⁰@result⁰#0 @ Recursive⁰ -> Pure
+//│ flow-analysis > call >⁰@result⁰#0 @ build² -> Pure
+//│ flow-analysis > call >⁰@result⁰#0 @ build¹ -> Pure
 //│ flow-analysis > call build⁰@result²#0 @ Recursive⁰ -> UnsafeEta
+//│ flow-analysis > call build⁰@result²#0 @ build² -> UnsafeEta
+//│ flow-analysis > call build⁰@result²#0 @ build¹ -> UnsafeEta
 //│ flow-analysis > call build⁰@result³#0 @ <root> -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<
 //│ = 3
@@ -157,12 +175,16 @@ class RecursiveEffect(val n) {
 }
 fun build_effectful(n) = RecursiveEffect(n)
 //│ flow-analysis > >>> effect-analysis results >>>
-//│ flow-analysis > function build_effectful⁰#0 @ RecursiveEffect⁰.build_effectful¹ -> UnsafeEta
-//│ flow-analysis > function build_effectful⁰#0 @ build_effectful² -> UnsafeEta
+//│ flow-analysis > function build_effectful⁰#0 @ RecursiveEffect⁰ -> UnsafeEta
+//│ flow-analysis > function build_effectful⁰#0 @ build_effectful¹ -> UnsafeEta
 //│ flow-analysis > call +⁰@result⁰#0 @ RecursiveEffect⁰ -> Pure
+//│ flow-analysis > call +⁰@result⁰#0 @ build_effectful¹ -> Pure
 //│ flow-analysis > call -⁰@result²#0 @ RecursiveEffect⁰ -> Pure
+//│ flow-analysis > call -⁰@result²#0 @ build_effectful¹ -> Pure
 //│ flow-analysis > call >⁰@result¹#0 @ RecursiveEffect⁰ -> Pure
+//│ flow-analysis > call >⁰@result¹#0 @ build_effectful¹ -> Pure
 //│ flow-analysis > call build_effectful⁰@result³#0 @ RecursiveEffect⁰ -> UnsafeEta
+//│ flow-analysis > call build_effectful⁰@result³#0 @ build_effectful¹ -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<
 //│ recursive_effects = 0
 
@@ -171,7 +193,12 @@ fun build_effectful(n) = RecursiveEffect(n)
 build_effectful(3)
 recursive_effects
 //│ flow-analysis > >>> effect-analysis results >>>
-//│ flow-analysis > call build_effectful⁰@result⁰#0 @ <root> -> UnsafeEta
+//│ flow-analysis > function build_effectful⁰#0 @ build_effectful¹ -> UnsafeEta
+//│ flow-analysis > call +⁰@result⁰#0 @ build_effectful¹ -> Pure
+//│ flow-analysis > call -⁰@result²#0 @ build_effectful¹ -> Pure
+//│ flow-analysis > call >⁰@result¹#0 @ build_effectful¹ -> Pure
+//│ flow-analysis > call build_effectful⁰@result³#0 @ build_effectful¹ -> UnsafeEta
+//│ flow-analysis > call build_effectful⁰@result⁴#0 @ <root> -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<
 //│ = 4
 
@@ -185,4 +212,5 @@ fun partial(first) = Curried(first)
 //│ flow-analysis > function curried⁰#0 @ curried¹ -> UnsafeEta
 //│ flow-analysis > function new_curried⁰#0 @ new_curried¹ -> UnsafeEta
 //│ flow-analysis > function partial⁰#0 @ partial¹ -> UnsafeEta
+//│ flow-analysis > call Curried⁰@result⁰#0 @ partial¹ -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<

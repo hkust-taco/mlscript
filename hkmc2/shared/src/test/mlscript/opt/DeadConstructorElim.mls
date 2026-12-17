@@ -273,7 +273,6 @@ q()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > A(1)
 
-// TODO: should print A(1); should properly handle ctor flow
 :flowBasedOpt debugDce mono
 :soir
 :noInline
@@ -282,12 +281,11 @@ fun m() =
   2
 m()
 //│ dead-constructor-elim > >>> dead-constructor-elim results >>>
-//│ dead-constructor-elim > eliminable: Call(member:A²‹term:A⁰›, [[1]])
 //│ dead-constructor-elim > <<< dead-constructor-elim results <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ define m⁰ as fun m¹() { do P⁰(undefined); return 2 }; return m¹()
+//│ define m⁰ as fun m¹() { let tmp; set tmp = A⁰(1); do P⁰(tmp); return 2 }; return m¹()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ > undefined
+//│ > A(1)
 //│ = 2
 
 
@@ -425,9 +423,6 @@ w(new O)
 
 
 
-// FIXME: a constructor can observe its arguments even when its own result is discarded.
-// Flow analysis must account for those uses before removing the nested allocation.
-:fixme
 :flowBasedOpt mono debugDce
 :soir
 :noInline
@@ -440,17 +435,18 @@ fun consume() =
   42
 consume()
 //│ dead-constructor-elim > >>> dead-constructor-elim results >>>
-//│ dead-constructor-elim > eliminable: Call(member:Observed⁰‹term:Observed¹›, [[1]])
 //│ dead-constructor-elim > <<< dead-constructor-elim results <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ define consume⁰ as fun consume¹() {
-//│   do Consumer⁰(undefined);
+//│   let tmp;
+//│   set tmp = Observed⁰(1);
+//│   do Consumer⁰(tmp);
 //│   return 42
 //│ };
 //│ @data
-//│ define Observed⁰ as class Observed² {
+//│ define Observed¹ as class Observed² {
 //│   val x²;
-//│   constructor Observed¹(x) {
+//│   constructor Observed⁰(x) {
 //│     define x² as val x³ = x;
 //│     end
 //│   }
@@ -472,13 +468,11 @@ consume()
 //│ };
 //│ return consume¹()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ ═══[RUNTIME ERROR] expected Observed
-//│ ═══[RUNTIME ERROR] Expected: '42', got: 'undefined'
+//│ = 42
 
 
-// FIXME: lifting appends a capture argument that is absent from the source class parameter list.
+// Lifting appends a capture argument that is absent from the source class parameter list.
 // That argument remains live through the instance's method, even though it is not a source field.
-:fixme
 :flowBasedOpt mono debugDce
 :lift
 :soir
@@ -492,7 +486,6 @@ fun capture() =
   instance.get()
 capture()
 //│ dead-constructor-elim > >>> dead-constructor-elim results >>>
-//│ dead-constructor-elim > eliminable: Tuple(false, [1, 2])
 //│ dead-constructor-elim > <<< dead-constructor-elim results <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let Capturing;
@@ -507,11 +500,11 @@ capture()
 //│   }
 //│ };
 //│ define capture⁰ as fun capture¹() {
-//│   let instance;
-//│   set instance = new Capturing¹(0, undefined);
+//│   let captured, instance;
+//│   set captured = [1, 2];
+//│   set instance = new Capturing¹(0, captured);
 //│   return instance.get²()
 //│ };
 //│ return capture¹()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ ═══[RUNTIME ERROR] Error: MLscript call unexpectedly returned `undefined`, the forbidden value.
-//│ ═══[RUNTIME ERROR] Expected: '[1, 2]', got: 'undefined'
+//│ = [1, 2]

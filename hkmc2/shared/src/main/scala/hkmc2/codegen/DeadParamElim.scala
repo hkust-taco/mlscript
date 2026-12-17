@@ -53,7 +53,7 @@ class DeadParamElimSolver(val constraintSolver: FlowConstraintSolver, traceLogge
     val prodRoots = Buffer.empty[(FunProd, Int)]
     val consRoots = Buffer.empty[(FunCons, Int)]
     for funProd <- funProds do
-      if funProd.inConstructor || funProd.dsts.contains(UnknownCons) then
+      if !funProd.rewritable || funProd.dsts.contains(UnknownCons) then
         funProd.params.indices.foreach: i =>
           prodRoots += funProd -> i
       else
@@ -65,7 +65,7 @@ class DeadParamElimSolver(val constraintSolver: FlowConstraintSolver, traceLogge
             prodRoots += funProd -> i
 
     for funCons <- funConss do
-      if funCons.inConstructor || funCons.srcs.contains(UnknownProd) then
+      if !funCons.rewritable || funCons.srcs.contains(UnknownProd) then
         funCons.params.indices.foreach: i =>
           consRoots += funCons -> i
       else

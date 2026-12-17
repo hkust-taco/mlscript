@@ -93,7 +93,7 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
       val canSkipConstruction = ctor.site.getResult match
         // Fusion omits the constructor body and qualifier, so neither may have effects.
         // Matching argument counts prevents the rewrite from dropping argument evaluations.
-        case CtorProducer(_, args, selectedFrom) => !ctor.inConstructor && args.length == ctor.args.length &&
+        case CtorProducer(_, args, selectedFrom) => ctor.rewritable && args.length == ctor.args.length &&
           selectedFrom.forall(_.isPure) && ConstructorElision.isHarmless(ctor.ctor)
         case _ => false
       if !canSkipConstruction || dests.exists(_.isInstanceOf[MarkerConsStrat]) then
@@ -131,7 +131,7 @@ class DeforestFusionSolver(val constraintSolver: FlowConstraintSolver)(using Con
     val consRoots =
       for
         dtor <- constraintSolver.ctorConssWithSrcs
-        if dtor.inConstructor || dtor.srcs.contains(UnknownProd)
+        if !dtor.rewritable || dtor.srcs.contains(UnknownProd)
       yield dtor
 
     val unconsumed = constraintSolver.collector.allRealCtors.iterator.filter(_.dsts.isEmpty)

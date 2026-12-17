@@ -70,9 +70,8 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
   lazy val newPolyFnSyms : LinkedHashMap[InstantiationPath.Absolute, Map[TermSymbol, (BlockMemberSymbol, TermSymbol)]] =
     val res = LinkedHashMap.empty[InstantiationPath.Absolute, Map[TermSymbol, (BlockMemberSymbol, TermSymbol)]]
     def funSymsToBeCopiedAt(path: InstantiationPath.Absolute): Iterator[TermSymbol] =
-      collector.synthesizedInstPathToFunSym.get(path) match
-      case S(entry) => collector.functionsInScc(entry).filterNot(_ is entry)
-      case N => collector.functionsInScc(path.sites.last.getReferredFun.get)
+      val entry = collector.synthesizedInstPathToFunSym.get(path)
+      path.instantiations.last.scc.functions.filterNot(entry.contains)
     for
       instPath <- solvers.iterator.flatMap(_.polyInstPaths)
       path <- instPath.inits
@@ -146,7 +145,8 @@ abstract class PolyInstantiationRewrite(val constraintSolver: FlowConstraintSolv
           // Only references across SCCs start a new instantiation. A recursive
           // reference to a function rewritten in place finds no copy in either map.
           val copy = sccCopies.get(f).orElse:
-            newPolyFnSyms.get(InstantiationPath.Absolute(instPath.sites :+ ref.site)).map(_(f))
+            collector.sccOf(f).flatMap: scc =>
+              newPolyFnSyms.get(InstantiationPath.Absolute(instPath.instantiations :+ Instantiation(ref.site, scc))).map(_(f))
           copy.map((bms, tSym) => bms.asMemberRef(tSym))
         case _ => N
   
