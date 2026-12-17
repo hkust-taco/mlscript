@@ -55,3 +55,22 @@ fun Lib() = Value()""")
       os.remove(root / "two" / "Value.mls")
       os.write(root / "two" / "Value.mjs", "export default 2")
       checkCollision()
+
+  test("the declared entry must be a package source that defines the named symbol"):
+    withWorkspace: root =>
+      val dir = root / "app"
+      source(dir / "src" / "entry.mls", "fun Run() = 42")
+      source(dir / "Elsewhere.mls", "fun Other() = 0")
+      source(dir / "vendors" / "Generated.mls", "fun Run() = 0")
+      source(root / "External.mls", "fun Run() = 0")
+
+      for main <- List("Missing.mls", "../External.mls", "vendors/Generated.mls") do
+        manifest(dir, main, "Run")
+        assert(intercept[IllegalArgumentException](PackageManifest.read(dir)).getMessage.contains(main))
+
+      manifest(dir, "src/entry.mls", "Other")
+      assert(intercept[IllegalArgumentException](PackageManifest.read(dir)).getMessage.contains("Other"))
+
+      // The manifest names a source symbol, which need not have the file's basename.
+      manifest(dir, "src/entry.mls", "Run")
+      assert(PackageManifest.read(dir).moduleName == "Run")

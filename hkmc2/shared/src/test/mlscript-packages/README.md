@@ -8,8 +8,14 @@ files. The runner recreates the package's `vendors/` directory on each build.
 ## Manifest
 
 The [import-discovery fixture](import-discovery/manifest.json) declares a
-package name, entry file (`main`), module name and optional `vendors`.
-The runner compiles all package sources. Each vendor specifies a visible
+package name (`name`), an entry file (`main`), a top-level symbol defined by that
+file (`moduleName`) and optional `vendors`. The runner uses the name in test
+reports. The entry must be an existing `.mls` source inside the package and
+outside its generated `vendors/` directory. Its declared symbol can differ
+from the filename. The runner checks each manifest, including those of
+dependencies, and compiles all sources of the package under test.
+
+Each vendor specifies a visible
 import prefix, a source path relative to the manifest and a list of initial
 files or glob patterns relative to that path.
 

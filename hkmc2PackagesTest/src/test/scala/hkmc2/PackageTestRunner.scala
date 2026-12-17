@@ -17,8 +17,8 @@ class PackageTestRunner extends funspec.AnyFunSpec:
       .filter(os.isFile)
       .filter(TestFolders.isTestSource)
       .filter(file => !file.startsWith(packageDir / "vendors"))
-    val packageName = packageDir.baseName
     val manifest = PackageManifest.read(packageDir)
+    val packageName = manifest.name
     val moduleResolver = PackageModuleResolver(packageDir, manifest, S(nodeModulesPath), stdlibDir)
     val vendoredSources = moduleResolver.vendoredSources
     val copiedVendorFiles = moduleResolver.copiedVendorFiles
