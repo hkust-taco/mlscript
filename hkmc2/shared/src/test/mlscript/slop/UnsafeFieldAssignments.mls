@@ -140,12 +140,6 @@ fun nestedReceiver(a: Public) =
 //│ ╟── Defined here:
 //│ ║  l.XX: 	class Public(val value)
 //│ ╙──      	                 ^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot assign to immutable field 'value'
-//│ ║  l.+2: 	  @unsafe set (set a.value = 1 in a).value = 2
-//│ ║        	                    ^^^^^^
-//│ ╟── Defined here:
-//│ ║  l.XX: 	class Public(val value)
-//│ ╙──      	                 ^^^^^
 
 // Wildcard imports must obey the same rule as explicit selections.
 :ge
