@@ -110,8 +110,8 @@ final class RebuiltOutput[+T <: Term](val term: T, val slots: Vector[TempSymbol]
   * @param input receives the inputs of the patterns that name the definition
   * @param extraction the term that projects declared extraction parameters, if any.
   *   Otherwise the host publishes each match result with the site whose input reached it.
-  * @param objectInput the input of unknown shape that the definition receives where a term refers
-  *   to the object of the pattern, whose methods match values that resolution does not follow
+  * @param objectInput the input of unknown shape for operations on the pattern object whose
+  *   arguments resolution cannot follow
   */
 final class PatternResults(val input: TempSymbol, val extraction: Opt[Term], val objectInput: TermShape)
     extends Host[PatternReturn]:
@@ -140,10 +140,7 @@ object PatternReturn:
   *
   * @param inputs collects the inputs that may escape to an external matcher
   * @param externalOutputs receives the unknown results of externally supplied matchers
-  * @param objectOutput the output of unknown shape that the definition receives where a term
-  *   refers to the object of the pattern, whose methods take pattern objects that resolution
-  *   does not follow
   */
-final class PatternParameter(val inputs: TempSymbol, val externalOutputs: TempSymbol, val objectOutput: TermShape)
+final class PatternParameter(val inputs: TempSymbol, val externalOutputs: TempSymbol)
     extends Host[ParameterPatternShape]:
   def showDbg(using DebugPrinter): Str = "pattern parameter"

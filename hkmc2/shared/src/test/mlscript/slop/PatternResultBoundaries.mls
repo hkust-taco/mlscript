@@ -2,6 +2,7 @@
 :js
 :checkIR
 
+import "../../mlscript-compile/Runtime.mls"
 open annotations.{ compile }
 
 
@@ -412,19 +413,57 @@ private pattern NumberResult = Int => 1
 //│ ╙──      	                                    ^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// Passing a pattern object as an argument admits inputs of unknown shape into its definition,
-// which eager resolution then checks. Here only the generated method of Use receives the object.
-:e // TODO: allow?
+// Passing an object to the generated method lets the resolver follow the actual input.
+:expect "S"
 private pattern Shout = text => text.toUpperCase()
 private pattern Use(pattern P) = P
 Use.apply(Shout, 's)
+//│ = "S"
+
+:e
+private pattern TrimArgument = text => text.trim()
+private pattern UseTrim(pattern P) = P
+UseTrim.apply(TrimArgument, 1)
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	private pattern Shout = text => text.toUpperCase()
-//│ ║        	                                ^^^^^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
-//│ ╟── Pattern 'Shout' accepts values of unknown shape.
-//│ ║  l.+1: 	private pattern Shout = text => text.toUpperCase()
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	private pattern TrimArgument = text => text.trim()
+//│ ║        	                                       ^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'trim'
+//│ ║  l.+3: 	UseTrim.apply(TrimArgument, 1)
+//│ ╙──      	                            ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Passing a pattern through an ordinary function also preserves its receiver.
+:expect "S"
+private pattern Upper = text => text.toUpperCase()
+private fun invoke(p, x) = p.apply(x)
+invoke(Upper, 's)
+//│ = "S"
+
+// A lifted function can invoke the matcher without a known receiver at the call.
+:e
+private pattern Lifted = text => text.trim()
+[Lifted.apply('ok), Lifted.lift]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private pattern Lifted = text => text.trim()
+//│ ║        	                                 ^^^^^^^^^
+//│ ╟── Cannot resolve member 'trim' of a value with unknown shape.
+//│ ╟── Pattern 'Lifted' accepts values of unknown shape.
+//│ ║  l.+1: 	private pattern Lifted = text => text.trim()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A declared interface also hides the receiver.
+:e
+private pattern Ascribed = text => text.trim()
+private fun erased(p: Runtime.Pattern[Any, Any]) = p.apply(1)
+[Ascribed.apply('ok), erased(Ascribed)]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private pattern Ascribed = text => text.trim()
+//│ ║        	                                   ^^^^^^^^^
+//│ ╟── Cannot resolve member 'trim' of a value with unknown shape.
+//│ ╟── Pattern 'Ascribed' accepts values of unknown shape.
+//│ ║  l.+1: 	private pattern Ascribed = text => text.trim()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :expect "yes"

@@ -2199,6 +2199,8 @@ class NewResolver:
         case TypeShape.Alias(sym, _) if fulfilled && (sym is prelude.builtins.Awaited) =>
           fulfillment(sym.defn.get.tparams)
         case TypeShape.Nominal(cls) => observeValue: value =>
+          // A written Pattern interface hides the concrete receiver of subsequent calls.
+          if State.runtimeSymbolsInitialized && (cls.sym is State.patternClsSymbol) then admitObjectInput(value)
           // Erasing a callback's signature must not erase the obligation to
           // check its implementation. Its unannotated inputs can receive any
           // value, independently of the calls observed through Function.
@@ -3599,10 +3601,7 @@ class NewResolver:
     // arguments enter at the site of the object (see `fromBMSAt`).
     val objectInput = MarkedShape.enter(unknown, ResolutionBoundary(definition.sym), S(site))
     definition.patternParams.foreach: parameter =>
-      val unknown = UnknownValueShape(SimpleRef(parameter.sym)(N), fromPublicInterface = false)(ShapeProvenance(
-        patternParameterOutput(parameter) :: Nil))
-      rctx.recordPatternParameter(parameter.sym, PatternParameter(host("argument"), host("result"),
-        MarkedShape.enter(unknown, ResolutionBoundary(definition.sym), S(site))))
+      rctx.recordPatternParameter(parameter.sym, PatternParameter(host("argument"), host("result")))
     // The elaborator reports an extraction parameter that the pattern does not bind.
     def extraction(parameter: Param): Term =
       definition.pattern.variables.varMap.get(parameter.sym.name).fold(Term.Error().withLocOf(parameter)): binding =>
@@ -3693,16 +3692,20 @@ class NewResolver:
         case _ => N
     case _ => N
 
-  /** Admit unknown inputs for uses of the pattern object whose arguments resolution
-    * cannot follow, including its use as a first-class matcher or through `lift`.
+  /** Admit unknown inputs when an operation loses the connection to a pattern's matcher.
+    * Passing the object through ordinary value flow preserves the connection. A call to
+    * `apply` supplies its own input, including through a generated matcher parameter.
+    * InterfaceExposure handles objects and methods that escape the compilation unit.
     */
-  private def admitObjectInput(pattern: PatternSymbol)(using ResolutionContext): Unit =
-    // The input is the same in every activation that refers to the object.
-    given ResolutionContext = rctx.withInstances(TypeSubstitution.empty)
-    rctx.patternResultsOf(pattern).foreach(results => publishActivated(results.input, results.objectInput))
-    // The methods also take the pattern objects that the pattern parameters stand for.
-    pattern.defn.foreach(_.patternParams.foreach: parameter =>
-      rctx.patternParameterOf(parameter.sym).foreach(flow => publishActivated(flow.externalOutputs, flow.objectOutput)))
+  private def admitObjectInput(value: TermShape)(using ResolutionContext): Unit =
+    shapeParts(value).value match
+      case Marked(definition: DefnShape, _) => definition.defn match
+        case pattern: PatternDef if pattern.isPatternObject =>
+          // The input is the same in every activation that refers to the object.
+          given ResolutionContext = rctx.withInstances(TypeSubstitution.empty)
+          rctx.patternResultsOf(pattern.sym).foreach(results => publishActivated(results.input, results.objectInput))
+        case _ => ()
+      case _ => ()
 
   /** Send `value` from the pattern of `use` into the definition that this pattern names, where
     * `host` receives it. The value enters the definition as an argument enters a function: it
@@ -5220,13 +5223,10 @@ class NewResolver:
       case _ => ()
     def select(shape: TermShape)(using ResolutionContext): Unit =
       log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
-      shapeParts(shape).value match
-        case Marked(definition: DefnShape, _) => definition.defn match
-          case pattern: PatternDef if pattern.isPatternObject &&
-              (!State.runtimeSymbolsInitialized || sel.id.name != State.patternApplySymbol.nme) =>
-            admitObjectInput(pattern.sym)
-          case _ => ()
-        case _ => ()
+      // The resolver follows inherited apply through calls and stored methods.
+      // Other operations, such as lift, can invoke the matcher with untracked inputs.
+      if !State.runtimeSymbolsInitialized || sel.id.name != State.patternApplySymbol.nme then
+        admitObjectInput(shape)
       member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
     sel.cls match
       case N if sel.id.name == "class" =>
@@ -5761,11 +5761,6 @@ class NewResolver:
         // an assignment needs its target even if the value has no inferred shape.
         // Pattern resolution supplies its own interpretation of the selected head.
         selected(sym)
-        sym match
-          // A selection on a known pattern object can follow its apply method
-          // precisely. Other uses of the object may call it with arbitrary inputs.
-          case pattern: PatternSymbol if !receiver || !pattern.defn.exists(_.isPatternObject) => admitObjectInput(pattern)
-          case _ => ()
         val wrappedListener: Listener = sh =>
           log(dbg"fromBMS: bms = ${bms.showDbg}, sh = ${sh.shwDbg}, flow = ${resSym.showDbg}, markss = ${markss.map(_.showDbg)}")
           val sh0 = sh
