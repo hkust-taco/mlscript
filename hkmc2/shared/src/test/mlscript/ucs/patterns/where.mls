@@ -71,6 +71,12 @@ fun baz(p) = p is
 //│ ║  l.+2: 	  (Pair(a, b) | Int) where a > b
 //│ ╙──      	                               ^
 
+fun baz(p) = p is
+  (Pair(a, b) where a > b) | Int
+
+[baz(4), baz(Pair(4, 5)), baz(Pair(4, 3))]
+//│ = [true, false, true]
+
 
 pattern Positive = ((Int as x) where x > 0) => x
 

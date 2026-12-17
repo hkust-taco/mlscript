@@ -1194,7 +1194,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     case union @ Composition(true, left, right) =>
       val makeLeft = makeStringPrefixMatchSplit(scrutinee, left)
       val makeRight = makeStringPrefixMatchSplit(scrutinee, right)
-      (makeConsequent, alternative) =>
+      // Preserve rejection so an enclosing guard or transformation can omit
+      // its body from the prefix method. Even a sole viable arm must export
+      // its bindings through the disjunction's joins.
+      if (makeLeft is RejectPrefixSplit) && (makeRight is RejectPrefixSplit) then RejectPrefixSplit
+      else (makeConsequent, alternative) =>
         val success: MakePrefixConsequent = (output, remaining, bindings) =>
           makeConsequent(output, remaining, joinedBindings(union, bindings))
         makeLeft(success, makeRight(success, alternative))

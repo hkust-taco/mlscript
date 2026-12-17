@@ -187,12 +187,7 @@ fun bits(xs) = xs is Twice(0 | 1)
 //│       end
 //│     }
 //│     method unapplyStringPrefix⁴ = fun unapplyStringPrefix⁵(input) {
-//│       match input
-//│         Str⁰ =>
-//│           return new runtime⁰.MatchFailure⁰(null)
-//│         else
-//│           return new runtime⁰.MatchFailure⁰(null)
-//│       end
+//│       return new runtime⁰.MatchFailure⁰(null)
 //│     }
 //│   };
 //│   set patternArgument0$ = new $anon⁰();
@@ -598,10 +593,7 @@ fun copied(x, y) = if
 //│         return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
 //│       }
 //│       unapplyStringPrefix(input) {
-//│         if (typeof input === 'string') {
-//│           return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
-//│         }
-//│         return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│         return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
 //│       }
 //│       toString() { return runtime.render(this); }
 //│       static [definitionMetadata] = ["class", "$anon"];
@@ -632,10 +624,7 @@ fun copied(x, y) = if
 //│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
 //│     }
 //│     unapplyStringPrefix(input) {
-//│       if (typeof input === 'string') {
-//│         return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
-//│       }
-//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
 //│     }
 //│     toString() { return runtime.render(this); }
 //│     static [definitionMetadata] = ["class", "$anon"];
