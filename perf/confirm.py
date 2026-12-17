@@ -104,27 +104,38 @@ def flagged_metrics(results, data):
     return {c[0]["name"]: c[2] for c in big[:MAX_METRICS]}, commit, {c[0]["name"]: c[0]["unit"] for c in big}
 
 
+def iterations():
+    """Use one fresh JVM per step and revision in each pair, with the full warm-up."""
+    return dict(bench.iterations(False), jvm_warm_procs=1, jvm_cold=1, jvm_retain=1, jvm_worksheet=1)
+
+
 def selected_steps(names):
-    """Select each measurement once, even if several of its metrics were flagged."""
+    """Select each step once per application and keep only the iterations its metrics need."""
     wanted = set(names)
-    return [(step, app) for step, app, metrics in bench.steps() if not wanted.isdisjoint(metrics)]
+    n = iterations()
+    plan = []
+    for step, app, metrics in bench.steps():
+        selected = wanted.intersection(metrics)
+        if selected:
+            cold_only = step is bench.js_compile and selected == {f"{app} / compile / JS cold"}
+            plan.append((step, app, dict(n, js_compile=1) if cold_only else n))
+    return plan
 
 
-def alternating_runs(plan, checkouts, rounds):
-    """Yield each side and its results, reversing the checkout order after each pair."""
-    # Each round supplies an independent JVM for each selected JVM measurement.
-    # Preserve the full warm-up in that process and the ordinary Node sample counts.
-    n = dict(bench.iterations(False), jvm_warm_procs=1, jvm_cold=1, jvm_retain=1, jvm_worksheet=1)
-    for app in {app for step, app in plan if step is bench.run}:
-        # The emitted modules that the `run` step executes are written by a compilation.
-        for c in checkouts.values():
-            c.measure(c.java + ["compile", "1"] + bench.closure([bench.APPS[app]], c.root))
+def alternating_runs(plan, checkouts, pairs):
+    """Yield each side and its results for a range of zero-based pairs, alternating the order."""
+    if pairs.start == 0:
+        # Prepare emitted modules only once, even if the execution benchmark continues past pair two.
+        for step, app, _ in plan:
+            if step is bench.run:
+                for c in checkouts.values():
+                    c.measure(c.java + ["compile", "1"] + bench.closure([bench.APPS[app]], c.root))
     sides = list(checkouts)
-    for i in range(rounds):
+    for i in pairs:
         for side in (sides if i % 2 == 0 else sides[::-1]):
-            bench.log(f"Round {i + 1} of {rounds}: {side}")
+            bench.log(f"Round {i + 1}: {side}")
             results = bench.Results()
-            for step, app in plan:
+            for step, app, n in plan:
                 try:
                     bench.run_step(checkouts[side], results, step, app, n)
                 except SystemExit as e:
@@ -133,22 +144,29 @@ def alternating_runs(plan, checkouts, rounds):
             yield side, results
 
 
-def measure_again(names, plan, checkouts, rounds):
-    """Collect the median of each round for each requested metric and checkout."""
-    samples = {side: {name: [] for name in names} for side in checkouts}
-    for side, results in alternating_runs(plan, checkouts, rounds):
-        for name in names:
-            if name in results.samples:
-                samples[side][name].append(statistics.median(results.samples[name]))
-    return samples
+def measure_again(changes, units, checkouts, rounds):
+    """Collect round medians for each flag. Omit failed measurements and mark early stops."""
+    pending = {name: {"name": name, "unit": units[name], "base": [], "head": []} for name in changes}
+    stopped = []
+    for pairs in (range(min(2, rounds)), range(2, rounds)):
+        if not pairs or not pending:
+            break
+        # Several flags can share a step. If only a cold JS flag remains
+        # after the first two pairs, the next pairs can skip warm compilations.
+        for side, results in alternating_runs(selected_steps(pending), checkouts, pairs):
+            for name, metric in pending.items():
+                if name in results.samples:
+                    metric[side].append(statistics.median(results.samples[name]))
 
-
-def complete_metrics(names, units, samples, rounds):
-    """The entries of confirm.json: the metrics of `names` measured in every round on both sides.
-    A metric whose step failed in some round has fewer samples, which would weaken the requirement
-    of compare.remeasured that every head sample lie on the same side of every base sample."""
-    return [{"name": name, "unit": units[name], "base": samples["base"][name], "head": samples["head"][name]}
-            for name in names if len(samples["base"][name]) == len(samples["head"][name]) == rounds]
+        # Later pairs can move the median across 5%, but can never undo
+        # a tie or a crossing between the two sets of round medians.
+        for name, metric in list(pending.items()):
+            if len(metric["base"]) != pairs.stop or len(metric["head"]) != pairs.stop:
+                del pending[name]
+            elif pairs.stop < rounds and not compare.separated(metric, changes[name]):
+                metric["stopped_early"] = True
+                stopped.append(pending.pop(name))
+    return stopped + list(pending.values())
 
 
 def main():
@@ -157,6 +175,8 @@ def main():
     ap.add_argument("--base-dir", default=os.path.join(os.path.dirname(bench.ROOT), "perf-base"))
     ap.add_argument("--rounds", type=int, default=PAIRS)
     args = ap.parse_args()
+    if not 1 <= args.rounds <= 100:
+        ap.error("--rounds must be between 1 and 100")
 
     results = compare.load_results(args.results)
     changes, commit, units = flagged_metrics(results, compare.fetch_data())
@@ -167,19 +187,19 @@ def main():
 
     checkout_base(commit["id"], args.base_dir)
     install_base_dependencies(args.base_dir)
-    plan = selected_steps(changes)
     # The run step uses JavaScript emitted by the JVM compiler. Only steps that
     # load the Scala.js compiler under Node need its linked bundle.
-    scala_js = any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet) for step, _ in plan)
+    scala_js = any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet)
+                   for step, _, _ in selected_steps(changes))
     bench.build(args.base_dir, scala_js=scala_js)
     checkouts = {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()}
-    samples = measure_again(changes, plan, checkouts, args.rounds)
-    metrics = complete_metrics(changes, units, samples, args.rounds)
+    metrics = measure_again(changes, units, checkouts, args.rounds)
     with open(os.path.join(args.results, "confirm.json"), "w") as f:
         json.dump({"base": commit["id"], "rounds": args.rounds, "metrics": metrics}, f, indent=2)
     for m in metrics:
         change, confirmed = compare.remeasured(m, changes[m["name"]])
-        bench.log(f"  {m['name']}: {change:+.1%} ({'reproduced' if confirmed else 'not reproduced'})")
+        bench.log(f"  {m['name']}: {change:+.1%} after {len(m['base'])} pairs "
+                  f"({'reproduced' if confirmed else 'not reproduced'})")
 
 
 if __name__ == "__main__":

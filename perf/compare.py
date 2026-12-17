@@ -10,6 +10,7 @@ The functions here are shared with perf/pr_page.py, which publishes the results 
 import json
 import math
 import os
+import re
 import statistics
 import sys
 import urllib.request
@@ -28,10 +29,9 @@ NOISE_WINDOW = 20
 
 def informational(name):
     """Whether a metric is shown without ever being flagged or counted in the geometric means.
-    RSS depends on when the garbage collectors of the JVM and of V8 run and grow their heaps, so it
-    varies by 10-40% between runs of the same code; the allocated and retained heap metrics measure
-    the memory use of the compiler deterministically."""
-    return "RSS" in name
+    RSS depends on garbage collection. The unsuffixed JVM time and allocation series cover
+    compilations 4–11, while the same processes are warming up for the 41–50 measurements."""
+    return "RSS" in name or re.search(r"(?:^| / )compile / JVM (?:warm|allocated)$", name) is not None
 
 
 def parse_data(text):
@@ -99,6 +99,12 @@ def significant(name, value, old, noise_range):
     return value > hi if change > 0 else value < lo
 
 
+def separated(entry, original_change):
+    """Whether every head sample lies strictly beyond every baseline sample in the flagged direction."""
+    base, head = entry["base"], entry["head"]
+    return min(head) > max(base) if original_change > 0 else max(head) < min(base)
+
+
 def remeasured(entry, original_change):
     """The change measured by perf/confirm.py for one metric, from the median of the alternating
     base and head samples, and whether it is confirmed: larger than THRESHOLD, and with every head
@@ -106,9 +112,7 @@ def remeasured(entry, original_change):
     base, head = entry["base"], entry["head"]
     old = statistics.median(base)
     change = statistics.median(head) / old - 1 if old else 0.0
-    if not exceeds_threshold(change):
-        return change, False
-    return change, (min(head) > max(base)) if original_change > 0 else (max(head) < min(base))
+    return change, exceeds_threshold(change) and separated(entry, original_change)
 
 
 def load_results(results_dir):
@@ -148,8 +152,9 @@ def geomean_changes(results, base):
     return means
 
 
+EXCLUSIONS = "RSS and JVM compilations 4–11"
 RULE = (f"Changes over {THRESHOLD:.0%} that also lie outside the range of the last {NOISE_WINDOW} `hkmc2` "
-        "commits are marked; RSS metrics are shown but never marked, and are left out of the geometric means.")
+        f"commits are marked. Change flags and geometric means exclude {EXCLUSIONS}.")
 
 
 def table(results, base, commit, ranges):

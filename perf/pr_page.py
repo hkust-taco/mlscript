@@ -101,9 +101,14 @@ def validate_confirmation(confirmation):
         if not (isinstance(m, dict) and isinstance(m.get("name"), str) and NAME.fullmatch(m["name"])
                 and isinstance(m.get("unit"), str) and UNIT.fullmatch(m["unit"])
                 and samples(m.get("base")) and samples(m.get("head"))
-                and len(m["base"]) == len(m["head"]) == rounds):
+                and len(m["base"]) == len(m["head"])):
             raise ValueError(f"confirm.json: invalid metric {str(m)[:200]!r}")
-        metrics.append({k: m[k] for k in ("name", "unit", "base", "head")})
+        metric = {k: m[k] for k in ("name", "unit", "base", "head")}
+        if m.get("stopped_early") is True and rounds > 2 and len(m["base"]) == 2:
+            metric["stopped_early"] = True
+        elif "stopped_early" in m or len(m["base"]) != rounds:
+            raise ValueError("confirm.json: invalid number of pairs or early stop")
+        metrics.append(metric)
     return {"base": confirmation["base"], "rounds": rounds, "metrics": metrics}
 
 
@@ -212,8 +217,9 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
         means = compare.geomean_changes(results, base)
         parts = [f"{label} {means[kind]:+.1%}" for kind, label in (("time", "times"), ("memory", "memory"))
                  if means[kind] is not None]
-        lines.append(f"Compared with `hkmc2` at [`{base_commit['id'][:8]}`]({base_commit['url']}): "
-                     + ", ".join(parts) + " (geometric means without RSS; lower is better).")
+        lines.append(f"Compared with `hkmc2` at [`{base_commit['id'][:8]}`]({base_commit['url']}).")
+        if parts:
+            lines.append(f"Geometric means excluding {compare.EXCLUSIONS} — " + ", ".join(parts) + ". Lower is better.")
         big = sorted((c for c in compare.changes(results, base, ranges) if c[3]), key=lambda c: -abs(c[2]))
         lines.append("")
         criterion = f"by more than {compare.THRESHOLD:.0%} and beyond its range over the last {compare.NOISE_WINDOW} `hkmc2` commits"
@@ -225,16 +231,23 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
             samples = {}
             if confirmation and confirmation["base"] == base_commit["id"]:
                 samples = {m["name"]: m for m in confirmation["metrics"]}
-            again = {b["name"]: compare.remeasured(samples[b["name"]], change)
-                     for b, _, change, _ in shown if b["name"] in samples}
+            again = {}
+            for b, _, change, _ in shown:
+                metric = samples.get(b["name"])
+                # A short run is conclusive only when its samples already rule
+                # out separation in the direction flagged by this report.
+                if metric and not (metric.get("stopped_early") and compare.separated(metric, change)):
+                    again[b["name"]] = compare.remeasured(metric, change)
             lines.append(f"{len(big)} metric{'s' if len(big) > 1 else ''} changed {criterion}"
                          + (f"; the {len(shown)} largest:" if len(big) > len(shown) else ":"))
             if again:
                 reproduced = sum(1 for _, confirmed in again.values() if confirmed)
                 which = "It was" if len(big) == 1 else "All were" if len(again) == len(big) else \
                     f"The {len(again)} largest were" if len(again) == len(shown) else f"{len(again)} of them were"
-                lines += ["", f"{which} measured again {confirmation['rounds']} times, alternating with `hkmc2` "
-                          f"in the same job; {reproduced} of {len(again)} reproduced the change."]
+                early = any(samples[name].get("stopped_early") for name in again)
+                times = "" if early else f" {confirmation['rounds']} times"
+                lines += ["", f"{which} measured again{times}, alternating with `hkmc2` in the same job. "
+                          f"{reproduced} of {len(again)} reproduced the change."]
                 lines += ["", "| Metric | hkmc2 | This PR | Change | Measured again |", "|---|---:|---:|---:|---:|"]
             else:
                 lines += ["", "| Metric | hkmc2 | This PR | Change |", "|---|---:|---:|---:|"]
@@ -245,8 +258,14 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
                     lines.append(f"{row} {change:+.1%}{compare.mark(change, True)} |")
                 elif bench["name"] in again:
                     ab, confirmed = again[bench["name"]]
+                    metric = samples[bench["name"]]
+                    outcome = "reproduced" if confirmed else "not reproduced"
+                    if metric.get("stopped_early"):
+                        outcome += ", stopped after 2 pairs"
+                    elif early:
+                        outcome += f", {confirmation['rounds']} pairs"
                     lines.append(f"{row} {change:+.1%}{compare.mark(change, confirmed)} | "
-                                 f"{ab:+.1%} ({'reproduced' if confirmed else 'not reproduced'}) |")
+                                 f"{ab:+.1%} ({outcome}) |")
                 else:
                     lines.append(f"{row} {change:+.1%}{compare.mark(change, True)} | |")
     lines += ["", f"**[Dashboard of this run]({page_url})** · [Measurement run]({run_url})"]

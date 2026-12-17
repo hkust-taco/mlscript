@@ -18,8 +18,8 @@ def measure(checkouts):
     curves = {}
     for app in bench.APPS:
         curves[app] = {side: [] for side in checkouts}
-        plan = [(bench.jvm_warm, app)]
-        for side, results in confirm.alternating_runs(plan, checkouts, confirm.PAIRS):
+        plan = [(bench.jvm_warm, app, confirm.iterations())]
+        for side, results in confirm.alternating_runs(plan, checkouts, range(confirm.PAIRS)):
             # A skipped run would pair subsequent samples with the wrong partner.
             if app not in results.jvm_times_ms:
                 sys.exit(f"Missing JVM measurement for {app} on {side}")
