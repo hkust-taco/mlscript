@@ -4310,18 +4310,34 @@ class NewResolver:
             // A parameter of the generated apply method receives a pattern object
             // as an ordinary argument. When its definition is known, use the path
             // to that object, replacing the singleton site with this invocation.
-            case N => listenValueHost(parameter): argument =>
-              val ShapeParts(receiver, instances, _) = shapeParts(argument)
-              receiver match
-                case Marked(obj: DefnShape, marks) => obj.defn match
-                  case pattern: PatternDef if pattern.isPatternObject =>
-                    receiverPath(marks :: Nil)((_, site) => site) match
-                      case ExitMark(boundary, _, _) :: outer if boundary.symbol is pattern.sym =>
-                        val path = ExitMark(boundary, S(occurrence.site), NoMarks) :: outer ::: captures
-                        matchDefinition(DefinedPatternShape(pattern, ctor, path, instances))
-                      case _ => matched(unknownOutput)
+            case N =>
+              def matchArgument(argument: TermShape)(using ResolutionContext): Unit =
+                val ShapeParts(receiver, instances, _) = shapeParts(argument)
+                receiver match
+                  case Marked(obj: DefnShape, marks) => obj.defn match
+                    case pattern: PatternDef if pattern.isPatternObject =>
+                      receiverPath(marks :: Nil)((_, site) => site) match
+                        case ExitMark(boundary, _, _) :: outer if boundary.symbol is pattern.sym =>
+                          val path = ExitMark(boundary, S(occurrence.site), NoMarks) :: outer ::: captures
+                          matchDefinition(DefinedPatternShape(pattern, ctor, path, instances))
+                        case _ => matched(unknownOutput)
+                    case _ => matched(unknownOutput)
+                  case Marked(view: NominalInstanceView, marks) if State.runtimeSymbolsInitialized &&
+                      (view.defn.sym is State.patternClsSymbol) =>
+                    // A forwarded parameter has the interface Runtime.Pattern[A, B].
+                    // This match supplies A and reads B through the same bounds as apply.
+                    val path = marks :: captures
+                    val params = view.defn.tparams
+                    softAssert(params.length == 2, "Runtime.Pattern must declare input and output types")
+                    val domain = view.bindings(params.head.sym).input.instantiate(instances)
+                    val result = view.bindings(params.last.sym).output.instantiate(instances)
+                    patternValues(shape, ctor.target): value =>
+                      value.enter(path) match
+                        case input: TermShape => inferTypeArguments(domain, input, path, S(ctor.target))
+                        case NoShape => ()
+                    matched(instanceShape(transportType(result, path)))
                   case _ => matched(unknownOutput)
-                case _ => matched(unknownOutput)
+              listenValueHost(parameter)(argument => listenConstraintViews(argument)(matchArgument))
         ctor.subscribeToShapes(listenConstructor)
       case pat @ Pattern.Tuple(leading, spread) =>
         val trailing = spread.fold(Nil)(_._3)

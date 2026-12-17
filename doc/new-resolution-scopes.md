@@ -66,9 +66,12 @@ call that supplies `A`. The resolver can transport the two hosts before
 either has a value. This also lets `P.lift` return a function and lets a
 written `Runtime.Pattern[Int, Str]` parameter supply the input type `Int`.
 
-Separately, `P.unapplyStringPrefix(x)` and the generated method of another
-definition that receives `P` as a matcher do not give their input to the
-argument.
+When `Relay.apply(P, x)` passes a parameter to another generated matcher,
+the match inside `Relay` constrains the input bound of `A` with `x` and
+reads the output bound of `B`. The path from the supplied matcher to this
+use transports the input in reverse and the result forwards. A call to
+`P.unapplyStringPrefix(x)` remains separate. Its fixed string domain
+does not yet send an input to the matcher.
 
 Reading a named pattern object introduces no input. In
 `Use.apply(Shout, 's)`, the generated method receives the object and the

@@ -505,22 +505,33 @@ if 'ab is Prefix(PrefixUpper) as r then r
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ ═══[RUNTIME ERROR] Expected: 'MatchSuccess(["AB", ""], null)', got: 'undefined'
 
-// The generated method of another definition, which receives the value of P as one of its
-// matchers, does not send its input to the argument either.
-:fixme
+// A generated method can receive the enclosing pattern parameter as its matcher.
+// Its integer input reaches ShowRelayed even though the direct call supplies a string.
 :expect ["s", "1.0"]
 private pattern Relay(pattern P) = P
 private pattern Relayed(pattern P) = x => Relay.apply(P, x)
 private pattern ShowRelayed = x => if x is Int as n then n.toFixed(1) else x
 [ShowRelayed.apply('s), if 1 is Relayed(ShowRelayed) as r then r]
-//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
-//│ ║  l.+3: 	private pattern ShowRelayed = x => if x is Int as n then n.toFixed(1) else x
-//│ ╙──      	                                                         ^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
-//│ ║  l.+3: 	private pattern ShowRelayed = x => if x is Int as n then n.toFixed(1) else x
-//│ ╙──      	                                                         ^^^^^^^^^
+//│ = ["s", "1.0"]
+
+// The generated method returns the transformation's output, including under @compile.
+:expect ["1.0", "2.0"]
+private pattern RelayResult(pattern P) = P
+private pattern FormatRelayed(pattern P) = x => RelayResult.apply(P, x)
+[if 1 is FormatRelayed(n => n.toFixed(1)) as s then s.toUpperCase(),
+  if 2 is @compile FormatRelayed(n => n.toFixed(1)) as s then s.toUpperCase()]
+//│ = ["1.0", "2.0"]
+
+:e
+if 1 is FormatRelayed(n => n.toFixed(1)) as s then s.toFixed(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if 1 is FormatRelayed(n => n.toFixed(1)) as s then s.toFixed(1)
+//│ ║        	                                                   ^^^^^^^^^
+//│ ╟── Value of type 'Str' does not contain member 'toFixed'
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	  fun toFixed(...digits): Str
+//│ ╙──      	                          ^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '["s", "1.0"]', got: 'undefined'
 
 // The written type of applyInt supplies an integer input even before the matcher returns.
 :expect ["s", "1.0"]
