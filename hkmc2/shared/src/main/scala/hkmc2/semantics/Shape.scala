@@ -1236,9 +1236,11 @@ object TupleShape:
   def lazyLiteral(source: Term, layout: TupleShape, marks: Marks, receiver: TermShape)(resolver: NewResolver)
       (using state: ResolutionContext): TupleShape =
     intern(source, Spread(layout, marks) :: Nil, TypeSubstitution.empty, S(receiver))(resolver)
-  /** Preserve the slice's positions and use the lazy collection for member
-    * lookup. Keep the same rest layout so repeated slicing does not grow
-    * a chain of tuple producers.
+  /** Preserve the slice's positions alongside its lazy collection. The receiver
+    * can be a deferred instance while the slice flows as a value. Member lookup
+    * uses the view that NewResolver.listenInstanceFlow supplies for that instance.
+    * Keep the same rest layout so repeated slicing does not grow a chain of
+    * tuple producers.
     */
   def lazySlice(layout: TupleShape, receiver: TermShape)(resolver: NewResolver)(using state: ResolutionContext): TupleShape =
     intern(layout.source, layout.elements, layout.instances, S(receiver))(resolver)

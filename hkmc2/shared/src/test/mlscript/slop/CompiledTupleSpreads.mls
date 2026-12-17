@@ -226,6 +226,21 @@ fun firstMiddle[A](input: Array[A]) =
 [firstMiddle(["a", "b", "c"]).toUpperCase(), firstMiddle([1, 2, 3]).toFixed(1)]
 //│ = ["B", "2.0"]
 
+// Forward the same view both as positions and as a collection. The caller
+// specializes the element after the slice has left the generic function.
+:expect ["A", "A", "2.0", "2.0"]
+private fun forward[A](x: A) =
+  if [0, x, 0] is [_, ..middle, _] then [...middle, middle]
+private fun compiledForward[A](x: A) =
+  if [0, x, 0] is @compile [_, ..middle, _] then [...middle, middle]
+let text = forward[Str]('a)
+let number = compiledForward[Int](2)
+[text.0.toUpperCase(), text.1.materialize().at(0).toUpperCase(),
+  number.0.toFixed(1), number.1.materialize().at(0).toFixed(1)]
+//│ = ["A", "A", "2.0", "2.0"]
+//│ number = [2, [2]]
+//│ text = ["a", [a]]
+
 :expect [true, false]
 pattern SingletonMiddle = [_, ..middle, _] where middle.materialize().length == 1
 [[1, 2, 3] is SingletonMiddle, [1, 2] is @compile SingletonMiddle]

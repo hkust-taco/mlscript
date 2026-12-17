@@ -1037,6 +1037,14 @@ class NewResolver:
           case value: TermShape => listenInstanceFlow(value, view)(listener)
           case NoShape => ()
     case instance: InstanceShape => listenTypeViews(instance.tpe, view)(listener)
+    case Marked(tuple: TupleShape, marks) => tuple.collection match
+      case S(slice: InstanceShape) =>
+        // Select members on the complete collection interface, even when a
+        // constraint observes the tuple. The layout and its collection live
+        // in the same scope, so the outer marks apply to the tuple only once.
+        listenTypeViews(slice.tpe): receiver =>
+          listener(Marked(TupleShape.lazySlice(tuple, receiver)(this), marks))
+      case _ => listener(value)
     case Marked(instance: InstanceShape, marks) =>
       // A field such as Box[T].content keeps its declared type until the caller
       // observes it. Observing it here only needs the source and the composed
@@ -4420,8 +4428,11 @@ class NewResolver:
               val middle = patterns(arity.leading)
               if lazySpread then
                 val element = arrayElementType(rest.arrayParent).get
-                listenTypeViews(lazySliceType(element)): receiver =>
-                  deliver(arity.leading, middle, TupleShape.lazySlice(rest, receiver)(this))
+                // A match can forward or spread the positions without ever
+                // looking up a collection member. Keep the signature deferred
+                // until listenInstanceFlow observes the tuple.
+                val slice = TupleShape.lazySlice(rest, instanceShape(lazySliceType(element)))(this)
+                deliver(arity.leading, middle, slice)
               else if tuple.collection.isDefined then matchSlice(middle)
               else deliver(arity.leading, middle, rest))
             result(input)
@@ -6496,7 +6507,12 @@ class NewResolver:
                   if inputs.add(ShapeIdentity.key(spread)) then
                     extend(TupleShape.Spread(spread, NoMarks))
             listenTerm(term): value =>
-              if compatibleActivations(prefix, rctx.instances) then listenInstanceViews(value)(observe)
+              if compatibleActivations(prefix, rctx.instances) then value match
+                // A known layout supplies every position directly. Expanding
+                // its collection here would resolve the entire lazy slice
+                // interface for each candidate of a forwarded rest argument.
+                case Marked(_: TupleShape, _) => ShapeObserver.dispatch(value)(observe, _ => ())
+                case _ => listenInstanceViews(value)(observe)
         expand(elements, Nil, producer)
     case record: Rcd => listenAggregate(record, listener): publish =>
         def expand(stats: Ls[Statement], reversed: Ls[RecordShape.Element])(using ResolutionContext): Unit = stats match
