@@ -1186,8 +1186,14 @@ sealed abstract class Result extends Located:
     case sel @ SuperSelect(q, base, key) => q.isPure && base.isPure && key.isPure && sel.symbol.isAccessPure
     case c @ Call(fun, ass) if c.isKnownUnsaturatedCall =>
       fun.isPure && ass.forall(_.forall(a => a.spread.isEmpty && a.value.isPure))
-    case Call(Value.SimpleRef(bs: BuiltinSymbol), ass) if bs.isPure =>
-      ass.forall(_.forall(_.value.isPure))
+    case Call(Value.SimpleRef(bs: BuiltinSymbol), args :: Nil) if bs.isPure =>
+      // Arithmetic, relational comparisons and loose equality can invoke valueOf or
+      // Symbol.toPrimitive on an operand. Even a plain variable read can then lead
+      // to a write to a captured local between two tests of that local.
+      bs.nme match
+        case "===" | "!==" | "!" | "typeof" | "&&" | "||" | "," =>
+          args.forall(a => a.spread.isEmpty && a.value.isPure)
+        case _ => args.forall(a => a.spread.isEmpty && a.value.litThroughUncheckedCasts.isDefined)
     // A spread reads properties or iterates its operand, which can run user code
     // even when the operand itself is a simple reference.
     // Computing a record key can also call a getter or coerce an object to a

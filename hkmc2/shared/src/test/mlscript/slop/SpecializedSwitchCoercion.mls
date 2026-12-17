@@ -1,0 +1,70 @@
+:.
+:js
+
+// The first test reads a top-level val and the second reads its local copy.
+// Adding one calls valueOf, which can overwrite the local before the second test.
+// Disable inlining so the JS switch pass sees both tests.
+:sjs
+:noInline
+val initial = 0
+fun fromMember() =
+  let result = 0
+  let state = initial
+  if initial is 0 do
+    let obj = {valueOf: () =>
+      set state = 2
+      42}
+    set state = 1
+    set result = obj + 1
+  if state is 1 do return 'stale
+  [state, result]
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let initial, fromMember;
+//│ fromMember = function fromMember() {
+//│   let result, state, obj, tmp;
+//│   result = 0;
+//│   state = initial;
+//│   if (initial === 0) {
+//│     let valueOf;
+//│     valueOf = function valueOf() {
+//│       state = 2;
+//│       return 42
+//│     };
+//│     obj = globalThis.Object.freeze({
+//│       valueOf: valueOf
+//│     });
+//│     state = 1;
+//│     tmp = obj + 1;
+//│     result = tmp;
+//│   }
+//│   if (state === 1) {
+//│     return "stale"
+//│   }
+//│   return globalThis.Object.freeze([ state, result ]);
+//│ };
+//│ initial = 0;
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ initial = 0
+
+:noInline
+:expect [2, 43]
+fromMember()
+//│ = [2, 43]
+
+// With inlining enabled, an earlier pass can also fold the second test
+// into the first arm. Unary minus invokes the same conversion.
+fun fromLocal(start) =
+  let result = 0
+  let state = start
+  if state is 0 do
+    let obj = {valueOf: () =>
+      set state = 2
+      42}
+    set state = 1
+    set result = -obj
+  if state is 1 do return 'stale
+  [state, result]
+
+:expect [2, -42]
+fromLocal(0)
+//│ = [2, -42]
