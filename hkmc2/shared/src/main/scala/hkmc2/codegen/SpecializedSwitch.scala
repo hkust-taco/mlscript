@@ -158,8 +158,9 @@ private final class LabelBodyEffects extends CachedAnalysis[Block, BlockEffects]
         todo.push(rest)
       case Assign(lhs: ValueSymbol, rhs, rest) => stmt(S(lhs), rhs, rest)
       case Assign(rhs = rhs, rest = rest) => stmt(N, rhs, rest)
-      case AssignField(rhs = rhs, rest = rest) => stmt(N, rhs, rest)
-      case AssignDynField(rhs = rhs, rest = rest) => stmt(N, rhs, rest)
+      case write: (AssignField | AssignDynField) =>
+        isImpure = true
+        todo.push(write.rest)
       case Define(defn, rest) =>
         defn match
           case v: ValDefn => stmt(S(v.sym), v.rhs, rest)
@@ -229,8 +230,9 @@ private[codegen] final class PostCondAnalysis extends CachedAnalysis[Block, Post
     case TryBlock(sub, finallyDo, rest) => analyze(sub) >=> analyze(finallyDo) >=> analyze(rest)
     case Assign(NoSymbol, rhs, rest) => res(N, rhs, rest)
     case Assign(lhs: ValueSymbol, rhs, rest) => res(S(lhs), rhs, rest)
-    case AssignField(path, _, rhs, rest) => res(N, rhs, rest)
-    case AssignDynField(lhs, fld, kind, rhs, rest) => res(N, rhs, rest)
+    // Evaluating the receiver or key can call a getter. Even with pure operands,
+    // a JavaScript setter can change a captured local before the next match.
+    case write: (AssignField | AssignDynField) => analyze(write.rest).markImpure
     case Define(defn, rest) => defn match
       case v: ValDefn => res(S(v.sym), v.rhs, rest)
       case c: ClsLikeDefn => analyze(rest).markImpure // TODO: refine for object and module ctors
