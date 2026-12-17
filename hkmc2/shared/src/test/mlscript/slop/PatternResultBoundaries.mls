@@ -63,3 +63,19 @@ if 'ok is Strip as result then result
 private pattern Trimmed = text => text.trim()
 [if 'ok is Trimmed as result then result, Trimmed.apply(1)]
 //│ ═══[RUNTIME ERROR] TypeError: input.trim is not a function
+
+
+// The pattern returns a string for every input. A direct call to apply sees
+// the abstract result parameter of Runtime.Pattern.
+:fixme
+private pattern Constant = _ => 'ok
+Constant.apply(0).toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	Constant.apply(0).toUpperCase()
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ╟── Type parameter 'B' does not specify a member interface.
+//│ ║  in ../../mlscript-compile/Runtime.mls
+//│ ║  l.XX: 	abstract class Pattern[A, B] {
+//│ ╙──      	                          ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
