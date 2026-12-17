@@ -2,7 +2,7 @@
 :checkIR
 
 // Only the selected alternative transforms the element, once per match.
-pattern P = [1 | (2 => print("!"); 3)]
+pattern P = [1 | 2 => print("!"); 3]
 
 :expect [3]
 P.apply([2])
@@ -56,22 +56,22 @@ MapBoth.apply(Increment, [1, 0])
 
 // A chain tests the transformed element, which may have a different type.
 :expect "A"
-if [0] is [(0 => 'a)] as [x] then x.toUpperCase()
+if [0] is [0 => 'a] as [x] then x.toUpperCase()
 //│ = "A"
 
 :e
-if ["a"] is [(Str => 0)] as [x] then x.toUpperCase()
+if ["a"] is [Str => 0] as [x] then x.toUpperCase()
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if ["a"] is [(Str => 0)] as [x] then x.toUpperCase()
-//│ ║        	                                     ^^^^^^^^^^^^^
+//│ ║  l.+1: 	if ["a"] is [Str => 0] as [x] then x.toUpperCase()
+//│ ║        	                                   ^^^^^^^^^^^^^
 //│ ╟── Integer literal does not contain member 'toUpperCase'
-//│ ║  l.+1: 	if ["a"] is [(Str => 0)] as [x] then x.toUpperCase()
-//│ ╙──      	                     ^
+//│ ║  l.+1: 	if ["a"] is [Str => 0] as [x] then x.toUpperCase()
+//│ ╙──      	                    ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // A transformation may change one nested field while a sibling keeps its interface.
 :expect ["A", "B"]
-if [[1], 'b] is [[(1 => 'a) | (2 => 'c)], _] as [[x], y] then [x.toUpperCase(), y.toUpperCase()]
+if [[1], 'b] is [[1 => 'a | 2 => 'c], _] as [[x], y] then [x.toUpperCase(), y.toUpperCase()]
 //│ = ["A", "B"]
 
 // A named element matcher can change one field without changing the array interface.

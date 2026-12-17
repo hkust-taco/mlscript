@@ -119,7 +119,7 @@ arr is
 // Following the unused argument of Ignore would reach B through A before
 // seeing its transformation. Only the second field uses B's output.
 pattern Ignore(pattern T) = _
-pattern A = 0 | [B, (1 => 2)]
+pattern A = 0 | [B, 1 => 2]
 pattern B = A
 pattern RewriteRight = [Ignore(A), B]
 
@@ -159,7 +159,7 @@ Steps.apply([[1]])
 //│ = [[2]]
 
 // The second rewrite can only fire on the result of the first, exactly once.
-pattern Normalize = @compile ((Nested | [[(2 => print("!"); 3)]]) as Normalize | _)
+pattern Normalize = @compile ((Nested | [[2 => print("!"); 3]]) as Normalize | _)
 
 :expect [[3]]
 Normalize.apply([[1]])
@@ -167,7 +167,7 @@ Normalize.apply([[1]])
 //│ = [[3]]
 
 // Share element matchers only among alternatives of the same length.
-pattern Choose = [] | [Step(0)] | [(3 => 4)] | [Step(0), _]
+pattern Choose = [] | [Step(0)] | [3 => 4] | [Step(0), _]
 fun choose(x) = if x is @compile Choose as y then y else false
 
 :expect [[], [[2]], [4], [[2], 5], false, false]
