@@ -121,15 +121,71 @@ class MeasureAgainTests(unittest.TestCase):
                     for name in names:
                         results.samples.setdefault(name, [1.0 if checkout == "base" else 2.0])
 
-        names = ["nofib / compile / JVM warm", "nofib / compile / JVM allocated"]
-        plan = confirm.selected_steps(names)
+        names = ["nofib / compile / JVM warm (40 warm-ups)", "nofib / compile / JVM allocated (40 warm-ups)"]
         with patch.object(bench, "run_step", side_effect=run_step):
-            samples = confirm.measure_again(names, plan, {"base": "base", "head": "head"}, 3)
+            metrics = confirm.measure_again(dict.fromkeys(names, 0.1), dict.fromkeys(names, "ms"),
+                                            {"base": "base", "head": "head"}, 3)
         self.assertEqual(calls, [("base", "jvm_warm", "nofib"), ("head", "jvm_warm", "nofib"),
                                  ("head", "jvm_warm", "nofib"), ("base", "jvm_warm", "nofib"),
                                  ("base", "jvm_warm", "nofib"), ("head", "jvm_warm", "nofib")])
-        self.assertEqual(samples["base"], {name: [1.0] * 3 for name in names})
-        self.assertEqual(samples["head"], {name: [2.0] * 3 for name in names})
+        self.assertEqual(metrics, [{"name": name, "unit": "ms", "base": [1.0] * 3, "head": [2.0] * 3}
+                                   for name in names])
+
+    def test_only_impossible_changes_stop_after_two_balanced_pairs(self):
+        cold = "parsing / compile / JS cold"
+        warm = "parsing / compile / JS warm"
+        calls = []
+        # The cold speedup starts below 5%, then exceeds it. Both warm
+        # pairs slow down, but the two sets of medians overlap.
+        cold_times = iter([100, 98, 98, 100, 100, 85, 85, 100])
+        warm_times = iter([100, 110, 130, 120])
+
+        def run_step(side, results, step, app, n):
+            calls.append((side, n["js_compile"]))
+            results.samples[cold] = [next(cold_times)]
+            if n["js_compile"] > 1:
+                results.samples[warm] = [next(warm_times)]
+
+        changes = {cold: -0.10, warm: 0.10}
+        with patch.object(bench, "run_step", side_effect=run_step):
+            metrics = confirm.measure_again(changes, dict.fromkeys(changes, "ms"),
+                                            {"base": "base", "head": "head"}, 4)
+        order = ["base", "head", "head", "base"]
+        self.assertEqual(calls, [(side, n) for n in (4, 1) for side in order])
+        by_name = {m["name"]: m for m in metrics}
+        self.assertEqual(by_name[warm], {"name": warm, "unit": "ms", "base": [100, 120],
+                                         "head": [110, 130], "stopped_early": True})
+        self.assertTrue(compare.remeasured(by_name[cold], changes[cold])[1])
+
+    def test_ties_and_reversed_speedups_stop_even_when_they_share_a_step(self):
+        time = "nofib / compile / JVM warm (40 warm-ups)"
+        allocation = "nofib / compile / JVM allocated (40 warm-ups)"
+
+        def run_step(side, results, step, app, n):
+            results.samples[time] = [100]
+            results.samples[allocation] = [100 if side == "base" else 130]
+
+        with patch.object(bench, "run_step", side_effect=run_step) as run:
+            metrics = confirm.measure_again({time: 0.1, allocation: -0.1}, {time: "ms", allocation: "MB"},
+                                            {"base": "base", "head": "head"}, 4)
+        self.assertEqual(run.call_count, 4)
+        self.assertEqual(len(metrics), 2)
+        for metric in metrics:
+            self.assertTrue(metric["stopped_early"])
+            self.assertEqual(len(metric["base"]), 2)
+            self.assertEqual(len(metric["head"]), 2)
+
+    def test_missing_round_is_never_an_early_stop(self):
+        name = "parsing / compile / JVM cold"
+        for missing in (1, 6):
+            def run_step(side, results, step, app, n):
+                if run.call_count == missing:
+                    raise SystemExit("unavailable")
+                results.samples[name] = [1 if side == "base" else 2]
+
+            with self.subTest(missing=missing), patch.object(bench, "run_step", side_effect=run_step) as run:
+                self.assertEqual(confirm.measure_again({name: 1}, {name: "ms"},
+                                                       {"base": "base", "head": "head"}, 4), [])
 
 
 class ConfirmationPlanTests(unittest.TestCase):
@@ -139,10 +195,13 @@ class ConfirmationPlanTests(unittest.TestCase):
         commands = []
 
         def measure(checkout, cmd):
-            commands.append((Path(checkout.root).name, cmd))
-            return 1, 1, {"times_ms": list(range(1, 51)), "time_ms": 1, "allocated_bytes": [1] * 50,
-                          "retained_heap_bytes": 1, "session_heap_bytes": 1, "worksheet_heap_bytes": 1,
-                          "worksheet_rss_bytes": 1, "session_ms": 1, "load_ms": 1}
+            side = Path(checkout.root).name
+            commands.append((side, cmd))
+            value = 1 if side == "baseline" else 2
+            count = int(cmd[-2]) if "compile" in cmd else 1
+            return 1, 1, {"times_ms": [value] * count, "time_ms": value, "allocated_bytes": [value] * count,
+                          "retained_heap_bytes": value, "session_heap_bytes": value, "worksheet_heap_bytes": value,
+                          "worksheet_rss_bytes": value, "session_ms": value, "load_ms": value}
 
         with tempfile.TemporaryDirectory() as tmp, \
                 patch("sys.argv", ["confirm", "--base-dir", "baseline", "--results", tmp]), \
@@ -178,8 +237,27 @@ class ConfirmationPlanTests(unittest.TestCase):
         self.assertEqual(sum(cmd[0] == "java" for _, cmd in cmds), 8)
         self.assertEqual(sum(cmd[0] == "node" for _, cmd in cmds), 24)
 
+    def test_js_compilation_counts_are_specific_to_each_application(self):
+        tasks, cmds = self.run_confirmation(["parsing / compile / JS cold", "nofib / compile / JS warm"])
+        self.assertIn("hkmc2PerfJS/fullLinkJS", tasks)
+        # Each side keeps three independent Node processes for each application.
+        self.assertEqual([cmd[-2] for _, cmd in cmds], (["1"] * 3 + ["4"] * 3) * 8)
+
 
 class FlaggedTests(unittest.TestCase):
+    def test_early_window_alone_never_schedules_a_recheck(self):
+        time = "nofib / compile / JVM warm"
+        memory = "parsing / compile / JVM allocated"
+        commit = {"id": "base"}
+        data = {"entries": {"Time": [{"commit": commit, "benches": [{"name": time, "value": 100}]}],
+                            "Memory": [{"commit": commit, "benches": [{"name": memory, "value": 100}]}]}}
+        results = {"time": [{"name": time, "unit": "ms", "value": 80}],
+                   "memory": [{"name": memory, "unit": "MB", "value": 120}]}
+        changes, _, _ = confirm.flagged_metrics(results, data)
+        self.assertEqual(changes, {})
+        self.assertEqual(compare.geomean_changes(results, {time: 100, memory: 100}),
+                         {"time": None, "memory": None})
+
     def test_flags_only_changes_beyond_the_recent_range(self):
         def entry(commit, t, m):
             return {"commit": {"id": commit}, "benches": [{"name": "t", "value": t}, {"name": "m", "value": m}]}
@@ -189,10 +267,3 @@ class FlaggedTests(unittest.TestCase):
         results = {"time": [{"name": "t", "unit": "ms", "value": 110}], "memory": [{"name": "m", "unit": "MB", "value": 115}]}
         changes, commit, _ = confirm.flagged_metrics(results, data)
         self.assertEqual((changes, commit["id"]), ({"t": 0.1}, "c"))
-
-
-class CompleteMetricsTests(unittest.TestCase):
-    def test_drops_metrics_missing_a_round(self):
-        samples = {"base": {"a": [1, 1], "b": [1]}, "head": {"a": [2, 2], "b": [2, 2]}}
-        self.assertEqual(confirm.complete_metrics(["a", "b"], {"a": "ms", "b": "ms"}, samples, 2),
-                         [{"name": "a", "unit": "ms", "base": [1, 1], "head": [2, 2]}])
