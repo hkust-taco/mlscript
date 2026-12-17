@@ -17,7 +17,6 @@ open Stack
 open Option
 open ParseRule { Choice }
 open Rules { syntaxKinds }
-open TreeTracer
 open XML { html, tag, style }
 
 module ParseRuleVisualizer with ...
