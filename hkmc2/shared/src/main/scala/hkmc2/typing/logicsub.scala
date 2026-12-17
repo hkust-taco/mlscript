@@ -605,10 +605,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     case _ => Map.empty
 
 
+  private def classSymbol(cls: Term): Opt[ClassSymbol] =
+    cls.symbol.flatMap(_.asCls).orElse(cls.resolvedSym.flatMap(_.asCls))
+
   private def selproj(t: Term, cls: Term, field: Tree.Ident)(using InfCtx, CCtx, Scope)
     : (InfType, Type) =
     val (ty, eff) = typeCheck(t)
-    cls.symbol.flatMap(_.asCls.flatMap(sym => sym.defn.map(sym -> _))) match
+    classSymbol(cls).flatMap(sym => sym.defn.map(sym -> _)) match
       case S(clsSym -> clsDfn) =>
         val map = HashMap[LocalSymbol, TypeArg]()
         val targs = clsDfn.tparams.map {
@@ -630,7 +633,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         (error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil), Bot)
 
   private def newobj(cls: Term, args: Ls[Term])(using InfCtx, CCtx, Scope) =
-    cls.symbol.flatMap(_.asCls.flatMap(_.defn)) match
+    classSymbol(cls).flatMap(_.defn) match
     case S(clsDfn: ClassDef.Parameterized) =>
       require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
       val argsList = args match
@@ -955,6 +958,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case sel @ Term.SynthSel(Ref(_: TopLevelSymbol), nme) if sel.symbol.isDefined =>
         typeCheck(Ref(sel.symbol.get)(sel.nme, N))
       case Term.SelProj(term, cls, field) => selproj(term, cls, field)
+      case Term.NewSel(term, field, S(cls)) => selproj(term, cls, field)
       case Term.Tup(fields) => // TODO tup type
         var eff: Type = Bot
         val fs = fields.zipWithIndex.map:

@@ -1,0 +1,18 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+class Count(val n: 1)
+
+fun one() = new Count(1)
+//│ Signature of one: () -> Count
+
+:e
+fun bad() = new Count(2)
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
+//│ ║  l.+1: 	fun bad() = new Count(2)
+//│ ║        	                      ^
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Signature of bad: () -> Count
+
+fun read(c: Count) = c.Count#n
+//│ Signature of read: (Count) -> 1
