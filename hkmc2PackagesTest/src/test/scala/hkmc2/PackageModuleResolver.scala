@@ -56,9 +56,10 @@ class PackageModuleResolver(
   /** Resolve vendor prefixes in the importing file's manifest before local or Node resolution. */
   override def tryResolveModulePath(path: Str, from: io.Path): Opt[ModuleResolver.ResolvedModule] =
     vendorSource(path, scopeForDirectory(os.Path(from.toString))) match
-      case S(source) if closure.targetForSource.contains(source) =>
-        S(ModuleResolver.ResolvedModule.File(source, source.baseName))
-      case _ => super.tryResolveModulePath(path, from)
+      // A declared prefix owns its specifiers even when the file is missing. Falling back
+      // would silently load a similarly named Node module or a path beside the importer.
+      case S(source) => S(ModuleResolver.ResolvedModule.File(source, source.baseName))
+      case N => super.tryResolveModulePath(path, from)
   
   /** Find the source of a prefixed import, including during discovery before targets are known. */
   private def vendorSource(rawPath: Str, scope: PackageScope): Opt[os.Path] =
@@ -195,14 +196,12 @@ class PackageModuleResolver(
     * the host provides, which is no file, then a path relative to the importing source. */
   private def resolveSourceImport(currentFile: os.Path, rawPath: Str): Opt[os.Path] =
     val from = currentFile / os.up
-    vendorSource(rawPath, scopeForDirectory(from)) match
-      case source @ S(_) => source
-      case N => super.tryResolveModulePath(rawPath, from) match
-        case S(ModuleResolver.ResolvedModule.File(file, _)) => S(os.Path(file.toString))
-        case S(_: ModuleResolver.ResolvedModule.Verbatim) => N
-        // The importer reads a path that the resolver gives no meaning to as the path of a
-        // file, so `import "Sibling.mls"` is a dependency like `import "./Sibling.mls"`.
-        case N => S(os.Path(io.Path.resolve(from, rawPath).toString))
+    tryResolveModulePath(rawPath, from) match
+      case S(ModuleResolver.ResolvedModule.File(file, _)) => S(os.Path(file.toString))
+      case S(_: ModuleResolver.ResolvedModule.Verbatim) => N
+      // The importer reads a path that the resolver gives no meaning to as the path of a
+      // file, so `import "Sibling.mls"` is a dependency like `import "./Sibling.mls"`.
+      case N => S(os.Path(io.Path.resolve(from, rawPath).toString))
   
   /** Find which declared vendor root owns a filesystem path. */
   private def ownerFor(path: os.Path): Opt[VendorRoot] =

@@ -15,8 +15,8 @@ outside its generated `vendors/` directory. Its declared symbol can differ
 from the filename. The runner checks each manifest, including those of
 dependencies, and compiles all sources of the package under test.
 
-Each vendor specifies a visible
-import prefix, a source path relative to the manifest and a list of initial
+Each vendor specifies a visible import prefix, a source path relative to the
+manifest and a list of initial
 files or glob patterns relative to that path. A prefix must name a single
 root within a manifest. Separate manifests may reuse a prefix if the files
 they deploy have distinct targets. Prefixes must stay inside `vendors/`,
@@ -27,7 +27,9 @@ and file selections and prefixed imports must stay inside their vendor root.
 The compiler parses each selected source to discover transitive imports.
 Relative imports resolve next to their source, with or without a leading
 `./`. Prefixes use the manifest of the package containing that source.
-A nested package can therefore use its own vendor prefixes. Each reachable
+A nested package can therefore use its own vendor prefixes. A missing file
+under a declared prefix cannot fall back to a same-named local file or npm
+module. Use `./` to select a local file explicitly. Each reachable
 source compiles once under `vendors/<prefix>/`, and generated imports point
 to that shared copy. A source and its generated `.mjs` both point to the same
 output. Every local file import must have a deployment path inside the package,

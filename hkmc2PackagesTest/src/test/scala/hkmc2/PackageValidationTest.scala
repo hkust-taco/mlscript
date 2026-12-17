@@ -134,3 +134,17 @@ fun First() = Second()""")
       val targets = resolve(app).vendoredSources.map(_.target).toSet
       assert(targets.contains(app / "vendors" / "lib" / "First.mjs"))
       assert(targets.contains(app / "vendors" / "lib" / "Second.mjs"))
+
+  test("a missing prefixed file cannot silently bind to a package-local namesake"):
+    import io.PlatformPath.given
+    withWorkspace: root =>
+      val app = root / "app"
+      val lib = root / "lib"
+      source(app / "Main.mls", "fun Main() = 0")
+      source(app / "lib" / "Missing.mls", "fun Missing() = 0")
+      source(lib / "Value.mls", "fun Value() = 1")
+      manifest(app, "Main.mls", "Main", vendor("lib/", "../lib", "Value.mls"))
+      // Returning None here would tell the compiler to load app/lib/Missing.mls.
+      val resolver = resolve(app)
+      val result = resolver.tryResolveModulePath("lib/Missing.mls", app)
+      assert(result.contains(ModuleResolver.ResolvedModule.File(lib / "Missing.mls", "Missing")))
