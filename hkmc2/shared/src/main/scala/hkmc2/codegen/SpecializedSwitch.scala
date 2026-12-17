@@ -69,40 +69,40 @@ private enum MatchType:
  */
 
 private object PostCondRes:
-  val empty = PostCondRes(false, false, Map.empty)
+  val empty = PostCondRes(false, false, Set.empty, Map.empty)
 
 // isImpure: indicates whether the result was computed for a possibly impure expression. All analysis results
 // that could possibly come before this result must be discarded.
 // isAbortive: indicates whether the result was computed for an abortive block. When merging results from
 // different branches, the results for this must be discarded.
-private case class PostCondRes(isImpure: Bool, isAbortive: Bool, varsMap: Map[ValueSymbol, Opt[Literal]]):
+// A variable in `writes` but absent from `literals` has an unknown value. Keeping the two
+// separate lets a join share the larger write set and check only the smaller set of facts.
+private case class PostCondRes(
+  isImpure: Bool,
+  isAbortive: Bool,
+  writes: Set[ValueSymbol],
+  literals: Map[ValueSymbol, Literal],
+):
   def markImpure = copy(isImpure = true)
 
+// The analysis caches every suffix of a statement sequence. Inserting the smaller
+// set into the larger one lets those suffixes share structure. Rebuilding the
+// continuation's set at every assignment would take quadratic time and space.
+private def unionWrites(left: Set[ValueSymbol], right: Set[ValueSymbol]): Set[ValueSymbol] =
+  if left.size <= right.size then right ++ left else left ++ right
+
 // Combines postconditions from different branches.
-private def combinePostConds(p1: PostCondRes, p2: PostCondRes) =
+private def combinePostConds(p1: PostCondRes, p2: PostCondRes): PostCondRes =
   // Ignore an abortive path and its effects. If both abort, the join must
   // remain abortive so it contributes no path when we fold in another arm.
   if p1.isAbortive then p2
   else if p2.isAbortive then p1
+  else if p1.literals.size > p2.literals.size then combinePostConds(p2, p1)
   else
-    // A variable keeps its literal only if both branches set it to that literal. A variable that only one branch
-    // sets, or that the branches set to different values, is unknown after the join. It must map to `N` rather
-    // than be left out: `>=>` keeps any fact from before the branches for a variable that the join leaves out.
-    val combined = (p1.varsMap.keysIterator ++ p2.varsMap.keysIterator).map: k =>
-      val v1 = p1.varsMap.getOrElse(k, N)
-      k -> (if v1 == p2.varsMap.getOrElse(k, N) then v1 else N)
-    PostCondRes(p1.isImpure || p2.isImpure, false, combined.toMap)
-
-/** Computes `left ++ right`, where the entries of `right` win, by inserting the smaller map's entries into the
-  * larger map. */
-// Each statement prepends one variable to the facts of its continuation, and `PostCondAnalysis` caches the result
-// for every suffix of a statement sequence: inserting into the continuation's map lets these results share structure,
-// whereas `left ++ right` would copy the continuation's map at every statement, costing O(n²) for n assignments.
-private def rightBiasedUnion[K, V](left: Map[K, V], right: Map[K, V]): Map[K, V] =
-  if left.sizeIs <= right.size then
-    left.foldLeft(right):
-      case (acc, kv @ (k, _)) => if right.contains(k) then acc else acc + kv
-  else left ++ right
+    // Keep a literal only if both branches set it to that literal. One-sided or
+    // conflicting writes must still kill any fact established before the join.
+    val literals = p1.literals.filter((k, v) => p2.literals.get(k).contains(v))
+    PostCondRes(p1.isImpure || p2.isImpure, false, unionWrites(p1.writes, p2.writes), literals)
 
 extension (r: PostCondRes)
   // For combining postconditions derived in different branches
@@ -110,9 +110,16 @@ extension (r: PostCondRes)
   // For combining sequences of postconditions
   def >=>(r2: PostCondRes): PostCondRes =
     if r.isAbortive then r
-    else if r2.isImpure then r2
-    else PostCondRes(r.isImpure, r2.isAbortive, rightBiasedUnion(r.varsMap, r2.varsMap))
-  def +(v: ValueSymbol -> Opt[Literal]): PostCondRes = PostCondRes(r.isImpure, r.isAbortive, r.varsMap + v)
+    else if r2.isImpure || r2.isAbortive then r2
+    else
+      // Later writes override earlier literals, even when the new value is unknown.
+      // Visit the smaller of the earlier facts and the later writes.
+      val literals =
+        if r.literals.size <= r2.writes.size then
+          r.literals.foldLeft(r2.literals):
+            case (acc, kv @ (k, _)) => if r2.writes.contains(k) then acc else acc + kv
+        else (r.literals -- r2.writes) ++ r2.literals
+      PostCondRes(r.isImpure, false, unionWrites(r.writes, r2.writes), literals)
 
 /** What a label body may do before control reaches the code that follows the label:
   * whether it may evaluate an impure result, and which variables it may assign. */
@@ -196,9 +203,9 @@ private[codegen] final class PostCondAnalysis extends CachedAnalysis[Block, Post
   private def res(lhs: Opt[ValueSymbol], rhs: Result, rest: Block) =
     if rhs.isPure then lhs match
       case Some(lhs) => rhs match
-        case Value.Lit(lit) => PostCondRes(false, false, Map(lhs -> S(lit))) >=> analyze(rest)
+        case Value.Lit(lit) => PostCondRes(false, false, Set.single(lhs), Map(lhs -> lit)) >=> analyze(rest)
         // A pure non-literal right-hand side kills any earlier fact about `lhs`.
-        case _ => PostCondRes(false, false, Map(lhs -> N)) >=> analyze(rest)
+        case _ => PostCondRes(false, false, Set.single(lhs), Map.empty) >=> analyze(rest)
       case None => analyze(rest)
     else analyze(rest).markImpure
   
@@ -214,7 +221,7 @@ private[codegen] final class PostCondAnalysis extends CachedAnalysis[Block, Post
        *   end
        * end
        * 
-       * and it is very difficult to tell whether we should have the postcondition x = 2 in the outer loop,
+       * and it is very difficult to tell whether we should have the postcondition x = 1 in the outer loop,
        * because `body` could break out of `l1` or `l2`.
        * 
        * Not traversing into labels also makes `Block.isAbortive` more useful, as we always know that
@@ -224,7 +231,7 @@ private[codegen] final class PostCondAnalysis extends CachedAnalysis[Block, Post
        * in `rest`, and if it may be impure, the facts established before the label are discarded.
        */
       val effects = labelBodyEffects.analyze(body)
-      PostCondRes(effects.isImpure, false, effects.writes.iterator.map(_ -> N).toMap) >=> analyze(rest)
+      PostCondRes(effects.isImpure, false, effects.writes, Map.empty) >=> analyze(rest)
     case m @ Match(arms = arms, dflt = dflt, rest = rest) =>
       val branches = arms.foldLeft(dflt.map(analyze).getOrElse(PostCondRes.empty)):
         case (acc, (_, blk)) => acc ++ analyze(blk)
@@ -269,9 +276,7 @@ private def findMatchChainRec(
   object TailAssign:
     def unapply(b: Block) =
       if b.isAbortive then N
-      else postCondAnalysis.analyze(b).varsMap.get(scrutRef.sym) match
-        case S(S(value)) => S(value)
-        case _ => N
+      else postCondAnalysis.analyze(b).literals.get(scrutRef.sym)
   
   
   // Whether the current match may have a non-empty default case.

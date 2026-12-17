@@ -4,6 +4,7 @@ package codegen
 import org.scalatest.funsuite.AnyFunSuite
 
 import hkmc2.semantics.{Elaborator, TempSymbol}
+import hkmc2.syntax.Tree
 import hkmc2.utils.*, shorthands.*
 
 
@@ -38,3 +39,15 @@ class SpecializedSwitchGrowthTest extends AnyFunSuite:
     checkGrowth(64, 256): n =>
       (1 to n).foldLeft[Block](End()): (rest, _) =>
         Assign(TempSymbol(N, N), input, rest)
+
+  test("joining many branches with distinct writes avoids copying every prefix"):
+    checkGrowth(64, 256): n =>
+      val arms = List.tabulate(n): i =>
+        Case.Lit(Tree.IntLit(i)) -> Assign(TempSymbol(N, N), input, End())
+      Match(input, arms, N, End())
+
+  test("nested branches share facts about one-sided writes"):
+    checkGrowth(64, 256): n =>
+      (1 to n).foldLeft[Block](End()): (body, i) =>
+        val branch = Assign(TempSymbol(N, N), input, body)
+        Match(input, (Case.Lit(Tree.IntLit(i)) -> branch) :: Nil, N, End())
