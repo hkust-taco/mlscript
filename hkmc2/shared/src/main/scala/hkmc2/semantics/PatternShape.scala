@@ -63,8 +63,10 @@ final case class DefinedPatternShape(defn: PatternDef, src: Pattern.Constructor,
   * patterns that name the definition (see `PatternParameter`), or a parameter of the method
   * `apply` of a pattern, which receives a pattern object as a value. `captures` leads from the
   * scope declaring the parameter to this occurrence, including any intervening local functions.
+  * A known pattern object receives its input at this occurrence's `site`.
   */
-final case class ParameterPatternShape(src: Pattern.Constructor, parameter: VarSymbol, captures: Ls[Marks]) extends PatternShape:
+final case class ParameterPatternShape(src: Pattern.Constructor, parameter: VarSymbol, captures: Ls[Marks],
+    site: FlowSymbol) extends PatternShape:
   // These channels belong to the occurrence, even when two fields use the same parameter.
   val input = TempSymbol(N, initErasedType = N, "argument")(using parameter.getState)
   val output = TempSymbol(N, initErasedType = N, "result")(using parameter.getState)

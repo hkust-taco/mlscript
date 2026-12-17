@@ -173,6 +173,24 @@ Constant.apply(0).toUpperCase()
 //│ = "OK"
 
 
+// The generated apply method passes a known pattern object into its matcher.
+:expect "X"
+private pattern Param(pattern P) = P
+pattern ToText = Int => 'x
+Param.apply(ToText, 1).toUpperCase()
+//│ = "X"
+
+:e
+Param.apply(ToText, 1).toFixed(0)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Param.apply(ToText, 1).toFixed(0)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── String literal does not contain member 'toFixed'
+//│ ║  l.XX: 	pattern ToText = Int => 'x
+//│ ╙──      	                        ^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
 // A wildcard passes the caller's type parameter through to the result.
 :expect "OK"
 private fun direct[T](x: T) = if x is _ as y then y
@@ -257,6 +275,27 @@ private pattern CheckedTrim = text => text.trim()
 //│ ╟── Integer literal does not contain member 'trim'
 //│ ║  l.+2: 	[if 'ok is CheckedTrim as result then result, CheckedTrim.apply(1)]
 //│ ╙──      	                                                                ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The generated method calls the pattern, which in turn calls its argument.
+// Crossing both scopes loses the caller that supplied each pattern object.
+:fixme
+private pattern Accept(pattern P) = P
+private pattern TextResult = Int => 'x
+private pattern NumberResult = Int => 1
+[Accept.apply(TextResult, 1).toUpperCase(), Accept.apply(NumberResult, 1).toFixed(1)]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+4: 	[Accept.apply(TextResult, 1).toUpperCase(), Accept.apply(NumberResult, 1).toFixed(1)]
+//│ ║        	 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+3: 	private pattern NumberResult = Int => 1
+//│ ╙──      	                                      ^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+4: 	[Accept.apply(TextResult, 1).toUpperCase(), Accept.apply(NumberResult, 1).toFixed(1)]
+//│ ║        	                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── String literal does not contain member 'toFixed'
+//│ ║  l.+2: 	private pattern TextResult = Int => 'x
+//│ ╙──      	                                    ^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :expect "yes"

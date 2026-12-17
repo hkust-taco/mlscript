@@ -3547,10 +3547,10 @@ class NewResolver:
       case Term.Error() => rctx.markError(res)
       case Term.Ref(sym: VarSymbol) if sym.decl.exists(_.isPatternConstructor) =>
         res.resolvedTargets ::= sym
-        publish(ParameterPatternShape(res, sym, captures(lhs)))
+        publish(ParameterPatternShape(res, sym, captures(lhs), useSite))
       case Term.SimpleRef(sym: VarSymbol) if sym.decl.exists(_.isPatternConstructor) =>
         res.resolvedTargets ::= sym
-        publish(ParameterPatternShape(res, sym, captures(lhs)))
+        publish(ParameterPatternShape(res, sym, captures(lhs), useSite))
       case _ => listen(lhs, discardMarks = true): sh =>
         sh match
           case sh: SymShape =>
@@ -4059,6 +4059,12 @@ class NewResolver:
       // Compilation-strategy annotations do not change the pattern's bindings.
       case Pattern.Annotated(pat, _) => matchObservedShapePat(shape, pat)(matched)
       case ctor: Pattern.Constructor =>
+        def matchDefinition(use: DefinedPatternShape)(using ResolutionContext): Unit = rctx.patternResultsOf(use.defn.sym) match
+          case S(results) =>
+            patternValues(shape, ctor.target)(enterDefinition(use, _, results.input))
+            listenPatternResult(results, use.marks)(definedPatternResult(use, _)(matched))
+          // The definition was elaborated under legacy resolution, which records no result.
+          case N => matched(unknownOutput)
         def listenConstructor(psh: PatternShape)(using ResolutionContext): Unit = psh match
           case CtorPatternShape(cls = cls, fs = fs, resSym = resSym, marks = constructorMarks, output = output) =>
             // Nominal views already live outside the instance. Cancel the
@@ -4183,13 +4189,8 @@ class NewResolver:
             // Only a nominal test needs the member view. A named pattern can simply
             // pass a deferred type through to a caller that specializes it later.
             patternValues(shape, ctor.target)(value => listenInstanceViews(value)(narrow))
-          case use: DefinedPatternShape => rctx.patternResultsOf(use.defn.sym) match
-            case S(results) =>
-              patternValues(shape, ctor.target)(enterDefinition(use, _, results.input))
-              listenPatternResult(results, use.marks)(definedPatternResult(use, _)(matched))
-            // The definition was elaborated under legacy resolution, which records no result.
-            case N => matched(unknownOutput)
-          case site @ ParameterPatternShape(parameter = parameter, captures = captures) => rctx.patternParameterOf(parameter) match
+          case use: DefinedPatternShape => matchDefinition(use)
+          case occurrence @ ParameterPatternShape(parameter = parameter, captures = captures) => rctx.patternParameterOf(parameter) match
             // The patterns that name the enclosing definition match the input against their
             // arguments (see `PatternParameter`).
             case S(flow) =>
@@ -4198,19 +4199,31 @@ class NewResolver:
               patternValues(shape, ctor.target): value =>
                 value.enter(captures) match
                   case subject: TermShape =>
-                    flow.inferenceHost.publish(site)
-                    publishActivated(site.input, subject)
+                    flow.inferenceHost.publish(occurrence)
+                    publishActivated(occurrence.input, subject)
                     publishActivated(flow.inputs, subject)
                   case NoShape => ()
               def receive(value: TermShape)(using ResolutionContext): Unit =
                 transportShape(value, captures) match
                   case result: TermShape => matched(result)
                   case NoShape => ()
-              listenValueHost(site.output)(receive)
+              listenValueHost(occurrence.output)(receive)
               listenValueHost(flow.externalOutputs)(receive)
-            // The parameter holds a pattern object that a call supplies as a value, whose
-            // output is unknown.
-            case N => matched(unknownOutput)
+            // A parameter of the generated apply method receives a pattern object
+            // as an ordinary argument. When its definition is known, use the path
+            // to that object, replacing the singleton site with this invocation.
+            case N => listenValueHost(parameter): argument =>
+              val ShapeParts(receiver, instances, _) = shapeParts(argument)
+              receiver match
+                case Marked(obj: DefnShape, marks) => obj.defn match
+                  case pattern: PatternDef if pattern.isPatternObject =>
+                    receiverPath(marks :: Nil)((_, site) => site) match
+                      case ExitMark(boundary, _, _) :: outer if boundary.symbol is pattern.sym =>
+                        val path = ExitMark(boundary, S(occurrence.site), NoMarks) :: outer ::: captures
+                        matchDefinition(DefinedPatternShape(pattern, ctor, path, instances))
+                      case _ => matched(unknownOutput)
+                  case _ => matched(unknownOutput)
+                case _ => matched(unknownOutput)
         ctor.subscribeToShapes(listenConstructor)
       case pat @ Pattern.Tuple(leading, spread) =>
         val trailing = spread.fold(Nil)(_._3)
