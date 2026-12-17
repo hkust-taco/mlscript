@@ -677,6 +677,23 @@ private fun erased(p: Runtime.Pattern[Any, Any]) = p.apply(1)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+// A declared interface that describes the inputs of the matcher also admits unknown inputs,
+// although every input that it lets callers supply is a string.
+:fixme
+:expect ["S", "A"]
+private pattern UpperTyped = s => s.toUpperCase()
+private fun viaTyped(p: Runtime.Pattern[Str, Str]) = p.apply('a)
+[UpperTyped.apply('s), viaTyped(UpperTyped)]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private pattern UpperTyped = s => s.toUpperCase()
+//│ ║        	                                  ^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ╟── Pattern 'UpperTyped' accepts values of unknown shape.
+//│ ║  l.+1: 	private pattern UpperTyped = s => s.toUpperCase()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '["S", "A"]', got: 'undefined'
+
 // A record annotation that declares apply hides the receiver as well. Resolution applies the
 // matcher to the inputs of the declared function type, so the integer reaches the first branch.
 :expect ["s", "1.0"]
