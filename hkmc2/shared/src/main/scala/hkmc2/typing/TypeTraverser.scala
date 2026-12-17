@@ -84,3 +84,30 @@ class TypeMap:
     case Neg(x) => Neg(apply(!pol)(x))
     case ClassLikeType(n, args, refine, i,o) =>
       ClassLikeType(n, args.map(applyArg(pol)), refine.mapValues(t => apply(pol)(t)), i,o)
+
+/** Rewrites variables while preserving shared type nodes and guard clauses.
+  * A polarity-sensitive rewrite needs at most two copies of an invariant
+  * argument even when many paths in the type graph lead to it. */
+private[logicsub] abstract class VariableMap(polarized: Bool) extends TypeMap:
+  private val positive = new java.util.IdentityHashMap[Type, Type]
+  private val negative = if polarized then new java.util.IdentityHashMap[Type, Type] else positive
+  private val clauses = new java.util.IdentityHashMap[SubOr, SubOr]
+
+  protected def variable(v: InfVar, pol: Bool): Type
+
+  override def apply(pol: Bool)(t: Type): Type =
+    val memo = if pol then positive else negative
+    val prior = memo.get(t)
+    if prior != null then prior else
+      val result = t.toBasic match
+        case v: InfVar => variable(v, pol)
+        case other => super.apply(pol)(other)
+      memo.put(t, result)
+      result
+
+  override def apply(c: SubOr): SubOr =
+    val prior = clauses.get(c)
+    if prior != null then prior else
+      val result = super.apply(c)
+      clauses.put(c, result)
+      result

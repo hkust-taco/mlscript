@@ -204,6 +204,23 @@ the paper's worklist. A bound that mentions a variable deeper than its
 chosen endpoint goes into the current scope's extruded collection for
 generalization and replay.
 
+A written `forall` has a fixed signature. When checking finishes,
+`extrudeChecked` takes each live obligation into the enclosing level,
+including every alternative of a guarded bound. It widens the left side
+and narrows the right, reversing direction under negation and in input
+positions. A local skolem contributes its declared upper bounds when
+widening and its lower bounds when narrowing. A cyclic reference in the
+same direction contributes no extra fact. For example, checking
+`x <: Token[out A]` for every `A` requires `x <: Token[out Nothing]`
+when `A` has no declared lower bound.
+
+For a local flexible variable `v`, the solver shares one enclosing variable
+`p` per direction. Widening adds `v <: p`, so the lower bounds of `v`
+flow to `p`. Narrowing adds `p <: v`, so the upper bounds flow to `p`.
+Propagating a link can produce another obligation involving local types.
+The checker processes these in the same scope until none remain.
+[Captured values, bounds and guarded calls](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingRigidTypeParameters.mls)
+
 ## Taking a fallback
 
 Suppose two variables in the same scope have the following upper bounds.

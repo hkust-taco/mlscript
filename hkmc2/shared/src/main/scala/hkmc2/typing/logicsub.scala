@@ -244,26 +244,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** Renames a scheme's body and bounds together, preserving shared type nodes.
     * Symbol renaming is independent of polarity. In particular an invariant
     * argument's two endpoints share the same copy even in deeply nested types. */
-  private class SchemeRenaming(val names: Map[InfVarSymbol, InfVar], nestedLevel: Int) extends TypeMap:
-    private val types = new java.util.IdentityHashMap[Type, Type]
-    private val clauses = new java.util.IdentityHashMap[SubOr, SubOr]
+  private class SchemeRenaming(val names: Map[InfVarSymbol, InfVar], nestedLevel: Int)
+      extends VariableMap(polarized = false):
     private val general = new java.util.IdentityHashMap[InfType, InfType]
 
-    override def apply(pol: Bool)(t: Type): Type =
-      val prior = types.get(t)
-      if prior != null then prior else
-        val result = t.toBasic match
-          case v: InfVar => names.getOrElse(v.sym, v)
-          case other => super.apply(pol)(other)
-        types.put(t, result)
-        result
-
-    override def apply(c: SubOr): SubOr =
-      val prior = clauses.get(c)
-      if prior != null then prior else
-        val result = super.apply(c)
-        clauses.put(c, result)
-        result
+    protected def variable(v: InfVar, pol: Bool): Type = names.getOrElse(v.sym, v)
 
     def body(t: InfType)(using InfCtx, CCtx): InfType =
       val prior = general.get(t)
@@ -687,12 +672,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       given InfCtx = nextCtx
       val inner = checked(term, skolemize(pt, outerBinding))
       constrain(inner.effect, Bot) // * never generalize terms with effects
-      // Checking a written forall has no inferred scheme in which to retain
-      // residual constraints. A captured value cannot silently acquire a type
-      // that depends on the caller's private choice of a type argument.
-      if nextCtx.constraintScope.extruded.iterator.hasNext then
-        error(msg"Checking this polymorphic signature would constrain a captured value using a type local to the body."
-          -> term.toLoc :: Nil)
+      // An inferred scheme replays residual constraints on instantiation.
+      // A written forall must discharge them for every admissible instance.
+      ConstraintSolver.extrudeChecked(nextCtx, ctx)
       Checked(pt, inner.actual, Bot)
     case (Term.IfLike(_, IfLikeForm.ReturningIf, split), ty) => // * propagate
       val (value, eff) = typeSplit(split.getExpandedSplit, S(ty))

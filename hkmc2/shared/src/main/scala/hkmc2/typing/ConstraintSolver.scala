@@ -25,8 +25,6 @@ final class Cache:
   def discharge(scope: ConstraintScope, suffix: Ls[SubOr]): Unit =
     if forced.add(scope -> suffix) then scope.discharge(suffix)
 
-type ExtrudeCache = mutable.HashMap[(InfVarSymbol, Bool), InfVar]
-
 case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])(using Scope):
   def err(using ctx: KCtx)(using TL, Raise) = 
     given CCtx = this
@@ -44,6 +42,45 @@ object CCtx:
 
 object ConstraintSolver:
   private def log(msg: => Any, noIndent: Bool = false)(using tl: TL) = tl.log(msg, noIndent)
+
+  /** Enforces the obligations on captured values when leaving a checked forall.
+    * Only types expressible in the enclosing scope can constrain its variables.
+    * Each disjunction crosses the boundary as a whole, including its guards. */
+  def extrudeChecked(inner: InfCtx, outer: InfCtx)(using Elaborator.State, CCtx, TL, Raise): Unit =
+    require(inner.lvl === outer.lvl + 1)
+    val pending = inner.constraintScope.extruded
+    if pending.iterator.hasNext then
+      object Extrude extends VariableMap(polarized = true):
+        private val variables = mutable.HashMap.empty[(InfVarSymbol, Bool), Type]
+
+        override def apply(pol: Bool)(t: Type): Type =
+          if t.lvl <= outer.lvl then t else super.apply(pol)(t)
+
+        protected def variable(v: InfVar, pol: Bool): Type =
+          val key = v.sym -> pol
+          variables.getOrElse(key, {
+            if v.isSkolem then
+              // Strengthen X <: Y by widening X and narrowing Y. A cycle
+              // through a declared bound alone gives no further information.
+              val limit: Type = if pol then Top else Bot
+              variables.update(key, limit)
+              val result = inner.skolemBounds(v, pol).foldLeft(limit): (acc, bound) =>
+                val t = apply(pol)(bound)
+                if pol then acc & t else acc | t
+              variables.update(key, result)
+              result
+            else
+              // A directed link transfers existing bounds and any learned
+              // through other links. Install it once per variable and direction
+              // so recursive bounds share the same enclosing variable.
+              val proxy = InfVar(outer.lvl, InfVarSymbol(InstSymbol(v.sym), v.sym.hint), false)
+              variables.update(key, proxy)
+              inner.unguarded.constrain(if pol then SubOr(v, proxy) else SubOr(proxy, v))
+              proxy
+          })
+
+      // The stored clauses already include any enclosing branch condition.
+      pending.drain(c => outer.unguarded.constrain(Extrude(c)))
 
   /** A product is empty if any required component is empty. Descend through
     * nested products before building the disjunction, since an unselected
