@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Measures the flagged metrics of a PR's run again, alternating with the hkmc2 baseline.
+"""Measures flagged metrics again, alternating with the published hkmc2 baseline.
 
-    python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 4]
+    python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 4] [--regressions-only]
 
 Compares the results that bench.py wrote in <results> with the latest hkmc2 results on the
 dashboard, with the rule of compare.py. If some metrics are flagged, it checks out the baseline
 commit in a Git worktree at <base-dir>, builds it, and measures those metrics again on both
 checkouts, in alternating order (base, head, then head, base, ...), with this checkout's harness.
 It writes the samples to <results>/confirm.json, which perf/pr_page.py reports in the PR comment.
+With --regressions-only, used on pushes to hkmc2, it measures again only the flagged slowdowns
+and memory increases, except the metrics named by the PR_CONFIRMATIONS environment variable (a
+JSON list from `perf/report_main.py --pr-confirmations`), which the merged PR's report already
+confirmed. It fails if no baseline is published, and does nothing if the baseline is the
+checked-out commit itself; `perf/report_main.py --results` then reports the reproduced regressions.
 
 The baseline was measured on another day, possibly in a different state of the machine (thermal
 state, background activity, OS updates). Measuring both sides in the same job, interleaved, cancels
@@ -95,12 +100,14 @@ def install_base_dependencies(directory):
     subprocess.run(["npm", "ci"], cwd=directory, check=True, stdout=sys.stderr)
 
 
-def flagged_metrics(results, data):
-    """The signed changes of the flagged metrics of `results` (the largest MAX_METRICS changes),
-    the baseline commit, and the units of those metrics."""
+def flagged_metrics(results, data, *, regressions_only, confirmed):
+    """Select up to MAX_METRICS changes, excluding regressions already reported on the PR
+    before ranking the remaining changes. Return their signed changes, baseline and units."""
     base, commit = compare.baseline(data)
     ranges = compare.noise_ranges(data, commit)
-    big = sorted((c for c in compare.changes(results, base, ranges) if c[3]), key=lambda c: -abs(c[2]))
+    candidates = (c for c in compare.changes(results, base, ranges)
+                  if c[3] and (not regressions_only or c[2] > 0) and c[0]["name"] not in confirmed)
+    big = sorted(candidates, key=lambda c: -abs(c[2]))
     return {c[0]["name"]: c[2] for c in big[:MAX_METRICS]}, commit, {c[0]["name"]: c[0]["unit"] for c in big}
 
 
@@ -174,12 +181,23 @@ def main():
     ap.add_argument("--results", required=True)
     ap.add_argument("--base-dir", default=os.path.join(os.path.dirname(bench.ROOT), "perf-base"))
     ap.add_argument("--rounds", type=int, default=PAIRS)
+    ap.add_argument("--regressions-only", action="store_true",
+                    help="On hkmc2 pushes, spend the recheck budget only on regressions.")
     args = ap.parse_args()
     if not 1 <= args.rounds <= 100:
         ap.error("--rounds must be between 1 and 100")
 
     results = compare.load_results(args.results)
-    changes, commit, units = flagged_metrics(results, compare.fetch_data())
+    confirmed = set(json.loads(os.environ.get("PR_CONFIRMATIONS") or "[]")) if args.regressions_only else set()
+    if confirmed:
+        bench.log("Already confirmed on the PR: " + ", ".join(sorted(confirmed)))
+    changes, commit, units = flagged_metrics(results, compare.fetch_data(),
+                                            regressions_only=args.regressions_only, confirmed=confirmed)
+    if args.regressions_only and not commit:
+        raise SystemExit("No published baseline available for the hkmc2 regression check.")
+    if args.regressions_only and commit["id"] == git("rev-parse", "HEAD").strip():
+        bench.log("The dashboard already includes this commit.")
+        return
     if not changes:
         bench.log("No metric is flagged; nothing to measure again.")
         return
