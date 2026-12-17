@@ -4003,8 +4003,9 @@ class NewResolver:
         // already name these parameter symbols, not the aliases used by guards.
         parameters.foreach: (binding, parameter) =>
           pipeTerm(Term.SimpleRef(binding)(N), parameter)
-        matchObservedShapePat(shape, pat)(_ => ())
-        listenTerm(transform)(matched)
+        // A transformation can be constant. Its result alone says nothing about
+        // whether the input passed the nominal test in this alternative.
+        matchObservedShapePat(shape, pat)(_ => listenTerm(transform)(matched))
       case Pattern.Guarded(pat, _) => matchObservedShapePat(shape, pat)(matched)
       // Compilation-strategy annotations do not change the pattern's bindings.
       case Pattern.Annotated(pat, _) => matchObservedShapePat(shape, pat)(matched)

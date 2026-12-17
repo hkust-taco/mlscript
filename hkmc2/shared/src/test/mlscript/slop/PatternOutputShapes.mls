@@ -402,11 +402,16 @@ private pattern NestedPair = PairUp & 1
 
 // A string cannot enter the Int arm. The string result of that arm
 // should not make toUpperCase available on the integer from the Str arm.
-:breakme
 :e
 private pattern Switch = Str => 1 | Int => 'one
 if 's is Switch as value then value.toUpperCase()
-//│ ═══[RUNTIME ERROR] TypeError: output26.toUpperCase is not a function
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	if 's is Switch as value then value.toUpperCase()
+//│ ║        	                              ^^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	private pattern Switch = Str => 1 | Int => 'one
+//│ ╙──      	                                ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // The choice to rebuild also changes which record fields callers can see.
