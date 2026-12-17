@@ -1462,6 +1462,20 @@ trying another alternative. An enclosing transformation can use a binding
 from the middle without constructing the surrounding tuple. This does not
 make an ill-typed spread valid.
 
+A recursive spread can check whether a tuple is a palindrome. The empty
+tuple and any singleton match immediately. For a longer tuple, the guard
+checks that the endpoints agree and the spread matches the middle
+recursively. The guard preserves the tuple, so the pattern needs no
+transformation.
+
+```mlscript
+pattern Palindrome = [] | [_] | MatchingEnds
+pattern MatchingEnds = [first, ...Palindrome, last] where first == last
+
+Palindrome.apply([1, 2, 1])    // [1, 2, 1]
+[1, 2, 3, 1] is Palindrome    // false
+```
+
 `@compile` currently rejects tuple patterns with spreads.
 
 ### Record Patterns
