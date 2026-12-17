@@ -690,7 +690,7 @@ fun makeRecursive() = (f: [A] -> A -> A) => f(makeRecursive()(f))
 //│ ╔══[COMPILATION ERROR] Provide a function signature for this recursive definition. Its result contains a polymorphic function type.
 //│ ║  l.+1: 	fun makeRecursive() = (f: [A] -> A -> A) => f(makeRecursive()(f))
 //│ ╙──      	                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ Signature of makeRecursive: () -> ([outer, 'A] -> ('A) -> 'A) -> ⊥
+//│ Signature of makeRecursive: () -> ([outer, 'A] -> ('A) -> 'A) -> ‹error›
 
 fun signedConsumer: () -> (([A] -> A -> A) -> 1)
 fun signedConsumer() = f => f(signedConsumer()(f))

@@ -136,7 +136,7 @@ fun y: Any -> (Tru | Fls)
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	{ fst: y(x => x), snd: y(x => x) } as ({ fst: Tru, snd: Tru } | { fst: Fls, snd: Fls })
 //│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 // The above expression is typed with the following MSC-forms
 
@@ -151,10 +151,7 @@ fun y: Any -> (Tru | Fls)
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+5: 	  let a4 = { fst: a3, snd: a3 }
 //│ ╙──      	             ^^^^^^^^^^^^^^^^
-//│ ╔══[WARNING] This expression is unreachable.
-//│ ║  l.+6: 	  a4
-//│ ╙──      	  ^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 // Again, type test on a3 is required
 
@@ -178,10 +175,7 @@ fun y: Any -> (Tru | Fls)
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+5: 	  let a4 = if a3 is Tru then { fst: a3, snd: a3 } else  { fst: a3, snd: a3 }
 //│ ╙──      	                                                          ^^^^^^^^^^^^^^^^
-//│ ╔══[WARNING] This expression is unreachable.
-//│ ║  l.+6: 	  a4
-//│ ╙──      	  ^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 
 // Since classes are merged in union, the following term type checks
@@ -554,14 +548,14 @@ example14 as (Int | Str, {fst: ~Int, snd: Any}) -> Z
 //│ ╔══[COMPILATION ERROR] Invalid type
 //│ ║  l.+1: 	example14 as (Int | Str, {fst: ~Int, snd: Any}) -> Z
 //│ ╙──      	                          ^^^^^^^^^^^^^^^^^^^
-//│ Type: (Int | Str, ⊥) -> Z
+//│ Type: (Int | Str, ‹error›) -> Z
 
 :fixme
 example14 as (~(Int | Str), {fst: ~Int, snd: Any}) -> Z
 //│ ╔══[COMPILATION ERROR] Invalid type
 //│ ║  l.+1: 	example14 as (~(Int | Str), {fst: ~Int, snd: Any}) -> Z
 //│ ╙──      	                             ^^^^^^^^^^^^^^^^^^^
-//│ Type: (¬Int & ¬Str, ⊥) -> Z
+//│ Type: (¬Int & ¬Str, ‹error›) -> Z
 
 :fixme
 :e
@@ -569,7 +563,7 @@ example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
 //│ ╔══[COMPILATION ERROR] Invalid type
 //│ ║  l.+1: 	example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
 //│ ╙──      	                          ^^^^^^^^^^^^^^^^^^
-//│ Type: (Int | Str, ⊥) -> Int
+//│ Type: (Int | Str, ‹error›) -> Int
 
 // using direct type test instead of predicate functions
 
@@ -606,21 +600,21 @@ example14_ as (Int | Str, {fst: ~Int, snd: Any}) -> Z
 //│ ╔══[COMPILATION ERROR] Invalid type
 //│ ║  l.+1: 	example14_ as (Int | Str, {fst: ~Int, snd: Any}) -> Z
 //│ ╙──      	                           ^^^^^^^^^^^^^^^^^^^
-//│ Type: (Int | Str, ⊥) -> Z
+//│ Type: (Int | Str, ‹error›) -> Z
 
 :fixme
 example14_ as (Int | Str, {fst: Int, snd: Any}) -> Int
 //│ ╔══[COMPILATION ERROR] Invalid type
 //│ ║  l.+1: 	example14_ as (Int | Str, {fst: Int, snd: Any}) -> Int
 //│ ╙──      	                           ^^^^^^^^^^^^^^^^^^
-//│ Type: (Int | Str, ⊥) -> Int
+//│ Type: (Int | Str, ‹error›) -> Int
 
 :fixme
 example14_ as (~(Int | Str), {fst: ~Int, snd: Any}) -> Z
 //│ ╔══[COMPILATION ERROR] Invalid type
 //│ ║  l.+1: 	example14_ as (~(Int | Str), {fst: ~Int, snd: Any}) -> Z
 //│ ╙──      	                              ^^^^^^^^^^^^^^^^^^^
-//│ Type: (¬Int & ¬Str, ⊥) -> Z
+//│ Type: (¬Int & ¬Str, ‹error›) -> Z
 
 fun is_string: (Str -> Tru) & (~Str -> Fls)
 

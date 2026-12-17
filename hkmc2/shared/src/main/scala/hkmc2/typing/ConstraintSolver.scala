@@ -227,9 +227,47 @@ object ConstraintSolver:
         coverage :: cases.map((d, a) => SubOr(in, Neg(d), Some(arrowPost(a, dst))))
       case _ => c :: Nil
 
+  private def recoverBound(t: Type)(using ctx: KCtx): Opt[SubOr] = t.toBasic match
+    case v: InfVar if !v.isSkolem => S(SubOr(ctx.prim.recovery, v))
+    case _ => N
+
+  /** Preserve recovery through a call or projection on an inferred value.
+    * The requested output can be a fresh variable whose empty set of lower
+    * bounds would otherwise suggest that evaluating the operation never returns.
+    * A declared result and the call's effect carry their own information. */
+  private def recoverOutputs(target: ClassLikeType)(using ctx: KCtx, cc: CCtx, tl: TL, raise: Raise): Unit =
+    if isArrow(target) then
+      recoverBound(target.args(1).posPart).foreach: result =>
+        ctx.constrain(SubOr(target.args.head.negPart, Bot, S(result :: Nil)))
+    else if target.sym === ctx.prim.objSym then
+      target.refinement.foreach((_, field) => recoverBound(field).foreach(ctx.constrain))
+
   private def constrainConj(conj: Conj)(using ctx: KCtx, cctx:CCtx)(using TL, Raise): Unit =
   tl.trace(s"Constraining ${conj.showDbg}"):
     conj match
+      // A failed annotation imposes no upper bound. A failed value can
+      // flow into an inferred lower bound, so identity and branch joins
+      // preserve it. Discharge only the comparisons that depend on it.
+      // In a guard it cannot prove the continuation unreachable.
+      case Conj(i = positive, u = negative, v2 = target)
+          if negative.v.contains(ctx.prim.recovery) ||
+            target.isEmpty && positive.v.contains(ctx.prim.recovery) =>
+        ctx match
+          // Only a standalone emptiness test should force its fallback.
+          // An invalid operand cannot select every case of an overload.
+          case _: SuffixCtx if conj.toBasic === ctx.prim.recovery => cctx.err
+          case SuffixCtx(suffix, cont: InfCtx) =>
+            // Neither return type of an overload is justified by a failed
+            // input. Mark the dependent outputs, excluding empty contributions
+            // such as pure effects. Only a final fallback can provide a
+            // lower bound. Other alternatives may discharge a nested one.
+            suffix.foreach:
+              case SubOr(x, y, N) if x.toBasic != Bot => recoverBound(y).foreach(cont.constrain)
+              case _ => ()
+          case _: SuffixCtx => ()
+          case _ => negative.v match
+            case requested :: Nil if positive.v.contains(ctx.prim.recovery) => recoverOutputs(requested)
+            case _ => ()
       // Split the finite Bool tag when a literal exclusion distinguishes its
       // inhabitants. Plain bounds on variables can keep the compact Bool tag.
       case Conj(i = NF.Inter(b :: Nil), u = excluded) if ctx.prim.isBool(b) &&

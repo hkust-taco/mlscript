@@ -198,4 +198,9 @@ c map(x => x map(x => (a: x)))
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+2: 	c map(x => x map(x => (a: x)))
 //│ ╙──      	                       ^^^^
-//│ Type: ⊥
+//│ Type: Cons['A, 'Tl]
+//│ Where:
+//│   Cons['A1, 'Tl1] <: 'A
+//│   ‹error› <: 'A1
+//│   Nil <: 'Tl1
+//│   Nil <: 'Tl

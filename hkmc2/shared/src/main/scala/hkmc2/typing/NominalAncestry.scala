@@ -7,7 +7,7 @@ import codegen.ClassHeader
 import semantics.*, Term.*
 import utils.*, shorthands.*
 
-/** A runtime tag and the nominal declarations known to contain its values.
+/** A type atom and the nominal declarations known to contain its values.
   * An unknown parent or a cycle truncates the chain. Such a chain can witness
   * inclusion, but its missing ancestors cannot prove an exclusion. */
 sealed trait ClsTag:
@@ -50,6 +50,15 @@ sealed trait ClsTag:
     else (this, that) match
       case (_: LiteralTag, _: LiteralTag) => true
       case _ => chain._2 && that.chain._2 && !isStrictSubtagOf(that) && !that.isStrictSubtagOf(this)
+
+/** Marks a missing type after a diagnostic. This atom has no runtime class
+  * and authorizes no dynamic dispatch. In particular, a written dyn or a
+  * JavaScript value cannot introduce it. Its unknown ancestry proves neither
+  * exclusion from another tag nor emptiness of an intersection. */
+private[logicsub] final class RecoveryTag extends ClsTag:
+  def nme = "‹error›"
+  def parent = N
+  protected def knownRoot = false
 
 /** A singleton literal and the narrowest class known to contain it. */
 final case class LiteralTag(sym: LitSymbol, parent: Opt[NominalTag]) extends ClsTag:

@@ -91,6 +91,8 @@ private[logicsub] object MatchCtx:
       guards.getOrElseUpdate(ctx -> path, path match
         case Always => S(Nil)
         case Never => N
+        // A failed scrutinee excludes neither side of a pattern test.
+        case Test(s, _, _) if s.tpe.toBasic === ctx.prim.recovery => S(Nil)
         case Test(s, p, pos) => S(SubOr(s.tpe, if pos then ~p else p) :: Nil)
         // Independent sets of scrutinees admit a joint assignment whenever
         // each side admits one. Shared scrutinees need a common refinement.
@@ -102,7 +104,7 @@ private[logicsub] object MatchCtx:
         case _ =>
           val s = path.tests.head.subject
           val edges = path.partition(s).flatMap: (r, tail) =>
-            guard(tail).map(rest => if r === Top then rest else SubOr(s.tpe, ~r) :: rest)
+            guard(tail).map(rest => if r === Top || s.tpe.toBasic === ctx.prim.recovery then rest else SubOr(s.tpe, ~r) :: rest)
           edges match
             case Nil => N
             case edge :: Nil => S(edge)

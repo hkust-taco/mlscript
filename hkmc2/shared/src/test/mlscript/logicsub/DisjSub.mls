@@ -101,14 +101,9 @@ fun idIIBB: (([Int, Int]) -> Int) & (([Bool, Bool]) -> Bool)
 //│ ║  l.+1: 	fun idIIBB: (([Int, Int]) -> Int) & (([Bool, Bool]) -> Bool)
 //│ ╙──      	                                      ^^^^^^^^^^^^
 
-:fixme
+// The invalid parameter annotations above already account for the error.
 idIIBB([1, 2])
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	idIIBB([1, 2])
-//│ ║        	^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((⊥) -> Bool) & ((⊥) -> Int)  <:  (Object & {0: 1, 1: 2}) ->{'eff} 'app
-//│ ╙── because: cannot constrain  Array & {0: Object & {0: 1, 1: 2}}  <:  ⊥
-//│ Type: ⊥
+//│ Type: ‹error›
 
 class Pair[out A, out B](fst: A, snd: B)
 
@@ -178,7 +173,7 @@ foo as {x: Int, y: Int}
 //│ ╔══[COMPILATION ERROR] Invalid type
 //│ ║  l.+1: 	foo as {x: Int, y: Int}
 //│ ╙──      	        ^^^^^^^^^^^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 :fixme
 fun foo(x) = if x is
@@ -194,7 +189,7 @@ fun foo(x) = if x is
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	{x: 1, y:true}
 //│ ╙──      	 ^^^^^^^^^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 :fixme
 fun k(f) =
@@ -206,15 +201,15 @@ k
 //│ ║        	  ^^^^^^^
 //│ ║  l.+3: 	  b: f(true)
 //│ ╙──      	^^^^^^^^^^^^
-//│ Signature of k: (⊤) -> ⊥
-//│ Type: (⊤) -> ⊥
+//│ Signature of k: (⊤) -> ‹error›
+//│ Type: (⊤) -> ‹error›
 
 :fixme
 k(idIB) as {a: Int, b: Bool}
 //│ ╔══[COMPILATION ERROR] Invalid type
 //│ ║  l.+1: 	k(idIB) as {a: Int, b: Bool}
 //│ ╙──      	            ^^^^^^^^^^^^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 :fixme
 fun k(f) = (x, y) =>
@@ -226,28 +221,28 @@ k
 //│ ║        	  ^^^^^^^
 //│ ║  l.+3: 	  b: f(y)
 //│ ╙──      	^^^^^^^^^
-//│ Signature of k: (⊤) -> (⊤, ⊤) -> ⊥
-//│ Type: (⊤) -> (⊤, ⊤) -> ⊥
+//│ Signature of k: (⊤) -> (⊤, ⊤) -> ‹error›
+//│ Type: (⊤) -> (⊤, ⊤) -> ‹error›
 
 :fixme
 k(idIB)(true, 1) as {a: Bool, b: Int}
 //│ ╔══[COMPILATION ERROR] Invalid type
 //│ ║  l.+1: 	k(idIB)(true, 1) as {a: Bool, b: Int}
 //│ ╙──      	                     ^^^^^^^^^^^^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 // :fixme The record-building function should reject this argument.
 :breakme
 :e
 k(idIB)("true", 1)
-//│ Type: ⊥
+//│ Type: ‹error›
 
 :fixme
 (x => x.x + idIB(x.y)) of {x: 0, y: 1}
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	(x => x.x + idIB(x.y)) of {x: 0, y: 1}
 //│ ╙──      	                           ^^^^^^^^^^
-//│ Type: ⊥
+//│ Type: Int
 
 data class Ls[A](prim: [R] -> (() -> R, (A, Ls[A]) -> R) -> R)
 fun nil() = new Ls((n, _) => n())

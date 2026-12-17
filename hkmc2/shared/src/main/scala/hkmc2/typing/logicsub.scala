@@ -26,9 +26,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * bounds are available and before subsequent statements can constrain captures. */
   protected def onInferredSignature(sym: Symbol, signature: InferredSignature): Unit = ()
 
-  private def error(msg: Ls[Message -> Opt[Loc]], extraInfo: => Opt[Any] = N) =
+  private def error(msg: Ls[Message -> Opt[Loc]], extraInfo: => Opt[Any] = N)(using ctx: InfCtx): Type =
     raise(ErrorReport(msg, extraInfo = extraInfo))
-    Bot // TODO: error type?
+    ctx.prim.recovery
 
   private def freshVar(origin: Symbol | Term, hint: Str = "")(using ctx: InfCtx) =
     InfVar(ctx.lvl, InfVarSymbol(origin, hint), false)
@@ -95,6 +95,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case _ => error(msg"Variable not found: ${sym.nme}" -> ty.toLoc :: Nil)
     trace[InfType](s"${ctx.lvl}. Typing type ${ty.showDbg}", r => s"~> ${r.showDbg}"):
       ty.withoutCaptures match
+        case Term.Error() => ctx.prim.recovery
         case Ref(sym: LocalSymbol) => lookup(sym)
         case SimpleRef(sym: LocalSymbol) => lookup(sym)
         case Term.TyApp(cls, targs) =>
@@ -520,6 +521,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         (body, if free then p.tvs.iterator.map(v => renaming(v.sym)).toSet else Set.empty[InfVar])
       case ty => (ty, Set.empty[InfVar])
     callee match
+      case ty: Type if ty.toBasic === ctx.prim.recovery =>
+        // An invalid callee has no parameter types to check against. Its
+        // arguments can independently report errors, raise effects or stop.
+        flow.returned(lhs, target)
+        fields.foreach(evaluate)
+        WhenInhabited.always(ctx.prim.recovery)
       case PolyFunType(params, _, _) if params.length != fields.length =>
         WhenInhabited.always(error(msg"Incorrect number of arguments" -> t.toLoc :: Nil))
       // A polymorphic parameter needs bidirectional checking of its argument.
@@ -629,10 +636,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def classSymbol(cls: Term): Opt[ClassSymbol] =
     cls.symbol.flatMap(_.asCls).orElse(cls.resolvedSym.flatMap(_.asCls))
 
-  private def selproj(t: Term, cls: Term, field: Tree.Ident)(using ctx: InfCtx, cc: CCtx, scope: Scope)
-    : InfType =
+  /** A selection needs a receiver before it can check a field. Carry a
+    * failed receiver through the selection without inventing a field type. */
+  private def withReceiver(t: Term)(select: Value => InfType)(using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
     val receiver = evaluate(t)
-    if ctx.evaluation.dead then return Bot
+    if ctx.evaluation.dead then Bot
+    else if receiver.value === ctx.prim.recovery then ctx.prim.recovery
+    else select(receiver)
+
+  private def selproj(t: Term, cls: Term, field: Tree.Ident)(receiver: Value)(using ctx: InfCtx, cc: CCtx, scope: Scope)
+    : InfType =
     val ty = observe(receiver, t)
     classSymbol(cls).flatMap(sym => sym.defn.map(sym -> _)) match
       case S(clsSym -> clsDfn) =>
@@ -644,7 +657,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             ty
         }
         val fs = targs.map(_ => false) // TODO
-        constrain(tryMkMono(ty, t), ClassLikeType(summon[InfCtx].prim.classTag(clsSym), targs, Nil, fs, N))
+        constrain(tryMkMono(ty, t), ClassLikeType(ctx.prim.classTag(clsSym), targs, Nil, fs, N))
         require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
         (clsDfn.paramsOpt.fold(Nil)(_.params).map {
           case Param(sym = sym, sign = sign) =>
@@ -829,6 +842,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case (Bot, _) | (_, Top) => ()
       case _ => (mono(supplied), mono(expected)) match
         case (S(x), S(y)) => ctx.demand(domain.guard(SubOr(x, y)))
+        case _ if supplied === ctx.prim.recovery || expected === ctx.prim.recovery => ()
         case _ => (arrow(supplied), arrow(expected)) match
           case (S(x), S(y)) if x.args.length === y.args.length =>
             x.args.lazyZip(y.args).foreach((a, b) => subsume(b, a, domain))
@@ -1003,20 +1017,30 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def typeTerm(t: Term)(using ctx: InfCtx, scope: Scope): InfType =
   trace[InfType](s"${ctx.lvl}. Typing ${t.showDbg}", _.showDbg):
     given CCtx = CCtx.init(t, N)
+    def unsupported() = error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil)
     t match
-      case Term.Error() => Bot // TODO: error type?
+      case Term.Error() => ctx.prim.recovery
       case UnitVal() | OmittedResult() => ctx.prim.unitTy
       case Lit(lit) => InfCtx.litTy(lit)
       case trm @ Term.Sel(t, l) =>
-        val value = evaluate(t)
-        val r = freshVar(trm, "")
-        if !ctx.evaluation.dead then
-          constrain(tryMkMono(value.value, t), InfCtx.refinedObj(Ls(l -> r)))
-        r
+        withReceiver(t): receiver =>
+          val r = freshVar(trm, "")
+          constrain(tryMkMono(receiver.value, t), InfCtx.refinedObj(Ls(l -> r)))
+          r
       case sel @ Term.SynthSel(Ref(_: TopLevelSymbol), nme) if sel.symbol.isDefined =>
         observe(synthesize(Ref(sel.symbol.get)(sel.nme, N)), sel)
-      case Term.SelProj(term, cls, field) => selproj(term, cls, field)
-      case Term.NewSel(term, field, S(cls)) => selproj(term, cls, field)
+      case Term.SelProj(term, cls, field) => withReceiver(term)(selproj(term, cls, field))
+      case Term.NewSel(term, field, S(cls)) => withReceiver(term)(selproj(term, cls, field))
+      case Term.NewSel(term, _, N) =>
+        withReceiver(term): receiver =>
+          // A call may hide the failed receiver behind its result variable.
+          // Only use current bounds to suppress a redundant diagnostic.
+          // Further inference can add bounds to the variable.
+          receiver.value match
+            case v: InfVar if ctx.varSt.get(v.sym).exists(st =>
+                st.lowerBounds.nonEmpty && st.lowerBounds.forall(_.toBasic === ctx.prim.recovery)) =>
+              ctx.prim.recovery
+            case _ => unsupported()
       case Term.Tup(fields) => // TODO tup type
         val fs = fields.zipWithIndex.map:
           case (f: Fld, i) =>
@@ -1032,5 +1056,4 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         val res = typeType(ty)(using ctx)
         checked(term, res).ascribed
       case Term.Annotated(Annot.Untyped, _) => Bot
-      case _ =>
-        error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil)
+      case _ => unsupported()

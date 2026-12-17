@@ -4,14 +4,13 @@
 :fixme
 {}
 //│ ═══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ Type: ⊥
+//│ Type: ‹error›
 
 :fixme
 let r = {}
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	let r = {}
 //│ ╙──      	        ^^
-//│ Type: ⊥
 
 {1}
 //│ Type: 1
@@ -28,22 +27,17 @@ let r = {}
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	{foo: 1}
 //│ ╙──      	 ^^^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 :fixme
 let rcd = { foo: 1, bar: "..." }
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	let rcd = { foo: 1, bar: "..." }
 //│ ╙──      	            ^^^^^^^^^^^^^^^^^^
-//│ Type: ⊥
 
 // :fixme The fields should retain the types of 1 and "...".
-:w
 [rcd.foo, rcd.bar]
-//│ ╔══[WARNING] This expression is unreachable.
-//│ ║  l.+1: 	[rcd.foo, rcd.bar]
-//│ ╙──      	          ^^^^^^^
-//│ Type: ⊥
+//│ Type: Object & {0: ‹error›, 1: ‹error›}
 
 // TODO: IntLit as label?
 :fixme
@@ -54,7 +48,7 @@ let rcd = { foo: 1, bar: "..." }
 //│ ║        	^^^^^^^^^^^^
 //│ ║  l.+2: 	"1": rcd.bar
 //│ ╙──      	^^^^^^^^^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 fun id(x) = x
 //│ Signature of id: ['x] -> ('x) -> 'x
@@ -64,35 +58,35 @@ id of (x: 1)
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	id of (x: 1)
 //│ ╙──      	       ^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 :fixme
 id of { x: 1 }
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	id of { x: 1 }
 //│ ╙──      	        ^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 :fixme
 id of ({ x: 1 })
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	id of ({ x: 1 })
 //│ ╙──      	         ^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 :fixme
 id of ({ x: 1, y: 2 })
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	id of ({ x: 1, y: 2 })
 //│ ╙──      	         ^^^^^^^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 :fixme
 id({x: 1, y: 2})
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	id({x: 1, y: 2})
 //│ ╙──      	    ^^^^^^^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 // * FIXME: handling of record arguments in resolver/checker
 :fixme
@@ -100,7 +94,7 @@ id of { x: 1, y: 2 }
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	id of { x: 1, y: 2 }
 //│ ╙──      	        ^^^^^^^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 :fixme
 fun f(x) =
@@ -112,11 +106,11 @@ f of {a: 1, b: true}
 //│ ║        	  ^^^^^^
 //│ ║  l.+3: 	  y: x.b
 //│ ╙──      	^^^^^^^^
-//│ Signature of f: (⊤) -> ⊥
+//│ Signature of f: (⊤) -> ‹error›
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+4: 	f of {a: 1, b: true}
 //│ ╙──      	      ^^^^^^^^^^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 :fixme
 x: 1
@@ -126,11 +120,11 @@ y: x
 //│ ║        	^^^^
 //│ ║  l.+2: 	y: x
 //│ ╙──      	^^^^
-//│ Type: ⊥
+//│ Type: ‹error›
 
 :fixme
 (x => ({x: 1, y: x}))("")
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+1: 	(x => ({x: 1, y: x}))("")
 //│ ╙──      	        ^^^^^^^^^^
-//│ Type: ⊥
+//│ Type: ‹error›

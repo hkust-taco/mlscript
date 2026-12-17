@@ -233,6 +233,7 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
   lazy val unitTy: ClassLikeType = InfCtx.mkTag(classTag(builtins.Unit))
   val objSym = classTag(builtins.Object)
   val errSym = classTag(builtins.Error)
+  private[logicsub] val recovery = InfCtx.mkTag(new RecoveryTag)
   val fnSym = classTag(builtins.Function)
   val arrSym = classTag(builtins.Array)
   lazy val boolCases = InfCtx.mkTag(litTag(BoolLit(true))) :: InfCtx.mkTag(litTag(BoolLit(false))) :: Nil
