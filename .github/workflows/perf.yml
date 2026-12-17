@@ -35,8 +35,12 @@ jobs:
       (github.event.action == 'labeled' && github.event.label.name == 'perf')
     runs-on: [ self-hosted, macOS, perf ]
     timeout-minutes: 120
+    # On a push, perf/report_main.py reads the merged PR's comments through the issues API, which
+    # GitHub lists under both the issues and the pull-requests permissions.
     permissions:
       contents: read
+      pull-requests: read
+      issues: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -73,16 +77,29 @@ jobs:
         # caffeinate keeps the machine awake while it measures.
         run: caffeinate -dimsu python3 perf/bench.py --build --out perf/results
 
+      # Leave the exclusion list empty if GitHub is unavailable. Keep the token out of builds.
+      - name: Find regressions already confirmed on the merged PR
+        id: previous
+        if: github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 perf/report_main.py --pr-confirmations >> "$GITHUB_OUTPUT"
+
       # A flagged change may come from the state of the machine when hkmc2 was measured. Measuring
       # the flagged metrics again on this commit and on the hkmc2 baseline, alternately, in this job
       # tells such noise from a real change. The PR comment reports both; on a push, the report job
       # reports reproduced regressions. A push rechecks here, before the publish job makes it the
-      # dashboard's baseline, and spends that time on regressions only.
+      # dashboard's baseline, and spends that time on the regressions that the merged PR's report
+      # did not already confirm on its final commit.
       - name: Measure flagged metrics again, alternating with hkmc2
         id: confirm
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         continue-on-error: true
         timeout-minutes: 45
+        env:
+          PR_CONFIRMATIONS: ${{ steps.previous.outputs.confirmed }}
         run: |
           args=()
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then args+=(--regressions-only); fi
@@ -126,7 +143,7 @@ jobs:
       - name: Report confirmed hkmc2 regressions
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 perf/report_main.py perf/results >> "$GITHUB_STEP_SUMMARY"
+        run: python3 perf/report_main.py --results perf/results >> "$GITHUB_STEP_SUMMARY"
 
   publish:
     needs: perf

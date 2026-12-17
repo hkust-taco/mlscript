@@ -253,7 +253,7 @@ class FlaggedTests(unittest.TestCase):
                             "Memory": [{"commit": commit, "benches": [{"name": memory, "value": 100}]}]}}
         results = {"time": [{"name": time, "unit": "ms", "value": 80}],
                    "memory": [{"name": memory, "unit": "MB", "value": 120}]}
-        changes, _, _ = confirm.flagged_metrics(results, data)
+        changes, _, _ = confirm.flagged_metrics(results, data, regressions_only=False, confirmed=set())
         self.assertEqual(changes, {})
         self.assertEqual(compare.geomean_changes(results, {time: 100, memory: 100}),
                          {"time": None, "memory": None})
@@ -265,18 +265,22 @@ class FlaggedTests(unittest.TestCase):
         history = [entry("a", 100, 100), entry("b", 100, 120), entry("c", 100, 100)]
         data = {"entries": {"Time": history, "Memory": history}}
         results = {"time": [{"name": "t", "unit": "ms", "value": 110}], "memory": [{"name": "m", "unit": "MB", "value": 115}]}
-        changes, commit, _ = confirm.flagged_metrics(results, data)
+        changes, commit, _ = confirm.flagged_metrics(results, data, regressions_only=False, confirmed=set())
         self.assertEqual((changes, commit["id"]), ({"t": 0.1}, "c"))
 
     def test_rechecks_only_regressions_before_limiting_the_number_of_metrics(self):
-        names = [str(i) for i in range(confirm.MAX_METRICS)] + ["parsing / run / JS"]
+        known = {str(i) for i in range(confirm.MAX_METRICS)}
+        names = [*known, "speedup", "new"]
         old = {"commit": {"id": "base"}, "benches": [{"name": k, "value": 100} for k in names]}
         data = {"entries": {"Time": [old], "Memory": [old]}}
-        results = {"time": [{"name": k, "unit": "ms", "value": 110 if k == names[-1] else 50}
+        results = {"time": [{"name": k, "unit": "ms", "value": {"speedup": 50, "new": 110}.get(k, 120)}
                             for k in names], "memory": []}
-        flags, _, _ = confirm.flagged_metrics(results, data, regressions_only=True)
-        self.assertEqual(flags, {names[-1]: 0.1})
-        self.assertEqual(set(confirm.flagged_metrics(results, data)[0]), set(names[:-1]))
+        flags, _, _ = confirm.flagged_metrics(results, data, regressions_only=True, confirmed=known)
+        self.assertEqual(flags, {"new": 0.1})
+        flags, _, _ = confirm.flagged_metrics(results, data, regressions_only=True, confirmed=set())
+        self.assertEqual(set(flags), known)
+        flags, _, _ = confirm.flagged_metrics(results, data, regressions_only=False, confirmed=set())
+        self.assertIn("speedup", flags)
 
 
 class PushRecheckTests(unittest.TestCase):

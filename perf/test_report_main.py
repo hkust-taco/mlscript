@@ -1,13 +1,18 @@
+import json
+import os
 import unittest
 from unittest.mock import patch
 import urllib.parse
 
+import compare
+import confirm
 import pr_page
 import report_main
 
 
 BASE = "a" * 40
 HEAD = "b" * 40
+PR_HEAD = "c" * 40
 REPO = "example/mlscript"
 PATH = "/repos/" + REPO
 
@@ -24,10 +29,46 @@ def commit(sha, *parents, message="Change"):
 
 def pull(author):
     return {"number": 693, "base": {"ref": "hkmc2"}, "merge_commit_sha": HEAD,
+            "head": {"sha": PR_HEAD},
             "merged_at": "today", "user": {"login": author, "type": "User"}}
 
 
+def pr_comment(sha, confirmation):
+    commit = {"id": sha, "url": f"https://github.com/{REPO}/pull/693/commits/{sha}"}
+    values = {"parsing / run / JS": 120, "speedup": 80, "noise": 110, "unchecked": 110}
+    results = {"time": [{"name": k, "unit": "ms", "value": v} for k, v in values.items()], "memory": []}
+    body = pr_page.comment(results, dict.fromkeys(values, 100), {"id": BASE, "url": "base"}, {},
+                           confirmation, commit, "page", "run")
+    return {"body": body, "user": {"login": "github-actions[bot]"}}
+
+
 class MainReportTests(unittest.TestCase):
+    def test_only_confirmed_slowdowns_on_the_final_pr_commit_count(self):
+        report = result()
+        report["metrics"] += [
+            {"name": "speedup", "unit": "ms", "base": [100] * 4, "head": [80] * 4},
+            {"name": "noise", "unit": "ms", "base": [100, 101], "head": [101, 120], "stopped_early": True}]
+        final = pr_comment(PR_HEAD, report)
+        ignored = [pr_comment(PR_HEAD[:8] + "d" * 32, report), pr_comment(HEAD, report),
+                   dict(final, user={"login": "contributor"}), pr_comment(PR_HEAD, None)]
+        for comments, expected in [(ignored, set()), (ignored + [final], {"parsing / run / JS"})]:
+            with patch.object(pr_page, "api", side_effect=[[pull("a")], comments]):
+                self.assertEqual(report_main.pr_confirmations(REPO, HEAD), expected)
+
+    def test_no_baseline_checkout_when_all_regressions_were_confirmed(self):
+        with patch.object(pr_page, "api", side_effect=[[pull("a")], [pr_comment(PR_HEAD, result())]]):
+            known = report_main.pr_confirmations(REPO, HEAD)
+        metric = {"name": "parsing / run / JS", "unit": "ms", "value": 100}
+        old = {"commit": {"id": BASE}, "benches": [metric]}
+        data = {"entries": {"Time": [old], "Memory": [old]}}
+        results = {"time": [dict(metric, value=120)], "memory": []}
+        with patch.dict(os.environ, PR_CONFIRMATIONS=json.dumps(sorted(known))), \
+                patch("sys.argv", ["confirm", "--results", "results", "--regressions-only"]), \
+                patch.object(compare, "load_results", return_value=results), \
+                patch.object(compare, "fetch_data", return_value=data), patch.object(confirm, "git", return_value=HEAD), \
+                patch.object(confirm, "checkout_base", side_effect=AssertionError("unexpected checkout")):
+            confirm.main()
+
     def test_no_notification_for_inconclusive_results_or_speedups(self):
         with patch.object(pr_page, "api") as api:
             report_main.report_push(None, REPO, HEAD, 1)
@@ -39,8 +80,9 @@ class MainReportTests(unittest.TestCase):
                 report_main.report_push(report, REPO, HEAD, 1)
             api.assert_not_called()
 
-    def send(self, pulls, previous, status, history=(commit(HEAD, BASE),)):
-        """Report on HEAD, where `history` lists the commits of BASE...HEAD in chronological order."""
+    def send(self, pulls, previous, status, *extra_metrics, history=(commit(HEAD, BASE),)):
+        """Report on HEAD the regressions of `result()` and `extra_metrics`, where `history` lists
+        the commits of BASE...HEAD in chronological order."""
         posts = []
         self.pages = []
 
@@ -60,8 +102,18 @@ class MainReportTests(unittest.TestCase):
             return previous
 
         with patch.object(pr_page, "api", side_effect=api), patch("builtins.print"):
-            report_main.report_push(pr_page.validate_confirmation(result()), REPO, HEAD, 1)
+            report = result()
+            report["metrics"].extend(extra_metrics)
+            report_main.report_push(pr_page.validate_confirmation(report), REPO, HEAD, 1)
         return posts
+
+    def test_late_pr_report_suppresses_only_previously_confirmed_rows(self):
+        previous = [pr_comment(PR_HEAD, result())]
+        self.assertEqual(self.send([pull("a")], previous, "ahead"), [])
+        extra = dict(result()["metrics"][0], name="nofib / run / JS")
+        (_, payload), = self.send([pull("a")], previous, "ahead", extra)
+        self.assertNotIn("parsing / run / JS", payload["body"])
+        self.assertIn("nofib / run / JS", payload["body"])
 
     def test_reports_one_table_on_the_merged_pr(self):
         for author in ("LPTK", "contributor"):
@@ -76,6 +128,8 @@ class MainReportTests(unittest.TestCase):
 
     def test_issue_when_no_unique_merge_matches(self):
         for pulls in ([], [dict(pull("a"), merge_commit_sha=BASE)], [pull("a"), pull("b")]):
+            with patch.object(pr_page, "api", side_effect=[pulls]):
+                self.assertEqual(report_main.pr_confirmations(REPO, HEAD), set())
             (target, payload), = self.send(pulls, [], "ahead")
             self.assertEqual(target, PATH + "/issues")
             self.assertIn(HEAD[:8], payload["title"])
@@ -91,10 +145,10 @@ class MainReportTests(unittest.TestCase):
     def test_lists_the_commits_of_hkmc2_that_were_measured_together(self):
         # HEAD merges a PR commit into an earlier direct push. hkmc2 received only the
         # direct push and the merge; the PR's commit stays out of the list.
-        direct, branch = "c" * 40, "d" * 40
+        direct, branch = "1" * 40, "2" * 40
         history = (commit(branch, BASE), commit(direct, BASE, message="Use `@noInline` in tests\n\nDetails"),
                    commit(HEAD, direct, branch, message="Merge a PR (#693)"))
-        (_, payload), = self.send([pull("contributor")], [], "ahead", history)
+        (_, payload), = self.send([pull("contributor")], [], "ahead", history=history)
         body = payload["body"]
         self.assertIn("contains 2 commits of `hkmc2`, measured together:\n\n"
                       f"- [`{direct[:8]}`](https://github.com/{REPO}/commit/{direct}) ``Use `@noInline` in tests``\n"
@@ -104,7 +158,7 @@ class MainReportTests(unittest.TestCase):
     def test_lists_part_of_a_long_range_from_every_page(self):
         shas = [f"{i:040x}" for i in range(1, 150)] + [HEAD]
         history = [commit(sha, parent) for sha, parent in zip(shas, [BASE] + shas)]
-        (_, payload), = self.send([], [], "ahead", history)
+        (_, payload), = self.send([], [], "ahead", history=history)
         self.assertEqual(self.pages, [1, 2])
         self.assertIn("contains 150 commits of `hkmc2`", payload["body"])
         self.assertEqual(payload["body"].count("\n- ["), report_main.LISTED_COMMITS)
@@ -113,9 +167,9 @@ class MainReportTests(unittest.TestCase):
 
     def test_counts_the_commits_when_the_first_parent_line_misses_the_baseline(self):
         # hkmc2 fast-forwarded to a merge whose first parent comes from a branch that forked before BASE.
-        side = "c" * 40
-        history = (commit(side, "e" * 40), commit(HEAD, side, BASE))
-        (_, payload), = self.send([], [], "ahead", history)
+        side = "1" * 40
+        history = (commit(side, "3" * 40), commit(HEAD, side, BASE))
+        (_, payload), = self.send([], [], "ahead", history=history)
         self.assertIn(f"/compare/{BASE}...{HEAD}), contains 2 commits.\n", payload["body"])
         self.assertNotIn("\n- [", payload["body"])
 
