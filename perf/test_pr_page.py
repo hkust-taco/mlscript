@@ -115,13 +115,26 @@ class CommentTests(unittest.TestCase):
         # RSS is left out of the geometric mean of memory, which then has no metric.
         self.assertNotIn("memory", text)
 
+    def test_early_jvm_time_and_allocation_do_not_affect_means_or_flags(self):
+        time = "parsing / compile / JVM warm"
+        memory = "nofib / compile / JVM allocated"
+        late = " (40 warm-ups)"
+        results = {"time": [bench(time, 200), bench(time + late, 110)],
+                   "memory": [bench(memory, 50, "MB"), bench(memory + late, 90, "MB")]}
+        base = dict.fromkeys([time, memory, time + late, memory + late], 100)
+        text = self.comment(results, base)
+        self.assertIn("times +10.0%, memory -10.0%", text)
+        self.assertIn("2 metrics changed", text)
+        self.assertNotIn(f"| {time} |", text)
+        self.assertNotIn(f"| {memory} |", text)
+
     def test_reports_the_alternating_measurements(self):
         results = {"time": [bench("t", 120), bench("u", 130)], "memory": []}
         confirmation = {"base": self.base_commit["id"], "rounds": 3, "metrics": [
             {"name": "t", "unit": "ms", "base": [100, 101, 99], "head": [100, 102, 98]},
             {"name": "u", "unit": "ms", "base": [100, 101, 99], "head": [130, 129, 131]}]}
         text = self.comment(results, {"t": 100, "u": 100}, confirmation=confirmation)
-        self.assertIn("All were measured again 3 times, alternating with `hkmc2` in the same job; "
+        self.assertIn("All were measured again 3 times, alternating with `hkmc2` in the same job. "
                       "1 of 2 reproduced the change.", text)
         self.assertIn("| t | 100.0 ms | 120.0 ms | +20.0% | +0.0% (not reproduced) |", text)
         self.assertIn("| u | 100.0 ms | 130.0 ms | +30.0% ⚠️ | +30.0% (reproduced) |", text)
@@ -134,7 +147,7 @@ class CommentTests(unittest.TestCase):
             {"name": name, "unit": "ms", "base": [100, 100], "head": [120, 120]} for name in shown]}
         text = self.comment(results, {f"t{i}": 100 for i in range(7)}, confirmation=confirmation)
         self.assertIn("7 metrics changed", text)
-        self.assertIn("The 5 largest were measured again 2 times, alternating with `hkmc2` in the same job; "
+        self.assertIn("The 5 largest were measured again 2 times, alternating with `hkmc2` in the same job. "
                       "5 of 5 reproduced the change.", text)
 
     def test_reversed_changes_are_not_reproduced(self):
@@ -146,6 +159,24 @@ class CommentTests(unittest.TestCase):
         self.assertIn("0 of 2 reproduced", text)
         self.assertIn("+20.0% | -20.0% (not reproduced)", text)
         self.assertIn("-20.0% | +20.0% (not reproduced)", text)
+
+    def test_mixed_pair_counts_and_early_stops(self):
+        results = {"time": [bench("t", 120), bench("u", 80)], "memory": []}
+        confirmation = pr_page.validate_confirmation({"base": self.base_commit["id"], "rounds": 4, "metrics": [
+            {"name": "t", "unit": "ms", "base": [100, 101], "head": [101, 120], "stopped_early": True},
+            {"name": "u", "unit": "ms", "base": [100] * 4, "head": [80] * 4}]})
+        text = self.comment(results, {"t": 100, "u": 100}, confirmation=confirmation)
+        self.assertIn("1 of 2 reproduced", text)
+        self.assertIn("+10.0% (not reproduced, stopped after 2 pairs)", text)
+        self.assertIn("-20.0% (reproduced, 4 pairs)", text)
+        self.assertNotIn("measured again 4 times", text)
+
+    def test_short_run_with_separated_samples_cannot_confirm_a_flag(self):
+        confirmation = pr_page.validate_confirmation({"base": self.base_commit["id"], "rounds": 4, "metrics": [
+            {"name": "t", "unit": "ms", "base": [100, 100], "head": [120, 120], "stopped_early": True}]})
+        text = self.comment({"time": [bench("t", 120)], "memory": []}, {"t": 100}, confirmation=confirmation)
+        self.assertIn("+20.0% ⚠️", text)
+        self.assertNotIn("measured again", text)
 
     def test_single_change_measured_again(self):
         confirmation = {"base": self.base_commit["id"], "rounds": 5, "metrics": [
@@ -177,12 +208,17 @@ class ConfirmationTests(unittest.TestCase):
 
     def test_rejects_malformed_input(self):
         metric = self.valid["metrics"][0]
+        short = {**metric, "base": [1, 2], "head": [2, 3]}
         for bad in ({**self.valid, "base": "<b>"}, {**self.valid, "rounds": True},
                     {**self.valid, "metrics": [{**metric, "name": "a | b"}]},
                     {**self.valid, "metrics": [{**metric, "head": []}]},
                     {**self.valid, "metrics": [{**metric, "base": [float("nan")]}]},
                     # Fewer samples than rounds, after a failed step.
-                    {**self.valid, "rounds": 2}):
+                    {**self.valid, "rounds": 2},
+                    {**self.valid, "rounds": 4, "metrics": [short]},
+                    {**self.valid, "rounds": 4, "metrics": [{**short, "stopped_early": 1}]},
+                    {**self.valid, "rounds": 4, "metrics": [{**metric, "stopped_early": True}]},
+                    {**self.valid, "rounds": 4, "metrics": [{**short, "head": [2], "stopped_early": True}]}):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 pr_page.validate_confirmation(bad)
 

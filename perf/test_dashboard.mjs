@@ -87,8 +87,8 @@ test('The memory tile is omitted when only RSS memory metrics exist', () => {
   const time = [entry('h0', 0, 'latency', 100, 'ms')];
   const memory = [entry('h0', 0, 'run / peak RSS', 100, 'MB')];
   const elements = renderData({entries: {Time: time, Memory: memory}});
-  assert.match(elements.summary.innerHTML, /All times, geometric mean/);
-  assert.doesNotMatch(elements.summary.innerHTML, /All memory/);
+  assert.match(elements.summary.innerHTML, /Time, geometric mean/);
+  assert.doesNotMatch(elements.summary.innerHTML, /Memory, geometric mean/);
   assert.doesNotMatch(elements.summary.innerHTML, /NaN/);
 });
 
@@ -102,11 +102,32 @@ test('The worksheet RSS headline shows both changes in neutral colors', () => {
   assert.match(summary.innerHTML, /<span class="same">\+50\.0%<\/span> over 3/);
 });
 
+test('Early JVM samples remain on the charts without affecting flags or geometric means', () => {
+  function history(metric, unit, early, late) {
+    const rows = [entry('base', 1, metric, 100, unit), entry('next', 2, metric, early, unit)];
+    for (const [i, row] of rows.entries())
+      row.benches.push({name: metric + ' (40 warm-ups)', value: i ? late : 100, unit});
+    return rows;
+  }
+  const {summary, sections} = renderData({entries: {
+    Time: history('parsing / compile / JVM warm', 'ms', 200, 110),
+    Memory: history('nofib / compile / JVM allocated', 'MB', 50, 90),
+  }});
+  assert.match(sections.innerHTML, /JVM warm · compilations 4–11/);
+  assert.match(sections.innerHTML, /JVM allocated · compilations 4–11/);
+  assert.match(summary.innerHTML, /Time, geometric mean<\/div><div class="v">110\.0 /);
+  assert.match(summary.innerHTML, /Memory, geometric mean<\/div><div class="v">90\.0 /);
+  assert.match(summary.innerHTML, /<td class="same">\+100\.0%/);
+  assert.match(summary.innerHTML, /<td class="same">−50\.0%/);
+  assert.match(summary.innerHTML, /<td class="worse">\+10\.0%/);
+  assert.match(summary.innerHTML, /<td class="better">−10\.0%/);
+});
+
 test('The JVM headline compares only runs with the same warm-up window', () => {
   const early = 'parsing / compile / JVM warm', late = early + ' (40 warm-ups)';
   const time = [entry('first', 1, early, 200, 'ms'), entry('next', 2, early, 200, 'ms')];
   const summary = () => renderData({entries: {Time: time}}).summary.innerHTML;
-  assert.match(summary(), /Compile time, JVM warm<\/div><div class="v">200 ms/);
+  assert.doesNotMatch(summary(), /JVM warm<\/div>|geometric mean/);
   time[0].benches.push({name: early + ' (12 warm-ups)', value: 180, unit: 'ms'});
   time[1].benches.push({name: late, value: 150, unit: 'ms'});
   assert.match(summary(), /JVM warm \(40 warm-ups\)<\/div><div class="v">150 ms/);

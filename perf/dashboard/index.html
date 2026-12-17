@@ -80,7 +80,7 @@ footer{margin-top:32px;color:var(--ink2);font-size:13px}
   <section id="summary" aria-label="Summary"></section>
   <nav class="toc" id="toc" aria-label="Contents"></nav>
   <main id="sections"></main>
-  <footer>Measured on a dedicated Mac by the <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/.github/workflows/perf.yml">Performance workflow</a>; what each metric means is in <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/perf/README.md">perf/README.md</a>. Lower is better everywhere. Times are medians.</footer>
+  <footer>Measured on a dedicated Mac by the <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/.github/workflows/perf.yml">Performance workflow</a>. See <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/perf/README.md">perf/README.md</a> for metric definitions. Lower is better everywhere. Times are medians. Change flags and geometric means exclude RSS and JVM compilations 4–11.</footer>
 </div>
 <div class="tip" id="tip" role="tooltip"></div>
 <script src="data.js"></script>
@@ -104,11 +104,10 @@ const HEADLINES = [
 ];
 // The rule of perf/compare.py: a change is marked only if it is larger than THRESHOLD and the new
 // value lies outside the range of the metric over the last NOISE_WINDOW hkmc2 commits up to the
-// compared one. RSS metrics vary a lot between runs of the same code, so they are never marked and
-// are left out of the geometric means.
+// compared one. The unsuffixed JVM series cover compilations 4–11.
 const THRESHOLD = 0.05;
 const NOISE_WINDOW = 20;
-const informational = n => /RSS/.test(n);
+const informational = n => /RSS|(?:^| \/ )compile \/ JVM (?:warm|allocated)$/.test(n);
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = id => document.getElementById(id);
@@ -236,18 +235,19 @@ function render() {
   const tiles = [];
   for (const unit of ['ms', 'MB']) {
     if (!counted(unit).length) continue;
-    const label = unit === 'ms' ? 'All times, geometric mean' : 'All memory but RSS, geometric mean';
+    const label = unit === 'ms' ? 'Time, geometric mean' : 'Memory, geometric mean';
     const series = rows.map(r => geomean(counted(unit).map(n => (val(r, n) && val(first, n)) ? val(r, n) / val(first, n) : NaN).filter(x => x > 0)) * 100);
     const rp = prev ? index(unit, prev) : 1, rf = index(unit, first);
     // A partial publication can leave the first commit without any samples for this unit.
     const value = Number.isFinite(rf) ? (rf * 100).toFixed(1) : '–';
     tiles.push(tile(label, value, rp, rf, series, cls, 'first shown = 100'));
   }
-  // Prefer the longer warm-up when available. Compare only like windows, even
-  // when the baseline predates that measurement and has only the early series.
+  // The JVM headline averages applications. Keep early-only history on the
+  // charts without using it as a fallback for that geometric mean.
   const lateJVM = Object.keys(last.values).map(n => split(n)[1]).find(m => /^compile \/ JVM warm \(\d+ warm-ups\)$/.test(m));
   for (const [label, key, apps] of HEADLINES) {
-    const metric = key === 'compile / JVM warm' && lateJVM ? lateJVM : key;
+    const metric = key === 'compile / JVM warm' ? lateJVM : key;
+    if (!metric) continue;
     const ns = apps.map(a => a ? `${a} / ${metric}` : metric).filter(n => names.includes(n));
     if (!ns.length) continue;
     const unit = unitOf(ns[0]);
