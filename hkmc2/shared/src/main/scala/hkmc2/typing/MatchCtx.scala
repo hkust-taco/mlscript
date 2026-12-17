@@ -119,7 +119,7 @@ private[logicsub] object MatchCtx:
       if path === Always then lexical else
         val active = Arm(this, path, lexical.arm)(using lexical.unguarded)
         new ThenCtx(lexical.unguarded, lexical, active):
-          override def get(sym: Symbol): Opt[WhenInhabited[InfType]] =
+          override def get(sym: Symbol): Opt[Binding] =
             active.binding(sym).map(WhenInhabited.always).orElse(super.get(sym))
 
   /** The lexical refinements and guarded constraints of one arm. Nested splits

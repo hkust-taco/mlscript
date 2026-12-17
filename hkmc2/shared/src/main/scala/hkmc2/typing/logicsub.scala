@@ -187,7 +187,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     case fn @ Term.Lam(PlainParamList(params), body) =>
       val sym = td.sym
       val signature = td.fullSignature match
-        case S(_) => S(ctx.get(sym).get.value)
+        case S(_) => ctx.get(sym).collect { case w: WhenInhabited[InfType] => w.value }
         case N if td.params.isEmpty => td.writtenType.map(typeType)
         case N => N
       signature match
@@ -207,7 +207,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             // declared binders. Such an arrow cannot be a monomorphic bound.
             val ret = freshVar(body, "ret")
             val eff = freshVar(body, "eff")
-            val self = new RecursiveBinding(PolyFunType(args, ret, eff))
+            val self = new RecursiveBinding(WhenInhabited.always(PolyFunType(args, ret, eff)))
             locals.env.update(sym, self)
             val inferred = inferLambda(fn, params, args)(using locals)
             if self.wasRead then
@@ -216,7 +216,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             inferred
           else
             val funTyV = freshVar(sym)
-            val self = new RecursiveBinding(funTyV)
+            val self = new RecursiveBinding(WhenInhabited.always(funTyV))
             locals.env.update(sym, self)
             val inferred = inferLambda(fn, params, args)(using locals)
             mono(inferred) match
@@ -231,8 +231,39 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         val signature = generalize(funTy, S(outer), ctx.lvl + 1)
         ctx += sym -> signature.scheme
         onInferredSignature(sym, signature)
+    case body if td.params.isEmpty => getter(td, body)
     case _ =>
       error(msg"Function definition shape not yet supported for ${td.sym.nme}" -> lam.toLoc :: Nil)
+
+  /** A parameterless definition generalizes the value computed on each read.
+    * Its effect is latent even when evaluating the body cannot return. */
+  private def getter(td: TermDefinition, body: Term)(using ctx: InfCtx, cc: CCtx, scope: Scope): Unit =
+    ctx.get(td.sym) match
+      case S(g: Getter) => g.arrow match
+        case PolyFunType(Nil, declared, effect) =>
+          val result = checked(body, declared)
+          constrain(result.effect, effect)
+        case _ => die
+      case _ =>
+        val outer = freshOuter(TempSymbol(S(body), N, "outer"))
+        val local = ctx.nestWithOuter(outer)
+        val signature = local.givenIn:
+          given CCtx = CCtx.init(body, N)
+          val ret = freshVar(body, "ret")
+          val eff = freshVar(body, "eff")
+          val self = new RecursiveBinding(new Getter(PolyFunType(Nil, ret, eff)))
+          local.env.update(td.sym, self)
+          val (result, effect) = typeCheck(body)
+          if self.wasRead then
+            constrain(recursiveResult(result, body), ret)
+            constrain(effect, eff)
+          generalize(PolyFunType(Nil, result, effect), S(outer), local.lvl)
+        ctx.env.update(td.sym, new Getter(signature.scheme))
+        // The implicit call belongs to lookup. A caller sees the returned value.
+        def result(p: PolyType): PolyType = p.body match
+          case PolyFunType(Nil, value, _) => p.copy(body = value)
+          case _ => die
+        onInferredSignature(td.sym, signature.copy(raw = result(signature.raw), scheme = result(signature.scheme)))
 
   /** Recursive calls in an inferred definition share a monomorphic recursion
     * variable. An outer forall can supply an instance for that variable, but
@@ -707,8 +738,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     given CCtx = CCtx.init(t, N)
     t.withoutCaptures match
       case r: (Ref | SimpleRef | MemberRef) =>
-        val result = ctx.get(r.sym).getOrElse(WhenInhabited.always(error(msg"Variable not found: ${r.sym.nme}" -> t.toLoc :: Nil)))
-        Synthesis(result, Vector.empty)
+        ctx.get(r.sym) match
+          case S(g: Getter) => app(Synthesis(WhenInhabited.always(g.arrow), Vector.empty), Nil, t)
+          case S(result: WhenInhabited[InfType]) => Synthesis(result, Vector.empty)
+          case N => Synthesis(WhenInhabited.always(error(msg"Variable not found: ${r.sym.nme}" -> t.toLoc :: Nil)), Vector.empty)
       case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesize(lhs), rhs, t)
       case Blk(stats, res) =>
         val effBuff = Vector.newBuilder[WhenInhabited[Type]]
@@ -749,8 +782,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             TODO(stat)
         // Mutually recursive bodies share the types of their separate signatures.
         stats.foreach:
-          case td @ TermDefinition(k = Fun, body = S(_)) =>
-            td.fullSignature.foreach(sig => ctx += td.sym -> typeType(sig))
+          case td @ TermDefinition(k = Fun, body = S(body)) =>
+            if td.params.isEmpty && !body.isInstanceOf[Term.Lam] then
+              td.sign.foreach: sign =>
+                val arrow = PolyFunType(Nil, typeType(sign), freshVar(body, "eff"))
+                ctx.env.update(td.sym, new Getter(arrow))
+            else td.fullSignature.foreach(sig => ctx += td.sym -> typeType(sig))
           case _ => ()
         goStats(stats)
         val s = synthesize(res)

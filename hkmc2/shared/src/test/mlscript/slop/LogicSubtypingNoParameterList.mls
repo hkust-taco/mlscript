@@ -18,8 +18,65 @@ fun returnConsumer() = (id: [A] -> Int -> Int) => id(1)
 //│ Signature of returnConsumer: () -> ([outer, 'A] -> (Int) -> Int) -> Int
 
 // A definition without parameter lists need not have a lambda on the right.
-:fixme
 fun answer = 42
-//│ ╔══[COMPILATION ERROR] Function definition shape not yet supported for answer
-//│ ║  l.+1: 	fun answer = 42
-//│ ╙──      	             ^^
+//│ Signature of answer: 42
+
+answer
+//│ Type: 42
+
+fun declaredAnswer: Int = 42
+
+declaredAnswer
+//│ Type: Int
+
+:e
+fun wrongAnswer: 1 = 2
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
+//│ ║  l.+1: 	fun wrongAnswer: 1 = 2
+//│ ║        	                     ^
+//│ ╙── because: cannot constrain  2  <:  1
+
+// A getter can compute a function. Each read gets a fresh instance.
+fun computed = {
+  let identity = x => x
+  identity
+}
+//│ Signature of computed: ['x] -> ('x) -> 'x
+
+computed(1) as 1
+computed('ok) as "ok"
+//│ Type: "ok"
+
+fun poly: [A] -> (A -> A)
+fun poly = {
+  let identity = x => x
+  identity
+}
+
+poly(1) as 1
+poly('ok) as "ok"
+//│ Type: "ok"
+
+// The definition itself is pure. Reading the getter incurs the effect.
+fun deferred(action: () ->{Bool} Int) = {
+  fun value = action()
+  1
+}
+//│ Signature of value: Int
+//│ Signature of deferred: (() ->{Bool} Int) -> 1
+
+fun demand(action: () ->{Bool} Int) = {
+  fun value = action()
+  value
+}
+//│ Signature of value: Int
+//│ Signature of demand: (() ->{Bool} Int) ->{Bool} Int
+
+fun signedDemand(action: () ->{Bool} Int) = {
+  fun value: Int = action()
+  value
+}
+//│ Signature of signedDemand: (() ->{Bool} Int) ->{Bool} Int
+
+// Recursive reads see the getter's declared result, with no call syntax.
+fun repeat: Int = repeat
