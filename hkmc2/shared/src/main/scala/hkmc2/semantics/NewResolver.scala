@@ -3618,12 +3618,12 @@ class NewResolver:
 
   /** Admit the inputs of the exposed pattern definition `definition`, which other compilation
     * units match against it, both by naming it in their patterns and through the methods of its
-    * object. `reference` stands for their references to the definition, which `marks` leads to
-    * from the definition, and `path` tells how the definition is exposed.
+    * object. `entry` is the path out from the pattern body to the exposed value, which
+    * incoming arguments traverse in reverse. `reference` identifies the declaration and
+    * `path` explains how the pattern escapes.
     */
-  private[semantics] def exposePatternInput(definition: PatternDef, reference: Term.MemberRef, marks: Ls[Marks],
+  private[semantics] def exposePatternInput(definition: PatternDef, reference: Term.MemberRef, entry: Ls[Marks],
       path: ShapeProvenance)(using ResolutionContext): Unit =
-    val entry = ExitMark(ResolutionBoundary(definition.sym), S(reference.resSym), NoMarks) :: marks
     // Like the arguments of an exposed function (see `InterfaceExposure.parameterInput`), these
     // values come from an exposed interface: a member selection on one of them is an error even
     // where the patterns of this unit supply values that resolve the selection.
@@ -3633,7 +3633,7 @@ class NewResolver:
     // the scope of the outer one, which the value leaves and enters again. The unknown input
     // then reaches every pattern that names the definition, as the unknown argument of an
     // exposed function reaches every call once the function passes it to another function
-    // (see the `:fixme` blocks of `slop/NamedPatternResults.mls`).
+    // (see Wrapped in slop/PatternResultBoundaries.mls).
     //
     // These units also supply the arguments of the pattern parameters.
     definition.patternParams.foreach: parameter =>

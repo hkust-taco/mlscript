@@ -136,12 +136,27 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
   private def alias(symbol: BlockMemberSymbol, path: Path)(using ResolutionContext): Unit =
     symbol.asAls.flatMap(_.defn).filter(InterfaceExposure.isPublic).foreach(_.rhs.foreach(annotation(_, path)))
 
+  /** Follow each way a value crosses an externally callable pattern's interface.
+    * Its result and the inputs it gives to external pattern arguments can both
+    * expose local functions, including functions stored inside other values.
+    */
+  private def patternInterface(pattern: PatternDef, exits: Ls[Marks], path: Path)(using ResolutionContext): Unit =
+    if rctx.state.isOwnedSym(pattern.sym) && watched.add((pattern.sym, exits, rctx)) then
+      resolver.exposePatternInput(pattern, source(pattern.bsym), exits, path)
+      rctx.patternResultsOf(pattern.sym).foreach: results =>
+        term(results.output, exits, path.via(msg"This pattern returns the value here." -> pattern.pattern.toLoc))
+      pattern.patternParams.foreach: parameter =>
+        rctx.patternParameterOf(parameter.sym).foreach: flow =>
+          term(SimpleRef(flow.inputs)(N), exits,
+            path.via(msg"This pattern argument receives the value." -> parameter.toLoc))
+
   private def member(symbol: BlockMemberSymbol, marks: Ls[Marks], path: Path)(using ResolutionContext): Unit =
     alias(symbol, path)
     // Other compilation units match their own values against an exposed pattern definition.
     if symbol.getState is rctx.owner then
       symbol.asPat.flatMap(_.defn).filter(InterfaceExposure.isPublic).foreach: pattern =>
-        if watched.add((pattern.sym, marks, rctx)) then resolver.exposePatternInput(pattern, source(symbol), marks, path)
+        val site = source(symbol).resSym
+        patternInterface(pattern, ExitMark(ResolutionBoundary(pattern.sym), S(site), NoMarks) :: marks, path)
     if (symbol.getState is rctx.owner) && (symbol.asModOrObj.isDefined || symbol.asTrm.isDefined || symbol.asCls.isDefined) then
       val ref = source(symbol)
       def interpretation(receiver: Bool): Unit =

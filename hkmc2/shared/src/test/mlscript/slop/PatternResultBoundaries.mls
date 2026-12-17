@@ -30,20 +30,44 @@ if 'ok is @compile CompiledThrough(_) as result then result
 
 // Anyone can call the returned closure. A single local argument with an answer field
 // cannot establish that every caller supplies one.
-:breakme
 :e
 pattern Reader = _ => (x => x.answer)
 if 0 is Reader as read then read({answer: 42})
-//│ = 42
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	pattern Reader = _ => (x => x.answer)
+//│ ║        	                            ^^^^^^^^
+//│ ╟── Cannot resolve member 'answer' of a value with unknown shape.
+//│ ╟── Parameter 'x' admits values of unknown shape.
+//│ ║  l.+1: 	pattern Reader = _ => (x => x.answer)
+//│ ║        	                       ^
+//│ ╟── This pattern returns the value here.
+//│ ║  l.+1: 	pattern Reader = _ => (x => x.answer)
+//│ ║        	                 ^^^^^^^^^^^^^^^^^^^
+//│ ╟── 'Reader' is exposed by this compilation unit.
+//│ ║  l.+1: 	pattern Reader = _ => (x => x.answer)
+//│ ╙──      	^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // The closure also escapes when an external pattern argument can call it,
 // even though the final output of the match is a number.
-:breakme
 :e
 pattern Delegate(pattern P) = (_ => (x => x.answer)) >> P >> (_ => 0)
 if 0 is Delegate(read => read({answer: 42})) as result then result
-//│ = 0
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	pattern Delegate(pattern P) = (_ => (x => x.answer)) >> P >> (_ => 0)
+//│ ║        	                                          ^^^^^^^^
+//│ ╟── Cannot resolve member 'answer' of a value with unknown shape.
+//│ ╟── Parameter 'x' admits values of unknown shape.
+//│ ║  l.+1: 	pattern Delegate(pattern P) = (_ => (x => x.answer)) >> P >> (_ => 0)
+//│ ║        	                                     ^
+//│ ╟── This pattern argument receives the value.
+//│ ║  l.+1: 	pattern Delegate(pattern P) = (_ => (x => x.answer)) >> P >> (_ => 0)
+//│ ║        	                 ^^^^^^^^^
+//│ ╟── 'Delegate' is exposed by this compilation unit.
+//│ ║  l.+1: 	pattern Delegate(pattern P) = (_ => (x => x.answer)) >> P >> (_ => 0)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // Returning the pattern object lets callers supply their own inputs to its methods.
