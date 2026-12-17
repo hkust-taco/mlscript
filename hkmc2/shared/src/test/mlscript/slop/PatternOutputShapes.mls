@@ -359,3 +359,27 @@ if new Named() is Forget as res then nameOf(res)
 //│ ║  l.XX: 	pattern Forget = Named => new Anonymous()
 //│ ╙──      	                          ^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// A pattern parameter can change a field. The ordinary matcher rebuilds a Pair
+// even for the wildcard argument, while specialization keeps the Wide instance.
+// Both matchers should agree on the class of the result.
+private pattern Fields(pattern P) = Pair(P, _)
+let wide = new Wide(1, 2, 'extra)
+//│ wide = Wide(_, _, "extra")
+
+:expect [false, true]
+[if wide is Fields(_) as value then value is Wide,
+  if wide is @annotations.compile Fields(_) as value then value is Wide]
+//│ = [false, true]
+
+// The compiled match above retains the subclass field.
+:fixme
+if wide is @annotations.compile Fields(_) as value then value.extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if wide is @annotations.compile Fields(_) as value then value.extra
+//│ ║        	                                                        ^^^^^^^^^^^
+//│ ╟── Instance of class 'Pair' does not contain member 'extra'
+//│ ║  l.XX: 	private pattern Fields(pattern P) = Pair(P, _)
+//│ ╙──      	                                    ^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
