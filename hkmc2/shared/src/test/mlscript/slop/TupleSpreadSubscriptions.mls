@@ -18,3 +18,10 @@ private fun ends(xs: Array[Left]) = if [...xs] is
   _ then throw "too short"
 ends([Left(3), Left(4)])
 //│ = [3, 4]
+
+// The two prefixes share an iterator subscription for the declared Array.
+// Each prefix must produce its own layout so the second call can return a Right at index zero.
+:expect [5, 6]
+private fun join(prefix, items: Array[Left]) = [...prefix, ...items]
+[join([], [Left(5)]).0.left, join([Right(6)], [Left(7)]).0.right]
+//│ = [5, 6]
