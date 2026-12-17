@@ -308,8 +308,9 @@ private pattern Later(pattern P) = x =>
 if 'ok is Later(_) as result then result
 //│ = "OK"
 
-// The value of P has no interface once it leaves the scope of the definition. It should
-// reach a nested function as other captured values do.
+// Once the value of P crosses a scope, as it does into the nested function go, reading its
+// interface waits for the type of the outputs of the argument, which only an input given through
+// this interface can produce. P should reach go as other captured values do.
 :fixme
 :expect "AA"
 private pattern Nested(pattern P) = x =>
@@ -505,9 +506,9 @@ if [1, 's] is BothValues(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase(
 if [1, 's] is @compile BothValues(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
 //│ = ["1.0", "S"]
 
-// lift and unapplyStringPrefix apply the argument to their own input, which resolution
-// does not send to the argument. In the next two blocks, only these inputs reach the
-// selections of toFixed and toUpperCase, which then have no target.
+// The type of the function that P.lift returns leaves the method lift, so calling the function
+// waits for the outputs of the argument, as in Nested. Only the input of this call reaches the
+// selection of toFixed, which then has no target.
 :fixme
 :expect ["s", "1.0"]
 private pattern Lift(pattern P) = x => P.lift(x)
@@ -522,6 +523,8 @@ private pattern ShowLifted = x => if x is Int as n then n.toFixed(1) else x
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ ═══[RUNTIME ERROR] Expected: '["s", "1.0"]', got: 'undefined'
 
+// unapplyStringPrefix applies the argument to its own input, which resolution does not send to
+// the argument. Only this input reaches the selection of toUpperCase, which then has no target.
 :fixme
 :expect MatchSuccess(["AB", ""], null)
 private pattern Prefix(pattern P) = x => P.unapplyStringPrefix(x)
@@ -717,12 +720,37 @@ private fun viaIntRecord(p: {apply: Int -> Int}) = p.apply(1)
 [SameRecord.apply('s).toUpperCase(), viaIntRecord(SameRecord)]
 //│ = ["S", 1]
 
-// Other members of the record admit unknown inputs, as their selections do.
+// Other members of the record admit unknown inputs, as their selections do. ShowLiftedRecord
+// tests its input, so it accepts them.
 :expect ["s", "1.0"]
 private pattern ShowLiftedRecord = x => if x is Int as n then n.toFixed(1) else x
 private fun viaLiftRecord(p: {lift: Int -> Str}) = p.lift(1)
 [ShowLiftedRecord.apply('s), viaLiftRecord(ShowLiftedRecord)]
 //│ = ["s", "1.0"]
+
+// The record type says that lift only receives strings, but the matcher also receives the unknown
+// inputs that the member admits, on which toUpperCase cannot be resolved.
+:fixme
+:expect ["S", "A"]
+private pattern UpperLifted = s => s.toUpperCase()
+private fun viaUpperLift(p: {lift: Str -> Str}) = p.lift('a)
+[UpperLifted.apply('s), viaUpperLift(UpperLifted)]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private pattern UpperLifted = s => s.toUpperCase()
+//│ ║        	                                   ^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ╟── Pattern 'UpperLifted' accepts values of unknown shape.
+//│ ║  l.+1: 	private pattern UpperLifted = s => s.toUpperCase()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '["S", "A"]', got: 'undefined'
+
+// Resolution does not follow a call through a dynamic selection, whatever the receiver (see
+// newres/Dynamic.mls). Here such a call applies the matcher to an integer, which fails at run time.
+:re
+private pattern Dynamic = text => text.trim()
+[Dynamic.apply('ok), Dynamic.("apply")(1)]
+//│ ═══[RUNTIME ERROR] TypeError: input.trim is not a function
 
 :expect "yes"
 private pattern GoodApply = text => text.trim()
