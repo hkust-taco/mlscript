@@ -1447,28 +1447,20 @@ pattern Grow = [0 => 5, ...Duplicate, 9 => 4]
 Grow.apply([0, 1, 2, 9])    // [5, 1, 1, 2, 4]
 ```
 
-A scalar such as `3` is ill-typed as a spread output. If unchecked code
-tries to spread it with `...`, tuple construction throws an error. The
-matcher cannot recover by trying another alternative. An enclosing
-transformation can use a binding from the middle without constructing
-the surrounding tuple. This does not make an ill-typed spread valid.
-
-For example, a recursive palindrome pattern should check the endpoints
-with a guard and return the tuple. Returning a Boolean would make the
-next recursive spread attempt to splice a Boolean.
+The `...` spread requires an iterable result. Here `Total` matches
+the middle slice `[1, 2]` and returns the number `3`.
 
 ```mlscript
-pattern InlinePalindrome =
-  | [] | [_]
-  | ([first, ...InlinePalindrome, last] where first == last)
-
-InlinePalindrome.apply([1, 2, 1])    // [1, 2, 1]
-[1, 2, 3, 1] is InlinePalindrome    // false
+pattern Total = [x, y] => x + y
+pattern Broken = [0, ...Total, 9]
+Broken.apply([0, 1, 2, 9])    // error, 3 is not iterable
 ```
 
-The guard preserves the tuple. Only the recursive alternative binds
-`first` and `last`, and its guard can use both. Neither base case needs
-to supply endpoints.
+The spread `...Total` is ill-typed. If unchecked code tries to spread
+`3`, tuple construction throws an error. The matcher cannot recover by
+trying another alternative. An enclosing transformation can use a binding
+from the middle without constructing the surrounding tuple. This does not
+make an ill-typed spread valid.
 
 `@compile` currently rejects tuple patterns with spreads.
 
