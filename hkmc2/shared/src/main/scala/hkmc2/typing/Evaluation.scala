@@ -117,12 +117,17 @@ private[logicsub] final class Evaluation:
       (result, emitted.result())
     finally emitted = outer
 
+  /** Check a declaration independently of the reachability of its first
+    * use. Its strict body collects effects in its own evaluation. */
+  def fresh[A](body: => A): A = scoped:
+    prefix = CallDomain.always
+    warned = false
+    body
+
   /** Start a separate evaluation for a delayed body or a new checking scope. */
   def isolated[A](inputs: CallDomain)(body: => A): (A, Vector[WhenInhabited[Type]]) =
     val previous = live
-    scoped:
+    fresh:
       live = previous ++ inputs
-      prefix = CallDomain.always
-      warned = false
       try capture(body)
       finally live = previous

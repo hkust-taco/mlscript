@@ -173,6 +173,14 @@ class InfCtx(
   // computation or a branch needs to delimit the accumulated effects.
   private[logicsub] val evaluation: Evaluation = parent.fold(new Evaluation)(_.evaluation)
 
+  // A class can be instantiated before its declaration. Its constructor
+  // must be inferred in the declaring environment, even on a forward use.
+  private[logicsub] lazy val constructors = HashMap.empty[ClassSymbol, () => PolyType]
+  private[logicsub] def constructor(sym: ClassSymbol): Opt[PolyType] =
+    constructors.get(sym) match
+      case S(get) => S(get())
+      case N => parent.flatMap(_.constructor(sym))
+
   /** Guards a typing obligation at the point where evaluation requires it.
     * Recursive solver propagation carries that guard in the clause itself. */
   def demand(c: SubOr)(using CCtx, TL, Raise): Unit =

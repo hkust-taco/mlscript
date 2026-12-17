@@ -694,14 +694,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case Term.Tup(elems) => elems.foreach(arg => evaluate(arg.term))
         case term => evaluate(term)
       recovery
-    classSymbol(cls).flatMap(_.defn) match
+    classSymbol(cls.classHead).flatMap(_.defn) match
       case S(clsDfn) =>
         val params = clsDfn.paramsOpt.fold(Nil)(_.params)
         def check(elems: Ls[Elem]): InfType =
           if unsupportedSpread(elems).isDefined then unchecked(ctx.prim.recovery)
           else if elems.length != params.length then
             unchecked(error(msg"The number of parameters is incorrect" -> cls.toLoc :: Nil, N))
-          else construct(clsDfn, params, elems)
+          else construct(clsDfn, cls, params, elems)
         args match
           case Nil => check(Nil)
           case Term.Tup(elems) :: Nil => check(elems)
@@ -710,38 +710,47 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil, N))
       case N => unchecked(error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil, N))
 
-  /** Checks the arguments `argsList` against the parameters of the class
-    * `clsDfn` and returns an instance type with fresh type arguments. */
-  private def construct(clsDfn: ClassDef, params: Ls[Param], argsList: Ls[Elem])
+  /** A constructor's parameters, result and latent effect use one instance
+    * of the class signature. The body runs only after all arguments return. */
+  private def construct(clsDfn: ClassDef, cls: Term, params: Ls[Param], argsList: Ls[Elem])
       (using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
     // Elaboration rejects spread parameters in class parameter lists.
     require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
-    val map = HashMap[LocalSymbol, TypeArg]()
-    val targs = clsDfn.tparams.map {
-      case TyParam(_, S(_), targ) =>
-        val ty = freshVar(targ, "")
-        map += targ -> ty
-        ty
-      case TyParam(_, N, targ) =>
-        // val ty = freshWildcard // FIXME probably not correct
-        val ty = freshVar(targ, "")
-        map += targ -> ty
-        ty
-    }
-    val bindings = new TypeBindings(map.toMap)
-    argsList.lazyZip(params).foreach {
-      case (elem, Param(sign = S(sign))) =>
-        evaluateChecked(elem.term, typeAndSubstType(sign, pol = true)(using bindings))
-      // The class body infers the type of an unannotated parameter
-      // from its uses there. That type does not outlive the class.
-      case (elem, param) =>
-        val arg = elem.term
+    val scheme = ctx.constructor(clsDfn.sym) match
+      case S(p) => p
+      case N =>
+        argsList.foreach(arg => evaluate(arg.term))
+        return error(msg"Constructor type unavailable for ${clsDfn.sym.nme}." -> cls.toLoc :: Nil, N)
+    val (body, names) = openScheme(scheme)
+    // A parent can specify the class arguments independently of the
+    // value arguments, including a parameter used only in the effect.
+    // Generalization puts the explicit binders before any inferred ones.
+    cls.withoutCaptures match
+      case Term.TyApp(_, written) =>
+        if written.length != clsDfn.tparams.length then
+          error(msg"Type arguments do not match class definition" -> cls.toLoc :: Nil, N)
+        else
+          require(scheme.tvs.length >= written.length)
+          scheme.tvs.take(written.length).lazyZip(written).foreach: (v, t) =>
+            val actual = typeMonoType(t)
+            val slot = names(v.sym)
+            constrain(actual, slot)
+            constrain(slot, actual)
+      case _ => ()
+    val fn = body match
+      case f: PolyFunType => f
+      case _ => die
+    require(fn.args.length === params.length)
+    argsList.lazyZip(params).lazyZip(fn.args).foreach: (elem, param, expected) =>
+      if param.sign.isDefined then evaluateChecked(elem.term, expected)
+      else
+        // Uses in the body can constrain an unannotated parameter, but
+        // they do not supply a declared type for checking its argument.
         error(msg"The logic-subtyping checker requires a type annotation for this class parameter." ->
-          param.toLoc :: msg"It cannot check this argument against the parameter otherwise." -> arg.toLoc :: Nil, N)
-        evaluate(arg)
-    }
-    val fs = targs.map(_ => false) // TOOD
-    ClassLikeType(ctx.prim.classTag(clsDfn.sym), targs, Nil, fs, N)
+          param.toLoc :: msg"It cannot check this argument against the parameter otherwise." -> elem.term.toLoc :: Nil, N)
+        evaluate(elem.term)
+    ctx.evaluation.emit(WhenInhabited.always(fn.eff))
+    fn.ret
 
   private def typeSplit
       (split: Split, sign: Opt[InfType])(using ctx: InfCtx, cc: CCtx, scope: Scope)
@@ -966,6 +975,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case sym => reference(sym)
       case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesize(lhs), rhs, t)
       case Blk(stats, res) =>
+        def isField(td: TermDefinition): Bool =
+          td.k.isInstanceOf[syntax.Val] && td.owner.exists(_.isInstanceOf[ClassSymbol])
         def goStats(stats: Ls[Statement]): Unit = stats match
           case Nil => ()
           case (term: Term) :: stats =>
@@ -982,11 +993,19 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case (td @ TermDefinition(k = Fun, params = Nil, body = S(body))) :: stats =>
             fundef(td, body)  // * may be a case expressions
             goStats(stats)
-          case (td @ TermDefinition(k = Fun, writtenType = S(sig), body = None)) :: stats =>
-            ctx += td.sym -> memberType(td, sig)
+          case TermDefinition(k = Fun, writtenType = S(_), body = None) :: stats =>
+            goStats(stats)
+          case (field: TermDefinition) :: stats if isField(field) =>
+            // Elaboration also generates a field for each constructor
+            // parameter. Its type and value come directly from the binding.
+            if !field.tsym.decl.exists(_.isInstanceOf[Param]) then
+              field.body.foreach: value =>
+                ctx.env.get(field.sym) match
+                  case S(WhenInhabited(_, declared)) => evaluateChecked(value, declared)
+                  case _ => ctx.env.update(field.sym, evaluate(value))
             goStats(stats)
           case (clsDef: ClassDef) :: stats =>
-            checkClass(clsDef)
+            ctx.constructors(clsDef.sym)()
             goStats(stats)
           case (modDef: ModuleOrObjectDef) :: stats =>
             // typeNames.add(modDef.sym.nme)
@@ -1005,6 +1024,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             goStats(stats)
         // Mutually recursive bodies share the types of their separate signatures.
         stats.foreach:
+          case cls: ClassDef =>
+            ctx.constructors(cls.sym) = () => checkClass(cls)
+          case td @ TermDefinition(k = Fun, writtenType = S(sig), body = None) =>
+            ctx += td.sym -> memberType(td, sig)
+          case field: TermDefinition if isField(field) =>
+            field.sign.foreach(sign => ctx += field.sym -> memberType(field, sign))
           case td @ TermDefinition(k = Fun, body = S(body)) =>
             if td.params.isEmpty && !body.isInstanceOf[Term.Lam] then
               td.sign.foreach: sign =>
@@ -1028,25 +1053,48 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case LetDecl(sym, _) => ctx += sym -> ctx.prim.recovery
       case _ => ()
 
-  /** Check member implementations with the class parameters in scope.
-    * Constructor argument checking at each new expression has its own instance. */
-  private def checkClass(cls: ClassDef)(using ctx: InfCtx, cc: CCtx, scope: Scope): Unit =
+  /** Infer a class constructor once in the scope of its declaration. Its
+    * type parameters are rigid while checking the body. Each instantiation
+    * opens a fresh copy of the result and the effects of construction. */
+  private def checkClass(cls: ClassDef)(using ctx: InfCtx, scope: Scope): PolyType =
+    val body = cls.body.blk
+    given CCtx = CCtx.init(body, N)
     val local = ctx.nextLevel
-    local.givenIn:
-      rigidParameters(cls.tparams.map(_.sym))
-      cls.paramsOpt.foreach: ps =>
-        val types = bindParams(ps.params)
-        ps.params.lazyZip(types).foreach((p, t) => p.fldSym.foreach(sym => local += sym -> t))
-      val fields = cls.body.publicFlds.flatMap: field =>
-        field.sign.map: sign =>
-          val declared = memberType(field, sign)
-          local += field.sym -> declared
-          field -> declared
-      if cls.body.methods.nonEmpty then
-        synthesize(Blk(cls.body.methods, Term.OmittedResult()))
-      fields.foreach: (field, declared) =>
-        field.body.foreach(value => ascribe(value, declared))
-    ConstraintSolver.extrudeChecked(local, ctx)
+    // A forward use can trigger this check under the caller's current
+    // guard. The guard belongs on the call, never on the declaration.
+    val scheme = local.evaluation.fresh:
+      given InfCtx = local
+      val explicit = rigidParameters(cls.tparams.map(_.sym))
+      def bindFields(params: Ls[Param]): Ls[InfType] =
+        val types = bindParams(params)
+        params.lazyZip(types).foreach((p, t) => p.fldSym.foreach(sym => local += sym -> t))
+        types
+      val types = bindFields(cls.paramsOpt.fold(Nil)(_.params))
+      cls.auxParams.foreach(ps => bindFields(ps.params))
+      val instance = ClassLikeType(ctx.prim.classTag(cls.sym), explicit, Nil, explicit.map(_ => false), N)
+      // Recursive uses can choose their own explicit type arguments, but
+      // share an effect variable until the body determines its lower bound.
+      var recursive = Option.empty[InfVar]
+      ctx.constructors(cls.sym) = () =>
+        val eff = recursive.getOrElse:
+          // A mutually recursive class may finish generalizing first.
+          // Its scheme must keep a reference to this pending effect.
+          val v = freshVar(TempSymbol(S(body), N, "eff"), "")(using ctx)
+          recursive = S(v)
+          v
+        PolyType(explicit, N, Nil, PolyFunType(types, instance, eff))
+      val live = CallDomain.of(types.iterator.flatMap(mono))
+      val flow = local.evaluation
+      val (result, effects) = flow.isolated(live):
+        cls.ext.foreach(evaluate)
+        evaluate(body)
+        WhenInhabited.result(flow.reach, instance)
+      val effect = observeEffects(effects, live, body)
+      recursive.foreach(v => constrain(effect, v))
+      ConstraintSolver.extrudeChecked(local, ctx)
+      generalize(PolyFunType(types, result, effect), N, local.lvl, explicit).scheme
+    ctx.constructors(cls.sym) = () => scheme
+    scheme
 
   private def bindParams(params: Ls[Param])(using ctx: InfCtx, cc: CCtx): Ls[InfType] =
     params.map: param =>
