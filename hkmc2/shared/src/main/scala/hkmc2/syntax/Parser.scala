@@ -335,7 +335,7 @@ abstract class Parser(
     maybeIndented((p, i) => p.block(allowNewlines = i))
   
   /** Braces and indentation delimit statements; other brackets contain lists whose
-    * newline separators require indentation. Local opens and ordinary brace expressions share this rule. */
+    * newline separators require indentation. Local imports and ordinary brace expressions share this rule. */
   private def bracketedBlock(br: BRACKETS): Ls[Tree] =
     rec(bracketContents(br), S(br.innerLoc), br.describe).concludeWith: p =>
       br.k match
@@ -1105,7 +1105,7 @@ abstract class Parser(
         consume
         consume
         val inner = bracketedBlock(br)
-        continueWith(OpenIn(acc, locatedBlock(br, l1, inner)))
+        continueWith(ImportIn(acc, locatedBlock(br, l1, inner)))
         
       case (PERIOD, l0) :: (LITVAL(lit: (Tree & Literal)), l1) :: _ =>
         consume

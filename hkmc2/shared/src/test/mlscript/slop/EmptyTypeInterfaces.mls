@@ -19,7 +19,7 @@ fun distributed(value: (Hidden | {other: Bool}) & {value: Int}) = value.value
 [distributed(value: 43), distributed(other: true, value: 44)]
 //│ = [43, 44]
 
-// An opaque open exposes no members, even if its runtime value has that field.
+// A wildcard import of an opaque value exposes no members, even if the runtime value has that field.
 :expect 45
 fun opened(value: HiddenAlias) =
   let known = {answer: 45}
@@ -104,7 +104,7 @@ fun arrayResult(values: Array[Str]) = values.at(0).length
 //│ ║  l.XX: 	  fun at(index: Int): T | ()
 //│ ╙──      	                          ^^
 
-// A Unit open has an empty interface and cannot obscure another source's member.
+// A wildcard import of a Unit value exposes an empty interface and cannot obscure another source's member.
 :expect 47
 fun openedUnit(value: ()) =
   let known = {answer: 47}

@@ -21,6 +21,7 @@ class PerfCore(root: Str):
     val runtimeFile = path(compileDir + "/Runtime.mjs")
     val runtimeSourceFile = path(compileDir + "/Runtime.mls")
     val termFile = path(compileDir + "/Term.mjs")
+    def moduleResolver(using io.FileSystem): ModuleResolver = new ModuleResolver.StandardLibrary(path(compileDir))
   
   /** A context with an empty cache, so that each run compiles all the dependencies of its files. */
   def freshCtx(): CompilerCtx =

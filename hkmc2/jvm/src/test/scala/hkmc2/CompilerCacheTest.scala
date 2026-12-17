@@ -10,7 +10,7 @@ import scala.jdk.CollectionConverters.*
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.BeforeAndAfterAll
 
-import hkmc2.CompilerCache.{ActiveDependencyGraph, ArtifactCache}
+import hkmc2.CompilerCache.{ActiveDependencyGraph, ArtifactCache, Lookup}
 
 
 class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
@@ -41,7 +41,7 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
     val bothStarted = new CountDownLatch(2)
     val release = new CountDownLatch(1)
 
-    def request(path: io.Path): Future[Entry] = Future:
+    def request(path: io.Path): Future[Lookup[Entry]] = Future:
       cache.getOrCreate(path)(_ => true,
         {
           bothStarted.countDown()
@@ -64,7 +64,7 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
     val buildCount = new AtomicInteger
     val path = io.Path("/A.mls")
 
-    def request(): Future[Entry] = Future:
+    def request(): Future[Lookup[Entry]] = Future:
       cache.getOrCreate(path)(_ => true,
         {
           buildCount.incrementAndGet()
@@ -81,7 +81,11 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
     val secondResult = Await.result(second, completionTimeout)
 
     assert(buildCount.get() == 1, "Concurrent requesters should share one build for a path")
-    assert(firstResult eq secondResult, "Concurrent requesters should observe one artifact identity")
+    // Only the creator receives diagnostics during the build. The waiter must replay them.
+    (firstResult, secondResult) match
+      case (Lookup.Created(created), Lookup.Reused(reused)) =>
+        assert(created eq reused, "Concurrent requesters should observe one artifact identity")
+      case _ => fail("Only the first requester should report a fresh build")
 
   test("active dependency graph detects cycles of more than two artifacts"):
     val graph = new ActiveDependencyGraph
@@ -190,6 +194,220 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       executionContext.shutdownNow()
       os.remove.all(tempDir)
 
+
+  test("removing and restoring a standard library source invalidates transitive importers"):
+    // A worksheet cannot remove a source between requests to the same compiler cache.
+    import io.PlatformPath.given
+    val dir = os.temp.dir(prefix = "compiler-missing-import-")
+    try
+      val standardPaths = TestFolders.compilerPaths(os.pwd)
+      val paths = new MLsCompiler.Paths:
+        export standardPaths.{preludeFile, runtimeFile, runtimeSourceFile, termFile}
+        def moduleResolver(using io.FileSystem): ModuleResolver = new ModuleResolver.StandardLibrary(dir)
+      given CompilerCtx = CompilerCtx.fresh(io.FileSystem.default, paths, Config.default(dir))
+      val diagnostics = collection.mutable.ArrayBuffer.empty[Diagnostic]
+      val compiler = MLsCompiler(_ => diagnostic => diagnostics += diagnostic)
+      val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+      val leaf = wasm + "fun Leaf() = 42"
+      os.write(dir/"Main.mls", wasm + "import \"./Middle.mls\"\nfun Main() = Middle()")
+      os.write(dir/"Middle.mls", wasm + "import \"std/Leaf.mls\"\nfun Middle() = Leaf()")
+      os.write(dir/"Leaf.mls", leaf)
+      assert(compiler.compileModule(dir/"Main.mls") && diagnostics.isEmpty)
+
+      os.remove(dir/"Leaf.mls")
+      assert(!compiler.compileModule(dir/"Main.mls"))
+      assert(diagnostics.exists(_.theMsg.contains("Cannot resolve the import path")))
+
+      def middleArtifact(): CompilerCache.Artifact =
+        given DebugPrinter = new DebugPrinter(None)
+        given utils.TraceLogger = utils.TraceLogger.silent
+        given Raise = _ => ()
+        val cctx = summon[CompilerCtx]
+        cctx.getElaboratedBlock(dir/"Middle.mls", cctx.getPrelude(cctx.paths.preludeFile).ctx)
+      val importerOfMissingSource = middleArtifact()
+      diagnostics.clear()
+      // A directory with the missing source's name cannot satisfy the import. Only a
+      // regular file should invalidate the cached missing dependency and trigger a read.
+      os.makeDir(dir/"Leaf.mls")
+      assert(!compiler.compileModule(dir/"Main.mls"))
+      assert(middleArtifact() eq importerOfMissingSource, "A directory must not invalidate the importer of a missing source")
+      assert(diagnostics.exists(_.theMsg.contains("Cannot resolve the import path")),
+        "A request that reuses the importer must report the missing import again")
+      diagnostics.clear()
+      os.remove(dir/"Leaf.mls")
+      os.write(dir/"Leaf.mls", leaf)
+      assert(compiler.compileModule(dir/"Main.mls") && diagnostics.isEmpty)
+
+      // Replacing a cached source with an older directory must invalidate it even
+      // when no compilation observes the intermediate deletion.
+      os.remove(dir/"Leaf.mls")
+      os.makeDir(dir/"Leaf.mls")
+      os.mtime.set(dir/"Leaf.mls", 0L)
+      assert(!compiler.compileModule(dir/"Main.mls"))
+      assert(diagnostics.exists(_.theMsg.contains("Cannot resolve the import path")))
+    finally os.remove.all(dir)
+
+  // The four tests below check which diagnostics a request receives for artifacts that an earlier
+  // request built. A worksheet imports a module in a compiler session that other tests share and run
+  // in parallel with, so a diff test cannot fix which request builds an artifact and which reuses it.
+  
+  /** Runs `run` in a directory holding a diamond of sources, each with one error of its own:
+    * `Main` imports `Left` and `Right`, which both import `Leaf`. */
+  private def withErroneousDiamond(run: os.Path => Unit): Unit =
+    val dir = os.temp.dir(prefix = "compiler-recorded-diagnostics-")
+    try
+      os.write(dir/"Leaf.mls", "#lang(0.3.x)\nval Leaf = missingInLeaf\n")
+      os.write(dir/"Left.mls", "#lang(0.3.x)\nimport \"./Leaf.mls\"\nval Left = missingInLeft\n")
+      os.write(dir/"Right.mls", "#lang(0.3.x)\nimport \"./Leaf.mls\"\nval Right = missingInRight\n")
+      os.write(dir/"Main.mls",
+        "#lang(0.3.x)\nimport \"./Left.mls\"\nimport \"./Right.mls\"\nval Main = missingInMain\n")
+      run(dir)
+    finally os.remove.all(dir)
+  
+  /** A compilation session for the sources in `dir`, and a function that compiles the source of
+    * the given name in it and returns the main messages of the request's diagnostics, in order. */
+  private def diagnosingCompiler(dir: os.Path, fs: io.FileSystem): (CompilerCtx, String => List[String]) =
+    import io.PlatformPath.given
+    val cctx = CompilerCtx.fresh(fs, TestFolders.compilerPaths(os.pwd), Config.default(dir))
+    val messages = collection.mutable.ListBuffer.empty[String]
+    val compiler = MLsCompiler(_ => diagnostic => messages += diagnostic.theMsg)(using cctx)
+    def compile(name: String): List[String] =
+      messages.clear()
+      compiler.compileModule(dir/s"$name.mls")
+      messages.toList
+    (cctx, compile)
+  
+  private def missingNames(messages: List[String]): List[String] =
+    messages.filter(_.startsWith("Name not found: ")).map(_.stripPrefix("Name not found: "))
+  
+  test("a request reports the diagnostics of the artifacts it reuses, once each and in build order"):
+    withErroneousDiamond: dir =>
+      val (_, compile) = diagnosingCompiler(dir, io.FileSystem.default)
+      val built = compile("Main")
+      // `Right` requests `Leaf` after `Left` did, so the request receives the error of `Leaf` once.
+      assert(missingNames(built) == List("missingInLeaf", "missingInLeft", "missingInRight", "missingInMain"))
+      assert(compile("Main") == built, "A request that reuses every artifact must report what the first one did")
+      assert(missingNames(compile("Leaf")) == List("missingInLeaf"))
+      assert(missingNames(compile("Right")) == List("missingInLeaf", "missingInRight"))
+      
+      // What a request reports must not depend on which artifacts earlier requests built.
+      val (_, compileElsewhere) = diagnosingCompiler(dir, io.FileSystem.default)
+      val right = compileElsewhere("Right")
+      assert(compileElsewhere("Main") == built)
+      assert(compileElsewhere("Right") == right)
+  
+  test("rebuilding one artifact reports its new diagnostics next to those of the artifacts reused"):
+    withErroneousDiamond: dir =>
+      val (_, compile) = diagnosingCompiler(dir, io.FileSystem.default)
+      compile("Main")
+      os.write.over(dir/"Left.mls", "#lang(0.3.x)\nimport \"./Leaf.mls\"\nval Left = missingAfterEdit\n")
+      os.mtime.set(dir/"Left.mls", os.mtime(dir/"Main.mls") + 2000)
+      // The request rebuilds `Left` and `Main`, and reuses `Leaf` and `Right`.
+      assert(missingNames(compile("Main")) == List("missingInLeaf", "missingAfterEdit", "missingInRight", "missingInMain"))
+  
+  test("a request that fails after building artifacts leaves their diagnostics to the next request"):
+    withErroneousDiamond: dir =>
+      import io.PlatformPath.given
+      val hostFailure = new java.io.IOException("The host cannot write this file")
+      var failNextWrite = true
+      val storage = io.FileSystem.default
+      val fs = new io.FileSystem:
+        export storage.{read, append, exists, getLastChangedTimestamp}
+        def write(path: io.Path, content: String): Unit =
+          if failNextWrite then
+            failNextWrite = false
+            throw hostFailure
+          storage.write(path, content)
+      val (_, compile) = diagnosingCompiler(dir, fs)
+      assert(intercept[java.io.IOException](compile("Main")) eq hostFailure)
+      assert(missingNames(compile("Main")) == List("missingInLeaf", "missingInLeft", "missingInRight", "missingInMain"),
+        "The artifacts that the failed request built must report their errors to the request that reuses them")
+  
+  test("every request reports the diagnostics of the prelude"):
+    import io.PlatformPath.given
+    val dir = os.temp.dir(prefix = "compiler-prelude-diagnostics-")
+    try
+      val standardPaths = TestFolders.compilerPaths(os.pwd)
+      os.write(dir/"Prelude.mls", os.read(os.Path(standardPaths.preludeFile.toString)) + "\nval broken = missingInPrelude\n")
+      val paths = new MLsCompiler.Paths:
+        export standardPaths.{runtimeFile, runtimeSourceFile, termFile, moduleResolver}
+        val preludeFile: io.Path = dir/"Prelude.mls"
+      val cctx = CompilerCtx.fresh(io.FileSystem.default, paths, Config.default(dir))
+      given DebugPrinter = new DebugPrinter(None)
+      given utils.TraceLogger = utils.TraceLogger.silent
+      def preludeErrors(): List[String] =
+        val messages = collection.mutable.ListBuffer.empty[String]
+        given Raise = diagnostic => messages += diagnostic.theMsg
+        cctx.getPrelude(paths.preludeFile)
+        missingNames(messages.toList)
+      assert(preludeErrors() == List("missingInPrelude"))
+      assert(preludeErrors() == List("missingInPrelude"), "A request that reuses the prelude must report its errors again")
+    finally os.remove.all(dir)
+
+  // A worksheet cannot install or remove dependencies between requests to one compiler cache.
+  private def withLocalImports(run: (os.Path, () => List[String]) => Unit): Unit =
+    import io.PlatformPath.given
+    val dir = os.temp.dir(prefix = "compiler-local-imports-")
+    try
+      val standardPaths = TestFolders.compilerPaths(os.pwd)
+      val paths = new MLsCompiler.Paths:
+        export standardPaths.{preludeFile, runtimeFile, runtimeSourceFile, termFile}
+        def moduleResolver(using io.FileSystem): ModuleResolver =
+          LocalModuleResolver(dir/"lib", Some(dir/"node_modules"))
+      given CompilerCtx = CompilerCtx.fresh(io.FileSystem.default, paths, Config.default(dir))
+      val errors = collection.mutable.ListBuffer.empty[String]
+      val compiler = MLsCompiler(_ => diagnostic => errors += diagnostic.theMsg)
+      def compile(): List[String] =
+        errors.clear()
+        assert(compiler.compileModule(dir/"Main.mls"))
+        errors.toList
+      run(dir, () => compile())
+    finally os.remove.all(dir)
+
+  test("local imports notice a newly installed vendor file through a cached importer"):
+    withLocalImports: (dir, compile) =>
+      os.write(dir/"Main.mls", "#lang(0.3.x)\nimport \"./Middle.mls\"\nfun Main() = Middle()")
+      os.write(dir/"Middle.mls", "#lang(0.3.x)\nimport \"std/Leaf.mls\"\nfun Middle() = Leaf()")
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
+      os.makeDir(dir/"lib")
+      os.write(dir/"lib"/"Leaf.mls", "#lang(0.3.x)\nfun Leaf() = 42")
+      assert(compile().isEmpty)
+      assert(os.read(dir/"Main.mjs").contains("./Middle.mjs"))
+      os.remove(dir/"lib"/"Leaf.mls")
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
+
+  test("local imports notice installation and removal of a scoped package"):
+    withLocalImports: (dir, compile) =>
+      val pkg = dir/"node_modules"/"@example"/"pkg"
+      os.write(dir/"Main.mls", "#lang(0.3.x)\nimport \"@example/pkg/sub\"\nfun Main() = sub")
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
+      os.makeDir.all(pkg)
+      assert(compile().isEmpty)
+      assert(os.read(dir/"Main.mjs").contains("from \"@example/pkg/sub\""))
+      os.remove(pkg)
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
+
+  test("JavaScript imports notice asset removal and replacement"):
+    withLocalImports: (dir, compile) =>
+      os.write(dir/"Main.mls", "#lang(0.3.x)\nimport \"./Helper.js\"\nfun Main() = Helper")
+      os.write(dir/"Helper.js", "export default 42;")
+      assert(compile().isEmpty)
+      os.remove(dir/"Helper.js")
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
+      os.write(dir/"Helper.js", "export default 43;")
+      assert(compile().isEmpty)
+      assert(os.read(dir/"Main.mjs").contains("from \"./Helper.js\""))
+
+  test("JavaScript imports notice the source of a generated module appearing and disappearing"):
+    withLocalImports: (dir, compile) =>
+      os.write(dir/"Main.mls", "#lang(0.3.x)\nimport \"./Helper.mjs\"\nfun Main() = Helper")
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
+      os.write(dir/"Helper.mls", "#lang(0.3.x)\nfun Helper() = 42")
+      assert(compile().isEmpty)
+      assert(os.read(dir/"Main.mjs").contains("from \"./Helper.mjs\""))
+      os.remove(dir/"Helper.mls")
+      os.makeDir(dir/"Helper.mls")
+      assert(compile().exists(_.contains("Cannot resolve the import path")))
 
   test("WASM roots share cached dependencies and restore deleted outputs"):
     import io.PlatformPath.given

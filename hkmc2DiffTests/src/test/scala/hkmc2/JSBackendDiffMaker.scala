@@ -78,8 +78,8 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
   override def run(): Unit =
     try super.run() finally if hostCreated then host.terminate()
   
-  override def processTerm(blk: semantics.Term.Blk, inImport: Bool)(using Config, Raise): Unit =
-    super.processTerm(blk, inImport)
+  override def processTerm(blk: semantics.Term.Blk, imports: Ls[CompilerCache.SourceImport])(using Config, Raise): Unit =
+    super.processTerm(blk, imports)
     
     val importAliases = blk.stats.collect:
         case Import(sym = sym: VarSymbol) => sym
@@ -88,7 +88,7 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
     def definedValues(includeNonTerms: Bool): Ls[(Str, ScopedSymbol, N)] =
       import Elaborator.Ctx.*
       curCtx.env.iterator.flatMap:
-        // Open aliases reuse their target's storage; they do not declare another REPL binding.
+        // Import aliases reuse their target's storage; they do not declare another REPL binding.
         case (nme, RefElem(sym = sym)) =>
           sym match
           case ts: TermSymbol =>
@@ -215,7 +215,7 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
       val nestedScp = baseScp
       // val nestedScp = codegen.js.Scope(S(baseScp), curCtx.outer, collection.mutable.Map.empty) // * not needed
       
-      val importedSymbols: Set[ScopedSymbol] = pgrm.imports.iterator.map(_._1).toSet
+      val importedSymbols: Set[ScopedSymbol] = pgrm.imports.iterator.map(_.local).toSet
       val exportedScoped = symbolsToPreserve -- importedSymbols
       
       val resSym = new TempSymbol(N, initErasedType = N, "block$res")

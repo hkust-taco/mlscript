@@ -1,9 +1,10 @@
 const definitionMetadata = globalThis.Symbol.for("mlscript.definitionMetadata");
 const prettyPrint = globalThis.Symbol.for("mlscript.prettyPrint");
 import runtime from "./Runtime.mjs";
-import RuntimeJS from "./RuntimeJS.mjs";
-import Rendering from "./Rendering.mjs";
-import Term from "./Term.mjs";
+import * as RuntimeJS from "./RuntimeJS.mjs";
+import * as Runtime from "./Runtime.mjs";
+import * as Rendering from "./Rendering.mjs";
+import * as Term from "./Term.mjs";
 let Predef1, lambda, lambda1, lambda2, lambda$, lambda$1, lambda$2;
 lambda$2 = (undefined, function (Predef2) {
   return (acc, x) => {
@@ -64,8 +65,8 @@ lambda = (undefined, function (Predef2, a, b, field) {
         Object.defineProperty(this, "class", {
           value: Symbols
         });
-        this.prettyPrint = RuntimeJS.symbols.prettyPrint;
-        this.definitionMetadata = RuntimeJS.symbols.definitionMetadata;
+        this.prettyPrint = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).symbols.prettyPrint;
+        this.definitionMetadata = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).symbols.definitionMetadata;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "Symbols"];
@@ -111,10 +112,10 @@ lambda = (undefined, function (Predef2, a, b, field) {
         Predef.meta = this
       }
       static codegen(t, file) {
-        return runtime.safeCall(Term.codegen(t, file))
+        return runtime.safeCall(("default" in Term ? Term.default : Term).codegen(t, file))
       }
       static print(t) {
-        return runtime.safeCall(Term.print(t))
+        return runtime.safeCall(("default" in Term ? Term.default : Term).print(t))
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["class", "meta"];
@@ -243,28 +244,28 @@ lambda = (undefined, function (Predef2, a, b, field) {
     return ! tmp
   }
   static get pass1() {
-    return Rendering.pass1;
+    return ("default" in Rendering ? Rendering.default : Rendering).pass1;
   }
   static get pass2() {
-    return Rendering.pass2;
+    return ("default" in Rendering ? Rendering.default : Rendering).pass2;
   }
   static get pass3() {
-    return Rendering.pass3;
+    return ("default" in Rendering ? Rendering.default : Rendering).pass3;
   }
   static get passing() {
-    return Rendering.passing;
+    return ("default" in Rendering ? Rendering.default : Rendering).passing;
   }
   static get map() {
-    return Rendering.map;
+    return ("default" in Rendering ? Rendering.default : Rendering).map;
   }
   static get fold() {
-    return Rendering.fold;
+    return ("default" in Rendering ? Rendering.default : Rendering).fold;
   }
   static get interleave() {
-    return Rendering.interleave;
+    return ("default" in Rendering ? Rendering.default : Rendering).interleave;
   }
   static get render() {
-    return Rendering.render;
+    return ("default" in Rendering ? Rendering.default : Rendering).render;
   }
   static print(...xs) {
     let callPrefix, tmp;
@@ -353,10 +354,10 @@ lambda = (undefined, function (Predef2, a, b, field) {
     return instance
   }
   static enterHandleBlock(handler, body) {
-    return runtime.safeCall(runtime.enterHandleBlock(handler, body))
+    return runtime.safeCall(("default" in Runtime ? Runtime.default : Runtime).enterHandleBlock(handler, body))
   }
   static raiseUnhandledEffect() {
-    return runtime.safeCall(runtime.mkEffect(runtime.FatalEffect, null))
+    return runtime.safeCall(("default" in Runtime ? Runtime.default : Runtime).mkEffect(("default" in Runtime ? Runtime.default : Runtime).FatalEffect, null))
   }
   toString() { return runtime.render(this); }
   static [definitionMetadata] = ["class", "Predef"];
