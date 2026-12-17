@@ -246,7 +246,7 @@ fun f(a, n) = if
 //│                   'A1 <: Int
 //│                   'B2 <: Int
 //│               'a & Prod <: Prod[out 'A1]
-//│               'a <: ¬Prod ∨ 'A <: ¬Int ∨ 'B <: ¬Int ∨ 'A1 <: ⊥ ∨ 'a & Prod <: Prod[?, out 'B2]
+//│               'A1 <: ⊥ ∨ 'a & Prod <: Prod[?, out 'B2]
 //│           'a & Prod <: Prod[?, out 'B]
 //│       'a & Prod <: Prod[out 'A]
 
@@ -307,7 +307,7 @@ fun f(a, n) = if
 //│                   'A1 <: Int
 //│                   'B2 <: Int
 //│               'a & Prod <: Prod[out 'A1]
-//│               'a <: ¬Prod ∨ 'A <: ¬Int ∨ 'B <: ¬Int ∨ 'A1 <: ⊥ ∨ 'a & Prod <: Prod[?, out 'B2]
+//│               'A1 <: ⊥ ∨ 'a & Prod <: Prod[?, out 'B2]
 //│           'a & Prod <: Prod[?, out 'B]
 //│       'a & Prod <: Prod[out 'A]
 
@@ -580,7 +580,7 @@ fun example14_(input, extra) = if
 //│               Int <: 'res
 //│               'app <: Int
 //│               'tmp1 <: Int
-//│           ('tmp <: ¬Int ∨ 'input <: Int) ∧ ('tmp2 <: Int ∨ 'tmp <: ¬Int ∨ 'input <: ¬Int) ∨ 'extra <: Object & {fst: 'tmp1}
+//│           'input <: Int ∧ ('tmp2 <: Int ∨ 'input <: ¬Int) ∨ 'extra <: Object & {fst: 'tmp1}
 //│       'extra <: Object & {fst: 'tmp}
 //│   'tmp >:< Int => 'input <: Int ∨
 //│       Int <: 'app

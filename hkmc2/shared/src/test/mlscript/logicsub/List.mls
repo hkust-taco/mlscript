@@ -40,7 +40,7 @@ fun map(xs, f) =
 //│               'res <: 'app1
 //│               'eff2 <: 'eff3
 //│           'xs & Cons <: Cons[?, out 'Tl1]
-//│       'xs <: ¬Cons ∨ 'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Cons['A, 'Tl] <: 'res
+//│       'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Cons['A, 'Tl] <: 'res
 //│       'app <: 'A
 //│       'f <: ('A1) ->{'eff} 'app
 //│       'xs & Cons <: Cons[out 'A1]
@@ -110,7 +110,7 @@ fun map(xs, f) = maprec(xs, f, maprec)
 //│           'app1 <: 'Tl
 //│           'r <: ('Tl1, 'f, 'r) ->{'eff3} 'app1
 //│           'xs & Cons <: Cons[?, out 'Tl1]
-//│       'xs <: ¬Cons ∨ 'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Cons['A, 'Tl] <: 'res
+//│       'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Cons['A, 'Tl] <: 'res
 //│       'app <: 'A
 //│       'f <: ('A1) ->{'eff} 'app
 //│       'xs & Cons <: Cons[out 'A1]
@@ -129,7 +129,7 @@ fun map(xs, f) = maprec(xs, f, maprec)
 //│           'app1 <: 'Tl
 //│           'r <: ('Tl1, 'f1, 'r) ->{'eff3} 'app1
 //│           'xs1 & Cons <: Cons[?, out 'Tl1]
-//│       'xs1 <: ¬Cons ∨ 'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Cons['A, 'Tl] <: 'res
+//│       'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Cons['A, 'Tl] <: 'res
 //│       'app <: 'A
 //│       'f1 <: ('A1) ->{'eff} 'app
 //│       'xs1 & Cons <: Cons[out 'A1]
@@ -142,7 +142,7 @@ fun map(xs, f) = maprec(xs, f, maprec)
 //│           'app3 <: 'Tl2
 //│           'r1 <: ('Tl3, 'f2, 'r1) ->{'eff7} 'app3
 //│           'xs2 & Cons <: Cons[?, out 'Tl3]
-//│       'xs2 <: ¬Cons ∨ 'app2 <: ⊥ ∨ 'app3 <: ⊥ ∨ Cons['A2, 'Tl2] <: 'res1
+//│       'app2 <: ⊥ ∨ 'app3 <: ⊥ ∨ Cons['A2, 'Tl2] <: 'res1
 //│       'app2 <: 'A2
 //│       'f2 <: ('A3) ->{'eff4} 'app2
 //│       'xs2 & Cons <: Cons[out 'A3]

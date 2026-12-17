@@ -134,7 +134,7 @@ fun _out(x) = x.Ls#prim(() => new Nil(), (x, y) => new Cons(x, y))
 //│           Ls['A] <: 'res
 //│           'A1 <: 'p
 //│           'B <: 'q
-//│       'x <: ¬Cons ∨ 'A1 <: ⊥ ∨ 'x & Cons <: Cons[?, out 'B]
+//│       'A1 <: ⊥ ∨ 'x & Cons <: Cons[?, out 'B]
 //│       'x & Cons <: Cons[out 'A1]
 //│   'p <: ⊥ ∨ 'q <: ⊥ ∨
 //│       'p <: 'A

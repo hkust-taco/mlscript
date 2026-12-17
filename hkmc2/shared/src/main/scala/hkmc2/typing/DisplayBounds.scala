@@ -60,7 +60,7 @@ private[logicsub] object DisplayBounds:
     val clauses = factor(bounds)
     if local.isEmpty then return DisplayBounds(clauses, Map.empty)
     val paths = mutable.LinkedHashMap.empty[InfVar, mutable.ListBuffer[Ls[SubOr]]]
-    val used = mutable.HashSet.empty[InfVar]
+    val failedAtUse = mutable.HashMap.empty[InfVar, Set[(Type, Type)]]
     val blocked = mutable.HashSet.empty[InfVar]
     object Observe extends TypeTraverser:
       override protected def invariant(pol: Bool, t: Type): Unit = apply(pol)(t)
@@ -70,19 +70,21 @@ private[logicsub] object DisplayBounds:
 
     clauses.foreach: root =>
       var definitions: Ls[(InfVar, Ls[SubOr])] = Nil
-      def visit(c: SubOr, prefix: Ls[SubOr]): Unit =
+      def visit(c: SubOr, prefix: Ls[SubOr], failed: Set[(Type, Type)]): Unit =
         (c.x, c.y) match
           case (Top, v: InfVar) if local(v) && c.cs.isEmpty && prefix.nonEmpty =>
             definitions = (v -> prefix) :: definitions
           case (v: InfVar, Bot) if local(v) && c.cs.exists(_.nonEmpty) =>
-            if !used.add(v) then blocked += v
+            if failedAtUse.contains(v) then blocked += v
+            else failedAtUse.update(v, failed)
           case _ =>
             Observe(true)(c.x)
             Observe(false)(c.y)
         c.cs.foreach: children =>
           val next = c :: prefix
-          children.foreach(visit(_, next))
-      visit(root, Nil)
+          val nested = failed + ((c.x, c.y))
+          children.foreach(visit(_, next, nested))
+      visit(root, Nil, Set.empty)
       // Moving several definitions out of one factored clause could copy a
       // long shared prefix into each premise. Move at most one path per root,
       // so the total number of moved tests is bounded by the factored input.
@@ -96,14 +98,29 @@ private[logicsub] object DisplayBounds:
             case _ => ()
         case many => many.foreach((v, _) => blocked += v)
 
-    val joins = paths.iterator.collect { case (v, ps) if used(v) && !blocked(v) => v -> ps.toList }.toMap
+    // Reaching the use means every enclosing subtype test failed. Those
+    // failures already satisfy the corresponding steps on each incoming path.
+    // Compare only the factored heads, since their fallbacks can differ.
+    val joins = paths.iterator.collect:
+      case (v, ps) if failedAtUse.contains(v) && !blocked(v) =>
+        val failed = failedAtUse(v)
+        v -> ps.iterator.map(_.filterNot(t => failed((t.x, t.y)))).toList
+    .toMap
     if joins.isEmpty then DisplayBounds(clauses, joins)
     else
-      def keep(c: SubOr): Opt[SubOr] = c match
-        case SubOr(Top, v: InfVar, None) if joins.contains(v) => None
-        case SubOr(_, _, Some(cs)) if cs.nonEmpty =>
-          val rest = cs.flatMap(keep)
-          // Removing every conjunct makes the fallback true.
-          Option.when(rest.nonEmpty)(c.copy(cs = Some(rest)))
-        case _ => Some(c)
-      DisplayBounds(clauses.flatMap(keep), joins)
+      def keep(clauses: Ls[SubOr]): Ls[SubOr] =
+        val result = List.newBuilder[SubOr]
+        def add(c: SubOr): Unit = c match
+          case SubOr(Top, v: InfVar, None) if joins.contains(v) => ()
+          case SubOr(v: InfVar, Bot, Some(cs)) if joins.get(v).exists(_.exists(_.isEmpty)) =>
+            // One fully satisfied path forces the join to Top. Its emptiness
+            // test fails, so every conjunct in the fallback applies here.
+            cs.foreach(add)
+          case SubOr(_, _, Some(cs)) if cs.nonEmpty =>
+            val rest = keep(cs)
+            // Removing every conjunct makes the fallback true.
+            if rest.nonEmpty then result += c.copy(cs = Some(rest))
+          case _ => result += c
+        clauses.foreach(add)
+        result.result()
+      DisplayBounds(keep(clauses), joins)
