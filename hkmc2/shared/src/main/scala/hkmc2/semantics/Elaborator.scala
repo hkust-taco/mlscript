@@ -4295,7 +4295,11 @@ extends Importer:
       case PrefixApp(Keywrd(Keyword.`|` | Keyword.`&`), rhs) =>
         go(rhs) // unary uses of `|` and `&` are no-ops
       case InfixApp(lhs, Keywrd(op @ (Keyword.`|` | Keyword.`&`)), rhs) =>
-        Composition(op is Keyword.`|`, go(lhs), go(rhs))
+        val result = new Composition(op is Keyword.`|`, go(lhs), go(rhs)).withLocOf(t)
+        if newResolution && !result.polarity then
+          val output = rctx.recordTuplePatternOutput(result)
+          tupleLiteral(output.term, Trm)(using ctx, UnderCtx.none)
+        result
       // Constructor patterns with pattern arguments and arguments.
       case App(ctor: Ctor, Tup(argTrees)) => // TODO: rm this weird `: Ctor` guard
         // A literal of a fixed-size number type, as in `Int32(42)`, matches the value it denotes.

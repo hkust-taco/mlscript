@@ -386,20 +386,18 @@ if wide is @annotations.compile Fields(_) as value then value.extra
 
 
 // Both outputs of a conjunction are available by position.
-:fixme
+:expect "ONE"
 private pattern PairUp = (1 => 'one) & (1 => 2)
 if 1 is PairUp as pair then pair.0.toUpperCase()
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+2: 	if 1 is PairUp as pair then pair.0.toUpperCase()
-//│ ║        	                            ^^^^^^
-//│ ╟── Cannot resolve member '0' of a value with unknown shape.
-//│ ╟── The output shape of this pattern is not yet known.
-//│ ║  l.+1: 	private pattern PairUp = (1 => 'one) & (1 => 2)
-//│ ╙──      	                          ^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
-//│ ║  l.+2: 	if 1 is PairUp as pair then pair.0.toUpperCase()
-//│ ╙──      	                            ^^^^^^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ = "ONE"
+
+
+// Nested conjunctions preserve the position of each pair.
+:expect ["ONE", "2.0"]
+private pattern NestedPair = PairUp & 1
+[if 1 is NestedPair as result then result.0.0.toUpperCase(),
+  if 1 is @annotations.compile NestedPair as result then result.0.1.toFixed(1)]
+//│ = ["ONE", "2.0"]
 
 
 // A string cannot enter the Int arm. The string result of that arm
@@ -408,7 +406,7 @@ if 1 is PairUp as pair then pair.0.toUpperCase()
 :e
 private pattern Switch = Str => 1 | Int => 'one
 if 's is Switch as value then value.toUpperCase()
-//│ ═══[RUNTIME ERROR] TypeError: output24.toUpperCase is not a function
+//│ ═══[RUNTIME ERROR] TypeError: output26.toUpperCase is not a function
 
 
 // The choice to rebuild also changes which record fields callers can see.

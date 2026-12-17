@@ -130,8 +130,7 @@ pattern Bad = ((Str & _) as pair) => pair.toUpperCase()
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	pattern Bad = ((Str & _) as pair) => pair.toUpperCase()
 //│ ║        	                                     ^^^^^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
-//│ ╟── The output shape of this pattern is not yet known.
+//│ ╟── Tuple literal does not contain member 'toUpperCase'
 //│ ║  l.+1: 	pattern Bad = ((Str & _) as pair) => pair.toUpperCase()
 //│ ╙──      	                ^^^^^^^
 

@@ -3947,12 +3947,17 @@ class NewResolver:
           case _: SymShape => matched(shape)
       case Pattern.Chain(left, right) =>
         matchObservedShapePat(shape, left)(matchShapePat(_, right)(matched))
-      case Pattern.Composition(false, left, right) =>
-        // Conjunction tests both sides against the input and produces a pair;
-        // only a chain feeds one pattern's output into the next pattern.
-        matchObservedShapePat(shape, left)(_ => ())
-        matchObservedShapePat(shape, right)(_ => ())
-        matched(unknownOutput)
+      case conjunction @ Pattern.Composition(false, left, right) =>
+        // Both sides test the same input. A chain alone feeds the first output into the second test.
+        val pair = rctx.tuplePatternOutput(conjunction)
+        def side(pattern: Pattern, index: Int): Unit =
+          matchObservedShapePat(shape, pattern): result =>
+            pair.foreach(output => publishActivated(output.slots(index), result))
+        side(left, 0)
+        side(right, 1)
+        pair match
+          case S(output) => listenTerm(output.term)(matched)
+          case N => matched(unknownOutput)
       case union @ Pattern.Composition(true, left, right) =>
         union.joins.foreach: join =>
           listenValueHost(join.left.symbol)(publishActivated(join, _))

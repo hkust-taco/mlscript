@@ -287,7 +287,7 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.patternArgumentInputs, identity)
   // Each rebuilt tuple has one positional layout. Its fields receive the outputs of
   // individual sub-patterns, so alternatives never form a product of tuple candidates.
-  private[semantics] val tuplePatternOutputs: Cache[Pattern.Tuple, RebuiltOutput[Tup]] =
+  private[semantics] val tuplePatternOutputs: Cache[Pattern.Tuple | Pattern.Composition, RebuiltOutput[Tup]] =
     new Cache(_.tuplePatternOutputs, identity)
   // Each rebuilt record has one set of fields, for the same reason.
   private[semantics] val recordPatternOutputs: Cache[Pattern.Record, RebuiltOutput[Rcd]] =
@@ -887,19 +887,25 @@ final class ResolutionContext private[semantics] (
   /** The unknown input of the pattern argument `argument` (see NewResolver.argumentInput). */
   def patternArgumentInput(argument: Pattern)(make: => UnknownValueShape): UnknownValueShape =
     canonical(argument, _.patternArgumentInputs, argument)(make)
-  /** Give a tuple pattern the tuple literal that its matcher constructs where a sub-pattern
-    * returns another value than its element: one field per leading and trailing sub-pattern and,
+  /** Give a conjunction its result pair, or a tuple pattern the tuple literal that its matcher
+    * constructs when a sub-pattern changes an element. A tuple has one field per leading and trailing sub-pattern and,
     * between them, a spread of the middle pattern's output with the pattern's spread kind. The
     * fields read slots that receive the sub-patterns' outputs, listed in the order of the
     * sub-patterns. Allocate them once at the pattern site with the decision that tells whether
     * the pattern returns its input (see `RebuiltOutput`). The caller elaborates the returned
     * tuple in the scope of the pattern's type parameters.
     */
-  def recordTuplePatternOutput(pattern: Pattern.Tuple): RebuiltOutput[Tup] =
+  def recordTuplePatternOutput(pattern: Pattern.Tuple | Pattern.Composition): RebuiltOutput[Tup] =
     pattern.initialData(state)
     def slot(): TempSymbol = TempSymbol(N, initErasedType = N, "element")(using owner)
-    val leading = pattern.leading.map(_ => slot())
-    val rest = pattern.spread.map((kind, _, trailing) => (kind, slot(), trailing.map(_ => slot())))
+    val (leading, rest) = pattern match
+      case tuple: Pattern.Tuple =>
+        val rest = tuple.spread.map((kind, _, trailing) => (kind, slot(), trailing.map(_ => slot())))
+        (tuple.leading.map(_ => slot()), rest)
+      case conjunction: Pattern.Composition =>
+        // A conjunction always returns a pair, including when either operand is another conjunction.
+        assert(!conjunction.polarity)
+        (slot() :: slot() :: Nil, N)
     val fields = leading.iterator.map(slot => PlainFld(SimpleRef(slot)(N))) ++ rest.iterator.flatMap: (kind, middle, trailing) =>
       Iterator.single(Spd(kind, SimpleRef(middle)(N), false)) ++ trailing.iterator.map(slot => PlainFld(SimpleRef(slot)(N)))
     val slots = leading.iterator ++ rest.iterator.flatMap((_, middle, trailing) => middle :: trailing)
@@ -910,7 +916,7 @@ final class ResolutionContext private[semantics] (
   /** The output that recordTuplePatternOutput gave `pattern`, if `pattern` has one.
     * A unit that matches a pattern of an imported definition gets that of the defining unit.
     */
-  def tuplePatternOutput(pattern: Pattern.Tuple): Opt[RebuiltOutput[Tup]] =
+  def tuplePatternOutput(pattern: Pattern.Tuple | Pattern.Composition): Opt[RebuiltOutput[Tup]] =
     val graph = pattern.originalData.owner
     val defining = if graph == null then this else inGraph(graph.context)
     defining.state.tuplePatternOutputs.get(pattern)(using defining)
