@@ -1,0 +1,57 @@
+package hkmc2
+
+import org.scalatest.funsuite.AnyFunSuite
+
+/** Invalid manifests and colliding deployments must fail before any output is written.
+  * These cases need independent directory layouts that a successful package fixture or an
+  * MLscript worksheet cannot exercise. */
+class PackageValidationTest extends AnyFunSuite:
+
+  private def withWorkspace(check: os.Path => Unit): Unit =
+    val dir = os.temp.dir(prefix = "mlscript-package-")
+    try check(dir)
+    finally os.remove.all(dir)
+
+  private def source(file: os.Path, body: String): Unit =
+    os.write.over(file, s"#lang(0.3.x)\n$body\n", createFolders = true)
+
+  private def vendor(prefix: String, path: String, files: String*): ujson.Obj =
+    ujson.Obj("prefix" -> prefix, "path" -> path, "files" -> ujson.Arr.from(files))
+
+  private def manifest(dir: os.Path, main: String, moduleName: String, vendors: ujson.Obj*): Unit =
+    val json = ujson.Obj("name" -> dir.last, "main" -> main, "moduleName" -> moduleName,
+      "vendors" -> ujson.Arr.from(vendors))
+    os.write.over(dir / "manifest.json", ujson.write(json), createFolders = true)
+
+  private def resolve(dir: os.Path): PackageModuleResolver =
+    given io.FileSystem = io.FileSystem.default
+    val std = dir / os.up / "std"
+    source(std / "Runtime.mls", "module Runtime")
+    source(std / "Term.mls", "module Term")
+    PackageModuleResolver(dir, PackageManifest.read(dir), None, std)
+
+  test("different scopes cannot deploy distinct modules or assets to one target"):
+    withWorkspace: root =>
+      val app = root / "app"
+      val lib = root / "lib"
+      source(app / "Main.mls", "fun Main() = 0")
+      manifest(app, "Main.mls", "Main",
+        vendor("shared/", "../one", "Value.mls"), vendor("lib/", "../lib", "Lib.mls"))
+      manifest(lib, "Lib.mls", "Lib", vendor("shared/", "../two", "Value.mls"))
+      source(lib / "Lib.mls", """import "shared/Value.mls"
+fun Lib() = Value()""")
+      source(root / "one" / "Value.mls", "fun Value() = 1")
+      source(root / "two" / "Value.mls", "fun Value() = 2")
+
+      def checkCollision(): Unit =
+        val error = intercept[Exception](resolve(app))
+        assert(error.getMessage.contains((app / "vendors" / "shared" / "Value.mjs").toString))
+        assert(!os.exists(app / "vendors"))
+
+      checkCollision()
+      // A static JavaScript module can also collide with a compiled one.
+      source(lib / "Lib.mls", "fun Lib() = 2")
+      manifest(lib, "Lib.mls", "Lib", vendor("shared/", "../two", "Value.mjs"))
+      os.remove(root / "two" / "Value.mls")
+      os.write(root / "two" / "Value.mjs", "export default 2")
+      checkCollision()
