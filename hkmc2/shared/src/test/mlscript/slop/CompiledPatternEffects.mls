@@ -10,7 +10,7 @@ let calls = 0
 fun bump() =
   set calls += 1
   calls
-pattern Later = [1] | [(1 => bump())]
+pattern Later = [1] | [1 => bump()]
 //│ calls = 0
 
 :expect [[1], 0]
@@ -27,7 +27,7 @@ if [1] is @compile Later as result then [result, calls]
 // Even a transformation with no mutable state can turn success into an
 // error if a matcher evaluates it before choosing an alternative.
 pattern Zero = 0
-pattern Choice = [1] | [(x => Zero.apply(x))]
+pattern Choice = [1] | [x => Zero.apply(x)]
 
 :expect [1]
 Choice.apply([1])
@@ -46,7 +46,7 @@ if [0] is @compile Choice as result then result
 
 // Once an earlier field rejects the input, later fields are unreachable.
 data class Pair(first, second)
-pattern Rejected = Pair(0, (1 => bump()))
+pattern Rejected = Pair(0, 1 => bump())
 
 :expect 0
 set calls = 0
@@ -63,7 +63,7 @@ if Pair(1, 1) is @compile Rejected as result then result else calls
 
 // The first field's transformation only builds output. A later failure
 // makes that output unnecessary, even though the first field matched.
-pattern Attempt = [(1 => bump()), 0]
+pattern Attempt = [1 => bump(), 0]
 
 :fixme
 :expect 0

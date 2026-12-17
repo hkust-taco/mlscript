@@ -77,10 +77,10 @@ fun inFraction(x) = x is @compile Fraction
 // Bounds also apply inside more specific dispatch branches. A failed
 // comparison must allow the next alternative to supply its output.
 pattern Classify =
-  | ((Fraction as x) => x + 10)
-  | (1.5 => 100)
-  | (Int => 200)
-  | (Num => 300)
+  | (Fraction as x) => x + 10
+  | 1.5 => 100
+  | Int => 200
+  | Num => 300
 fun classify(x) = if x is @compile Classify as y then y else false
 
 :expect [11, 11.5, 200, 300, false]

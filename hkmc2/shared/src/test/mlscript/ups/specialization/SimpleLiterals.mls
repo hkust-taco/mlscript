@@ -79,9 +79,9 @@ pattern Choice = [1, 0] | [Int, 1]
 // let the parent read its own field even when the child names it differently.
 class Parent(val a)
 class Child(val b) extends Parent(b)
-pattern ChildFirst = (Child(0) => "child") | (Parent(1) => "parent")
-pattern ParentFirst = (Parent(0) => "parent") | (Child(1) => "child")
-pattern Both = (Parent => "parent") | (Child => "child")
+pattern ChildFirst = Child(0) => "child" | Parent(1) => "parent"
+pattern ParentFirst = Parent(0) => "parent" | Child(1) => "child"
+pattern Both = Parent => "parent" | Child => "child"
 
 :expect "parent"
 if Child(1) is @compile ChildFirst as output then output

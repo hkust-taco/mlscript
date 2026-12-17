@@ -33,7 +33,7 @@ another occurrence even at the same source location.
 | Field used only to build a successful result | After the enclosing match succeeds and a consumer requests that result |
 | Skipped alternative or rejected field's unused output | Never |
 
-For example, in `[(1 => f()), 0]` on `[1, 1]`, the first test succeeds but
+For example, in `[1 => f(), 0]` on `[1, 1]`, the first test succeeds but
 the second fails. Nothing needs the value of `f()`. Conversely, in
 `(P as x where x == 0)` the guard needs the value of `P` even if it rejects.
 Moving every transformation to the end of a match would break the guard.

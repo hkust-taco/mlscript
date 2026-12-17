@@ -1443,7 +1443,7 @@ tuple expression rules for `...` or `..`. The result can change length.
 
 ```mlscript
 pattern Duplicate = [x, y] => [x, x, y]
-pattern Grow = [(0 => 5), ...Duplicate, (9 => 4)]
+pattern Grow = [0 => 5, ...Duplicate, 9 => 4]
 Grow.apply([0, 1, 2, 9])    // [5, 1, 1, 2, 4]
 ```
 
@@ -1460,7 +1460,7 @@ next recursive spread attempt to splice a Boolean.
 ```mlscript
 pattern GuardedPalindrome =
   | [] | [_]
-  | (([first, ...GuardedPalindrome, last] as xs where first == last) => xs)
+  | ([first, ...GuardedPalindrome, last] as xs where first == last) => xs
 
 GuardedPalindrome.apply([1, 2, 1])    // [1, 2, 1]
 [1, 2, 3, 1] is GuardedPalindrome    // false
@@ -1528,7 +1528,7 @@ guard ultimately fails.
 
 ```mlscript
 pattern Zero = 0
-pattern Choice = [1] | [(x => Zero.apply(x))]
+pattern Choice = [1] | [x => Zero.apply(x)]
 Choice.apply([1])    // [1]
 Choice.apply([0])    // [0]
 ```
