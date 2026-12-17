@@ -55,3 +55,11 @@ private pattern Strip = text => text.trim()
 fun exportedMethod() = Strip.apply
 if 'ok is Strip as result then result
 //│ = "ok"
+
+
+// A string at the first site cannot justify the selection on the integer passed to apply.
+:breakme
+:e
+private pattern Trimmed = text => text.trim()
+[if 'ok is Trimmed as result then result, Trimmed.apply(1)]
+//│ ═══[RUNTIME ERROR] TypeError: input.trim is not a function
