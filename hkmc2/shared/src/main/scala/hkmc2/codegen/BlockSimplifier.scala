@@ -1284,7 +1284,8 @@ class BlockSimplifier
         case Assign(_, rhs, rest) if rhs.isPure => loop(rest, shape)(k)
         // A setter can reassign a captured target, even for a constant key and value.
         case write: (AssignField | AssignDynField) => loop(write.rest, N)(k)
-        case Define(_, rest) => loop(rest, shape)(k)
+        // An initializer can reassign the target before the consumer tests it.
+        case Define(defn, rest) => loop(rest, if defn.isPure then shape else N)(k)
         case Scoped(_, body) => loop(body, shape)(k)
         case Begin(sub, rest) => loop(sub, shape)(loop(rest, _)(k))
         case _ => N

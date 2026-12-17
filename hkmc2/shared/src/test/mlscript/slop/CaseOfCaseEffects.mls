@@ -18,3 +18,19 @@ fun writeField(start, box: dyn) =
 :expect [2, 3]
 [writeField(0, mut {}), writeField(1, mut {})]
 //│ = [2, 3]
+
+// An object initializer runs when execution reaches its definition.
+fun initialize(start) =
+  let state = start
+  if state is 0 do
+    set state = 1
+    object Effect {
+      set state = 2
+    }
+  if state is 1 do return 'stale
+  state
+
+:noInline
+:expect 2
+initialize(0)
+//│ = 2
