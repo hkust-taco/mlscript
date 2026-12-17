@@ -20,3 +20,12 @@ private pattern CompiledThrough(pattern P) = x =>
   run(x)
 if 'ok is @compile CompiledThrough(_) as result then result
 //│ /!!!\ Uncaught error: java.lang.AssertionError: assertion failed: Entry and exit cross different lexical resolution scopes: term:run¹ vs pattern:CompiledThrough⁰ for IntroShape("ok")
+
+
+// Anyone can call the returned closure. A single local argument with an answer field
+// cannot establish that every caller supplies one.
+:breakme
+:e
+pattern Reader = _ => (x => x.answer)
+if 0 is Reader as read then read({answer: 42})
+//│ = 42
