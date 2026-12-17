@@ -1463,14 +1463,18 @@ from the middle without constructing the surrounding tuple. This does not
 make an ill-typed spread valid.
 
 A recursive spread can check whether a tuple is a palindrome. The empty
-tuple and any singleton match immediately. For a longer tuple, the guard
-checks that the endpoints agree and the spread matches the middle
-recursively. The guard preserves the tuple, so the pattern needs no
-transformation.
+tuple and any singleton match immediately. For a longer tuple, `..Palindrome`
+matches the middle recursively, then the guard checks that the endpoints
+agree. The guard preserves the tuple, so the pattern needs no transformation.
+
+On an array, `..` takes a view of the middle in constant time. Slicing a
+view adjusts its bounds on the original array. With constant-time element
+comparisons, the whole match takes linear time. Using `...` would copy
+each remaining middle and take quadratic time.
 
 ```mlscript
 pattern Palindrome = [] | [_] | MatchingEnds
-pattern MatchingEnds = [first, ...Palindrome, last] where first == last
+pattern MatchingEnds = [first, ..Palindrome, last] where first == last
 
 Palindrome.apply([1, 2, 1])    // [1, 2, 1]
 [1, 2, 3, 1] is Palindrome    // false
@@ -1595,6 +1599,16 @@ fun foo(p) = p is
   Pair(a, b) where
     let c = a
     a == 0
+```
+
+A guard on a disjunction checks the bindings of its first successful
+alternative. If the guard fails, the whole guarded pattern fails. To let
+the next alternative run when a condition fails, put the guard inside
+the alternative. Ordinary matching and `@compile` follow the same rule.
+
+```mlscript
+[0, 2] is (([x, _] | [_, x]) where x > 0)    // false
+0 is ((0 where false) | 0)                   // true
 ```
 
 ### Named Pattern (`is t` Capture)

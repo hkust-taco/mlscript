@@ -166,9 +166,12 @@ trait TermSynthesizer(using State):
   protected final def callTupleGet(t: Term, i: Int, s: FlowSymbol): Term =
     app(tupleGet, tup(fld(t), fld(int(i))), s)
   
-  /** Make a term that looks like `runtime.Tuple.slice(t, i, j)`. */
-  protected final def callTupleSlice(t: Term, i: Int, j: Int, label: Str): Term =
-    app(tupleSlice, tup(fld(t), fld(int(i)), fld(int(j))), label)
+  /** Pass the middle of a tuple to a spread pattern, dropping `i` leading
+    * and `j` trailing elements. A lazy spread takes a view of an array.
+    */
+  protected final def callTupleSlice(t: Term, kind: syntax.SpreadKind, i: Int, j: Int): Term =
+    val slice = if kind.isEager then tupleSlice else tupleLazySlice
+    app(slice, tup(fld(t), fld(int(i)), fld(int(j))), "the middle part of the tuple")
 
   /** Make a term that looks like `runtime.StrOps.startsWith(t, p)`. */
   protected final def callStringStartsWith(t: Term.SimpleRef, p: Term, label: Str) =
@@ -279,6 +282,7 @@ trait TermSynthesizer(using State):
   protected final def makeTupleBranch(
     scrut: => Term.SimpleRef,
     leading: Ls[LocalVarSymbol],
+    kind: syntax.SpreadKind,
     spread: LocalVarSymbol,
     trailing: Ls[LocalVarSymbol],
     consequent: => Split,
@@ -290,8 +294,7 @@ trait TermSynthesizer(using State):
         val reverseIndex = trailing.size - index
         val label = s"the last $reverseIndex-th element of the tuple"
         Split.Let(arg, callTupleGet(scrut, -reverseIndex, label), innerSplit)
-    val split1 = Split.Let(spread, callTupleSlice(
-      scrut, leading.size, trailing.size, "the middle part of the tuple"), split0)
+    val split1 = Split.Let(spread, callTupleSlice(scrut, kind, leading.size, trailing.size), split0)
     val split2 = leading.iterator.zipWithIndex.foldRight(split1):
       case ((arg, index), innerSplit) =>
         val label = s"the first ${index + 1}-th element of the tuple"
