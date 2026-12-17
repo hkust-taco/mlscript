@@ -10,7 +10,7 @@ fun unused(x) = {
 //│ Where:
 //│   'flag <: true ∨ 0 <: 'res
 //│   'flag >:< true =>
-//│       'x <: 'res
+//│       Int <: 'res
 //│       'x <: Int
 //│ Signature of unused: (⊤) -> 0
 
@@ -25,23 +25,17 @@ fun used(x) = {
 //│ Where:
 //│   'flag <: true ∨ 0 <: 'res
 //│   'flag >:< true =>
-//│       'x <: 'res
+//│       Int <: 'res
 //│       'x <: Int
-//│ Signature of used: ['x] -> ('x) -> 'x
-//│ Where:
-//│   'x <: Int
+//│ Signature of used: (Int) -> Int
 
 used(42)
-//│ Type: 42
+//│ Type: Int
 
 :e
 used('bad)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	used('bad)
 //│ ║        	^^^^^^^^^^
-//│ ╟── because: cannot constrain  "bad"  <:  'x
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Type: 'x
-//│ Where:
-//│   "bad" <: 'x
-//│   'x <: Int
+//│ Type: Int

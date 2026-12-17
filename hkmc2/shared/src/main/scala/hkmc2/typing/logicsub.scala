@@ -732,17 +732,60 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     val c = checked(lhs, rhs)
     (c.ascribed, c.effect)
 
-  private def checkForall(term: Term, pt: PolyType, names: Ls[VarSymbol])
-      (using ctx: InfCtx, cc: CCtx, scope: Scope): Checked =
-    val outerBinding = pt.outer.map(v => v.sym -> freshOuter(v.sym)(using ctx))
-    val nextCtx = outerBinding.fold(ctx.nextLevel)(binding => ctx.nestWithOuter(binding._2))
-    given InfCtx = nextCtx
-    val inner = checked(term, skolemize(pt, outerBinding, names))
-    constrain(inner.effect, Bot) // * never generalize terms with effects
+  /** An expected universal type must work for an arbitrary instance. Both
+    * term checking and subsumption close over the same rigid parameters. */
+  private def withSkolems[A](pt: PolyType, names: Ls[VarSymbol])(f: (InfCtx, InfType) => A)
+      (using ctx: InfCtx, cc: CCtx): A =
+    val outerBinding = pt.outer.map(v => v.sym -> freshOuter(v.sym))
+    val local = outerBinding.fold(ctx.nextLevel)(binding => ctx.nestWithOuter(binding._2))
+    val result = f(local, skolemize(pt, outerBinding, names)(using local))
     // An inferred scheme replays residual constraints on instantiation.
     // A written forall must discharge them for every admissible instance.
-    ConstraintSolver.extrudeChecked(nextCtx, ctx)
-    Checked(pt, inner.actual, Bot)
+    ConstraintSolver.extrudeChecked(local, ctx)
+    result
+
+  private def checkForall(term: Term, pt: PolyType, names: Ls[VarSymbol])
+      (using ctx: InfCtx, cc: CCtx, scope: Scope): Checked =
+    withSkolems(pt, names): (local, expected) =>
+      local.givenIn:
+        val inner = checked(term, expected)
+        constrain(inner.effect, Bot) // * never generalize terms with effects
+        Checked(pt, inner.actual, Bot)
+
+  private def arrow(t: InfType)(using ctx: InfCtx): Opt[PolyFunType] = t match
+    case f: PolyFunType => S(f)
+    case ClassLikeType(sym = f, refinement = Nil,
+        args = Wildcard(params: ClassLikeType, Top) :: Wildcard(Bot, result) :: Wildcard(Bot, effect) :: Nil)
+        if f === ctx.prim.fnSym && params.sym === ctx.prim.arrSym =>
+      S(PolyFunType(params.refinement.values.toList, result, effect))
+    case _ => N
+
+  /** Checks whether a value of the supplied type meets the expected type.
+    * Introduce the expected binders first, so each supplied forall can
+    * instantiate at the level of the rigid types it needs to match. */
+  private def subsume(supplied: InfType, expected: InfType, domain: CallDomain)
+      (using ctx: InfCtx, cc: CCtx, scope: Scope): Unit =
+    (supplied, expected) match
+      case (_, p: PolyType) =>
+        withSkolems(p, Nil): (local, body) =>
+          subsume(supplied, body, domain)(using local)
+      case (p: PolyType, _) => subsume(instantiate(p), expected, domain)
+      case (w: WhenInhabited[InfType], _) => subsume(w.value, expected, domain ++ w.domain)
+      case (Bot, _) | (_, Top) => ()
+      case _ => (mono(supplied), mono(expected)) match
+        case (S(x), S(y)) => ctx.constrain(domain.guard(SubOr(x, y)))
+        case _ => (arrow(supplied), arrow(expected)) match
+          case (S(x), S(y)) if x.args.length === y.args.length =>
+            x.args.lazyZip(y.args).foreach((a, b) => subsume(b, a, domain))
+            // As in the monomorphic arrow rule, calling the function requires
+            // an inhabitant of every input before its result or effect matters.
+            val live = domain ++ CallDomain.of(y.args.iterator.flatMap(mono))
+            subsume(x.ret, y.ret, live)
+            ctx.constrain(live.guard(SubOr(x.eff, y.eff)))
+          case _ =>
+            error(msg"Cannot use a value of type ${supplied.show} where ${expected.show} is expected."
+              -> cc.origin.toLoc :: Nil)
+            ()
 
   private def checked(lhs: Term, rhs: InfType)(using ctx: InfCtx, scope: Scope): Checked =
   trace[Checked](s"${ctx.lvl}. Ascribing ${lhs.showDbg} : ${rhs.showDbg}", res => s"! ${res.effect.showDbg}"):
@@ -758,16 +801,21 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         val (_, effTy) = ascribe(annotatedBody(lam), ret)
         constrain(effTy, eff)
         checkedValue(ft, Bot)
-    case (Term.Lam(params, body), ft @ ClassLikeType(fn, (args: ClassLikeType)::ret::eff::Nil, _,_,_))
-        if fn === ctx.prim.fnSym =>
-      checked(lhs, PolyFunType(args.refinement.values.toList, ret.posPart, eff.posPart))
+    case (Term.Lam(PlainParamList(_), _), ft: ClassLikeType) =>
+      arrow(ft) match
+        case S(fn) => checked(lhs, fn)
+        case N => checkResult(lhs, ft)
     case (term, pt: PolyType) => checkForall(term, pt, Nil)
     case (Term.IfLike(_, IfLikeForm.ReturningIf, split), ty) => // * propagate
       val (value, eff) = typeSplit(split.getExpandedSplit, S(ty))
       checkedValue(value, eff)
     case (Term.Asc(term, ty), rhs) =>
-      ascribe(term, typeType(ty))
-      checked(term, rhs)
+      val written = typeType(ty)
+      val operand = checked(term, written)
+      // The annotation fixes the type visible to the context. Keep the
+      // operand's actual value and effects for reachability.
+      subsume(written, rhs, CallDomain.always)
+      operand.copy(ascribed = rhs)
     case (lhs, rhs: Type) => rhs.conjuncts.toList match
       case rhs :: Nil =>
         checkResult(lhs, monoOrErr(rhs, lhs))
@@ -778,8 +826,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       rhs match
         case pf: PolyFunType if mono(pf).isEmpty =>
           val s = synthesize(lhs)
-          val bad = error(msg"Cannot check this ${lhs.describe} against ${rhs.show}" -> lhs.toLoc :: Nil)
-          Checked(bad, s.result, observeEffects(s.effects, CallDomain.always, lhs))
+          subsume(s.result.value, rhs, s.result.domain)
+          Checked(rhs, s.result, observeEffects(s.effects, CallDomain.always, lhs))
         case _ =>
           checkResult(lhs, monoOrErr(rhs, lhs)).copy(ascribed = rhs)
 

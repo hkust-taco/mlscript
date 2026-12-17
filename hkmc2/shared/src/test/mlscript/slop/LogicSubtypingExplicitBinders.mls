@@ -83,7 +83,7 @@ fun inside(x) = {
 //│ Where:
 //│   'flag <: true ∨ 0 <: 'res
 //│   'flag >:< true =>
-//│       'x <: 'res
+//│       Int <: 'res
 //│       'x <: Int
 //│ Signature of inside: (⊤) -> 0
 

@@ -288,9 +288,9 @@ fun excludeInt(flag) =
 //│   'flag <: Int ∨ ⊥ <: 'eff
 //│   'flag <: Int ∨ "ok" <: 'res
 //│   'flag <: ¬Int ∨ ⊥ <: 'eff
-//│   'flag <: ¬Int ∨ 'x <: 'res
-//│   'flag <: ¬Int ∨ 1 <: 'x
+//│   'flag <: ¬Int ∨ Str <: 'res
 //│   'flag <: ¬Int ∨ 'x <: Str
+//│   'flag <: ¬Int ∨ 1 <: 'x
 //│ Simplified signature of excludeInt: ['flag, 'res] -> ('flag) -> 'res
 //│ Where:
 //│   'flag <: Int ∨ "ok" <: 'res
@@ -323,15 +323,17 @@ fun distinctGuards(tag, flag) =
 //│   'tag <: Str ∨
 //│       'flag <: Int ∨ "" <: 'res
 //│       'flag >:< Int =>
-//│           "" <: 'x
+//│           Str <: 'res
 //│           'x <: Str
-//│   'flag >:< Int => 'tag <: ⊥ ∨ 'x <: 'res
+//│           "" <: 'x
 //│   'tag >:< Str =>
 //│       'flag <: Int ∨ 0 <: 'res
-//│       'flag >:< Int => 1 <: 'x
+//│       'flag >:< Int =>
+//│           'x <: 'res
+//│           1 <: 'x
 
 [distinctGuards("s", 0), distinctGuards(false, 0)]
-//│ Type: Object & {0: 1, 1: ""}
+//│ Type: Object & {0: 1, 1: Str}
 
 // Both alternatives force their guards. Together these exclude every flag.
 :w
@@ -455,8 +457,8 @@ fun conditionalSeed(tag, gate) =
 //│ Signature of conditionalSeed: ['tag, 'x, 'gate] -> ('tag, 'gate) -> ('x) -> 'x
 //│ Where:
 //│   'tag >:< 1 =>
-//│       "" <: 'x
 //│       'x <: Str
+//│       "" <: 'x
 //│   'tag >:< Int ∧ 'gate >:< Str => 1 <: 'x
 
 conditionalSeed(1, false)("s")

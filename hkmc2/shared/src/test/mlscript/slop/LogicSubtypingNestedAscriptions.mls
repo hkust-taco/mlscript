@@ -9,36 +9,69 @@ fun nested() = (((2 as 1) as 1) as 1)
 //│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
 //│ ║        	                  ^
 //│ ╙── because: cannot constrain  2  <:  1
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
-//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  2  <:  1
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
-//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  2  <:  1
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
-//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  2  <:  1
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
-//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  2  <:  1
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
-//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  2  <:  1
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
-//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  2  <:  1
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
-//│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  2  <:  1
 
-// The literal satisfies both expectations separately. Comparing the written
-// type to the expected result would require Int <: 1.
+// The context sees Int, so the result would require Int <: 1.
+:e
 fun narrower: () -> 1
 fun narrower() = 1 as Int
+//│ ╔══[COMPILATION ERROR] Type error in type ascription with expected type 1
+//│ ║  l.+2: 	fun narrower() = 1 as Int
+//│ ║        	                 ^^^^^^^^
+//│ ╙── because: cannot constrain  Int  <:  1
+
+fun wider: () -> Int
+fun wider() = 1 as 1
+
+// Instantiation uses the rigid type already introduced by the target.
+fun universal: () -> ([B] -> B -> B)
+fun universal() = (x => x) as [A] -> A -> A
+
+:e
+fun specialized: () -> ([A] -> A -> A)
+fun specialized() = (x => x) as (Int -> Int)
+//│ ╔══[COMPILATION ERROR] Type error in type ascription with expected type (A) -> A
+//│ ║  l.+2: 	fun specialized() = (x => x) as (Int -> Int)
+//│ ║        	                     ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Int) -> Int  <:  (A) -> A
+//│ ╟── because: cannot constrain  Array & {0: A}  <:  Array & {0: Int}
+//│ ╙── because: cannot constrain  A  <:  Int
+//│ ╔══[COMPILATION ERROR] Type error in type ascription with expected type (A) -> A
+//│ ║  l.+2: 	fun specialized() = (x => x) as (Int -> Int)
+//│ ║        	                     ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Int) -> Int  <:  (A) -> A
+//│ ╟── because: cannot constrain  Array & {0: A}  <:  ⊥
+//│ ╟── because: cannot constrain  A  <:  ⊥
+//│ ╙── because: cannot constrain  Int  <:  A
+
+// A callback taking a polymorphic identity can specialize it to Int.
+fun higher: () -> (([A] -> A -> A) -> Int)
+fun higher() = (f => f(1)) as (([B] -> B -> B) -> Int)
+
+fun specializeCallback: () -> (([A] -> A -> A) -> Int)
+fun specializeCallback() = (f => f(1)) as ((Int -> Int) -> Int)
+
+:e
+fun badHigher: () -> ((Int -> Int) -> Int)
+fun badHigher() = (f => f(1)) as (([B] -> B -> B) -> Int)
+//│ ╔══[COMPILATION ERROR] Type error in type ascription with expected type ((Int) -> Int) -> Int
+//│ ║  l.+2: 	fun badHigher() = (f => f(1)) as (([B] -> B -> B) -> Int)
+//│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Int) -> Int  <:  (B) -> B
+//│ ╟── because: cannot constrain  Array & {0: B}  <:  Array & {0: Int}
+//│ ╙── because: cannot constrain  B  <:  Int
+//│ ╔══[COMPILATION ERROR] Type error in type ascription with expected type ((Int) -> Int) -> Int
+//│ ║  l.+2: 	fun badHigher() = (f => f(1)) as (([B] -> B -> B) -> Int)
+//│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Int) -> Int  <:  (B) -> B
+//│ ╟── because: cannot constrain  Array & {0: B}  <:  ⊥
+//│ ╟── because: cannot constrain  B  <:  ⊥
+//│ ╙── because: cannot constrain  Int  <:  B
+
+// The effect of evaluating the operand survives the written annotation.
+:e
+fun pure: (() ->{Bool} Int) -> Int
+fun pure(action) = action() as Int
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type (() ->{Bool} Int) -> Int
+//│ ║  l.+2: 	fun pure(action) = action() as Int
+//│ ║        	        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Bool  <:  ⊥
