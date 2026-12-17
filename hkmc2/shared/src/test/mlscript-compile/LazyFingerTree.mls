@@ -47,7 +47,7 @@ fun sliceHelper[A](start: Int | null, end: Int | null, arr: Indexable[A]): Itera
   
   if arr is
     View(itr, start, end) then View of itr, start + beg, end + (len - fin)
-    Splice(bits, l) as s then s.materialize().slice(beg, fin)
+    Splice as s then sliceHelper(beg, fin, s.materialize())
     ft and
       FingerTreeList.isFingerTree(ft) 
         then FingerTreeList.dropLeftRight(beg, (len - fin))(ft)
@@ -83,44 +83,68 @@ class View[A](val underlying: Indexable[A], val start: Int, val end: Int) extend
   override fun length: Int = len
   override fun toString(): Str = "[" + this joined(", ") + "]"
 
+// In TupleMaterialization, forcing each prepend favors copying through
+// 32 elements and sharing a tree by 48. Deferred chains pay for one traversal.
+val arrayLimit = 32
+
 object SpliceMarker
 class Splice[A](val bits: Array, val len: Int) extends LazyFT[A] with
   let materialized = null
 
   @annotations.jsSymbol(Symbol.iterator) override fun iterator(): Iterator[A] = materialize().iterator()
 
+  // Nested spreads can inline the operands until the first read. After that,
+  // use the cached values even if the original arrays have changed.
+  fun contents: Indexable = if materialized === null then bits else materialized
+
   fun reify: IterableIndexable[A] =
-    let acc = FingerTreeList.mk()
+    let acc = if len <= arrayLimit then mut [] else FingerTreeList.mk()
     val stack: Array[[Int, Indexable]] = mut []
-    stack.push([0, bits])
-    while stack.length > 0 do
-      let e = stack.pop()
-      let idx = e.0
-      let vals = e.1
+    let vals = bits
+    let idx = 0
 
-      if vals is Splice as splice do
-        set vals = splice.bits
-
-      while (idx < vals.length and
-          (vals.at(idx) is SpliceMarker) is false) do
-        set acc = acc :+ vals.at(idx)
+    while true do
+      while idx < vals.length do
+        let x = vals.at(idx)
         set idx += 1
+        if x is SpliceMarker then
+          // A marker always precedes an indexable spread operand.
+          let next = vals.at(idx) as Indexable
+          set idx += 1
+          if next is Splice as splice do
+            set next = splice.contents
 
-      if (idx < vals.length and vals.at(idx) is SpliceMarker) do
-        stack.push([idx + 2, vals])
-        let next = vals.at(idx + 1)
-        if FingerTreeList.isFingerTree(next)
-          then set acc = acc ++ next
-          // SpliceMarker is always followed by an indexable sequence.
-          else stack.push([0, next])
-    acc
+          // Concatenation promotes an array prefix once and shares the tree.
+          if FingerTreeList.isFingerTree(next) then
+            set acc = acc ++ next
+          else
+            // Only a pending suffix needs a frame. Prepending repeatedly
+            // leaves the stack empty even for a long chain of splices.
+            if idx < vals.length do stack.push([idx, vals])
+            set vals = next
+            set idx = 0
+        // A mutable operand can grow between construction and the first read.
+        else if acc is Array as arr and arr.length < arrayLimit then
+          arr.push(x)
+        else set acc = acc :+ x
+
+      if stack.length == 0 do
+        return if acc is Array as arr then Object.freeze(arr) else acc
+      let frame = stack.pop()
+      set idx = frame.0
+      set vals = frame.1
 
   fun materialize(): IterableIndexable[A] =
     if materialized == null do
       set materialized = reify
     materialized
 
-  override fun at(idx: Int): A = materialize().at(idx)
+  override fun at(idx: Int): A =
+    let xs = materialize()
+    // Native at returns undefined out of bounds. Match the tree's error.
+    if xs is Array and (idx < -xs.length || idx >= xs.length) do
+      throw "get: index out of bounds"
+    xs.at(idx)
   // called on eager spreads in matches
   override fun slice(start?: Int, end?: Int): IterableBase[A] = sliceHelper(start, end, this)
   override fun concat(...xs: Array[Indexable[A]]): LazyIterable[A] =
@@ -153,11 +177,12 @@ fun equals(xs: Indexable, ys: Indexable) =
     [] then ys.length === 0
 
 // Runtime tuple patterns require a snapshot, including for mutable inputs.
-// A splice caches its finger tree. Rebuilding it through its iterator would
-// traverse the entire sequence even when the pattern drops only one element.
+// Reuse the cached representation so a small splice stays on the array
+// path and peeling from an existing tree shares its remaining nodes.
 fun __slice[A](xs: Iterable[A], beg: Int, end: Int): IterableIndexable[A] =
-  let tree = if xs is Splice as s then s.materialize() else FingerTreeList.toFingerTree(xs)
-  FingerTreeList.dropLeftRight(beg, end)(tree)
+  let values = if xs is Splice as s then s.materialize() else FingerTreeList.toFingerTree(xs)
+  if values is Array as arr then arr.slice(beg, arr.length - end)
+  else FingerTreeList.dropLeftRight(beg, end)(values)
 
 // Runtime helpers for lazy tuple construction.
 // TODO: use `LazyFingerTree.internals.concat` when this is implemented

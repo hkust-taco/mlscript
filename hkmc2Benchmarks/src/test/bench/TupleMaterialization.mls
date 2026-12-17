@@ -1,0 +1,57 @@
+#lang(0.3.x)
+
+:global
+:js
+
+import "../../../../hkmc2/shared/src/test/mlscript-compile/Benchmark.mls"
+import "../../../../hkmc2/shared/src/test/mlscript-compile/FingerTreeList.mls"
+
+// A read after each prepend copies every intermediate array. Reading only
+// the final result lets the runtime traverse the whole chain once.
+// Start with an empty tree to measure structural sharing at the same sizes.
+:silent
+fun grow(seed: IterableIndexable[Int], n: Int, forceEach: Bool) =
+  let xs = seed
+  let i = 1
+  while i <= n do
+    let next = [i, ..xs]
+    if forceEach do next.materialize()
+    set xs = next
+    set i += 1
+  xs.at(0) + xs.at(-1)
+fun prepend(xs: IterableIndexable[Int]) = [0, ..xs].at(-1)
+let emptyTree = FingerTreeList.mk()
+
+:expect [33, 33, 33, 129, 129, 129]
+[
+  grow([], 32, false), grow([], 32, true), grow(emptyTree, 32, true)
+  grow([], 128, false), grow([], 128, true), grow(emptyTree, 128, true)
+]
+//│ = [33, 33, 33, 129, 129, 129]
+
+:silent
+let suite = Benchmark.mkSuite()
+
+// To recalibrate, raise arrayLimit in LazyFingerTree.mls above the largest
+// size, run ctest, then hkmc2Benchmarks/testOnly hkmc2.BenchTestRunner -- -z TupleMaterialization.
+// Compare forceEach with forceTree to find where repeated copying loses.
+// The prepend cases exclude preparation of the two inputs.
+:silent
+fun addSize(n: Int) =
+  let input = Object.freeze(new mut Array(n - 1).fill(1))
+  let tree = FingerTreeList.toFingerTree(input)
+  let options = { maxTime: 0.4, minSamples: 7 }
+  suite.add("prepend.array." + n, () => prepend(input), options)
+  suite.add("prepend.tree." + n, () => prepend(tree), options)
+  suite.add("forceOnce." + n, () => grow([], n, false), options)
+  suite.add("forceEach." + n, () => grow([], n, true), options)
+  suite.add("forceTree." + n, () => grow(emptyTree, n, true), options)
+addSize(8)
+addSize(16)
+addSize(32)
+addSize(48)
+addSize(64)
+addSize(128)
+addSize(512)
+Benchmark.runSuite(suite)
+Benchmark.writeResults(suite, "TupleMaterialization.json")

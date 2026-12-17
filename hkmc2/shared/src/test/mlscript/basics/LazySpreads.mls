@@ -138,10 +138,10 @@ private fun map2(f) = case
 map2(x => x * 2)(arr)
 //│ = [10, 8, 6, 4, 2, 2, 4, 6, 8, 10]
 
-// A lazy tuple supplies a finger tree. A short native array supplies a native slice.
+// A small lazy tuple and its eager counterpart both yield native slices.
 :sir
 :siret
-:expect [false, true]
+:expect [true, true]
 private fun rest(xs) = if xs is [_, ..ys] then ys
 [Array.isArray(rest([0, ..[1, 2]])), Array.isArray(rest([0, ...[1, 2]]))]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
@@ -169,4 +169,4 @@ private fun rest(xs) = if xs is [_, ..ys] then ys
 //│ set tmp7 = globalThis⁰.Array¹.isArray⁰(tmp6);
 //│ return [tmp3, tmp7]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = [false, true]
+//│ = [true, true]
