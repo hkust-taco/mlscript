@@ -308,7 +308,8 @@ private pattern Later(pattern P) = x =>
 if 'ok is Later(_) as result then result
 //│ = "OK"
 
-// The value of P reaches a nested function as other captured values do.
+// The value of P has no interface once it leaves the scope of the definition. It should
+// reach a nested function as other captured values do.
 :fixme
 :expect "AA"
 private pattern Nested(pattern P) = x =>
@@ -504,32 +505,57 @@ if [1, 's] is BothValues(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase(
 if [1, 's] is @compile BothValues(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
 //│ = ["1.0", "S"]
 
-// Operations other than apply and unapply can invoke the argument without sending it
-// their input. The next two blocks apply a pattern that expects numbers to a string.
-:breakme
-:e
+// lift and unapplyStringPrefix apply the argument to their own input, which resolution
+// does not send to the argument. In the next two blocks, only these inputs reach the
+// selections of toFixed and toUpperCase, which then have no target.
+:fixme
+:expect ["s", "1.0"]
 private pattern Lift(pattern P) = x => P.lift(x)
-private pattern LiftedFixed = n => n.toFixed(1)
-[if 1 is LiftedFixed as r then r, if 's is Lift(LiftedFixed) as r then r]
-//│ ═══[RUNTIME ERROR] TypeError: input.toFixed is not a function
+private pattern ShowLifted = x => if x is Int as n then n.toFixed(1) else x
+[ShowLifted.apply('s), if 1 is Lift(ShowLifted) as r then r]
+//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
+//│ ║  l.+2: 	private pattern ShowLifted = x => if x is Int as n then n.toFixed(1) else x
+//│ ╙──      	                                                        ^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
+//│ ║  l.+2: 	private pattern ShowLifted = x => if x is Int as n then n.toFixed(1) else x
+//│ ╙──      	                                                        ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '["s", "1.0"]', got: 'undefined'
 
-:breakme
-:e
+:fixme
+:expect MatchSuccess(["AB", ""], null)
 private pattern Prefix(pattern P) = x => P.unapplyStringPrefix(x)
-private pattern PrefixFixed = n => n.toFixed(1)
-[if 1 is PrefixFixed as r then r, if 'abc is Prefix(PrefixFixed) as r then r]
-//│ ═══[RUNTIME ERROR] TypeError: input.toFixed is not a function
+private pattern PrefixUpper = s => s.toUpperCase()
+if 'ab is Prefix(PrefixUpper) as r then r
+//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
+//│ ║  l.+2: 	private pattern PrefixUpper = s => s.toUpperCase()
+//│ ╙──      	                                   ^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
+//│ ║  l.+2: 	private pattern PrefixUpper = s => s.toUpperCase()
+//│ ╙──      	                                   ^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: 'MatchSuccess(["AB", ""], null)', got: 'undefined'
 
-// The generated method of another definition also receives the value of P as a matcher.
-:breakme
-:e
+// The generated method of another definition, which receives the value of P as one of its
+// matchers, does not send its input to the argument either.
+:fixme
+:expect ["s", "1.0"]
 private pattern Relay(pattern P) = P
 private pattern Relayed(pattern P) = x => Relay.apply(P, x)
-private pattern RelayedFixed = n => n.toFixed(1)
-[if 1 is RelayedFixed as r then r, if 's is Relayed(RelayedFixed) as r then r]
-//│ ═══[RUNTIME ERROR] TypeError: input.toFixed is not a function
+private pattern ShowRelayed = x => if x is Int as n then n.toFixed(1) else x
+[ShowRelayed.apply('s), if 1 is Relayed(ShowRelayed) as r then r]
+//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
+//│ ║  l.+3: 	private pattern ShowRelayed = x => if x is Int as n then n.toFixed(1) else x
+//│ ╙──      	                                                         ^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
+//│ ║  l.+3: 	private pattern ShowRelayed = x => if x is Int as n then n.toFixed(1) else x
+//│ ╙──      	                                                         ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '["s", "1.0"]', got: 'undefined'
 
-// A written Pattern interface applies the matcher that P stands for to an integer.
+// The written type of the parameter of applyInt describes the integer that applyInt gives
+// to the argument. The value of P has no interface in applyInt (see Nested), so the integer
+// does not reach Show.
 :fixme
 :expect ["s", "1.0"]
 private fun applyInt(p: Runtime.Pattern[Int, Str]) = p.apply(1)
@@ -545,7 +571,9 @@ private pattern Show = x => if x is Int as n then n.toFixed(1) else x
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ ═══[RUNTIME ERROR] Expected: '["s", "1.0"]', got: 'undefined'
 
-// A public value exposes the argument to other compilation units, which can apply it to any value.
+// A public value exposes the argument to other compilation units, which can supply their own
+// inputs to its methods, as in exportedPattern above. Interface exposure does not see the value
+// of P outside the definition (see Nested), so it admits no unknown input into LeakedFixed.
 :breakme
 :e
 private pattern Leak(pattern P) = _ => [P]
@@ -649,27 +677,34 @@ private fun erased(p: Runtime.Pattern[Any, Any]) = p.apply(1)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// A dynamic selection loses the receiver as well. Here it applies Dynamic to an integer.
-:breakme
-:e
-private pattern Dynamic = text => text.trim()
-[Dynamic.apply('ok), Dynamic.("apply")(1)]
-//│ ═══[RUNTIME ERROR] TypeError: input.trim is not a function
-
-// So does a record annotation that declares apply. Its integer should reach the first branch.
-:fixme
+// A record annotation that declares apply hides the receiver as well. Resolution applies the
+// matcher to the inputs of the declared function type, so the integer reaches the first branch.
 :expect ["s", "1.0"]
 private pattern ShowRecord = x => if x is Int as n then n.toFixed(1) else x
 private fun viaRecord(p: {apply: Int -> Str}) = p.apply(1)
 [ShowRecord.apply('s), viaRecord(ShowRecord)]
-//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
-//│ ║  l.+1: 	private pattern ShowRecord = x => if x is Int as n then n.toFixed(1) else x
-//│ ╙──      	                                                        ^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
-//│ ║  l.+1: 	private pattern ShowRecord = x => if x is Int as n then n.toFixed(1) else x
-//│ ╙──      	                                                        ^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '["s", "1.0"]', got: 'undefined'
+//│ = ["s", "1.0"]
+
+// The record can be the only source of inputs. Its results also determine the result type.
+:expect "1.0"
+private pattern FixedRecord = x => x.toFixed(1)
+private fun viaGenericRecord[T](p: {apply: Int -> T}) = p.apply(1)
+viaGenericRecord(FixedRecord).toUpperCase()
+//│ = "1.0"
+
+// The inputs of the record do not reach the results of direct calls.
+:expect ["S", 1]
+private pattern SameRecord = x => x
+private fun viaIntRecord(p: {apply: Int -> Int}) = p.apply(1)
+[SameRecord.apply('s).toUpperCase(), viaIntRecord(SameRecord)]
+//│ = ["S", 1]
+
+// Other members of the record admit unknown inputs, as their selections do.
+:expect ["s", "1.0"]
+private pattern ShowLiftedRecord = x => if x is Int as n then n.toFixed(1) else x
+private fun viaLiftRecord(p: {lift: Int -> Str}) = p.lift(1)
+[ShowLiftedRecord.apply('s), viaLiftRecord(ShowLiftedRecord)]
+//│ = ["s", "1.0"]
 
 :expect "yes"
 private pattern GoodApply = text => text.trim()

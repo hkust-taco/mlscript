@@ -56,13 +56,25 @@ return a number and the second a string.
 A term reference to `P` has the interface `Runtime.Pattern[A, B]`. The
 resolver creates one pair of type arguments per reference. In `P.apply(x)`
 the method's parameter constrains `A` with the input, and the match against
-the caller's argument supplies `B`. The ordinary rules for member selection
-and calls account for captures and the scopes of the class and method.
+the caller's argument supplies `B`. `B` has no type until that match
+produces a result. When the value of `P` leaves the scope of the definition,
+its interface waits for that type (`withCanonicalType`): a nested function
+that captures `P`, an ordinary function that receives it, and a caller that
+receives it as a result see no member of it. The inputs that would produce a
+result come through this interface, so `P.apply(y)` in a nested function has
+no target, and the input that a written `Runtime.Pattern[Int, Str]` parameter
+declares does not reach the argument. Separately, `P.lift(x)`,
+`P.unapplyStringPrefix(x)`, and the generated method of another definition
+that receives `P` as a matcher do not give their input to the argument.
 
 Reading a named pattern object introduces no input. In
 `Use.apply(Shout, 's)`, the generated method receives the object and the
-match supplies `'s` to `Shout`. The resolver admits an unknown input when
-it loses track of the call through `lift` or a type annotation such as
+match supplies `'s` to `Shout`. A record type that declares `apply`, such as
+`{apply: Int -> Str}`, applies the matcher of the object to the inputs of its
+function type, and the results of the matcher constrain its result type. The
+resolver admits an unknown input when it loses track of the matcher of an
+object: through a selection of another member, such as `lift`, through a
+record type that declares one, or through a type annotation such as
 `Runtime.Pattern[Any, Any]`. Interface exposure separately accounts for
 callers outside the compilation unit.
 

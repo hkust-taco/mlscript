@@ -2554,6 +2554,8 @@ class NewResolver:
       actual match
         case Marked(_: UnknownValueShape, _) => receive(actual)
         case _ =>
+          // Operations through the record type lose the receiver of this member.
+          admitMemberInput(actual, field.key.get)
           // A structural interface only describes public members.
           val lookup = actual.getMember(field.key.get).visibleFrom(_ => false, reportInaccessible = false)
           listenMemberValue(lookup, flow, field.rhs, TypeSubstitution.empty, () => ())(receive)
@@ -2685,18 +2687,37 @@ class NewResolver:
             val expectedDomain = wanted.paramLists.head
             if callbackArityMismatch(Arity(domain), expectedDomain) then
               arityError(expected, actual.toLoc)
-            val allParams = domain.allParams
-            zipCallbackArguments(actualContext :: Nil, Arity(domain), expectedDomain, wanted.source, expectedContext)(
-              (index, shape) => allParams(index).tpe.foreach: tpe =>
-                shape match
-                  case value: TermShape => inferTypeArguments(tpe, value, context, site)
-                  case NoShape => ()
-              )
-            wanted.result.foreach: ret =>
-              def receive(shape: TermShape)(using ResolutionContext): Unit = shape.exit(actualContext).enter(expectedContext) match
-                case value: TermShape => inferTypeArguments(ret, value, marks, site)
-                case NoShape => ()
-              listenCallableResult(givenType)(receive)
+            patternApplication(givenType, actualContext) match
+              case S((pattern, results, outer)) =>
+                // The method applies the matcher of a pattern object to the inputs of the expected
+                // type, at calls that resolution does not see. These inputs enter the definition at
+                // the site of the object, with its other untracked inputs (see `admitObjectInput`),
+                // so their results stay apart from those of the calls that resolution follows.
+                val path = ExitMark(ResolutionBoundary(pattern.sym), S(singletonSite(pattern.sym)), NoMarks) :: outer
+                zipCallbackArguments(path, Arity(domain), expectedDomain, wanted.source, expectedContext): (_, input) =>
+                  input match
+                    case value: TermShape => publishActivated(results.input, value)(using rctx.withInstances(instances))
+                    case NoShape => ()
+                wanted.result.foreach: ret =>
+                  listenPatternResult(results, path): output =>
+                    transportShape(output, path) match
+                      case value: TermShape => value.enter(expectedContext) match
+                        case value: TermShape => inferTypeArguments(ret, value, marks, site)
+                        case NoShape => ()
+                      case NoShape => ()
+              case N =>
+                val allParams = domain.allParams
+                zipCallbackArguments(actualContext :: Nil, Arity(domain), expectedDomain, wanted.source, expectedContext)(
+                  (index, shape) => allParams(index).tpe.foreach: tpe =>
+                    shape match
+                      case value: TermShape => inferTypeArguments(tpe, value, context, site)
+                      case NoShape => ()
+                  )
+                wanted.result.foreach: ret =>
+                  def receive(shape: TermShape)(using ResolutionContext): Unit = shape.exit(actualContext).enter(expectedContext) match
+                    case value: TermShape => inferTypeArguments(ret, value, marks, site)
+                    case NoShape => ()
+                  listenCallableResult(givenType)(receive)
           case _ => ()
       case _ => matchLists(expected, actual.unappliedParams)
 
@@ -3728,9 +3749,22 @@ class NewResolver:
         case _ => N
     case _ => N
 
+  /** The pattern definition whose matcher `callable` applies, if `callable` is
+    * `Runtime.Pattern.apply` read from a pattern object that resolution knows, with the results
+    * of the definition and the path from the scope containing it to the consumer of the method
+    * (see `patternReceiver`).
+    */
+  private def patternApplication(callable: CallableTypeShape, context: Marks)
+      (using ResolutionContext): Opt[(PatternDef, PatternResults, Ls[Marks])] =
+    if State.runtimeSymbolsInitialized && callable.declaration.exists(_.definition.tsym is State.patternApplySymbol) then
+      patternReceiver(callable, context :: Nil).flatMap: (pattern, outer) =>
+        rctx.patternResultsOf(pattern.sym).map((pattern, _, outer))
+    else N
+
   /** Admit unknown inputs when an operation loses the connection to a pattern's matcher.
     * Passing the object through ordinary value flow preserves the connection. A call to
-    * `apply` supplies its own input, including through a generated matcher parameter.
+    * `apply` supplies its own input, including through a generated matcher parameter or
+    * an expected function type (see `patternApplication`).
     * InterfaceExposure handles objects and methods that escape the compilation unit.
     */
   private def admitObjectInput(value: TermShape)(using ResolutionContext): Unit =
@@ -3742,6 +3776,13 @@ class NewResolver:
           rctx.patternResultsOf(pattern.sym).foreach(results => publishActivated(results.input, results.objectInput))
         case _ => ()
       case _ => ()
+
+  /** Admit unknown inputs into the pattern of the object `value` when an operation reads its
+    * member `member` (see `admitObjectInput`). Resolution follows the calls of `apply` to the
+    * matcher. Other operations, such as `lift`, can apply the matcher to untracked inputs.
+    */
+  private def admitMemberInput(value: TermShape, member: MemberKey)(using ResolutionContext): Unit =
+    if !State.runtimeSymbolsInitialized || member != State.patternApplySymbol.nme then admitObjectInput(value)
 
   /** Send `value` from the pattern of `use` into the definition that this pattern names, where
     * `host` receives it. The value enters the definition as an argument enters a function: it
@@ -4547,22 +4588,19 @@ class NewResolver:
         if checked then res.callableTargets.currentShapes.add(source)
         // Runtime.Pattern.apply delegates to this object's matcher. Use the call as
         // the boundary site even for a stored method shared by several callers.
-        if checked && State.runtimeSymbolsInitialized && original.declaration.exists(_.definition.tsym is State.patternApplySymbol) then
-          patternReceiver(original, context :: Nil) match
-            case S((pattern, outer)) => rctx.patternResultsOf(pattern.sym) match
-              case S(results) =>
-                val path = ExitMark(ResolutionBoundary(pattern.sym), S(res.resSym), NoMarks) :: outer
-                zipArgumentShapes(path, Arity(original.paramLists.head), args, res, lhs): (_, input) =>
-                  input match
-                    case value: TermShape => publishActivated(results.input, value)(using rctx.withInstances(lexical))
-                    case NoShape => ()
-                listenPatternResult(results, path): output =>
-                  transportShape(output, path) match
-                    case value: TermShape => publishViewed(res, value, instances)(using rctx.withInstances(callerInstances))
-                    case NoShape => ()
-                return
-              case N => ()
-            case N => ()
+        if checked then patternApplication(original, context) match
+          case S((pattern, results, outer)) =>
+            val path = ExitMark(ResolutionBoundary(pattern.sym), S(res.resSym), NoMarks) :: outer
+            zipArgumentShapes(path, Arity(original.paramLists.head), args, res, lhs): (_, input) =>
+              input match
+                case value: TermShape => publishActivated(results.input, value)(using rctx.withInstances(lexical))
+                case NoShape => ()
+            listenPatternResult(results, path): output =>
+              transportShape(output, path) match
+                case value: TermShape => publishViewed(res, value, instances)(using rctx.withInstances(callerInstances))
+                case NoShape => ()
+            return
+          case N => ()
         val viewed = instantiateShape(original, instances) match
           case callable: CallableTypeShape => callable
           case _ => lastWords("A callable view must remain callable")
@@ -5255,10 +5293,7 @@ class NewResolver:
       case _ => ()
     def select(shape: TermShape)(using ResolutionContext): Unit =
       log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
-      // The resolver follows inherited apply through calls and stored methods.
-      // Other operations, such as lift, can invoke the matcher with untracked inputs.
-      if !State.runtimeSymbolsInitialized || sel.id.name != State.patternApplySymbol.nme then
-        admitObjectInput(shape)
+      admitMemberInput(shape, sel.id.name)
       member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
     sel.cls match
       case N if sel.id.name == "class" =>
