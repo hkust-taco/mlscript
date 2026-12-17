@@ -21,6 +21,17 @@ private pattern CompiledThrough(pattern P) = x =>
 if 'ok is @compile CompiledThrough(_) as result then result
 //│ = "ok"
 
+// The parameter can also cross several nested functions, and its argument can transform the value.
+:expect ["OK!", "OK!"]
+private pattern Deep(pattern P) = x =>
+  fun wrap(y) =
+    fun inner(z) = if z is P as w then w else 'no
+    inner(y)
+  wrap(x)
+[if 'ok is Deep((Str as s) => s + "!") as r then r.toUpperCase(),
+  if 'ok is @compile Deep((Str as s) => s + "!") as r then r.toUpperCase()]
+//│ = ["OK!", "OK!"]
+
 
 // The whole-value and string-prefix methods each need their own guard locals.
 :expect [true, false]
@@ -67,6 +78,25 @@ if 0 is Reader as read then read({answer: 42})
 //│ ╟── 'Reader' is exposed by this compilation unit.
 //│ ║  l.+1: 	pattern Reader = _ => (x => x.answer)
 //│ ╙──      	^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The same holds for a closure that the pattern extracts.
+:e
+pattern Getter(read) = (_ => (x => x.answer)) as read
+if 0 is Getter(read) then read({answer: 42})
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	pattern Getter(read) = (_ => (x => x.answer)) as read
+//│ ║        	                                   ^^^^^^^^
+//│ ╟── Cannot resolve member 'answer' of a value with unknown shape.
+//│ ╟── Parameter 'x' admits values of unknown shape.
+//│ ║  l.+1: 	pattern Getter(read) = (_ => (x => x.answer)) as read
+//│ ║        	                              ^
+//│ ╟── This pattern returns the value here.
+//│ ║  l.+1: 	pattern Getter(read) = (_ => (x => x.answer)) as read
+//│ ║        	                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── 'Getter' is exposed by this compilation unit.
+//│ ║  l.+1: 	pattern Getter(read) = (_ => (x => x.answer)) as read
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
@@ -131,6 +161,37 @@ if 'ok is Strip as result then result
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+// A pattern member of a public class or module is part of the interface as well.
+:e
+class Trimmers { pattern Trimmer = text => text.trim() }
+module TrimmerModule { pattern Trimmer = text => text.trim() }
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	class Trimmers { pattern Trimmer = text => text.trim() }
+//│ ║        	                                           ^^^^^^^^^
+//│ ╟── Cannot resolve member 'trim' of a value with unknown shape.
+//│ ╟── Pattern 'Trimmer' accepts values of unknown shape.
+//│ ║  l.+1: 	class Trimmers { pattern Trimmer = text => text.trim() }
+//│ ║        	                 ^^^^^^^^^^^^^^^
+//│ ╟── Member 'Trimmer' is accessible here.
+//│ ║  l.+1: 	class Trimmers { pattern Trimmer = text => text.trim() }
+//│ ║        	                 ^^^^^^^^^^^^^^^
+//│ ╟── 'Trimmers' is exposed by this compilation unit.
+//│ ║  l.+1: 	class Trimmers { pattern Trimmer = text => text.trim() }
+//│ ╙──      	^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	module TrimmerModule { pattern Trimmer = text => text.trim() }
+//│ ║        	                                                 ^^^^^^^^^
+//│ ╟── Cannot resolve member 'trim' of a value with unknown shape.
+//│ ╟── Pattern 'Trimmer' accepts values of unknown shape.
+//│ ║  l.+2: 	module TrimmerModule { pattern Trimmer = text => text.trim() }
+//│ ║        	                       ^^^^^^^^^^^^^^^
+//│ ╟── Member 'Trimmer' is accessible here.
+//│ ║  l.+2: 	module TrimmerModule { pattern Trimmer = text => text.trim() }
+//│ ║        	                       ^^^^^^^^^^^^^^^
+//│ ╟── 'TrimmerModule' is exposed by this compilation unit.
+//│ ║  l.+2: 	module TrimmerModule { pattern Trimmer = text => text.trim() }
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^
+
 
 // Default resolution accepts a member available on one candidate. Compare
 // ordinary calls, ordinary matches and a mix of matching and calling apply.
@@ -172,6 +233,15 @@ private pattern Constant = _ => 'ok
 Constant.apply(0).toUpperCase()
 //│ = "OK"
 
+// A call through a stored or passed object also receives the result of the definition.
+:expect [1, 1]
+private pattern Loud = (Str as s) => s.toUpperCase()
+private fun applyTo(p, x) = p.apply(x)
+let loud = Loud
+[loud.apply('a).length, applyTo(Loud, 'a).length]
+//│ = [1, 1]
+//│ loud = pattern Loud
+
 
 // The generated apply method passes a known pattern object into its matcher.
 :expect "X"
@@ -190,6 +260,19 @@ Param.apply(ToText, 1).toFixed(0)
 //│ ╙──      	                        ^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+// Inside the definition, a pattern parameter can also be used as a value.
+// This match should return "aa".
+:fixme
+private pattern Twice(pattern P) = x => P.apply(x)
+if 'a is Twice(y => y + y) as r then r
+//│ ╔══[COMPILATION ERROR] This selection of member 'apply' has no resolved target
+//│ ║  l.+1: 	private pattern Twice(pattern P) = x => P.apply(x)
+//│ ╙──      	                                        ^^^^^^^
+//│ ╔══[COMPILATION ERROR] This selection of member 'apply' has no resolved target
+//│ ║  l.+1: 	private pattern Twice(pattern P) = x => P.apply(x)
+//│ ╙──      	                                        ^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 
 // A wildcard passes the caller's type parameter through to the result.
 :expect "OK"
@@ -203,6 +286,39 @@ private pattern Pass = _
 private fun passed[T](x: T) = if x is Pass as y then y
 passed[Str]('ok).toUpperCase()
 //│ = "OK"
+
+// A field of the generic type should keep the caller's type argument as well,
+// whether the match binds the field or rebuilds the instance around it.
+class Box[T](val content: T)
+
+:fixme
+private fun contentOf[T](box: Box[T]) = if box is Box(v) then v
+contentOf[Str](new Box('a)).toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	contentOf[Str](new Box('a)).toUpperCase()
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ║  l.+1: 	private fun contentOf[T](box: Box[T]) = if box is Box(v) then v
+//│ ║        	                                  ^
+//│ ╟── Type parameter 'T' does not specify a member interface.
+//│ ║  l.+1: 	private fun contentOf[T](box: Box[T]) = if box is Box(v) then v
+//│ ╙──      	                      ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:fixme
+private pattern Rebox(pattern P) = Box(P)
+private fun reboxed[T](box: Box[T]) = if box is Rebox(_) as r then r.content
+reboxed[Str](new Box('a)).toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+3: 	reboxed[Str](new Box('a)).toUpperCase()
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ║  l.XX: 	class Box[T](val content: T)
+//│ ║        	                          ^
+//│ ╟── Type parameter 'T' does not specify a member interface.
+//│ ║  l.+2: 	private fun reboxed[T](box: Box[T]) = if box is Rebox(_) as r then r.content
+//│ ╙──      	                    ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 // No range or class test can recover the caller's string here.
@@ -296,6 +412,21 @@ private pattern NumberResult = Int => 1
 //│ ╟── String literal does not contain member 'toFixed'
 //│ ║  l.+2: 	private pattern TextResult = Int => 'x
 //│ ╙──      	                                    ^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Passing a pattern object as an argument admits inputs of unknown shape into its definition,
+// which eager resolution then checks. Here only the generated method of Use receives the object.
+:e // TODO: allow?
+private pattern Shout = text => text.toUpperCase()
+private pattern Use(pattern P) = P
+Use.apply(Shout, 's)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private pattern Shout = text => text.toUpperCase()
+//│ ║        	                                ^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ╟── Pattern 'Shout' accepts values of unknown shape.
+//│ ║  l.+1: 	private pattern Shout = text => text.toUpperCase()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :expect "yes"

@@ -415,6 +415,12 @@ private pattern NestedPair = PairUp & 1
   if 1 is @annotations.compile NestedPair as result then result.0.1.toFixed(1)]
 //│ = ["ONE", "2.0"]
 
+// A rebuilt instance holds the pair of a conjunction in its field.
+:expect ["ONE", "ONE"]
+[if new Pair(1, 2) is Pair((1 => 'one) & _, _) as r then r.first.0.toUpperCase(),
+  if new Pair(1, 2) is @annotations.compile Pair((1 => 'one) & _, _) as r then r.first.0.toUpperCase()]
+//│ = ["ONE", "ONE"]
+
 
 // A string cannot enter the Int arm. The string result of that arm
 // should not make toUpperCase available on the integer from the Str arm.
@@ -448,6 +454,14 @@ private pattern Switched = Str => 1 | Int => 'hi
 [if 1 is @annotations.compile Switched as x then x.toUpperCase(), Switched.apply('s).toFixed(1)]
 //│ = ["HI", "1.0"]
 
+// An extraction parameter is a variable that the pattern of the definition binds. Resolution is
+// not flow-sensitive, so at each use the parameter holds the results of both alternatives,
+// whichever one the input of that use reaches. Default resolution accepts both selections.
+:re
+private pattern FlipTo(x) = (Str => 1 | Int => 'hi) as x
+[if 1 is FlipTo(a) then a.toFixed(1) else 'no, if 's is FlipTo(b) then b.toUpperCase() else 'no]
+//│ ═══[RUNTIME ERROR] TypeError: output33.toFixed is not a function
+
 
 // The choice to rebuild also changes which record fields callers can see.
 // Both matchers should agree on the presence of b.
@@ -457,3 +471,26 @@ private pattern Field(pattern P) = (a: P)
 [if record is Field(_) as value then value is (b: _),
   if record is @annotations.compile Field(_) as value then value is (b: _)]
 //│ = [false, false]
+
+
+// Eager resolution checks all candidates reaching each selection.
+#lang(eagerResolution: true)
+
+// For the same reason as with FlipTo above, eager resolution checks the results of both
+// alternatives at each use.
+:e
+private pattern FlipBack(x) = (Str => 1 | Int => 'hi) as x
+[if 1 is FlipBack(a) then a.toUpperCase() else 'no, if 's is FlipBack(b) then b.toFixed(1) else 'no]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	[if 1 is FlipBack(a) then a.toUpperCase() else 'no, if 's is FlipBack(b) then b.toFixed(1) else 'no]
+//│ ║        	                                                                              ^^^^^^^^^
+//│ ╟── String literal does not contain member 'toFixed'
+//│ ║  l.+1: 	private pattern FlipBack(x) = (Str => 1 | Int => 'hi) as x
+//│ ╙──      	                                                 ^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	[if 1 is FlipBack(a) then a.toUpperCase() else 'no, if 's is FlipBack(b) then b.toFixed(1) else 'no]
+//│ ║        	                          ^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	private pattern FlipBack(x) = (Str => 1 | Int => 'hi) as x
+//│ ╙──      	                                      ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

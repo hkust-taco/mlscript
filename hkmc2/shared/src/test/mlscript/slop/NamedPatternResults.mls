@@ -171,6 +171,20 @@ private fun lastOf(xs) = if xs is
 //│ ╙──      	^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+// The result of a pattern can also flow back into the same pattern, here through a loop.
+:expect 0
+private class Wrapper(val inner)
+private pattern Wrap = x => new Wrapper(x)
+let wrapped = 0
+let count = 0
+while count < 2 do
+  if wrapped is Wrap as next do set wrapped = next
+  set count += 1
+wrapped.inner.inner
+//│ = 0
+//│ count = 2
+//│ wrapped = Wrapper(Wrapper(0))
+
 
 // A definition receives the values that its patterns test. A private definition receives no other value.
 
