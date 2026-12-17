@@ -152,7 +152,14 @@ fun equals(xs: Indexable, ys: Indexable) =
         [] then false
     [] then ys.length === 0
 
-// The following functions are not meant for users; it's meant referred to by Runtime.mls
+// Runtime tuple patterns require a snapshot, including for mutable inputs.
+// A splice caches its finger tree. Rebuilding it through its iterator would
+// traverse the entire sequence even when the pattern drops only one element.
+fun __slice[A](xs: Iterable[A], beg: Int, end: Int): IterableIndexable[A] =
+  let tree = if xs is Splice as s then s.materialize() else FingerTreeList.toFingerTree(xs)
+  FingerTreeList.dropLeftRight(beg, end)(tree)
+
+// Runtime helpers for lazy tuple construction.
 // TODO: use `LazyFingerTree.internals.concat` when this is implemented
 
 fun __concat(...args): LazyIterable[Any] = 

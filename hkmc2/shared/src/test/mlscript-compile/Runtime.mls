@@ -1,7 +1,7 @@
 #lang(0.3.x)
 import "./RuntimeJS.mjs"
 import "./Rendering.mjs"
-import "./LazyArray.mjs"
+import "./LazyFingerTree.mjs"
 import "./Iter.mjs"
 
 open annotations.{ pure }
@@ -110,10 +110,15 @@ module Tuple with
   @pure
   fun sliceArray[A](xs: Array[A], i: Int, j: Int): Array[A] = xs.slice(i, xs.length - j)
   
+  // Repeatedly peeling both ends on Node 24 favors native copies through
+  // 8192 elements. Only native arrays take this path, so a shrinking finger
+  // tree never switches back to copying as it crosses the cutoff.
   @pure
-  fun lazySlice(xs: Indexable, i: Int, j: Int) = LazyArray.dropLeftRight(i, j)(xs)
+  fun lazySlice(xs: Iterable, i: Int, j: Int): IterableIndexable =
+    if xs is Array as arr and arr.length <= 8192 then arr.slice(i, arr.length - j)
+    else LazyFingerTree.__slice(xs, i, j)
   @pure
-  fun lazyConcat(...args) = LazyArray.__concat(...args)
+  fun lazyConcat(...args) = LazyFingerTree.__concat(...args)
   
   @pure
   fun get(xs: Indexable, i: Int) =
@@ -126,7 +131,7 @@ module Tuple with
   
   @pure
   fun isArrayLike(xs) = Iter.isArrayLike(xs)
-  val split = LazyArray.__split
+  val split = LazyFingerTree.__split
 
 module StrOps with
   

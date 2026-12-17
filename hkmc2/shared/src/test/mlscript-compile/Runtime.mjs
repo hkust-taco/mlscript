@@ -3,7 +3,7 @@ const prettyPrint = globalThis.Symbol.for("mlscript.prettyPrint");
 import runtime from "./Runtime.mjs";
 import * as RuntimeJS from "./RuntimeJS.mjs";
 import * as Rendering from "./Rendering.mjs";
-import * as LazyArray from "./LazyArray.mjs";
+import * as LazyFingerTree from "./LazyFingerTree.mjs";
 import * as Iter from "./Iter.mjs";
 let continuation, Runtime1, lambda, lambda1, lambda2, lambda3, lambda4, lambda5, lambda6, lambda$, lambda$1, lambda$2, Capture$scope341, lambda$3, Capture$scope361, lambda$4, lambda$5, continuation$;
 continuation$ = function continuation$(Runtime2, resume) {
@@ -272,7 +272,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         Runtime.Tuple = this
       }
       static {
-        Tuple.split = ("default" in LazyArray ? LazyArray.default : LazyArray).__split;
+        Tuple.split = ("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__split;
       }
       static slice(xs, i, j) {
         let tmp;
@@ -285,12 +285,20 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         return runtime.safeCall(xs.slice(i, tmp))
       }
       static lazySlice(xs, i, j) {
-        let callPrefix;
-        callPrefix = runtime.safeCall(("default" in LazyArray ? LazyArray.default : LazyArray).dropLeftRight(i, j));
-        return runtime.safeCall(callPrefix(xs))
+        let arr, scrut, tmp;
+        if (xs instanceof globalThis.Array) {
+          arr = xs;
+          scrut = arr.length <= 8192;
+          if (scrut === true) {
+            tmp = arr.length - j;
+            return runtime.safeCall(arr.slice(i, tmp))
+          }
+          return runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, i, j));
+        }
+        return runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, i, j));
       }
       static lazyConcat(...args) {
-        return runtime.safeCall(("default" in LazyArray ? LazyArray.default : LazyArray).__concat(...args))
+        return runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__concat(...args))
       }
       static get(xs, i) {
         let scrut, scrut1, tmp;

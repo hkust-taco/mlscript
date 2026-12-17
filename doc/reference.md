@@ -1467,10 +1467,18 @@ tuple and any singleton match immediately. For a longer tuple, `..Palindrome`
 matches the middle recursively, then the guard checks that the endpoints
 agree. The guard preserves the tuple, so the pattern needs no transformation.
 
-On an array, `..` takes a view of the middle in constant time. Slicing a
-view adjusts its bounds on the original array. With constant-time element
-comparisons, the whole match takes linear time. Using `...` would copy
-each remaining middle and take quadratic time.
+A `..` capture is an iterable, indexable shallow snapshot. Replacing an
+element of the source array after the match leaves the capture unchanged.
+Objects stored as elements retain their identity. Use `[...middle]` to
+obtain an array. The capture need not provide a `materialize()` method.
+
+The JavaScript runtime uses a native slice for short arrays. It converts
+large arrays and other iterables to persistent finger trees and shares
+structure when slicing a tree. The first snapshot can take linear time.
+Removing a fixed number of elements from either end of a tree takes
+amortized constant time. With constant-time element comparisons, the
+whole palindrome match takes linear time. Using `...` on an array copies
+each remaining middle and takes quadratic time.
 
 ```mlscript
 pattern Palindrome = [] | [_] | MatchingEnds

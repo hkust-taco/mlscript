@@ -77,7 +77,9 @@ fun concatMiddle(ft1, middle, ft2) = if [ft1, middle, ft2] is
   [left, [...xs, x], Empty] then snoc(concatMiddle(left, xs, Empty), x)
   [left, xs, Single(y)] then snoc(concatMiddle(left, xs, Empty), y)
   [Deep(s1, pre1, dt1, ay1), middle, Deep(s2, ax2, dt2, post2)] then
-    Deep(s1 + s2 + middle.length, pre1, concatMiddle(dt1, toNodes([...ay1, ...middle, ...ax2]), dt2), post2)
+    // At internal levels a middle element is a branch covering several
+    // leaves. Counting branches shifts indices across the join.
+    Deep(s1 + s2 + getAffixSize(middle), pre1, concatMiddle(dt1, toNodes([...ay1, ...middle, ...ax2]), dt2), post2)
 
 // arr should be at most size 8, and at least size 2
 fun toNodes(arr) = if arr is
@@ -91,7 +93,7 @@ fun arrayOfNode(node) = if node is
   Branch2(_, a, b) then [a, b]
   Branch3(_, a, b, c) then [a, b, c]
 
-// affix should be at most size 4
+// Sum leaf counts for an affix or the bounded bridge between two trees.
 fun getAffixSize(arr) = if arr is
   [] then 0
   [a, ...rest] then getNodeSize(a) + getAffixSize(rest)
@@ -137,9 +139,11 @@ object SpliceMarker
 module FingerTreeList with...
 
 
-fun toFingerTree[T](xs: FingerTree[T] | Array[T]): FingerTree[T] = if xs is
+// Consume an arbitrary iterable once without expanding it into a JavaScript
+// argument list, which has a fixed size limit even for ordinary input arrays.
+fun toFingerTree[T](xs: Iterable[T]): FingerTree[T] = if xs is
   FingerTree then xs
-  else mk(...xs) // assume that the input is iterable if not a finger tree
+  else Iter.folded(xs, Empty, (acc, x) => snoc(acc, x))
 
 // amortized O(1)
 fun (+:) cons[T](x: T, xs: FingerTree[T] | Array[T]): FingerTree[T] = if toFingerTree(xs) is
