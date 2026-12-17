@@ -37,3 +37,8 @@ fun nested() = (((2 as 1) as 1) as 1)
 //│ ║  l.+2: 	fun nested() = (((2 as 1) as 1) as 1)
 //│ ║        	                  ^
 //│ ╙── because: cannot constrain  2  <:  1
+
+// The literal satisfies both expectations separately. Comparing the written
+// type to the expected result would require Int <: 1.
+fun narrower: () -> 1
+fun narrower() = 1 as Int

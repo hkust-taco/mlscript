@@ -1,0 +1,39 @@
+:..
+:invalml
+
+// Only the innermost ascription fails. The surrounding checks share its operand.
+:e
+fun nested: () -> Str
+fun nested() = (((1 as Str) as Str) as Str)
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
+//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
+//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
+//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
+//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
+//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
+//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
+//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
+//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  Int  <:  Str
