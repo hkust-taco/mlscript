@@ -243,6 +243,20 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   /** Tuples testing this scrutinee, including empty tuples and spread patterns. */
   def tuples: Iterator[Tuple] = components.collect:
     case tuple: Tuple => tuple
+
+  /** Can deciding the match run a guard or descend into a spread? Both
+    * operations require control to reach this pattern. The caller supplies
+    * the answer for named patterns so recursive definitions need no unfolding.
+    */
+  private[ups] def needsControl(named: Instantiation => Bool): Bool =
+    components.exists:
+      case _: (Guarded | Test) => true
+      case Synonym(instantiation) => named(instantiation)
+      case ClassLike(arguments = args) => args.exists(_.valuesIterator.exists(_.needsControl(named)))
+      case MatchedClassLike(entries = entries) => entries.valuesIterator.exists(_.needsControl(named))
+      case Record(entries = entries) => entries.valuesIterator.exists(_.needsControl(named))
+      case Tuple(leading, spread, _) => spread.nonEmpty || leading.exists(_.needsControl(named))
+      case _: (Literal | Range) => false
   
   /** Simplify the pattern by removing `Never` patterns. */
   def simplify: Pattern[K] = this match

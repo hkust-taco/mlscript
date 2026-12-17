@@ -19,7 +19,9 @@ Bin.apply(2)
 :sjs
 pattern Positive = ((Int as x) where x > 0) => x * 10
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let Positive1;
+//│ let Positive1, matchPattern, matchPrefix;
+//│ matchPattern = globalThis.Symbol.for("mlscript.matchPattern");
+//│ matchPrefix = globalThis.Symbol.for("mlscript.matchPrefix");
 //│ (class Positive extends runtime.Pattern {
 //│   static {
 //│     globalThis.Object.freeze(new this)
@@ -28,22 +30,53 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│     super();
 //│     Positive1 = this;
 //│   }
-//│   unapply(input) {
-//│     let x, guardResult;
+//│   [matchPattern](input) {
+//│     let x, transform, guardResult, lambda;
+//│     lambda = (undefined, function (x1) {
+//│       return x1 * 10
+//│     });
+//│     transform = lambda;
 //│     if (globalThis.Number.isInteger(input)) {
 //│       x = input /* as! Int */;
 //│       guardResult = x > 0;
 //│       if (guardResult === true) {
-//│         let inlinedVal;
-//│         inlinedVal = input * 10;
-//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(inlinedVal, null))
+//│         let lambda1;
+//│         lambda1 = (undefined, function () {
+//│           return runtime.safeCall(transform(input))
+//│         });
+//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda1, null))
 //│       }
 //│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
 //│     }
 //│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
 //│   }
-//│   unapplyStringPrefix(input) {
+//│   unapply(input) {
+//│     let matched, tmp;
+//│     matched = runtime.safeCall(this[matchPattern](input));
+//│     if (matched instanceof runtime.MatchSuccess.class) {
+//│       tmp = runtime.safeCall(matched.output());
+//│       return globalThis.Object.freeze(new runtime.MatchSuccess.class(tmp, null))
+//│     }
+//│     return matched;
+//│   }
+//│   [matchPrefix](input) {
 //│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│   }
+//│   unapplyStringPrefix(input) {
+//│     let matched, output, baseCall, tmp, tmp1, tmp2;
+//│     matched = runtime.safeCall(this[matchPrefix](input));
+//│     if (matched instanceof runtime.MatchSuccess.class) {
+//│       output = matched.output;
+//│       baseCall = runtime.Tuple.get(output, 0);
+//│       tmp = runtime.safeCall(baseCall());
+//│       tmp1 = runtime.Tuple.get(output, 1);
+//│       tmp2 = globalThis.Object.freeze([
+//│         tmp,
+//│         tmp1
+//│       ]);
+//│       return globalThis.Object.freeze(new runtime.MatchSuccess.class(tmp2, null))
+//│     }
+//│     return matched;
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["pattern", "Positive"];

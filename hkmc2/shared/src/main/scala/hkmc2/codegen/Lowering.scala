@@ -453,18 +453,20 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
             methodKeys(defn.body): classKeys =>
               companionKeys: moduleKeys =>
                 val clsDef = debugLowering(defn.extraAnnotations)(LoweringCtx.withSuperBase(defn.sym, base).givenIn {
-                  val (mtds, publicFlds, privateFlds, ctor) = defn match
+                  val (mtds, publicFlds, privateFlds, ctor, keys) = defn match
                     case pd: PatternDef =>
-                      // Compile the pattern definition into `unapply` and `unapplyStringPrefix`
-                      // methods using the `SplitCompiler`, which transliterate the pattern into
-                      // UCS splits that backtrack without any optimizations.
+                      // Translate the whole-value and prefix matchers into UCS splits.
+                      // Public entry points return values, internal ones suspend outputs.
                       val compiler = new ups.SplitCompiler
                       val methods = compiler.compilePattern(pd)
                       // Each method is defined under the symbols that the matches against the pattern select
                       // (see `PatternSymbol.Method`), with the signature that erasure assigned to them. Each
                       // leaf of its split returns a `MatchSuccess` or a `MatchFailure` (see `compilePattern`).
+                      val keys = methods.foldLeft(classKeys):
+                        case (keys, (method, S(helper), _, _)) => keys.updated(method.term, patternHelper(helper))
+                        case (keys, _) => keys
                       val mtds = methods.map:
-                        case (method, params, split) =>
+                        case (method, _, params, split) =>
                           val sourceParams = LoweredParamList.fixed(params)
                           val sourceBody = inScopedBlock(ucs.Normalization(this)(split)(Ret))
                           // The methods of the definition all take its pattern parameters, and the code of each
@@ -480,8 +482,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                       // The body of a definition with pattern parameters declares its `apply` method,
                       // which is lowered like the method of an object.
                       val (declaredMtds, publicFlds, privateFlds, ctor) = gatherMembers(pd.body)
-                      (mtds ::: declaredMtds, publicFlds, privateFlds, ctor)
-                    case _ => gatherMembers(defn.body)
+                      (mtds ::: declaredMtds, publicFlds, privateFlds, ctor, keys)
+                    case _ => gatherMembers(defn.body) :* classKeys
                   val mod = defn.companion match
                     case S(sym) =>
                       sym.defn match
@@ -504,7 +506,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                   val cfgOverride = definitionConfigOverride(defn.extraAnnotations)
                   ClsLikeDefn(defn.owner, defn.sym, defn.bsym, defn.ctorSym, defn.kind,
                     defn.paramsOpt.map(LoweredParamList.fixed), defn.auxParams.map(LoweredParamList.fixed), parent,
-                    mtds, privateFlds, publicFlds, pctor, ctor, mod, bufferable, defn.bsym.asTrm, classKeys)(cfgOverride, defn.annotations)
+                    mtds, privateFlds, publicFlds, pctor, ctor, mod, bufferable, defn.bsym.asTrm, keys)(cfgOverride, defn.annotations)
                 })
                 define(clsDef)
           defn.ext match
@@ -1160,6 +1162,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case _ => ()
     warnStmt
     (sym, disamb) match
+      case (helper: ups.PatternHelper, _) => k(patternHelper(helper))
       case (sym: SimpleSymbol, _) =>
         k(loweringCtx(sym.asSimpleRef.withLocOf(ref)))
       case (sym: BlockMemberSymbol, _) =>
@@ -2102,6 +2105,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         layout.expectedTypes(count)
 
 
+  // A cached split may be lowered in more than one unit. Bind references
+  // to its helpers locally and emit only the ones reached during lowering.
+  private val patternHelpers = collection.mutable.LinkedHashMap.empty[ups.PatternHelper, VarSymbol]
+  private def patternHelper(helper: ups.PatternHelper): Path =
+    patternHelpers.getOrElseUpdate(helper, VarSymbol(helper.id, erasedType = N, mut = false)).asSimpleRef
+
   def program(main: st.Blk, symbolsToPreserve: Set[ScopedSymbol]): Program =
     summon[Erasure].requireCompleted(main)
     
@@ -2116,7 +2125,11 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     
     val blk =
       inScopedBlockExcept(symbolsToPreserve)(using LoweringCtx.empty(symbolsToPreserve ++ topLevelVals)):
-        block(funs ::: rest, R(main.res))(ImplctRet)
+        val body = block(funs ::: rest, R(main.res))(ImplctRet)
+        patternHelpers.foldRight(body):
+          case ((helper, local), tail) =>
+            loweringCtx.collectScopedSym(local)
+            term(helper.definition)(value => Assign(local, value, tail))
     
     Program(
       imports,

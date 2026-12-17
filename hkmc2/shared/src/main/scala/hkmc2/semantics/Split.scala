@@ -191,7 +191,7 @@ object Split:
           lazy val alternative = go(tail)
           val makeConsequent: MakeConsequent = (output, bindings) =>
             bindings.iterator.foldLeft(go(consequent)):
-              case (innerSplit, (symbol, mkTerm)) => Let(symbol, mkTerm(), innerSplit)
+              case (innerSplit, (symbol, binding)) => Let(symbol, compiler.read(binding), innerSplit)
           // Elaboration places the variables of `pattern` in the scope of `consequent`. A branch that uses
           // a variable of a pattern argument there is dropped, like a branch whose pattern is erroneous:
           // its split would refer to a variable that has no binding.

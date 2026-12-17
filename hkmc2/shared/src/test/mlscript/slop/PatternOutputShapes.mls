@@ -460,7 +460,7 @@ private pattern Switched = Str => 1 | Int => 'hi
 :re
 private pattern FlipTo(x) = (Str => 1 | Int => 'hi) as x
 [if 1 is FlipTo(a) then a.toFixed(1) else 'no, if 's is FlipTo(b) then b.toUpperCase() else 'no]
-//│ ═══[RUNTIME ERROR] TypeError: output33.toFixed is not a function
+//│ ═══[RUNTIME ERROR] TypeError: arg$FlipTo$0$.toFixed is not a function
 
 
 // The choice to rebuild also changes which record fields callers can see.
