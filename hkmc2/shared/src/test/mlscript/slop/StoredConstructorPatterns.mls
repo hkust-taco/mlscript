@@ -1,0 +1,199 @@
+:.
+:js
+
+
+// A pattern can name its class through a value that holds the class.
+
+class Plain
+
+:expect [true, false]
+let SavedPlain = Plain
+[new Plain is SavedPlain, 0 is SavedPlain]
+//│ = [true, false]
+//│ SavedPlain = class Plain
+
+// A parameterized class is distinct from its constructor function, which holds the class in its
+// property `class`. A local variable that holds the constructor function is not a pattern.
+
+class Param(val x: Int)
+
+let SavedParam = Param
+//│ SavedParam = fun Param { class: class Param }
+
+:e
+[Param(1) is SavedParam, 0 is SavedParam]
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
+//│ ║  l.+1: 	[Param(1) is SavedParam, 0 is SavedParam]
+//│ ║        	             ^^^^^^^^^^
+//│ ╟── Constructor of class 'Param' cannot be used as a constructor pattern.
+//│ ║  l.XX: 	class Param(val x: Int)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
+//│ ║  l.+1: 	[Param(1) is SavedParam, 0 is SavedParam]
+//│ ║        	                              ^^^^^^^^^^
+//│ ╟── Constructor of class 'Param' cannot be used as a constructor pattern.
+//│ ║  l.XX: 	class Param(val x: Int)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^
+//│ = [false, false]
+
+:e
+fun viaLocal(v) = {
+  let Local = Param
+  v is Local
+}
+viaLocal(Param(1))
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
+//│ ║  l.+3: 	  v is Local
+//│ ║        	       ^^^^^
+//│ ╟── Constructor of class 'Param' cannot be used as a constructor pattern.
+//│ ║  l.XX: 	class Param(val x: Int)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^
+//│ = false
+
+// A local variable that holds the class value of the parameterized class is a pattern.
+:expect [true, false, 3]
+let SavedClass = Param.class
+[Param(1) is SavedClass, 0 is SavedClass, if Param(3) is SavedClass(n) then n else 0]
+//│ = [true, false, 3]
+//│ SavedClass = class Param
+
+// A member or a record field that holds the constructor function stands for the class.
+
+module Holder {
+  val Stored = Param
+  val Class = Param.class
+}
+
+:sjs
+fun viaMember(v) = if v is Holder.Stored(n) then n else 0
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let viaMember;
+//│ viaMember = function viaMember(v) {
+//│   if (v instanceof Holder1.Stored.class) { return v.x }
+//│   return 0;
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [3, 0]
+[viaMember(Param(3)), viaMember(0)]
+//│ = [3, 0]
+
+:sjs
+fun viaClassMember(v) = if v is Holder.Class(n) then n else 0
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let viaClassMember;
+//│ viaClassMember = function viaClassMember(v) {
+//│   if (v instanceof Holder1.Class) { return v.x }
+//│   return 0;
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [4, 0]
+[viaClassMember(Param(4)), viaClassMember(0)]
+//│ = [4, 0]
+
+let constructors = {make: Param, plain: Plain}
+//│ constructors = {make: fun Param { class: class Param }, plain: class Plain}
+
+fun viaField(v) = if v is constructors.make(n) then n else if v is constructors.plain then 1 else 0
+
+:expect [8, 1, 0]
+[viaField(Param(8)), viaField(new Plain), viaField(0)]
+//│ = [8, 1, 0]
+
+class Wrapper(val n: Int) {
+  val Stored = Param
+}
+
+fun viaReceiver(w: Wrapper, v) = if v is w.Stored(n) then n else 0
+
+:expect [9, 0]
+[viaReceiver(Wrapper(1), Param(9)), viaReceiver(Wrapper(1), 0)]
+//│ = [9, 0]
+
+// A pattern that keeps its value returns the scrutinee, and one that rebuilds its value instantiates the
+// class of the constructor function that the member holds.
+
+data class Pair(val a: Int, val b: Int)
+
+module Pairs {
+  val Stored = Pair
+  val Class = Pair.class
+}
+
+fun kept(x) = if x is (Pairs.Stored(_, _) as p) then p else 0
+
+:expect true
+let original = Pair(1, 2)
+kept(original) === original
+//│ = true
+//│ original = Pair(1, 2)
+
+pattern Bump = Pairs.Stored(_, b => b + 1)
+
+fun rebuilt(x) = if x is (Bump as p) then p else 0
+
+[rebuilt(Pair(1, 2)), rebuilt(0)]
+//│ = [Pair(1, 3), 0]
+
+// [test:rebuild-through-stored-class-value]
+// A stored class supplies the constructor directly. Rebuilding must read the member or local
+// that holds it and use the parameter list of the matched class.
+pattern BumpClass = Pairs.Class(_, b => b + 1)
+
+fun viaStoredClass(x) = if x is (BumpClass as p) then p else 0
+
+:expect [Pair(1, 3), 0]
+[viaStoredClass(Pair(1, 2)), viaStoredClass(0)]
+//│ = [Pair(1, 3), 0]
+
+fun viaLocalClass(x) = {
+  let Local = Pair.class
+  if x is Local(_, b => b + 1) as p then p else 0
+}
+
+:expect [Pair(2, 4), 0]
+[viaLocalClass(Pair(2, 3)), viaLocalClass(0)]
+//│ = [Pair(2, 4), 0]
+
+open annotations.{ compile }
+
+fun viaCompiledClass(x) = if x is (@compile Pairs.Class(_, b => b + 1)) as p then p else 0
+
+:expect [Pair(3, 5), 0]
+[viaCompiledClass(Pair(3, 4)), viaCompiledClass(0)]
+//│ = [Pair(3, 5), 0]
+
+// A fixed-point matcher rebuilds the enclosing pair after rewriting its first field.
+pattern Step = (0 => 1) | Pairs.Class(Step, _)
+pattern Steps = @compile (Step as Steps | _)
+
+:expect Pair(1, 2)
+if Pair(0, 2) is Steps as p then p else 0
+//│ = Pair(1, 2)
+
+
+// Only the first parameter list supplies positional patterns. A match that preserves
+// its input keeps the values from every parameter list.
+class Curried(val first: Int)(val second: Int)
+module Values { val Saved = Curried.class }
+
+:expect [1, 2, true]
+let originalCurried = Curried(1)(2)
+if originalCurried is Values.Saved(a) as p then [a, p.second, p === originalCurried] else 0
+//│ = [1, 2, true]
+//│ originalCurried = Curried(1)
+
+// [test:rebuild-curried-class]
+// FIXME: Rebuilding supplies only the first parameter list. Partial application gives
+// the match a function as its output even though the pattern should produce an instance.
+:fixme
+:expect [true, true, true]
+fun viaDirect(x) = if x is Curried(a => a + 1) as p then p else 0
+fun viaSaved(x) = if x is Values.Saved(a => a + 1) as p then p else 0
+fun compiledSaved(x) = if x is (@compile Values.Saved(a => a + 1)) as p then p else 0
+[viaDirect(originalCurried) is Curried,
+ viaSaved(originalCurried) is Curried,
+ compiledSaved(originalCurried) is Curried]
+//│ ═══[RUNTIME ERROR] Expected: '[true, true, true]', got: '[false, false, false]'
+//│ = [false, false, false]

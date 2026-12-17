@@ -133,7 +133,7 @@ fun foo(x, y) =
 //│   define M as object M¹ {
 //│     method foo2¹ = fun foo2⁰() { set y1 = 2; return +⁰(x, y1) }
 //│   };
-//│   return foo3⁰(M¹)
+//│   return foo3⁰(M²)
 //│ };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -220,18 +220,18 @@ module M with
 M.A().get
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let tmp;
-//│ define M² as class M³
-//│ module M⁴ {
+//│ define M³ as class M⁴
+//│ module M⁵ {
 //│   val x⁰;
 //│   constructor {
 //│     let scrut, tmp1;
 //│     define A⁰ as class A² {
 //│       constructor A¹
 //│       method get⁰ = fun get¹ {
-//│         return +⁰(M⁴.this.x¹, M⁴.this.x¹)
+//│         return +⁰(M⁵.this.x¹, M⁵.this.x¹)
 //│       }
 //│     };
-//│     set scrut = M⁴.this.A¹();
+//│     set scrut = M⁵.this.A¹();
 //│     match scrut
 //│       A² =>
 //│         set tmp1 = 2;
@@ -243,7 +243,7 @@ M.A().get
 //│     end
 //│   }
 //│ };
-//│ set tmp = M⁴.A¹();
+//│ set tmp = M⁵.A¹();
 //│ return tmp.get¹
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 4

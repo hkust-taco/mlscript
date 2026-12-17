@@ -4,6 +4,12 @@
 id"()" === ()
 //│ = true
 
+// The prelude binding lives in the runtime module for class references as well as values.
+:expect [true, true, false]
+fun isUnit(x) = x is id"()"
+[id"()".class === ()!class, isUnit(()), isUnit(0)]
+//│ = [true, true, false]
+
 :expect [true, false]
 fun shadow() =
   object id"()"

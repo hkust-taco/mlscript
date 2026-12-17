@@ -9,7 +9,7 @@ import hkmc2.utils.*
 import document.*
 import document.Document
 import semantics.{
-  BaseTypeSymbol, BlockMemberSymbol, Elaborator, InnerSymbol, LabelSymbol, LocalVarSymbol, ModuleOrObjectSymbol, Symbol,
+  BaseTypeSymbol, BlockMemberSymbol, Elaborator, InnerSymbol, LabelSymbol, LocalVarSymbol, ClassSymbol, Symbol,
   TempSymbol, TermSymbol,
 },
   Elaborator.State
@@ -780,7 +780,7 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   private val cachedMemoryImport = MutMap.empty[(Str, Str), SymIdx]
   private val cachedFunctionImports = MutMap.empty[(Str, Str), FuncIdx]
 
-  private val singletons = MutMap.empty[ModuleOrObjectSymbol, () => Ctx.SingletonInfo]
+  private val singletons = MutMap.empty[ClassSymbol, () => Ctx.SingletonInfo]
   private val virtualTables = MutMap.empty[BaseTypeSymbol, () => Ctx.VirtualTable]
   private def imports: Seq[Import[?]] =
     val importedFuncs = funcs.collect:
@@ -1034,17 +1034,17 @@ class Ctx(using Elaborator.Ctx, State) extends ToWat:
   def getGlobals: Seq[ScopedSymbol] = namedGlobals.keys.toSeq
 
   /** Checks whether singleton metadata has been registered for object symbol `sym`. */
-  def containsSingleton(sym: ModuleOrObjectSymbol): Bool = singletons.contains(sym)
+  def containsSingleton(sym: ClassSymbol): Bool = singletons.contains(sym)
 
   /** Returns singleton metadata for `sym` when it denotes a registered singleton object. */
   def getSingletonInfo(sym: InnerSymbol): Opt[Ctx.SingletonInfo] = sym match
-    case obj: ModuleOrObjectSymbol => singletons.get(obj).map(_())
+    case obj: ClassSymbol => singletons.get(obj).map(_())
     case _ => N
 
   /** Registers singleton metadata for object symbol `sym`.
     * Delay resolving imported storage and its types until the singleton is actually used.
     */
-  def registerSingleton(sym: ModuleOrObjectSymbol, info: => Ctx.SingletonInfo): Unit =
+  def registerSingleton(sym: ClassSymbol, info: => Ctx.SingletonInfo): Unit =
     lazy val cached = info
     singletons(sym) = () => cached
 

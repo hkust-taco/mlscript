@@ -594,7 +594,7 @@ class AppShape(val receiver: CoreTermShape, val args: Term, val src: Term.App)(u
 
 class NewShape(val receiver: DefnShape, val classTarget: ClassValueTarget, val clsMarks: Ls[Marks], val argss: Ls[Term], val src: Term.New,
     val supplied: Opt[Ls[TypeArgument]])(using DebugPrinter) extends CoreShape:
-  def cls: BaseTypeSymbol = ClassValueShape.classSymbol(classTarget)
+  def cls: ClassSymbol = ClassValueShape.classSymbol(classTarget)
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     if isSaturated then receiver.getInstanceMember(name).withMarks(clsMarks)
     else MemberLookup.Missing
@@ -610,13 +610,13 @@ class NewShape(val receiver: DefnShape, val classTarget: ClassValueTarget, val c
   * function, or the declaration of an object. Keep the source definition in the inference
   * shape so lowering does not need a separate mutable access-mode annotation.
   */
-type ClassValueTarget = BaseTypeSymbol | ClassCtorSymbol
+type ClassValueTarget = ClassSymbol | ClassCtorSymbol
 
 final class ClassValueShape(val target: ClassValueTarget, val parent: Opt[TermShape])
     extends DefnShape(ClassValueShape.definitionOf(target), parent):
   /** Whether this is the class of an object. The definition of an object otherwise denotes the object,
     * which is an instance of this class and holds the object's members. This value is neither. */
-  def ofObject: Bool = defn.isInstanceOf[ModuleOrObjectDef]
+  def ofObject: Bool = defn.isInstanceOf[ClassDef.Singleton]
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
     !ofObject && super.isInstanceOfClass(cls)
   override protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
@@ -625,11 +625,11 @@ final class ClassValueShape(val target: ClassValueTarget, val parent: Opt[TermSh
   override def toString: Str = s"ClassValueShape($target, $parent)"
 
 object ClassValueShape:
-  def classSymbol(target: ClassValueTarget): BaseTypeSymbol = target match
-    case cls: BaseTypeSymbol => cls
+  def classSymbol(target: ClassValueTarget): ClassSymbol = target match
+    case cls: ClassSymbol => cls
     case ctor: ClassCtorSymbol => ctor.associatedCls
 
-  def definitionOf(target: ClassValueTarget): ClassDef | ModuleOrObjectDef = classSymbol(target).defn.get
+  def definitionOf(target: ClassValueTarget): ClassDef = classSymbol(target).defn.get
 
   /** Read the originating unit's completed interpretation. Later inference must
     * preserve both the class identity and whether its operand needs unwrapping.
@@ -957,14 +957,14 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
   /** Instance lookup is shared by constructor calls and explicit `new`.
     * Inherited members retain their marks before the caller adds its captures. */
   def getInstanceMember(name: MemberKey)(using ResolutionContext): MemberLookup = defn match
-    case cd: (ClassDef | ModuleOrObjectDef) => MemberLookup.inClass(cd, ext, name)
+    case cd: (ClassDef | ModuleDef) => MemberLookup.inClass(cd, ext, name)
     case _: TermDefinition => ext.fold[MemberLookup](MemberLookup.Missing)(_.getMember(name))
     case _ => MemberLookup.Missing
   /** Nominal ancestry of this definition, independent of whether its value is an instance. */
   def classExtends(cls: ClassLikeDef)(using ResolutionContext): Bool =
     clsDef.contains(cls) || ext.exists(_.isInstanceOfClass(cls))
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool = defn match
-    case _: (ModuleOrObjectDef | PatternDef) => classExtends(cls)
+    case _: (ModuleDef | ClassDef.Singleton | PatternDef) => classExtends(cls)
     case _ => false
   lazy val clsDef = defn match
     case defn: ClassLikeDef => S(defn)
@@ -975,6 +975,7 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
     case _ => N
   def describe: Str =
     s"${defn match
+      case defn: ClassDef.Singleton => "object "
       case defn: ClassDef => return defn.kind.desc + " value"
       case defn: TypeLikeDef => defn.kind.desc + " "
       case defn: TermDefinition =>
@@ -1025,7 +1026,7 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
     defn match
     // The value of a pattern is an object too: one that declares its own `apply` method, or a pattern
     // object, whose parent declares its methods (see `PatternDef.isPatternObject`).
-    case defn: (ModuleOrObjectDef | PatternDef) =>
+    case defn: (ModuleDef | ClassDef.Singleton | PatternDef) =>
       MemberLookup.inClass(defn, ext, name)
     case cls: ClassDef if cls.annotations.exists(_.isInstanceOf[Annot.Bufferable]) =>
       name match

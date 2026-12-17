@@ -168,7 +168,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
                 val fieldSymbol = TempSymbol(N, initErasedType = N, param.sym.nme)
                 ((fieldSymbol, param.toLoc) :: argAcc, fieldAcc + ((param.sym.id: Ident | Int) -> fieldSymbol))
               (S(arguments.reverse), fields)
-          case _: ModuleOrObjectSymbol => empty
+          case _: ModuleSymbol => empty
         case _: syntax.Literal => empty
       val consequent = Split.Else(multiMatcherBranch(specialized, scrutinee, classFields))
       Branch(scrutinee.safeRef, head.toFlatPattern(classFieldArguments), consequent) :: branches
@@ -326,11 +326,10 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
                 makeBindings(spreads ::: currentBindings)
             val output =
               if rebuildNeeded then
-                `new`(
-                  constructor,
-                  tup(fields.reverseIterator.map(_._2 |> fld).toSeq*) :: Nil,
-                  s"rebuilt ${head.symbol.nme}"
-                )
+                val cls = head.symbol match
+                  case cls: ClassSymbol => cls
+                  case _: ModuleSymbol => lastWords("A module has no constructor fields to rebuild")
+                `new`(constructor, tup(fields.reverseIterator.map(_._2 |> fld).toSeq*) :: Nil, cls)
               else
                 scrutinee.safeRef
             makeConsequent(output, bindings)

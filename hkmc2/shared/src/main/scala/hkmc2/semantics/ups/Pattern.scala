@@ -375,7 +375,7 @@ object Pattern:
     * references to the same constructor into one matcher branch.
     */
   final class ClassLikeHead(
-      val symbol: ClassSymbol | ModuleOrObjectSymbol,
+      val symbol: ClassSymbol | ModuleSymbol,
       val constructor: Term
   ) extends Located:
     def toLoc: Opt[Loc] = constructor.toLoc

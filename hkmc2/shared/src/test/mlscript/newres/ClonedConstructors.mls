@@ -76,9 +76,15 @@ fun throughVariableClass(x) = if x is @compile ctor.class(3) then true else fals
 [throughVariableClass(Direct(3)), throughVariableClass(Direct(4))]
 //│ = [true, false]
 
-// The pattern instantiator mistakes a local constructor value for a pattern
-// parameter and looks it up in the pattern-argument substitution.
-:fixme
+// A local variable that holds the constructor function is not a pattern (see slop/StoredConstructorPatterns.mls).
+// The compiled pattern matches no value.
+:e
 fun throughVariable(x) = if x is @compile ctor(3) then true else false
-//│ /!!!\ Uncaught error: java.util.NoSuchElementException: key not found: ctor
-
+throughVariable(Direct(3))
+//│ ╔══[COMPILATION ERROR] Resolution error in constructor
+//│ ║  l.+1: 	fun throughVariable(x) = if x is @compile ctor(3) then true else false
+//│ ║        	                                          ^^^^^^^
+//│ ╟── Constructor of class 'Direct' cannot be used as a constructor pattern.
+//│ ║  l.XX: 	data class Direct(val value)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ = false

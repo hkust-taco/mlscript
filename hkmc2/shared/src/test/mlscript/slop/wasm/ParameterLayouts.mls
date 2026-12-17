@@ -28,7 +28,7 @@ trailing(1, 2, 3)
 //│ ║  l.+1: 	fun trailing(x, ...xs, y) = y
 //│ ╙──      	            ^^^^^^^^^^^^^
 //│ ═══[COMPILATION ERROR] This runtime operation is not supported by the WebAssembly backend
-//│ ═══[COMPILATION ERROR] WatBuilder::result for object selection `Tuple` not implemented yet
+//│ ═══[COMPILATION ERROR] This runtime operation is not supported by the WebAssembly backend
 
 // * Constructors bind omitted optional fields to null.
 :expect null

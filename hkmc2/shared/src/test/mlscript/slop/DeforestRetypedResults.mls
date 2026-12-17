@@ -390,11 +390,11 @@ arrived(route(true, true, 1))
 //│   return null
 //│ };
 //│ @private
-//│ define stop¹ as fun stop⁰(): Away⁰ {
+//│ define stop¹ as fun stop⁰(): Away¹ {
 //│   throw globalThis⁰.Error⁰("stop")
 //│ };
 //│ @private
-//│ define halt¹ as fun halt⁰(): Away⁰ {
+//│ define halt¹ as fun halt⁰(): Away¹ {
 //│   throw globalThis⁰.Error⁰("halt")
 //│ };
 //│ @private
@@ -422,7 +422,7 @@ arrived(route(true, true, 1))
 //│ define arrived⁰ as fun arrived¹(a: Function⁰): Int⁰ {
 //│   return (a() as! Int⁰)
 //│ };
-//│ define Away¹ as object Away⁰;
+//│ define Away² as object Away¹;
 //│ @data
 //│ define Step¹ as class Step² {
 //│   val x²: Int⁰;

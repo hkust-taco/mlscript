@@ -122,7 +122,7 @@ modSome(Some(17), 3)
 //│             return Some⁰(arg$Some$0$)
 //│         end
 //│       None⁰ =>
-//│         return None⁰
+//│         return None¹
 //│       else
 //│         throw new globalThis⁰.Error⁰("match error")
 //│     end

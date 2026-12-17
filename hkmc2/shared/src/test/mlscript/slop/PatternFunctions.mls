@@ -163,6 +163,12 @@ if 8 is Nullable(Half) as r then r else -1
 let halfPattern = Half
 //│ halfPattern = pattern Half
 
+:expect [true, false]
+let SavedHalf = Half
+[8 is SavedHalf, "a" is SavedHalf]
+//│ = [true, false]
+//│ SavedHalf = pattern Half
+
 :expect MatchSuccess(5, null)
 halfPattern.unapply(10)
 //│ = MatchSuccess(5, null)

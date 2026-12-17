@@ -282,8 +282,8 @@ if stored === WithClassValue.class then new stored else WithClassValue
 //│ ║  l.+1: 	let stored = WithClassValue.class
 //│ ╙──      	             ^^^^^^^^^^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] The WebAssembly backend does not support using a class as a value
+//│ ║  l.+1: 	let stored = WithClassValue.class
+//│ ╙──      	             ^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] The WebAssembly backend does not support using a class as a value
 //│ ║  l.+2: 	if stored === WithClassValue.class then new stored else WithClassValue
 //│ ╙──      	              ^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] The WebAssembly backend requires a statically known class for construction
-//│ ║  l.+2: 	if stored === WithClassValue.class then new stored else WithClassValue
-//│ ╙──      	                                        ^^^^^^^^^^

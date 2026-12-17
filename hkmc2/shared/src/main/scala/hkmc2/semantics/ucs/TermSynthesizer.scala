@@ -30,6 +30,17 @@ trait TermSynthesizer(using State):
     sel.resolvedTargets = target :: Nil
     sel.resolvedMembers = member :: Nil
     sel
+  /** A term that evaluates to the class of the constructor pattern `ctor`, which matches the instances of
+    * a class. The head of such a pattern evaluates to the class, unless resolution found it to hold the
+    * constructor function of the class (see NewResolver.constructorPattern). A constructor function holds
+    * its class in its property `class`, which has no member declaration. The selection of that property
+    * resolves to the class, whose parameter lists an instantiation of the result fills. */
+  protected final def classTerm(ctor: Pattern.Constructor): Term = ctor.resolvedTargets match
+    case (function: ClassCtorSymbol) :: Nil =>
+      val cls = sel(ctor.target, "class")
+      cls.resolvedTargets = function.associatedCls :: Nil
+      cls
+    case _ => ctor.target
   /** The selection of the generated method `method` of a pattern definition on `p`, a reference to that
     * pattern. A call of the selection takes the signature that erasure assigned to the method. */
   protected final def sel(p: Term, method: PatternSymbol#Method): Term.NewSel =
@@ -47,8 +58,10 @@ trait TermSynthesizer(using State):
   protected final def app(l: Term, r: Term, label: Str): Term.App = app(l, r, FlowSymbol(label))
   protected final def app(l: Term, r: Term, s: FlowSymbol): Term.App =
     Term.App(l, r)(App(Dummy, Dummy), N, s)
-  protected final def `new`(cls: Term, args: Ls[Term], label: Str): Term.New = 
-    Term.New(cls, args, N)(FlowSymbol.neww(), N)
+  /** Instantiate a known class through its runtime reference. A reference to a stored class
+    * resolves to the storage location, so lowering needs the matched class to recover its parameters. */
+  protected final def `new`(cls: Term, args: Ls[Term], symbol: ClassSymbol): Term.New =
+    Term.New(cls, args, N)(FlowSymbol.neww(), N, S(symbol))
   protected final def rcd(fields: RcdField*): Term.Rcd = Term.Rcd(false, fields.toList)
   
   protected final def splitLet(sym: LocalVarSymbol, term: Term)(inner: Split): Split =
@@ -104,12 +117,12 @@ trait TermSynthesizer(using State):
     val body = ObjBody(Term.Blk(methods(symbol), Term.Lit(UnitLit(false))))
     // The declaration of the class is the one that the elaborator builds for a written refinement, which
     // lowering reads to define the class and the cloner reads to copy the term (see `Elaborator.mkNew`).
-    val extension = new Term.New(parent, Nil, N)(FlowSymbol.neww(), N)
+    val extension = new Term.New(parent, Nil, N)(FlowSymbol.neww(), N, N)
     val definition = ClassDef.Plain(N, syntax.Cls, symbol, BlockMemberSymbol(symbol.nme, Nil), Nil,
       S(extension), body, N, Nil, Nil, N, ctorAnnotations = Nil)(loc, loc, N)
     symbol.defn = S(definition)
     definition.bsym.complete()
-    new Term.New(parent, Nil, S(symbol -> body))(FlowSymbol.neww(), N).withLoc(loc)
+    new Term.New(parent, Nil, S(symbol -> body))(FlowSymbol.neww(), N, N).withLoc(loc)
 
   /** Make a term that looks like `runtime.Pattern` with its symbol. */
   private def patternClass = sel(runtimeRef, State.patternClsSymbol)
@@ -179,16 +192,16 @@ trait TermSynthesizer(using State):
     if fields.isEmpty then `null` else Term.Rcd(false, fields)
   
   protected final def makeMatchSuccess(output: Term) =
-    `new`(matchSuccessClass, tup(fld(output), fld(`null`)) :: Nil, "result of `MatchSuccess`")
+    `new`(matchSuccessClass, tup(fld(output), fld(`null`)) :: Nil, State.matchSuccessClsSymbol)
   
   protected final def makeMatchSuccess(output: Term, bindings: Term) =
-    `new`(matchSuccessClass, tup(fld(output), fld(bindings)) :: Nil, "result of `MatchSuccess`")
+    `new`(matchSuccessClass, tup(fld(output), fld(bindings)) :: Nil, State.matchSuccessClsSymbol)
   
   protected final def makeMatchSuccess(output: Term, fields: Ls[RcdField | RcdSpread]) =
-    `new`(matchSuccessClass, tup(fld(output), fld(makeBindings(fields))) :: Nil, "result of `MatchSuccess`")
+    `new`(matchSuccessClass, tup(fld(output), fld(makeBindings(fields))) :: Nil, State.matchSuccessClsSymbol)
     
   protected final def makeMatchFailure(errors: Term = Term.Lit(UnitLit(true))) =
-    `new`(matchFailureClass, tup(fld(errors)) :: Nil, "result of `MatchFailure`")
+    `new`(matchFailureClass, tup(fld(errors)) :: Nil, State.matchFailureClsSymbol)
 
   /** Make a `Branch` that calls `Pattern` symbols' `unapply` functions. */
   def makeLocalPatternBranch(

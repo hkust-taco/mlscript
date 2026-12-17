@@ -166,7 +166,7 @@ sealed trait ResolvableImpl extends ShapeHost, PossiblyErroneous:
       case t: Term.SynthSel => t.copy()(t.sym, t.resSym, t.typ, t.originalCtx)
       case t: Term.LeadingDotSel => t.copy()(t.originalCtx)
       case t: Term.SelProj => t.copy()(t.sym, t.resSym, t.typ, t.originalCtx)
-      case t: Term.New => t.copy()(t.resSym, t.typ)
+      case t: Term.New => t.copy()(t.resSym, t.typ, t.knownClass)
     .withLocOf(this)
     .asInstanceOf
   
@@ -189,7 +189,7 @@ sealed trait ResolvableImpl extends ShapeHost, PossiblyErroneous:
       case t: Term.SynthSel => t.copy()(t.sym, t.resSym, S(typ), t.originalCtx)
       case _: Term.LeadingDotSel => lastWords(s"Cannot attach a type to leading dot selection: ${this.showDbg}")
       case t: Term.SelProj => t.copy()(t.sym, t.resSym, S(typ), t.originalCtx)
-      case t: Term.New => t.copy()(t.resSym, S(typ))
+      case t: Term.New => t.copy()(t.resSym, S(typ), t.knownClass)
     .withLocOf(this)
     .asInstanceOf
   
@@ -247,8 +247,8 @@ sealed trait ResolvableImpl extends ShapeHost, PossiblyErroneous:
   def callableDefn: Opt[CallableDefinition] = defn.flatMap:
     CallableDefinition.fromDefn(_)
   
-  def singletonDefn: Opt[ModuleOrObjectDef] = typDefn match
-    case S(td: ModuleOrObjectDef) => S(td)
+  def singletonDefn: Opt[ModuleDef] = typDefn match
+    case S(td: ModuleDef) => S(td)
     case _ => N
 
 object Resolvable:
@@ -309,7 +309,7 @@ case class SrcScope(outer: Elaborator.OuterCtx, parent: Opt[SrcScope]):
     * which may still be in the process of being elaborated. Notably, a subclass of `owner` cannot access these members. */
   def canAccessPrivatesOf(owner: ClassLikeDef): Bool =
     def grantsAccess(inner: InnerSymbol): Bool =
-      (inner is owner.sym) || owner.bsym.asCls.exists(_ is inner) || owner.bsym.asModOrObj.exists(_ is inner)
+      (inner is owner.sym) || owner.bsym.asCls.exists(_ is inner) || owner.bsym.asMod.exists(_ is inner)
     outer.inner.exists(grantsAccess) || parent.exists(_.canAccessPrivatesOf(owner))
 
 object SrcScope:
@@ -416,8 +416,11 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
   case Rcd(mut: Bool, stats: Ls[Statement]) extends Term, ShapeHost
   case Quoted(body: Term)
   case Unquoted(body: Term)
+  /** Instantiate the class obtained by evaluating `cls`. For constructions synthesized after resolution,
+    * `knownClass` can supply the constructor signature independently of the term that holds the class.
+    * Source constructions obtain this information from resolution of the operand and the construction. */
   case New(cls: Term, args: Ls[Term], rft: Opt[ClassSymbol -> ObjBody])
-    (val resSym: FlowSymbol, val typ: Opt[Type]) extends Term, ResolvableImpl
+    (val resSym: FlowSymbol, val typ: Opt[Type], val knownClass: Opt[ClassSymbol]) extends Term, ResolvableImpl
   case DynNew(cls: Term, args: Ls[Term])
   /** A source type ascription. Its erased target identifies the runtime representation of the result. */
   case Asc(term: Term, ty: Term) extends Term, HasDelayedErasedType[ErasedValueType]
@@ -835,7 +838,7 @@ object TermDefFlags { val empty: TermDefFlags = TermDefFlags(false, false) }
  * symbol, the declaration is moduleful and the symbol is the symbol of
  * the module's type
  */
-final case class Modulefulness(msym: Opt[ModuleOrObjectSymbol])(val modified: Bool):
+final case class Modulefulness(msym: Opt[ModuleSymbol])(val modified: Bool):
   
   def isModuleful: Bool = msym.isDefined
   
@@ -843,9 +846,9 @@ final case class Modulefulness(msym: Opt[ModuleOrObjectSymbol])(val modified: Bo
    * Return Some of the module definition if it is moduleful; None
    * otherwise.
    */
-  def mdef: Opt[ModuleOrObjectDef] = msym match
+  def mdef: Opt[ModuleDef] = msym match
     case S(msym) => msym.defn match
-      case S(defn: ModuleOrObjectDef) => S(defn)
+      case S(defn: ModuleDef) => S(defn)
       case N => lastWords(s"no definition for module symbol $msym")
     case N => N
 
@@ -888,7 +891,7 @@ final case class TermDefinition(
     annotations: Ls[Annot],
     companion: Opt[CompanionSymbol],
 )(val toLoc: Opt[Loc], val headerLoc: Opt[Loc],
-  // Lexical binding site, as ModuleOrObjectDef.path; absent for synthetic definitions.
+  // Lexical binding site, as ModuleDef.path; absent for synthetic definitions.
   val scope: Opt[SrcScope],
 ) extends CompanionValue:
   require(k is tsym.k)
@@ -1060,7 +1063,7 @@ sealed abstract class Declaration extends Located:
     * parameter. Only these can be in patterns constructor position. */
   def isPatternConstructor: Bool = this match
     case _: (TermDefinition | TypeDef | TyParam) => false
-    case d: ModuleOrObjectDef => d.kind isnt Mod
+    case _: ModuleDef => false
     case _: (PatternDef | ClassDef) => true
     case p: Param => p.flags.pat
 
@@ -1081,17 +1084,16 @@ sealed abstract class Definition extends Declaration, Statement, PossiblyErroneo
     case mod @ Annot.Modifier(Keyword.`staged`) => mod
   def describeRef: Str = this match
     case td: TermDefinition => s"term '${td.sym.nme}'"
-    case cls: ClassDef => s"class '${cls.sym.nme}'"
-    case mod: ModuleOrObjectDef =>
-      if mod.kind is Mod then s"module '${mod.sym.nme}'"
-      else s"object '${mod.sym.nme}'"
+    case cls: ClassDef => s"${cls.kind.desc} '${cls.sym.nme}'"
+    case mod: ModuleDef =>
+      s"module '${mod.sym.nme}'"
     case td: TypeDef => s"type '${td.bsym.nme}'"
     case pat: PatternDef => s"pattern '${pat.sym.nme}'"
 
 sealed trait CompanionValue extends Definition
 
-type CompanionSymbol = ModuleOrObjectSymbol | TypeAliasSymbol | ClassSymbol
-type ClassCompanionSymbol = ModuleOrObjectSymbol | TypeAliasSymbol
+type CompanionSymbol = ModuleSymbol | TypeAliasSymbol | ClassSymbol
+type ClassCompanionSymbol = ModuleSymbol | TypeAliasSymbol
 type ModuleCompanionSymbol = TypeAliasSymbol | ClassSymbol
 
 
@@ -1114,11 +1116,18 @@ sealed abstract class ClassLikeDef extends TypeLikeDef:
   val body: ObjBody
   val companion: Opt[CompanionSymbol]
   val annotations: Ls[Annot]
+  /** The term that shares this definition's runtime binding. Error recovery
+    * can leave multiple classes under one name. A generated value belongs
+    * only to the class that introduced it. */
+  def termCompanion: Opt[TermSymbol] = this match
+    case obj: ClassDef.Singleton => S(obj.value)
+    case cls: ClassDef.Parameterized => cls.ctorSym
+    case _ => bsym.asTrm.filterNot(_.isInstanceOf[ClassCtorSymbol | ObjectSymbol])
   def classCompanion = companion match
     case S(sym: ClassSymbol) => S(sym)
     case _ => N
   def moduleCompanion = companion match
-    case S(sym: ModuleOrObjectSymbol) => S(sym)
+    case S(sym: ModuleSymbol) => S(sym)
     case _ => N
   def extraAnnotations(using Ctx): Ls[Annot] = annotations.filter:
     case Annot.Modifier(Keyword.`declare` | Keyword.`abstract` | Keyword.`data`) => false
@@ -1126,15 +1135,14 @@ sealed abstract class ClassLikeDef extends TypeLikeDef:
     case _ => true
 
 
-case class ModuleOrObjectDef(
+case class ModuleDef(
   owner: Opt[InnerSymbol], 
-  sym: ModuleOrObjectSymbol, 
+  sym: ModuleSymbol,
   bsym: BlockMemberSymbol,
   tparams: Ls[TyParam], 
   paramsOpt: Opt[ParamList], 
   auxParams: Ls[ParamList], 
   ext: Opt[New],
-  kind: ClsLikeKind,
   body: ObjBody,
   companion: Opt[ModuleCompanionSymbol],
   annotations: Ls[Annot],
@@ -1143,6 +1151,7 @@ case class ModuleOrObjectDef(
   val toLoc: Opt[Loc],
   val headerLoc: Opt[Loc],
 ) extends ClassLikeDef, CompanionValue:
+  val kind = syntax.Mod
   val ctorSym: Option[ClassCtorSymbol] = N
 
 case class PatternDef(
@@ -1282,6 +1291,27 @@ object ClassDef:
       // A cloned class has its own field symbols and erasures. Follow its parameter bindings.
       param.fldSym.flatMap(_.asTrm).getOrElse(lastWords(s"Missing field for parameter ${param.sym.nme} of ${sym.nme}"))
   
+  /** The class declared by an object. Its value and class share a source name
+    * and become available together when the overload set completes. */
+  final case class Singleton(
+      owner: Opt[InnerSymbol],
+      sym: ClassSymbol,
+      bsym: BlockMemberSymbol,
+      tparams: Ls[TyParam],
+      paramsOpt: Opt[ParamList],
+      auxParams: Ls[ParamList],
+      ext: Opt[New],
+      body: ObjBody,
+      annotations: Ls[Annot],
+  )(val toLoc: Opt[Loc], val headerLoc: Opt[Loc]) extends ClassDef:
+    val kind = syntax.Obj
+    val ctorSym = N
+    val ctorAnnotations = Nil
+    val ctorLoc = N
+    val companion = N
+    val value: ObjectSymbol = bsym.asObject.get
+    require(value.associatedCls is sym)
+
   case class Plain(
       owner: Opt[InnerSymbol],
       kind: ClsLikeKind,

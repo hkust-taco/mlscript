@@ -48,10 +48,15 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
     case _ => false
   
   // Finds the locals that this block accesses/mutates, and the definitions which it could use.
-  private def blkAccessesShallow(b: Block): AccessInfo =
+  private def blkAccessesShallow(b: Block): AccessInfo = accessesShallow(_.applyBlock(b))
+  
+  // Finds the same accesses in a path that a definition evaluates outside of its blocks.
+  private def pathAccessesShallow(p: Path): AccessInfo = accessesShallow(_.applyPath(p))
+  
+  private def accessesShallow(visit: BlockTraverserShallow => Unit): AccessInfo =
     var accessed: MutAccessInfo = MutAccessInfo.empty
     new BlockTraverserShallow:
-      applyBlock(b)
+      visit(this)
       
       override def applyBlock(b: Block): Unit = b match
         case s: Scoped =>
@@ -84,6 +89,8 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
       
       override def applyPath(p: Path): Unit = p match
         case Value.SimpleRef(_: BuiltinSymbol) => super.applyPath(p)
+        case Value.MemberRef(_, obj: ObjectSymbol) if scopeData.contains(obj.associatedCls) =>
+          accessed.accessed.add(obj)
         case RefOfDefn(SDSym(dSym), _) =>
           val node = scopeData.getNode(dSym)
           node.obj match
@@ -106,8 +113,11 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
             case ScopedObject.ClassCtor(cls) if scopeData.getNode(cls).isLifted => accessed.refdDefns.add(node.obj.toInfo)
             case _ => p match
               case _: Value.Ref => node.obj match
+                // This reference names the class of a singleton, which no binding of its own
+                // holds: the lifter reads it from the singleton (see `BlockRewriter.applyPath`).
+                // The class symbol itself stands for the receiver of the singleton's methods.
                 case c: ScopedObject.Class if c.isObj =>
-                  accessed.accessed.add(c.cls.isym)
+                  accessed.accessed.add(c.singleton)
                 case r: ScopedObject.Referencable[?] if !node.isLifted =>
                   accessed.refdDefns.add(r.toInfo)
                 case _: ScopedObject.Class | _: ScopedObject.ClassCtor | _: ScopedObject.Companion => accessed.refdDefns.add(node.obj.toInfo)
@@ -143,9 +153,14 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
         // We must assume that classes may access all their methods.
         // When the class symbol is referenced once, that symbol may be used in
         // arbitrary ways, which includes calling any of this class's methods.
-        val res = blkAccessesShallow(c.preCtor) ++ blkAccessesShallow(c.ctor)
-        val parentClsSym = getParentCls(c)
-        res.copy(refdDefns = res.refdDefns ++ c.methods.map(_.dSym) ++ parentClsSym.toSet)
+        val own = blkAccessesShallow(c.preCtor) ++ blkAccessesShallow(c.ctor)
+        // A class reads its parent where the class is defined. A direct reference to the class
+        // of a singleton needs the singleton, and a selection needs its receiver even when the
+        // parent declaration comes from another unit. A lifted parent contributes a definition edge.
+        val res = c.parentPath match
+          case S(parentPath) => own ++ pathAccessesShallow(parentPath)
+          case N => own
+        res.copy(refdDefns = res.refdDefns ++ c.methods.map(_.dSym))
       case ScopedObject.ClassCtor(cls) =>
         // Recall that we interpret the ctor as just another function in the same scope
         // as the corresponding class, and initializes the class.
@@ -196,7 +211,11 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
     // We will later recurse on the children of all these nodes.
     val (nodes, nexts) = s.partitionTree(x => accessedByChild(x.obj.toInfo))
     
-    val allLocals = nodes.flatMap(node => node.obj.definedLocals).toSet
+    // A singleton value belongs to the enclosing scope. Its receiver belongs
+    // to the class body and can be a different instance in an inherited method.
+    val allLocals = nodes.iterator.flatMap: node =>
+      node.obj.definedLocals.iterator ++ node.nestedModObjSyms
+    .toSet
     
     val accessInfo = children.map: obj =>
       val a @ AccessInfo(accessed, mutated, refdDefns) = shallowAccesses(obj.toInfo)
@@ -402,7 +421,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
                 case l: LocalVarSymbol =>
                   if hasMutator.contains(l) || (mutated.contains(l) && !linearVars.contains(l)) then
                     reqCapture += l
-                case _: ClassLikeDefSymbol =>
+                case _: ClassLikeDefSymbol | _: ObjectSymbol =>
               hasReader += l
             // if this defn calls another defn that creates a class or has a naked reference to a
             // function, we must capture the latter's mutated variables in a capture, as arbitrarily
@@ -435,7 +454,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
                   case l: LocalVarSymbol =>
                     if hasMutator.contains(l) || (mutated.contains(l) && !linearVars.contains(l)) then
                       reqCapture += l
-                  case _: ClassLikeDefSymbol =>
+                  case _: ClassLikeDefSymbol | _: ObjectSymbol =>
                 hasReader += l
               // if this defn calls another defn that creates a class or has a naked reference to a
               // function, we must capture the latter's mutated variables in a capture, as arbitrarily
@@ -473,9 +492,7 @@ class UsedVarAnalyzer(b: Block, scopeData: ScopeData)(using State):
         
         override def applyPath(p: Path): Unit = p match
           case RefOfDefn(SDSym(d), _) => handleScopeRef(d)
-          case Value.RefLike(sym: LocalOrReceiverSymbol) => sym match
-            case l: LocalVarSymbol => if hasMutator.contains(l) then reqCapture += l
-            case _: ClassLikeDefSymbol =>
+          case Value.SimpleRef(l: LocalVarSymbol) => if hasMutator.contains(l) then reqCapture += l
           case _ => super.applyPath(p)
         
         override def applyDefn(defn: Defn): Unit = defn match

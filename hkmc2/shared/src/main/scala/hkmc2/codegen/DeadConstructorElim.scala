@@ -44,7 +44,7 @@ private[codegen] object ConstructorElision:
   def isHarmless(ctor: CtorCls)(using Elaborator.State): Bool = ctor match
     case _: Int => true
     // A singleton reference reuses an initialized instance, so it executes no constructor body.
-    case _: ModuleOrObjectSymbol => true
+    case _: ModuleSymbol => true
     case cls: ClassSymbol => cls.irClsLikeDefn.exists(harmlessClass(_, Set.empty))
 
   /** Checks whether construction stores each argument unchanged in its corresponding field.

@@ -779,8 +779,8 @@ trait TypeDefImpl(using State) extends TypeOrTermDef:
   import semantics.*
   
   lazy val symbol: DefinitionSymbol[? <: TypeLikeDef] = k match
-    case Cls => ClassSymbol(this, name.getOrElse(Ident("‹error›")))
-    case Mod | Obj => ModuleOrObjectSymbol(this, name.getOrElse(Ident("‹error›")))
+    case Cls | Obj => ClassSymbol(this, name.getOrElse(Ident("‹error›")))
+    case Mod => ModuleSymbol(this, name.getOrElse(Ident("‹error›")))
     case Als => TypeAliasSymbol(name.getOrElse(Ident("‹error›")))
     case Pat => PatternSymbol(
       name.getOrElse(Ident("‹error›")),

@@ -47,7 +47,7 @@ sum(enum(5), 0)
 //│   loop loopLabel:
 //│     let arg$Cons$0$, arg$Cons$1$, tmp;
 //│     match ls
-//│       Nil⁰ =>
+//│       Nil¹ =>
 //│         return acc
 //│       Cons¹ =>
 //│         set arg$Cons$0$ = ls.h⁰;
@@ -125,7 +125,7 @@ len(flatten(id((1 :: 2 :: Nil) :: (3 :: Nil) :: Nil)))
 //│ define flatten$flatten$worker as fun flatten$flatten$worker⁰(xss, eta$0$1, eta$0$2, eta$0$4) {
 //│   let arg$Cons$0$, arg$Cons$1$;
 //│   match xss
-//│     Nil⁰ =>
+//│     Nil¹ =>
 //│       return 0
 //│     Cons¹ =>
 //│       let ys;
@@ -141,7 +141,7 @@ len(flatten(id((1 :: 2 :: Nil) :: (3 :: Nil) :: Nil)))
 //│ define flatten_append$append$worker as fun flatten_append$append$worker⁰(xs, ys, eta$0$1, eta$0$2, eta$0$4) {
 //│   let arg$Cons$1$;
 //│   match xs
-//│     Nil⁰ =>
+//│     Nil¹ =>
 //│       return (ys(eta$0$1, eta$0$2, eta$0$4) as! Int⁰)
 //│     Cons¹ =>
 //│       let inlinedVal;
@@ -156,7 +156,7 @@ len(flatten(id((1 :: 2 :: Nil) :: (3 :: Nil) :: Nil)))
 //│ define append⁰ as fun append¹(xs, ys) {
 //│   let arg$Cons$0$, arg$Cons$1$, tmp5;
 //│   match xs
-//│     Nil⁰ =>
+//│     Nil¹ =>
 //│       return ys
 //│     Cons¹ =>
 //│       set arg$Cons$0$ = xs.h⁰;
@@ -171,7 +171,7 @@ len(flatten(id((1 :: 2 :: Nil) :: (3 :: Nil) :: Nil)))
 //│ define flatten⁰ as fun flatten¹(xss) {
 //│   let arg$Cons$0$, arg$Cons$1$, tmp5;
 //│   match xss
-//│     Nil⁰ =>
+//│     Nil¹ =>
 //│       return Nil⁰
 //│     Cons¹ =>
 //│       set arg$Cons$0$ = xss.h⁰;
@@ -185,7 +185,7 @@ len(flatten(id((1 :: 2 :: Nil) :: (3 :: Nil) :: Nil)))
 //│ define len⁰ as fun len¹(ls) {
 //│   let arg$Cons$1$, tmp5;
 //│   match ls
-//│     Nil⁰ =>
+//│     Nil¹ =>
 //│       return 0
 //│     Cons¹ =>
 //│       set arg$Cons$1$ = ls.t⁰;

@@ -167,6 +167,10 @@ object ScopeData:
       * (see `ClsLikeDefn.isSingleton`). */
     case class Class(cls: ClsLikeDefn, isObj: Bool) extends Liftable[ClsLikeDefn]:
       val defn = cls
+      /** A lexical singleton capture must keep its value distinct from the method receiver. */
+      def singleton: ClassLikeDefSymbol | ObjectSymbol = cls.termCompanion match
+        case S(obj: ObjectSymbol) => obj
+        case _ => cls.isym
     case class Companion(clsBody: ClsLikeBody, compDefn: ClsLikeDefn) extends Referencable[ClsLikeBody]
     // We model it like this: the ctor is just another function in the same scope as the class and initializes the corresponding class
     case class ClassCtor(cls: ClsLikeDefn) extends Referencable[Unit]
@@ -248,8 +252,8 @@ object ScopeData:
           case _ => false
         case None => true
       
-      lazy val nestedModObjSyms: Set[ClassLikeDefSymbol] = children.collect:
-          case ScopeNode(obj = c: ScopedObject.Class) if c.isObj => c.cls.isym
+      lazy val nestedModObjSyms: Set[ClassLikeDefSymbol | ObjectSymbol] = children.collect:
+          case ScopeNode(obj = c: ScopedObject.Class) if c.isObj => c.singleton
           case ScopeNode(obj = c: ScopedObject.Companion) => c.clsBody.isym
         .toSet
       

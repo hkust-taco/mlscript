@@ -172,7 +172,7 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.selfShapes, identity)
   // An object is one instance of its class. Every read of the object leaves the class body at this
   // site, which tells the object apart from the instances that `new` expressions create at their own sites.
-  val singletonSites: Cache[ModuleOrObjectSymbol, FlowSymbol] =
+  val singletonSites: Cache[ObjectSymbol, FlowSymbol] =
     new Cache(_.singletonSites, identity)
   val defnShapes: Cache[DefinitionSymbol[?], DefnShape] =
     new Cache(_.defnShapes, identity)
@@ -622,6 +622,7 @@ final class ResolutionContext private[semantics] (
       codegen.MemberStorage.sourcePrivateDefinition(target).map: definition =>
         val kind = target match
           case ctor: ClassCtorSymbol => ctor.associatedCls.describeKind
+          case obj: ObjectSymbol => obj.describeKind
           case _: TermSymbol => "member"
           case _ => target.describeKind
         kind -> definition
@@ -651,12 +652,12 @@ final class ResolutionContext private[semantics] (
       case _ => Nil
     val accessViolations = term match
       case nw: New =>
-        ClassValueShape.targetsOf(nw).map(ClassValueShape.definitionOf).distinct.flatMap:
-          case cls: ClassDef => checkConstructor(cls)
-          case _: ModuleOrObjectDef => Nil
+        ClassValueShape.targetsOf(nw).map(ClassValueShape.definitionOf).distinct.flatMap(checkConstructor)
       case ref: NewResolvable => ref.resolvedTargets.distinct.flatMap:
         case ctor: ClassCtorSymbol => ctor.associatedCls.defn.toList.flatMap: cls =>
           checkPrivate("class", cls, cls.owner) ::: checkConstructor(cls)
+        // The value of an object is a term whose declaration is that of the object.
+        case obj: ObjectSymbol => obj.defn.toList.flatMap(checkPrivate(obj.describeKind, _, obj.owner))
         case member: TermSymbol => member.defn.toList.flatMap(checkPrivate("member", _, member.owner))
         case member: InnerSymbol => member.asDefnSym.defn.toList.flatMap: definition =>
           checkPrivate(member.asDefnSym.describeKind, definition, definition.owner)
@@ -908,7 +909,7 @@ private[semantics] final class ImplicitNamespaces(val scope: SrcScope):
   /** The namespaces consulted for the reference, in the order in which consultation began.
     * Whether a namespace provides a candidate of the reference does not depend on why it is
     * consulted, so each is decided once (see NewResolver.consultNamespace). */
-  val consulted = mutable.LinkedHashMap.empty[ModuleOrObjectSymbol, Namespace]
+  val consulted = mutable.LinkedHashMap.empty[BaseTypeSymbol, Namespace]
   /** Repeated observations must not repeat subscriptions (see NewResolver.typeNamespaces).
     * Observations include the arguments of deferred applications. Required types constrain
     * probes, whereas provided types also follow inference inputs, hence the direction flag. */
@@ -924,7 +925,7 @@ private[semantics] final class ImplicitNamespaces(val scope: SrcScope):
   var scrutinized: Bool = false
   /** Diagnostic provenance indexed by candidate path. Build this only when reporting an error:
     * resolution already stores each selection in `consulted`, and compiled terms need no index. */
-  def selectedOrigins: Map[Term, (ModuleOrObjectSymbol, Namespace)] =
+  def selectedOrigins: Map[Term, (BaseTypeSymbol, Namespace)] =
     consulted.iterator.flatMap: (module, namespace) =>
       namespace.status.selectedPath.map(path => path -> (module, namespace))
     .toMap

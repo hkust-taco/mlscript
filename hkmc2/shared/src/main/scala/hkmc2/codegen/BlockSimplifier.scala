@@ -415,6 +415,13 @@ class BlockSimplifier
   
   // ——————————————————————————————————————————————————————————————————————————————————————————— //
   
+  /** A singleton read identifies an instance, whereas a reference to its class
+    * denotes the class itself and tells us nothing about an instance. */
+  private def singletonShape(sym: DefinitionSymbol[?]): Opt[ClassLikeSymbol] = sym match
+    case obj: ObjectSymbol => S(obj.associatedCls)
+    case mod: ModuleSymbol => S(mod)
+    case _ => N
+
   def getInstCtorShape(path: Path): Opt[ClassLikeSymbol] =
     path.targetSymbol.flatMap:
       case sym: ClassLikeSymbol => S(sym)
@@ -993,9 +1000,9 @@ class BlockSimplifier
         
         applyPath(scrut): scrut2 =>
           
-          // * TODO: Support Tup and Field shapes; ModuleOrObjectSymbol
+          // * TODO: Support Tup and Field shapes; ModuleSymbol
           // * TODO: Support class inheritance reasoning (using a tree of hierarchical shapes)
-          // type Shape = Literal | ClassSymbol | ModuleOrObjectSymbol
+          // type Shape = Literal | ClassSymbol | ModuleSymbol
           type Shape = Literal | ClassLikeSymbol
           var gaveUp = false
           def giveUp =
@@ -1008,8 +1015,8 @@ class BlockSimplifier
             case S(assts) => assts.flatMap:
               case Assigned(lhs, rhs, varAsst, _) =>
                 varAsst match
-                case S(Value.MemberRef(r, sym: ModuleOrObjectSymbol) -> _) =>
-                  Set.single(sym)
+                case S(Value.MemberRef(_, sym: (ModuleSymbol | ObjectSymbol)) -> _) =>
+                  singletonShape(sym).toSet
                 case S(_ -> ass) =>
                   getAssignInfoShapes(ass)
                 case N =>
@@ -1035,13 +1042,9 @@ class BlockSimplifier
                 giveUp
               case Value.SimpleRef(r: LocalVar) =>
                 assignedResults.get(r).fold(giveUp)(getAssignInfoShapes)
-              case Value.MemberRef(r, sym: ModuleOrObjectSymbol) =>
-                Set.single(sym)
               case Value.Lit(lit) => if lit.comparesStructurally then Set.single(lit) else giveUp
               case _ =>
-                p.targetSymbol match
-                case S(sym: ModuleOrObjectSymbol) => Set.single(sym)
-                case _ => giveUp
+                p.targetSymbol.flatMap(singletonShape).fold(giveUp)(Set.single)
           
           var shapes = if deadBranchRemoval then getShapes(scrut2) else giveUp
           // TODO: if analysis gave up, make the shapes the set of cases of the patmat, to rm redundant arms
@@ -1268,9 +1271,8 @@ class BlockSimplifier
     import ProducerPlan.*
     
     def getShape(result: Result): Opt[Shape] = result match
-      case Value.MemberRef(_, sym: ModuleOrObjectSymbol) => S(sym)
       case Value.Lit(lit) => Option.when(lit.comparesStructurally)(lit)
-      case path: Path => path.targetSymbol.flatMap(_.asModOrObj)
+      case path: Path => path.targetSymbol.flatMap(singletonShape)
       case Call(path, argss) => getCallCtorShape(path, argss)
       case Instantiate(_, cls, _) => getInstCtorShape(cls)
       case _ => N
@@ -1553,7 +1555,7 @@ class BlockSimplifier
         // Inlining non-virtual (ie final) methods might be done in the future,
         // but will need to be careful about `super` calls and `this` references.
         def isModuleMethod: Bool = defn.dSym.owner match
-          case S(owner: ModuleOrObjectSymbol) => owner.tree.k is syntax.Mod
+          case S(owner: ModuleSymbol) => owner.tree.k is syntax.Mod
           case _ => false
 
         /** Requirements that can reject a non-local body without inspecting its body. */

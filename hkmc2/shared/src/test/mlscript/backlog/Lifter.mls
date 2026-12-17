@@ -127,15 +127,11 @@ fun foo(x) =
   class Bar extends Foo
   new Bar().self2
 foo(2)
-//│ ╔══[COMPILATION ERROR] Expected a statically known class; found reference of type Foo.
-//│ ║  l.+5: 	  class Bar extends Foo
-//│ ║        	                    ^^^
-//│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
 //│ ╔══[WARNING] Objects are not yet lifted.
 //│ ║  l.+2: 	  object Foo with
 //│ ╙──      	         ^^^
 //│ ═══[WARNING] Cannot yet lift definition `Bar` as it extends an unliftable class.
-//│ ═══[RUNTIME ERROR] TypeError: Class extends value [object Object] is not a constructor or null
+//│ = Foo
 
 // `h` is lifted out, but then cannot access the BlockMemberSymbol M.
 :fixme

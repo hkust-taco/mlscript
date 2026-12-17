@@ -238,7 +238,7 @@ object ErasedType:
     def loop(cur: TypeSymbol, seen: Set[TypeSymbol], acc: Ls[TypeSymbol]): AncestorChain =
       if seen(cur) then AncestorChain(acc.reverse, complete = false)
       else cur match
-        case base @ (_: ClassSymbol | _: ModuleOrObjectSymbol) => parentOf(base) match
+        case base @ (_: ClassSymbol | _: ModuleSymbol) => parentOf(base) match
           case ClassHeader.Parent.Known(parent) => loop(parent, seen + cur, cur :: acc)
           case ClassHeader.Parent.Root => AncestorChain((cur :: acc).reverse, complete = true)
           case ClassHeader.Parent.Unknown => AncestorChain((cur :: acc).reverse, complete = false)
@@ -424,7 +424,7 @@ sealed abstract class ErasedValueType extends Canonicalizable:
     */
   final def describe(using Ctx, State): Str =
     def ownerOf(s: Symbol): Opt[InnerSymbol] = s match
-      case s: (ClassSymbol | ModuleOrObjectSymbol) => s.owner
+      case s: (ClassSymbol | ModuleSymbol) => s.owner
       case _ => N
     def qualify(s: Symbol, acc: Ls[Str]): Ls[Str] =
       ownerOf(s).fold(s.nme :: acc)(o => qualify(o, s.nme :: acc))

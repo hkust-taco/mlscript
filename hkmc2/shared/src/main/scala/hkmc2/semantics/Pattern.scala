@@ -150,6 +150,46 @@ object Pattern:
     self: Pattern.Constructor =>
     
     var resolvedTargets: Ls[DefinitionSymbol[?] | VarSymbol] = Nil
+    
+    /** The symbol that the head of this pattern denotes: a pattern, a pattern parameter, or the class-like
+      * definition whose instances the pattern matches. The new resolver records it in `resolvedTargets`,
+      * where the head resolves to a value when it holds the class instead of naming its declaration, and
+      * where a constructor function stands for its class when the head holds that function (see
+      * NewResolver.constructorPattern). The legacy resolver records it on the head and leaves
+      * `resolvedTargets` empty. The result is empty for an ambiguous or unresolved head, and for a head
+      * that resolution rejected: the symbol of such a head is not one that a pattern can denote.
+      */
+    def denotedSymbol(using codegen.Erasure, Config): Opt[Symbol] = resolvedTargets.distinct match
+      // A pattern with a recorded target can be erroneous for another reason, such as the number of its
+      // arguments. Its head still denotes that target.
+      case Nil if config.language.useNewResolution || isErroneous => N
+      case Nil => target.resolvedSym
+      case (ctor: ClassCtorSymbol) :: Nil => S(ctor.associatedCls)
+      case symbol :: Nil => S(symbol)
+      case _ => N
+  
+    /** Check the head before generating a matcher. An invalid pattern matches no value.
+      * A wildcard open can find the same declaration on two distinct receivers, so a
+      * unique definition alone does not guarantee an unambiguous constructor value. */
+    def checkedSymbol(using codegen.Erasure, Config, Raise): Opt[Symbol] =
+      if !config.language.useNewResolution then target.resolvedSym
+      else
+        val head = target.withoutCaptures
+        val erroneousTarget = head match
+          case ref: NewResolvable => ref.isErroneous
+          case Term.Error() => true
+          case _ => false
+        val ambiguousReceiver = head match
+          case ref: Term.UnresolvedRef => ref.resolvedMembers.distinct.sizeCompare(1) > 0
+          case _ => false
+        if isErroneous || erroneousTarget then N
+        else denotedSymbol match
+          case sym @ S(_) if !ambiguousReceiver => sym
+          case _ =>
+            if ambiguousReceiver || resolvedTargets.nonEmpty then
+              error(msg"Constructor pattern is ambiguous." -> toLoc)
+            else error(msg"Cannot use this ${head.describe} as a pattern." -> toLoc)
+            N
   
   /** Add a mutable field to the `Alias` pattern to store the symbol for the
    *  variable. Note that NOT every `Alias` pattern has a symbol. */

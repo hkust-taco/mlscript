@@ -57,19 +57,14 @@ trait NewSelImpl extends NewResolvableImpl:
   // target without an ordinary member. Its receiver remains the class reference.
   def isClassValue(using Erasure): Bool =
     !isErroneous && self.cls.isEmpty && self.id.name == "class" && resolvedMembers.isEmpty &&
-      !hasDynamicTarget && resolvedTargets.exists(isClassTarget)
-  // The class target of an object is the object's own symbol.
-  private def isClassTarget(sym: DefinitionSymbol[?]): Bool = sym match
-    case _: ClassSymbol => true
-    case obj: ModuleOrObjectSymbol => obj.tree.k is syntax.Obj
-    case _ => false
+      !hasDynamicTarget && resolvedTargets.exists(_.isInstanceOf[ClassSymbol])
   def hasAmbiguousClass(using Erasure): Bool = hasAmbiguousClassImpl
   // Also used by the guarded symbol lookup for completed imports.
   private[semantics] def hasAmbiguousClassImpl: Bool = projectionClassesImpl.sizeCompare(1) > 0
-  def projectionClasses(using Erasure): Ls[BaseTypeSymbol] = projectionClassesImpl
-  private def projectionClassesImpl: Ls[BaseTypeSymbol] =
+  def projectionClasses(using Erasure): Ls[ClassSymbol] = projectionClassesImpl
+  private def projectionClassesImpl: Ls[ClassSymbol] =
     self.cls.toList.flatMap: qualifier =>
-      qualifier.resolvedTargets.collect { case cls: BaseTypeSymbol if isClassTarget(cls) => cls }.distinct
+      qualifier.resolvedTargets.collect { case cls: ClassSymbol => cls }.distinct
 
 trait UnresolvedRefImpl extends NewResolvableImpl:
   self: Term.UnresolvedRef =>
@@ -200,8 +195,8 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case LeadingDotSel(name) => "leading dot selection"
       case Resolved(t, sym) => t.describe
       case td: TermDefinition => s"term definition '${td.sym.nme}'"
-      case cls: ClassDef => s"class definition '${cls.sym.nme}'"
-      case mod: ModuleOrObjectDef => s"module/object definition '${mod.sym.nme}'"
+      case cls: ClassDef => s"${cls.kind.desc} definition '${cls.sym.nme}'"
+      case mod: ModuleDef => s"module definition '${mod.sym.nme}'"
       case td: TypeDef => s"type definition '${td.bsym.nme}'"
       case s => TODO(s)
     this match

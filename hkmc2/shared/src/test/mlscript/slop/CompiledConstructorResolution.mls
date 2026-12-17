@@ -1,0 +1,69 @@
+:.
+
+open annotations.{ * }
+
+module Left { class Token }
+module Right { class Token }
+
+// Compiling a matcher must diagnose competing constructors even when the head names a local value.
+:e
+fun choose(x, flag) = {
+  let Choice = if flag then Left.Token else Right.Token
+  x is @compile Choice
+}
+//│ ╔══[COMPILATION ERROR] Constructor pattern is ambiguous.
+//│ ║  l.+3: 	  x is @compile Choice
+//│ ╙──      	                ^^^^^^
+
+:expect false
+choose(new Left.Token, true)
+//│ = false
+
+// Two receivers can expose the same declaration.
+fun factory() = {
+  module Local { class Token }
+  Local
+}
+val first = factory()
+val second = factory()
+//│ first = class Local { Token: class Token }
+//│ second = class Local { Token: class Token }
+
+:e
+fun ambiguous(x) = {
+  open first.{ * }
+  open second.{ * }
+  x is @compile Token
+}
+//│ ╔══[COMPILATION ERROR] Constructor pattern is ambiguous.
+//│ ║  l.+4: 	  x is @compile Token
+//│ ╙──      	                ^^^^^
+
+:expect false
+ambiguous(new first.Token)
+//│ = false
+
+// A failed lookup already reported the missing member.
+:e
+fun absent(x) = x is @compile Left.Missing
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun absent(x) = x is @compile Left.Missing
+//│ ║        	                              ^^^^^^^^^^^^
+//│ ╟── Module 'Left' does not contain member 'Missing'
+//│ ║  l.XX: 	module Left { class Token }
+//│ ╙──      	^^^^^^^^^^^
+
+:expect false
+absent(0)
+//│ = false
+
+// Inside the definition the compiled matcher has no argument for the enclosing pattern parameter.
+// The corresponding call-site matches live in ups/parametric/HigherOrderPattern.mls.
+:e
+pattern Parametric(pattern T) = @compile T
+//│ ╔══[COMPILATION ERROR] Cannot compile a match on pattern parameter 'T' without its argument.
+//│ ║  l.+1: 	pattern Parametric(pattern T) = @compile T
+//│ ║        	                                         ^
+//│ ╟── Apply @compile to the use of the parameterized pattern.
+//│ ║  l.+1: 	pattern Parametric(pattern T) = @compile T
+//│ ╙──      	                           ^

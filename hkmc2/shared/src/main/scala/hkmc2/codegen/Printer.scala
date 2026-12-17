@@ -218,7 +218,7 @@ class Printer(using Config, Ctx, Raise, ShowCfg, State, SymbolPrinter):
   
   def print(value: Value)(using Scope): Document = value match
     case Value.SimpleRef(l) => print(l)
-    case Value.MemberRef(_, Elaborator.ctx.builtins.Unit) => doc"()"
+    case Value.MemberRef(_, obj: ObjectSymbol) if obj.associatedCls is Elaborator.ctx.builtins.Unit => doc"()"
     case Value.MemberRef(bms, disamb) => showRefSymbol(bms.nme, S(disamb))
     case Value.This(sym: TopLevelSymbol) => showRefSymbol(sym.nme, S(sym))
     case Value.This(sym) => doc"${print(sym)}.this"

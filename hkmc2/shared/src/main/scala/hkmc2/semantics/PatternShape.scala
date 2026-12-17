@@ -14,7 +14,7 @@ sealed abstract class PatternShape extends ValueKey:
 
 
 final case class CtorPatternShape(
-    cls: ClassDef | ModuleOrObjectDef,
+    cls: ClassDef,
     fs: Ls[BlockMemberSymbol -> Pattern],
     src: Pattern.Constructor,
     resSym: FlowSymbol,

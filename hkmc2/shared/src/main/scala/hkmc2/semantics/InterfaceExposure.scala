@@ -138,7 +138,7 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
 
   private def member(symbol: BlockMemberSymbol, marks: Ls[Marks], path: Path)(using ResolutionContext): Unit =
     alias(symbol, path)
-    if (symbol.getState is rctx.owner) && (symbol.asModOrObj.isDefined || symbol.asTrm.isDefined || symbol.asCls.isDefined) then
+    if (symbol.getState is rctx.owner) && (symbol.asMod.isDefined || symbol.asTrm.isDefined || symbol.asCls.isDefined) then
       val ref = source(symbol)
       def interpretation(receiver: Bool): Unit =
         resolver.valueTarget(symbol, receiver).flatMap(_.defn).filter(InterfaceExposure.isPublic).foreach: d =>
@@ -150,11 +150,11 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
       interpretation(false)
       // Only expose the public interpretations of the name. A public factory
       // can hide its class; returning an instance still exposes that instance's members.
-      if symbol.asModOrObj.isDefined && symbol.asTrm.isDefined then
+      if symbol.asMod.isDefined && symbol.asTrm.isDefined then
         interpretation(true)
       // A term companion can hide the constructor in term position, but clients
       // still have access to the class through `new` and class projections.
-      if symbol.asModOrObj.isDefined || symbol.asTrm.exists(!_.isInstanceOf[ClassCtorSymbol]) then
+      if symbol.asMod.isDefined || symbol.asTrm.exists(!_.isInstanceOf[ClassCtorSymbol]) then
         symbol.asCls.flatMap(_.defn).filter(InterfaceExposure.isPublic).foreach: cls =>
           val resolver = this.resolver
           watch((cls.sym, marks))(listener => resolver.listenExt(cls, ext =>
