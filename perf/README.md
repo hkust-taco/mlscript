@@ -26,9 +26,11 @@ is no unique match, it opens one issue for the commit. Before posting, it checks
 again for PR confirmations that arrived during measurement. Retries check for the bot's
 marker before posting. Skipped or superseded runs, and pushes of several commits,
 can leave more than one change between the two measurements. The report states
-whether the baseline is the parent of the measured commit; otherwise it lists the
-commits that `hkmc2` received in between (its first-parent line, up to 20 of them),
-or counts the commits of the range when that line does not lead to the baseline.
+whether the baseline is the parent of the measured commit. For longer ranges it
+lists up to 20 commits on the first-parent line of `hkmc2`. If that line misses
+the baseline or GitHub fails to return a later comparison page, the report uses
+the full commit count from the first page. That page must establish ancestry
+before the job can send an alert.
 Manual runs never send notifications.
 
 ## What is measured

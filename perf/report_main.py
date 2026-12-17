@@ -22,11 +22,12 @@ since the dashboard can already contain the new commit when this job runs.
 """
 
 import argparse
-import itertools
+from http.client import HTTPException
 import json
 import os
 import re
 import statistics
+import sys
 
 import compare
 import confirm
@@ -97,16 +98,30 @@ def regressions(report):
 
 
 def range_commits(path, base, sha):
-    """The commits of `sha` that `base` lacks, in chronological order, and their total number,
-    or None if `base` is not an ancestor of `sha`."""
-    commits = []
-    for page in itertools.count(1):
-        comparison = pr_page.api(f"{path}/compare/{base}...{sha}?per_page=100&page={page}")
-        if comparison["status"] != "ahead":
-            return None
-        commits += comparison["commits"]
-        if len(commits) >= comparison["total_commits"] or not comparison["commits"]:
-            return commits, comparison["total_commits"]
+    """Return the chronological commits and total for an ancestor comparison, or None for
+    other comparisons. If pagination fails, return an empty list and the verified total."""
+    url = f"{path}/compare/{base}...{sha}?per_page=100"
+    first = pr_page.api(f"{url}&page=1")
+    if first["status"] != "ahead":
+        return None
+
+    # The first page establishes ancestry for these two SHAs. Later pages only
+    # supply the first-parent list, so a failure there need not block the alert.
+    total = first["total_commits"]
+    commits = first["commits"]
+    page = 1
+    while len(commits) < total:
+        page += 1
+        try:
+            more = pr_page.api(f"{url}&page={page}")
+        except (OSError, HTTPException, ValueError) as error:
+            print(f"Could not read comparison page {page} ({type(error).__name__}). "
+                  "Reporting the total commit count.", file=sys.stderr)
+            return [], total
+        if not isinstance(more, dict) or more.get("status") != "ahead" or not more.get("commits"):
+            return [], total
+        commits.extend(more["commits"])
+    return commits, total
 
 
 def first_parent_line(commits, base, sha):

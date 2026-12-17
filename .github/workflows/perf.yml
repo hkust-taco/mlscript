@@ -35,12 +35,10 @@ jobs:
       (github.event.action == 'labeled' && github.event.label.name == 'perf')
     runs-on: [ self-hosted, macOS, perf ]
     timeout-minutes: 120
-    # On a push, perf/report_main.py reads the merged PR's comments through the issues API, which
-    # GitHub lists under both the issues and the pull-requests permissions.
+    # Pull request access covers both the merge lookup and reading the PR's comments.
     permissions:
       contents: read
       pull-requests: read
-      issues: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -125,12 +123,10 @@ jobs:
     needs: perf
     if: github.event_name == 'push' && github.ref == 'refs/heads/hkmc2'
     runs-on: ubuntu-latest
-    # perf/report_main.py comments on the merged PR or opens a tracking issue, both through the
-    # issues API. GitHub lists the comment endpoint under both the issues and the pull-requests
-    # permissions without saying which one a comment on a PR needs, so the job grants both.
+    # The issues API accepts issues: write for both PR comments and tracking issues.
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: read
       issues: write
     steps:
       - uses: actions/checkout@v5

@@ -27,6 +27,11 @@ def commit(sha, *parents, message="Change"):
     return {"sha": sha, "parents": [{"sha": p} for p in parents], "commit": {"message": message}}
 
 
+def linear_history(count):
+    shas = [f"{i:040x}" for i in range(1, count)] + [HEAD]
+    return [commit(sha, parent) for sha, parent in zip(shas, [BASE] + shas[:-1])]
+
+
 def pull(author):
     return {"number": 693, "base": {"ref": "hkmc2"}, "merge_commit_sha": HEAD,
             "head": {"sha": PR_HEAD},
@@ -80,9 +85,9 @@ class MainReportTests(unittest.TestCase):
                 report_main.report_push(report, REPO, HEAD, 1)
             api.assert_not_called()
 
-    def send(self, pulls, previous, status, *extra_metrics, history=(commit(HEAD, BASE),)):
+    def send(self, pulls, previous, status, *extra_metrics, history=(commit(HEAD, BASE),), timeout_page=None):
         """Report on HEAD the regressions of `result()` and `extra_metrics`, where `history` lists
-        the commits of BASE...HEAD in chronological order."""
+        the commits of BASE...HEAD in chronological order. A timeout can interrupt one comparison page."""
         posts = []
         self.pages = []
 
@@ -94,6 +99,8 @@ class MainReportTests(unittest.TestCase):
                 query = urllib.parse.parse_qs(path.split("?", 1)[1])
                 page, size = int(query["page"][0]), int(query["per_page"][0])
                 self.pages.append(page)
+                if page == timeout_page:
+                    raise TimeoutError("comparison request timed out")
                 return {"status": status, "total_commits": len(history),
                         "commits": list(history[(page - 1) * size:page * size])}
             if path.startswith(f"{PATH}/commits/{HEAD}/pulls?"):
@@ -156,13 +163,12 @@ class MainReportTests(unittest.TestCase):
         self.assertNotIn(branch[:8], body)
 
     def test_lists_part_of_a_long_range_from_every_page(self):
-        shas = [f"{i:040x}" for i in range(1, 150)] + [HEAD]
-        history = [commit(sha, parent) for sha, parent in zip(shas, [BASE] + shas)]
+        history = linear_history(150)
         (_, payload), = self.send([], [], "ahead", history=history)
         self.assertEqual(self.pages, [1, 2])
         self.assertIn("contains 150 commits of `hkmc2`", payload["body"])
         self.assertEqual(payload["body"].count("\n- ["), report_main.LISTED_COMMITS)
-        self.assertIn(f"/commit/{shas[report_main.LISTED_COMMITS - 1]})", payload["body"])
+        self.assertIn(f"/commit/{history[report_main.LISTED_COMMITS - 1]['sha']})", payload["body"])
         self.assertIn("\n- … and 130 more, up to the measured commit\n", payload["body"])
 
     def test_counts_the_commits_when_the_first_parent_line_misses_the_baseline(self):
@@ -172,6 +178,21 @@ class MainReportTests(unittest.TestCase):
         (_, payload), = self.send([], [], "ahead", history=history)
         self.assertIn(f"/compare/{BASE}...{HEAD}), contains 2 commits.\n", payload["body"])
         self.assertNotIn("\n- [", payload["body"])
+
+    def test_first_page_failure_cannot_establish_ancestry(self):
+        with self.assertRaises(TimeoutError):
+            self.send([pull("a")], [], "ahead", timeout_page=1)
+
+    def test_later_page_failure_preserves_the_alert_and_commit_count(self):
+        history = linear_history(101)
+        (target, payload), = self.send([pull("a")], [], "ahead", history=history, timeout_page=2)
+        self.assertEqual(target, PATH + "/issues/693/comments")
+        self.assertIn(f"/compare/{BASE}...{HEAD}), contains 101 commits.", payload["body"])
+        self.assertIn("| parsing / run / JS |", payload["body"])
+        self.assertNotIn("\n- [", payload["body"])
+
+        previous = [pr_comment(PR_HEAD, result())]
+        self.assertEqual(self.send([pull("a")], previous, "ahead", history=history, timeout_page=2), [])
 
     def test_code_spans_keep_backticks_verbatim(self):
         self.assertEqual(report_main.code("plain @user"), "`plain @user`")
