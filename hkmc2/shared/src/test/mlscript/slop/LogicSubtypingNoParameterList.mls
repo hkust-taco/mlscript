@@ -1,0 +1,25 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+// A lambda supplies the parameters of a definition with no parameter list.
+fun fromLambda = x => x
+//│ Signature of fromLambda: ['x] -> ('x) -> 'x
+
+fun declared: Int -> Int = x => x
+
+// An explicit empty parameter list adds a call before the returned lambda.
+fun thunk() = x => x
+//│ Signature of thunk: ['x] -> () -> ('x) -> 'x
+
+fun consume = (id: [A] -> Int -> Int) => id(1)
+//│ Signature of consume: ([outer, 'A] -> (Int) -> Int) -> Int
+
+fun returnConsumer() = (id: [A] -> Int -> Int) => id(1)
+//│ Signature of returnConsumer: () -> ([outer, 'A] -> (Int) -> Int) -> Int
+
+// A definition without parameter lists need not have a lambda on the right.
+:fixme
+fun answer = 42
+//│ ╔══[COMPILATION ERROR] Function definition shape not yet supported for answer
+//│ ║  l.+1: 	fun answer = 42
+//│ ╙──      	             ^^
