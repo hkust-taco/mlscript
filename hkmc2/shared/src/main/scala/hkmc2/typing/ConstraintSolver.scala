@@ -348,11 +348,13 @@ object ConstraintSolver:
         choices match
           case Some(cs) => requireAlternative(cs)
           case None =>
-            def h(y: ClassLikeType) =
+            def exclusions(y: ClassLikeType) =
               val wildcards = y.args.map(_ => Wildcard.empty)
               require(y.args.length === y.congr.length)
               val args = y.args.iterator.zip(y.congr).zipWithIndex.collect:
-                case ((arg, true), i) =>
+                // An unrestricted slot cannot exclude a value. Branching
+                // on it here multiplies impossible paths across alternatives.
+                case ((arg, true), i) if arg.posPart != Top =>
                   y.copy(args = wildcards.updated(i, Wildcard.out(~arg.posPart)), refinement = Nil)
               val fields = y.refinement.iterator.map: (label, ty) =>
                 y.copy(args = wildcards, refinement = (label, ~ty) :: Nil)
@@ -363,9 +365,24 @@ object ConstraintSolver:
             val xrs = x.refinement.keys.toSet
             val qs = ps.filter: p =>
               p.refinement.keys.forall(xrs.contains)
-            val ks = qs.foldLeft(Ls(k)): (ks, y) =>
-              val excluded = h(y)
-              ks.flatMap(k => excluded.flatMap(c => k.merge(NF.Inter(c :: Nil))))
+            // Excluding Parent[out A] narrows the parent's slot. Include the
+            // child's declaration of that slot once, alongside the original
+            // child, so both sets of strict components remain available.
+            val parents = qs.iterator.collect:
+              case y if y.sym != x.sym && y.args.nonEmpty => y.sym
+            val views = parents.distinct.flatMap(x.atAncestor).toList
+            val initial = if views.isEmpty then k :: Nil else k.merge(NF.Inter(views)).toList
+            // Excluding a product can fail on any one of its components.
+            // Bound the number of simultaneous cases introduced by nominal
+            // splitting. If a pattern would exceed that budget, proving
+            // coverage by the remaining alternatives is sufficient.
+            val limit = 16 + qs.iterator.map(_.args.length).sum
+            val ks = qs.foldLeft(initial): (cases, y) =>
+              if cases.isEmpty || cctx.cache.facts.below(x, y) then Nil
+              else
+                val excluded = exclusions(y)
+                if y.args.nonEmpty && excluded.lengthIs > 1 && cases.length > limit / excluded.length then cases
+                else cases.flatMap(k => excluded.flatMap(c => k.merge(NF.Inter(c :: Nil))))
             if t.length === ys.length then cctx.err
             else ks.foreach(k => constrainConj(Conj(k, NF.Union(t),N,N,ws,zs)))
       case _ =>

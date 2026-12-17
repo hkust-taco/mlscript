@@ -310,7 +310,7 @@ case class ClassLikeType(
         val inherited = (result.sym, next) match
           case (child: NominalTag, base: NominalTag) => child.argumentsAtParent(result.args, base)
           case _ => Nil
-        result = ClassLikeType(next, inherited, refinement, inherited.map(_ => false), N)
+        result = next.applied(inherited, refinement)
       S(result)
   /** Checks nominal inclusion, the two endpoints of each argument, and the
     * fields required by the target. The caller supplies the component test. */

@@ -70,9 +70,21 @@ final case class LiteralTag(sym: LitSymbol, parent: Opt[NominalTag]) extends Cls
 final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
   def nme = sym.nme
   private lazy val definition = sym.defn.collect { case cls: ClassLikeDef => cls }
+  private lazy val slots = sym.defn.toList.flatMap(_.tparams)
   private[logicsub] lazy val strictSlots: Ls[Bool] =
-    val strict = prim.parameters.strict(this)
-    definition.toList.flatMap(_.tparams).map(p => strict(p.sym))
+    val strict = prim.parameters(this).strict
+    slots.map(p => strict(p.sym))
+  private lazy val congruentSlots: Ls[Bool] =
+    val congruent = prim.parameters(this).congruent
+    slots.map(p => congruent(p.sym))
+
+  /** The declaration determines which output projections can discriminate
+    * a union, regardless of how the checker obtained this class view. */
+  private[logicsub] def applied(args: Ls[TypeArg], refinement: Ls[(syntax.Tree.Ident, Type)]): ClassLikeType =
+    val flags = if args.isEmpty then Nil else congruentSlots
+    require(flags.length === args.length)
+    ClassLikeType(this, args, refinement, flags, N)
+
   private lazy val header = sym match
     case cls: BaseTypeSymbol => cls.irClassHeader.map(_.parent).getOrElse:
       // A separately elaborated prelude can supply a source definition before
@@ -99,7 +111,6 @@ final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
   def argumentsAtParent(args: Ls[TypeArg], base: NominalTag): Ls[TypeArg] =
     val params = base.definition.toList.flatMap(_.tparams)
     if params.isEmpty then Nil else
-      val slots = definition.toList.flatMap(_.tparams)
       // Omitted arguments have unrestricted bounds. Synthetic function slots
       // beyond the source declaration have no formal to bind.
       val bindings = slots.lazyZip(args).map((p, a) => p.sym -> a).toMap
@@ -171,6 +182,6 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
           if args.length != params.length then Wildcard.empty else
             def nominal(positive: Bool) =
               val xs = params.lazyZip(args).map((p, t) => slot(p, t, positive))
-              ClassLikeType(prim.classTag(s), xs, Nil, xs.map(_ => false), None)
+              prim.classTag(s).applied(xs, Nil)
             interval(nominal(false), nominal(true))
         case None => Wildcard.empty)

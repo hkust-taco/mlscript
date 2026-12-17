@@ -119,8 +119,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                     // input bound, even though it can return its output bound.
                     lazy val out = mono(t, pol)
                     TypeArg.forParameter(tp.vce, if bindings.polarized then mono(t, !pol) else out, out)
-                val fs = ts.map(_ => false) // TODO
-                ClassLikeType(ctx.prim.classTag(tpeSym), ts, Nil, fs, N)
+                ctx.prim.classTag(tpeSym).applied(ts, Nil)
             case N => error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil)
         case FunTy(Term.Tup(params), ret, eff) =>
           val p = params.map {
@@ -656,8 +655,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             map += targ -> ty
             ty
         }
-        val fs = targs.map(_ => false) // TODO
-        constrain(tryMkMono(ty, t), ClassLikeType(ctx.prim.classTag(clsSym), targs, Nil, fs, N))
+        constrain(tryMkMono(ty, t), ctx.prim.classTag(clsSym).applied(targs, Nil))
         require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
         (clsDfn.paramsOpt.fold(Nil)(_.params).map {
           case Param(sym = sym, sign = sign) =>
@@ -700,8 +698,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             evaluateChecked(arg, typeAndSubstType(sign, pol = true)(using bindings))
           case _ => ???
         }
-        val fs = targs.map(_ => false) // TOOD
-        ClassLikeType(summon[InfCtx].prim.classTag(clsDfn.sym), targs, Nil, fs, N)
+        summon[InfCtx].prim.classTag(clsDfn.sym).applied(targs, Nil)
     case S(clsDfn: ClassDef.Plain) => ??? // TODO
     case N => 
       error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil)
@@ -733,7 +730,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case cp: FlatPattern.ClassLike =>
             val sym = cp.symbol
             val params = sym.defn.get.tparams
-            ClassLikeType(ctx.prim.classTag(sym), params.map(_ => Wildcard.empty), Nil, params.map(_ => false), N) :: Nil
+            ctx.prim.classTag(sym).applied(params.map(_ => Wildcard.empty), Nil) :: Nil
           case FlatPattern.Lit(literal) =>
             // Floating-point patterns compare numerically. Both signed zeros take the
             // same branch even though their signs are observable in arithmetic.

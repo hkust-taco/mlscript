@@ -187,25 +187,25 @@ prod(y(x => x), y(x => x)) as (Prod[Tru, Tru] | Prod[Fls, Fls])
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Tru | Fls  <:  ⊥
 //│ ╟── because: cannot constrain  Prod['A, 'B]  <:  Prod[Tru, Tru] | Prod[Fls, Fls]
-//│ ╟── because: cannot constrain  Prod['A, 'B]  <:  Prod[Tru, Tru]
-//│ ╟── because: cannot constrain  'A  <:  ⊥
-//│ ╟── because: cannot constrain  Fls  <:  ⊥
-//│ ╟── because: cannot constrain  'B  <:  ⊥
-//│ ╟── because: cannot constrain  Fls  <:  ⊥
+//│ ╟── because: cannot constrain  Prod['A, 'B]  <:  Prod[out Tru, out Tru] | Prod[out Fls, out Fls]
 //│ ╟── because: cannot constrain  'A  <:  Tru
-//│ ╙── because: cannot constrain  Fls  <:  Tru
+//│ ╟── because: cannot constrain  'A  <:  Tru
+//│ ╟── because: cannot constrain  Fls  <:  Tru
+//│ ╟── because: cannot constrain  'B  <:  Fls
+//│ ╟── because: cannot constrain  'B  <:  Fls
+//│ ╙── because: cannot constrain  Tru  <:  Fls
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Prod[Tru, Tru] | Prod[Fls, Fls]
 //│ ║  l.+1: 	prod(y(x => x), y(x => x)) as (Prod[Tru, Tru] | Prod[Fls, Fls])
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Tru | Fls  <:  ⊥
 //│ ╟── because: cannot constrain  Prod['A, 'B]  <:  Prod[Tru, Tru] | Prod[Fls, Fls]
-//│ ╟── because: cannot constrain  Prod['A, 'B]  <:  Prod[Fls, Fls]
-//│ ╟── because: cannot constrain  'A  <:  ⊥
-//│ ╟── because: cannot constrain  Tru  <:  ⊥
-//│ ╟── because: cannot constrain  'B  <:  ⊥
-//│ ╟── because: cannot constrain  Tru  <:  ⊥
+//│ ╟── because: cannot constrain  Prod['A, 'B]  <:  Prod[out Tru, out Tru] | Prod[out Fls, out Fls]
 //│ ╟── because: cannot constrain  'A  <:  Fls
-//│ ╙── because: cannot constrain  Tru  <:  Fls
+//│ ╟── because: cannot constrain  'A  <:  Fls
+//│ ╟── because: cannot constrain  Tru  <:  Fls
+//│ ╟── because: cannot constrain  'B  <:  Tru
+//│ ╟── because: cannot constrain  'B  <:  Tru
+//│ ╙── because: cannot constrain  Fls  <:  Tru
 //│ Type: Prod[Tru, Tru] | Prod[Fls, Fls]
 
 prod(y(x => x), y(x => x))
