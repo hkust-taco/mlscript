@@ -310,12 +310,12 @@ if [4, [6, null]] is Listed(Half) as halves then halves.0.toUpperCase()
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	if [4, [6, null]] is Listed(Half) as halves then halves.0.toUpperCase()
 //│ ║        	                                                 ^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Value of type 'Num' does not contain member 'toUpperCase'
-//│ ║  l.XX: 	pattern Half = (Int as n) => n / 2
-//│ ║        	                             ^^^^^
 //│ ╟── Integer literal does not contain member 'toUpperCase'
 //│ ║  l.+1: 	if [4, [6, null]] is Listed(Half) as halves then halves.0.toUpperCase()
-//│ ╙──      	    ^
+//│ ║        	    ^
+//│ ╟── Value of type 'Num' does not contain member 'toUpperCase'
+//│ ║  l.XX: 	pattern Half = (Int as n) => n / 2
+//│ ╙──      	                             ^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 

@@ -3522,7 +3522,7 @@ class NewResolver:
             case S(results) => use.defn.extractionParams match
               // The single sub-pattern matches the output of a definition without parameters.
               case Nil => subPatterns.foreach: subPattern =>
-                listenTerm(results.output)(matchExtraction(_, subPattern))
+                listenPatternResult(results, use.marks)(matchExtraction(_, subPattern))
               case parameters =>
                 // PatternDef.useArguments accepts as many sub-patterns as there are extraction parameters.
                 parameters.lazyZip(subPatterns).foreach: (parameter, subPattern) =>
@@ -3603,9 +3603,18 @@ class NewResolver:
     // of the values of several extraction parameters.
     definition.extractionParams match
       case Nil =>
-        val output = host("output")
-        rctx.recordPatternResults(definition.sym, PatternResults(input, SimpleRef(output)(N), objectInput))
-        listenValueHost(input)(matchShapePat(_, definition.pattern)(publishActivated(output, _)))
+        val results = PatternResults(input, N, objectInput)
+        rctx.recordPatternResults(definition.sym, results)
+        // For a pure test the input carries its own entry marks. Its nominal
+        // refinements also describe the interface of a successful match in
+        // unreachable code (e.g. a Triangle tested against Circle | Square).
+        val unchanged = preservesInput(definition.pattern)
+        listenValueHost(input): value =>
+          val entry = if unchanged then N else value match
+            case Marked(_, EntryMark(boundary, site, _)) if boundary.symbol is definition.sym => site
+            case _ => lastWords("A pattern input must enter its definition")
+          matchShapePat(value, definition.pattern): output =>
+            results.inferenceHost.publish(PatternReturn(entry, activated(output)))
       case parameters =>
         val output = parameters match
           case sole :: Nil => extraction(sole)
@@ -3614,7 +3623,7 @@ class NewResolver:
               .withLocOf(definition.pattern)
             rctx.recordLexicalBinders(tuple, binders)
             tuple
-        rctx.recordPatternResults(definition.sym, PatternResults(input, output, objectInput))
+        rctx.recordPatternResults(definition.sym, PatternResults(input, S(output), objectInput))
         listenValueHost(input)(matchShapePat(_, definition.pattern)(_ => ()))
 
   /** Admit the inputs of the exposed pattern definition `definition`, which other compilation
@@ -3694,6 +3703,25 @@ class NewResolver:
     value.enter(use.marks) match
       case entered: TermShape => publishActivated(host, entered)(using rctx.withInstances(use.instances))
       case NoShape => ()
+
+  /** Follow results that the match at the first exit in `path` can produce.
+    * The result itself remains in the scope of the definition. The caller
+    * must also transport its references across the entire path.
+    */
+  private[semantics] def listenPatternResult(results: PatternResults, path: Ls[Marks])(receive: Listener)
+      (using ResolutionContext): Unit = results.extraction match
+    case S(projection) => listenTerm(projection)(receive)
+    case N =>
+      // A pattern object can escape through another definition. Such a value
+      // packs several crossings into one mark, with the pattern exit innermost.
+      val exit = path match
+        case ExitMark(_, site, NoMarks) :: _ => site
+        case _ => receiverPath(path)((_, site) => site) match
+          case ExitMark(_, site, _) :: _ => site
+          case _ => lastWords("A pattern result must exit its definition")
+      val deliver = activationListener(value => patternValues(value, Term.Missing)(receive))
+      results.subscribeToShapes: result =>
+        if exit.forall(site => result.site.forall(_ is site)) then deliver(result.result)
 
   /** Deliver to `receive` the value `value`, which the definition that `use` names returns,
     * as the pattern of `use` sees it. The pattern receives none of the values that the definition
@@ -4158,7 +4186,7 @@ class NewResolver:
           case use: DefinedPatternShape => rctx.patternResultsOf(use.defn.sym) match
             case S(results) =>
               patternValues(shape, ctor.target)(enterDefinition(use, _, results.input))
-              listenTerm(results.output)(definedPatternResult(use, _)(matched))
+              listenPatternResult(results, use.marks)(definedPatternResult(use, _)(matched))
             // The definition was elaborated under legacy resolution, which records no result.
             case N => matched(unknownOutput)
           case site @ ParameterPatternShape(parameter = parameter, captures = captures) => rctx.patternParameterOf(parameter) match
@@ -4470,7 +4498,7 @@ class NewResolver:
                   input match
                     case value: TermShape => publishActivated(results.input, value)(using rctx.withInstances(lexical))
                     case NoShape => ()
-                listenTerm(results.output): output =>
+                listenPatternResult(results, path): output =>
                   transportShape(output, path) match
                     case value: TermShape => publishViewed(res, value, instances)(using rctx.withInstances(callerInstances))
                     case NoShape => ()
@@ -4583,10 +4611,13 @@ class NewResolver:
         softAssert(rctx.hasError(res))
     else register
   
+  /** Retain the type arguments of the activation that produced a shape. */
+  private def activated(source: Shape)(using ResolutionContext): ShapeEvent =
+    if rctx.instances.isEmpty then source else ActivatedShapeEvent(source, rctx.instances)
+
   /** Publish a shape together with the type arguments of the activation that produced it. */
   private def publishActivated(host: ShapeHost, source: Shape)(using ResolutionContext): Unit =
-    val shape = if rctx.instances.isEmpty then source else ActivatedShapeEvent(source, rctx.instances)
-    host.inferenceHost.publish(shape)
+    host.inferenceHost.publish(activated(source))
 
   /** `instances` interprets references in the value; rctx.instances identifies
     * the receiving body activation. Preserve both: a recursive argument may still

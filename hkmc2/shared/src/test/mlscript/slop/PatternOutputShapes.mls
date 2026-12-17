@@ -430,6 +430,25 @@ if 's is Switch as value then value.toUpperCase()
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
+// Both alternatives are reachable, but at different sites. The string
+// produced at the first site cannot supply a member of the second result.
+:e
+private pattern Flip = Str => 1 | Int => 'hi
+[if 1 is Flip as x then x.toUpperCase(), if 's is Flip as y then y.toUpperCase()]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	[if 1 is Flip as x then x.toUpperCase(), if 's is Flip as y then y.toUpperCase()]
+//│ ║        	                                                                 ^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	private pattern Flip = Str => 1 | Int => 'hi
+//│ ╙──      	                              ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect ["HI", "1.0"]
+private pattern Switched = Str => 1 | Int => 'hi
+[if 1 is @annotations.compile Switched as x then x.toUpperCase(), Switched.apply('s).toFixed(1)]
+//│ = ["HI", "1.0"]
+
+
 // The choice to rebuild also changes which record fields callers can see.
 // Both matchers should agree on the presence of b.
 private pattern Field(pattern P) = (a: P)

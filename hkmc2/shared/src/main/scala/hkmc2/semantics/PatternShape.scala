@@ -106,12 +106,25 @@ final class RebuiltOutput[+T <: Term](val term: T, val slots: Vector[TempSymbol]
   * (see `NewResolver.checkPatternDefinition`).
   *
   * @param input receives the inputs of the patterns that name the definition
-  * @param output a term whose values are the values that the definition returns: the outputs of
-  *   its pattern or, for a definition with extraction parameters, the values that it extracts
+  * @param extraction the term that projects declared extraction parameters, if any.
+  *   Otherwise the host publishes each match result with the site whose input reached it.
   * @param objectInput the input of unknown shape that the definition receives where a term refers
   *   to the object of the pattern, whose methods match values that resolution does not follow
   */
-final class PatternResults(val input: TempSymbol, val output: Term, val objectInput: TermShape)
+final class PatternResults(val input: TempSymbol, val extraction: Opt[Term], val objectInput: TermShape)
+    extends Host[PatternReturn]:
+  def showDbg(using DebugPrinter): Str = "pattern results"
+
+
+/** A match can produce a value whose lexical path carries no trace of the input,
+  * such as a literal in a transformation. The entry site identifies which use
+  * reached the alternative producing that value, independently of its path.
+  */
+final case class PatternReturn(site: Opt[FlowSymbol], result: ShapeEvent)
+object PatternReturn:
+  given CandidateKey[PatternReturn] with
+    def apply(value: PatternReturn)(using ResolutionContext): Any =
+      (value.site, ShapeIdentity.key(value.result))
 
 
 /** The values that a pattern definition exchanges with the arguments of one of its pattern

@@ -950,6 +950,7 @@ final class ResolutionContext private[semantics] (
   /** Record `results` as the results of the definition of `pattern`, which this unit elaborates. */
   def recordPatternResults(pattern: PatternSymbol, results: PatternResults): Unit =
     assert(pattern.getState is owner, "The unit that defines a pattern records its results")
+    results.initialData(state)
     state.patternResults.update(pattern, results)(using state.context)
   /** The results of the definition of `pattern`, which the unit of the definition records. A
     * definition elaborated under legacy resolution has none.

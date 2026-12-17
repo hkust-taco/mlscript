@@ -144,7 +144,8 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
     if rctx.state.isOwnedSym(pattern.sym) && watched.add((pattern.sym, exits, rctx)) then
       resolver.exposePatternInput(pattern, source(pattern.bsym), exits, path)
       rctx.patternResultsOf(pattern.sym).foreach: results =>
-        term(results.output, exits, path.via(msg"This pattern returns the value here." -> pattern.pattern.toLoc))
+        watch((results, exits))(resolver.listenPatternResult(results, exits)): shape =>
+          emit(shape.exit(exits), path.via(msg"This pattern returns the value here." -> pattern.pattern.toLoc))
       pattern.patternParams.foreach: parameter =>
         rctx.patternParameterOf(parameter.sym).foreach: flow =>
           term(SimpleRef(flow.inputs)(N), exits,
