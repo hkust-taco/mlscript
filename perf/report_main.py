@@ -1,4 +1,13 @@
-"""Report a push's confirmed regressions on its merged PR, or in one tracking issue.
+#!/usr/bin/env python3
+"""Reports the regressions that perf/confirm.py reproduced on a push to hkmc2.
+
+    python3 perf/report_main.py <results dir>
+
+Reads <results dir>/confirm.json, written by `perf/confirm.py --regressions-only`, and the pushed
+commit, repository and workflow run from GITHUB_SHA, GITHUB_REPOSITORY and GITHUB_RUN_ID. If some
+regressions were reproduced, it comments on the merged PR whose merge commit is the pushed commit,
+or opens a tracking issue when there is no unique such PR, with GH_TOKEN. It prints the report for
+the job summary.
 
 Run on the trusted hkmc2 push only. The baseline comes from the paired measurements,
 since the dashboard can already contain the new commit when this job runs.
@@ -69,7 +78,7 @@ def report_push(report, repo, sha, run_id):
         f"[{base[:8]}…{sha[:8]}]({url}/compare/{base}...{sha}) and may include multiple changes.", "",
         "| Metric | Baseline | Head | Change |", "|---|---:|---:|---:|", *rows, "",
         "The table shows medians across pairs. Every head measurement exceeded every baseline "
-        "measurement, and the medians differed by more than 5%.", "",
+        f"measurement, and the medians differed by more than {compare.THRESHOLD:.0%}.", "",
         f"[Measurement run]({url}/actions/runs/{run_id}) · [Dashboard]({compare.DASHBOARD_URL})",
         "", marker,
     ])

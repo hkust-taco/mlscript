@@ -73,7 +73,11 @@ jobs:
         # caffeinate keeps the machine awake while it measures.
         run: caffeinate -dimsu python3 perf/bench.py --build --out perf/results
 
-      # Compare pushes before publication advances the baseline. Only PRs recheck speedups.
+      # A flagged change may come from the state of the machine when hkmc2 was measured. Measuring
+      # the flagged metrics again on this commit and on the hkmc2 baseline, alternately, in this job
+      # tells such noise from a real change. The PR comment reports both; on a push, the report job
+      # reports reproduced regressions. A push rechecks here, before the publish job makes it the
+      # dashboard's baseline, and spends that time on regressions only.
       - name: Measure flagged metrics again, alternating with hkmc2
         id: confirm
         if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -104,9 +108,12 @@ jobs:
     needs: perf
     if: github.event_name == 'push' && github.ref == 'refs/heads/hkmc2'
     runs-on: ubuntu-latest
+    # perf/report_main.py comments on the merged PR or opens a tracking issue, both through the
+    # issues API. GitHub lists the comment endpoint under both the issues and the pull-requests
+    # permissions without saying which one a comment on a PR needs, so the job grants both.
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
       issues: write
     steps:
       - uses: actions/checkout@v5

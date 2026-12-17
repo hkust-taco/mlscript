@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Measures flagged metrics again, alternating with the published hkmc2 baseline.
 
-    python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 4]
+    python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 4] [--regressions-only]
 
 Compares the results that bench.py wrote in <results> with the latest hkmc2 results on the
 dashboard, with the rule of compare.py. If some metrics are flagged, it checks out the baseline
 commit in a Git worktree at <base-dir>, builds it, and measures those metrics again on both
 checkouts, in alternating order (base, head, then head, base, ...), with this checkout's harness.
 It writes the samples to <results>/confirm.json, which perf/pr_page.py reports in the PR comment.
+With --regressions-only, used on pushes to hkmc2, it measures again only the flagged slowdowns
+and memory increases, fails if no baseline is published, and does nothing if the baseline is
+the checked-out commit itself; perf/report_main.py then reports the reproduced regressions.
 
 The baseline was measured on another day, possibly in a different state of the machine (thermal
 state, background activity, OS updates). Measuring both sides in the same job, interleaved, cancels

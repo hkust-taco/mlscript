@@ -1,7 +1,6 @@
 import unittest
 from unittest.mock import patch
 
-import confirm
 import pr_page
 import report_main
 
@@ -24,16 +23,6 @@ def pull(author):
 
 
 class MainReportTests(unittest.TestCase):
-    def test_rechecks_only_regressions_before_limiting_the_number_of_metrics(self):
-        names = [str(i) for i in range(confirm.MAX_METRICS)] + ["parsing / run / JS"]
-        old = {"commit": {"id": BASE}, "benches": [{"name": k, "value": 100} for k in names]}
-        data = {"entries": {"Time": [old], "Memory": [old]}}
-        results = {"time": [{"name": k, "unit": "ms", "value": 110 if k == names[-1] else 50}
-                            for k in names], "memory": []}
-        flags, _, _ = confirm.flagged_metrics(results, data, regressions_only=True)
-        self.assertEqual(flags, {names[-1]: 0.1})
-        self.assertEqual(set(confirm.flagged_metrics(results, data)[0]), set(names[:-1]))
-
     def test_no_notification_for_inconclusive_results_or_speedups(self):
         with patch.object(pr_page, "api") as api:
             report_main.report_push(None, REPO, HEAD, 1)

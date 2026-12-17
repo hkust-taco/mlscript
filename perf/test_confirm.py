@@ -267,3 +267,38 @@ class FlaggedTests(unittest.TestCase):
         results = {"time": [{"name": "t", "unit": "ms", "value": 110}], "memory": [{"name": "m", "unit": "MB", "value": 115}]}
         changes, commit, _ = confirm.flagged_metrics(results, data)
         self.assertEqual((changes, commit["id"]), ({"t": 0.1}, "c"))
+
+    def test_rechecks_only_regressions_before_limiting_the_number_of_metrics(self):
+        names = [str(i) for i in range(confirm.MAX_METRICS)] + ["parsing / run / JS"]
+        old = {"commit": {"id": "base"}, "benches": [{"name": k, "value": 100} for k in names]}
+        data = {"entries": {"Time": [old], "Memory": [old]}}
+        results = {"time": [{"name": k, "unit": "ms", "value": 110 if k == names[-1] else 50}
+                            for k in names], "memory": []}
+        flags, _, _ = confirm.flagged_metrics(results, data, regressions_only=True)
+        self.assertEqual(flags, {names[-1]: 0.1})
+        self.assertEqual(set(confirm.flagged_metrics(results, data)[0]), set(names[:-1]))
+
+
+class PushRecheckTests(unittest.TestCase):
+    HEAD = "a" * 40
+
+    def run_push(self, data):
+        # The measurement is 20% slower than the published value, so it is flagged as a regression.
+        results = {"time": [{"name": "t", "unit": "ms", "value": 120}], "memory": []}
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("sys.argv", ["confirm", "--results", tmp, "--regressions-only"]), \
+                patch.object(compare, "load_results", return_value=results), \
+                patch.object(compare, "fetch_data", return_value=data), \
+                patch.object(confirm, "git", return_value=self.HEAD + "\n"), \
+                patch.object(confirm, "checkout_base") as checkout:
+            confirm.main()
+            checkout.assert_not_called()
+            self.assertFalse(Path(tmp, "confirm.json").exists())
+
+    def test_a_push_without_a_published_baseline_fails(self):
+        with self.assertRaises(SystemExit):
+            self.run_push(None)
+
+    def test_a_rerun_after_publication_never_compares_the_commit_with_itself(self):
+        entry = {"commit": {"id": self.HEAD}, "benches": [{"name": "t", "value": 100}]}
+        self.run_push({"entries": {"Time": [entry], "Memory": [entry]}})
