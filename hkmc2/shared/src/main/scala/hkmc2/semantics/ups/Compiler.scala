@@ -226,8 +226,8 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
           val branch = Branch(scrutinee.safeRef, fieldTest, consequent)
           SynthIf(branch ~: Split.Else(subScrutinee.default))
       DefineVar(subScrutinee.symbol, result)(N) :: LetDecl(subScrutinee.symbol, Nil)(N) :: statements
-    val (bindings, tuples) = matchTuples(patterns.iterator.flatMap((_, p) => p.fixedTuples), scrutinee, namedBindings)
-    val subScrutinees = FieldResults(named, tuples)
+    val (bindings, subScrutinees) =
+      matchTuples(patterns.iterator.flatMap((_, p) => p.tuples), scrutinee, namedBindings, named)
     // For each pattern, we compile a split and bind the result to a variable.
     // The variable will be a field of the output record.
     val z = (bindings, Nil: Ls[(Label, Term)])
@@ -296,25 +296,65 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
         makeMatchSuccess(resultSymbol.safeRef)))
   
   private final case class TupleResults(matches: VarSymbol, elements: Ls[MatcherResult])
-  private final case class FieldResults(named: Map[Ident, MatcherResult], tuples: Map[Int, TupleResults])
+  /** The sub-matcher results that the alternatives of one multi-matcher branch share: `named`
+    * has one result for each class parameter or record field that an alternative tests, and
+    * `tuples` has the fixed-length alternatives by arity. Spread alternatives
+    * share a slot only for identical tests on the same part of the input.
+    */
+  private final case class FieldResults(
+      named: Map[Ident, MatcherResult],
+      tuples: Map[Int, TupleResults],
+      spreadSlots: Map[(TuplePart, Label), TempSymbol]
+  )
 
-  /** Group tuple alternatives by arity and share a matcher for each position
-    * among all alternatives of that arity. Return the field bindings in reverse
-    * emission order, together with the shape test and results for each arity.
+  private enum TuplePart:
+    case Element(index: Int)
+    case Slice(leading: Int, trailing: Int)
+
+  /** List the inputs to the component matchers in source order. Negative
+    * indices count back from the end, independently of the slice length.
+    */
+  private def spreadParts(
+      leading: Ls[Pat], middle: Pat, trailing: Ls[Pat]
+  ): Iterator[(TuplePart, Pat)] =
+    val end = trailing.size
+    val before = leading.iterator.zipWithIndex.map((p, i) => TuplePart.Element(i) -> p)
+    val slice = TuplePart.Slice(leading.size, end) -> middle
+    val after = trailing.iterator.zipWithIndex.map((p, i) => TuplePart.Element(i - end) -> p)
+    before ++ Iterator.single(slice) ++ after
+
+  /** Prepare tuple matchers and return their bindings in reverse emission order.
+    * Fixed-length alternatives share a matcher per position and arity. With
+    * spreads, different splits of the same input can overlap. Defer their
+    * tests until the alternative reaches them, sharing repeated results.
     */
   private def matchTuples(
       tuples: Iterator[Tuple],
       scrutinee: LocalVarSymbol,
-      bindings: Ls[Statement]
-  )(using ResultMode): (Ls[Statement], Map[Int, TupleResults]) =
-    if !tuples.hasNext then return bindings -> Map.empty
+      bindings: Ls[Statement],
+      named: Map[Ident, MatcherResult]
+  )(using ResultMode): (Ls[Statement], FieldResults) =
+    if !tuples.hasNext then return bindings -> FieldResults(named, Map.empty, Map.empty)
     // Keep the first occurrence order of both arities and alternatives.
     val groups = collection.mutable.LinkedHashMap.empty[Int, collection.mutable.ListBuffer[Tuple]]
-    tuples.foreach: tuple =>
-      groups.getOrElseUpdate(tuple.leading.length, collection.mutable.ListBuffer.empty) += tuple
+    lazy val seen = collection.mutable.HashSet.empty[(TuplePart, Label)]
+    var spreadSlots = Map.empty[(TuplePart, Label), TempSymbol]
     var statements = bindings
-    def bind(symbol: VarSymbol, value: Term): Unit =
+    def bind(symbol: LocalVarSymbol, value: Term): Unit =
       statements = DefineVar(symbol, value)(N) :: LetDecl(symbol, Nil)(N) :: statements
+    tuples.foreach:
+      case tuple @ Tuple(leading, N) =>
+        groups.getOrElseUpdate(leading.size, collection.mutable.ListBuffer.empty) += tuple
+      case Tuple(leading, S((_, middle, trailing))) =>
+        spreadParts(leading, middle, trailing).foreach: (part, pattern) =>
+          val key = part -> pattern.label
+          // Two alternatives such as [...P, 0] and [...P, 1] may both
+          // need P on the same slice. Repeating that recursive descent
+          // on failure at every depth can take exponential time.
+          if !seen.add(key) && !spreadSlots.contains(key) then
+            val slot = TempSymbol(N, initErasedType = N, "tupleMatch")
+            spreadSlots = spreadSlots.updated(key, slot)
+            bind(slot, `null`)
     val results = groups.iterator.map: (size, group) =>
       // Check even the empty tuple. A numeric record field cannot establish
       // that the input is an indexable collection of the required length.
@@ -335,18 +375,47 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       .toList
       size -> TupleResults(matches, elements)
     .toMap
-    statements -> results
+    statements -> FieldResults(named, results, spreadSlots)
+
+  /** A component either selects its label from a precomputed field matcher
+    * or runs a single matcher when control reaches the component.
+    */
+  private type Component = (MatcherResult | Term, Pat)
+
+  private def selectedResult(field: MatcherResult | Term, label: Label)(using ResultMode): Term = field match
+    case field: MatcherResult => field.select(label)
+    case call: Term => call
+
+  /** Match one element or the whole middle slice after the enclosing shape
+    * and all preceding components have matched. A recursive matcher may
+    * diverge on a slice belonging to an unchosen alternative.
+    */
+  private def spreadResult(
+      scrutinee: LocalVarSymbol, part: TuplePart, pattern: Pat, results: FieldResults
+  )(using ResultMode): Term =
+    val input = part match
+      case TuplePart.Element(index) => callTupleGet(scrutinee.safeRef, index, s"tuple element $index")
+      case TuplePart.Slice(left, right) => callTupleSlice(scrutinee.safeRef, left, right, "the middle part of the tuple")
+    val matcher = buildMultiMatcher(Iterator.single(pattern))
+    val call = app(matcher.safeRef, tup(fld(input)), "tuple component match")
+    results.spreadSlots.get(part -> pattern.label) match
+      case N => call
+      case S(slot) =>
+        // Both success and failure are non-null in each result mode. Keep
+        // the slot local to this invocation, including for recursive calls.
+        val compute = Blk(Term.Assgn(slot.safeRef, call) :: Nil, slot.safeRef)
+        SynthIf(Branch(slot.safeRef, FlatPattern.Lit(UnitLit(true)), Split.Else(compute)) ~: Split.Else(slot.safeRef))
 
   /** In match-only mode, all selected field results must be true. */
   private def testFields(
       scrutinee: LocalVarSymbol,
-      fields: Iterator[(MatcherResult, Pat)]
+      fields: Iterator[Component]
   )(using ResultMode): MakeSplit =
     val acceptAll: MakeSplit = (makeConsequent, _) => makeConsequent(scrutinee, rcd())
     fields.foldRight(acceptAll):
       case ((field, pattern), makeInnerSplit) =>
         val label = pattern.label
-        val target = field.select(label)
+        val target = selectedResult(field, label)
         val resultSymbol = TempSymbol(N, initErasedType = N, s"result$label$$")
         (makeConsequent, alternative) =>
           Split.Let(resultSymbol, target,
@@ -358,7 +427,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     */
   private def completeComponents(
       scrutinee: LocalVarSymbol,
-      fields: Iterator[(MatcherResult, Pat)],
+      fields: Iterator[Component],
       aliases: Ls[VarSymbol]
   )(rebuild: Iterator[Term] => Term)(using ResultMode): MakeSplit =
     if isMatchOnly then testFields(scrutinee, fields)
@@ -393,7 +462,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       ):
         case ((field, pattern), makeInnerSplit) =>
           val label = pattern.label
-          val target = field.select(label)
+          val target = selectedResult(field, label)
           val resultSymbol = TempSymbol(N, initErasedType = N, s"result$label$$")
           val outputSymbol = TempSymbol(N, initErasedType = N, s"output$label$$")
           val fieldAliases = pattern.aliases
@@ -401,7 +470,12 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
           val fieldBindingsTerm = makeBindings(fieldAliases.map:
             alias => RcdField(str(alias.name), outputSymbol.safeRef))
           val preserve = pattern.preservesOriginalScrutinee
-          val fieldOutput = if preserve then field.input else outputSymbol.safeRef
+          // A direct call returns the original component in MatchSuccess
+          // when it preserves its input. Reading the slice again would
+          // allocate a second collection.
+          val fieldOutput = field match
+            case field: MatcherResult if preserve => field.input
+            case _ => outputSymbol.safeRef
           (outputFields: Ls[Term], bindingsSymbols: Ls[TempSymbol], rebuildNeeded: Bool) =>
             ((makeConsequent, alternative) =>
               val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
@@ -446,6 +520,15 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       val complete = completeComponents(scrutinee, components, aliases)(values => tup(values))
       (makeConsequent, alternative) =>
         Branch(results.matches.safeRef, complete(makeConsequent, Split.End)) ~: alternative
+    case tuple @ Tuple(leading, S((kind, middle, trailing))) =>
+      val components = spreadParts(leading, middle, trailing).map: (part, pattern) =>
+        spreadResult(scrutinee, part, pattern, subScrutinees) -> pattern
+      val start = leading.size
+      val complete = completeComponents(scrutinee, components, aliases): values =>
+        spreadTupleOutput(values, start, kind)
+      val shape = FlatPattern.Tuple(start + trailing.size, true).withLoc(tuple.toLoc)
+      (makeConsequent, alternative) =>
+        Branch(scrutinee.safeRef, shape, complete(makeConsequent, Split.End)) ~: alternative
     case Record(fields) if fields.isEmpty =>
       // Nonempty records test object membership when reading their fields.
       // The empty pattern has no field reads to establish this condition.
@@ -456,10 +539,6 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       val components = fields.iterator.map((field, pattern) => subScrutinees.named(field) -> pattern)
       completeComponents(scrutinee, components, aliases): outputs =>
         recordOutput(fields.keysIterator, outputs)
-    case Tuple(_, S(_)) => (_, _) =>
-      // TODO: Think about how to handle the spread pattern.
-      error(msg"Tuple patterns with spreads are not supported yet." -> pattern.toLoc)
-      Split.Else(emptyMatchResult("unsupported tuple pattern"))
     // The wildcard case always succeeds. Thus, the `alternative` is not used.
     case And(Nil) => (makeConsequent, _) =>
       if isMatchOnly then makeConsequent(scrutinee, rcd()) else

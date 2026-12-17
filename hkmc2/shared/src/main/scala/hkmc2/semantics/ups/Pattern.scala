@@ -236,9 +236,9 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Record(entries) => entries.get(id).iterator
     case _ => Iterator.empty
 
-  /** Fixed-length tuples testing this scrutinee, including empty tuples. */
-  def fixedTuples: Iterator[Tuple] = components.collect:
-    case tuple @ Tuple(_, N) => tuple
+  /** Tuples testing this scrutinee, including empty tuples and spread patterns. */
+  def tuples: Iterator[Tuple] = components.collect:
+    case tuple: Tuple => tuple
   
   /** Simplify the pattern by removing `Never` patterns. */
   def simplify: Pattern[K] = this match

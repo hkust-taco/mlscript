@@ -1476,7 +1476,10 @@ Palindrome.apply([1, 2, 1])    // [1, 2, 1]
 [1, 2, 3, 1] is Palindrome    // false
 ```
 
-`@compile` currently rejects tuple patterns with spreads.
+The same spread rules apply to `@compile`. For example,
+`if [0, 1, 2, 9] is @compile Grow as result then result` produces
+`[5, 1, 1, 2, 4]`. Compiling `Palindrome` also requires support for
+`where` guards, which the pattern compiler currently lacks.
 
 ### Record Patterns
 
