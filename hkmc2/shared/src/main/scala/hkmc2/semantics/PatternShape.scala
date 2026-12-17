@@ -67,9 +67,7 @@ final case class DefinedPatternShape(defn: PatternDef, src: Pattern.Constructor,
   */
 final case class ParameterPatternShape(src: Pattern.Constructor, parameter: VarSymbol, captures: Ls[Marks],
     site: FlowSymbol) extends PatternShape:
-  // These channels belong to the occurrence, even when two fields use the same parameter.
-  val input = TempSymbol(N, initErasedType = N, "argument")(using parameter.getState)
-  val output = TempSymbol(N, initErasedType = N, "result")(using parameter.getState)
+  val invocation = new PatternInvocation(parameter)
   protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(src))
   protected def sameValue(other: ValueKey): Bool = other match
     case that: ParameterPatternShape => src eq that.src
@@ -129,6 +127,14 @@ object PatternReturn:
       (value.site, ShapeIdentity.key(value.result))
 
 
+/** One use of a pattern parameter, either as a pattern or as a value. Separate channels
+  * keep the results of two uses distinct even when they match fields of the same tuple.
+  */
+final class PatternInvocation(parameter: VarSymbol):
+  val input = TempSymbol(N, initErasedType = N, "argument")(using parameter.getState)
+  val output = TempSymbol(N, initErasedType = N, "result")(using parameter.getState)
+
+
 /** The values that a pattern definition exchanges with the arguments of one of its pattern
   * parameters. The definition matches a value against the parameter as a function calls a
   * function that it takes as an argument: each pattern that names the definition matches the
@@ -142,5 +148,5 @@ object PatternReturn:
   * @param externalOutputs receives the unknown results of externally supplied matchers
   */
 final class PatternParameter(val inputs: TempSymbol, val externalOutputs: TempSymbol)
-    extends Host[ParameterPatternShape]:
+    extends Host[PatternInvocation]:
   def showDbg(using DebugPrinter): Str = "pattern parameter"

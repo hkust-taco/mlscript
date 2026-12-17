@@ -3555,6 +3555,7 @@ extends Importer:
               raise(ErrorReport(msg"Pattern definitions must have a body." -> statementLoc :: Nil))
               Tree.Under()
             // Elaborate the pattern body with the pattern parameters.
+            if newResolution then patternParams.foreach(p => rctx.recordPatternParameter(p.sym))
             val extractionBindings = extractionParams.iterator.map(p => p.sym.name -> p).toMap
             val pat = pattern(rhs, S(extractionBindings))(
               using ctx ++ patternParams.iterator.map(p => p.sym.name -> p.sym))

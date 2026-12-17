@@ -3592,16 +3592,13 @@ class NewResolver:
     * if the operation has no known input (see `admitObjectInput`).
     */
   def checkPatternDefinition(definition: PatternDef, binders: Set[VarSymbol])(using ResolutionContext, SrcScope): Unit =
-    def host(name: Str): TempSymbol = TempSymbol(N, initErasedType = N, name)(using rctx.owner)
-    val input = host("input")
+    val input = TempSymbol(N, initErasedType = N, "input")(using rctx.owner)
     val site = singletonSite(definition.sym)
     val unknown = UnknownValueShape(Term.MemberRef(definition.bsym)(N, site), fromPublicInterface = false)(ShapeProvenance(
       msg"Pattern '${definition.sym.nme}' accepts values of unknown shape." -> definition.headerLoc :: Nil))
     // The methods of the object are written in the scope of the definition, which their
     // arguments enter at the site of the object (see `fromBMSAt`).
     val objectInput = MarkedShape.enter(unknown, ResolutionBoundary(definition.sym), S(site))
-    definition.patternParams.foreach: parameter =>
-      rctx.recordPatternParameter(parameter.sym, PatternParameter(host("argument"), host("result")))
     // The elaborator reports an extraction parameter that the pattern does not bind.
     def extraction(parameter: Param): Term =
       definition.pattern.variables.varMap.get(parameter.sym.name).fold(Term.Error().withLocOf(parameter)): binding =>
@@ -3666,6 +3663,45 @@ class NewResolver:
       unknown.enter(entry) match
         case input: TermShape => publishActivated(results.input, input)
         case NoShape => ()
+
+  /** Match a value in the parameter's declaration scope against the argument supplied
+    * at each use of the enclosing definition. The invocation receives its own outputs.
+    */
+  private def sendPatternInput(flow: PatternParameter, invocation: PatternInvocation, input: TermShape)
+      (using ResolutionContext): Unit =
+    flow.inferenceHost.publish(invocation)
+    publishActivated(invocation.input, input)
+    publishActivated(flow.inputs, input)
+
+  private def listenPatternArgument(flow: PatternParameter, invocation: PatternInvocation)(receive: Listener)
+      (using ResolutionContext): Unit =
+    listenValueHost(invocation.output)(receive)
+    listenValueHost(flow.externalOutputs)(receive)
+
+  /** Give a reference to a pattern parameter the declared interface of Runtime.Pattern[A, B].
+    * Calls constrain A with their arguments and read B from the corresponding match results.
+    * The runtime declaration supplies the member targets, arities and lexical scope crossings.
+    */
+  private def patternParameterValue(ref: Term, parameter: VarSymbol, flow: PatternParameter)
+      (using ResolutionContext): InstanceShape =
+    rctx.state.patternParameterValues.getOrElseUpdate(ref, {
+      val invocation = new PatternInvocation(parameter)
+      // These arguments belong to the matcher. The reference itself may also be the body
+      // of an async function, whose resultType describes the whole object.
+      def argument(connect: TypeResolution => Unit): TypeArgument =
+        val tpe = new TypeResolution(ref, invalidSynthesizedType)
+        // Matching a pattern argument can exchange types from the scope of any caller.
+        rctx.recordTemplateBinders(tpe, N)
+        connect(tpe)
+        TypeArgument.invariant(declaredType(tpe, Map.empty))
+      val input = argument: domain =>
+        val values = new TermShapeHost
+        domain.publish(TypeShape.Hole(values.inferenceHost))
+        values.listen(sendPatternInput(flow, invocation, _))
+      val output = argument: result =>
+        listenPatternArgument(flow, invocation)(value => result.publish(TypeShape.Inferred(value)))
+      instanceShape(appliedType(State.patternClsSymbol, new ::(input, output :: Nil)))
+    })
 
   /** Describes the outputs of the patterns that `parameter` stands for where resolution does not
     * know these patterns.
@@ -4211,17 +4247,13 @@ class NewResolver:
               // its input back across the captures and receives its output along the same path.
               patternValues(shape, ctor.target): value =>
                 value.enter(captures) match
-                  case subject: TermShape =>
-                    flow.inferenceHost.publish(occurrence)
-                    publishActivated(occurrence.input, subject)
-                    publishActivated(flow.inputs, subject)
+                  case subject: TermShape => sendPatternInput(flow, occurrence.invocation, subject)
                   case NoShape => ()
               def receive(value: TermShape)(using ResolutionContext): Unit =
                 transportShape(value, captures) match
                   case result: TermShape => matched(result)
                   case NoShape => ()
-              listenValueHost(occurrence.output)(receive)
-              listenValueHost(flow.externalOutputs)(receive)
+              listenPatternArgument(flow, occurrence.invocation)(receive)
             // A parameter of the generated apply method receives a pattern object
             // as an ordinary argument. When its definition is known, use the path
             // to that object, replacing the singleton site with this invocation.
@@ -6384,6 +6416,11 @@ class NewResolver:
       loc.subscribeToShapes(listener)
     case ref @ SimpleRef(sym) =>
       sym match
+      case parameter: VarSymbol if parameter.decl.exists(_.isPatternConstructor) =>
+        rctx.patternParameterOf(parameter) match
+          case S(flow) => listener(patternParameterValue(ref, parameter, flow))
+          // A generated apply method receives its matchers as ordinary arguments.
+          case N => parameter.subscribeToShapes(listener)
       case loc: LocalSymbol =>
         loc.subscribeToShapes(listener)
       // Primitive operations are handled directly by lowering; they do not

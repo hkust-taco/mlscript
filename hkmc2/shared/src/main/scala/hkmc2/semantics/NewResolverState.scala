@@ -296,10 +296,13 @@ final class NewResolverState(val owner: Elaborator.State):
   // definition (see NewResolver.checkPatternDefinition).
   private[semantics] val patternResults: Cache[PatternSymbol, PatternResults] =
     new Cache(_.patternResults, identity)
-  // The values that each pattern parameter exchanges with its arguments, recorded with the
-  // results of its definition.
+  // The values that each pattern parameter exchanges with its arguments, recorded before
+  // the definition's guards and transformations can refer to the parameter.
   private[semantics] val patternParameters: Cache[VarSymbol, PatternParameter] =
     new Cache(_.patternParameters, identity)
+  // Multiple observations of a reference to a pattern object must share its type arguments.
+  private[semantics] val patternParameterValues: Cache[Term, InstanceShape] =
+    new Cache(_.patternParameterValues, identity)
   // The site and diagnostic source of the field reads of each record pattern, recorded by
   // the elaborator, which knows the type binders in scope (see NewResolver.matchShapePat).
   private[semantics] val recordPatternReads: Cache[Pattern.Record, (FlowSymbol, Term)] =
@@ -958,9 +961,11 @@ final class ResolutionContext private[semantics] (
   def patternResultsOf(pattern: PatternSymbol): Opt[PatternResults] =
     val graph = pattern.getState.newResolverState
     graph.patternResults.get(pattern)(using graph.context)
-  /** Record `flow` for the pattern parameter `parameter` of a definition that this unit elaborates. */
-  def recordPatternParameter(parameter: VarSymbol, flow: PatternParameter): Unit =
+  /** Allocate the channels for a pattern parameter before elaborating its definition's body. */
+  def recordPatternParameter(parameter: VarSymbol): Unit =
     assert(parameter.getState is owner, "The unit that defines a pattern records its parameters")
+    def host(name: Str): TempSymbol = TempSymbol(N, initErasedType = N, name)(using owner)
+    val flow = PatternParameter(host("argument"), host("result"))
     flow.initialData(state)
     state.patternParameters.update(parameter, flow)(using state.context)
   /** The values that `parameter` exchanges with its arguments, if it is a pattern parameter of a

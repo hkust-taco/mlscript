@@ -11,9 +11,9 @@ The paths describe lexical environments, not the runtime call stack.
 
 ## Scopes and endpoints
 
-Contract the source's scope tree to the boundaries represented by resolution:
-function and method bodies, and class instance bodies. A constructor and its
-class name the same boundary. Local blocks, anonymous lambdas and modules do
+Resolution treats each function, method, pattern definition and class
+instance as a lexical boundary in the source's scope tree. A constructor
+and its class name the same boundary. Local blocks, anonymous lambdas and modules do
 not add boundaries in this analysis. Their bindings live at the nearest
 represented scope. In particular, a type alias performs
 substitution and has no value activation. `OuterCtx.resolutionBoundary` makes
@@ -43,6 +43,37 @@ with their own endpoints: tuple fields, declared type arguments, and the head
 of an applied constructor are examples. Moving the compound delays movement of
 those references until they are observed; it must not reinterpret their hosts
 at the compound's destination.
+
+### Pattern definitions and their arguments
+
+In `pattern Use(pattern P) = P`, matching against `Use(Shout)` sends the
+scrutinee into `Use`. The match against `P` sends it back to the scope
+where the caller supplied `Shout`. The result travels the same path in
+reverse. The parameter introduces no boundary of its own. Each occurrence
+of `P` has its own input and result hosts. In `[P, P]` the first match can
+return a number and the second a string.
+
+A term reference to `P` has the interface `Runtime.Pattern[A, B]`. The
+resolver creates one pair of type arguments per reference. In `P.apply(x)`
+the method's parameter constrains `A` with the input, and the match against
+the caller's argument supplies `B`. The ordinary rules for member selection
+and calls account for captures and the scopes of the class and method.
+
+Reading a named pattern object introduces no input. In
+`Use.apply(Shout, 's)`, the generated method receives the object and the
+match supplies `'s` to `Shout`. The resolver admits an unknown input when
+it loses track of the call through `lift` or a type annotation such as
+`Runtime.Pattern[Any, Any]`. Interface exposure separately accounts for
+callers outside the compilation unit.
+
+A field binding in `Box(v)` can carry a deferred type `T` out of a
+function with input `Box[T]`. The caller can then specialize it. The same
+applies to a field of a class rebuilt inside a named pattern. Its inferred
+type arguments can depend on binders from the caller, so the lexical
+binders of the synthesized construction alone cannot bound their support.
+
+[PatternResultBoundaries.mls](../hkmc2/shared/src/test/mlscript/slop/PatternResultBoundaries.mls)
+exercises these paths and records the limits of nested calls.
 
 ## Reduction and its proof
 

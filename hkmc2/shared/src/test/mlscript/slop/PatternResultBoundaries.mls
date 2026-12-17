@@ -262,17 +262,51 @@ Param.apply(ToText, 1).toFixed(0)
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Inside the definition, a pattern parameter can also be used as a value.
-// This match should return "aa".
-:fixme
+:expect "aa"
 private pattern Twice(pattern P) = x => P.apply(x)
 if 'a is Twice(y => y + y) as r then r
-//│ ╔══[COMPILATION ERROR] This selection of member 'apply' has no resolved target
-//│ ║  l.+1: 	private pattern Twice(pattern P) = x => P.apply(x)
-//│ ╙──      	                                        ^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'apply' has no resolved target
-//│ ║  l.+1: 	private pattern Twice(pattern P) = x => P.apply(x)
-//│ ╙──      	                                        ^^^^^^^
+//│ = "aa"
+
+:expect "aa"
+if 'a is @compile Twice(y => y + y) as r then r
+//│ = "aa"
+
+:expect "A"
+if 'a is Twice(y => y) as r then r.toUpperCase()
+//│ = "A"
+
+:e
+if 'a is @compile Twice(y => y) as r then r.toFixed(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if 'a is @compile Twice(y => y) as r then r.toFixed(1)
+//│ ║        	                                          ^^^^^^^^^
+//│ ╟── String literal does not contain member 'toFixed'
+//│ ║  l.+1: 	if 'a is @compile Twice(y => y) as r then r.toFixed(1)
+//│ ╙──      	   ^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// The argument can change the type of the value. Both selections need its interface.
+:expect ["1.0", "2.0"]
+private pattern Format(pattern P) = x => P.apply(x).toUpperCase()
+[if 1 is Format(y => y.toFixed(1)) as r then r,
+  if 2 is @compile Format(y => y.toFixed(1)) as r then r]
+//│ = ["1.0", "2.0"]
+
+:expect [true, false]
+private pattern Check(pattern P) = x where P.apply(x)
+[1 is Check(y => y > 0), 0 is @compile Check(y => y > 0)]
+//│ = [true, false]
+
+
+// An async expression returns the pattern object. Invoking it yields the matched value.
+:await
+:expect "OK"
+private pattern Later(pattern P) = x =>
+  let pending = @annotations.async P
+  pending.then(p => p.apply(x).toUpperCase())
+if 'ok is Later(_) as result then result
+//│ = "OK"
 
 
 // A wildcard passes the caller's type parameter through to the result.
@@ -381,6 +415,16 @@ if [1, 's] is Both(x => x) as pair then pair.0.toUpperCase()
 // Eager resolution checks all candidates reaching each selection.
 #lang(eagerResolution: true)
 
+// Each reference to the parameter matches its own input, even in one transformation.
+:expect ["1.0", "S"]
+private pattern BothValues(pattern P) = [x, y] => [P.apply(x), P.apply(y)]
+if [1, 's] is BothValues(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
+//│ = ["1.0", "S"]
+
+:expect ["1.0", "S"]
+if [1, 's] is @compile BothValues(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
+//│ = ["1.0", "S"]
+
 :e
 private pattern CheckedTrim = text => text.trim()
 [if 'ok is CheckedTrim as result then result, CheckedTrim.apply(1)]
@@ -431,6 +475,15 @@ UseTrim.apply(TrimArgument, 1)
 //│ ║  l.+3: 	UseTrim.apply(TrimArgument, 1)
 //│ ╙──      	                            ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The generated method can pass the object on to a transformation through a local binding.
+:expect "S"
+private pattern Local(pattern P) = x =>
+  let p = P
+  p.apply(x)
+private pattern Capitalize = text => text.toUpperCase()
+Local.apply(Capitalize, 's)
+//│ = "S"
 
 // Passing a pattern through an ordinary function also preserves its receiver.
 :expect "S"
