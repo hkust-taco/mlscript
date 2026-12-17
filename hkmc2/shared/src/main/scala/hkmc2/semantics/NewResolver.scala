@@ -3546,10 +3546,10 @@ class NewResolver:
       case Term.Error() => rctx.markError(res)
       case Term.Ref(sym: VarSymbol) if sym.decl.exists(_.isPatternConstructor) =>
         res.resolvedTargets ::= sym
-        publish(ParameterPatternShape(res, sym))
+        publish(ParameterPatternShape(res, sym, captures(lhs)))
       case Term.SimpleRef(sym: VarSymbol) if sym.decl.exists(_.isPatternConstructor) =>
         res.resolvedTargets ::= sym
-        publish(ParameterPatternShape(res, sym))
+        publish(ParameterPatternShape(res, sym, captures(lhs)))
       case _ => listen(lhs, discardMarks = true): sh =>
         sh match
           case sh: SymShape =>
@@ -4119,12 +4119,20 @@ class NewResolver:
               listenTerm(results.output)(definedPatternResult(use, _)(matched))
             // The definition was elaborated under legacy resolution, which records no result.
             case N => matched(unknownOutput)
-          case ParameterPatternShape(parameter = parameter) => rctx.patternParameterOf(parameter) match
+          case ParameterPatternShape(parameter = parameter, captures = captures) => rctx.patternParameterOf(parameter) match
             // The patterns that name the enclosing definition match the input against their
             // arguments (see `PatternParameter`).
             case S(flow) =>
-              patternValues(shape, ctor.target)(publishActivated(flow.inputs, _))
-              listenValueHost(flow.outputs)(matched)
+              // The parameter's hosts live in its declaration scope. A nested match sends
+              // its input back across the captures and receives its output along the same path.
+              patternValues(shape, ctor.target): value =>
+                value.enter(captures) match
+                  case subject: TermShape => publishActivated(flow.inputs, subject)
+                  case NoShape => ()
+              listenValueHost(flow.outputs): value =>
+                transportShape(value, captures) match
+                  case result: TermShape => matched(result)
+                  case NoShape => ()
             // The parameter holds a pattern object that a call supplies as a value, whose
             // output is unknown.
             case N => matched(unknownOutput)

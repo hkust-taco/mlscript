@@ -61,9 +61,10 @@ final case class DefinedPatternShape(defn: PatternDef, src: Pattern.Constructor,
 /** The head of the constructor pattern `src` is `parameter`, which holds a pattern object. It is
   * a pattern parameter of the enclosing pattern definition, which stands for the arguments of the
   * patterns that name the definition (see `PatternParameter`), or a parameter of the method
-  * `apply` of a pattern, which receives a pattern object as a value.
+  * `apply` of a pattern, which receives a pattern object as a value. `captures` leads from the
+  * scope declaring the parameter to this occurrence, including any intervening local functions.
   */
-final case class ParameterPatternShape(src: Pattern.Constructor, parameter: VarSymbol) extends PatternShape:
+final case class ParameterPatternShape(src: Pattern.Constructor, parameter: VarSymbol, captures: Ls[Marks]) extends PatternShape:
   protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(src))
   protected def sameValue(other: ValueKey): Bool = other match
     case that: ParameterPatternShape => src eq that.src

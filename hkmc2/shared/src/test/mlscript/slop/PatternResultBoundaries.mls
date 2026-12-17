@@ -7,19 +7,25 @@ open annotations.{ compile }
 
 // A nested function can test its argument against an enclosing pattern parameter.
 // The argument leaves the function to reach P and P's result comes back into the function.
-:fixme
+:expect "ok"
 private pattern Through(pattern P) = x =>
   fun run(y) = if y is P as z then z else 'no
   run(x)
 if 'ok is Through(_) as result then result
-//│ /!!!\ Uncaught error: java.lang.AssertionError: assertion failed: Entry and exit cross different lexical resolution scopes: term:run⁰ vs pattern:Through⁰ for IntroShape("ok")
+//│ = "ok"
 
 :fixme
 private pattern CompiledThrough(pattern P) = x =>
   fun run(y) = if y is P as z then z else 'no
   run(x)
 if 'ok is @compile CompiledThrough(_) as result then result
-//│ /!!!\ Uncaught error: java.lang.AssertionError: assertion failed: Entry and exit cross different lexical resolution scopes: term:run¹ vs pattern:CompiledThrough⁰ for IntroShape("ok")
+//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'P'
+//│ ║  l.+2: 	  fun run(y) = if y is P as z then z else 'no
+//│ ║        	                       ^
+//│ ╟── which references the symbol introduced here
+//│ ║  l.+1: 	private pattern CompiledThrough(pattern P) = x =>
+//│ ╙──      	                                        ^
+//│ ═══[RUNTIME ERROR] ReferenceError: P is not defined
 
 
 // Anyone can call the returned closure. A single local argument with an answer field
