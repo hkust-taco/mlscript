@@ -179,6 +179,15 @@ pattern Shadow = [x, (1 => Zero.apply(1)) as y] where { let y = 0, x > y }
 [1, 1] is @compile Shadow
 //│ = true
 
+// An inner guard needs its own binding. The enclosing guard needs a
+// different one, exported by either of the two successful alternatives.
+pattern Nested = (([x, y] where y == 0) | ([y, x] where y == 0)) where x > 0
+
+:expect [true, true, false]
+[[1, 0] is @compile Nested, [0, 1] is @compile Nested, [0, 0] is @compile Nested]
+//│ = [true, true, false]
+
+
 // A guard can stop a compiled fixed-point rewrite on a matching class.
 pattern Step = (Int as n where n > 0) => n - 1
 pattern Steps = @compile (Step as Steps | _)

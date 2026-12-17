@@ -78,6 +78,60 @@ pattern GuardedPalindrome =
 GuardedPalindrome.apply([1, 2, 2, 1])
 //│ = [1, 2, 2, 1]
 
+// A guard preserves the tuple output. A named recursive arm keeps its
+// endpoint bindings local without an explicit result transformation.
+pattern PlainPalindrome = [] | [_] | MatchingEnds
+pattern MatchingEnds = [first, ...PlainPalindrome, last] where first == last
+
+:expect [true, true, true, true]
+[[] is PlainPalindrome, [1] is PlainPalindrome, [1, 2, 1] is PlainPalindrome, [1, 1] is PlainPalindrome]
+//│ = [true, true, true, true]
+
+:expect [false, false]
+[[1, 2] is PlainPalindrome, [1, 2, 3, 1] is PlainPalindrome]
+//│ = [false, false]
+
+:expect [1, 2, 2, 1]
+PlainPalindrome.apply([1, 2, 2, 1])
+//│ = [1, 2, 2, 1]
+
+// Only the recursive alternative needs first and last. Its guard
+// preserves the tuple without an explicit transformation or helper.
+pattern InlinePalindrome =
+  | [] | [_]
+  | ([first, ...InlinePalindrome, last] where first == last)
+
+:expect [true, true, true, true]
+[[] is InlinePalindrome, [1] is InlinePalindrome, [1, 2, 1] is InlinePalindrome, [1, 1] is InlinePalindrome]
+//│ = [true, true, true, true]
+
+:expect [false, false]
+[[1, 2] is InlinePalindrome, [1, 2, 3, 1] is InlinePalindrome]
+//│ = [false, false]
+
+:expect [1, 2, 2, 1]
+InlinePalindrome.apply([1, 2, 2, 1])
+//│ = [1, 2, 2, 1]
+
+// Each compiled guard checks the endpoints of its own recursive slice.
+// Exercise recursion, a matching base case and a mismatch in the middle.
+open annotations.{ compile }
+
+:expect [[1, 2, 2, 1], [1], false]
+fun guarded(xs) = if xs is @compile GuardedPalindrome as result then result else false
+[guarded([1, 2, 2, 1]), guarded([1]), guarded([1, 2, 3, 1])]
+//│ = [[1, 2, 2, 1], [1], false]
+
+:expect [[1, 2, 2, 1], [1], false]
+fun plain(xs) = if xs is @compile PlainPalindrome as result then result else false
+[plain([1, 2, 2, 1]), plain([1]), plain([1, 2, 3, 1])]
+//│ = [[1, 2, 2, 1], [1], false]
+
+:expect [[1, 2, 2, 1], [1], false]
+fun inlinePalindrome(xs) = if xs is @compile InlinePalindrome as result then result else false
+[inlinePalindrome([1, 2, 2, 1]), inlinePalindrome([1]), inlinePalindrome([1, 2, 3, 1])]
+//│ = [[1, 2, 2, 1], [1], false]
+
 
 // The middle output supplies zero or more elements between the other outputs.
 pattern Duplicate = [x, y] => [x, x, y]

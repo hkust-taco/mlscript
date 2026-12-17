@@ -781,7 +781,15 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       WarningReport(msg"Pure expression in statement position" -> loc :: Nil, extraInfo,
         source = Diagnostic.Source.Compilation)
 
-  private def cannotAssign(target: Symbol, diagnostic: Symbol, loco: Opt[Loc])(using LoweringCtx): Block =
+  // Both matcher methods can lower the same guard or transformation. Cloning
+  // changes terms and local symbols but preserves the written identifier.
+  // The write and restore of `set ... in ...` also share that identifier.
+  // Ident equality compares names, so track rejected writes by identity.
+  private lazy val reportedInvalidWrites = collection.mutable.HashSet.empty[Identity[Tree.Ident]]
+
+  private def cannotAssign(target: Symbol, diagnostic: Symbol, site: Opt[Tree.Ident], loco: Opt[Loc])
+      (using LoweringCtx): Block =
+    if site.exists(id => !reportedInvalidWrites.add(Identity(id))) then return compError
     def defined(symbol: Symbol) = symbol.toLoc match
       case loc @ S(_) => (msg"Defined here:" -> loc) :: Nil
       case N => Nil
@@ -813,8 +821,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         source = Diagnostic.Source.Compilation,
         extraInfo = S(target.getClass))
 
-  private def assignSymbol(target: Symbol, diagnostic: Symbol, rhs: Result, rest: Block, loco: Opt[Loc])(using LoweringCtx): Block =
-    def nope = cannotAssign(target, diagnostic, loco)
+  private def assignSymbol(target: Symbol, ref: AnyRef_, rhs: Result, rest: Block, loco: Opt[Loc])(using LoweringCtx): Block =
+    def nope = cannotAssign(target, ref.sym, ref.sourceId, loco)
     target match
     case sym: TermSymbol if (sym.k is MutVal) || (sym.k is LetBind) =>
       sym.owner match
@@ -973,7 +981,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   // * TODO: in the future, store lists of targets in IR Select nodes (rather than an option);
   // * then, there will be no need to have both parameters `target` and `candidates` here.
   private def assignNamedField(prefix: Path, name: Tree.Ident, value: Path, rest: Block,
-      keyAccess: Opt[Term], unsafe: Bool)(target: Opt[DefinitionSymbol[?]],
+      keyAccess: Opt[Term], unsafe: Bool)(sourceName: Tree.Ident, target: Opt[DefinitionSymbol[?]],
       candidates: Ls[DefinitionSymbol[?]], dynamic: Bool)(using LoweringCtx): Block =
     // The candidates are the fields that the write reaches. Lenient and dynamic lookup can omit the
     // single IR target while retaining them, and several of them can share `target` as their common
@@ -994,7 +1002,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     // suffices, as does a `dynamic` receiver, like a selection that only some receivers resolve.
     def permitted = dynamic || reached.exists(mutable)
     reached.find(immutable) match
-    case S(sym) if !unsafe && (eagerResolution || !permitted) => cannotAssign(sym, sym, name.toLoc)
+    case S(sym) if !unsafe && (eagerResolution || !permitted) => cannotAssign(sym, sym, S(sourceName), sourceName.toLoc)
     case _ => namedSelection(prefix, name, target, keyAccess, name.toLoc, false):
       case DynSelect(_, key, kind) => AssignDynField(prefix, key, kind, value, rest)
       case _ => AssignField(prefix, name, value, rest)(target)
@@ -1530,19 +1538,23 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         else subTerm_nonTail(prefix): p =>
           subTerm_nonTail(rhs): r =>
             castForFieldWrite(r, fields, ref.toLoc): value =>
-              assignNamedField(p, name, value, k(unit), ref.keyAccess, unsafe)(target, fields, dynamic)
+              // The storage name can be a fresh identifier when the source uses an alias.
+              val sourceName = ref match
+                case sel: NewSel => sel.id
+                case ref: UnresolvedRef => ref.id
+              assignNamedField(p, name, value, k(unit), ref.keyAccess, unsafe)(sourceName, target, fields, dynamic)
       target match
-      case SimpleRef(sym) =>
+      case ref @ SimpleRef(sym) =>
         subTerm(rhs): r =>
-          assignSymbol(sym, sym, r, k(unit), trm.toLoc)
-      case Ref(sym) =>
+          assignSymbol(sym, ref, r, k(unit), trm.toLoc)
+      case ref @ Ref(sym) =>
         subTerm(rhs): r =>
-          assignSymbol(resolvedSelectionSymbol.getOrElse(sym), sym, r, k(unit), trm.toLoc)
+          assignSymbol(resolvedSelectionSymbol.getOrElse(sym), ref, r, k(unit), trm.toLoc)
       case ref: MemberRef =>
         if erroneousRef(ref) then compError else ref.resolvedTargets.distinct match
           case target :: Nil =>
             subTerm(rhs): r =>
-              assignSymbol(target, ref.sym, r, k(unit), trm.toLoc)
+              assignSymbol(target, ref, r, k(unit), trm.toLoc)
           case _ => fail:
             ErrorReport(msg"Assignment requires one resolved member" -> ref.toLoc :: Nil,
               source = Diagnostic.Source.Compilation)
@@ -1567,7 +1579,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                 k(unit),
                 N,
                 unsafe,
-              )(resolvedSelectionSymbol, Nil, false)
+              )(nme, resolvedSelectionSymbol, Nil, false)
       case sel @ SynthSel(prefix, nme) =>
         // * See the doc in the `term` case for `SynthSel` for why we fall back to `sel.sym` here
         val sym = resolvedSelectionSymbol match
@@ -1579,7 +1591,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         subTerm(prefix): p =>
           subTerm_nonTail(rhs): r =>
             castPathTo(r, fieldErasedType(sym), sel.toLoc): value =>
-              assignNamedField(p, memberIdent(nme, sel.sym), value, k(unit), N, unsafe)(sym, Nil, false)
+              assignNamedField(p, memberIdent(nme, sel.sym), value, k(unit), N, unsafe)(nme, sym, Nil, false)
       case sel @ DynSel(prefix, fld, ai, _) =>
         subTerm(prefix): p =>
           subTerm_nonTail(fld): f =>
@@ -1596,7 +1608,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                 k(unit),
                 N,
                 unsafe,
-              )(resolvedSelectionSymbol, Nil, false)
+              )(proj, resolvedSelectionSymbol, Nil, false)
       case _ => fail:
         ErrorReport(
           msg"Unexpected left-hand side in assignment (${lhs.describe})" -> lhs.toLoc :: Nil, S(lhs),
