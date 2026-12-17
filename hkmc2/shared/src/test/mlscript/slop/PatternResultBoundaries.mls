@@ -190,17 +190,27 @@ if 'ok is Wrapped as result then result.toUpperCase()
 // Only the second element can supply toUpperCase.
 private pattern Both(pattern P) = [P, P]
 
-:breakme
 :e
 if [1, 's] is Both(_) as pair then pair.0.toUpperCase()
-//│ ═══[RUNTIME ERROR] TypeError: pair.at(...).toUpperCase is not a function
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if [1, 's] is Both(_) as pair then pair.0.toUpperCase()
+//│ ║        	                                   ^^^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	if [1, 's] is Both(_) as pair then pair.0.toUpperCase()
+//│ ╙──      	    ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-:breakme
 :e
 if [1, 's] is @compile Both(_) as pair then pair.0.toUpperCase()
-//│ ═══[RUNTIME ERROR] TypeError: scrut1.at(...).toUpperCase is not a function
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if [1, 's] is @compile Both(_) as pair then pair.0.toUpperCase()
+//│ ║        	                                            ^^^^^^^^^^^^^^^^^^
+//│ ╟── Integer literal does not contain member 'toUpperCase'
+//│ ║  l.+1: 	if [1, 's] is @compile Both(_) as pair then pair.0.toUpperCase()
+//│ ╙──      	    ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// Rejecting every bad candidate also exposes the string reaching the first position.
+// Eager resolution checks all candidates reaching each selection.
 #lang(eagerResolution: true)
 
 :e
@@ -219,18 +229,10 @@ private pattern GoodApply = text => text.trim()
 GoodApply.apply('yes)
 //│ = "yes"
 
-:fixme
+:expect ["1.0", "S"]
 if [1, 's] is Both(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if [1, 's] is Both(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
-//│ ║        	                                    ^^^^^^^^^^^^^^
-//│ ╟── String literal does not contain member 'toFixed'
-//│ ║  l.+1: 	if [1, 's] is Both(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
-//│ ╙──      	       ^^
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if [1, 's] is Both(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
-//│ ║        	                                                       ^^^^^^^^^^^^^^^^^^
-//│ ╟── Integer literal does not contain member 'toUpperCase'
-//│ ║  l.+1: 	if [1, 's] is Both(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
-//│ ╙──      	    ^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ = ["1.0", "S"]
+
+:expect ["1.0", "S"]
+if [1, 's] is @compile Both(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
+//│ = ["1.0", "S"]

@@ -65,6 +65,9 @@ final case class DefinedPatternShape(defn: PatternDef, src: Pattern.Constructor,
   * scope declaring the parameter to this occurrence, including any intervening local functions.
   */
 final case class ParameterPatternShape(src: Pattern.Constructor, parameter: VarSymbol, captures: Ls[Marks]) extends PatternShape:
+  // These channels belong to the occurrence, even when two fields use the same parameter.
+  val input = TempSymbol(N, initErasedType = N, "argument")(using parameter.getState)
+  val output = TempSymbol(N, initErasedType = N, "result")(using parameter.getState)
   protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(src))
   protected def sameValue(other: ValueKey): Bool = other match
     case that: ParameterPatternShape => src eq that.src
@@ -116,10 +119,16 @@ final class PatternResults(val input: TempSymbol, val output: Term, val objectIn
   * function that it takes as an argument: each pattern that names the definition matches the
   * value against its own argument, whose output the definition receives.
   *
-  * @param inputs receives the values that the definition matches against the parameter
-  * @param outputs receives the outputs of the arguments for these values
+  * Each published occurrence exchanges values with the supplied argument independently.
+  * Only external consumers need the union of inputs, and only opaque arguments can
+  * supply an output independently of the occurrence's input.
+  *
+  * @param inputs collects the inputs that may escape to an external matcher
+  * @param externalOutputs receives the unknown results of externally supplied matchers
   * @param objectOutput the output of unknown shape that the definition receives where a term
   *   refers to the object of the pattern, whose methods take pattern objects that resolution
   *   does not follow
   */
-final class PatternParameter(val inputs: TempSymbol, val outputs: TempSymbol, val objectOutput: TermShape)
+final class PatternParameter(val inputs: TempSymbol, val externalOutputs: TempSymbol, val objectOutput: TermShape)
+    extends Host[ParameterPatternShape]:
+  def showDbg(using DebugPrinter): Str = "pattern parameter"

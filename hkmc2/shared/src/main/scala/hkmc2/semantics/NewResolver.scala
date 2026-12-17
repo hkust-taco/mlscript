@@ -3509,9 +3509,10 @@ class NewResolver:
             rctx.patternParameterOf(parameter.sym) match
               // The definition sends out the values that it matches against the parameter and
               // receives the outputs of the argument for them.
-              case S(flow) => listenValueHost(flow.inputs): value =>
-                definedPatternResult(use, value): input =>
-                  matchShapePat(input, argument)(patternValues(_, Term.Missing)(enterDefinition(use, _, flow.outputs)))
+              case S(flow) => flow.subscribeToShapes: site =>
+                listenValueHost(site.input): value =>
+                  definedPatternResult(use, value): input =>
+                    matchShapePat(input, argument)(patternValues(_, Term.Missing)(enterDefinition(use, _, site.output)))
               // The definition was elaborated under legacy resolution, which records no flow.
               // It applies the argument to values that only its own pattern selects.
               case N => matchShapePat(argumentInput(argument), argument)(_ => ())
@@ -3640,7 +3641,7 @@ class NewResolver:
       rctx.patternParameterOf(parameter.sym).foreach: flow =>
         UnknownValueShape(SimpleRef(parameter.sym)(N), fromPublicInterface = true)(
             path.via(patternParameterOutput(parameter))).enter(entry) match
-          case output: TermShape => publishActivated(flow.outputs, output)
+          case output: TermShape => publishActivated(flow.externalOutputs, output)
           case NoShape => ()
     rctx.patternResultsOf(definition.sym).foreach: results =>
       val unknown = UnknownValueShape(reference, fromPublicInterface = true)(path.via(
@@ -3683,7 +3684,7 @@ class NewResolver:
     rctx.patternResultsOf(pattern).foreach(results => publishActivated(results.input, results.objectInput))
     // The methods also take the pattern objects that the pattern parameters stand for.
     pattern.defn.foreach(_.patternParams.foreach: parameter =>
-      rctx.patternParameterOf(parameter.sym).foreach(flow => publishActivated(flow.outputs, flow.objectOutput)))
+      rctx.patternParameterOf(parameter.sym).foreach(flow => publishActivated(flow.externalOutputs, flow.objectOutput)))
 
   /** Send `value` from the pattern of `use` into the definition that this pattern names, where
     * `host` receives it. The value enters the definition as an argument enters a function: it
@@ -4158,7 +4159,7 @@ class NewResolver:
               listenTerm(results.output)(definedPatternResult(use, _)(matched))
             // The definition was elaborated under legacy resolution, which records no result.
             case N => matched(unknownOutput)
-          case ParameterPatternShape(parameter = parameter, captures = captures) => rctx.patternParameterOf(parameter) match
+          case site @ ParameterPatternShape(parameter = parameter, captures = captures) => rctx.patternParameterOf(parameter) match
             // The patterns that name the enclosing definition match the input against their
             // arguments (see `PatternParameter`).
             case S(flow) =>
@@ -4166,12 +4167,17 @@ class NewResolver:
               // its input back across the captures and receives its output along the same path.
               patternValues(shape, ctor.target): value =>
                 value.enter(captures) match
-                  case subject: TermShape => publishActivated(flow.inputs, subject)
+                  case subject: TermShape =>
+                    flow.inferenceHost.publish(site)
+                    publishActivated(site.input, subject)
+                    publishActivated(flow.inputs, subject)
                   case NoShape => ()
-              listenValueHost(flow.outputs): value =>
+              def receive(value: TermShape)(using ResolutionContext): Unit =
                 transportShape(value, captures) match
                   case result: TermShape => matched(result)
                   case NoShape => ()
+              listenValueHost(site.output)(receive)
+              listenValueHost(flow.externalOutputs)(receive)
             // The parameter holds a pattern object that a call supplies as a value, whose
             // output is unknown.
             case N => matched(unknownOutput)

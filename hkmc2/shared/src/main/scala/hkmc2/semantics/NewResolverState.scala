@@ -960,6 +960,7 @@ final class ResolutionContext private[semantics] (
   /** Record `flow` for the pattern parameter `parameter` of a definition that this unit elaborates. */
   def recordPatternParameter(parameter: VarSymbol, flow: PatternParameter): Unit =
     assert(parameter.getState is owner, "The unit that defines a pattern records its parameters")
+    flow.initialData(state)
     state.patternParameters.update(parameter, flow)(using state.context)
   /** The values that `parameter` exchanges with its arguments, if it is a pattern parameter of a
     * pattern definition elaborated under new resolution. The parameters of the method `apply` of
