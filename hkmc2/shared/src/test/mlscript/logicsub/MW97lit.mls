@@ -1,6 +1,7 @@
 :.
 :js
 
+:w
 fun test(x, y) = if
   x is true and y is true then true
   x is true and y is true then true
@@ -9,6 +10,12 @@ fun test(x, y) = if
   y is false then false
 test
 //│ = fun test
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+3: 	  x is true and y is true then true
+//│ ╙──      	                               ^^^^
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+4: 	  x is true and y is true then true
+//│ ╙──      	                               ^^^^
 //│ Signature of test: ['x, 'y, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: true | false ∨ 'y <: false
@@ -26,6 +33,7 @@ test
 //│   'x <: false ∨ 'y <: ¬false ∨ false <: 'res
 //│   'x >:< false => false <: 'res
 
+:w
 fun test(x, y) = if
   x is true and y is true then x
   x is true and y is true then y
@@ -34,6 +42,12 @@ fun test(x, y) = if
   y is false then y
 test
 //│ = fun test
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+3: 	  x is true and y is true then y
+//│ ╙──      	                               ^
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+4: 	  x is true and y is true then x
+//│ ╙──      	                               ^
 //│ Signature of test: ['x, 'y, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: true | false ∨ 'y <: false
@@ -122,6 +136,7 @@ test
 //│       'y >:< true => true <: 'res
 //│   'x <: ⊥ ∨ 'y <: ¬false ∨ false <: 'res
 
+:w
 fun test(x, y) = if
   x is true and y is true then true
   x is false and y is true then false
@@ -129,6 +144,9 @@ fun test(x, y) = if
   y is false then false
 test
 //│ = fun test
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+5: 	  y is false then false
+//│ ╙──      	                  ^^^^^
 //│ Signature of test: ['x, 'y, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: true | false ∨ 'y <: false

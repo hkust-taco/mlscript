@@ -151,6 +151,9 @@ fun y: Any -> (Tru | Fls)
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+5: 	  let a4 = { fst: a3, snd: a3 }
 //│ ╙──      	             ^^^^^^^^^^^^^^^^
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+6: 	  a4
+//│ ╙──      	  ^^
 //│ Type: ⊥
 
 // Again, type test on a3 is required
@@ -175,6 +178,9 @@ fun y: Any -> (Tru | Fls)
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+5: 	  let a4 = if a3 is Tru then { fst: a3, snd: a3 } else  { fst: a3, snd: a3 }
 //│ ╙──      	                                                          ^^^^^^^^^^^^^^^^
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+6: 	  a4
+//│ ╙──      	  ^^
 //│ Type: ⊥
 
 
@@ -220,32 +226,34 @@ fun f(a, n) = if
     else a.Prod#snd
   a(n) is Int then a(n) < 42
   else a(n)
-//│ Signature of f: ['a, 'app, 'eff, 'eff1, 'app1, 'res, 'n, 'eff2, 'app2, 'B, 'A, 'B1, 'A1, 'B2] -> ('a, 'n) ->{'eff1} 'res
+//│ Signature of f: ['a, 'app, 'eff, 'eff1, 'eff2, 'app1, 'res, 'n, 'eff3, 'eff4, 'app2, 'A, 'B, 'B1, 'A1, 'B2] -> ('a, 'n) ->{'eff1} 'res
 //│ Where:
 //│   'a <: Prod ∨
 //│       'app <: Int ∨
 //│           'eff <: 'eff1
+//│           'eff2 <: 'eff
 //│           'app1 <: 'res
-//│           'a <: (('n) ->{'eff} 'app1) | Prod
+//│           'a <: (('n) ->{'eff2} 'app1) | Prod
 //│       'app >:< Int =>
-//│           'eff2 <: 'eff1
+//│           'eff3 <: 'eff1
+//│           'eff4 <: 'eff3
 //│           'app2 <: ⊥ ∨ Bool <: 'res
 //│           'app2 <: Int
-//│           'a <: (('n) ->{'eff2} 'app2) | Prod
+//│           'a <: (('n) ->{'eff4} 'app2) | Prod
 //│       'a <: (('n) ->{'eff1} 'app) | Prod
 //│   'a >:< Prod =>
-//│       'A <: Int ∧ ('A <: ¬Int ∨ 'B1 <: Int) ∨
-//│           'B <: 'res
-//│           'a & Prod <: Prod[?, out 'B]
+//│       'A <: Int ∧ ('A <: ¬Int ∨ 'B <: Int) ∨ 'A <: ⊥ ∨
+//│           'B1 <: 'res
+//│           'a & Prod <: Prod[?, out 'B1]
 //│       'A >:< Int =>
-//│           'B1 >:< Int =>
+//│           'B >:< Int =>
 //│               'A1 <: ⊥ ∨ 'B2 <: ⊥ ∨
 //│                   Bool <: 'res
 //│                   'A1 <: Int
 //│                   'B2 <: Int
-//│               'a & Prod <: Prod[?, out 'B2]
 //│               'a & Prod <: Prod[out 'A1]
-//│           'a & Prod <: Prod[?, out 'B1]
+//│               'a <: ¬Prod ∨ 'A <: ¬Int ∨ 'B <: ¬Int ∨ 'A1 <: ⊥ ∨ 'a & Prod <: Prod[?, out 'B2]
+//│           'a & Prod <: Prod[?, out 'B]
 //│       'a & Prod <: Prod[out 'A]
 
 // while a(n) is Int, in the then branch, a(n) still has type Int | Bool
@@ -288,25 +296,25 @@ fun f(a, n) = if
   let x = a(n)
   x is Int then x < 42
   else x
-//│ Signature of f: ['a, 'app, 'eff, 'res, 'n, 'B, 'A, 'B1, 'A1, 'B2] -> ('a, 'n) ->{'eff} 'res
+//│ Signature of f: ['a, 'app, 'eff, 'res, 'n, 'A, 'B, 'B1, 'A1, 'B2] -> ('a, 'n) ->{'eff} 'res
 //│ Where:
 //│   'a <: Prod ∨
 //│       'app <: Int ∨ 'app <: 'res | Int
 //│       'app >:< Int => Bool <: 'res
 //│       'a <: (('n) ->{'eff} 'app) | Prod
 //│   'a >:< Prod =>
-//│       'A <: Int ∧ ('A <: ¬Int ∨ 'B1 <: Int) ∨
-//│           'B <: 'res
-//│           'a & Prod <: Prod[?, out 'B]
+//│       'A <: Int ∧ ('A <: ¬Int ∨ 'B <: Int) ∨ 'A <: ⊥ ∨
+//│           'B1 <: 'res
+//│           'a & Prod <: Prod[?, out 'B1]
 //│       'A >:< Int =>
-//│           'B1 >:< Int =>
+//│           'B >:< Int =>
 //│               'A1 <: ⊥ ∨ 'B2 <: ⊥ ∨
 //│                   Bool <: 'res
 //│                   'A1 <: Int
 //│                   'B2 <: Int
-//│               'a & Prod <: Prod[?, out 'B2]
 //│               'a & Prod <: Prod[out 'A1]
-//│           'a & Prod <: Prod[?, out 'B1]
+//│               'a <: ¬Prod ∨ 'A <: ¬Int ∨ 'B <: ¬Int ∨ 'A1 <: ⊥ ∨ 'a & Prod <: Prod[?, out 'B2]
+//│           'a & Prod <: Prod[?, out 'B]
 //│       'a & Prod <: Prod[out 'A]
 
 :fixme
@@ -329,14 +337,13 @@ f(a, n)
 //│ ╟── because: cannot constrain  Int | Bool  <:  'B
 //│ ╟── because: cannot constrain  Int  <:  'B
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
-//│ ╟── because: cannot constrain  Prod & 'a  <:  Prod[out 'A1]
-//│ ╟── because: cannot constrain  'a  <:  ¬Prod | Prod[out 'A1]
-//│ ╟── because: cannot constrain  Prod[Int, Int | Bool]  <:  ¬Prod | Prod[out 'A1]
-//│ ╟── because: cannot constrain  Int  <:  'A1
-//│ ╟── because: cannot constrain  Int  <:  ⊥
-//│ ╟── because: cannot constrain  'B1  <:  ⊥
-//│ ╟── because: cannot constrain  Bool  <:  ⊥
-//│ ╟── because: cannot constrain  'B1  <:  Int
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  Prod & 'a  <:  Prod[?, out 'B1]
+//│ ╟── because: cannot constrain  'a  <:  ¬Prod | Prod[?, out 'B1]
+//│ ╟── because: cannot constrain  Prod[Int, Int | Bool]  <:  ¬Prod | Prod[?, out 'B1]
+//│ ╟── because: cannot constrain  Int | Bool  <:  'B1
+//│ ╟── because: cannot constrain  Bool  <:  'B1
 //│ ╙── because: cannot constrain  Bool  <:  Int
 //│ Type: Bool | Int
 
@@ -440,37 +447,38 @@ and_ as (~(Fls | Z), Fls | Z) -> Fls
 
 
 fun or_(x, y) = not_(x) and_(not_(y)) not_()
-//│ Signature of or_: ['x, 'res, 'app, 'app1, 'res1, 'app2, 'res2, 'app3, 'x1, 'y, 'app4, 'x2, 'res3, 'app5, 'res4, 'y1, 'res5] -> ('x, 'y1) -> 'app3
+//│ Signature of or_: ['x, 'res, 'res1, 'y, 'app, 'x1, 'app1, 'res2, 'app2, 'res3, 'app3, 'x2, 'y1, 'app4, 'x3, 'res4, 'app5, 'res5] -> ('x, 'y) -> 'app3
 //│ Where:
-//│   'x <: ⊥ ∨ 'res <: 'app
-//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨
-//│       'res1 <: 'app2
-//│       'app <: 'x1
-//│       'app1 <: 'y
-//│   'app2 <: ⊥ ∨ 'res2 <: 'app3
-//│   'x1 <: Fls | Z ∨
-//│       'y <: ⊥ ∨ 'app4 <: 'res1
-//│       'y <: 'x2
-//│       'x2 >:< Fls => Tru <: 'res3
-//│       'x2 >:< Z => Tru <: 'res3
-//│       'x2 <: Fls | Z ∨ Fls <: 'res3
-//│       'app5 >:< Fls => Tru <: 'res4
-//│       'app5 >:< Z => Tru <: 'res4
-//│       'app5 <: Fls | Z ∨ Fls <: 'res4
-//│   'x2 <: ⊥ ∨ 'res3 <: 'app5
-//│   'app5 <: ⊥ ∨ 'res4 <: 'app4
-//│   'x1 >:< Z => Fls <: 'res1
-//│   'x1 >:< Fls => Fls <: 'res1
-//│   'y1 <: ⊥ ∨ 'res5 <: 'app1
-//│   'app2 <: Fls | Z ∨ Fls <: 'res2
-//│   'app2 >:< Z => Tru <: 'res2
-//│   'app2 >:< Fls => Tru <: 'res2
+//│   'x <: ⊥ ∨ 'res <: 'app1
+//│   'res <: ⊥ ∨ 'y <: 'x1
+//│   'y <: ⊥ ∨ 'res1 <: 'app
+//│   'x1 <: Fls | Z ∨ Fls <: 'res1
+//│   'x1 >:< Z => Tru <: 'res1
+//│   'x1 >:< Fls => Tru <: 'res1
+//│   'app1 <: ⊥ ∨ 'app <: ⊥ ∨
+//│       'res2 <: 'app2
+//│       'app1 <: 'x2
+//│       'app <: 'y1
+//│   'app2 <: ⊥ ∨ 'res3 <: 'app3
+//│   'x2 <: Fls | Z ∨
+//│       'y1 <: ⊥ ∨ 'app4 <: 'res2
+//│       'y1 <: 'x3
+//│       'x3 >:< Fls => Tru <: 'res4
+//│       'x3 >:< Z => Tru <: 'res4
+//│       'x3 <: Fls | Z ∨ Fls <: 'res4
+//│       'app5 >:< Fls => Tru <: 'res5
+//│       'app5 >:< Z => Tru <: 'res5
+//│       'app5 <: Fls | Z ∨ Fls <: 'res5
+//│   'x3 <: ⊥ ∨ 'res4 <: 'app5
+//│   'app5 <: ⊥ ∨ 'res5 <: 'app4
+//│   'x2 >:< Z => Fls <: 'res2
+//│   'x2 >:< Fls => Fls <: 'res2
+//│   'app2 <: Fls | Z ∨ Fls <: 'res3
+//│   'app2 >:< Z => Tru <: 'res3
+//│   'app2 >:< Fls => Tru <: 'res3
 //│   'x <: Fls | Z ∨ Fls <: 'res
 //│   'x >:< Z => Tru <: 'res
 //│   'x >:< Fls => Tru <: 'res
-//│   'y1 <: Fls | Z ∨ Fls <: 'res5
-//│   'y1 >:< Z => Tru <: 'res5
-//│   'y1 >:< Fls => Tru <: 'res5
 
 or_ as (~(Fls | Z), Any) -> Tru
 //│ Type: (¬Fls & ¬Z, ⊤) -> Tru
@@ -488,51 +496,56 @@ fun example14(input, extra) = if
   input is_int() and_(extra.fst is_int()) is Tru then input + extra.fst
   extra.fst is_int() is Tru then input strlen() + extra.fst
   else new Z()
-//│ Signature of example14: ['input, 'res, 'app, 'app1, 'res1, 'app2, 'app3, 'res2, 'app4, 'tmp, 'extra, 'tmp1, 'res3, 'tmp2, 'res4, 'x, 'tmp3, 'x1, 'y, 'app5, 'x2, 'res5, 'app6, 'res6] -> ('input, 'extra) -> 'res2
+//│ Signature of example14: ['input, 'res, 'tmp, 'res1, 'app, 'x, 'extra, 'app1, 'res2, 'reach, 'app2, 'app3, 'reach1, 'res3, 'app4, 'tmp1, 'tmp2, 'res4, 'x1, 'tmp3, 'x2, 'y, 'app5, 'x3, 'res5, 'app6, 'res6] -> ('input, 'extra) -> 'res3
 //│ Where:
-//│   'input <: ⊥ ∨ 'res <: 'app
-//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨
-//│       'res1 <: 'app2
-//│       'app <: 'x1
-//│       'app1 <: 'y
+//│   'input <: ⊥ ∨ 'res <: 'app1
+//│   'res <: ⊥ ∨
+//│       'tmp <: 'x
+//│       'extra <: Object & {fst: 'tmp}
+//│   'tmp <: ⊥ ∨ 'res1 <: 'app
+//│   'x <: Int ∨ Fls <: 'res1
+//│   'x >:< Int => Tru <: 'res1
+//│   'app1 <: ⊥ ∨ 'app <: ⊥ ∨
+//│       'res2 <: ⊥ ∨ ⊤ <: 'reach
+//│       'app1 <: 'x2
+//│       'app <: 'y
+//│   'reach <: ⊥ ∨ 'app1 <: ⊥ ∨ 'app <: ⊥ ∨ 'res2 <: 'app2
 //│   'app2 <: Tru ∨
-//│       'app3 <: Tru ∨ Z <: 'res2
-//│       'app3 >:< Tru =>
-//│           'app4 <: ⊥ ∨ 'tmp <: ⊥ ∨
-//│               Int <: 'res2
+//│       'app3 <: Tru ∨ 'reach1 <: ⊥ ∨ Z <: 'res3
+//│       'app3 >:< Tru => 'reach1 <: ⊥ ∨
+//│           'app4 <: ⊥ ∨ 'tmp1 <: ⊥ ∨
+//│               Int <: 'res3
 //│               'app4 <: Int
-//│               'tmp <: Int
+//│               'tmp1 <: Int
 //│           'input <: ⊥ ∨ Int <: 'app4
-//│           'extra <: Object & {fst: 'tmp}
+//│           'extra <: Object & {fst: 'tmp1}
 //│           'input <: Str
-//│       'tmp2 <: ⊥ ∨ 'res4 <: 'app3
-//│       'tmp2 <: 'x
-//│       'extra <: Object & {fst: 'tmp2}
-//│   'extra <: Object & {fst: 'tmp1}
-//│   'tmp1 <: ⊥ ∨ 'res3 <: 'app1
-//│   'x <: Int ∨ Fls <: 'res4
-//│   'x >:< Int => Tru <: 'res4
-//│   'app2 >:< Tru =>
+//│       'reach1 <: ⊥ ∨ 'tmp2 <: ⊥ ∨ 'res4 <: 'app3
+//│       'tmp2 <: ⊥ ∨ 'res4 <: ⊥ ∨ 'reach <: ⊥ ∨ ⊤ <: 'reach1
+//│       'reach <: ⊥ ∨
+//│           'tmp2 <: 'x1
+//│           'extra <: Object & {fst: 'tmp2}
+//│   'x1 <: Int ∨ Fls <: 'res4
+//│   'x1 >:< Int => Tru <: 'res4
+//│   'app2 >:< Tru => 'reach <: ⊥ ∨
 //│       'input <: ⊥ ∨ 'tmp3 <: ⊥ ∨
-//│           Int <: 'res2
+//│           Int <: 'res3
 //│           'input <: Int
 //│           'tmp3 <: Int
 //│       'extra <: Object & {fst: 'tmp3}
-//│   'x1 <: Fls | Z ∨
-//│       'y <: ⊥ ∨ 'app5 <: 'res1
-//│       'y <: 'x2
-//│       'x2 >:< Fls => Tru <: 'res5
-//│       'x2 >:< Z => Tru <: 'res5
-//│       'x2 <: Fls | Z ∨ Fls <: 'res5
+//│   'x2 <: Fls | Z ∨
+//│       'y <: ⊥ ∨ 'app5 <: 'res2
+//│       'y <: 'x3
+//│       'x3 >:< Fls => Tru <: 'res5
+//│       'x3 >:< Z => Tru <: 'res5
+//│       'x3 <: Fls | Z ∨ Fls <: 'res5
 //│       'app6 >:< Fls => Tru <: 'res6
 //│       'app6 >:< Z => Tru <: 'res6
 //│       'app6 <: Fls | Z ∨ Fls <: 'res6
-//│   'x2 <: ⊥ ∨ 'res5 <: 'app6
+//│   'x3 <: ⊥ ∨ 'res5 <: 'app6
 //│   'app6 <: ⊥ ∨ 'res6 <: 'app5
-//│   'x1 >:< Z => Fls <: 'res1
-//│   'x1 >:< Fls => Fls <: 'res1
-//│   'tmp1 <: Int ∨ Fls <: 'res3
-//│   'tmp1 >:< Int => Tru <: 'res3
+//│   'x2 >:< Z => Fls <: 'res2
+//│   'x2 >:< Fls => Fls <: 'res2
 //│   'input <: Int ∨ Fls <: 'res
 //│   'input >:< Int => Tru <: 'res
 
@@ -573,7 +586,7 @@ fun example14_(input, extra) = if
 //│               Int <: 'res
 //│               'app <: Int
 //│               'tmp1 <: Int
-//│           'extra <: Object & {fst: 'tmp1}
+//│           ('tmp <: ¬Int ∨ 'input <: Int) ∧ ('tmp2 <: Int ∨ 'tmp <: ¬Int ∨ 'input <: ¬Int) ∨ 'extra <: Object & {fst: 'tmp1}
 //│       'extra <: Object & {fst: 'tmp}
 //│   'tmp >:< Int => 'input <: Int ∨
 //│       Int <: 'app
@@ -622,12 +635,16 @@ fun example6_wrong(x: Int | Str, y: Any) = if
 //│ ║        	                                                 ^^^^^^^^^
 //│ ╟── because: cannot constrain  'app  <:  ¬Tru
 //│ ╟── because: cannot constrain  Tru  <:  ¬Tru
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╙── because: cannot constrain  ⊤  <:  Str
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+2: 	  x is_int() and_(y is_string()) is Tru then x + strlen(y)
 //│ ║        	                                             ^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'app  <:  ¬Tru
 //│ ╟── because: cannot constrain  Tru  <:  ¬Tru
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  Array & {0: Int | Str, 1: Int}  <:  Array & {0: Int, 1: Int}
 //│ ╙── because: cannot constrain  Int | Str  <:  Int
 //│ ╔══[COMPILATION ERROR] Type error in application
@@ -635,6 +652,8 @@ fun example6_wrong(x: Int | Str, y: Any) = if
 //│ ║        	       ^^^^^^^^^
 //│ ╟── because: cannot constrain  'app  <:  Tru
 //│ ╟── because: cannot constrain  Fls  <:  Tru
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╙── because: cannot constrain  Int | Str  <:  Str
 //│ Signature of example6_wrong: (Int | Str, ⊤) -> Int
 
@@ -653,25 +672,27 @@ fun example6_wrong(x: Int | Str, y: Any) = if
 fun example6_ok(x, y) = if
   x is_int() and_(y is_string()) is Tru then x + strlen(y)
   else strlen(x)
-//│ Signature of example6_ok: ['x, 'res, 'app, 'app1, 'res1, 'app2, 'res2, 'app3, 'y, 'x1, 'y1, 'app4, 'x2, 'res3, 'app5, 'res4] -> ('x, 'y) -> 'res2
+//│ Signature of example6_ok: ['x, 'res, 'app, 'y, 'app1, 'res1, 'reach, 'app2, 'res2, 'app3, 'x1, 'y1, 'app4, 'x2, 'res3, 'app5, 'res4] -> ('x, 'y) -> 'res2
 //│ Where:
-//│   'x <: ⊥ ∨ 'res <: 'app
-//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨
-//│       'res1 <: 'app2
-//│       'app <: 'x1
-//│       'app1 <: 'y1
-//│   'app2 <: Tru ∨
+//│   'x <: ⊥ ∨ 'res <: 'app1
+//│   'res <: ⊥ ∨
+//│       'y >:< Str => Tru <: 'app
+//│       'y <: Str ∨ Fls <: 'app
+//│   'app1 <: ⊥ ∨ 'app <: ⊥ ∨
+//│       'res1 <: ⊥ ∨ ⊤ <: 'reach
+//│       'app1 <: 'x1
+//│       'app <: 'y1
+//│   'reach <: ⊥ ∨ 'app1 <: ⊥ ∨ 'app <: ⊥ ∨ 'res1 <: 'app2
+//│   'app2 <: Tru ∨ 'reach <: ⊥ ∨
 //│       'x <: ⊥ ∨ Int <: 'res2
 //│       'x <: Str
-//│   'app2 >:< Tru =>
+//│   'app2 >:< Tru => 'reach <: ⊥ ∨
 //│       'x <: ⊥ ∨ 'app3 <: ⊥ ∨
 //│           Int <: 'res2
 //│           'x <: Int
 //│           'app3 <: Int
 //│       'y <: ⊥ ∨ Int <: 'app3
 //│       'y <: Str
-//│   'y >:< Str => Tru <: 'app1
-//│   'y <: Str ∨ Fls <: 'app1
 //│   'x1 <: Fls | Z ∨
 //│       'y1 <: ⊥ ∨ 'app4 <: 'res1
 //│       'y1 <: 'x2
@@ -710,6 +731,8 @@ fun detailed_ex(a: (Int -> (Int | Bool)) | Prod[Int, Int | Bool], n: Int) = if
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
 //│ ╟── because: cannot constrain  'B  <:  ¬Int
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  Array & {0: 'A1, 1: 'B1}  <:  Array & {0: Int, 1: Int}
 //│ ╟── because: cannot constrain  'A1  <:  ⊥
 //│ ╟── because: cannot constrain  Int  <:  ⊥
@@ -723,6 +746,8 @@ fun detailed_ex(a: (Int -> (Int | Bool)) | Prod[Int, Int | Bool], n: Int) = if
 //│ ╟── because: cannot constrain  ((Int) -> Int | Bool) | Prod[Int, Int | Bool]  <:  Prod
 //│ ╟── because: cannot constrain  'app  <:  ¬Int
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
+//│ ╟── because: cannot constrain  'app  <:  ⊥
+//│ ╟── because: cannot constrain  Bool  <:  ⊥
 //│ ╟── because: cannot constrain  Array & {0: 'app1, 1: 42}  <:  Array & {0: Int, 1: Int}
 //│ ╟── because: cannot constrain  'app1  <:  Int
 //│ ╙── because: cannot constrain  Bool  <:  Int
@@ -743,6 +768,8 @@ fun detailed_ex(a: (Int -> (Int | Bool)) | Prod[Int, Int | Bool], n: Int) = if
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
 //│ ╟── because: cannot constrain  'B  <:  ¬Int
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  Array & {0: 'A1, 1: 'B1}  <:  Array & {0: Int, 1: Int}
 //│ ╟── because: cannot constrain  'A1  <:  ⊥
 //│ ╟── because: cannot constrain  Int  <:  ⊥

@@ -24,8 +24,12 @@ Int31(5) as 5
 Float64(-0)
 //│ Type: Float64(-0.0)
 
+:w
 fun matchZero: Float64(-0) -> true
 fun matchZero(x) = if x is Float64(0) then true else false
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+2: 	fun matchZero(x) = if x is Float64(0) then true else false
+//│ ╙──      	                                                     ^^^^^
 
 Int31(-1073741824) as Int
 //│ Type: Int
@@ -42,5 +46,9 @@ Int31(-1073741824) as Int
 //│ Type: Int31
 
 
+:w
 fun boxedPattern: 5 -> true
 fun boxedPattern(x) = if x is Int31(5) then true else false
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+2: 	fun boxedPattern(x) = if x is Int31(5) then true else false
+//│ ╙──      	                                                      ^^^^^

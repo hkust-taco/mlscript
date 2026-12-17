@@ -2,23 +2,199 @@
 #lang(typeCheck: TypeChecking())
 
 // stop() has no result, so after() cannot contribute a value or its Str effect.
-:fixme
+:w
 fun sequence: (() ->{Bool} Nothing, () ->{Str} 1) ->{Bool} Nothing
 fun sequence(stop, after) = {
   let x = stop()
   after()
 }
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+4: 	  after()
+//│ ╙──      	  ^^^^^^^
+
+// TODO: allow? Does widening the result to Int hide that stop() never returns?
+:fixme
+fun widened: (() ->{Bool} Nothing, () ->{Str} 1) ->{Bool} Nothing
+fun widened(stop, after) = {
+  let x = stop() as Int
+  after()
+}
 //│ ╔══[COMPILATION ERROR] Type error in block with expected type ⊥
-//│ ║  l.+3: 	  let x = stop()
-//│ ║        	          ^^^^^^
+//│ ║  l.+3: 	  let x = stop() as Int
+//│ ║        	          ^^^^^^^^^^^^^
 //│ ║  l.+4: 	  after()
 //│ ║        	^^^^^^^^^
 //│ ╙── because: cannot constrain  1  <:  ⊥
 //│ ╔══[COMPILATION ERROR] Type error in function literal with expected type (() ->{Bool} ⊥, () ->{Str} 1) ->{Bool} ⊥
-//│ ║  l.+2: 	fun sequence(stop, after) = {
-//│ ║        	            ^^^^^^^^^^^^^^^^^
-//│ ║  l.+3: 	  let x = stop()
-//│ ║        	^^^^^^^^^^^^^^^^
+//│ ║  l.+2: 	fun widened(stop, after) = {
+//│ ║        	           ^^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	  let x = stop() as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
 //│ ║  l.+4: 	  after()
 //│ ║        	^^^^^^^^^
 //│ ╙── because: cannot constrain  Bool | Str  <:  Bool
+
+// Evaluation reaches the first argument but neither the next argument nor the call.
+:w
+fun left(stop: () ->{Bool} Nothing, after: () ->{Str} Int, f: (Int, Int) ->{Num} Int) =
+  f(stop(), after())
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+2: 	  f(stop(), after())
+//│ ╙──      	            ^^^^^^^
+//│ Signature of left: (() ->{Bool} ⊥, () ->{Str} Int, (Int, Int) ->{Num} Int) ->{Bool} ⊥
+
+// An effect from before the exit survives. There is no later argument to warn on.
+fun right(stop: () ->{Bool} Nothing, before: () ->{Str} Int, f: (Int, Int) ->{Num} Int) =
+  f(before(), stop())
+//│ Signature of right: (() ->{Bool} ⊥, () ->{Str} Int, (Int, Int) ->{Num} Int) ->{Str | Bool} ⊥
+
+:w
+fun callee(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = stop()(after())
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun callee(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = stop()(after())
+//│ ╙──      	                                                                      ^^^^^^^
+//│ Signature of callee: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
+
+:w
+fun tuple(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = [stop(), after()]
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun tuple(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = [stop(), after()]
+//│ ╙──      	                                                                       ^^^^^^^
+//│ Signature of tuple: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
+
+class Two(val x: Int, val y: Int)
+
+:w
+fun construct(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = new Two(stop(), after())
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun construct(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = new Two(stop(), after())
+//│ ╙──      	                                                                                  ^^^^^^^
+//│ Signature of construct: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
+
+// The dead suffix cannot constrain x or report an error on 2 as 1.
+:w
+fun suffix(stop: () ->{Bool} Nothing, x) = {
+  let y = stop()
+  let z = x as Str
+  2 as 1
+}
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+3: 	  let z = x as Str
+//│ ╙──      	          ^^^^^^^^
+//│ Signature of suffix: (() ->{Bool} ⊥, ⊤) ->{Bool} ⊥
+
+// Neither creating a closure nor defining a getter evaluates its body.
+fun delayed(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = {
+  fun getter = stop()
+  let thunk = () => stop()
+  after()
+}
+//│ Signature of getter: ⊥
+//│ Signature of delayed: (() ->{Bool} ⊥, () ->{Str} Int) ->{Str} Int
+
+fun oneArm(flag: Bool, stop: () ->{Bool} Nothing, after: () ->{Str} Int) = {
+  let x = if flag is true then stop() else 1
+  after()
+}
+//│ Signature of oneArm: (Bool, () ->{Bool} ⊥, () ->{Str} Int) ->{Bool | Str} Int
+
+:w
+fun bothArms(flag: Bool, stop: () ->{Bool} Nothing, after: () ->{Str} Int) = {
+  let x = if flag is true then stop() else stop()
+  after()
+}
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+3: 	  after()
+//│ ╙──      	  ^^^^^^^
+//│ Signature of bothArms: (Bool, () ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
+
+// A call with an unknown result guards the following constraints and effects.
+private fun conditional(run, after: () ->{Str} Int) = {
+  let x = run()
+  after()
+}
+fun stopBool: () ->{Bool} Nothing
+fun later: () ->{Str} Int
+fun emptyCall() = conditional(stopBool, later)
+fun liveCall() = conditional(() => 1, later)
+//│ Signature of conditional: ['app, 'eff, 'app1, 'eff1] -> (() ->{'eff1} 'app, () ->{Str} Int) ->{'eff1 | 'eff} 'app1
+//│ Where:
+//│   'app <: ⊥ ∨
+//│       Str <: 'eff
+//│       Int <: 'app1
+//│ Signature of emptyCall: () ->{Bool} ⊥
+//│ Signature of liveCall: () ->{Str} Int
+
+// Stopping in the scrutinee rules out both branches.
+:w
+fun scrutinee(stop: () ->{Bool} Nothing, after: () ->{Str} Int) =
+  if stop() is true then after() else 2 as 1
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+2: 	  if stop() is true then after() else 2 as 1
+//│ ╙──      	                         ^^^^^^^
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+2: 	  if stop() is true then after() else 2 as 1
+//│ ╙──      	                                      ^^^^^^
+//│ Signature of scrutinee: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
+
+// The getter body runs on access.
+:w
+fun read(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = {
+  fun getter = stop()
+  let x = getter
+  after()
+}
+//│ Signature of getter: ⊥
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+4: 	  after()
+//│ ╙──      	  ^^^^^^^
+//│ Signature of read: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
+
+:w
+fun branch(stop: () ->{Bool} Nothing, after: () ->{Str} Int) =
+  if true then stop() else after()
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+2: 	  if true then stop() else after()
+//│ ╙──      	                           ^^^^^^^
+//│ Signature of branch: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
+
+class Target(val applyTo: Int -> Int)
+
+:w
+fun receiver(stop: () ->{Bool} Nothing, after: () ->{Str} Int) =
+  stop().Target#applyTo(after())
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+2: 	  stop().Target#applyTo(after())
+//│ ╙──      	                        ^^^^^^^
+//│ Signature of receiver: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
+
+// A getter used directly as a scrutinee has its own effect.
+:w
+fun testGetter(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = {
+  fun getter = stop()
+  if getter is true then after() else 2 as 1
+}
+//│ Signature of getter: ⊥
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+3: 	  if getter is true then after() else 2 as 1
+//│ ╙──      	                         ^^^^^^^
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+3: 	  if getter is true then after() else 2 as 1
+//│ ╙──      	                                      ^^^^^^
+//│ Signature of testGetter: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
+
+// The same guard protects a later argument and the call.
+private fun arguments(run, after: () ->{Str} Int, f: (Int, Int) ->{Num} Int) =
+  f(run(), after())
+fun combine: (Int, Int) ->{Num} Int
+fun skipArguments() = arguments(stopBool, later, combine)
+fun useArguments() = arguments(() => 1, later, combine)
+//│ Signature of arguments: ['app, 'eff, 'eff1, 'app1, 'eff2] -> (() ->{'eff2} 'app, () ->{Str} Int, (Int, Int) ->{Num} Int) ->{'eff2 | 'eff1 | 'eff} 'app1
+//│ Where:
+//│   'app <: ⊥ ∨
+//│       Num <: 'eff
+//│       Str <: 'eff1
+//│       Int <: 'app1
+//│   'app <: Int
+//│ Signature of skipArguments: () ->{Bool} ⊥
+//│ Signature of useArguments: () ->{Str | Num} Int

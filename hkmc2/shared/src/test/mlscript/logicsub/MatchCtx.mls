@@ -93,10 +93,14 @@ sharedPrefix
 //│   'reach1 <: ⊥ ∨ 2 <: 'res1
 
 // The first arm consumes the singleton part of the second arm's Int guard.
+:w
 fun literal(x, y) = if
   x is 1 and y is Str then 0
   x is Int and y is Str then (if x is 1 then "unreachable" else 1)
   else 2
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+3: 	  x is Int and y is Str then (if x is 1 then "unreachable" else 1)
+//│ ╙──      	                                             ^^^^^^^^^^^^^
 //│ Signature of literal: ['x, 'res, 'y] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: Int ∧ ('x <: ¬Int | 1 ∨ 'y <: Str) ∧ ('x <: ¬1 ∨ 'y <: Str) ∨ 2 <: 'res
@@ -135,15 +139,15 @@ fun callDiagonal(f, x, y) = if
   x is Int and y is Str then 0
   x is Str and y is Int then 0
   else f(x, y)
-//│ Signature of callDiagonal: ['f, 'x, 'eff, 'eff1, 'app, 'res, 'y] -> ('f, 'x, 'y) ->{'eff1} 'res
+//│ Signature of callDiagonal: ['f, 'x, 'y, 'app, 'eff, 'eff1, 'res] -> ('f, 'x, 'y) ->{'eff1} 'res
 //│ Where:
 //│   'x <: Int | Str ∨ 'f <: ('x & ¬Int & ¬Str, 'y) ->{'eff} 'app
+//│   'x >:< Str => 'y <: Int ∨ 'f <: ('x & Str, 'y & ¬Int) ->{'eff} 'app
+//│   'x >:< Int => 'y <: Str ∨ 'f <: ('x & Int, 'y & ¬Str) ->{'eff} 'app
 //│   'x <: Int | Str ∧ ('x <: ¬Str ∨ 'y <: Int) ∧ ('x <: ¬Int ∨ 'y <: Str) ∨
 //│       'eff <: 'eff1
 //│       'app <: 'res
 //│   'x >:< Str ∧ 'y >:< Int => 0 <: 'res
-//│   'x >:< Str => 'y <: Int ∨ 'f <: ('x & Str, 'y & ¬Int) ->{'eff} 'app
-//│   'x >:< Int => 'y <: Str ∨ 'f <: ('x & Int, 'y & ¬Str) ->{'eff} 'app
 //│   'x >:< Int ∧ 'y >:< Str => 0 <: 'res
 
 callDiagonal as ((((Int, Int) -> Int) & ((Str, Str) -> Int), Int | Str, Int | Str) -> Int)

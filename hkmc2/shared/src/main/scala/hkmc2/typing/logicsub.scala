@@ -3,7 +3,7 @@ package typing
 package logicsub
 
 
-import scala.collection.mutable.{HashSet, HashMap, ListBuffer}
+import scala.collection.mutable.{HashSet, HashMap}
 import scala.annotation.tailrec
 
 import hkmc2.utils.*, shorthands.*
@@ -170,12 +170,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   def typePurely(t: Term)(using InfCtx, Scope) =
     given CCtx = CCtx.init(t, N)
-    val s = synthesize(t)
-    s.effects.foreach(e => summon[InfCtx].constrain(e.domain.guard(SubOr(e.value, Bot))))
-    observe(s.result, t)
+    val ctx = summon[InfCtx]
+    val (result, effects) = ctx.evaluation.isolated(CallDomain.always)(synthesize(t))
+    effects.foreach(e => ctx.constrain(e.domain.guard(SubOr(e.value, Bot))))
+    observe(result, t)
 
   private def constrain(x: Type, y: Type)(using ctx: InfCtx, cctx: CCtx): Unit =
-    ctx.constrain(SubOr(x,y,N)) // TODO
+    ctx.demand(SubOr(x, y))
 
   /** An inline annotation supplies the expected type of the returned expression.
     * The enclosing lambda retains its parameter types and inferred effects. */
@@ -222,7 +223,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case _ =>
         val local = ctx.nextLevel
         local.givenIn:
-          constrain(checked(body, signature).effect, accessEffect)
+          constrain(ascribe(body, signature)._2, accessEffect)
         ConstraintSolver.extrudeChecked(local, ctx)
 
   private def fundef(td: TermDefinition, lam: Term)
@@ -379,7 +380,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     val rename = SchemeRenaming(map, ctx.lvl + 1)
     copyBounds(tvs, rename, S(ctx.constraintScope))
     // TODO bound scheme
-    xbds.foreach(k => ctx.constrain(rename(k)))
+    xbds.foreach(k => ctx.demand(rename(k)))
     (rename.body(body), map)
 
   private def instantiate(x: PolyType)(using InfCtx, CCtx) = openScheme(x)._1
@@ -433,20 +434,30 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         InferredSignature(raw, scheme, fresh)
 
   private type Effects = Vector[WhenInhabited[Type]]
-  private case class Synthesis private (result: WhenInhabited[InfType], effects: Effects)
-  private object Synthesis:
-    @tailrec def apply(result: WhenInhabited[InfType], effects: Effects): Synthesis = result.value match
-      case inner: WhenInhabited[InfType] => apply(WhenInhabited(result.domain ++ inner.domain, inner.value), effects)
-      case _ => new Synthesis(result, effects)
+  private type Value = WhenInhabited[InfType]
 
-  private def effects(t: Type): Effects =
-    if t === Bot then Vector.empty else Vector(WhenInhabited.always(t))
+  @tailrec private def flatten(result: Value): Value = result.value match
+    case inner: WhenInhabited[InfType] => flatten(WhenInhabited(result.domain ++ inner.domain, inner.value))
+    case _ => result
+
+  /** Consume a strict operand. Evaluating it can raise effects even when
+    * there is no value with which to continue. */
+  private def evaluate(t: Term)(using ctx: InfCtx, cc: CCtx, scope: Scope): Value =
+    val value = synthesize(t)
+    ctx.evaluation.returned(value, t)
+    value
+
+  private def evaluateChecked(t: Term, expected: => InfType)(using ctx: InfCtx, cc: CCtx, scope: Scope): Value =
+    if ctx.evaluation.unreachable(t) then WhenInhabited.always(Bot) else
+      val value = checked(t, expected).actual
+      ctx.evaluation.returned(value, t)
+      value
 
   private def nameResult(domain: CallDomain, value: Type, term: Term, hint: Str)
       (using ctx: InfCtx, cc: CCtx): Type =
     if domain.isEmpty then value else
       val v = freshVar(TempSymbol(Some(term), None, hint))
-      ctx.constrain(domain.guard(SubOr(value, v)))
+      ctx.demand(domain.guard(SubOr(value, v)))
       v
 
   private def observe(result: WhenInhabited[InfType], term: Term)(using InfCtx, CCtx, Scope): InfType =
@@ -466,21 +477,22 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def observeEffects(es: Effects, live: CallDomain, term: Term)(using InfCtx, CCtx, Scope): Type =
     es.foldLeft[Type](Bot)((sum, e) => sum | nameResult(e.assuming(live).domain, e.value, term, "eff"))
 
-  private def finish(s: Synthesis, live: CallDomain, term: Term)(using InfCtx, CCtx, Scope): (InfType, Type) =
-    (observe(s.result.assuming(live), term), observeEffects(s.effects, live, term))
+  private def inferBody(term: Term, live: CallDomain)(using ctx: InfCtx, cc: CCtx, scope: Scope): (InfType, Type) =
+    val (value, effects) = ctx.evaluation.isolated(live)(synthesize(term))
+    (observe(value.assuming(live), term), observeEffects(effects, live, term))
 
   /** Keep the synthesized value when checking it against a wider type.
     * Subsuming Nothing at a polymorphic parameter leaves the call unreachable. */
-  private case class Checked(ascribed: InfType, actual: WhenInhabited[InfType], effect: Type)
-  private def checkedValue(value: InfType, effect: Type): Checked =
-    Checked(value, WhenInhabited.always(value), effect)
+  private case class Checked(ascribed: InfType, actual: Value)
+  private def checkedValue(value: InfType): Checked =
+    Checked(value, WhenInhabited.always(value))
 
   private def checkResult(term: Term, expected: Type)(using ctx: InfCtx, cc: CCtx, scope: Scope): Checked =
-    val s = synthesize(term)
-    val check = SubOr(tryMkMono(s.result.value, term), expected)
-    if s.result.domain.isEmpty || !cc.cache.facts.below(check.x, check.y) then
-      ctx.constrain(s.result.domain.guard(check))
-    Checked(expected, s.result, observeEffects(s.effects, CallDomain.always, term))
+    val result = synthesize(term)
+    val check = SubOr(tryMkMono(result.value, term), expected)
+    if result.domain.isEmpty || !cc.cache.facts.below(check.x, check.y) then
+      ctx.demand(result.domain.guard(check))
+    Checked(expected, result)
 
   private case class Argument(term: Term, domain: CallDomain, value: Type):
     def named(using InfCtx, CCtx): Type = nameResult(domain, value, term, "app")
@@ -491,60 +503,64 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           if arr === ctx.prim.arrSym && label.name === "0" => SubOr(a, p)
       case _ => SubOr(InfCtx.tupTy(as), params)
 
-  private def app(lhs: Synthesis, rhs: Ls[Elem], t: Term)
-      (using ctx: InfCtx, cctx: CCtx, scope: Scope): Synthesis =
-    val (callee, fresh) = lhs.result.value match
+  private def app(lhs: Value, rhs: Ls[Elem], t: Term)
+      (using ctx: InfCtx, cctx: CCtx, scope: Scope): Value =
+    val flow = ctx.evaluation
+    val target = t match
+      case Term.App(fun, _) => fun
+      case _ => t // Implicit getter call
+    val fields = rhs.map:
+      case f: Fld => f.term
+      case spd: Spd => TODO(s"spread arguments: $spd")
+    val (callee, fresh) = lhs.value match
       case p: PolyType =>
         val (body, renaming) = openScheme(p)
         val free = p.xbds.isEmpty && p.tvs.forall(v => ctx.varSt.get(v.sym).forall(st =>
           st.lowerBounds.isEmpty && !st.upperBounds.iterator.hasNext))
         (body, if free then p.tvs.iterator.map(v => renaming(v.sym)).toSet else Set.empty[InfVar])
       case ty => (ty, Set.empty[InfVar])
-    val fields = rhs.map:
-      case f: Fld => f.term
-      case spd: Spd => TODO(s"spread arguments: $spd")
     callee match
       case PolyFunType(params, _, _) if params.length != fields.length =>
-        Synthesis(WhenInhabited.always(error(msg"Incorrect number of arguments" -> t.toLoc :: Nil)), lhs.effects)
+        WhenInhabited.always(error(msg"Incorrect number of arguments" -> t.toLoc :: Nil))
       // A polymorphic parameter needs bidirectional checking of its argument.
       case PolyFunType(params, ret, eff) if params.exists(mono(_).isEmpty) =>
-        var domain = lhs.result.domain
-        val es = Vector.newBuilder[WhenInhabited[Type]]
-        es ++= lhs.effects
-        fields.lazyZip(params).foreach: (f, p) =>
-          val arg = checked(f, p)
-          domain = domain ++ arg.actual.domain ++ CallDomain.of(mono(arg.actual.value).iterator)
-          es ++= effects(arg.effect)
-        es += WhenInhabited.result(domain, eff)
-        Synthesis(WhenInhabited.result(domain, ret), es.result())
+        flow.returned(lhs, target)
+        fields.lazyZip(params).foreach((arg, p) => evaluateChecked(arg, p))
+        flow.emit(WhenInhabited.always(eff))
+        WhenInhabited.result(flow.reach, ret)
       case _ =>
-        val evaluated = Vector.newBuilder[WhenInhabited[Type]]
-        evaluated ++= lhs.effects
-        val args = fields.map: f =>
-          val s = synthesize(f)
-          evaluated ++= s.effects
-          Argument(f, s.result.domain, tryMkMono(s.result.value, f))
-        val previous = evaluated.result()
-        val arrow = callee match
-          case PolyFunType(params, ret, eff) =>
-            Some(KnownArrow(InfCtx.tupTy(params.map(monoOrErr(_, t))), ret, eff))
-          case ClassLikeType(sym = f, refinement = Nil,
-              args = Wildcard(params, Top) :: Wildcard(Bot, ret) :: Wildcard(Bot, eff) :: Nil)
-              if f === ctx.prim.fnSym => Some(KnownArrow(params, ret, eff))
-          case _ => None
-        arrow match
-          case Some(fn) => knownCall(fn, fresh, args, lhs.result.domain, previous)
-          case None =>
-            val as = args.map(_.named)
-            val ret = freshVar(TempSymbol(Some(t), None, "app"))
-            val eff = freshVar(TempSymbol(Some(t), None, "eff"))
-            ctx.constrain(lhs.result.domain.guard(SubOr(tryMkMono(callee, t), InfCtx.funTy(as, ret, eff))))
-            Synthesis(WhenInhabited.always(ret), previous ++ effects(eff))
+        // A known call constructs its own postcondition from the entire row.
+        // Keep the sequential guards on the operand computations themselves.
+        val (args, stopped) = flow.scoped:
+          flow.returned(lhs, target)
+          val args = fields.map: f =>
+            val arg = evaluate(f)
+            Argument(f, arg.domain, tryMkMono(arg.value, f))
+          args -> flow.dead
+        if stopped then WhenInhabited.always(Bot) else
+          val arrow = callee match
+            case PolyFunType(params, ret, eff) =>
+              Some(KnownArrow(InfCtx.tupTy(params.map(monoOrErr(_, t))), ret, eff))
+            case ClassLikeType(sym = f, refinement = Nil,
+                args = Wildcard(params, Top) :: Wildcard(Bot, ret) :: Wildcard(Bot, eff) :: Nil)
+                if f === ctx.prim.fnSym => Some(KnownArrow(params, ret, eff))
+            case _ => None
+          arrow match
+            case Some(fn) => knownCall(fn, fresh, args, lhs.domain)
+            case None =>
+              val as = args.map(_.named)
+              val ret = freshVar(TempSymbol(Some(t), None, "app"))
+              val eff = freshVar(TempSymbol(Some(t), None, "eff"))
+              ctx.demand(lhs.domain.guard(SubOr(tryMkMono(callee, t), InfCtx.funTy(as, ret, eff))))
+              // The arrow constraint already guards both outputs on the
+              // argument tuple. A second guard hides their shared bounds.
+              flow.emit(WhenInhabited.always(eff))
+              WhenInhabited.always(ret)
 
   /** Check a known arrow's input once and keep its result and latent effect
     * conditional on reaching the call. */
   private def knownCall(arrow: KnownArrow, fresh: Set[InfVar], args: Ls[Argument],
-      calleeDomain: CallDomain, previous: Effects)(using ctx: InfCtx, cctx: CCtx): Synthesis =
+      calleeDomain: CallDomain)(using ctx: InfCtx, cctx: CCtx): Value =
     val liveArgs = args.map(_.value)
     val check = arrow.accepts(liveArgs)
     val needsCheck = !cctx.cache.facts.below(check.x, check.y)
@@ -556,9 +572,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       (needsCheck || arrow.effect != Bot && inputFactors.nonEmpty)
     val as = if share then args.map(_.named) else liveArgs
     val inherited = if share then calleeDomain else args.foldLeft(calleeDomain)(_ ++ _.domain)
-    if needsCheck then ctx.constrain(inherited.guard(if share then arrow.accepts(as) else check))
+    if needsCheck then ctx.demand(inherited.guard(if share then arrow.accepts(as) else check))
     val strict = strictParameters(arrow, fresh, as.length)
     lazy val full = inherited ++ (if share then CallDomain.of(as.iterator) else inputFactors)
+    // A fresh, strict parameter receives its argument as a lower bound.
+    // Reuse that evidence across chains of applications, even when the
+    // solver stores the relation as an upper bound on the argument.
+    if strict.nonEmpty && ctx.evaluation.guaranteed(full) then
+      strict.valuesIterator.foreach(ctx.evaluation.witness)
     def post[A >: Bot.type <: InfType](value: A): WhenInhabited[A] =
       if value === Bot then WhenInhabited.always(value)
       else if strict.isEmpty then WhenInhabited.result(full, value)
@@ -570,8 +591,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case (a, index) if !strict.get(index).exists(guaranteed.contains) => a
         }
         WhenInhabited.result(inherited ++ CallDomain.of(needed), value)
-    val latent = post(arrow.effect)
-    Synthesis(post(arrow.result), if latent.value === Bot then previous else previous :+ latent)
+    ctx.evaluation.emit(post(arrow.effect))
+    post(arrow.result)
 
   /** Finds parameter variables that can stand for the actual argument's
     * least type. They must be fresh, free of scheme bounds and used only
@@ -608,9 +629,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def classSymbol(cls: Term): Opt[ClassSymbol] =
     cls.symbol.flatMap(_.asCls).orElse(cls.resolvedSym.flatMap(_.asCls))
 
-  private def selproj(t: Term, cls: Term, field: Tree.Ident)(using InfCtx, CCtx, Scope)
-    : (InfType, Type) =
-    val (ty, eff) = typeCheck(t)
+  private def selproj(t: Term, cls: Term, field: Tree.Ident)(using ctx: InfCtx, cc: CCtx, scope: Scope)
+    : InfType =
+    val receiver = evaluate(t)
+    if ctx.evaluation.dead then return Bot
+    val ty = observe(receiver, t)
     classSymbol(cls).flatMap(sym => sym.defn.map(sym -> _)) match
       case S(clsSym -> clsDfn) =>
         val map = HashMap[LocalSymbol, TypeArg]()
@@ -627,10 +650,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case Param(sym = sym, sign = sign) =>
             if sym.nme === field.name then sign else N
         }.filter(_.isDefined)) match
-          case S(res) :: Nil => (typeAndSubstType(res, pol = true)(using new TypeBindings(map.toMap)), eff)
-          case _ => (error(msg"${field.name} is not a valid member in class ${clsSym.nme}" -> t.toLoc :: Nil), Bot)
+          case S(res) :: Nil => typeAndSubstType(res, pol = true)(using new TypeBindings(map.toMap))
+          case _ => error(msg"${field.name} is not a valid member in class ${clsSym.nme}" -> t.toLoc :: Nil)
       case N => 
-        (error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil), Bot)
+        error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil)
 
   private def newobj(cls: Term, args: Ls[Term])(using InfCtx, CCtx, Scope) =
     classSymbol(cls).flatMap(_.defn) match
@@ -643,7 +666,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case _ => ???
         case _ => ???
       if argsList.length != clsDfn.params.params.length then
-        (error(msg"The number of parameters is incorrect" -> cls.toLoc :: Nil), Bot)
+        error(msg"The number of parameters is incorrect" -> cls.toLoc :: Nil)
       else
         val map = HashMap[LocalSymbol, TypeArg]()
         val targs = clsDfn.tparams.map {
@@ -658,24 +681,25 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             ty
         }
         val bindings = new TypeBindings(map.toMap)
-        val effBuff = ListBuffer.empty[Type]
         require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
         argsList.iterator.zip(clsDfn.params.params).foreach {
           case (arg, Param(sign = S(sign))) =>
-            val (ty, eff) = ascribe(arg, typeAndSubstType(sign, pol = true)(using bindings))
-            effBuff += eff
+            evaluateChecked(arg, typeAndSubstType(sign, pol = true)(using bindings))
           case _ => ???
         }
         val fs = targs.map(_ => false) // TOOD
-        (ClassLikeType(summon[InfCtx].prim.classTag(clsDfn.sym), targs, Nil, fs, N), effBuff.foldLeft[Type](Bot)((res, e) => res | e))
+        ClassLikeType(summon[InfCtx].prim.classTag(clsDfn.sym), targs, Nil, fs, N)
     case S(clsDfn: ClassDef.Plain) => ??? // TODO
     case N => 
-      (error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil), Bot)
+      error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil)
 
   private def typeSplit
       (split: Split, sign: Opt[InfType])(using ctx: InfCtx, cc: CCtx, scope: Scope)
-      : (InfType, Type) =
+      : Value =
     import MatchCtx.*
+    val flow = ctx.evaluation
+    var canReturn = false
+    var total = true
     val res = sign.getOrElse(freshVar(new TempSymbol(N, N, "res")))
     val eff = freshVar(new TempSymbol(N, N, "eff"))
     val matching = ctx.arm.fold(new SplitTyping)(_.split)
@@ -685,6 +709,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // entry. The enclosing alternative receives both ways the branch can
     // fail, even when the consequent contains more scrutinees or bindings.
     def visit(split: Split, entry: MatchCtx)(using lexical: InfCtx): MatchCtx = split match
+      case Split.Cons(Branch(_, _, cons), alts) if flow.dead =>
+        // A scrutinee that never produced a value cannot match or fall
+        // through. Visit its continuations only to locate source warnings.
+        visit(cons, Never)
+        visit(alts, Never)
+        Never
       case Split.Cons(Branch(ref, pat, cons), alts) =>
         val pattern = pat match
           case cp: FlatPattern.ClassLike =>
@@ -714,26 +744,48 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             error(msg"Unsupported pattern" -> pat.toLoc :: Nil)
             Never
       case Split.Else(e) =>
-        matching.under(entry, lexical).givenIn:
-          constrain(ascribe(e, res)._2, eff)
+        flow.scoped:
+          if matching.impossible(entry)(using lexical.unguarded) then
+            flow.stop()
+          if !flow.unreachable(e) then
+            matching.under(entry, lexical).givenIn:
+              val (arm, effects) = flow.capture(checked(e, res))
+              constrain(observeEffects(effects, CallDomain.always, e), eff)
+              if flow.mayReturn(arm.actual) then canReturn = true
+              if !flow.guaranteed(arm.actual) then total = false
+        Never
+      case Split.Let(_, term, _) if flow.dead || matching.impossible(entry)(using lexical.unguarded) =>
+        flow.scoped:
+          flow.stop()
+          flow.unreachable(term)
         Never
       case Split.Let(name, term, tail) =>
         val nested = matching.under(entry, lexical).nest
-        nested.givenIn:
-          val (termTy, termEff) = typeCheck(term)
-          constrain(termEff, eff)
-          nested += name -> termTy
-        visit(tail, entry)(using nested)
-      case Split.End => Always
+        flow.scoped:
+          nested.givenIn:
+            val (value, effects) = flow.capture(synthesize(term))
+            constrain(observeEffects(effects, CallDomain.always, term), eff)
+            nested.env.update(name, value)
+            if !flow.guaranteed(value) then total = false
+            flow.returned(value, term)
+          visit(tail, entry)(using nested)
+      case Split.End => if flow.dead then Never else Always
       case _ => ???
 
     val uncovered = incoming.and(visit(split, incoming))
-    if uncovered != Never then matching.under(uncovered, ctx).constrain(SubOr(Top, Bot))
-    (res, eff)
+    if uncovered != Never && !flow.dead then matching.under(uncovered, ctx).demand(SubOr(Top, Bot))
+    // If every possible arm supplies a value, its fresh join variable
+    // also has a witness. No arm alone needs an unconditional lower bound.
+    res match
+      case v: InfVar if sign.isEmpty && total && canReturn => flow.witness(v)
+      case _ => ()
+    flow.emit(WhenInhabited.always(eff))
+    WhenInhabited.always(if canReturn then res else Bot)
 
-  def ascribe(lhs: Term, rhs: InfType)(using InfCtx, Scope): (InfType, Type) =
-    val c = checked(lhs, rhs)
-    (c.ascribed, c.effect)
+  def ascribe(lhs: Term, rhs: InfType)(using ctx: InfCtx, scope: Scope): (InfType, Type) =
+    given CCtx = CCtx.init(lhs, S(rhs))
+    val (c, effects) = ctx.evaluation.isolated(CallDomain.always)(checked(lhs, rhs))
+    (c.ascribed, observeEffects(effects, CallDomain.always, lhs))
 
   /** An expected universal type must work for an arbitrary instance. Both
     * term checking and subsumption close over the same rigid parameters. */
@@ -751,9 +803,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       (using ctx: InfCtx, cc: CCtx, scope: Scope): Checked =
     withSkolems(pt, names): (local, expected) =>
       local.givenIn:
-        val inner = checked(term, expected)
-        constrain(inner.effect, Bot) // * never generalize terms with effects
-        Checked(pt, inner.actual, Bot)
+        val (inner, effects) = local.evaluation.isolated(CallDomain.always)(checked(term, expected))
+        constrain(observeEffects(effects, CallDomain.always, term), Bot) // * never generalize terms with effects
+        Checked(pt, inner.actual)
 
   private def arrow(t: InfType)(using ctx: InfCtx): Opt[PolyFunType] = t match
     case f: PolyFunType => S(f)
@@ -776,7 +828,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case (w: WhenInhabited[InfType], _) => subsume(w.value, expected, domain ++ w.domain)
       case (Bot, _) | (_, Top) => ()
       case _ => (mono(supplied), mono(expected)) match
-        case (S(x), S(y)) => ctx.constrain(domain.guard(SubOr(x, y)))
+        case (S(x), S(y)) => ctx.demand(domain.guard(SubOr(x, y)))
         case _ => (arrow(supplied), arrow(expected)) match
           case (S(x), S(y)) if x.args.length === y.args.length =>
             x.args.lazyZip(y.args).foreach((a, b) => subsume(b, a, domain))
@@ -784,34 +836,34 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             // an inhabitant of every input before its result or effect matters.
             val live = domain ++ CallDomain.of(y.args.iterator.flatMap(mono))
             subsume(x.ret, y.ret, live)
-            ctx.constrain(live.guard(SubOr(x.eff, y.eff)))
+            ctx.demand(live.guard(SubOr(x.eff, y.eff)))
           case _ =>
             error(msg"Cannot use a value of type ${supplied.show} where ${expected.show} is expected."
               -> cc.origin.toLoc :: Nil)
             ()
 
   private def checked(lhs: Term, rhs: InfType)(using ctx: InfCtx, scope: Scope): Checked =
-  trace[Checked](s"${ctx.lvl}. Ascribing ${lhs.showDbg} : ${rhs.showDbg}", res => s"! ${res.effect.showDbg}"):
+  trace[Checked](s"${ctx.lvl}. Ascribing ${lhs.showDbg} : ${rhs.showDbg}", res => res.ascribed.showDbg):
     given CCtx = CCtx.init(lhs, S(rhs))
     (lhs, rhs) match
     case (lam @ Term.Lam(PlainParamList(params), body), ft @ PolyFunType(args, ret, eff)) => // * annoted functions
       if params.length != args.length then
-        checkedValue(error(msg"Cannot type this ${lhs.describe} as ${rhs.show}" -> lhs.toLoc :: Nil), Bot)
+        checkedValue(error(msg"Cannot type this ${lhs.describe} as ${rhs.show}" -> lhs.toLoc :: Nil))
       else
         val nestCtx = ctx.nest
         params.lazyZip(args).foreach((param, ty) => nestCtx += param.sym -> ty)
         given InfCtx = nestCtx
-        val (_, effTy) = ascribe(annotatedBody(lam), ret)
-        constrain(effTy, eff)
-        checkedValue(ft, Bot)
+        val live = CallDomain.of(args.iterator.flatMap(mono))
+        val (_, effects) = nestCtx.evaluation.isolated(live)(checked(annotatedBody(lam), ret))
+        constrain(observeEffects(effects, live, lam.body), eff)
+        checkedValue(ft)
     case (Term.Lam(PlainParamList(_), _), ft: ClassLikeType) =>
       arrow(ft) match
         case S(fn) => checked(lhs, fn)
         case N => checkResult(lhs, ft)
     case (term, pt: PolyType) => checkForall(term, pt, Nil)
     case (Term.IfLike(_, IfLikeForm.ReturningIf, split), ty) => // * propagate
-      val (value, eff) = typeSplit(split.getExpandedSplit, S(ty))
-      checkedValue(value, eff)
+      Checked(ty, typeSplit(split.getExpandedSplit, S(ty)))
     case (Term.Asc(term, ty), rhs) =>
       val written = typeType(ty)
       val operand = checked(term, written)
@@ -823,27 +875,36 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case rhs :: Nil =>
         checkResult(lhs, monoOrErr(rhs, lhs))
       case cs =>
-        val e = cs.map(c => ascribe(lhs, c)._2).reduce(_|_)
-        checkedValue(rhs, e)
+        ctx.evaluation.checkAll(cs)(c => checked(lhs, c))
+        checkedValue(rhs)
     case _ =>
       rhs match
         case pf: PolyFunType if mono(pf).isEmpty =>
-          val s = synthesize(lhs)
-          subsume(s.result.value, rhs, s.result.domain)
-          Checked(rhs, s.result, observeEffects(s.effects, CallDomain.always, lhs))
+          val value = synthesize(lhs)
+          subsume(value.value, rhs, value.domain)
+          Checked(rhs, value)
         case _ =>
           checkResult(lhs, monoOrErr(rhs, lhs)).copy(ascribed = rhs)
 
   def typeCheck(t: Term)(using ctx: InfCtx, scope: Scope): (InfType, Type) =
     given CCtx = CCtx.init(t, N)
-    finish(synthesize(t), CallDomain.always, t)
+    inferBody(t, CallDomain.always)
 
-  private def synthesize(t: Term)(using ctx: InfCtx, scope: Scope): Synthesis =
+  private def synthesize(t: Term)(using ctx: InfCtx, scope: Scope): Value =
+    val flow = ctx.evaluation
+    if flow.unreachable(t) then WhenInhabited.always(Bot) else flow.scoped:
+      val incoming = flow.reach
+      val result = flatten(synthesizeValue(t))
+      if flow.dead then WhenInhabited.always(Bot)
+      else if flow.reach eq incoming then result
+      else WhenInhabited.result(flow.reach ++ result.domain, result.value)
+
+  private def synthesizeValue(t: Term)(using ctx: InfCtx, scope: Scope): Value =
     given CCtx = CCtx.init(t, N)
-    def reference(sym: Symbol): Synthesis = ctx.get(sym) match
-      case S(g: Getter) => app(Synthesis(WhenInhabited.always(g.arrow), Vector.empty), Nil, t)
-      case S(result: WhenInhabited[InfType]) => Synthesis(result, Vector.empty)
-      case N => Synthesis(WhenInhabited.always(error(msg"Variable not found: ${sym.nme}" -> t.toLoc :: Nil)), Vector.empty)
+    def reference(sym: Symbol): Value = ctx.get(sym) match
+      case S(g: Getter) => app(WhenInhabited.always(g.arrow), Nil, t)
+      case S(result: WhenInhabited[InfType]) => result
+      case N => WhenInhabited.always(error(msg"Variable not found: ${sym.nme}" -> t.toLoc :: Nil))
     t.withoutCaptures match
       case r: (Ref | SimpleRef | MemberRef) => reference(r.sym)
       // A lexical class member is selected through its enclosing instance.
@@ -854,17 +915,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case sym => reference(sym)
       case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesize(lhs), rhs, t)
       case Blk(stats, res) =>
-        val effBuff = Vector.newBuilder[WhenInhabited[Type]]
         def goStats(stats: Ls[Statement]): Unit = stats match
           case Nil => ()
           case (term: Term) :: stats =>
-            effBuff ++= synthesize(term).effects
+            evaluate(term)
             goStats(stats)
           case LetDecl(sym, _) :: DefineVar(sym2, rhs) :: stats =>
             require(sym2 is sym)
-            val s = synthesize(rhs)
-            effBuff ++= s.effects
-            ctx.env.update(sym, s.result)
+            val value = evaluate(rhs)
+            ctx.env.update(sym, value)
             goStats(stats)
           case (td @ TermDefinition(k = Fun, params = ps :: Nil, body = S(body))) :: stats =>
             fundef(td, Term.Lam(ps, body)(td.writtenType.filter(_ => td.flags.hasResultAnnotation)))
@@ -897,11 +956,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             else td.fullSignature.foreach(sig => ctx += td.sym -> memberType(td, sig))
           case _ => ()
         goStats(stats)
-        val s = synthesize(res)
-        Synthesis(s.result, effBuff.result() ++ s.effects)
-      case other =>
-        val (value, eff) = typeTerm(other)
-        Synthesis(WhenInhabited.always(value), effects(eff))
+        synthesize(res)
+      case Term.IfLike(_, IfLikeForm.ReturningIf, split) => typeSplit(split.getExpandedSplit, N)
+      case other => WhenInhabited.always(typeTerm(other))
 
   /** Check member implementations with the class parameters in scope.
     * Constructor argument checking at each new expression has its own instance. */
@@ -920,7 +977,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       if cls.body.methods.nonEmpty then
         synthesize(Blk(cls.body.methods, Term.OmittedResult()))
       fields.foreach: (field, declared) =>
-        field.body.foreach(value => checked(value, declared))
+        field.body.foreach(value => ascribe(value, declared))
     ConstraintSolver.extrudeChecked(local, ctx)
 
   private def bindParams(params: Ls[Param])(using ctx: InfCtx, cc: CCtx): Ls[InfType] =
@@ -934,7 +991,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // A callable arrow already witnesses every component of its domain.
     // Only its returned value and latent effects can use this assumption.
     val live = CallDomain.of(tvs.iterator.flatMap(mono))
-    val (bodyTy, eff) = finish(synthesize(annotatedBody(lam)), live, lam.body)
+    val (bodyTy, eff) = inferBody(annotatedBody(lam), live)
     val inferred = params.lazyZip(tvs).collect { case (p, v: InfVar) if p.sign.isEmpty => p -> v }.toList
     val empty = TypeSimplifier.emptyParameters(inferred.map(_._2))
     inferred.foreach: (param, v) =>
@@ -943,40 +1000,37 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         msg"This function body is unreachable." -> lam.body.toLoc :: Nil))
     PolyFunType(tvs, bodyTy, eff)
 
-  private def typeTerm(t: Term)(using ctx: InfCtx, scope: Scope): (InfType, Type) =
-  trace[(InfType, Type)](s"${ctx.lvl}. Typing ${t.showDbg}", r => s": (${r._1.showDbg}, ${r._2.showDbg})"):
+  private def typeTerm(t: Term)(using ctx: InfCtx, scope: Scope): InfType =
+  trace[InfType](s"${ctx.lvl}. Typing ${t.showDbg}", _.showDbg):
     given CCtx = CCtx.init(t, N)
     t match
-      case Term.Error() => (Bot, Bot) // TODO: error type?
-      case UnitVal() | OmittedResult() => (ctx.prim.unitTy, Bot)
-      case Lit(lit) => (InfCtx.litTy(lit), Bot)
+      case Term.Error() => Bot // TODO: error type?
+      case UnitVal() | OmittedResult() => ctx.prim.unitTy
+      case Lit(lit) => InfCtx.litTy(lit)
       case trm @ Term.Sel(t, l) =>
-        val (ty, eff) = typeCheck(t)
+        val value = evaluate(t)
         val r = freshVar(trm, "")
-        constrain(tryMkMono(ty, t) , InfCtx.refinedObj(Ls(l -> r)))
-        (r, eff)
+        if !ctx.evaluation.dead then
+          constrain(tryMkMono(value.value, t), InfCtx.refinedObj(Ls(l -> r)))
+        r
       case sel @ Term.SynthSel(Ref(_: TopLevelSymbol), nme) if sel.symbol.isDefined =>
-        typeCheck(Ref(sel.symbol.get)(sel.nme, N))
+        observe(synthesize(Ref(sel.symbol.get)(sel.nme, N)), sel)
       case Term.SelProj(term, cls, field) => selproj(term, cls, field)
       case Term.NewSel(term, field, S(cls)) => selproj(term, cls, field)
       case Term.Tup(fields) => // TODO tup type
-        var eff: Type = Bot
         val fs = fields.zipWithIndex.map:
           case (f: Fld, i) =>
-            val (ty, ef) = typeCheck(f.term)
-            eff |= ef
-            (Tree.Ident(i.toString): Tree.Ident, tryMkMono(ty, f))
+            val value = evaluate(f.term)
+            (Tree.Ident(i.toString): Tree.Ident, tryMkMono(value.value, f))
           case (spd: Spd, _) => TODO(s"spread arguments: $spd")
-        (InfCtx.refinedObj(fs), eff)
-      case Term.IfLike(_, IfLikeForm.ReturningIf, split) =>
-        typeSplit(split.getExpandedSplit, N)
+        InfCtx.refinedObj(fs)
       case lam @ Lam(PlainParamList(params), _) =>
         given InfCtx = ctx.nest
-        (inferLambda(lam, params, bindParams(params)), Bot)
+        inferLambda(lam, params, bindParams(params))
       case Term.New(cls, args, N) => newobj(cls, args)
       case Term.Asc(term, ty) =>
         val res = typeType(ty)(using ctx)
-        ascribe(term, res)
-      case Term.Annotated(Annot.Untyped, _) => (Bot, Bot)
+        checked(term, res).ascribed
+      case Term.Annotated(Annot.Untyped, _) => Bot
       case _ =>
-        (error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil), Bot)
+        error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil)

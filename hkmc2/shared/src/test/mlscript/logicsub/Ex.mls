@@ -181,17 +181,19 @@ class
 fun all2(x) = if x is
   Nil then tru
   Cons then both(x.Cons#hd, all2(x.Cons#tl))
-//│ Signature of all2: ['x, 'eff, 'eff1, 'eff2, 'res, 'A, 'app, 'B] -> ('x) ->{'eff2} 'res
+//│ Signature of all2: ['x, 'eff, 'eff1, 'eff2, 'A, 'eff3, 'res, 'app, 'B] -> ('x) ->{'eff2} 'res
 //│ Where:
 //│   'x <: Nil | Cons
 //│   'x >:< Cons =>
 //│       'eff | 'eff1 <: 'eff2
+//│       'A <: ⊥ ∨
+//│           'eff3 <: 'eff
+//│           'B <: 'x
+//│           'B <: ⊥ ∨
+//│               'res <: 'app
+//│               'eff2 <: 'eff3
+//│           'x & Cons <: Cons[?, out 'B]
 //│       ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: ('A, 'app) ->{'eff1} 'res
-//│       'B <: 'x
-//│       'B <: ⊥ ∨
-//│           'res <: 'app
-//│           'eff2 <: 'eff
-//│       'x & Cons <: Cons[?, out 'B]
 //│       'x & Cons <: Cons[out 'A]
 //│   'x >:< Nil => Tru <: 'res
 
@@ -238,22 +240,24 @@ fun test(x) = all2(cons(tru, cons(x, nil)))
 fun foldLeft(xs, y, f) = if xs is
   Nil then y
   Cons then foldLeft(xs.Cons#tl, f(y,xs.Cons#hd), f)
-//│ Signature of foldLeft: ['xs, 'eff, 'eff1, 'eff2, 'res, 'y, 'f, 'B, 'app, 'A] -> ('xs, 'y, 'f) ->{'eff2} 'res
+//│ Signature of foldLeft: ['xs, 'eff, 'eff1, 'eff2, 'B, 'eff3, 'res, 'y, 'f, 'app, 'A] -> ('xs, 'y, 'f) ->{'eff2} 'res
 //│ Where:
 //│   'xs <: Nil | Cons
 //│   'xs >:< Cons =>
 //│       'eff | 'eff1 <: 'eff2
-//│       'B <: ⊥ ∨ 'app <: ⊥ ∨ 'f <: ⊥ ∨
-//│           'B <: 'xs
-//│           'app <: 'y
-//│           'eff2 <: 'eff1
-//│       'f <: ('y, 'A) ->{'eff} 'app
-//│       'xs & Cons <: Cons[out 'A]
+//│       'B <: ⊥ ∨
+//│           'eff3 <: 'eff
+//│           'app <: ⊥ ∨ 'f <: ⊥ ∨
+//│               'B <: 'xs
+//│               'app <: 'y
+//│               'eff2 <: 'eff1
+//│           'f <: ('y, 'A) ->{'eff3} 'app
+//│           'xs & Cons <: Cons[out 'A]
 //│       'xs & Cons <: Cons[?, out 'B]
 //│   'xs >:< Nil => 'y <: 'res
 
 fun all3(xs) = foldLeft(xs, tru, both)
-//│ Signature of all3: ['xs, 'xs1, 'eff, 'eff1, 'eff2, 'B, 'app, 'f, 'y, 'A, 'res] -> ('xs) ->{'eff2} 'res
+//│ Signature of all3: ['xs, 'xs1, 'eff, 'eff1, 'eff2, 'B, 'eff3, 'app, 'f, 'y, 'A, 'res] -> ('xs) ->{'eff2} 'res
 //│ Where:
 //│   'xs <: ⊥ ∨ ((Tru, Tru) -> Tru) & ((Tru, Fls) -> Fls) & ((Fls, Tru | Fls) -> Fls) <: ⊥ ∨
 //│       'xs <: 'xs1
@@ -262,12 +266,14 @@ fun all3(xs) = foldLeft(xs, tru, both)
 //│   'xs1 <: Nil | Cons
 //│   'xs1 >:< Cons =>
 //│       'eff | 'eff1 <: 'eff2
-//│       'B <: ⊥ ∨ 'app <: ⊥ ∨ 'f <: ⊥ ∨
-//│           'B <: 'xs1
-//│           'app <: 'y
-//│           'eff2 <: 'eff1
-//│       'f <: ('y, 'A) ->{'eff} 'app
-//│       'xs1 & Cons <: Cons[out 'A]
+//│       'B <: ⊥ ∨
+//│           'eff3 <: 'eff
+//│           'app <: ⊥ ∨ 'f <: ⊥ ∨
+//│               'B <: 'xs1
+//│               'app <: 'y
+//│               'eff2 <: 'eff1
+//│           'f <: ('y, 'A) ->{'eff3} 'app
+//│           'xs1 & Cons <: Cons[out 'A]
 //│       'xs1 & Cons <: Cons[?, out 'B]
 //│   'xs1 >:< Nil => 'y <: 'res
 
@@ -292,19 +298,21 @@ let none = new None()
 fun headOption(x) = if x is
   Nil then none
   Cons then new Some(x.Cons#hd)
-//│ Signature of headOption: ['x, 'A, 'res] -> ('x) -> 'res
+//│ Signature of headOption: ['x, 'A, 'A1, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Nil | Cons
 //│   'x >:< Cons =>
-//│       Some['A] <: 'res
+//│       'A <: ⊥ ∨ Some['A1] <: 'res
+//│       'A <: 'A1
 //│       'x & Cons <: Cons[out 'A]
 //│   'x >:< Nil => None <: 'res
 
 headOption
-//│ Type: ['x, 'A, 'res] -> ('x) -> 'res
+//│ Type: ['x, 'A, 'A1, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Nil | Cons
 //│   'x >:< Cons =>
-//│       Some['A] <: 'res
+//│       'A <: ⊥ ∨ Some['A1] <: 'res
+//│       'A <: 'A1
 //│       'x & Cons <: Cons[out 'A]
 //│   'x >:< Nil => None <: 'res

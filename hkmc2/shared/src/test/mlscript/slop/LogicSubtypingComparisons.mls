@@ -41,17 +41,25 @@ fun restrictLive(f: (Any, Str) -> Int) = f as ((Bool, Int) -> Int)
 //│ Signature of restrictLive: ((⊤, Str) -> Int) -> (Bool, Int) -> Int
 
 // Defer the two checks together until the input pair is inhabited.
+:w
 fun twoFields: (Int, Str) -> Int
 fun forwardFields(x, y) = twoFields(x, y)
 fun empty: Nothing
 forwardFields(empty, 0)
-forwardFields("s", empty)
-forwardFields(1, "s")
 //│ Signature of forwardFields: ['x, 'y] -> ('x, 'y) -> Int
 //│ Where:
 //│   'x <: ⊥ ∨ 'y <: ⊥ ∨
 //│       'x <: Int
 //│       'y <: Str
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+4: 	forwardFields(empty, 0)
+//│ ╙──      	                     ^
+//│ Type: ⊥
+
+forwardFields("s", empty)
+//│ Type: ⊥
+
+forwardFields(1, "s")
 //│ Type: Int
 
 :e
@@ -72,6 +80,10 @@ invokeFields(forwardFields)
 //│ Type: Int
 
 // Aborting argument evaluation skips the call and preserves the abort effect.
+:w
 fun abort: () ->{Bool} Nothing
 fun abortForward() = forwardFields(abort(), 0)
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+2: 	fun abortForward() = forwardFields(abort(), 0)
+//│ ╙──      	                                            ^
 //│ Signature of abortForward: () ->{Bool} ⊥

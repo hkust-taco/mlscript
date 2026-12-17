@@ -82,12 +82,19 @@ fun singletons: (1 & Int) | (Str & "s") | (false & Bool) | (true & Str)
 fun t1(x, y) = if
   x is true and y is true then true
   else [x,y].0
-//│ Signature of t1: ['x, 'tmp, 'res, 'y] -> ('x, 'y) -> 'res
+//│ Signature of t1: ['x, 'reach, 'y, 'tmp, 'reach1, 'res] -> ('x, 'y) -> 'res
 //│ Where:
-//│   'x <: true ∨ 'y <: ⊥ ∨ 'x <: 'tmp | true
-//│   'x <: true ∧ ('x <: ¬true ∨ 'y <: true) ∨ 'tmp <: 'res
-//│   'x >:< true => 'y <: true ∨ 'x & true <: 'tmp
-//│   'x >:< true ∧ 'y >:< true => true <: 'res
+//│   'x <: true ∨
+//│       'reach <: ⊥ ∨ 'y <: ⊥ ∨ 'x <: 'tmp | true
+//│       'y <: ⊥ ∨ ⊤ <: 'reach
+//│       ⊤ <: 'reach1
+//│   'x >:< true => 'y <: true ∨
+//│       'reach <: ⊥ ∨ 'x & true <: 'tmp
+//│       ⊤ <: 'reach
+//│   'reach1 <: ⊥ ∨ 'reach <: ⊥ ∨ 'tmp <: 'res
+//│   'x >:< true =>
+//│       'y <: true ∨ ⊤ <: 'reach1
+//│       'y >:< true => true <: 'res
 
 // :fixme The private instantiation bounds should simplify away for every y, giving (⊤) -> false.
 :ns
@@ -97,31 +104,44 @@ y => t1(false,y) as false
 //│   'y <: ⊥ ∨
 //│       'res <: false
 //│       false <: 'x
-//│   'x >:< true => 'y <: true ∨ 'x & true <: 'tmp
-//│   'x <: true ∨ 'y <: ⊥ ∨ 'x <: 'tmp | true
-//│   'x <: true ∧ ('x <: ¬true ∨ 'y <: true) ∨ 'tmp <: 'res
-//│   'x >:< true ∧ 'y >:< true => true <: 'res
+//│   'x >:< true => 'y <: true ∨
+//│       'reach <: ⊥ ∨ 'x & true <: 'tmp
+//│       ⊤ <: 'reach
+//│   'x <: true ∨
+//│       'reach <: ⊥ ∨ 'y <: ⊥ ∨ 'x <: 'tmp | true
+//│       'y <: ⊥ ∨ ⊤ <: 'reach
+//│       ⊤ <: 'reach1
+//│   'reach1 <: ⊥ ∨ 'reach <: ⊥ ∨ 'tmp <: 'res
+//│   'x >:< true =>
+//│       'y <: true ∨ ⊤ <: 'reach1
+//│       'y >:< true => true <: 'res
 //│ Raw type: ('y) -> false
 //│ Where:
 //│   'y <: ⊥ ∨ 'res <: false
 //│   'y <: 'y1
-//│   'y1 <: true ∨ 'x <: ¬true ∨ 'x & true <: 'tmp
-//│   'x <: true ∨
+//│   'y1 <: true ∨ 'x <: ¬true ∨
+//│       'reach <: ⊥ ∨ 'x & true <: 'tmp
 //│       ⊤ <: 'reach
-//│       'y1 <: ⊥ ∨ 'x & ¬true <: 'tmp
-//│   'reach <: ⊥ ∨ 'tmp <: 'res
-//│   'x <: ¬true ∨ 'y1 <: true ∨ ⊤ <: 'reach
+//│   'x <: true ∨
+//│       'reach <: ⊥ ∨ 'y1 <: ⊥ ∨ 'x & ¬true <: 'tmp
+//│       'y1 <: ⊥ ∨ ⊤ <: 'reach
+//│       ⊤ <: 'reach1
+//│   'reach1 <: ⊥ ∨ 'reach <: ⊥ ∨ 'tmp <: 'res
+//│   'x <: ¬true ∨ 'y1 <: true ∨ ⊤ <: 'reach1
 //│   'x <: ¬true ∨ 'y1 <: ¬true ∨ true <: 'res
 //│   'y <: ⊥ ∨ false <: 'x
 //│ Simplified type: ('y) -> false
 //│ Where:
 //│   'y <: ⊥ ∨ 'res <: false
-//│   'y <: true ∨ 'x <: ¬true ∨ 'x & true <: 'tmp
-//│   'x <: true ∨
+//│   'y <: true ∨ 'x <: ¬true ∨
+//│       'reach <: ⊥ ∨ 'x & true <: 'tmp
 //│       ⊤ <: 'reach
-//│       'y <: ⊥ ∨ 'x & ¬true <: 'tmp
-//│   'reach <: ⊥ ∨ 'tmp <: 'res
-//│   'x <: ¬true ∨ 'y <: true ∨ ⊤ <: 'reach
+//│   'x <: true ∨
+//│       'reach <: ⊥ ∨ 'y <: ⊥ ∨ 'x & ¬true <: 'tmp
+//│       'y <: ⊥ ∨ ⊤ <: 'reach
+//│       ⊤ <: 'reach1
+//│   'reach1 <: ⊥ ∨ 'reach <: ⊥ ∨ 'tmp <: 'res
+//│   'x <: ¬true ∨ 'y <: true ∨ ⊤ <: 'reach1
 //│   'x <: ¬true ∨ 'y <: ¬true ∨ true <: 'res
 //│   'y <: ⊥ ∨ false <: 'x
 
@@ -130,10 +150,13 @@ fun t2(x, y) = if
   else [x].0
 //│ Signature of t2: ['x, 'tmp, 'res, 'y] -> ('x, 'y) -> 'res
 //│ Where:
-//│   'x <: true ∨ 'x <: 'tmp | true
-//│   'x <: true ∧ ('x <: ¬true ∨ 'y <: true) ∨ 'tmp <: 'res
+//│   'x <: true ∨
+//│       'tmp <: 'res
+//│       'x <: 'tmp | true
 //│   'x >:< true ∧ 'y >:< true => true <: 'res
-//│   'x >:< true => 'y <: true ∨ 'x & true <: 'tmp
+//│   'x >:< true => 'y <: true ∨
+//│       'tmp <: 'res
+//│       'x & true <: 'tmp
 
 y => t2(false,y) as false
 //│ Type: ('y) -> false
@@ -141,7 +164,10 @@ y => t2(false,y) as false
 //│   'y <: ⊥ ∨
 //│       'res <: false
 //│       false <: 'x
-//│   'x >:< true => 'y <: true ∨ 'x & true <: 'tmp
-//│   'x <: true ∨ 'x <: 'tmp | true
-//│   'x <: true ∧ ('x <: ¬true ∨ 'y <: true) ∨ 'tmp <: 'res
+//│   'x >:< true => 'y <: true ∨
+//│       'tmp <: 'res
+//│       'x & true <: 'tmp
+//│   'x <: true ∨
+//│       'tmp <: 'res
+//│       'x <: 'tmp | true
 //│   'x >:< true ∧ 'y >:< true => true <: 'res

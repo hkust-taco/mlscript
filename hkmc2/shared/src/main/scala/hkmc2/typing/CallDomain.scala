@@ -11,6 +11,7 @@ import scala.collection.immutable.VectorMap
   * without structurally hashing a potentially large type for every use. */
 private[logicsub] final class CallDomain private (private val factors: VectorMap[Identity[Type], Unit]):
   def types: Iterator[Type] = factors.keysIterator.map(_.value)
+  def size: Int = factors.size
   def isEmpty: Bool = factors.isEmpty
   def nonEmpty: Bool = factors.nonEmpty
   def contains(t: Type): Bool = factors.contains(new Identity(t))
@@ -34,6 +35,7 @@ private[logicsub] final class CallDomain private (private val factors: VectorMap
 
 private[logicsub] object CallDomain:
   val always = new CallDomain(VectorMap.empty)
+  val never = new CallDomain(VectorMap(new Identity[Type](Bot) -> ()))
   def of(types: Iterator[Type]): CallDomain =
     val leaves = VectorMap.newBuilder[Identity[Type], Unit]
     foreachFactor(types)(t => leaves += new Identity(t) -> ())

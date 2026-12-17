@@ -99,11 +99,19 @@ fun unknown(x: Iterator[Int]) = x as ~Ancestor
 //│ ╙── because: cannot constrain  Iterator[out Int]  <:  ¬Ancestor
 //│ Signature of unknown: (Iterator[out Int]) -> ¬Ancestor
 
+:w
 fun matchAncestor: Descendant -> true
 fun matchAncestor(x) = if x is Ancestor then true else false
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+2: 	fun matchAncestor(x) = if x is Ancestor then true else false
+//│ ╙──      	                                                       ^^^^^
 
+:w
 fun matchSibling: Descendant -> false
 fun matchSibling(x) = if x is Sibling then true else false
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+2: 	fun matchSibling(x) = if x is Sibling then true else false
+//│ ╙──      	                                           ^^^^
 
 :e
 fun possibleOverlap(x: Iterator[Int] & Ancestor) = x as Nothing

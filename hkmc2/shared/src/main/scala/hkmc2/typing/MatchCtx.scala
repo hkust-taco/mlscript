@@ -112,6 +112,10 @@ private[logicsub] object MatchCtx:
               S(SubOr(reached, Bot) :: Nil)
       )
 
+    /** A statically excluded arm needs no constraints or effects. */
+    def impossible(path: MatchCtx)(using ctx: InfCtx, cc: CCtx): Bool =
+      guard(path).forall(_.exists(c => cc.cache.facts.below(c.x, c.y)))
+
     private[MatchCtx] def constrain(path: MatchCtx, c: SubOr)(using ctx: InfCtx, cc: CCtx): Unit =
       guard(path).foreach(edge => ctx.constrain(edge.foldRight(c)(_.or(_))))
 

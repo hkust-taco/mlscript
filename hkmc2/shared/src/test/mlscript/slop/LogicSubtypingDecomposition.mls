@@ -187,16 +187,24 @@ fun forwardLatent(x) = latent(x)
 //│ Signature of forwardLatent: (⊤) ->{Str} Int
 
 // An empty argument can also occupy a contextually checked polymorphic slot.
+:w
 fun takesIdentity: ([A] -> (A -> A), Any) ->{Str} Int
 fun unreachableArgument: Nothing
 fun skipHigherRank() = takesIdentity(unreachableArgument, 1)
 fun useHigherRank() = takesIdentity(x => x, 1)
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+3: 	fun skipHigherRank() = takesIdentity(unreachableArgument, 1)
+//│ ╙──      	                                                          ^
 //│ Signature of skipHigherRank: () -> ⊥
 //│ Signature of useHigherRank: () ->{Str} Int
 
 // A shared type parameter cannot identify one argument's existence with another's.
+:w
 fun same: [A] -> (A, A) -> A
 fun skipShared() = same(unreachableArgument, true)
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+2: 	fun skipShared() = same(unreachableArgument, true)
+//│ ╙──      	                                             ^^^^
 //│ Signature of skipShared: () -> ⊥
 
 // Observing a conditional result that is itself polymorphic preserves its binder.
@@ -234,13 +242,19 @@ fun fromEmpty(x: Nothing) = guardedIdentity(x)
 //│ Signature of fromEmpty: (⊥) -> ⊥
 
 // Both an empty gate and a compatible live argument satisfy the stored scheme.
+:w
 fun first: [A] -> (A, Any) -> A
 fun demand(gate, observed) = first(observed, gate) as Int
 demand(unreachableArgument, "s")
-demand(0, 1)
 //│ Signature of demand: ['gate, 'observed] -> ('gate, 'observed) -> Int
 //│ Where:
 //│   'gate <: ⊥ ∨ 'observed <: Int
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+3: 	demand(unreachableArgument, "s")
+//│ ╙──      	                            ^^^
+//│ Type: ⊥
+
+demand(0, 1)
 //│ Type: Int
 
 :e
@@ -254,13 +268,23 @@ demand(0, "s")
 //│ Type: Int
 
 // Either empty factor bypasses the same obligation on the observed argument.
+:w
 fun firstOfThree: [A] -> (A, Any, Any) -> A
 fun demandBoth(x, y, value) = firstOfThree(value, x, y) as Int
 demandBoth(1, unreachableArgument, "s")
-demandBoth(unreachableArgument, 1, "s")
 //│ Signature of demandBoth: ['x, 'y, 'value] -> ('x, 'y, 'value) -> Int
 //│ Where:
 //│   'x <: ⊥ ∨ 'y <: ⊥ ∨ 'value <: Int
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+3: 	demandBoth(1, unreachableArgument, "s")
+//│ ╙──      	                                   ^^^
+//│ Type: ⊥
+
+:w
+demandBoth(unreachableArgument, 1, "s")
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	demandBoth(unreachableArgument, 1, "s")
+//│ ╙──      	                                ^
 //│ Type: ⊥
 
 :e
@@ -382,13 +406,23 @@ fun outsideUnion(tag) =
   let check = if tag is (Int | Str) then () else identity("") as Str
   let seed = if tag is Int then () else identity(1)
   identity
-//│ Signature of outsideUnion: ['tag, 'x] -> ('tag) -> ('x) -> 'x
+//│ Signature of outsideUnion: ['tag, 'res, 'res1, 'x, 'app] -> ('tag) -> 'app
 //│ Where:
-//│   'tag <: Int ∨ 1 <: 'x
-//│   'tag <: Int | Str
+//│   'tag <: Int ∨ 'res <: ⊥ ∨
+//│       'x <: 'res1
+//│       1 <: 'x
+//│   'res <: ⊥ ∨ 'res1 <: ⊥ ∨ ('x) -> 'x <: 'app
+//│   'tag >:< Int =>
+//│       'res <: ⊥ ∨ () <: 'res1
+//│       () <: 'res
+//│   'tag <: Int | Str ∨
+//│       Str <: 'res
+//│       'x <: Str
+//│       "" <: 'x
+//│   'tag >:< Str => () <: 'res
 
 [outsideUnion(0)(true), outsideUnion("s")(true)]
-//│ Type: Object & {0: true, 1: true | 1}
+//│ Type: Object & {0: true, 1: 1 | true}
 
 :e
 outsideUnion(false)
@@ -396,10 +430,14 @@ outsideUnion(false)
 //│ ║  l.+1: 	outsideUnion(false)
 //│ ║        	^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  false  <:  'tag
-//│ ╙── because: cannot constrain  false  <:  Int | Str
+//│ ╟── because: cannot constrain  false  <:  Int | Str
+//│ ╟── because: cannot constrain  'x  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
 //│ Type: ('x) -> 'x
 //│ Where:
+//│   "" <: 'x
 //│   1 <: 'x
+//│   'x <: Str
 
 // Seeing 1 implies seeing Int. Seeing another integer only supplies the seed.
 fun insideSingleton(tag) =
@@ -407,13 +445,18 @@ fun insideSingleton(tag) =
   let seed = if tag is Int then identity(1) else ()
   let check = if tag is 1 then identity("") as Str else ()
   identity
-//│ Signature of insideSingleton: ['tag, 'x] -> ('tag) -> ('x) -> 'x
+//│ Signature of insideSingleton: ['tag, 'res, 'res1, 'x, 'app] -> ('tag) -> 'app
 //│ Where:
-//│   'tag <: ¬1
-//│   'tag >:< Int => 1 <: 'x
+//│   'tag <: 1 ∨ 'res <: ⊥ ∨ () <: 'res1
+//│   'res <: ⊥ ∨ 'res1 <: ⊥ ∨ ('x) -> 'x <: 'app
+//│   'tag >:< 1 => 'res <: ⊥
+//│   'tag <: Int ∨ () <: 'res
+//│   'tag >:< Int =>
+//│       'x <: 'res
+//│       1 <: 'x
 
 [insideSingleton(2)(true), insideSingleton(false)(true)]
-//│ Type: Object & {0: true | 1, 1: true}
+//│ Type: Object & {0: 1 | true, 1: true}
 
 :e
 insideSingleton(1)
@@ -421,10 +464,11 @@ insideSingleton(1)
 //│ ║  l.+1: 	insideSingleton(1)
 //│ ║        	^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  1  <:  'tag
-//│ ╙── because: cannot constrain  1  <:  ¬1
-//│ Type: ('x) -> 'x
-//│ Where:
-//│   1 <: 'x
+//│ ╟── because: cannot constrain  1  <:  ¬Int
+//│ ╟── because: cannot constrain  1  <:  'x
+//│ ╟── because: cannot constrain  1  <:  'res
+//│ ╙── because: cannot constrain  1  <:  ⊥
+//│ Type: ⊥
 
 // The bound for every integer already covers the weaker check on 1.
 fun redundantCheck(tag, value) =
@@ -454,19 +498,21 @@ fun conditionalSeed(tag, gate) =
   let seed = if tag is Int and gate is Str then identity(1) else ()
   let check = if tag is 1 then identity("") as Str else ()
   identity
-//│ Signature of conditionalSeed: ['tag, 'x, 'gate] -> ('tag, 'gate) -> ('x) -> 'x
+//│ Signature of conditionalSeed: ['tag, 'res, 'res1, 'x, 'app, 'gate] -> ('tag, 'gate) -> 'app
 //│ Where:
-//│   'tag >:< 1 =>
+//│   'tag <: 1 ∨ 'res <: ⊥ ∨ () <: 'res1
+//│   'res <: ⊥ ∨ 'res1 <: ⊥ ∨ ('x) -> 'x <: 'app
+//│   'tag >:< 1 => 'res <: ⊥ ∨
+//│       Str <: 'res1
 //│       'x <: Str
 //│       "" <: 'x
-//│   'tag >:< Int ∧ 'gate >:< Str => 1 <: 'x
+//│   'tag <: Int ∧ ('tag <: ¬Int ∨ 'gate <: Str) ∨ () <: 'res
+//│   'tag >:< Int ∧ 'gate >:< Str =>
+//│       'x <: 'res
+//│       1 <: 'x
 
 conditionalSeed(1, false)("s")
-//│ Type: 'x
-//│ Where:
-//│   "s" <: 'x
-//│   "" <: 'x
-//│   'x <: Str
+//│ Type: "" | "s"
 
 :e
 conditionalSeed(1, "s")
@@ -476,12 +522,18 @@ conditionalSeed(1, "s")
 //│ ╟── because: cannot constrain  Array & {0: 1, 1: "s"}  <:  Array & {0: 'tag, 1: 'gate}
 //│ ╟── because: cannot constrain  "s"  <:  'gate
 //│ ╟── because: cannot constrain  "s"  <:  ¬Str
-//│ ╟── because: cannot constrain  1  <:  'x
+//│ ╟── because: cannot constrain  'x  <:  'res
+//│ ╟── because: cannot constrain  1  <:  'res
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  ""  <:  'x
+//│ ╟── because: cannot constrain  ""  <:  'res
+//│ ╟── because: cannot constrain  ""  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  Str
 //│ ╙── because: cannot constrain  1  <:  Str
 //│ Type: ('x) -> 'x
 //│ Where:
-//│   1 <: 'x
 //│   "" <: 'x
+//│   1 <: 'x
 //│   'x <: Str
 
 // Both guard types and both result bounds agree up to union order. One
@@ -513,13 +565,18 @@ fun nestedImplication(tag, gate) =
   let seed = if tag is Int and gate is Str then identity(1) else ()
   let check = if tag is 1 and gate is Str then identity("") as Str else ()
   identity
-//│ Signature of nestedImplication: ['tag, 'gate, 'x] -> ('tag, 'gate) -> ('x) -> 'x
+//│ Signature of nestedImplication: ['tag, 'res, 'res1, 'x, 'app, 'gate] -> ('tag, 'gate) -> 'app
 //│ Where:
-//│   'tag >:< 1 => 'gate <: ¬Str
-//│   'tag >:< Int ∧ 'gate >:< Str => 1 <: 'x
+//│   'tag <: 1 ∧ ('tag <: ¬1 ∨ 'gate <: Str) ∨ 'res <: ⊥ ∨ () <: 'res1
+//│   'res <: ⊥ ∨ 'res1 <: ⊥ ∨ ('x) -> 'x <: 'app
+//│   'tag >:< 1 ∧ 'gate >:< Str => 'res <: ⊥
+//│   'tag <: Int ∧ ('tag <: ¬Int ∨ 'gate <: Str) ∨ () <: 'res
+//│   'tag >:< Int ∧ 'gate >:< Str =>
+//│       'x <: 'res
+//│       1 <: 'x
 
 [nestedImplication(1, false)(true), nestedImplication(2, "s")(true)]
-//│ Type: Object & {0: true, 1: true | 1}
+//│ Type: Object & {0: true, 1: 1 | true}
 
 // Each returned forall captures its own outer argument, including in its bounds.
 class InvariantWitness[T]()

@@ -29,7 +29,11 @@ idIB(1)
 idIB(true)
 //│ Type: Bool
 
+:w
 idIB(if true then 1 else true)
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	idIB(if true then 1 else true)
+//│ ╙──      	                         ^^^^
 //│ Type: Int
 
 x =>
@@ -324,7 +328,11 @@ let x = cons(1, cons(true, nil())) in
 
 fun k: ((Int | Str, Int) -> Int) & ((Bool | Str, Bool) -> Bool)
 
+:w
 k("", if true then 1 else true)
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	k("", if true then 1 else true)
+//│ ╙──      	                          ^^^^
 //│ Type: Int
 
 fun k: ((Int, Int) -> Int) & ((Bool, Bool) -> Bool)

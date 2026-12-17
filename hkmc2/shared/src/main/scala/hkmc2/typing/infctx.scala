@@ -169,6 +169,15 @@ class InfCtx(
       if positive then st.upperBounds.iterator.collect { case SubOr(_, upper, None) => upper }
       else st.lowerBounds.iterator
 
+  // A lexical scope shares its caller's evaluation order. Only a delayed
+  // computation or a branch needs to delimit the accumulated effects.
+  private[logicsub] val evaluation: Evaluation = parent.fold(new Evaluation)(_.evaluation)
+
+  /** Guards a typing obligation at the point where evaluation requires it.
+    * Recursive solver propagation carries that guard in the clause itself. */
+  def demand(c: SubOr)(using CCtx, TL, Raise): Unit =
+    if !evaluation.dead then constrain(evaluation.reach.guard(c))
+
   val lvl: Int = levelScopes.length
   def constraintScope: ConstraintScope = levelScopes.last
   def +=(p: Symbol -> InfType) = env.update(p._1, WhenInhabited.always(p._2))

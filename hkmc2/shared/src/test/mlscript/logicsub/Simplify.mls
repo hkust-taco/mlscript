@@ -35,6 +35,8 @@ let n = (x => x)(1) in
 //│ ╔══[COMPILATION ERROR] Type error in reference with expected type Str
 //│ ║  l.+2: 	  let bad = n as Str in n
 //│ ║        	            ^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
 //│ ╟── because: cannot constrain  'x  <:  Str
 //│ ╙── because: cannot constrain  1  <:  Str
 //│ Type: 'x
@@ -234,8 +236,9 @@ fun specialize() =
 //│   0 <: 'x
 //│   'x <: Int ∨ "miss" <: 'res
 //│   1 <: 'res
-//│ Raw signature of specialize: [outer, 'x, 'res, 'eff] -> () ->{'eff} ('x) ->{'eff} 'res
+//│ Raw signature of specialize: [outer, 'app, 'x, 'res, 'eff] -> () ->{'eff} 'app
 //│ Where:
+//│   ('x) ->{'eff} 'res <: 'app
 //│   0 <: 'x
 //│   'x <: Int ∨ "miss" <: 'res
 //│   1 <: 'res
@@ -274,7 +277,7 @@ let result = if seeded is Int then 1 else "miss"
 //│ Raw type: Object & {0: 'x, 1: 'res}
 //│ Where:
 //│   0 <: 'x
-//│   'x <: Int ∨ "miss" <: 'res
+//│   'x <: Int ∨ 'x <: ⊥ ∨ "miss" <: 'res
 //│   1 <: 'res
 //│ Simplified type: Object & {0: 0, 1: 'res}
 //│ Where:
@@ -285,14 +288,18 @@ fun underGuard(y) =
   let choose = x => if x is Int then 1 else "miss"
   let value = if y is Str then choose(0) else 0
   choose
-//│ Signature of underGuard: ['y, 'res, 'x] -> ('y) -> ('x) -> 'res
+//│ Signature of underGuard: ['y, 'res, 'x, 'res1, 'app] -> ('y) -> 'app
 //│ Where:
-//│   'y >:< Str => 0 <: 'x
-//│   'x <: Int ∨ "miss" <: 'res
-//│   'x >:< Int => 1 <: 'res
+//│   'y <: Str ∨ 0 <: 'res
+//│   'res <: ⊥ ∨ ('x) -> 'res1 <: 'app
+//│   'x <: Int ∨ "miss" <: 'res1
+//│   'x >:< Int => 1 <: 'res1
+//│   'y >:< Str =>
+//│       'res1 <: 'res
+//│       0 <: 'x
 
 [underGuard(false)("s"), underGuard("s")("s")]
-//│ Type: Object & {0: "miss", 1: "miss" | 1}
+//│ Type: Object & {0: "miss", 1: 1 | "miss"}
 
 // Taking the fallback retires the guard even when the fallback reports an error.
 :e
@@ -305,7 +312,11 @@ onlyStrings(1)
 //│ ╟── because: cannot constrain  0  <:  'x
 //│ ╟── because: cannot constrain  0  <:  Str
 //│ ╙── because: cannot constrain  ⊤  <:  ⊥
-//│ Type: ⊥
+//│ Type: 'res
+//│ Where:
+//│   'res <: ⊥ ∨ 1 <: 'x
+//│   0 <: 'x
+//│   'x >:< Str => 'x & Str <: 'res
 
 // The nested definition enforces the tuple bound at its own level.
 // The enclosing function needs its guard when the nested function is never called.
@@ -335,7 +346,11 @@ fun mixed: 1 | 2 | Bool
 fun guardedUnion(flag) =
   let v = if flag is true then mixed as (Int | Str | ()) else ()
   ()
-//│ Signature of guardedUnion: (¬true) -> ()
+//│ Signature of guardedUnion: ['flag, 'res, 'app] -> ('flag) -> 'app
+//│ Where:
+//│   'flag <: true ∨ () <: 'res
+//│   'res <: ⊥ ∨ () <: 'app
+//│   'flag <: ¬true
 
 guardedUnion(false)
 
@@ -344,7 +359,9 @@ guardedUnion(true)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	guardedUnion(true)
 //│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  true  <:  'flag
 //│ ╙── because: cannot constrain  true  <:  ¬true
+//│ Type: ⊥
 
 // Both ascriptions constrain the conditional result. The first covers the whole source.
 fun nothing: Nothing
@@ -353,17 +370,29 @@ fun guardedMeet(flag, source: Int | Str) =
   let a = v as (Int | Str)
   let b = v as (Int | Bool)
   ()
-//│ Signature of guardedMeet: (¬true, Int | Str) -> ()
+//│ Signature of guardedMeet: ['flag, 'res, 'reach, 'app] -> ('flag, Int | Str) -> 'app
+//│ Where:
+//│   'flag >:< true => Int | Str <: 'res
+//│   'res <: ⊥ ∨
+//│       Int | Str <: ⊥ ∨ ⊤ <: 'reach
+//│       'res <: Int | Str
+//│   'reach <: ⊥ ∨ 'res <: Int | Bool
+//│   'reach <: ⊥ ∨ Int | Bool <: ⊥ ∨ () <: 'app
 
 guardedMeet(false, "s")
+//│ Type: ⊥
 
 :e
 guardedMeet(true, "s")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	guardedMeet(true, "s")
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: true, 1: "s"}  <:  Array & {0: ¬true, 1: Int | Str}
-//│ ╙── because: cannot constrain  true  <:  ¬true
+//│ ╟── because: cannot constrain  Array & {0: true, 1: "s"}  <:  Array & {0: 'flag, 1: Int | Str}
+//│ ╟── because: cannot constrain  true  <:  'flag
+//│ ╟── because: cannot constrain  true  <:  ¬true
+//│ ╟── because: cannot constrain  Int | Str  <:  'res
+//│ ╟── because: cannot constrain  Str  <:  'res
+//│ ╙── because: cannot constrain  Str  <:  Int | Bool
 
 // Distinct singleton tags are disjoint. Excluding 1 from Int changes the type.
 :ns
