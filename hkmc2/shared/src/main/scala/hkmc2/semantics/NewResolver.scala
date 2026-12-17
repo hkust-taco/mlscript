@@ -3125,7 +3125,10 @@ class NewResolver:
     * application sites; all operand alternatives contribute to one element host.
     * Unknown steps stay permissive and never replace already-known element flows.
     */
-  private def iterationFlow(source: Term, scope: Opt[Set[VarSymbol]])(using ResolutionContext): IterationFlow =
+  private def iterationFlow(source: Term, scope: Opt[Set[VarSymbol]])(using caller: ResolutionContext): IterationFlow =
+    // These listeners serve every activation of the operand. A request made
+    // with the first caller's substitution would reject later iterator results.
+    given ResolutionContext = caller.withInstances(TypeSubstitution.empty)
     rctx.spreadFlow(source):
       def site(name: Str): FlowSymbol = FlowSymbol(name)(using rctx.owner)
       val empty = Tup(Nil)(Tree.Tup(Nil)).withLocOf(source)

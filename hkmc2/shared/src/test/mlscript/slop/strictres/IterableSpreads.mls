@@ -213,6 +213,15 @@ private fun copy[A](xs: Iterable[A]): Array[A] = [...xs]
 [copy([First(15)]).0.first, copy(new Set[Second]([Second(16)])).0.second]
 //│ = [15, 16]
 
+// An unannotated operand first reaches the iterator in a particular activation.
+// The shared iterator and next calls must also deliver the second caller's elements.
+:expect [17, 18]
+private fun firsts(): Array[First] = [First(17)]
+private fun seconds(): Array[Second] = [Second(18)]
+private fun spread[T](items, tag: T) = [...items]
+[spread(firsts(), 1).0.first, spread(seconds(), 2).0.second]
+//│ = [17, 18]
+
 // A named iterator method alone does not implement the JavaScript protocol.
 :e
 fun namedOnly(xs: {iterator: () -> Iterator[Box]}) = [...xs].0.value
