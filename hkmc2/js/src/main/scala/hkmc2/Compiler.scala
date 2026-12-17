@@ -8,69 +8,57 @@ import hkmc2.utils.shorthands._
 import scala.util.matching.Regex
 import scala.scalajs.js, js.JSConverters.*
 import scala.collection.immutable
-import scala.collection.mutable.Map as MutMap
 
 import io.*
-import scala.collection.mutable.{ArrayBuffer, Buffer}
+import analysis.*
 
 @JSExportTopLevel("Compiler")
 class Compiler(using cctx: CompilerCtx):
   
-  private var pathDiagnosticsMap = MutMap.empty[Str, (Int, Buffer[Diagnostic])]
+  private val analyzer = new Analyzer
   
-  private def mkRaise(path: io.Path): Raise = d =>
-    pathDiagnosticsMap.getOrElseUpdate(path.toString, (pathDiagnosticsMap.size, Buffer.empty))._2 += d
-  
-  private val compiler = MLsCompiler(mkRaise)
-  
-  private def collectDiagnostics(): js.Array[js.Dynamic] =
-    pathDiagnosticsMap.toArray.sortBy(_._2._1).map:
-      case (path, (_, diagnostics)) => js.Dynamic.literal(
-        path = path,
-        diagnostics = diagnostics.iterator.map: d =>
-          js.Dynamic.literal(
-            kind = d.kind.toString().toLowerCase(),
-            source = d.source.toString().toLowerCase(),
-            mainMessage = d.theMsg,
-            allMessages = d.allMsgs.iterator.map:
-              case (message, loc) =>
-                lazy val ctx = ShowCtx.mk:
-                  message.bits.collect:
-                    case Message.Code(t) => t
-                js.Dynamic.literal(
-                  messageBits = message.bits.map:
-                    case Message.Text(text) => js.Dynamic.literal(text = text)
-                    case Message.Code(ty) => ty.showIn(0)(using ctx)
-                  .toJSArray,
-                  location = loc match
-                    case S(loc) => js.Dynamic.literal(
-                      start = loc.spanStart,
-                      end = loc.spanEnd
-                    )
-                    case N => null
-                )
-            .toJSArray
-          )
-        .toJSArray)
-    .toJSArray
+  @JSExport
+  def analyze(filePath: Str): js.Dynamic =
+    AnalysisJsCodec.document(analyzer.analyze(Path(filePath)))
   
   @JSExport
   def compile(filePath: Str): CompilationResult =
-    val written = compiler.compileModule(Path(filePath))
-    val perFileDiagnostics = collectDiagnostics()
-    pathDiagnosticsMap = MutMap.empty
+    // Host callbacks can start a nested compilation before this one returns.
+    // The requests share the session cache, but each needs its own diagnostic sink.
+    val collector = new FileDiagnostics.Collector
+    val written = MLsCompiler(collector.raiseFor).compileModule(Path(filePath))
     new CompilationResult:
       val compiled = written
-      val diagnostics = perFileDiagnostics
+      val diagnostics = collector.result.iterator.map(AnalysisJsCodec.fileDiagnostics).toJSArray
 
 /** The result of [[Compiler.compile]], a plain JavaScript object. */
 trait CompilationResult extends js.Object:
-  /** Whether the requested module's code was emitted (see `MLsCompiler.compileModule`); a diagnostic loader does not count.
-    * A request that reuses a cached WASM artifact with errors reports no diagnostics, so only this distinguishes it
-    * from a successful compilation. */
+  /** Whether the requested module's code was emitted (see `MLsCompiler.compileModule`); a diagnostic loader does not count. */
   val compiled: Bool
-  /** The diagnostics reported by this request, grouped by file, in the order in which the files first reported one. */
+  /** The diagnostics of the requested file and of the sources it imports. They are complete on every request,
+    * including the ones for unchanged sources.
+    * Each diagnostic's `origin` names the source that produced it, also the `path` of its group.
+    * Groups follow the order in which their files first reported a diagnostic.
+    * Every location of a message names its own `file`, which
+    * differs from the group's `path` when a message refers to another file. */
   val diagnostics: js.Array[js.Dynamic]
+
+/** Compile sources stored in `fs` using the supplied library paths. A JavaScript host
+  * can pass a `DummyFileSystem`, which calls back into its own storage, or an
+  * `InMemoryFileSystem`, which the compiler manages.
+  * Reuse one instance to cache unchanged dependencies across requests. */
+@JSExportTopLevel("BrowserCompiler")
+class BrowserCompiler(fs: FileSystem, paths: MLsCompiler.Paths):
+  private given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(Path("/")))
+  private val compiler = new Compiler
+
+  @JSExport
+  def compile(filePath: Str): CompilationResult =
+    compiler.compile(filePath)
+
+  @JSExport
+  def analyze(filePath: Str): js.Dynamic =
+    compiler.analyze(filePath)
 
 @JSExportTopLevel("Paths")
 final class Paths(prelude: Str, runtime: Str, runtimeSource: Str, term: Str, std: Str = "/std") extends MLsCompiler.Paths:
