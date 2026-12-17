@@ -214,28 +214,24 @@ pattern Exposed = text => text.trim()
 //│ ║  l.+1: 	pattern Exposed = text => text.trim()
 //│ ╙──      	^^^^^^^^^^^^^^^
 
-// A value that a definition sends into another definition comes back without the site at which
-// it entered the first one. The value of unknown shape that other files supply to an exposed
-// definition then reaches every pattern of this file that names the definition.
+// The range test establishes the string interface even for external inputs
+// that pass through a second definition.
 pattern Lower = "a" ..= "z"
 pattern Upper = "A" ..= "Z"
 pattern Cased = Lower | Upper
 
-:fixme
-if 'a is Cased as letter then letter.toUpperCase()
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if 'a is Cased as letter then letter.toUpperCase()
-//│ ║        	                              ^^^^^^^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
-//│ ╟── Pattern 'Cased' accepts values of unknown shape.
-//│ ║  l.XX: 	pattern Cased = Lower | Upper
-//│ ║        	^^^^^^^^^^^^^
-//│ ╟── 'Cased' is exposed by this compilation unit.
-//│ ║  l.XX: 	pattern Cased = Lower | Upper
-//│ ╙──      	^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+:expect ["1.0", "1.5"]
+fun showInt(x) = if x is 0 ..< 3 as n then n.toFixed(1)
+fun showNum(x) = if x is @annotations.compile (0.0 ..< 3.0) as n then n.toFixed(1)
+[showInt(1), showNum(1.5)]
+//│ = ["1.0", "1.5"]
 
-// The unknown argument of an exposed function reaches the calls of the function in the same way.
+:expect "A"
+if 'a is Cased as letter then letter.toUpperCase()
+//│ = "A"
+
+// The nested call loses the site where the argument entered wrap.
+// Without a test to refine it, an unknown external argument reaches the local call.
 :fixme
 private fun same(x) = x
 fun wrap(x) = same(x)
@@ -368,20 +364,6 @@ if 'a is Char.AnyChar as char then char.toUpperCase()
 //│ = "A"
 
 // `Char.Letter` is `Lowercase | Uppercase` (see `Cased` above).
-:fixme
+:expect "A"
 if 'a is Char.Letter as letter then letter.toUpperCase()
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if 'a is Char.Letter as letter then letter.toUpperCase()
-//│ ║        	                                    ^^^^^^^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
-//│ ╟── Pattern 'Letter' accepts values of unknown shape.
-//│ ║  in ../../mlscript-compile/Char.mls
-//│ ║  l.XX: 	  pattern Letter = Lowercase | Uppercase
-//│ ║        	  ^^^^^^^^^^^^^^
-//│ ╟── Member 'Letter' is accessible here.
-//│ ║  l.XX: 	  pattern Letter = Lowercase | Uppercase
-//│ ║        	  ^^^^^^^^^^^^^^
-//│ ╟── 'Char' is exposed by this compilation unit.
-//│ ║  l.XX: 	module Char with
-//│ ╙──      	^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ = "A"

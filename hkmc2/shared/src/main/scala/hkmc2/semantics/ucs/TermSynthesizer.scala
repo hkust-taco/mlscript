@@ -227,11 +227,8 @@ trait TermSynthesizer(using State):
     * The relational operators coerce their operands, so a range tests this class before it compares
     * its input with its bounds. `N` if `bound` is not a literal that a range accepts.
     */
-  protected final def rangeDomain(bound: syntax.Literal)(using ctx: Elaborator.Ctx): Opt[ClassSymbol] = bound match
-    case _: Tree.IntLit => S(ctx.builtins.Int)
-    case _: Tree.DecLit => S(ctx.builtins.Num)
-    case _: Tree.StrLit => S(ctx.builtins.Str)
-    case _ => N
+  protected final def rangeDomain(bound: syntax.Literal)(using ctx: Elaborator.Ctx): Opt[ClassSymbol] =
+    semantics.Pattern.rangeDomain(bound, ctx.builtins)
 
   protected final def makeBindings(fields: Ls[RcdField | RcdSpread]): Term =
     if fields.isEmpty then `null` else Term.Rcd(false, fields)

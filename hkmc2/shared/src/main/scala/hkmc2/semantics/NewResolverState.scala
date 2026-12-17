@@ -275,7 +275,7 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.fieldProjectionSites, identity)
   val typeViews: Cache[(DeclaredType, TypeView), TermShapeHost] =
     new Cache(_.typeViews, identity)
-  val patternTypes: Cache[(Pattern.Constructor, InnerSymbol), DeclaredType] =
+  val patternTypes: Cache[(Pattern, InnerSymbol), DeclaredType] =
     new Cache(_.patternTypes, identity)
   // A pattern's unknown output has one source identity across repeated inputs.
   // Rebuilding its synthetic term on every match would create fresh candidates

@@ -3929,7 +3929,22 @@ class NewResolver:
         matchObservedShapePat(shape, pat): sh =>
           publishActivated(al.symbol, sh)
           matched(sh)
-      case Pattern.Wildcard() | Pattern.Literal(_) | Pattern.Range(_, _, _) => matched(shape)
+      case Pattern.Wildcard() | Pattern.Literal(_) => matched(shape)
+      case range @ Pattern.Range(lower, _, _) =>
+        def refine(value: TermShape)(using ResolutionContext): Unit = value match
+          case Marked(_: UnknownValueShape | _: OpaqueTypeShape, marks) =>
+            // Keep the activation marks on the refined value. A range can also
+            // receive a value from a recursive call, so reuse its type at this site.
+            val cls = Pattern.rangeDomain(lower, prelude.builtins).getOrElse(lastWords("Invalid range domain"))
+            val domain = rctx.state.patternTypes.getOrElseUpdate((range, cls), primitiveType(cls, Lit(lower)))
+            listenTypeViews(domain): view =>
+              transportShape(view, marks :: Nil) match
+                case result: TermShape => matched(result)
+                case NoShape => ()
+          case _ => matched(value)
+        shape match
+          case sh: TermShape => listenInstanceViews(sh)(refine)
+          case _: SymShape => matched(shape)
       case Pattern.Chain(left, right) =>
         matchObservedShapePat(shape, left)(matchShapePat(_, right)(matched))
       case Pattern.Composition(false, left, right) =>
