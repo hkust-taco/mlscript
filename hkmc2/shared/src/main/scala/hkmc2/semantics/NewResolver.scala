@@ -3577,7 +3577,7 @@ class NewResolver:
     * `PatternResults` and `DefinedPatternShape`). A definition also receives an input of unknown
     * shape where values reach it without a pattern naming it: from other compilation units if
     * the definition is exposed (see `exposePatternInput`), and through the methods of its object
-    * if a term refers to this object (see `admitObjectInput`).
+    * if the operation has no known input (see `admitObjectInput`).
     */
   def checkPatternDefinition(definition: PatternDef, binders: Set[VarSymbol])(using ResolutionContext, SrcScope): Unit =
     def host(name: Str): TempSymbol = TempSymbol(N, initErasedType = N, name)(using rctx.owner)
@@ -3674,9 +3674,8 @@ class NewResolver:
         case _ => N
     case _ => N
 
-  /** Admit the inputs that the definition of `pattern` receives through its object, to which a
-    * term refers. The methods of the object match their arguments against the definition, and
-    * resolution does not follow these arguments from the calls of the methods to the definition.
+  /** Admit unknown inputs for uses of the pattern object whose arguments resolution
+    * cannot follow, including its use as a first-class matcher or through `lift`.
     */
   private def admitObjectInput(pattern: PatternSymbol)(using ResolutionContext): Unit =
     // The input is the same in every activation that refers to the object.
@@ -4452,6 +4451,24 @@ class NewResolver:
         return
       case Marked(original: CallableTypeShape, context) =>
         if checked then res.callableTargets.currentShapes.add(source)
+        // Runtime.Pattern.apply delegates to this object's matcher. Use the call as
+        // the boundary site even for a stored method shared by several callers.
+        if checked && State.runtimeSymbolsInitialized && original.declaration.exists(_.definition.tsym is State.patternApplySymbol) then
+          patternReceiver(original, context :: Nil) match
+            case S((pattern, outer)) => rctx.patternResultsOf(pattern.sym) match
+              case S(results) =>
+                val path = ExitMark(ResolutionBoundary(pattern.sym), S(res.resSym), NoMarks) :: outer
+                zipArgumentShapes(path, Arity(original.paramLists.head), args, res, lhs): (_, input) =>
+                  input match
+                    case value: TermShape => publishActivated(results.input, value)(using rctx.withInstances(lexical))
+                    case NoShape => ()
+                listenTerm(results.output): output =>
+                  transportShape(output, path) match
+                    case value: TermShape => publishViewed(res, value, instances)(using rctx.withInstances(callerInstances))
+                    case NoShape => ()
+                return
+              case N => ()
+            case N => ()
         val viewed = instantiateShape(original, instances) match
           case callable: CallableTypeShape => callable
           case _ => lastWords("A callable view must remain callable")
@@ -5141,6 +5158,13 @@ class NewResolver:
       case _ => ()
     def select(shape: TermShape)(using ResolutionContext): Unit =
       log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
+      shapeParts(shape).value match
+        case Marked(definition: DefnShape, _) => definition.defn match
+          case pattern: PatternDef if pattern.isPatternObject &&
+              (!State.runtimeSymbolsInitialized || sel.id.name != State.patternApplySymbol.nme) =>
+            admitObjectInput(pattern.sym)
+          case _ => ()
+        case _ => ()
       member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
     sel.cls match
       case N if sel.id.name == "class" =>
@@ -5674,7 +5698,9 @@ class NewResolver:
         // Pattern resolution supplies its own interpretation of the selected head.
         selected(sym)
         sym match
-          case pattern: PatternSymbol => admitObjectInput(pattern)
+          // A selection on a known pattern object can follow its apply method
+          // precisely. Other uses of the object may call it with arbitrary inputs.
+          case pattern: PatternSymbol if !receiver || !pattern.defn.exists(_.isPatternObject) => admitObjectInput(pattern)
           case _ => ()
         val wrappedListener: Listener = sh =>
           log(dbg"fromBMS: bms = ${bms.showDbg}, sh = ${sh.shwDbg}, flow = ${resSym.showDbg}, markss = ${markss.map(_.showDbg)}")

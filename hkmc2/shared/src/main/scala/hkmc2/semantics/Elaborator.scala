@@ -688,6 +688,7 @@ object Elaborator:
       matchFailureTrm: TermSymbol,
       /** The interface of pattern objects (see `Pattern` in Runtime.mls), with its two matching methods. */
       patternCls: ClassSymbol,
+      patternApply: TermSymbol,
       patternUnapply: TermSymbol,
       patternUnapplyStringPrefix: TermSymbol,
   )
@@ -752,6 +753,7 @@ object Elaborator:
         matchFailureCls = cls("MatchFailure"),
         matchFailureTrm = term("MatchFailure"),
         patternCls = pattern,
+        patternApply = classMember(pattern, "apply"),
         patternUnapply = classMember(pattern, "unapply"),
         patternUnapplyStringPrefix = classMember(pattern, "unapplyStringPrefix"),
       )
@@ -875,6 +877,7 @@ object Elaborator:
     def matchFailureClsSymbol: ClassSymbol = runtimeSymbols.matchFailureCls
     def matchFailureTrmSymbol: TermSymbol = runtimeSymbols.matchFailureTrm
     def patternClsSymbol: ClassSymbol = runtimeSymbols.patternCls
+    def patternApplySymbol: TermSymbol = runtimeSymbols.patternApply
     def patternUnapplySymbol: TermSymbol = runtimeSymbols.patternUnapply
     def patternUnapplyStringPrefixSymbol: TermSymbol = runtimeSymbols.patternUnapplyStringPrefix
     val builtinOpsByArity: Map[(Str, BuiltinSymbol.Arity), BuiltinSymbol] =

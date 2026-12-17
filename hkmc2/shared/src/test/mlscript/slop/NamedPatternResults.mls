@@ -248,19 +248,11 @@ wrap({a: 1}).a
 //│ ╙──      	^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// The methods of the object of a pattern match their arguments against the definition, which
-// resolution does not follow from the calls of these methods.
-:e // TODO: allow?
+// A call to the inherited apply method supplies the input of the pattern.
+:expect "a"
 private pattern Applied = text => text.trim()
 Applied.apply(" a ")
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	private pattern Applied = text => text.trim()
-//│ ║        	                                  ^^^^^^^^^
-//│ ╟── Cannot resolve member 'trim' of a value with unknown shape.
-//│ ╟── Pattern 'Applied' accepts values of unknown shape.
-//│ ║  l.+1: 	private pattern Applied = text => text.trim()
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ = "a"
 
 :expect "3.0"
 private pattern Fixed = (Num as n) => n.toFixed(1)
