@@ -208,6 +208,21 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       val inputs = artifact.state.newResolverState.spreadInputs.retainedSize(_.size)
       assert(inputs <= 4 * k, s"$inputs spread inputs for $k prefixes and $k arrays")
 
+  // Two expansions can combine k suffixes into quadratically many prefixes.
+  // Those recursive prefixes widen to the same operand. Expanding the suffix
+  // again for each one would retain O(k³) inputs for the same output layouts.
+  test("widened recursive prefixes share the following spread"):
+    for k <- List(4, 8, 16) do
+      val calls = (1 to k).map(i => s"grow(3, [$i])").mkString(", ")
+      val source = s"""#lang(0.3.x)
+        |private fun grow(n: Int, suffix) =
+        |  if n == 0 then [] else [...grow(n - 1, suffix), ...suffix]
+        |fun use() = [$calls]
+        |""".stripMargin
+      val artifact = compile(sourceFile(s"WidenedPrefixes$k", source))
+      val inputs = artifact.state.newResolverState.spreadInputs.retainedSize(_.size)
+      assert(inputs <= 16 * k * k, s"$inputs spread inputs for $k recursive suffixes")
+
   // A constructor test still refines the input when every field is a wildcard,
   // but it needs none of those fields' values. Reading each ignored field used
   // to allocate a view per field and construction site. Keep the cost bounded
