@@ -1,0 +1,106 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+fun identity[A](x: A): A = x
+//│ Signature of identity: [A] -> (A) -> A
+
+:e
+fun constant[A](x: A): A = 1
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type A
+//│ ║  l.+1: 	fun constant[A](x: A): A = 1
+//│ ║        	                           ^
+//│ ╙── because: cannot constrain  1  <:  A
+//│ Signature of constant: [A1] -> (A1) -> A1
+
+fun forward[A](x: A) = x
+//│ Signature of forward: [A] -> (A) -> A
+
+class Reader[A](val value: A) {
+  fun keep(x: A): A = x
+  fun get(): A = value
+}
+//│ Signature of keep: (A) -> A
+//│ Signature of get: () -> A
+
+:e
+class BadReader[A](val value: A) {
+  fun wrong(x: A): A = 1
+}
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type A
+//│ ║  l.+2: 	  fun wrong(x: A): A = 1
+//│ ║        	                       ^
+//│ ╙── because: cannot constrain  1  <:  A
+//│ Signature of wrong: (A) -> A
+
+identity(42)
+//│ Type: 42
+
+forward('ok)
+//│ Type: "ok"
+
+class Token[T]()
+
+// A method's result constrains its capture for every class argument.
+fun enclosing(x) = {
+  class Local[A]() {
+    fun read(): Token[out A] = x
+  }
+  0
+}
+//│ Signature of read: () -> Token[out A]
+//│ Signature of enclosing: (Token[⊥]) -> 0
+
+// A declaration's own binder is rigid even without a separate forall.
+fun enclosingFun(x) = {
+  fun read[A](): Token[out A] = x
+  0
+}
+//│ Signature of read: [A] -> () -> Token[out A]
+//│ Signature of enclosingFun: (Token[⊥]) -> 0
+
+// Repeated signatures name the declaration's binder.
+fun separate[A]: A -> A
+fun separate[A](x: A) = x
+
+fun genericGetter[A]: (A -> A) = {
+  let id = (x: A) => x
+  id
+}
+
+genericGetter(42)
+//│ Type: 42
+
+// An inner inferred function that is never called imposes no requirement.
+fun inside(x) = {
+  fun declared: [A] -> A -> Int
+  fun declared(a) = {
+    fun dormant(flag) = if flag is true then x as Int else 0
+    0
+  }
+  0
+}
+//│ Signature of dormant: ['flag, 'res] -> ('flag) -> 'res
+//│ Where:
+//│   'flag <: true ∨ 0 <: 'res
+//│   'flag >:< true =>
+//│       'x <: 'res
+//│       'x <: Int
+//│ Signature of inside: (⊤) -> 0
+
+inside('valid)
+//│ Type: 0
+
+// The declared parameter list belongs to the callable signature.
+fun external[A](x: A): A
+
+external(42)
+//│ Type: 42
+
+:e
+class BadField[A]() {
+  val wrong: A = 1
+}
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type A
+//│ ║  l.+2: 	  val wrong: A = 1
+//│ ║        	                 ^
+//│ ╙── because: cannot constrain  1  <:  A

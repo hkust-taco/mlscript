@@ -182,22 +182,66 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def annotatedBody(lam: Term.Lam): Term =
     lam.declaredResult.fold(lam.body)(sign => Term.Asc(lam.body, sign))
 
+  /** A member header can introduce binders outside the syntax of its type. */
+  private def memberType(td: TermDefinition, sign: Term)(using ctx: InfCtx, cc: CCtx): InfType =
+    def declared(using InfCtx): InfType =
+      val header = td.signatureHeader
+      val result = typeType(sign)
+      if header.fullSignature.isDefined then result else
+        header.params.foldRight(result): (ps, ret) =>
+          ps match
+            case PlainParamList(params) =>
+              val args = params.map: p =>
+                p.sign.fold[InfType](error(msg"Missing parameter type in declaration." -> p.toLoc :: Nil))(typeType)
+              PolyFunType(args, ret, Bot)
+            case _ => error(msg"Unsupported parameter list in declaration." -> ps.toLoc :: Nil)
+    td.signatureHeader.typeParamSymbols match
+      case Nil => declared
+      case params =>
+        val outer = freshOuter(td.sym)
+        ctx.nestWithOuter(outer).givenIn:
+          genPolyType(params.map(QuantVar(_, N, N)), outer, declared)
+
+  /** Explicit type parameters stand for arbitrary types while checking the
+    * definition. An inferred member abstracts over them when it closes. */
+  private def rigidParameters(params: Ls[VarSymbol])(using ctx: InfCtx): Ls[InfVar] =
+    params.map: sym =>
+      val v = InfVar(ctx.lvl, InfVarSymbol(sym), true)
+      ctx += sym -> v
+      v
+
+  /** Check the implementation at the signature's own level. A type parameter
+    * repeated on the implementation names the corresponding rigid binder. */
+  private def checkMember(td: TermDefinition, body: Term, signature: InfType, accessEffect: Type)
+      (using ctx: InfCtx, scope: Scope): Unit =
+    given CCtx = CCtx.init(body, S(signature))
+    signature match
+      case p: PolyType =>
+        checkForall(body, p, td.typeParamSymbols)
+        ()
+      case _ =>
+        val local = ctx.nextLevel
+        local.givenIn:
+          constrain(checked(body, signature).effect, accessEffect)
+        ConstraintSolver.extrudeChecked(local, ctx)
+
   private def fundef(td: TermDefinition, lam: Term)
       (using ctx: InfCtx, cctx: CCtx, scope: Scope) = lam match
     case fn @ Term.Lam(PlainParamList(params), body) =>
       val sym = td.sym
       val signature = td.fullSignature match
         case S(_) => ctx.get(sym).collect { case w: WhenInhabited[InfType] => w.value }
-        case N if td.params.isEmpty => td.writtenType.map(typeType)
+        case N if td.params.isEmpty => td.sign.map(memberType(td, _))
         case N => N
       signature match
       case S(sigTy) =>
         ctx += sym -> sigTy
-        ascribe(lam, sigTy)
+        checkMember(td, lam, sigTy, Bot)
         ()
       case N =>
         val outer = freshOuter(TempSymbol(S(lam), N, "outer"))(using ctx)
         given InfCtx = ctx.nestWithOuter(outer)
+        val explicit = rigidParameters(td.typeParamSymbols)
         val locals = summon[InfCtx].nest
         given CCtx = CCtx.init(fn, N)
         val args = bindParams(params)(using locals)
@@ -228,7 +272,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                   val ret = recursiveResult(inferred.ret, body)
                   constrain(InfCtx.funTy(args.map(monoOrErr(_, fn)), ret, inferred.eff), funTyV)
                 inferred
-        val signature = generalize(funTy, S(outer), ctx.lvl + 1)
+        if explicit.nonEmpty || td.writtenType.nonEmpty then ConstraintSolver.extrudeChecked(summon[InfCtx], ctx)
+        val signature = generalize(funTy, S(outer), ctx.lvl + 1, explicit)
         ctx += sym -> signature.scheme
         onInferredSignature(sym, signature)
     case body if td.params.isEmpty => getter(td, body)
@@ -241,14 +286,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     ctx.get(td.sym) match
       case S(g: Getter) => g.arrow match
         case PolyFunType(Nil, declared, effect) =>
-          val result = checked(body, declared)
-          constrain(result.effect, effect)
+          checkMember(td, body, declared, effect)
         case _ => die
       case _ =>
         val outer = freshOuter(TempSymbol(S(body), N, "outer"))
         val local = ctx.nestWithOuter(outer)
         val signature = local.givenIn:
           given CCtx = CCtx.init(body, N)
+          val explicit = rigidParameters(td.typeParamSymbols)
           val ret = freshVar(body, "ret")
           val eff = freshVar(body, "eff")
           val self = new RecursiveBinding(new Getter(PolyFunType(Nil, ret, eff)))
@@ -257,7 +302,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           if self.wasRead then
             constrain(recursiveResult(result, body), ret)
             constrain(effect, eff)
-          generalize(PolyFunType(Nil, result, effect), S(outer), local.lvl)
+          if explicit.nonEmpty then ConstraintSolver.extrudeChecked(local, ctx)
+          generalize(PolyFunType(Nil, result, effect), S(outer), local.lvl, explicit)
         ctx.env.update(td.sym, new Getter(signature.scheme))
         // The implicit call belongs to lookup. A caller sees the returned value.
         def result(p: PolyType): PolyType = p.body match
@@ -338,7 +384,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private def instantiate(x: PolyType)(using InfCtx, CCtx) = openScheme(x)._1
 
-  private def skolemize(x: PolyType, outerBinding: Opt[(InfVarSymbol, InfVar)])(using ctx: InfCtx, cctx: CCtx) =
+  private def skolemize(x: PolyType, outerBinding: Opt[(InfVarSymbol, InfVar)], names: Ls[VarSymbol])(using ctx: InfCtx, cctx: CCtx) =
     val PolyType(tvs, outer, xbds, body) = x
     // * Note that by this point, the state is supposed to be frozen/treated as immutable
     val map = tvs.map(v =>
@@ -346,6 +392,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       tl.log(s"skolemize ${v.showDbg} ~> ${sk.showDbg}")
       v.sym -> sk
     ).toMap ++ outerBinding
+    if names.nonEmpty then
+      if names.length === tvs.length then names.lazyZip(tvs).foreach((name, v) => ctx += name -> map(v.sym))
+      else error(msg"Type parameter count does not match the signature." -> cctx.origin.toLoc :: Nil)
     val rename = SchemeRenaming(map, ctx.lvl + 1)
     copyBounds(tvs, rename, S(ctx.constraintScope))
     // xbds.foreach(k => ctx.constrain(rename(k)))
@@ -354,7 +403,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** Quantifies the function's inference variables at its definition level.
     * Bounds and their fallbacks can mention variables absent from the function
     * type; each instantiation needs fresh copies of those variables as well. */
-  private def generalize(ty: InfType, outer: Opt[InfVar], lvl: Int)(using ctx: InfCtx, cc: CCtx): InferredSignature =
+  private def generalize(ty: InfType, outer: Opt[InfVar], lvl: Int, explicit: Ls[InfVar])(using ctx: InfCtx, cc: CCtx): InferredSignature =
     val vars = List.newBuilder[InfVar]
     object Collect extends BoundTraverser:
       private val bound = HashSet.empty[InfVar]
@@ -372,12 +421,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     Collect.visitType(ty)
     val bounds = ctx.constraintScope.extruded.reverseIterator.toList
     bounds.foreach(Collect.visitBound)
-    val quantified = vars.result()
+    val quantified = explicit ::: vars.result()
     ty match
-      case t: Type => TypeSimplifier.scheme(t, quantified, outer, bounds)
+      case t: Type if explicit.isEmpty => TypeSimplifier.scheme(t, quantified, outer, bounds)
       case _ =>
-        // The monomorphic simplifier cannot eliminate an outer variable using
-        // facts local to a nested forall. Freeze the original scoped graph.
+        // Keep explicit quantifiers rigid until use. The monomorphic simplifier
+        // also cannot eliminate an outer variable using facts local to a nested
+        // forall. Freeze the original scoped graph in both cases.
         val raw = PolyType(quantified, outer, bounds, ty)
         val (scheme, fresh) = copyScheme(raw, Map.empty, lvl)
         InferredSignature(raw, scheme, fresh)
@@ -682,6 +732,18 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     val c = checked(lhs, rhs)
     (c.ascribed, c.effect)
 
+  private def checkForall(term: Term, pt: PolyType, names: Ls[VarSymbol])
+      (using ctx: InfCtx, cc: CCtx, scope: Scope): Checked =
+    val outerBinding = pt.outer.map(v => v.sym -> freshOuter(v.sym)(using ctx))
+    val nextCtx = outerBinding.fold(ctx.nextLevel)(binding => ctx.nestWithOuter(binding._2))
+    given InfCtx = nextCtx
+    val inner = checked(term, skolemize(pt, outerBinding, names))
+    constrain(inner.effect, Bot) // * never generalize terms with effects
+    // An inferred scheme replays residual constraints on instantiation.
+    // A written forall must discharge them for every admissible instance.
+    ConstraintSolver.extrudeChecked(nextCtx, ctx)
+    Checked(pt, inner.actual, Bot)
+
   private def checked(lhs: Term, rhs: InfType)(using ctx: InfCtx, scope: Scope): Checked =
   trace[Checked](s"${ctx.lvl}. Ascribing ${lhs.showDbg} : ${rhs.showDbg}", res => s"! ${res.effect.showDbg}"):
     given CCtx = CCtx.init(lhs, S(rhs))
@@ -699,16 +761,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     case (Term.Lam(params, body), ft @ ClassLikeType(fn, (args: ClassLikeType)::ret::eff::Nil, _,_,_))
         if fn === ctx.prim.fnSym =>
       checked(lhs, PolyFunType(args.refinement.values.toList, ret.posPart, eff.posPart))
-    case (term, pt @ PolyType(_, outer, _, _)) => // * generalize
-      val outerBinding = outer.map(v => v.sym -> freshOuter(v.sym)(using ctx))
-      val nextCtx = outerBinding.fold(ctx.nextLevel)(binding => ctx.nestWithOuter(binding._2))
-      given InfCtx = nextCtx
-      val inner = checked(term, skolemize(pt, outerBinding))
-      constrain(inner.effect, Bot) // * never generalize terms with effects
-      // An inferred scheme replays residual constraints on instantiation.
-      // A written forall must discharge them for every admissible instance.
-      ConstraintSolver.extrudeChecked(nextCtx, ctx)
-      Checked(pt, inner.actual, Bot)
+    case (term, pt: PolyType) => checkForall(term, pt, Nil)
     case (Term.IfLike(_, IfLikeForm.ReturningIf, split), ty) => // * propagate
       val (value, eff) = typeSplit(split.getExpandedSplit, S(ty))
       checkedValue(value, eff)
@@ -736,12 +789,18 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private def synthesize(t: Term)(using ctx: InfCtx, scope: Scope): Synthesis =
     given CCtx = CCtx.init(t, N)
+    def reference(sym: Symbol): Synthesis = ctx.get(sym) match
+      case S(g: Getter) => app(Synthesis(WhenInhabited.always(g.arrow), Vector.empty), Nil, t)
+      case S(result: WhenInhabited[InfType]) => Synthesis(result, Vector.empty)
+      case N => Synthesis(WhenInhabited.always(error(msg"Variable not found: ${sym.nme}" -> t.toLoc :: Nil)), Vector.empty)
     t.withoutCaptures match
-      case r: (Ref | SimpleRef | MemberRef) =>
-        ctx.get(r.sym) match
-          case S(g: Getter) => app(Synthesis(WhenInhabited.always(g.arrow), Vector.empty), Nil, t)
-          case S(result: WhenInhabited[InfType]) => Synthesis(result, Vector.empty)
-          case N => Synthesis(WhenInhabited.always(error(msg"Variable not found: ${r.sym.nme}" -> t.toLoc :: Nil)), Vector.empty)
+      case r: (Ref | SimpleRef | MemberRef) => reference(r.sym)
+      // A lexical class member is selected through its enclosing instance.
+      // Only that instance has the class's rigid parameters in this scope.
+      case sel @ NewSel(prefix, _, N) if prefix.withoutCaptures.isInstanceOf[SelfRef] && sel.resolvedSym.isDefined =>
+        sel.resolvedSym.get match
+          case member: TermSymbol => reference(member.defn.fold[Symbol](member)(_.sym))
+          case sym => reference(sym)
       case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesize(lhs), rhs, t)
       case Blk(stats, res) =>
         val effBuff = Vector.newBuilder[WhenInhabited[Type]]
@@ -763,13 +822,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             fundef(td, body)  // * may be a case expressions
             goStats(stats)
           case (td @ TermDefinition(k = Fun, writtenType = S(sig), body = None)) :: stats =>
-            ctx += td.sym -> typeType(sig)
+            ctx += td.sym -> memberType(td, sig)
             goStats(stats)
           case (clsDef: ClassDef) :: stats =>
-            // typeNames.add(clsDef.sym.nme)
-            // clsDef.ext match
-            //   case S(Term.New(ty, _, N)) => createADTCtor(clsDef, ty)
-            //   case _ => ()
+            checkClass(clsDef)
             goStats(stats)
           case (modDef: ModuleOrObjectDef) :: stats =>
             // typeNames.add(modDef.sym.nme)
@@ -785,16 +841,36 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case td @ TermDefinition(k = Fun, body = S(body)) =>
             if td.params.isEmpty && !body.isInstanceOf[Term.Lam] then
               td.sign.foreach: sign =>
-                val arrow = PolyFunType(Nil, typeType(sign), freshVar(body, "eff"))
+                val arrow = PolyFunType(Nil, memberType(td, sign), freshVar(body, "eff"))
                 ctx.env.update(td.sym, new Getter(arrow))
-            else td.fullSignature.foreach(sig => ctx += td.sym -> typeType(sig))
+            else td.fullSignature.foreach(sig => ctx += td.sym -> memberType(td, sig))
           case _ => ()
         goStats(stats)
         val s = synthesize(res)
         Synthesis(s.result, effBuff.result() ++ s.effects)
-      case _ =>
-        val (value, eff) = typeTerm(t)
+      case other =>
+        val (value, eff) = typeTerm(other)
         Synthesis(WhenInhabited.always(value), effects(eff))
+
+  /** Check member implementations with the class parameters in scope.
+    * Constructor argument checking at each new expression has its own instance. */
+  private def checkClass(cls: ClassDef)(using ctx: InfCtx, cc: CCtx, scope: Scope): Unit =
+    val local = ctx.nextLevel
+    local.givenIn:
+      rigidParameters(cls.tparams.map(_.sym))
+      cls.paramsOpt.foreach: ps =>
+        val types = bindParams(ps.params)
+        ps.params.lazyZip(types).foreach((p, t) => p.fldSym.foreach(sym => local += sym -> t))
+      val fields = cls.body.publicFlds.flatMap: field =>
+        field.sign.map: sign =>
+          val declared = memberType(field, sign)
+          local += field.sym -> declared
+          field -> declared
+      if cls.body.methods.nonEmpty then
+        synthesize(Blk(cls.body.methods, Term.OmittedResult()))
+      fields.foreach: (field, declared) =>
+        field.body.foreach(value => checked(value, declared))
+    ConstraintSolver.extrudeChecked(local, ctx)
 
   private def bindParams(params: Ls[Param])(using ctx: InfCtx, cc: CCtx): Ls[InfType] =
     params.map: param =>

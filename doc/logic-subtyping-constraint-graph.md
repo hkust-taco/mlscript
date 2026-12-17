@@ -204,8 +204,11 @@ the paper's worklist. A bound that mentions a variable deeper than its
 chosen endpoint goes into the current scope's extruded collection for
 generalization and replay.
 
-A written `forall` has a fixed signature. When checking finishes,
-`extrudeChecked` takes each live obligation into the enclosing level,
+An explicit signature, a type parameter on a member or class, or a written
+`forall` introduces a checking boundary. An inferred definition inside that
+boundary generalizes its own constraints as usual. Only a use of that
+definition replays them in the checking scope. When checking finishes,
+`extrudeChecked` takes each live obligation there into the enclosing level,
 including every alternative of a guarded bound. It widens the left side
 and narrows the right, reversing direction under negation and in input
 positions. A local skolem contributes its declared upper bounds when
@@ -219,7 +222,7 @@ For a local flexible variable `v`, the solver shares one enclosing variable
 flow to `p`. Narrowing adds `p <: v`, so the upper bounds flow to `p`.
 Propagating a link can produce another obligation involving local types.
 The checker processes these in the same scope until none remain.
-[Captured values, bounds and guarded calls](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingRigidTypeParameters.mls)
+[Inferred captures](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingCaptureLevels.mls) · [Explicit binders](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingExplicitBinders.mls) · [Captured values, bounds and guarded calls](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingRigidTypeParameters.mls)
 
 ## Taking a fallback
 

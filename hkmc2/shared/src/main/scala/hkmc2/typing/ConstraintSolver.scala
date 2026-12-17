@@ -43,7 +43,7 @@ object CCtx:
 object ConstraintSolver:
   private def log(msg: => Any, noIndent: Bool = false)(using tl: TL) = tl.log(msg, noIndent)
 
-  /** Enforces the obligations on captured values when leaving a checked forall.
+  /** Enforces the obligations on captured values when leaving an explicit signature or binder scope.
     * Only types expressible in the enclosing scope can constrain its variables.
     * Each disjunction crosses the boundary as a whole, including its guards. */
   def extrudeChecked(inner: InfCtx, outer: InfCtx)(using Elaborator.State, CCtx, TL, Raise): Unit =
