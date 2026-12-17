@@ -1036,8 +1036,15 @@ class NewResolver:
         transportShape(value, marks :: Nil) match
           case value: TermShape => listenInstanceFlow(value, view)(listener)
           case NoShape => ()
+    case instance: InstanceShape => listenTypeViews(instance.tpe, view)(listener)
     case Marked(instance: InstanceShape, marks) =>
-      listenTypeViews(transportType(instance.tpe, marks :: Nil), view)(listener)
+      // A field such as Box[T].content keeps its declared type until the caller
+      // observes it. Observing it here only needs the source and the composed
+      // path. Synthesizing another TypeResolution for every such path would
+      // retain a type host and dependency tables for each cached observation.
+      typeEndpoint(instance.tpe, marks :: Nil) match
+        case direct: DeclaredType => listenTypeViews(inheritNamespaces(direct, instance.tpe.namespaces), view)(listener)
+        case reference: ContextualType => listenProjectedViews(reference, view)(listener)
     case _ => listener(value)
 
   private def listenTermViews(term: Term)(listener: ValueListener)(using ResolutionContext): Unit =
@@ -1429,7 +1436,20 @@ class NewResolver:
   private def listenTypeViews(input: DeclaredType, view: TypeView)(listener: Listener)(using ResolutionContext): Unit =
     // Formula arms can inherit instances that only another arm reads. Project
     // before caching so those ambient activations share one observation graph.
-    val tpe = projectType(input)
+    input.interpretation match
+      case S(TypeShape.Contextual(reference)) =>
+        // An already stored transfer and an immediate observation of the same
+        // endpoint must share a host, including when following a recursive type.
+        val base = projectType(reference.tpe.instantiate(input.instances).withOrigin(input.origin))
+        val endpoint = if base is reference.tpe then reference else ContextualType(base, reference.marks)
+        listenProjectedViews(endpoint, view)(listener)
+      case _ => listenProjectedViews(projectType(input), view)(listener)
+
+  private def listenProjectedViews(endpoint: DeclaredType | ContextualType, view: TypeView)
+      (listener: Listener)(using ResolutionContext): Unit =
+    val tpe = endpoint match
+      case direct: DeclaredType => direct
+      case reference: ContextualType => reference.tpe
     // Equal types can be observed through different input-only arguments. Reuse
     // their semantic host, but report this observation's witness rather than the
     // parameter declaration retained by the host's first subscriber.
@@ -1443,13 +1463,16 @@ class NewResolver:
           case S(reason) => listener(Marked(OpaqueTypeShape(opaque.source)(reason), marks))
           case N => listener(shape)
       case _ => listener(shape)
-    val key = (tpe, view)
+    val key = (endpoint, view)
     typeViews.get(key) match
       case S(host) => host.listen(observe)
       case N =>
         val host = new TermShapeHost
         typeViews(key) = host
         host.listen(observe)
+        def transfer(marks: Ls[Marks], publish: Listener): Listener = shape => shape.exit(marks) match
+          case value: TermShape => publish(value)
+          case NoShape => ()
         def follow(current: DeclaredType, args: TypeApplication, aliases: Set[TypeResolution], source: Term,
             publish: Listener)(using ResolutionContext): Unit =
           current.listen: shape =>
@@ -1543,14 +1566,12 @@ class NewResolver:
                 // template belongs to the reference's source scope. Move the
                 // arguments back before substitution, then transport the result.
                 val base = reference.tpe.instantiate(current.instances).withOrigin(current.origin)
-                def transfer(shape: TermShape)(using ResolutionContext): Unit = shape.exit(reference.marks) match
-                  case value: TermShape => publish(value)
-                  case NoShape => ()
+                val deliver: Listener = transfer(reference.marks, publish)
                 // Share the source's interpretation across transported references.
                 // Its cached host also stops cycles before adding subscriptions.
                 // Applications still bind arguments at the template's endpoint.
-                if args.arguments.isEmpty then listenTypeViews(base, view)(transfer)
-                else follow(base, args.move(inverseMarks(reference.marks)), aliases, source, transfer)
+                if args.arguments.isEmpty then listenTypeViews(base, view)(deliver)
+                else follow(base, args.move(inverseMarks(reference.marks)), aliases, source, deliver)
               case TypeShape.Function(params, ret) =>
                 val ps = params match
                   case Tup(fields) =>
@@ -1636,7 +1657,9 @@ class NewResolver:
                   case _ => lastWords("A Unit type interpretation must retain its literal source")
               case TypeShape.Abstract =>
                 publish(OpaqueTypeShape(source)(TypeInterfaceReason.Unavailable(current.resolution.source)))
-        withCanonicalType(tpe)(follow(_, noTypeArguments, Set.empty, tpe.resolution.source, host.publish))
+        endpoint match
+          case reference: ContextualType => listenTypeViews(tpe, view)(transfer(reference.marks, host.publish))
+          case _: DeclaredType => withCanonicalType(tpe)(follow(_, noTypeArguments, Set.empty, tpe.resolution.source, host.publish))
 
   // Calls and overrides read the domains of the separate signature, including for
   // parameters whose implementation annotations describe a different type.
@@ -1856,14 +1879,22 @@ class NewResolver:
     * recursive projection cannot build a tower of transport wrappers.
     */
   private[semantics] def transportType(bound: DeclaredType, marks: Ls[Marks])(using ResolutionContext): DeclaredType =
-    val result = transportSemanticType(bound.withoutNamespaces, marks)
+    val result = typeEndpoint(bound, marks) match
+      case direct: DeclaredType => direct
+      case reference: ContextualType =>
+        val shape = TypeShape.Contextual(reference)
+        rctx.state.contextualTypes.getOrElseUpdate(reference, DeclaredType.synthesized(reference.tpe.resolution, shape))
+          .withInterpretation(shape).withOrigin(reference.tpe.origin)
     inheritNamespaces(result, bound.namespaces)
 
-  private def transportSemanticType(bound: DeclaredType, marks: Ls[Marks])(using ResolutionContext): DeclaredType =
+  /** Compose a type's lexical path before either storing or observing the reference.
+    * Namespace priorities belong to the use and are kept outside the semantic path.
+    */
+  private def typeEndpoint(bound: DeclaredType, marks: Ls[Marks])(using ResolutionContext): DeclaredType | ContextualType =
     val (base, previous) = bound.shapes match
       case TypeShape.Contextual(reference) :: Nil =>
         (reference.tpe.instantiate(bound.instances).withOrigin(bound.origin), reference.marks)
-      case _ => (bound, Nil)
+      case _ => (bound.withoutNamespaces, Nil)
     softAssert(!base.resolution.currentShapes.exists:
       case TypeShape.Contextual(_) => true
       case _ => false
@@ -1872,17 +1903,14 @@ class NewResolver:
     // consumes a candidate's entry site and the new entry supplies its own.
     // Deferred references use exactly the same transport as ordinary values.
     // The nested trace shows the carrier standing in for `base` (see markCarrier).
-    trace[DeclaredType](dbg"transportType ${base.resolution.showDbg} (previous = ${previous.map(_.showDbg)}, marks = ${marks.map(_.showDbg)})"):
+    trace[DeclaredType | ContextualType](dbg"transportType ${base.resolution.showDbg} (previous = ${previous.map(_.showDbg)}, marks = ${marks.map(_.showDbg)})"):
       markCarrier.exit(previous).exit(marks) match
         case Marked(_, NoMarks) => base
         case Marked(_, path: SomeMarks) =>
           // Project before interning: doing so only when creating InstanceShape
           // leaves a distinct node for every irrelevant ambient substitution.
           // Unknown dependencies retain all entries, including future site bounds.
-          val reference = ContextualType(projectType(base), path :: Nil)
-          val shape = TypeShape.Contextual(reference)
-          rctx.state.contextualTypes.getOrElseUpdate(reference, DeclaredType.synthesized(base.resolution, shape))
-            .withInterpretation(shape).withOrigin(base.origin)
+          ContextualType(projectType(base), path :: Nil)
         case NoShape => extremeType(false)
 
   private def inverseMarks(marks: Ls[Marks])(using ResolutionContext): Ls[Marks] =

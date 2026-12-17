@@ -273,7 +273,7 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.typeApplicationSites, identity)
   private[semantics] val fieldProjectionSites: Cache[BlockMemberSymbol, FlowSymbol] =
     new Cache(_.fieldProjectionSites, identity)
-  val typeViews: Cache[(DeclaredType, TypeView), TermShapeHost] =
+  val typeViews: Cache[(DeclaredType | ContextualType, TypeView), TermShapeHost] =
     new Cache(_.typeViews, identity)
   val patternTypes: Cache[(Pattern, InnerSymbol), DeclaredType] =
     new Cache(_.patternTypes, identity)
