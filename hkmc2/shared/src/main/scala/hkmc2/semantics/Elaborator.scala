@@ -662,6 +662,8 @@ object Elaborator:
   transparent inline def ctx(using Ctx): Ctx = summon
   
   final case class RuntimeSymbols(
+      /** The exact artifact that supplied these symbols, absent when defining the runtime itself. */
+      artifact: Opt[CompilerCache.Artifact],
       module: BlockMemberSymbol,
       loopEnd: ModuleOrObjectSymbol,
       tuple: ModuleOrObjectSymbol,
@@ -691,7 +693,7 @@ object Elaborator:
   )
 
   object RuntimeSymbols:
-    def fromBlock(blk: Term.Blk): RuntimeSymbols =
+    def fromBlock(blk: Term.Blk, artifact: Opt[CompilerCache.Artifact]): RuntimeSymbols =
       val topLevelMembers = ObjBody.extractMembers(blk) match
         case R(members) => members
         case L(errs) =>
@@ -726,6 +728,7 @@ object Elaborator:
       val str = modOrObj("StrOps")
       val pattern = cls("Pattern")
       RuntimeSymbols(
+        artifact = artifact,
         module = module,
         loopEnd = modOrObj("LoopEnd"),
         tuple = tuple,
@@ -814,10 +817,14 @@ object Elaborator:
     val globalThisSymbol = TopLevelSymbol("globalThis")
     private var cachedRuntimeSymbols: Opt[RuntimeSymbols] = N
     def initRuntimeSymbolsFromBlock(blk: Term.Blk): Unit =
-      cachedRuntimeSymbols = S(RuntimeSymbols.fromBlock(blk))
+      cachedRuntimeSymbols = S(RuntimeSymbols.fromBlock(blk, N))
     def initRuntimeSymbolsFromFile(file: io.Path, prelude: Ctx)(using TL, Raise, CompilerCtx): Unit =
       if cachedRuntimeSymbols.isEmpty then
-        cachedRuntimeSymbols = S(RuntimeSymbols.fromBlock(CompilerCtx.get.getElaboratedBlock(file, prelude).term))
+        val artifact = CompilerCtx.get.getElaboratedBlock(file, prelude)
+        cachedRuntimeSymbols = S(RuntimeSymbols.fromBlock(artifact.term, S(artifact)))
+    /** The runtime dependency of a unit that links against the runtime. */
+    def runtimeArtifact: CompilerCache.Artifact =
+      runtimeSymbols.artifact.getOrElse(lastWords("The runtime has no external runtime dependency."))
     /** Whether the runtime's symbols are available. The Prelude and the runtime itself are
       * elaborated and erased before they are. */
     def runtimeSymbolsInitialized: Bool = cachedRuntimeSymbols.isDefined

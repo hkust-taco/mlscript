@@ -27,6 +27,17 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
    *  patterns that need to be instantiated. */
   val worklist: MutQueue[Instantiation] = MutQueue.empty
   
+  /** Select the pattern bindings that the guard reads. A Boolean
+    * matcher may skip transformations supplying all other bindings.
+    */
+  private def guardInputs(pattern: SP, guard: Term): Ls[VarSymbol] =
+    val candidates = pattern.variables.symbols
+    if candidates.isEmpty then Nil
+    else
+      val used = collection.mutable.HashSet.empty[Symbol]
+      SplitCompiler.foreachReference(Iterator.single(guard))((symbol, _) => used += symbol)
+      candidates.filter(used.contains)
+
   /** Instantiate an anonymous pattern. */
   def apply(pattern: SP): (Pat, Context) = scoped("ucs:instantiation"):
     val entryPoint = instantiate(pattern)(using Map.empty)
@@ -197,6 +208,9 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
             acc
           case N => true
       loop(pattern)
-    case SP.Guarded(_, guard) =>
-      error(msg"Pattern compilation does not support `where` guards." -> guard.toLoc)
-      Never
+    case SP.Guarded(inner, guard) =>
+      // Every site of a joined binding has the same destination. A guard
+      // can also read bindings that do not escape its alternative.
+      val exports = inner.variables.varMap.valuesIterator.flatMap: binding =>
+        outputs.get(binding.first.symbol).map(binding.symbol -> _)
+      Guarded(instantiate(inner), guardInputs(inner, guard), exports.toList, guard)

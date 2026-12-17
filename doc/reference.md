@@ -1478,8 +1478,16 @@ Palindrome.apply([1, 2, 1])    // [1, 2, 1]
 
 The same spread rules apply to `@compile`. For example,
 `if [0, 1, 2, 9] is @compile Grow as result then result` produces
-`[5, 1, 1, 2, 4]`. Compiling `Palindrome` also requires support for
-`where` guards, which the pattern compiler currently lacks.
+`[5, 1, 1, 2, 4]`. The guard in `MatchingEnds` runs on each recursive
+match, so `Palindrome` can also be compiled as a whole.
+
+```mlscript
+open annotations.{ compile }
+pattern CompiledPalindrome = @compile Palindrome
+
+CompiledPalindrome.apply([1, 2, 2, 1])    // [1, 2, 2, 1]
+[1, 2, 3, 1] is CompiledPalindrome        // false
+```
 
 ### Record Patterns
 
@@ -1825,13 +1833,17 @@ fun foo(x) = if x is @compile Box then "yes" else "no"
 fun foo(x) = if x is @compile 42 then "yes" else "no"
 ```
 
-Pattern compilation currently rejects `where` guards, including those in
-named patterns that it expands. A guard outside the annotation can read
-the bindings of a compiled pattern.
+A `where` guard can appear inside or outside `@compile`. It runs only
+after its pattern succeeds. A guard on a whole disjunction checks the
+bindings from the first successful alternative. If it rejects them, the
+disjunction does not try a different binding.
 
 ```mlscript
-fun positiveEnd(p) = if p is ((@compile ([0, x] | [x, 0])) where x > 0) then x else false
-positiveEnd([2, 0])    // 2
+fun firstPositive(p) = if p is @compile (([x, _] | [_, x]) where x > 0) then x else false
+firstPositive([0, 2])    // false
+
+fun eitherPositive(p) = if p is @compile (([x, _] where x > 0) | ([_, x] where x > 0)) then x else false
+eitherPositive([0, 2])   // 2
 ```
 
 ---

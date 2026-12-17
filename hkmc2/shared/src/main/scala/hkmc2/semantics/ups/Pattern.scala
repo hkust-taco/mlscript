@@ -59,6 +59,8 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Not(pattern) => Vector.single(pattern)
     case Rename(pattern, name) => Vector.single(pattern)
     case Extract(pattern, _, term) => Vector.double(pattern, term)
+    case Guarded(pattern, _, _, guard) => Vector.double(pattern, guard)
+    case Test(pattern) => Vector.single(pattern)
     case Synonym(pattern) => pattern.symbol +: pattern.arguments.toVector
   
   lazy val symbols: Ls[VarSymbol] = this match
@@ -78,6 +80,8 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Not(_) => Nil
     case Rename(pattern, name) => name :: pattern.symbols
     case Extract(_, _, _) => Nil
+    case guarded: Guarded => guarded.exports.map(_._2)
+    case _: Test => Nil
 
   /** Checks whether a successful match preserves the original scrutinee as the
     * produced output.
@@ -109,6 +113,8 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
       case Not(_) => true
       case Rename(pattern, _) => loop(pattern)
       case Extract(_, _, _) => false
+      case guarded: Guarded => loop(guarded.pattern)
+      case _: Test => true
       case Synonym(instantiation) =>
         !seen.add(instantiation) || loop(instantiation.body)
     loop(this)
@@ -128,6 +134,9 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
       case Or(patterns) => patterns.exists(loop(_, visiting))
       case And(patterns) => patterns.forall(loop(_, visiting))
       case Rename(pattern, _) => loop(pattern, visiting)
+      // A guard can reject even when the pattern it tests is total.
+      case _: Guarded => false
+      case Test(pattern) => loop(pattern, visiting)
       // A transformation matches whatever its input pattern matches.
       case Extract(pattern, _, _) => loop(pattern, visiting)
       case Synonym(instantiation) =>
@@ -189,6 +198,9 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
         patterns.iterator.flatMap(loop(_, visiting)).minByOption(_.size)
       case Not(_) => N
       case Rename(pattern, _) => loop(pattern, visiting)
+      // The condition can narrow this cover but cannot add any heads.
+      case guarded: Guarded => loop(guarded.pattern, visiting)
+      case Test(pattern) => loop(pattern, visiting)
       // A transformation matches exactly what its input pattern matches.
       case Extract(pattern, _, _) => loop(pattern, visiting)
     loop(this, Set.empty)
@@ -295,6 +307,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Extract(pattern, correspondence, term) => pattern.simplify match
       case `Never` => Never // Lift up `Never`. Let the caller reduce it.
       case simplified => Extract(simplified, correspondence, term)
+    case _: (Guarded | Test) => this
     case Synonym(sym) => this
   
   /** Expand the pattern by replacing any top-level synonym with its body.
@@ -310,6 +323,10 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     // I don't know how to make the GADT type checking work here.
     // case pattern: NonCompositional[K] => pattern // Noop.
     // case pattern: ExPat => pattern // Noop.
+    // A guard tests the same input. Keep the expansion path through it
+    // so an unproductive cycle cannot become a call to the same matcher.
+    case guarded: Guarded => guarded.copy(pattern = guarded.pattern.expand(alreadyExpanded))
+    case Test(pattern) => Test(pattern.expand(alreadyExpanded))
     case pattern: ClassLike => pattern
     case pattern: Record => pattern
     case pattern: Tuple => pattern
@@ -360,6 +377,8 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Rename(And(Nil), name) => name.name
     case Rename(pattern, name) => s"${pattern.showDbg} as $name"
     case Extract(pattern, _, term) => s"${pattern.showDbg} => ${term.showDbg}"
+    case Guarded(pattern, _, _, guard) => s"${pattern.showDbg} where ${guard.showDbg}"
+    case Test(pattern) => s"test(${pattern.showDbg})"
     case Synonym(sym) => sym.showDbg
 
 object Pattern:
@@ -467,6 +486,26 @@ object Pattern:
       spread: Opt[(SpreadKind, Pat, List[Pat])],
   ) extends NonCompositional[Kind.Specialized]
   
+  /** Match the inner pattern once, then check its winning bindings.
+    * `inputs` are the symbols read by the condition. Each pair in
+    * `exports` links an inner binding to its enclosing binding, which
+    * can be the join of several alternatives.
+    * The inner matcher dispatches on its own heads after control reaches
+    * the guard, so its alternatives cannot escape into the outer choice.
+    */
+  final case class Guarded(
+      pattern: Pat,
+      inputs: Ls[VarSymbol],
+      exports: Ls[(VarSymbol, VarSymbol)],
+      guard: Term
+  ) extends NonCompositional[Kind.Specialized]
+
+  /** Check a component without evaluating its output. A sibling can
+    * supply a binding to a guard even when this component only has to
+    * accept its input. On success it contributes no bindings.
+    */
+  final case class Test(pattern: Pat) extends NonCompositional[Kind.Specialized]
+
   /** Represents a pattern synonym.
     * @param sym the pattern symbol corresponding
     */
@@ -556,5 +595,5 @@ extension (pattern: ExPat)
     case ClassLike(cls, arguments) if matchedClasses.contains(cls) =>
       arguments.fold(Wildcard)(MatchedClassLike(cls, _))
     case ClassLike(_, _) => Never
-    case pattern: (Record | Tuple) => pattern
+    case pattern: (Record | Tuple | Guarded | Test) => pattern
     case _: (MatchedClassLike | Synonym) => lastWords("unexpected specialized/complete node in specialize")

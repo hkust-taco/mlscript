@@ -113,6 +113,16 @@ object SplitCompiler:
     transparent inline def whenAccept(derivedFunction: => MakePrefixSplit): MakePrefixSplit =
       if makePrefixSplit is RejectPrefixSplit then RejectPrefixSplit else derivedFunction
   
+  /** Visit variable references with their resolved symbols. A declaration
+    * inside a guard can shadow a pattern binding of the same name.
+    */
+  private[ups] def foreachReference(terms: IterableOnce[Term])(visit: (Symbol, Term) => Unit): Unit =
+    def go(statement: Statement): Unit = statement match
+      case reference @ Term.SimpleRef(symbol) => visit(symbol, reference)
+      case reference @ Term.Ref(symbol) => visit(symbol, reference)
+      case _ => statement.subStatements.foreach(go)
+    terms.iterator.foreach(go)
+
   /** A lazily created scrutinee. */
   class LazyScrut(nameHint: Opt[Str] = N)(using State) extends Scrut:
     private var _hasBeenUsed = false
@@ -610,11 +620,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       misuse: (ArgumentVariable, Term) => Unit
   ): Unit = if variables.hasNext then
     val variableOf = variables.toMap[Symbol, ArgumentVariable]
-    def go(statement: Statement): Unit = statement match
-      case reference @ Term.SimpleRef(symbol) => variableOf.get(symbol).foreach(misuse(_, reference))
-      case reference @ Term.Ref(symbol) => variableOf.get(symbol).foreach(misuse(_, reference))
-      case _ => statement.subStatements.foreach(go)
-    terms.iterator.foreach(go)
+    foreachReference(terms): (symbol, reference) =>
+      variableOf.get(symbol).foreach(misuse(_, reference))
   
   /** Whether no term uses a variable of a pattern argument in `pattern` outside of that argument (see
     * `argumentVariables` for why such a variable is not bound there). Each such use is reported as an error.
