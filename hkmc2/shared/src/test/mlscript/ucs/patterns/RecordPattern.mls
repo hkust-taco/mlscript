@@ -210,6 +210,19 @@ is_object(is_object)
 
 fun is_record_alt(x) = x is {}
 
+// An empty pattern still checks that the input is an object in both
+// compiled result modes, and any alias refers to that object.
+fun compiledEmpty(x) = x is @annotations.compile {}
+fun captureEmpty(x) = if x is @annotations.compile ({} as obj) then obj === x else false
+
+:expect [false, false, true, true]
+[compiledEmpty(null), compiledEmpty(0), compiledEmpty([]), compiledEmpty({a: 1})]
+//│ = [false, false, true, true]
+
+:expect [false, false, true, true]
+[captureEmpty(null), captureEmpty(""), captureEmpty([]), captureEmpty({a: 1})]
+//│ = [false, false, true, true]
+
 is_record_alt of []
 //│ = true
 

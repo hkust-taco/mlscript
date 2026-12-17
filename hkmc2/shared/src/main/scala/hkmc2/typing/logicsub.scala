@@ -954,7 +954,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case (modDef: ModuleOrObjectDef) :: stats =>
             // typeNames.add(modDef.sym.nme)
             goStats(stats)
-          case Import(sym, str, pth) :: stats =>
+          case (_: Import) :: stats =>
             goStats(stats) // TODO:
           case (_: SetConfig) :: stats =>
             goStats(stats)

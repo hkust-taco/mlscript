@@ -230,7 +230,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       val sym: ImportSymbol = imp.sym match
         case s: VarSymbol => s.subst
         case s: BlockMemberSymbol => s.subst
-      Import(sym, imp.str, imp.file)(imp.toLoc)
+      Import(sym, imp.str, imp.file, imp.kind)(imp.toLoc)
     case LetDecl(sym, annotations) =>
       val copy: LocalVarSymbol | TermSymbol = sym match
         case s: LocalVarSymbol => s.subst
@@ -384,7 +384,6 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
             c
           case s: PatternDef =>
             s.parameters.foreach(p => scope.bindLocal(p.sym))
-            scope.bindPattern(s.pattern)
             // The body of a pattern is derived from its `apply` method, which `body` holds the copy of.
             val applyMethod = body.blk.stats match
               case Nil => N
@@ -418,8 +417,9 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
     copy
   }
 
-  private def bindPattern(source: Pattern): Unit = source.variables.symbols.foreach(bindLocal)
-
+  /** Register the bindings as their sites are copied, before copying
+    * their enclosing guards, transformations or match continuations.
+    */
   private def pattern(source: Pattern): Pattern =
     import Pattern.*
     val copy = source match
@@ -431,7 +431,16 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
         copy.isErroneous = source.isErroneous
         copy.shapes.copyFrom(source.shapes)
         copy
-      case Composition(polarity, left, right) => Composition(polarity, pattern(left), pattern(right))
+      case source @ Composition(polarity, left, right) =>
+        val copy = Composition(polarity, pattern(left), pattern(right))
+        // The join must refer to the copies of the two incoming bindings.
+        // A plain copy of its variable symbol would lose those origins.
+        source.joins.foreach: join =>
+          val target = copy.variables.varMap(join.name).symbol
+          target.erasedType = join.erasedType.map(valueType)
+          target.shapes.copyFrom(join.shapes)
+          this.variables(join) = target
+        copy
       case Negation(inner) => Negation(pattern(inner))
       case Wildcard() => Wildcard()
       case Literal(literal) => Literal(literal)
@@ -442,12 +451,10 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       case Record(fields) => Record(fields.map((id, value) => id -> pattern(value)))
       case Chain(first, second) => Chain(pattern(first), pattern(second))
       case source @ Alias(inner, id) =>
-        val copy = Alias(pattern(inner), id)
-        source.symbolOption.foreach(sym => copy.symbol = sym.subst)
-        copy
+        bindLocal(source.symbol)
+        Alias(pattern(inner), id)(source.symbol.subst)
       case Transform(inner, parameters, transform) =>
         val scope = nested
-        scope.bindPattern(inner)
         parameters.foreach((_, param) => scope.bindLocal(param))
         Transform(scope.pattern(inner), parameters.map((binding, param) =>
           scope.mapVarSym(binding) -> scope.mapVarSym(param)), scope.term(transform))
@@ -473,7 +480,6 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
         Cons(located(head, Head.Let(scope.mapLocal(binding), term(value))), scope.simpleSplit(tail))
       case Cons(head @ Head.Match(value, pat, consequent), tail) =>
         val scope = nested
-        scope.bindPattern(pat)
         Cons(located(head, Head.Match(scrutinee(value), scope.pattern(pat), scope.simpleSplit(consequent))), simpleSplit(tail))
       case e @ Else(default) => Else(term(default))(e.kw)
       case End => End
@@ -572,7 +578,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
           if index >= 0 then clonedPrefixes(index)
           else
             val namespace = term.namespacePrefixes.indexWhere(_ is receiver)
-            assert(namespace >= 0, "A candidate must belong to an opened prefix or an implicit namespace")
+            assert(namespace >= 0, "A candidate must belong to the prefix of a wildcard import or to an implicit namespace")
             clonedNamespaces(namespace)
         copy.namespacePrefixes = clonedNamespaces
         copy.resolvedMembers = term.resolvedMembers.map((receiver, member) => cloneReceiver(receiver) -> member.subst)

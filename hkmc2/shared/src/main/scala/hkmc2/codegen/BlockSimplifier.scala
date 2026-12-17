@@ -1276,15 +1276,22 @@ class BlockSimplifier
       case _ => N
     
     /** Find the shape held by `target` after a straight-line producer arm.
-      * Complex control flow remains on the unspecialized path. */
-    def getAssignedShape(body: Block, target: LocalVarSymbol): Opt[Shape] =
+      * `hasPrefix` indicates whether specialization would move statements from
+      * between the matches to before this arm. Complex control flow remains
+      * on the unspecialized path. */
+    def getAssignedShape(body: Block, target: LocalVarSymbol, hasPrefix: Bool): Opt[Shape] =
       def loop(body: Block, shape: Opt[Shape])(k: Opt[Shape] => Opt[Shape]): Opt[Shape] = body match
         case _: End => k(shape)
         case Assign(`target`, rhs, rest) => loop(rest, getShape(rhs))(k)
         case Assign(_, rhs, rest) if rhs.isPure => loop(rest, shape)(k)
-        case AssignField(_, _, _, rest) => loop(rest, shape)(k)
-        case AssignDynField(_, _, _, _, rest) => loop(rest, shape)(k)
-        case Define(_, rest) => loop(rest, shape)(k)
+        // An effect can invalidate an earlier assignment, but a later assignment
+        // establishes a fresh shape. Only continue when specialization moves no
+        // intervening statements ahead of the effect.
+        case Assign(rest = rest) if !hasPrefix => loop(rest, N)(k)
+        // A setter can reassign a captured target, even for a constant key and value.
+        case write: (AssignField | AssignDynField) => loop(write.rest, N)(k)
+        // An initializer can reassign the target before the consumer tests it.
+        case Define(defn, rest) => loop(rest, if defn.isPure then shape else N)(k)
         case Scoped(_, body) => loop(body, shape)(k)
         case Begin(sub, rest) => loop(sub, shape)(loop(rest, _)(k))
         case _ => N
@@ -1318,10 +1325,10 @@ class BlockSimplifier
       case Define(defn: ClsLikeDefn, rest) => defn.isPure && canMove(rest)
       case _ => false
     
-    def plan(body: Block, target: LocalVarSymbol, consumer: Match): ProducerPlan =
+    def plan(body: Block, target: LocalVarSymbol, consumer: Match, hasPrefix: Bool): ProducerPlan =
       if body.isAbortive then Abortive(body)
       else
-        getAssignedShape(body, target)
+        getAssignedShape(body, target, hasPrefix)
           .flatMap(select(_, consumer.arms, consumer.dflt))
           .fold(Unknown(body))(Known(body, _))
     
@@ -1338,8 +1345,9 @@ class BlockSimplifier
         
         if !canMove(prefix) || prefix.freeVars.exists(producerDefinedVars.contains) then m
         else
-          val armPlans = arms.map((cse, body) => cse -> plan(body, target, consumer))
-          val dfltPlan = dflt.fold[ProducerPlan](Unknown(End()))(plan(_, target, consumer))
+          def planArm(body: Block) = plan(body, target, consumer, hasPrefix = k.isDefined)
+          val armPlans = arms.map((cse, body) => cse -> planArm(body))
+          val dfltPlan = dflt.fold[ProducerPlan](Unknown(End()))(planArm)
           val allPlans = armPlans.map(_._2) :+ dfltPlan
           val unknownCount = allPlans.count(_.isInstanceOf[Unknown])
           
@@ -1537,6 +1545,14 @@ class BlockSimplifier
       ):
         def isPrivate = !symbolsToPreserve.contains(defn.sym)
         private lazy val hasPrivateMemberAccesses = accessesPrivateMembers(defn.body)
+
+        // A copied body can refer to another unit's imports and exported block members,
+        // but a file-level let or temporary has no binding in the caller. The definition's
+        // free variables exclude parameters and include writes and nested closures.
+        private lazy val capturesUnimportableLocal = defn.freeVars.exists:
+          case sym: VarSymbol => sym.getState.externalModuleImport(sym, State).isEmpty
+          case _: TempSymbol => true
+          case _ => false
         
         inline def isLoopBreaker = _isLoopBreaker
         
@@ -1582,7 +1598,7 @@ class BlockSimplifier
           // definition and its out-of-owner references within one emitted module.
           // There is deliberately no cross-module accessor ABI, so keep such accesses
           // in the compilation unit that defines them.
-          if (defn.dSym.getState isnt State) && hasPrivateMemberAccesses
+          if (defn.dSym.getState isnt State) && (capturesUnimportableLocal || hasPrivateMemberAccesses)
           then return N
           // `import.meta.url` denotes the file containing the generated code.
           // Moving it into a caller would silently change its meaning.

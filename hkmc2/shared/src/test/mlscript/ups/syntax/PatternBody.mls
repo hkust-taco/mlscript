@@ -20,7 +20,7 @@ class Pair[A, B](val fst: A, val snd: B)
 
 :ucs ups
 pattern PlainList(pattern T) = (null => Nil) | (Pair(T as hd, PlainList(T) as tl) => hd :: tl)
-//│ elaborated pattern body: null => Nil‹open› ∨ member:Pair⁰(T⁰ as hd‹hd⁰›, member:PlainList⁰(T⁰) as tl‹tl⁰›) => ::‹open›(hd¹, tl¹)
+//│ elaborated pattern body: null => Nil‹import› ∨ member:Pair⁰(T⁰ as hd‹hd⁰›, member:PlainList⁰(T⁰) as tl‹tl⁰›) => ::‹import›(hd¹, tl¹)
 
 :ucs ups
 // TODO: Decide on the relative operator precedence between `as` and `=>`.
@@ -44,7 +44,7 @@ pattern PairLike = [fst, snd] => Pair(fst, snd)
 
 :ucs ups
 pattern PairLike(fst, snd) = Pair(fst, snd) | [fst, snd]
-//│ elaborated pattern body: member:Pair⁰(fst‹fst²›, snd‹snd²›) ∨ [fst‹fst²›, snd‹snd²›]
+//│ elaborated pattern body: member:Pair⁰(fst‹fst²›, snd‹snd²›) ∨ [fst‹fst³›, snd‹snd³›]
 
 :w
 pattern UselessParameter = x
@@ -54,11 +54,11 @@ pattern UselessParameter = x
 
 :ucs ups
 pattern PlainList(pattern T) = (null => Nil) | ([T as hd, PlainList(T) as tl] => hd :: tl)
-//│ elaborated pattern body: null => Nil‹open› ∨ [T³ as hd‹hd²›, member:PlainList¹(T³) as tl‹tl²›] => ::‹open›(hd³, tl³)
+//│ elaborated pattern body: null => Nil‹import› ∨ [T³ as hd‹hd²›, member:PlainList¹(T³) as tl‹tl²›] => ::‹import›(hd³, tl³)
 
 :ucs ups
 pattern Consistent = ((Int as x) | (Str as x)) => x.toString()
-//│ elaborated pattern body: (member:Int⁰ as x‹x⁴› ∨ member:Str⁰ as x‹x⁴›) => x⁵.toString()
+//│ elaborated pattern body: (member:Int⁰ as x‹x⁴› ∨ member:Str⁰ as x‹x⁵›) => x⁶.toString()
 
 :e
 pattern Inconsistent = ~(~(Int as x) | Str) => x.toString()
@@ -103,7 +103,7 @@ pattern BadNegated = (~(Int as x)) => x
 //│ ╟── Because the pattern it belongs to is negated.
 //│ ║  l.+1: 	pattern BadNegated = (~(Int as x)) => x
 //│ ╙──      	                        ^^^^^^^^
-//│ elaborated pattern body: ¬(member:Int⁰ as x‹›) => x‹open›
+//│ elaborated pattern body: ¬(member:Int⁰ as x‹x⁷›) => x‹import›
 //│ ╔══[COMPILATION ERROR] Name not found: x
 //│ ║  l.+1: 	pattern BadNegated = (~(Int as x)) => x
 //│ ╙──      	                                      ^
@@ -117,7 +117,7 @@ pattern BadNegated = (~Pair(Int, x)) => x
 //│ ╟── Because the pattern it belongs to is negated.
 //│ ║  l.+1: 	pattern BadNegated = (~Pair(Int, x)) => x
 //│ ╙──      	                       ^^^^^^^^^^^^
-//│ elaborated pattern body: ¬member:Pair⁰(member:Int⁰, x‹?›) => x‹open›
+//│ elaborated pattern body: ¬member:Pair⁰(member:Int⁰, x‹x⁸›) => x‹import›
 //│ ╔══[COMPILATION ERROR] Name not found: x
 //│ ║  l.+1: 	pattern BadNegated = (~Pair(Int, x)) => x
 //│ ╙──      	                                        ^
@@ -140,11 +140,11 @@ pattern Origin = (x: 0, y: 0, z: 0)
 
 :ucs ups
 pattern PointLike = ((x: x, y: y)) => x + y
-//│ elaborated pattern body: {x: x‹x⁶›, y: y‹y⁰›} => builtin:+⁰(x⁷, y¹)
+//│ elaborated pattern body: {x: x‹x⁹›, y: y‹y⁰›} => builtin:+⁰(x¹⁰, y¹)
 
 :ucs ups
 pattern PointLike = ((:x, :y, :z)) => x + y
-//│ elaborated pattern body: {x: x‹x⁸›, y: y‹y²›, z: z‹z⁰›} => builtin:+⁰(x⁹, y³)
+//│ elaborated pattern body: {x: x‹x¹¹›, y: y‹y²›, z: z‹z⁰›} => builtin:+⁰(x¹², y³)
 
 :ucs ups
 pattern NestedTuple = [[[]]]

@@ -96,10 +96,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   private def erroneousRef(ref: NewResolvable): Bool =
     ref.isErroneous || ref.resolvedTargets.exists(_.defn.exists(_.isErroneous))
   
-  /** Selections on a name already reported as missing (see NewResolver.settleUnboundReferences)
-    * have no target either, which needs no other error. */
+  /** Selections on a name already reported as missing (see NewResolver.settleUnboundReferences),
+    * or on a name bound to an error symbol because its definition was reported as failing
+    * (such as the name of a missing import), have no target either, which needs no other error. */
   private def missingName(prefix: Term): Bool = prefix.withoutCaptures match
     case ref: UnresolvedRef => ref.isErroneous
+    case MemberRef(_: ErrorSymbol) => true
     case _ => false
   
   /** Lowering introduces references after resolution has finished. Their known
@@ -779,7 +781,15 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       WarningReport(msg"Pure expression in statement position" -> loc :: Nil, extraInfo,
         source = Diagnostic.Source.Compilation)
 
-  private def cannotAssign(target: Symbol, diagnostic: Symbol, loco: Opt[Loc])(using LoweringCtx): Block =
+  // Both matcher methods can lower the same guard or transformation. Cloning
+  // changes terms and local symbols but preserves the written identifier.
+  // The write and restore of `set ... in ...` also share that identifier.
+  // Ident equality compares names, so track rejected writes by identity.
+  private lazy val reportedInvalidWrites = collection.mutable.HashSet.empty[Identity[Tree.Ident]]
+
+  private def cannotAssign(target: Symbol, diagnostic: Symbol, site: Opt[Tree.Ident], loco: Opt[Loc])
+      (using LoweringCtx): Block =
+    if site.exists(id => !reportedInvalidWrites.add(Identity(id))) then return compError
     def defined(symbol: Symbol) = symbol.toLoc match
       case loc @ S(_) => (msg"Defined here:" -> loc) :: Nil
       case N => Nil
@@ -811,8 +821,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         source = Diagnostic.Source.Compilation,
         extraInfo = S(target.getClass))
 
-  private def assignSymbol(target: Symbol, diagnostic: Symbol, rhs: Result, rest: Block, loco: Opt[Loc])(using LoweringCtx): Block =
-    def nope = cannotAssign(target, diagnostic, loco)
+  private def assignSymbol(target: Symbol, ref: AnyRef_, rhs: Result, rest: Block, loco: Opt[Loc])(using LoweringCtx): Block =
+    def nope = cannotAssign(target, ref.sym, ref.sourceId, loco)
     target match
     case sym: TermSymbol if (sym.k is MutVal) || (sym.k is LetBind) =>
       sym.owner match
@@ -857,7 +867,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           source = Diagnostic.Source.Compilation)
 
   /** Consume wildcard lookup results, retaining the receiver selected by resolution. */
-  private def openSelection(ref: UnresolvedRef)(k: (Term, Opt[BlockMemberSymbol], Opt[DefinitionSymbol[?]]) => Block)(using LoweringCtx): Block =
+  private def wildcardImportSelection(ref: UnresolvedRef)(k: (Term, Opt[BlockMemberSymbol], Opt[DefinitionSymbol[?]]) => Block)(using LoweringCtx): Block =
     // A dynamic candidate also covers known fields on the same receiver. Keep
     // other receivers distinct: a wildcard name must identify which object to read.
     val dynamic = ref.dynamicPrefixes.distinct
@@ -875,17 +885,27 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           case S(target) => k(prefix, member, S(target))
           case N if targets.nonEmpty && !strictResolution => dynamicSelection(ref)(k(prefix, member, N))
           case N => fail:
-            ErrorReport(msg"Wildcard-open reference '${ref.id.name}' requires one resolved definition" -> ref.toLoc ::
+            ErrorReport(msg"Wildcard-import reference '${ref.id.name}' requires one resolved definition" -> ref.toLoc ::
               targets.map(target => msg"target: ${target.describeKind}" -> target.toLoc),
               source = Diagnostic.Source.Compilation)
       case Nil => fail:
-        ErrorReport(msg"Name not found in wildcard opens: ${ref.id.name}" -> ref.toLoc :: Nil,
+        ErrorReport(msg"Name not found in wildcard imports: ${ref.id.name}" -> ref.toLoc :: Nil,
           source = Diagnostic.Source.Compilation)
       case candidates => fail:
-        ErrorReport(msg"Wildcard-open reference '${ref.id.name}' is ambiguous" -> ref.toLoc ::
-          candidates.flatMap: (prefix, member) =>
-            member.toList.map(member => msg"candidate: ${member.describe} '${member.nme}' defined here" -> member.toLoc) :::
-              (msg"Opened here" -> prefix.toLoc) :: Nil
+        // Diagnostics call a wildcard an import, whether an `open` or an `import` statement introduces it.
+        // The note at each wildcard states what that wildcard contributes: a member that resolution found
+        // in its receiver, or any name when the shape of the receiver is unknown. A note that only says
+        // "imported here" makes a receiver of unknown shape read as a second import of the candidate
+        // listed before it.
+        ErrorReport(msg"Wildcard-import reference '${ref.id.name}' is ambiguous" -> ref.toLoc ::
+          candidates.flatMap:
+            case (prefix, S(member)) =>
+              // A member symbol without a definition has no kind to report.
+              val kind = if member.symbols.isEmpty then "Member" else member.describe.capitalize
+              (msg"The wildcard import here imports member '${member.nme}'" -> prefix.toLoc) ::
+                (msg"${kind} '${member.nme}' is defined here" -> member.toLoc) :: Nil
+            case (prefix, N) =>
+              (msg"The wildcard import here may import member '${ref.id.name}' from a value of unknown shape" -> prefix.toLoc) :: Nil
           ,
           source = Diagnostic.Source.Compilation)
 
@@ -961,7 +981,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   // * TODO: in the future, store lists of targets in IR Select nodes (rather than an option);
   // * then, there will be no need to have both parameters `target` and `candidates` here.
   private def assignNamedField(prefix: Path, name: Tree.Ident, value: Path, rest: Block,
-      keyAccess: Opt[Term], unsafe: Bool)(target: Opt[DefinitionSymbol[?]],
+      keyAccess: Opt[Term], unsafe: Bool)(sourceName: Tree.Ident, target: Opt[DefinitionSymbol[?]],
       candidates: Ls[DefinitionSymbol[?]], dynamic: Bool)(using LoweringCtx): Block =
     // The candidates are the fields that the write reaches. Lenient and dynamic lookup can omit the
     // single IR target while retaining them, and several of them can share `target` as their common
@@ -982,7 +1002,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     // suffices, as does a `dynamic` receiver, like a selection that only some receivers resolve.
     def permitted = dynamic || reached.exists(mutable)
     reached.find(immutable) match
-    case S(sym) if !unsafe && (eagerResolution || !permitted) => cannotAssign(sym, sym, name.toLoc)
+    case S(sym) if !unsafe && (eagerResolution || !permitted) => cannotAssign(sym, sym, S(sourceName), sourceName.toLoc)
     case _ => namedSelection(prefix, name, target, keyAccess, name.toLoc, false):
       case DynSelect(_, key, kind) => AssignDynField(prefix, key, kind, value, rest)
       case _ => AssignField(prefix, name, value, rest)(target)
@@ -1295,7 +1315,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
               , S(t), source = Diagnostic.Source.Compilation)
         else ref(t, annots, N, inStmtPos = inStmtPos)(k)
     case ref: UnresolvedRef =>
-      openSelection(ref)((prefix, member, target) =>
+      wildcardImportSelection(ref)((prefix, member, target) =>
         setupNamedSelection(prefix, memberIdent(ref.id, member), target, ref.keyAccess, ref.toLoc)(k))
     case t @ st.Ref(sym) =>
       ref(t, annots, N, inStmtPos = inStmtPos)(k)
@@ -1406,7 +1426,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
             def wasmIntrinsicSubterm(owner: Opt[InnerSymbol]): Path = owner match
               case S(mod: ModuleOrObjectSymbol) =>
                 if mod is ctx.builtins.wasm.module then
-                  State.wasmSymbol.asSimpleRef
+                  ctx.builtins.wasm.bms.asMemberRef(mod)
                 else
                   wasmIntrinsicSubterm(mod.defn.flatMap(_.owner)).sel(mod)
               case _ => lastWords(s"Unexpected owner '$owner' while traversing wasm intrinsic path")
@@ -1451,7 +1471,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case sel: NewSel => newSelection(sel): (prefix, name, target) =>
         subTerm_nonTail(prefix): p =>
           selectionPath(sel, p, name, target)(conclude)
-      case ref: UnresolvedRef => openSelection(ref): (prefix, member, target) =>
+      case ref: UnresolvedRef => wildcardImportSelection(ref): (prefix, member, target) =>
         subTerm_nonTail(prefix): p =>
           namedSelection(p, memberIdent(ref.id, member), target, ref.keyAccess, ref.toLoc, false)(conclude)
       case sel @ Sel(prefix, nme) =>
@@ -1519,24 +1539,28 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         else subTerm_nonTail(prefix): p =>
           subTerm_nonTail(rhs): r =>
             castForFieldWrite(r, fields, ref.toLoc): value =>
-              assignNamedField(p, name, value, k(unit), ref.keyAccess, unsafe)(target, fields, dynamic)
+              // The storage name can be a fresh identifier when the source uses an alias.
+              val sourceName = ref match
+                case sel: NewSel => sel.id
+                case ref: UnresolvedRef => ref.id
+              assignNamedField(p, name, value, k(unit), ref.keyAccess, unsafe)(sourceName, target, fields, dynamic)
       target match
-      case SimpleRef(sym) =>
+      case ref @ SimpleRef(sym) =>
         subTerm(rhs): r =>
-          assignSymbol(sym, sym, r, k(unit), trm.toLoc)
-      case Ref(sym) =>
+          assignSymbol(sym, ref, r, k(unit), trm.toLoc)
+      case ref @ Ref(sym) =>
         subTerm(rhs): r =>
-          assignSymbol(resolvedSelectionSymbol.getOrElse(sym), sym, r, k(unit), trm.toLoc)
+          assignSymbol(resolvedSelectionSymbol.getOrElse(sym), ref, r, k(unit), trm.toLoc)
       case ref: MemberRef =>
         if erroneousRef(ref) then compError else ref.resolvedTargets.distinct match
           case target :: Nil =>
             subTerm(rhs): r =>
-              assignSymbol(target, ref.sym, r, k(unit), trm.toLoc)
+              assignSymbol(target, ref, r, k(unit), trm.toLoc)
           case _ => fail:
             ErrorReport(msg"Assignment requires one resolved member" -> ref.toLoc :: Nil,
               source = Diagnostic.Source.Compilation)
       case ref: UnresolvedRef =>
-        openSelection(ref): (prefix, member, target) =>
+        wildcardImportSelection(ref): (prefix, member, target) =>
           assignSelected(prefix, memberIdent(ref.id, member), ref, target, ref.dynamicPrefixes.nonEmpty)
       case sel: NewSel => newSelection(sel): (prefix, name, target) =>
         sel.tupleIndex match
@@ -1556,7 +1580,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                 k(unit),
                 N,
                 unsafe,
-              )(resolvedSelectionSymbol, Nil, false)
+              )(nme, resolvedSelectionSymbol, Nil, false)
       case sel @ SynthSel(prefix, nme) =>
         // * See the doc in the `term` case for `SynthSel` for why we fall back to `sel.sym` here
         val sym = resolvedSelectionSymbol match
@@ -1568,7 +1592,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         subTerm(prefix): p =>
           subTerm_nonTail(rhs): r =>
             castPathTo(r, fieldErasedType(sym), sel.toLoc): value =>
-              assignNamedField(p, memberIdent(nme, sel.sym), value, k(unit), N, unsafe)(sym, Nil, false)
+              assignNamedField(p, memberIdent(nme, sel.sym), value, k(unit), N, unsafe)(nme, sym, Nil, false)
       case sel @ DynSel(prefix, fld, ai, _) =>
         subTerm(prefix): p =>
           subTerm_nonTail(fld): f =>
@@ -1585,7 +1609,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                 k(unit),
                 N,
                 unsafe,
-              )(resolvedSelectionSymbol, Nil, false)
+              )(proj, resolvedSelectionSymbol, Nil, false)
       case _ => fail:
         ErrorReport(
           msg"Unexpected left-hand side in assignment (${lhs.describe})" -> lhs.toLoc :: Nil, S(lhs),
@@ -2084,7 +2108,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     summon[Erasure].requireCompleted(main)
     
     val (imps, funs, rest) = splitBlock(main.stats, Nil, Nil, Nil)
-    if summon[Erasure].hasErrors then return Program(imps.map(imp => imp.sym -> imp.str), compError)
+    val imports = imps.map(imp => ImportSpec(imp.sym, imp.str, imp.kind))
+    if summon[Erasure].hasErrors then return Program(imports, compError)
     
     // * File-level values participate in the compilation unit's default export and private ABI.
     // * Only values inside local blocks can be replaced by fresh variables without breaking that linkage.
@@ -2096,7 +2121,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         block(funs ::: rest, R(main.res))(ImplctRet)
     
     Program(
-      imps.map(imp => imp.sym -> imp.str),
+      imports,
       blk
     )
   

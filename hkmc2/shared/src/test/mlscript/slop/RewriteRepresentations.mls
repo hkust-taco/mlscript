@@ -105,14 +105,25 @@ pattern Lower = "a"..="z"
 //│ let scrut: Str⁰, scrut1: Str⁰, unapplyResult: ?, output: ?, bindings: ?, tmp: Bool⁰, unapplyResult1: ?, output1: ?, bindings1: ?, tmp1: Bool⁰;
 //│ define Lower⁰ as pattern Lower¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply⁰ = fun unapply¹(input: ?): ? {
-//│     let isGreaterThanLower: Bool⁰, isLessThanUpper: Bool⁰;
-//│     set isGreaterThanLower = <=⁰("a", input);
-//│     match isGreaterThanLower
-//│       true =>
-//│         set isLessThanUpper = <=⁰(input, "z");
-//│         match isLessThanUpper
-//│           true =>
-//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│     let isGreaterThanLower: Bool⁰, isLessThanUpper: Bool⁰, length: ?;
+//│     match input
+//│       Str⁰ =>
+//│         set length = input.length﹖;
+//│         match length
+//│           1 =>
+//│             set isGreaterThanLower = <=⁰("a", input);
+//│             match isGreaterThanLower
+//│               true =>
+//│                 set isLessThanUpper = <=⁰(input, "z");
+//│                 match isLessThanUpper
+//│                   true =>
+//│                     return new runtime⁰.MatchSuccess⁰(input, null)
+//│                   else
+//│                     return new runtime⁰.MatchFailure⁰(null)
+//│                 end
+//│               else
+//│                 return new runtime⁰.MatchFailure⁰(null)
+//│             end
 //│           else
 //│             return new runtime⁰.MatchFailure⁰(null)
 //│         end

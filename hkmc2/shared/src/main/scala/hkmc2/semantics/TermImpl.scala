@@ -83,7 +83,7 @@ trait UnresolvedRefImpl extends NewResolvableImpl:
   var namespacePrefixes: Ls[Term] = Nil
   /** The value of this reference before its namespace is known (see NamespaceProbe). */
   lazy val namespaceProbe: NamespaceProbe = NamespaceProbe(this)
-  def implicitNamespacing: Bool = self.lookup isnt NameLookup.Opens
+  def implicitNamespacing: Bool = self.lookup isnt NameLookup.Wildcards
   /** The written name, for diagnostics. */
   def writtenName: Str = if self.lookup is NameLookup.LeadingDot then "." + self.id.name else self.id.name
 
@@ -154,7 +154,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case MemberRef(sym) => "member reference"
       case ref: UnresolvedRef if ref.lookup is NameLookup.LeadingDot => "leading-dot selection"
       case UnresolvedRef(Nil, _) => "reference"
-      case UnresolvedRef(_, _) => "wildcard-open reference"
+      case UnresolvedRef(_, _) => "wildcard-import reference"
       case App(lhs, rhs) => "application"
       case TyApp(lhs, targs) => "type application"
       case _: Super => "super reference"
@@ -284,7 +284,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       (header ++ cls.ext.iterator ++ Iterator.single(cls.body.blk) ++ cls.annotations.iterator.flatMap(_.subTerms)).toVector
     case td: TypeDef =>
       td.rhs.toVector ++ td.annotations.flatMap(_.subTerms).toVector
-    case Import(sym, str, pth) => Vector.empty
+    case _: Import => Vector.empty
     case Try(body, finallyDo) => Vector.single(body) ++ Vector.single(finallyDo)
     case Handle(lhs, rhs, args, derivedClsSym, defs, bod) => (rhs +: args.toVector) ++ defs.flatMap(_.td.subTerms).toVector :+ bod
     case Neg(e) => Vector.single(e)
@@ -552,7 +552,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case Super(_, owner, id) => s"super[${owner.showDbg}].${id.name}"
     case NewSel(pre, nme, cls) => s"${pre.showDbg}.${cls.fold("")(c => s"${c.showDbg}#")}${nme.name}"
     case ref: UnresolvedRef if ref.lookup is NameLookup.LeadingDot => ref.writtenName
-    case UnresolvedRef(_, id) => s"${id.name}‹open›"
+    case UnresolvedRef(_, id) => s"${id.name}‹import›"
     case DynSel(pre, fld, _, _) => s"${pre.showDbg}[${fld.showDbg}]"
     case IfLike(kw, _, split) => s"${kw.name} { ${split.showDbg} }"
     case SynthIf(split) => s"if { ${split.showDbg} }"
@@ -597,7 +597,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       s"${cls.kind} ${cls.sym.showDbg}${
         cls.tparams.map(_.showDbg).mkStringOr(", ", "[", "]")}${
         cls.paramsOpt.fold("")(_.showDbg)} ${cls.body.blk.showDbg}"
-    case Import(sym, str, file) => s"import $str from ${file}"
+    case Import(str = str, file = file) => s"import $str from ${file}"
     case Annotated(ann, target) => s"@${ann.showAsPlain} ${target.showDbg}"
     case Throw(res) => s"throw ${res.showDbg}"
     case Label(label, _, body, _) => s"do ${label.nme}: ${body.showDbg}"

@@ -16,8 +16,8 @@ abstract class LogicSubDiffMaker extends WasmDiffMaker:
     given Config = mkConfig
     logicsub.InfCtx.init
 
-  override def processTerm(trm: semantics.Term.Blk, inImport: Bool)(using Config, Raise): Unit =
-    super.processTerm(trm, inImport)
+  override def processTerm(trm: semantics.Term.Blk, imports: Ls[CompilerCache.SourceImport])(using Config, Raise): Unit =
+    super.processTerm(trm, imports)
     Config.extractConfigFromStats(trm).givenIn:
       if summon[Config].language.typeCheck.isDefined then
         given Scope = Scope.empty(Scope.Cfg.default)

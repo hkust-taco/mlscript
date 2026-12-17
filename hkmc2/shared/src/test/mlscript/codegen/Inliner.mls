@@ -335,11 +335,12 @@ fun f() = if hide(false) do f() + 1
 f()
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ define f²⁴ as fun f²⁵() {
-//│   let scrut;
+//│   let scrut, tmp;
 //│   set scrut = (Predef⁰.hide⁰(false) as!! Bool⁰);
 //│   match scrut
 //│     true =>
-//│       do f²⁵();
+//│       set tmp = f²⁵();
+//│       do +⁰(tmp, 1);
 //│       return ()
 //│     else
 //│       return ()

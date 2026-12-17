@@ -32,3 +32,65 @@ pattern One = "a" => 1
 :expect [true, false]
 ["a!" is (One(1) ~ "!"), "a!" is (One(2) ~ "!")]
 //│ = [true, false]
+
+// Both conjuncts test the original prefix. The suffix belongs to the next match.
+pattern Same = "a" & "a"
+pattern Different = "a" & "ab"
+pattern Changed = "a" => 1 & "a"
+
+:expect [true, false]
+["ab" is Same ~ "b", "ab" is Different ~ "b"]
+//│ = [true, false]
+
+:expect MatchSuccess([[1, "a"], "bc"], null)
+Changed.unapplyStringPrefix("abc")
+//│ = MatchSuccess([[1, "a"], "bc"], null)
+
+
+// Neither arm matches a string. The prefix method should fail immediately,
+// without generating a second copy of the guard.
+:sir
+pattern Bit = (0 | 1) where true
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define Bit⁰ as pattern Bit¹ extends runtime⁰.Pattern⁰ {
+//│   method unapply⁰ = fun unapply¹(input) {
+//│     let guardResult, guardOutput, guardInput, tmp;
+//│     match input
+//│       0 =>
+//│         set tmp = [input];
+//│         end
+//│       1 =>
+//│         set tmp = [input];
+//│         end
+//│       else
+//│         set tmp = null;
+//│         end
+//│     set guardInput = tmp;
+//│     match guardInput
+//│       Array(1) =>
+//│         set guardOutput = runtime⁰.Tuple⁰.get⁰(guardInput, 0);
+//│         set guardResult = true;
+//│         match guardResult
+//│           true =>
+//│             return new runtime⁰.MatchSuccess⁰(guardOutput, null)
+//│           else
+//│             return new runtime⁰.MatchFailure⁰(null)
+//│         end
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
+//│     return new runtime⁰.MatchFailure⁰(null)
+//│   }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// When only one arm can match a prefix, it must supply the joined binding.
+pattern TupleOrLetter(x) = [x] | (Str as x)
+pattern LetterOrTuple(x) = (Str as x) | [x]
+
+:expect [MatchSuccess(["a", "bc"], null), MatchSuccess(["a", "bc"], null)]
+[TupleOrLetter.unapplyStringPrefix("abc"), LetterOrTuple.unapplyStringPrefix("abc")]
+//│ = [MatchSuccess(["a", "bc"], null), MatchSuccess(["a", "bc"], null)]

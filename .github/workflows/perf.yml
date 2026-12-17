@@ -11,6 +11,11 @@ on:
   pull_request:
     types: [ opened, synchronize, reopened, labeled ]
   workflow_dispatch:
+    inputs:
+      jvm_baseline:
+        description: "Optional full ancestor commit SHA for a paired JVM run without dashboard publication"
+        type: string
+        required: false
 
 # The runner measures one job at a time. A new push to a PR cancels the PR's running measurement;
 # on hkmc2, a running measurement completes, so that every published point is a full one.
@@ -29,13 +34,17 @@ jobs:
       (github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'labeled') ||
       (github.event.action == 'labeled' && github.event.label.name == 'perf')
     runs-on: [ self-hosted, macOS, perf ]
-    timeout-minutes: 90
+    timeout-minutes: 120
+    # Pull request access covers both the merge lookup and reading the PR's comments.
     permissions:
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          # Only a manual comparison needs history to verify the requested ancestor.
+          fetch-depth: ${{ inputs.jvm_baseline && '0' || '1' }}
 
       # Fixed versions, so that the measurements of different commits are comparable.
       - uses: actions/setup-java@v5
@@ -54,11 +63,52 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      - name: Compare warm JVM compilations with an ancestor
+        if: inputs.jvm_baseline
+        timeout-minutes: 30
+        env:
+          BASE: ${{ inputs.jvm_baseline }}
+        run: caffeinate -dimsu python3 perf/compare_jvm.py "$BASE" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Measure
+        if: ${{ !inputs.jvm_baseline }}
         # caffeinate keeps the machine awake while it measures.
         run: caffeinate -dimsu python3 perf/bench.py --build --out perf/results
 
+      # Leave the exclusion list empty if GitHub is unavailable. Keep the token out of builds.
+      - name: Find regressions already confirmed on the merged PR
+        id: previous
+        if: github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 perf/report_main.py --pr-confirmations >> "$GITHUB_OUTPUT"
+
+      # A flagged change may come from the state of the machine when hkmc2 was measured. Measuring
+      # the flagged metrics again on this commit and on the hkmc2 baseline, alternately, in this job
+      # tells such noise from a real change. The PR comment reports both; on a push, the report job
+      # reports reproduced regressions. A push rechecks here, before the publish job makes it the
+      # dashboard's baseline, and spends that time on the regressions that the merged PR's report
+      # did not already confirm on its final commit.
+      - name: Measure flagged metrics again, alternating with hkmc2
+        id: confirm
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 45
+        env:
+          PR_CONFIRMATIONS: ${{ steps.previous.outputs.confirmed }}
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then args+=(--regressions-only); fi
+          caffeinate -dimsu python3 perf/confirm.py --results perf/results "${args[@]}"
+
+      - name: Flag an incomplete regression check
+        if: github.event_name == 'push' && steps.confirm.outcome == 'failure'
+        run: echo "::warning::The hkmc2 regression check failed. See the confirmation log."
+
       - name: Test the benchmark harness
+        if: ${{ !inputs.jvm_baseline }}
         run: |
           python3 -m unittest discover -s perf
           node --test perf/test_dashboard.mjs
@@ -69,9 +119,31 @@ jobs:
           path: perf/results
 
   # Only the measurements need dedicated hardware. Keep the write credentials on a fresh runner.
+  report:
+    needs: perf
+    if: github.event_name == 'push' && github.ref == 'refs/heads/hkmc2'
+    runs-on: ubuntu-latest
+    # The issues API accepts issues: write for both PR comments and tracking issues.
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: perf-results
+          path: perf/results
+      - name: Report confirmed hkmc2 regressions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 perf/report_main.py --results perf/results >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     needs: perf
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hkmc2'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hkmc2' && !inputs.jvm_baseline
     runs-on: ubuntu-latest
     permissions:
       contents: read

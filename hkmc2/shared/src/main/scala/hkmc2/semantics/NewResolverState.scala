@@ -281,6 +281,19 @@ final class NewResolverState(val owner: Elaborator.State):
   // in recursive pattern calls, where hosts compare source identities.
   private[semantics] val patternOutputs: Cache[Pattern, UnknownValueShape] =
     new Cache(_.patternOutputs, identity)
+  // Each rebuilt tuple has one positional layout. Its fields receive the outputs of
+  // individual sub-patterns, so alternatives never form a product of tuple candidates.
+  private[semantics] val tuplePatternOutputs: Cache[Pattern.Tuple, (Tup, Vector[TempSymbol])] =
+    new Cache(_.tuplePatternOutputs, identity)
+  // The deferred fields that each position of a tuple pattern reads, with the marks of the
+  // matched tuple. The layouts of several candidates can place one field at the same position,
+  // and a single subscription feeds that position's bindings and output slot (see
+  // NewResolver.matchShapePat). The key includes the substitution of the subscribing context.
+  // Every context that an activation inherits entries from has an empty substitution, so an
+  // activation never reuses the subscriptions of its base context: its own subscription reads
+  // typed fields through its substitution and publishes the resulting bindings for itself.
+  private[semantics] val tuplePatternFields: Seen[(Pattern.Tuple, Int, TupleShape.Fixed, Marks, TypeSubstitution)] =
+    new Seen(_.tuplePatternFields)
   // The site and diagnostic source of the field reads of each record pattern, recorded by
   // the elaborator, which knows the type binders in scope (see NewResolver.matchShapePat).
   private[semantics] val recordPatternReads: Cache[Pattern.Record, (FlowSymbol, Term)] =
@@ -466,7 +479,7 @@ final class ResolutionContext private[semantics] (
         if eager || unresolved then messages else Nil)
 
   /** A wildcard source can publish a matching alternative after its first miss.
-    * Keep one witness per reference and opened source until the block completes;
+    * Keep one witness per reference and imported source until the block completes;
     * a source with no matching alternatives contributes nothing to the lookup.
     * Only eager lookup records these misses. Unknown public inputs retain their
     * separate error path, even when a different source supplies a candidate.
@@ -626,7 +639,7 @@ final class ResolutionContext private[semantics] (
           case _ => target.describeKind
         kind -> definition
     /** Lowering compiles a reference with several targets, or with a receiver of unknown shape, to a property access
-      * (see Lowering.newSelection and Lowering.openSelection). That access cannot reach private storage, so it would
+      * (see Lowering.newSelection and Lowering.wildcardImportSelection). That access cannot reach private storage, so it would
       * silently select another member for the receivers whose private member is accessible.
       * Since private members are never overridden, no other target can stand for a private target either. */
     def checkPrivateMix(ref: NewResolvable): Ls[Diagnostic] =
@@ -865,6 +878,31 @@ final class ResolutionContext private[semantics] (
     instances
   def patternOutput(pattern: Pattern)(make: => UnknownValueShape): UnknownValueShape =
     canonical(pattern, _.patternOutputs, pattern)(make)
+  /** Give a rebuilt tuple pattern the tuple literal that its matcher constructs: one field per
+    * leading and trailing sub-pattern and, between them, a spread of the middle pattern's output
+    * with the pattern's spread kind. The fields read slots that receive the sub-patterns' outputs,
+    * listed in the order of the sub-patterns. Allocate them once at the pattern site, in the
+    * scope of its type parameters.
+    */
+  def recordTuplePatternOutput(pattern: Pattern.Tuple, binders: Set[VarSymbol]): Unit =
+    pattern.initialData(state)
+    def slot(): TempSymbol = TempSymbol(N, initErasedType = N, "element")(using owner)
+    val leading = pattern.leading.map(_ => slot())
+    val rest = pattern.spread.map((kind, _, trailing) => (kind, slot(), trailing.map(_ => slot())))
+    val fields = leading.iterator.map(slot => PlainFld(SimpleRef(slot)(N))) ++ rest.iterator.flatMap: (kind, middle, trailing) =>
+      Iterator.single(Spd(kind, SimpleRef(middle)(N), false)) ++ trailing.iterator.map(slot => PlainFld(SimpleRef(slot)(N)))
+    val slots = leading.iterator ++ rest.iterator.flatMap((_, middle, trailing) => middle :: trailing)
+    val tuple = new Tup(fields.toList)(syntax.Tree.DummyTup).withLocOf(pattern)
+    recordLexicalBinders(tuple, binders)
+    state.tuplePatternOutputs.update(pattern, (tuple, slots.toVector))(using state.context)
+  /** The tuple literal that recordTuplePatternOutput gave `pattern` and the slots of its
+    * sub-patterns' outputs in the order of the sub-patterns, if `pattern` has them.
+    * A unit that matches a pattern of an imported definition gets those of the defining unit.
+    */
+  def tuplePatternOutput(pattern: Pattern.Tuple): Opt[(Tup, Vector[TempSymbol])] =
+    val graph = pattern.originalData.owner
+    val defining = if graph == null then this else inGraph(graph.context)
+    defining.state.tuplePatternOutputs.get(pattern)(using defining)
   /** Record where the record pattern `pattern` reads its fields, written where `binders` are in scope. */
   def recordPatternReads(pattern: Pattern.Record, binders: Set[VarSymbol]): Unit =
     pattern.initialData(state)
@@ -914,10 +952,10 @@ private[semantics] final class ImplicitNamespaces(val scope: SrcScope):
     * probes, whereas provided types also follow inference inputs, hence the direction flag. */
   val observedTypes = mutable.HashSet.empty[(DeclaredType, Bool)]
   val observedClasses = mutable.HashSet.empty[ClassLikeDef]
-  /** Whether the reference fell back to its wildcard opens when its block was elaborated
+  /** Whether the reference fell back to its wildcard imports when its block was elaborated
     * because no namespace was known then. A namespace found later cannot override them. */
   var fellBack: Bool = false
-  /** Whether the reference's block was elaborated, deciding between namespaces and wildcard opens. */
+  /** Whether the reference's block was elaborated, deciding between namespaces and wildcard imports. */
   var settled: Bool = false
   /** Whether the reference is the head of a constructor pattern, whose namespaces are those of
     * its scrutinees rather than of the types required of its value. */

@@ -158,8 +158,8 @@ fun foofoo(x) =
 :d
 foofoo
 //│ Elab: { member:foofoo⁰ }
-//│ 1. Typing { member:foofoo⁰‹509› }
-//│ | 1. Typing member:foofoo⁰‹509›
+//│ 1. Typing { member:foofoo⁰‹508› }
+//│ | 1. Typing member:foofoo⁰‹508›
 //│ | : ([outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str, ⊥)
 //│ : ([outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str, ⊥)
 //│ CONSTRAINT ⊥ <: ⊥

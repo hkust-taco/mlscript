@@ -48,7 +48,7 @@ private enum MatchType:
  * where each Mi are match statements that match on a common scrutinee `x`, only have literal patterns,
  * and have an empty or no default case, except for Mn. We define three types of such match statements
  * (which are mostly unrelated to switch case types in the enum `SwitchCase`):
- * - MFallthrough(next): Has only one branch, and if the branch executes to completion, then `next` is assigned
+ * - MFallthrough(next): Has only one branch and no non-empty default. If the branch completes, `next` is assigned
  *   to `x`.
  * - MAbortive: All branches are abortive (and thus exits the scope that the match chain is defined in).
  * - MCases: Is not an MFallthrough or an MAbortive (but still matches on `x` and only has literals patterns).
@@ -69,29 +69,40 @@ private enum MatchType:
  */
 
 private object PostCondRes:
-  val empty = PostCondRes(false, false, Map.empty)
+  val empty = PostCondRes(false, false, Set.empty, Map.empty)
 
 // isImpure: indicates whether the result was computed for a possibly impure expression. All analysis results
 // that could possibly come before this result must be discarded.
 // isAbortive: indicates whether the result was computed for an abortive block. When merging results from
 // different branches, the results for this must be discarded.
-private case class PostCondRes(isImpure: Bool, isAbortive: Bool, varsMap: Map[ValueSymbol, Literal]):
+// A variable in `writes` but absent from `literals` has an unknown value. Keeping the two
+// separate lets a join share the larger write set and check only the smaller set of facts.
+private case class PostCondRes(
+  isImpure: Bool,
+  isAbortive: Bool,
+  writes: Set[ValueSymbol],
+  literals: Map[ValueSymbol, Literal],
+):
   def markImpure = copy(isImpure = true)
 
+// The analysis caches every suffix of a statement sequence. Inserting the smaller
+// set into the larger one lets those suffixes share structure. Rebuilding the
+// continuation's set at every assignment would take quadratic time and space.
+private def unionWrites(left: Set[ValueSymbol], right: Set[ValueSymbol]): Set[ValueSymbol] =
+  if left.size <= right.size then right ++ left else left ++ right
+
 // Combines postconditions from different branches.
-private def combinePostConds(p1: PostCondRes, p2: PostCondRes) =
-  if p1.isAbortive && p2.isAbortive then
-    PostCondRes(false, false, Map.empty)
-  else if p1.isAbortive then
-    PostCondRes(p2.isImpure, false, p2.varsMap) // We don't care about whether p1 is impure if it is abortive.
-  else if p2.isAbortive then
-    PostCondRes(p1.isImpure, false, p1.varsMap) // Same as above
+private def combinePostConds(p1: PostCondRes, p2: PostCondRes): PostCondRes =
+  // Ignore an abortive path and its effects. If both abort, the join must
+  // remain abortive so it contributes no path when we fold in another arm.
+  if p1.isAbortive then p2
+  else if p2.isAbortive then p1
+  else if p1.literals.size > p2.literals.size then combinePostConds(p2, p1)
   else
-    // If a variable was set to a different value in either branch, or was only set in one branch, do not include
-    // Otherwise, we can combine them
-    val combined = p1.varsMap.collect:
-      case k -> v1 if p2.varsMap.contains(k) && p2.varsMap(k) == v1 => k -> v1
-    PostCondRes(p1.isImpure || p2.isImpure, false, combined)
+    // Keep a literal only if both branches set it to that literal. One-sided or
+    // conflicting writes must still kill any fact established before the join.
+    val literals = p1.literals.filter((k, v) => p2.literals.get(k).contains(v))
+    PostCondRes(p1.isImpure || p2.isImpure, false, unionWrites(p1.writes, p2.writes), literals)
 
 extension (r: PostCondRes)
   // For combining postconditions derived in different branches
@@ -99,9 +110,87 @@ extension (r: PostCondRes)
   // For combining sequences of postconditions
   def >=>(r2: PostCondRes): PostCondRes =
     if r.isAbortive then r
-    else if r2.isImpure then r2
-    else PostCondRes(r.isImpure, r2.isAbortive, r.varsMap ++ r2.varsMap)
-  def +(v: ValueSymbol -> Literal): PostCondRes = PostCondRes(r.isImpure, r.isAbortive, r.varsMap + v)
+    else if r2.isImpure || r2.isAbortive then r2
+    else
+      // Later writes override earlier literals, even when the new value is unknown.
+      // Visit the smaller of the earlier facts and the later writes.
+      val literals =
+        if r.literals.size <= r2.writes.size then
+          r.literals.foldLeft(r2.literals):
+            case (acc, kv @ (k, _)) => if r2.writes.contains(k) then acc else acc + kv
+        else (r.literals -- r2.writes) ++ r2.literals
+      PostCondRes(r.isImpure, false, unionWrites(r.writes, r2.writes), literals)
+
+/** What a label body may do before control reaches the code that follows the label:
+  * whether it may evaluate an impure result, and which variables it may assign. */
+private case class BlockEffects(isImpure: Bool, writes: Set[ValueSymbol])
+
+// Only strict literal comparisons on a pure path are guaranteed to leave locals alone.
+// Even a failed test can run user code, e.g. a proxy trap for `in`, `instanceof` or a length read.
+private def pureTests(m: Match): Bool =
+  m.scrut.isPure && m.arms.forall(_._1.isInstanceOf[Case.Lit])
+
+/** Over-approximates the effects of label bodies, which `PostCondAnalysis` does not traverse.
+  * The result ignores the order of statements and where `break`s and `continue`s go, and it counts all branches,
+  * abortive ones included: `PostCondAnalysis` may ignore an abortive branch because it leaves the block being
+  * analyzed, whereas a `break` or `continue` in a label body may lead to the code that follows the label.
+  * Each statement is classified as in `PostCondAnalysis`. */
+private final class LabelBodyEffects extends CachedAnalysis[Block, BlockEffects]:
+  
+  override def analyzeUncached(body: Block): BlockEffects =
+    // * A worklist keeps the traversal linear in the size of the body without recursing along statement chains.
+    // * The effects of nested label bodies come from the cache, so each label body is traversed once.
+    var isImpure = false
+    // Share a nested label's cached write set when adding the outer label's
+    // own writes. A fresh builder per nesting level would copy every inner set.
+    var writes = Set.empty[ValueSymbol]
+    val todo = collection.mutable.Stack.empty[Block]
+    // Several paths can share a continuation. Effects do not depend on the path,
+    // so visit each block once, using identity to avoid hashing whole subtrees.
+    val visited = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Block, java.lang.Boolean])
+    def stmt(lhs: Opt[ValueSymbol], rhs: Result, rest: Block): Unit =
+      if !rhs.isPure then isImpure = true
+      lhs.foreach(writes += _)
+      todo.push(rest)
+    todo.push(body)
+    while todo.nonEmpty do todo.pop() match
+      case b if !visited.add(b) => ()
+      case Label(body = inner, rest = rest) =>
+        val effects = analyze(inner)
+        if effects.isImpure then isImpure = true
+        writes = unionWrites(writes, effects.writes)
+        todo.push(rest)
+      case m @ Match(arms = arms, dflt = dflt, rest = rest) =>
+        if !pureTests(m) then isImpure = true
+        arms.foreach(arm => todo.push(arm._2))
+        dflt.foreach(todo.push)
+        todo.push(rest)
+      case Scoped(body = inner) => todo.push(inner)
+      case Begin(sub, rest) =>
+        todo.push(sub)
+        todo.push(rest)
+      case TryBlock(sub, finallyDo, rest) =>
+        todo.push(sub)
+        todo.push(finallyDo)
+        todo.push(rest)
+      case Assign(lhs: ValueSymbol, rhs, rest) => stmt(S(lhs), rhs, rest)
+      case Assign(rhs = rhs, rest = rest) => stmt(N, rhs, rest)
+      case write: (AssignField | AssignDynField) =>
+        isImpure = true
+        todo.push(write.rest)
+      case Define(defn, rest) =>
+        defn match
+          case v: ValDefn => stmt(S(v.sym), v.rhs, rest)
+          case c: ClsLikeDefn =>
+            isImpure = true
+            todo.push(rest)
+          case f: FunDefn => todo.push(rest)
+      // * A tail ends the body or jumps elsewhere; the result of a `return` or `throw` never reaches
+      // * the code that follows the label.
+      case _: BlockTail => ()
+    BlockEffects(isImpure, writes)
+
+end LabelBodyEffects
 
 // Analyzes postconditions for a block. Namely, determines variables that are
 // definitely set to a certain literal.
@@ -115,11 +204,14 @@ extension (r: PostCondRes)
 // because they will be irrelevant in that case anyway.
 private[codegen] final class PostCondAnalysis extends CachedAnalysis[Block, PostCondRes]:
   
+  private val labelBodyEffects = LabelBodyEffects()
+  
   private def res(lhs: Opt[ValueSymbol], rhs: Result, rest: Block) =
     if rhs.isPure then lhs match
       case Some(lhs) => rhs match
-        case Value.Lit(lit) => PostCondRes(false, false, Map(lhs -> lit)) >=> analyze(rest)
-        case _ => analyze(rest)
+        case Value.Lit(lit) => PostCondRes(false, false, Set.single(lhs), Map(lhs -> lit)) >=> analyze(rest)
+        // A pure non-literal right-hand side kills any earlier fact about `lhs`.
+        case _ => PostCondRes(false, false, Set.single(lhs), Map.empty) >=> analyze(rest)
       case None => analyze(rest)
     else analyze(rest).markImpure
   
@@ -135,25 +227,29 @@ private[codegen] final class PostCondAnalysis extends CachedAnalysis[Block, Post
        *   end
        * end
        * 
-       * and it is very difficult to tell whether we should have the postcondition x = 2 in the outer loop,
+       * and it is very difficult to tell whether we should have the postcondition x = 1 in the outer loop,
        * because `body` could break out of `l1` or `l2`.
        * 
        * Not traversing into labels also makes `Block.isAbortive` more useful, as we always know that
        * if a block is abortive, then it aborts out of the "initial" block that `analyze` was called on.
+       * 
+       * The body runs before `rest`, possibly several times or only in part: whatever it may assign is unknown
+       * in `rest`, and if it may be impure, the facts established before the label are discarded.
        */
-      val restRes = analyze(rest)
-      restRes.copy(isImpure = restRes.isImpure || analyze(body).isImpure)
-    case Match(scrut, arms, dflt, rest) =>
-      arms.foldLeft(dflt.map(analyze).getOrElse(PostCondRes.empty)):
+      val effects = labelBodyEffects.analyze(body)
+      PostCondRes(effects.isImpure, false, effects.writes, Map.empty) >=> analyze(rest)
+    case m @ Match(arms = arms, dflt = dflt, rest = rest) =>
+      val branches = arms.foldLeft(dflt.map(analyze).getOrElse(PostCondRes.empty)):
         case (acc, (_, blk)) => acc ++ analyze(blk)
-      >=> analyze(rest)
+      (if pureTests(m) then branches else branches.markImpure) >=> analyze(rest)
     case Scoped(syms, body) => analyze(body)
     case Begin(sub, rest) => analyze(sub) >=> analyze(rest)
     case TryBlock(sub, finallyDo, rest) => analyze(sub) >=> analyze(finallyDo) >=> analyze(rest)
     case Assign(NoSymbol, rhs, rest) => res(N, rhs, rest)
     case Assign(lhs: ValueSymbol, rhs, rest) => res(S(lhs), rhs, rest)
-    case AssignField(path, _, rhs, rest) => res(N, rhs, rest)
-    case AssignDynField(lhs, fld, kind, rhs, rest) => res(N, rhs, rest)
+    // Evaluating the receiver or key can call a getter. Even with pure operands,
+    // a JavaScript setter can change a captured local before the next match.
+    case write: (AssignField | AssignDynField) => analyze(write.rest).markImpure
     case Define(defn, rest) => defn match
       case v: ValDefn => res(S(v.sym), v.rhs, rest)
       case c: ClsLikeDefn => analyze(rest).markImpure // TODO: refine for object and module ctors
@@ -168,7 +264,7 @@ private object LitCases:
     case (S(acc), Case.Lit(litVal) -> b) => S((litVal -> b) :: acc)
     case _ => N
 
-private case class MatchChain(scrut: Value.SimpleRef, cases: List[MatchType], dflt: Opt[Block], rest: Block)
+private case class MatchChain(scrut: Value.Ref, cases: List[MatchType], dflt: Opt[Block], rest: Block)
 
 // Helper that determines whether a default branch is empty
 private def isEmptyDflt(dflt: Opt[Block]) = dflt match
@@ -180,15 +276,13 @@ private def isEmptyDflt(dflt: Opt[Block]) = dflt match
 @tailrec
 private def findMatchChainRec(
   b: Block,
-  scrutRef: Value.SimpleRef,
+  scrutRef: Value.Ref,
   acc: List[MatchType]
 )(using postCondAnalysis: PostCondAnalysis): MatchChain =
   object TailAssign:
     def unapply(b: Block) =
       if b.isAbortive then N
-      else postCondAnalysis.analyze(b).varsMap.get(scrutRef.sym) match
-        case S(value) => S(value)
-        case N => N
+      else postCondAnalysis.analyze(b).literals.get(scrutRef.symbol)
   
   
   // Whether the current match may have a non-empty default case.
@@ -211,17 +305,16 @@ private def findMatchChainRec(
       
       // Classify the current match statement.
       m match
-        // MFallthrough
+        // A non-empty default ends the chain. Even a literal assignment must break
+        // before that default, so let MCases handle it.
         case Match(
           `scrutRef`,                                                 // * The scrutinee is a ref and is the same as the one before.
           Case.Lit(curVal) -> (b @ TailAssign(nextVal)) :: Nil,       // * There is only one case matching a literal
                                                                       //   and it assigns the scrut to a literal.
           default, restBlk
-        ) =>
-          if !isDfltCaseAllowed && !dfltEmpty then fail               // Default branch not allowed
-          else
-            val res = MatchType.MFallthrough(curVal, b, nextVal)
-            success(res, m, m.dflt, dfltEmpty, restBlk)
+        ) if dfltEmpty =>
+          val res = MatchType.MFallthrough(curVal, b, nextVal)
+          success(res, m, m.dflt, dfltEmpty, restBlk)
         // MAbortive or MCases
         case Match(`scrutRef`, LitCases(arms), default, restBlk) =>
           // MAbortive
@@ -262,7 +355,7 @@ private def findMatchChainRec(
     case S(_: MatchType.MAbortive) | N => join // OK
     case S(_) => fail
 
-private case class SwitchLike(scrut: Value.SimpleRef, cases: List[SwitchCase], dflt: Opt[Block], rest: Block)
+private case class SwitchLike(scrut: Value.Ref, cases: List[SwitchCase], dflt: Opt[Block], rest: Block)
 
 // Converts a match chain to a switch.
 private def matchChainToSwitch(m: MatchChain): SwitchLike =
@@ -286,14 +379,18 @@ object SpecializedSwitch:
     *   One possibility would be to reuse the copy-propagation analysis, refactored to a reusable analysis.
     */
   def followingAssignment(assign: Assign)(using PostCondAnalysis): Block = assign match
-    case Assign(local: LocalVarSymbol, source: Value.SimpleRef, first: Match)
+    case Assign(local: LocalVarSymbol, source: Value.Ref, first: Match)
       if first.scrut == source && unapply(first).isEmpty =>
       val candidate = first.copy(scrut = Value.SimpleRef(local)(first.scrut.toLoc))
       if unapply(candidate).isDefined then candidate else first
     case _ => assign.rest
   
   def unapply(b: Block)(using PostCondAnalysis) = b match
-    case m @ Match(scrut = r @ Value.SimpleRef(l)) =>
+    // * A `MemberRef` scrutinee denotes an immutable `val` or a function value, so reading it once in a `switch`
+    //   cannot change the outcome: mutable fields are read through selections, and parameterless `fun`s are called.
+    //   It also never heads a fallthrough chain: only locals are assignable, and a `val` defined in a case body
+    //   has its own symbol.
+    case m @ Match(scrut = r: Value.Ref) =>
       val chain = findMatchChainRec(m, r, Nil)
       val SwitchLike(scrut, cases, dflt, rest) = matchChainToSwitch(chain)
       if cases.size < 2 then N

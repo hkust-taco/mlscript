@@ -2241,7 +2241,7 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
     */
   private def wasmIntrinsicName(path: Path): Opt[Str] =
     def loop(p: Path, acc: Ls[Str]): Opt[Str] = p match
-      case Select(Value.SimpleRef(sym), ident) if sym eq sym.getState.wasmSymbol =>
+      case Select(Value.MemberRef(_, elabCtx.builtins.wasm.module), ident) =>
         S((ident.name :: acc).mkString("."))
       case Select(qual, ident) =>
         loop(qual, ident.name :: acc)
@@ -2806,13 +2806,13 @@ class WatBuilder(private val ctx: Ctx, linking: FileCompilation)(using TraceLogg
 
   /** Reports the imports of `p` that are not source imports, which the Wasm backend does not support. */
   private def checkImports(p: Program, wd: io.Path)(using Raise): Unit =
-    for imprt <- p.imports if !linking.sourceImports.contains(imprt._1) do
-      val displayPath = if imprt._2.startsWith("/") then
-        io.Path(imprt._2).relativeTo(wd).fold(imprt._2)(_.toString)
-      else imprt._2
+    for imprt <- p.imports if !linking.sourceImports.contains(imprt.local) do
+      val displayPath = if imprt.specifier.startsWith("/") then
+        io.Path(imprt.specifier).relativeTo(wd).fold(imprt.specifier)(_.toString)
+      else imprt.specifier
       raise(
         ErrorReport(
-          msg"Import of symbol `$displayPath` not implemented yet" -> imprt._1.toLoc :: Nil,
+          msg"Import of symbol `$displayPath` not implemented yet" -> imprt.local.toLoc :: Nil,
           extraInfo = S(imprt),
           source = Diagnostic.Source.Compilation,
         ),
