@@ -20,7 +20,6 @@ import hkmc2.syntax.Keyword.out
 
 class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, Config):
   import tl.{trace, log}
-  private val builtinOps = Elaborator.binaryOps ++ Elaborator.unaryOps ++ Elaborator.aliasOps.keySet
 
   /** Observe an unannotated function at its definition site, while its original
     * bounds are available and before subsequent statements can constrain captures. */
