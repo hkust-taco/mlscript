@@ -112,10 +112,7 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
       in.fold[Type](Bot)(t => bound(value(t), !positive)), out.fold[Type](Top)(t => bound(value(t), positive)))
     case _ =>
       val v = value(term)
-      param.vce match
-        case Some(true) => Wildcard.out(bound(v, positive))
-        case Some(false) => Wildcard.in(bound(v, !positive))
-        case None => interval(bound(v, !positive), bound(v, positive))
+      TypeArg.forParameter(param.vce, bound(v, !positive), bound(v, positive))
 
   private val cache = mutable.HashMap.empty[Term, TypeArg]
   private def value(term: Term): TypeArg = cache.getOrElseUpdate(term, term match

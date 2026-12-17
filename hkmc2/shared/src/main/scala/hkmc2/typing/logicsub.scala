@@ -65,10 +65,24 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         error(msg"Expected a monomorphic type or an instantiable type here, but ${ty.show} found" -> sc.toLoc :: Nil)
     case ty: Type => ty
 
+  /** The class argument environment for one annotation. A projection may
+    * put the same syntax under both polarities at each invariant application.
+    * Cache each interpretation per lexical scope to share nested applications
+    * without identifying variables bound by distinct quantifiers. */
+  private final class TypeBindings(val arguments: Map[LocalSymbol, TypeArg]):
+    val polarized = arguments.valuesIterator.exists:
+      case Wildcard(in, out) => in ne out
+      case _: Type => false
+    lazy val cache = HashMap.empty[(Term, Bool, InfCtx), Type]
+
   private def typeAndSubstType(ty: Term, pol: Bool)
-      (using map: Map[LocalSymbol, TypeArg], ctx: InfCtx, cctx: CCtx)
+      (using bindings: TypeBindings, ctx: InfCtx, cctx: CCtx)
     : InfType =
-    def mono(ty: Term, pol: Bool): Type = monoOrErr(typeAndSubstType(ty, pol), ty)
+    def mono(t: Term, positive: Bool): Type =
+      if bindings.polarized then
+        bindings.cache.getOrElseUpdate((t, positive, ctx), monoOrErr(typeAndSubstType(t, positive), t))
+      else monoOrErr(typeAndSubstType(t, positive), t)
+    val map = bindings.arguments
     def typeSymbol(t: Term): Opt[TypeSymbol] =
       t.symbol.flatMap(_.asTpe).orElse(t.resolvedSym.flatMap(_.asTpe))
     trace[InfType](s"${ctx.lvl}. Typing type ${ty.showDbg}", r => s"~> ${r.showDbg}"):
@@ -98,11 +112,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                       out.fold(Top)(t => mono(t, pol))
                     )
                   case _ =>
-                    val ta = mono(t, pol)
-                    tp.vce match
-                      case S(false) => Wildcard.in(ta)
-                      case S(true) => Wildcard.out(ta)
-                      case N => ta
+                    // A projected Cell[T] must accept only the receiver's
+                    // input bound, even though it can return its output bound.
+                    lazy val out = mono(t, pol)
+                    TypeArg.forParameter(tp.vce, if bindings.polarized then mono(t, !pol) else out, out)
                 val fs = ts.map(_ => false) // TODO
                 ClassLikeType(ctx.prim.classTag(tpeSym), ts, Nil, fs, N)
             case N => error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil)
@@ -124,8 +137,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           given InfCtx = nestCtx
           genPolyType(tvs, outVar, typeAndSubstType(body, pol))
         case Neg(t) => ~mono(t, !pol)
-        case CompType(lhs, rhs, pol) =>
-          if pol then mono(lhs, pol) | mono(rhs, pol) else mono(lhs, pol) & mono(rhs, pol)
+        case CompType(lhs, rhs, union) =>
+          if union then mono(lhs, pol) | mono(rhs, pol) else mono(lhs, pol) & mono(rhs, pol)
         case UnitVal() => ctx.prim.unitTy
         case Lit(x) => InfCtx.litTy(x)
         case _ => typeSymbol(ty) match
@@ -150,7 +163,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     PolyType(bds.map(_._1), S(outer), Nil, body)
 
   private def typeType(ty: Term)(using ctx: InfCtx, cctx: CCtx): InfType =
-    typeAndSubstType(ty, true)(using Map.empty)
+    typeAndSubstType(ty, true)(using new TypeBindings(Map.empty))
   private def typeMonoType(ty: Term)(using InfCtx, CCtx) = monoOrErr(typeType(ty), ty)
 
   def typePurely(t: Term)(using InfCtx, Scope) =
@@ -543,7 +556,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case Param(sym = sym, sign = sign) =>
             if sym.nme === field.name then sign else N
         }.filter(_.isDefined)) match
-          case S(res) :: Nil => (typeAndSubstType(res, pol = true)(using map.toMap), eff)
+          case S(res) :: Nil => (typeAndSubstType(res, pol = true)(using new TypeBindings(map.toMap)), eff)
           case _ => (error(msg"${field.name} is not a valid member in class ${clsSym.nme}" -> t.toLoc :: Nil), Bot)
       case N => 
         (error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil), Bot)
@@ -573,11 +586,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             map += targ -> ty
             ty
         }
+        val bindings = new TypeBindings(map.toMap)
         val effBuff = ListBuffer.empty[Type]
         require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
         argsList.iterator.zip(clsDfn.params.params).foreach {
           case (arg, Param(sign = S(sign))) =>
-            val (ty, eff) = ascribe(arg, typeAndSubstType(sign, pol = true)(using map.toMap))
+            val (ty, eff) = ascribe(arg, typeAndSubstType(sign, pol = true)(using bindings))
             effBuff += eff
           case _ => ???
         }

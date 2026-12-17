@@ -75,6 +75,18 @@ sealed trait TypeArg:
     case Wildcard(in, _) => in
     case ty: Type => ty
 
+object TypeArg:
+  /** Interprets a plain argument at a parameter of the given variance.
+    * An invariant parameter exposes both endpoints, even when they arise
+    * from different occurrences of a wildcard in the enclosing type. */
+  def forParameter(variance: Opt[Bool], input: => Type, output: => Type): TypeArg = variance match
+    case Some(true) => Wildcard.out(output)
+    case Some(false) => Wildcard.in(input)
+    case None =>
+      val in = input
+      val out = output
+      if in eq out then in else Wildcard(in, out)
+
 case class Wildcard(in: Type, out: Type) extends TypeArg:
   lazy val lvl = in.lvl.max(out.lvl)
   def show(using Scope, InfCtx, Raise): Str = in match
