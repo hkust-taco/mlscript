@@ -425,6 +425,11 @@ class Test {
     if x is 1 do
       return "A"
     return "B"
+  // The second test must run its getter before reading the field, even when the first test succeeded.
+  fun testBeforeRead() =
+    if x is 0 do set x = 1
+    if (lol; x) is 1 do return 'A
+    return 'B
 }
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let Test1;
@@ -457,6 +462,19 @@ class Test {
 //│     }
 //│     return "B";
 //│   }
+//│   testBeforeRead() {
+//│     let scrut, scrut1;
+//│     scrut = this.x;
+//│     if (scrut === 0) {
+//│       this.x = 1;
+//│     }
+//│     this.lol;
+//│     scrut1 = this.x;
+//│     if (scrut1 === 1) {
+//│       return "A"
+//│     }
+//│     return "B";
+//│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["class", "Test"];
 //│ });
@@ -465,4 +483,10 @@ class Test {
 :expect "B"
 new Test().test()
 //│ = "B"
+
+:expect ["B", 2]
+let t = new mut Test
+[t.testBeforeRead(), t.x]
+//│ = ["B", 2]
+//│ t = Test
 
