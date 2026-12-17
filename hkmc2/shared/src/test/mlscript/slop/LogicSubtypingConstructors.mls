@@ -58,3 +58,43 @@ fun spread(f: () ->{Str} Int) = new Count(...[f()])
 //│ ║  l.+1: 	fun spread(f: () ->{Str} Int) = new Count(...[f()])
 //│ ╙──      	                                             ^^^^^
 //│ Signature of spread: (() ->{Str} Int) ->{Str} ‹error›
+
+// FIXME: A class body runs when the class is instantiated, but the checker
+// does not charge its effects to the instantiation. It also checks neither
+// the statements nor the unannotated fields of the body. Each of the
+// following definitions should be rejected.
+fun eff: () ->{Str} Int
+
+class EffectfulField() with
+  val x: Int = eff()
+
+:breakme
+:e
+fun pureField: () -> EffectfulField
+fun pureField() = new EffectfulField()
+
+class EffectfulStatement() with
+  eff()
+
+:breakme
+:e
+fun pureStatement: () -> EffectfulStatement
+fun pureStatement() = new EffectfulStatement()
+
+class EffectfulParameter(val g: () ->{Bool} Int) with
+  let z = g()
+
+:breakme
+:e
+fun pureParameter(h: () ->{Bool} Int): EffectfulParameter = new EffectfulParameter(h)
+//│ Signature of pureParameter: (() ->{Bool} Int) -> EffectfulParameter
+
+:breakme
+:e
+class IllTypedBinding() with
+  let s = 1 as Str
+
+:breakme
+:e
+class IllTypedField() with
+  val s = 1 as Str
