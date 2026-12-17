@@ -271,7 +271,7 @@ On the JavaScript backend, converting an `Int64` is inexact beyond 2^53.
 
 The compiler must know when a `value` selection requires this conversion. For example, if `Box` stores
 a field named `value`, then `x.value` is a compilation error for `x: Int31 | Box` or `x: Int31 | dyn`,
-even with lenient resolution. The same restriction applies to `value` accessed through a wildcard open.
+even with lenient resolution. The same restriction applies to `value` accessed through a wildcard import.
 
 `undefined` denotes an unspecified value of any representation. It can be stored in or passed
 to any slot, but reading it back is undefined behavior: the JavaScript backend produces JS
@@ -1390,6 +1390,26 @@ if x is
   false then "no"
 ```
 
+### Range Patterns
+
+Both bounds must be literals of the same kind. Integer bounds match only
+integers. Decimal bounds match numbers, including integers and fractions.
+Character bounds match a single character. Both operators include the lower
+bound. `..<` excludes the upper bound and `..=` includes it.
+
+```mlscript
+1.5 is (0 ..< 3)        // false
+1.5 is (0.0 ..< 3.0)    // true
+1 is (0.0 ..< 3.0)      // true
+3.0 is (0.0 ..< 3.0)    // false
+1.5 is (0 ..< 3.0)      // error, mixed integer and decimal bounds
+"z" is ("a"..="z")      // true
+"ab" is ("a"..="z")     // false
+```
+
+The same rules apply to `@compile`. For example, `1.5 is @compile (0.0 ..< 3.0)`
+succeeds, and `1.5 is @compile (0 ..< 3)` fails.
+
 ### Wildcard Pattern
 
 ```mlscript
@@ -1414,6 +1434,63 @@ if xs is
   [..ys]       then ys          // all elements into ys
   [x, ..ys, z] then x + z       // head, spread, tail
   [..]         then "non-empty"
+```
+
+A tuple pattern matches a spread against the entire middle slice, once.
+The tuple result contains the leading outputs, the elements of the spread
+output, and the trailing outputs. The spread follows the corresponding
+tuple expression rules for `...` or `..`. The result can change length.
+
+```mlscript
+pattern Duplicate = [x, y] => [x, x, y]
+pattern Grow = [0 => 5, ...Duplicate, 9 => 4]
+Grow.apply([0, 1, 2, 9])    // [5, 1, 1, 2, 4]
+```
+
+The `...` spread requires an iterable result. Here `Total` matches
+the middle slice `[1, 2]` and returns the number `3`.
+
+```mlscript
+pattern Total = [x, y] => x + y
+pattern Broken = [0, ...Total, 9]
+Broken.apply([0, 1, 2, 9])    // error, 3 is not iterable
+```
+
+The spread `...Total` is ill-typed. If unchecked code tries to spread
+`3`, tuple construction throws an error. The matcher cannot recover by
+trying another alternative. An enclosing transformation can use a binding
+from the middle without constructing the surrounding tuple. This does not
+make an ill-typed spread valid.
+
+A recursive spread can check whether a tuple is a palindrome. The empty
+tuple and any singleton match immediately. For a longer tuple, `..Palindrome`
+matches the middle recursively, then the guard checks that the endpoints
+agree. The guard preserves the tuple, so the pattern needs no transformation.
+
+On an array, `..` takes a view of the middle in constant time. Slicing a
+view adjusts its bounds on the original array. With constant-time element
+comparisons, the whole match takes linear time. Using `...` would copy
+each remaining middle and take quadratic time.
+
+```mlscript
+pattern Palindrome = [] | [_] | MatchingEnds
+pattern MatchingEnds = [first, ..Palindrome, last] where first == last
+
+Palindrome.apply([1, 2, 1])    // [1, 2, 1]
+[1, 2, 3, 1] is Palindrome    // false
+```
+
+The same spread rules apply to `@compile`. For example,
+`if [0, 1, 2, 9] is @compile Grow as result then result` produces
+`[5, 1, 1, 2, 4]`. The guard in `MatchingEnds` runs on each recursive
+match, so `Palindrome` can also be compiled as a whole.
+
+```mlscript
+open annotations.{ compile }
+pattern CompiledPalindrome = @compile Palindrome
+
+CompiledPalindrome.apply([1, 2, 2, 1])    // [1, 2, 2, 1]
+[1, 2, 3, 1] is CompiledPalindrome        // false
 ```
 
 ### Record Patterns
@@ -1441,7 +1518,7 @@ With `newResolution` enabled, capitalization distinguishes binding from matching
 `p as name` binds the result of `p` to the lowercase name, even if that name is
 already in scope. `p as Name` matches the result of `p` against the uppercase
 constructor name; it does not introduce a binding. Constructor names follow the
-usual lookup rules, including selective and wildcard opens. An unknown uppercase
+usual lookup rules, including selective and wildcard imports. An unknown uppercase
 name is an error.
 
 ```mlscript
@@ -1467,6 +1544,25 @@ fun suffixes(l) = if l is
 
 ### Disjunction Pattern (`|`)
 
+The first successful alternative supplies the result. Once an alternative
+succeeds, the matcher must skip transformations in later alternatives.
+Likewise, if an earlier field fails, the matcher must skip transformations
+in subsequent fields of that alternative. A transformation can be necessary
+to decide a match, for example when a guard tests its output, even if the
+guard ultimately fails.
+
+```mlscript
+pattern Zero = 0
+pattern Choice = [1] | [x => Zero.apply(x)]
+Choice.apply([1])    // [1]
+Choice.apply([0])    // [0]
+```
+
+On `[1]`, evaluating `Zero.apply(1)` would raise a match error. The first
+alternative succeeds without that call. The current `@compile` implementation
+can evaluate field transformations too early. For example, it raises a match
+error in `if [1] is @compile Choice as result then result`.
+
 ```mlscript
 fun foo(x) = x is Pair | Int
 // matches if x is either a Pair or an Int
@@ -1485,6 +1581,16 @@ fun foo(p) = p is
   Pair(a, b) where
     let c = a
     a == 0
+```
+
+A guard on a disjunction checks the bindings of its first successful
+alternative. If the guard fails, the whole guarded pattern fails. To let
+the next alternative run when a condition fails, put the guard inside
+the alternative. Ordinary matching and `@compile` follow the same rule.
+
+```mlscript
+[0, 2] is (([x, _] | [_, x]) where x > 0)    // false
+0 is ((0 where false) | 0)                   // true
 ```
 
 ### Named Pattern (`is t` Capture)
@@ -1510,6 +1616,56 @@ Patterns with combined constructors:
 ```mlscript
 pattern OrderedPairLike = (Pair(a, b) | [a, b] where a < b) => b - a
 ```
+
+#### Match Results and Object Identity
+
+For a given input, ordinary matching and `@compile` must agree on whether a
+pattern matches, which alternative succeeds, and the values of the bindings
+and the result. This includes the fields of a record result and the grouping
+of nested pairs produced by `&`.
+
+The object identity of pattern results is implementation-defined. A matcher
+may reuse an input object when its value is unchanged. Two uses of the same
+transformation on the same input may also share a result. For example, if
+`P` produces a box containing `0`, both boxes in the result of `P & P` must
+contain `0`. Programs should not depend on whether the boxes compare equal
+by reference or whether mutating one affects the other.
+
+#### When Transformations Run
+
+The expression after `=>` in a pattern must be observationally pure.
+Its result must depend only on its inputs and captured values. Programs
+cannot rely on effects such as logging or changing a counter, or on the
+order in which independent transformations run. Put effects that must
+happen on success in the selected `then` branch.
+
+A matcher evaluates a transformation only when it needs its value to
+decide a match or supply a requested result or binding. In particular,
+it skips transformations in alternatives it never tries. If a later field
+fails, the matcher must also skip earlier transformations whose only
+purpose was to construct the enclosing result.
+
+```mlscript
+pattern Next = (Int as x) => x + 1
+pattern PairEndingInZero = [Next, 0]
+pattern Small = (Next as n where n < 5)
+
+[1, 2] is PairEndingInZero    // false, no need to compute 1 + 1
+5 is Small                   // false, the guard needs 5 + 1
+Small.apply(1)               // 2, the guard and the result use the same sum
+```
+
+The matcher evaluates a transformation **at most once at each position in
+one match**. A guard, aliases and the returned value can all use the same
+result. In `[Next, Next]` on `[1, 1]`, the two elements are different
+positions even though their values are equal. The matcher may compute
+the sum once and share it, or compute it once per element. A new match
+or a new recursive step can require a new evaluation.
+
+These rules apply even when a transformation is expensive or can throw.
+Both matchers currently compute some field outputs before discovering
+that a later field fails. The compiled matcher can also evaluate a skipped
+alternative, as in the `Choice` example above. Both behaviors are bugs.
 
 #### Applying a Pattern
 
@@ -2282,7 +2438,28 @@ declare fun parseInt(str: Str, radix: Int): Int
 
 ## 15. Modules, Imports, and Namespaces
 
-### Importing Files
+### Importing Names
+
+`import` takes a selector. An identifier at its root refers to a name in scope.
+A string at its root loads a file or host module. In either case, the same rules
+govern member selection, aliases, wildcards, and exclusions. For example, these
+two statements together
+
+```mlscript
+import "./Option.mls" as Opt
+import Opt.{ Some as Wrap, None }
+```
+
+give `Wrap` and `None` the same meanings as this single statement, which keeps
+the intermediate module out of scope.
+
+```mlscript
+import "./Option.mls".{ Some as Wrap, None }
+```
+
+A file import must occur at the top level. It loads one module even for an empty
+group or a group with several members. An MLscript file supplies the definition
+named after the file. A bare file import binds it under that name.
 
 ```mlscript
 import "./Option.mls"
@@ -2290,21 +2467,37 @@ import "./Stack.mls"
 import "../../mlscript-compile/Iter.mls"
 ```
 
-### Opening Modules
+For a JavaScript module, the root denotes its default export if present, even
+when that value is `null` or `undefined`. Without a default, the root denotes the
+module namespace. Append `/*` inside the path to request the namespace explicitly.
 
-Bring module members into scope:
+```mlscript
+import "./Foo.js".{ greet as hello }
+import "./Foo.js/*".{ greet as namedGreeting }
+```
+
+If `Foo.js` exports both a default object and a named `greet`, `hello` selects
+the object's `greet` and `namedGreeting` selects the named export. Each selection
+uses ordinary member lookup on its receiver. An absent member of the default
+object does not trigger a second lookup in the namespace.
+
+### Selecting Members
+
+For compatibility, `open` is a synonym for `import` in selector statements.
+The examples below also work with `import`. The declaration modifier in
+`open class` and the expression syntax `Stack.{ ... }` have separate meanings.
 
 ```mlscript
 open Option.{ * }
-open Stack.{ Cons, Nil }           // selective `open`
-open Iter.{ * }                    // open all members
+open Stack.{ Cons, Nil }           // selective import
+open Iter.{ * }                    // import all members
 
-Stack.{ print(Nil) }               // local `open`
+Stack.{ print(Nil) }               // local import
 type AnyList =
   Stack.{ Cons | Nil }
 ```
 
-Selective opens accept dotted paths and nested groups. Each selected leaf becomes
+Selective imports accept dotted paths and nested groups. Each selected leaf becomes
 a binding in the enclosing scope; intermediate path segments do not introduce bindings:
 
 ```mlscript
@@ -2329,7 +2522,7 @@ members; `(*)` selects the multiplication operator. These forms work in every
 language version:
 
 ```mlscript
-open M.{ * }                      // wildcard open
+open M.{ * }                      // wildcard import
 open M.{ (*) }                    // import only the * operator
 ```
 
@@ -2358,13 +2551,13 @@ or imports from earlier statements. Hidden names must still exist in the source.
 The old `open Foo { a, b }` form, its indentation-only equivalent, and the bare
 wildcard form `open Foo` remain supported. From `0.3.2`, they warn and suggest
 the dotted forms. Earlier versions also retain `open Foo` for wildcards and treat
-`*` as an operator name in undotted selective opens. `open Foo.Bar` imports `Bar` itself.
+`*` as an operator name in undotted selective imports. `open Foo.Bar` imports `Bar` itself.
 
-With `newResolution` enabled, wildcard opens are consulted only when a name has
+With `newResolution` enabled, wildcard imports are consulted only when a name has
 no explicit binding in the current scope or any enclosing scope. Explicit
-bindings include local variables, parameters, member definitions, imports, and
-selective opens such as `open Stack.{ Cons, Nil }`. An inner wildcard open does
-not shadow an explicit binding in an outer scope. Moving a wildcard open before
+bindings include local variables, parameters, member definitions, file imports, and
+selective imports such as `open Stack.{ Cons, Nil }`. An inner wildcard import does
+not shadow an explicit binding in an outer scope. Moving a wildcard import before
 or after an explicit binding does not give it priority over that binding.
 
 For example, inside the function below, `x` refers to the explicitly bound `x`,
@@ -2378,13 +2571,13 @@ fun example() =
   x + y                            // explicit x; y from M
 ```
 
-When no explicit binding exists, lookup considers the wildcard opens visible at
+When no explicit binding exists, lookup considers the wildcard imports visible at
 that occurrence. These rules apply to the name itself, before choosing its term,
 class, or pattern interpretation, so an explicit binding also takes precedence
-over an overloaded class or function supplied by a wildcard open.
+over an overloaded class or function supplied by a wildcard import.
 
 If wildcard lookup finds several distinct members with the requested name, the
-reference is ambiguous; the order of the opens does not choose a winner.
+reference is ambiguous; the order of the imports does not choose a winner.
 Capitalized values first consult their [implicit namespaces](#implicit-namespaces).
 
 ### Implicit Namespaces
@@ -2425,7 +2618,7 @@ and applications; the type required of the result of the chain determines the
 namespace. For instance, `Some` in `get(Some(1))`, `Red` in `paint(Red.lighter)`,
 and `Hex` in `paint(Hex("f00").lighter)` name members of the namespaces of the
 parameter types of `get` and `paint`. Types, their selection paths, and `extends`
-clauses only consult explicit bindings and wildcard opens.
+clauses only consult explicit bindings and wildcard imports.
 So do annotations, which are interpreted as soon as they are elaborated.
 
 In a pattern, the values that reach the scrutinee determine the namespaces of the
@@ -2439,31 +2632,31 @@ a chain of selections whose root names the member, as `Plain` in `t is Plain.Gra
 
 A *leading-dot selection* `.name` explicitly requires an implicit namespace: it
 never consults the scope where it is written, neither its explicit bindings nor
-its wildcard opens, and its name need not be capitalized. For instance, with
+its wildcard imports, and its name need not be capitalized. For instance, with
 `module Color with val red = ...`, `paint(.red)` selects `Color.red`, even where
 another `red` is in scope, and `get(.None)` selects `Option.None`. Leading-dot
 selections can start chains too, as in `paint(.red.lighter)`, and they can head
 constructor patterns, as in `if x is .None then 0 else 1`.
 
-Implicit namespaces take precedence over wildcard opens, but not over explicit
-bindings, including selective opens such as `open AltOption.{ Some }`. A name
+Implicit namespaces take precedence over wildcard imports, but not over explicit
+bindings, including selective imports such as `open AltOption.{ Some }`. A name
 whose value flows into types whose namespaces provide distinct members, such as
 `Option[Int]` and `AltOption[Int]`, is ambiguous.
 
 Resolution looks up implicit namespaces as flow reveals them, immediately
 propagating the candidates they supply. It settles each such name once the rest
 of its block (a file or a worksheet block) is resolved. If no namespace supplies
-a candidate for the name by then, its wildcard opens supply it. Names are settled
+a candidate for the name by then, its wildcard imports supply it. Names are settled
 in source order, so the definitions
 supplied to earlier names can reveal the namespaces of later ones: in
-`Wrap(Some(1))`, where an open supplies `Wrap`, its parameter type can be the
+`Wrap(Some(1))`, where a wildcard import supplies `Wrap`, its parameter type can be the
 namespace of `Some`. A namespace revealed later, for instance by a later
 worksheet block, cannot change the definition already selected; resolution
 reports it as an error instead, which qualifying the name resolves.
 Names without explicit bindings that are not found at all are reported at the
 same point, whether or not they are capitalized.
 
-### `open M in` Scope
+### Local Import Scope
 
 ```mlscript
 M.{expr}                     // evaluate expr with M in scope
@@ -2486,12 +2679,12 @@ Unbound method reference (like `Class.method` in other languages):
 Foo::method                  // unbound method reference
 Foo::method(instance, args)  // call with explicit receiver
 instance Foo::method(args)   // receiver-first syntax
-instance.Foo#method()        // hash syntax (inside open scope)
+instance.Foo#method()        // hash syntax (inside a local import)
 ```
 
 ### `open annotations.{ compile }`
 
-Open the `annotations` module to use the `@compile` annotation in patterns:
+Import `compile` from the `annotations` module to use the `@compile` annotation in patterns:
 
 ```mlscript
 open annotations.{ compile }
@@ -2741,7 +2934,7 @@ virtual fun area: Num            // must be overridden
 abstract class Shape             // cannot be instantiated
 ```
 
-### `open ... in ...` (Explicit Selections)
+### Local Imports (Explicit Selections)
 
 ```mlscript
 M.{expr}                 // evaluate expr with M's members in scope

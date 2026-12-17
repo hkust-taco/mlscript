@@ -4,9 +4,9 @@ package ups
 
 import hkmc2.utils.*, shorthands.*
 import Elaborator.{Ctx, State, ctx}
-import Message.MessageContext, ucs.{error, warn}
+import Message.MessageContext, ucs.{TermSynthesizer, error, safeRef, warn}
 import semantics.Pattern as SP, Pattern.*
-import syntax.Tree, Tree.{StrLit, Ident, IntLit}
+import syntax.Tree, Tree.Ident
 import collection.mutable.{Map as MutMap, Queue as MutQueue}
 import utils.TL
 import scala.collection.immutable.SeqMap
@@ -14,7 +14,7 @@ import scala.collection.immutable.SeqMap
 object Instantiator:
   type Subst = Map[VarSymbol, Pat]
 
-class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise):
+class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise) extends TermSynthesizer:
   import tl.*
   
   /** The map contains all instantiated patterns. The key is a pattern symbol
@@ -27,6 +27,17 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
    *  patterns that need to be instantiated. */
   val worklist: MutQueue[Instantiation] = MutQueue.empty
   
+  /** Select the pattern bindings that the guard reads. A Boolean
+    * matcher may skip transformations supplying all other bindings.
+    */
+  private def guardInputs(pattern: SP, guard: Term): Ls[VarSymbol] =
+    val candidates = pattern.variables.symbols
+    if candidates.isEmpty then Nil
+    else
+      val used = collection.mutable.HashSet.empty[Symbol]
+      SplitCompiler.foreachReference(Iterator.single(guard))((symbol, _) => used += symbol)
+      candidates.filter(used.contains)
+
   /** Instantiate an anonymous pattern. */
   def apply(pattern: SP): (Pat, Context) = scoped("ucs:instantiation"):
     val entryPoint = instantiate(pattern)(using Map.empty)
@@ -48,7 +59,19 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
       else
         val subst = defn.patternParams.iterator.map(_.sym).zip(instantiation.arguments).toMap
         log("Instantiating " + instantiation.showDbg)
-        val instantiated = instantiate(defn.pattern)(using subst)
+        val body = instantiate(defn.pattern)(using subst)
+        // Extraction parameters select the declared bindings even when the
+        // caller omits the extraction arguments. Keep this projection inside
+        // the synonym so enclosing patterns see its output at every use.
+        val instantiated = defn.extractionParams match
+          case Nil => body
+          case params =>
+            val bindings = params.map: param =>
+              param.sym -> VarSymbol(param.sym.id, erasedType = N, mut = false)
+            val output = bindings match
+              case (_, sole) :: Nil => sole.safeRef
+              case several => tup(several.map(_._2.safeRef))
+            Extract(body, bindings, output)
         log(dbg"Instantiated ${instantiation.showDbg}\n" +
           s"arity = ${instantiation.symbol.defn.get.patternParams.size}\n" +
           s"arguments = ${instantiation.arguments.iterator.map(_.showDbg).mkString(", ")}\n" +
@@ -126,15 +149,11 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
     case SP.Wildcard() => Wildcard
     case SP.Literal(literal) => Literal(literal)
     case SP.Range(lower, upper, rightInclusive) =>
-      // Currently, we expand the range pattern into a list of literals. After
-      // the `where` clause or chain patterns are implemented, we could directly
-      // expand the range pattern into a range test.
-      (lower, upper) match
-        case (StrLit(lower), StrLit(upper)) =>
-          Or((lower.head to upper.head).map(c => Literal(StrLit(c.toString))).toList)
-        case (IntLit(lower), IntLit(upper)) =>
-          Or((lower to upper).map(i => Literal(IntLit(i))).toList)
-        case _ =>
+      // A range stays one node, which tests its domain and both bounds. Expanding it into the
+      // literals that it contains would make the matcher as large as the range.
+      rangeDomain(lower) match
+        case S(domain) => Range(ClassLikeHead(domain, ref(domain)), lower, upper, rightInclusive)
+        case N =>
           error(msg"Range patterns are not supported in pattern compilation." -> pattern.toLoc)
           Never
     case SP.Concatenation(left, right) =>
@@ -156,7 +175,7 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
       case S(symbol) => Rename(instantiate(pattern), symbol)
     // Pattern arguments are accessible throughout the pattern.
     case SP.Transform(pattern, parameters, transform) =>
-      Extract(instantiate(pattern), parameters.toMap, transform)
+      Extract(instantiate(pattern), parameters, transform)
     case SP.Annotated(pattern, annotations) =>
       // Currently, we only support `@compile` annotation, so here we only
       // check whether this annotation exists, and report an error for all
@@ -174,4 +193,6 @@ class Instantiator(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise)
             acc
           case N => true
       instantiate(pattern)
-    case _: SP.Guarded => TODO("instantiate for Guarded")
+    case SP.Guarded(inner, guard) =>
+      val exports = inner.variables.symbols.map(symbol => symbol -> symbol)
+      Guarded(instantiate(inner), guardInputs(inner, guard), exports, guard)

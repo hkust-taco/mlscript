@@ -1,0 +1,3 @@
+#lang(0.3.x)
+
+fun Answer() = 42

@@ -87,7 +87,7 @@ pattern Twice(pattern P) = [P, P]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Twice⁰ as pattern Twice¹ {
 //│   method unapply² = fun unapply⁴(P, input) {
-//│     let element1$, element0$, matchSuccess_P, output, bindings, matchSuccess_P1, output1, bindings1;
+//│     let element1$, element0$, matchSuccess_P, output, bindings, matchSuccess_P1, output1, bindings1, tupleOutput;
 //│     match input
 //│       Array(2) =>
 //│         set element0$ = runtime⁰.Tuple⁰.get⁰(input, 0);
@@ -102,7 +102,8 @@ pattern Twice(pattern P) = [P, P]
 //│               MatchSuccess⁰ =>
 //│                 set output1 = matchSuccess_P1.output⁰;
 //│                 set bindings1 = matchSuccess_P1.bindings⁰;
-//│                 return new runtime⁰.MatchSuccess⁰(input, null)
+//│                 set tupleOutput = [output, output1];
+//│                 return new runtime⁰.MatchSuccess⁰(tupleOutput, null)
 //│               else
 //│                 return new runtime⁰.MatchFailure⁰(null)
 //│             end

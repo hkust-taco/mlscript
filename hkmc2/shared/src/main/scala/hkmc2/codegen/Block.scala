@@ -67,10 +67,11 @@ also disabled by default for performance reasons.
 */
 
 
-case class Program(
-  imports: Ls[ImportSymbol -> Str],
-  main: Block,
-)
+/** An import of a lowered program: in the program's blocks, `local` denotes the value of kind `kind`
+  * of the JavaScript module that `specifier` names (see `semantics.Import`, whose `str` it is). */
+case class ImportSpec(local: ImportSymbol, specifier: Str, kind: ImportKind)
+
+case class Program(imports: Ls[ImportSpec], main: Block)
 
 
 /** Symbol that can be used in a `SimpleRef`. */
@@ -1187,8 +1188,12 @@ sealed abstract class Result extends Located:
       fun.isPure && ass.forall(_.forall(a => a.spread.isEmpty && a.value.isPure))
     case Call(Value.SimpleRef(bs: BuiltinSymbol), ass) if bs.isPure =>
       ass.forall(_.forall(_.value.isPure))
-    case Record(mut, args) => args.forall(_.value.isPure)
-    case Tuple(mut, elems) => elems.forall(_.value.isPure)
+    // A spread reads properties or iterates its operand, which can run user code
+    // even when the operand itself is a simple reference.
+    // Computing a record key can also call a getter or coerce an object to a
+    // property key. A literal key needs neither operation.
+    case Record(mut, args) => args.forall(a => a.idx.exists(_.litThroughUncheckedCasts.isDefined) && a.value.isPure)
+    case Tuple(mut, elems) => elems.forall(a => a.spread.isEmpty && a.value.isPure)
     // * A *checked* cast throws on failure, which is observable under either reading below.
     case Cast(value, _, check) => !check && value.isPure
     // case Instantiate(mut, cls, args) => // TODO?
@@ -1482,10 +1487,15 @@ object Call:
     case ("!==", Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2) match
       case S(same) => k(Lit(Tree.BoolLit(!same))(toLoc))
       case N =>
-    case ("<", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 < v2))(toLoc))
-    case ("<=", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 <= v2))(toLoc))
-    case (">", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 > v2))(toLoc))
-    case (">=", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 >= v2))(toLoc))
+    // Inlining can expose both operands of a range test here. Leave comparisons that
+    // depend on rounding to the target, just as the pattern specializer does.
+    case (op, Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2)))
+        if Literal.isSafeInteger(v1) && Literal.isSafeInteger(v2) => op match
+      case "<" => k(Lit(Tree.BoolLit(v1 < v2))(toLoc))
+      case "<=" => k(Lit(Tree.BoolLit(v1 <= v2))(toLoc))
+      case ">" => k(Lit(Tree.BoolLit(v1 > v2))(toLoc))
+      case ">=" => k(Lit(Tree.BoolLit(v1 >= v2))(toLoc))
+      case _ =>
     case ("&&", Lit(Tree.BoolLit(v1)), Lit(Tree.BoolLit(v2))) => k(Lit(Tree.BoolLit(v1 && v2))(toLoc))
     case ("||", Lit(Tree.BoolLit(v1)), Lit(Tree.BoolLit(v2))) => k(Lit(Tree.BoolLit(v1 || v2))(toLoc))
     case _ =>

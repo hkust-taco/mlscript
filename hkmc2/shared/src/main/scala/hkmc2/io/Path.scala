@@ -11,19 +11,19 @@ abstract class Path:
   /** Convert to platform-specific string representation */
   def toString: String
   
-  /** Get the last segment of the path (file or directory name) */
+  /** Get the last segment of the path (file or directory name), which is empty for a root */
   def last: String
   
-  /** Get the base name without extension */
+  /** Get the base name without extension, which is empty for a root */
   def baseName: String
   
   /** Get the file extension (without dot) */
   def ext: String
   
-  /** Navigate to parent directory */
+  /** Navigate to parent directory; a root is its own parent */
   def up: Path
   
-  /** Join with a relative path */
+  /** Join with a relative path, whose `..` segments stop at the root */
   def /(relPath: RelPath): Path
   
   /** Join with a single path fragment */
@@ -42,7 +42,8 @@ abstract class Path:
   def isAbsolute: Bool
 
 object Path:
-  /** Create path from string - delegates to platform-specific implementation */
+  /** Create path from string - delegates to platform-specific implementation.
+    * The `..` segments of an absolute path stop at the root. */
   def apply(str: String): Path = PathFactory.fromString(str)
   
   /** Resolve a path written in source code, such as an import path or a debug output file:
@@ -60,6 +61,7 @@ abstract class RelPath:
   def toString: String
   def segments: Ls[String]
   def /(other: RelPath): RelPath
+  def baseName: String
 
 object RelPath:
   /** Create relative path from string - delegates to platform-specific implementation */

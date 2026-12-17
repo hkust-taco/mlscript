@@ -426,7 +426,7 @@ private fun sameMember() =
 sameMember()
 //│ = [2, 1]
 
-// A wildcard open names one receiver, whose fields are then selected like `record.total`: the receiver can be
+// A wildcard import names one receiver, whose fields are then selected like `record.total`: the receiver can be
 // a record or its copy, for a read and for an assignment.
 :expect [1, 5]
 private fun openEither(flag) =

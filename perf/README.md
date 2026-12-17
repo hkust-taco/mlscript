@@ -1,0 +1,199 @@
+# Performance tracking
+
+The `Performance` workflow (`.github/workflows/perf.yml`) measures the compiler on a dedicated
+self-hosted macOS runner, on every push to `hkmc2` and on PRs. Results of `hkmc2` are published to
+https://hkust-taco.github.io/mlscript-perf/dev/bench/.
+
+After each run on a PR, the `Performance of PRs` workflow (`.github/workflows/perf-pr.yml`) publishes
+a dashboard of the run at `https://hkust-taco.github.io/mlscript-perf/pr/<PR>/<commit>/`, which shows
+the latest `hkmc2` history followed by the PR's measured commits, and posts a new comment on the PR
+that summarizes the changes from the latest `hkmc2` results and links that page.
+`https://hkust-taco.github.io/mlscript-perf/pr/<PR>/` shows every measured commit of the PR.
+These pages are kept after the PR is closed, as a record of how its commits performed.
+
+## What is measured
+
+Two sample applications, each compiled with all the modules it imports (standard library included):
+
+- `parsing`: the parsing app (`apps/parsing`), driven by `hkmc2Perf/bench/ParsingBench.mls`,
+  which lexes and parses 1,600 declarations.
+- `nofib`: a few nofib programs (`boyer`, `clausify`, `lambda`, `life`, `cse`),
+  driven by `hkmc2Perf/bench/NofibBench.mls`.
+
+For each application:
+
+| Measurement | Meaning |
+|---|---|
+| `compile / JVM cold (process)` | Wall time of a fresh JVM that compiles the app once, startup included |
+| `compile / JVM cold` | The compilation alone, in that fresh JVM |
+| `compile / JVM warm (40 warm-ups)` | Median time for compilations 41–50, pooled across the JVMs for this application |
+| `compile / JVM allocated (40 warm-ups)` | Bytes allocated by the compiler thread during the same compilations |
+| `compile / JVM warm`, `JVM allocated` | The original time and allocation series for compilations 4–11 in those same JVMs |
+| `compile / JVM retained heap`, `JS retained heap` | Heap held by the compiler context of a compilation, after GC, excluding what a first compilation initializes |
+| `compile / JS cold`, `JS warm` | The same with the Scala.js build of the compiler, under Node.js |
+| `... peak RSS` | Peak resident memory of the process (median when several processes run) |
+| `run / JS` | Median time of the app's `run()` in the emitted JavaScript, after warm-up runs |
+
+And a worksheet session, which is what a live environment such as Recho keeps in memory:
+the Prelude, `Runtime`, `Predef` and a few standard modules, loaded in one compiler context by
+compiling `hkmc2Perf/bench/Worksheet.mls`.
+
+| Measurement | Meaning |
+|---|---|
+| `worksheet / JS retained heap` | JS heap after GC, minus that of an empty Node.js process: the compiler's code and the session |
+| `worksheet / JS session heap` | The session alone, excluding the compiler's code |
+| `worksheet / JS retained RSS` | Resident memory over an empty Node.js process |
+| `worksheet / JVM retained heap` | JVM heap after GC retained by the session |
+
+Times are medians. The warm JVM charts show the compilation numbers for each window,
+with the headline window first. Use the `parsing` and `nofib` checkboxes above the charts
+to isolate an application across time and memory. The axes and tooltips follow the visible
+series. The summary and regression checks always include both applications.
+
+Each point's tooltip includes the sample range when available.
+**Warm samples (min–max)** draws bars from the smallest to the largest sample contributing
+to each warm compilation time or JVM allocation median. Clearing the checkbox restores the
+median-only view. These bars describe the observed spread within a run. Compilations in one
+process share JVM state, so the bars cannot establish confidence in a difference between commits.
+
+## JVM warm-up
+
+Each warm JVM compiles one application 50 times, with a fresh compiler context each time.
+In a [worker experiment](https://github.com/hkust-taco/mlscript/actions/runs/49457329370)
+both applications compiled about 4% more slowly at iterations 13–16 than at 41–50.
+PRs measure the final ten compilations of one JVM per application. Pushes to `hkmc2` and
+full local runs use two JVMs per application and pool the 20 samples. The extra process
+reduces the variability of a baseline that many PRs share.
+
+The harness also records compilations 4–11 from the same processes for comparison with
+historical results. The charts and detailed tables show both windows. Time and allocation
+for compilations 4–11 never trigger regression checks or contribute to geometric means.
+The JVM headline compares the later window only when both runs measured it.
+The `--quick` smoke test keeps one warm-up and two measured compilations.
+
+Inspect `jvm_times_ms` in `raw.json` for all timings, including warm-ups, grouped by application and
+then by JVM in execution order. Check whether times still fall towards the end of each process
+before treating a small change as a difference in sustained compilation speed.
+
+### Comparing two revisions
+
+For a small or cumulative change below the alert threshold, run **Performance** manually on the
+branch under investigation and set `jvm_baseline` to the full SHA of an ancestor. Leave the field
+empty for the usual benchmark. The comparison runs only the JVM compiler. It writes a job summary
+and `jvm-comparison.json` in the `perf-results` artifact and skips dashboard publication.
+
+For each application the runner starts four pairs of JVMs, one per revision in each pair, reversing
+the order on alternate pairs. The table shows each pair's relative change in median compilation
+time and the median of those four changes, separately for each window. A positive value means the
+head was slower. Check consistency across pairs and both orders. A change confined to the early
+window may reflect warm-up. The comparison uses each revision's own benchmark sources, so check
+that the workload is comparable.
+
+To run locally after `npm ci`, use `python3 perf/compare_jvm.py <full-ancestor-sha>`. As with
+automatic confirmation, the script builds the baseline in a dedicated `../perf-base` worktree.
+
+## Noise
+
+Peak RSS depends on when the garbage collectors of the JVM and of V8 run and grow their heaps, so
+it varies by 10-40% between runs of the same code. For example, the peak RSS of running the nofib
+app alternates between about 219 MB and 313 MB. RSS metrics are therefore shown but never flagged,
+and are left out of the geometric means. The allocated and retained heap metrics track the memory
+use of the compiler without that noise.
+
+The PR comments and the dashboards flag a change of a metric only if it is larger than 5% relative
+to the baseline *and* the new value lies outside the range of that metric over the last 20 `hkmc2`
+commits up to the baseline. A metric that varies by 10% between runs of `hkmc2` is thus flagged only
+when it leaves that range (see `compare.significant`).
+
+When a PR's run flags some metrics, `perf/confirm.py` checks out the `hkmc2` baseline in a worktree
+next to the repository (`../perf-base`, kept between jobs so that sbt compiles incrementally),
+builds it, and repeats only the steps behind the five largest flags. Each pair measures
+both revisions, reversing their order in the next pair to reduce the effect of drift.
+Confirmation requires four pairs, a difference of more than 5% between the medians, and
+every head sample strictly beyond every base sample in the original direction.
+
+After two pairs (base, head, head, base), a tie or overlap between the two sets of samples
+already rules out confirmation, as does separation in the opposite direction. The worker
+stops checking that metric and reports the two-pair estimate. A small difference alone
+does not trigger an early stop because two more pairs can move the medians across 5%.
+The manual JVM comparison always runs all four pairs.
+
+Each JVM step uses one fresh JVM per revision per pair, with all 50 compilations for the
+warm step. For a cold-only JS compilation check, each of the three Node processes exits
+after its first compilation. If the application also needs warm JS timings, those same
+processes run all four compilations. The worker checks which measurements each application
+needs again after the first two pairs. Worksheet measurements run separately by platform.
+The baseline build skips Scala.js linking unless a selected step loads the Scala.js compiler.
+
+## Running it locally
+
+From the repository root, install the Node dependencies with `npm ci`. The benchmark compiles
+each application's source dependencies, including the MLscript sources of generated imports
+such as `Term.mjs`, before Node loads the emitted application. A clean checkout is sufficient.
+
+```
+python3 perf/bench.py --build          # full run, about 13 minutes on the worker
+python3 perf/bench.py --build --quick  # few iterations, to check that everything works
+```
+
+Results go to `perf/results/` (`time.json`, `memory.json` and every sample in `raw.json`).
+`python3 perf/compare.py perf/results` compares them with the dashboard, and
+`python3 perf/confirm.py --results perf/results` measures the flagged metrics again (see above).
+`python3 -m unittest discover -s perf` tests the scripts (the benchmark test needs a build).
+`node --test perf/test_dashboard.mjs` tests the comparisons shown on PR dashboards.
+
+## Setting up the runner
+
+On the Mac that runs the measurements:
+
+1. Install Python 3 (`xcode-select --install`). The workflow installs the JDK, sbt and Node.js itself.
+2. In the repository's *Settings → Actions → Runners → New self-hosted runner*, pick macOS and follow
+   the steps. When `config.sh` asks for labels, add `perf`. Then install it as a service, so that it
+   starts on login: `./svc.sh install && ./svc.sh start`.
+3. Keep the machine steady: plugged in, Low Power Mode off, no sleep on power
+   (`sudo pmset -c sleep 0 disksleep 0`), and no other heavy work while it measures. The workflow
+   also runs under `caffeinate`.
+
+Only one runner should carry the `perf` label, so that all the results come from the same machine.
+
+## Security
+
+Before registering the runner, select "Require approval for all external contributors" in
+*Settings → Actions → General*. A fork PR can change workflow files, including which jobs target
+the Mac. Review those changes before approving any fork workflow run on this repository.
+
+The performance workflow runs same-repository PRs on every push. To measure a fork PR, review the
+code that will execute on the Mac and add the `perf` label. After a new push, review the new
+commit and reapply the label to measure it.
+
+The `pull_request` runs of fork PRs get no secrets and a read-only token, so they neither publish
+nor comment. `perf-pr.yml` does both for every PR: as a `workflow_run` workflow, it runs the version
+of the workflow and of `perf/` on `hkmc2` with this repository's credentials, and takes only the
+results artifact from the PR's run, which `perf/pr_page.py` validates and handles as data.
+The publisher uses GitHub's PR association for the run. When GitHub omits it for a fork, the
+publisher checks the source branch, the PR dates and the measured commit. If several PRs could
+have triggered the run, publication stops and the measurement artifact remains available.
+
+## Setting up the dashboard
+
+1. Create the public repository `hkust-taco/mlscript-perf` with a `gh-pages` branch, and enable
+   GitHub Pages on that branch (*Settings → Pages*).
+2. Create a fine-grained personal access token with *Contents: read and write* on that repository
+   only, and save it in `hkust-taco/mlscript` as the Actions secret `PERF_DASHBOARD_TOKEN`.
+
+The first push to `hkmc2` after that creates the dashboard. A manual run of the workflow on `hkmc2`
+(*Actions → Performance → Run workflow*) also publishes a point.
+
+## The dashboard page
+
+`perf/dashboard/index.html` is the dashboard: a static page that reads the `data.js` that
+github-action-benchmark maintains next to it, and shows a summary of the latest changes, then one
+chart per metric with both sample applications. The y axes start at 0, so that changes appear in
+proportion to the values; the *Zoomed* toggle fits them to the range of the values instead. Each run on `hkmc2` copies it to
+`dev/bench/index.html` on the `gh-pages` branch of `mlscript-perf`. The pages of PRs use the same
+file, as it is on `hkmc2`, with the PR's commits drawn dashed on a shaded band. The page and
+comment compare against the latest `hkmc2` commit with both time and memory results. A change
+to the page shows on the pages of PRs once it is merged.
+
+To try a change to it locally, put it next to a `data.js` (for example the one at
+https://hkust-taco.github.io/mlscript-perf/dev/bench/data.js) and open it in a browser.

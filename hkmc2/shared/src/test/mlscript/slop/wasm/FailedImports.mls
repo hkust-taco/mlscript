@@ -29,7 +29,9 @@ import "./FailedImportFixture.mls"
 // * An unsupported host import reports one cause, followed by the importing block's failure.
 :ge
 import "./HostImportFixture.mls"
-//│ ═══[COMPILATION ERROR] Import of symbol `node:fs` not implemented yet
+//│ ╔══[COMPILATION ERROR] Import of symbol `node:fs` not implemented yet
+//│ ║  l.XX: 	import "node:fs"
+//│ ╙──      	       ^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Cannot compile this module: the imported file `HostImportFixture.mls` could not be compiled due to an error
 //│ ║  l.+1: 	import "./HostImportFixture.mls"
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

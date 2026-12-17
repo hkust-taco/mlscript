@@ -116,7 +116,7 @@ Primary.class.class
 ({make: Primary}).make.class
 //│ = class Primary
 
-// Qualified, opened, and captured classes must retain their runtime receiver.
+// Qualified, imported, and captured classes must retain their runtime receiver.
 module Namespace {
   class Item(val value)
   class Plain

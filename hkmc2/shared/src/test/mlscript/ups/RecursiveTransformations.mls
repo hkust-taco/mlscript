@@ -116,3 +116,98 @@ arr is
 //│ = true
 
 
+// Following the unused argument of Ignore would reach B through A before
+// seeing its transformation. Only the second field uses B's output.
+pattern Ignore(pattern T) = _
+pattern A = 0 | [B, 1 => 2]
+pattern B = A
+pattern RewriteRight = [Ignore(A), B]
+
+:expect [0, [0, 2]]
+RewriteRight.apply([0, [0, 1]])
+//│ = [0, [0, 2]]
+
+:expect true
+let unchanged = [0]
+if unchanged is [Ignore(A)] as output then output === unchanged
+//│ = true
+//│ unchanged = [0]
+
+
+// The initial argument preserves its input, but the recursive call replaces it.
+pattern Step(pattern T) = T | [Step(1 => 2)]
+pattern Nested = [Step(0)]
+
+:expect [[2]]
+Nested.apply([[1]])
+//│ = [[2]]
+
+open annotations.{ compile }
+
+:expect [2]
+if [1] is @compile Step(0) as output then output
+//│ = [2]
+
+:expect [[2]]
+if [[1]] is @compile Nested as output then output
+//│ = [[2]]
+
+pattern Steps = @compile (Nested as Steps | _)
+
+:expect [[2]]
+Steps.apply([[1]])
+//│ = [[2]]
+
+// The second rewrite can only fire on the result of the first, exactly once.
+pattern Normalize = @compile ((Nested | [[2 => print("!"); 3]]) as Normalize | _)
+
+:expect [[3]]
+Normalize.apply([[1]])
+//│ > !
+//│ = [[3]]
+
+// Share element matchers only among alternatives of the same length.
+pattern Choose = [] | [Step(0)] | [3 => 4] | [Step(0), _]
+fun choose(x) = if x is @compile Choose as y then y else false
+
+:expect [[], [[2]], [4], [[2], 5], false, false]
+[choose([]), choose([[1]]), choose([3]), choose([[1], 5]), choose([3, 5]), choose(3)]
+//│ = [[], [[2]], [4], [[2], 5], false, false]
+
+pattern Bind = ([Step(0) as first, y] as both) => [first, y, both]
+
+:expect [[2], 5, [[2], 5]]
+if [[1], 5] is @compile Bind as output then output
+//│ = [[2], 5, [[2], 5]]
+
+// The recursive call precedes the use of T. While compiling Forward itself,
+// the caller supplies T and its output may change at every depth.
+pattern Forward(pattern T) = [Forward(T)] | T
+pattern Deep = [Forward(1 => 2)]
+
+:expect [[[2]]]
+Deep.apply([[[1]]])
+//│ = [[[2]]]
+
+
+// Each level shares its child eight times. Expanding the definitions to decide
+// whether to rebuild the tuple would visit the recursive leaf 8^8 times.
+pattern T0 = 0 | [T0]
+pattern T1 = 0 | [T0, T0, T0, T0, T0, T0, T0, T0]
+pattern T2 = 0 | [T1, T1, T1, T1, T1, T1, T1, T1]
+pattern T3 = 0 | [T2, T2, T2, T2, T2, T2, T2, T2]
+pattern T4 = 0 | [T3, T3, T3, T3, T3, T3, T3, T3]
+pattern T5 = 0 | [T4, T4, T4, T4, T4, T4, T4, T4]
+pattern T6 = 0 | [T5, T5, T5, T5, T5, T5, T5, T5]
+pattern T7 = 0 | [T6, T6, T6, T6, T6, T6, T6, T6]
+pattern T8 = [T7, T7, T7, T7, T7, T7, T7, T7]
+
+:expect true
+let zeros = [0, 0, 0, 0, 0, 0, 0, 0]
+T8.apply(zeros) === zeros
+//│ = true
+//│ zeros = [0, 0, 0, 0, 0, 0, 0, 0]
+
+:expect true
+if zeros is @compile T8 as output then output === zeros
+//│ = true

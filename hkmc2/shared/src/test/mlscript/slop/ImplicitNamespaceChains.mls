@@ -49,7 +49,7 @@ shout(Red.name)
 //│ ╙──      	      ^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// Implicit namespaces take precedence over wildcard opens, which supply the roots of
+// Implicit namespaces take precedence over wildcard imports, which supply the roots of
 // chains without namespaces.
 module Reds with
   val Red = Color("crimson")

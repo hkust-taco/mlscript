@@ -9,16 +9,25 @@ import hkmc2.utils.*, shorthands.*
 private[io] case class WrappedPath(private[io] val underlying: os.Path) extends Path:
   override def toString: String = underlying.toString
 
-  def last: String = underlying.last
+  // `os.Path` throws when asked for the last segment of a root, and when a `..` segment would
+  // climb above a root. Source code can spell such paths, as in `import "/"` or an import with
+  // more `..` segments than its directory is deep, so the operations below handle roots
+  // themselves, with the results that the JavaScript implementation of `Path` gives.
+  private def isRoot: Bool = underlying.segmentCount === 0
 
-  def baseName: String = underlying.baseName
+  def last: String = underlying.lastOpt.getOrElse("")
+
+  def baseName: String = if isRoot then "" else underlying.baseName
 
   def ext: String = underlying.ext
 
-  def up: Path = new WrappedPath(underlying / os.up)
+  def up: Path = if isRoot then this else new WrappedPath(underlying / os.up)
 
   def /(relPath: RelPath): Path =
-    new WrappedPath(underlying / relPath.asInstanceOf[WrappedRelPath].underlying)
+    val rel = relPath.asInstanceOf[WrappedRelPath].underlying
+    new WrappedPath(
+      if rel.ups <= underlying.segmentCount then underlying / rel
+      else underlying / os.RelPath(rel.segments, underlying.segmentCount))
   
   def /(fragment: Str): Path =
     new WrappedPath(underlying / fragment)
@@ -41,12 +50,19 @@ private[io] class WrappedRelPath(private[io] val underlying: os.RelPath) extends
 
   def /(other: RelPath): RelPath =
     new WrappedRelPath(underlying / other.asInstanceOf[WrappedRelPath].underlying)
+  
+  def last: String = underlying.last
+  
+  def baseName: String = underlying.baseName
 
 /**
  * Platform-specific factory for creating Path instances
  */
 private[io] object PathFactory:
-  def fromString(str: String) = new WrappedPath(os.Path(str))
+  def fromString(str: String) =
+    // `os.Path` rejects a string with more `..` segments than it can remove. Normalizing first
+    // drops the segments that would climb above the root.
+    new WrappedPath(os.Path(java.nio.file.Paths.get(str).normalize()))
   def separator: String = "/"
   def relPathFromString(str: String) = new WrappedRelPath(os.RelPath(str))
   def relPathUp = new WrappedRelPath(os.up)

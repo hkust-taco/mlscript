@@ -1,0 +1,144 @@
+NOTE: This document was written by Codex and has not been deeply reviewed;
+it is not meant to be official documentation and
+is in fact likely to contain parts that are unintelligible to readers who lack sufficient context.
+
+
+# Pattern transformations
+
+The [language reference](reference.md#when-transformations-run) specifies
+when a transformation can run. This note explains how to check an implementation
+against that rule. The code links below point to the
+[pattern compilers](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/).
+
+## What counts as one evaluation?
+
+Consider an application of a pattern to one input. Follow the position of
+each transformation through the pattern and the corresponding part of the
+input. A single position can have several consumers. If a guard needs the
+output and the caller requests it too, compute it once and reuse the value.
+The same rule covers two aliases, a binding and a tuple element, and any
+copies of the success continuation created during compilation.
+
+Two occurrences of `P` in `[P, P]` occupy different positions even on
+`[v, v]`. The same holds for the operands of `P & P`. Each can require one
+evaluation. Equal values alone say nothing about whether the transformations
+or their captured environments agree. Equivalent applications can share work.
+A recursive descent, another fixed-point step or a fresh call can create
+another occurrence even at the same source location.
+
+| Consumer | When the value is needed |
+| --- | --- |
+| Guard, chained pattern or fixed-point step | Before testing or matching the output, even if the test fails |
+| Binding read by an enclosing transformation | When that enclosing computation needs the binding |
+| Field used only to build a successful result | After the enclosing match succeeds and a consumer requests that result |
+| Skipped alternative or rejected field's unused output | Never |
+
+For example, in `[1 => f(), 0]` on `[1, 1]`, the first test succeeds but
+the second fails. Nothing needs the value of `f()`. Conversely, in
+`(P as x where x == 0)` the guard needs the value of `P` even if it rejects.
+Moving every transformation to the end of a match would break the guard.
+Evaluating every successful field immediately does needless work and can
+throw or diverge in the first example.
+
+## Where the implementations share work
+
+* [SplitCompiler](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/SplitCompiler.scala)
+  passes outputs and bindings to success continuations. `LazyScrut.toLet`
+  can omit construction of an unused result while generating a split.
+  This is a code generation decision. It cannot delay a call past a later
+  field test at runtime. In particular, a named pattern's `unapply` can
+  already have built its output before the caller sees `MatchSuccess`.
+* [Instantiator](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/Instantiator.scala)
+  memoizes a definition and its instantiated pattern arguments. This keeps
+  recursive references finite. It does not cache a result for any runtime
+  input.
+* [Compiler](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/Compiler.scala)
+  deduplicates patterns into labels and reuses a matcher function for a set
+  of labels and a result mode. At runtime, a field matcher can return one result for several
+  references to the same label on the same field. `MatchOnly` returns
+  success flags. `Full` also produces bindings and outputs. In full mode
+  building all field results before selecting an alternative can force
+  transformations that no selected path needs.
+
+Both matchers finish the inner choice before checking an enclosing guard.
+In `([x, _] | [_, x]) where x > 0` on `[0, 2]`, the first arm binds
+`x` to `0`. The guard rejects the match. Moving the guard into each arm
+would let the second arm succeed with `x` bound to `2`.
+
+In an ordinary split, normalization fills an open end with the next
+alternative. Putting the guard at that open end would let its failure
+retry the choice. For a guarded pattern containing a choice, `SplitCompiler`
+finishes the inner split with the winning bindings and any requested
+outputs, then checks the guard outside it. A prefix match can also pass
+on the unconsumed suffix. Without an inner choice the guard can run
+directly in the success continuation.
+
+A compiled guard calls a matcher for the entire guarded pattern.
+A Boolean caller can require a value-producing matcher for the guard's
+bindings. For example, in `[x, 1 => f()] where x > 0` a Boolean match
+needs the value of `x` but only a test of the second element. The
+compiler keeps aliases read by the guard and requests Boolean matchers
+for unused transformations. It caches these separately from matchers
+that return bindings and outputs. The [compiled guard tests](../hkmc2/shared/src/test/mlscript/slop/CompiledPatternGuards.mls)
+exercise both modes inside one matcher.
+
+Keeping one matcher per label set and mode limits code growth. To preserve that
+sharing, distinguish computing structural tests from requesting the output
+of a successful test. Any deferred computation must retain the correct
+input and captured bindings and reuse its value for every consumer of that
+occurrence. A cache keyed solely by input identity would conflate different
+transformations. A cache keyed solely by a pattern label would conflate
+different inputs across fields, calls or iterations.
+
+## Observing allocation sharing
+
+The [identity tests](../hkmc2/shared/src/test/mlscript/ups/transformation/PatternIdentity.mls)
+check the values separately from the implementation's allocation choices.
+The [mutable-cell regression](../hkmc2/shared/src/test/mlscript/slop/PatternAllocationSharing.mls)
+makes sharing visible by mutating a result **after** the match.
+
+```mlscript
+open annotations.{ compile }
+
+data class Box(value)
+class Cell() {
+  mut val n = 0
+}
+pattern Allocate = _ => Cell()
+pattern Twice = Box(Allocate) & Box(Allocate)
+pattern Separate = Box(_ => Cell()) & Box(_ => Cell())
+pattern Positions = [Allocate, Allocate]
+
+fun observe(a: Cell, b: Cell) = {
+  set a.n = 42
+  [a.n, b.n]
+}
+
+if Box(1) is Twice as [Box(a), Box(b)] then observe(a, b)
+if Box(1) is @compile Twice as [Box(a), Box(b)] then observe(a, b)
+if Box(1) is @compile Separate as [Box(a), Box(b)] then observe(a, b)
+if [1, 1] is @compile Positions as [a, b] then observe(a, b)
+```
+
+On the JS backend the four results were `[42, 0]`, `[42, 42]`, `[42, 0]`
+and `[42, 0]`. Compiled `Twice` reads one field result twice. In `Separate`
+the two source terms have distinct identities. In `Positions` the same
+generated function runs on different tuple elements. These observations
+are implementation-defined. Before mutation every cell must contain zero.
+
+## Regression checks and limitations
+
+The [evaluation tests](../hkmc2/shared/src/test/mlscript/slop/CompiledPatternEffects.mls)
+use counters as instrumentation. Programs cannot rely on effects in
+transformations. The partial `Zero.apply` example exposes the compiled
+alternative bug without a counter. The `:fixme` cases distinguish premature
+evaluation by compiled field matchers from the earlier output that both
+implementations compute when a later field fails.
+
+The [tuple spread tests](../hkmc2/shared/src/test/mlscript/ups/examples/TupleSpread.mls)
+exercise another distinction. `matchComponents` gives the middle pattern
+one slice. A binding can consume its output directly. Rebuilding the tuple
+places that same output in a spread with the source spread kind. The old
+Boolean palindrome avoids rebuilding the tuple, which explains why it can
+run despite its ill-typed spread. `GuardedPalindrome` keeps its result
+iterable on every successful path.

@@ -158,5 +158,9 @@ pattern List(a) = null | Pair(a, List)
 //│ ║  l.+1: 	pattern List(a) = null | Pair(a, List)
 //│ ╙──      	                  ^^^^
 
+// Use a well-formed definition for the runtime check. The rejected
+// declaration above has no value to extract on its null alternative.
+pattern List(a) = (null as a) | Pair(a, List)
+
 null is @compile List
 //│ = true

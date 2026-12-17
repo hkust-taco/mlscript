@@ -96,10 +96,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   private def erroneousRef(ref: NewResolvable): Bool =
     ref.isErroneous || ref.resolvedTargets.exists(_.defn.exists(_.isErroneous))
   
-  /** Selections on a name already reported as missing (see NewResolver.settleUnboundReferences)
-    * have no target either, which needs no other error. */
+  /** Selections on a name already reported as missing (see NewResolver.settleUnboundReferences),
+    * or on a name bound to an error symbol because its definition was reported as failing
+    * (such as the name of a missing import), have no target either, which needs no other error. */
   private def missingName(prefix: Term): Bool = prefix.withoutCaptures match
     case ref: UnresolvedRef => ref.isErroneous
+    case MemberRef(_: ErrorSymbol) => true
     case _ => false
   
   /** Lowering introduces references after resolution has finished. Their known
@@ -835,7 +837,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   
   private def isImplicitNullaryCall(defnSym: DefinitionSymbol[?]): Bool =
     defnSym.defn.exists:
-      case td: TermDefinition => (td.k is syntax.Fun) && td.physicalParams.isEmpty
+      case td: TermDefinition => (td.k is syntax.Fun) && td.physicalParams.isEmpty && td.hasDeclareModifier.isEmpty
       case _ => false
   
   /** Rejects a runtime property lookup when a known target requires a fixed-size number conversion.
@@ -857,7 +859,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           source = Diagnostic.Source.Compilation)
 
   /** Consume wildcard lookup results, retaining the receiver selected by resolution. */
-  private def openSelection(ref: UnresolvedRef)(k: (Term, Opt[BlockMemberSymbol], Opt[DefinitionSymbol[?]]) => Block)(using LoweringCtx): Block =
+  private def wildcardImportSelection(ref: UnresolvedRef)(k: (Term, Opt[BlockMemberSymbol], Opt[DefinitionSymbol[?]]) => Block)(using LoweringCtx): Block =
     // A dynamic candidate also covers known fields on the same receiver. Keep
     // other receivers distinct: a wildcard name must identify which object to read.
     val dynamic = ref.dynamicPrefixes.distinct
@@ -875,17 +877,27 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           case S(target) => k(prefix, member, S(target))
           case N if targets.nonEmpty && !strictResolution => dynamicSelection(ref)(k(prefix, member, N))
           case N => fail:
-            ErrorReport(msg"Wildcard-open reference '${ref.id.name}' requires one resolved definition" -> ref.toLoc ::
+            ErrorReport(msg"Wildcard-import reference '${ref.id.name}' requires one resolved definition" -> ref.toLoc ::
               targets.map(target => msg"target: ${target.describeKind}" -> target.toLoc),
               source = Diagnostic.Source.Compilation)
       case Nil => fail:
-        ErrorReport(msg"Name not found in wildcard opens: ${ref.id.name}" -> ref.toLoc :: Nil,
+        ErrorReport(msg"Name not found in wildcard imports: ${ref.id.name}" -> ref.toLoc :: Nil,
           source = Diagnostic.Source.Compilation)
       case candidates => fail:
-        ErrorReport(msg"Wildcard-open reference '${ref.id.name}' is ambiguous" -> ref.toLoc ::
-          candidates.flatMap: (prefix, member) =>
-            member.toList.map(member => msg"candidate: ${member.describe} '${member.nme}' defined here" -> member.toLoc) :::
-              (msg"Opened here" -> prefix.toLoc) :: Nil
+        // Diagnostics call a wildcard an import, whether an `open` or an `import` statement introduces it.
+        // The note at each wildcard states what that wildcard contributes: a member that resolution found
+        // in its receiver, or any name when the shape of the receiver is unknown. A note that only says
+        // "imported here" makes a receiver of unknown shape read as a second import of the candidate
+        // listed before it.
+        ErrorReport(msg"Wildcard-import reference '${ref.id.name}' is ambiguous" -> ref.toLoc ::
+          candidates.flatMap:
+            case (prefix, S(member)) =>
+              // A member symbol without a definition has no kind to report.
+              val kind = if member.symbols.isEmpty then "Member" else member.describe.capitalize
+              (msg"The wildcard import here imports member '${member.nme}'" -> prefix.toLoc) ::
+                (msg"${kind} '${member.nme}' is defined here" -> member.toLoc) :: Nil
+            case (prefix, N) =>
+              (msg"The wildcard import here may import member '${ref.id.name}' from a value of unknown shape" -> prefix.toLoc) :: Nil
           ,
           source = Diagnostic.Source.Compilation)
 
@@ -1112,10 +1124,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         // * Functions defined in local scopes with no parameter lists are getters
         // * and are lowered to functions with an empty parameter list
         // * (non-local functions are compiled into getter methods selected on some prefix)
-        if isImplicitNullaryCall(td.tsym) then
-          return k(Call(
-              bs.asMemberRef(disamb.get).withLocOf(ref), Nil ne_:: Nil
-            )(CallMetadata(isMlsFun = true, mayRaiseEffects = true, annots), ref.toLoc))
+        return k(Call(
+            bs.asMemberRef(td.tsym).withLocOf(ref), Nil ne_:: Nil
+          )(CallMetadata(isMlsFun = true, mayRaiseEffects = true, annots), ref.toLoc))
       case S(td: TermDefinition) =>
         td.tsym.owner match
         case S(owner) =>
@@ -1193,6 +1204,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         )(Tree.DummyApp, N, FlowSymbol.app())
         extractAnnots(rewritten, acc)
       case st.Annotated(annot, trm) => extractAnnots(trm.instantiated, annot :: acc)
+      // A capture records a resolution boundary. Its underlying expression receives the call annotations.
+      case st.Capture(base, _) => extractAnnots(base.instantiated, acc)
       case _ => (acc, t)
     
     val insted = t.instantiated
@@ -1293,10 +1306,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
               , S(t), source = Diagnostic.Source.Compilation)
         else ref(t, annots, N, inStmtPos = inStmtPos)(k)
     case ref: UnresolvedRef =>
-      openSelection(ref)((prefix, member, target) =>
+      wildcardImportSelection(ref)((prefix, member, target) =>
         setupNamedSelection(prefix, memberIdent(ref.id, member), target, ref.keyAccess, ref.toLoc)(k))
-    case Capture(base, thru) =>
-      term(base, inStmtPos = inStmtPos)(k)
     case t @ st.Ref(sym) =>
       ref(t, annots, N, inStmtPos = inStmtPos)(k)
     case st.Resolved(t @ st.Ref(bsym), sym) =>
@@ -1406,7 +1417,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
             def wasmIntrinsicSubterm(owner: Opt[InnerSymbol]): Path = owner match
               case S(mod: ModuleOrObjectSymbol) =>
                 if mod is ctx.builtins.wasm.module then
-                  State.wasmSymbol.asSimpleRef
+                  ctx.builtins.wasm.bms.asMemberRef(mod)
                 else
                   wasmIntrinsicSubterm(mod.defn.flatMap(_.owner)).sel(mod)
               case _ => lastWords(s"Unexpected owner '$owner' while traversing wasm intrinsic path")
@@ -1451,7 +1462,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case sel: NewSel => newSelection(sel): (prefix, name, target) =>
         subTerm_nonTail(prefix): p =>
           selectionPath(sel, p, name, target)(conclude)
-      case ref: UnresolvedRef => openSelection(ref): (prefix, member, target) =>
+      case ref: UnresolvedRef => wildcardImportSelection(ref): (prefix, member, target) =>
         subTerm_nonTail(prefix): p =>
           namedSelection(p, memberIdent(ref.id, member), target, ref.keyAccess, ref.toLoc, false)(conclude)
       case sel @ Sel(prefix, nme) =>
@@ -1536,7 +1547,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
             ErrorReport(msg"Assignment requires one resolved member" -> ref.toLoc :: Nil,
               source = Diagnostic.Source.Compilation)
       case ref: UnresolvedRef =>
-        openSelection(ref): (prefix, member, target) =>
+        wildcardImportSelection(ref): (prefix, member, target) =>
           assignSelected(prefix, memberIdent(ref.id, member), ref, target, ref.dynamicPrefixes.nonEmpty)
       case sel: NewSel => newSelection(sel): (prefix, name, target) =>
         sel.tupleIndex match
@@ -1721,7 +1732,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         msg"Cannot compile ${t.describe} term that was not elaborated (maybe elaboration was one in 'lightweight' mode?)" ->
           t.toLoc :: Nil,
         source = Diagnostic.Source.Compilation)
-    case _: Term.DynTy | _: CompType | _: Neg | _: Term.FunTy | _: Term.Forall | _: Term.WildcardTy | _: Term.Unquoted | _: LeadingDotSel | _: Term.Constrained | _: Term.Annotated
+    case _: Term.DynTy | _: CompType | _: Neg | _: Term.FunTy | _: Term.Forall | _: Term.WildcardTy | _: Term.Unquoted | _: LeadingDotSel | _: Term.Constrained | _: Term.Annotated | _: Term.Capture
     => fail:
       ErrorReport(
         msg"Unexpected term form in expression position (${t.describe})" ->
@@ -2083,7 +2094,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     summon[Erasure].requireCompleted(main)
     
     val (imps, funs, rest) = splitBlock(main.stats, Nil, Nil, Nil)
-    if summon[Erasure].hasErrors then return Program(imps.map(imp => imp.sym -> imp.str), compError)
+    val imports = imps.map(imp => ImportSpec(imp.sym, imp.str, imp.kind))
+    if summon[Erasure].hasErrors then return Program(imports, compError)
     
     // * File-level values participate in the compilation unit's default export and private ABI.
     // * Only values inside local blocks can be replaced by fresh variables without breaking that linkage.
@@ -2095,7 +2107,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         block(funs ::: rest, R(main.res))(ImplctRet)
     
     Program(
-      imps.map(imp => imp.sym -> imp.str),
+      imports,
       blk
     )
   
@@ -2225,6 +2237,17 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           msg"This annotation has no effect." -> annot.toLoc ::
           message -> receiver.toLoc :: Nil)
     
+    if annotations.isEmpty then return
+
+    // An unqualified getter reference lowers to a zero-argument Call carrying the annotations.
+    // A property selection on an object lowers to a Select, even if its JS property is a getter.
+    val callsGetter = receiver match
+      case st.Resolved(_: st.Ref, sym) => isImplicitNullaryCall(sym)
+      case ref: st.MemberRef => ref.resolvedTargets match
+        case sym :: rest => isImplicitNullaryCall(sym) && rest.forall(_ is sym)
+        case _ => false
+      case _ => false
+
     annotations.foreach:
       case Annot.Untyped() => ()
       case a: Annot.Unsafe => receiver match
@@ -2233,12 +2256,12 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case annot: Annot.Trm => receiver match
         case st.App(BuiltinRef(_), _) => warn(annot)
         case st.App(_, _) | New(_, _, _) | DynNew(_, _) | Mut(_: New | _: DynNew) => ()
-        case st.Resolved(_, defnSym) if isImplicitNullaryCall(defnSym) => ()
+        case _ if callsGetter => ()
         case _ => warn(annot)
       case a @ Annot.TailCall() => receiver match
         case st.App(BuiltinRef(_), _) => warn(a, S(msg"The @tailcall annotation has no effect on calls to built-in symbols."))
         case st.App(_, _) => ()
-        case st.Resolved(_, defnSym) if isImplicitNullaryCall(defnSym) => ()
+        case _ if callsGetter => ()
         case _ => warn(a)
       // a lambda has a single parameter list, so only `@affine(0)` means anything on it
       case a @ Annot.Affine(0) => receiver match

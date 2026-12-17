@@ -145,7 +145,7 @@ fun skipFirst(first, ...tail) = readSpread(...tail)
 skipFirst(...([0, {value: 15}] as dyn))
 //│ = 15
 
-// A known and a dynamic alternative for one open still name one runtime receiver.
+// A known and a dynamic alternative for one wildcard import still name one runtime receiver.
 :expect 16
 fun mixedOpen() =
   let source = if hide(true) then ({value: 16} as dyn) else {value: 17}
