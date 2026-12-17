@@ -1,7 +1,7 @@
 :..
 :invalml
 
-// Only the innermost ascription fails. The surrounding checks share its operand.
+// Only the innermost ascription fails. Diagnose the literal once.
 :e
 fun nested: () -> Str
 fun nested() = (((1 as Str) as Str) as Str)
@@ -9,31 +9,15 @@ fun nested() = (((1 as Str) as Str) as Str)
 //│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
 //│ ║        	                  ^
 //│ ╙── because: cannot constrain  Int  <:  Str
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
-//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  Int  <:  Str
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
-//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  Int  <:  Str
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
-//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  Int  <:  Str
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
-//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  Int  <:  Str
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
-//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  Int  <:  Str
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
-//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  Int  <:  Str
-//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
-//│ ║  l.+2: 	fun nested() = (((1 as Str) as Str) as Str)
-//│ ║        	                  ^
-//│ ╙── because: cannot constrain  Int  <:  Str
+
+// InvalML assigns Int to integer literals. Widening to Int | Str hides that precision.
+:e
+fun narrower: () -> Int
+fun narrower() = 1 as (Int | Str)
+//│ ╔══[COMPILATION ERROR] Type error in type ascription with expected type Int
+//│ ║  l.+2: 	fun narrower() = 1 as (Int | Str)
+//│ ║        	                 ^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Int ∨ Str  <:  Int
+
+fun higher: () -> (([A] -> A -> A) -> Int)
+fun higher() = (f => f(1)) as (([B] -> B -> B) -> Int)
