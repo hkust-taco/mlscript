@@ -3873,7 +3873,7 @@ class NewResolver:
     * of a declared type, and the patterns testing the same scrutinee as `pattern`, observe none. */
   private def matchObservedShapePat(shape: Shape, pattern: Pattern)(matched: ShapeListener[Shape])(using ResolutionContext, SrcScope): Unit =
     shape match
-      case value @ Marked(_: InstanceShape, _) if pattern.isInstanceOf[Pattern.Constructor] || pattern.isInstanceOf[Pattern.Tuple] =>
+      case value @ Marked(_: InstanceShape, _) if pattern.isInstanceOf[Pattern.Tuple] =>
         listenInstanceViews(value)(matchObservedShapePat(_, pattern)(matched))
         return
       case _ => ()
@@ -4110,9 +4110,9 @@ class NewResolver:
               case Marked(base: BaseShape, _) if !base.isInstanceOfClass(cls) =>
                 subclass(base.defn)
               case _ => check(sh, N)
-            shape match
-              case sh: TermShape => narrow(sh)
-              case sh: SymShape => fromSymbol(sh, narrow, ctor.target, _ => (), false)
+            // Only a nominal test needs the member view. A named pattern can simply
+            // pass a deferred type through to a caller that specializes it later.
+            patternValues(shape, ctor.target)(value => listenInstanceViews(value)(narrow))
           case use: DefinedPatternShape => rctx.patternResultsOf(use.defn.sym) match
             case S(results) =>
               patternValues(shape, ctor.target)(enterDefinition(use, _, results.input))

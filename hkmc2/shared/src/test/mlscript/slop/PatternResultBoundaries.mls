@@ -94,20 +94,11 @@ direct[Str]('ok).toUpperCase()
 //│ = "OK"
 
 // Giving the wildcard a name should preserve the same type argument.
-:fixme
+:expect "OK"
 private pattern Pass = _
 private fun passed[T](x: T) = if x is Pass as y then y
 passed[Str]('ok).toUpperCase()
-//│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+3: 	passed[Str]('ok).toUpperCase()
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
-//│ ║  l.+2: 	private fun passed[T](x: T) = if x is Pass as y then y
-//│ ║        	                         ^
-//│ ╟── Type parameter 'T' does not specify a member interface.
-//│ ║  l.+2: 	private fun passed[T](x: T) = if x is Pass as y then y
-//│ ╙──      	                   ^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ = "OK"
 
 
 // No range or class test can recover the caller's string here.
