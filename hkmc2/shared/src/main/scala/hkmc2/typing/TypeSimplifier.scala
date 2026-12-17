@@ -17,7 +17,7 @@ private[logicsub] object TypeSimplifier:
     def literalBounds: DisplayBounds = DisplayBounds(bounds.map(_.c), Map.empty)
 
   // False inside a disjunction. The solver diagnoses an unconditional failure.
-  private val impossible = SubOr(Top, Bot)
+  private val impossible = SubOr(Top, Bot, N)
 
   private def plainTag(t: ClassLikeType): Bool = t.args.isEmpty && t.refinement.isEmpty
 
@@ -265,13 +265,13 @@ private[logicsub] object TypeSimplifier:
           case (a: ClassLikeType, b: ClassLikeType) => plainTag(a) && disjoint(a, b)
           case _ => false)
         suffix match
-          case None => (if refuted then impossible else SubOr(x, y)) :: Nil
+          case None => (if refuted then impossible else SubOr(x, y, N)) :: Nil
           case Some(cs) =>
             val next = failed.updated(x, y :: failed.getOrElse(x, Nil))
             val tail = cs match
               case k :: Nil => go(k, next, true)
               case ks => mergeUpperBounds(ks.flatMap(go(_, next, true)).distinct.map(Bound(_, None))).map(_.c)
-            if tail.contains(impossible) then (if refuted then impossible else SubOr(x, y)) :: Nil
+            if tail.contains(impossible) then (if refuted then impossible else SubOr(x, y, N)) :: Nil
             else if refuted || tail.isEmpty then tail
             else SubOr(x, y, Some(tail)) :: Nil
     mergeUpperBounds(bounds.flatMap(b => go(b.c, Map.empty, false).map(c => b.copy(c = c))).distinct)
@@ -717,7 +717,7 @@ private[logicsub] object TypeSimplifier:
     require(tvs.forall(!_.isSkolem))
     val bounds = tvs.flatMap: v =>
       ctx.varSt.get(v.sym).toList.flatMap: st =>
-        st.lowerBounds.map(t => Bound(SubOr(t, v), Some(v))) :::
+        st.lowerBounds.map(t => Bound(SubOr(t, v, N), Some(v))) :::
           st.upperBounds.iterator.map(Bound(_, Some(v))).toList
     val raw = Result(body, bounds ::: extruded.map(Bound(_, None)))
     val view = simplify(raw, tvs.toSet)

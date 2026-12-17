@@ -284,7 +284,7 @@ class InstSymbol(val origin: Symbol)(using State) extends LocalSymbol:
   override def toLoc: Option[Loc] = origin.toLoc
   def subst(using sub: SymbolSubst): InstSymbol = sub.mapInstSym(this)
 
-class InfVarSymbol(val origin: Symbol | Term, val hint: Str = "")(using State) extends LocalSymbol:
+class InfVarSymbol(val origin: Symbol | Term, val hint: Str)(using State) extends LocalSymbol:
   override def nme: Str = origin match
     case x: Symbol => x.nme ++ hint
     case x: Term => hint

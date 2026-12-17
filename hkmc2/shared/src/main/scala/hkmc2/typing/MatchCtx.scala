@@ -93,7 +93,7 @@ private[logicsub] object MatchCtx:
         case Never => N
         // A failed scrutinee excludes neither side of a pattern test.
         case Test(s, _, _) if s.tpe.toBasic === ctx.prim.recovery => S(Nil)
-        case Test(s, p, pos) => S(SubOr(s.tpe, if pos then ~p else p) :: Nil)
+        case Test(s, p, pos) => S(SubOr(s.tpe, if pos then ~p else p, N) :: Nil)
         // Independent sets of scrutinees admit a joint assignment whenever
         // each side admits one. Shared scrutinees need a common refinement.
         case Both(l, r) if !l.subjects.exists(r.subjects) =>
@@ -104,14 +104,14 @@ private[logicsub] object MatchCtx:
         case _ =>
           val s = path.tests.head.subject
           val edges = path.partition(s).flatMap: (r, tail) =>
-            guard(tail).map(rest => if r === Top || s.tpe.toBasic === ctx.prim.recovery then rest else SubOr(s.tpe, ~r) :: rest)
+            guard(tail).map(rest => if r === Top || s.tpe.toBasic === ctx.prim.recovery then rest else SubOr(s.tpe, ~r, N) :: rest)
           edges match
             case Nil => N
             case edge :: Nil => S(edge)
             case alternatives =>
-              val reached = InfVar(ctx.lvl, InfVarSymbol(TempSymbol(S(s.ref), N, "reach")), false)
-              alternatives.foreach(edge => ctx.constrain(edge.foldRight(SubOr(Top, reached))(_.or(_))))
-              S(SubOr(reached, Bot) :: Nil)
+              val reached = InfVar(ctx.lvl, InfVarSymbol(TempSymbol(S(s.ref), N, "reach"), ""), false)
+              alternatives.foreach(edge => ctx.constrain(edge.foldRight(SubOr(Top, reached, N))(_.or(_))))
+              S(SubOr(reached, Bot, N) :: Nil)
       )
 
     /** A statically excluded arm needs no constraints or effects. */
@@ -148,9 +148,9 @@ private[logicsub] object MatchCtx:
           case alternatives =>
             // A lexical binding can capture the projection beyond this scope.
             // Its bounds retain the possible values after the arm has returned.
-            val value = InfVar(base.lvl, InfVarSymbol(s.ref.sym), false)
+            val value = InfVar(base.lvl, InfVarSymbol(s.ref.sym, ""), false)
             alternatives.foreach: (r, rest) =>
-              val bound = SubOr(s.tpe & r, value)
+              val bound = SubOr(s.tpe & r, value, N)
               split.constrain(rest, bound)
             projections += value.sym -> s
             value
@@ -176,5 +176,5 @@ private[logicsub] object MatchCtx:
                 case i: InfVar if vars.contains(i.sym) => s.tpe & r
                 case _ => super.apply(pol)(t)
             val bound = Replace(c)
-            emit(rest, vs, if r === Top then bound else SubOr(s.tpe, ~r).or(bound))
+            emit(rest, vs, if r === Top then bound else SubOr(s.tpe, ~r, N).or(bound))
       emit(path, used.toList, c)

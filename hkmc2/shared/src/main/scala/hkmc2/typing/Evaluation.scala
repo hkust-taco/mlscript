@@ -93,8 +93,8 @@ private[logicsub] final class Evaluation:
         else if !boundValue(origin) && !required.types.forall(t => prefix.contains(t) || live.contains(t)) then
           prefix = prefix ++ required.assuming(live)
           if prefix.size > 1 then
-            val reached = InfVar(ctx.lvl, InfVarSymbol(TempSymbol(S(origin), N, "reach")), false)
-            ctx.constrain(prefix.guard(SubOr(Top, reached)))
+            val reached = InfVar(ctx.lvl, InfVarSymbol(TempSymbol(S(origin), N, "reach"), ""), false)
+            ctx.constrain(prefix.guard(SubOr(Top, reached, N)))
             prefix = CallDomain.of(Iterator.single(reached))
 
   /** A subexpression exports the conditions on its result explicitly. Its

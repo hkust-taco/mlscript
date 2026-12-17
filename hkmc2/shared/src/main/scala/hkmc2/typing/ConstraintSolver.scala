@@ -41,7 +41,7 @@ object CCtx:
     CCtx(new Cache, Nil, origin, exp)
 
 object ConstraintSolver:
-  private def log(msg: => Any, noIndent: Bool = false)(using tl: TL) = tl.log(msg, noIndent)
+  private def log(msg: => Any)(using tl: TL) = tl.log(msg, false)
 
   /** Enforces the obligations on captured values when leaving an explicit signature or binder scope.
     * Only types expressible in the enclosing scope can constrain its variables.
@@ -75,7 +75,7 @@ object ConstraintSolver:
               // so recursive bounds share the same enclosing variable.
               val proxy = InfVar(outer.lvl, InfVarSymbol(InstSymbol(v.sym), v.sym.hint), false)
               variables.update(key, proxy)
-              inner.unguarded.constrain(if pol then SubOr(v, proxy) else SubOr(proxy, v))
+              inner.unguarded.constrain(if pol then SubOr(v, proxy, N) else SubOr(proxy, v, N))
               proxy
           })
 
@@ -89,7 +89,7 @@ object ConstraintSolver:
     * union must be empty for the union to be empty. */
   private[logicsub] def emptyAlternatives(components: Iterator[Type]): Ls[SubOr] =
     val leaves = List.newBuilder[SubOr]
-    CallDomain.foreachFactor(components)(t => leaves += SubOr(t, Bot))
+    CallDomain.foreachFactor(components)(t => leaves += SubOr(t, Bot, N))
     leaves.result()
 
   private def requireAlternative(choices: Ls[SubOr])(using ctx: KCtx, cctx: CCtx, tl: TL, raise: Raise): Unit =
@@ -119,7 +119,7 @@ object ConstraintSolver:
       case y: ClassLikeType if y.args.isEmpty && x.sym.isSubtagOf(y.sym) =>
         if y.refinement.forall(f => x.fieldsByLabel.contains(f._1)) then
           val fields = y.refinement.iterator.filterNot((l, t) => cctx.cache.facts.below(x.fieldsByLabel(l), t))
-          if !fields.hasNext then return Some(SubOr(Bot, Top) :: Nil)
+          if !fields.hasNext then return Some(SubOr(Bot, Top, N) :: Nil)
           val (label, field) = fields.next()
           if fields.hasNext then return None
           matches.get(label) match
@@ -129,7 +129,7 @@ object ConstraintSolver:
                 field.hasSpineVariable && !prev.partialpattern => return None
             case prev => matches.update(label, prev.fold(field)(_ | field))
       case _ => return None
-    val choices = matches.iterator.map((l, t) => SubOr(x.fieldsByLabel(l), t)).toList
+    val choices = matches.iterator.map((l, t) => SubOr(x.fieldsByLabel(l), t, N)).toList
     // A general comparison can produce a lower bound on a variable. The graph
     // can store this as the final obligation. Earlier alternatives must be
     // checkable under a suffix, including after later instantiation.
@@ -139,7 +139,7 @@ object ConstraintSolver:
       Some(emptyAlternatives(unmatched) ::: guards ::: general)
 
   private def arrowPost(arrow: ClassLikeType, target: ClassLikeType): Ls[SubOr] =
-    arrow.args.tail.lazyZip(target.args.tail).map((a, b) => SubOr(a.posPart, b.posPart))
+    arrow.args.tail.lazyZip(target.args.tail).map((a, b) => SubOr(a.posPart, b.posPart, N))
 
   // D-Fun. Coverage and domain comparisons apply even if the result is never
   // observed. A result or effect comparison applies only on that arrow's domain.
@@ -151,9 +151,9 @@ object ConstraintSolver:
       val domain = arrow.args.head.negPart
       (if arrows.tail.isEmpty then Top else domain.discriminator, domain, arrow)
     if cases.isEmpty || arrows.tail.nonEmpty then
-      ctx.constrain(SubOr(in, cases.iterator.map(_._1).foldLeft[Type](Bot)(_ | _)))
+      ctx.constrain(SubOr(in, cases.iterator.map(_._1).foldLeft[Type](Bot)(_ | _), N))
     cases.foreach: (pattern, domain, arrow) =>
-      ctx.constrain(SubOr(in & pattern, domain))
+      ctx.constrain(SubOr(in & pattern, domain, N))
       ctx.constrain(SubOr(in, ~pattern, Some(arrowPost(arrow, target))))
 
   /** Decomposes compatible record tags into obligations on their fields and
@@ -165,7 +165,7 @@ object ConstraintSolver:
     // A missing argument is unrestricted. Only target slots require a check.
     val args = srcArgs.padTo(dst.args.length, Wildcard.empty)
     val slots = args.lazyZip(dst.args).flatMap(ctx.subArg)
-    val fields = dst.refinement.iterator.map((l, y) => SubOr(src.fieldsByLabel(l), y))
+    val fields = dst.refinement.iterator.map((l, y) => SubOr(src.fieldsByLabel(l), y, N))
     val post = (slots.iterator ++ fields).filterNot(c => facts.below(c.x, c.y)).toList
     if post.isEmpty then return Nil
     // For a single comparison the compared field's own emptiness already
@@ -200,7 +200,7 @@ object ConstraintSolver:
     (c.x.toBasic, c.y.toBasic) match
       case (src: ClassLikeType, dst: ClassLikeType) if isArrow(src) && isArrow(dst) =>
         val in = dst.args.head.negPart
-        SubOr(in, src.args.head.negPart) :: SubOr(in, Bot, Some(arrowPost(src, dst))) :: Nil
+        SubOr(in, src.args.head.negPart, N) :: SubOr(in, Bot, Some(arrowPost(src, dst))) :: Nil
       case (src: ClassLikeType, dst: ClassLikeType) if src.sym === dst.sym && src.sym != ctx.prim.fnSym &&
           dst.refinement.forall(f => src.fieldsByLabel.contains(f._1)) =>
         recordObligations(src, src.args, dst, facts)
@@ -223,12 +223,12 @@ object ConstraintSolver:
             case (d, _) :: rest => rest.forall(r => facts.apart(d, r._1))
             case Nil => true
           } then return c :: Nil
-        val coverage = SubOr(in, cases.iterator.map(_._1).reduceLeft[Type](Union.apply))
+        val coverage = SubOr(in, cases.iterator.map(_._1).reduceLeft[Type](Union.apply), N)
         coverage :: cases.map((d, a) => SubOr(in, Neg(d), Some(arrowPost(a, dst))))
       case _ => c :: Nil
 
   private def recoverBound(t: Type)(using ctx: KCtx): Opt[SubOr] = t.toBasic match
-    case v: InfVar if !v.isSkolem => S(SubOr(ctx.prim.recovery, v))
+    case v: InfVar if !v.isSkolem => S(SubOr(ctx.prim.recovery, v, N))
     case _ => N
 
   /** Preserve recovery through a call or projection on an inferred value.
@@ -293,7 +293,7 @@ object ConstraintSolver:
         val nc = (~rest).toDnf // always cache the normal form to avoid unexpected cache misses
         log(s"New bound: ${v.showDbg} <: ${nc.showDbg}")
         cctx.nest(v.toDnf -> nc) givenIn:
-          ctx.addub(v, nc)
+          ctx.addub(v, nc, N)
       case Conj(v2 = S(v)) =>
         val rest = conj.copy(v2 = N).withinLevel(v.lvl)
         val c = rest.toDnf // always cache the normal form to avoid unexpected cache misses
@@ -335,11 +335,11 @@ object ConstraintSolver:
           val u = xs.map(_.args(k).negPart.discriminator)
           val w = u.reduce[Type](_|_)
           val in = y.args(k)
-          ctx.constrain(SubOr(in.negPart, w))
+          ctx.constrain(SubOr(in.negPart, w, N))
           u.lazyZip(xs).foreach: (p, c) =>
-            val d = SubOr(in.negPart, ~p)
+            val d = SubOr(in.negPart, ~p, N)
             val r = y.copy(args = y.args.updated(k, Wildcard(p & in.negPart, in.posPart)))
-            val s = SubOr(c, r)
+            val s = SubOr(c, r, N)
             ctx.constrain(d.or(s))
         else cctx.err
       case Conj(k @ NF.Inter(x :: xs), NF.Union(ys @ (_ :: _)), N,N,ws,zs) =>

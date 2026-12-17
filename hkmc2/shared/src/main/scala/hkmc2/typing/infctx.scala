@@ -17,7 +17,7 @@ import utils.Scope
 /** A subtype constraint with an optional fallback. With no fallback the
   * obligation is `x <: y`. With a fallback it is `(x <: y) ∨ (c₁ ∧ … ∧ cₙ)`.
   * An empty conjunction is true, so `Some(Nil)` makes the whole clause vacuous. */
-final case class SubOr(x: Type, y: Type, cs: Opt[Ls[SubOr]] = N):
+final case class SubOr(x: Type, y: Type, cs: Opt[Ls[SubOr]]):
   def lvl: Int = x.lvl max y.lvl max cs.fold(0)(_.map(_.lvl).max)
   // Cache the arms up to the first conjunction. Persistent sets let several
   // derived clauses extend one long inherited spine without rescanning it.
@@ -126,13 +126,13 @@ trait KCtx(using val prim: PrimCtx):
   /** Declared bounds available when testing a rigid atom in either polarity. */
   def skolemBounds(v: InfVar, positive: Bool): Iterator[Type]
   def subArg(x: TypeArg, y: TypeArg): Ls[SubOr] =
-    SubOr(x.posPart,y.posPart) :: SubOr(y.negPart,x.negPart) :: Nil
+    SubOr(x.posPart,y.posPart, N) :: SubOr(y.negPart,x.negPart, N) :: Nil
   def constrain(c: SubOr)(using CCtx, TL, Raise) = c match
     case SubOr(x,y,N) => ConstraintSolver.constrain(x,y)(using this)
     case SubOr(x,y,S(Nil)) =>
     case SubOr(x,y,S(cs)) => ConstraintSolver.constrain(x,y)(using SuffixCtx(cs, this))
 
-  def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]] = N)(using CCtx, TL, Raise): Unit
+  def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]])(using CCtx, TL, Raise): Unit
   def addlb(lb: Type, s: InfVar)(using CCtx, TL, Raise): Unit
   def err(parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])
     (using CCtx, TL, Raise, Scope): Unit
@@ -191,7 +191,7 @@ class InfCtx(
   def nestWithOuter(outer: InfVar): InfCtx = InfCtx(Some(this), HashMap.empty, outRegAcc | outer, levelScopes :+ new ConstraintScope)
   def nextLevel: InfCtx = InfCtx(Some(this), HashMap.empty, outRegAcc, levelScopes :+ new ConstraintScope)
 
-  def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]] = N)(using CCtx, TL, Raise): Unit =
+  def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]])(using CCtx, TL, Raise): Unit =
     val k = SubOr(s, ub, cs)
     if s.lvl < k.lvl then constraintScope.store(k, constraintScope.extruded)
     else
@@ -304,7 +304,7 @@ object InfCtx:
   * `suffix` obligations to `cont`. Both fields participate in the solver's visit key. */
 final case class SuffixCtx(suffix: Ls[SubOr], cont: KCtx)(using PrimCtx) extends KCtx:
   def skolemBounds(v: InfVar, positive: Bool): Iterator[Type] = cont.skolemBounds(v, positive)
-  def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]] = N)(using CCtx, TL, Raise) = cs match
+  def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]])(using CCtx, TL, Raise) = cs match
     case N => cont.addub(s, ub, S(suffix))
     case S(Nil) =>
     case S(cs) =>

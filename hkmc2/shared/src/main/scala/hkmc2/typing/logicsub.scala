@@ -25,21 +25,21 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * bounds are available and before subsequent statements can constrain captures. */
   protected def onInferredSignature(sym: Symbol, signature: InferredSignature): Unit = ()
 
-  private def error(msg: Ls[Message -> Opt[Loc]], extraInfo: => Opt[Any] = N)(using ctx: InfCtx): Type =
+  private def error(msg: Ls[Message -> Opt[Loc]], extraInfo: => Opt[Any])(using ctx: InfCtx): Type =
     raise(ErrorReport(msg, extraInfo = extraInfo))
     ctx.prim.recovery
 
-  private def freshVar(origin: Symbol | Term, hint: Str = "")(using ctx: InfCtx) =
+  private def freshVar(origin: Symbol | Term, hint: Str)(using ctx: InfCtx) =
     InfVar(ctx.lvl, InfVarSymbol(origin, hint), false)
-  private def freshWildcard(s: Symbol)(using InfCtx) = Wildcard(freshVar(s),freshVar(s))
+  private def freshWildcard(s: Symbol)(using InfCtx) = Wildcard(freshVar(s, ""),freshVar(s, ""))
   private def freshOuter(sym: Symbol)(using ctx: InfCtx): InfVar =
-    InfVar(ctx.lvl + 1, InfVarSymbol(sym), true)
+    InfVar(ctx.lvl + 1, InfVarSymbol(sym, ""), true)
   private def freshEnv(sym: Symbol)(using ctx: InfCtx): InfVar =
-    val s = InfVarSymbol(sym)
+    val s = InfVarSymbol(sym, "")
     val state = new InfVarState
     ctx.varSt += s -> state
     val env = InfVar(ctx.lvl, s, false)
-    state.upperBounds.prepend(SubOr(env, ctx.outRegAcc))
+    state.upperBounds.prepend(SubOr(env, ctx.outRegAcc, N))
     state.lowerBounds = ctx.outRegAcc :: Nil
     env
 
@@ -53,7 +53,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     case _ => N
 
   private def monoOrErr(ty: InfType, sc: Located)(using InfCtx): Type =
-    mono(ty).getOrElse(error(msg"General type is not allowed here." -> sc.toLoc :: Nil))
+    mono(ty).getOrElse(error(msg"General type is not allowed here." -> sc.toLoc :: Nil, N))
 
   private def tryMkMono(ty: InfType, sc: Located)(using InfCtx, CCtx, Scope): Type = ty match
     case w: WhenInhabited[InfType] =>
@@ -61,7 +61,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     case pt: PolyType => tryMkMono(instantiate(pt), sc)
     case ft: PolyFunType =>
       mono(ft).getOrElse:
-        error(msg"Expected a monomorphic type or an instantiable type here, but ${ty.show} found" -> sc.toLoc :: Nil)
+        error(msg"Expected a monomorphic type or an instantiable type here, but ${ty.show} found" -> sc.toLoc :: Nil, N)
     case ty: Type => ty
 
   /** The class argument environment for one annotation. A projection may
@@ -91,7 +91,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case S(ty: Type) => ty
         case N => ctx.get(sym) match
           case S(WhenInhabited(d, ty)) if d.isEmpty => ty
-          case _ => error(msg"Variable not found: ${sym.nme}" -> ty.toLoc :: Nil)
+          case _ => error(msg"Variable not found: ${sym.nme}" -> ty.toLoc :: Nil, N)
     trace[InfType](s"${ctx.lvl}. Typing type ${ty.showDbg}", r => s"~> ${r.showDbg}"):
       ty.withoutCaptures match
         case Term.Error() => ctx.prim.recovery
@@ -106,7 +106,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               else
                 val defn = tpeSym.defn.get
                 if targs.length != defn.tparams.length then
-                  error(msg"Type arguments do not match class definition" -> ty.toLoc :: Nil)
+                  error(msg"Type arguments do not match class definition" -> ty.toLoc :: Nil, N)
                 val ts = defn.tparams.lazyZip(targs).map: (tp, t) =>
                   t match
                   case Term.WildcardTy(in, out) => Wildcard(
@@ -120,19 +120,19 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                     TypeArg.forParameter(tp.vce, if bindings.polarized then mono(t, !pol) else out, out)
                 val fs = ts.map(_ => false) // TODO
                 ClassLikeType(ctx.prim.classTag(tpeSym), ts, Nil, fs, N)
-            case N => error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil)
+            case N => error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil, N)
         case FunTy(Term.Tup(params), ret, eff) => params.collectFirst { case spd: Spd => spd } match
           // A function type of this checker has a fixed number of parameters.
           // A spread parameter accepts any number of arguments.
           case S(spd) =>
             error(msg"The logic-subtyping checker does not support spread parameters in function types." ->
-              spd.toLoc :: Nil)
+              spd.toLoc :: Nil, N)
           case N =>
             val p = params.collect { case Fld(_, p, _) => typeAndSubstType(p, !pol) }
             val e = eff.fold(Bot): e =>
               typeAndSubstType(e, pol) match
                 case t: Type => t
-                case _ => error(msg"Effect cannot be polymorphic." -> ty.toLoc :: Nil)
+                case _ => error(msg"Effect cannot be polymorphic." -> ty.toLoc :: Nil, N)
             PolyFunType(p, typeAndSubstType(ret, pol), e)
         case f @ Forall(tvs, outer, body) =>
           val outsym = outer.getOrElse(TempSymbol(S(f), N, "outer"))
@@ -154,13 +154,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       (using ctx: InfCtx, cctx: CCtx) =
     val bds = tvs.map:
       case qv @ QuantVar(sym, ub, lb) =>
-        val tv = freshVar(sym)
+        val tv = freshVar(sym, "")
         ctx += sym -> tv // TODO: a type var symbol may be better...
         tv -> qv
     bds.foreach:
       case (tv, QuantVar(_, ub, lb)) =>
         val v = ctx.varSt.getOrElseUpdate(tv.sym, new InfVarState)
-        ub.foreach(ub => v.upperBounds.prepend(SubOr(tv, typeMonoType(ub))))
+        ub.foreach(ub => v.upperBounds.prepend(SubOr(tv, typeMonoType(ub), N)))
         lb.foreach(lb => v.lowerBounds = typeMonoType(lb) :: v.lowerBounds)
         val lbty = ctx.lbs(tv.sym).foldLeft[Type](Bot)(_ | _)
         val ubty = ctx.ubs(tv.sym).foldLeft[Type](Top)(_ & _)
@@ -175,11 +175,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     given CCtx = CCtx.init(t, N)
     val ctx = summon[InfCtx]
     val (result, effects) = ctx.evaluation.isolated(CallDomain.always)(synthesize(t))
-    effects.foreach(e => ctx.constrain(e.domain.guard(SubOr(e.value, Bot))))
+    effects.foreach(e => ctx.constrain(e.domain.guard(SubOr(e.value, Bot, N))))
     observe(result, t)
 
   private def constrain(x: Type, y: Type)(using ctx: InfCtx, cctx: CCtx): Unit =
-    ctx.demand(SubOr(x, y))
+    ctx.demand(SubOr(x, y, N))
 
   /** An inline annotation supplies the expected type of the returned expression.
     * The enclosing lambda retains its parameter types and inferred effects. */
@@ -196,9 +196,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           ps match
             case PlainParamList(params) =>
               val args = params.map: p =>
-                p.sign.fold[InfType](error(msg"Missing parameter type in declaration." -> p.toLoc :: Nil))(typeType)
+                p.sign.fold[InfType](error(msg"Missing parameter type in declaration." -> p.toLoc :: Nil, N))(typeType)
               PolyFunType(args, ret, Bot)
-            case _ => error(msg"Unsupported parameter list in declaration." -> ps.toLoc :: Nil)
+            case _ => error(msg"Unsupported parameter list in declaration." -> ps.toLoc :: Nil, N)
     td.signatureHeader.typeParamSymbols match
       case Nil => declared
       case params =>
@@ -210,7 +210,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * definition. An inferred member abstracts over them when it closes. */
   private def rigidParameters(params: Ls[VarSymbol])(using ctx: InfCtx): Ls[InfVar] =
     params.map: sym =>
-      val v = InfVar(ctx.lvl, InfVarSymbol(sym), true)
+      val v = InfVar(ctx.lvl, InfVarSymbol(sym, ""), true)
       ctx += sym -> v
       v
 
@@ -263,7 +263,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               constrain(inferred.eff, eff)
             inferred
           else
-            val funTyV = freshVar(sym)
+            val funTyV = freshVar(sym, "")
             val self = new RecursiveBinding(WhenInhabited.always(funTyV))
             locals.env.update(sym, self)
             val inferred = inferLambda(fn, params, args)(using locals)
@@ -282,7 +282,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         onInferredSignature(sym, signature)
     case body if td.params.isEmpty => getter(td, body)
     case _ =>
-      error(msg"Function definition shape not yet supported for ${td.sym.nme}" -> lam.toLoc :: Nil)
+      error(msg"Function definition shape not yet supported for ${td.sym.nme}" -> lam.toLoc :: Nil, N)
 
   /** A parameterless definition generalizes the value computed on each read.
     * Its effect is latent even when evaluating the body cannot return. */
@@ -322,7 +322,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     case p: PolyType => recursiveResult(instantiate(p), body)
     case w: WhenInhabited[InfType] => nameResult(w.domain, recursiveResult(w.value, body), body, "app")
     case t => mono(t).getOrElse:
-      error(msg"Provide a function signature for this recursive definition. Its result contains a polymorphic function type." -> body.toLoc :: Nil)
+      error(msg"Provide a function signature for this recursive definition. Its result contains a polymorphic function type." -> body.toLoc :: Nil, N)
 
   /** Renames a scheme's body and bounds together, preserving shared type nodes.
     * Symbol renaming is independent of polarity. In particular an invariant
@@ -398,7 +398,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     ).toMap ++ outerBinding
     if names.nonEmpty then
       if names.length === tvs.length then names.lazyZip(tvs).foreach((name, v) => ctx += name -> map(v.sym))
-      else error(msg"Type parameter count does not match the signature." -> cctx.origin.toLoc :: Nil)
+      else error(msg"Type parameter count does not match the signature." -> cctx.origin.toLoc :: Nil, N)
     val rename = SchemeRenaming(map, ctx.lvl + 1)
     copyBounds(tvs, rename, S(ctx.constraintScope))
     // xbds.foreach(k => ctx.constrain(rename(k)))
@@ -459,8 +459,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def nameResult(domain: CallDomain, value: Type, term: Term, hint: Str)
       (using ctx: InfCtx, cc: CCtx): Type =
     if domain.isEmpty then value else
-      val v = freshVar(TempSymbol(Some(term), None, hint))
-      ctx.demand(domain.guard(SubOr(value, v)))
+      val v = freshVar(TempSymbol(Some(term), None, hint), "")
+      ctx.demand(domain.guard(SubOr(value, v, N)))
       v
 
   private def observe(result: WhenInhabited[InfType], term: Term)(using InfCtx, CCtx, Scope): InfType =
@@ -469,8 +469,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         // Each use opens the returned forall independently. Put the guarded
         // body in that scheme so observing the value cannot instantiate it.
         val level = p.tvs.headOption.orElse(p.outer).fold(summon[InfCtx].lvl + 1)(_.lvl)
-        val v = InfVar(level, InfVarSymbol(TempSymbol(Some(term), None, "app")), false)
-        p.copy(tvs = v :: p.tvs, xbds = result.domain.guard(SubOr(monoOrErr(p.body, term), v)) :: p.xbds, body = v)
+        val v = InfVar(level, InfVarSymbol(TempSymbol(Some(term), None, "app"), ""), false)
+        p.copy(tvs = v :: p.tvs, xbds = result.domain.guard(SubOr(monoOrErr(p.body, term), v, N)) :: p.xbds, body = v)
       case value if mono(value).isEmpty =>
         // A higher-rank arrow cannot be the lower endpoint of a monomorphic
         // subtype bound. Preserve its binder and guard until the next use.
@@ -492,7 +492,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private def checkResult(term: Term, expected: Type)(using ctx: InfCtx, cc: CCtx, scope: Scope): Checked =
     val result = synthesize(term)
-    val check = SubOr(tryMkMono(result.value, term), expected)
+    val check = SubOr(tryMkMono(result.value, term), expected, N)
     if result.domain.isEmpty || !cc.cache.facts.below(check.x, check.y) then
       ctx.demand(result.domain.guard(check))
     Checked(expected, result)
@@ -503,8 +503,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private case class KnownArrow(params: Type, result: InfType, effect: Type):
     def accepts(as: Ls[Type])(using ctx: InfCtx): SubOr = (as, params) match
       case (a :: Nil, ClassLikeType(sym = arr, args = Nil, refinement = (label, p) :: Nil))
-          if arr === ctx.prim.arrSym && label.name === "0" => SubOr(a, p)
-      case _ => SubOr(InfCtx.tupTy(as), params)
+          if arr === ctx.prim.arrSym && label.name === "0" => SubOr(a, p, N)
+      case _ => SubOr(InfCtx.tupTy(as), params, N)
 
   /** Reports the first spread among the arguments of a call or instantiation,
     * if any. A spread supplies a number of arguments that the checker does
@@ -512,7 +512,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def unsupportedSpread(args: Ls[Elem])(using InfCtx): Opt[Spd] =
     val spread = args.collectFirst { case spd: Spd => spd }
     spread.foreach: spd =>
-      error(msg"The logic-subtyping checker does not support spread arguments." -> spd.toLoc :: Nil)
+      error(msg"The logic-subtyping checker does not support spread arguments." -> spd.toLoc :: Nil, N)
     spread
 
   private def app(lhs: Value, rhs: Ls[Elem], t: Term)
@@ -542,7 +542,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       // An invalid callee has no parameter types.
       case ty: Type if ty.toBasic === ctx.prim.recovery => unchecked
       case PolyFunType(params, _, _) if params.length != fields.length =>
-        error(msg"Incorrect number of arguments" -> t.toLoc :: Nil)
+        error(msg"Incorrect number of arguments" -> t.toLoc :: Nil, N)
         unchecked
       // A polymorphic parameter needs bidirectional checking of its argument.
       case PolyFunType(params, ret, eff) if params.exists(mono(_).isEmpty) =>
@@ -571,9 +571,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             case Some(fn) => knownCall(fn, fresh, args, lhs.domain)
             case None =>
               val as = args.map(_.named)
-              val ret = freshVar(TempSymbol(Some(t), None, "app"))
-              val eff = freshVar(TempSymbol(Some(t), None, "eff"))
-              ctx.demand(lhs.domain.guard(SubOr(tryMkMono(callee, t), InfCtx.funTy(as, ret, eff))))
+              val ret = freshVar(TempSymbol(Some(t), None, "app"), "")
+              val eff = freshVar(TempSymbol(Some(t), None, "eff"), "")
+              ctx.demand(lhs.domain.guard(SubOr(tryMkMono(callee, t), InfCtx.funTy(as, ret, eff), N)))
               // The arrow constraint already guards both outputs on the
               // argument tuple. A second guard hides their shared bounds.
               flow.emit(WhenInhabited.always(eff))
@@ -679,9 +679,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             if sym.nme === field.name then sign else N
         }.filter(_.isDefined)) match
           case S(res) :: Nil => typeAndSubstType(res, pol = true)(using new TypeBindings(map.toMap))
-          case _ => error(msg"${field.name} is not a valid member in class ${clsSym.nme}" -> t.toLoc :: Nil)
+          case _ => error(msg"${field.name} is not a valid member in class ${clsSym.nme}" -> t.toLoc :: Nil, N)
       case N => 
-        error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil)
+        error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil, N)
 
   /** Types the instantiation `t` of the class `cls` with the argument lists
     * `args`. A class without a parameter list takes no arguments. */
@@ -700,15 +700,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         def check(elems: Ls[Elem]): InfType =
           if unsupportedSpread(elems).isDefined then unchecked(ctx.prim.recovery)
           else if elems.length != params.length then
-            unchecked(error(msg"The number of parameters is incorrect" -> cls.toLoc :: Nil))
+            unchecked(error(msg"The number of parameters is incorrect" -> cls.toLoc :: Nil, N))
           else construct(clsDfn, params, elems)
         args match
           case Nil => check(Nil)
           case Term.Tup(elems) :: Nil => check(elems)
           // Only the first parameter list of a class gives parameter types.
           case _ => unchecked(
-            error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil))
-      case N => unchecked(error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil))
+            error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil, N))
+      case N => unchecked(error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil, N))
 
   /** Checks the arguments `argsList` against the parameters of the class
     * `clsDfn` and returns an instance type with fresh type arguments. */
@@ -719,12 +719,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     val map = HashMap[LocalSymbol, TypeArg]()
     val targs = clsDfn.tparams.map {
       case TyParam(_, S(_), targ) =>
-        val ty = freshVar(targ)
+        val ty = freshVar(targ, "")
         map += targ -> ty
         ty
       case TyParam(_, N, targ) =>
         // val ty = freshWildcard // FIXME probably not correct
-        val ty = freshVar(targ)
+        val ty = freshVar(targ, "")
         map += targ -> ty
         ty
     }
@@ -737,7 +737,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case (elem, param) =>
         val arg = elem.term
         error(msg"The logic-subtyping checker requires a type annotation for this class parameter." ->
-          param.toLoc :: msg"It cannot check this argument against the parameter otherwise." -> arg.toLoc :: Nil)
+          param.toLoc :: msg"It cannot check this argument against the parameter otherwise." -> arg.toLoc :: Nil, N)
         evaluate(arg)
     }
     val fs = targs.map(_ => false) // TOOD
@@ -750,8 +750,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     val flow = ctx.evaluation
     var canReturn = false
     var total = true
-    val res = sign.getOrElse(freshVar(new TempSymbol(N, N, "res")))
-    val eff = freshVar(new TempSymbol(N, N, "eff"))
+    val res = sign.getOrElse(freshVar(new TempSymbol(N, N, "res"), ""))
+    val eff = freshVar(new TempSymbol(N, N, "eff"), "")
     val matching = ctx.arm.fold(new SplitTyping)(_.split)
     val incoming = ctx.arm.fold[MatchCtx](Always)(_.path)
 
@@ -791,7 +791,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             val next = miss.or(residual)
             next.and(visit(alts, entry.and(next)))
           case Nil =>
-            error(msg"Unsupported pattern" -> pat.toLoc :: Nil)
+            error(msg"Unsupported pattern" -> pat.toLoc :: Nil, N)
             Never
       case Split.Else(e) =>
         flow.scoped:
@@ -823,7 +823,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case _ => ???
 
     val uncovered = incoming.and(visit(split, incoming))
-    if uncovered != Never && !flow.dead then matching.under(uncovered, ctx).demand(SubOr(Top, Bot))
+    if uncovered != Never && !flow.dead then matching.under(uncovered, ctx).demand(SubOr(Top, Bot, N))
     // If every possible arm supplies a value, its fresh join variable
     // also has a witness. No arm alone needs an unconditional lower bound.
     res match
@@ -878,7 +878,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case (w: WhenInhabited[InfType], _) => subsume(w.value, expected, domain ++ w.domain)
       case (Bot, _) | (_, Top) => ()
       case _ => (mono(supplied), mono(expected)) match
-        case (S(x), S(y)) => ctx.demand(domain.guard(SubOr(x, y)))
+        case (S(x), S(y)) => ctx.demand(domain.guard(SubOr(x, y, N)))
         case _ if supplied === ctx.prim.recovery || expected === ctx.prim.recovery => ()
         case _ => (arrow(supplied), arrow(expected)) match
           case (S(x), S(y)) if x.args.length === y.args.length =>
@@ -887,10 +887,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             // an inhabitant of every input before its result or effect matters.
             val live = domain ++ CallDomain.of(y.args.iterator.flatMap(mono))
             subsume(x.ret, y.ret, live)
-            ctx.demand(live.guard(SubOr(x.eff, y.eff)))
+            ctx.demand(live.guard(SubOr(x.eff, y.eff, N)))
           case _ =>
             error(msg"Cannot use a value of type ${supplied.show} where ${expected.show} is expected."
-              -> cc.origin.toLoc :: Nil)
+              -> cc.origin.toLoc :: Nil, N)
             ()
 
   private def checked(lhs: Term, rhs: InfType)(using ctx: InfCtx, scope: Scope): Checked =
@@ -899,7 +899,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     (lhs, rhs) match
     case (lam @ Term.Lam(PlainParamList(params), body), ft @ PolyFunType(args, ret, eff)) => // * annoted functions
       if params.length != args.length then
-        checkedValue(error(msg"Cannot type this ${lhs.describe} as ${rhs.show}" -> lhs.toLoc :: Nil))
+        checkedValue(error(msg"Cannot type this ${lhs.describe} as ${rhs.show}" -> lhs.toLoc :: Nil, N))
       else
         val nestCtx = ctx.nest
         params.lazyZip(args).foreach((param, ty) => nestCtx += param.sym -> ty)
@@ -955,7 +955,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     def reference(sym: Symbol): Value = ctx.get(sym) match
       case S(g: Getter) => app(WhenInhabited.always(g.arrow), Nil, t)
       case S(result: WhenInhabited[InfType]) => result
-      case N => WhenInhabited.always(error(msg"Variable not found: ${sym.nme}" -> t.toLoc :: Nil))
+      case N => WhenInhabited.always(error(msg"Variable not found: ${sym.nme}" -> t.toLoc :: Nil, N))
     t.withoutCaptures match
       case r: (Ref | SimpleRef | MemberRef) => reference(r.sym)
       // A lexical class member is selected through its enclosing instance.
@@ -1021,7 +1021,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * it defines gets the recovery type, so that its uses raise no further
     * diagnostics. */
   private def unsupportedStatement(stat: Statement)(using ctx: InfCtx): Unit =
-    error(msg"The logic-subtyping checker does not support this ${stat.describe}." -> stat.toLoc :: Nil)
+    error(msg"The logic-subtyping checker does not support this ${stat.describe}." -> stat.toLoc :: Nil, N)
     stat match
       case td: TermDefinition => ctx += td.sym -> ctx.prim.recovery
       case pd: PatternDef => ctx += pd.bsym -> ctx.prim.recovery
@@ -1050,7 +1050,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private def bindParams(params: Ls[Param])(using ctx: InfCtx, cc: CCtx): Ls[InfType] =
     params.map: param =>
-      val ty = param.sign.map(typeType).getOrElse(freshVar(param.sym))
+      val ty = param.sign.map(typeType).getOrElse(freshVar(param.sym, ""))
       ctx += param.sym -> ty
       ty
 
@@ -1071,7 +1071,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def typeTerm(t: Term)(using ctx: InfCtx, scope: Scope): InfType =
   trace[InfType](s"${ctx.lvl}. Typing ${t.showDbg}", _.showDbg):
     given CCtx = CCtx.init(t, N)
-    def unsupported() = error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil)
+    def unsupported() = error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil, N)
     t match
       case Term.Error() => ctx.prim.recovery
       case UnitVal() | OmittedResult() => ctx.prim.unitTy
@@ -1100,7 +1100,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         // that the checker does not track.
         case S(spd) =>
           val recovery =
-            error(msg"The logic-subtyping checker does not support spreads in tuple literals." -> spd.toLoc :: Nil)
+            error(msg"The logic-subtyping checker does not support spreads in tuple literals." -> spd.toLoc :: Nil, N)
           fields.foreach(f => evaluate(f.term))
           recovery
         case N =>

@@ -23,19 +23,19 @@ class GuardedSolvingTest extends AnyFunSuite:
     given Elaborator.State = new Elaborator.State
     given InfCtx = InfCtx.init
     val vars = List.tabulate(21)(i =>
-      InfVar(1, InfVarSymbol(TempSymbol(None, None, s"domain$i")), isSkolem = true))
-    val seed = SubOr(vars.head, Bot)
+      InfVar(1, InfVarSymbol(TempSymbol(None, None, s"domain$i"), ""), isSkolem = true))
+    val seed = SubOr(vars.head, Bot, N)
     val links = vars.init.lazyZip(vars.tail).map((prev, next) =>
-      SubOr(next, Bot, Some(SubOr(Top, prev) :: Nil)))
+      SubOr(next, Bot, Some(SubOr(Top, prev, N) :: Nil)))
     val input = TypeSimplifier.Result(InfCtx.tupTy(vars), (seed :: links).map(TypeSimplifier.Bound(_, None)))
     val (_, output) = TypeSimplifier.forDisplay(input).view(false)
-    assert(output.clauses.toSet == (vars.take(17).map(SubOr(_, Bot)) ::: links.drop(16)).toSet)
+    assert(output.clauses.toSet == (vars.take(17).map(SubOr(_, Bot, N)) ::: links.drop(16)).toSet)
 
   test("guard implication lookup finds union members with linearly many probes on one subject"):
     given Elaborator.State = new Elaborator.State
     given InfCtx = InfCtx.init
-    val subject = InfVar(1, InfVarSymbol(TempSymbol(None, None, "subject")), isSkolem = true)
-    val result = InfVar(1, InfVarSymbol(TempSymbol(None, None, "result")), isSkolem = true)
+    val subject = InfVar(1, InfVarSymbol(TempSymbol(None, None, "subject"), ""), isSkolem = true)
+    val result = InfVar(1, InfVarSymbol(TempSymbol(None, None, "result"), ""), isSkolem = true)
     for width <- List(32, 128, 512) do
       val limits = Vector.tabulate(width)(i => InfCtx.litTy(Tree.IntLit(i)))
       val facts = new StructuralFacts
@@ -44,11 +44,11 @@ class GuardedSolvingTest extends AnyFunSuite:
         probes += 1
         facts.below(a, b))
       val scope = new assumptions.Conjunction(limits.iterator.map(t =>
-        SubOr(subject, t, Some(SubOr(t, result) :: Nil))).toList)
+        SubOr(subject, t, Some(SubOr(t, result, N) :: Nil))).toList)
       for i <- limits.indices do
         val a = limits(i)
         val b = limits((i + 1) % width)
-        val premises = scope.consequences(SubOr(subject, Union(a, b)), _ => true).toList
+        val premises = scope.consequences(SubOr(subject, Union(a, b), N), _ => true).toList
         assert(assumptions.bounds(premises, result, lower = true).toSet == Set(a, b))
       assert(probes <= width * 20)
 
@@ -58,13 +58,13 @@ class GuardedSolvingTest extends AnyFunSuite:
     given Scope = Scope.empty(Scope.Cfg.default)
     for width <- List(8, 32, 128) do
       val fields = List.tabulate(width): i =>
-        val variable = InfVar(1, InfVarSymbol(TempSymbol(None, None, s"source$i")), isSkolem = false)
+        val variable = InfVar(1, InfVarSymbol(TempSymbol(None, None, s"source$i"), ""), isSkolem = false)
         Tree.Ident(s"field$i") -> variable
       val source = InfCtx.refinedObj(fields)
       val targets = fields.indices.map(i => InfCtx.litTy(Tree.IntLit(i))).toList
       val required = InfCtx.refinedObj(fields.lazyZip(targets).map((f, t) => f._1 -> t).reverse)
       given CCtx = CCtx.init(Term.Lit(Tree.IntLit(0)), None)
-      summon[InfCtx].constrain(SubOr(source, required))
+      summon[InfCtx].constrain(SubOr(source, required, N))
 
       val visited = mutable.HashSet.empty[Identity[SubOr]]
       val empty = mutable.HashSet.empty[Type]
