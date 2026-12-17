@@ -543,7 +543,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       // An invalid callee has no parameter types.
       case ty: Type if ty.toBasic === ctx.prim.recovery => unchecked
       case PolyFunType(params, _, _) if params.length != fields.length =>
-        WhenInhabited.always(error(msg"Incorrect number of arguments" -> t.toLoc :: Nil))
+        error(msg"Incorrect number of arguments" -> t.toLoc :: Nil)
+        unchecked
       // A polymorphic parameter needs bidirectional checking of its argument.
       case PolyFunType(params, ret, eff) if params.exists(mono(_).isEmpty) =>
         flow.returned(lhs, target)
@@ -689,57 +690,59 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // The arguments of an instantiation that the checker cannot check are
     // still evaluated. They can independently report errors, raise effects
     // or stop.
-    def unchecked(recovery: Type, args: Ls[Term]): Type =
-      args.foreach(evaluate)
+    def unchecked(recovery: Type): Type =
+      args.foreach:
+        case Term.Tup(elems) => elems.foreach(arg => evaluate(arg.term))
+        case term => evaluate(term)
       recovery
     classSymbol(cls).flatMap(_.defn) match
-    case S(clsDfn) => args match
-      case Nil => construct(clsDfn, cls, Nil)
-      case Term.Tup(elems) :: Nil =>
-        val terms = elems.map(_.term)
-        if unsupportedSpread(elems).isDefined then unchecked(ctx.prim.recovery, terms)
-        else construct(clsDfn, cls, terms)
-      // Only the first parameter list of a class gives parameter types.
-      case _ => unchecked(
-        error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil), args)
-    case N => 
-      error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil)
+      case S(clsDfn) =>
+        val params = clsDfn.paramsOpt.fold(Nil)(_.params)
+        def check(elems: Ls[Elem]): InfType =
+          if unsupportedSpread(elems).isDefined then unchecked(ctx.prim.recovery)
+          else if elems.length != params.length then
+            unchecked(error(msg"The number of parameters is incorrect" -> cls.toLoc :: Nil))
+          else construct(clsDfn, params, elems)
+        args match
+          case Nil => check(Nil)
+          case Term.Tup(elems) :: Nil => check(elems)
+          // Only the first parameter list of a class gives parameter types.
+          case _ => unchecked(
+            error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil))
+      case N => unchecked(error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil))
 
   /** Checks the arguments `argsList` against the parameters of the class
     * `clsDfn` and returns an instance type with fresh type arguments. */
-  private def construct(clsDfn: ClassDef, cls: Term, argsList: Ls[Term])
+  private def construct(clsDfn: ClassDef, params: Ls[Param], argsList: Ls[Elem])
       (using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
     // Elaboration rejects spread parameters in class parameter lists.
     require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
-    val params = clsDfn.paramsOpt.fold(Nil)(_.params)
-    if argsList.length != params.length then
-      error(msg"The number of parameters is incorrect" -> cls.toLoc :: Nil)
-    else
-      val map = HashMap[LocalSymbol, TypeArg]()
-      val targs = clsDfn.tparams.map {
-        case TyParam(_, S(_), targ) =>
-          val ty = freshVar(targ)
-          map += targ -> ty
-          ty
-        case TyParam(_, N, targ) =>
-          // val ty = freshWildcard // FIXME probably not correct
-          val ty = freshVar(targ)
-          map += targ -> ty
-          ty
-      }
-      val bindings = new TypeBindings(map.toMap)
-      argsList.lazyZip(params).foreach {
-        case (arg, Param(sign = S(sign))) =>
-          evaluateChecked(arg, typeAndSubstType(sign, pol = true)(using bindings))
-        // The class body infers the type of an unannotated parameter
-        // from its uses there. That type does not outlive the class.
-        case (arg, param) =>
-          error(msg"The logic-subtyping checker requires a type annotation for this class parameter." ->
-            param.toLoc :: msg"It cannot check this argument against the parameter otherwise." -> arg.toLoc :: Nil)
-          evaluate(arg)
-      }
-      val fs = targs.map(_ => false) // TOOD
-      ClassLikeType(ctx.prim.classTag(clsDfn.sym), targs, Nil, fs, N)
+    val map = HashMap[LocalSymbol, TypeArg]()
+    val targs = clsDfn.tparams.map {
+      case TyParam(_, S(_), targ) =>
+        val ty = freshVar(targ)
+        map += targ -> ty
+        ty
+      case TyParam(_, N, targ) =>
+        // val ty = freshWildcard // FIXME probably not correct
+        val ty = freshVar(targ)
+        map += targ -> ty
+        ty
+    }
+    val bindings = new TypeBindings(map.toMap)
+    argsList.lazyZip(params).foreach {
+      case (elem, Param(sign = S(sign))) =>
+        evaluateChecked(elem.term, typeAndSubstType(sign, pol = true)(using bindings))
+      // The class body infers the type of an unannotated parameter
+      // from its uses there. That type does not outlive the class.
+      case (elem, param) =>
+        val arg = elem.term
+        error(msg"The logic-subtyping checker requires a type annotation for this class parameter." ->
+          param.toLoc :: msg"It cannot check this argument against the parameter otherwise." -> arg.toLoc :: Nil)
+        evaluate(arg)
+    }
+    val fs = targs.map(_ => false) // TOOD
+    ClassLikeType(ctx.prim.classTag(clsDfn.sym), targs, Nil, fs, N)
 
   private def typeSplit
       (split: Split, sign: Opt[InfType])(using ctx: InfCtx, cc: CCtx, scope: Scope)

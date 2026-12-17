@@ -84,3 +84,50 @@ fun spreadParameter(f: (...Int) -> Int) = f
 //│ ║  l.+1: 	fun spreadParameter(f: (...Int) -> Int) = f
 //│ ╙──      	                           ^^^
 //│ Signature of spreadParameter: (‹error›) -> ‹error›
+
+// A failed arity check leaves the operands' effects and evaluation order intact.
+fun two: (Int, Int) -> Int
+class One(val n: Int)
+
+:e
+fun wrongArity(f: () ->{Str} Int) = two(f())
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	fun wrongArity(f: () ->{Str} Int) = two(f())
+//│ ║        	                                    ^^^^^^^^
+//│ ╟── Function 'two' expected 2 arguments, but got 1
+//│ ║  l.XX: 	fun two: (Int, Int) -> Int
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Incorrect number of arguments
+//│ ║  l.+1: 	fun wrongArity(f: () ->{Str} Int) = two(f())
+//│ ╙──      	                                    ^^^^^^^^
+//│ Signature of wrongArity: (() ->{Str} Int) ->{Str} ‹error›
+
+:e
+fun wrongCount(f: () ->{Str} Int) = new One(0, f())
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	fun wrongCount(f: () ->{Str} Int) = new One(0, f())
+//│ ║        	                                    ^^^^^^^^^^^^^^^
+//│ ╟── Constructor of class 'One' expected 1 argument, but got 2
+//│ ║  l.XX: 	class One(val n: Int)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] The number of parameters is incorrect
+//│ ║  l.+1: 	fun wrongCount(f: () ->{Str} Int) = new One(0, f())
+//│ ╙──      	                                        ^^^
+//│ Signature of wrongCount: (() ->{Str} Int) ->{Str} ‹error›
+
+:w
+:e
+fun stopped(stop: () ->{Bool} Nothing, later: () ->{Str} Int) = new One(stop(), later())
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	fun stopped(stop: () ->{Bool} Nothing, later: () ->{Str} Int) = new One(stop(), later())
+//│ ║        	                                                                ^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Constructor of class 'One' expected 1 argument, but got 2
+//│ ║  l.XX: 	class One(val n: Int)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] The number of parameters is incorrect
+//│ ║  l.+1: 	fun stopped(stop: () ->{Bool} Nothing, later: () ->{Str} Int) = new One(stop(), later())
+//│ ╙──      	                                                                    ^^^
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun stopped(stop: () ->{Bool} Nothing, later: () ->{Str} Int) = new One(stop(), later())
+//│ ╙──      	                                                                                ^^^^^^^
+//│ Signature of stopped: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
