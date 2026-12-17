@@ -1677,6 +1677,33 @@ transformation on the same input may also share a result. For example, if
 contain `0`. Programs should not depend on whether the boxes compare equal
 by reference or whether mutating one affects the other.
 
+#### When a Pattern Rebuilds Its Result
+
+A constructor, tuple or record pattern returns the matched input when all
+its components are known to preserve their inputs. Otherwise it builds a
+result from the component outputs. A rebuilt constructor uses the named
+class, a rebuilt record has the fields in the pattern, and a rebuilt tuple
+follows the [tuple spread rules](#tuple--array-patterns).
+
+The decision belongs to the pattern **where it is defined**. A wildcard
+preserves its input. An unconstrained pattern parameter can transform it,
+even if a particular caller supplies a wildcard.
+
+```mlscript
+pattern Fields(pattern P) = (a: P)
+let record = {a: 0, b: 1}
+
+if record is (a: _) as r then r.b            // 1
+if record is Fields(_) as r then r           // {a: 0}
+if record is @compile Fields(_) as r then r  // {a: 0}
+```
+
+The same rule applies to classes. Given a subclass of `Pair` with an extra
+field, `Pair(_, _)` retains that field. With the definition
+`pattern Parts(pattern P) = Pair(P, _)`, even `Parts(_)` returns a `Pair`
+without the extra field. The class and fields are observable regardless
+of how the matcher allocates or shares results.
+
 #### When Transformations Run
 
 The expression after `=>` in a pattern must be observationally pure.

@@ -274,16 +274,17 @@ if record is (a: Small) as res then res.a.toUpperCase()
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// A definition with pattern parameters returns its input if the arguments of these parameters do.
+// Nullable passes a successful argument's value through. Boxed must decide whether
+// to rebuild its Cell where P is unconstrained. An enclosing Pair uses that result.
 
 pattern Nullable(pattern P) = null | P
 pattern Boxed(pattern P) = Cell(P)
 
-:expect ["E", "E", 2]
+:expect ["E", false, 2]
 [if new Wide(1, 1, 'e) is Pair(Nullable(Small), _) as res then res.extra.toUpperCase(),
-  if new Wide(new Cell(1), 1, 'e) is Pair(Boxed(Small), _) as res then res.extra.toUpperCase(),
+  if new Wide(new Cell(1), 1, 'e) is Pair(Boxed(Small), _) as res then res is Wide,
   if new Pair(new Cell(1), 1) is Pair(Boxed(Increment), _) as res then res.first.content]
-//│ = ["E", "E", 2]
+//│ = ["E", false, 2]
 
 :e
 if new Wide(1, 1, 'e) is Pair(Nullable(Increment), _) as res then res.extra
@@ -320,9 +321,10 @@ if new Wide(1, 1, 'e) is Pair(Nullable(Small), Nullable(Increment)) as res then 
 // A recursive definition can supply its own parameters to itself.
 pattern Nested(pattern P) = P | Cell(Nested(P))
 
-:expect "E"
-if new Wide(new Cell(1), 1, 'e) is Pair(Nested(Small), _) as res then res.extra.toUpperCase()
-//│ = "E"
+:expect [false, false]
+[if new Wide(new Cell(1), 1, 'e) is Pair(Nested(Small), _) as res then res is Wide,
+  if new Wide(new Cell(1), 1, 'e) is @annotations.compile Pair(Nested(Small), _) as res then res is Wide]
+//│ = [false, false]
 
 :e
 if new Wide(new Cell(1), 1, 'e) is Pair(Nested(Increment), _) as res then res.extra
@@ -361,20 +363,19 @@ if new Named() is Forget as res then nameOf(res)
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// A pattern parameter can change a field. The ordinary matcher rebuilds a Pair
-// even for the wildcard argument, while specialization keeps the Wide instance.
-// Both matchers should agree on the class of the result.
+// An unconstrained field parameter can change a field. Both matchers rebuild
+// a Pair even when a caller supplies a wildcard.
 private pattern Fields(pattern P) = Pair(P, _)
 let wide = new Wide(1, 2, 'extra)
 //│ wide = Wide(_, _, "extra")
 
-:expect [false, true]
+:expect [false, false]
 [if wide is Fields(_) as value then value is Wide,
   if wide is @annotations.compile Fields(_) as value then value is Wide]
-//│ = [false, true]
+//│ = [false, false]
 
-// The compiled match above retains the subclass field.
-:fixme
+// The rebuilt pair has no subclass field.
+:e
 if wide is @annotations.compile Fields(_) as value then value.extra
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
 //│ ║  l.+1: 	if wide is @annotations.compile Fields(_) as value then value.extra
@@ -383,6 +384,21 @@ if wide is @annotations.compile Fields(_) as value then value.extra
 //│ ║  l.XX: 	private pattern Fields(pattern P) = Pair(P, _)
 //│ ╙──      	                                    ^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// A caller can still rely on a transparent pattern that simply forwards
+// the parameter's output without putting it in a structure.
+:expect ["EXTRA", "EXTRA"]
+[if wide is Pair(Nullable(_), _) as r then r.extra.toUpperCase(),
+  if wide is @annotations.compile Pair(Nullable(_), _) as r then r.extra.toUpperCase()]
+//│ = ["EXTRA", "EXTRA"]
+
+// Rebuilding a lazy tuple supplies the lazy collection interface in both matchers.
+:expect [[1, 2], [1, 2]]
+private pattern Items(pattern P) = [P, .._]
+[if [1, 2] is Items(_) as r then r.materialize(),
+  if [1, 2] is @annotations.compile Items(_) as r then r.materialize()]
+//│ = [[1, 2], [1, 2]]
 
 
 // Both outputs of a conjunction are available by position.
@@ -418,7 +434,7 @@ if 's is Switch as value then value.toUpperCase()
 // Both matchers should agree on the presence of b.
 private pattern Field(pattern P) = (a: P)
 
-:expect [false, true]
+:expect [false, false]
 [if record is Field(_) as value then value is (b: _),
   if record is @annotations.compile Field(_) as value then value is (b: _)]
-//│ = [false, true]
+//│ = [false, false]

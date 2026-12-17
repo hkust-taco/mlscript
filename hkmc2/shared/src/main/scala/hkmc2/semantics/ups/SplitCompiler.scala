@@ -152,7 +152,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   /** Conservatively checks whether a source-level pattern preserves its own
     * scrutinee as the produced output.
     */
-  private def preservesOriginalScrutinee(pattern: SP): Bool =
+  private[ups] def preservesOriginalScrutinee(pattern: SP): Bool =
     // The matcher cache does not cover this walk through source definitions.
     // Every contributing sub-pattern must preserve its input, so a single
     // reachable transformation settles the whole query. Visit each definition
@@ -171,7 +171,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           else pending.remove(symbol).exists(_.forall((arg, scope) => loop(arg, scope)))
         case symbolOption => symbolOption.flatMap(_.asClsLike) match
           case S(_: ClassSymbol | _: ModuleOrObjectSymbol) =>
-            arguments.forall(_.forall(loop(_, parameters)))
+            // Each constructor, tuple or record makes its own decision where
+            // it is written. No caller can constrain its free parameters.
+            arguments.forall(_.forall(loop(_, Set.empty)))
           case S(symbol: PatternSymbol) => symbol.defn match
             case N => false
             // A definition can project or reorder fields even without a transform.
@@ -200,12 +202,12 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case Concatenation(left, right) =>
         loop(left, parameters) && loop(right, parameters)
       case Tuple(leading, spread) =>
-        leading.forall(loop(_, parameters)) &&
+        leading.forall(loop(_, Set.empty)) &&
           spread.forall: (_, middle, trailing) =>
-            loop(middle, parameters) &&
-              trailing.forall(loop(_, parameters))
+            loop(middle, Set.empty) &&
+              trailing.forall(loop(_, Set.empty))
       case Record(fields) =>
-        fields.iterator.forall((_, pattern) => loop(pattern, parameters))
+        fields.iterator.forall((_, pattern) => loop(pattern, Set.empty))
       case Chain(first, second) =>
         loop(first, parameters) && loop(second, parameters)
       case Alias(pattern, _) =>

@@ -57,6 +57,11 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
           Term.Blk(bindings.toList, term).withLocOf(term)
         })
   
+  // All specializations of a structure share the same source decision.
+  private val reconstruction = MutMap.empty[Identity[SP], Bool]
+  private def rebuild(pattern: SP): Bool =
+    reconstruction.getOrElseUpdate(Identity(pattern), !splitCompiler.preservesOriginalScrutinee(pattern))
+
   /** Select the pattern bindings that the guard reads. A Boolean
     * matcher may skip transformations supplying all other bindings.
     */
@@ -171,14 +176,14 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
               case S(arguments) =>
                 error(msg"Class `${symbol.nme}` has no parameters." -> Loc(arguments))
                 N
-          ClassLike(head, keyedArguments)
+          ClassLike(head, keyedArguments, rebuild(pattern))
         case S(symbol: ModuleOrObjectSymbol) =>
           val head = ClassLikeHead(symbol, target)
           arguments match
-            case N => ClassLike(head, N)
+            case N => ()
             case S(arguments) => error(
               msg"`${symbol.nme}` is a module, thus it cannot have arguments." -> Loc(arguments))
-          ClassLike(head, N)
+          ClassLike(head, N, rebuild = false)
         case S(symbol: PatternSymbol) =>
           // TODO(after we defined the semantics of pattern parameters): We need
           // to partition the arguments into pattern arguments and extraction
@@ -219,9 +224,10 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
         case (spreadKind, middle, trailing) =>
           (spreadKind, loop(middle), trailing.map(loop(_)))
       // A tuple pattern's location spans its brackets, which none of its sub-patterns covers.
-      Tuple(leading.map(loop(_)), instantiatedSpread).withLocOf(pattern)
-    case SP.Record(fields) => Record:
-      fields.iterator.map((id, pattern) => (id, loop(pattern))).to(SeqMap)
+      Tuple(leading.map(loop(_)), instantiatedSpread, rebuild(pattern)).withLocOf(pattern)
+    case SP.Record(fields) =>
+      val entries = fields.iterator.map((id, pattern) => (id, loop(pattern))).to(SeqMap)
+      Record(entries, rebuild(pattern))
     case SP.Chain(first, second) =>
       error(msg"Pattern chaining is not supported in pattern compilation." -> pattern.toLoc)
       Never

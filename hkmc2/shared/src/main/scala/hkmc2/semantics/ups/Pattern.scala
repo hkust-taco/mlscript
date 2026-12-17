@@ -48,11 +48,11 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   protected def children: Vector[Located] = this match
     case Literal(lit) => Vector.single(lit)
     case range: Range => Vector.double(range.lower, range.upper)
-    case ClassLike(head, arguments) => head +: arguments.fold(Vector.empty):
+    case ClassLike(head, arguments, _) => head +: arguments.fold(Vector.empty):
       _.map((id, p) => p).toVector
-    case MatchedClassLike(head, entries) => head +: entries.values.toVector
-    case Record(entries) => entries.values.toVector
-    case Tuple(leading, spread) => leading.toVector ++ spread.fold(Vector.empty):
+    case MatchedClassLike(head, entries, _) => head +: entries.values.toVector
+    case Record(entries = entries) => entries.values.toVector
+    case Tuple(leading, spread, _) => leading.toVector ++ spread.fold(Vector.empty):
       case (_, middle, trailing) => middle +: trailing.toVector
     case And(patterns) => patterns.toVector
     case Or(patterns) => patterns.toVector
@@ -65,11 +65,11 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   
   lazy val symbols: Ls[VarSymbol] = this match
     case Literal(_) | _: Range => Nil
-    case ClassLike(_, arguments) =>
+    case ClassLike(arguments = arguments) =>
       arguments.fold(Nil)(_.values.flatMap(_.symbols).toList)
-    case MatchedClassLike(_, entries) => entries.values.flatMap(_.symbols).toList
-    case Record(entries) => entries.values.flatMap(_.symbols).toList
-    case Tuple(leading, spread) => leading.flatMap(_.symbols) ::: spread.fold(Nil):
+    case MatchedClassLike(entries = entries) => entries.values.flatMap(_.symbols).toList
+    case Record(entries = entries) => entries.values.flatMap(_.symbols).toList
+    case Tuple(leading, spread, _) => leading.flatMap(_.symbols) ::: spread.fold(Nil):
       case (_, middle, trailing) => middle.symbols ::: trailing.flatMap(_.symbols)
     case Synonym(_) => Nil
     case And(patterns) => patterns.flatMap(_.symbols)
@@ -97,16 +97,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     lazy val seen = collection.mutable.HashSet.empty[Instantiation]
     def loop(pattern: Pat): Bool = pattern match
       case Literal(_) | _: Range => true
-      case ClassLike(_, arguments) =>
-        arguments.fold(true)(_.valuesIterator.forall(loop))
-      case MatchedClassLike(_, entries) =>
-        entries.valuesIterator.forall(loop)
-      case Record(entries) =>
-        entries.valuesIterator.forall(loop)
-      case Tuple(leading, spread) =>
-        leading.forall(loop) &&
-          spread.forall: (_, middle, trailing) =>
-            loop(middle) && trailing.forall(loop)
+      case structure: Structured[?] => !structure.rebuild
       case And(patterns) => patterns.isEmpty
       case Or(patterns) =>
         patterns.forall(loop)
@@ -143,8 +134,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
         // A pattern that is total only through a cycle matches nothing.
         !visiting.contains(instantiation) &&
           loop(instantiation.body, visiting + instantiation)
-      case Literal(_) | _: Range | ClassLike(_, _) | MatchedClassLike(_, _) |
-        Record(_) | Tuple(_, _) | Not(_) => false
+      case Literal(_) | _: Range | _: Structured[?] | Not(_) => false
     loop(this, Set.empty)
 
   /** An over-approximation of the heads of the values this pattern can match:
@@ -174,10 +164,10 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
       case Literal(lit) => S(Set(lit))
       // The range covers its values more precisely than its domain does.
       case range: Range => S(Set.single(range))
-      case ClassLike(sym, _) => S(Set(sym))
-      case MatchedClassLike(sym, _) => S(Set(sym))
-      case Record(_) => N
-      case Tuple(_, _) => N
+      case ClassLike(head = sym) => S(Set(sym))
+      case MatchedClassLike(head = sym) => S(Set(sym))
+      case _: Record => N
+      case _: Tuple => N
       case Synonym(instantiation) =>
         if visiting contains instantiation then S(Set.empty)
         else loop(instantiation.body, visiting + instantiation)
@@ -236,18 +226,18 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   def heads: Iterator[Head] = components.collect:
     case Literal(lit) => lit
     case range: Range => range.domain
-    case ClassLike(head, _) => head
+    case ClassLike(head = head) => head
 
   def fields: Iterator[Ident] = components.flatMap:
-    case MatchedClassLike(_, entries) => entries.keysIterator
-    case Record(entries) => entries.keysIterator
+    case MatchedClassLike(entries = entries) => entries.keysIterator
+    case Record(entries = entries) => entries.keysIterator
     case _ => Iterator.empty
 
   def collectSubPatterns(id: Ident): Iterator[Pat] = components.flatMap:
     // TODO: raise a warning
-    case ClassLike(_, arguments) => arguments.iterator.flatMap(_.get(id))
-    case MatchedClassLike(_, entries) => entries.get(id).iterator
-    case Record(entries) => entries.get(id).iterator
+    case ClassLike(arguments = arguments) => arguments.iterator.flatMap(_.get(id))
+    case MatchedClassLike(entries = entries) => entries.get(id).iterator
+    case Record(entries = entries) => entries.get(id).iterator
     case _ => Iterator.empty
 
   /** Tuples testing this scrutinee, including empty tuples and spread patterns. */
@@ -257,26 +247,26 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   /** Simplify the pattern by removing `Never` patterns. */
   def simplify: Pattern[K] = this match
     case _: (Literal | Range) => this
-    case ClassLike(head, arguments) =>
-      ClassLike(head, arguments.map(_.map((id, p) => (id, p.simplify))))
-    case MatchedClassLike(head, entries) =>
+    case ClassLike(head, arguments, rebuild) =>
+      ClassLike(head, arguments.map(_.map((id, p) => (id, p.simplify))), rebuild)
+    case MatchedClassLike(head, entries, rebuild) =>
       val simplified = entries.map((id, p) => (id, p.simplify))
       if simplified.exists((_, p) => p === Never) then Never
-      else MatchedClassLike(head, simplified)
-    case Record(entries) =>
+      else MatchedClassLike(head, simplified, rebuild)
+    case Record(entries, rebuild) =>
       val simplify = entries.map((id, p) => (id, p.simplify))
-      if simplify.exists((_, p) => p === Never) then Never else Record(simplify)
+      if simplify.exists((_, p) => p === Never) then Never else Record(simplify, rebuild)
     // A tuple pattern's location spans its brackets, which none of its sub-patterns covers.
-    case Tuple(leading, N) =>
+    case Tuple(leading, N, rebuild) =>
       val simplified = leading.map(_.simplify)
-      if simplified contains Never then Never else Tuple(simplified, N).withLocOf(this)
-    case Tuple(leading, S((spreadKind, middle, trailing))) =>
+      if simplified contains Never then Never else Tuple(simplified, N, rebuild).withLocOf(this)
+    case Tuple(leading, S((spreadKind, middle, trailing)), rebuild) =>
       val leading2 = leading.map(_.simplify)
       val middle2 = middle.simplify
       val trailing2 = trailing.map(_.simplify)
       if leading2.contains(Never) || middle2 === Never ||
         trailing2.contains(Never) then Never
-      else Tuple(leading2, S((spreadKind, middle2, trailing2))).withLocOf(this)
+      else Tuple(leading2, S((spreadKind, middle2, trailing2)), rebuild).withLocOf(this)
     case And(patterns) =>
       // `Wildcard` conjuncts cannot be dropped, even though
       // they impose no requirement: the output of a conjunction is the tuple
@@ -345,22 +335,22 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case range: Range =>
       val op = if range.rightInclusive then "..=" else "..<"
       s"${range.lower.idStr} $op ${range.upper.idStr}"
-    case ClassLike(head, arguments) =>
+    case ClassLike(head, arguments, _) =>
       val argumentsText = arguments.fold(""):
         _.iterator.map((id, p) => s"${id.name}: ${p.showDbg}").mkString(" { ", ", ", " }")
       s"${head.symbol.nme}$argumentsText"
-    case MatchedClassLike(head, entries) =>
+    case MatchedClassLike(head, entries, _) =>
       val argumentsText = entries.iterator.map:
         case (id, p) => s"${id.name}: ${p.showDbg}"
       .mkString(" { ", ", ", " }")
       s"${head.symbol.nme}$argumentsText"
-    case Record(entries) =>
+    case Record(entries = entries) =>
       if entries.isEmpty then "{}" else entries.iterator.map:
         case (id, p) => s"${id.name}: ${p.showDbg}"
       .mkString("{ ", ", ", " }")
-    case Tuple(leading, N) =>
+    case Tuple(leading, N, _) =>
       leading.iterator.map(_.showDbg).mkString("[", ", ", "]")
-    case Tuple(leading, S(spreadKind, spread, trailing)) =>
+    case Tuple(leading, S(spreadKind, spread, trailing), _) =>
       val leadingItems = leading.iterator.map(_.showDbg)
       val spreadItem = Iterator.single(spreadKind.str + spread.showDbg)
       val trailingItems = trailing.iterator.map(_.showDbg)
@@ -437,6 +427,14 @@ object Pattern:
       case _ => false
     override def hashCode: Int = symbol.hashCode
 
+  /** A pattern that can reconstruct its result from its matched fields.
+    * The source pattern determines whether to rebuild before substitution.
+    * Specializing a field parameter to a wildcard must not recover a subclass
+    * or an extra record field that the generic matcher would discard.
+    */
+  sealed trait Structured[+K <: Kind.Complete] extends NonCompositional[K]:
+    def rebuild: Bool
+
   /** Represents a constructor or a class, possibly with arguments.
     * @param head the source-level constructor term and its resolved symbol
     * @param arguments is None if no arguments were provided (as
@@ -447,12 +445,13 @@ object Pattern:
     * along with the corresponding identifier, even if it was not present before.
     * e.g. if we have a class defintion ``class L = Nil | Cons(hd: Int, tl: L)``
     * then the pattern ``Cons(foo, bar)`` is expected to be
-    * ``ClassLike(head=Cons, arguments=Some(List((hd, foo), tl, bar)))``
+    * ``ClassLike(head=Cons, arguments=Some(List((hd, foo), (tl, bar))), rebuild=false)``
     */
   final case class ClassLike(
       head: ClassLikeHead,
-      arguments: Opt[SeqMap[Ident, Pat]]
-  ) extends NonCompositional[Kind.Expanded]
+      arguments: Opt[SeqMap[Ident, Pat]],
+      rebuild: Bool
+  ) extends Structured[Kind.Expanded]
 
   /** Represents a constructor pattern after its head has already been matched
     * by specialization.
@@ -471,12 +470,14 @@ object Pattern:
     */
   final case class MatchedClassLike(
       head: ClassLikeHead,
-      entries: SeqMap[Ident, Pat]
-  ) extends NonCompositional[Kind.Specialized]
+      entries: SeqMap[Ident, Pat],
+      rebuild: Bool
+  ) extends Structured[Kind.Specialized]
 
   final case class Record(
-      entries: SeqMap[Ident, Pat]
-  ) extends NonCompositional[Kind.Specialized]
+      entries: SeqMap[Ident, Pat],
+      rebuild: Bool
+  ) extends Structured[Kind.Specialized]
 
   /** Match exactly the leading elements in order, or, with a spread, also
     * match the middle slice and the trailing elements after it.
@@ -484,7 +485,8 @@ object Pattern:
   final case class Tuple(
       leading: List[Pat],
       spread: Opt[(SpreadKind, Pat, List[Pat])],
-  ) extends NonCompositional[Kind.Specialized]
+      rebuild: Bool
+  ) extends Structured[Kind.Specialized]
   
   /** Match the inner pattern once, then check its winning bindings.
     * `inputs` are the symbols read by the condition. Each pair in
@@ -592,8 +594,8 @@ extension (pattern: ExPat)
         case N => if matchedClasses.contains(range.domain) then range else Never
     // A class test with arguments must also match its fields. Keep the
     // source constructor for reconstruction even in a subclass branch.
-    case ClassLike(cls, arguments) if matchedClasses.contains(cls) =>
-      arguments.fold(Wildcard)(MatchedClassLike(cls, _))
-    case ClassLike(_, _) => Never
+    case ClassLike(cls, arguments, rebuild) if matchedClasses.contains(cls) =>
+      arguments.fold(Wildcard)(MatchedClassLike(cls, _, rebuild))
+    case _: ClassLike => Never
     case pattern: (Record | Tuple | Guarded | Test) => pattern
     case _: (MatchedClassLike | Synonym) => lastWords("unexpected specialized/complete node in specialize")

@@ -3802,10 +3802,12 @@ class NewResolver:
           case Pattern.Composition(true, left, right) => continue((left, parameters) :: (right, parameters) :: rest)
           case Pattern.Chain(first, second) => continue((first, parameters) :: (second, parameters) :: rest)
           case Pattern.Concatenation(left, right) => continue((left, parameters) :: (right, parameters) :: rest)
-          case Pattern.Record(fields) => continue(fields.foldRight(rest)((field, others) => (field._2, parameters) :: others))
+          // A structured pattern decides whether to rebuild at its definition.
+          // Its fields cannot inherit a caller's assumptions about free parameters.
+          case Pattern.Record(fields) => continue(fields.foldRight(rest)((field, others) => (field._2, Set.empty[VarSymbol]) :: others))
           case Pattern.Tuple(leading, spread) =>
             val elements = spread.fold(leading)((_, middle, trailing) => leading ::: middle :: trailing)
-            continue(elements.foldRight(rest)((element, others) => (element, parameters) :: others))
+            continue(elements.foldRight(rest)((element, others) => (element, Set.empty[VarSymbol]) :: others))
           // A conjunction returns both of its outputs, even when each of them is the input.
           case Pattern.Transform(_, _, _) | Pattern.Composition(false, _, _) => transforms
           case ctor: Pattern.Constructor =>
@@ -3817,7 +3819,7 @@ class NewResolver:
               // the search by the number of resolutions of every head that it waits for.
               if resolution eq ctor.currentShapes.head then resolution match
                 case CtorPatternShape(fs = fields) =>
-                  continue(fields.foldRight(rest)((field, others) => (field._2, parameters) :: others))
+                  continue(fields.foldRight(rest)((field, others) => (field._2, Set.empty[VarSymbol]) :: others))
                 case use: DefinedPatternShape =>
                   val definition = use.defn
                   // A definition with extraction parameters returns the values that it extracts.
