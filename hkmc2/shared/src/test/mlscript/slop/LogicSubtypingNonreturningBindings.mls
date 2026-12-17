@@ -12,8 +12,7 @@ fun sequence(stop, after) = {
 //│ ║  l.+4: 	  after()
 //│ ╙──      	  ^^^^^^^
 
-// TODO: allow? Does widening the result to Int hide that stop() never returns?
-:fixme
+:e // TODO: allow? Does widening the result to Int hide that stop() never returns?
 fun widened: (() ->{Bool} Nothing, () ->{Str} 1) ->{Bool} Nothing
 fun widened(stop, after) = {
   let x = stop() as Int
