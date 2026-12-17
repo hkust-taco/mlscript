@@ -167,7 +167,7 @@ trait TermSynthesizer(using State):
     app(tupleGet, tup(fld(t), fld(int(i))), s)
   
   /** Pass the middle of a tuple to a spread pattern, dropping `i` leading
-    * and `j` trailing elements. A lazy spread takes a view of an array.
+    * and `j` trailing elements. A lazy spread snapshots the middle at match time.
     */
   protected final def callTupleSlice(t: Term, kind: syntax.SpreadKind, i: Int, j: Int): Term =
     val slice = if kind.isEager then tupleSlice else tupleLazySlice

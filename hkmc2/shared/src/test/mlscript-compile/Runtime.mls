@@ -113,7 +113,8 @@ module Tuple with
   // Repeatedly peeling both ends on Node 24 favors native copies through
   // 8192 elements. Only native arrays take this path, so a shrinking finger
   // tree never switches back to copying as it crosses the cutoff.
-  @pure
+  // Keep this call effectful. Delaying the snapshot can observe later
+  // array mutations or reorder effects in a user-supplied iterator.
   fun lazySlice(xs: Iterable, i: Int, j: Int): IterableIndexable =
     if xs is Array as arr and arr.length <= 8192 then arr.slice(i, arr.length - j)
     else LazyFingerTree.__slice(xs, i, j)

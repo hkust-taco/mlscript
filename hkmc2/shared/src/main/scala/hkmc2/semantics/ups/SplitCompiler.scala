@@ -997,7 +997,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             val after = trailing.iterator.zipWithIndex.map: (element, index) =>
               element -> scrutinee.getTupleLastSubScrutinee(trailingSize - index)
             .toList
-            // A lazy slice can be a view. The collection's own slice method can also return a different type.
+            // Keep the two spread kinds distinct. A lazy snapshot and the collection's
+            // own slice can have different types even when their bounds agree.
             val middle = TempSymbol(N, initErasedType = N, "middleElements").toScrut
             val components = before ::: ((spread -> middle) :: after)
             val consequent = matchComponents(scrutinee, components, rebuildNeeded, "tupleOutput", makeConsequent): outputs =>

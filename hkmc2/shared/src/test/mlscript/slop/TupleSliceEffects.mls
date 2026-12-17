@@ -1,0 +1,28 @@
+:.
+:js
+:checkIR
+:lift
+
+import "../../mlscript-compile/Iter.mls"
+import "../../mlscript-compile/Runtime.mls"
+
+// Eta expansion can delay the body of a function that returns a one-shot
+// closure. The snapshot must happen before the caller changes the array
+// or records the next event, even if the caller reads the result later.
+:expect [[2], [20], [10, 20, 30, 40]]
+private fun capture(xs) =
+  let middle = Runtime.Tuple.lazySlice(xs, 1, 1)
+  @affine(0) () => middle
+fun snapshots() =
+  let source = mut [1, 2, 3]
+  let events = mut []
+  let input = Iter.mapping([10, 20, 30], x =>
+    events.push(x)
+    x)
+  let readArray = capture(source)
+  let readIterator = capture(input)
+  set source.[1] = 42
+  events.push(40)
+  [readArray(), [...readIterator()], events]
+snapshots()
+//│ = [[2], [20], [10, 20, 30, 40]]
