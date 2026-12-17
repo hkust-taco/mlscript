@@ -1,4 +1,5 @@
-#config(language: Language(typeCheck: TypeChecking()))
+:..
+#lang(typeCheck: TypeChecking())
 
 class Cell[T](val get: () -> T, val put: T -> ())
 class Holder[T](val cell: Cell[T])

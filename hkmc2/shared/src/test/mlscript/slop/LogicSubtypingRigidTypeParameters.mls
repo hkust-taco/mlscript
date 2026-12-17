@@ -1,4 +1,5 @@
-#config(language: Language(typeCheck: TypeChecking()))
+:..
+#lang(typeCheck: TypeChecking())
 
 // Each caller chooses A. Returning 1 also has to work when the caller chooses Str.
 :e
@@ -144,7 +145,7 @@ cyclicRead(intToken)
 //│ Type: () -> Token[⊥]
 
 // A local call introduces flexible result and effect variables in the checked body.
-fun lift(f) = (x => f(x)) as [A extends Int] -> A -> Int
+private fun lift(f) = (x => f(x)) as [A extends Int] -> A -> Int
 //│ Signature of lift: ((Int) -> Int) -> [outer, 'A] -> ('A) -> Int
 //│ Where:
 //│   'A <: Int
@@ -201,7 +202,7 @@ guarded(true, intToken)
 
 // The result of one local call occurs in the input of another. Closing the
 // captured functions must transfer the result bound between their proxies.
-fun compose(f, g) = (x => g(f(x))) as [A extends Int] -> A -> Str
+private fun compose(f, g) = (x => g(f(x))) as [A extends Int] -> A -> Str
 //│ Signature of compose: ['app] -> ((Int) -> 'app, ('app) -> Str) -> [outer, 'A] -> ('A) -> Str
 //│ Where:
 //│   'A <: Int

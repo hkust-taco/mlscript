@@ -1,4 +1,5 @@
-#config(language: Language(typeCheck: TypeChecking()))
+:..
+#lang(typeCheck: TypeChecking())
 
 // Both alternatives have the same runtime tag. The first covers the source.
 class Box[A]()
@@ -32,7 +33,7 @@ fun restrictSwapped(f: (Str, Any) -> Int) =
 
 :e
 fun restrictLive(f: (Any, Str) -> Int) = f as ((Bool, Int) -> Int)
-//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type (Bool, Int) -> Int
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type (Bool, Int) -> Int
 //│ ║  l.+1: 	fun restrictLive(f: (Any, Str) -> Int) = f as ((Bool, Int) -> Int)
 //│ ║        	                                         ^
 //│ ╟── because: cannot constrain  (⊤, Str) -> Int  <:  (Bool, Int) -> Int
