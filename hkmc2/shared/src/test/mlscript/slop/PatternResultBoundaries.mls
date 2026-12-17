@@ -102,3 +102,23 @@ passed[Str]('ok).toUpperCase()
 //│ ║  l.+2: 	private fun passed[T](x: T) = if x is Pass as y then y
 //│ ╙──      	                   ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// No range or class test can recover the caller's string here.
+// Only the path through the two pattern definitions distinguishes the local input.
+pattern Identity = _
+pattern Wrapped = Identity
+
+:fixme
+if 'ok is Wrapped as result then result.toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if 'ok is Wrapped as result then result.toUpperCase()
+//│ ║        	                                 ^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ╟── Pattern 'Wrapped' accepts values of unknown shape.
+//│ ║  l.XX: 	pattern Wrapped = Identity
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── 'Wrapped' is exposed by this compilation unit.
+//│ ║  l.XX: 	pattern Wrapped = Identity
+//│ ╙──      	^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
