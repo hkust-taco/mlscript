@@ -121,12 +121,23 @@ object TypeShape:
     protected def sameValue(other: ValueKey): Bool = other match
       case that: CapturedArgument => argument == that.argument
       case _ => false
+  // A live source has a known identity even before it produces its first value.
+  // The resolver can transport types containing it without waiting for that value.
+  sealed trait ValueSource extends TypeShape:
+    def host: Publisher.Data[TermShape]
   // An omitted argument owns one source inference node. It is not a quantified
   // binder and is never instantiated at a call site; marks distinguish its flows.
-  final case class Hole(host: Publisher.Data[TermShape]) extends TypeShape:
+  final case class Hole(host: Publisher.Data[TermShape]) extends ValueSource:
     protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(host))
     protected def sameValue(other: ValueKey): Bool = other match
       case that: Hole => host == that.host
+      case _ => false
+  // Only the producer supplies results. A constraint on the consumer cannot
+  // contribute a value, even when the result occurs in an invariant argument.
+  final case class Results(host: Publisher.Data[TermShape]) extends ValueSource:
+    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(host))
+    protected def sameValue(other: ValueKey): Bool = other match
+      case that: Results => host == that.host
       case _ => false
   // Synthesized generic arguments retain inferred value shapes, for example
   // the element union of the Array supertype of a tuple. Singleton annotations

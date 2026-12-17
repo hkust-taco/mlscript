@@ -308,64 +308,30 @@ private pattern Later(pattern P) = x =>
 if 'ok is Later(_) as result then result
 //│ = "OK"
 
-// Once the value of P crosses a scope, as it does into the nested function go, reading its
-// interface waits for the type of the outputs of the argument, which only an input given through
-// this interface can produce. P should reach go as other captured values do.
-:fixme
+// A nested function can capture P before the argument has received its first input.
 :expect "AA"
 private pattern Nested(pattern P) = x =>
   fun go(y) = P.apply(y)
   go(x)
 if 'a is Nested(y => (y + y).toUpperCase()) as r then r
-//│ ╔══[COMPILATION ERROR] This selection of member 'apply' has no resolved target
-//│ ║  l.+2: 	  fun go(y) = P.apply(y)
-//│ ╙──      	              ^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'apply' has no resolved target
-//│ ║  l.+2: 	  fun go(y) = P.apply(y)
-//│ ╙──      	              ^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
-//│ ║  l.+4: 	if 'a is Nested(y => (y + y).toUpperCase()) as r then r
-//│ ╙──      	                     ^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
-//│ ║  l.+4: 	if 'a is Nested(y => (y + y).toUpperCase()) as r then r
-//│ ╙──      	                     ^^^^^^^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '"AA"', got: 'undefined'
+//│ = "AA"
 
 // An ordinary function receives the value of P as an argument.
-:fixme
 :expect "S"
 private fun applyParameter(p, x) = p.apply(x)
 private pattern Via(pattern P) = x => applyParameter(P, x)
 if 's is Via(y => y.toUpperCase()) as r then r
-//│ ╔══[COMPILATION ERROR] This selection of member 'apply' has no resolved target
-//│ ║  l.+1: 	private fun applyParameter(p, x) = p.apply(x)
-//│ ╙──      	                                   ^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
-//│ ║  l.+3: 	if 's is Via(y => y.toUpperCase()) as r then r
-//│ ╙──      	                  ^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
-//│ ║  l.+3: 	if 's is Via(y => y.toUpperCase()) as r then r
-//│ ╙──      	                  ^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '"S"', got: 'undefined'
+//│ = "S"
+
+:expect "S"
+if 's is @compile Via(y => y.toUpperCase()) as r then r
+//│ = "S"
 
 // The value of P can also leave the definition as its result.
-:fixme
 :expect "S"
 private pattern Get(pattern P) = _ => P
 if 1 is Get(y => y.toUpperCase()) as p then p.apply('s)
-//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
-//│ ║  l.+2: 	if 1 is Get(y => y.toUpperCase()) as p then p.apply('s)
-//│ ╙──      	                 ^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toUpperCase' has no resolved target
-//│ ║  l.+2: 	if 1 is Get(y => y.toUpperCase()) as p then p.apply('s)
-//│ ╙──      	                 ^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'apply' has no resolved target
-//│ ║  l.+2: 	if 1 is Get(y => y.toUpperCase()) as p then p.apply('s)
-//│ ╙──      	                                            ^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '"S"', got: 'undefined'
+//│ = "S"
 
 
 // A wildcard passes the caller's type parameter through to the result.
@@ -506,22 +472,22 @@ if [1, 's] is BothValues(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase(
 if [1, 's] is @compile BothValues(_) as pair then [pair.0.toFixed(1), pair.1.toUpperCase()]
 //│ = ["1.0", "S"]
 
-// The type of the function that P.lift returns leaves the method lift, so calling the function
-// waits for the outputs of the argument, as in Nested. Only the input of this call reaches the
-// selection of toFixed, which then has no target.
-:fixme
+// The input of the function returned by P.lift reaches the matcher across the method boundary.
 :expect ["s", "1.0"]
 private pattern Lift(pattern P) = x => P.lift(x)
 private pattern ShowLifted = x => if x is Int as n then n.toFixed(1) else x
 [ShowLifted.apply('s), if 1 is Lift(ShowLifted) as r then r]
-//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
-//│ ║  l.+2: 	private pattern ShowLifted = x => if x is Int as n then n.toFixed(1) else x
-//│ ╙──      	                                                        ^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
-//│ ║  l.+2: 	private pattern ShowLifted = x => if x is Int as n then n.toFixed(1) else x
-//│ ╙──      	                                                        ^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '["s", "1.0"]', got: 'undefined'
+//│ = ["s", "1.0"]
+
+// Constraining a use of p must not add every result allowed by the annotation
+// to a direct call of the same matcher.
+:expect ["1.0", "2.0"]
+private fun applyBroad(p: Runtime.Pattern[Int, Int | Str]) = p.apply(1)
+private pattern Shared(pattern P) = x =>
+  let p = P
+  [applyBroad(p), p.apply(x).toUpperCase()]
+if 2 is Shared(n => n.toFixed(1)) as r then r
+//│ = ["1.0", "2.0"]
 
 // unapplyStringPrefix applies the argument to its own input, which resolution does not send to
 // the argument. Only this input reaches the selection of toUpperCase, which then has no target.
@@ -556,23 +522,13 @@ private pattern ShowRelayed = x => if x is Int as n then n.toFixed(1) else x
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ ═══[RUNTIME ERROR] Expected: '["s", "1.0"]', got: 'undefined'
 
-// The written type of the parameter of applyInt describes the integer that applyInt gives
-// to the argument. The value of P has no interface in applyInt (see Nested), so the integer
-// does not reach Show.
-:fixme
+// The written type of applyInt supplies an integer input even before the matcher returns.
 :expect ["s", "1.0"]
 private fun applyInt(p: Runtime.Pattern[Int, Str]) = p.apply(1)
 private pattern ApplyInt(pattern P) = x => applyInt(P)
 private pattern Show = x => if x is Int as n then n.toFixed(1) else x
 [Show.apply('s), if 's is ApplyInt(Show) as r then r]
-//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
-//│ ║  l.+3: 	private pattern Show = x => if x is Int as n then n.toFixed(1) else x
-//│ ╙──      	                                                  ^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toFixed' has no resolved target
-//│ ║  l.+3: 	private pattern Show = x => if x is Int as n then n.toFixed(1) else x
-//│ ╙──      	                                                  ^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '["s", "1.0"]', got: 'undefined'
+//│ = ["s", "1.0"]
 
 // A public value exposes the argument to other compilation units, which can supply their own
 // inputs to its methods, as in exportedPattern above. Interface exposure follows the value of P

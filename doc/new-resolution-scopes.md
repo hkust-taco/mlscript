@@ -56,18 +56,16 @@ return a number and the second a string.
 A term reference to `P` has the interface `Runtime.Pattern[A, B]`. The
 resolver creates one pair of type arguments per reference. In `P.apply(x)`
 the method's parameter constrains `A` with the input, and the match against
-the caller's argument supplies `B`. `B` has no type until that match
-produces a result. Reading the interface of a type that has crossed a scope
-needs its canonical form (`withCanonicalType`), which waits until every node
-of the type has a shape: an empty node usually stands for a written reference
-that elaboration has not resolved yet. The node of `B` stays empty until the
-argument produces a result, and the inputs that would produce one come
-through this interface, so the wait does not end. A nested function that
-captures `P`, an ordinary function that receives it, and a caller that
-receives it as a result see no member of it, and neither does a caller of the
-function that `P.lift` returns, whose type leaves the method `lift`. So
-`P.apply(y)` in a nested function has no target, and the input that a written
-`Runtime.Pattern[Int, Str]` parameter declares does not reach the argument.
+the caller's argument supplies `B`. Both arguments have stable inference
+hosts from the start. `A` accepts constraints. `B` is a read-only source
+of results, so a caller's expected result type cannot supply an output.
+
+Canonicalizing a type that crosses a scope requires a shape for every node.
+Waiting for the first match result to give `B` a shape would block the very
+call that supplies `A`. The resolver can transport the two hosts before
+either has a value. This also lets `P.lift` return a function and lets a
+written `Runtime.Pattern[Int, Str]` parameter supply the input type `Int`.
+
 Separately, `P.unapplyStringPrefix(x)` and the generated method of another
 definition that receives `P` as a matcher do not give their input to the
 argument.

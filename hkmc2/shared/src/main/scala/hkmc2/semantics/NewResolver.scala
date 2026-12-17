@@ -394,7 +394,7 @@ class NewResolver:
               case TypeShape.Combined(formula) => formula.orderedAtoms.foreach(reference)
               case TypeShape.Contextual(context) => reference(context.tpe)
               case TypeShape.CapturedArgument(arg) => arg.foreachBound(reference)
-              case TypeShape.Inferred(_) | TypeShape.Hole(_) =>
+              case TypeShape.Inferred(_) | _: TypeShape.ValueSource =>
                 if throughReferences && templates.isEmpty then
                   lastWords(s"Template host for ${res.source.describe} must record its scope")
               case TypeShape.Unit | TypeShape.Dynamic | TypeShape.Abstract | TypeShape.Top | TypeShape.Bottom => ()
@@ -1480,7 +1480,7 @@ class NewResolver:
               case TypeShape.CapturedArgument(arg) =>
                 listenTypeViews(view.bound(arg).instantiate(current.instances), view)(publish)
               case TypeShape.Inferred(value) => listenInstanceFlow(instantiateShape(value, current.instances), view)(publish)
-              case TypeShape.Hole(host) => host.subscribe: value =>
+              case source: TypeShape.ValueSource => source.host.subscribe: value =>
                 listenInstanceFlow(instantiateShape(value, current.instances), view)(publish)
               case TypeShape.Nominal(defn) =>
                 val enclosing = lexicalBinders(defn.sym)
@@ -3728,7 +3728,11 @@ class NewResolver:
         domain.publish(TypeShape.Hole(values.inferenceHost))
         values.listen(sendPatternInput(flow, invocation, _))
       val output = argument: result =>
-        listenPatternArgument(flow, invocation)(value => result.publish(TypeShape.Inferred(value)))
+        // Canonicalizing a captured Pattern[A, B] needs both type nodes before a
+        // caller can supply A. The first value of B can depend on that very input.
+        val results = new TermShapeHost
+        result.publish(TypeShape.Results(results.inferenceHost))
+        listenPatternArgument(flow, invocation)(results.publish)
       instanceShape(appliedType(State.patternClsSymbol, new ::(input, output :: Nil)))
     })
 
@@ -4960,7 +4964,7 @@ class NewResolver:
             case parameter: TypeShape.Parameter => if provided then
               listenTypeParameterValues(current.instances.get(parameter.symbol).fold(parameter)(rctx.typeParameter)): value =>
                 valueNamespaces(ref, namespaces, instantiateShape(value, current.instances))
-            case TypeShape.Hole(host) => if provided then host.subscribe: value =>
+            case source: TypeShape.ValueSource => if provided then source.host.subscribe: value =>
               valueNamespaces(ref, namespaces, instantiateShape(value, current.instances))
             case TypeShape.Inferred(value) => if provided then
               valueNamespaces(ref, namespaces, instantiateShape(value, current.instances))

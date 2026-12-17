@@ -312,7 +312,7 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
             target.foreach: actual =>
               if rctx.hasExplicitTypeArgument(actual.symbol) then exposeSuppliedArgument(actual, tpe.instances, marks, path)
               else watch((tpe, marks, "type argument"))(resolver.listenTypeParameterValues(actual))(candidate)
-          case TypeShape.Hole(host) => watch((tpe, marks, "inferred argument"))(host.subscribe(_))(candidate)
+          case source: TypeShape.ValueSource => watch((tpe, marks, "inferred argument"))(source.host.subscribe(_))(candidate)
           case TypeShape.Inferred(value) => candidate(value)
           case _ => ()
         resolver.foreachInterfaceComponent(tpe, shape)((part, inner) => bound(part, inner ::: marks))
