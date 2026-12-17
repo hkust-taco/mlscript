@@ -139,11 +139,18 @@ object SpliceMarker
 module FingerTreeList with...
 
 
-// Consume an arbitrary iterable once without expanding it into a JavaScript
-// argument list, which has a fixed size limit even for ordinary input arrays.
+// A single pass avoids the JavaScript argument limit of mk(...xs).
+// Append directly so each element costs no extra callback invocation.
 fun toFingerTree[T](xs: Iterable[T]): FingerTree[T] = if xs is
   FingerTree then xs
-  else Iter.folded(xs, Empty, (acc, x) => snoc(acc, x))
+  else
+    let iterator = Iter.getIterator(xs)
+    let acc = Empty
+    let next = iterator.next()
+    while next.done is false do
+      set acc = snoc(acc, next.value)
+      set next = iterator.next()
+    acc
 
 // amortized O(1)
 fun (+:) cons[T](x: T, xs: FingerTree[T] | Array[T]): FingerTree[T] = if toFingerTree(xs) is
