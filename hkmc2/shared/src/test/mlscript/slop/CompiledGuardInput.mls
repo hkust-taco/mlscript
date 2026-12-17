@@ -1,0 +1,15 @@
+:.
+:js
+:checkIR
+:lift
+
+open annotations.{ compile }
+
+// Lifting turns the inner matcher into a captured function. Dead constructor
+// elimination drops the tuple passed to that matcher, so the guard never sees its input.
+:fixme
+:expect 1
+fun guarded(x) = if [x] is @compile ([v] where v > 0) then v else false
+guarded(1)
+//│ ═══[RUNTIME ERROR] Expected: '1', got: 'false'
+//│ = false
