@@ -11,6 +11,28 @@ that summarizes the changes from the latest `hkmc2` results and links that page.
 `https://hkust-taco.github.io/mlscript-perf/pr/<PR>/` shows every measured commit of the PR.
 These pages are kept after the PR is closed, as a record of how its commits performed.
 
+Pushes to `hkmc2` check for regressions even if the PR had no performance run.
+Before selecting up to five regressions to recheck, the worker skips metrics the
+performance bot already marked as reproduced slowdowns on the merged PR's final
+commit. Earlier commits, unconfirmed changes and speedups on the PR never suppress
+a regression check. If the lookup fails, the worker checks all eligible metrics
+up to the same limit. It uses the same noise filter and alternating pairs as for PRs.
+Speedups consume no recheck time on pushes.
+A failed check produces a workflow warning and leaves dashboard publication independent.
+
+For a confirmed regression, a separate GitHub-hosted job comments on the merged PR
+whose merge commit matches the push tip, mentioning its author and @LPTK. If there
+is no unique match, it opens one issue for the commit. Before posting, it checks
+again for PR confirmations that arrived during measurement. Retries check for the bot's
+marker before posting. Skipped or superseded runs, and pushes of several commits,
+can leave more than one change between the two measurements. The report states
+whether the baseline is the parent of the measured commit. For longer ranges it
+lists up to 20 commits on the first-parent line of `hkmc2`. If that line misses
+the baseline or GitHub fails to return a later comparison page, the report uses
+the full commit count from the first page. That page must establish ancestry
+before the job can send an alert.
+Manual runs never send notifications.
+
 ## What is measured
 
 Two sample applications, each compiled with all the modules it imports (standard library included):
