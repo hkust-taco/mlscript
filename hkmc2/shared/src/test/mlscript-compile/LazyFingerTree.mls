@@ -31,7 +31,10 @@ fun concatHelper[A](a: Array, l: Int, ...args: Array[Indexable[A]]): Splice[A] =
     set a.[init_len + idx * 2 + 1] = x
     set l += x.length
     set idx += 1
-  Splice of a, l
+  // The marker array mixes elements and whole operands, so its type cannot
+  // determine the element type of the splice. Pass the caller's type through
+  // to avoid inferring it through the recursive LazyIterable interface.
+  Splice[A] of a, l
 
 // Follows the semantics of Array.prototype.slice indices:
 // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/slice
@@ -188,6 +191,6 @@ fun __concat(...args): LazyIterable[Any] =
     else
       set len += 1
       set idx += 1
-  Splice of args, len
+  Splice[Any] of args, len
 
 val __split = SpliceMarker

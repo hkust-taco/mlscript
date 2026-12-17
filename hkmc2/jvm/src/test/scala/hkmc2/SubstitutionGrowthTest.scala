@@ -198,6 +198,15 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       assert(m.largestSubstitution <= 4)
       assert(m.views < 3500)
 
+  // The heterogeneous marker array gives the Splice constructor no element
+  // type. Inferring it through the recursive collection interface retains
+  // about 59,000 listeners, mostly on synthesized hosts that a diff test
+  // cannot observe. Explicit element arguments keep the count below 18,000.
+  test("LazyFingerTree splice construction bounds resolver subscriptions"):
+    val artifact = compile(TestFolders.compileTestDir(os.pwd) / "LazyFingerTree.mls")
+    val listeners = artifact.state.newResolverState.completedNodes.iterator.map(_.listeners.size).sum
+    assert(listeners < 25000, s"LazyFingerTree retained $listeners listeners")
+
   // A diff test cannot observe the subscriptions that propagate field values
   // across recursive spreads. The two recursive branches of toNodes, followed
   // by slicing and spreading in concatMiddle, produce many layouts that place
