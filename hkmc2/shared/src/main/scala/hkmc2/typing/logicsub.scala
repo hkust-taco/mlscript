@@ -85,16 +85,18 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     val map = bindings.arguments
     def typeSymbol(t: Term): Opt[TypeSymbol] =
       t.symbol.flatMap(_.asTpe).orElse(t.resolvedSym.flatMap(_.asTpe))
+    def lookup(sym: LocalSymbol): InfType =
+      log(s"Type lookup: ${sym.nme} ${sym.uid} ${map.keySet}")
+      map.get(sym) match
+        case S(Wildcard(in, out)) => if pol then out else in
+        case S(ty: Type) => ty
+        case N => ctx.get(sym) match
+          case S(WhenInhabited(d, ty)) if d.isEmpty => ty
+          case _ => error(msg"Variable not found: ${sym.nme}" -> ty.toLoc :: Nil)
     trace[InfType](s"${ctx.lvl}. Typing type ${ty.showDbg}", r => s"~> ${r.showDbg}"):
-      ty match
-        case Ref(sym: LocalSymbol) =>
-          log(s"Type lookup: ${sym.nme} ${sym.uid} ${map.keySet}")
-          map.get(sym) match
-            case S(Wildcard(in, out)) => if pol then out else in
-            case S(ty: Type) => ty
-            case N => ctx.get(sym) match
-              case S(WhenInhabited(d, ty)) if d.isEmpty => ty
-              case _ => error(msg"Variable not found: ${sym.nme}" -> ty.toLoc :: Nil)
+      ty.withoutCaptures match
+        case Ref(sym: LocalSymbol) => lookup(sym)
+        case SimpleRef(sym: LocalSymbol) => lookup(sym)
         case Term.TyApp(cls, targs) =>
           // log(s"Type application: ${cls.nme} with ${targs}")
           typeSymbol(cls) match
@@ -703,8 +705,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private def synthesize(t: Term)(using ctx: InfCtx, scope: Scope): Synthesis =
     given CCtx = CCtx.init(t, N)
-    t match
-      case r: (Ref | SimpleRef) =>
+    t.withoutCaptures match
+      case r: (Ref | SimpleRef | MemberRef) =>
         val result = ctx.get(r.sym).getOrElse(WhenInhabited.always(error(msg"Variable not found: ${r.sym.nme}" -> t.toLoc :: Nil)))
         Synthesis(result, Vector.empty)
       case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesize(lhs), rhs, t)
