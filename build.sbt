@@ -97,8 +97,12 @@ lazy val hkmc2 = crossProject(JSPlatform, JVMPlatform).in(file("hkmc2"))
       val declsDir = rootDir / "hkmc2" / "shared" / "src" / "test" / "mlscript" / "decls"
       val out = (Compile / sourceManaged).value / "hkmc2" / "WebIDEStd.scala"
       val preludeFile = declsDir / "Prelude.mls"
-      val stdFiles = ((stdDir * "*.mls") +++ (stdDir * "*.mjs") +++ (stdDir / "quotes" * "*.mls") +++ (stdDir / "quotes" * "*.mjs")).get
+      // A deleted or moved source can leave its ignored output behind. Bundle only
+      // current sources, their compiled companions and the handwritten JS runtime.
+      val stdSources = ((stdDir * "*.mls") +++ (stdDir / "quotes" * "*.mls")).get
         .filterNot(_.getName == "Prelude.mls")
+      val stdOutputs = stdSources.map(file => file.getParentFile / (file.base + ".mjs")).filter(_.isFile)
+      val stdFiles = (stdSources ++ stdOutputs :+ (stdDir / "RuntimeJS.mjs"))
         .sortBy(file => stdDir.toPath.relativize(file.toPath).toString)
 
       def scalaString(value: String): String =

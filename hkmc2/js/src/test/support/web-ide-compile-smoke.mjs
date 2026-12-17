@@ -6,8 +6,18 @@ import { std } from "../../../../shared/src/test/mlscript-packages/web-ide/build
 globalThis.self = new EventTarget();
 await import("../../../../shared/src/test/mlscript-packages/web-ide/compiler/worker.mjs");
 
+// Deleted MLscript sources can leave ignored outputs behind in a developer checkout.
+// RuntimeJS is the only handwritten JavaScript file in the bundled library.
+const library = Object.fromEntries(std.files);
+assert.ok(Object.hasOwn(library, "/std/RuntimeJS.mjs"));
+for (const path of Object.keys(library)) {
+  if (path.endsWith(".mjs") && path !== "/std/RuntimeJS.mjs") {
+    assert.ok(Object.hasOwn(library, path.replace(/\.mjs$/, ".mls")), `Orphaned output: ${path}`);
+  }
+}
+
 function compile(id, files) {
-  const allFiles = { ...Object.fromEntries(std.files), "/std/Prelude.mls": std.prelude, ...files };
+  const allFiles = { ...library, "/std/Prelude.mls": std.prelude, ...files };
   const payload = { id, allFiles, filePaths: ["/app/Root.mls"] };
   return new Promise(resolve => {
     self.postMessage = resolve;
@@ -80,4 +90,12 @@ assert.deepEqual(implicit.result.diagnostics.flatMap(group => group.diagnostics.
   "Name not found: missingName",
   "No definition found in scope for member 'Leaf'",
 ]);
+
+// The welcome program imports Predef from the same virtual library that the browser loads.
+const welcome = await compile(6, {
+  "/app/Root.mls": '#lang(0.3.x)\nimport "../std/Predef.mls"\nopen Predef.{ print }\nprint of "Welcome to MLscript Web IDE!"',
+});
+assert.equal(welcome.type, "compile-success", welcome.message);
+assert.deepEqual(welcome.result.diagnostics, []);
+assert.deepEqual(welcome.result.compiledFiles, ["/app/Root.mls", "/std/Predef.mls"]);
 console.log("Web IDE compiler worker smoke passed");
