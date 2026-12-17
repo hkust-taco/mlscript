@@ -35,25 +35,6 @@ class PackageTestRunner extends funspec.AnyFunSpec:
         val lines = report.badLines.distinct.sorted.mkString(", ")
         fail(s"Unexpected diagnostics compiling ${displayPath(file)} at lines $lines")
     
-    // The resolver decides which sources compile into `vendors/` before compilation starts,
-    // from its own reading of their imports. A source that compilation reaches from a vendored
-    // module without the resolver having found it would compile to a module beside that source,
-    // which the vendored module would then import from outside the package.
-    def assertVendoredDependencies(file: os.Path): Unit =
-      given Raise = _ => ()
-      given DebugPrinter = new DebugPrinter(N)
-      val tl = utils.TraceLogger.silent
-      val prelude = cctx.getPrelude(cctx.paths.preludeFile)(using tl).ctx
-      def assertInPackage(dependency: io.Path, target: io.Path): Unit =
-        assert(os.Path(target.toString).startsWith(packageDir),
-          s"${displayPath(file)} depends on ${dependency.toString}, which is not vendored")
-      cctx.getElaboratedBlock(file, prelude)(using tl).dependencies.foreach:
-        case CompilerCache.SourceDependency.Present(path, _) =>
-          assertInPackage(path, moduleResolver.jsTarget(path))
-        case CompilerCache.SourceDependency.FileTarget(path, S(target)) =>
-          assertInPackage(path, target)
-        case _ => ()
-    
     describe(s"$packageName (${"file" countBy allFiles.size})"):
     
       if vendoredSources.nonEmpty || copiedVendorFiles.nonEmpty then
@@ -69,7 +50,6 @@ class PackageTestRunner extends funspec.AnyFunSpec:
               println(s"Vendoring: [${fansi.Bold.On(packageName)}] ${fansi.Color.Green(displayPath(file.source))}")
             compile(file.source)
             assert(os.exists(file.target), s"Expected vendored artifact at ${file.target}")
-            assertVendoredDependencies(file.source)
           
           copiedVendorFiles.foreach: file =>
             assert(os.exists(file.target), s"Expected copied vendor artifact at ${file.target}")

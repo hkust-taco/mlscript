@@ -26,8 +26,10 @@ Relative imports resolve next to their source, with or without a leading
 `./`. Prefixes use the manifest of the package containing that source.
 A nested package can therefore use its own vendor prefixes. Each reachable
 source compiles once under `vendors/<prefix>/`, and generated imports point
-to that shared copy. After compiling a vendored source, the runner checks
-that every source and JavaScript file it depends on has a path in the package.
+to that shared copy. A source and its generated `.mjs` both point to the same
+output. Every local file import must have a deployment path inside the package,
+including imports from the package's own sources. Host modules and URLs keep
+their original specifiers.
 
 The build also includes the runtime and quotation support from `std/`.
 It copies static `.js` and `.mjs` files from declared roots, excluding

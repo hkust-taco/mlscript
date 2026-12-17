@@ -42,9 +42,16 @@ class PackageModuleResolver(
   
   /** Return the deployed path of a vendored source's output or a copied JavaScript asset. */
   override def targetPathForSource(sourcePath: io.Path): Opt[io.Path] =
-    closure.targetForSource.get(os.Path(sourcePath.toString)) match
+    val source = os.Path(sourcePath.toString)
+    closure.targetForSource.get(source) match
       case Some(target) => S(target)
-      case None => N
+      case None =>
+        // Discovery decides which sources compile into vendors/ before compilation starts.
+        // Falling back to an unselected external source would link to a module beside
+        // that source, outside the package. Check this at the point of use so it applies
+        // equally to imports from package sources and from vendored modules.
+        require(source.startsWith(packageDir), s"$source is outside $packageDir and was not vendored")
+        N
   
   /** Resolve vendor prefixes in the importing file's manifest before local or Node resolution. */
   override def tryResolveModulePath(path: Str, from: io.Path): Opt[ModuleResolver.ResolvedModule] =

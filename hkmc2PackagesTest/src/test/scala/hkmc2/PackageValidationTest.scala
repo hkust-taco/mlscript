@@ -88,3 +88,18 @@ fun Lib() = Value()""")
       manifest(app, "Main.mls", "Main", vendor("lib/", "../lib", "Value.mls"))
       source(root / "lib" / "Value.mls", """import "lib/../Other.mls"""")
       intercept[IllegalArgumentException](resolve(app))
+
+  test("only package sources and selected dependencies can supply deployment paths"):
+    import io.PlatformPath.given
+    withWorkspace: root =>
+      val app = root / "app"
+      val external = root / "Other.mls"
+      val asset = root / "other.js"
+      source(app / "Main.mls", "fun Main() = 0")
+      source(external, "fun Other() = 1")
+      os.write(asset, "export default 2")
+      manifest(app, "Main.mls", "Main")
+      val resolver = resolve(app)
+      assert(resolver.jsTarget(app / "Main.mls").toString == (app / "Main.mjs").toString)
+      intercept[IllegalArgumentException](resolver.jsTarget(external))
+      intercept[IllegalArgumentException](resolver.targetPathForSource(asset))
