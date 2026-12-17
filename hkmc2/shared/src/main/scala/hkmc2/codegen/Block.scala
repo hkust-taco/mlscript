@@ -1188,8 +1188,12 @@ sealed abstract class Result extends Located:
       fun.isPure && ass.forall(_.forall(a => a.spread.isEmpty && a.value.isPure))
     case Call(Value.SimpleRef(bs: BuiltinSymbol), ass) if bs.isPure =>
       ass.forall(_.forall(_.value.isPure))
-    case Record(mut, args) => args.forall(_.value.isPure)
-    case Tuple(mut, elems) => elems.forall(_.value.isPure)
+    // A spread reads properties or iterates its operand, which can run user code
+    // even when the operand itself is a simple reference.
+    // Computing a record key can also call a getter or coerce an object to a
+    // property key. A literal key needs neither operation.
+    case Record(mut, args) => args.forall(a => a.idx.exists(_.litThroughUncheckedCasts.isDefined) && a.value.isPure)
+    case Tuple(mut, elems) => elems.forall(a => a.spread.isEmpty && a.value.isPure)
     // * A *checked* cast throws on failure, which is observable under either reading below.
     case Cast(value, _, check) => !check && value.isPure
     // case Instantiate(mut, cls, args) => // TODO?
