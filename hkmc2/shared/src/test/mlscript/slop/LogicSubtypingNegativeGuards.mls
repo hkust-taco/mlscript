@@ -1,0 +1,12 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+fun complement: [A] -> A -> ~A
+
+// The guard on y is (~A <: Nothing) or (y <: Int). Its head yields Any <: A.
+:fixme
+fun after(x, y) = {
+  let v = complement(x)
+  y as Int
+}
+//│ /!!!\ Uncaught error: scala.NotImplementedError: an implementation is missing
