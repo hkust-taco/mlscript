@@ -918,14 +918,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             val middle = TempSymbol(N, initErasedType = N, "middleElements").toScrut
             val components = before ::: ((spread -> middle) :: after)
             val consequent = matchComponents(scrutinee, components, rebuildNeeded, "tupleOutput", makeConsequent): outputs =>
-              // The middle pattern has one input and one output. Only the
-              // enclosing tuple construction iterates that output, which
-              // may supply a different number of elements than the input.
-              val spreadIndex = leading.size
-              val fields = outputs.zipWithIndex.map:
-                case (value, index) if index === spreadIndex => Spd(kind, value, false)
-                case (value, _) => fld(value)
-              Term.Tup(fields.toList)(Tree.DummyTup)
+              spreadTupleOutput(outputs, leading.size, kind)
             makeTupleBranch(scrutinee(), leadingSymbols, middle.symbol, after.map(_._2.symbol),
               consequent, alternative, tuple.toLoc)
       case record @ Record(fields) => (makeConsequent, alternative) =>

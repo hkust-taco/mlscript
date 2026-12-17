@@ -43,6 +43,18 @@ trait TermSynthesizer(using State):
   protected final def fld(t: Term) = Fld(FldFlags.empty, t, N)
   protected final def tup(xs: IterableOnce[Term]): Term.Tup =
     Term.Tup(xs.iterator.map(fld).toList)(DummyTup)
+  /** Rebuild a tuple whose component at `spreadIndex` supplies the middle elements.
+    * The middle pattern has one input and one output. Only the enclosing tuple
+    * construction iterates that output, which may change the length of the tuple.
+    */
+  protected final def spreadTupleOutput(
+      values: Iterator[Term], spreadIndex: Int, kind: syntax.SpreadKind
+  ): Term.Tup =
+    val fields = values.zipWithIndex.map:
+      case (value, index) if index === spreadIndex => Spd(kind, value, false)
+      case (value, _) => fld(value)
+    Term.Tup(fields.toList)(DummyTup)
+
   /** Rebuild a record from the outputs of its field patterns. The matcher
     * supplies one value per field in the same order as the names.
     */
