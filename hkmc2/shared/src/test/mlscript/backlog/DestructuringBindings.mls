@@ -25,24 +25,3 @@
 //│ ╙──      	          ^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-fun eqTup2([a, b], [c, d]) = a == c and b == d
-//│ ╔══[COMPILATION ERROR] Expected a valid parameter, found tuple
-//│ ║  l.+1: 	fun eqTup2([a, b], [c, d]) = a == c and b == d
-//│ ╙──      	           ^^^^^^
-//│ ╔══[COMPILATION ERROR] Expected a valid parameter, found tuple
-//│ ║  l.+1: 	fun eqTup2([a, b], [c, d]) = a == c and b == d
-//│ ╙──      	                   ^^^^^^
-//│ ╔══[COMPILATION ERROR] Name not found: a
-//│ ║  l.+1: 	fun eqTup2([a, b], [c, d]) = a == c and b == d
-//│ ╙──      	                             ^
-//│ ╔══[COMPILATION ERROR] Name not found: c
-//│ ║  l.+1: 	fun eqTup2([a, b], [c, d]) = a == c and b == d
-//│ ╙──      	                                  ^
-//│ ╔══[COMPILATION ERROR] Name not found: b
-//│ ║  l.+1: 	fun eqTup2([a, b], [c, d]) = a == c and b == d
-//│ ╙──      	                                        ^
-//│ ╔══[COMPILATION ERROR] Name not found: d
-//│ ║  l.+1: 	fun eqTup2([a, b], [c, d]) = a == c and b == d
-//│ ╙──      	                                             ^
-
-
