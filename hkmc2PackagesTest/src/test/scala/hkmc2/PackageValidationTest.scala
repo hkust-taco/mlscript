@@ -115,3 +115,22 @@ fun Lib() = Value()""")
       manifest(app, "Main.mls", "Main", vendor("lib/", "../lib", "Value.mls"))
       val resolver = resolve(app)
       assert(resolver.copiedVendorFiles.map(_.target) == (app / "vendors" / "lib" / "Value.js") :: Nil)
+
+  test("one manifest cannot bind the same prefix to two roots even with disjoint filenames"):
+    withWorkspace: root =>
+      val app = root / "app"
+      source(app / "Main.mls", "fun Main() = 0")
+      source(root / "one" / "First.mls", "fun First() = 1")
+      source(root / "two" / "Second.mls", "fun Second() = 2")
+      manifest(app, "Main.mls", "Main",
+        vendor("lib/", "../one", "First.mls"), vendor("lib/", "../two", "Second.mls"))
+      assert(intercept[IllegalArgumentException](resolve(app)).getMessage.contains("lib/"))
+
+      // Another manifest can independently bind that prefix when its targets are disjoint.
+      manifest(app, "Main.mls", "Main", vendor("lib/", "../one", "First.mls"))
+      manifest(root / "one", "First.mls", "First", vendor("lib/", "../two", "Second.mls"))
+      source(root / "one" / "First.mls", """import "lib/Second.mls"
+fun First() = Second()""")
+      val targets = resolve(app).vendoredSources.map(_.target).toSet
+      assert(targets.contains(app / "vendors" / "lib" / "First.mjs"))
+      assert(targets.contains(app / "vendors" / "lib" / "Second.mjs"))

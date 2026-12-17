@@ -279,6 +279,13 @@ class PackageModuleResolver(
       val key = identityPath(root)
       if !scopes.contains(key) then
         val vendors = withCompilerSupport(packageManifest.vendors.map(mkVendorRoot(root, _)))
+        // Within one scope the first binding would hide every later root with that prefix,
+        // even when their deployed files have different names and pass the output check.
+        val bindings = MutMap.empty[Str, os.Path]
+        vendors.foreach: vendor =>
+          val previous = bindings.getOrElseUpdate(vendor.prefix, vendor.root)
+          require(previous === vendor.root,
+            s"$root binds '${vendor.prefix}' to both $previous and ${vendor.root}")
         scopes += key -> PackageScope(root, vendors)
         vendors.foreach(vendor => enqueue(vendor.root))
     

@@ -17,7 +17,10 @@ dependencies, and compiles all sources of the package under test.
 
 Each vendor specifies a visible
 import prefix, a source path relative to the manifest and a list of initial
-files or glob patterns relative to that path.
+files or glob patterns relative to that path. A prefix must name a single
+root within a manifest. Separate manifests may reuse a prefix if the files
+they deploy have distinct targets. Prefixes must stay inside `vendors/`,
+and file selections and prefixed imports must stay inside their vendor root.
 
 ## How imports reach the output
 
