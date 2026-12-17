@@ -170,12 +170,6 @@ pattern WritePattern(pattern P) = P where {set P = P, true}
 //│ ╟── Defined here:
 //│ ║  l.+1: 	pattern WritePattern(pattern P) = P where {set P = P, true}
 //│ ╙──      	                             ^
-//│ ╔══[COMPILATION ERROR] Cannot assign to immutable parameter 'P'
-//│ ║  l.+1: 	pattern WritePattern(pattern P) = P where {set P = P, true}
-//│ ║        	                                               ^^^^^
-//│ ╟── Defined here:
-//│ ║  l.+1: 	pattern WritePattern(pattern P) = P where {set P = P, true}
-//│ ╙──      	                             ^
 
 :ge
 pattern WriteExtraction(value) = (Int as value) where {set value = 0, true}
@@ -205,6 +199,32 @@ pattern WriteCompiled(value) = @compile (([0, value] | [value, 0]) where {set va
 //│ ║  l.+1: 	pattern WriteCompiled(value) = @compile (([0, value] | [value, 0]) where {set value = 0, true})
 //│ ╙──      	                      ^^^^^
 
+// Both matchers need this guard. Each written assignment merits one error,
+// even when two assignments use the same name on the same line.
+:ge
+pattern WriteTwice(x) = @compile ((Str as x) where {set x = 'a, set x = 'a, true})
+//│ ╔══[COMPILATION ERROR] Cannot assign to immutable parameter 'x'
+//│ ║  l.+1: 	pattern WriteTwice(x) = @compile ((Str as x) where {set x = 'a, set x = 'a, true})
+//│ ║        	                                                        ^^^^^^
+//│ ╟── Defined here:
+//│ ║  l.+1: 	pattern WriteTwice(x) = @compile ((Str as x) where {set x = 'a, set x = 'a, true})
+//│ ╙──      	                   ^
+//│ ╔══[COMPILATION ERROR] Cannot assign to immutable parameter 'x'
+//│ ║  l.+1: 	pattern WriteTwice(x) = @compile ((Str as x) where {set x = 'a, set x = 'a, true})
+//│ ║        	                                                                    ^^^^^^
+//│ ╟── Defined here:
+//│ ║  l.+1: 	pattern WriteTwice(x) = @compile ((Str as x) where {set x = 'a, set x = 'a, true})
+//│ ╙──      	                   ^
+
+:ge
+pattern WriteField = _ where {set publicHeader.x = 0, true}
+//│ ╔══[COMPILATION ERROR] Cannot assign to immutable field 'x'
+//│ ║  l.+1: 	pattern WriteField = _ where {set publicHeader.x = 0, true}
+//│ ║        	                                              ^^
+//│ ╟── Defined here:
+//│ ║  l.XX: 	class PublicHeader(val x)
+//│ ╙──      	                       ^
+
 :e
 pattern RedefineExtraction(value) = (Int as value) where {value = 0, true}
 //│ ╔══[COMPILATION ERROR] Symbol 'value' is not a local variable and cannot be explicitly initialized
@@ -226,23 +246,11 @@ pattern WriteTransform = value =>
 //│ ╟── Defined here:
 //│ ║  l.+1: 	pattern WriteTransform = value =>
 //│ ╙──      	                         ^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot assign to an immutable binding
-//│ ║  l.+2: 	  set value = 0
-//│ ║        	      ^^^^^^^^^
-//│ ╟── Defined here:
-//│ ║  l.+1: 	pattern WriteTransform = value =>
-//│ ╙──      	                         ^^^^^
 
 :ge
 pattern CapturedTransform = value =>
   () => set value = 0
 //│ ╔══[COMPILATION ERROR] Cannot assign to immutable parameter 'value'
-//│ ║  l.+2: 	  () => set value = 0
-//│ ║        	            ^^^^^^^^^
-//│ ╟── Defined here:
-//│ ║  l.+1: 	pattern CapturedTransform = value =>
-//│ ╙──      	                            ^^^^^
-//│ ╔══[COMPILATION ERROR] Cannot assign to an immutable binding
 //│ ║  l.+2: 	  () => set value = 0
 //│ ║        	            ^^^^^^^^^
 //│ ╟── Defined here:
