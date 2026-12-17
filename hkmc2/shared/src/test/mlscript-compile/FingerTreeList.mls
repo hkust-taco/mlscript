@@ -68,8 +68,11 @@ class Single[T](val e: T) extends FingerTree[T] with
 class Deep[T](val size: Int, val prefix: Array[T], val middle: FingerTree[Node[T]], val suffix: Array[T]) extends FingerTree[T] with
   override fun toString(): Str = "[" + [...this].join(", ") + "]"
 
+// Each recursive step groups the bridge elements into nodes. Give both
+// helpers explicit array types so inference does not enumerate combinations
+// of prefix, bridge and suffix layouts at every level of the tree.
 // amortized O(log n)
-fun concatMiddle(ft1, middle, ft2) = if [ft1, middle, ft2] is
+fun concatMiddle[T](ft1: FingerTree[T], middle: Array[T], ft2: FingerTree[T]): FingerTree[T] = if [ft1, middle, ft2] is
   [Empty, [], right] then right
   [Empty, [x, ...xs], right] then cons(x, concatMiddle(Empty, xs, right))
   [Single(y), xs, right] then cons(y, concatMiddle(Empty, xs, right))
@@ -82,7 +85,7 @@ fun concatMiddle(ft1, middle, ft2) = if [ft1, middle, ft2] is
     Deep(s1 + s2 + getAffixSize(middle), pre1, concatMiddle(dt1, toNodes([...ay1, ...middle, ...ax2]), dt2), post2)
 
 // arr should be at most size 8, and at least size 2
-fun toNodes(arr) = if arr is
+fun toNodes[T](arr: Array[T]): Array[Node[T]] = if arr is
   [] then []
   [a, b, c, d] then [Branch2(getNodeSize(a) + getNodeSize(b), a, b), Branch2(getNodeSize(c) + getNodeSize(d), c, d)]
   [a, b, c, ...rest] then [Branch3(getNodeSize(a) + getNodeSize(b) + getNodeSize(c), a, b, c), ...toNodes(rest)]
