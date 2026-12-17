@@ -6,6 +6,8 @@
 import "../../mlscript-compile/Iter.mls"
 import "../../mlscript-compile/Runtime.mls"
 
+open annotations.{ compile }
+
 // Eta expansion can delay the body of a function that returns a one-shot
 // closure. The snapshot must happen before the caller changes the array
 // or records the next event, even if the caller reads the result later.
@@ -26,3 +28,30 @@ fun snapshots() =
   [readArray(), [...readIterator()], events]
 snapshots()
 //│ = [[2], [20], [10, 20, 30, 40]]
+
+// A tuple pattern reads the length and elements of an IterableBase from the
+// array that the collection caches. The snapshot of the middle comes from the
+// same array: running the iterator again would repeat the callback's effects.
+:expect [[[1, 2], [0, 1, 2, 3]], [[1, 2], [0, 1, 2, 3]]]
+private fun middleOfMapping(matchMiddle) =
+  let events = mut []
+  let mapped = Iter.mapping([0, 1, 2, 3], x =>
+    events.push(x)
+    x)
+  [[...matchMiddle(mapped)], events]
+[
+  middleOfMapping(xs => if xs is [_, ..middle, _] then middle)
+  middleOfMapping(xs => if xs is @compile [_, ..middle, _] then middle)
+]
+//│ = [[[1, 2], [0, 1, 2, 3]], [[1, 2], [0, 1, 2, 3]]]
+
+// A single-pass iterator yields nothing the second time it runs.
+:expect [[2, 3], [2, 3]]
+private fun restOfSinglePass(matchRest) =
+  let iterator = Iter.getIterator([1, 2, 3])
+  [...matchRest(Iter.IterableImpl(() => iterator))]
+[
+  restOfSinglePass(xs => if xs is [_, ..rest] then rest)
+  restOfSinglePass(xs => if xs is @compile [_, ..rest] then rest)
+]
+//│ = [[2, 3], [2, 3]]

@@ -170,3 +170,10 @@ private fun rest(xs) = if xs is [_, ..ys] then ys
 //│ return [tmp3, tmp7]
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = [false, true]
+
+// A lazy spread adds the length of its operand to that of the tuple and reads
+// the operand by index when the tuple materializes. Constructing the tuple
+// rejects an operand that has no length or indexed access.
+:re
+[0, ..new Set([1, 2])]
+//│ ═══[RUNTIME ERROR] TypeError: Expected an indexable collection, got: [object Set]
