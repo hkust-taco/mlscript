@@ -997,12 +997,12 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             val after = trailing.iterator.zipWithIndex.map: (element, index) =>
               element -> scrutinee.getTupleLastSubScrutinee(trailingSize - index)
             .toList
-            // Tuple.slice delegates to the matched collection's slice method, which can return another collection.
+            // A lazy slice can be a view. The collection's own slice method can also return a different type.
             val middle = TempSymbol(N, initErasedType = N, "middleElements").toScrut
             val components = before ::: ((spread -> middle) :: after)
             val consequent = matchComponents(scrutinee, components, rebuildNeeded, "tupleOutput", makeConsequent): outputs =>
               spreadTupleOutput(outputs, leading.size, kind)
-            makeTupleBranch(scrutinee(), leadingSymbols, middle.symbol, after.map(_._2.symbol),
+            makeTupleBranch(scrutinee(), leadingSymbols, kind, middle.symbol, after.map(_._2.symbol),
               consequent, alternative, tuple.toLoc)
       case record @ Record(fields) => (makeConsequent, alternative) =>
         val components = fields.map((name, pattern) => pattern -> scrutinee.getFieldScrutinee(name))

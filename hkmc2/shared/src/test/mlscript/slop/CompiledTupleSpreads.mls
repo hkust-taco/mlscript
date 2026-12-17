@@ -118,3 +118,61 @@ pattern Broken = [0, ...Total, 9] | _
 :re
 if [0, 1, 2, 9] is @compile Broken as result then result
 //│ ═══[RUNTIME ERROR] TypeError: output2$5 is not iterable
+
+
+// Peel twice, as in the recursive palindrome. Mutating the source here
+// distinguishes a view of the original array from a copy at either step.
+pattern Inner = [_, ..middle, _] => middle
+pattern Core = [_, ..Inner as core, _] => core
+pattern CompiledCore = @compile Core
+
+:expect [false, false, [9], [9]]
+let source = mut [0, 1, 2, 3, 4]
+let plain = Core.apply(source)
+let compiled = CompiledCore.apply(source)
+set source.[2] = 9
+[Array.isArray(plain), Array.isArray(compiled), force(plain), force(compiled)]
+//│ = [false, false, [9], [9]]
+//│ compiled = [9]
+//│ plain = [9]
+//│ source = [0, 1, 9, 3, 4]
+
+// A cached test of the lazy slice cannot decide the same pattern on
+// the eager slice with identical bounds.
+pattern Native = xs where Array.isArray(xs)
+pattern EitherSlice = [0, ..Native, 2] | [0, ...Native, 2]
+
+:expect [false, true, false, true, true, true]
+let xs = [0, 1, 2]
+[xs is [0, ..Native, 2], xs is [0, ...Native, 2], xs is @compile [0, ..Native, 2],
+  xs is @compile [0, ...Native, 2], xs is EitherSlice, xs is @compile EitherSlice]
+//│ = [false, true, false, true, true, true]
+//│ xs = [0, 1, 2]
+
+:expect [0, 1, 2]
+if xs is @compile EitherSlice as result then result
+//│ = [0, 1, 2]
+
+
+// Views of known tuple inputs retain the positions of the slice.
+:expect ["b", 1, "b"]
+if ["a", "b", "c"] is [_, ..middle, _] then [middle.0, middle.length, middle.at(0)]
+//│ = ["b", 1, "b"]
+
+:expect ["b", 1, "b"]
+if ["a", "b", "c"] is @compile [_, ..middle, _] then [middle.0, middle.length, middle.at(0)]
+//│ = ["b", 1, "b"]
+
+:expect [false, true]
+if [1, 2, 3] is [_, ..rest, _] then [rest is Array, rest is [_]]
+//│ = [false, true]
+
+
+// A lazy spread must also accept non-array inputs that support tuple matching.
+import "../../mlscript-compile/FingerTreeList.mls"
+
+:expect [[1, 2], [1, 2]]
+let tree = FingerTreeList.mk(0, 1, 2, 3)
+[Inner.apply(tree), if tree is @compile Inner as rest then rest]
+//│ = [[1, 2], [1, 2]]
+//│ tree = [0, 1, 2, 3]

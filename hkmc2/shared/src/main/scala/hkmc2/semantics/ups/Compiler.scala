@@ -5,7 +5,7 @@ package ups
 
 import hkmc2.utils.*, shorthands.*
 
-import syntax.{Keyword, LetBind, Tree}, Tree.{BoolLit, DecLit, Ident, IntLit, StrLit, UnitLit}
+import syntax.{Keyword, LetBind, SpreadKind, Tree}, Tree.{BoolLit, DecLit, Ident, IntLit, StrLit, UnitLit}
 import Term.{Blk, Rcd, SynthIf}
 import Pattern.{Instantiation, Head}
 import Elaborator.{Ctx, State, ctx}, utils.TL
@@ -319,17 +319,19 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
 
   private enum TuplePart:
     case Element(index: Int)
-    case Slice(leading: Int, trailing: Int)
+    // A pattern can distinguish an array from a view of the same elements.
+    // Only share a slice match between spreads of the same kind.
+    case Slice(kind: SpreadKind, leading: Int, trailing: Int)
 
   /** List the inputs to the component matchers in source order. Negative
     * indices count back from the end, independently of the slice length.
     */
   private def spreadParts(
-      leading: Ls[Pat], middle: Pat, trailing: Ls[Pat]
+      leading: Ls[Pat], kind: SpreadKind, middle: Pat, trailing: Ls[Pat]
   ): Iterator[(TuplePart, Pat)] =
     val end = trailing.size
     val before = leading.iterator.zipWithIndex.map((p, i) => TuplePart.Element(i) -> p)
-    val slice = TuplePart.Slice(leading.size, end) -> middle
+    val slice = TuplePart.Slice(kind, leading.size, end) -> middle
     val after = trailing.iterator.zipWithIndex.map((p, i) => TuplePart.Element(i - end) -> p)
     before ++ Iterator.single(slice) ++ after
 
@@ -355,8 +357,8 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     tuples.foreach:
       case tuple @ Tuple(leading, N) =>
         groups.getOrElseUpdate(leading.size, collection.mutable.ListBuffer.empty) += tuple
-      case Tuple(leading, S((_, middle, trailing))) =>
-        spreadParts(leading, middle, trailing).foreach: (part, pattern) =>
+      case Tuple(leading, S((kind, middle, trailing))) =>
+        spreadParts(leading, kind, middle, trailing).foreach: (part, pattern) =>
           val key = part -> pattern.label
           // Two alternatives such as [...P, 0] and [...P, 1] may both
           // need P on the same slice. Repeating that recursive descent
@@ -405,7 +407,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
   )(using ResultMode): Term =
     val input = part match
       case TuplePart.Element(index) => callTupleGet(scrutinee.safeRef, index, s"tuple element $index")
-      case TuplePart.Slice(left, right) => callTupleSlice(scrutinee.safeRef, left, right, "the middle part of the tuple")
+      case TuplePart.Slice(kind, left, right) => callTupleSlice(scrutinee.safeRef, kind, left, right)
     val matcher = buildMultiMatcher(Iterator.single(pattern))
     val call = app(matcher.safeRef, tup(fld(input)), "tuple component match")
     results.spreadSlots.get(part -> pattern.label) match
@@ -598,7 +600,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       (makeConsequent, alternative) =>
         Branch(results.matches.safeRef, complete(makeConsequent, Split.End)) ~: alternative
     case tuple @ Tuple(leading, S((kind, middle, trailing))) =>
-      val components = spreadParts(leading, middle, trailing).map: (part, pattern) =>
+      val components = spreadParts(leading, kind, middle, trailing).map: (part, pattern) =>
         spreadResult(scrutinee, part, pattern, subScrutinees) -> pattern
       val start = leading.size
       val complete = completeComponents(scrutinee, components, aliases): values =>

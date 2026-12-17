@@ -7,8 +7,12 @@ open annotations.{ compile }
 // The reference example. Both Boolean and value matches must check
 // every pair of endpoints, including the pair inside the outer slice.
 pattern Palindrome = [] | [_] | MatchingEnds
-pattern MatchingEnds = [first, ...Palindrome, last] where first == last
+pattern MatchingEnds = [first, ..Palindrome, last] where first == last
 pattern CompiledPalindrome = @compile Palindrome
+
+:expect [[1, 2, 1], [1, 2, 2, 1], false]
+[Palindrome.apply([1, 2, 1]), Palindrome.apply([1, 2, 2, 1]), [1, 2, 3, 1] is Palindrome]
+//│ = [[1, 2, 1], [1, 2, 2, 1], false]
 
 :expect [true, true, true, false, false]
 fun palindrome(xs) = xs is @compile Palindrome

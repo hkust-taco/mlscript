@@ -1463,14 +1463,18 @@ from the middle without constructing the surrounding tuple. This does not
 make an ill-typed spread valid.
 
 A recursive spread can check whether a tuple is a palindrome. The empty
-tuple and any singleton match immediately. For a longer tuple, the guard
-checks that the endpoints agree and the spread matches the middle
-recursively. The guard preserves the tuple, so the pattern needs no
-transformation.
+tuple and any singleton match immediately. For a longer tuple, `..Palindrome`
+matches the middle recursively, then the guard checks that the endpoints
+agree. The guard preserves the tuple, so the pattern needs no transformation.
+
+On an array, `..` takes a view of the middle in constant time. Slicing a
+view adjusts its bounds on the original array. With constant-time element
+comparisons, the whole match takes linear time. Using `...` would copy
+each remaining middle and take quadratic time.
 
 ```mlscript
 pattern Palindrome = [] | [_] | MatchingEnds
-pattern MatchingEnds = [first, ...Palindrome, last] where first == last
+pattern MatchingEnds = [first, ..Palindrome, last] where first == last
 
 Palindrome.apply([1, 2, 1])    // [1, 2, 1]
 [1, 2, 3, 1] is Palindrome    // false
