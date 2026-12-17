@@ -74,3 +74,17 @@ fun Lib() = Value()""")
       // The manifest names a source symbol, which need not have the file's basename.
       manifest(dir, "src/entry.mls", "Run")
       assert(PackageManifest.read(dir).moduleName == "Run")
+
+  test("manifest paths cannot redirect output or select files outside their roots"):
+    withWorkspace: root =>
+      val app = root / "app"
+      source(app / "Main.mls", "fun Main() = 0")
+      source(root / "lib" / "Value.mls", "fun Value() = 1")
+      source(root / "Other.mls", "fun Other() = 2")
+      manifest(app, "Main.mls", "Main", vendor("../escape/", "../lib", "Value.mls"))
+      intercept[IllegalArgumentException](resolve(app))
+      manifest(app, "Main.mls", "Main", vendor("lib/", "../lib", "../Other.mls"))
+      intercept[IllegalArgumentException](resolve(app))
+      manifest(app, "Main.mls", "Main", vendor("lib/", "../lib", "Value.mls"))
+      source(root / "lib" / "Value.mls", """import "lib/../Other.mls"""")
+      intercept[IllegalArgumentException](resolve(app))

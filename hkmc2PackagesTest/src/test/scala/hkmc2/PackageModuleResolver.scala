@@ -58,7 +58,7 @@ class PackageModuleResolver(
     scope.vendors.find(vendor => rawPath.startsWith(vendor.prefix)).map: vendor =>
       // Repeated separators after the prefix must leave the suffix relative to the vendor root.
       val suffix = rawPath.drop(vendor.prefix.length).dropWhile(_ === '/')
-      os.Path(io.Path.resolve(vendor.root, suffix).toString)
+      underRoot(vendor.root, suffix)
   
   /** Collected vendored files, preserving manifest/discovery order. */
   private case class VendorClosure(
@@ -139,7 +139,7 @@ class PackageModuleResolver(
   private def matchedVendorFiles(vendor: VendorRoot): Ls[os.Path] =
     val (literalPatterns, globPatterns) = vendor.patterns.partition(pattern => !hasGlobMeta(pattern))
     val literalFiles = literalPatterns.map: pattern =>
-      val file = vendor.root / os.RelPath(pattern)
+      val file = underRoot(vendor.root, pattern)
       // Skipping the file would only show later, as an import that cannot be resolved.
       if !os.isFile(file) then
         throw new Exception(s"Vendor '${vendor.prefix}' lists a file that does not exist: $file")
@@ -294,8 +294,14 @@ object PackageModuleResolver:
     if path.startsWith("/") then os.Path(path)
     else packageDir / os.RelPath(path)
   
+  // A vendor can live outside the package, but its file selections and import suffixes
+  // must stay under that source root. In particular a prefix also becomes an output
+  // directory, so accepting a leading `..` there would let the build overwrite other files.
+  private def underRoot(root: os.Path, path: Str): os.Path =
+    val relative = os.RelPath(path)
+    require(relative.ups === 0, s"Path '$path' escapes $root")
+    root / relative
+  
   /** Compute the generated vendors/ root for a vendor prefix. */
   private def vendorTargetRoot(packageDir: os.Path, prefix: Str): os.Path =
-    val normalizedPrefix = prefix.stripSuffix("/")
-    if normalizedPrefix.isEmpty then packageDir / "vendors"
-    else packageDir / "vendors" / os.RelPath(normalizedPrefix)
+    underRoot(packageDir / "vendors", prefix.stripSuffix("/"))
