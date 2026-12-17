@@ -56,3 +56,10 @@ class SpecializedSwitchGrowthTest extends AnyFunSuite:
     checkGrowth(64, 256): n =>
       (1 to n).foldLeft[Block](End()): (body, _) =>
         Label(LabelSymbol(N), false, Assign(TempSymbol(N, N), input, body), End())
+
+  test("label analysis visits each shared continuation once"):
+    checkGrowth(6, 14): n =>
+      val body = (1 to n).foldLeft[Block](End()): (child, i) =>
+        val branch = Assign(TempSymbol(N, N), input, child)
+        Match(input, (Case.Lit(Tree.IntLit(i)) -> branch) :: Nil, S(branch), End())
+      Label(LabelSymbol(N), false, body, End())

@@ -145,12 +145,16 @@ private final class LabelBodyEffects extends CachedAnalysis[Block, BlockEffects]
     // own writes. A fresh builder per nesting level would copy every inner set.
     var writes = Set.empty[ValueSymbol]
     val todo = collection.mutable.Stack.empty[Block]
+    // Several paths can share a continuation. Effects do not depend on the path,
+    // so visit each block once, using identity to avoid hashing whole subtrees.
+    val visited = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Block, java.lang.Boolean])
     def stmt(lhs: Opt[ValueSymbol], rhs: Result, rest: Block): Unit =
       if !rhs.isPure then isImpure = true
       lhs.foreach(writes += _)
       todo.push(rest)
     todo.push(body)
     while todo.nonEmpty do todo.pop() match
+      case b if !visited.add(b) => ()
       case Label(body = inner, rest = rest) =>
         val effects = analyze(inner)
         if effects.isImpure then isImpure = true
