@@ -409,3 +409,13 @@ if 1 is PairUp as pair then pair.0.toUpperCase()
 private pattern Switch = Str => 1 | Int => 'one
 if 's is Switch as value then value.toUpperCase()
 //│ ═══[RUNTIME ERROR] TypeError: output24.toUpperCase is not a function
+
+
+// The choice to rebuild also changes which record fields callers can see.
+// Both matchers should agree on the presence of b.
+private pattern Field(pattern P) = (a: P)
+
+:expect [false, true]
+[if record is Field(_) as value then value is (b: _),
+  if record is @annotations.compile Field(_) as value then value is (b: _)]
+//│ = [false, true]
