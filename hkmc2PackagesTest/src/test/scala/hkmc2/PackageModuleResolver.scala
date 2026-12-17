@@ -173,8 +173,8 @@ class PackageModuleResolver(
     os.walk(vendor.root).iterator.filter: file =>
       os.isFile(file) &&
         !file.startsWith(vendor.root / "vendors") &&
-        (file.ext === "js" || file.ext === "mjs") &&
-        !os.exists(file / os.up / s"${file.baseName}.mls")
+        (file.ext === "js" ||
+          file.ext === "mjs" && !os.isFile(file / os.up / s"${file.baseName}.mls"))
     .toList
   
   /** Visit each top-level import once, even if it binds several names. */

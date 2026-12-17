@@ -103,3 +103,15 @@ fun Lib() = Value()""")
       assert(resolver.jsTarget(app / "Main.mls").toString == (app / "Main.mjs").toString)
       intercept[IllegalArgumentException](resolver.jsTarget(external))
       intercept[IllegalArgumentException](resolver.targetPathForSource(asset))
+
+  test("a .js asset beside a like-named source is independent of its generated .mjs"):
+    withWorkspace: root =>
+      val app = root / "app"
+      val lib = root / "lib"
+      source(app / "Main.mls", "fun Main() = 0")
+      source(lib / "Value.mls", "fun Value() = 1")
+      os.write(lib / "Value.js", "export default 2")
+      os.write(lib / "Value.mjs", "export default 3")
+      manifest(app, "Main.mls", "Main", vendor("lib/", "../lib", "Value.mls"))
+      val resolver = resolve(app)
+      assert(resolver.copiedVendorFiles.map(_.target) == (app / "vendors" / "lib" / "Value.js") :: Nil)
