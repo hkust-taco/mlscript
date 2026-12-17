@@ -251,11 +251,30 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
     val refine = e.zipWithIndex.map:
       case (elemTy, idx) => (Tree.Ident(idx.toString): Tree.Ident, elemTy)
     ClassLikeType(arrSym, Nil, refine, Nil, N)
+  // A literal beyond the binary64 range denotes an infinity, which no finite
+  // literal represents. Literals of the same sign share the first one seen.
+  private val infinities = HashMap.empty[Bool, syntax.Literal]
+
+  /** The literal that represents the value of an ordinary number. Distinct tags
+    * must denote distinct values, since the solver treats them as disjoint.
+    * Ordinary numbers are binary64 values at run time, so `1.0` is the
+    * integer `1`, and integers that round to the same number are equal.
+    * The result agrees with `Literal.sameValue`. An infinity is a decimal,
+    * so that its tag does not descend from `Int`. */
+  private def runtimeNumber(lit: syntax.Literal, value: Double): syntax.Literal =
+    if value.isInfinite then infinities.getOrElseUpdate(value > 0, lit match
+      case IntLit(n) => DecLit(BigDecimal(n)).withLoc(lit.toLoc)
+      case _ => lit)
+    else if value.isWhole then IntLit(BigDecimal(value).toBigInt).withLoc(lit.toLoc)
+    else DecLit(BigDecimal(value)).withLoc(lit.toLoc)
+
   def litTag(lit: syntax.Literal): LiteralTag =
-    // Int31 uses the boxed integer representation. Its literal and the corresponding
-    // ordinary integer denote the same value.
     val value = lit match
+      // Int31 uses the boxed integer representation. Its literal and the corresponding
+      // ordinary integer denote the same value.
       case MachineNumLit(MachineNum.Int31(n)) => IntLit(BigInt(n)).withLoc(lit.toLoc)
+      case IntLit(n) if !Literal.isSafeInteger(n) => runtimeNumber(lit, n.toDouble)
+      case DecLit(n) => runtimeNumber(lit, n.toDouble)
       case other => other
     val base = value match
       // A signed 31-bit integer has at most 30 non-sign bits.
