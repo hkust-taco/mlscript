@@ -1487,10 +1487,15 @@ object Call:
     case ("!==", Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2) match
       case S(same) => k(Lit(Tree.BoolLit(!same))(toLoc))
       case N =>
-    case ("<", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 < v2))(toLoc))
-    case ("<=", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 <= v2))(toLoc))
-    case (">", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 > v2))(toLoc))
-    case (">=", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 >= v2))(toLoc))
+    // Inlining can expose both operands of a range test here. Leave comparisons that
+    // depend on rounding to the target, just as the pattern specializer does.
+    case (op, Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2)))
+        if Literal.isSafeInteger(v1) && Literal.isSafeInteger(v2) => op match
+      case "<" => k(Lit(Tree.BoolLit(v1 < v2))(toLoc))
+      case "<=" => k(Lit(Tree.BoolLit(v1 <= v2))(toLoc))
+      case ">" => k(Lit(Tree.BoolLit(v1 > v2))(toLoc))
+      case ">=" => k(Lit(Tree.BoolLit(v1 >= v2))(toLoc))
+      case _ =>
     case ("&&", Lit(Tree.BoolLit(v1)), Lit(Tree.BoolLit(v2))) => k(Lit(Tree.BoolLit(v1 && v2))(toLoc))
     case ("||", Lit(Tree.BoolLit(v1)), Lit(Tree.BoolLit(v2))) => k(Lit(Tree.BoolLit(v1 || v2))(toLoc))
     case _ =>

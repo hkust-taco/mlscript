@@ -1390,6 +1390,26 @@ if x is
   false then "no"
 ```
 
+### Range Patterns
+
+Both bounds must be literals of the same kind. Integer bounds match only
+integers. Decimal bounds match numbers, including integers and fractions.
+Character bounds match a single character. Both operators include the lower
+bound. `..<` excludes the upper bound and `..=` includes it.
+
+```mlscript
+1.5 is (0 ..< 3)        // false
+1.5 is (0.0 ..< 3.0)    // true
+1 is (0.0 ..< 3.0)      // true
+3.0 is (0.0 ..< 3.0)    // false
+1.5 is (0 ..< 3.0)      // error, mixed integer and decimal bounds
+"z" is ("a"..="z")      // true
+"ab" is ("a"..="z")     // false
+```
+
+The same rules apply to `@compile`. For example, `1.5 is @compile (0.0 ..< 3.0)`
+succeeds, and `1.5 is @compile (0 ..< 3)` fails.
+
 ### Wildcard Pattern
 
 ```mlscript
@@ -1414,6 +1434,63 @@ if xs is
   [..ys]       then ys          // all elements into ys
   [x, ..ys, z] then x + z       // head, spread, tail
   [..]         then "non-empty"
+```
+
+A tuple pattern matches a spread against the entire middle slice, once.
+The tuple result contains the leading outputs, the elements of the spread
+output, and the trailing outputs. The spread follows the corresponding
+tuple expression rules for `...` or `..`. The result can change length.
+
+```mlscript
+pattern Duplicate = [x, y] => [x, x, y]
+pattern Grow = [0 => 5, ...Duplicate, 9 => 4]
+Grow.apply([0, 1, 2, 9])    // [5, 1, 1, 2, 4]
+```
+
+The `...` spread requires an iterable result. Here `Total` matches
+the middle slice `[1, 2]` and returns the number `3`.
+
+```mlscript
+pattern Total = [x, y] => x + y
+pattern Broken = [0, ...Total, 9]
+Broken.apply([0, 1, 2, 9])    // error, 3 is not iterable
+```
+
+The spread `...Total` is ill-typed. If unchecked code tries to spread
+`3`, tuple construction throws an error. The matcher cannot recover by
+trying another alternative. An enclosing transformation can use a binding
+from the middle without constructing the surrounding tuple. This does not
+make an ill-typed spread valid.
+
+A recursive spread can check whether a tuple is a palindrome. The empty
+tuple and any singleton match immediately. For a longer tuple, `..Palindrome`
+matches the middle recursively, then the guard checks that the endpoints
+agree. The guard preserves the tuple, so the pattern needs no transformation.
+
+On an array, `..` takes a view of the middle in constant time. Slicing a
+view adjusts its bounds on the original array. With constant-time element
+comparisons, the whole match takes linear time. Using `...` would copy
+each remaining middle and take quadratic time.
+
+```mlscript
+pattern Palindrome = [] | [_] | MatchingEnds
+pattern MatchingEnds = [first, ..Palindrome, last] where first == last
+
+Palindrome.apply([1, 2, 1])    // [1, 2, 1]
+[1, 2, 3, 1] is Palindrome    // false
+```
+
+The same spread rules apply to `@compile`. For example,
+`if [0, 1, 2, 9] is @compile Grow as result then result` produces
+`[5, 1, 1, 2, 4]`. The guard in `MatchingEnds` runs on each recursive
+match, so `Palindrome` can also be compiled as a whole.
+
+```mlscript
+open annotations.{ compile }
+pattern CompiledPalindrome = @compile Palindrome
+
+CompiledPalindrome.apply([1, 2, 2, 1])    // [1, 2, 2, 1]
+[1, 2, 3, 1] is CompiledPalindrome        // false
 ```
 
 ### Record Patterns
@@ -1467,6 +1544,25 @@ fun suffixes(l) = if l is
 
 ### Disjunction Pattern (`|`)
 
+The first successful alternative supplies the result. Once an alternative
+succeeds, the matcher must skip transformations in later alternatives.
+Likewise, if an earlier field fails, the matcher must skip transformations
+in subsequent fields of that alternative. A transformation can be necessary
+to decide a match, for example when a guard tests its output, even if the
+guard ultimately fails.
+
+```mlscript
+pattern Zero = 0
+pattern Choice = [1] | [x => Zero.apply(x)]
+Choice.apply([1])    // [1]
+Choice.apply([0])    // [0]
+```
+
+On `[1]`, evaluating `Zero.apply(1)` would raise a match error. The first
+alternative succeeds without that call. The current `@compile` implementation
+can evaluate field transformations too early. For example, it raises a match
+error in `if [1] is @compile Choice as result then result`.
+
 ```mlscript
 fun foo(x) = x is Pair | Int
 // matches if x is either a Pair or an Int
@@ -1485,6 +1581,16 @@ fun foo(p) = p is
   Pair(a, b) where
     let c = a
     a == 0
+```
+
+A guard on a disjunction checks the bindings of its first successful
+alternative. If the guard fails, the whole guarded pattern fails. To let
+the next alternative run when a condition fails, put the guard inside
+the alternative. Ordinary matching and `@compile` follow the same rule.
+
+```mlscript
+[0, 2] is (([x, _] | [_, x]) where x > 0)    // false
+0 is ((0 where false) | 0)                   // true
 ```
 
 ### Named Pattern (`is t` Capture)
@@ -1510,6 +1616,56 @@ Patterns with combined constructors:
 ```mlscript
 pattern OrderedPairLike = (Pair(a, b) | [a, b] where a < b) => b - a
 ```
+
+#### Match Results and Object Identity
+
+For a given input, ordinary matching and `@compile` must agree on whether a
+pattern matches, which alternative succeeds, and the values of the bindings
+and the result. This includes the fields of a record result and the grouping
+of nested pairs produced by `&`.
+
+The object identity of pattern results is implementation-defined. A matcher
+may reuse an input object when its value is unchanged. Two uses of the same
+transformation on the same input may also share a result. For example, if
+`P` produces a box containing `0`, both boxes in the result of `P & P` must
+contain `0`. Programs should not depend on whether the boxes compare equal
+by reference or whether mutating one affects the other.
+
+#### When Transformations Run
+
+The expression after `=>` in a pattern must be observationally pure.
+Its result must depend only on its inputs and captured values. Programs
+cannot rely on effects such as logging or changing a counter, or on the
+order in which independent transformations run. Put effects that must
+happen on success in the selected `then` branch.
+
+A matcher evaluates a transformation only when it needs its value to
+decide a match or supply a requested result or binding. In particular,
+it skips transformations in alternatives it never tries. If a later field
+fails, the matcher must also skip earlier transformations whose only
+purpose was to construct the enclosing result.
+
+```mlscript
+pattern Next = (Int as x) => x + 1
+pattern PairEndingInZero = [Next, 0]
+pattern Small = (Next as n where n < 5)
+
+[1, 2] is PairEndingInZero    // false, no need to compute 1 + 1
+5 is Small                   // false, the guard needs 5 + 1
+Small.apply(1)               // 2, the guard and the result use the same sum
+```
+
+The matcher evaluates a transformation **at most once at each position in
+one match**. A guard, aliases and the returned value can all use the same
+result. In `[Next, Next]` on `[1, 1]`, the two elements are different
+positions even though their values are equal. The matcher may compute
+the sum once and share it, or compute it once per element. A new match
+or a new recursive step can require a new evaluation.
+
+These rules apply even when a transformation is expensive or can throw.
+Both matchers currently compute some field outputs before discovering
+that a later field fails. The compiled matcher can also evaluate a skipped
+alternative, as in the `Choice` example above. Both behaviors are bugs.
 
 #### Applying a Pattern
 
