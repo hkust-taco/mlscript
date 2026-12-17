@@ -111,7 +111,8 @@ module Tuple with
   fun sliceArray[A](xs: Array[A], i: Int, j: Int): Array[A] = xs.slice(i, xs.length - j)
   
   @pure
-  fun lazySlice(xs: Indexable, i: Int, j: Int) = LazyArray.dropLeftRight(i, j)(xs)
+  fun lazySlice[A](xs: Indexable[A], i: Int, j: Int): IterableIndexable[A] & {materialize: () -> Indexable[A]} =
+    LazyArray.dropLeftRight(i, j)(xs)
   @pure
   fun lazyConcat(...args) = LazyArray.__concat(...args)
   

@@ -1107,10 +1107,16 @@ final class TupleShape private (val source: Term, val elements: Ls[TupleShape.El
       loop(segments, index, false) match
         case Nil => MemberLookup.Missing
         case fields => MemberLookup.Indexed(fields, Nil)
-    case _ => runtimeParent.getMember(name)
+    case _ => collectionMember(name, NoMarks)
   override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup = MemberKey.index(name) match
     case S(index) if index >= 0 => super.getMemberThrough(name, receiver)
-    case _ => runtimeParent.getMemberThrough(name, receiver)
+    case _ => collectionMember(name, receiver)
+  // Lazy views implement the array operations through IterableBase. Prefer the
+  // view's own declarations for operations such as slice and materialize.
+  private def collectionMember(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
+    runtimeParent.getMemberThrough(name, receiver) match
+      case MemberLookup.Missing if collection.nonEmpty => arrayParent.getMemberThrough(name, receiver)
+      case member => member
 
 /** Values whose members and call results are deliberately checked only at runtime.
   * Unlike UnknownValueShape, this authorizes dynamic operations; it is introduced
@@ -1221,14 +1227,21 @@ object TupleShape:
     * interning and create a distinct inference candidate for the same tuple.
     */
   def apply(source: Term, elements: Ls[Element])(resolver: NewResolver)(using state: ResolutionContext): TupleShape =
-    state.canonicalTuple((source, elements, TypeSubstitution.empty, N)):
-      new TupleShape(source, elements, TypeSubstitution.empty, N)(resolver)
+    intern(source, elements, TypeSubstitution.empty, N)(resolver)
+  private def intern(source: Term, elements: Ls[Element], instances: TypeSubstitution, collection: Opt[TermShape])
+      (resolver: NewResolver)(using state: ResolutionContext): TupleShape =
+    state.canonicalTuple((source, elements, instances, collection)):
+      new TupleShape(source, elements, instances, collection)(resolver)
   /** A lazy tuple has the positions of its concatenated operands and the interface of the runtime collection. */
   def lazyLiteral(source: Term, layout: TupleShape, marks: Marks, receiver: TermShape)(resolver: NewResolver)
       (using state: ResolutionContext): TupleShape =
-    val fields = Spread(layout, marks) :: Nil
-    state.canonicalTuple((source, fields, TypeSubstitution.empty, S(receiver))):
-      new TupleShape(source, fields, TypeSubstitution.empty, S(receiver))(resolver)
+    intern(source, Spread(layout, marks) :: Nil, TypeSubstitution.empty, S(receiver))(resolver)
+  /** Preserve the slice's positions and use the lazy collection for member
+    * lookup. Keep the same rest layout so repeated slicing does not grow
+    * a chain of tuple producers.
+    */
+  def lazySlice(layout: TupleShape, receiver: TermShape)(resolver: NewResolver)(using state: ResolutionContext): TupleShape =
+    intern(layout.source, layout.elements, layout.instances, S(receiver))(resolver)
   /** The view of `tuple` through the complete effective substitution `instances`,
     * canonical like the tuple itself: one identity per source, element list, and
     * substitution, whichever sequence of substitutions produced the view. Copying
@@ -1236,8 +1249,7 @@ object TupleShape:
     * NewResolver.instantiateShape composes the substitution before calling this. */
   def view(tuple: TupleShape, instances: TypeSubstitution)(resolver: NewResolver)
       (using state: ResolutionContext): TupleShape =
-    state.canonicalTuple((tuple.source, tuple.elements, instances, tuple.collection)):
-      new TupleShape(tuple.source, tuple.elements, instances, tuple.collection)(resolver)
+    intern(tuple.source, tuple.elements, instances, tuple.collection)(resolver)
   sealed abstract class Element extends ValueKey
   sealed abstract class Segment extends Element:
     /** The deferred value of one element, independently of the segment's length. */

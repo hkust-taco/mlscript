@@ -2793,6 +2793,21 @@ class NewResolver:
           // Even an empty or still-unresolved rest supplies the Array interface.
           rest(arrayType(TypeArgument.invariant(extremeType(false))))
 
+  /** Instantiate the declared result of Runtime.Tuple.lazySlice at the element
+    * type of the middle. The runtime imports its implementation from JavaScript,
+    * so its body alone would allow arbitrary member selections.
+    */
+  private def lazySliceType(element: TypeArgument)(using ResolutionContext): DeclaredType =
+    val helper = State.tupleLazySliceSymbol.defn.get
+    (helper.typeParamSymbols, memberSignature(helper)) match
+      case (parameter :: Nil, S(signature)) =>
+        // The signature refers to the helper's type parameter in its own scope.
+        // Bring the element type in before moving the result back out.
+        val argument = element.map(captureType(_, helper.tsym))
+        val result = declaredType(typeResolution(signature), Map(parameter -> argument))
+        transportType(result, ExitMark(ResolutionBoundary(helper.tsym), N, NoMarks) :: Nil)
+      case _ => lastWords("Runtime.Tuple.lazySlice must declare one element type parameter and a result type")
+
   private def arrayType(element: TypeArgument)(using ResolutionContext): DeclaredType =
     appliedType(prelude.builtins.Array, new ::(element, Nil))
 
@@ -4123,13 +4138,17 @@ class NewResolver:
         def matchElement(value: TermShape, element: Pattern, index: Int)(using ResolutionContext): Unit =
           matchShapePat(value, element): result =>
             output.foreach(rebuilt => publishActivated(rebuilt.slots(index), result))
-        // The matcher returns the input unless a sub-pattern returns another value than its
-        // element. It then returns an array of the outputs of the sub-patterns, whatever the
-        // collection that it matches.
+        // The matcher returns the input unless a sub-pattern changes an element.
+        // The spread kind then determines whether to rebuild an array or a lazy concatenation.
         def result(input: TermShape)(using ResolutionContext): Unit = matchRebuilt(input, output)(matched)
+        // The prelude and runtime elaborate before the slicing helper is available.
+        val lazySpread = spread.exists(_._1 is SpreadKind.Lazy) && State.runtimeSymbolsInitialized
         def matchSlice(rest: Pattern)(using ResolutionContext): Unit =
-          val slice = appliedType(prelude.builtins.Indexable, new ::(TypeArgument.invariant(extremeType(true)), Nil))
-          // A reference to the helper's prelude result type crosses the pattern's lexical scopes.
+          val element = TypeArgument.invariant(extremeType(true))
+          val slice =
+            if lazySpread then lazySliceType(element)
+            else appliedType(prelude.builtins.Indexable, new ::(element, Nil))
+          // A reference to the helper's result type crosses the pattern's lexical scopes.
           val captured = summon[SrcScope].captureFromRoot(slice)(captureType)
           matchElement(instanceShape(captured), rest, leading.length)
         def tupleBindings(tuple: TupleShape, marks: Marks, input: TermShape)(using ResolutionContext): Unit =
@@ -4140,8 +4159,14 @@ class NewResolver:
             val patterns = leading ::: spread.toList.flatMap((_, rest, trailing) => rest :: trailing)
             val arity = Arity(leading.length, leading.length, spread.nonEmpty, trailing.length)
             zipTupleShapes(Nil, arity, tuple, marks): (index, value) =>
-              if tuple.collection.isDefined && spread.nonEmpty && index == leading.length then matchSlice(patterns(index))
-              else value match
+              value match
+                case Marked(fields: TupleShape, context) if lazySpread && index == leading.length =>
+                  val element = arrayElementType(fields.arrayParent).get
+                  listenTypeViews(lazySliceType(element)): receiver =>
+                    val slice = TupleShape.lazySlice(fields, receiver)(this)
+                    matchElement(Marked(slice, context), patterns(index), index)
+                case _: TermShape if tuple.collection.isDefined && spread.nonEmpty && index == leading.length =>
+                  matchSlice(patterns(index))
                 case value: TermShape => matchElement(value, patterns(index), index)
                 case NoShape => ()
             result(input)
