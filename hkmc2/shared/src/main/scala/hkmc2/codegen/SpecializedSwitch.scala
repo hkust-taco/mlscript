@@ -120,6 +120,11 @@ extension (r: PostCondRes)
   * whether it may evaluate an impure result, and which variables it may assign. */
 private case class BlockEffects(isImpure: Bool, writes: Set[ValueSymbol])
 
+// Only strict literal comparisons on a pure path are guaranteed to leave locals alone.
+// Even a failed test can run user code, e.g. a proxy trap for `in`, `instanceof` or a length read.
+private def pureTests(m: Match): Bool =
+  m.scrut.isPure && m.arms.forall(_._1.isInstanceOf[Case.Lit])
+
 /** Over-approximates the effects of label bodies, which `PostCondAnalysis` does not traverse.
   * The result ignores the order of statements and where `break`s and `continue`s go, and it counts all branches,
   * abortive ones included: `PostCondAnalysis` may ignore an abortive branch because it leaves the block being
@@ -144,7 +149,8 @@ private final class LabelBodyEffects extends CachedAnalysis[Block, BlockEffects]
         if effects.isImpure then isImpure = true
         writes ++= effects.writes
         todo.push(rest)
-      case Match(arms = arms, dflt = dflt, rest = rest) =>
+      case m @ Match(arms = arms, dflt = dflt, rest = rest) =>
+        if !pureTests(m) then isImpure = true
         arms.foreach(arm => todo.push(arm._2))
         dflt.foreach(todo.push)
         todo.push(rest)
@@ -221,10 +227,10 @@ private[codegen] final class PostCondAnalysis extends CachedAnalysis[Block, Post
        */
       val effects = labelBodyEffects.analyze(body)
       PostCondRes(effects.isImpure, false, effects.writes.iterator.map(_ -> N).toMap) >=> analyze(rest)
-    case Match(scrut, arms, dflt, rest) =>
-      arms.foldLeft(dflt.map(analyze).getOrElse(PostCondRes.empty)):
+    case m @ Match(arms = arms, dflt = dflt, rest = rest) =>
+      val branches = arms.foldLeft(dflt.map(analyze).getOrElse(PostCondRes.empty)):
         case (acc, (_, blk)) => acc ++ analyze(blk)
-      >=> analyze(rest)
+      (if pureTests(m) then branches else branches.markImpure) >=> analyze(rest)
     case Scoped(syms, body) => analyze(body)
     case Begin(sub, rest) => analyze(sub) >=> analyze(rest)
     case TryBlock(sub, finallyDo, rest) => analyze(sub) >=> analyze(finallyDo) >=> analyze(rest)
