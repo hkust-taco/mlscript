@@ -7,7 +7,7 @@ open annotations.{ compile }
 
 // Both arms match 2. Specializing on the literal 2.0 must preserve
 // the priority of the earlier integer range.
-pattern RangeFirst = ((1 ..< 3) => 'range) | (2.0 => 'literal)
+pattern RangeFirst = (1 ..< 3) => 'range | 2.0 => 'literal
 fun ordinary(x) = if x is RangeFirst as r then r else 'other
 fun compiled(x) = if x is @compile RangeFirst as r then r else 'other
 
@@ -18,7 +18,7 @@ fun compiled(x) = if x is @compile RangeFirst as r then r else 'other
 
 // A fractional value in the same interval fails the integer domain test.
 // The last literal rounds to an integer before either matcher sees it.
-pattern Numeric = ((1 ..< 3) => 'range) | (2.5 => 'fraction) | (2.0000000000000001 => 'rounded)
+pattern Numeric = (1 ..< 3) => 'range | 2.5 => 'fraction | 2.0000000000000001 => 'rounded
 
 :expect ["fraction", "fraction", "range", "range"]
 [Numeric.apply(2.5), if 2.5 is @compile Numeric as r then r,

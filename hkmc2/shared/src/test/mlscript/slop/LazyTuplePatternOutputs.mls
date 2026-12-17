@@ -11,23 +11,23 @@ let joined = [1, ..[2]]
 //│ joined = [1, 2]
 
 :expect [1, 2]
-if [0, 2] is [(0 => 1), .._] as result then result
+if [0, 2] is [0 => 1, .._] as result then result
 //│ = [1, 2]
 
 :fixme
 :expect 2
-if [0, 2] is [(0 => 1), .._] as result then result.length
+if [0, 2] is [0 => 1, .._] as result then result.length
 //│ ╔══[COMPILATION ERROR] This selection of member 'length' has no resolved target
-//│ ║  l.+1: 	if [0, 2] is [(0 => 1), .._] as result then result.length
-//│ ╙──      	                                            ^^^^^^^^^^^^^
+//│ ║  l.+1: 	if [0, 2] is [0 => 1, .._] as result then result.length
+//│ ╙──      	                                          ^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ ═══[RUNTIME ERROR] Expected: '2', got: 'undefined'
 
 :fixme
 :expect 2
-if [0, 2] is [(0 => 1), .._] as result then result.materialize().length
+if [0, 2] is [0 => 1, .._] as result then result.materialize().length
 //│ ╔══[COMPILATION ERROR] This selection of member 'length' has no resolved target
-//│ ║  l.+1: 	if [0, 2] is [(0 => 1), .._] as result then result.materialize().length
-//│ ╙──      	                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	if [0, 2] is [0 => 1, .._] as result then result.materialize().length
+//│ ╙──      	                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ ═══[RUNTIME ERROR] Expected: '2', got: 'undefined'

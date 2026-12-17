@@ -122,7 +122,7 @@ fun isBelowLower(x) = x is @compile ("a" ..< "z")
 
 
 // The branch of a literal decides the ranges of its kind without comparing.
-pattern Level = ((1 ..< 4) => 'low) | (2 => 'two) | (7 => 'seven) | ((5 ..= 9) => 'high)
+pattern Level = (1 ..< 4) => 'low | 2 => 'two | 7 => 'seven | (5 ..= 9) => 'high
 
 :sjs
 fun classify(x) = if x is @compile Level as level then level else 'other
