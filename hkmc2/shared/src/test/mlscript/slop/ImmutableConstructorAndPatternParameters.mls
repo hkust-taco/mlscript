@@ -186,6 +186,37 @@ pattern WriteExtraction(value) = (Int as value) where {set value = 0, true}
 //│ ║  l.+1: 	pattern WriteExtraction(value) = (Int as value) where {set value = 0, true}
 //│ ╙──      	                        ^^^^^
 
+// A guard after a disjunction must report the parameter declared in the header.
+:ge
+pattern WriteJoined(value) = ([0, value] | [value, 0]) where {set value = 0, true}
+//│ ╔══[COMPILATION ERROR] Cannot assign to immutable parameter 'value'
+//│ ║  l.+1: 	pattern WriteJoined(value) = ([0, value] | [value, 0]) where {set value = 0, true}
+//│ ║        	                                                                  ^^^^^^^^^
+//│ ╟── Defined here:
+//│ ║  l.+1: 	pattern WriteJoined(value) = ([0, value] | [value, 0]) where {set value = 0, true}
+//│ ╙──      	                    ^^^^^
+//│ ╔══[COMPILATION ERROR] Cannot assign to immutable parameter 'value'
+//│ ║  l.+1: 	pattern WriteJoined(value) = ([0, value] | [value, 0]) where {set value = 0, true}
+//│ ║        	                                                                  ^^^^^^^^^
+//│ ╟── Defined here:
+//│ ║  l.+1: 	pattern WriteJoined(value) = ([0, value] | [value, 0]) where {set value = 0, true}
+//│ ╙──      	                    ^^^^^
+
+:ge
+pattern WriteCompiled(value) = @compile (([0, value] | [value, 0]) where {set value = 0, true})
+//│ ╔══[COMPILATION ERROR] Cannot assign to immutable parameter 'value'
+//│ ║  l.+1: 	pattern WriteCompiled(value) = @compile (([0, value] | [value, 0]) where {set value = 0, true})
+//│ ║        	                                                                              ^^^^^^^^^
+//│ ╟── Defined here:
+//│ ║  l.+1: 	pattern WriteCompiled(value) = @compile (([0, value] | [value, 0]) where {set value = 0, true})
+//│ ╙──      	                      ^^^^^
+//│ ╔══[COMPILATION ERROR] Cannot assign to immutable parameter 'value'
+//│ ║  l.+1: 	pattern WriteCompiled(value) = @compile (([0, value] | [value, 0]) where {set value = 0, true})
+//│ ║        	                                                                              ^^^^^^^^^
+//│ ╟── Defined here:
+//│ ║  l.+1: 	pattern WriteCompiled(value) = @compile (([0, value] | [value, 0]) where {set value = 0, true})
+//│ ╙──      	                      ^^^^^
+
 :e
 pattern RedefineExtraction(value) = (Int as value) where {value = 0, true}
 //│ ╔══[COMPILATION ERROR] Symbol 'value' is not a local variable and cannot be explicitly initialized

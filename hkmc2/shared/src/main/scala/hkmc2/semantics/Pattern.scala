@@ -41,7 +41,14 @@ object Pattern:
   final class Join(val left: Binding, val right: Binding)
       extends VarSymbol(left.symbol.id, mut = left.symbol.mut)(using left.symbol.getState) with Binding:
     require(left.symbol.name == right.symbol.name)
-    decl = left.symbol.decl
+    require(left.symbol.mut == right.symbol.mut)
+    // Elaboration gives every site of a declared extraction the same header
+    // parameter before building the join. A guard on the whole choice needs
+    // that declaration to diagnose assignment to the parameter by name.
+    (left.symbol.decl, right.symbol.decl) match
+      case (N, N) => ()
+      case (declaration @ S(l: Param), S(r: Param)) if l is r => decl = declaration
+      case _ => lastWords("Joined bindings must agree on their extraction parameter")
 
   /** A binding whose scope ends at a disjunction. The other alternative
     * supplies no value for an extraction parameter of this name.

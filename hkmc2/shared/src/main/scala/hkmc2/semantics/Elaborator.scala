@@ -3549,13 +3549,13 @@ extends Importer:
               raise(ErrorReport(msg"Pattern definitions must have a body." -> statementLoc :: Nil))
               Tree.Under()
             // Elaborate the pattern body with the pattern parameters.
-            val extractionBindings = extractionParams.iterator.map(p => p.sym.name -> p.sym).toMap
+            val extractionBindings = extractionParams.iterator.map(p => p.sym.name -> p).toMap
             val pat = pattern(rhs, S(extractionBindings))(
               using ctx ++ patternParams.iterator.map(p => p.sym.name -> p.sym))
             pat.variables.report
             extractionParams.foreach: param =>
               val name = param.sym.name
-              val visible = extractionBindings(name)
+              val visible = extractionBindings(name).sym
               if visible isnt param.sym then
                 raise(ErrorReport(msg"Extraction parameter '$name' has no binding because a later parameter shadows it." ->
                   param.sym.toLoc :: msg"The later parameter is declared here." -> visible.toLoc :: Nil))
@@ -4136,18 +4136,18 @@ extends Importer:
   /** Elaborate a pattern in one binding scope. A definition exports its declared
     * extraction parameters. Matches and transformations export every common name.
     */
-  private def pattern(t: Tree, extractionBindings: Opt[Map[Str, VarSymbol]]): Ctxl[Pattern] =
+  private def pattern(t: Tree, extractionBindings: Opt[Map[Str, Param]]): Ctxl[Pattern] =
     import ucs.{Ctor, unapply, error}, ucs.extractors.*, Keyword.{constructor as _, *}, Pattern.*
     // Track source occurrences, since nested alternatives can bind unrelated
     // variables with the same name. Only diagnostics depend on free-name analysis.
     lazy val usedInGuards = mutable.HashSet.empty[Binding]
     def bind(pattern: Pattern, id: Ident): Alias =
       val symbol = extractionBindings.flatMap(_.get(id.name)) match
-        case S(declared) =>
+        case declaration @ S(param) =>
           // Each occurrence has its own flow and retains the assignment
           // rules and diagnostic origin of the declared extraction.
-          val site = VarSymbol(declared.id, mut = declared.mut)
-          site.decl = declared.decl
+          val site = VarSymbol(param.sym.id, mut = param.sym.mut)
+          site.decl = declaration
           site
         case N => VarSymbol(id, mut = true)
       Alias(pattern, id)(symbol)
