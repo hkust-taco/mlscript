@@ -261,8 +261,11 @@ def js_compile(c, r, app, files, n):
         warm += res["times_ms"][1:]
         rss.append(peak)
     r.ms(f"{app} / compile / JS cold", cold, "first compilation after loading the compiler")
-    r.ms(f"{app} / compile / JS warm", warm)
-    r.mb(f"{app} / compile / JS peak RSS", rss)
+    # Cold-only confirmation exits after the first compilation. Its peak RSS
+    # would cover a shorter workload than the published memory measurement.
+    if warm:
+        r.ms(f"{app} / compile / JS warm", warm)
+        r.mb(f"{app} / compile / JS peak RSS", rss)
 
 
 def js_retain(c, r, app, files, n):

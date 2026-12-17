@@ -1,0 +1,78 @@
+:.
+:js
+
+let state = 0
+let record = {}
+//│ record = {}
+//│ state = 0
+
+// A computed property name can itself invoke a getter.
+class Key {
+  fun name: Str =
+    set state = 2
+    'field
+}
+
+:sjs
+:noInline
+fun makeRecord(key: Key) =
+  if state is 0 do
+    set state = 1
+    set record = {(key.name): 42}
+  if state is 1 do return 'one
+  'other
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let makeRecord;
+//│ makeRecord = function makeRecord(key) {
+//│   let tmp;
+//│   if (state === 0) {
+//│     state = 1;
+//│     tmp = globalThis.Object.freeze({
+//│       [key.name]: 42
+//│     });
+//│     record = tmp;
+//│   }
+//│   if (state === 1) { return "one" }
+//│   return "other";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:noInline
+:expect "other"
+set state = 0
+makeRecord(new Key)
+//│ = "other"
+
+// Coercion to a JavaScript property key can call user code even if the key
+// expression only reads a parameter.
+:sjs
+:noInline
+fun dynamicKey(key: dyn) =
+  if state is 0 do
+    set state = 1
+    set record = {(key): 42}
+  if state is 1 do return 'one
+  'other
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let dynamicKey;
+//│ dynamicKey = function dynamicKey(key) {
+//│   let tmp1;
+//│   if (state === 0) {
+//│     state = 1;
+//│     tmp1 = globalThis.Object.freeze({
+//│       [key]: 42
+//│     });
+//│     record = tmp1;
+//│   }
+//│   if (state === 1) { return "one" }
+//│   return "other";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:noInline
+:expect "other"
+set state = 0
+dynamicKey({toString: () =>
+  set state = 2
+  'property})
+//│ = "other"

@@ -1,6 +1,7 @@
 :.
 :js
 
+import "../../../mlscript-compile/Runtime.mls"
 open annotations.{ compile }
 
 
@@ -117,6 +118,36 @@ pattern Pick(value) = ([value, right] where value > right) | ([left, value] wher
 fun pick(p) = if p is @compile Pick as value then value else false
 [pick([3, 1]), pick([1, 2]), pick([2, 2])]
 //│ = [3, 2, false]
+
+// The two arms bind the same names in opposite positions. Both forms
+// must return the values in the order of the extraction parameters.
+pattern StrictlySorted(value, other) =
+  ([value, other] where value > other) | ([other, value] where value > other)
+
+pattern ExplicitlySorted =
+  (([value, other] where value > other) | ([other, value] where value > other)) => [value, other]
+
+fun sortedResults(p: Runtime.Pattern[[Int, Int], [Int, Int]]) =
+  [p.apply([1, 2]), p.apply([2, 1]), p.unapply([1, 1])]
+
+:expect [[2, 1], [2, 1], MatchFailure(null)]
+sortedResults(StrictlySorted)
+//│ = [[2, 1], [2, 1], MatchFailure(null)]
+
+:expect [[2, 1], [2, 1], MatchFailure(null)]
+sortedResults(ExplicitlySorted)
+//│ = [[2, 1], [2, 1], MatchFailure(null)]
+
+pattern CompiledSorted = @compile StrictlySorted
+pattern CompiledExplicitlySorted = @compile ExplicitlySorted
+
+:expect [[2, 1], [2, 1], MatchFailure(null)]
+sortedResults(CompiledSorted)
+//│ = [[2, 1], [2, 1], MatchFailure(null)]
+
+:expect [[2, 1], [2, 1], MatchFailure(null)]
+sortedResults(CompiledExplicitlySorted)
+//│ = [[2, 1], [2, 1], MatchFailure(null)]
 
 // A local binding cannot supply the extraction parameter in another field.
 pattern Outer(x) = [x, ([] | ([x] where x > 0))]

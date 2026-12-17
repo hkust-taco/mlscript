@@ -1,0 +1,41 @@
+:.
+:js
+
+let state = 0
+//│ state = 0
+
+// The common continuation is large enough for lowering to keep the two matches
+// separate. Case 1 assigns a literal, but the next clause is its own default.
+:sjs
+fun withDefault() =
+  if state is 0 do return 'zero
+  if state is 1 then set state = 2
+  else set state = 3
+  "The state after the conditional assignment is " + state
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let withDefault;
+//│ withDefault = function withDefault() {
+//│   switch (state) {
+//│     case 0:
+//│       return "zero";
+//│     case 1:
+//│       state = 2;
+//│       break;
+//│     default:
+//│       state = 3;
+//│   }
+//│   return "The state after the conditional assignment is " + state
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:noInline
+:expect "The state after the conditional assignment is 2"
+set state = 1
+withDefault()
+//│ = "The state after the conditional assignment is 2"
+
+:noInline
+:expect "The state after the conditional assignment is 3"
+set state = 4
+withDefault()
+//│ = "The state after the conditional assignment is 3"
