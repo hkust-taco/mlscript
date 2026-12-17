@@ -16,9 +16,6 @@ object NewResolverState:
     */
   final class Cache[K, V](select: NewResolverState => Cache[K, V], copy: V => V):
     private val entries = mutable.Map.empty[ResolutionContext, mutable.Map[K, V]]
-    /** Count entries retained locally across all contexts for growth tests. */
-    private[semantics] def retainedSize(sizeOf: V => Int): Int =
-      entries.valuesIterator.flatMap(_.valuesIterator).map(sizeOf).sum
     // Null is only a lookup miss; stored values are non-null (including None).
     // Keep hits allocation-free despite looking up both a context and a key.
     private def own(key: K)(using context: ResolutionContext): V | Null =
@@ -56,8 +53,6 @@ object NewResolverState:
 
   final class Seen[A](select: NewResolverState => Seen[A]):
     private val entries = mutable.Map.empty[ResolutionContext, mutable.Set[A]]
-    /** Count entries retained locally across all contexts for growth tests. */
-    private[semantics] def retainedSize: Int = entries.valuesIterator.map(_.size).sum
     def apply(value: A)(using context: ResolutionContext): Bool =
       assert(this eq select(context.state), "A resolver table must belong to the current consumer")
       val scope = entries.getOrElse(context, null)

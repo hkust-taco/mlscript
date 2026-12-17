@@ -81,6 +81,21 @@ class SubstitutionGrowthTest extends AnyFunSuite:
     Measurement(state.allocatedShapeViewCount, state.largestRetainedSubstitution,
       state.activationContextCount, state.allocatedTypeInstanceCount, state.state.typeReferences.size)
 
+  /** The listeners registered on the source terms of a compiled unit. Each subscription
+    * to the values of a term adds one, so repeating an observation adds to this count.
+    */
+  private def sourceListeners(artifact: CompilerCache.Artifact): Int =
+    new SourceDeclarations(artifact.term).statements.iterator.collect { case term: Term => term.shapeListeners.size }.sum
+
+  /** Compiles the unit `source(k)` for sizes 4, 8 and 16, and checks that the listeners on its
+    * source terms grow by at most `slope` for each unit of `k` beyond the smallest size.
+    */
+  private def assertLinearListeners(name: Str, slope: Int)(source: Int => Str): Unit =
+    val counts = List(4, 8, 16).map(k => k -> sourceListeners(compile(sourceFile(s"$name$k", source(k)))))
+    val (smallest, base) = counts.head
+    withClue(s"$name retained ${counts.map(_._2).mkString(", ")} listeners on source terms for sizes 4, 8, 16: "):
+      counts.foreach((k, count) => assert(count - base <= slope * (k - smallest)))
+
   // Rotation and transposition generate every permutation. Merely exporting the recursive
   // record must not build those instantiated interfaces when no field was ever selected.
   test("exposing a recursive record does not instantiate permutations of its parameters"):
@@ -185,58 +200,49 @@ class SubstitutionGrowthTest extends AnyFunSuite:
 
   // A diff test cannot observe the subscriptions that propagate field values
   // across recursive spreads. The two recursive branches of toNodes, followed
-  // by slicing and spreading in concatMiddle, previously installed over 250,000
-  // listeners on source terms. The same field can occur in many layouts.
+  // by slicing and spreading in concatMiddle, produce many layouts that place
+  // the same field at the same position. Subscribing once per layout installs
+  // over 250,000 listeners on source terms.
   test("recursive tuple spreads share field subscriptions in FingerTreeList"):
-    val artifact = compile(TestFolders.compileTestDir(os.pwd) / "FingerTreeList_StressTest.mls")
-    val terms = new SourceDeclarations(artifact.term).statements
-    val subscriptions = terms.iterator.collect { case term: Term => term.shapeListeners.size }.sum
+    val subscriptions = sourceListeners(compile(TestFolders.compileTestDir(os.pwd) / "FingerTreeList_StressTest.mls"))
     assert(subscriptions < 25000, s"FingerTreeList_StressTest retained $subscriptions listeners")
 
-  // The first spread supplies k layouts. The k arrays at the second spread
-  // contribute to a single element flow, so keeping its inputs for each
-  // prefix separately would retain k² inputs for k output layouts.
-  test("iterator inputs grow linearly across alternative tuple prefixes"):
-    for k <- List(4, 8, 16) do
-      val args = (1 to k).map(i => s"p$i: Array[Int]").mkString(", ")
-      val calls = (1 to k).map(i => s"both([$i], p$i)").mkString(", ")
-      val source = s"""#lang(0.3.x)
+  // The first spread supplies k layouts. The k iterables at the second spread
+  // contribute to a single element flow. Observing each iterable again for each
+  // prefix adds k² listeners to the source terms that implement its iteration.
+  test("iterator observations grow linearly across alternative tuple prefixes"):
+    assertLinearListeners("SpreadPrefixes", 16): k =>
+      val calls = (1 to k).map(i => s"both([$i], gen($i))").mkString(", ")
+      s"""#lang(0.3.x)
+        |private fun gen(x) = {(Symbol.iterator): () => [x].iterator()}
         |private fun both(a, b) = [...a, ...b]
-        |fun use($args) = [$calls]
+        |fun use() = [$calls]
         |""".stripMargin
-      val artifact = compile(sourceFile(s"SpreadPrefixes$k", source))
-      val inputs = artifact.state.newResolverState.spreadInputs.retainedSize(_.size)
-      assert(inputs <= 4 * k, s"$inputs spread inputs for $k prefixes and $k arrays")
 
   // Two expansions can combine k suffixes into quadratically many prefixes.
   // Those recursive prefixes widen to the same operand. Expanding the suffix
-  // again for each one would retain O(k³) inputs for the same output layouts.
+  // again for each of them would subscribe to `suffix` once per prefix.
   test("widened recursive prefixes share the following spread"):
-    for k <- List(4, 8, 16) do
+    assertLinearListeners("WidenedPrefixes", 12): k =>
       val calls = (1 to k).map(i => s"grow(3, [$i])").mkString(", ")
-      val source = s"""#lang(0.3.x)
+      s"""#lang(0.3.x)
         |private fun grow(n: Int, suffix) =
         |  if n == 0 then [] else [...grow(n - 1, suffix), ...suffix]
         |fun use() = [$calls]
         |""".stripMargin
-      val artifact = compile(sourceFile(s"WidenedPrefixes$k", source))
-      val inputs = artifact.state.newResolverState.spreadInputs.retainedSize(_.size)
-      assert(inputs <= 16 * k * k, s"$inputs spread inputs for $k recursive suffixes")
 
-  // Each of k unknown-length segments can reach all k positions. Only the
-  // first position binds a value. A diff test cannot observe the space taken
-  // by remembering the other k * (k - 1) field and position pairs.
+  // In `[...p1, x1, ...p2, x2, ...]`, each field followed by an unknown-length
+  // segment can reach about k positions of the pattern, and only the first
+  // position binds a value. Subscribing to these fields at every wildcard
+  // position would listen to their terms about k² times.
   test("tuple pattern wildcards keep field subscriptions linear across variable-length spreads"):
-    for k <- List(4, 8, 16) do
-      val args = (1 to k).map(i => s"p$i: Array[Int]").mkString(", ")
-      val spreads = (1 to k).map(i => s"...p$i").mkString(", ")
-      val pattern = ("head" :: List.fill(k - 1)("_")).mkString(", ")
-      val source = s"""#lang(0.3.x)
-        |fun pick($args) = if [$spreads] is [$pattern] then head else 0
+    assertLinearListeners("WildcardPositions", 8): k =>
+      val params = (1 to k).map(i => s"p$i: Array[Int], x$i").mkString(", ")
+      val items = (1 to k).map(i => s"...p$i, x$i").mkString(", ")
+      val pattern = ("head" :: List.fill(2 * k - 1)("_")).mkString(", ")
+      s"""#lang(0.3.x)
+        |fun pick($params) = if [$items] is [$pattern] then head else 0
         |""".stripMargin
-      val artifact = compile(sourceFile(s"WildcardPositions$k", source))
-      val fields = artifact.state.newResolverState.tuplePatternFields.retainedSize
-      assert(fields <= 2 * k, s"$fields subscriptions for $k segments and one binding")
 
   // A constructor test still refines the input when every field is a wildcard,
   // but it needs none of those fields' values. Reading each ignored field used
