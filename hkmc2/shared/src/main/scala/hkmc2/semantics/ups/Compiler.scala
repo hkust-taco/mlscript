@@ -100,39 +100,39 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
   
   private val labelMap: MutMap[Pat, Label] = MutMap()
   
-  private val multiMatchers: MutMap[Set[Label], LocalVarSymbol] = MutMap.empty
+  private val multiMatchers: MutMap[(ResultMode, Set[Label]), LocalVarSymbol] = MutMap.empty
   
   
-  // Matcher identity is an unordered set of labels, but code emission follows
-  // the first request's pattern order, including its fields and transformations.
-  private val buildQueue: Queue[(LocalVarSymbol, Ls[Pat])] = Queue.empty
+  // A Boolean matcher can call a value-producing matcher to supply a
+  // guard's bindings. Each request carries its own calling convention.
+  // Labels are unordered for sharing, but emission follows the order of
+  // the first request, including its fields and transformations.
+  private val buildQueue: Queue[(LocalVarSymbol, Ls[Pat], ResultMode)] = Queue.empty
   
   /** Build a matcher for one entry pattern, returning only newly generated
     * functions. Callers compiling several entry points with this compiler
-    * must collect all returned implementations and use the same result mode.
+    * must collect all returned implementations.
     */
   def buildMatcher(pattern: Pat, resultMode: ResultMode): (LocalVarSymbol, Ls[Implementation]) = scoped("ucs:compiler"):
     given ResultMode = resultMode
     val entryPointSymbol = buildMultiMatcher(Iterator.single(pattern))
     val implementations = List.newBuilder[Implementation]
     while buildQueue.nonEmpty do
-      val (symbol, patterns) = buildQueue.dequeue()
-      val (paramList, term) = buildMultiMatcherBody(patterns)
+      val (symbol, patterns, mode) = buildQueue.dequeue()
+      val (paramList, term) = buildMultiMatcherBody(patterns)(using mode)
       implementations += ((symbol, paramList, term))
     entryPointSymbol -> implementations.result()
   
   /** Reuse or schedule a multi-matcher and return its callable symbol.
     * `buildMatcher` drains the queue and returns the generated functions. */
-  def buildMultiMatcher(patterns: Iterator[Pat])(using ResultMode): LocalVarSymbol =
-    // Get or create the label for each pattern. Multi-matchers are identified
-    // by the set of labels (orders are not important).
+  def buildMultiMatcher(patterns: Iterator[Pat])(using mode: ResultMode): LocalVarSymbol =
     val distinctPatterns = patterns.distinct.toList
-    val labels = distinctPatterns.iterator.map(_.label).toSet
-    multiMatchers.get(labels).getOrElse:
+    val key = mode -> distinctPatterns.iterator.map(_.label).toSet
+    multiMatchers.getOrElseUpdate(key, {
       val f = TempSymbol(N, initErasedType = N, makeMultiMatcherName(distinctPatterns))
-      multiMatchers += (labels -> f)
-      buildQueue enqueue (f -> distinctPatterns)
-      f // Return the symbol of the built function.
+      buildQueue.enqueue((f, distinctPatterns, mode))
+      f
+    })
   
   /** Build the body of a multi-matcher function. The memoization is done by
    *  `buildMultiMatcher`. */
@@ -497,6 +497,73 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
               ) ~: alternative)): MakeSplit
       makeMakeSplit(Nil, Nil, false)
 
+  /** Keep only the outputs needed to bind the variables of a condition.
+    * Each retained alias consumes its entire inner value. Elsewhere a
+    * transformation, including one hidden in a synonym, is only a test.
+    */
+  private def forBindings(pattern: Pat, wanted: Set[VarSymbol]): Pat =
+    def project(p: Pat): Pat = p match
+      case Rename(inner, name) => if wanted.contains(name) then p else project(inner)
+      case Extract(_, _, _) | Synonym(_) => Test(p)
+      case And(ps) => And(ps.map(project))
+      case Or(ps) => Or(ps.map(project))
+      case Tuple(leading, spread) =>
+        Tuple(leading.map(project), spread.map: (kind, middle, trailing) =>
+          (kind, project(middle), trailing.map(project))).withLocOf(p)
+      case ClassLike(head, args) =>
+        ClassLike(head, args.map(_.map((id, field) => id -> project(field))))
+      case Record(fields) => Record(fields.map((id, field) => id -> project(field)))
+      case g: Guarded =>
+        // A nested guard needs its own inputs as well as the sites
+        // supplying the enclosing condition's joins.
+        val exports = g.exports.filter((_, outer) => wanted.contains(outer))
+        val inputs = g.inputs.toSet ++ exports.iterator.map(_._1)
+        g.copy(pattern = forBindings(g.pattern, inputs), exports = exports)
+      case _ => p
+    project(pattern)
+
+  /** Test a condition on the bindings from one successful match. A false
+    * condition rejects this whole alternative, including when the inner
+    * pattern could have matched the input in more than one way.
+    */
+  private def completeGuard(
+      guarded: Guarded, scrutinee: LocalVarSymbol, aliases: Ls[VarSymbol]
+  )(using ResultMode): MakeSplit =
+    val mode = if isMatchOnly && guarded.inputs.isEmpty then ResultMode.MatchOnly else ResultMode.Full
+    val subject =
+      if isMatchOnly && guarded.inputs.nonEmpty then forBindings(guarded.pattern, guarded.inputs.toSet)
+      else guarded.pattern
+    val matcher = buildMultiMatcher(Iterator.single(subject))(using mode)
+    (makeConsequent, alternative) =>
+      // Finish the inner choice before testing the condition. Calling
+      // the matcher here also keeps skipped guards out of field dispatch.
+      val call = app(matcher.safeRef, tup(fld(scrutinee.safeRef)), "guarded match")
+      tempLet("guarded", call): result =>
+        def check(condition: Term, success: Split): Split =
+          tempLet("condition", condition): accepted =>
+            Branch(accepted.safeRef, success) ~: Split.End
+        if mode is ResultMode.MatchOnly then
+          Branch(result.safeRef, check(guarded.guard.mkClone, makeConsequent(scrutinee, rcd()))) ~: alternative
+        else
+          val output = TempSymbol(N, initErasedType = N, "guardOutput")
+          val bindings = TempSymbol(N, initErasedType = N, "guardBindings")
+          def read(symbol: VarSymbol): Term = sel(bindings.safeRef, symbol.name)
+          // Clone the declarations and the condition together. References
+          // to the pattern's symbols become local to this occurrence, while
+          // captured names keep their original definitions.
+          val locals = guarded.inputs.flatMap: symbol =>
+            LetDecl(symbol, Nil)(N) :: DefineVar(symbol, read(symbol))(N) :: Nil
+          val condition = Blk(locals, guarded.guard).mkClone
+          val success =
+            if isMatchOnly then makeConsequent(scrutinee, rcd())
+            else
+              val fields = guarded.exports.map: (inner, outer) =>
+                RcdField(str(outer.name), read(inner))
+              val outer = aliases.map(s => RcdField(str(s.name), output.safeRef))
+              makeConsequent(output, makeBindings(fields ::: outer))
+          Branch(result.safeRef, matchSuccessPattern(S(output :: bindings :: Nil)),
+            check(condition, success)) ~: alternative
+
   private def completePattern(
       pattern: SpPat,
       scrutinee: LocalVarSymbol,
@@ -609,6 +676,13 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     case Rename(pattern, name) =>
       completePattern(pattern, scrutinee, subScrutinees,
         if isMatchOnly then Nil else name :: aliases)
+    case Test(inner) =>
+      val matcher = buildMultiMatcher(Iterator.single(inner))(using ResultMode.MatchOnly)
+      (makeConsequent, alternative) =>
+        val call = app(matcher.safeRef, tup(fld(scrutinee.safeRef)), "component test")
+        tempLet("accepted", call): result =>
+          Branch(result.safeRef, makeConsequent(scrutinee, rcd())) ~: alternative
+    case guarded: Guarded => completeGuard(guarded, scrutinee, aliases)
     case Extract(pattern, correspondence, term) =>
       if isMatchOnly then
         completePattern(pattern, scrutinee, subScrutinees, Nil)

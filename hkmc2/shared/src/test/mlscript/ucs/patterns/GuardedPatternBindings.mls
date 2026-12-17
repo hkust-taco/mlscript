@@ -26,13 +26,11 @@ pattern Symmetry =
 [1, 2] is Symmetry
 //│ = false
 
-// The diagnostic should point at the unsupported guard, even when the
-// caller only asks for a Boolean and the pattern has no extractions.
-:e
+// A Boolean match needs both bindings to test the guard.
+:expect [true, false, false]
 fun symmetric(p) = p is @compile Symmetry
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	  ([x, y] where (x == y))
-//│ ╙──      	                 ^^^^^^
+[symmetric([1, 1]), symmetric([1, 2]), symmetric([])]
+//│ = [true, false, false]
 
 // If the first guard fails, the second guard must read the other position.
 pattern PositiveAtEitherEnd(x) = ([x, _] where x > 0) | ([_, x] where x > 0)
@@ -50,20 +48,11 @@ fun positiveArm(p) = if p is
 [positiveArm([3, 1]), positiveArm([0, 2]), positiveArm([0, 0])]
 //│ = [3, 2, false]
 
-// Compiling the entire definition also requires compiling both guards.
-// Keep the intended values alongside the current diagnostics.
-:fixme
+// Compiling the whole choice keeps each guard with its own alternative.
 :expect [3, 2, false]
 fun positive(p) = if p is @compile PositiveAtEitherEnd as value then value else false
 [positive([3, 1]), positive([0, 2]), positive([0, 0])]
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	pattern PositiveAtEitherEnd(x) = ([x, _] where x > 0) | ([_, x] where x > 0)
-//│ ╙──      	                                               ^^^^^
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	pattern PositiveAtEitherEnd(x) = ([x, _] where x > 0) | ([_, x] where x > 0)
-//│ ╙──      	                                                                      ^^^^^
-//│ ═══[RUNTIME ERROR] Expected: '[3, 2, false]', got: '[false, false, false]'
-//│ = [false, false, false]
+//│ = [3, 2, false]
 
 // A transformation after the disjunction reads the common name.
 pattern SignedItem = (([x] where x > 0) | ([_, x] where x < 0)) => x
@@ -72,18 +61,10 @@ pattern SignedItem = (([x] where x > 0) | ([_, x] where x < 0)) => x
 [SignedItem.apply([3]), SignedItem.apply([0, -1]), [0, 1] is SignedItem]
 //│ = [3, -1, false]
 
-:fixme
 :expect [3, -1, false]
 fun signed(p) = if p is @compile SignedItem as value then value else false
 [signed([3]), signed([0, -1]), signed([0, 1])]
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	pattern SignedItem = (([x] where x > 0) | ([_, x] where x < 0)) => x
-//│ ╙──      	                                 ^^^^^
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	pattern SignedItem = (([x] where x > 0) | ([_, x] where x < 0)) => x
-//│ ╙──      	                                                        ^^^^^
-//│ ═══[RUNTIME ERROR] Expected: '[3, -1, false]', got: '[false, false, false]'
-//│ = [false, false, false]
+//│ = [3, -1, false]
 
 // Both alternatives bind the same x. The first succeeds on every pair.
 :expect 1
@@ -107,15 +88,10 @@ fun joined(p) = if p is ((@compile ([0, x] | [x, 0])) where x > 0) then x else f
 [joined([0, 1]), joined([2, 0]), joined([0, -1])]
 //│ = [1, 2, false]
 
-:fixme
 :expect [1, 2, false]
 fun fromEither(p) = if p is @compile FromEither as value then value else false
 [fromEither([0, 1]), fromEither([2, 0]), fromEither([0, -1])]
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	pattern FromEither(x) = ([0, x] | [x, 0]) where x > 0
-//│ ╙──      	                                                ^^^^^
-//│ ═══[RUNTIME ERROR] Expected: '[1, 2, false]', got: '[false, false, false]'
-//│ = [false, false, false]
+//│ = [1, 2, false]
 
 // An inner disjunction has its own join before the next alternative.
 pattern Three(x) = (([x] | [_, x]) where x > 0) | [x, _, _]
@@ -124,15 +100,10 @@ pattern Three(x) = (([x] | [_, x]) where x > 0) | [x, _, _]
 [Three.apply([1]), Three.apply([0, 2]), Three.apply([-3, 0, 0]), [0, -2] is Three]
 //│ = [1, 2, -3, false]
 
-:fixme
 :expect [1, 2, -3, false]
 fun three(p) = if p is @compile Three as value then value else false
 [three([1]), three([0, 2]), three([-3, 0, 0]), three([0, -2])]
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	pattern Three(x) = (([x] | [_, x]) where x > 0) | [x, _, _]
-//│ ╙──      	                                         ^^^^^
-//│ ═══[RUNTIME ERROR] Expected: '[1, 2, -3, false]', got: '[false, false, -3, false]'
-//│ = [false, false, -3, false]
+//│ = [1, 2, -3, false]
 
 // A name bound in both alternatives can escape. Each guard can also use
 // its own local name, even when the other alternative omits it.
@@ -142,18 +113,10 @@ pattern Pick(value) = ([value, right] where value > right) | ([left, value] wher
 [Pick.apply([3, 1]), Pick.apply([1, 2]), [2, 2] is Pick]
 //│ = [3, 2, false]
 
-:fixme
 :expect [3, 2, false]
 fun pick(p) = if p is @compile Pick as value then value else false
 [pick([3, 1]), pick([1, 2]), pick([2, 2])]
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	pattern Pick(value) = ([value, right] where value > right) | ([left, value] where value > left)
-//│ ╙──      	                                            ^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	pattern Pick(value) = ([value, right] where value > right) | ([left, value] where value > left)
-//│ ╙──      	                                                                                  ^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] Expected: '[3, 2, false]', got: '[false, false, false]'
-//│ = [false, false, false]
+//│ = [3, 2, false]
 
 // A local binding cannot supply the extraction parameter in another field.
 pattern Outer(x) = [x, ([] | ([x] where x > 0))]
@@ -162,15 +125,10 @@ pattern Outer(x) = [x, ([] | ([x] where x > 0))]
 [Outer.apply([7, [1]]), Outer.apply([8, []]), [9, [0]] is Outer]
 //│ = [7, 8, false]
 
-:fixme
 :expect [7, 8, false]
 fun outerValue(p) = if p is @compile Outer as value then value else false
 [outerValue([7, [1]]), outerValue([8, []]), outerValue([9, [0]])]
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	pattern Outer(x) = [x, ([] | ([x] where x > 0))]
-//│ ╙──      	                                        ^^^^^
-//│ ═══[RUNTIME ERROR] Expected: '[7, 8, false]', got: '[false, 8, false]'
-//│ = [false, 8, false]
+//│ = [7, 8, false]
 
 // Only y is unused. The empty alternative needs neither binding.
 :w
@@ -183,15 +141,10 @@ pattern OptionalPair = [] | ([x, y] where x > 0)
 [[] is OptionalPair, [1, 2] is OptionalPair, [0, 2] is OptionalPair]
 //│ = [true, true, false]
 
-:fixme
 :expect [true, true, false]
 fun optionalPair(p) = p is @compile OptionalPair
 [optionalPair([]), optionalPair([1, 2]), optionalPair([0, 2])]
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	pattern OptionalPair = [] | ([x, y] where x > 0)
-//│ ╙──      	                                          ^^^^^
-//│ ═══[RUNTIME ERROR] Expected: '[true, true, false]', got: '[true, false, false]'
-//│ = [true, false, false]
+//│ = [true, true, false]
 
 :w
 pattern OptionalItem = [item] | []

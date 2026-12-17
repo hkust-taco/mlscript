@@ -113,39 +113,24 @@ pattern InlinePalindrome =
 InlinePalindrome.apply([1, 2, 2, 1])
 //│ = [1, 2, 2, 1]
 
-// Compiling the whole palindrome requires both guards and tuple spreads.
+// Each compiled guard checks the endpoints of its own recursive slice.
 // Exercise recursion, a matching base case and a mismatch in the middle.
 open annotations.{ compile }
 
-:fixme
 :expect [[1, 2, 2, 1], [1], false]
 fun guarded(xs) = if xs is @compile GuardedPalindrome as result then result else false
 [guarded([1, 2, 2, 1]), guarded([1]), guarded([1, 2, 3, 1])]
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	  | ([first, ...GuardedPalindrome, last] as xs where first == last) => xs
-//│ ╙──      	                                                     ^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] Expected: '[[1, 2, 2, 1], [1], false]', got: '[false, [1], false]'
-//│ = [false, [1], false]
+//│ = [[1, 2, 2, 1], [1], false]
 
-:fixme
 :expect [[1, 2, 2, 1], [1], false]
 fun plain(xs) = if xs is @compile PlainPalindrome as result then result else false
 [plain([1, 2, 2, 1]), plain([1]), plain([1, 2, 3, 1])]
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	pattern MatchingEnds = [first, ...PlainPalindrome, last] where first == last
-//│ ╙──      	                                                               ^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] Expected: '[[1, 2, 2, 1], [1], false]', got: '[false, [1], false]'
-//│ = [false, [1], false]
+//│ = [[1, 2, 2, 1], [1], false]
 
-:fixme
 :expect [[1, 2, 2, 1], [1], false]
 fun inlinePalindrome(xs) = if xs is @compile InlinePalindrome as result then result else false
 [inlinePalindrome([1, 2, 2, 1]), inlinePalindrome([1]), inlinePalindrome([1, 2, 3, 1])]
-//│ ╔══[COMPILATION ERROR] Pattern compilation does not support `where` guards.
-//│ ║  l.XX: 	  | ([first, ...InlinePalindrome, last] where first == last)
-//│ ╙──      	                                              ^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] Expected: '[[1, 2, 2, 1], [1], false]', got: '[false, [1], false]'
-//│ = [false, [1], false]
+//│ = [[1, 2, 2, 1], [1], false]
 
 
 // The middle output supplies zero or more elements between the other outputs.
