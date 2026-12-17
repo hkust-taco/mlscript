@@ -148,3 +148,15 @@ fun First() = Second()""")
       val resolver = resolve(app)
       val result = resolver.tryResolveModulePath("lib/Missing.mls", app)
       assert(result.contains(ModuleResolver.ResolvedModule.File(lib / "Missing.mls", "Missing")))
+
+  test("a vendor glob skips the dependency's previous build outputs"):
+    withWorkspace: root =>
+      val app = root / "app"
+      val lib = root / "lib"
+      source(app / "Main.mls", "fun Main() = 0")
+      source(lib / "src" / "Value.mls", "fun Value() = 1")
+      os.write(lib / "vendors" / "old" / "Stale.mjs", "export default 0", createFolders = true)
+      manifest(app, "Main.mls", "Main", vendor("lib/", "../lib", "**/*.mls", "**/*.mjs"))
+      val resolver = resolve(app)
+      assert(resolver.vendoredSources.exists(_.source == lib / "src" / "Value.mls"))
+      assert(resolver.copiedVendorFiles.isEmpty)

@@ -143,6 +143,12 @@ class PackageModuleResolver(
       targetForSource.toMap,
     )
   
+  // A dependency may already have been built as a package in its own right. Its
+  // generated vendors/ tree must influence neither glob expansion nor asset discovery.
+  private def vendorFiles(vendor: VendorRoot): Iterator[os.Path] =
+    val generated = vendor.root / "vendors"
+    os.walk(vendor.root, skip = _ === generated).iterator.filter(os.isFile)
+
   /** Expand manifest file patterns under a vendor root. */
   private def matchedVendorFiles(vendor: VendorRoot): Ls[os.Path] =
     val (literalPatterns, globPatterns) = vendor.patterns.partition(pattern => !hasGlobMeta(pattern))
@@ -157,11 +163,9 @@ class PackageModuleResolver(
       import java.nio.file.FileSystems
       val fileSystem = FileSystems.getDefault
       val matchers = globPatterns.map(pattern => fileSystem.getPathMatcher(s"glob:$pattern"))
-      val globFiles = os.walk(vendor.root).iterator.filter: file =>
-        if os.isFile(file) then
-          val relativePath = vendor.root.toNIO.relativize(file.toNIO)
-          matchers.exists(_.matches(relativePath))
-        else false
+      val globFiles = vendorFiles(vendor).filter: file =>
+        val relativePath = vendor.root.toNIO.relativize(file.toNIO)
+        matchers.exists(_.matches(relativePath))
       .toList
       literalFiles ::: globFiles
   
@@ -171,11 +175,9 @@ class PackageModuleResolver(
   
   /** Collect all JavaScript assets under a vendor root without scanning them. */
   private def staticJavaScriptFiles(vendor: VendorRoot): Ls[os.Path] =
-    os.walk(vendor.root).iterator.filter: file =>
-      os.isFile(file) &&
-        !file.startsWith(vendor.root / "vendors") &&
-        (file.ext === "js" ||
-          file.ext === "mjs" && !os.isFile(file / os.up / s"${file.baseName}.mls"))
+    vendorFiles(vendor).filter: file =>
+      file.ext === "js" ||
+        file.ext === "mjs" && !os.isFile(file / os.up / s"${file.baseName}.mls")
     .toList
   
   /** Visit each top-level import once, even if it binds several names. */
