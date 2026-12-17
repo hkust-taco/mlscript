@@ -5,4 +5,8 @@
 import "std/Example.mls"
 import "std/slop/VendorImports.mls"
 
-fun Main() = VendorImports(Example.inc(40))
+// The JavaScript spelling of a selected source must load the same deployed module,
+// even when a previous compilation left an output beside the source.
+import "std/slop/VendorImports.mjs" as FromJS
+
+fun Main() = FromJS(VendorImports(Example.inc(39)))

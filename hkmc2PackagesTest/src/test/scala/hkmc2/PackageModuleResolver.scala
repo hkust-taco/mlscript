@@ -95,15 +95,15 @@ class PackageModuleResolver(
                 claimTarget(path, target)
                 mlsTargets += path -> target
                 targetForSource += path -> target
+                // A package source may import the generated module directly. Register that
+                // spelling even if discovery only saw the .mls file and no output exists yet.
+                targetForSource += (path / os.up / s"${path.baseName}.mjs") -> target
                 pendingMls.enqueue(path)
             case "mjs" =>
               // A clean checkout has sources but no generated JS yet.
               val sourceMls = path / os.up / s"${path.baseName}.mls"
-              if os.isFile(sourceMls) then
-                include(sourceMls)
-                targetForSource += path -> targetFor(vendor, sourceMls)
-              else
-                includeStatic(vendor, path)
+              if os.isFile(sourceMls) then include(sourceMls)
+              else includeStatic(vendor, path)
             case "js" =>
               includeStatic(vendor, path)
             case _ => ()
