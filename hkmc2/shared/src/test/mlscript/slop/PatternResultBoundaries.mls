@@ -542,17 +542,70 @@ private pattern Show = x => if x is Int as n then n.toFixed(1) else x
 //│ = ["s", "1.0"]
 
 // A public value exposes the argument to other compilation units, which can supply their own
-// inputs to its methods, as in exportedPattern above. Interface exposure follows the value of P
-// as an instance of Runtime.Pattern[A, B], not as a pattern object, and admits no unknown input
-// into LeakedFixed.
-:breakme
+// inputs to its methods, as in exportedPattern above. A known local input cannot rule them out.
 :e
 private pattern Leak(pattern P) = _ => [P]
 private pattern LeakedFixed = n => n.toFixed(1)
 val tracked = if 1 is LeakedFixed as r then r
 val leaked = if 1 is Leak(LeakedFixed) as r then r
-//│ leaked = [pattern LeakedFixed]
-//│ tracked = "1.0"
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	private pattern LeakedFixed = n => n.toFixed(1)
+//│ ║        	                                   ^^^^^^^^^
+//│ ╟── Cannot resolve member 'toFixed' of a value with unknown shape.
+//│ ╟── This value accepts inputs of unknown shape.
+//│ ║  l.+1: 	private pattern Leak(pattern P) = _ => [P]
+//│ ║        	                                        ^
+//│ ╟── This value is stored in this tuple.
+//│ ║  l.+1: 	private pattern Leak(pattern P) = _ => [P]
+//│ ║        	                                       ^^^
+//│ ╟── 'leaked' is exposed by this compilation unit.
+//│ ║  l.+4: 	val leaked = if 1 is Leak(LeakedFixed) as r then r
+//│ ╙──      	^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ leaked = undefined
+//│ tracked = undefined
+
+// An exported compiled matcher admits external inputs even without any local calls.
+:e
+private pattern Reveal(pattern P) = _ => P
+private pattern LeakedUpper = s => s.toUpperCase()
+val publicUpper = if 1 is @compile Reveal(LeakedUpper) as p then p
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	private pattern LeakedUpper = s => s.toUpperCase()
+//│ ║        	                                   ^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ╟── This value accepts inputs of unknown shape.
+//│ ║  l.+1: 	private pattern Reveal(pattern P) = _ => P
+//│ ║        	                                         ^
+//│ ╟── 'publicUpper' is exposed by this compilation unit.
+//│ ║  l.+3: 	val publicUpper = if 1 is @compile Reveal(LeakedUpper) as p then p
+//│ ╙──      	^^^^^^^^^^^^^^^
+//│ publicUpper = pattern LeakedUpper
+
+// The external input reaches only the argument of the exported use. Its nominal test
+// can narrow that input. The other argument can rely on a private integer call.
+:expect ["1.0", "2.0"]
+private pattern Package(pattern P) = _ => [P]
+private pattern SafeFixed = (Int as n) => n.toFixed(1)
+private pattern LocalFixed = n => n.toFixed(1)
+val exported = if 1 is @compile Package(SafeFixed) as r then r
+private val local = if 1 is Package(LocalFixed) as r then r
+[exported.0.apply(1), local.0.apply(2)]
+//│ = ["1.0", "2.0"]
+//│ exported = [pattern SafeFixed]
+//│ local = [pattern LocalFixed]
+
+// Clients can call p but cannot recover the private callback passed to it.
+:expect "1.0"
+private pattern KeepMatcher(pattern P) = x =>
+  let p = P
+  [p.apply(x), p]
+private fun renderLocal(n) = n.toFixed(1)
+private pattern Discard = _ => 0
+val kept = if renderLocal is KeepMatcher(Discard) as r then r
+renderLocal(1)
+//│ = "1.0"
+//│ kept = [0, pattern Discard]
 
 :e
 private pattern CheckedTrim = text => text.trim()

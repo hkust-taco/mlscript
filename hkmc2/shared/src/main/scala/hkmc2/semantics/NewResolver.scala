@@ -972,14 +972,14 @@ class NewResolver:
       case TypeShape.Polymorphic(params = params) => children(tpe.withoutBinders(params.map(_.parameter.symbol)))
       case _ => children(tpe)
 
-  /** Admit an external value at every omitted type argument in an input type.
+  /** Admit an external value at each omitted argument or inferred domain in an input type.
     * A written binder still denotes its declared type, including after partial application.
     */
   private[semantics] def exposeTypeHoles(tpe: DeclaredType, unknown: TermShape)
       (using ResolutionContext): Unit =
     if rctx.state.exposedTypeHoles.add(tpe -> ShapeIdentity.key(unknown)) then
       tpe.listen:
-        case TypeShape.Hole(host) => host.publish(unknown)
+        case input: TypeShape.Input => input.host.publish(unknown)
         case shape => foreachInterfaceComponent(tpe, shape): (part, path) =>
           unknown.enter(path) match
             case value: TermShape => exposeTypeHoles(part, value)
@@ -2173,8 +2173,8 @@ class NewResolver:
                     case NoShape => ()
                 case _ => ()
           else publishParameter(destination.host, lower)
-        case TypeShape.Hole(host) => value.enter(captures) match
-          case value: TermShape => host.publish(value)
+        case input: TypeShape.Input => value.enter(captures) match
+          case value: TermShape => input.host.publish(value)
           case NoShape => ()
         case TypeShape.Tuple(_) => observe((actual, context) => constrainTuple(tpe, actual, context, site))
         case TypeShape.Union(left, right) =>
@@ -3725,7 +3725,7 @@ class NewResolver:
         TypeArgument.invariant(declaredType(tpe, Map.empty))
       val input = argument: domain =>
         val values = new TermShapeHost
-        domain.publish(TypeShape.Hole(values.inferenceHost))
+        domain.publish(TypeShape.Domain(values.inferenceHost))
         values.listen(sendPatternInput(flow, invocation, _))
       val output = argument: result =>
         // Canonicalizing a captured Pattern[A, B] needs both type nodes before a

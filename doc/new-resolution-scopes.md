@@ -84,6 +84,13 @@ record type that declares one, or through a type annotation such as
 `Runtime.Pattern[Any, Any]`. Interface exposure separately accounts for
 callers outside the compilation unit.
 
+If a pattern parameter escapes, for example in a public tuple `[P]`, an
+external caller can supply its own input. Interface exposure sends an
+unknown value back through the path of the escaping reference to the
+domain of `P`. It follows the resulting values out through `B`. Inputs
+of private calls are only visible to the client if they also escape, for
+example as results of the matcher.
+
 A field binding in `Box(v)` can carry a deferred type `T` out of a
 function with input `Box[T]`. The caller can then specialize it. The same
 applies to a field of a class rebuilt inside a named pattern. Its inferred

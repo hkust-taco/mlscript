@@ -125,12 +125,22 @@ object TypeShape:
   // The resolver can transport types containing it without waiting for that value.
   sealed trait ValueSource extends TypeShape:
     def host: Publisher.Data[TermShape]
+  // Constraints may add values to these sources. An omitted argument can
+  // also carry inferred contents, whereas a callable's domain only takes inputs.
+  sealed trait Input extends ValueSource
   // An omitted argument owns one source inference node. It is not a quantified
   // binder and is never instantiated at a call site; marks distinguish its flows.
-  final case class Hole(host: Publisher.Data[TermShape]) extends ValueSource:
+  final case class Hole(host: Publisher.Data[TermShape]) extends Input:
     protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(host))
     protected def sameValue(other: ValueKey): Bool = other match
       case that: Hole => host == that.host
+      case _ => false
+  // A client of an escaping callable can supply its own arguments even if no
+  // local call constrains the domain.
+  final case class Domain(host: Publisher.Data[TermShape]) extends Input:
+    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(host))
+    protected def sameValue(other: ValueKey): Bool = other match
+      case that: Domain => host == that.host
       case _ => false
   // Only the producer supplies results. A constraint on the consumer cannot
   // contribute a value, even when the result occurs in an invariant argument.

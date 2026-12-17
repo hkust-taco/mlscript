@@ -312,7 +312,17 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
             target.foreach: actual =>
               if rctx.hasExplicitTypeArgument(actual.symbol) then exposeSuppliedArgument(actual, tpe.instances, marks, path)
               else watch((tpe, marks, "type argument"))(resolver.listenTypeParameterValues(actual))(candidate)
-          case source: TypeShape.ValueSource => watch((tpe, marks, "inferred argument"))(source.host.subscribe(_))(candidate)
+          case TypeShape.Domain(host) =>
+            // A client can call the escaped value. The input must re-enter the
+            // same scopes that the callable crossed on its way to the client.
+            val ref = tpe.resolution.source
+            val unknown = UnknownValueShape(ref, fromPublicInterface = true)(path.via(
+              msg"This value accepts inputs of unknown shape." -> ref.toLoc))
+            unknown.enter(marks) match
+              case value: TermShape => host.publish(value)
+              case NoShape => ()
+          case source: TypeShape.ValueSource =>
+            watch((tpe, marks, "inferred argument"))(source.host.subscribe(_))(candidate)
           case TypeShape.Inferred(value) => candidate(value)
           case _ => ()
         resolver.foreachInterfaceComponent(tpe, shape)((part, inner) => bound(part, inner ::: marks))
