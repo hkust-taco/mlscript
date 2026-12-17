@@ -48,7 +48,7 @@ private enum MatchType:
  * where each Mi are match statements that match on a common scrutinee `x`, only have literal patterns,
  * and have an empty or no default case, except for Mn. We define three types of such match statements
  * (which are mostly unrelated to switch case types in the enum `SwitchCase`):
- * - MFallthrough(next): Has only one branch, and if the branch executes to completion, then `next` is assigned
+ * - MFallthrough(next): Has only one branch and no non-empty default. If the branch completes, `next` is assigned
  *   to `x`.
  * - MAbortive: All branches are abortive (and thus exits the scope that the match chain is defined in).
  * - MCases: Is not an MFallthrough or an MAbortive (but still matches on `x` and only has literals patterns).
@@ -288,17 +288,16 @@ private def findMatchChainRec(
       
       // Classify the current match statement.
       m match
-        // MFallthrough
+        // A non-empty default ends the chain. Even a literal assignment must break
+        // before that default, so let MCases handle it.
         case Match(
           `scrutRef`,                                                 // * The scrutinee is a ref and is the same as the one before.
           Case.Lit(curVal) -> (b @ TailAssign(nextVal)) :: Nil,       // * There is only one case matching a literal
                                                                       //   and it assigns the scrut to a literal.
           default, restBlk
-        ) =>
-          if !isDfltCaseAllowed && !dfltEmpty then fail               // Default branch not allowed
-          else
-            val res = MatchType.MFallthrough(curVal, b, nextVal)
-            success(res, m, m.dflt, dfltEmpty, restBlk)
+        ) if dfltEmpty =>
+          val res = MatchType.MFallthrough(curVal, b, nextVal)
+          success(res, m, m.dflt, dfltEmpty, restBlk)
         // MAbortive or MCases
         case Match(`scrutRef`, LitCases(arms), default, restBlk) =>
           // MAbortive
