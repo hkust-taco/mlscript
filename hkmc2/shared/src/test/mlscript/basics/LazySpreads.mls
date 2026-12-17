@@ -177,3 +177,18 @@ private fun rest(xs) = if xs is [_, ..ys] then ys
 :re
 [0, ..new Set([1, 2])]
 //│ ═══[RUNTIME ERROR] TypeError: Expected an indexable collection, got: [object Set]
+
+// A lazy tuple records the length of each spread operand when it is built and
+// reads the elements when it materializes. A mutable operand that grows in
+// between leaves the recorded length out of step with the elements, and a
+// tuple pattern checks the recorded length but slices the elements.
+:fixme
+:expect true
+let grown = mut [1, 2, 3]
+let lazyTuple = [..grown]
+grown.push(4)
+lazyTuple.length === [...lazyTuple].length
+//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
+//│ = false
+//│ grown = [1, 2, 3, 4]
+//│ lazyTuple = [1, 2, 3, 4]
