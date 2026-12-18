@@ -4812,8 +4812,7 @@ final class NewResolver(prelude: Ctx, config: Config):
     // Imported graphs can carry the probes of other units' references to this
     // unit's types. Those units settled their references by themselves.
     val ref = ShapeObserver.reference(probe)
-    rctx.state.implicitNamespaces.get(ref).foreach: namespaces =>
-      typeNamespaces(ref, namespaces, tpe, writtenWitness(tpe), refine = true, provided = false)
+    typeNamespaces(ref, tpe, writtenWitness(tpe), refine = true, provided = false)
 
   /** `value` reaches the scrutinee of the constructor pattern whose head is `ref`. Like a value
     * required to have a type, a value of a declared type has the namespaces of that type, while
@@ -4824,7 +4823,7 @@ final class NewResolver(prelude: Ctx, config: Config):
       (using ResolutionContext): Unit =
     ShapeObserver.dispatch(value)(value => shapeParts(value).value match
       case Marked(instance: InstanceShape, _) =>
-        typeNamespaces(ref, namespaces, instance.tpe, writtenWitness(instance.tpe), refine = true, provided = true)
+        typeNamespaces(ref, instance.tpe, writtenWitness(instance.tpe), refine = true, provided = true)
       case core => instanceClass(core).foreach: cls =>
         classNamespaces(ref, namespaces, cls, NamespaceWitness.Instance(cls, core.toLoc), provided = true)
     , _ => ())
@@ -4852,16 +4851,24 @@ final class NewResolver(prelude: Ctx, config: Config):
     * Provided parameters observe values; required parameters already constrain
     * namespace probes through inferTypeArguments.
     */
-  private def typeNamespaces(ref: UnresolvedRef, namespaces: ImplicitNamespaces, tpe: DeclaredType,
+  private def typeNamespaces(ref: UnresolvedRef, tpe: DeclaredType,
       witness: NamespaceWitness, refine: Bool, provided: Bool)(using ResolutionContext): Unit =
     def follow(current: DeclaredType, witness: NamespaceWitness, refine: Bool)(using ResolutionContext): Unit =
-      if namespaces.observedTypes.add((current, provided)) then
+      if rctx.state.implicitNamespaces.get(ref).exists(_.observedTypes.add((current, provided))) then
         withTypeDependencies(current.resolution): _ =>
           if regularType(current.resolution) then walk(current, noTypeArguments, witness, refine, Set.empty)
     def walk(current: DeclaredType, args: TypeApplication, witness: NamespaceWitness, refine: Bool,
         seen: Set[TypeResolution])(using ResolutionContext): Unit = if !seen(current.resolution) then
       val next = seen + current.resolution
+      // The source and its parameter hosts can deliver in an importer. Only the
+      // defining unit has a namespace search for this reference. Look it up at
+      // delivery so none of these reusable listeners keeps that search alive.
+      def providedValue(value: TermShape)(using ResolutionContext): Unit =
+        rctx.state.implicitNamespaces.get(ref).foreach(valueNamespaces(ref, _, instantiateShape(value, current.instances)))
       def inspect(reason: NamespaceWitness, refine: Bool)(using ResolutionContext): Unit = current.listen: shape =>
+        rctx.state.implicitNamespaces.get(ref).foreach(receive(_, reason, refine, shape))
+      def receive(namespaces: ImplicitNamespaces, reason: NamespaceWitness, refine: Bool, shape: TypeShape)
+          (using ResolutionContext): Unit =
         reduceType(current, args, shape) match
           case S(step) => step.alias match
             case S(alias) =>
@@ -4885,10 +4892,8 @@ final class NewResolver(prelude: Ctx, config: Config):
               val bound = if provided then arg.output else arg.input
               follow(bound.instantiate(current.instances), reason, refine)
             case parameter: TypeShape.Parameter => if provided then
-              listenTypeParameterValues(current.instances.get(parameter.symbol).fold(parameter)(rctx.typeParameter)): value =>
-                valueNamespaces(ref, namespaces, instantiateShape(value, current.instances))
-            case source: TypeShape.ValueSource => if provided then source.host.subscribe: value =>
-              valueNamespaces(ref, namespaces, instantiateShape(value, current.instances))
+              listenTypeParameterValues(current.instances.get(parameter.symbol).fold(parameter)(rctx.typeParameter))(providedValue)
+            case source: TypeShape.ValueSource => if provided then source.host.subscribe(providedValue)
             case TypeShape.Inferred(value) => if provided then
               valueNamespaces(ref, namespaces, instantiateShape(value, current.instances))
             case _ => ()
@@ -4897,7 +4902,8 @@ final class NewResolver(prelude: Ctx, config: Config):
         case S(annotation) =>
           val reason = if refine then annotation.witness else witness
           def choose(aliases: Ls[TypeAliasSymbol])(using ResolutionContext): Unit = aliases match
-            case alias :: rest => firstProvider(ref, namespaces, reason, alias.defn.get)(() => choose(rest))
+            case alias :: rest => rctx.state.implicitNamespaces.get(ref).foreach: namespaces =>
+              firstProvider(ref, namespaces, reason, alias.defn.get)(() => choose(rest))
             case Nil => inspect(reason, false)
           choose(annotation.aliases)
     follow(tpe, witness, refine)
@@ -4909,7 +4915,7 @@ final class NewResolver(prelude: Ctx, config: Config):
     if namespaces.observedClasses.add(cls) then firstProvider(ref, namespaces, witness, cls): () =>
       // Only the parent's declared type is relevant here, as in listenTypeViews.
       cls.ext.foreach: parent =>
-        typeNamespaces(ref, namespaces, declaredType(typeResolution(parent.cls), Map.empty), witness, refine = false, provided)
+        typeNamespaces(ref, declaredType(typeResolution(parent.cls), Map.empty), witness, refine = false, provided)
 
   /** The namespaces that a class or type alias names by itself, in order of priority: its
     * companion module or object, then the module or object declaring it, if they exist. */

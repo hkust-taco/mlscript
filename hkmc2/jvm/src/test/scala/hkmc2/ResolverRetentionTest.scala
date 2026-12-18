@@ -134,6 +134,21 @@ class ResolverRetentionTest extends AnyFunSuite:
     val second = build("Second",
       """import "./Middle.mls"
         |module Second { fun use(): Str = Middle.call("test")() }""".stripMargin)
+    val pattern = build("Patterns",
+      """module Patterns {
+        |  class Color
+        |  module Color {
+        |    object Red extends Color
+        |    object Green extends Color
+        |  }
+        |  fun name(c: Color) = if c is
+        |    Red then "red"
+        |    .Green then "green"
+        |    else "other"
+        |  fun paint(c: Color) = name(c)
+        |  fun both() = [paint(Red), paint(Green)]
+        |}""".stripMargin)
+    inspect(pattern, pattern.state.newResolverState)
     val bad = build("Bad", "module Bad { fun missing(x: Nonexistent) = x }")
     inspect(bad, bad.state.newResolverState)
     inspect(first, first.state.newResolverState, second.state)
