@@ -39,3 +39,15 @@ private fun construct() = new Curried()()
 //│ ╟── Constructor of class 'Curried' expected 1 argument, but got 0
 //│ ║  l.+1: 	class Curried(val x)(val y)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+// Both alternatives reject the type argument list at the same source site.
+:e
+private fun plain(x) = x
+private fun generic[A](x: A) = x
+private fun choose(flag: Bool) = (if flag then plain else generic)[Int, Str](1)
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+3: 	private fun choose(flag: Bool) = (if flag then plain else generic)[Int, Str](1)
+//│ ║        	                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function 'plain' expected 0 type arguments, but got 2
+//│ ║  l.+1: 	private fun plain(x) = x
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^
