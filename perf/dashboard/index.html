@@ -93,6 +93,7 @@ const SECTIONS = [
   {id: 'time', short: 'Time', title: 'Time: compiling (JVM and Scala.js) and running the emitted JS', test: (m, unit) => /^(compile|run) \//.test(m) && unit === 'ms'},
   {id: 'memory', short: 'Memory', title: 'Memory: allocation, retained heap and peak RSS while compiling and running', test: m => /^(compile|run) \//.test(m)},
   {id: 'worksheet', short: 'Worksheet session', title: 'Worksheet session: load time and retained memory', test: m => /^worksheet/.test(m)},
+  {id: 'finger-tree', short: 'Finger tree', title: 'FingerTreeList_StressTest.mls · JVM compilation', test: m => m.startsWith('finger-tree-stress / ')},
   {id: 'patterns', short: 'Patterns', title: 'Recursive patterns · ordinary and compiled', test: m => m.startsWith('patterns / ')},
   {id: 'other', short: 'Other', title: 'Other', test: () => true},
 ];
@@ -145,10 +146,11 @@ function scaleFor(unit, max) {
 }
 const chartTitle = m => m.replace(/^compile \/ (.*)$/, 'Compile, $1').replace(/^run \/ JS$/, 'Run, emitted JS')
   .replace(/^run \/ (.*)$/, 'Run, $1').replace(/^worksheet \/ load \/ (.*)$/, 'Load, $1').replace(/^worksheet \/ /, '');
+const chartMetric = metric => metric.replace(/^(?:patterns|finger-tree-stress) \/ /, '');
 // Historical series have fixed windows. For a future window with an unknown
 // sample count, retain the published warm-up label.
 function chartHeading(metric) {
-  metric = metric.replace(/^patterns \/ /, '');
+  metric = chartMetric(metric);
   const match = /^compile \/ JVM (warm|allocated)(?: \((\d+) warm-ups\))?$/.exec(metric);
   if (!match) return chartTitle(metric);
   const numbers = {3: '4–11', 12: '13–16', 40: '41–50'}[match[2] || 3];
@@ -338,7 +340,7 @@ function drawChart(fig, rows, baselineIndex) {
   const key = a => a ? `${a} / ${metric}` : metric;
   const svg = fig.querySelector('svg');
   const showRanges = $('warm-ranges').checked &&
-    /^(?:patterns \/ )?compile \/ (?:JS warm|JVM (?:warm|allocated)(?: \(\d+ warm-ups\))?)$/.test(metric);
+    /^compile \/ (?:JS warm|JVM (?:warm|allocated)(?: \(\d+ warm-ups\))?)$/.test(chartMetric(metric));
   const byApp = new Map();
   for (const app of available) {
     const name = key(app);

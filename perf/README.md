@@ -78,6 +78,21 @@ to each warm compilation time or JVM allocation median. Clearing the checkbox re
 median-only view. These bars describe the observed spread within a run. Compilations in one
 process share JVM state, so the bars cannot establish confidence in a difference between commits.
 
+## Finger tree stress test
+
+The Finger tree charts track compilation of
+[`FingerTreeList_StressTest.mls`](../hkmc2/shared/src/test/mlscript-compile/FingerTreeList_StressTest.mls).
+The fixture omits function signatures so the resolver must infer the tuple layouts flowing
+between `toNodes` and `concatMiddle`. The library used by `parsing` and `nofib` gives these
+helpers explicit signatures.
+
+The harness passes only this file to the JVM compiler. Each compilation resolves its imports
+in a fresh context. The same compilations (41–50) supply both elapsed time and allocation
+for `finger-tree-stress`. PRs use one JVM and pushes to `hkmc2` use two. Both metrics count
+toward the overall geometric means and regression checks. A recheck of either or both metrics
+costs one JVM per revision per pair. There are no separate cold, retained heap, Scala.js
+or execution runs for this fixture.
+
 ## Recursive patterns
 
 The Patterns charts compare ordinary matching with `@compile` on the same MLscript sources
@@ -121,7 +136,7 @@ PRs measure the final ten compilations of one JVM per application. Pushes to `hk
 full local runs use two JVMs per application and pool the 20 samples. The extra process
 reduces the variability of a baseline that many PRs share.
 
-The harness also records compilations 4–11 from the same processes for comparison with
+For `parsing` and `nofib`, the harness also records compilations 4–11 for comparison with
 historical results. The charts and detailed tables show both windows. Time and allocation
 for compilations 4–11 never trigger regression checks or contribute to geometric means.
 The JVM headline compares the later window only when both runs measured it.
@@ -188,7 +203,7 @@ each application's source dependencies, including the MLscript sources of genera
 such as `Term.mjs`, before Node loads the emitted application. A clean checkout is sufficient.
 
 ```
-python3 perf/bench.py --build          # full run, about 13 minutes on the worker
+python3 perf/bench.py --build          # full run with the hkmc2 sampling counts
 python3 perf/bench.py --build --quick  # few iterations, to check that everything works
 ```
 

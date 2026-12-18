@@ -37,6 +37,12 @@ APPS = {
     "nofib": "hkmc2Perf/bench/NofibBench.mls",
 }
 
+# Compile these modules directly. Passing the full application closure would also
+# time code generation for the standard library and dilute the resolver workload.
+COMPILE_ONLY = {
+    "finger-tree-stress": "hkmc2/shared/src/test/mlscript-compile/FingerTreeList_StressTest.mls",
+}
+
 MB = 1024 * 1024
 
 # The old series covers compilations 4-11, while the JVM is often still warming up.
@@ -250,13 +256,12 @@ def jvm_warm(c, r, app, files, n):
             r.mb(f"{app} / compile / JVM allocated{suffix}", [b for process in allocated for b in process[window]],
                  f"bytes allocated after {window.start} warm-up compilations")
 
-    if n["warmup"] == LATE.start and count == LATE.stop:
+    full = n["warmup"] == LATE.start and count == LATE.stop
+    if full and app in APPS:
         report(EARLY, "")
-        report(LATE, LATE_SUFFIX)
-    else:
-        # The quick smoke test finishes before either full window.
-        report(slice(n["warmup"], count), "")
-    r.mb(f"{app} / compile / JVM warm peak RSS", rss)
+    report(slice(n["warmup"], count), LATE_SUFFIX if full else "")
+    if app in APPS:
+        r.mb(f"{app} / compile / JVM warm peak RSS", rss)
 
 
 def jvm_retain(c, r, app, files, n):
@@ -336,11 +341,12 @@ def js_worksheet(c, r, app, files, n):
     r.mb("worksheet / JS peak RSS", js_peak)
 
 
+WARM_METRICS = [f"compile / JVM warm{LATE_SUFFIX}", f"compile / JVM allocated{LATE_SUFFIX}"]
+
 # In the order of a full run: `run` executes the modules written by the compilations before it.
 APP_STEPS = [
     (jvm_cold, ["compile / JVM cold (process)", "compile / JVM cold", "compile / JVM cold peak RSS"]),
-    (jvm_warm, ["compile / JVM warm", "compile / JVM allocated", "compile / JVM warm peak RSS",
-                f"compile / JVM warm{LATE_SUFFIX}", f"compile / JVM allocated{LATE_SUFFIX}"]),
+    (jvm_warm, ["compile / JVM warm", "compile / JVM allocated", "compile / JVM warm peak RSS", *WARM_METRICS]),
     (jvm_retain, ["compile / JVM retained heap"]),
     (js_compile, ["compile / JS cold", "compile / JS warm", "compile / JS peak RSS"]),
     (js_retain, ["compile / JS retained heap"]),
@@ -360,6 +366,8 @@ def steps():
             yield step, app, [f"{app} / {m}" for m in metrics]
     for step, metrics in WORKSHEET_STEPS:
         yield step, None, metrics
+    for app in COMPILE_ONLY:
+        yield jvm_warm, app, [f"{app} / {m}" for m in WARM_METRICS]
     for mode in patterns.MODES:
         yield jvm_warm, mode, [f"{mode} / patterns / compile / JVM warm{LATE_SUFFIX}"]
         yield run_patterns, mode, [patterns.run_name(mode, patterns.SHARED)]
@@ -367,7 +375,9 @@ def steps():
 
 
 def run_step(checkout, results, step, app, n):
-    if app in patterns.MODES:
+    if app in COMPILE_ONLY:
+        files = [COMPILE_ONLY[app]]
+    elif app in patterns.MODES:
         files = patterns.prepare(checkout.root, app) if step is jvm_warm else []
     else:
         files = closure([APPS[app]], checkout.root) if app else []

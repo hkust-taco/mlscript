@@ -231,6 +231,15 @@ class ConfirmationPlanTests(unittest.TestCase):
                  ["java", "retain", "app.mls"], ["java", "worksheet"]]
         self.assertEqual(cmds, [(side, step) for side in order for step in steps])
 
+    def test_finger_tree_flags_share_one_jvm_per_side_and_pair(self):
+        tasks, cmds = self.run_confirmation([
+            "finger-tree-stress / compile / JVM warm (40 warm-ups)",
+            "finger-tree-stress / compile / JVM allocated (40 warm-ups)"])
+        self.assertEqual(tasks, ["sbt", "-batch", "hkmc2PerfJVM/compile"])
+        self.assertEqual([cmd for _, cmd in cmds], [
+            ["java", "compile", "50", "hkmc2/shared/src/test/mlscript-compile/FingerTreeList_StressTest.mls"]
+        ] * (2 * confirm.PAIRS))
+
     def test_mixed_worksheet_flags_link_the_js_bundle(self):
         tasks, cmds = self.run_confirmation(["worksheet / load / JVM", "worksheet / load / JS"])
         self.assertIn("hkmc2PerfJS/fullLinkJS", tasks)
