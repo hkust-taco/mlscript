@@ -63,8 +63,11 @@ class ResolverRetentionTest extends AnyFunSuite:
       value match
         case _: Elaborator | _: CompilerCtx | _: DiagnosticCollector | _: InterfaceExposure | _: SourceDeclarations =>
           fail(s"Retained compilation service at ${path(value)}")
-        case _: ResolutionWorkspace.PendingDependencies =>
-          fail(s"Retained a one-shot type dependency at ${path(value)}")
+        case _: ResolutionWorkspace | _: ResolutionWorkspace.PendingDependencies | _: DeclaredType.References |
+            _: TraceLogger | _: ImplicitNamespaces | _: ResolvedValues | _: ResolvedValues.Snapshot | _: DiscoveredFields =>
+          fail(s"Retained temporary resolution data at ${path(value)}")
+        case block: Term.Blk if block.resolvedFields.nonEmpty =>
+          fail(s"Retained field discovery results at ${path(value)}")
         case unit: Elaborator.State if consumers.exists(_ eq unit) =>
           fail(s"Retained downstream consumer at ${path(value)}")
         case data: Publisher.Data[?] if data.owner eq state =>
@@ -106,6 +109,12 @@ class ResolverRetentionTest extends AnyFunSuite:
     val library = build("Library",
       """module Library {
         |  class Item(val value: Int)
+        |  class Cell {
+        |    mut val amount: Int = 0
+        |    fun add(x) = set amount = amount + x
+        |  }
+        |  private val record = mut {item: 1}
+        |  fun copied() = mut {...record}
         |  private fun forward[A](value: A) = value
         |  fun captured[A](value: A) = () => forward(value)
         |  fun annotated(callback: Int -> Int): Int = callback(1)
@@ -128,6 +137,7 @@ class ResolverRetentionTest extends AnyFunSuite:
         |    override fun increment(value) = value + 2
         |  }
         |  fun read(): Int = Library.Buffered.read(null, 0)()
+        |  fun change(cell: Library.Cell) = cell.add(1)
         |}""".stripMargin)
     val exported = inspect(middle, middle.state.newResolverState)
     val first = build("First",

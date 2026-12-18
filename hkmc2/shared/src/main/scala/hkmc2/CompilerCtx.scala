@@ -79,7 +79,9 @@ class CompilerCtx(
       // The log of this recorder is dropped with it: no artifact is made for `file`, whose own
       // diagnostics go to the given `Raise` on every analysis.
       val dependencies = new CompilerCtx.BuildRecorder(file, outermostRequest(mkRaise))
-      elaborate(file, prelude, dependencies, state, new DebugContext)
+      val source = elaborate(file, prelude, dependencies, state, new DebugContext)
+      source.term.resolvedFields = Nil
+      source
 
   // A cache miss owns the unit through ABI publication, including builds with
   // errors. End temporary resolution before the cache can expose the result,
@@ -296,6 +298,7 @@ class CompilerCtx(
       )
       // Prepending runtime imports preserves the fields discovered during resolution.
       blk.resolvedFields = blk0.resolvedFields
+      blk0.resolvedFields = Nil
       val importedModulePaths = CompilerCtx.collectImportedModulePaths(blk)(using state)
       val compilationUnit = CompilationUnit(
         modulePath,
@@ -345,6 +348,7 @@ class CompilerCtx(
         artifactConfig.givenIn:
           given Elaborator.State = state
           given codegen.Erasure = codegen.Erasure(blk, summon[Raise])(using artifactConfig, prelude, state)
+          blk.resolvedFields = Nil
           val low = ltl.givenIn:
             new codegen.Lowering()(using artifactConfig, ltl, summon[Raise], state, prelude, summon[SymbolPrinter])
           optimize(low.program(blk, Set.empty))
@@ -440,6 +444,7 @@ class CompilerCtx(
         // must be erased before any compilation unit can use them.
         given Ctx = ctx
         elaborationConfig.givenIn(codegen.Erasure(blk, summon[Raise]))
+        blk.resolvedFields = Nil
         PreludeArtifact(parse.resultBlk, blk, ctx, state, rootConfig, diagnostics.toList, lastMod),
     )
     lookup match

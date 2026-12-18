@@ -4416,7 +4416,7 @@ extends Importer:
     given UnderCtx = UnderCtx.none
     val (res, newCtx) = block(sts, hasResult = false, resultInterp = Trm)
     // TODO handle name clashes
-    if newResolution then rctx.state.resolvedValues.observeBlock(res, resolver):
+    if newResolution then rctx.state.workspace.resolvedValues.observeBlock(res, resolver):
       settleUnboundReferences()
       InterfaceExposure(resolver).check(exports, Nil)
     rctx.completeBlock(res)
@@ -4425,7 +4425,7 @@ extends Importer:
   def topLevel(sts: Block): Ctxl[(Blk, Ctx)] = rctx.resolving(raise, tl):
     given UnderCtx = UnderCtx.none
     val (res, ctx) = block(sts, hasResult = false, resultInterp = Trm)
-    if newResolution then rctx.state.resolvedValues.observeBlock(res, resolver):
+    if newResolution then rctx.state.workspace.resolvedValues.observeBlock(res, resolver):
       settleUnboundReferences()
       val exports = res.stats.collect:
         case d: Definition if InterfaceExposure.isPublic(d) => d.bsym

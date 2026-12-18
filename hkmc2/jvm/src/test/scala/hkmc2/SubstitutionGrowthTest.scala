@@ -79,7 +79,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
   private def measure(artifact: CompilerCache.Artifact): Measurement =
     val state = artifact.state.newResolverState.context
     Measurement(state.allocatedShapeViewCount, state.largestRetainedSubstitution,
-      state.activationContextCount, state.allocatedTypeInstanceCount, state.state.typeReferences.size)
+      state.activationContextCount, state.allocatedTypeInstanceCount, state.state.referenceCount)
 
   /** The listeners registered on the source terms of a compiled unit. Each subscription
     * to the values of a term adds one, so repeating an observation adds to this count.
@@ -131,7 +131,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       case td: TermDefinition if td.tsym.nme == "item" => td.tsym
     }.get
     given owner: ResolutionContext = producer.state.newResolverState.context
-    assert(owner.memberVariable(field).currentShapes.nonEmpty)
+    assert(owner.state.memberVariables.get(field).exists(_.shapes.nonEmpty))
     val client = library / os.up / "Client.mls"
     os.write(client, """#lang(0.3.x, strictResolution: true)
        |import "./Cells.mls" as Cells
@@ -161,13 +161,13 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       val inputs = declarations.collect:
         case td: TermDefinition if td.tsym.nme == "use" || td.tsym.nme == "call" =>
           val param = td.params.last.allParams.head
-          param.sym.currentShapes.iterator.collect:
+          param.sym.shapes.iterator.collect:
             case Marked(input: (UnknownValueShape | TupleShape), _) => input
           .toSet
       assert(inputs.size == 2 && inputs.forall(_.size == 1))
       val field = declarations.collectFirst:
         case field: RcdField if field.sym.nme == "item" => field.tsym
-      assert(state.memberVariable(field.get).currentShapes.size == 1)
+      assert(state.state.memberVariables.get(field.get).exists(_.shapes.size == 1))
 
   // The value passed along each chain is produced outside every generic scope,
   // so no view of it should retain more than the one binding of the scope
@@ -262,7 +262,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       val artifact = compile(sourceFile(name, src))
       given context: ResolutionContext = artifact.state.newResolverState.context
       val inputs = new SourceDeclarations(artifact.term).statements.iterator.collect:
-        case pattern: PatternDef => context.patternResultsOf(pattern.sym).get.input.currentShapes
+        case pattern: PatternDef => context.patternResultsOf(pattern.sym).get.input.shapes
       // Counting inputs alone misses a full traversal of every suffix.
       // Follow all the fields a consumer of the pattern inputs would see.
       val starts = scala.collection.mutable.Map.empty[(TupleLayout.Endpoint, Marks), Int]

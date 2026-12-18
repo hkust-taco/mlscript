@@ -211,8 +211,8 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
   private def recordOpenMember(cls: ClassLikeDef, td: TermDefinition, path: Path)(using ResolutionContext): Unit =
     // An imported class's members belong to the interface its own compilation unit exposes.
     if Inheritance.isExtensible(cls) && rctx.state.isOwnedSym(td.tsym) && Inheritance.isOpen(td)
-        && !rctx.state.exposedOpenMembers.contains(td.tsym) then
-      rctx.state.exposedOpenMembers(td.tsym) = path
+        && !rctx.state.workspace.exposedOpenMembers.contains(td.tsym) then
+      rctx.state.workspace.exposedOpenMembers(td.tsym) = path
   
   /** External calls cross the member's defining scopes even when only its class name escaped.
     * Rest tuples and captured input types need the same scope crossings as ordinary calls.

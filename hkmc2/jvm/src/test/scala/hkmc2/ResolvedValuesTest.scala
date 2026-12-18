@@ -11,7 +11,7 @@ class ResolvedValuesTest extends AnyFunSuite:
   test("completed observations are isolated from worksheet and import consumers"):
     given owner: Elaborator.State = new Elaborator.State
     given defining: ResolutionContext = owner.newResolverState.context
-    val inputs = owner.newResolverState.resolvedValues
+    val inputs = owner.newResolverState.workspace.resolvedValues
     val symbol = VarSymbol(new syntax.Tree.Ident("value"), mut = true)
     val source = new TermShapeHost
     val views = new TermShapeHost
@@ -64,12 +64,12 @@ class ResolvedValuesTest extends AnyFunSuite:
     given CompilerCtx = CompilerCtx.fresh(io.FileSystem.default, TestFolders.compilerPaths(os.pwd), summon[Config])
     val resolver = NewResolver(Elaborator.Ctx.empty, summon[Config])
     val block = new Term.Blk(Nil, Term.UnitVal())
-    graph.resolvedValues.observeBlock(block, resolver)(())
+    graph.workspace.resolvedValues.observeBlock(block, resolver)(())
     graph.context.completeBlock(block)
     (1 to 10).foreach: _ =>
-      graph.resolvedValues.observeBlock(block, resolver)(())
+      graph.workspace.resolvedValues.observeBlock(block, resolver)(())
       // Reusing completed syntax should neither enqueue new hosts for
       // completion nor require private copies of the existing ones.
-      assert(graph.pending.isEmpty)
+      assert(graph.workspace.pending.isEmpty)
       graph.context.completeBlock(block)
       assert(graph.context.copiedHostCount == 0)

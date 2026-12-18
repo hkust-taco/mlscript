@@ -165,7 +165,7 @@ private[hkmc2] final class ResolvedValues:
           // Listen across all calls. The assignment host replays each write with its own type arguments.
           observeSymbol(field, resolver)(resolver.listenMemberVariable(field))
         case _ => field.defn.foreach(observeDefinition(_, resolver))
-    root.resolvedFields = rctx.state.discoveredFields.collect(observeField)(resolve)
+    root.resolvedFields = rctx.state.workspace.discoveredFields.collect(observeField)(resolve)
 
   private def observeSymbol(symbol: InputSymbol, resolver: NewResolver)(connect: ResolutionContext.Listener => Unit)(using ResolutionContext): Unit =
     if rctx.state.isOwnedSym(symbol) then observeViews(symbol, resolver)(connect)
@@ -224,7 +224,7 @@ private[hkmc2] object ResolvedValues:
   private def listener(block: Object, slot: InputSlot, views: (TermShape, ResolutionContext.Listener) => ResolutionContext ?=> Unit)
       : ResolutionContext.Listener =
     def record(shape: TermShape)(using ResolutionContext): Unit =
-      val inputs = rctx.state.resolvedValues
+      val inputs = rctx.state.workspace.resolvedValues
       if inputs.block eq block then inputs.values(slot).shapes.add(shape)
-    shape => if rctx.state.resolvedValues.block eq block then views(shape, record)
+    shape => if rctx.state.workspace.resolvedValues.block eq block then views(shape, record)
 

@@ -33,3 +33,49 @@ object ResolutionWorkspace:
       val callbacks = listeners.toList
       cancel()
       callbacks.foreach[Unit](listener => listener(binders)(using origin))
+
+/** Data needed only while compiling one unit. Block completion seals syntax
+  * and observations, but erasure and lowering still consume the results.
+  * A graph callback must obtain this workspace from the delivering context.
+  * Capturing the workspace or one of its collections retains the whole pass.
+  */
+private[hkmc2] final class ResolutionWorkspace(owner: Elaborator.State):
+  private[hkmc2] val resolvedValues = new ResolvedValues
+  private[semantics] val memberResults = mutable.Map.empty[TermSymbol, MemberResults]
+  private[semantics] val discoveredFields = new DiscoveredFields
+  private[semantics] val contexts = mutable.Map.empty[(ResolutionContext, TypeSubstitution), ResolutionContext]
+  private[semantics] var reporter: Raise | Null = null
+  private[semantics] var traceLogger: TraceLogger = TraceLogger.silent(using new DebugPrinter(S(owner)))
+  private[semantics] val exposureInputs = mutable.LinkedHashMap.empty[(ShapeIdentity.Key, ResolutionContext), InterfaceExposure.Input]
+  /** The overridable members of extensible classes and objects that [[InterfaceExposure]] reached,
+    * each with the first exposure path that reached it. Erasure, which knows the parameters an
+    * override inherits, requires these members to have fully specified signatures.
+    */
+  private[semantics] val exposedOpenMembers = mutable.Map.empty[TermSymbol, ShapeProvenance]
+  
+  /** How [[InterfaceExposure]] first reached `member`, if `member` is an exposed overridable member
+    * of an extensible class or object of this compilation unit.
+    */
+  def exposedOpenMember(member: TermSymbol): Opt[ShapeProvenance] = exposedOpenMembers.get(member)
+  private[semantics] val inheritedViews = mutable.Map.empty[(NewResolverState, ResolutionContext), ResolutionContext]
+  // Each publisher has its own original Data object, even when its syntax
+  // has value equality. Only originals owned by this block need completion.
+  private[semantics] val pending = mutable.Set.empty[Publisher.Data[?]]
+  private[semantics] val resolutionProblems =
+    mutable.LinkedHashMap.empty[NewSel | App, mutable.ListBuffer[() => Ls[(Message, Opt[Loc])]]]
+  private[semantics] val wildcardMisses =
+    mutable.LinkedHashMap.empty[UnresolvedRef, mutable.LinkedHashMap[Term, () => Ls[(Message, Opt[Loc])]]]
+  // The references, selections, and instantiations written in this unit's current block,
+  // in elaboration order, with the lexical scope in which each is written (see
+  // ResolutionContext.checkAccess). Its references without explicit bindings are also
+  // the worklist of NewResolver.settleUnboundReferences, which runs before checkAccess.
+  private[semantics] val accessSites = mutable.ArrayBuffer.empty[(NewResolvable | New, SrcScope)]
+  // What flow has revealed about the implicit namespaces of this unit's references
+  // (see NewResolver.unresolvedRef). Unlike the block-local tables, this outlives the
+  // reference's block: a later worksheet block can still reveal a namespace, which
+  // must be diagnosed against the settled reference.
+  private[semantics] val implicitNamespaces = mutable.HashMap.empty[UnresolvedRef, ImplicitNamespaces]
+  private[semantics] val substitutions = mutable.HashMap.empty[TypeSubstitution, TypeSubstitution]
+  private[semantics] val typeReferences = new DeclaredType.References(substitutions)
+  private[semantics] val pendingDependencies =
+    mutable.Map.empty[(ResolutionContext, TypeResolution), ResolutionWorkspace.PendingDependencies]
