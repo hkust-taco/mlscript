@@ -3348,10 +3348,10 @@ class NewResolver:
   /** Subscribe once to complete argument-tuple candidates. A pending spread is not
     * an argument, nor evidence of an arity mismatch; each resolved combination is.
     */
-  def zipArgs(mss: Ls[Marks], ps: ParamList, args: Term, src: Term, funSh: TermShape)(using ResolutionContext): Unit =
+  def zipArgs(mss: Ls[Marks], ps: ParamList, args: Term, src: App | New, funSh: TermShape)(using ResolutionContext): Unit =
     zipArgsIn(mss, ps, args, src, funSh, rctx.instances)
 
-  private def zipArgsIn(mss: Ls[Marks], ps: ParamList, args: Term, src: Term, funSh: TermShape,
+  private def zipArgsIn(mss: Ls[Marks], ps: ParamList, args: Term, src: App | New, funSh: TermShape,
       instances: TypeSubstitution)(using ResolutionContext): Unit =
     val params = ps.allParams
     zipArgumentShapes(mss, Arity(ps), args, src, funSh)(
@@ -3406,7 +3406,7 @@ class NewResolver:
     * `arity.leading` denotes the variadic parameter and the following indices its trailing parameters,
     * as in `ParamList.allParams`. Optional parameters already include null at their declarations. */
   private def zipArgumentShapes(mss: Ls[Marks], arity: Arity,
-      args: Term, src: Term, funSh: TermShape)(publish: (Int, TermShape | NoShape) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
+      args: Term, src: App | New, funSh: TermShape)(publish: (Int, TermShape | NoShape) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
     checkArgumentArity(args, arity, src, funSh):
       case (tuple, marks) => zipTupleShapes(mss, arity, tuple, marks)(publish)
 
@@ -3416,9 +3416,8 @@ class NewResolver:
       (index, field) => listenTupleField(field)(sh => publish(index, sh.exit(marks).enter(mss))),
       rest => publish(arity.leading, rest.exit(marks).enter(mss)))
 
-  private def checkArgumentArity(args: Term, arity: Arity, src: Term,
+  private def checkArgumentArity(args: Term, arity: Arity, src: App | New,
       callable: TermShape)(matched: ShapeListener[(TupleShape, Marks)])(using ResolutionContext): Unit =
-    val reportKey = new Object
     listenTermViews(args):
       case Marked(tuple: TupleShape, marks) =>
         val layout = tuple.layout
@@ -3431,10 +3430,12 @@ class NewResolver:
           // with a runtime error before the constructor can run with the wrong arguments.
           // This only catches statically known mismatches. A spread of unknown length can supply
           // extra arguments, so constructors cannot reserve argument positions for internal use.
-          src match
-            case nw: Term.New => rctx.markError(nw)
-            case _ => ()
-          if rctx.state.reportedArities.getOrElseUpdate(reportKey, mutable.Set.empty).add(known) then
+          // A spread can produce several tuple lengths. Suppress further
+          // diagnostics here while letting matching tuples reach the parameters.
+          if !src.isErroneous then
+            src match
+              case nw: Term.New => rctx.markError(nw)
+              case _: App => ()
             val count = if unknown then msg"at least ${known}" else msg"${known}"
             resolError(src, callable.arityDiagnostic(msg"${callable.describe.capitalize} expected ${arity.describe}, but got ${count}"))
         else matched((tuple, marks))
@@ -3494,7 +3495,7 @@ class NewResolver:
                   rctx.markError(res)
                   resolError(res, msg"Pattern argument requires an accessible constructor field." -> p.toLoc :: Nil)
                   Nil
-      if !rctx.hasError(res) then
+      if !res.isErroneous then
         // Field reads of the matched value can invoke by-name members here.
         val site = FlowSymbol.pat()(using rctx.owner)
         lexicalBinders(lhs).foreach(rctx.recordSiteBinders(site, _))
@@ -3971,7 +3972,7 @@ class NewResolver:
           case Pattern.Transform(_, _, _) | Pattern.Composition(false, _, _) => transforms
           case ctor: Pattern.Constructor =>
             // The head has no target to wait for.
-            if rctx.hasError(ctor) then unknown
+            if ctor.isErroneous then unknown
             else ctor.subscribeToShapes: resolution =>
               // The matcher compiles the head for a single target. Following each resolution of
               // a head would repeat the rest of the search for each of them, which multiplies
@@ -4776,14 +4777,14 @@ class NewResolver:
             log(dbg"appShape: td.body = ${td.body}")
             listenDefinitionResult(td, instances)(returned)
         case _ =>
-          softAssert(rctx.hasError(res))
+          softAssert(res.isErroneous)
       case intro: IntroShape =>
         intro.trm match
         case lam: Lam => listenLambdaResult(lam)(returned)
         case _ =>
-          softAssert(rctx.hasError(res))
+          softAssert(res.isErroneous)
       case _ =>
-        softAssert(rctx.hasError(res))
+        softAssert(res.isErroneous)
     else register
   
   /** Retain the type arguments of the activation that produced a shape. */
@@ -4861,7 +4862,7 @@ class NewResolver:
       case sel: NewSel =>
         rctx.resolutionProblem(sel, config.language.eagerResolution || fromPublicInterface):
           provenance.diagnostic(message, N)
-      case _ if !rctx.hasError(host) =>
+      case _ if !host.isErroneous =>
         rctx.markError(host)
         resolError(host, provenance.diagnostic(message, N))
       case _ => ()
@@ -5112,7 +5113,7 @@ class NewResolver:
   private def lateNamespace(ref: UnresolvedRef, namespaces: ImplicitNamespaces, module: ModuleOrObjectSymbol,
       namespace: Namespace, member: BlockMemberSymbol)(using ResolutionContext): Unit =
     val name = ref.id.name
-    if !rctx.hasError(ref) && !ref.resolvedMembers.exists(_._2 is member) then
+    if !ref.isErroneous && !ref.resolvedMembers.exists(_._2 is member) then
       rctx.markError(ref)
       val selected = namespaces.selectedOrigins
       val candidates = ref.resolvedMembers.reverse.map: (prefix, _) =>
@@ -5172,7 +5173,7 @@ class NewResolver:
       val name = ref.id.name
       val namespaces = rctx.state.implicitNamespaces.get(ref)
       namespaces.foreach(_.settled = true)
-      if !rctx.hasError(ref) then
+      if !ref.isErroneous then
         if ref.resolvedMembers.isEmpty && ref.dynamicPrefixes.isEmpty then
           rctx.markError(ref)
           val notes = namespaces.toList.flatMap: namespaces =>
@@ -5253,7 +5254,7 @@ class NewResolver:
       case _: SimpleRef => listenTerm(trm)(ShapeObserver(value, probe))
       case application @ TyApp(base, args) => listenClass(base, recordTargets)(ref =>
         val count = if ref.supplied.nonEmpty then 0 else ref.definition.tparams.length
-        if count != args.length && rctx.state.typeArgumentArityErrors.add((application, count)) then
+        if count != args.length && !application.isErroneous then
           resolError(trm, msg"Class '${ref.definition.sym.nme}' expected ${count} type ${
             "argument".pluralized(count)}, but got ${args.length}" -> ref.definition.headerLoc :: Nil)
         val supplied = args.map(suppliedArgument)
@@ -5475,7 +5476,7 @@ class NewResolver:
     // that exit; adding a second one here would duplicate its instance boundary.
     listenClass(nw.cls, recordTargets = true)(instantiateClass(nw, _, asParent, lexicalBinders(nw))
     , shape =>
-        if !rctx.hasError(nw) then
+        if !nw.isErroneous then
           rctx.markError(nw)
           resolError(nw, shape.diagnostic(msg"${shape.describe.capitalize} cannot be instantiated with keyword 'new'."))
     // As for applications (see applyShape), `new Some(1)` passes on the probe of `Some`.
@@ -5493,7 +5494,7 @@ class NewResolver:
     // of the subclass. Direct construction requires the object to be open. The erroneous
     // expression keeps the shape of an instance, so its uses report no further error.
     ref.definition match
-      case obj: ModuleOrObjectDef if !asParent && !Inheritance.isExtensible(obj) && !rctx.hasError(nw) =>
+      case obj: ModuleOrObjectDef if !asParent && !Inheritance.isExtensible(obj) && !nw.isErroneous =>
         rctx.markError(nw)
         resolError(nw, msg"Object '${obj.sym.nme}' is not declared 'open', so it cannot be instantiated." -> obj.headerLoc :: Nil)
       case _ => ()
@@ -5522,7 +5523,7 @@ class NewResolver:
         if nw.rft.isEmpty then
           val paramCount = dsh.unappliedParams.length
           val maxLists = paramCount.max(1)
-          if nw.args.length > maxLists then
+          if nw.args.length > maxLists && !nw.isErroneous then
             // Like a surplus argument (see `checkArgumentArity`), a surplus list makes the expression erroneous.
             rctx.markError(nw)
             resolError(nw, dsh.arityDiagnostic(
@@ -5998,7 +5999,7 @@ class NewResolver:
           msg"Expected a term; got ${bms.describe} '${bms.nme}'" -> N :: Nil)
         trm.withoutCaptures match
           case ref: NewResolvable =>
-            if !rctx.hasError(ref) then
+            if !ref.isErroneous then
               rctx.markError(ref)
               reportError
           case _ => reportError
@@ -6342,7 +6343,7 @@ class NewResolver:
       listenTermViewsOrProbe(cls)(_ => (), listener)
     case application @ TyApp(underlying, args) =>
       def checkArity(callee: TermShape, count: Int)(using ResolutionContext): Unit =
-        if count != args.length && rctx.state.typeArgumentArityErrors.add((application, count)) then
+        if count != args.length && !application.isErroneous then
           resolError(trm, callee.diagnostic(msg"${callee.describe.capitalize} expected ${count} type ${
             "argument".pluralized(count)}, but got ${args.length}"))
       // Like an application (see applyShape), a type application passes on probes.

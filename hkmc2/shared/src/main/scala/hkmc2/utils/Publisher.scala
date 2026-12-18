@@ -86,6 +86,7 @@ object Publisher:
   private[hkmc2] final class Data[A](key: CandidateKey[A]):
     private[hkmc2] var owner: NewResolverState | Null = null
     private[hkmc2] var completed = false
+    def isOpenIn(state: NewResolverState): Bool = (owner eq state) && !completed
     // Even unused syntax owns a host. Reserving the default 16 slots in each
     // buffer wastes space across a cached unit. Most hosts have at most two
     // listeners, and interface exposure usually needs at most one observer.
@@ -146,9 +147,6 @@ trait Publisher[A](using key: CandidateKey[A]):
       case _ => false
     if originalData.owner == null && !foreignSymbol then originalData.owner = state
     originalData
-
-  private[hkmc2] def isOwnedBy(state: NewResolverState): Bool =
-    originalData.owner eq state
 
   private[hkmc2] def shapeListeners: ArrayBuffer[ShapeListener[A]] = originalData.listeners
   private[hkmc2] def inferenceHost(using state: ResolutionContext): Publisher.Data[A] = state.data(this)

@@ -215,7 +215,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
   test("FingerTreeList constructor-pattern inference stays bounded"):
     val artifact = compile(TestFolders.compileTestDir(os.pwd) / "FingerTreeList.mls")
     val m = measure(artifact)
-    val candidates = artifact.state.newResolverState.completedNodes.iterator.map(_.shapes.size).sum
+    val candidates = artifact.state.newResolverState.completedCandidateCount
     withClue(s"FingerTreeList inference: $m"):
       assert(m.largestSubstitution <= 4)
       assert(m.views < 3500)
@@ -227,7 +227,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
   // cannot observe. Explicit element arguments keep the count below 18,000.
   test("LazyFingerTree splice construction bounds resolver subscriptions"):
     val artifact = compile(TestFolders.compileTestDir(os.pwd) / "LazyFingerTree.mls")
-    val listeners = artifact.state.newResolverState.completedNodes.iterator.map(_.listeners.size).sum
+    val listeners = artifact.state.newResolverState.completedListenerCount
     assert(listeners < 25000, s"LazyFingerTree retained $listeners listeners")
 
   // A diff test cannot observe the subscriptions that propagate field values

@@ -31,7 +31,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private def failedResolution(t: Term): Bool = t.withoutCaptures match
     case Term.Error() => true
-    case node: PossiblyErroneous => Elaborator.State.newResolverState.context.hasError(node)
+    case node: PossiblyErroneous => node.isErroneous
     case _ => false
 
   private def typeArgumentError(ty: Term, cls: TypeLikeDef, supplied: Int)(using InfCtx): Type =

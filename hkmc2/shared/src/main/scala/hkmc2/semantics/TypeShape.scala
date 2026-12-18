@@ -2,7 +2,6 @@ package hkmc2
 package semantics
 
 import hkmc2.utils.*, shorthands.*
-import codegen.Erasure
 
 /** The interface needed from a type. Member lookup combines the fields of an intersection.
   * Comparing a provided value with a required type visits each component separately.
@@ -211,64 +210,61 @@ final class TypeResolution(val source: Term, report: Ls[(Message, Opt[Loc])] => 
   def fail(messages: Ls[(Message, Opt[Loc])]): Unit = if !reported then
     reported = true
     report(messages)
-  /** Resolution is complete, so each node needs one check per erasure pass.
-    * A path-local cycle guard would revisit shared alias bodies through every
-    * field that references them, expanding a small graph into an exponential tree.
+
+  // Captures and selected declarations can put a name's candidates behind
+  // a chain of references. These edges only unwrap syntax or point to the
+  // selected declaration. Stop at an alias, whose body can be recursive.
+  @scala.annotation.tailrec
+  private def target: TypeResolution =
+    if shapes.size != 1 then this else shapes.head match
+      case TypeShape.Reference(base = base) => base.target
+      case _ => this
+
+  /** Check one written type after the block has supplied all candidates.
+    * The syntax walk checks operands, bounds and alias bodies at their own
+    * locations. Following those edges here would revisit shared definitions
+    * once per use and could cross into other compilation units.
     */
-  def validate(visited: scala.collection.mutable.Set[TypeResolution])(using Erasure): Unit = if visited.add(this) then
+  private[semantics] def validate(): Unit =
+    if originalData.completed then return
     import TypeShape.*
     import Message.MessageContext
+    val resolved = target
     val ambiguousReceiver = source.withoutCaptures match
       case ref: Term.UnresolvedRef => ref.resolvedMembers.distinct.sizeCompare(1) > 0
-      case sel: Term.NewSel => sel.hasAmbiguousClass
+      case sel: Term.NewSel => sel.hasAmbiguousClassImpl
       case _ => false
     // A name already reported as missing (see NewResolver.settleUnboundReferences) needs no other error.
     val missingName = source.withoutCaptures match
       case ref: Term.UnresolvedRef => ref.isErroneous
       case _ => false
-    if shapes.isEmpty then
+    if resolved.shapes.isEmpty then
       if !missingName then fail(msg"This type has no resolved target" -> source.toLoc :: Nil)
-    else if ambiguousReceiver || shapes.sizeCompare(1) > 0 then
-      def declarations(resolution: TypeResolution, seen: Set[TypeResolution]): Ls[(Message, Opt[Loc])] =
-        if seen(resolution) then Nil else resolution.shapes.toList.flatMap:
+    else if ambiguousReceiver || resolved.shapes.sizeCompare(1) > 0 then
+      def declarations(resolution: TypeResolution): Ls[(Message, Opt[Loc])] =
+        resolution.shapes.toList.flatMap:
           case Nominal(defn) => msg"candidate: ${defn.sym.describeKind}" -> defn.headerLoc :: Nil
           case Alias(symbol, _) => msg"candidate: ${symbol.describeKind}" -> symbol.defn.flatMap(_.headerLoc).orElse(symbol.toLoc) :: Nil
-          case Reference(base, _, _, _) => declarations(base, seen + resolution)
+          case Reference(base = base) => declarations(base.target)
           case _ => Nil
       val candidates = source.withoutCaptures match
         case ref: Term.UnresolvedRef => ref.resolvedMembers.distinct.map: (prefix, member) =>
           msg"candidate: ${member.describe}" -> member.headerLoc
-        case _ => declarations(this, Set.empty).distinct
+        case _ => declarations(resolved).distinct
       fail(msg"This type is ambiguous, as it has multiple resolved targets" -> source.toLoc :: candidates)
-    shapes.foreachGrowing:
-      case Alias(_, rhs) => rhs.foreach(_.validate(visited))
-      case Reference(base, _, _, _) => base.validate(visited)
-      case Applied(base, args) =>
-        base.validate(visited)
-        args.foreach(_.foreachType(_.validate(visited)))
-        def checkArity(base: TypeResolution, seen: Set[TypeResolution]): Unit = if !seen(base) then
-          def check(name: Str, count: Int, loc: Opt[Loc]): Unit = if args.length > count then
-            fail(msg"Type '$name' accepts at most $count type ${"argument".pluralized(count)}, but got ${args.length}." ->
-              source.toLoc :: (msg"The type parameters are declared here." -> loc) :: Nil)
-          base.shapes.toList match
-            case Nominal(defn) :: Nil => check(defn.sym.nme, defn.tparams.length, defn.headerLoc)
-            case Alias(symbol, _) :: Nil => symbol.defn.foreach(d => check(symbol.nme, d.tparams.length, d.headerLoc))
-            case Reference(inner, _, _, _) :: Nil => checkArity(inner, seen + base)
-            case _ => ()
-        checkArity(base, Set.empty)
-      case Contextual(reference) => reference.tpe.resolution.validate(visited)
-      case Function(_, result) => result.validate(visited)
-      case Polymorphic(params, _, body) =>
-        params.foreach: param =>
-          param.lower.foreach(_.validate(visited))
-          param.upper.foreach(_.validate(visited))
-        body.validate(visited)
-      case Tuple(fields) => fields.foreach(_.tpe.validate(visited))
-      case Record(_, fields) => fields.foreach((_, field) => field.foreachType(_.validate(visited)))
-      case Union(left, right) => left.validate(visited); right.validate(visited)
-      case Intersection(left, right) => left.validate(visited); right.validate(visited)
-      case Negation(base) => base.validate(visited)
-      case Combined(formula) => formula.orderedAtoms.foreach(_.resolution.validate(visited))
+    shapes.foreach:
+      case Applied(base, args) if !base.hasErrors =>
+        // Only the declaration's own parameters count. An alias can omit,
+        // rearrange or duplicate arguments in its body.
+        def check(defn: TypeLikeDef): Unit =
+          val count = defn.tparams.length
+          if args.length > count then
+            fail(msg"Type '${defn.sym.nme}' accepts at most $count type ${"argument".pluralized(count)}, but got ${args.length}." ->
+              source.toLoc :: (msg"The type parameters are declared here." -> defn.headerLoc) :: Nil)
+        base.target.shapes.toList match
+          case Nominal(defn) :: Nil => check(defn)
+          case Alias(symbol, _) :: Nil => symbol.defn.foreach(check)
+          case _ => ()
       case _ => ()
 
 /** A type with its lexical type-parameter bindings. These bindings describe declared
