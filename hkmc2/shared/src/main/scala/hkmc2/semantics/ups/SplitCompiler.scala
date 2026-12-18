@@ -869,13 +869,13 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   // Nested transforms and guards ask about overlapping subpatterns. Cache
   // by pattern identity for the lifetime of this split compiler so a chain
   // of transforms needs only one traversal of its children.
-  private lazy val choiceCache = HashMap.empty[Identity[SP], Bool]
+  private lazy val choiceCache = HashMap.empty[SP, Bool]
 
   /** Can an unfinished success continuation fall through to another arm
     * of this match? A named call returns a single result, but its extraction
     * arguments can contain choices. A nested guard closes its own choices.
     */
-  private def hasChoice(pattern: SP): Bool = choiceCache.getOrElseUpdate(Identity(pattern), pattern match
+  private def hasChoice(pattern: SP): Bool = choiceCache.getOrElseUpdate(pattern, pattern match
     case Composition(true, _, _) => true
     case Composition(false, left, right) => hasChoice(left) || hasChoice(right)
     case Chain(first, second) => hasChoice(first) || hasChoice(second)
