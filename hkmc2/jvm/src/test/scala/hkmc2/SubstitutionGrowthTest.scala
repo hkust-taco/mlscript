@@ -210,8 +210,8 @@ class SubstitutionGrowthTest extends AnyFunSuite:
   // RecursiveParserSpreads.mls checks the result. Count inputs here because even
   // a terminating resolver can retain every pair of a reconstructed prefix and
   // a later suffix. Each such input also costs up to a whole suffix of fields.
-  test("recursive parser spreads keep the number of pattern inputs linear"):
-    val sizes = List(8, 16, 40)
+  test("recursive parser spreads keep pattern inputs and field visits linear"):
+    val sizes = List(8, 16, 40, 80)
     val counts = sizes.map: k =>
       val name = s"T$k"
       val tokens = List.fill(k)("\"x\"").mkString(", \"+\", ")
@@ -230,11 +230,25 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       val artifact = compile(sourceFile(name, src))
       given context: ResolutionContext = artifact.state.newResolverState.context
       val inputs = new SourceDeclarations(artifact.term).statements.iterator.collect:
-        case pattern: PatternDef => context.patternResultsOf(pattern.sym).get.input.currentShapes.size
-      inputs.sum
-    withClue(s"Pattern inputs for $sizes operands: $counts "):
-      assert(counts.head > 0)
-      sizes.lazyZip(counts).foreach((k, count) => assert(count * sizes.head <= counts.head * k))
+        case pattern: PatternDef => context.patternResultsOf(pattern.sym).get.input.currentShapes
+      // Counting inputs alone misses a full traversal of every suffix.
+      // Follow all the fields a consumer of the pattern inputs would see.
+      val seen = scala.collection.mutable.Set.empty[(TupleLayout.Span, Marks)]
+      var visits = 0
+      var count = 0
+      inputs.foreach: candidates =>
+        count += candidates.size
+        candidates.foreach:
+          case Marked(tuple: TupleShape, marks) =>
+            tuple.layout.visitFields(span => seen.add((span, marks)))(_ => visits += 1)
+          case _ => ()
+      (count, visits)
+    withClue(s"Pattern inputs and field visits for $sizes operands: $counts "):
+      val (start, fields) = counts.head
+      assert(start > 0 && fields > 0)
+      sizes.lazyZip(counts).foreach: (k, current) =>
+        assert(current._1 * sizes.head <= start * k)
+        assert(current._2 * sizes.head <= fields * k)
 
   // The first spread supplies k layouts. The k iterables at the second spread
   // contribute to a single element flow. Observing each iterable again for each

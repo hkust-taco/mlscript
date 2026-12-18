@@ -116,6 +116,7 @@ final class NewResolverState(val owner: Elaborator.State):
   val membersCache: Cache[(TermShape, MemberKey), MemberLookup] =
     new Cache(_.membersCache, identity)
   // Shape components of cache keys use ShapeIdentity.key, like hosts' candidates.
+  private[semantics] val joinedSpreadPrefixes: Seen[Object] = new Seen(_.joinedSpreadPrefixes)
   val spreadInputs: Cache[Object, mutable.Set[ShapeIdentity.Key]] =
     new Cache(_.spreadInputs, _.clone())
   val reportedArities: Cache[Object, mutable.Set[Int]] =
@@ -131,7 +132,7 @@ final class NewResolverState(val owner: Elaborator.State):
   // tuple's Array parent); their identities must survive reconstruction. Tuple and
   // record views are keyed by their effective binder substitution, so the same
   // view has one identity whichever sequence of substitutions produced it.
-  private[semantics] val tupleShapes: Cache[(Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TermShape]), TupleShape] =
+  private[semantics] val tupleShapes: Cache[(Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TupleShape.Collection]), TupleShape] =
     new Cache(_.tupleShapes, identity)
   // Memoize each node of the spread graph separately from the representatives
   // shared across nodes. A tuple can spread the same subgraph many times.
@@ -139,6 +140,8 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.restParents, identity)
   private[semantics] val restRepresentatives: Cache[(Term, Ls[TupleShape.Spread], Set[VarSymbol]), TupleShape] =
     new Cache(_.restRepresentatives, identity)
+  private[semantics] val sliceReceivers: Cache[TupleShape.Slice, InstanceShape] =
+    new Cache(_.sliceReceivers, identity)
   private[semantics] val tupleBinders: Cache[TupleShape, Set[VarSymbol]] =
     new Cache(_.tupleBinders, identity)
   private[semantics] val recordShapes: Cache[(Term.Rcd, Ls[RecordShape.Element], TypeSubstitution), RecordShape] =
@@ -331,6 +334,8 @@ final class NewResolverState(val owner: Elaborator.State):
   // dependency graph has exponentially more paths than nodes.
   private[semantics] val tupleSpreadDependencies: Cache[(TupleShape, ResolutionBoundary), Bool] =
     new Cache(_.tupleSpreadDependencies, identity)
+  private[semantics] val recursiveSpreadSpans: Seen[(IterationFlow, TupleLayout.Span, Marks, TypeSubstitution)] =
+    new Seen(_.recursiveSpreadSpans)
   private[semantics] val recursiveSpreadFields: Seen[(IterationFlow, TupleShape.Fixed, Marks, TypeSubstitution)] =
     new Seen(_.recursiveSpreadFields)
   // The values that each pattern parameter exchanges with its arguments, recorded before
@@ -809,7 +814,7 @@ final class ResolutionContext private[semantics] (
     val graph = if origin == null then null else origin.originalData.owner
     val defining = if graph == null then this else inGraph(graph.context)
     cache(state).getOrElseUpdate(key, cache(defining.state).get(key)(using defining).getOrElse(make))(using state.context)
-  def canonicalTuple(key: (Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TermShape]))(make: => TupleShape): TupleShape =
+  def canonicalTuple(key: (Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TupleShape.Collection]))(make: => TupleShape): TupleShape =
     canonical(key._1, _.tupleShapes, key)(shapeView(key._3)(make))
   def restParent(tuple: TupleShape)(make: => TupleShape): TupleShape =
     canonical(tuple.source, _.restParents, tuple)(make)
