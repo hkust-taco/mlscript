@@ -242,6 +242,10 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.singletonSites, identity)
   val defnShapes: Cache[DefinitionSymbol[?], DefnShape] =
     new Cache(_.defnShapes, identity)
+  // All views of a buffered class must agree on the generated property symbols.
+  // Ordinary member lookups vary by receiver and activation and cannot ensure this.
+  private[semantics] lazy val bufferedMembers: Cache[ClassSymbol, Map[Str, RecordMember]] =
+    new Cache(_.bufferedMembers, identity)
   // Parameterless definition bodies share a result node before following their
   // references. Keep distinct generic activations separate, and inherit the host
   // identity so imported listeners use the consumer's private publisher data.
@@ -923,6 +927,8 @@ final class ResolutionContext private[semantics] (
   /** All activations of a builtin application observe the same primitive result classes. */
   private[semantics] def operatorResult(site: App, cls: ClassSymbol)(make: => DeclaredType): DeclaredType =
     canonical(site, _.operatorResults, (site, cls))(make)
+  def bufferedMembers(cls: ClassDef)(make: => Map[Str, RecordMember]): Map[Str, RecordMember] =
+    canonical(cls.sym, _.bufferedMembers, cls.sym)(make)
   def spreadFlow(spread: Term)(make: => IterationFlow): IterationFlow =
     canonical(spread, _.spreadElements, spread)(make)
   def typeParameter(symbol: VarSymbol): TypeShape.Parameter =

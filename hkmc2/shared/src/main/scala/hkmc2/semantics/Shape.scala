@@ -1008,15 +1008,13 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
     * not consume their arguments or expose instance fields as static members.
     * These fields are never lowered: their symbols identify the generated names.
     */
-  private lazy val bufferedMembers: Map[Str, RecordMember] = defn match
-    case cls: ClassDef if cls.annotations.exists(_.isInstanceOf[Annot.Bufferable]) =>
-      given Elaborator.State = cls.sym.getState
-      given state: ResolutionContext = cls.sym.getState.newResolverState.context
-      val binders = state.state.lexicalTypeBinders.get(cls.sym).getOrElse(
+  private def bufferedMembers(cls: ClassDef)(using state: ResolutionContext): Map[Str, RecordMember] =
+    state.bufferedMembers(cls):
+      given Elaborator.State = state.owner
+      val binders = state.definitionBindersOf(cls.sym).getOrElse(
         lastWords(s"Buffered class ${cls.sym.nme} must record its enclosing type binders")) ++ cls.tparams.map(_.sym)
-      // These synthetic functions read the class's parameter annotations and
-      // methods. Record their definition scope in the class's owning graph,
-      // just as elaboration records ordinary lambdas and getter references.
+      // The generated functions read the class's annotations and methods in its
+      // lexical scope. The consumer that creates them owns their inference hosts.
       def scoped[T <: Term](term: T): T =
         state.recordLexicalBinders(term, binders)
         term
@@ -1031,10 +1029,12 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
         (params, body) => scoped(Term.Lam(params, body)(N))
       val methods = cls.body.methods.filter(method => method.body.nonEmpty && !method.tsym.isPrivate).map: method =>
         val ref = scoped(Term.MemberRef(method.bsym)(N, FlowSymbol.memSym(method.bsym)))
+        // A consumer can invoke this wrapper long after the unit that built
+        // the family finished. The method already determines the target.
+        ref.resolvedTargets = method.tsym :: Nil
         field(method.bsym.nme, withBuffer(ref))
       (field("size", Term.Lit(syntax.Tree.IntLit(0))) ::
         field("ctor", withBuffer(ctor)) :: methods).toMap
-    case _ => Map.empty
 
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     defn match
@@ -1044,7 +1044,7 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
       MemberLookup.inClass(defn, ext, name)
     case cls: ClassDef if cls.annotations.exists(_.isInstanceOf[Annot.Bufferable]) =>
       name match
-        case name: Str => bufferedMembers.get(name).fold[MemberLookup](MemberLookup.Missing)(MemberLookup.Found(_, Nil))
+        case name: Str => bufferedMembers(cls).get(name).fold[MemberLookup](MemberLookup.Missing)(MemberLookup.Found(_, Nil))
         case _: SymbolKey => MemberLookup.Missing
     case _: TermDefinition => MemberLookup.Missing
     case _ => MemberLookup.Missing
