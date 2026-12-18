@@ -412,7 +412,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
     given Config = Config.default(TestFolders.mainTestDir(os.pwd))
     given CompilerCtx = CompilerCtx.fresh(io.FileSystem.default, TestFolders.compilerPaths(os.pwd), summon[Config])
     val resolver = Elaborator(trace, TestFolders.mainTestDir(os.pwd), Elaborator.Ctx.empty)
-    val scheme = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val scheme = testResolution(Term.UnitVal())
     def binder(name: Str): VarSymbol =
       val symbol = VarSymbol(Tree.Ident(name), mut = false)
       symbol.decl = S(TyParam(FldFlags.empty, N, symbol)(N))
@@ -423,7 +423,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       state.instantiateTypeParameters(scheme, FlowSymbol.app(), List(binder), S(site))(binder)
     /** The type denoted by a binder or instance reference. */
     def typeOf(symbol: VarSymbol): DeclaredType =
-      val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+      val resolution = testResolution(Term.UnitVal())
       resolution.publish(rctx.typeParameter(symbol))
       DeclaredType(resolution, Map.empty, TypeSubstitution.empty, true)(N)
     def instanceOf(tpe: DeclaredType): InstanceShape = resolver.instanceShape(tpe)
@@ -498,7 +498,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       argument.instantiate(TypeSubstitution(h.instanceAt(a, Set.single(site)) :: Nil))
     check(drop(captured(b)), b1)
     check(drop(captured(c)), c1)
-    val pending = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val pending = testResolution(Term.UnitVal())
     val forward = DeclaredType(pending, Map.empty, TypeSubstitution.empty, true)(N)
     val late = drop(forward)
     assert(h.resolver.instantiateShape(late, instances) eq TupleShape.view(late, instances)(h.resolver))
@@ -521,7 +521,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
     for depth <- 8 :: 16 :: Nil do
       val root = (1 to depth).foldLeft(leaf): (child, _) =>
         val shape = TypeShape.Combined(TypeFormula.atom(child).union(TypeFormula.atom(child.withPolarity(false))))
-        DeclaredType.synthesized(child.resolution, shape)
+        TypeResolution.synthesized(shape)
       val input = root.instantiate(TypeSubstitution(b1 :: extra :: Nil))
       val expected = root.instantiate(TypeSubstitution(b1 :: Nil))
       val repetitions = 100
@@ -584,12 +584,12 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       val b1 = h.instance(b)
       val extra = h.instance(unused)
       val leaf = h.typeOf(a).instantiate(TypeSubstitution(a1 :: Nil))
-      val tuple = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+      val tuple = testResolution(Term.UnitVal())
       tuple.publish(TypeShape.Tuple(TypeShape.TupleField(h.typeOf(a).resolution, spread = false) :: Nil))
       val root = (1 to depth).foldLeft(leaf): (child, _) =>
         val output = if distinct then child.withPolarity(false) else child
         DeclaredType(tuple, Map(a -> TypeArgument(child, output)), TypeSubstitution.empty, true)(N)
-      val wrapped = DeclaredType.synthesized(tuple, TypeShape.Contextual(ContextualType(root, Nil)))
+      val wrapped = TypeResolution.synthesized(TypeShape.Contextual(ContextualType(root, Nil)))
       for tpe <- wrapped :: root :: Nil do
         val input = tpe.instantiate(TypeSubstitution(b1 :: extra :: Nil))
         val expected = tpe.instantiate(TypeSubstitution(b1 :: Nil))
@@ -611,7 +611,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
     val source = h.typeOf(a)
     val input = source.instantiate(TypeSubstitution(first :: Nil))
     val output = source.instantiate(TypeSubstitution(second :: Nil))
-    val pending = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val pending = testResolution(Term.UnitVal())
     val late = DeclaredType(pending, Map(a -> TypeArgument(input, output)), TypeSubstitution.empty, true)(N)
     val instances = TypeSubstitution(b1 :: c1 :: extra :: Nil)
     val original = late.instantiate(instances)
@@ -619,7 +619,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
     pending.publish(TypeShape.Tuple(TypeShape.TupleField(source.resolution, spread = false) :: Nil))
     val expected = late.instantiate(TypeSubstitution(b1 :: c1 :: Nil))
     assert(h.resolver.projectType(original) == expected)
-    val wrapped = DeclaredType.synthesized(pending, TypeShape.Contextual(ContextualType(late, Nil)))
+    val wrapped = TypeResolution.synthesized(TypeShape.Contextual(ContextualType(late, Nil)))
     assert(h.resolver.projectType(wrapped.instantiate(instances)) == wrapped.instantiate(TypeSubstitution(b1 :: c1 :: Nil)))
 
   test("a substitution that a value cannot observe allocates no view"):
@@ -644,7 +644,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
   test("diagnostic witnesses do not multiply inferred values"):
     val h = new Harness
     import h.given
-    val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val resolution = testResolution(Term.UnitVal())
     resolution.publish(TypeShape.Bottom)
     val tpe = DeclaredType(resolution, Map.empty, TypeSubstitution.empty, true)(N)
     val host = new TermShapeHost
@@ -764,7 +764,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       import h.given
       val leaf = h.typeOf(h.binder("A"))
       val root = (1 to depth).foldLeft(leaf): (child, _) =>
-        DeclaredType.synthesized(child.resolution, TypeShape.Contextual(ContextualType(child, Nil)))
+        TypeResolution.synthesized(TypeShape.Contextual(ContextualType(child, Nil)))
       val inputs = Vector.tabulate(4)(_ => TypeArgument.invariant(root.withPolarity(false).withPolarity(true)))
       for positive <- false :: true :: Nil do
         val parameter = TyParam(FldFlags.empty, S(positive), h.binder("T"))(N)
@@ -838,7 +838,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
 
     // A forward source has no fixed support yet. Its two environments must
     // remain distinct and both must receive the target when it becomes known.
-    val forward = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val forward = testResolution(Term.UnitVal())
     val pending = DeclaredType(forward, Map.empty, TypeSubstitution.empty, true)(N)
     val instances = List(h.instance(a), h.instance(a))
     val observations = instances.map: instance =>
@@ -858,9 +858,9 @@ class SubstitutionGrowthTest extends AnyFunSuite:
     val h = new Harness
     import h.given
     val a = h.binder("A")
-    val unit = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val unit = testResolution(Term.UnitVal())
     unit.publish(TypeShape.Unit)
-    val union = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val union = testResolution(Term.UnitVal())
     union.publish(TypeShape.Union(h.typeOf(a).resolution, unit))
     val tpe = h.resolver.declaredType(union, Map.empty)
     def observe(): Unit =
@@ -889,9 +889,9 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       val use = Term.UnitVal()
       h.state.recordLexicalBinders(use, Set(b))
       if suppliedAtSource then h.state.recordAppliedTypeArguments(use, 1)
-      val reference = new TypeResolution(use, _ => fail("Unexpected type error"))
+      val reference = testResolution(use)
       reference.publish(TypeShape.Alias(symbol, S(body.resolution)))
-      val application = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+      val application = testResolution(Term.UnitVal())
       application.publish(TypeShape.Applied(reference, List(TypeArgumentResolution.Type(h.typeOf(h.binder("C")).resolution))))
       (DeclaredType(reference, Map.empty, TypeSubstitution.empty, true)(N), DeclaredType(application, Map.empty, TypeSubstitution.empty, true)(N), b)
     def observe(h: Harness, tpe: DeclaredType, b: VarSymbol): Map[VarSymbol, TypeParameterInstance] =

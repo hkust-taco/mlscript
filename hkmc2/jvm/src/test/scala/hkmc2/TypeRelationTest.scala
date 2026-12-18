@@ -20,10 +20,10 @@ class TypeRelationTest extends AnyFunSuite:
     given prelude: Elaborator.Ctx = Elaborator.Ctx.empty
     val resolver = Elaborator(trace, TestFolders.mainTestDir(os.pwd), prelude)
     def tpe(shape: TypeShape): DeclaredType =
-      val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+      val resolution = testResolution(Term.UnitVal())
       resolution.publish(shape)
       DeclaredType(resolution, Map.empty, TypeSubstitution.empty, true)(N)
-    private val argumentContext = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    private val argumentContext = testResolution(Term.UnitVal())
     def argument(source: TypeArgumentResolution, bindings: Map[VarSymbol, TypeArgument]): TypeArgument =
       val context = DeclaredType(argumentContext, bindings, TypeSubstitution.empty, true)(N)
       resolver.declaredArgument(source, context, true)
@@ -425,7 +425,7 @@ class TypeRelationTest extends AnyFunSuite:
     val (a, at) = h.parameter("A")
     val (b, bt) = h.parameter("B")
     def recursiveRecord(element: DeclaredType): DeclaredType =
-      val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+      val resolution = testResolution(Term.UnitVal())
       val value = Term.UnitVal()
       value.typeInterpretation = S(element.resolution)
       val next = Term.UnitVal()
@@ -460,8 +460,8 @@ class TypeRelationTest extends AnyFunSuite:
     val (a, at) = h.parameter("A")
     val first = IntroShape(Term.UnitVal(), N)
     val second = DynShape()
-    val early = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
-    val late = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val early = testResolution(Term.UnitVal())
+    val late = testResolution(Term.UnitVal())
     early.publish(TypeShape.Tuple(List(at.resolution, late).map(TypeShape.TupleField(_, spread = false))))
     val left = h.resolver.declaredType(early, Map(a -> TypeArgument.invariant(h.tpe(TypeShape.Inferred(first)))))
     val right = h.resolver.declaredType(early, Map(a -> TypeArgument.invariant(h.tpe(TypeShape.Inferred(second)))))
@@ -491,8 +491,8 @@ class TypeRelationTest extends AnyFunSuite:
     import h.given
     val (input, inputType) = h.parameter("Input")
     val (output, outputType) = h.parameter("Output")
-    val inputResolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
-    val outputResolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val inputResolution = testResolution(Term.UnitVal())
+    val outputResolution = testResolution(Term.UnitVal())
     val argument = TypeArgument(
       DeclaredType(inputResolution, Map.empty, TypeSubstitution.empty, true)(N),
       DeclaredType(outputResolution, Map.empty, TypeSubstitution.empty, true)(N))
@@ -529,7 +529,7 @@ class TypeRelationTest extends AnyFunSuite:
   test("cyclic argument endpoints wait for productive bounds without expanding the cycle"):
     val h = new Harness
     import h.given
-    val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val resolution = testResolution(Term.UnitVal())
     val argument = TypeArgument.invariant(DeclaredType(resolution, Map.empty, TypeSubstitution.empty, true)(N))
     val selected = argument.output
     val reference = ContextualType(selected, Nil)
@@ -553,8 +553,8 @@ class TypeRelationTest extends AnyFunSuite:
     val h = new Harness
     import h.given
     val (parameter, _) = h.parameter("T")
-    val first = h.resolver.omittedType(h.tpe(TypeShape.Abstract).resolution, parameter)
-    val second = h.resolver.omittedType(h.tpe(TypeShape.Abstract).resolution, parameter)
+    val first = TypeResolution.omitted(h.tpe(TypeShape.Abstract).resolution, parameter)
+    val second = TypeResolution.omitted(h.tpe(TypeShape.Abstract).resolution, parameter)
     val left = ContextualType(first, Nil)
     val right = ContextualType(second, Nil)
     h.resolver.constrainTypes(left, right, N)
@@ -581,15 +581,15 @@ class TypeRelationTest extends AnyFunSuite:
     import h.given
     val (parameter, _) = h.parameter("T")
     val source = h.tpe(TypeShape.Abstract).resolution
-    val hole = h.resolver.omittedType(source, parameter)
+    val hole = TypeResolution.omitted(source, parameter)
     val output = new TermShapeHost
     h.resolver.listenInstanceViews(h.resolver.instanceShape(hole))(output.publish)
     val exporter = ArrayBuffer.empty[TermShape]
     val detach = output.inferenceHost.observe(exporter += _)
     val left = new Elaborator.State().newResolverState.context.inGraph(h.state)
     val right = new Elaborator.State().newResolverState.context.inGraph(h.state)
-    assert(h.resolver.omittedType(source, parameter)(using left) eq hole)
-    assert(h.resolver.omittedType(source, parameter)(using right) eq hole)
+    assert(TypeResolution.omitted(source, parameter)(using left) eq hole)
+    assert(TypeResolution.omitted(source, parameter)(using right) eq hole)
     val leftValues = ArrayBuffer.empty[TermShape]
     val rightValues = ArrayBuffer.empty[TermShape]
     h.resolver.listenInstanceViews(h.resolver.instanceShape(hole)(using left))(leftValues += _)(using left)
@@ -920,8 +920,8 @@ class TypeRelationTest extends AnyFunSuite:
     // reuse after saturation, which their golden output cannot observe.
     val h = new Harness
     import h.given
-    val left = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
-    val right = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val left = testResolution(Term.UnitVal())
+    val right = testResolution(Term.UnitVal())
     def recursive(resolution: TypeResolution): Unit =
       val next = RcdField.signature(Term.Lit(Tree.StrLit("next")), Term.UnitVal(), signatureParams = Nil, mut = false, mutableRecord = false, symbol = N)
       val source: Term.Rcd = Term.Rcd(false, List(next))

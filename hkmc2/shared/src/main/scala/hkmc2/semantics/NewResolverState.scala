@@ -313,7 +313,7 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.unguardedTypeDependencies, identity)
   val regularTypes: Cache[TypeResolution, Bool] =
     new Cache(_.regularTypes, identity)
-  // Shared by every use of the same formula, so the combinations have no source (see DeclaredType.shared).
+  // Every use of the same formula shares one source-free combination (see TypeResolution.synthesized).
   val combinedTypes: Cache[TypeFormula[DeclaredType], DeclaredType] =
     new Cache(_.combinedTypes, identity)
   val capturedArguments: Cache[TypeArgument, DeclaredType] =
@@ -419,6 +419,8 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.patternRefinements, identity)
   val primitiveTypes: Cache[ClassSymbol, DeclaredType] =
     new Cache(_.primitiveTypes, identity)
+  private[semantics] val operatorResults: Cache[(App, ClassSymbol), DeclaredType] =
+    new Cache(_.operatorResults, identity)
   val extremeTypes: Cache[Bool, DeclaredType] =
     new Cache(_.extremeTypes, identity)
   val abstractTypes: Cache[NewSel, DeclaredType] =
@@ -920,6 +922,9 @@ final class ResolutionContext private[semantics] (
     canonical(null, _.alternativeFields, fields.toSet)(new RecordFieldAlternativesSymbol(fields)(using owner))
   def canonicalInstance(tpe: DeclaredType)(make: => InstanceShape): InstanceShape =
     canonical(tpe.resolution, _.instanceShapes, tpe)(shapeView(tpe.instances)(make))
+  /** All activations of a builtin application observe the same primitive result classes. */
+  private[semantics] def operatorResult(site: App, cls: ClassSymbol)(make: => DeclaredType): DeclaredType =
+    canonical(site, _.operatorResults, (site, cls))(make)
   def spreadFlow(spread: Term)(make: => IterationFlow): IterationFlow =
     canonical(spread, _.spreadElements, spread)(make)
   def typeParameter(symbol: VarSymbol): TypeShape.Parameter =
