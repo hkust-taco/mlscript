@@ -324,7 +324,7 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.primitiveTypes, identity)
   val extremeTypes: Cache[Bool, DeclaredType] =
     new Cache(_.extremeTypes, identity)
-  val abstractTypes: Cache[TypeResolution, DeclaredType] =
+  val abstractTypes: Cache[NewSel, DeclaredType] =
     new Cache(_.abstractTypes, identity)
   val omittedTypes: Cache[(TypeResolution, VarSymbol), DeclaredType] =
     new Cache(_.omittedTypes, identity)
