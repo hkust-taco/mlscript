@@ -366,7 +366,13 @@ final case class SuffixCtx(suffix: Ls[SubOr], cont: KCtx)(using PrimCtx) extends
     case S(cs) =>
       val residual = SubOr.appendResidual(cs, suffix)
       if residual.nonEmpty then cont.addub(s, ub, S(residual))
+
+  // A source complement can only contain a pattern, but solving 1 <: A | B
+  // with A rigid can give B the lower bound 1 & ¬A. Opening the scheme
+  // makes A flexible. If B guards a continuation D, propagation then needs
+  // (1 <: A) ∨ D. See LogicSubtypingNegativeGuards.mls.
   def addlb(lb: Type, s: InfVar)(using CCtx, TL, Raise) = ???
+
   def err(parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])
       (using CCtx, TL, Raise, Scope) =
     // Selecting D under an outer alternative or an arm can establish D only

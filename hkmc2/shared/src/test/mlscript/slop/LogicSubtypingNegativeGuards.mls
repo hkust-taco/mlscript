@@ -71,3 +71,28 @@ fun guarded(x, y) = {
 //│   'x <: Int ∨
 //│       Int <: 'app
 //│       'y <: Int
+
+// Solving 1 <: A | B under a rigid A gives B a lower bound containing
+// the complement of A, even though the signature contains no negation.
+:ns
+fun make[A]() = {
+  fun rest: [B] -> (A | B) -> B
+  rest(1)
+}
+//│ Signature of make: [A] -> () -> 1 & ¬A
+//│ Raw signature of make: [outer, A, 'B] -> () -> 'B
+//│ Where:
+//│   1 & ¬A <: 'B
+//│ Simplified signature of make: [A] -> () -> 1 & ¬A
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
+
+// Opening make turns A into a flexible variable. Propagating its result
+// into the continuation guard gives (1 <: A) or (y <: Int).
+:fixme
+fun check(y) = {
+  let z = make()
+  y as Int
+}
+//│ /!!!\ Uncaught error: scala.NotImplementedError: an implementation is missing
