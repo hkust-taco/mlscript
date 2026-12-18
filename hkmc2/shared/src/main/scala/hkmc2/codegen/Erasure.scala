@@ -334,12 +334,8 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       case cls :: Nil => S(cls)
       case _ => N
 
-    // No erased representation is read until every interpretation has been validated and every
-    // nominal parent header has been published, including forward and external declarations.
-    val validatedTypes = mutable.Set.empty[TypeResolution]
-    statements.foreach:
-      case term: Term => term.typeInterpretation.foreach(_.validate(validatedTypes))
-      case _ => ()
+    // Publish every nominal parent header before reading any erased representation,
+    // including for forward and external declarations.
     statements.foreach:
       case cls: ClassLikeDef =>
         cls.ext.foreach: extension =>
