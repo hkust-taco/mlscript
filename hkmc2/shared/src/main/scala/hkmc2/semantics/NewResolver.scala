@@ -167,7 +167,7 @@ final class NewResolver(prelude: Ctx, config: Config):
           case Lit(Tree.UnitLit(false)) => result.publish(TypeShape.Bottom)
           case literal: Lit =>
             // Singleton annotations retain literal values, which read no binders.
-            rctx.recordTemplateBinders(result, S(Set.empty))
+            result.recordTemplateBinders(S(Set.empty))
             listenTerm(literal)(shape => result.publish(TypeShape.Inferred(shape)))
           case Missing | Error() =>
             result.publish(TypeShape.Abstract)
@@ -256,7 +256,7 @@ final class NewResolver(prelude: Ctx, config: Config):
     * a node reads no ambient binding, but it does instantiate its retained
     * reference with the ambient instances, so the reference's own free binders
     * count (see instantiateShape). An inferred-element or omitted-argument host
-    * contributes the scope of its templates (NewResolverState.templateBinders).
+    * contributes the scope of its templates (TypeResolution.templateBinders).
     */
   private def instanceDependencies(resolution: TypeResolution)(using ResolutionContext)
       : Either[Set[TypeResolution], Opt[Set[VarSymbol]]] = dependencies(resolution, DependencyMode.Instances)
@@ -300,7 +300,7 @@ final class NewResolver(prelude: Ctx, config: Config):
             val shapes = res.currentShapes.toList
             if shapes.isEmpty then pending += res
             // A host of templates reads the binders of their scope (instance mode).
-            val templates = if throughReferences then rctx.templateBindersOf(res) else N
+            val templates = if throughReferences then res.templateBinders else N
             var direct: Binders = templates.getOrElse(S(Set.empty))
             var edges = List.empty[(TypeResolution, Set[VarSymbol])]
             def edge(child: TypeResolution, hidden: Set[VarSymbol]): Unit =
@@ -2884,7 +2884,7 @@ final class NewResolver(prelude: Ctx, config: Config):
       softAssert(cls.tparams.length == 1, "The builtin Array must have one element type parameter")
       // The elements are the tuple's own contents, observed in its scope and
       // through the substitution the tuple retains.
-      rctx.recordTemplateBinders(elements, shapeSupport(tuple))
+      elements.recordTemplateBinders(shapeSupport(tuple))
       val element = TypeArgument.invariant(declaredType(elements, Map.empty))
       NominalInstanceView(cls, Map(cls.tparams.head.sym -> element), implicitParent(cls))(N, ShapeProvenance.empty)(this)
     } { elements =>
@@ -2908,7 +2908,7 @@ final class NewResolver(prelude: Ctx, config: Config):
         val context = ExitMark(ResolutionBoundary(cls.sym), S(site), NoMarks)
         // The parameter host receives this allocation's elements as templates
         // written at the literal, distinguished from other allocations by marks.
-        rctx.recordTemplateBinders(elements, lexicalBinders(underlying))
+        elements.recordTemplateBinders(lexicalBinders(underlying))
         elements.publish(rctx.typeParameter(param))
         // A nominal interface lives at the literal's use site. Its element
         // reference points back into the allocation; putting the allocation exit
@@ -3167,7 +3167,7 @@ final class NewResolver(prelude: Ctx, config: Config):
         val result = new App(Term.Missing, empty)(tree, N, site(name))
         scope.foreach(rctx.recordLexicalBinders(result, _))
         result
-      rctx.recordTemplateBinders(elements, scope)
+      elements.recordTemplateBinders(scope)
       // All prefixes spread the same live element host. Construct the
       // operand while that host is empty so later observations never
       // normalize the growing union of inferred elements.
@@ -3640,7 +3640,7 @@ final class NewResolver(prelude: Ctx, config: Config):
       // of an async function, whose resultType describes the whole object.
       def argument(tpe: TypeResolution, shape: TypeShape): TypeArgument =
         // Matching a pattern argument can exchange types from the scope of any caller.
-        rctx.recordTemplateBinders(tpe, N)
+        tpe.recordTemplateBinders(N)
         tpe.publish(shape)
         TypeArgument.invariant(declaredType(tpe, Map.empty))
       // Canonicalizing a captured Pattern[A, B] needs both type nodes before a

@@ -202,6 +202,19 @@ final class TypeResolution private (val source: Term, diagnostic: TypeResolution
   override def toString: Str = s"TypeResolution($source)"
   import TypeResolution.Validation
   private var validation = Validation.Inferred
+  // The scope of the templates that a synthesized inferred-element or
+  // omitted-argument host receives: the binders that reading its values through
+  // a substitution can require, or N when that scope is not known. Recorded by
+  // the resolver when it creates the host, in the host's owning graph.
+  // The outer option distinguishes a template of unknown scope from a
+  // node that never receives templates.
+  private var templates: Opt[Opt[Set[VarSymbol]]] = N
+  private[semantics] def templateBinders: Opt[Opt[Set[VarSymbol]]] = templates
+  private[semantics] def recordTemplateBinders(binders: Opt[Set[VarSymbol]])(using ResolutionContext): Unit =
+    val open = rctx.canResolve(this)
+    assert(open && templates.isEmpty, "Only the creator of a type template may specify its scope")
+    templates = S(binders)
+
   def hasErrors: Bool = validation == Validation.Reported
 
   // Interpreting a value as a possible type (e.g. a parent selection)
@@ -372,7 +385,7 @@ object TypeResolution:
       // The hole's bounds are templates written where the type use is. An
       // unrecorded type use (a synthesized or legacy annotation) gives them no
       // fixed scope.
-      rctx.recordTemplateBinders(resolution, rctx.lexicalBindersOf(source.source))
+      resolution.recordTemplateBinders(rctx.lexicalBindersOf(source.source))
       fixed(resolution, TypeShape.Hole(bounds.inferenceHost))
     })
 
@@ -407,7 +420,7 @@ object TypeResolution:
       scope: => Opt[Set[VarSymbol]])(connect: DeclaredType => Unit)(using ResolutionContext): DeclaredType =
     connected(cache, key):
       val node = at(source)
-      rctx.recordTemplateBinders(node, scope)
+      node.recordTemplateBinders(scope)
       val result = declared(node)
       (result, () => connect(result))
 
@@ -502,7 +515,7 @@ object TypeResolution:
       val base = tested(ctor, cls, ctor.target).resolution
       val arg = at(unknown.source)
       // An unknown value has no dependencies.
-      rctx.recordTemplateBinders(arg, S(Set.empty))
+      arg.recordTemplateBinders(S(Set.empty))
       transport match
         case value: TermShape => arg.publish(TypeShape.Inferred(value))
         case NoShape => ()

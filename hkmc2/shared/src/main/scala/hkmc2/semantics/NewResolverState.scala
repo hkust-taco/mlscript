@@ -280,12 +280,6 @@ final class NewResolverState(val owner: Elaborator.State):
   // through the reference's owning graph, like siteBinders.
   private[semantics] val appliedTypeArguments: Cache[Term, Int] =
     new Cache(_.appliedTypeArguments, identity)
-  // The scope of the templates that a synthesized inferred-element or
-  // omitted-argument host receives: the binders that reading its values through
-  // a substitution can require, or N when that scope is not known. Recorded by
-  // the resolver when it creates the host, in the host's owning graph.
-  private[semantics] val templateBinders: Cache[TypeResolution, Opt[Set[VarSymbol]]] =
-    new Cache(_.templateBinders, identity)
   // Every use of the same formula shares one source-free combination (see TypeResolution.synthesized).
   val combinedTypes: Cache[TypeFormula[DeclaredType], DeclaredType] =
     new Cache(_.combinedTypes, identity)
@@ -944,12 +938,6 @@ final class ResolutionContext private[semantics] (
   private[semantics] def appliedTypeArgumentsOf(base: Term): Opt[Int] =
     val graph = base.originalData.owner
     (if graph == null then N else appliedTypeArguments.get(base)(using inGraph(graph.context))).orElse(appliedTypeArguments.get(base))
-  def recordTemplateBinders(host: TypeResolution, binders: Opt[Set[VarSymbol]]): Unit =
-    host.initialData(state)
-    state.templateBinders.update(host, binders)(using state.context)
-  private[semantics] def templateBindersOf(host: TypeResolution): Opt[Opt[Set[VarSymbol]]] =
-    val graph = host.originalData.owner
-    if graph == null then N else templateBinders.get(host)(using inGraph(graph.context))
   private[hkmc2] def allocatedTypeInstanceCount: Int = state.allocatedTypeInstances
   /** A type application consumes a scheme even when no term argument follows.
     * Its site is shared across observations and activation views of the source.

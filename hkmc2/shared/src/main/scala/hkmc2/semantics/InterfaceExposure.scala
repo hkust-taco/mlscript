@@ -309,7 +309,7 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
             // scope path, as a mutable array literal does for the values stored in it.
             val target = tpe.instances.get(parameter.symbol).map(rctx.typeParameter).orElse:
               Option.when(parameter.symbol.isInstanceOf[TypeParameterInstance] ||
-                rctx.templateBindersOf(tpe.resolution).nonEmpty)(parameter)
+                tpe.resolution.templateBinders.nonEmpty)(parameter)
             target.foreach: actual =>
               if rctx.hasExplicitTypeArgument(actual.symbol) then exposeSuppliedArgument(actual, tpe.instances, marks, path)
               else watch((tpe, marks, "type argument"))(resolver.listenTypeParameterValues(actual))(candidate)
