@@ -529,6 +529,36 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       error(msg"The logic-subtyping checker does not support spread arguments." -> spd.toLoc :: Nil, N)
     spread
 
+  /** Check a direct Boolean operation. Only the path where the left operand
+    * equals `gate` evaluates the right operand. If that evaluation cannot
+    * return, the other path can still supply the result. */
+  private def shortCircuit(left: Term, right: Term, gate: Bool, call: Term)
+      (using ctx: InfCtx, cc: CCtx, scope: Scope): Value =
+    val flow = ctx.evaluation
+    val bool = ctx.prim.boolTy
+    val first = evaluateChecked(left, bool)
+    if flow.dead then return WhenInhabited.always(Bot)
+    val actual = tryMkMono(first.value, left)
+    // An erroneous condition proves neither branch unreachable.
+    val input = if actual === ctx.prim.recovery || cc.cache.facts.apart(actual, bool) then bool else actual
+    val run = InfCtx.litTy(BoolLit(gate))
+    val skip = InfCtx.litTy(BoolLit(!gate))
+    if cc.cache.facts.below(input, run) then
+      evaluateChecked(right, bool)
+      WhenInhabited.always(bool)
+    else if cc.cache.facts.below(input, skip) then
+      // Both arguments must be Boolean even when the second cannot run.
+      flow.capture(checked(right, bool))
+      WhenInhabited.always(skip)
+    else
+      flow.scoped:
+        // Guard both the effects and the result on entering this branch.
+        flow.returned(WhenInhabited.always(input & run), call)
+        val value = evaluateChecked(right, bool)
+        if flow.dead then WhenInhabited.always(input & skip)
+        else if flow.guaranteed(value) then WhenInhabited.always(bool)
+        else WhenInhabited.always((input & skip) | nameResult(flow.reach, bool, right, "app"))
+
   private def app(lhs: Value, rhs: Ls[Elem], t: Term)
       (using ctx: InfCtx, cctx: CCtx, scope: Scope): Value =
     val flow = ctx.evaluation
@@ -544,6 +574,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       fields.foreach(evaluate)
       WhenInhabited.always(ctx.prim.recovery)
     if failedResolution(t) || unsupportedSpread(rhs).isDefined then return unchecked
+    // Passing a Boolean operator as a value produces an ordinary strict
+    // function. Only direct applications short-circuit during lowering.
+    (target, fields) match
+      case (SimpleRef(op: BuiltinSymbol), left :: right :: Nil) if op === Elaborator.State.andSymbol =>
+        return shortCircuit(left, right, true, t)
+      case (SimpleRef(op: BuiltinSymbol), left :: right :: Nil) if op === Elaborator.State.orSymbol =>
+        return shortCircuit(left, right, false, t)
+      case _ => ()
     val (callee, fresh) = lhs.value match
       case p: PolyType =>
         val (body, renaming) = openScheme(p)

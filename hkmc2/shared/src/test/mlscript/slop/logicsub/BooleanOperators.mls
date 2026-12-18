@@ -1,0 +1,65 @@
+:.
+
+// A stored operator takes two Boolean arguments evaluated by its caller.
+:js
+:expect [false, true]
+let both = (&&)
+let either = (||)
+[both(true, false), either(false, true)]
+//│ = [false, true]
+//│ both = fun both
+//│ either = fun either
+//│ Type: Object & {0: Bool, 1: Bool}
+
+// Skipping a nonreturning computation preserves the result and its continuation.
+fun skipAnd(stop: () ->{Str} Nothing) = false && stop()
+fun skipOr(stop: () ->{Str} Nothing) = true || stop()
+fun demandAnd(stop: () ->{Str} Nothing) = true && stop()
+fun demandOr(stop: () ->{Str} Nothing) = false || stop()
+//│ Signature of skipAnd: (() ->{Str} ⊥) -> false
+//│ Signature of skipOr: (() ->{Str} ⊥) -> true
+//│ Signature of demandAnd: (() ->{Str} ⊥) ->{Str} ⊥
+//│ Signature of demandOr: (() ->{Str} ⊥) ->{Str} ⊥
+
+fun conditional(b: Bool, stop: () ->{Str} Nothing) = b && stop()
+fun strict(stop: () ->{Str} Nothing) = both(false, stop())
+//│ Signature of conditional: (Bool, () ->{Str} ⊥) ->{Str} false
+//│ Signature of strict: (() ->{Str} ⊥) ->{Str} ⊥
+
+// The condition on the effect survives generalization and instantiation.
+fun maybeStop(b, stop: () ->{Str} Nothing) = b && stop()
+//│ Signature of maybeStop: ['b, 'eff] -> ('b, () ->{Str} ⊥) ->{'eff} 'b & false
+//│ Where:
+//│   'b >:< true => Str <: 'eff
+//│   'b <: Bool
+
+fun skip(stop: () ->{Str} Nothing) = maybeStop(false, stop)
+//│ Signature of skip: (() ->{Str} ⊥) -> false
+
+fun demand(stop: () ->{Str} Nothing) = maybeStop(true, stop)
+//│ Signature of demand: (() ->{Str} ⊥) ->{Str} ⊥
+
+// Checking the operand type is independent of evaluating its effects.
+:e
+false && 1
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Bool
+//│ ║  l.+1: 	false && 1
+//│ ║        	         ^
+//│ ╙── because: cannot constrain  1  <:  Bool
+//│ Type: false
+
+:e
+true && 1
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Bool
+//│ ║  l.+1: 	true && 1
+//│ ║        	        ^
+//│ ╙── because: cannot constrain  1  <:  Bool
+//│ Type: Bool
+
+:e
+1 || true
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Bool
+//│ ║  l.+1: 	1 || true
+//│ ║        	^
+//│ ╙── because: cannot constrain  1  <:  Bool
+//│ Type: Bool

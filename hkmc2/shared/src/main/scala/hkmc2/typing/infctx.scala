@@ -391,6 +391,9 @@ object InfCtx:
     val equality = binary(Top, Top, bool)
     for op <- "<" :: "<=" :: ">" :: ">=" :: Nil do bind(op, Binary, ordering)
     for op <- "==" :: "!=" :: "===" :: "!==" :: Nil do bind(op, Binary, equality)
+    val logical = binary(bool, bool, bool)
+    root += st.andSymbol -> logical
+    root += st.orSymbol -> logical
 
     // Sequencing evaluates both operands and preserves the second operand's type.
     val result = InfVar(root.lvl + 1, InfVarSymbol(TempSymbol(N, N, "A"), ""), false)

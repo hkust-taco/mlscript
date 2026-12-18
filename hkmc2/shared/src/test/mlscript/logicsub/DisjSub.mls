@@ -1,6 +1,6 @@
 :.
 
-declare fun (&&): (Bool, Bool) -> Bool
+// Here x + 1 must constrain x to Int before idIB selects an overload.
 declare fun (+): (Int, Int) -> Int
 
 
