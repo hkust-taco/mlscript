@@ -24,6 +24,7 @@ class NewResolver:
   self: Elaborator =>
   import tl.*
   import ResolutionContext.Listener
+  import TupleLayout.Arity
   import ShapeObserver.{ValueListener, ProbeListener}
   
   private def appShapes(using rs: ResolutionContext) = rs.state.appShapes
@@ -1306,7 +1307,8 @@ class NewResolver:
       union(acc, element match
         case segment: TupleShape.Segment => segmentSupport(segment)
         case TupleShape.Spread(shape, _) => shapeSupport(shape)
-        case TupleShape.Rest(shape, segments) => segments.foldLeft(shapeSupport(shape))((acc, rest) => union(acc, segmentSupport(rest))))
+        case _: TupleShape.Regular => lexicalBinders(tuple.source)
+        case TupleShape.Rest(shape, layout) => layout.fields.foldLeft(shapeSupport(shape))((acc, rest) => union(acc, segmentSupport(rest))))
 
   private def recordDependencies(record: RecordShape)(using ResolutionContext): Binders =
     record.elements.foldLeft[Binders](S(Set.empty)): (acc, element) =>
@@ -2544,12 +2546,12 @@ class NewResolver:
         def constrain(field: TupleShape.Fixed, value: TermShape)(using ResolutionContext): Unit =
           listenTupleFieldArgument(field): argument =>
             argument.foreach(bound => inferTypeArguments(transportType(bound.input, context :: Nil), value, marks, site))
-        val (leading, rest) = tuple.segments.span(_.isInstanceOf[TupleShape.Fixed])
+        val (leading, rest) = TupleLayout.parameters(tuple).span(_.isInstanceOf[TupleShape.Fixed])
         val (trailing, middle) = rest.reverse.span(_.isInstanceOf[TupleShape.Fixed])
         val positions = leading ::: trailing.reverse
         actual match
           case unknown @ Marked(_: UnknownValueShape, _) =>
-            tuple.segments.foreach(segment => constrain(segment.element, unknown))
+            tuple.layout.fields.foreach(constrain(_, unknown))
           case Marked(supplied: TupleShape, suppliedContext) =>
             val arity = Arity(leading.length, leading.length, middle.nonEmpty, trailing.length)
             zipTupleShapes(Nil, arity, supplied, suppliedContext): (index, shape) =>
@@ -2563,7 +2565,7 @@ class NewResolver:
                 case NoShape => ()
           case _ =>
             listenArrayElements(actual): element =>
-              tuple.segments.foreach(segment => constrain(segment.element, element))
+              tuple.layout.fields.foreach(constrain(_, element))
       case _ => ()
 
   /** Structural constraints follow declared fields only. This supplies generic
@@ -2845,8 +2847,8 @@ class NewResolver:
           case Marked(array: NominalInstanceView, marks) =>
             arrayElementType(array).foreach(restElement(_, marks))
           case Marked(tuple: TupleShape, marks) =>
-            tuple.segments.foreach: segment =>
-              listenTupleFieldArgument(segment.element):
+            tuple.layout.fields.foreach: field =>
+              listenTupleFieldArgument(field):
                 case S(argument) => restElement(argument, marks)
                 case N => arrayElementType(tuple.arrayParent).foreach(restElement(_, marks))
           case _ => ()
@@ -2956,8 +2958,8 @@ class NewResolver:
         rctx.recordTemplateBinders(elements, shapeSupport(tuple))
         val parent = NominalInstanceView(cls, Map(cls.tparams.head.sym -> TypeArgument.invariant(declaredType(elements, Map.empty))), implicitParent(cls))(N, ShapeProvenance.empty)(this)
         tupleArrayParents(tuple) = parent
-        tuple.segments.foreach: segment =>
-          listenTupleField(segment.element): value =>
+        tuple.layout.fields.foreach: field =>
+          listenTupleField(field): value =>
             elements.publish(TypeShape.Inferred(value))
         parent
 
@@ -3346,19 +3348,6 @@ class NewResolver:
       .orElse(p.sym.getState.newResolverState.signatureParameters.get(p.sym)(using p.sym.getState.newResolverState.context))
       .orElse(p.sign.map(sign => declaredType(typeResolution(sign), Map.empty)))
 
-  /** The number of arguments a parameter list accepts, with `leading` parameters, of which
-    * `leadingRequired` are required, and, if `hasRest`, a variadic parameter followed by `trailing` ones. */
-  private case class Arity(leadingRequired: Int, leading: Int, hasRest: Bool, trailing: Int):
-    require(hasRest || trailing == 0)
-    def required: Int = leadingRequired + trailing
-    def describe: Message =
-      if hasRest then msg"at least ${required.toString} ${"argument".pluralized(required)}"
-      else if required == leading then msg"${required.toString} ${"argument".pluralized(required)}"
-      else msg"${required.toString} to ${leading.toString} arguments"
-  private object Arity:
-    def apply(ps: ParamList): Arity = Arity(ps.leadingRequiredCount, ps.params.length, ps.variadic.nonEmpty, ps.trailingParams.length)
-    def apply(ps: DeclaredParams): Arity = Arity(ps.leadingRequired, ps.params.length, ps.hasRest, ps.trailing.length)
-  
   /** Publish the shapes of the arguments matching each parameter position, where index
     * `arity.leading` denotes the variadic parameter and the following indices its trailing parameters,
     * as in `ParamList.allParams`. Optional parameters already include null at their declarations. */
@@ -3369,80 +3358,16 @@ class NewResolver:
 
   private def zipTupleShapes(mss: Ls[Marks], arity: Arity, tuple: TupleShape, marks: Marks)(
       publish: (Int, TermShape | NoShape) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
-    zipTupleFields(arity, tuple)(
+    tuple.assign(arity)(
       (index, field) => listenTupleField(field)(sh => publish(index, sh.exit(marks).enter(mss))),
       rest => publish(arity.leading, rest.exit(marks).enter(mss)))
 
-  /** Calls and tuple patterns match the same leading/rest/trailing layout.
-    * Share position bounds and rest slicing so both preserve possible elements
-    * without assigning them impossible positions or inventing minimum lengths.
-    */
-  private def zipTupleFields(arity: Arity, tuple: TupleShape)(
-      fieldAt: (Int, TupleShape.Fixed) => Unit, restAt: TupleShape => Unit)(using ResolutionContext): Unit =
-    val Arity(leadingRequired, expectedCount, hasRest, trailing) = arity
-    val knownCount = tuple.segments.count(_.isInstanceOf[TupleShape.Fixed])
-    val unknownCount = tuple.segments.length - knownCount
-    val minExtra = (arity.required - knownCount).max(0)
-    val extra = (expectedCount - knownCount).max(0)
-    // Match leading positions from the left and trailing positions from the right.
-    // A fixed field cannot cross the required parameters at the opposite end.
-    // When all unknown segments precede it, they must supply any missing required
-    // arguments. These bounds avoid enumerating spread lengths or their combinations.
-    def assignPositions(segments: Ls[TupleShape.Segment], count: Int, reserved: Int, position: Int => Int): Unit =
-      def assign(segment: TupleShape.Segment, positions: Range): Unit =
-        positions.foreach: index =>
-          fieldAt(position(index), segment.element)
-      def loop(rest: Ls[TupleShape.Segment], before: Int, unknownBefore: Int): Unit = rest match
-        case Nil => ()
-        case (field: TupleShape.Fixed) :: tail =>
-          val unknownAfter = unknownCount - unknownBefore
-          val after = knownCount - before - 1
-          if unknownAfter > 0 || after >= reserved then
-            val first = if unknownBefore > 0 && unknownAfter == 0 then before + minExtra else before
-            val last = if unknownBefore == 0 then before
-              else if hasRest then count - 1 else before + extra
-            assign(field, first until (last + 1).min(count))
-          loop(tail, before + 1, unknownBefore)
-        case (unknown: TupleShape.Unknown) :: tail =>
-          val end = if hasRest then count else (before + extra).min(count)
-          assign(unknown, before until end)
-          loop(tail, before, unknownBefore + 1)
-      loop(segments, 0, 0)
-    assignPositions(tuple.segments, expectedCount, trailing, identity)
-    assignPositions(tuple.segments.reverse, trailing, leadingRequired, index => expectedCount + trailing - index)
-    if hasRest then
-      // If consumption reaches an unknown segment, some subsequent fields
-      // may have been consumed too. Widen their lengths, keeping every field's
-      // deferred element flow. Replacing them with an opaque unknown would lose
-      // member targets and ambiguities; retaining them as fixed fields would
-      // invent a minimum length when the rest is spread into another call.
-      def drop(xs: Ls[TupleShape.Segment], count: Int, approximate: Bool)(using ResolutionContext): Ls[TupleShape.Segment] =
-        if count == 0 then xs
-        else xs match
-          case Nil => Nil
-          case (_: TupleShape.Fixed) :: rest => drop(rest, count - 1, approximate)
-          case (unknown: TupleShape.Unknown) :: Nil =>
-            // Consuming a prefix changes the length, but not the element
-            // shape, when there are no following fields to merge into it.
-            if approximate then unknown :: Nil else Nil
-          case (_: TupleShape.Unknown) :: rest =>
-            val suffix = drop(rest, count, false)
-            if approximate then
-              xs.take(xs.length - suffix.length).map(segment => TupleShape.Unknown(tuple.source, segment.element)) ::: suffix
-            else suffix
-      val remaining = drop(drop(tuple.segments, expectedCount, true).reverse, trailing, true).reverse
-      val rest = if tuple.collection.isEmpty && remaining == tuple.segments then tuple else TupleShape.restView(tuple, remaining)(this)
-      restAt(rest)
-  
   private def checkArgumentArity(args: Term, arity: Arity, src: Term,
       callable: TermShape)(matched: ShapeListener[(TupleShape, Marks)])(using ResolutionContext): Unit =
     val reportKey = new Object
     listenTermViews(args):
       case Marked(tuple: TupleShape, marks) =>
-        val known = tuple.segments.count(_.isInstanceOf[TupleShape.Fixed])
-        val unknown = known != tuple.segments.length
-        val mismatch = (!unknown && known < arity.required) || (!arity.hasRest && known > arity.leading)
-        if mismatch then
+        tuple.layout.mismatch(arity).foreach: (known, unknown) =>
           // The arguments of a function application go to the declared parameters of the callee, so the
           // application remains meaningful code: it runs as in JavaScript, or fails a runtime arity check.
           // A constructor arity error invalidates the entire `new` expression. Lowering replaces it
@@ -3455,7 +3380,7 @@ class NewResolver:
           if rctx.state.reportedArities.getOrElseUpdate(reportKey, mutable.Set.empty).add(known) then
             val count = if unknown then msg"at least ${known}" else msg"${known}"
             resolError(src, callable.arityDiagnostic(msg"${callable.describe.capitalize} expected ${arity.describe}, but got ${count}"))
-        else matched((tuple, marks))
+        if tuple.layout.accepts(arity) then matched((tuple, marks))
       case _ => resolError(src, msg"Expected an argument tuple." -> args.toLoc :: Nil)
   
   /** Resolve every constructor pattern through the same symbolic interpretation.
@@ -4381,7 +4306,6 @@ class NewResolver:
         ctor.subscribeToShapes(listenConstructor)
       case pat @ Pattern.Tuple(leading, spread) =>
         val trailing = spread.fold(Nil)(_._3)
-        val required = leading.length + trailing.length
         val output = rctx.tuplePatternOutput(pat)
         // `index` is the position of `element` among the leading patterns, the middle pattern
         // and the trailing patterns, which is also the position of its output slot.
@@ -4402,12 +4326,9 @@ class NewResolver:
           val captured = summon[SrcScope].captureFromRoot(slice)(captureType)
           matchElement(instanceShape(captured), rest, leading.length)
         def tupleBindings(tuple: TupleShape, marks: Marks, input: TermShape)(using ResolutionContext): Unit =
-          val segments = tuple.segments
-          val known = segments.count(_.isInstanceOf[TupleShape.Fixed])
-          val uncertain = known != segments.length
-          if (uncertain || known >= required) && (spread.nonEmpty || known <= required) then
+          val arity = Arity(leading.length, leading.length, spread.nonEmpty, trailing.length)
+          if tuple.layout.accepts(arity) then
             val patterns = (leading.iterator ++ spread.iterator.flatMap((_, rest, trailing) => rest :: trailing)).toVector
-            val arity = Arity(leading.length, leading.length, spread.nonEmpty, trailing.length)
             def deliver(index: Int, element: Pattern, value: TermShape)(using ResolutionContext): Unit =
               value.exit(marks) match
                 case candidate: TermShape => matchElement(candidate, element, index)
@@ -4424,7 +4345,7 @@ class NewResolver:
               case element =>
                 if rctx.state.tuplePatternFields.add((pat, index, field, marks, rctx.instances)) then
                   listenTupleField(field)(deliver(index, element, _))
-            zipTupleFields(arity, tuple)(fieldAt, rest =>
+            tuple.assign(arity)(fieldAt, rest =>
               val middle = patterns(arity.leading)
               if lazySpread then
                 val element = arrayElementType(rest.arrayParent).get
@@ -6228,6 +6149,7 @@ class NewResolver:
       case _ => sequence(term.subTerms)
 
   protected def completesNormally(term: Term): Bool = resultFlow(term).normal
+  private[semantics] def hasEarlyReturn(term: Term): Bool = resultFlow(term).exits.contains(N)
 
   /** Function results include explicit returns, whereas listenTerm observes only
     * normal completion. Share this rule between calls, result checking, getters,
@@ -6463,22 +6385,19 @@ class NewResolver:
               val inputs = rctx.state.spreadInputs.getOrElseUpdate(spreadKey, mutable.Set.empty)
               sh match
                 case Marked(shape: TupleShape, marks) =>
-                  // Widen an incoming candidate that already contains its own
-                  // producer in this context. For `fun growing(n) = ‹...› [n, ...growing(n - 1)] ‹...›`,
-                  // this replaces the recursive operand with an arbitrary sequence,
-                  // retaining the surrounding `n` field and the spread's marks.
-                  // Further feedback in the same context produces the same widened
-                  // candidate, so the host's deduplication stops that expansion.
-                  // Earlier candidates remain valid alternatives. A pending spread
-                  // never reaches this branch: it waits for a shape notification.
+                  // Solve closed recursive equations before extending the prefix.
+                  // Other cycles widen only the repeated operand, keeping the
+                  // surrounding fields, its marks and all earlier alternatives.
                   if inputs.add(ShapeIdentity.key(sh)) then
-                    if shape.containsSpread(shape.source, marks) then
-                      val spread = TupleShape.unknown(shape.source)(this)
-                      // Widening can give several inputs the same prefix. Deduplicate
-                      // before installing listeners for the remaining operands.
-                      if inputs.add(ShapeIdentity.key(Marked(spread, marks))) then
-                        extend(TupleShape.Spread(spread, marks))
-                    else extend(TupleShape.Spread(shape, marks))
+                    RecursiveTuples.result(tuple, term, marks, this) match
+                      case S(result) => publish(result)(using rctx.withInstances(producer))
+                      case N if shape.containsSpread(shape.source, marks) =>
+                        val spread = TupleShape.unknown(shape.source)(this)
+                        // Widening can give several inputs the same prefix. Deduplicate
+                        // before installing listeners for the remaining operands.
+                        if inputs.add(ShapeIdentity.key(Marked(spread, marks))) then
+                          extend(TupleShape.Spread(spread, marks))
+                      case N => extend(TupleShape.Spread(shape, marks))
                 case Marked(_: DynShape, marks) =>
                   if inputs.add(ShapeIdentity.key(sh)) then
                     val spread = TupleShape(term, TupleShape.Unknown(term, TupleShape.ValueField(DynShape(), Nil)) :: Nil)(this)

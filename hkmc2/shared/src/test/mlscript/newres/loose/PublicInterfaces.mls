@@ -252,9 +252,7 @@ erase(callback)
 //│ ╙── The 'Function' type does not specify parameter types.
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// Recursive spread widening must not hide public inputs behind a local target.
-// FIXME: Preserve public-input provenance in the bounded tuple widening representation.
-:breakme
+// A deep projection through a recursive spread preserves its public input.
 :e
 #lang(strictResolution: true)
 private fun padded(x, n: Int) = if n == 0 then [x] else [x, ...padded(x, n - 1)]
@@ -262,4 +260,14 @@ fun deep(x) =
   let value = if hide(true) then padded(x, 4).4 else {value: 0}
   value.value
 deep({value: 16})
-//│ = 16
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+5: 	  value.value
+//│ ║        	  ^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'value' of a value with unknown shape.
+//│ ╟── Parameter 'x' admits values of unknown shape.
+//│ ║  l.+3: 	fun deep(x) =
+//│ ║        	         ^
+//│ ╟── 'deep' is exposed by this compilation unit.
+//│ ║  l.+3: 	fun deep(x) =
+//│ ╙──      	^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

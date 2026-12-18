@@ -1,0 +1,122 @@
+:.
+:checkIR
+#lang(strictResolution: true, eagerResolution: true)
+
+class Start(val start: Int)
+class Step(val step: Int)
+class End(val finish: Int)
+
+// The two recursive arms add different blocks. The base pair always ends
+// the result, even when matching both ends or spreading a slice again.
+private fun forward(n: Int) = if n is
+  0 then [Start(10), End(11)]
+  1 then [Step(1), ...forward(0)]
+  _ then [Step(n), Step(n - 1), ...forward(n - 2)]
+
+:expect [11, 10, 11]
+private fun last(xs) = if xs is [..._, x] then x.finish else throw "empty"
+private fun inner(xs) = if xs is [_, ...middle, _] then
+  if middle is [..._, y] then y.start else throw "empty"
+else throw "short"
+[last(forward(9)), inner(forward(8)), last([0, ...forward(5)])]
+//│ = [11, 10, 11]
+
+// Only a one-element block followed by the base pair can fill three slots.
+:expect [1, 10, 11]
+if forward(1) is [a, b, c] then [a.step, b.start, c.finish]
+//│ = [1, 10, 11]
+
+// A recursive suffix preserves the order inside a multi-field block.
+private fun backward(n: Int) = if n == 0
+  then [Start(12)]
+  else [...backward(n - 1), Step(n), End(n)]
+
+:expect [12, 30, 30]
+private fun deep(n: Int) = if backward(n) is [x, ...rest, y] then
+  [x.start, rest.58.step, y.finish]
+else throw "too short"
+deep(30)
+//│ = [12, 30, 30]
+
+// Slicing from either end leaves a regular layout with a precise boundary.
+:expect [12, 2, 3]
+if backward(3) is [x, ...rest, y] then
+  if rest is [..._, z, _] then [x.start, z.finish, y.finish]
+//│ = [12, 2, 3]
+
+// The empty base and the two-field recursive block cannot fill one slot.
+// The impossible arm must not contribute its element to the selection.
+:expect 23
+private fun pairs(n: Int) = if n == 0 then [] else [Step(n), End(n), ...pairs(n - 1)]
+private fun select(n: Int) = if pairs(n) is [item] then item else Start(23)
+select(4).start
+//│ = 23
+
+// A required suffix reserves its slots even if every leading slot is optional.
+:expect [10, 11]
+private fun endpoints(optional?, ...middle, penultimate, last) = [penultimate.start, last.finish]
+endpoints(...forward(3))
+//│ = [10, 11]
+
+// The two call sites give the terminal field incompatible types. Lengths
+// three and four can only come from one recursive step at the matching site.
+:expect [12, 13]
+private fun carry(x, n: Int) = if n == 0 then [x]
+  else if n == 1 then [0, 1, ...carry(Start(12), 0)]
+  else [2, 3, 4, ...carry(End(13), 0)]
+private fun first(xs) = if xs is [_, _, x] then x.start else throw "length"
+private fun second(xs) = if xs is [_, _, _, x] then x.finish else throw "length"
+[first(carry(0, 1)), second(carry(0, 2))]
+//│ = [12, 13]
+
+// Each occurrence of the same language needs a separate continuation.
+// Sharing the two exits would allow a three-field path to skip one operand.
+:expect 17
+private fun twice(n: Int) = if [...forward(n), ...forward(n)] is [x, _, _] then x else End(17)
+twice(1).finish
+//│ = 17
+
+// The base fits the call. A recursive path can supply too many arguments.
+:e
+private fun onlyOne(x) = x
+onlyOne(...backward(1))
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+2: 	onlyOne(...backward(1))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function 'onlyOne' expected 1 argument, but got at least 2
+//│ ║  l.+1: 	private fun onlyOne(x) = x
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^
+//│ = Start(12)
+
+// Forwarding an untyped parameter through the same recursive call site
+// can conflate the two outer callers even with the correct terminal field.
+:fixme
+:expect [12, 13]
+private fun relay(x, n: Int) = if n == 0 then [x] else [Step(n), ...relay(x, n - 1)]
+private fun terminal(xs) = if xs is [..._, x] then x else throw "empty"
+[terminal(relay(Start(12), 5)).start, terminal(relay(End(13), 3)).finish]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+3: 	[terminal(relay(Start(12), 5)).start, terminal(relay(End(13), 3)).finish]
+//│ ║        	 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Instance of class 'End' does not contain member 'start'
+//│ ║  l.+3: 	[terminal(relay(Start(12), 5)).start, terminal(relay(End(13), 3)).finish]
+//│ ╙──      	                                                     ^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+3: 	[terminal(relay(Start(12), 5)).start, terminal(relay(End(13), 3)).finish]
+//│ ║        	                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Instance of class 'Start' does not contain member 'finish'
+//│ ║  l.+3: 	[terminal(relay(Start(12), 5)).start, terminal(relay(End(13), 3)).finish]
+//│ ╙──      	                ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '[12, 13]', got: 'undefined'
+
+// A deep position must expose a real alternative with the wrong member.
+:e
+if backward(30) is [_, ...rest, _] then rest.57.step
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if backward(30) is [_, ...rest, _] then rest.57.step
+//│ ║        	                                        ^^^^^^^^^^^^
+//│ ╟── Instance of class 'End' does not contain member 'step'
+//│ ║  l.XX: 	  else [...backward(n - 1), Step(n), End(n)]
+//│ ╙──      	                                     ^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

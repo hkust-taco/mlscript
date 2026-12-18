@@ -204,8 +204,62 @@ class SubstitutionGrowthTest extends AnyFunSuite:
   // the same field at the same position. Subscribing once per layout installs
   // over 250,000 listeners on source terms.
   test("recursive tuple spreads share field subscriptions in FingerTreeList"):
-    val subscriptions = sourceListeners(compile(TestFolders.compileTestDir(os.pwd) / "FingerTreeList_StressTest.mls"))
+    val artifact = compile(TestFolders.compileTestDir(os.pwd) / "FingerTreeList_StressTest.mls")
+    val subscriptions = sourceListeners(artifact)
     assert(subscriptions < 25000, s"FingerTreeList_StressTest retained $subscriptions listeners")
+    val peak = largestTupleFamily(artifact)
+    assert(peak < 300, s"FingerTreeList_StressTest published $peak layouts for a single literal")
+
+  /** Count candidates at their producers. Sharing subscriptions can hide the
+    * cost of storing a distinct layout for every ordering of recursive calls. */
+  private def largestTupleFamily(artifact: CompilerCache.Artifact): Int =
+    given ResolutionContext = artifact.state.newResolverState.context
+    new SourceDeclarations(artifact.term).statements.iterator.collect:
+      case tuple: Term.Tup => tuple.currentShapes.size
+    .max
+
+  test("branching recursive spreads keep the number of layouts per literal bounded"):
+    for reverse <- List(false, true); k <- List(2, 4, 8, 16) do
+      val cases = (1 to k).map: i =>
+        val fields = if reverse then s"...build(n - 1), $i" else s"$i, ...build(n - 1)"
+        val pattern = if i == k then "_" else i.toString
+        s"$pattern then [$fields]"
+      val source = s"""#lang(0.3.x)
+        |private fun build(n: Int) = if n is
+        |  0 then []
+        |  ${cases.mkString("\n  ")}
+        |fun use() = build(10)
+        |""".stripMargin
+      val peak = largestTupleFamily(compile(sourceFile(s"BranchingSpreads$k", source)))
+      assert(peak <= 2, s"$k recursive arms (reverse=$reverse) published $peak layouts for one literal")
+
+  // A program can observe the fields of a slice, but cannot tell whether
+  // different orders of removing the same ends share the residual graph.
+  test("left and right tuple slices commute and generate at most one residual per endpoint pair"):
+    val source = Term.UnitVal()
+    val field = TupleShape.UnknownField(source, Nil)
+    val builder = new TupleAutomaton.Builder
+    val start = builder.start
+    builder.connect(start, start, Iterator(field, field))
+    builder.connect(start, start, Iterator(field, field, field))
+    val root = builder.paths(start)
+    def cuts(layout: TupleLayout, left: Int, right: Int): Set[TupleLayout] =
+      val result = Set.newBuilder[TupleLayout]
+      val arity = TupleLayout.Arity(left, left, true, right)
+      layout.assign(source, arity)((_, _) => (), result += _)
+      result.result()
+    var seen = Set.empty[TupleLayout]
+    var pending = Set.single[TupleLayout](root)
+    while pending.nonEmpty do
+      val layout = pending.head
+      seen += layout
+      assert(seen.size <= root.graph.size * root.graph.size)
+      val left = cuts(layout, 1, 0)
+      val right = cuts(layout, 0, 1)
+      val both = cuts(layout, 1, 1)
+      assert(left.flatMap(cuts(_, 0, 1)) == both)
+      assert(right.flatMap(cuts(_, 1, 0)) == both)
+      pending = (pending ++ left ++ right) -- seen
 
   // The first spread supplies k layouts. The k iterables at the second spread
   // contribute to a single element flow. Observing each iterable again for each

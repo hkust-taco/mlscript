@@ -133,6 +133,8 @@ final class NewResolverState(val owner: Elaborator.State):
   // view has one identity whichever sequence of substitutions produced it.
   private[semantics] val tupleShapes: Cache[(Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TermShape]), TupleShape] =
     new Cache(_.tupleShapes, identity)
+  private[semantics] val recursiveTuples: Cache[TermSymbol, RecursiveTuples.Layouts] =
+    new Cache(_.recursiveTuples, identity)
   private[semantics] val recordShapes: Cache[(Term.Rcd, Ls[RecordShape.Element], TypeSubstitution), RecordShape] =
     new Cache(_.recordShapes, identity)
   // Canonical types include local alias annotations and annotated argument references,
@@ -774,6 +776,8 @@ final class ResolutionContext private[semantics] (
     cache(state).getOrElseUpdate(key, cache(defining.state).get(key)(using defining).getOrElse(make))(using state.context)
   def canonicalTuple(key: (Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TermShape]))(make: => TupleShape): TupleShape =
     canonical(key._1, _.tupleShapes, key)(shapeView(key._3)(make))
+  private[semantics] def recursiveLayouts(symbol: TermSymbol, literal: Term)(make: => RecursiveTuples.Layouts): RecursiveTuples.Layouts =
+    canonical(literal, _.recursiveTuples, symbol)(make)
   def canonicalRecord(key: (Term.Rcd, Ls[RecordShape.Element], TypeSubstitution))(make: => RecordShape): RecordShape =
     canonical(key._1, _.recordShapes, key)(shapeView(key._3)(make))
   /** The field that the record literal `record` has for its copy of `origin`, a field of a record that it
