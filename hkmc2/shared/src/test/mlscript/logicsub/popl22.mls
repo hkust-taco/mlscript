@@ -1,6 +1,7 @@
 :.
 
 declare fun concat: (Str, Str) -> Str
+// The examples use integer-only operators so each operand needs an Int refinement.
 declare fun (+): (Int, Int) -> Int
 declare fun (<): (Int, Int) -> Bool
 declare fun (==): (Int, Int) -> Bool

@@ -1002,6 +1002,23 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       else if flow.reach eq incoming then result
       else WhenInhabited.result(flow.reach ++ result.domain, result.value)
 
+  /** Read the complete signature of a function selected directly from an
+    * imported or external module. An inline result annotation alone leaves
+    * the function's effects unknown. */
+  private object ModuleFunction:
+    def unapply(sel: NewSel): Opt[(TermDefinition, Term)] = sel.prefix.withoutCaptures match
+      case ref: MemberRef if sel.cls.isEmpty && sel.keyAccess.isEmpty && !sel.hasDynamicTarget =>
+        for
+          owner <- ref.resolvedSym.flatMap(_.asMod)
+          member <- sel.resolvedSym.flatMap(_.asTrm)
+          if member.owner.contains(owner)
+          td <- member.defn
+          if (owner.getState isnt Elaborator.State) || Inheritance.isExternal(td)
+          if td.k === Fun && td.publicParams.nonEmpty && td.resultWrapperAnnotation.isEmpty
+          sign <- td.fullSignature
+        yield td -> sign
+      case _ => N
+
   private def synthesizeValue(t: Term)(using ctx: InfCtx, scope: Scope): Value =
     given CCtx = CCtx.init(t, N)
     def reference(sym: Symbol): Value = ctx.get(sym) match
@@ -1019,6 +1036,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case r: (MemberRef | UnresolvedRef | Term.Super) if failedResolution(r) =>
         WhenInhabited.always(ctx.prim.recovery)
       case r: (SimpleRef | MemberRef) => reference(r.sym)
+      case ModuleFunction(td, sign) => WhenInhabited.always(memberType(td, sign))
       // A lexical class member is selected through its enclosing instance.
       // Only that instance has the class's rigid parameters in this scope.
       case sel @ NewSel(prefix, _, N) if prefix.withoutCaptures.isInstanceOf[SelfRef] && sel.resolvedSym.isDefined =>

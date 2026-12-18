@@ -1,0 +1,20 @@
+:.
+
+// Predef supplies structural equality under both its name and its operator.
+:js
+:expect [true, false, false, true]
+[[1] == [1], [1] != [1], 1 == 'x, Predef.nequals(1, 'x)]
+//│ = [true, false, false, true]
+//│ Type: Object & {0: Bool, 1: Bool, 2: Bool, 3: Bool}
+
+fun equal(a, b) = a == b
+fun different(a, b) = a != b
+//│ Signature of equal: (⊤, ⊤) -> Bool
+//│ Signature of different: (⊤, ⊤) -> Bool
+
+// The signature on a statically selected function includes its latent effect.
+declare module Operations {
+  fun read: Int ->{Str} Bool
+}
+fun use(x: Int) = Operations.read(x)
+//│ Signature of use: (Int) ->{Str} Bool

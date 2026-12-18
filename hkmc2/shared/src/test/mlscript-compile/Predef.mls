@@ -71,7 +71,7 @@ type (>:>) Sup[A, B] = Sub[B, A]
 // * - arrays of values that are pairwise recursively equal;
 // * - instances of the same parameterized MLscript class when all fields are public and recursively equal.
 // TODO: compare lazy arrays and other sequences and collections
-fun (==) equals(a: Any, b: Any): Bool = if
+fun (==) equals: (Any, Any) -> Bool = (a, b) => if
   a === b then true
   a is Array as a and b is Array as b and a.length === b.length then a.every((a, i, ...) => a == b.at(i))
   else a !== unsafe.undefined and a !== null and b !== unsafe.undefined and b !== null and 
@@ -81,7 +81,7 @@ fun (==) equals(a: Any, b: Any): Bool = if
       md !== unsafe.undefined and md.2 !== unsafe.undefined and
         md.2.every(field => field !== null and a!(field) == b!(field))
 
-fun (!=) nequals(a: Any, b: Any): Bool = not a == b
+fun (!=) nequals: (Any, Any) -> Bool = (a, b) => not a == b
 
 
 fun pass1 = Rendering.pass1
