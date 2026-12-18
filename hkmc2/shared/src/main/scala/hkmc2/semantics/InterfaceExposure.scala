@@ -49,6 +49,7 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
   private val work = mutable.Queue.empty[() => Unit]
   private val detach = mutable.ArrayBuffer.empty[() => Unit]
   private val watched = mutable.Set.empty[Any]
+  private val spanStarts = mutable.Map.empty[(TupleLayout.Endpoint, Ls[Marks], ResolutionContext), Int]
   // Keyed by ShapeIdentity.key, like inference hosts' candidates.
   private val exposed = mutable.Set.empty[ShapeIdentity.Key]
   private val sources = mutable.Map.empty[BlockMemberSymbol, MemberRef]
@@ -368,11 +369,15 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
               emit(resolver.instantiateShape(shape, instances).exit(marks),
                 path.via(msg"This value is returned here." -> body.toLoc))
         case _ => ()
-      case tuple: TupleShape => tuple.layout.visitFields(span => watched.add((span, marks, rctx))): field =>
-        // A spread's length can be unknown while its elements still contain
-        // private functions whose inputs become public through this tuple.
-        watch((tuple, field, marks))(resolver.listenTupleField(field)): shape =>
-          emit(shape.exit(marks), path.via(msg"This value is stored in this tuple." -> tuple.source.toLoc))
+      case tuple: TupleShape =>
+        def until(span: TupleLayout.Span): Int =
+          val key = (span.endpoint, marks, rctx)
+          span.claim(spanStarts.get(key))(spanStarts(key) = _)
+        tuple.layout.visitFields(until): field =>
+          // A spread's length can be unknown while its elements still contain
+          // private functions whose inputs become public through this tuple.
+          watch((tuple, field, marks))(resolver.listenTupleField(field)): shape =>
+            emit(shape.exit(marks), path.via(msg"This value is stored in this tuple." -> tuple.source.toLoc))
       case record: RecordShape => record.foreachReadableField(marks, instances): (member, context, bindings) =>
         val field = member.field
         val lookup = MemberLookup.Found(member, context)

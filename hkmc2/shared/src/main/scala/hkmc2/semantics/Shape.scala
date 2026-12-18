@@ -1079,7 +1079,12 @@ final class TupleShape private (val source: Term, val elements: Ls[TupleShape.El
     * As in containsSpread, slicing away the fields keeps the dependency.
     */
   def spreadsFrom(boundary: ResolutionBoundary)(using ResolutionContext): Bool =
-    rctx.state.tupleSpreadDependencies.getOrElseUpdate((this, boundary), elements.exists:
+    // Every residual of a tuple has exactly the parent's spread edges.
+    // Query the parent directly so taking n suffixes needs one cache entry.
+    val root = elements match
+      case TupleShape.Rest(parent, _) :: Nil => parent
+      case _ => this
+    rctx.state.tupleSpreadDependencies.getOrElseUpdate((root, boundary), root.elements.exists:
       case TupleShape.Spread(shape, marks) => marks.hasEntry(boundary) || shape.spreadsFrom(boundary)
       case TupleShape.Rest(parent, _) => parent.spreadsFrom(boundary)
       case _: TupleShape.Segment => false)

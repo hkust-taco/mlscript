@@ -116,7 +116,6 @@ final class NewResolverState(val owner: Elaborator.State):
   val membersCache: Cache[(TermShape, MemberKey), MemberLookup] =
     new Cache(_.membersCache, identity)
   // Shape components of cache keys use ShapeIdentity.key, like hosts' candidates.
-  private[semantics] val joinedSpreadPrefixes: Seen[Object] = new Seen(_.joinedSpreadPrefixes)
   val spreadInputs: Cache[Object, mutable.Set[ShapeIdentity.Key]] =
     new Cache(_.spreadInputs, _.clone())
   val reportedArities: Cache[Object, mutable.Set[Int]] =
@@ -138,10 +137,16 @@ final class NewResolverState(val owner: Elaborator.State):
   // shared across nodes. A tuple can spread the same subgraph many times.
   private[semantics] val restParents: Cache[TupleShape, TupleShape] =
     new Cache(_.restParents, identity)
+  // Different parents that retain the same dependencies can share a
+  // residual. A node cache alone would distinguish every rebuilt prefix.
   private[semantics] val restRepresentatives: Cache[(Term, Ls[TupleShape.Spread], Set[VarSymbol]), TupleShape] =
     new Cache(_.restRepresentatives, identity)
+  // Resolving a slice's runtime signature transports its entire inferred
+  // element type. Cache that work on first use, before instance interning.
   private[semantics] val sliceReceivers: Cache[TupleShape.Slice, InstanceShape] =
     new Cache(_.sliceReceivers, identity)
+  // Binder projection walks the same shared graph, but also follows
+  // fields and retained substitutions. Only final answers can be reused.
   private[semantics] val tupleBinders: Cache[TupleShape, Set[VarSymbol]] =
     new Cache(_.tupleBinders, identity)
   private[semantics] val recordShapes: Cache[(Term.Rcd, Ls[RecordShape.Element], TypeSubstitution), RecordShape] =
@@ -319,10 +324,8 @@ final class NewResolverState(val owner: Elaborator.State):
         patternMatches.front()
         patternMatches.dequeue()
       finally patternMatches.clear()
-  // One binding-to-parameter edge per transformation and activation. Result
-  // subscriptions additionally distinguish the destination of the match.
-  private[semantics] val transformParameters: Seen[(Pattern.Transform, TypeSubstitution)] =
-    new Seen(_.transformParameters)
+  // A result host supplies all successful matches to the same destination
+  // and activation. Replaying it per input would pair every prefix with every suffix.
   private[semantics] val patternSubscriptions:
       Seen[(Pattern.Transform | DefinedPatternShape, FlowSymbol | TempSymbol, TypeSubstitution)] =
     new Seen(_.patternSubscriptions)
@@ -334,8 +337,10 @@ final class NewResolverState(val owner: Elaborator.State):
   // dependency graph has exponentially more paths than nodes.
   private[semantics] val tupleSpreadDependencies: Cache[(TupleShape, ResolutionBoundary), Bool] =
     new Cache(_.tupleSpreadDependencies, identity)
-  private[semantics] val recursiveSpreadSpans: Seen[(IterationFlow, TupleLayout.Span, Marks, TypeSubstitution)] =
-    new Seen(_.recursiveSpreadSpans)
+  // A range skips repeated traversal of long suffixes. The field set
+  // also shares listeners across independent ranges and rebuilt prefixes.
+  private[semantics] val recursiveSpreadStarts: Cache[(IterationFlow, TupleLayout.Endpoint, Marks, TypeSubstitution), Int] =
+    new Cache(_.recursiveSpreadStarts, identity)
   private[semantics] val recursiveSpreadFields: Seen[(IterationFlow, TupleShape.Fixed, Marks, TypeSubstitution)] =
     new Seen(_.recursiveSpreadFields)
   // The values that each pattern parameter exchanges with its arguments, recorded before
@@ -1063,7 +1068,7 @@ private[hkmc2] type TypeInstantiationOwner = AnyDefinitionSymbol | TypeResolutio
   * Publisher storage and listeners remain owned by the consuming resolution graph.
   */
 private[semantics] final class IterationFlow(
-    val elements: TypeResolution, val iterator: Term.App, val next: Term.App,
+    val elements: TypeResolution, val operand: TupleShape, val iterator: Term.App, val next: Term.App,
     val iteratorMember: FlowSymbol, val nextMember: FlowSymbol, val doneMember: FlowSymbol, val valueMember: FlowSymbol)
 
 /** What resolution knows about the implicit namespaces of a reference written in `scope`

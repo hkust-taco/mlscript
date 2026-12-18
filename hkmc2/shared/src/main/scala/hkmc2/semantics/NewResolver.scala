@@ -3285,7 +3285,12 @@ class NewResolver:
         result
       val elements = new TypeResolution(source, messages => resolError(source, messages))
       rctx.recordTemplateBinders(elements, scope)
-      val flow = new IterationFlow(elements, call("iterator"), call("next"),
+      // All prefixes spread the same live element host. Construct the
+      // operand while that host is empty so later observations never
+      // normalize the growing union of inferred elements.
+      val element = TupleShape.TypedField(TypeArgument.invariant(declaredType(elements, Map.empty)), Nil)
+      val operand = TupleShape(source, TupleShape.Unknown(source, element) :: Nil)(this)
+      val flow = new IterationFlow(elements, operand, call("iterator"), call("next"),
         site("iterator member"), site("next member"), site("iteration done"), site("iteration value"))
       def select(value: TermShape, key: MemberKey, site: FlowSymbol)(receive: Listener)(using ResolutionContext): Unit =
         listenInstanceViews(value): view =>
@@ -4193,12 +4198,7 @@ class NewResolver:
             fields.iterator.zipWithIndex.foreach:
               case ((_, pat), index) => matchField(unknown, pat, index)
         matchRebuilt(shape, output)(matched)
-      case trans @ Pattern.Transform(pat, parameters, transform) =>
-        // The transform is lowered to a separate lambda. Its source references
-        // already name these parameter symbols, not the aliases used by guards.
-        if parameters.nonEmpty && rctx.state.transformParameters.add((trans, rctx.instances)) then
-          parameters.foreach: (binding, parameter) =>
-            pipeTerm(Term.SimpleRef(binding)(N), parameter)
+      case trans @ Pattern.Transform(pat, _, transform) =>
         // A transformation can be constant. Its result alone says nothing about
         // whether the input passed the nominal test in this alternative.
         matchObservedShapePat(shape, pat, destination): _ =>
@@ -6516,21 +6516,19 @@ class NewResolver:
                       // step. Waiting for the same literal to recur enumerates the
                       // orders of all those alternatives. Join their elements here,
                       // preserving the fixed positions outside this operand.
-                      candidate.layout.visitFields(span =>
-                        rctx.state.recursiveSpreadSpans.add((flow, span, marks, rctx.instances))): field =>
+                      def until(span: TupleLayout.Span): Int =
+                        val starts = rctx.state.recursiveSpreadStarts
+                        val key = (flow, span.endpoint, marks, rctx.instances)
+                        span.claim(starts.get(key))(starts(key) = _)
+                      candidate.layout.visitFields(until): field =>
                         if rctx.state.recursiveSpreadFields.add((flow, field, marks, rctx.instances)) then
                           // Compose the path as for an exact spread, including on
                           // declared fields whose type references remain deferred.
                           listenTupleField(field.withMarks(marks :: Nil)): value =>
                             flow.elements.publish(TypeShape.Inferred(value))
                     case _ => listenIterableElements(shape, flow)
-                  // All observations feed the same live element host. Publish
-                  // its operand once per prefix so later inputs need no new
-                  // traversal of the growing set of inferred element types.
-                  if rctx.state.joinedSpreadPrefixes.add(spreadKey) then
-                    val element = TupleShape.TypedField(TypeArgument.invariant(declaredType(flow.elements, Map.empty)), Nil)
-                    val spread = TupleShape(term, TupleShape.Unknown(term, element) :: Nil)(this)
-                    extend(TupleShape.Spread(spread, NoMarks))
+                  if inputs.add(ShapeIdentity.key(flow.operand)) then
+                    extend(TupleShape.Spread(flow.operand, NoMarks))
             listenTerm(term): value =>
               if compatibleActivations(prefix, rctx.instances) then value match
                 // A known layout supplies every position directly. Expanding

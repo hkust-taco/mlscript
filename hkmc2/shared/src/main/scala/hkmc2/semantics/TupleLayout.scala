@@ -17,9 +17,9 @@ private[semantics] sealed trait TupleLayout:
   def segments: Ls[Segment]
   /** Every possible element, for iteration and interface exposure. */
   def fields: Iterator[Fixed]
-  /** Visit every field, allowing a consumer to skip the remaining suffix
-    * once it has already visited it under the same scope and substitution. */
-  def visitFields(fresh: TupleLayout.Span => Bool)(visit: Fixed => Unit): Unit = fields.foreach(visit)
+  /** Visit fields up to the first position already covered by this consumer.
+    * Use the same coverage only within one scope and substitution. */
+  def visitFields(until: TupleLayout.Span => Int)(visit: Fixed => Unit): Unit = fields.foreach(visit)
   /** Possible fields at a zero-based index, ignoring shorter sequences. */
   def at(index: Int): Ls[Fixed]
   /** The minimum length, counting each fixed field once. */
@@ -80,10 +80,22 @@ private[semantics] object TupleLayout:
     * blocks by identity so hashing a slice never reads the entire literal.
     */
   final class Block(val fields: Vector[TupleShape.Field])
+  type Endpoint = (Block, Int, Ls[Marks])
   /** A nonempty interval of a fixed tuple. Slicing and spreading change
     * only its endpoints and the marks to apply when a field is read.
     */
   final case class Span(block: Block, start: Int, end: Int, marks: Ls[Marks]):
+    /** Slices ending at the same position are nested. The consumer needs
+      * only their leftmost start, even if it sees shorter slices first. */
+    def endpoint: Endpoint = (block, end, marks)
+    /** Reserve the newly reached prefix before any field can re-enter
+      * this consumer. Return its exclusive upper bound in the block.
+      */
+    def claim(previous: Opt[Int])(record: Int => Unit): Int =
+      val limit = previous.getOrElse(end)
+      if start >= limit then start else
+        record(start)
+        limit
     def size: Int = end - start
     def at(i: Int): Fixed =
       val field = block.fields(start + i)
@@ -100,10 +112,11 @@ private[semantics] object TupleLayout:
     def variable: Bool = false
     def segments: Ls[Segment] = fields.toList
     def fields: Iterator[Fixed] = prefix.iterator ++ Iterator.range(0, span.size).map(span.at)
-    override def visitFields(fresh: Span => Bool)(visit: Fixed => Unit): Unit =
+    override def visitFields(until: Span => Int)(visit: Fixed => Unit): Unit =
       prefix.foreach(visit)
+      val count = until(span) - span.start
       var i = 0
-      while i < span.size && fresh(span.copy(start = span.start + i)) do
+      while i < count do
         visit(span.at(i))
         i += 1
     private def field(i: Int): Fixed =

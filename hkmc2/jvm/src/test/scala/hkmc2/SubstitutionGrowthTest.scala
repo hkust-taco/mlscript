@@ -233,22 +233,28 @@ class SubstitutionGrowthTest extends AnyFunSuite:
         case pattern: PatternDef => context.patternResultsOf(pattern.sym).get.input.currentShapes
       // Counting inputs alone misses a full traversal of every suffix.
       // Follow all the fields a consumer of the pattern inputs would see.
-      val seen = scala.collection.mutable.Set.empty[(TupleLayout.Span, Marks)]
+      val starts = scala.collection.mutable.Map.empty[(TupleLayout.Endpoint, Marks), Int]
       var visits = 0
       var count = 0
       inputs.foreach: candidates =>
         count += candidates.size
         candidates.foreach:
           case Marked(tuple: TupleShape, marks) =>
-            tuple.layout.visitFields(span => seen.add((span, marks)))(_ => visits += 1)
+            def until(span: TupleLayout.Span): Int =
+              val key = (span.endpoint, marks)
+              span.claim(starts.get(key))(starts(key) = _)
+            tuple.layout.visitFields(until)(_ => visits += 1)
           case _ => ()
-      (count, visits)
-    withClue(s"Pattern inputs and field visits for $sizes operands: $counts "):
-      val (start, fields) = counts.head
+      (count, visits, starts.size)
+    withClue(s"Pattern inputs, field visits and suffix endpoints for $sizes operands: $counts "):
+      val (start, fields, endpoints) = counts.head
       assert(start > 0 && fields > 0)
       sizes.lazyZip(counts).foreach: (k, current) =>
         assert(current._1 * sizes.head <= start * k)
         assert(current._2 * sizes.head <= fields * k)
+        // Every generated input uses the same pattern and only trims from
+        // the left. Longer inputs introduce no new right endpoints.
+        assert(current._3 == endpoints)
 
   // The first spread supplies k layouts. The k iterables at the second spread
   // contribute to a single element flow. Observing each iterable again for each
