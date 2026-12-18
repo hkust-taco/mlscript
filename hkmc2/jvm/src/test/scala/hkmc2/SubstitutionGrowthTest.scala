@@ -74,10 +74,10 @@ class SubstitutionGrowthTest extends AnyFunSuite:
     assert(errors.isEmpty, s"Unexpected errors in ${file.baseName}:\n${errors.map(_.theMsg).mkString("\n")}")
     artifact
 
-  private def measure(name: Str, source: Str): Measurement = measure(sourceFile(name, source))
+  private def measure(name: Str, source: Str): Measurement = measure(compile(sourceFile(name, source)))
 
-  private def measure(file: os.Path): Measurement =
-    val state = compile(file).state.newResolverState.context
+  private def measure(artifact: CompilerCache.Artifact): Measurement =
+    val state = artifact.state.newResolverState.context
     Measurement(state.allocatedShapeViewCount, state.largestRetainedSubstitution,
       state.activationContextCount, state.allocatedTypeInstanceCount, state.state.typeReferences.size)
 
@@ -185,18 +185,50 @@ class SubstitutionGrowthTest extends AnyFunSuite:
         assert(m.views <= 2 * k + 4)
         assert(m.activations <= 2 * k + 4)
 
+  // Diff tests cannot measure the cost of each host in a cached inference graph.
+  // Keep the whole batch live so the JVM cannot eliminate unused allocations.
+  test("sparse inference graphs have a small per-host allocation cost"):
+    val allocation = allocationCounter
+    val hosts = new Array[TermShapeHost](10000)
+    def populate(): Unit =
+      var i = 0
+      while i < hosts.length do
+        hosts(i) = new TermShapeHost
+        i += 1
+    populate()
+    val before = allocation.getCurrentThreadAllocatedBytes
+    populate()
+    val bytes = allocation.getCurrentThreadAllocatedBytes - before
+    assert(hosts.forall(_.shapes.isEmpty))
+    // Allow for JVMs with uncompressed references as well as compressed ones.
+    assert(bytes <= hosts.length * 512L, s"Allocated ${bytes / hosts.length} bytes per inference host")
+
   // Constructor patterns synthesize omitted type arguments in the pattern's
   // lexical scope. Missing that scope made recursive FingerTreeList patterns
   // retain unrelated callers' binders, allocating over 15000 views. The generic
   // IterableBase signatures add views at the tree's constructor-pattern sites;
-  // skipping wildcard field reads keeps the current fixture near 3200 views.
+  // skipping wildcard field reads limits the number of those views.
+  // Inferring the recursive middle's element type at each call retains over
+  // 105,000 candidates. Passing Node[T] directly keeps the count near 67,000.
   // Check allocations independently of machine-dependent timeouts; the .mls
   // tests cover observable behavior.
   test("FingerTreeList constructor-pattern inference stays bounded"):
-    val m = measure(TestFolders.compileTestDir(os.pwd) / "FingerTreeList.mls")
+    val artifact = compile(TestFolders.compileTestDir(os.pwd) / "FingerTreeList.mls")
+    val m = measure(artifact)
+    val candidates = artifact.state.newResolverState.completedNodes.iterator.map(_.shapes.size).sum
     withClue(s"FingerTreeList inference: $m"):
       assert(m.largestSubstitution <= 4)
       assert(m.views < 3500)
+      assert(candidates < 80000, s"Retained $candidates candidates")
+
+  // The heterogeneous marker array gives the Splice constructor no element
+  // type. Inferring it through the recursive collection interface retains
+  // about 59,000 listeners, mostly on synthesized hosts that a diff test
+  // cannot observe. Explicit element arguments keep the count below 18,000.
+  test("LazyFingerTree splice construction bounds resolver subscriptions"):
+    val artifact = compile(TestFolders.compileTestDir(os.pwd) / "LazyFingerTree.mls")
+    val listeners = artifact.state.newResolverState.completedNodes.iterator.map(_.listeners.size).sum
+    assert(listeners < 25000, s"LazyFingerTree retained $listeners listeners")
 
   // A diff test cannot observe the subscriptions that propagate field values
   // across recursive spreads. The two recursive branches of toNodes, followed

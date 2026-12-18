@@ -23,6 +23,8 @@ import subprocess
 import sys
 import time
 
+import patterns
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 # Relative to the checkout being measured, which for perf/confirm.py may not be ROOT.
 JS_BUNDLE = "hkmc2Perf/js/target/scala-3.8.4/hkmc2perf-opt/Perf.mjs"
@@ -73,6 +75,9 @@ def iterations(quick):
         run_procs=1 if quick else 5,     # Node.js processes running the emitted code
         run_warmup=1 if quick else 3,
         run=2 if quick else 10,
+        pattern_procs=1 if quick else 3,
+        pattern_warmup=1 if quick else 10,
+        pattern_run=2 if quick else 9,
         jvm_worksheet=1 if quick else 3,
         js_worksheet=1 if quick else 3,
     )
@@ -176,6 +181,7 @@ class Results:
     def __init__(self):
         self.time, self.memory, self.samples = [], [], {}
         self.jvm_times_ms = {}
+        self.pattern_runs = {}
 
     def add(self, name, unit, samples, extra=""):
         value = statistics.median(samples)
@@ -184,7 +190,7 @@ class Results:
             entry["range"] = f"{round(min(samples), 2)} .. {round(max(samples), 2)}"
         if extra:
             entry["extra"] = extra
-        (self.time if unit == "ms" else self.memory).append(entry)
+        (self.memory if unit == "MB" else self.time).append(entry)
         self.samples[name] = samples
         log(f"  {name}: {entry['value']} {unit}")
 
@@ -228,6 +234,12 @@ def jvm_warm(c, r, app, files, n):
             allocated.append(res["allocated_bytes"])
         rss.append(peak)
     r.jvm_times_ms[app] = times
+
+    if app in patterns.MODES:
+        suffix = LATE_SUFFIX if n["warmup"] == LATE.start else ""
+        r.ms(f"{app} / patterns / compile / JVM warm{suffix}",
+             [t for process in times for t in process[n["warmup"]:]], "all recursive pattern modules")
+        return
 
     def report(window, suffix):
         # Slice each JVM separately before pooling. The allocation samples correspond
@@ -286,6 +298,14 @@ def run(c, r, app, files, n):
     r.mb(f"{app} / run / peak RSS", rss)
 
 
+def run_patterns(c, r, app, files, n):
+    patterns.measure(c, r, app, patterns.SHARED, n, NODE)
+
+
+def run_large_patterns(c, r, app, files, n):
+    patterns.measure(c, r, app, patterns.LARGE, n, NODE)
+
+
 def jvm_worksheet(c, r, app, files, n):
     """Measure JVM session load time and memory after loading the Prelude, Predef and a few modules."""
     jvm_time, jvm_heap, jvm_rss = [], [], []
@@ -340,10 +360,17 @@ def steps():
             yield step, app, [f"{app} / {m}" for m in metrics]
     for step, metrics in WORKSHEET_STEPS:
         yield step, None, metrics
+    for mode in patterns.MODES:
+        yield jvm_warm, mode, [f"{mode} / patterns / compile / JVM warm{LATE_SUFFIX}"]
+        yield run_patterns, mode, [patterns.run_name(mode, patterns.SHARED)]
+    yield run_large_patterns, "compiled", [patterns.run_name("compiled", patterns.LARGE)]
 
 
 def run_step(checkout, results, step, app, n):
-    files = closure([APPS[app]], checkout.root) if app else []
+    if app in patterns.MODES:
+        files = patterns.prepare(checkout.root, app) if step is jvm_warm else []
+    else:
+        files = closure([APPS[app]], checkout.root) if app else []
     step(checkout, results, app, files, n)
 
 
@@ -363,7 +390,10 @@ def write(results, out, n):
     with open(os.path.join(out, "memory.json"), "w") as f:
         json.dump(results.memory, f, indent=2)
     with open(os.path.join(out, "raw.json"), "w") as f:
-        json.dump({"meta": meta, "samples": results.samples, "jvm_times_ms": results.jvm_times_ms}, f, indent=2)
+        json.dump({"meta": meta, "samples": results.samples, "jvm_times_ms": results.jvm_times_ms,
+                   "pattern_runs_us": results.pattern_runs}, f, indent=2)
+    if results.pattern_runs:
+        Path(out, "patterns.md").write_text(patterns.report(results))
 
 
 def main():

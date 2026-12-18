@@ -23,12 +23,14 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import statistics
 import subprocess
 import sys
 
 import bench
 import compare
+import patterns
 
 # Locks the baseline worktree, and identifies it as the one this script may reset and clean.
 REASON = "MLscript performance baseline"
@@ -133,6 +135,23 @@ def alternating_runs(plan, checkouts, pairs):
     """Yield each side and its results for a range of zero-based pairs, alternating the order."""
     if pairs.start == 0:
         # Prepare emitted modules only once, even if the execution benchmark continues past pair two.
+        modes = {app for step, app, _ in plan if step in (bench.run_patterns, bench.run_large_patterns)}
+        if modes:
+            # Unlike a full run, a runtime-only recheck may start without the MLscript runtime.
+            for side, c in checkouts.items():
+                files = bench.closure(["hkmc2/shared/src/test/mlscript-compile/Runtime.mls"], c.root)
+                for mode in sorted(modes):
+                    files.extend(patterns.prepare(c.root, mode))
+                try:
+                    c.measure(c.java + ["compile", "1"] + files)
+                except SystemExit as e:
+                    # Both sides compile this checkout's pattern sources, which may use syntax that the
+                    # baseline's compiler predates. The compiler writes every module, including those
+                    # that report errors. Discard them so that the runs of that side fail and each round
+                    # leaves out its samples, without abandoning the other flagged metrics.
+                    bench.log(f"  Compiling the pattern workloads failed on {side}: {e}")
+                    for mode in modes:
+                        shutil.rmtree(Path(c.root, patterns.directory(mode)), ignore_errors=True)
         for step, app, _ in plan:
             if step is bench.run:
                 for c in checkouts.values():

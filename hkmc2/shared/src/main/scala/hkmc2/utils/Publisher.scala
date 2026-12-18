@@ -22,8 +22,10 @@ object CandidateKey:
   * deduplication; the append-only buffer permits bounded replay during callbacks.
   */
 final class Candidates[A](key: CandidateKey[A]) extends Iterable[A]:
-  private val keys = mutable.HashSet.empty[Any]
-  private val ordered = ArrayBuffer.empty[A]
+  // Most inference hosts retain zero or one candidate. Reserve enough space
+  // for two in both collections, accounting for the hash table's load factor.
+  private val keys = new mutable.HashSet[Any](4, 0.75)
+  private val ordered = new ArrayBuffer[A](2)
   def add(candidate: A)(using ResolutionContext): Bool =
     val added = keys.add(key(candidate))
     if added then ordered += candidate
@@ -84,10 +86,13 @@ object Publisher:
   private[hkmc2] final class Data[A](key: CandidateKey[A]):
     private[hkmc2] var owner: NewResolverState | Null = null
     private[hkmc2] var completed = false
-    val listeners: ArrayBuffer[ShapeListener[A]] = ArrayBuffer.empty
+    // Even unused syntax owns a host. Reserving the default 16 slots in each
+    // buffer wastes space across a cached unit. Most hosts have at most two
+    // listeners, and interface exposure usually needs at most one observer.
+    val listeners = new ArrayBuffer[ShapeListener[A]](2)
     val shapes: Candidates[A] = Candidates(key)
     // Pass-local observers never become part of a copied inference graph.
-    private val observers: ArrayBuffer[ShapeListener[A]] = ArrayBuffer.empty
+    private val observers = new ArrayBuffer[ShapeListener[A]](1)
     def observe(listener: ShapeListener[A])(using state: ResolutionContext): () => Unit =
       val data = state.local(this)
       data.observers += listener

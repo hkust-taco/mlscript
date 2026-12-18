@@ -155,6 +155,15 @@ if [1, 0] is @compile Inspect as output then [output, calls]
 //│ = [[1, 1, [1, 0]], 1]
 
 
+// Both alternatives pass x to the branch. A rejecting guard must leave
+// its transformation unevaluated even though the branch reads it.
+:expect [false, 0]
+fun guardedAlias(xs) =
+  if xs is (([Partial as x, y] | [y, Partial as x, _]) where y == 1) then x else false
+[guardedAlias([1, 0]), guardedAlias([1, 0, 1])]
+//│ = [false, 0]
+
+
 // An anonymous argument can also supply a partial transformation.
 :expect false
 if Pair([1], 1) is Wrapper(x => Zero.apply(x)) as result then result else false

@@ -28,12 +28,12 @@ pattern Expand = [1] => ['x, 'y]
 
 :expect [4, "XY", [0, "x", "y", 3]]
 if [0, 1, 2] is [0, ..Expand, 2 => 3] as result then
-  [result.length, result.1.toUpperCase() + result.2.toUpperCase(), result.materialize()]
+  [result.length, result.1.toUpperCase() + result.2.toUpperCase(), [...result.materialize()]]
 //│ = [4, "XY", [0, "x", "y", 3]]
 
 open annotations.{ compile }
 
 :expect [4, "XY", [0, "x", "y", 3]]
 if [0, 1, 2] is @compile [0, ..Expand, 2 => 3] as result then
-  [result.length, result.1.toUpperCase() + result.2.toUpperCase(), result.materialize()]
+  [result.length, result.1.toUpperCase() + result.2.toUpperCase(), [...result.materialize()]]
 //│ = [4, "XY", [0, "x", "y", 3]]

@@ -69,12 +69,14 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
     val candidates = pattern.variables.symbols
     if candidates.isEmpty then Nil
     else
-      val used = SplitCompiler.referencedSymbols(guard)
+      val used = SplitCompiler.referencedSymbols(Iterator.single(guard))
       candidates.filter(used.contains)
 
-  /** Instantiate an anonymous pattern. */
-  def apply(pattern: SP): (Pat, Context) = scoped("ucs:instantiation"):
-    val entryPoint = instantiate(pattern)(using Map.empty)
+  /** Instantiate an anonymous pattern. The instantiated pattern binds the variables in `exported`, which are
+    * bindings of `pattern`, and no other variable of `pattern`.
+    */
+  def apply(pattern: SP, exported: Iterator[SP.Binding]): (Pat, Context) = scoped("ucs:instantiation"):
+    val entryPoint = inScope(pattern, exported)(using Map.empty)
     (entryPoint, runInstantiationLoop)
   
   /** Run the loop to recursively instantiate needed patterns. */
@@ -141,9 +143,12 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
       binding.aliases.map(alias => alias.symbol -> binding.symbol)
     loop(pattern)(using subst, outputs.toMap)
 
-  /** Instantiate the given pattern with a substitution map. */
-  def instantiate(pattern: SP)(using Instantiator.Subst): Pat =
-    inScope(pattern, pattern.variables.varMap.valuesIterator)
+  /** Select the bindings needed by a guard or transformation in pattern order.
+    * Index the reads once so a wide pattern that uses every binding takes linear time.
+    */
+  private def readBindings(pattern: SP, reads: Iterator[VarSymbol]): Iterator[SP.Binding] =
+    val symbols = reads.toSet
+    pattern.variables.varMap.valuesIterator.filter(binding => symbols.contains(binding.symbol))
 
   private def loop(pattern: SP)(using subst: Instantiator.Subst, outputs: Map[VarSymbol, VarSymbol]): Pat = pattern match
     case SP.Constructor(target, arguments) => target.resolvedSym match
@@ -233,9 +238,13 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
     case alias @ SP.Alias(pattern, id) => outputs.get(alias.symbol) match
       case N => loop(pattern)
       case S(symbol) => Rename(loop(pattern), symbol)
-    // Pattern arguments are accessible throughout the pattern.
+    // Pattern arguments are accessible throughout the pattern. The variables of
+    // `pattern` are visible only in the transformation, so the match computes
+    // only those that it reads.
     case SP.Transform(pattern, parameters, transform) =>
-      Extract(instantiate(pattern), parameters, close(transform))
+      val used = SplitCompiler.transformParameters(parameters, transform)
+      val exported = readBindings(pattern, used.iterator.map(_._1))
+      Extract(inScope(pattern, exported), used, close(transform))
     case SP.Annotated(pattern, annotations) =>
       // Currently, we only support `@compile` annotation, so here we only
       // check whether this annotation exists, and report an error for all
@@ -258,4 +267,8 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
       // can also read bindings that do not escape its alternative.
       val exports = inner.variables.varMap.valuesIterator.flatMap: binding =>
         outputs.get(binding.first.symbol).map(binding.symbol -> _)
-      Guarded(instantiate(inner), guardInputs(inner, guard), exports.toList, close(guard))
+      .toList
+      val inputs = guardInputs(inner, guard)
+      // Only the guard and the enclosing pattern read the bindings of `inner`.
+      val read = readBindings(inner, inputs.iterator ++ exports.iterator.map(_._1))
+      Guarded(inScope(inner, read), inputs, exports, close(guard))

@@ -173,7 +173,7 @@ trait TermSynthesizer(using State):
     app(tupleGet, tup(fld(t), fld(int(i))), s)
   
   /** Pass the middle of a tuple to a spread pattern, dropping `i` leading
-    * and `j` trailing elements. A lazy spread takes a view of an array.
+    * and `j` trailing elements. A lazy spread snapshots the middle at match time.
     */
   protected final def callTupleSlice(t: Term, kind: syntax.SpreadKind, i: Int, j: Int): Term =
     val slice = if kind.isEager then tupleSlice else tupleLazySlice
@@ -279,14 +279,16 @@ trait TermSynthesizer(using State):
     ) ~: alternative
   
   /** Makes a branch matching `scrut` against a tuple with at least as many elements as `leading` and `trailing`
-    * together, which it binds to the leading and trailing elements, and `spread` to the elements in between.
+    * together, which it binds to the leading and trailing elements. `bindMiddle` wraps the split that follows
+    * the leading elements in a binding of the elements in between, given the slice that computes them; it can
+    * omit that binding when the split never reads it.
     * The tuple pattern is located at `loc`, which is the location of the source pattern it is compiled from, if any.
     */
   protected final def makeTupleBranch(
     scrut: => Term.SimpleRef,
     leading: Ls[LocalVarSymbol],
     kind: syntax.SpreadKind,
-    spread: LocalVarSymbol,
+    bindMiddle: (=> Term, Split) => Split,
     trailing: Ls[LocalVarSymbol],
     consequent: => Split,
     alternative: Split,
@@ -297,7 +299,7 @@ trait TermSynthesizer(using State):
         val reverseIndex = trailing.size - index
         val label = s"the last $reverseIndex-th element of the tuple"
         Split.Let(arg, callTupleGet(scrut, -reverseIndex, label), innerSplit)
-    val split1 = Split.Let(spread, callTupleSlice(scrut, kind, leading.size, trailing.size), split0)
+    val split1 = bindMiddle(callTupleSlice(scrut, kind, leading.size, trailing.size), split0)
     val split2 = leading.iterator.zipWithIndex.foldRight(split1):
       case ((arg, index), innerSplit) =>
         val label = s"the first ${index + 1}-th element of the tuple"

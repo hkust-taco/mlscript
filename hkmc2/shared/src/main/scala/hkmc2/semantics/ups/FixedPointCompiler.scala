@@ -397,7 +397,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     * — which is returned — covers them all. */
   private def instantiateGroups(groups: Ls[Ls[SP]]): (Ls[Ls[Pat]], Context) =
     val instantiator = new Instantiator(splitCompiler)
-    val results = groups.map(_.map(instantiator(_)))
+    val results = groups.map(_.map(pattern => instantiator(pattern, pattern.variables.varMap.valuesIterator)))
     (results.map(_.map(_._1)), results.flatten.last._2)
 
   /** The post pattern processes the final normal form; the definition's
