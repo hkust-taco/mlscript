@@ -52,6 +52,9 @@ object NewResolverState:
     def get(key: K)(using ResolutionContext): Opt[V] =
       val value = lookup(key)
       if value == null then N else S(value.nn)
+    /** Entries retained by this context, excluding those visible only through an inherited lookup. */
+    private[semantics] def localSize(using context: ResolutionContext): Int =
+      entries.get(context).fold(0)(_.size)
     def getOrElseUpdate(key: K, value: => V)(using ResolutionContext): V =
       val previous = lookup(key)
       if previous != null then previous.nn else
@@ -172,7 +175,7 @@ final class NewResolverState(val owner: Elaborator.State):
   private[semantics] val shapeIdentities = mutable.HashMap.empty[ShapeIdentity.View, ShapeIdentity.View]
   private[semantics] val substitutions = mutable.HashMap.empty[TypeSubstitution, TypeSubstitution]
   private[semantics] val typeReferences = new DeclaredType.References(substitutions)
-  val membersCache: Cache[(TermShape, MemberKey), MemberLookup] =
+  val membersCache: Cache[(ShapeIdentity.Key, MemberKey), (NonMarkedShape, MemberLookup)] =
     new Cache(_.membersCache, identity)
   // Shape components of cache keys use ShapeIdentity.key, like hosts' candidates.
   val spreadInputs: Cache[Object, mutable.Set[ShapeIdentity.Key]] =
