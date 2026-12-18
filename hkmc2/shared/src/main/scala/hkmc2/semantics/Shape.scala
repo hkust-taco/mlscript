@@ -1062,15 +1062,14 @@ final class TupleShape private (val source: Term, val elements: Ls[TupleShape.El
     collection.fold[TermShape](arrayParent)(resolver.instantiateShape(_, instances))
   def arrayParent(using ResolutionContext): NominalInstanceView = resolver.tupleArrayParent(this)
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool = runtimeParent.isInstanceOfClass(cls)
-  private lazy val sourceSegments: Ls[TupleShape.Segment] = elements.flatMap:
-    case segment: TupleShape.Segment => segment :: Nil
-    case TupleShape.Rest(_, segments) => segments
-    case TupleShape.Spread(shape, marks) => shape.segments.map:
-      case field: TupleShape.Fixed => field.withMarks(marks :: Nil)
-      case TupleShape.Unknown(source, element) => TupleShape.Unknown(source, element.withMarks(marks :: Nil))
-  lazy val segments: Ls[TupleShape.Segment] = sourceSegments.map:
-    case field: TupleShape.Fixed => field.instantiate(instances)
-    case TupleShape.Unknown(source, element) => TupleShape.Unknown(source, element.instantiate(instances))
+  private[semantics] lazy val layout: TupleLayout = TupleLayout(this)
+  /** Deliver possible positions and slices, retaining the original dependency
+    * graph when slicing a slice. Only a whole eager tuple can reuse its input. */
+  private[semantics] def assign(arity: TupleLayout.Arity)(fieldAt: (Int, TupleShape.Fixed) => Unit,
+      restAt: TupleShape => Unit)(using ResolutionContext): Unit =
+    layout.assign(source, arity)(fieldAt, remaining =>
+      if collection.isEmpty && remaining == layout then restAt(this)
+      else restAt(TupleShape.restView(this, remaining)(resolver)))
   /** Does this candidate already depend on the given producer in the given context?
     * `source` identifies the producer by syntax-node identity; `marks` distinguish
     * its spread contexts. Inspect the selected dependency tree, not flattened
@@ -1083,7 +1082,7 @@ final class TupleShape private (val source: Term, val elements: Ls[TupleShape.El
     * proof of runtime recursion: contexts have only the precision of their marks.
     */
   def containsSpread(source: Term, marks: Marks): Bool = elements.exists:
-    case _: TupleShape.Segment => false
+    case _: TupleShape.Segment | _: TupleShape.Regular => false
     case TupleShape.Rest(shape, _) => shape.containsSpread(source, marks)
     case TupleShape.Spread(shape, inner) =>
       ((shape.source is source) && inner == marks) || shape.containsSpread(source, marks)
@@ -1092,19 +1091,7 @@ final class TupleShape private (val source: Term, val elements: Ls[TupleShape.El
   def toLoc: Opt[Loc] = source.toLoc
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup = MemberKey.index(name) match
     case S(index) if index >= 0 =>
-      // An unknown-length segment can be empty. After reaching one, every
-      // following field whose minimum position is at most `index` is possible.
-      // Keep an exact prefix precise, and stop once fixed fields alone have
-      // passed the index; later segments cannot move those fields backwards.
-      def loop(rest: Ls[TupleShape.Segment], index: Int, uncertain: Bool): Ls[TupleShape.Fixed] = rest match
-        case (field: TupleShape.Fixed) :: tail =>
-          if index == 0 then field :: Nil
-          else if uncertain then field :: loop(tail, index - 1, true)
-          else loop(tail, index - 1, false)
-        case (segment: TupleShape.Unknown) :: tail =>
-          segment.element :: loop(tail, index, true)
-        case Nil => Nil
-      loop(segments, index, false) match
+      layout.at(index) match
         case Nil => MemberLookup.Missing
         case fields => MemberLookup.Indexed(fields, Nil)
     case _ => collectionMember(name, NoMarks)
@@ -1316,26 +1303,30 @@ object TupleShape:
       case _ => false
   def unknown(source: Term)(resolver: NewResolver)(using ResolutionContext): TupleShape =
     TupleShape(source, Unknown(source, UnknownField(source, Nil)) :: Nil)(resolver)
-  /** Retain the original candidate as well as the selected residual segments:
-    * flattening away the parent would hide recursive producer dependencies from
-    * containsSpread, allowing recursion through rest slicing to evade widening. */
-  final case class Rest(shape: TupleShape, segments: Ls[Segment]) extends Element:
-    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), shape.hashCode, segments.hashCode)
+  private[semantics] final case class Regular(path: TupleAutomaton.Paths) extends Element:
+    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), path.hashCode)
     protected def sameValue(other: ValueKey): Bool = other match
-      case that: Rest => shape == that.shape && segments == that.segments
+      case that: Regular => path == that.path
       case _ => false
-  /** A view of `tuple` retaining the fields in `segments`, possibly with their
+  /** The original candidate carries recursive dependencies even when the
+    * residual layout no longer contains the fields that introduced them. */
+  private[semantics] final case class Rest(shape: TupleShape, layout: TupleLayout) extends Element:
+    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), shape.hashCode, layout.hashCode)
+    protected def sameValue(other: ValueKey): Bool = other match
+      case that: Rest => shape == that.shape && layout == that.layout
+      case _ => false
+  /** A view of `tuple` retaining the fields in `layout`, possibly with their
     * lengths widened by rest slicing. A view of another view refers to that view's parent:
     * a view contributes no spreads of its own, so containsSpread gives the same
     * answer for the parent as for the intermediate view. Nesting views instead
     * would make the candidate's identity record the order in which fields were
     * removed. For `if xs is [x, ...rest] then f(rest); [...rest, x] then f(rest)`
     * on an n-tuple, that yields 2^n candidates for only O(n^2) distinct layouts. */
-  def restView(tuple: TupleShape, segments: Ls[Segment])(resolver: NewResolver)(using ResolutionContext): TupleShape =
+  private[semantics] def restView(tuple: TupleShape, layout: TupleLayout)(resolver: NewResolver)(using ResolutionContext): TupleShape =
     val parent = tuple.elements match
       case Rest(parent, _) :: Nil => parent
       case _ => tuple
-    TupleShape(tuple.source, Rest(parent, segments) :: Nil)(resolver)
+    TupleShape(tuple.source, Rest(parent, layout) :: Nil)(resolver)
 
 
 /** A record field found by member lookup: a field that the record declares, or the record's own copy of a field
