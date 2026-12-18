@@ -220,6 +220,29 @@ Summed.apply(Cons(1, Cons(2, Cons(3, Nil))))
 Summed.apply(Cons(1, Cons("2", Nil)))
 //│ ═══[RUNTIME ERROR] Error: match error
 
+// Matching the list can finish before computing the sum exhausts the JS stack.
+// Build the input iteratively and compare both operations on the same list.
+// Keep the depth adjustable since the overflow point depends on the JS engine.
+open annotations.{ compile }
+
+fun ones(n) = {
+  let xs = Nil
+  let i = 0
+  while i < n do
+    set xs = Cons(1, xs)
+    set i += 1
+  xs
+}
+
+fun ordinarySum(xs) = if xs is Summed as sum then sum else -1
+fun compiledSum(xs) = if xs is @compile Summed as sum then sum else -1
+
+:expect [true, true, 512, 512]
+fun checkSums(items) =
+  [items is Summed, items is @compile Summed, ordinarySum(items), compiledSum(items)]
+checkSums(ones(512))
+//│ = [true, true, 512, 512]
+
 
 // Arity errors.
 
