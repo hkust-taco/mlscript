@@ -1192,14 +1192,26 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   trace[InfType](s"${ctx.lvl}. Typing ${t.showDbg}", _.showDbg):
     given CCtx = CCtx.init(t, N)
     def unsupported() = error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil, N)
+    // A selection needs a receiver before it can check a field. Carry a
+    // failed receiver through the selection without inventing a field type.
+    def withReceiver(prefix: Term)(select: Value => InfType): InfType =
+      val receiver = evaluate(prefix)
+      if ctx.evaluation.dead then Bot
+      else if receiver.value === ctx.prim.recovery then ctx.prim.recovery
+      else select(receiver)
+    def structural(prefix: Term, label: Tree.Ident, receiver: Value): InfType =
+      val result = freshVar(t, "")
+      constrain(tryMkMono(receiver.value, prefix), InfCtx.refinedObj((label -> result) :: Nil))
+      result
     t match
       case Term.Error() => ctx.prim.recovery
       case UnitVal() | OmittedResult() => ctx.prim.unitTy
       case Lit(lit) => InfCtx.litTy(lit)
-      case sel: NewSel =>
-        // A selection needs a receiver before it can check a field. Carry a
-        // failed receiver through the selection without inventing a field type.
-        val receiver = evaluate(sel.prefix)
+      // A quoted field uses a runtime lookup, but its literal key fixes
+      // the label required of the receiver.
+      case DynSel(prefix = prefix, fld = key @ Lit(StrLit(name)), arrayIdx = false, checked = false) =>
+        withReceiver(prefix)(structural(prefix, new Tree.Ident(name).withLocOf(key), _))
+      case sel: NewSel => withReceiver(sel.prefix): receiver =>
         def unsupportedSelection() = receiver.value match
           // A call may hide the failed receiver behind its result variable.
           // Only use current bounds to suppress a redundant diagnostic.
@@ -1208,15 +1220,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               st.lowerBounds.nonEmpty && st.lowerBounds.forall(_.toBasic === ctx.prim.recovery)) =>
             ctx.prim.recovery
           case _ => unsupported()
-        if ctx.evaluation.dead then Bot
-        else if receiver.value === ctx.prim.recovery then ctx.prim.recovery
-        else if sel.hasDynamicTarget || sel.keyAccess.nonEmpty then unsupportedSelection()
+        if sel.hasDynamicTarget || sel.keyAccess.nonEmpty then unsupportedSelection()
         else if sel.cls.isEmpty && sel.resolvedTargets.forall(_.isInstanceOf[RecordFieldSymbol]) then
           // Tuple indices and structural selections have no nominal owner.
           // An uncalled function may have no receiver candidates at all.
-          val result = freshVar(sel, "")
-          constrain(tryMkMono(receiver.value, sel.prefix), InfCtx.refinedObj((sel.id -> result) :: Nil))
-          result
+          structural(sel.prefix, sel.id, receiver)
         else sel.resolvedSym match
           case S(field: TermSymbol) if sel.tupleIndex.isEmpty =>
             (field.owner, field.decl) match

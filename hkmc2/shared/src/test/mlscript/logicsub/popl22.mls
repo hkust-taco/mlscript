@@ -12,11 +12,9 @@ declare fun (==): (Int, Int) -> Bool
 
 // Occurence typing uses type test to refine the type of the term
 
-// The structural selections in these examples have no concrete caller to supply a lowering target.
-:noCodeGen
-private fun f(x) = if x is
+fun f(x) = if x is
   Int then x + 1  // x: Int
-  else x.a        // x: ~Int
+  else x.'a       // x: ~Int
 //│ Signature of f: ['x, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Int ∨ 'x <: Object & {a: 'res} | Int
@@ -476,10 +474,9 @@ or_ as (Fls | Z, Fls | Z) -> Fls
 fun strlen: Str -> Int
 fun plus: (Int | Z, Int | Z) -> (Int | Z)
 
-:noCodeGen
-private fun example14(input, extra) = if
-  input is_int() and_(extra.fst is_int()) is Tru then input + extra.fst
-  extra.fst is_int() is Tru then input strlen() + extra.fst
+fun example14(input, extra) = if
+  input is_int() and_(extra.'fst is_int()) is Tru then input + extra.'fst
+  extra.'fst is_int() is Tru then input strlen() + extra.'fst
   else new Z()
 //│ Signature of example14: ['input, 'res, 'tmp, 'res1, 'app, 'x, 'extra, 'app1, 'res2, 'reach, 'app2, 'app3, 'reach1, 'res3, 'app4, 'tmp1, 'tmp2, 'res4, 'x1, 'tmp3, 'x2, 'y, 'app5, 'x3, 'res5, 'app6, 'res6] -> ('input, 'extra) -> 'res3
 //│ Where:
@@ -558,10 +555,9 @@ example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
 
 // using direct type test instead of predicate functions
 
-:noCodeGen
-private fun example14_(input, extra) = if
-  input is Int and extra.fst is Int then input + extra.fst
-  extra.fst is Int then input strlen() + extra.fst
+fun example14_(input, extra) = if
+  input is Int and extra.'fst is Int then input + extra.'fst
+  extra.'fst is Int then input strlen() + extra.'fst
   else new Z()
 //│ Signature of example14_: ['input, 'tmp, 'app, 'res, 'tmp1, 'extra, 'tmp2, 'tmp3] -> ('input, 'extra) -> 'res
 //│ Where:

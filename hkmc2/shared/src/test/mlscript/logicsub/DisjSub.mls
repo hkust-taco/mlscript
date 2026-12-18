@@ -305,9 +305,7 @@ x => k(x, x)
 //│   'x <: Int | Bool
 
 // Recursive functions and higher-rank ascription from the BbML worksheets.
-// With no concrete caller, the selection has a structural type but no target for lowering.
-:noCodeGen
-private fun f(x) = f(x.a)
+fun f(x) = f(x.'a)
 //│ Signature of f: ['x, 'tmp] -> ('x) -> ⊥
 //│ Where:
 //│   'x <: Object & {a: 'tmp}
