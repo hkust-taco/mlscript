@@ -1746,6 +1746,11 @@ These rules apply even when a transformation is expensive or can throw.
 They apply to both ordinary and compiled matching, including transformations
 inside a named pattern such as `Next`.
 
+Ordinary matching does not yet follow these rules for the extraction
+arguments of a named pattern. It computes every extraction output before
+matching the arguments, even when an argument rejects the match or is `_`.
+This behavior is a bug.
+
 #### Applying a Pattern
 
 A pattern definition creates an object. The object's method `apply` uses the pattern as a

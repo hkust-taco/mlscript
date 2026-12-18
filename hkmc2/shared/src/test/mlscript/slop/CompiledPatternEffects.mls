@@ -204,3 +204,28 @@ if 1 is @compile NothingHere as result then [result, calls]
 :expect [1, 1, [1, 0]]
 if [1, 0] is @compile Inspect as output then output
 //│ = [1, 1, [1, 0]]
+
+
+// Extraction arguments match the outputs of a named pattern. An argument
+// that rejects the match makes the other outputs unnecessary, and `_`
+// does not need the value it discards. `@compile` does not yet support
+// extraction parameters, so only ordinary matching is shown.
+pattern Extracted(first, second) = [(x => Zero.apply(x)) as first, Int as second]
+
+:fixme
+:expect "no"
+if [1, 2] is Extracted(_, 0) then 'yes else 'no
+//│ ═══[RUNTIME ERROR] Error: match error
+//│ ═══[RUNTIME ERROR] Expected: '"no"', got: 'undefined'
+
+:expect 1
+if [0, 1] is Extracted(_, second) then second else 'no
+//│ = 1
+
+pattern Single(result) = (x => Zero.apply(x)) as result
+
+:fixme
+:expect "yes"
+if 1 is Single(_) then 'yes else 'no
+//│ ═══[RUNTIME ERROR] Error: match error
+//│ ═══[RUNTIME ERROR] Expected: '"yes"', got: 'undefined'
