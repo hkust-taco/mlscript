@@ -119,14 +119,18 @@ fun recursiveView: (Loop[Int] & View[Loop[Int]]) -> ()
 // A second visit with smaller arguments is ordinary nesting.
 fun nestedView: (Child[Child[Int]] & Parent[out Parent[Int]]) -> ()
 
-// An expanding self-application has no repeated finite pair to discharge.
-class Growing[A]() extends View[View[Growing[View[A]]]]()
-
+// The parent alone is expansive. No intersection is needed to reject it.
 :e
+class Growing[A]() extends View[View[Growing[View[A]]]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'Growing' wraps 'A' in a larger type.
+//│ ║  l.+1: 	class Growing[A]() extends View[View[Growing[View[A]]]]()
+//│ ║        	                                             ^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+1: 	class Growing[A]() extends View[View[Growing[View[A]]]]()
+//│ ╙──      	              ^
+
+// An invalid parent must not expand during later comparisons.
 fun growingView: (Growing[Int] & View[Growing[Int]]) -> ()
-//│ ╔══[COMPILATION ERROR] Cannot check an intersection with expanding recursive parent arguments.
-//│ ║  l.+1: 	fun growingView: (Growing[Int] & View[Growing[Int]]) -> ()
-//│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 // A subclass and its parent can describe the same value.
 :e
@@ -143,3 +147,91 @@ fun checkedBinder[A, B]() = ((x: A | B) => 1) as (Int -> Int)
 //│ ║  l.+1: 	fun checkedBinder[A, B]() = ((x: A | B) => 1) as (Int -> Int)
 //│ ╙──      	                                 ^^^^^
 //│ Signature of checkedBinder: () -> (Int) -> Int
+
+// A permutation can revisit the same pair of classes with different arguments.
+class Swap[A, B]() extends View[View[Swap[B, A]]]()
+fun swapView: (Swap[Int, Str] & View[Swap[Int, Str]]) -> ()
+
+// Wrapping one parameter is safe when the next step replaces it with a constant.
+class Reset[A, B]() extends View[View[Reset[View[B], Int]]]()
+fun resetView: (Reset[Str, Bool] & View[Reset[Str, Bool]]) -> ()
+
+// A cycle can cross class declarations, including a forward reference.
+:e
+class Left[A]() extends View[Right[View[A]]]()
+class Right[B]() extends View[Left[B]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'Left' wraps 'A' in a larger type.
+//│ ║  l.+1: 	class Left[A]() extends View[Right[View[A]]]()
+//│ ║        	                                   ^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+1: 	class Left[A]() extends View[Right[View[A]]]()
+//│ ║        	           ^
+//│ ╟── The cycle goes through parameter 'B' of 'Right'.
+//│ ║  l.+2: 	class Right[B]() extends View[Left[B]]()
+//│ ╙──      	            ^
+
+// Different parameters of one class can form a cycle too.
+:e
+class Rotate[A, B]() extends View[Rotate[B, View[A]]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'Rotate' wraps 'A' in a larger type.
+//│ ║  l.+1: 	class Rotate[A, B]() extends View[Rotate[B, View[A]]]()
+//│ ║        	                                            ^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+1: 	class Rotate[A, B]() extends View[Rotate[B, View[A]]]()
+//│ ║        	             ^
+//│ ╟── The cycle goes through parameter 'B' of 'Rotate'.
+//│ ║  l.+1: 	class Rotate[A, B]() extends View[Rotate[B, View[A]]]()
+//│ ╙──      	                ^
+
+// The expansive step can be the parameter passed to a direct parent.
+:e
+class Middle[A]() extends View[Lower[A]]()
+class Lower[B]() extends Middle[View[B]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'Lower' wraps 'B' in a larger type.
+//│ ║  l.+2: 	class Lower[B]() extends Middle[View[B]]()
+//│ ║        	                                ^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+2: 	class Lower[B]() extends Middle[View[B]]()
+//│ ║        	            ^
+//│ ╟── The cycle goes through parameter 'A' of 'Middle'.
+//│ ║  l.+1: 	class Middle[A]() extends View[Lower[A]]()
+//│ ╙──      	             ^
+
+// A signature can request the inherited view before the class body is checked.
+:e
+fun forwardView: (Later[Int] & View[Later[Int]]) -> ()
+class Later[A]() extends View[View[Later[A -> Int]]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'Later' wraps 'A' in a larger type.
+//│ ║  l.+2: 	class Later[A]() extends View[View[Later[A -> Int]]]()
+//│ ║        	                                         ^^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+2: 	class Later[A]() extends View[View[Later[A -> Int]]]()
+//│ ╙──      	            ^
+
+// Projecting an endpoint can pass a parameter through unchanged.
+class Project[A]() extends View[View[Project[out A]]]()
+fun projectView: (Project[Int] & View[Project[Int]]) -> ()
+
+// A growing argument under a projection still creates a dependency.
+:e
+class ProjectGrowth[A]() extends View[ProjectGrowth[out View[A]]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'ProjectGrowth' wraps 'A' in a larger type.
+//│ ║  l.+1: 	class ProjectGrowth[A]() extends View[ProjectGrowth[out View[A]]]()
+//│ ║        	                                                        ^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+1: 	class ProjectGrowth[A]() extends View[ProjectGrowth[out View[A]]]()
+//│ ╙──      	                    ^
+
+// A qualified class reference can wrap a parameter too.
+module Types {
+  class Box[A]()
+}
+
+:e
+class Qualified[A]() extends View[Qualified[Types.Box[A]]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'Qualified' wraps 'A' in a larger type.
+//│ ║  l.+1: 	class Qualified[A]() extends View[Qualified[Types.Box[A]]]()
+//│ ║        	                                            ^^^^^^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+1: 	class Qualified[A]() extends View[Qualified[Types.Box[A]]]()
+//│ ╙──      	                ^

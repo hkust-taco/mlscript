@@ -1109,7 +1109,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         types
       val types = bindFields(cls.paramsOpt.fold(Nil)(_.params))
       cls.auxParams.foreach(ps => bindFields(ps.params))
-      val instance = ClassLikeType(ctx.prim.classTag(cls.sym), explicit, Nil, explicit.map(_ => false), N)
+      val tag = ctx.prim.classTag(cls.sym)
+      tag.expansionError.foreach(messages => raise(ErrorReport(messages)))
+      val instance = ClassLikeType(tag, explicit, Nil, explicit.map(_ => false), N)
       // Recursive uses can choose their own explicit type arguments, but
       // share an effect variable until the body determines its lower bound.
       var recursive = Option.empty[InfVar]

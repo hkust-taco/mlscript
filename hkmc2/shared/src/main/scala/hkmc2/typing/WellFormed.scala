@@ -24,19 +24,7 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
 
   private lazy val emptyInput = prim.tupTy(Bot :: Nil)
   private lazy val checked = mutable.HashSet.empty[(Identity[ClassLikeType], Identity[ClassLikeType])]
-  private lazy val expanding = mutable.HashMap.empty[(ClsTag, ClsTag), (ClassLikeType, ClassLikeType)]
-
-  // A repeated inheritance edge can be ordinary nesting, e.g. Child[Child[X]]
-  // against Parent[Parent[Y]]. Distinguish descent into an existing argument
-  // from an expansion that keeps generating larger argument types.
-  private def descends(parent: ClassLikeType, child: ClassLikeType): Bool =
-    val seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
-    def visit(t: Type): Bool = (t eq child) || seen.add(t) && (t.toBasic match
-      case c: ClassLikeType => c.args.exists(a => visit(a.posPart) || visit(a.negPart))
-      case Inter(l, r) => visit(l) || visit(r)
-      case Union(l, r) => visit(l) || visit(r)
-      case _ => false)
-    parent.args.exists(a => visit(a.posPart) || visit(a.negPart))
+  private lazy val active = mutable.HashMap.empty[(ClsTag, ClsTag), Ls[(ClassLikeType, ClassLikeType)]]
 
   // An invalid parameter already has a diagnostic. In particular it cannot
   // establish an overlap with the domain of another overload.
@@ -122,18 +110,17 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
 
     def inherited(child: ClassLikeType, parent: ClassLikeType): Opt[Message] =
       val edge = child.sym -> parent.sym
-      expanding.get(edge) match
-        // Every visit checks all the other slots. Repeating the same pair
-        // creates no new obligation, even if projection rebuilt the nodes.
-        case S((x, y)) if x === child && y === parent => N
-        case S((x, y)) if !descends(x, child) && !descends(y, parent) =>
-          S(msg"Cannot check an intersection with expanding recursive parent arguments.")
-        case prior =>
-          expanding.update(edge, child -> parent)
-          val view = child.atAncestor(parent.sym, checkingHeader = true).get
-          val result = slots(view, parent)
-          expanding.updateWith(edge)(_ => prior)
-          result
+      // Non-expansive inheritance gives a finite set of argument pairs.
+      // A permutation or a constant argument may change the pair several
+      // times before it repeats. Projection can rebuild equal nodes.
+      val prior = active.getOrElse(edge, Nil)
+      if prior.exists((x, y) => x === child && y === parent) then N
+      else
+        active.update(edge, (child -> parent) :: prior)
+        val view = child.atAncestor(parent.sym, checkingHeader = true).get
+        val result = slots(view, parent)
+        if prior.isEmpty then active.remove(edge) else active.update(edge, prior)
+        result
 
     def slots(a: ClassLikeType, b: ClassLikeType): Opt[Message] =
       // Missing slots impose no restriction on either endpoint.

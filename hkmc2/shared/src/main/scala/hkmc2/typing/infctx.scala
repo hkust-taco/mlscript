@@ -234,6 +234,7 @@ class InfCtx(
   // def withPrefix(x: Type, y: Type) = ???
 
 class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
+  private[logicsub] lazy val inheritance = new InheritanceCheck(this)
   private val tags = HashMap.empty[TypeSymbol, NominalTag]
   val builtins = ctx.builtins
   /** An interned tag shares the resolved parent chain across occurrences. */

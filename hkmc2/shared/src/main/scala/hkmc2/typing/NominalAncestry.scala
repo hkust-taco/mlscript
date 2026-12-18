@@ -5,6 +5,7 @@ package logicsub
 import scala.collection.mutable
 import codegen.ClassHeader
 import semantics.*, Term.*
+import Message.MessageContext
 import utils.*, shorthands.*
 
 /** A type atom and the nominal declarations known to contain its values.
@@ -69,7 +70,7 @@ final case class LiteralTag(sym: LitSymbol, parent: Opt[NominalTag]) extends Cls
   * header. The source application supplies its type arguments. */
 final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
   def nme = sym.nme
-  private lazy val definition = sym.defn.collect { case cls: ClassLikeDef => cls }
+  private[logicsub] lazy val definition = sym.defn.collect { case cls: ClassLikeDef => cls }
   private lazy val header = sym match
     case cls: BaseTypeSymbol => cls.irClassHeader.map(_.parent).getOrElse:
       // A separately elaborated prelude can supply a source definition before
@@ -90,23 +91,106 @@ final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
     case _ => None
   protected def knownRoot = header === ClassHeader.Parent.Root && parent.isEmpty
 
+  private[logicsub] lazy val writtenParentArguments = definition.flatMap(_.ext).map(_.cls.withoutCaptures).collect:
+    case TyApp(_, ts) => ts
+
+  // A forward use can project this parent before the constructor checker
+  // visits the declaration. Both must see the same rejected edge.
+  private[logicsub] lazy val expansionError = prim.inheritance.check(this)
+
   /** Interprets the arguments written on the direct parent under this instance's
     * parameter bounds. An unavailable argument leaves both endpoints unrestricted.
     * No inference variables are allocated while traversing an inheritance edge. */
   def argumentsAtParent(args: Ls[TypeArg], base: NominalTag, checkingHeader: Bool): Ls[TypeArg] =
     val params = base.definition.toList.flatMap(_.tparams)
-    if params.isEmpty then Nil else
+    if params.isEmpty then Nil
+    else if expansionError.isDefined then params.map(_ => prim.recovery)
+    else
       val slots = definition.toList.flatMap(_.tparams)
       // Omitted arguments have unrestricted bounds. Synthetic function slots
       // beyond the source declaration have no formal to bind.
       val bindings = slots.lazyZip(args).map((p, a) => p.sym -> a).toMap
-      val written = definition.flatMap(_.ext).map(_.cls.withoutCaptures).collect:
-        case TyApp(_, ts) => ts
-      written match
+      writtenParentArguments match
         case Some(ts) if ts.length === params.length =>
           val interpret = new ParentArguments(prim, bindings, checkingHeader)
           params.lazyZip(ts).map(interpret.argument)
         case _ => params.map(_ => Wildcard.empty)
+
+/** Rejects inheritance paths that can wrap a type argument repeatedly.
+  * The vertices in Kennedy and Pierce's parameter dependency graph are
+  * declaration parameters. Each occurrence of X in D[U] gives an edge
+  * from X to D's parameter for U, including applications nested in the
+  * parent. The edge grows if U contains X as a proper subterm. Only a
+  * growing edge within a strongly connected component permits expansion.
+  *
+  * Traverse resolved source headers on demand so forward references and
+  * mutually recursive declarations use the same finite graph. */
+private[logicsub] final class InheritanceCheck(prim: PrimCtx):
+  private case class Slot(owner: NominalTag, param: VarSymbol)
+  private case class Edge(target: Slot, argument: Term, grows: Bool)
+  private val edges = mutable.HashMap.empty[NominalTag, Map[VarSymbol, Ls[Edge]]]
+  private val invalid = mutable.HashMap.empty[NominalTag, (VarSymbol, Edge)]
+
+  private def dependencies(owner: NominalTag): Map[VarSymbol, Ls[Edge]] =
+    val formals = owner.definition.iterator.flatMap(_.tparams).map(_.sym).toSet
+    val result = List.newBuilder[(VarSymbol, Edge)]
+    // Keep the enclosing applications as well. In C[X] extends D[C[E[X]]],
+    // the occurrence contributes edges to D, C, and E. Only E receives X
+    // directly. A wildcard's two endpoints are separate arguments.
+    type Path = Ls[(Slot, Term)]
+    def arguments(tag: NominalTag, args: Ls[Term], path: Path): Unit =
+      val params = tag.definition.toList.flatMap(_.tparams)
+      if params.length === args.length then params.lazyZip(args).foreach: (p, arg) =>
+        def endpoint(t: Term): Unit =
+          val part = t.withoutCaptures
+          visit(part, (Slot(tag, p.sym) -> part) :: path)
+        arg match
+          case WildcardTy(in, out) =>
+            in.foreach(endpoint)
+            out.foreach(endpoint)
+          case _ => endpoint(arg)
+    def visit(t: Term, path: Path): Unit = t.withoutCaptures match
+      case app @ TyApp(_, args) =>
+        app.classHead.completedTypeSymbol match
+          case S(s) => arguments(prim.classTag(s), args, path)
+          // An unavailable declaration has no known slots, but an
+          // enclosing application can still grow around this argument.
+          case N => args.foreach(visit(_, path))
+      case ref: (Ref | SimpleRef) =>
+        ref.sym match
+          case v: VarSymbol if formals(v) =>
+            path.foreach((slot, arg) => result += v -> Edge(slot, arg, arg ne ref))
+          case _ => ()
+      case other => other.subTerms.foreach(visit(_, path))
+    for
+      parent <- owner.parent
+      args <- owner.writtenParentArguments
+    do arguments(parent, args, Nil)
+    result.result().groupMap(_._1)(_._2)
+
+  private def outgoing(slot: Slot): Ls[Edge] =
+    edges.getOrElseUpdate(slot.owner, dependencies(slot.owner)).getOrElse(slot.param, Nil)
+
+  private object Components extends SccAnalysis[Slot]:
+    private val ids = mutable.HashMap.empty[Slot, Int]
+    protected def successors(node: Slot) = outgoing(node).iterator.map(_.target)
+    protected def isHandled(node: Slot) = ids.contains(node)
+    protected def handleScc(members: Ls[Slot], sccId: Int): Unit =
+      members.foreach(ids(_) = sccId)
+      members.foreach: origin =>
+        outgoing(origin).find(e => e.grows && ids(e.target) === sccId).foreach: edge =>
+          invalid.getOrElseUpdate(origin.owner, origin.param -> edge)
+
+  /** Returns one witness at the source of an expanding step in this parent. */
+  def check(owner: NominalTag): Opt[Ls[(Message, Opt[Loc])]] =
+    if owner.writtenParentArguments.isEmpty then N else
+      Components.queryAll(owner.definition.iterator.flatMap(_.tparams).map(p => Slot(owner, p.sym)))
+      invalid.get(owner).map: (param, edge) =>
+        val target = edge.target
+        msg"Expansive inheritance in class '${owner.nme}' wraps '${param.nme}' in a larger type." -> edge.argument.toLoc ::
+          msg"Following the parent arguments would repeatedly grow this type parameter." -> param.toLoc ::
+          (if target.param === param then Nil else
+            msg"The cycle goes through parameter '${target.param.nme}' of '${target.owner.nme}'." -> target.param.toLoc :: Nil)
 
 /** Interprets a parent annotation in both polarities at once. A parameter is
   * read at its upper endpoint and consumed at its lower endpoint. Keeping both
