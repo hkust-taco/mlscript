@@ -986,11 +986,12 @@ class NewResolver:
             case value: TermShape => exposeTypeHoles(part, value)
             case NoShape => ()
 
-  private def abstractTypes(using rs: ResolutionContext) = rs.state.abstractTypes
   // Narrowing a nominal receiver by projection does not infer the narrower
   // class's arguments. This abstract interface is distinct from an inference hole.
-  private def abstractType(source: TypeResolution)(using ResolutionContext): DeclaredType = abstractTypes.getOrElseUpdate(source, {
-    val resolution = new TypeResolution(source.source, source.fail)
+  // A recursive call can feed a projected field back into the same selection.
+  // A fresh type host per receiver would give every pass a distinct candidate.
+  private def abstractType(sel: NewSel)(using ResolutionContext): DeclaredType = rctx.state.abstractTypes.getOrElseUpdate(sel, {
+    val resolution = new TypeResolution(sel, messages => resolError(sel, messages))
     resolution.publish(TypeShape.Abstract)
     declaredType(resolution, Map.empty)
   })
@@ -5428,7 +5429,7 @@ class NewResolver:
     def signature(annotation: Opt[Term]): MemberLookup =
       // The qualifier locates the declaration in the projection's lexical scope, including
       // captures in a saved projection. The receiver supplies no class type arguments here.
-      val opaque = abstractType(new TypeResolution(sel, msgs => resolError(sel, msgs)))
+      val opaque = abstractType(sel)
       MemberLookup.Declared(bms, cd.tparams.map(_.sym -> TypeArgument.invariant(opaque)).toMap,
         declarationMarks ::: cls.marks, annotation)
     receiver match
