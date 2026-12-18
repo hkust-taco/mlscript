@@ -110,6 +110,10 @@ final class NewResolverState(val owner: Elaborator.State):
   // must be diagnosed against the settled reference.
   private[semantics] val implicitNamespaces = mutable.HashMap.empty[UnresolvedRef, ImplicitNamespaces]
   private[semantics] val errors = mutable.Set.empty[Identity[PossiblyErroneous]]
+  // An arity diagnostic must leave other resolution candidates observable.
+  // Adding it to errors could suppress a later non-callable candidate at
+  // the same site, which would invalidate the application for lowering.
+  private[semantics] val diagnosedApplications = mutable.Set.empty[App | TyApp]
   private[semantics] val shapeIdentities = mutable.HashMap.empty[ShapeIdentity.View, ShapeIdentity.View]
   private[semantics] val substitutions = mutable.HashMap.empty[TypeSubstitution, TypeSubstitution]
   private[semantics] val typeReferences = new DeclaredType.References(substitutions)
@@ -396,6 +400,12 @@ final class ResolutionContext private[semantics] (
     assert(state.reporter != null, "Resolution requires a diagnostic collector")
     state.reporter.nn(diagnostic)
   def reportResolutionError(src: Term | Pattern, messages: Ls[(Message, Opt[Loc])]): Unit =
+    // An application with a bad argument count can still run with
+    // JavaScript's calling convention. Remember the diagnostic for later
+    // checks in this unit without setting isErroneous, which prevents lowering.
+    src match
+      case app: (App | TyApp) => state.diagnosedApplications += app
+      case _ => ()
     report(ErrorReport(msg"Resolution error in ${src.describe}" -> src.toLoc :: messages, source = Diagnostic.Source.Compilation))
 
   // Annotation constraints record escaping implementations in the consuming
@@ -717,6 +727,12 @@ final class ResolutionContext private[semantics] (
   def canResolve(host: Publisher[?]): Bool =
     data(host)
     host.isOwnedBy(state) && !state.completedNodes(host.originalData)
+
+  /** Whether resolution diagnosed this occurrence, including a recoverable
+    * application error that leaves the term available to lowering. */
+  private[hkmc2] def hasDiagnostic(host: PossiblyErroneous): Bool = host match
+    case app: (App | TyApp) if state.diagnosedApplications(app) => true
+    case _ => hasError(host)
 
   def hasError(host: PossiblyErroneous): Bool = host.isErroneous || state.errors(new Identity(host))
   def markError(host: Publisher[?] & PossiblyErroneous): Unit =

@@ -29,6 +29,18 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     raise(ErrorReport(msg, extraInfo = extraInfo))
     ctx.prim.recovery
 
+  // Resolution can diagnose an application while keeping it available to
+  // lowering. hasDiagnostic also covers terms marked isErroneous on the node.
+  private def failedResolution(t: Term): Bool = t.withoutCaptures match
+    case Term.Error() => true
+    case node: PossiblyErroneous => Elaborator.State.newResolverState.context.hasDiagnostic(node)
+    case _ => false
+
+  private def typeArgumentError(ty: Term, cls: TypeLikeDef, supplied: Int)(using InfCtx): Type =
+    val count = cls.tparams.length
+    error(msg"Type '${cls.sym.nme}' expects $count type ${"argument".pluralized(count)}, but got $supplied." ->
+      ty.toLoc :: msg"The type is declared here." -> cls.headerLoc :: Nil, N)
+
   private def freshVar(origin: Symbol | Term, hint: Str)(using ctx: InfCtx) =
     InfVar(ctx.lvl, InfVarSymbol(origin, hint), false)
   private def freshWildcard(s: Symbol)(using InfCtx) = Wildcard(freshVar(s, ""),freshVar(s, ""))
@@ -91,7 +103,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case _ => error(msg"Variable not found: ${sym.nme}" -> ty.toLoc :: Nil, N)
     trace[InfType](s"${ctx.lvl}. Typing type ${ty.showDbg}", r => s"~> ${r.showDbg}"):
       ty.withoutCaptures match
-        case Term.Error() => ctx.prim.recovery
+        case _ if failedResolution(ty) => ctx.prim.recovery
         case Ref(sym: LocalSymbol) => lookup(sym)
         case SimpleRef(sym: LocalSymbol) => lookup(sym)
         case Term.TyApp(cls, targs) =>
@@ -102,8 +114,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               else if tpeSym.nme === "Nothing" then Bot // FIXME hygiene
               else
                 val defn = tpeSym.defn.get
-                if targs.length != defn.tparams.length then
-                  error(msg"Type arguments do not match class definition" -> ty.toLoc :: Nil, N)
+                if targs.length != defn.tparams.length then return typeArgumentError(ty, defn, targs.length)
                 val ts = defn.tparams.lazyZip(targs).map: (tp, t) =>
                   t match
                   case Term.WildcardTy(in, out) => Wildcard(
@@ -528,7 +539,6 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     val target = t match
       case Term.App(fun, _) => fun
       case _ => t // Implicit getter call
-    val spread = unsupportedSpread(rhs)
     val fields = rhs.map(_.term)
     // Without parameter types to check the arguments against, the call
     // still evaluates them. They can independently report errors, raise
@@ -537,6 +547,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       flow.returned(lhs, target)
       fields.foreach(evaluate)
       WhenInhabited.always(ctx.prim.recovery)
+    if failedResolution(t) || unsupportedSpread(rhs).isDefined then return unchecked
     val (callee, fresh) = lhs.value match
       case p: PolyType =>
         val (body, renaming) = openScheme(p)
@@ -545,11 +556,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         (body, if free then p.tvs.iterator.map(v => renaming(v.sym)).toSet else Set.empty[InfVar])
       case ty => (ty, Set.empty[InfVar])
     callee match
-      case _ if spread.isDefined => unchecked
       // An invalid callee has no parameter types.
       case ty: Type if ty.toBasic === ctx.prim.recovery => unchecked
       case PolyFunType(params, _, _) if params.length != fields.length =>
-        error(msg"Incorrect number of arguments" -> t.toLoc :: Nil, N)
+        val n = params.length
+        val site = target.resolvedSym.flatMap(_.toLoc).orElse(target.toLoc)
+        error(msg"This call supplies ${fields.length} ${"argument".pluralized(fields.length)}." -> t.toLoc ::
+          msg"The function expects $n ${"argument".pluralized(n)}." -> site :: Nil, N)
         unchecked
       // A polymorphic parameter needs bidirectional checking of its argument.
       case PolyFunType(params, ret, eff) if params.exists(mono(_).isEmpty) =>
@@ -701,13 +714,21 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case Term.Tup(elems) => elems.foreach(arg => evaluate(arg.term))
         case term => evaluate(term)
       recovery
+    if failedResolution(t) || failedResolution(cls) || failedResolution(cls.classHead) then
+      return unchecked(ctx.prim.recovery)
     classSymbol(cls.classHead).flatMap(_.defn) match
       case S(clsDfn) =>
         val params = clsDfn.paramsOpt.fold(Nil)(_.params)
         def check(elems: Ls[Elem]): InfType =
           if unsupportedSpread(elems).isDefined then unchecked(ctx.prim.recovery)
           else if elems.length != params.length then
-            unchecked(error(msg"The number of parameters is incorrect" -> cls.toLoc :: Nil, N))
+            val n = params.length
+            val problem = if args.isEmpty then
+              msg"The logic-subtyping checker does not support partial application of a constructor."
+            else msg"This constructor call supplies ${elems.length} ${"argument".pluralized(elems.length)}."
+            unchecked(error(problem -> t.toLoc ::
+              msg"The constructor of '${clsDfn.sym.nme}' expects $n ${"argument".pluralized(n)}." ->
+                clsDfn.ctorLoc.orElse(clsDfn.headerLoc) :: Nil, N))
           else construct(clsDfn, cls, params, elems)
         args match
           case Nil => check(Nil)
@@ -735,7 +756,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     cls.withoutCaptures match
       case Term.TyApp(_, written) =>
         if written.length != clsDfn.tparams.length then
-          error(msg"Type arguments do not match class definition" -> cls.toLoc :: Nil, N)
+          typeArgumentError(cls, clsDfn, written.length)
         else
           require(scheme.tvs.length >= written.length)
           scheme.tvs.take(written.length).lazyZip(written).foreach: (v, t) =>
@@ -974,6 +995,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case S(result: WhenInhabited[InfType]) => result
       case N => WhenInhabited.always(error(msg"Variable not found: ${sym.nme}" -> t.toLoc :: Nil, N))
     t.withoutCaptures match
+      // Failed calls and instantiations evaluate their arguments in app
+      // and newobj. A failed selection or type application has one operand.
+      case site: (NewSel | Term.TyApp) if failedResolution(site) =>
+        site match
+          case Term.TyApp(prefix, _) => evaluate(prefix)
+          case NewSel(prefix, _, _) => evaluate(prefix)
+        WhenInhabited.always(ctx.prim.recovery)
+      case r: (AnyRef_ | UnresolvedRef | Term.Super) if failedResolution(r) =>
+        WhenInhabited.always(ctx.prim.recovery)
       case r: (Ref | SimpleRef | MemberRef) => reference(r.sym)
       // A lexical class member is selected through its enclosing instance.
       // Only that instance has the class's rigid parameters in this scope.
