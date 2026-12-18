@@ -1,0 +1,143 @@
+:.
+:js
+:checkIR
+:lift
+
+import "../../mlscript-compile/Iter.mls"
+import "../../mlscript-compile/Runtime.mls"
+
+open annotations.{ compile, jsSymbol }
+
+// Eta expansion can delay the body of a function that returns a one-shot
+// closure. The snapshot must happen before the caller changes the array
+// or records the next event, even if the caller reads the result later.
+:expect [[2], [20], [10, 20, 30, 40]]
+private fun capture(xs) =
+  let middle = Runtime.Tuple.lazySlice(xs, 1, 1)
+  @affine(0) () => middle
+fun snapshots() =
+  let source = mut [1, 2, 3]
+  let events = mut []
+  let input = Iter.mapping([10, 20, 30], x =>
+    events.push(x)
+    x)
+  let readArray = capture(source)
+  let readIterator = capture(input)
+  set source.[1] = 42
+  events.push(40)
+  [readArray(), [...readIterator()], events]
+snapshots()
+//│ = [[2], [20], [10, 20, 30, 40]]
+
+// A tuple pattern reads the length and elements of an IterableBase from the
+// array that the collection caches. The snapshot of the middle comes from the
+// same array: running the iterator again would repeat the callback's effects.
+:expect [[[1, 2], [0, 1, 2, 3]], [[1, 2], [0, 1, 2, 3]]]
+private fun middleOfMapping(matchMiddle) =
+  let events = mut []
+  let mapped = Iter.mapping([0, 1, 2, 3], x =>
+    events.push(x)
+    x)
+  [[...matchMiddle(mapped)], events]
+[
+  middleOfMapping(xs => if xs is [_, ..middle, _] then middle)
+  middleOfMapping(xs => if xs is @compile [_, ..middle, _] then middle)
+]
+//│ = [[[1, 2], [0, 1, 2, 3]], [[1, 2], [0, 1, 2, 3]]]
+
+// A single-pass iterator yields nothing the second time it runs.
+:expect [[2, 3], [2, 3]]
+private fun restOfSinglePass(matchRest) =
+  let iterator = Iter.getIterator([1, 2, 3])
+  [...matchRest(Iter.IterableImpl(() => iterator))]
+[
+  restOfSinglePass(xs => if xs is [_, ..rest] then rest)
+  restOfSinglePass(xs => if xs is @compile [_, ..rest] then rest)
+]
+//│ = [[2, 3], [2, 3]]
+
+
+// A match reads the length and the elements of an `Indexed` collection without
+// running its iterator: only a slice of the middle runs it. A match takes no
+// slice for a wildcard spread, or for a spread variable that neither the branch
+// nor a guard or transformation reads.
+class Indexed(val items: Array[Int], val log: Array[Str]) extends Iter.IterableBase[Int] with
+  @jsSymbol(Symbol.iterator) override fun iterator(): Iterator[Int] =
+    log.push("iterated")
+    Iter.getIterator(items)
+  override fun length: Int = items.length
+  override fun at(index: Int): Int = items.at(index)
+
+private fun countSlices(matchInput) =
+  let log = mut []
+  [matchInput(Indexed([1, 2, 3], log)), log.length]
+[
+  countSlices(xs => if xs is [x, ..ys, y] then x + y)
+  countSlices(xs => if xs is [x, .._, y] then x + y)
+  countSlices(xs => if xs is [x, ...ys, y] then x + y)
+  countSlices(xs => if xs is [x, ..ys, y] then [...ys])
+  countSlices(xs => if xs is [x, ...ys, y] then ys)
+  countSlices(xs => if xs is ([x, ..ys, y] where x < y) then y)
+  countSlices(xs => if xs is ([x, ..ys, y] where ys.length > 0) then y)
+  countSlices(xs => if xs is (([x, ..ys] | [..ys, x]) where x < 2) then x)
+  countSlices(xs => if xs is (([x, ..ys] | [..ys, x]) where x < 2) then [...ys])
+]
+//│ = [
+//│   [4, 0],
+//│   [4, 0],
+//│   [4, 0],
+//│   [[2], 1],
+//│   [[2], 1],
+//│   [3, 0],
+//│   [3, 1],
+//│   [1, 0],
+//│   [[2, 3], 1]
+//│ ]
+
+:expect [[4, 0], [4, 0], [[2], 1], [3, 0], [[2, 2, 3], 1], ["matched", 0]]
+private fun countCompiledSlices(matchInput) =
+  let log = mut []
+  [matchInput(Indexed([1, 2, 3], log)), log.length]
+[
+  countCompiledSlices(xs => if xs is @compile [x, ..ys, y] then x + y)
+  countCompiledSlices(xs => if xs is @compile [x, .._, y] then x + y)
+  countCompiledSlices(xs => if xs is @compile [x, ..ys, y] then [...ys])
+  countCompiledSlices(xs => if xs is @compile ([x, ..ys, y] where x < y) then y)
+  countCompiledSlices(xs => if xs is @compile ([x => x + 1, .._] as r) then [...r])
+  countCompiledSlices(xs => if xs is @compile [_ => 0, .._] then "matched")
+]
+//│ = [[4, 0], [4, 0], [[2], 1], [3, 0], [[2, 2, 3], 1], ["matched", 0]]
+
+pattern Ends = [x, ..ys, y] => [x, y]
+pattern Middle = [x, ..ys, y] => ys
+
+:expect [[[1, 3], 0], [[2], 1], [[1, 3], 0], [[2], 1]]
+private fun countDefinitionSlices(matchInput) =
+  let log = mut []
+  [matchInput(Indexed([1, 2, 3], log)), log.length]
+[
+  countDefinitionSlices(xs => if xs is Ends as ends then ends)
+  countDefinitionSlices(xs => if xs is Middle as middle then [...middle])
+  countDefinitionSlices(xs => if xs is @compile Ends as ends then ends)
+  countDefinitionSlices(xs => if xs is @compile Middle as middle then [...middle])
+]
+//│ = [[[1, 3], 0], [[2], 1], [[1, 3], 0], [[2], 1]]
+
+// The guard and transformation read overlapping sets of joined bindings.
+// Either arm must supply their union without forcing the unused middle.
+pattern OrderedEnds =
+  (([0, a, b, c, ..rest, d, e, f] | [1, f, e, d, ..rest, c, b, a])
+    where a < b && b < c && c < d) => [f, d, e]
+
+fun orderedEnds(xs) = if xs is @compile OrderedEnds as result then result else false
+
+:expect [[6, 4, 5], [6, 4, 5], false, 0]
+let events = mut []
+[
+  orderedEnds(Indexed([0, 1, 2, 3, 0, 4, 5, 6], events))
+  orderedEnds(Indexed([1, 6, 5, 4, 0, 3, 2, 1], events))
+  orderedEnds(Indexed([0, 3, 2, 1, 4, 5, 6], events))
+  events.length
+]
+//│ = [[6, 4, 5], [6, 4, 5], false, 0]
+//│ events = []

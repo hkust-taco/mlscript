@@ -107,19 +107,15 @@ fun reversedRest(values) = if values is [..rest] then rest.toReversed()
 //│ ║        	                                                      ^^^^^^^^^^^^^^^
 //│ ╟── Intersection of record types does not contain member 'toReversed'
 //│ ║  in ../../mlscript-compile/Runtime.mls
-//│ ║  l.XX: 	  fun lazySlice[A](xs: Indexable[A], i: Int, j: Int): IterableIndexable[A] & {materialize: () -> Indexable[A]} =
-//│ ║        	                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	  fun lazySlice[A](xs: Iterable[A], i: Int, j: Int): Indexable[A] & Iterable[A] =
+//│ ║        	                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── This record type contributes to the intersection.
 //│ ║  in ../decls/Prelude.mls
 //│ ║  l.XX: 	type Indexable[out A] = {length: Int, at: Int -> A, slice: Function}
 //│ ║        	                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── This record type contributes to the intersection.
 //│ ║  l.XX: 	type Iterable[out A] = {@annotations.jsSymbol(Symbol.iterator) iterator: () -> Iterator[A]}
-//│ ║        	                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── This record type contributes to the intersection.
-//│ ║  in ../../mlscript-compile/Runtime.mls
-//│ ║  l.XX: 	  fun lazySlice[A](xs: Indexable[A], i: Int, j: Int): IterableIndexable[A] & {materialize: () -> Indexable[A]} =
-//│ ╙──      	                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙──      	                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 // A string in the input union cannot reach the tuple branch.
 :expect ["C", "B"]

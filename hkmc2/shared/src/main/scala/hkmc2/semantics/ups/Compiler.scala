@@ -325,15 +325,21 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
 
   /** List the inputs to the component matchers in source order. Negative
     * indices count back from the end, independently of the slice length.
+    * A wildcard accepts any slice. Omit it unless the matcher rebuilds the
+    * tuple, since computing the slice can take linear time.
     */
-  private def spreadParts(
-      leading: Ls[Pat], kind: SpreadKind, middle: Pat, trailing: Ls[Pat]
-  ): Iterator[(TuplePart, Pat)] =
+  private def testedParts(
+      leading: Ls[Pat], kind: SpreadKind, middle: Pat, trailing: Ls[Pat], rebuild: Bool
+  )(using ResultMode): Iterator[(TuplePart, Pat)] =
     val end = trailing.size
     val before = leading.iterator.zipWithIndex.map((p, i) => TuplePart.Element(i) -> p)
-    val slice = TuplePart.Slice(kind, leading.size, end) -> middle
     val after = trailing.iterator.zipWithIndex.map((p, i) => TuplePart.Element(i - end) -> p)
-    before ++ Iterator.single(slice) ++ after
+    if skipsMiddle(middle, rebuild) then before ++ after
+    else before ++ Iterator.single(TuplePart.Slice(kind, leading.size, end) -> middle) ++ after
+
+  private def skipsMiddle(middle: Pat, rebuild: Bool)(using ResultMode): Bool = middle match
+    case And(Nil) => isMatchOnly || !rebuild
+    case _ => false
 
   /** Prepare tuple matchers and return their bindings in reverse emission order.
     * Fixed-length alternatives share a matcher per position and arity. With
@@ -357,8 +363,8 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     tuples.foreach:
       case tuple @ Tuple(leading, N, _) =>
         groups.getOrElseUpdate(leading.size, collection.mutable.ListBuffer.empty) += tuple
-      case Tuple(leading, S((kind, middle, trailing)), _) =>
-        spreadParts(leading, kind, middle, trailing).foreach: (part, pattern) =>
+      case Tuple(leading, S((kind, middle, trailing)), rebuild) =>
+        testedParts(leading, kind, middle, trailing, rebuild).foreach: (part, pattern) =>
           val key = part -> pattern.label
           // Two alternatives such as [...P, 0] and [...P, 1] may both
           // need P on the same slice. Repeating that recursive descent
@@ -604,10 +610,12 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       (makeConsequent, alternative) =>
         Branch(results.matches.safeRef, complete(makeConsequent, Split.End)) ~: alternative
     case tuple @ Tuple(leading, S((kind, middle, trailing)), rebuild) =>
-      val components = spreadParts(leading, kind, middle, trailing).map: (part, pattern) =>
+      val components = testedParts(leading, kind, middle, trailing, rebuild).map: (part, pattern) =>
         spreadResult(scrutinee, part, pattern, subScrutinees) -> pattern
       val start = leading.size
       val complete = completeComponents(scrutinee, components, aliases, rebuild): values =>
+        // The outputs place the middle at `start`, so they must include it.
+        softAssert(!skipsMiddle(middle, rebuild), "Rebuilt a tuple output without its middle")
         spreadTupleOutput(values, start, kind)
       val shape = FlatPattern.Tuple(start + trailing.size, true).withLoc(tuple.toLoc)
       (makeConsequent, alternative) =>

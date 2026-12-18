@@ -120,41 +120,47 @@ if [0, 1, 2, 9] is @compile Broken as result then result
 //│ ═══[RUNTIME ERROR] TypeError: output2$5 is not iterable
 
 
-// Peel twice, as in the recursive palindrome. Mutating the source here
-// distinguishes a view of the original array from a copy at either step.
+// Peel twice, as in the recursive palindrome. Both matchers must capture
+// a snapshot even if the input is mutated before the first read.
 pattern Inner = [_, ..middle, _] => middle
 pattern Core = [_, ..Inner as core, _] => core
 pattern CompiledCore = @compile Core
 
-:expect [false, false, [9], [9]]
+:expect [true, true, [2], [2]]
 let source = mut [0, 1, 2, 3, 4]
 let plain = Core.apply(source)
 let compiled = CompiledCore.apply(source)
 set source.[2] = 9
-[Array.isArray(plain), Array.isArray(compiled), force(plain), force(compiled)]
-//│ = [false, false, [9], [9]]
-//│ compiled = [9]
-//│ plain = [9]
+[Array.isArray(plain), Array.isArray(compiled), [...plain], [...compiled]]
+//│ = [true, true, [2], [2]]
+//│ compiled = [2]
+//│ plain = [2]
 //│ source = [0, 1, 9, 3, 4]
 
-// A cached test of the lazy slice cannot decide the same pattern on
-// the eager slice with identical bounds.
+// A cached test of the finger tree cannot decide the same pattern on
+// the eager slice with identical bounds. Keep the input above the cutoff.
 pattern Native = xs where Array.isArray(xs)
 pattern EitherSlice = [0, ..Native, 2] | [0, ...Native, 2]
 
+:silent
+fun largeInput() =
+  let xs = new mut Array(16384).fill(1)
+  set xs.[0] = 0
+  set xs.[16383] = 2
+  xs
+let xs = largeInput()
+
 :expect [false, true, false, true, true, true]
-let xs = [0, 1, 2]
 [xs is [0, ..Native, 2], xs is [0, ...Native, 2], xs is @compile [0, ..Native, 2],
   xs is @compile [0, ...Native, 2], xs is EitherSlice, xs is @compile EitherSlice]
 //│ = [false, true, false, true, true, true]
-//│ xs = [0, 1, 2]
 
 :expect [0, 1, 2]
-if xs is @compile EitherSlice as result then result
+if [0, 1, 2] is @compile EitherSlice as result then result
 //│ = [0, 1, 2]
 
 
-// Views of known tuple inputs retain the positions of the slice.
+// Slices of known tuple inputs retain their field positions.
 :expect ["b", 1, "b"]
 if ["a", "b", "c"] is [_, ..middle, _] then [middle.0, middle.length, middle.at(0)]
 //│ = ["b", 1, "b"]
@@ -163,9 +169,9 @@ if ["a", "b", "c"] is [_, ..middle, _] then [middle.0, middle.length, middle.at(
 if ["a", "b", "c"] is @compile [_, ..middle, _] then [middle.0, middle.length, middle.at(0)]
 //│ = ["b", 1, "b"]
 
-:expect [false, true]
+:expect [true, true]
 if [1, 2, 3] is [_, ..rest, _] then [rest is Array, rest is [_]]
-//│ = [false, true]
+//│ = [true, true]
 
 
 // A lazy spread must also accept non-array inputs that support tuple matching.
@@ -178,55 +184,108 @@ let tree = FingerTreeList.mk(0, 1, 2, 3)
 //│ tree = [0, 1, 2, 3]
 
 
-// The view exposes materialize directly, including when the caller
-// has no static information about the collection that matched.
-:expect [2]
-if [1, 2, 3] is [_, ..middle, _] then middle.materialize()
-//│ = [2]
+// Large captures become persistent trees. Neither a second peel nor
+// reading through the iterator should observe later array mutations.
+:silent
+let big = largeInput()
+val a: IterableIndexable[Int] = Core.apply(big)
+val b: IterableIndexable[Int] = CompiledCore.apply(big)
+set big.[2] = 99
+set big.[16381] = 100
 
-:expect [2]
+:expect [true, true, 16380, 16380, 1, 1, 1, 1]
+[FingerTreeList.isFingerTree(a), FingerTreeList.isFingerTree(b), a.length, b.length, a.at(0), b.at(0), [...a].at(-1), [...b].at(-1)]
+//│ = [true, true, 16380, 16380, 1, 1, 1, 1]
+
+
+// Both subtrees have internal nodes. Indexing the right side of the join
+// requires counting leaves, including those in the bridge between trees.
+:silent
+let left = FingerTreeList.toFingerTree(new mut Array(128).fill(1))
+let right = FingerTreeList.toFingerTree(new mut Array(128).fill(2))
+let joined = [..left, ..right]
+val inside: IterableIndexable[Int] = Inner.apply(joined)
+
+:expect [true, 254, 1, 2, 2]
+[FingerTreeList.isFingerTree(inside), inside.length, inside.at(126), inside.at(127), inside.at(-1)]
+//│ = [true, 254, 1, 2, 2]
+
+
+// A collection with no known native array representation takes the same
+// snapshot path even when it yields only a few elements.
+:silent
+let underlying = mut [0, 1, 2, 3]
+let mapped = Iter.mapping(underlying, x => x)
+let fromIterator = Inner.apply(mapped)
+let fromCompiled = if mapped is @compile Inner as rest then rest
+set underlying.[1] = 99
+
+:expect [true, true, [1, 2], [1, 2]]
+[FingerTreeList.isFingerTree(fromIterator), FingerTreeList.isFingerTree(fromCompiled), [...fromIterator], [...fromCompiled]]
+//│ = [true, true, [1, 2], [1, 2]]
+
+
+// A captured slice supports iteration and indexing. Only the constructed
+// lazy collection above guarantees materialize.
+:e
+if [1, 2, 3] is [_, ..middle, _] then middle.materialize()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if [1, 2, 3] is [_, ..middle, _] then middle.materialize()
+//│ ║        	                                      ^^^^^^^^^^^^^^^^^^
+//│ ╟── Tuple literal does not contain member 'materialize'
+//│ ║  l.+1: 	if [1, 2, 3] is [_, ..middle, _] then middle.materialize()
+//│ ╙──      	   ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
 if [1, 2, 3] is @compile [_, ..middle, _] then middle.materialize()
-//│ = [2]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if [1, 2, 3] is @compile [_, ..middle, _] then middle.materialize()
+//│ ║        	                                               ^^^^^^^^^^^^^^^^^^
+//│ ╟── Tuple literal does not contain member 'materialize'
+//│ ║  l.+1: 	if [1, 2, 3] is @compile [_, ..middle, _] then middle.materialize()
+//│ ╙──      	   ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :expect [1, 0]
 fun middleSize(input: Any) =
-  if input is [_, ..middle, _] then middle.materialize().length
+  if input is [_, ..middle, _] then middle.length
 [middleSize([1, 2, 3]), middleSize([1, 2])]
 //│ = [1, 0]
 
 // A statically empty middle has a collection interface even though no
 // element can ever supply a shape.
 :expect [0, 0]
-[if [0, 1] is [_, ..middle, _] then middle.materialize().length,
+[if [0, 1] is [_, ..middle, _] then middle.length,
   if [0, 1] is @compile [_, ..middle, _] then middle.length]
 //│ = [0, 0]
 
 :expect "B"
 fun upperMiddle(input: Array[Str]) =
-  if input is @compile [_, ..middle, _] then middle.materialize().at(0).toUpperCase()
+  if input is @compile [_, ..middle, _] then middle.at(0).toUpperCase()
 upperMiddle(["a", "b", "c"])
 //│ = "B"
 
-// A view of a view keeps both the known positions and the collection interface.
+// A slice of a slice keeps both the known positions and the collection interface.
 :expect ["C", "C"]
 if ["a", "b", "c", "d", "e"] is [_, ..[_, ..core, _], _] then
-  [core.0.toUpperCase(), core.materialize().at(0).toUpperCase()]
+  [core.0.toUpperCase(), core.at(0).toUpperCase()]
 //│ = ["C", "C"]
 
-// A named pattern can return the captured view to the caller.
+// A named pattern can return the captured slice to the caller.
 :expect [[2], [2]]
-[if [1, 2, 3] is Inner as result then result.materialize(),
-  if [1, 2, 3] is @compile Inner as result then result.materialize()]
+[if [1, 2, 3] is Inner as result then [...result],
+  if [1, 2, 3] is @compile Inner as result then [...result]]
 //│ = [[2], [2]]
 
 // A generic caller must keep independent element types at its two uses.
 :expect ["B", "2.0"]
 fun firstMiddle[A](input: Array[A]) =
-  if input is [_, ..middle, _] then middle.materialize().at(0)
+  if input is [_, ..middle, _] then middle.at(0)
 [firstMiddle(["a", "b", "c"]).toUpperCase(), firstMiddle([1, 2, 3]).toFixed(1)]
 //│ = ["B", "2.0"]
 
-// Forward the same view both as positions and as a collection. The caller
+// Forward the same slice both as positions and as a collection. The caller
 // specializes the element after the slice has left the generic function.
 :expect ["A", "A", "2.0", "2.0"]
 private fun forward[A](x: A) =
@@ -235,14 +294,14 @@ private fun compiledForward[A](x: A) =
   if [0, x, 0] is @compile [_, ..middle, _] then [...middle, middle]
 let text = forward[Str]('a)
 let number = compiledForward[Int](2)
-[text.0.toUpperCase(), text.1.materialize().at(0).toUpperCase(),
-  number.0.toFixed(1), number.1.materialize().at(0).toFixed(1)]
+[text.0.toUpperCase(), text.1.at(0).toUpperCase(),
+  number.0.toFixed(1), number.1.at(0).toFixed(1)]
 //│ = ["A", "A", "2.0", "2.0"]
 //│ number = [2, [2]]
-//│ text = ["a", [a]]
+//│ text = ["a", ["a"]]
 
 :expect [true, false]
-pattern SingletonMiddle = [_, ..middle, _] where middle.materialize().length == 1
+pattern SingletonMiddle = [_, ..middle, _] where middle.length == 1
 [[1, 2, 3] is SingletonMiddle, [1, 2] is @compile SingletonMiddle]
 //│ = [true, false]
 
@@ -258,7 +317,7 @@ if [1, 2, 3] is [_, ...middle, _] then middle.materialize()
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // The JavaScript implementation of the runtime helper must not turn
-// the slice or the elements of its materialized result into dyn.
+// the slice or its elements into dyn.
 :e
 if [1, 2, 3] is [_, ..middle, _] then middle.materialise()
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
@@ -270,11 +329,11 @@ if [1, 2, 3] is [_, ..middle, _] then middle.materialise()
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
-if [1, 2, 3] is @compile [_, ..middle, _] then middle.materialize().at(0).toUpperCase()
+if [1, 2, 3] is @compile [_, ..middle, _] then middle.at(0).toUpperCase()
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.+1: 	if [1, 2, 3] is @compile [_, ..middle, _] then middle.materialize().at(0).toUpperCase()
-//│ ║        	                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	if [1, 2, 3] is @compile [_, ..middle, _] then middle.at(0).toUpperCase()
+//│ ║        	                                               ^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── Integer literal does not contain member 'toUpperCase'
-//│ ║  l.+1: 	if [1, 2, 3] is @compile [_, ..middle, _] then middle.materialize().at(0).toUpperCase()
+//│ ║  l.+1: 	if [1, 2, 3] is @compile [_, ..middle, _] then middle.at(0).toUpperCase()
 //│ ╙──      	       ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

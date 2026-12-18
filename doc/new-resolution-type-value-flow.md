@@ -294,7 +294,8 @@ A pattern such as `[_, ..middle, _]` can produce a slice with known positions.
 Its `TupleShape` carries those positions alongside a deferred instance of the
 result of `Runtime.Tuple.lazySlice[A]`. In `[...middle, middle]`, the spread
 copies the positions directly. The last field carries the slice itself, so
-a caller can specialize its element type before selecting `materialize`.
+a caller can specialize its element type before reading it with `at(0)`.
+Both native arrays and finger trees support this operation on a captured slice.
 `listenInstanceFlow` observes the collection interface in the layout's scope
 and preserves the outer marks on the whole tuple. Keeping the written result
 signature until observation also lets an empty slice supply its methods

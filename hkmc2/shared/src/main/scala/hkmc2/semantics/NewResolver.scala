@@ -2873,7 +2873,7 @@ class NewResolver:
         // Keep the written result until the view is requested. Normalizing this
         // intersection here embeds the element host in its dependency graph.
         // An empty slice never publishes an element, so the resolver would wait
-        // forever before exposing even length or materialize.
+        // forever before exposing even length or at.
         val result = DeclaredType(typeResolution(signature), Map(parameter -> argument), TypeSubstitution.empty, true)(N)
         transportType(result, ExitMark(ResolutionBoundary(helper.tsym), N, NoMarks) :: Nil)
       case _ => lastWords("Runtime.Tuple.lazySlice must declare one element type parameter and a result type")
