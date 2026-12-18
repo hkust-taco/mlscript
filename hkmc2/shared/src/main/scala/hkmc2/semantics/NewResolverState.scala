@@ -418,10 +418,7 @@ final class ResolutionContext private[semantics] (
       // Only the defining block type-checks the call. A later activation
       // can report an arity mismatch but must leave completed syntax and
       // the search for non-callable targets unchanged.
-      case app: App if canResolve(app) => app.isErroneous = true
-      // Erasure also validates type arguments after the block is sealed.
-      // markError keeps those late diagnostics in the owning context.
-      case app: TyApp => markError(app)
+      case app: (App | TyApp) if canResolve(app) => app.isErroneous = true
       case _ => ()
     report(ErrorReport(msg"Resolution error in ${src.describe}" -> src.toLoc :: messages, source = Diagnostic.Source.Compilation))
 
@@ -529,6 +526,7 @@ final class ResolutionContext private[semantics] (
     */
   def completeBlock(block: Statement): Unit =
     val visited = mutable.Set.empty[Identity[Statement]]
+    val validatedTypes = mutable.Set.empty[TypeResolution]
     def pattern(pat: Pattern): Unit =
       pat match
         case ctor: Pattern.Constructor => data(ctor)
@@ -548,7 +546,11 @@ final class ResolutionContext private[semantics] (
       statement match
         // Bind even unused syntax to this unit. Otherwise its first consumer
         // could become the owner of an imported node's original listener buffer.
-        case term: Term => data(term)
+        case term: Term =>
+          data(term)
+          // Forward references and wildcard candidates have settled. Report
+          // errors while the defining block can mark its own applications.
+          term.typeInterpretation.foreach(_.validate(validatedTypes))
         case _ => ()
       statement match
         case application: App => data(application.callableTargets)

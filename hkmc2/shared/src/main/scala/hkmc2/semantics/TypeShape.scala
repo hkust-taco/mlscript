@@ -2,7 +2,6 @@ package hkmc2
 package semantics
 
 import hkmc2.utils.*, shorthands.*
-import codegen.Erasure
 
 /** The interface needed from a type. Member lookup combines the fields of an intersection.
   * Comparing a provided value with a required type visits each component separately.
@@ -211,16 +210,19 @@ final class TypeResolution(val source: Term, report: Ls[(Message, Opt[Loc])] => 
   def fail(messages: Ls[(Message, Opt[Loc])]): Unit = if !reported then
     reported = true
     report(messages)
-  /** Resolution is complete, so each node needs one check per erasure pass.
-    * A path-local cycle guard would revisit shared alias bodies through every
-    * field that references them, expanding a small graph into an exponential tree.
+  /** Diagnose missing and ambiguous type names and excess arguments after
+    * the block has supplied all its candidates. Completed blocks own the
+    * diagnostics for their annotations, including imported alias bodies.
     */
-  def validate(visited: scala.collection.mutable.Set[TypeResolution])(using Erasure): Unit = if visited.add(this) then
+  private[semantics] def validate(visited: scala.collection.mutable.Set[TypeResolution]): Unit =
+    // A path-local cycle guard would revisit shared alias bodies through every
+    // field that references them, expanding a small graph into an exponential tree.
+    if originalData.completed || !visited.add(this) then return
     import TypeShape.*
     import Message.MessageContext
     val ambiguousReceiver = source.withoutCaptures match
       case ref: Term.UnresolvedRef => ref.resolvedMembers.distinct.sizeCompare(1) > 0
-      case sel: Term.NewSel => sel.hasAmbiguousClass
+      case sel: Term.NewSel => sel.hasAmbiguousClassImpl
       case _ => false
     // A name already reported as missing (see NewResolver.settleUnboundReferences) needs no other error.
     val missingName = source.withoutCaptures match
@@ -246,7 +248,9 @@ final class TypeResolution(val source: Term, report: Ls[(Message, Opt[Loc])] => 
       case Applied(base, args) =>
         base.validate(visited)
         args.foreach(_.foreachType(_.validate(visited)))
-        def checkArity(base: TypeResolution, seen: Set[TypeResolution]): Unit = if !seen(base) then
+        // A listener can see one declaration before a second wildcard import
+        // makes the name ambiguous. Only a unique constructor imposes an arity.
+        def checkArity(base: TypeResolution, seen: Set[TypeResolution]): Unit = if !seen(base) && !base.hasErrors then
           def check(name: Str, count: Int, loc: Opt[Loc]): Unit = if args.length > count then
             fail(msg"Type '$name' accepts at most $count type ${"argument".pluralized(count)}, but got ${args.length}." ->
               source.toLoc :: (msg"The type parameters are declared here." -> loc) :: Nil)
