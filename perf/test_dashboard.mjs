@@ -188,6 +188,23 @@ function renderChart(time, metric, apps, pr) {
   return {svg, buttons, store, range, toggles, fig, unit, elements};
 }
 
+test('Finger tree stress has separate time and allocation charts with warm ranges', () => {
+  const warm = 'finger-tree-stress / compile / JVM warm (40 warm-ups)';
+  const allocated = 'finger-tree-stress / compile / JVM allocated (40 warm-ups)';
+  const time = entry('first', 1, warm, 900, 'ms');
+  time.benches[0].range = '850 .. 950';
+  const memory = entry('first', 1, allocated, 1000, 'MB');
+  const {sections, summary} = renderData({entries: {Time: [time], Memory: [memory]}});
+  assert.match(sections.innerHTML, /id="finger-tree"/);
+  for (const name of [warm, allocated]) {
+    assert.ok(summary.innerHTML.includes(`href="#finger-tree">${name}</a>`));
+    assert.ok(sections.innerHTML.includes(`data-metric="${name}"`));
+  }
+  assert.match(sections.innerHTML, /JVM warm · compilations 41–50/);
+  assert.match(sections.innerHTML, /JVM allocated · compilations 41–50/);
+  assert.match(renderChart([time], warm, '').svg.innerHTML, /class="sample-range"/);
+});
+
 test('Charts start at zero, zoom to the data, and keep a finite scale for zero samples', () => {
   const time = entry('first', 1, 'latency', 100, 'ms');
   const {svg, buttons, store} = renderChart([time], 'latency', '');

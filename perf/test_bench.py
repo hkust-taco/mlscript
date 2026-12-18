@@ -32,6 +32,23 @@ class ResultsTests(unittest.TestCase):
 
 
 class WarmWindowTests(unittest.TestCase):
+    @patch.dict(os.environ, GITHUB_EVENT_NAME="pull_request")
+    def test_finger_tree_compiles_only_the_fixture_and_shares_one_jvm_for_both_metrics(self):
+        app = "finger-tree-stress"
+        fixture = "hkmc2/shared/src/test/mlscript-compile/FingerTreeList_StressTest.mls"
+        self.assertTrue(Path(bench.ROOT, fixture).is_file())
+        checkout = Mock(java=["java"])
+        times = list(range(1, 51))
+        checkout.measure.return_value = (0, 0, {"times_ms": times, "allocated_bytes": [t * bench.MB for t in times]})
+        results = bench.Results()
+        [(step, _, names)] = [s for s in bench.steps() if s[1] == app]
+        bench.run_step(checkout, results, step, app, bench.iterations(False))
+        checkout.measure.assert_called_once_with(["java", "compile", "50", fixture])
+        self.assertEqual(results.jvm_times_ms[app], [times])
+        self.assertEqual(results.samples, {f"{app} / compile / JVM {metric} (40 warm-ups)": times[40:]
+                                           for metric in ("warm", "allocated")})
+        self.assertCountEqual(names, results.samples)
+
     @patch.dict(os.environ, GITHUB_EVENT_NAME="push")
     def test_both_windows_use_the_same_two_baseline_processes_and_keep_their_boundaries(self):
         checkout = Mock(java=["java"])
