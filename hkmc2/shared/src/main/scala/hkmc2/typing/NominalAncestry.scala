@@ -123,12 +123,6 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
       val v = value(term)
       TypeArg.forParameter(param.vce, bound(v, !positive), bound(v, positive))
 
-  private def typeSymbol(head: Term): Opt[TypeSymbol] =
-    head.symbol.flatMap(_.asTpe).orElse(head match
-      case MemberRef(s) => s.asTpe
-      case r: Resolvable => r.defn.flatMap(_.sym.asTpe)
-      case _ => None)
-
   private val cache = mutable.HashMap.empty[Term, TypeArg]
   private def value(term: Term): TypeArg = cache.getOrElseUpdate(term, term match
     case Capture(t, _) => value(t)
@@ -139,7 +133,7 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
     case Term.Neg(t) =>
       // The constructor check reports invalid patterns. An ancestor lookup
       // must never reinterpret them using the descendant's actual arguments.
-      prim.negatedPattern(t, typeSymbol).getOrElse(prim.recovery)
+      prim.negatedPattern(t, _.completedTypeSymbol).getOrElse(prim.recovery)
     case CompType(l, r, union) =>
       // A forward reference can inspect this header before its constructor
       // reports the error. Never reintroduce an invalid combination here.
@@ -160,7 +154,7 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
       def arrow(positive: Bool) = prim.functionType(ps.map(bound(_, !positive)), bound(res, positive), bound(effect, positive))
       interval(arrow(false), arrow(true))
     case _ =>
-      typeSymbol(term.classHead) match
+      term.classHead.completedTypeSymbol match
         case Some(s) if s === prim.builtins.Any => Top
         case Some(s) if s === prim.builtins.Nothing => Bot
         case Some(s) =>

@@ -124,3 +124,23 @@ fun possibleOverlap(x: Iterator[Int] & Ancestor) = x as Nothing
 class WithCallback[T]() extends Pair[T -> Int, Str]()
 fun callback(x: WithCallback[Str]) = x as Pair[Str -> Int, Str]
 //│ Signature of callback: (WithCallback[Str]) -> Pair[(Str) -> Int, Str]
+
+// Selecting the class through a module must preserve its actual arguments.
+module Types {
+  class Box[out T]()
+}
+
+class View[out T]()
+class HasBox[A]() extends View[Types.Box[A]]()
+fun readBox(x: HasBox[Str]) = x as View[Types.Box[Str]]
+//│ Signature of readBox: (HasBox[Str]) -> View[out Box[out Str]]
+
+:e
+fun wrongBox(x: HasBox[Str]) = x as View[Types.Box[Int]]
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type View[out Box[out Int]]
+//│ ║  l.+1: 	fun wrongBox(x: HasBox[Str]) = x as View[Types.Box[Int]]
+//│ ║        	                               ^
+//│ ╟── because: cannot constrain  HasBox[Str]  <:  View[out Box[out Int]]
+//│ ╟── because: cannot constrain  Box[out Str]  <:  Box[out Int]
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of wrongBox: (HasBox[Str]) -> View[out Box[out Int]]

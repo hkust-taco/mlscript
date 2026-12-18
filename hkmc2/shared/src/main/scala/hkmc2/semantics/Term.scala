@@ -529,6 +529,12 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
     case app: TyApp => app.lhs.resolvedSymImpl
     case _ => N
   
+  /** The type named by a reference in a completed class header. Ancestor
+    * queries can outlive the erasure pass for the declaring block. Use
+    * the same completion check as an imported signature. */
+  private[hkmc2] def completedTypeSymbol: Opt[TypeSymbol] =
+    symbol.flatMap(_.asTpe).orElse(legacyResolvedSym.flatMap(_.asTpe))
+
   /** The old resolver may inspect its own expansions while resolving legacy terms,
     * and completed references in imported new-resolution signatures. Never observe
     * a new reference while its defining block can still change its selected targets.
