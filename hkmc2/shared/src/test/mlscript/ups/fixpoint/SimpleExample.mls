@@ -18,34 +18,35 @@ pattern Step =
 :soir
 pattern Steps = @compile (Step as Steps | _)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let matchPattern, matchPrefix, memoizePattern, lambda;
+//│ let matchPattern, matchPrefix, memoizeTransform, lambda;
 //│ set matchPattern = globalThis⁰.Symbol⁰.for⁰("mlscript.matchPattern");
 //│ set matchPrefix = globalThis⁰.Symbol⁰.for⁰("mlscript.matchPrefix");
-//│ define lambda as fun lambda¹(compute) {
+//│ define lambda as fun lambda¹(transform, bindings) {
 //│   let ready, value, lambda1;
 //│   set ready = false;
 //│   set value = null;
 //│   @private
 //│   define lambda1 as fun lambda⁰() {
-//│     let tmp;
+//│     let tmp, tmp1;
 //│     match ready
 //│       true =>
 //│         return value
 //│       else
-//│         set tmp = compute();
-//│         set value = tmp;
+//│         set tmp = bindings();
+//│         set tmp1 = transform(tmp);
+//│         set value = tmp1;
 //│         set ready = true;
 //│         return value
 //│     end
 //│   };
 //│   return lambda⁰
 //│ };
-//│ set memoizePattern = lambda¹;
+//│ set memoizeTransform = lambda¹;
 //│ define Steps⁰ as pattern Steps¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply$match⁰ = fun unapply$match¹(input) {
 //│     let output, inlinedVal, matcher0$, matcher1$, matcher2$, matcher3$, matcher4$, matcher__Lit$, mode, focus, stack, finalResult, lambda1, lambda2, lambda3, lambda4, lambda5, lambda6, lambda7;
 //│     define lambda1 as fun lambda⁴(input1) {
-//│       let lhs, rhs, lhs1, rhs1, transform, bindings, bindings1, transformResult, lambda8, lambda9;
+//│       let lhs, rhs, lhs1, rhs1, bindings, bindings1, transformResult, lambda8, lambda9;
 //│       match input1
 //│         Add⁰ =>
 //│           set lhs = input1.lhs⁰;
@@ -65,7 +66,6 @@ pattern Steps = @compile (Step as Steps | _)
 //│             do Predef⁰.print⁰(tmp4);
 //│             return Lit⁰(c)
 //│           };
-//│           set transform = lambda²;
 //│           match lhs1
 //│             MatchSuccess⁰ =>
 //│               set bindings = lhs1.bindings⁰;
@@ -73,11 +73,9 @@ pattern Steps = @compile (Step as Steps | _)
 //│                 MatchSuccess⁰ =>
 //│                   set bindings1 = rhs1.bindings⁰;
 //│                   define lambda9 as fun lambda³() {
-//│                     let tmp;
-//│                     set tmp = { ...bindings, ...bindings1 };
-//│                     return transform(tmp)
+//│                     return { ...bindings, ...bindings1 }
 //│                   };
-//│                   set transformResult = memoizePattern(lambda³);
+//│                   set transformResult = memoizeTransform(lambda², lambda³);
 //│                   return new runtime⁰.MatchSuccess⁰(transformResult, null)
 //│                 else
 //│                   return new runtime⁰.MatchFailure⁰("topmost")

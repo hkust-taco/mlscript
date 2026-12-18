@@ -689,12 +689,15 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
           term = Term.erasedLambda(params, Blk(letBindings, term), N).mkClone,
           tail = makeSplit(
             makeConsequent = (_, bindings) =>
-              val computation =
-                if used.isEmpty then transformSymbol.safeRef
-                else thunk(app(transformSymbol.safeRef, tup(fld(bindings.use)), "the transform's result"))
               // A literal is already a value. Every other transformation
               // can be shared by the output and aliases in outer patterns.
-              val result = if term.isInstanceOf[Term.Lit] then computation else memoize(computation)
+              val transform = transformSymbol.safeRef
+              val result =
+                if used.nonEmpty then
+                  app(State.patternHelpers.memoizeTransform.safeRef,
+                    tup(fld(transform), fld(thunk(bindings.use))), "memoize pattern transformation")
+                else if term.isInstanceOf[Term.Lit] then transform
+                else memoize(transform)
               val resultSymbol = TempSymbol(N, initErasedType = N, "transformResult")
               val currentBindings = makeBindings(aliases.map:
                 alias => RcdField(str(alias.name), resultSymbol.safeRef))

@@ -14,7 +14,7 @@ final class PatternHelper(name: Str, val definition: Ctx ?=> Term)(using State)
     extends VarSymbol(Ident(name), mut = false):
   erasedType = N
 
-/** The keys for nested matcher calls and the cache constructor for shared
+/** The keys for nested matcher calls and the cache constructors for shared
   * outputs. Each definition is closed and independent of the other helpers.
   */
 final class PatternHelpers(using State) extends TermSynthesizer:
@@ -27,20 +27,35 @@ final class PatternHelpers(using State) extends TermSynthesizer:
   private lazy val prefix = symbol("matchPrefix")
   def key(isPrefix: Bool): PatternHelper = if isPrefix then prefix else whole
 
-  lazy val memoize = PatternHelper("memoizePattern", memoizer)
+  lazy val memoize = PatternHelper("memoizePattern", {
+    val compute = VarSymbol(Ident("compute"), erasedType = N, mut = false)
+    memoizer(paramList(param(compute)), force(compute.safeRef))
+  })
 
-  private def memoizer: Term =
-    val computeValue = VarSymbol(Ident("compute"), erasedType = N, mut = false)
+  /** Cache a transformation of a suspended bindings record. The record
+    * and the transformation are both evaluated only on the first demand.
+    */
+  lazy val memoizeTransform = PatternHelper("memoizeTransform", {
+    val transform = VarSymbol(Ident("transform"), erasedType = N, mut = false)
+    val bindings = VarSymbol(Ident("bindings"), erasedType = N, mut = false)
+    // Finish building the bindings before calling the transformation. A
+    // thunk around the entire call would keep an extra frame on the stack
+    // while the transformation forces the results of recursive matches.
+    val call = app(transform.safeRef, tup(fld(force(bindings.safeRef))), "the transform's result")
+    memoizer(paramList(param(transform), param(bindings)), call)
+  })
+
+  private def memoizer(params: ParamList, computation: Term): Term =
     // A transformation can return any value, including null and a function.
     // Keep the flag separate and set it only after the computation completes.
     val ready = VarSymbol(Ident("ready"), erasedType = S(codegen.ErasedType.Bool), mut = true)
     val value = VarSymbol(Ident("value"), erasedType = N, mut = true)
     val compute = Term.Blk(
-      Term.Assgn(value.safeRef, force(computeValue.safeRef)) :: Term.Assgn(ready.safeRef, Term.Lit(BoolLit(true))) :: Nil,
+      Term.Assgn(value.safeRef, computation) :: Term.Assgn(ready.safeRef, Term.Lit(BoolLit(true))) :: Nil,
       value.safeRef)
     val read = Term.SynthIf(Branch(ready.safeRef, Split.Else(value.safeRef)) ~: Split.Else(compute))
     val body = Term.Blk(
       LetDecl(ready, Nil)(N) :: DefineVar(ready, Term.Lit(BoolLit(false)))(N) ::
       LetDecl(value, Nil)(N) :: DefineVar(value, `null`)(N) :: Nil,
       Term.erasedLambda(paramList(), read, N))
-    Term.erasedLambda(paramList(param(computeValue)), body, N)
+    Term.erasedLambda(params, body, N)
