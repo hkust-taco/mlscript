@@ -620,7 +620,7 @@ class TypeRelationTest extends AnyFunSuite:
       Modulefulness.none, Nil, N)(N, N, N)
     val cls = ClassDef.Plain(N, Cls, symbol, BlockMemberSymbol("Box", Nil), Nil, N,
       ObjBody(Term.Blk(definition :: Nil, Term.UnitVal())), N, Nil, Nil, N, Nil)(N, N, N)
-    h.state.state.lexicalBoundaries(symbol) = Set.empty
+    h.state.state.recordScope(symbol, Set.empty, Set.empty)
     val boundary = ResolutionBoundary(TermSymbol(Fun, N, Tree.Ident("use")))
     val cache = h.state.state.workspace.membersCache
     def read(site: FlowSymbol): Unit =
@@ -676,7 +676,7 @@ class TypeRelationTest extends AnyFunSuite:
     val symbol = ClassSymbol(Tree.TypeDef(Cls, name, N), name)
     val defn = ClassDef.Plain(N, Cls, symbol, BlockMemberSymbol("Closed", Nil), Nil, N,
       ObjBody(Term.Blk(Nil, Term.UnitVal())), N, Nil, Nil, N, Nil)(N, N, N)
-    h.state.state.lexicalTypeBinders(symbol) = Set.empty
+    h.state.state.recordScope(symbol, Set.empty, Set.empty)
     val original = NominalInstanceView(defn, Map.empty, N)(N, ShapeProvenance.empty)(h.resolver)
     val scheme = h.tpe(TypeShape.Top).resolution
     val substitutions = (1 to 16).map: index =>

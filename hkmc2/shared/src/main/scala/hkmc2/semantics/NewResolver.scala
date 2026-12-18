@@ -3024,7 +3024,7 @@ final class NewResolver(prelude: Ctx, config: Config):
     * it cannot leave a scope that does not enclose `defn`.
     */
   private def splitReceiverPath(defn: ClassLikeDef, receiver: Marks)(using ResolutionContext): (Marks, ExitMarks) =
-    val enclosing = defn.sym.getState.newResolverState.lexicalBoundaries.get(defn.sym)(using defn.sym.getState.newResolverState.context).getOrElse(
+    val enclosing = defn.sym.getState.newResolverState.definitions.get(defn.sym).map(_.boundaries).getOrElse(
       lastWords(s"Nominal declaration ${defn.sym.nme} must record its enclosing resolution scopes"))
     def exits(path: ExitMarks): (ExitMarks, ExitMarks) = path match
       case ExitMark(boundary, id, rest) if enclosing(boundary) =>
@@ -6313,7 +6313,7 @@ final class NewResolver(prelude: Ctx, config: Config):
             val record: Rcd = Rcd(false, fields.map((key, value) =>
               // Like the record they are packed into at run time, named tuple fields are immutable.
               val field = RcdField.source(key, value, mut = false, mutableRecord = false)(using rctx.owner)
-              lexicalBinders(tuple).foreach(binders => rctx.state.lexicalTypeBinders(field.tsym) = binders)
+              lexicalBinders(tuple).foreach(binders => rctx.state.recordMemberScope(field.tsym, binders))
               rctx.state.workspace.discoveredFields.add(field.tsym)
               field))
             record.withLocOf(tuple)

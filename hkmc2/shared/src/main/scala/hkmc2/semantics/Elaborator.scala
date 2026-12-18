@@ -1157,7 +1157,7 @@ extends Importer:
       val resumeSym = VarSymbol(Ident("resume"), erasedType = N, mut = false)
       val mtdSym = BlockMemberSymbol(spec.methodName, Nil, true)
       val tsym = TermSymbol(Fun, S(clsSym), Ident(spec.methodName))
-      rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
+      rctx.state.recordMemberScope(tsym, ctx.typeBinders)
       val td = TermDefinition(
         Fun,
         mtdSym,
@@ -1573,15 +1573,14 @@ extends Importer:
     * record these too, since new-resolution consumers can import them.
     */
   private def recordDefinitionScope(symbol: AnyDefinitionSymbol)(using Ctx): Unit =
-    rctx.state.lexicalTypeBinders(symbol) = ctx.typeBinders
-    rctx.state.lexicalBoundaries(symbol) = ctx.resolutionBoundaries
+    rctx.state.recordScope(symbol, ctx.typeBinders, ctx.resolutionBoundaries)
   
   /** A record field is a term definition (see RcdField.apply) written where its
     * record is. A structural projection of the field can instantiate a by-name
     * member there (see NewResolverState.siteBinders).
     */
   private def recordFieldScope(field: RcdField)(using Ctx): RcdField =
-    rctx.state.lexicalTypeBinders(field.tsym) = ctx.typeBinders
+    rctx.state.recordMemberScope(field.tsym, ctx.typeBinders)
     if newResolution then
       field.tsym.defn.foreach(_.sign.foreach(registerSignature))
       field.rhs match
@@ -2751,7 +2750,7 @@ extends Importer:
     val name = patSym.id
     val member = BlockMemberSymbol("apply", Nil)
     val method = TermSymbol(Fun, S(patSym), new Ident("apply").withLocOf(name))
-    rctx.state.lexicalTypeBinders(method) = ctx.typeBinders
+    rctx.state.recordMemberScope(method, ctx.typeBinders)
     val matchers = patternParams.map: p =>
       val sym = VarSymbol(p.sym.id, mut = false)
       sym.sourceAliases = p.sym.sourceAliases
@@ -3186,7 +3185,7 @@ extends Importer:
             
             val tsym = separate.map(_.tsym).getOrElse:
               val tsym = TermSymbol(definition.k, owner, definition.name.getOrElse(die))
-              rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
+              rctx.state.recordMemberScope(tsym, ctx.typeBinders)
               tsym
             val bindingScope = ctx.scope
             
@@ -3431,7 +3430,7 @@ extends Importer:
             fsym.tsym = S(tsym)
             tsym.defn = S(fdef)
             // A generated field is written inside its class, like a member.
-            rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
+            rctx.state.recordMemberScope(tsym, ctx.typeBinders)
             // The parameter's annotation lives in the constructor scope, one scope outside the field.
             if newResolution && (tsym.k is MutVal) then
               p.sign.foreach(seedField(tsym, _))
@@ -3442,7 +3441,7 @@ extends Importer:
           def paramBinding(p: Param): Ls[Statement] =
             val psym = TermSymbol(ParamBind, owner, p.sym.id)
             psym.sourceAliases = p.sym.sourceAliases
-            rctx.state.lexicalTypeBinders(psym) = ctx.typeBinders
+            rctx.state.recordMemberScope(psym, ctx.typeBinders)
             val decl = LetDecl(psym, Nil)(p.toLoc) // TODO: never use term symbols on LetDecl LHS
             val defn = defineVar(psym, syntheticLocalRef(p.sym))(p.toLoc)
             p.fldSym = S(psym)

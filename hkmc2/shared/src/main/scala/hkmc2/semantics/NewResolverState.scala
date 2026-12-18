@@ -9,6 +9,8 @@ import Term.*
 inline def rctx(using context: ResolutionContext): ResolutionContext = context
 
 object NewResolverState:
+  private[semantics] final case class DefinitionScope(binders: Set[VarSymbol], boundaries: Set[ResolutionBoundary])
+
   /** Tables belong to a compilation unit; a context only selects a namespace.
     * An inherited lookup is read-only. Mutable values are copied into the
     * consumer's table before use, so extending an imported graph cannot change
@@ -248,8 +250,14 @@ final class NewResolverState(val owner: Elaborator.State):
   // exporters. Nominal interfaces may use any enclosing explicit type binder.
   // Term definitions record the binders enclosing their definition too, without
   // their own binders, which every application or specialization binds afresh.
-  val lexicalTypeBinders: Cache[AnyDefinitionSymbol, Set[VarSymbol]] =
-    new Cache(_.lexicalTypeBinders, identity)
+  // A type declaration also records enclosing resolution boundaries. Declared
+  // members use their class's boundaries, so only their binders are relevant.
+  private[semantics] val definitions = mutable.Map.empty[AnyDefinitionSymbol, NewResolverState.DefinitionScope]
+  private[semantics] def recordScope(symbol: AnyDefinitionSymbol, binders: Set[VarSymbol], boundaries: Set[ResolutionBoundary]): Unit =
+    assert(!finished && isOwnedSym(symbol), "The defining unit owns the declaration's lexical scope")
+    definitions(symbol) = NewResolverState.DefinitionScope(binders, boundaries)
+  private[semantics] def recordMemberScope(symbol: TermSymbol, binders: Set[VarSymbol]): Unit =
+    recordScope(symbol, binders, Set.empty)
   // The explicit type binders in scope where a term is written, for the terms
   // listed at Elaborator.withTypeBinders. The elaborator records them when
   // it creates the term, before any listener can build the term's shape, and
@@ -257,27 +265,19 @@ final class NewResolverState(val owner: Elaborator.State):
   // through that owner (see NewResolver.lexicalBinders), so an unowned term is
   // one that was never recorded. A synthesized record standing in for a tuple's
   // named fields is recorded by the resolver when it creates the record.
-  private[semantics] val lexicalTermBinders: Cache[Term, Set[VarSymbol]] =
-    new Cache(_.lexicalTermBinders, identity)
-  // The explicit type binders in scope at the site a flow symbol identifies,
-  // for every site where a by-name definition can be instantiated: a reference
-  // or selection (recorded with its lexicalTermBinders), a type application, a
-  // constructor pattern, or a structural field projection. A symbol shape keeps
+  // For references and selections the flow symbol identifies the same site
+  // as the term. Use it as the only key. Type applications, constructor patterns
+  // and structural projections also have flow sites. A symbol shape keeps
   // its selection's flow symbol wherever the value flows, so the term observing
   // the shape is not the instantiation site. Recorded in, and read through, the
   // unit that creates the flow symbol (see ResolutionContext.siteBindersOf).
-  private[semantics] val siteBinders: Cache[FlowSymbol, Set[VarSymbol]] =
-    new Cache(_.siteBinders, identity)
-  // Recorded with lexicalTypeBinders: the resolution scopes enclosing a type
-  // definition. Declared members are located at their class's definition.
-  val lexicalBoundaries: Cache[AnyDefinitionSymbol, Set[ResolutionBoundary]] =
-    new Cache(_.lexicalBoundaries, identity)
+  private[semantics] val siteBinders = mutable.Map.empty[Term | FlowSymbol, Set[VarSymbol]]
   // How many type arguments a type reference receives where it is the base of
   // a type application, recorded when the application is interpreted. A generic
   // reference without a record is a bare use. Either is intrinsic to the
   // reference, so a cached dependency summary of its resolution does not depend
   // on which traversal reached it first (see NewResolver.dependencies). Read
-  // through the reference's owning graph, like lexicalTermBinders.
+  // through the reference's owning graph, like siteBinders.
   private[semantics] val appliedTypeArguments: Cache[Term, Int] =
     new Cache(_.appliedTypeArguments, identity)
   // The scope of the templates that a synthesized inferred-element or
@@ -877,7 +877,7 @@ final class ResolutionContext private[semantics] (
     canonical(record, _.copiedFields, (record, spread, origin.tsym)):
       val copy = RcdField.copied(origin, record.mut, spread)(using owner)
       // A copied field's declaration is read in the scope where its original was written.
-      definitionBindersOf(origin.tsym).foreach(state.lexicalTypeBinders.update(copy.tsym, _)(using state.context))
+      definitionBindersOf(origin.tsym).foreach(state.recordMemberScope(copy.tsym, _))
       if copy.tsym.mutable then state.workspace.discoveredFields.add(copy.tsym)(using state.context)
       copy
   /** The property denoted by `key` in a structural record view. Intersections with the same declarations
@@ -914,32 +914,31 @@ final class ResolutionContext private[semantics] (
         new Host[ShapeEvent]:
           def showDbg(using DebugPrinter): Str = s"assignments to ${symbol.nme}"
       ))(using state.context)
+  private def binderSite(term: Term): Term | FlowSymbol = term match
+    case ref: MemberRef => ref.resSym
+    case sel: NewSel => sel.resSym
+    case ref: UnresolvedRef => ref.resSym
+    case sup: Super => sup.resSym
+    case _ => term
   def recordLexicalBinders(term: Term, binders: Set[VarSymbol]): Unit =
-    term.initialData(state)
-    state.lexicalTermBinders.update(term, binders)(using state.context)
-    // A reference or selection is also the site where it invokes a by-name definition.
-    val site = term match
-      case ref: MemberRef => S(ref.resSym)
-      case sel: NewSel => S(sel.resSym)
-      case ref: UnresolvedRef => S(ref.resSym)
-      case sup: Super => S(sup.resSym)
-      case _ => N
-    site.foreach(recordSiteBinders(_, binders))
+    val original = bind(term)
+    assert(original.isOpenIn(state), "A term's binders belong to its defining block")
+    binderSite(term) match
+      case site: FlowSymbol => recordSiteBinders(site, binders)
+      case term: Term => state.siteBinders(term) = binders
   private[semantics] def lexicalBindersOf(term: Term): Opt[Set[VarSymbol]] =
     val graph = term.originalData.owner
-    if graph == null then N else lexicalTermBinders.get(term)(using inGraph(graph.context))
+    if graph == null then N else graph.siteBinders.get(binderSite(term))
   def recordSiteBinders(site: FlowSymbol, binders: Set[VarSymbol]): Unit =
-    assert(site.getState is owner, "A site's binders belong to the unit that creates its flow symbol")
-    state.siteBinders.update(site, binders)(using state.context)
+    assert(!state.finished && (site.getState is owner), "A site's binders belong to the unit that creates its flow symbol")
+    state.siteBinders(site) = binders
   private[semantics] def siteBindersOf(site: FlowSymbol): Opt[Set[VarSymbol]] =
-    val graph = site.getState.newResolverState
-    graph.siteBinders.get(site)(using graph.context)
+    site.getState.newResolverState.siteBinders.get(site)
   /** The type binders enclosing a definition, recorded in its own unit before its
     * members are elaborated (see Elaborator.recordDefinitionScope), even when the
     * definition is reached through an imported reference. */
   private[semantics] def definitionBindersOf(symbol: AnyDefinitionSymbol): Opt[Set[VarSymbol]] =
-    val graph = symbol.getState.newResolverState
-    graph.lexicalTypeBinders.get(symbol)(using graph.context)
+    symbol.getState.newResolverState.definitions.get(symbol).map(_.binders)
   def recordAppliedTypeArguments(base: Term, count: Int): Unit =
     state.appliedTypeArguments.update(base, count)(using state.context)
   private[semantics] def appliedTypeArgumentsOf(base: Term): Opt[Int] =
@@ -1044,7 +1043,7 @@ final class ResolutionContext private[semantics] (
       val name = Term.Lit(syntax.Tree.StrLit(entry._1.name)).withLocOf(entry._1)
       val field = RcdField(name, SimpleRef(slot)(N))(using owner)
       // A selection of the field is resolved in the scope of the pattern, as for a written record.
-      state.lexicalTypeBinders.update(field.tsym, binders)(using state.context)
+      state.recordMemberScope(field.tsym, binders)
       field
     val record: Rcd = Rcd(false, fields)
     record.withLocOf(pattern)
