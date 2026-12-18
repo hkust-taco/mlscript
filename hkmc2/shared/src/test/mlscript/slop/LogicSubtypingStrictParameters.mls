@@ -1,0 +1,87 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+// A value in either field witnesses A. The fields can contain different values.
+class Pair[A](val left: A, val right: A)
+fun emptyPair(x: Pair[out Nothing]) = x as Nothing
+//│ Signature of emptyPair: (Pair[⊥]) -> ⊥
+
+// A type argument alone, a possible field value or a delayed result gives no witness.
+class Token[A]()
+class Choice[A](val value: A | Int)
+class Thunk[A](val run: () -> A)
+
+:e
+fun phantom(x: Token[Nothing]) = x as Nothing
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type ⊥
+//│ ║  l.+1: 	fun phantom(x: Token[Nothing]) = x as Nothing
+//│ ║        	                                 ^
+//│ ╙── because: cannot constrain  Token[⊥]  <:  ⊥
+//│ Signature of phantom: (Token[⊥]) -> ⊥
+
+:e
+fun optional(x: Choice[Nothing]) = x as Nothing
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type ⊥
+//│ ║  l.+1: 	fun optional(x: Choice[Nothing]) = x as Nothing
+//│ ║        	                                   ^
+//│ ╙── because: cannot constrain  Choice[⊥]  <:  ⊥
+//│ Signature of optional: (Choice[⊥]) -> ⊥
+
+:e
+fun delayed(x: Thunk[Nothing]) = x as Nothing
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type ⊥
+//│ ║  l.+1: 	fun delayed(x: Thunk[Nothing]) = x as Nothing
+//│ ║        	                                 ^
+//│ ╙── because: cannot constrain  Thunk[⊥]  <:  ⊥
+//│ Signature of delayed: (Thunk[⊥]) -> ⊥
+
+// Both alternatives require the same parameter. An intersection needs only one side.
+class Wrapped[A](val inner: Pair[A] | (A & Str))
+fun emptyWrapper(x: Wrapped[Nothing]) = x as Nothing
+//│ Signature of emptyWrapper: (Wrapped[⊥]) -> ⊥
+
+// Only B flows into the strict parent slot.
+class Child[A, B](value: B) extends Pair[B](value, value)
+fun emptyChild(x: Child[Str, Nothing]) = x as Nothing
+//│ Signature of emptyChild: (Child[Str, ⊥]) -> ⊥
+
+:e
+fun otherSlot(x: Child[Nothing, Str]) = x as Nothing
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type ⊥
+//│ ║  l.+1: 	fun otherSlot(x: Child[Nothing, Str]) = x as Nothing
+//│ ║        	                                        ^
+//│ ╙── because: cannot constrain  Child[⊥, Str]  <:  ⊥
+//│ Signature of otherSlot: (Child[⊥, Str]) -> ⊥
+
+// A recursive edge alone cannot establish strictness.
+class Loop[A](val next: Loop[A])
+
+:e
+fun cycle(x: Loop[Nothing]) = x as Nothing
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type ⊥
+//│ ║  l.+1: 	fun cycle(x: Loop[Nothing]) = x as Nothing
+//│ ║        	                              ^
+//│ ╙── because: cannot constrain  Loop[⊥]  <:  ⊥
+//│ Signature of cycle: (Loop[⊥]) -> ⊥
+
+// The direct field seeds the recursion. The swapped arguments carry its
+// witness back to the other slot in a second iteration.
+class Chain[A, B](val seed: A, val next: Chain[B, A])
+fun propagated(x: Chain[Int, Nothing]) = x as Nothing
+//│ Signature of propagated: (Chain[Int, ⊥]) -> ⊥
+
+// Each projection is evaluated only after the tag test succeeds.
+// The first projection must return a value whenever that test succeeds.
+class Link[A, B](val first: A, val second: B)
+fun first(x) = x.Link#first
+fun second(x) = x.Link#second
+fun both(x) = if x is Link then [first(x), second(x)] else ()
+//│ Signature of first: ['A] -> (Link[out 'A]) -> 'A
+//│ Signature of second: ['B] -> (Link[?, out 'B]) -> 'B
+//│ Signature of both: ['x, 'res, 'A, 'B] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Link ∨ () <: 'res
+//│   'x >:< Link =>
+//│       Object & {0: 'A, 1: 'B} <: 'res
+//│       'x & Link <: Link[?, out 'B]
+//│       'x & Link <: Link[out 'A]

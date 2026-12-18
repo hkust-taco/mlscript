@@ -1,0 +1,98 @@
+#config(language: Language(typeCheck: TypeChecking()))
+
+class Cell[T](val get: () -> T, val put: T -> ())
+class Holder[T](val cell: Cell[T])
+
+// A holder may contain a Cell[Int]. Its writable input must survive projection.
+:e
+fun writeString: Holder[in Int out (Int | Str)] -> ()
+fun writeString(holder) = holder.Holder#cell.Cell#put('wrong)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+2: 	fun writeString(holder) = holder.Holder#cell.Cell#put('wrong)
+//│ ║        	                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  "wrong"  <:  'T
+//│ ╟── because: cannot constrain  "wrong"  <:  'T1
+//│ ╙── because: cannot constrain  "wrong"  <:  Int
+
+fun writeInt: Holder[in Int out (Int | Str)] -> ()
+fun writeInt(holder) = holder.Holder#cell.Cell#put(1)
+
+:e
+fun writeDirect: Cell[Int] -> ()
+fun writeDirect(cell) = cell.Cell#put('wrong)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+2: 	fun writeDirect(cell) = cell.Cell#put('wrong)
+//│ ║        	                        ^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  "wrong"  <:  'T
+//│ ╙── because: cannot constrain  "wrong"  <:  Int
+
+// The same projection permits every possible result on a read.
+fun read: Holder[in Int out (Int | Str)] -> (Int | Str)
+fun read(holder) = holder.Holder#cell.Cell#get()
+
+:e
+fun narrowRead: Holder[in Int out (Int | Str)] -> Int
+fun narrowRead(holder) = holder.Holder#cell.Cell#get()
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+2: 	fun narrowRead(holder) = holder.Holder#cell.Cell#get()
+//│ ║        	                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'T  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+
+// A consumer of Cell[T] may write either alternative into the supplied cell.
+class Receiver[T](val accept: Cell[T] -> ())
+
+:e
+fun corruptInput: (Receiver[in Int out (Int | Str)], Cell[Int]) -> ()
+fun corruptInput(receiver, cell) = receiver.Receiver#accept(cell)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+2: 	fun corruptInput(receiver, cell) = receiver.Receiver#accept(cell)
+//│ ║        	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Cell[Int]  <:  Cell[in 'T out 'T1]
+//│ ╟── because: cannot constrain  'T  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+
+// The declared contravariance of Sink also reverses the endpoint.
+class Sink[in T](val put: T -> ())
+class SinkHolder[T](val sink: Sink[T])
+
+:e
+fun corruptSink: SinkHolder[in Int out (Int | Str)] -> ()
+fun corruptSink(holder) = holder.SinkHolder#sink.Sink#put('wrong)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+2: 	fun corruptSink(holder) = holder.SinkHolder#sink.Sink#put('wrong)
+//│ ║        	                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  "wrong"  <:  'T
+//│ ╟── because: cannot constrain  "wrong"  <:  'T1
+//│ ╙── because: cannot constrain  "wrong"  <:  Int
+
+fun writeSink: SinkHolder[in Int out (Int | Str)] -> ()
+fun writeSink(holder) = holder.SinkHolder#sink.Sink#put(2)
+
+// Union and intersection preserve the ambient polarity on both operands.
+class UnionHolder[T](val cell: Cell[T | Str])
+class IntersectionHolder[T](val cell: Cell[T & (Int | Str)])
+
+fun writeUnion: UnionHolder[in Int out (Int | Bool)] -> ()
+fun writeUnion(holder) = holder.UnionHolder#cell.Cell#put('allowed)
+
+:e
+fun corruptUnion: UnionHolder[in Int out (Int | Bool)] -> ()
+fun corruptUnion(holder) = holder.UnionHolder#cell.Cell#put(true)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+2: 	fun corruptUnion(holder) = holder.UnionHolder#cell.Cell#put(true)
+//│ ║        	                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  true  <:  'T
+//│ ╟── because: cannot constrain  true  <:  Str | 'T1
+//│ ╟── because: cannot constrain  true  <:  'T1
+//│ ╙── because: cannot constrain  true  <:  Int
+
+:e
+fun corruptIntersection: IntersectionHolder[in Int out Any] -> ()
+fun corruptIntersection(holder) = holder.IntersectionHolder#cell.Cell#put('wrong)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+2: 	fun corruptIntersection(holder) = holder.IntersectionHolder#cell.Cell#put('wrong)
+//│ ║        	                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  "wrong"  <:  'T
+//│ ╟── because: cannot constrain  "wrong"  <:  'T1
+//│ ╙── because: cannot constrain  "wrong"  <:  Int

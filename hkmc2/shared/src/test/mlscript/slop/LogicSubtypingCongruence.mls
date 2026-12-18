@@ -1,0 +1,172 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+// A single immutable component determines which side of the union applies.
+class Box[A](val value: A)
+fun split(x: Box[out (Int | Str)]) = x as (Box[out Int] | Box[out Str])
+fun exclude(x: Box[out Any]) = x as (Box[out Int] | Box[out ~Int])
+//│ Signature of split: (Box[out Int | Str]) -> Box[out Int] | Box[out Str]
+//│ Signature of exclude: (Box) -> Box[out Int] | Box[out ¬Int]
+
+// An output projection cannot establish a matching input bound.
+:e
+fun exact(x: Box[out (Int | Str)]) = x as (Box[Int] | Box[Str])
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Box[Int] | Box[Str]
+//│ ║  l.+1: 	fun exact(x: Box[out (Int | Str)]) = x as (Box[Int] | Box[Str])
+//│ ║        	                                     ^
+//│ ╟── because: cannot constrain  Box[out Int | Str]  <:  Box[Int] | Box[Str]
+//│ ╟── because: cannot constrain  Box[out (Int | Str) & Int]  <:  Box[Int]
+//│ ╙── because: cannot constrain  Int  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Box[Int] | Box[Str]
+//│ ║  l.+1: 	fun exact(x: Box[out (Int | Str)]) = x as (Box[Int] | Box[Str])
+//│ ║        	                                     ^
+//│ ╟── because: cannot constrain  Box[out Int | Str]  <:  Box[Int] | Box[Str]
+//│ ╟── because: cannot constrain  Box[out (Int | Str) & Str]  <:  Box[Str]
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+//│ Signature of exact: (Box[out Int | Str]) -> Box[Int] | Box[Str]
+
+// The two indices can be split independently, but must not be correlated.
+class Product[A, B](val left: A, val right: B)
+fun splitRight(x: Product[out Any, out (Int | Str)]) =
+  x as (Product[out Any, out Int] | Product[out Any, out Str])
+//│ Signature of splitRight: (Product[?, out Int | Str]) -> Product[?, out Int] | Product[?, out Str]
+
+fun allPairs(x: Product[out (Int | Str), out (Int | Str)]) =
+  x as (Product[out Int, out Int] | Product[out Str, out Str] |
+    Product[out Int, out Str] | Product[out Str, out Int])
+//│ Signature of allPairs: (Product[out Int | Str, out Int | Str]) -> Product[out Int, out Int] | Product[out Str, out Str] | Product[out Int, out Str] | Product[out Str, out Int]
+
+:e
+fun diagonal(x: Product[out (Int | Str), out (Int | Str)]) =
+  x as (Product[out Int, out Int] | Product[out Str, out Str])
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Product[out Int, out Int] | Product[out Str, out Str]
+//│ ║  l.+2: 	  x as (Product[out Int, out Int] | Product[out Str, out Str])
+//│ ║        	  ^
+//│ ╟── because: cannot constrain  Product[out Int | Str, out Int | Str]  <:  Product[out Int, out Int] | Product[out Str, out Str]
+//│ ╟── because: cannot constrain  Int & ¬Int | Str  <:  ⊥
+//│ ╙── because: cannot constrain  Int | Str & ¬Str  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Product[out Int, out Int] | Product[out Str, out Str]
+//│ ║  l.+2: 	  x as (Product[out Int, out Int] | Product[out Str, out Str])
+//│ ║        	  ^
+//│ ╟── because: cannot constrain  Product[out Int | Str, out Int | Str]  <:  Product[out Int, out Int] | Product[out Str, out Str]
+//│ ╟── because: cannot constrain  Int | Str & ¬Str  <:  ⊥
+//│ ╙── because: cannot constrain  Int & ¬Int | Str  <:  ⊥
+//│ Signature of diagonal: (Product[out Int | Str, out Int | Str]) -> Product[out Int, out Int] | Product[out Str, out Str]
+
+// One index controls two independent fields. A pair can contain both 1 and 's.
+class Pair[A](val left: A, val right: A)
+
+:e
+fun mixed(x: Pair[out (Int | Str)]) = x as (Pair[out Int] | Pair[out Str])
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Pair[out Int] | Pair[out Str]
+//│ ║  l.+1: 	fun mixed(x: Pair[out (Int | Str)]) = x as (Pair[out Int] | Pair[out Str])
+//│ ║        	                                      ^
+//│ ╟── because: cannot constrain  Pair[out Int | Str]  <:  Pair[out Int] | Pair[out Str]
+//│ ╟── because: cannot constrain  Pair[out Int | Str]  <:  Pair[out Int]
+//│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Pair[out Int] | Pair[out Str]
+//│ ║  l.+1: 	fun mixed(x: Pair[out (Int | Str)]) = x as (Pair[out Int] | Pair[out Str])
+//│ ║        	                                      ^
+//│ ╟── because: cannot constrain  Pair[out Int | Str]  <:  Pair[out Int] | Pair[out Str]
+//│ ╟── because: cannot constrain  Pair[out Int | Str]  <:  Pair[out Str]
+//│ ╙── because: cannot constrain  Int | Str  <:  Str
+//│ Signature of mixed: (Pair[out Int | Str]) -> Pair[out Int] | Pair[out Str]
+
+// A reader can observe a different value after the cell is written to.
+class Cell[A](mut val value: A)
+
+:e
+fun change(x: Cell[out (Int | Str)]) = x as (Cell[out Int] | Cell[out Str])
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Cell[out Int] | Cell[out Str]
+//│ ║  l.+1: 	fun change(x: Cell[out (Int | Str)]) = x as (Cell[out Int] | Cell[out Str])
+//│ ║        	                                       ^
+//│ ╟── because: cannot constrain  Cell[out Int | Str]  <:  Cell[out Int] | Cell[out Str]
+//│ ╟── because: cannot constrain  Cell[out Int | Str]  <:  Cell[out Int]
+//│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Cell[out Int] | Cell[out Str]
+//│ ║  l.+1: 	fun change(x: Cell[out (Int | Str)]) = x as (Cell[out Int] | Cell[out Str])
+//│ ║        	                                       ^
+//│ ╟── because: cannot constrain  Cell[out Int | Str]  <:  Cell[out Int] | Cell[out Str]
+//│ ╟── because: cannot constrain  Cell[out Int | Str]  <:  Cell[out Str]
+//│ ╙── because: cannot constrain  Int | Str  <:  Str
+//│ Signature of change: (Cell[out Int | Str]) -> Cell[out Int] | Cell[out Str]
+
+// A second occurrence in a function type also prevents splitting.
+class WithReader[A](val x: A, val read: () -> A)
+
+:e
+fun reader(x: WithReader[out (Int | Str)]) =
+  x as (WithReader[out Int] | WithReader[out Str])
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type WithReader[out Int] | WithReader[out Str]
+//│ ║  l.+2: 	  x as (WithReader[out Int] | WithReader[out Str])
+//│ ║        	  ^
+//│ ╟── because: cannot constrain  WithReader[out Int | Str]  <:  WithReader[out Int] | WithReader[out Str]
+//│ ╟── because: cannot constrain  WithReader[out Int | Str]  <:  WithReader[out Int]
+//│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type WithReader[out Int] | WithReader[out Str]
+//│ ║  l.+2: 	  x as (WithReader[out Int] | WithReader[out Str])
+//│ ║        	  ^
+//│ ╟── because: cannot constrain  WithReader[out Int | Str]  <:  WithReader[out Int] | WithReader[out Str]
+//│ ╟── because: cannot constrain  WithReader[out Int | Str]  <:  WithReader[out Str]
+//│ ╙── because: cannot constrain  Int | Str  <:  Str
+//│ Signature of reader: (WithReader[out Int | Str]) -> WithReader[out Int] | WithReader[out Str]
+
+// Repeating B does not affect the separate index A.
+class Partial[A, B](val a: A, val b: B, val c: B)
+fun separate(x: Partial[out (Int | Str), out Any]) =
+  x as (Partial[out Int, out Any] | Partial[out Str, out Any])
+//│ Signature of separate: (Partial[out Int | Str]) -> Partial[out Int] | Partial[out Str]
+
+// An inferred method can expose another value of the same type.
+class Accessor[A](val field: A, other: A) {
+  fun read() = other
+}
+//│ Signature of read: () -> A
+
+:e
+fun method(x: Accessor[out (Int | Str)]) =
+  x as (Accessor[out Int] | Accessor[out Str])
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Accessor[out Int] | Accessor[out Str]
+//│ ║  l.+2: 	  x as (Accessor[out Int] | Accessor[out Str])
+//│ ║        	  ^
+//│ ╟── because: cannot constrain  Accessor[out Int | Str]  <:  Accessor[out Int] | Accessor[out Str]
+//│ ╟── because: cannot constrain  Accessor[out Int | Str]  <:  Accessor[out Int]
+//│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Accessor[out Int] | Accessor[out Str]
+//│ ║  l.+2: 	  x as (Accessor[out Int] | Accessor[out Str])
+//│ ║        	  ^
+//│ ╟── because: cannot constrain  Accessor[out Int | Str]  <:  Accessor[out Int] | Accessor[out Str]
+//│ ╟── because: cannot constrain  Accessor[out Int | Str]  <:  Accessor[out Str]
+//│ ╙── because: cannot constrain  Int | Str  <:  Str
+//│ Signature of method: (Accessor[out Int | Str]) -> Accessor[out Int] | Accessor[out Str]
+
+// Congruence composes along a single path of immutable components.
+class Nested[A](val item: Box[out A])
+fun nested(x: Nested[out (Int | Str)]) = x as (Nested[out Int] | Nested[out Str])
+//│ Signature of nested: (Nested[out Int | Str]) -> Nested[out Int] | Nested[out Str]
+
+// The split also holds when the target names the parent declaration.
+class Child[A](value: A) extends Box[A](value)
+fun inherited(x: Child[out (Int | Str)]) = x as (Child[out Int] | Child[out Str])
+fun ancestor(x: Child[out (Int | Str)]) = x as (Box[out Int] | Box[out Str])
+//│ Signature of inherited: (Child[out Int | Str]) -> Child[out Int] | Child[out Str]
+//│ Signature of ancestor: (Child[out Int | Str]) -> Box[out Int] | Box[out Str]
+
+// A distinct field alongside the inherited one prevents splitting.
+class Extra[A](value: A, val other: A) extends Box[A](value)
+
+:e
+fun twoFields(x: Extra[out (Int | Str)]) = x as (Extra[out Int] | Extra[out Str])
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Extra[out Int] | Extra[out Str]
+//│ ║  l.+1: 	fun twoFields(x: Extra[out (Int | Str)]) = x as (Extra[out Int] | Extra[out Str])
+//│ ║        	                                           ^
+//│ ╟── because: cannot constrain  Extra[out Int | Str]  <:  Extra[out Int] | Extra[out Str]
+//│ ╟── because: cannot constrain  Extra[out Int | Str]  <:  Extra[out Int]
+//│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Extra[out Int] | Extra[out Str]
+//│ ║  l.+1: 	fun twoFields(x: Extra[out (Int | Str)]) = x as (Extra[out Int] | Extra[out Str])
+//│ ║        	                                           ^
+//│ ╟── because: cannot constrain  Extra[out Int | Str]  <:  Extra[out Int] | Extra[out Str]
+//│ ╟── because: cannot constrain  Extra[out Int | Str]  <:  Extra[out Str]
+//│ ╙── because: cannot constrain  Int | Str  <:  Str
+//│ Signature of twoFields: (Extra[out Int | Str]) -> Extra[out Int] | Extra[out Str]

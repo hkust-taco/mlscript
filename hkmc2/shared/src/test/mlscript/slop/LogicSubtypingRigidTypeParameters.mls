@@ -1,0 +1,245 @@
+#config(language: Language(typeCheck: TypeChecking()))
+
+// Each caller chooses A. Returning 1 also has to work when the caller chooses Str.
+:e
+fun constantOne: [A] -> (A -> A)
+fun constantOne(x) = 1
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type A
+//│ ║  l.+2: 	fun constantOne(x) = 1
+//│ ║        	                     ^
+//│ ╙── because: cannot constrain  1  <:  A
+
+constantOne('sample) as Str
+//│ Type: Str
+
+// The body may use either declared bound, including a bound on another binder.
+fun widen: [A extends Int] -> A -> Int
+fun widen(x) = x
+
+fun inject: [A restricts Int] -> Int -> A
+fun inject(x) = x
+
+fun transitive: [A extends B, B extends C, C] -> A -> C
+fun transitive(x) = x
+
+:e
+fun narrow: [A] -> A -> Int
+fun narrow(x) = x
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+2: 	fun narrow(x) = x
+//│ ║        	                ^
+//│ ╙── because: cannot constrain  A  <:  Int
+
+:e
+fun distinct: [A, B] -> A -> B
+fun distinct(x) = x
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type B
+//│ ║  l.+2: 	fun distinct(x) = x
+//│ ║        	                  ^
+//│ ╙── because: cannot constrain  A  <:  B
+
+fun cycle: [A extends B, B extends A] -> A -> B
+fun cycle(x) = x
+
+// An inferred local type can stand for the rigid A, in either direction.
+fun throughLocal: [A] -> A -> A
+fun throughLocal(x) = {
+  fun keep(y) = y
+  keep(x)
+}
+//│ Signature of keep: ['y] -> ('y) -> 'y
+
+class Container[T](val value: T)
+
+// The type of a captured container cannot depend on the caller's choice of element type.
+// Its required field would have to contain a value of type Nothing.
+:w
+fun capture(container) = (() => container) as [A] -> (() -> Container[A])
+//│ ╔══[WARNING] No value can satisfy the inferred type of parameter container.
+//│ ║  l.+1: 	fun capture(container) = (() => container) as [A] -> (() -> Container[A])
+//│ ║        	            ^^^^^^^^^
+//│ ╟── This function body is unreachable.
+//│ ║  l.+1: 	fun capture(container) = (() => container) as [A] -> (() -> Container[A])
+//│ ╙──      	                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of capture: (Container[in ⊤ out ⊥]) -> [outer, 'A] -> () -> Container['A]
+
+fun intContainer: Container[Int]
+
+:e
+capture(intContainer)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	capture(intContainer)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Container[Int]  <:  'container
+//│ ╟── because: cannot constrain  Container[Int]  <:  Container[in ⊤ out ⊥]
+//│ ╙── because: cannot constrain  Int  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	capture(intContainer)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Container[Int]  <:  'container
+//│ ╟── because: cannot constrain  Container[Int]  <:  Container[in ⊤ out ⊥]
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: ['A] -> () -> Container['A]
+
+// Token has no fields, so Token[Nothing] can have ordinary values. Its read
+// bound suffices for every A the caller may choose for the returned function.
+class Token[T]()
+
+fun captureReadOnly(x) = (() => x) as [A] -> (() -> Token[out A])
+//│ Signature of captureReadOnly: (Token[⊥]) -> [outer, 'A] -> () -> Token[out 'A]
+
+fun knownReadOnly(x: Token[out Nothing]) = (() => x) as [A] -> (() -> Token[out A])
+//│ Signature of knownReadOnly: (Token[⊥]) -> [outer, 'A] -> () -> Token[out 'A]
+
+fun emptyToken: Token[Nothing]
+fun intToken: Token[Int]
+
+captureReadOnly(emptyToken)
+//│ Type: () -> Token[⊥]
+
+:e
+captureReadOnly(intToken)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	captureReadOnly(intToken)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Token[Int]  <:  'x
+//│ ╟── because: cannot constrain  Token[Int]  <:  Token[⊥]
+//│ ╙── because: cannot constrain  Int  <:  ⊥
+//│ Type: () -> Token[⊥]
+
+// A read uses the declared lower bound, a write uses the upper bound.
+fun boundedRead(x) = (() => x) as [A restricts Int] -> (() -> Token[out A])
+//│ Signature of boundedRead: (Token[out Int]) -> [outer, 'A] -> () -> Token[out 'A]
+//│ Where:
+//│   Int <: 'A
+
+fun boundedWrite(x) = (() => x) as [A extends Int] -> (() -> Token[in A])
+//│ Signature of boundedWrite: (Token[in Int]) -> [outer, 'A] -> () -> Token[in 'A]
+//│ Where:
+//│   'A <: Int
+
+boundedRead(intToken)
+//│ Type: () -> Token[out Int]
+
+boundedWrite(intToken)
+//│ Type: () -> Token[in Int]
+
+:e
+boundedWrite(emptyToken)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	boundedWrite(emptyToken)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Token[⊥]  <:  'x
+//│ ╟── because: cannot constrain  Token[⊥]  <:  Token[in Int]
+//│ ╙── because: cannot constrain  Int  <:  ⊥
+//│ Type: () -> Token[in Int]
+
+// A cycle alone cannot justify assuming that every caller chooses Int.
+fun cyclicRead(x) = (() => x) as [A restricts B, B restricts A] -> (() -> Token[out A])
+//│ Signature of cyclicRead: (Token[⊥]) -> [outer, 'A, 'B] -> () -> Token[out 'A]
+//│ Where:
+//│   'B <: 'A
+//│   'A <: 'B
+
+:e
+cyclicRead(intToken)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	cyclicRead(intToken)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Token[Int]  <:  'x
+//│ ╟── because: cannot constrain  Token[Int]  <:  Token[⊥]
+//│ ╙── because: cannot constrain  Int  <:  ⊥
+//│ Type: () -> Token[⊥]
+
+// A local call introduces flexible result and effect variables in the checked body.
+fun lift(f) = (x => f(x)) as [A extends Int] -> A -> Int
+//│ Signature of lift: ((Int) -> Int) -> [outer, 'A] -> ('A) -> Int
+//│ Where:
+//│   'A <: Int
+
+lift((x: Int) => x)
+//│ Type: (Int) -> Int
+
+:e
+lift((x: Int) => 'wrong)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	lift((x: Int) => 'wrong)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Int) -> "wrong"  <:  'f
+//│ ╟── because: cannot constrain  (Int) -> "wrong"  <:  (Int) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: Int}  <:  ⊥
+//│ ╟── because: cannot constrain  "wrong"  <:  'app
+//│ ╙── because: cannot constrain  "wrong"  <:  Int
+//│ Type: (Int) -> Int
+
+fun effectful: Int ->{Bool} Int
+
+:e
+lift(effectful)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	lift(effectful)
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Int) ->{Bool} Int  <:  'f
+//│ ╟── because: cannot constrain  (Int) ->{Bool} Int  <:  (Int) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: Int}  <:  ⊥
+//│ ╟── because: cannot constrain  Bool  <:  'eff
+//│ ╙── because: cannot constrain  Bool  <:  ⊥
+//│ Type: (Int) -> Int
+
+// The relation on x is needed only on the branch that returns it.
+fun guarded(flag, x) =
+  (() => if flag is true then x else emptyToken) as [A] -> (() -> Token[out A])
+//│ Signature of guarded: ['flag, 'x] -> ('flag, 'x) -> [outer, 'A] -> () -> Token[out 'A]
+//│ Where:
+//│   'flag >:< true => 'x <: Token[⊥]
+
+guarded(false, intToken)
+//│ Type: () -> Token[⊥]
+
+:e
+guarded(true, intToken)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	guarded(true, intToken)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: true, 1: Token[Int]}  <:  Array & {0: 'flag, 1: 'x}
+//│ ╟── because: cannot constrain  Token[Int]  <:  'x
+//│ ╟── because: cannot constrain  Token[Int]  <:  Token[⊥]
+//│ ╙── because: cannot constrain  Int  <:  ⊥
+//│ Type: () -> Token[⊥]
+
+// The result of one local call occurs in the input of another. Closing the
+// captured functions must transfer the result bound between their proxies.
+fun compose(f, g) = (x => g(f(x))) as [A extends Int] -> A -> Str
+//│ Signature of compose: ['app] -> ((Int) -> 'app, ('app) -> Str) -> [outer, 'A] -> ('A) -> Str
+//│ Where:
+//│   'A <: Int
+
+compose((x: Int) => x, (y: Int) => 'ok)
+//│ Type: (Int) -> Str
+
+:e
+compose((x: Int) => x, (y: Str) => y)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	compose((x: Int) => x, (y: Str) => y)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: (Int) -> Int, 1: (Str) -> Str}  <:  Array & {0: 'f, 1: 'g}
+//│ ╟── because: cannot constrain  (Str) -> Str  <:  'g
+//│ ╟── because: cannot constrain  (Str) -> Str  <:  ('app) ->{'eff} 'app1
+//│ ╟── because: cannot constrain  Array & {0: 'app}  <:  Array & {0: Str}
+//│ ╟── because: cannot constrain  'app  <:  Str
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Type: (Int) -> Str
+
+// The innermost bound can refer to the enclosing binder.
+fun nestedRead(x) =
+  (() => () => x) as [A restricts Int] -> (() -> ([B restricts A] -> (() -> Token[out B])))
+//│ Signature of nestedRead: (Token[out Int]) -> [outer, 'A] -> () -> [outer outer1, 'B] -> () -> Token[out 'B]
+//│ Where:
+//│   Int <: 'A
+//│   'A <: 'B
+
+nestedRead(intToken)
+//│ Type: ['A] -> () -> [outer, 'B] -> () -> Token[out 'B]
+//│ Where:
+//│   Int <: 'A
+//│   'A <: 'B

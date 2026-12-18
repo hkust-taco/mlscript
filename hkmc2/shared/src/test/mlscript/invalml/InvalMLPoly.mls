@@ -123,7 +123,7 @@ data class Some[A](value: A)
 new Some((x => x) as [A] -> A -> A)
 //│ Type: Some['A]
 //│ Where:
-//│   'x -> 'x <: 'A
+//│   'A1 -> 'A1 <: 'A
 
 let s = new Some((x => x) as [A] -> A -> A) in let t = s.Some#value(42) in s.Some#value(false)
 //│ Type: Bool ∨ Int
