@@ -37,6 +37,12 @@ trait NewRefImpl extends AnyRefImpl:
 
 trait AppImpl:
   self: Term.App =>
+  // A call with the wrong argument count can run with JavaScript's calling
+  // convention. Resolution sets isErroneous for either kind of error, but
+  // only an invalid target prevents lowering. The two can occur together
+  // when flow discovers several possible callees.
+  private[hkmc2] var hasInvalidTarget: Bool = false
+
   /** Callable candidates observed by applyShape, independently of the call's results:
     * a throwing function is a target even when it produces no value. These are diagnostic
     * witnesses, not fixed code-generation decisions. A Publisher retains them across blocks
@@ -122,8 +128,9 @@ trait LeadingDotSelImpl(using State):
 
 type NewResolvable = NewResolvableImpl & Term
 
-/** Suppress follow-on diagnostics after an error makes a term or definition unfit for compilation.
-  * Lowering does not compile erroneous terms and definitions, nor references to erroneous definitions. */
+/** Suppress follow-on diagnostics on a term or definition that already has an error.
+  * Lowering skips erroneous definitions and their references. An application
+  * can remain executable after an arity error (see AppImpl). */
 trait PossiblyErroneous:
   var isErroneous: Bool = false
 

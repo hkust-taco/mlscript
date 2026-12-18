@@ -589,6 +589,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       case term @ Ref(sym) => copyResolution(term, Ref(sym.subst)(term.tree, term.typ))
       case term @ App(lhs, rhs) =>
         val copy = App(lhs.cloned, rhs.cloned)(term.tree, term.typ, term.resSym)
+        copy.hasInvalidTarget = term.hasInvalidTarget
         copy.callableTargets.shapes.copyFrom(term.callableTargets.shapes)
         copyResolution(term, copy)
       case term @ TyApp(lhs, targs) => copyResolution(term, TyApp(lhs.cloned, targs.map(_.cloned))(term.typ))

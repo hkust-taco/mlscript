@@ -29,11 +29,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     raise(ErrorReport(msg, extraInfo = extraInfo))
     ctx.prim.recovery
 
-  // Resolution can diagnose an application while keeping it available to
-  // lowering. hasDiagnostic also covers terms marked isErroneous on the node.
   private def failedResolution(t: Term): Bool = t.withoutCaptures match
     case Term.Error() => true
-    case node: PossiblyErroneous => Elaborator.State.newResolverState.context.hasDiagnostic(node)
+    case node: PossiblyErroneous => Elaborator.State.newResolverState.context.hasError(node)
     case _ => false
 
   private def typeArgumentError(ty: Term, cls: TypeLikeDef, supplied: Int)(using InfCtx): Type =
