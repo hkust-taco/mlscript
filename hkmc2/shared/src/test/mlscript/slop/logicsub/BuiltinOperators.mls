@@ -1,0 +1,178 @@
+:.
+
+// The binary operator is an overloaded value. Integer addition preserves
+// Int, and the other numeric cases cover Num in either argument position.
+(+)
+//│ Type: ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((Str, Str) -> Str)
+
+:js
+:expect [3, 3.5, 3.5, 4, "ab"]
+[1 + 2, 1 + 2.5, 2.5 + 1, 1.5 + 2.5, 'a + 'b]
+//│ = [3, 3.5, 3.5, 4, "ab"]
+//│ Type: Object & {0: Int, 1: Num, 2: Num, 3: Num, 4: Str}
+
+fun addNumbers(x: Num, y: Num) = x + y
+fun addIntegers(x: Int, y: Int) = x + y
+fun append(x: Str, y: Str) = x + y
+//│ Signature of addNumbers: (Num, Num) -> Num
+//│ Signature of addIntegers: (Int, Int) -> Int
+//│ Signature of append: (Str, Str) -> Str
+
+// Each call checks the whole pair. Converting a number to a string is explicit.
+:e
+1 + 'x
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	1 + 'x
+//│ ║        	^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (1, "x") ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: "x"}  <:  Array & {0: Str, 1: Str} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  "x"  <:  ⊥
+//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	1 + 'x
+//│ ║        	^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (1, "x") ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: "x"}  <:  Array & {0: Str, 1: Str} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╙── because: cannot constrain  "x"  <:  ⊥
+//│ Type: ⊥
+
+:e
+'x + 1
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	'x + 1
+//│ ║        	^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ("x", 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: "x", 1: 1}  <:  Array & {0: Str, 1: Str} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╙── because: cannot constrain  "x"  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	'x + 1
+//│ ║        	^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ("x", 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: "x", 1: 1}  <:  Array & {0: Str, 1: Str} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  "x"  <:  ⊥
+//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
+//│ Type: ⊥
+
+// Generalization must preserve the relationship between both arguments and the result.
+:js
+:silent
+fun combine(x, y) = x + y
+//│ Signature of combine: ['x, 'y, 'app] -> ('x, 'y) -> 'app
+//│ Where:
+//│   'x >:< Int =>
+//│       Int & 'y <: ⊥ ∨ Int <: 'app
+//│       Num & 'y <: Int ∨ Num <: 'app
+//│   'y <: Num | Str ∨
+//│       'x <: ⊥
+//│       (¬Num | Int) & 'x <: ⊥
+//│       'x <: Int
+//│   'y <: Int | Str ∨ 'x <: Num | Int
+//│   'y <: Num ∨
+//│       'x <: Str
+//│       (¬Num | Int) & 'x <: Str
+//│       'x <: Int | Str
+//│   'y <: Int ∨ 'x <: Num | Int | Str
+//│   'x <: ¬Num | Int ∨ Num & 'y <: ⊥ ∨ Num <: 'app
+//│   'x >:< Str => Str & 'y <: ⊥ ∨ Str <: 'app
+//│   'x <: Int ∨
+//│       (¬Num | Int) & 'y <: Num | Str
+//│       'y <: Num | Str
+//│   'x <: Num ∨
+//│       (¬Num | Int) & 'y <: Str
+//│       'y <: Str
+//│   'x <: Int | Str ∨
+//│       (¬Num | Int) & 'y <: Num
+//│       'y <: Num
+//│   'x <: Num | Str ∨
+//│       (¬Num | Int) & 'y <: ⊥
+//│       'y <: ⊥
+
+:js
+:expect [3, 3.5, "ab"]
+[combine(1, 2), combine(1.5, 2), combine('a, 'b)]
+//│ = [3, 3.5, "ab"]
+//│ Type: Object & {0: Int, 1: Num, 2: Str}
+
+:e
+combine(1, 'a)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	combine(1, 'a)
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: "a"}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  "a"  <:  'y
+//│ ╟── because: cannot constrain  "a"  <:  Num
+//│ ╟── because: cannot constrain  'x  <:  Str
+//│ ╟── because: cannot constrain  'x  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	combine(1, 'a)
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: "a"}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  "a"  <:  'y
+//│ ╟── because: cannot constrain  "a"  <:  Num
+//│ ╟── because: cannot constrain  ¬Num & ¬Str & 'x | Int & 'x  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  ¬Int
+//│ ╙── because: cannot constrain  1  <:  ¬Int
+//│ Type: ⊥
+
+// A stored operator keeps its binary overloads. Direct calls select an
+// arity even when the same symbol was reached through a dotted alias.
+:js
+:expect [42, "ab", -2, 2, 1.5, 2, 6, 1.5, 1]
+let plus = (+)
+[plus(40, 2), plus('a, 'b), (-)(2), (+.)(2), 1 +. 0.5, 3 - 1, 2 *. 3, 3 /. 2, 3 % 2]
+//│ = [42, "ab", -2, 2, 1.5, 2, 6, 1.5, 1]
+//│ plus = fun plus
+//│ Type: Object & {0: Int, 1: Str, 2: Int, 3: Int, 4: Num, 5: Int, 6: Int, 7: Num, 8: Num}
+
+fun negate(n: Num) = -n
+fun large(a: BigInt, b: BigInt) = [a - b, a * b, a / b, a % b, -a, a < b]
+//│ Signature of negate: (Num) -> Num
+//│ Signature of large: (BigInt, BigInt) -> Object & {0: BigInt, 1: BigInt, 2: BigInt, 3: BigInt, 4: BigInt, 5: Bool}
+
+:js
+:expect -3
+let complement = (~)
+complement(2)
+//│ = -3
+//│ complement = fun complement
+//│ Type: Int
+
+:e
+fun mixed(a: BigInt, b: Num) = a * b
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fun mixed(a: BigInt, b: Num) = a * b
+//│ ║        	                               ^^^^^
+//│ ╟── because: cannot constrain  ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (BigInt, Num) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: BigInt, 1: Num}  <:  Array & {0: BigInt, 1: BigInt} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╙── because: cannot constrain  BigInt  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fun mixed(a: BigInt, b: Num) = a * b
+//│ ║        	                               ^^^^^
+//│ ╟── because: cannot constrain  ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (BigInt, Num) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: BigInt, 1: Num}  <:  Array & {0: BigInt, 1: BigInt} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  BigInt  <:  ⊥
+//│ ╙── because: cannot constrain  Num & ¬Num | Int  <:  ⊥
+//│ Signature of mixed: (BigInt, Num) -> ⊥
+
+:js
+:expect [true, true, false, true, false, true, true, "number"]
+[1 < 2.5, 'a <= 'b, 2 > 3, 1 >= 1, 1 === 'x, 1 !== 'x, not false, typeof(42)]
+//│ = [true, true, false, true, false, true, true, "number"]
+//│ Type: Object & {0: Bool, 1: Bool, 2: Bool, 3: Bool, 4: Bool, 5: Bool, 6: Bool, 7: Str}
+
+// Each use instantiates the result type of sequencing independently.
+:js
+:expect [42, "ok"]
+[(;)(true, 42), (;)(0, 'ok)]
+//│ = [42, "ok"]
+//│ Type: Object & {0: 42, 1: "ok"}
+
+// A local declaration has its own signature, even for a primitive name.
+:js
+:expect false
+fun (+) choose(left: Bool, right: Bool) = right
+true + false
+//│ = false
+//│ Signature of choose: (Bool, Bool) -> Bool
+//│ Type: Bool

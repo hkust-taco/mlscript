@@ -1,6 +1,5 @@
 :.
 
-declare fun (-): (Int, Int) -> Int
 declare fun (+): (Int, Int) -> Int
 
 // The Design Principles of the Elixir Type System
