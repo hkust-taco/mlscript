@@ -74,10 +74,10 @@ class SubstitutionGrowthTest extends AnyFunSuite:
     assert(errors.isEmpty, s"Unexpected errors in ${file.baseName}:\n${errors.map(_.theMsg).mkString("\n")}")
     artifact
 
-  private def measure(name: Str, source: Str): Measurement = measure(sourceFile(name, source))
+  private def measure(name: Str, source: Str): Measurement = measure(compile(sourceFile(name, source)))
 
-  private def measure(file: os.Path): Measurement =
-    val state = compile(file).state.newResolverState.context
+  private def measure(artifact: CompilerCache.Artifact): Measurement =
+    val state = artifact.state.newResolverState.context
     Measurement(state.allocatedShapeViewCount, state.largestRetainedSubstitution,
       state.activationContextCount, state.allocatedTypeInstanceCount, state.state.typeReferences.size)
 
@@ -207,14 +207,19 @@ class SubstitutionGrowthTest extends AnyFunSuite:
   // lexical scope. Missing that scope made recursive FingerTreeList patterns
   // retain unrelated callers' binders, allocating over 15000 views. The generic
   // IterableBase signatures add views at the tree's constructor-pattern sites;
-  // skipping wildcard field reads keeps the current fixture near 3200 views.
+  // skipping wildcard field reads limits the number of those views.
+  // Inferring the recursive middle's element type at each call retains over
+  // 105,000 candidates. Passing Node[T] directly keeps the count near 67,000.
   // Check allocations independently of machine-dependent timeouts; the .mls
   // tests cover observable behavior.
   test("FingerTreeList constructor-pattern inference stays bounded"):
-    val m = measure(TestFolders.compileTestDir(os.pwd) / "FingerTreeList.mls")
+    val artifact = compile(TestFolders.compileTestDir(os.pwd) / "FingerTreeList.mls")
+    val m = measure(artifact)
+    val candidates = artifact.state.newResolverState.completedNodes.iterator.map(_.shapes.size).sum
     withClue(s"FingerTreeList inference: $m"):
       assert(m.largestSubstitution <= 4)
       assert(m.views < 3500)
+      assert(candidates < 80000, s"Retained $candidates candidates")
 
   // The heterogeneous marker array gives the Splice constructor no element
   // type. Inferring it through the recursive collection interface retains
