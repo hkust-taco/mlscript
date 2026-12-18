@@ -78,6 +78,40 @@ to each warm compilation time or JVM allocation median. Clearing the checkbox re
 median-only view. These bars describe the observed spread within a run. Compilations in one
 process share JVM state, so the bars cannot establish confidence in a difference between commits.
 
+## Recursive patterns
+
+The Patterns charts compare ordinary matching with `@compile` on the same MLscript sources
+in [hkmc2Perf/bench/patterns](../hkmc2Perf/bench/patterns). The harness generates both
+variants from a single copy of each module. Only the five match annotations differ.
+
+| Workload | Input of size n | Result checked |
+|---|---|---|
+| CBV and CBN | n nested applications of a lambda that adds one to its integer argument | Both evaluators return n |
+| List fusion | Map increment and filter zero over n items | Every retained value in order and the end of the list |
+| Tree parity | Two balanced trees of n leaves, with mutually recursive even and odd patterns | One match and one rejection |
+| Shift-reduce parser | n identifiers in a flat sum or a right-nested parenthesized sum | Operators, association and identifier order |
+
+The parser carries its own stack. Each step inspects a bounded prefix of the stack and
+input, so ordinary matching already takes linear time. This complements workloads such
+as the evaluators, where ordinary matching can repeatedly traverse the same context.
+
+Each mode contributes a JVM compilation time for all four modules together (compilations
+41–50) and a JavaScript running time for sizes 4, 32 and 256. A fifth metric covers
+compiled execution at 8,192 only. This bounds the cost of the superlinear ordinary matchers
+and keeps the shared-size comparison symmetric. The five metrics participate in the usual
+regression checks. A runtime recheck compiles the needed modes once per revision and runs
+only the flagged groups.
+
+Each runtime metric uses three fresh Node processes. Input construction and result checks
+fall outside the timed batches. Each process warms up for ten batches and measures nine
+per case and size. The batch sizes are 512, 64, 8 and 1 invocations respectively.
+Within each process the score is the geometric mean of median times per invocation,
+giving equal weight to each size and to each of CBV, CBN, fusion, parity and parsing.
+The flat and nested parser cases each receive half the parser weight. The dashboard shows
+the median of the three scores. The Actions job summary and `patterns.md` show the aggregate
+times and per-case breakdown. `pattern_runs_us` in `raw.json` retains the individual batch
+measurements in microseconds per invocation.
+
 ## JVM warm-up
 
 Each warm JVM compiles one application 50 times, with a fresh compiler context each time.
@@ -158,7 +192,7 @@ python3 perf/bench.py --build          # full run, about 13 minutes on the worke
 python3 perf/bench.py --build --quick  # few iterations, to check that everything works
 ```
 
-Results go to `perf/results/` (`time.json`, `memory.json` and every sample in `raw.json`).
+Results go to `perf/results/` (`time.json`, `memory.json`, `patterns.md` and every sample in `raw.json`).
 `python3 perf/compare.py perf/results` compares them with the dashboard, and
 `python3 perf/confirm.py --results perf/results` measures the flagged metrics again (see above).
 `python3 -m unittest discover -s perf` tests the scripts (the benchmark test needs a build).

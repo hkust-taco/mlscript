@@ -92,6 +92,20 @@ test('The memory tile is omitted when only RSS memory metrics exist', () => {
   assert.doesNotMatch(elements.summary.innerHTML, /NaN/);
 });
 
+test('Pattern timings share charts by mode and count as time across units', () => {
+  const time = [entry('base', 1, 'latency', 100, 'ms'), entry('next', 2, 'latency', 100, 'ms')];
+  for (const [i, row] of time.entries()) {
+    for (const mode of ['ordinary', 'compiled']) {
+      row.benches.push({name: mode + ' / patterns / run / JS (4 to 256)', value: i ? 8 : 1, unit: 'us'});
+    }
+  }
+  const {summary, sections} = renderData({entries: {Time: time}});
+  assert.match(sections.innerHTML, /id="patterns"/);
+  assert.match(sections.innerHTML, /data-metric="patterns \/ run \/ JS \(4 to 256\)" data-apps="ordinary,compiled"/);
+  assert.match(summary.innerHTML, /8\.00 µs/);
+  assert.match(summary.innerHTML, /\+300\.0%<\/span> vs previous/);
+});
+
 test('The worksheet RSS headline shows both changes in neutral colors', () => {
   const metric = 'worksheet / JS retained RSS';
   const {summary} = renderData({entries: {Memory: [
