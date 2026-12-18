@@ -129,7 +129,10 @@ private[hkmc2] final class SourceDeclarations(root: Statement):
   * copy of the observations (see `register`). Values from other units enter through the exposed interface,
   * and interface exposure supplies them as unknown inputs before the block completes (see InterfaceExposure). */
 private[hkmc2] final class ResolvedValues:
-  private val values = mutable.Map.empty[InputSlot, TermShapeHost]
+  private val values = mutable.Map.empty[InputSlot, ResolvedValues.Snapshot]
+  private var block = new Object
+
+  private[semantics] def completeBlock(): Unit = block = new Object
 
   /** Collect the possible values of the block's declarations and lambda results while resolution
     * finishes. These include values admitted by the public interface and declarations discovered on demand. */
@@ -188,31 +191,25 @@ private[hkmc2] final class ResolvedValues:
     * shape that they deliver, `views` passes the values to record to its listener.
     *
     * The subscriptions belong to the inference graph, so later blocks and importing units run them too.
-    * Only a delivery in the unit that registers the slot, before resolution of its block completes, is a
-    * value of the slot: it reaches the host data that erasure reads. Any other delivery would reach a copy of
-    * that data in the delivering unit, which nothing reads. Ignoring it before `views` spares that unit the
-    * copy and the expansion of the views.
+    * Look up the slot in the delivering consumer before expanding a value and again when its views
+    * arrive. A view can arrive after the source's block has closed. Neither subscription may retain
+    * these observations, and no inference edge needs to subscribe to the collected values themselves.
     */
   private[semantics] def register(slot: InputSlot)(connect: ResolutionContext.Listener => Unit)
       (views: (TermShape, ResolutionContext.Listener) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
     if !values.contains(slot) then
-      val host = new TermShapeHost
-      values(slot) = host
       // Even an unused/unproductive definition has a completed, empty observation.
-      host.inferenceHost
-      // The condition under which publishing writes the original host data (see ResolutionContext.local).
-      def observing(using ResolutionContext): Bool = host.originalData.isOpenIn(rctx.state)
-      def record(shape: TermShape)(using ResolutionContext): Unit = if observing then host.publish(shape)
-      connect(shape => if observing then views(shape, record))
+      values(slot) = new ResolvedValues.Snapshot(block)
+      connect(ResolvedValues.listener(block, slot, views))
 
   /** Whether resolution prepared this slot in the current compilation unit. */
   def isPrepared(slot: InputSlot): Bool = values.contains(slot)
 
   /** The values of this declaration when resolution of its defining block completed. */
   def observations(slot: InputSlot): Iterator[TermShape] =
-    val host = values.getOrElse(slot, lastWords("No resolved values were recorded for this declaration"))
-    assert(host.originalData.completed, "Reading resolved values before block completion")
-    host.shapes.iterator
+    val snapshot = values.getOrElse(slot, lastWords("No resolved values were recorded for this declaration"))
+    assert(snapshot.block ne block, "Reading resolved values before block completion")
+    snapshot.shapes.iterator
 
 private[hkmc2] object ResolvedValues:
   /** Symbols whose variable values or definition results supply runtime representations.
@@ -220,4 +217,14 @@ private[hkmc2] object ResolvedValues:
     */
   type InputSymbol = LocalVarSymbol | TermSymbol
   type InputSlot = InputSymbol | LambdaResultSlot
+
+  private[semantics] final class Snapshot(val block: Object):
+    val shapes = new Candidates[TermShape](summon[CandidateKey[TermShape]])
+
+  private def listener(block: Object, slot: InputSlot, views: (TermShape, ResolutionContext.Listener) => ResolutionContext ?=> Unit)
+      : ResolutionContext.Listener =
+    def record(shape: TermShape)(using ResolutionContext): Unit =
+      val inputs = rctx.state.resolvedValues
+      if inputs.block eq block then inputs.values(slot).shapes.add(shape)
+    shape => if rctx.state.resolvedValues.block eq block then views(shape, record)
 

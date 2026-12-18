@@ -713,6 +713,7 @@ final class ResolutionContext private[semantics] (
       state.completedListenerCount += host.listeners.size
       host.completed = true
     state.pending.clear()
+    state.resolvedValues.completeBlock()
 
   /** Check the accessibility of the definitions that `term`, written in `scope`, refers to once
     * its block is complete, as its targets are only final then (see checkAccess). The elaborator

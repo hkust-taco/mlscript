@@ -19,6 +19,10 @@ class ResolvedValuesTest extends AnyFunSuite:
     val initial = DynShape()
     source.publish(initial)
     views.publish(initial)
+    val empty = VarSymbol(new syntax.Tree.Ident("empty"), mut = false)
+    inputs.register(empty)(_ => ())((shape, record) => record(shape))
+    val lateView = UnknownValueShape.at(Term.UnitVal())
+    views.publish(lateView)
     defining.completeBlock(Term.UnitVal())
     def observations = inputs.observations(symbol).toList
     val snapshot = observations
@@ -32,7 +36,8 @@ class ResolvedValuesTest extends AnyFunSuite:
     assert(source.currentShapes(using first).toSet == Set(initial, later))
     assert(source.currentShapes(using second).toSet == Set(initial, other))
     assert(source.currentShapes(using defining).toSet == Set(initial, other))
-    assert(snapshot == List(initial))
+    assert(snapshot == List(initial, lateView))
+    assert(inputs.isPrepared(empty) && inputs.observations(empty).isEmpty)
     assert(observations == snapshot)
     // Each consumer copies the source that it published to, and no host of the observations.
     assert(first.copiedHostCount == 1)
