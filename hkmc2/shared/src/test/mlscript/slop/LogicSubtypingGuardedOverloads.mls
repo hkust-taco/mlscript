@@ -1,0 +1,23 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+// Disjoint overloads can have separate variables in their inputs. Their
+// coverage test must use the erased domains even under a preceding guard.
+fun delayed[A]() = {
+  fun sub: [B] -> () -> (((A & Str) -> Str) & ((B & Int) -> B))
+  fun helper(gate) = {
+    let z = gate()
+    sub()(1)
+  }
+  helper(() => 1)
+}
+//│ Signature of helper: ['app, 'eff, 'app1, 'B, 'eff1] -> (() ->{'eff1} 'app) ->{'eff1 | 'eff} 'app1
+//│ Where:
+//│   'app <: ⊥ ∨ ((A & Str) -> Str) & (('B & Int) -> 'B) <: (1) ->{'eff} 'app1
+//│ Signature of delayed: () -> 1
+
+fun useDelayed(y) = {
+  let z = delayed()
+  y as Int
+}
+//│ Signature of useDelayed: (Int) -> Int

@@ -220,6 +220,9 @@ sealed abstract class Type extends InfType with TypeArg:
     case Neg(t) => t.hasSpineVariable
     case _ => false
   lazy val discriminator = Discriminator(true)(this).simp
+  /** A runtime test must stay variable-free when its enclosing scheme opens.
+    * A partial pattern may also mention a locally rigid type parameter. */
+  def closedPattern: Bool = lvl === 0 && partialpattern
   lazy val partialpattern: Bool = simp match
     case v: InfVar => v.isSkolem
     case Top | Bot => true

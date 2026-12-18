@@ -125,15 +125,15 @@ object ConstraintSolver:
           matches.get(label) match
             // The normal form has one exposed variable slot per side. Let
             // the discriminator rule handle joins outside Lean's safe fold.
-            case Some(prev) if prev.hasSpineVariable && !field.partialpattern ||
-                field.hasSpineVariable && !prev.partialpattern => return None
+            case Some(prev) if prev.hasSpineVariable && !field.closedPattern ||
+                field.hasSpineVariable && !prev.closedPattern => return None
             case prev => matches.update(label, prev.fold(field)(_ | field))
       case _ => return None
     val choices = matches.iterator.map((l, t) => SubOr(x.fieldsByLabel(l), t, N)).toList
     // A general comparison can produce a lower bound on a variable. The graph
     // can store this as the final obligation. Earlier alternatives must be
     // checkable under a suffix, including after later instantiation.
-    val (guards, general) = choices.partition(m => m.y.partialpattern || m.x.lvl === 0 && m.y.lvl === 0)
+    val (guards, general) = choices.partition(m => m.y.closedPattern || m.x.lvl === 0 && m.y.lvl === 0)
     if general.lengthCompare(1) > 0 then None else
       val unmatched = x.refinement.iterator.collect { case (l, t) if !matches.contains(l) => t }
       Some(emptyAlternatives(unmatched) ::: guards ::: general)
@@ -216,10 +216,16 @@ object ConstraintSolver:
           case _ => false)
         if !collect(c.x) then return c :: Nil
         val cases = branches.result()
+        // This shortcut uses the same domain for coverage and for guarding
+        // the result. It only applies when the domain is itself a runtime
+        // pattern. Joining (A & Str) and (B & Int) would otherwise create an
+        // ill-formed negative union. Leave general domains to constrainArrows,
+        // which checks coverage on discriminators and each input separately.
         // For disjoint domains the covering branch is unique. For
         // overlapping domains only the meet of their results is required.
         // Bound the pairwise disjointness check on unusually wide overloads.
-        if cases.lengthCompare(16) > 0 || !cases.tails.forall {
+        if cases.lengthCompare(16) > 0 || !cases.forall(_._1.closedPattern) then return c :: Nil
+        if !cases.tails.forall {
             case (d, _) :: rest => rest.forall(r => facts.apart(d, r._1))
             case Nil => true
           } then return c :: Nil
