@@ -31,16 +31,16 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│     Positive1 = this;
 //│   }
 //│   [matchPattern](input) {
-//│     let x, transform, guardResult, lambda;
-//│     lambda = (undefined, function (x1) {
-//│       return x1 * 10
-//│     });
-//│     transform = lambda;
+//│     let x, guardResult, transform;
 //│     if (globalThis.Number.isInteger(input)) {
 //│       x = input /* as! Int */;
 //│       guardResult = x > 0;
 //│       if (guardResult === true) {
-//│         let lambda1;
+//│         let lambda, lambda1;
+//│         lambda = (undefined, function (x1) {
+//│           return x1 * 10
+//│         });
+//│         transform = lambda;
 //│         lambda1 = (undefined, function () {
 //│           return runtime.safeCall(transform(input))
 //│         });

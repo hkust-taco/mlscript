@@ -831,11 +831,16 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       (_, _) => Split.Else(Term.Lit(Tree.BoolLit(true))),
       Split.Else(Term.Lit(Tree.BoolLit(false)))))
 
+  // Nested transforms and guards ask about overlapping subpatterns. Cache
+  // by pattern identity for the lifetime of this split compiler so a chain
+  // of transforms needs only one traversal of its children.
+  private lazy val choiceCache = HashMap.empty[SP, Bool]
+
   /** Can an unfinished success continuation fall through to another arm
     * of this match? A named call returns a single result, but its extraction
     * arguments can contain choices. A nested guard closes its own choices.
     */
-  private def hasChoice(pattern: SP): Bool = pattern match
+  private def hasChoice(pattern: SP): Bool = choiceCache.getOrElseUpdate(pattern, pattern match
     case Composition(true, _, _) => true
     case Composition(false, left, right) => hasChoice(left) || hasChoice(right)
     case Chain(first, second) => hasChoice(first) || hasChoice(second)
@@ -848,7 +853,39 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     case Alias(inner, _) => hasChoice(inner)
     case Transform(inner, _, _) => hasChoice(inner)
     case Annotated(inner, _) => hasChoice(inner)
-    case _: (Wildcard | Literal | Range | Negation | Guarded) => false
+    case _: (Wildcard | Literal | Range | Negation | Guarded) => false)
+
+  /** Apply a transform to the bindings of a successful whole or prefix match.
+    * Pass the suspended result and the inner match's output to the continuation
+    * so a prefix match can retain its suffix.
+    */
+  private def transformed[A](
+      spec: Transform, make: => SplitSequel[A], prefix: Bool
+  ): ((Output, A) => Split, Split) => Split =
+    val used = usedParameters(spec.parameters, spec.transform)
+    val symbols = used.map(_._1)
+    val params = used.map((_, parameter) => Param.simple(parameter))
+    val shared = hasChoice(spec.pattern)
+    (next, alternative) =>
+      val function = new LazyScrut(S("transform"))
+      def bind(tail: Split): Split =
+        function.toLet({
+          val lambda = Term.erasedLambda(PlainParamList(params)(N), spec.transform, N)
+          if prefix then lambda else lambda.mkClone
+        }, tail)
+
+      // Construct the function after the tests when only one continuation
+      // can use it. Choices share a single definition outside their arms,
+      // so nesting disjunctions cannot multiply copies of the transform body.
+      val matched = make(
+        (output, bindings) =>
+          val success = defer("transformResult", {
+            val arguments = transformArguments(symbols, bindings)
+            app(function(), tup(arguments*), "the transform's result")
+          })(next(_, output))
+          if shared then success else bind(success),
+        alternative)
+      if shared then bind(matched) else matched
 
   /** Select the outputs a continuation needs from the winning arm.
     * A prefix match can supply the remaining suffix as well as its result.
@@ -1056,41 +1093,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         makeMatchSplit(scrutinee, pattern, true)(
           (output, bindings) => bindAlias(alias.symbol, output, bindings)(makeConsequent),
           alternative)
-      case Transform(pattern, parameters, transform) =>
-        if !outputNeeded then
-          makeMatchSplit(scrutinee, pattern, false)
+      case spec @ Transform(pattern, _, _) =>
+        if !outputNeeded then makeMatchSplit(scrutinee, pattern, false)
         else
-          // We should first create a local function that transforms the captured
-          // values. So far, `pattern`'s variables should be bound to symbols.
-          // Thus, we can make a parameter list from the symbols. Then, we make
-          // a lambda term from the parameter list and the transform term. Because
-          // `pattern` might be translated to many branches, making a lambda term
-          // in advance reduces code duplication.
-          val used = usedParameters(parameters, transform)
-          val symbols = used.map(_._1)
-          val params = used.map:
-            case (_, parameterSymbol) =>
-              Param.simple(parameterSymbol)
-          val lambdaSymbol = new TempSymbol(N, initErasedType = N, "transform")
-          // Next, we need to elaborate the pattern into a split. Note that
-          // `makeMatchSplit` returns a function that takes a split as the
-          // consequence. `makeMatchSplit` also takes a list of symbols so that
-          // it needs to make sure that those bindings are available in the
-          // consequence split.
-          (makeConsequent, alternative) => Split.Let(
-            sym = lambdaSymbol,
-            term = Term.erasedLambda(PlainParamList(params)(N), transform, N).mkClone,
-            // Declare the lambda function at the outermost level. Even if there
-            // are multiple disjunctions in the consequent, we will not need to
-            // repeat the `transform` term.
-            tail = makeMatchSplit(scrutinee, pattern, true)(
-              // Note that the output is not used. Semantically, the `transform`
-              // term can only access the matched values by bindings.
-              (_output, bindings) =>
-                val arguments = transformArguments(symbols, bindings)
-                val resultTerm = app(lambdaSymbol.safeRef, tup(arguments*), "the transform's result")
-                defer("transformResult", resultTerm)(makeConsequent(_, SeqMap.empty)),
-              alternative))
+          val make = transformed(spec, makeMatchSplit(scrutinee, pattern, true), prefix = false)
+          (success, failure) => make((result, _) => success(result, SeqMap.empty), failure)
       case Annotated(pattern, annotations) =>
         // Currently, we only support `@compile` annotation, so here we only
         // check whether this annotation exists, and report an error for all
@@ -1342,29 +1349,13 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         (makeConsequent, alternative) => make(
           (output, remains, bindings) => bindAlias(alias.symbol, output, bindings)(makeConsequent(_, remains, _)),
           alternative)
-    case Transform(pattern, parameters, transform) =>
+    case spec @ Transform(pattern, _, _) =>
       val make = makeStringPrefixMatchSplit(scrutinee, pattern)
       make.whenAccept:
-        // Declare the lambda function at the outermost level. Even if there are
-        // multiple disjunctions in the consequent, we will not need to repeat
-        // the `transform` term.
-        val used = usedParameters(parameters, transform)
-        val symbols = used.map(_._1)
-        val params = used.map:
-          case (_, parameterSymbol) =>
-            Param.simple(parameterSymbol)
-        val lambdaSymbol = new TempSymbol(N, initErasedType = N, "transform")
-        (makeConsequent, alternative) => Split.Let(
-          sym = lambdaSymbol,
-          term = Term.erasedLambda(PlainParamList(params)(N), transform, N),
-          tail = make(
-            // Note that the output is not used. Semantically, the `transform`
-            // term can only access the matched values by bindings.
-            (_output, remains, bindings) =>
-              val arguments = transformArguments(symbols, bindings)
-              val resultTerm = app(lambdaSymbol.safeRef, tup(arguments*), "the transform's result")
-              defer("transformResult", resultTerm)(makeConsequent(_, remains, SeqMap.empty)),
-            alternative))
+        val inner: SplitSequel[Scrut] = (success, failure) =>
+          make((_, suffix, bindings) => success(suffix, bindings), failure)
+        val run = transformed(spec, inner, prefix = true)
+        (success, failure) => run((result, suffix) => success(result, suffix, SeqMap.empty), failure)
     case Guarded(pattern, guard) =>
       val make = makeStringPrefixMatchSplit(scrutinee, pattern)
       make.whenAccept:

@@ -16,17 +16,17 @@ pattern SumPair = Pair(a, b) => a + b
 //│ set matchPrefix = globalThis⁰.Symbol⁰.for⁰("mlscript.matchPrefix");
 //│ define SumPair⁰ as pattern SumPair¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply$match⁰ = fun unapply$match¹(input) {
-//│     let transform, arg$Pair$0$, arg$Pair$1$, transformResult, lambda;
-//│     @private
-//│     define lambda as fun lambda⁰(a, b) {
-//│       return +⁰(a, b)
-//│     };
-//│     set transform = lambda⁰;
+//│     let arg$Pair$0$, arg$Pair$1$, transformResult, transform;
 //│     match input
 //│       Pair⁰ =>
-//│         let lambda1;
+//│         let lambda, lambda1;
 //│         set arg$Pair$0$ = input.first⁰;
 //│         set arg$Pair$1$ = input.second⁰;
+//│         @private
+//│         define lambda as fun lambda⁰(a, b) {
+//│           return +⁰(a, b)
+//│         };
+//│         set transform = lambda⁰;
 //│         @private
 //│         define lambda1 as fun lambda¹() {
 //│           return transform(arg$Pair$0$, arg$Pair$1$)
@@ -187,7 +187,7 @@ pattern EvaluatedTerm =
   | Infix("/", EvaluatedTerm as left, EvaluatedTerm as right) => left / right
   | Prefix("-", EvaluatedTerm as operand) => -operand
   | Prefix("+", EvaluatedTerm as operand) => +operand
-//│ Lines of IR: 408
+//│ Lines of IR: 276
 
 // Some helper functions to create `Term`s.
 fun wrapLiteral(value) = if value is Int then Literal(value) else value
