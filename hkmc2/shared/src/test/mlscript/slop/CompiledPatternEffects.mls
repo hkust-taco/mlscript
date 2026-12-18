@@ -229,3 +229,13 @@ pattern Single(result) = (x => Zero.apply(x)) as result
 if 1 is Single(_) then 'yes else 'no
 //│ ═══[RUNTIME ERROR] Error: match error
 //│ ═══[RUNTIME ERROR] Expected: '"yes"', got: 'undefined'
+
+// Both arguments test a value, but the first one rejects before the
+// second needs the result of Partial.
+pattern CheckedPair(first, second) = [Int as first, Partial as second]
+
+:fixme
+:expect false
+[1, 1] is CheckedPair(0, 0)
+//│ ═══[RUNTIME ERROR] Error: match error
+//│ ═══[RUNTIME ERROR] Expected: 'false', got: 'undefined'
