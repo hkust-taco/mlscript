@@ -348,10 +348,12 @@ class CompilerCtx(
         artifactConfig.givenIn:
           given Elaborator.State = state
           given codegen.Erasure = codegen.Erasure(blk, summon[Raise])(using artifactConfig, prelude, state)
-          blk.resolvedFields = Nil
           val low = ltl.givenIn:
             new codegen.Lowering()(using artifactConfig, ltl, summon[Raise], state, prelude, summon[SymbolPrinter])
           optimize(low.program(blk, Set.empty))
+      // The local Erasure given is lazy. Lowering must have consumed it
+      // before the discovery list for named fields and mutable copies can go.
+      blk.resolvedFields = Nil
 
       state.publishCompilationUnitAbi:
         CompilationUnitAbi:
