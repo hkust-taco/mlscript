@@ -185,6 +185,24 @@ class SubstitutionGrowthTest extends AnyFunSuite:
         assert(m.views <= 2 * k + 4)
         assert(m.activations <= 2 * k + 4)
 
+  // Diff tests cannot measure the cost of each host in a cached inference graph.
+  // Keep the whole batch live so the JVM cannot eliminate unused allocations.
+  test("sparse inference graphs have a small per-host allocation cost"):
+    val allocation = allocationCounter
+    val hosts = new Array[TermShapeHost](10000)
+    def populate(): Unit =
+      var i = 0
+      while i < hosts.length do
+        hosts(i) = new TermShapeHost
+        i += 1
+    populate()
+    val before = allocation.getCurrentThreadAllocatedBytes
+    populate()
+    val bytes = allocation.getCurrentThreadAllocatedBytes - before
+    assert(hosts.forall(_.shapes.isEmpty))
+    // Allow for JVMs with uncompressed references as well as compressed ones.
+    assert(bytes <= hosts.length * 512L, s"Allocated ${bytes / hosts.length} bytes per inference host")
+
   // Constructor patterns synthesize omitted type arguments in the pattern's
   // lexical scope. Missing that scope made recursive FingerTreeList patterns
   // retain unrelated callers' binders, allocating over 15000 views. The generic
