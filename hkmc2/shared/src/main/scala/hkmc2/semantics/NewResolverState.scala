@@ -173,7 +173,6 @@ final class NewResolverState(val owner: Elaborator.State):
   // reference's block: a later worksheet block can still reveal a namespace, which
   // must be diagnosed against the settled reference.
   private[semantics] val implicitNamespaces = mutable.HashMap.empty[UnresolvedRef, ImplicitNamespaces]
-  private[semantics] val shapeIdentities = mutable.HashMap.empty[ShapeIdentity.View, ShapeIdentity.View]
   private[semantics] val substitutions = mutable.HashMap.empty[TypeSubstitution, TypeSubstitution]
   private[semantics] val typeReferences = new DeclaredType.References(substitutions)
   val membersCache: Cache[(ShapeIdentity.Key, MemberKey), (NonMarkedShape, MemberLookup)] =

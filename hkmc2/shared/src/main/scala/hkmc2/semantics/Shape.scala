@@ -84,15 +84,13 @@ sealed trait Shape extends ShapeEvent:
 
 /** Construction lookup reads the actual immutable view, rather than building
   * a parallel tree of shape keys. Graph producers are already identity keys.
-  * Canonical view keys use cached portable hashes: imports can compare their
+  * View keys use cached portable hashes: imports can compare their
   * construction data without modifying the exporter's interning tables.
   */
 object ShapeIdentity:
   type Key = ShapeEvent | View
 
-  private[hkmc2] def key(shape: ShapeEvent)(using ResolutionContext): Key = shape.comparison match
-    case view: View => rctx.state.shapeIdentities.getOrElseUpdate(view, view)
-    case node => node
+  private[hkmc2] def key(shape: ShapeEvent): Key = shape.comparison
 
   private[semantics] def comparison(shape: ShapeEvent): Key = shape match
     case instance: InstanceShape => instance.candidateIdentity
