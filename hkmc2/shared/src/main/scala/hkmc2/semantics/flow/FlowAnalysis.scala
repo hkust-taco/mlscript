@@ -8,7 +8,7 @@ import hkmc2.utils.*, shorthands.*
 import utils.TraceLogger
 import Message.MessageContext
 import semantics.*, semantics.Term.*, semantics.AnySelTerm
-import typing.*
+import legacy.Type
 
 import syntax.SpreadKind
 import syntax.Tree

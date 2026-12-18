@@ -11,7 +11,7 @@ import hkmc2.document.*
 import hkmc2.document.Document.*
 
 import Elaborator.State
-import hkmc2.typing.Type
+import legacy.Type
 import hkmc2.semantics.Elaborator.{Ctx, ctx}
 import hkmc2.Message.MessageContext
 import hkmc2.codegen.{ErasedValueType, Erasure, HasDelayedErasedType}

@@ -1606,7 +1606,7 @@ extends Importer:
     case _: Annot.Async => withTypeBinders(new Term.Annotated(annotation, target))
     case _ => Term.Annotated(annotation, target)
   
-  private def app(lt: Term, rt: Term)(tree: Tree.App, typ: Opt[typing.Type], resSym: FlowSymbol)(using Ctx): Term =
+  private def app(lt: Term, rt: Term)(tree: Tree.App, typ: Opt[legacy.Type], resSym: FlowSymbol)(using Ctx): Term =
     val arity = rt match
       case Term.Tup(_ :: Nil) => S(BuiltinSymbol.Arity.Unary)
       case Term.Tup(_ :: _ :: Nil) => S(BuiltinSymbol.Arity.Binary)
@@ -1797,7 +1797,7 @@ extends Importer:
         withTypeBinders(Term.Tup(elems)(tree))
       case _ => subterm(lhs, Tpe)
     
-    def mkNew(cls: Term, args: Ls[Term], rft: Opt[ClassSymbol -> ObjBody])(typ: Opt[typing.Type]): Term.New =
+    def mkNew(cls: Term, args: Ls[Term], rft: Opt[ClassSymbol -> ObjBody])(typ: Opt[legacy.Type]): Term.New =
       val res = withTypeBinders(new Term.New(cls, args, rft)(FlowSymbol.neww(), typ).withLocOf(tree))
       // The synthetic parent of an anonymous refinement (below) instantiates the same class at the same site,
       // so only this expression accesses the class's constructor.
