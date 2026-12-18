@@ -109,7 +109,6 @@ final class NewResolverState(val owner: Elaborator.State):
   // reference's block: a later worksheet block can still reveal a namespace, which
   // must be diagnosed against the settled reference.
   private[semantics] val implicitNamespaces = mutable.HashMap.empty[UnresolvedRef, ImplicitNamespaces]
-  private[semantics] val errors = mutable.Set.empty[Identity[PossiblyErroneous]]
   private[semantics] val shapeIdentities = mutable.HashMap.empty[ShapeIdentity.View, ShapeIdentity.View]
   private[semantics] val substitutions = mutable.HashMap.empty[TypeSubstitution, TypeSubstitution]
   private[semantics] val typeReferences = new DeclaredType.References(substitutions)
@@ -489,12 +488,12 @@ final class ResolutionContext private[semantics] (
   // at block completion. Eager problems invalidate the use immediately;
   // delaying their report lets the same error include every relevant witness.
   def resolutionProblem(term: NewSel | App, eager: Bool)(messages: => Ls[(Message, Opt[Loc])]): Unit =
-    // Accumulate witnesses for this block's error without replaying errors on
-    // completed terms or adding follow-on errors to unrelated failures.
-    // A previous arity error must not hide a non-callable candidate.
+    // Collect every witness for a problem first seen in this block, even
+    // when an eager witness has already marked the syntax. A previous arity
+    // error must not hide a non-callable candidate.
     val invalid = term match
-      case app: App => app.hasInvalidTarget || state.errors(new Identity(app))
-      case sel: NewSel => hasError(sel)
+      case app: App => app.hasInvalidTarget
+      case sel: NewSel => sel.isErroneous
     if !invalid || state.resolutionProblems.contains(term) then
       if eager then markError(term)
       state.resolutionProblems.getOrElseUpdate(term, mutable.ListBuffer.empty) += (() =>
@@ -513,7 +512,7 @@ final class ResolutionContext private[semantics] (
     * separate error path, even when a different source supplies a candidate.
     */
   def missingWildcardMember(ref: UnresolvedRef, prefix: Term)(messages: => Ls[(Message, Opt[Loc])]): Unit =
-    if !hasError(ref) then
+    if !ref.isErroneous then
       state.wildcardMisses.getOrElseUpdate(ref, mutable.LinkedHashMap.empty)
         .getOrElseUpdate(prefix, () => messages)
 
@@ -571,7 +570,7 @@ final class ResolutionContext private[semantics] (
         case _ => ()
     visit(block)
     state.wildcardMisses.foreach: (ref, sources) =>
-      if !hasError(ref) then
+      if !ref.isErroneous then
         val messages = sources.iterator.flatMap: (prefix, witness) =>
           if ref.resolvedMembers.exists(_._1 eq prefix) || ref.dynamicPrefixes.exists(_ eq prefix)
           then witness() else Nil
@@ -615,7 +614,7 @@ final class ResolutionContext private[semantics] (
   /** Check written instantiations once their aliases and forward references have
     * resolved. Using the per-block source sites avoids repeating the warning when
     * generic functions are instantiated or their inference is imported elsewhere. */
-  private def checkPartialInstantiation(term: New): Unit = if !hasError(term) then
+  private def checkPartialInstantiation(term: New): Unit = if !term.isErroneous then
     ClassValueShape.targetsOf(term).map(ClassValueShape.definitionOf).distinct match
       case cls :: Nil =>
         (cls.paramsOpt.toList ::: cls.auxParams) match
@@ -642,7 +641,7 @@ final class ResolutionContext private[semantics] (
     * Finally, a reference that may target an accessible private member must target only that member:
     * see checkPrivateMix below.
     */
-  private def checkAccess(term: NewResolvable | New, scope: SrcScope): Unit = if !hasError(term) then
+  private def checkAccess(term: NewResolvable | New, scope: SrcScope): Unit = if !term.isErroneous then
     val loc = term match
       case ref: MemberRef => ref.toLoc
       case sel: NewSel => sel.id.toLoc
@@ -751,9 +750,7 @@ final class ResolutionContext private[semantics] (
     data(host)
     host.isOwnedBy(state) && !state.completedNodes(host.originalData)
 
-  def hasError(host: PossiblyErroneous): Bool = host.isErroneous || state.errors(new Identity(host))
   def markError(host: Publisher[?] & PossiblyErroneous): Unit =
-    state.errors += new Identity(host)
     if canResolve(host) then
       host.isErroneous = true
       host match

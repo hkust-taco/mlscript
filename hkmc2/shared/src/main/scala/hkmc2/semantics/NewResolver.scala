@@ -3512,7 +3512,7 @@ class NewResolver:
                   rctx.markError(res)
                   resolError(res, msg"Pattern argument requires an accessible constructor field." -> p.toLoc :: Nil)
                   Nil
-      if !rctx.hasError(res) then
+      if !res.isErroneous then
         // Field reads of the matched value can invoke by-name members here.
         val site = FlowSymbol.pat()(using rctx.owner)
         lexicalBinders(lhs).foreach(rctx.recordSiteBinders(site, _))
@@ -3981,7 +3981,7 @@ class NewResolver:
           case Pattern.Transform(_, _, _) | Pattern.Composition(false, _, _) => transforms
           case ctor: Pattern.Constructor =>
             // The head has no target to wait for.
-            if rctx.hasError(ctor) then unknown
+            if ctor.isErroneous then unknown
             else ctor.subscribeToShapes: resolution =>
               // The matcher compiles the head for a single target. Following each resolution of
               // a head would repeat the rest of the search for each of them, which multiplies
@@ -4781,14 +4781,14 @@ class NewResolver:
             log(dbg"appShape: td.body = ${td.body}")
             listenDefinitionResult(td, instances)(returned)
         case _ =>
-          softAssert(rctx.hasError(res))
+          softAssert(res.isErroneous)
       case intro: IntroShape =>
         intro.trm match
         case lam: Lam => listenLambdaResult(lam)(returned)
         case _ =>
-          softAssert(rctx.hasError(res))
+          softAssert(res.isErroneous)
       case _ =>
-        softAssert(rctx.hasError(res))
+        softAssert(res.isErroneous)
     else register
   
   /** Retain the type arguments of the activation that produced a shape. */
@@ -4866,7 +4866,7 @@ class NewResolver:
       case sel: NewSel =>
         rctx.resolutionProblem(sel, config.language.eagerResolution || fromPublicInterface):
           provenance.diagnostic(message, N)
-      case _ if !rctx.hasError(host) =>
+      case _ if !host.isErroneous =>
         rctx.markError(host)
         resolError(host, provenance.diagnostic(message, N))
       case _ => ()
@@ -5117,7 +5117,7 @@ class NewResolver:
   private def lateNamespace(ref: UnresolvedRef, namespaces: ImplicitNamespaces, module: ModuleOrObjectSymbol,
       namespace: Namespace, member: BlockMemberSymbol)(using ResolutionContext): Unit =
     val name = ref.id.name
-    if !rctx.hasError(ref) && !ref.resolvedMembers.exists(_._2 is member) then
+    if !ref.isErroneous && !ref.resolvedMembers.exists(_._2 is member) then
       rctx.markError(ref)
       val selected = namespaces.selectedOrigins
       val candidates = ref.resolvedMembers.reverse.map: (prefix, _) =>
@@ -5177,7 +5177,7 @@ class NewResolver:
       val name = ref.id.name
       val namespaces = rctx.state.implicitNamespaces.get(ref)
       namespaces.foreach(_.settled = true)
-      if !rctx.hasError(ref) then
+      if !ref.isErroneous then
         if ref.resolvedMembers.isEmpty && ref.dynamicPrefixes.isEmpty then
           rctx.markError(ref)
           val notes = namespaces.toList.flatMap: namespaces =>
@@ -5480,7 +5480,7 @@ class NewResolver:
     // that exit; adding a second one here would duplicate its instance boundary.
     listenClass(nw.cls, recordTargets = true)(instantiateClass(nw, _, asParent, lexicalBinders(nw))
     , shape =>
-        if !rctx.hasError(nw) then
+        if !nw.isErroneous then
           rctx.markError(nw)
           resolError(nw, shape.diagnostic(msg"${shape.describe.capitalize} cannot be instantiated with keyword 'new'."))
     // As for applications (see applyShape), `new Some(1)` passes on the probe of `Some`.
@@ -5498,7 +5498,7 @@ class NewResolver:
     // of the subclass. Direct construction requires the object to be open. The erroneous
     // expression keeps the shape of an instance, so its uses report no further error.
     ref.definition match
-      case obj: ModuleOrObjectDef if !asParent && !Inheritance.isExtensible(obj) && !rctx.hasError(nw) =>
+      case obj: ModuleOrObjectDef if !asParent && !Inheritance.isExtensible(obj) && !nw.isErroneous =>
         rctx.markError(nw)
         resolError(nw, msg"Object '${obj.sym.nme}' is not declared 'open', so it cannot be instantiated." -> obj.headerLoc :: Nil)
       case _ => ()
@@ -6003,7 +6003,7 @@ class NewResolver:
           msg"Expected a term; got ${bms.describe} '${bms.nme}'" -> N :: Nil)
         trm.withoutCaptures match
           case ref: NewResolvable =>
-            if !rctx.hasError(ref) then
+            if !ref.isErroneous then
               rctx.markError(ref)
               reportError
           case _ => reportError
