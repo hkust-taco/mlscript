@@ -23,7 +23,7 @@ cons
 fun cons(hd, tl) = new Cons(hd, tl)
 //│ Signature of cons: ['A, 'Tl] -> ('A, 'Tl) -> Cons['A, 'Tl]
 
-fun map(xs, f) =
+private fun map(xs, f) =
   if xs is
     Nil then nil
     Cons then new Cons(f(xs.Cons#hd), map(xs.Cons#tl, f))
@@ -95,11 +95,11 @@ cons(1, cons("", nil)) map(x => cons(x, true))
 //│   Nil <: 'Tl
 
 
-fun maprec(xs, f, r) =
+private fun maprec(xs, f, r) =
   if xs is
     Nil then nil
     Cons then new Cons(f(xs.Cons#hd), r(xs.Cons#tl, f, r))
-fun map(xs, f) = maprec(xs, f, maprec)
+private fun map(xs, f) = maprec(xs, f, maprec)
 //│ Signature of maprec: ['xs, 'eff, 'eff1, 'eff2, 'app, 'eff3, 'A, 'Tl, 'res, 'app1, 'r, 'Tl1, 'f, 'A1] -> ('xs, 'f, 'r) ->{'eff2} 'res
 //│ Where:
 //│   'xs <: Nil | Cons

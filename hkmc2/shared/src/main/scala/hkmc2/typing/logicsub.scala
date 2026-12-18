@@ -20,6 +20,7 @@ import hkmc2.syntax.Keyword.out
 
 class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, Config):
   import tl.{trace, log}
+  require(config.language.useNewResolution, "Logic subtyping requires the new resolver")
 
   /** Observe an unannotated function at its definition site, while its original
     * bounds are available and before subsequent statements can constrain captures. */
@@ -89,8 +90,6 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         bindings.cache.getOrElseUpdate((t, positive, ctx), monoOrErr(typeAndSubstType(t, positive), t))
       else monoOrErr(typeAndSubstType(t, positive), t)
     val map = bindings.arguments
-    def typeSymbol(t: Term): Opt[TypeSymbol] =
-      t.symbol.flatMap(_.asTpe).orElse(t.resolvedSym.flatMap(_.asTpe))
     def lookup(sym: LocalSymbol): InfType =
       log(s"Type lookup: ${sym.nme} ${sym.uid} ${map.keySet}")
       map.get(sym) match
@@ -102,11 +101,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     trace[InfType](s"${ctx.lvl}. Typing type ${ty.showDbg}", r => s"~> ${r.showDbg}"):
       ty.withoutCaptures match
         case _ if failedResolution(ty) => ctx.prim.recovery
-        case Ref(sym: LocalSymbol) => lookup(sym)
         case SimpleRef(sym: LocalSymbol) => lookup(sym)
         case Term.TyApp(cls, targs) =>
           // log(s"Type application: ${cls.nme} with ${targs}")
-          typeSymbol(cls) match
+          cls.completedTypeSymbol match
             case S(tpeSym) =>
               if tpeSym === ctx.prim.builtins.Any then Top
               else if tpeSym === ctx.prim.builtins.Nothing then Bot
@@ -147,7 +145,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           outer.foreach(sym => nestCtx += sym -> outVar)
           given InfCtx = nestCtx
           genPolyType(tvs, outVar, typeAndSubstType(body, pol))
-        case Neg(t) => ctx.prim.negatedPattern(t, typeSymbol) match
+        case Neg(t) => ctx.prim.negatedPattern(t) match
           case Right(pattern) => pattern
           case Left(Term.Error()) => ctx.prim.recovery
           case Left(invalid) =>
@@ -158,7 +156,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             (t, reason) => if invalidCombinations.add(t) then raise(ErrorReport(reason -> t.toLoc :: Nil)))
         case UnitVal() => ctx.prim.unitTy
         case Lit(x) => InfCtx.litTy(x)
-        case _ => typeSymbol(ty) match
+        case _ => ty.completedTypeSymbol match
           case S(cls: (ClassSymbol | TypeAliasSymbol)) => typeAndSubstType(Term.TyApp(ty, Nil)(N), pol)
           case _ => error(msg"Invalid type" -> ty.toLoc :: Nil, S(ty)) // TODO
 
@@ -666,40 +664,20 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     case _ => Map.empty
 
 
-  private def classSymbol(cls: Term): Opt[ClassSymbol] =
-    cls.symbol.flatMap(_.asCls).orElse(cls.resolvedSym.flatMap(_.asCls))
-
-  /** A selection needs a receiver before it can check a field. Carry a
-    * failed receiver through the selection without inventing a field type. */
-  private def withReceiver(t: Term)(select: Value => InfType)(using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
-    val receiver = evaluate(t)
-    if ctx.evaluation.dead then Bot
-    else if receiver.value === ctx.prim.recovery then ctx.prim.recovery
-    else select(receiver)
-
-  private def selproj(t: Term, cls: Term, field: Tree.Ident)(receiver: Value)(using ctx: InfCtx, cc: CCtx, scope: Scope)
-    : InfType =
-    val ty = observe(receiver, t)
-    classSymbol(cls).flatMap(sym => sym.defn.map(sym -> _)) match
-      case S(clsSym -> clsDfn) =>
-        val map = HashMap[LocalSymbol, TypeArg]()
-        val targs = clsDfn.tparams.map {
-          case TyParam(_, _, targ) =>
-            val ty = freshWildcard(targ)
-            map += targ -> ty
-            ty
-        }
-        val fs = targs.map(_ => false) // TODO
-        constrain(tryMkMono(ty, t), ClassLikeType(ctx.prim.classTag(clsSym), targs, Nil, fs, N))
-        require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
-        (clsDfn.paramsOpt.fold(Nil)(_.params).map {
-          case Param(sym = sym, sign = sign) =>
-            if sym.nme === field.name then sign else N
-        }.filter(_.isDefined)) match
-          case S(res) :: Nil => typeAndSubstType(res, pol = true)(using new TypeBindings(map.toMap))
-          case _ => error(msg"${field.name} is not a valid member in class ${clsSym.nme}" -> t.toLoc :: Nil, N)
-      case N => 
-        error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil, N)
+  /** Project a constructor field using fresh bounds for the receiver's
+    * class arguments. Both an ordinary selection and an explicit projection
+    * can resolve to the same field declaration. */
+  private def projectField(sel: NewSel, receiver: Value, owner: ClassDef, sign: Term)
+      (using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
+    val ty = observe(receiver, sel.prefix)
+    val bindings = Map.newBuilder[LocalSymbol, TypeArg]
+    val args = owner.tparams.map: param =>
+      val arg = freshWildcard(param.sym)
+      bindings += param.sym -> arg
+      arg
+    val required = ClassLikeType(ctx.prim.classTag(owner.sym), args, Nil, args.map(_ => false), N)
+    constrain(tryMkMono(ty, sel.prefix), required)
+    typeAndSubstType(sign, pol = true)(using new TypeBindings(bindings.result()))
 
   /** Types the instantiation `t` of the class `cls` with the argument lists
     * `args`. A class without a parameter list takes no arguments. */
@@ -714,7 +692,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       recovery
     if failedResolution(t) || failedResolution(cls) || failedResolution(cls.classHead) then
       return unchecked(ctx.prim.recovery)
-    classSymbol(cls.classHead).flatMap(_.defn) match
+    cls.classHead.resolvedSym.flatMap(_.asCls).flatMap(_.defn) match
       case S(clsDfn) =>
         val params = clsDfn.paramsOpt.fold(Nil)(_.params)
         def check(elems: Ls[Elem]): InfType =
@@ -1000,9 +978,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case Term.TyApp(prefix, _) => evaluate(prefix)
           case NewSel(prefix, _, _) => evaluate(prefix)
         WhenInhabited.always(ctx.prim.recovery)
-      case r: (AnyRef_ | UnresolvedRef | Term.Super) if failedResolution(r) =>
+      case r: (MemberRef | UnresolvedRef | Term.Super) if failedResolution(r) =>
         WhenInhabited.always(ctx.prim.recovery)
-      case r: (Ref | SimpleRef | MemberRef) => reference(r.sym)
+      case r: (SimpleRef | MemberRef) => reference(r.sym)
       // A lexical class member is selected through its enclosing instance.
       // Only that instance has the class's rigid parameters in this scope.
       case sel @ NewSel(prefix, _, N) if prefix.withoutCaptures.isInstanceOf[SelfRef] && sel.resolvedSym.isDefined =>
@@ -1162,25 +1140,34 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case Term.Error() => ctx.prim.recovery
       case UnitVal() | OmittedResult() => ctx.prim.unitTy
       case Lit(lit) => InfCtx.litTy(lit)
-      case trm @ Term.Sel(t, l) =>
-        withReceiver(t): receiver =>
-          val r = freshVar(trm, "")
-          constrain(tryMkMono(receiver.value, t), InfCtx.refinedObj(Ls(l -> r)))
-          r
-      case sel @ Term.SynthSel(Ref(_: TopLevelSymbol), nme) if sel.symbol.isDefined =>
-        observe(synthesize(Ref(sel.symbol.get)(sel.nme, N)), sel)
-      case Term.SelProj(term, cls, field) => withReceiver(term)(selproj(term, cls, field))
-      case Term.NewSel(term, field, S(cls)) => withReceiver(term)(selproj(term, cls, field))
-      case Term.NewSel(term, _, N) =>
-        withReceiver(term): receiver =>
+      case sel: NewSel =>
+        // A selection needs a receiver before it can check a field. Carry a
+        // failed receiver through the selection without inventing a field type.
+        val receiver = evaluate(sel.prefix)
+        def unsupportedSelection() = receiver.value match
           // A call may hide the failed receiver behind its result variable.
           // Only use current bounds to suppress a redundant diagnostic.
           // Further inference can add bounds to the variable.
-          receiver.value match
-            case v: InfVar if ctx.varSt.get(v.sym).exists(st =>
-                st.lowerBounds.nonEmpty && st.lowerBounds.forall(_.toBasic === ctx.prim.recovery)) =>
-              ctx.prim.recovery
-            case _ => unsupported()
+          case v: InfVar if ctx.varSt.get(v.sym).exists(st =>
+              st.lowerBounds.nonEmpty && st.lowerBounds.forall(_.toBasic === ctx.prim.recovery)) =>
+            ctx.prim.recovery
+          case _ => unsupported()
+        if ctx.evaluation.dead then Bot
+        else if receiver.value === ctx.prim.recovery then ctx.prim.recovery
+        else if sel.hasDynamicTarget || sel.keyAccess.nonEmpty then unsupportedSelection()
+        else if sel.cls.isEmpty && sel.resolvedTargets.forall(_.isInstanceOf[RecordFieldSymbol]) then
+          // Tuple indices and structural selections have no nominal owner.
+          // An uncalled function may have no receiver candidates at all.
+          val result = freshVar(sel, "")
+          constrain(tryMkMono(receiver.value, sel.prefix), InfCtx.refinedObj((sel.id -> result) :: Nil))
+          result
+        else sel.resolvedSym match
+          case S(field: TermSymbol) if sel.tupleIndex.isEmpty =>
+            (field.owner, field.decl) match
+              case (S(cls: ClassSymbol), S(Param(sign = S(sign)))) if sel.cls.forall(_.resolvedSym.contains(cls)) =>
+                projectField(sel, receiver, cls.defn.get, sign)
+              case _ => unsupportedSelection()
+          case _ => unsupportedSelection()
       case Term.Tup(fields) => fields.collectFirst { case spd: Spd => spd } match // TODO tup type
         // A spread shifts the indices of the elements after it by a number
         // that the checker does not track.

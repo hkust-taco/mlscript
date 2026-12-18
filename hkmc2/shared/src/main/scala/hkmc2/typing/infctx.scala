@@ -258,12 +258,12 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
     * be tested at runtime. Check the syntax before substitution or simplification
     * can hide a parameter, e.g. in `~(Any | A)`. The solver's partial patterns
     * also admit rigid variables, which can become flexible at instantiation. */
-  private[logicsub] def negatedPattern(term: Term, resolve: Term => Opt[TypeSymbol]): Either[Term, Type] =
+  private[logicsub] def negatedPattern(term: Term): Either[Term, Type] =
     // Symbol lookup looks through type applications. Only the outermost
     // application can supply arguments, and every one must be unrestricted.
     def reference(t: Term): Opt[TypeSymbol] = t.withoutCaptures match
       case Term.TyApp(_, _) => N
-      case head => resolve(head)
+      case head => head.completedTypeSymbol
     def names(t: Term, sym: TypeSymbol): Bool = reference(t).contains(sym)
     def unrestricted(t: Term): Bool = t.withoutCaptures match
       case Term.WildcardTy(in, out) => in.forall(names(_, builtins.Nothing)) && out.forall(names(_, builtins.Any))

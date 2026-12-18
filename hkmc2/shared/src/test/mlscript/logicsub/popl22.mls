@@ -11,7 +11,9 @@ declare fun (==): (Int, Int) -> Bool
 
 // Occurence typing uses type test to refine the type of the term
 
-fun f(x) = if x is
+// The structural selections in these examples have no concrete caller to supply a lowering target.
+:noCodeGen
+private fun f(x) = if x is
   Int then x + 1  // x: Int
   else x.a        // x: ~Int
 //│ Signature of f: ['x, 'res] -> ('x) -> 'res
@@ -23,7 +25,7 @@ fun f(x) = if x is
 // and the refinement can occur in any position
 // instead of only by type test
 
-fun f(x1, x2) = if
+private fun f(x1, x2) = if
   x1(x2) is Int then x2 + 1
   else
     concat(x1(x2), x2)
@@ -91,7 +93,7 @@ f(id, strint)
 
 // without union elimination rule, type test on x2 is required
 
-fun f(x1, x2) = if x2 is
+private fun f(x1, x2) = if x2 is
   Int then x2 + 1
   else
     concat(x1(x2), x2)
@@ -201,7 +203,7 @@ fun n: Int
 
 // type test `a(n) is Int` does not refine a and n, and thus a(n)
 
-fun f(a, n) = if
+private fun f(a, n) = if
   a is Prod and
     a.Prod#fst is Int and a.Prod#snd is Int then a.Prod#fst == a.Prod#snd
     else a.Prod#snd
@@ -270,7 +272,7 @@ f(a, n)
 
 // the following rewrite refines x
 
-fun f(a, n) = if
+private fun f(a, n) = if
   a is Prod and
     a.Prod#fst is Int and a.Prod#snd is Int then a.Prod#fst == a.Prod#snd
     else a.Prod#snd
@@ -473,7 +475,8 @@ or_ as (Fls | Z, Fls | Z) -> Fls
 fun strlen: Str -> Int
 fun plus: (Int | Z, Int | Z) -> (Int | Z)
 
-fun example14(input, extra) = if
+:noCodeGen
+private fun example14(input, extra) = if
   input is_int() and_(extra.fst is_int()) is Tru then input + extra.fst
   extra.fst is_int() is Tru then input strlen() + extra.fst
   else new Z()
@@ -554,7 +557,8 @@ example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
 
 // using direct type test instead of predicate functions
 
-fun example14_(input, extra) = if
+:noCodeGen
+private fun example14_(input, extra) = if
   input is Int and extra.fst is Int then input + extra.fst
   extra.fst is Int then input strlen() + extra.fst
   else new Z()
@@ -767,7 +771,7 @@ detailed_ex as ((Int -> (Int | Bool)) | Prod[Int, Int | Bool], Int) -> (Int | Bo
 
 :fixme
 detailed_ex as ((Int -> (Int | Bool)) | Prod[Int, Int | Bool], Int) -> Bool
-//│ ╔══[COMPILATION ERROR] Type error in reference with expected type (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Bool
+//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Bool
 //│ ║  l.+1: 	detailed_ex as ((Int -> (Int | Bool)) | Prod[Int, Int | Bool], Int) -> Bool
 //│ ║        	^^^^^^^^^^^
 //│ ╟── because: cannot constrain  (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Bool | Int  <:  (((Int) -> Int | Bool) | Prod[Int, Int | Bool], Int) -> Bool
