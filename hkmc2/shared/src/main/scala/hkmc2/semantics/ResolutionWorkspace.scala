@@ -7,6 +7,21 @@ import Term.*
 
 
 object ResolutionWorkspace:
+  enum DependencyMode:
+    case Bindings, UnguardedBindings, Instances
+
+  /** One answer per graph path and activation. A miss may repeat a pure
+    * computation. Producer identity and installed edges must live elsewhere.
+    */
+  final class Memo[K, V]:
+    private val entries = mutable.Map.empty[(ResolutionContext, K), V]
+    private[semantics] def localSize(using context: ResolutionContext): Int =
+      entries.keysIterator.count(_._1 eq context)
+    def get(key: K)(using context: ResolutionContext): Opt[V] = entries.get((context, key))
+    def update(key: K, value: V)(using context: ResolutionContext): Unit = entries((context, key)) = value
+    def getOrElseUpdate(key: K, value: => V)(using context: ResolutionContext): V =
+      entries.getOrElseUpdate((context, key), value)
+
   /** A forward type can delay several uses in the same graph and activation.
     * Share one retry per unresolved dependency until the summary is available.
     * These subscriptions never propagate inference to an importer.
@@ -79,3 +94,17 @@ private[hkmc2] final class ResolutionWorkspace(owner: Elaborator.State):
   private[semantics] val typeReferences = new DeclaredType.References(substitutions)
   private[semantics] val pendingDependencies =
     mutable.Map.empty[(ResolutionContext, TypeResolution), ResolutionWorkspace.PendingDependencies]
+  import ResolutionWorkspace.*
+  // A member lookup can follow shared ancestors and spread paths. Cache the
+  // original receiver too so another use can supply its own diagnostic witness.
+  val membersCache = new Memo[(ShapeIdentity.Key, MemberKey), (NonMarkedShape, MemberLookup)]
+  // The three modes solve different equations on the same shared type DAG.
+  // Only instance support can be unbounded, represented by N.
+  val dependencySummaries = new Memo[(TypeResolution, DependencyMode), Opt[Set[VarSymbol]]]
+  val regularTypes = new Memo[TypeResolution, Bool]
+  // Several spreads can share a layout, including an empty layout whose
+  // dependency graph has exponentially more paths than nodes.
+  val tupleSpreadDependencies = mutable.Map.empty[(TupleProvenance, ResolutionBoundary), Bool]
+  // The target of a selection that reads one of several fields that are the same member (see
+  // RecordFieldAlternativesSymbol). The set of these fields identifies it.
+  val alternativeFields = mutable.Map.empty[Set[RecordFieldSymbol], RecordFieldAlternativesSymbol]

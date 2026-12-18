@@ -29,6 +29,7 @@ final class NewResolver(prelude: Ctx, config: Config):
   private val newResolution = config.language.useNewResolution
   private val unit: Term.UnitVal = Term.UnitVal()
   import ResolutionContext.Listener
+  import ResolutionWorkspace.DependencyMode
   import TupleLayout.Arity
   import ShapeObserver.{ValueListener, ProbeListener}
   
@@ -262,9 +263,6 @@ final class NewResolver(prelude: Ctx, config: Config):
 
   // All three queries solve the same source-graph equations, but only instance
   // support follows retained references and only guardedness stops at constructors.
-  private enum DependencyMode:
-    case Bindings, UnguardedBindings, Instances
-
   // N is the unbounded set: binding dependencies never produce it.
   private type Binders = Opt[Set[VarSymbol]]
   private def union(left: Binders, right: => Binders): Binders =
@@ -275,14 +273,10 @@ final class NewResolver(prelude: Ctx, config: Config):
       : Either[Set[TypeResolution], Binders] =
     val throughReferences = mode == DependencyMode.Instances
     val unguardedOnly = mode == DependencyMode.UnguardedBindings
-    val bindingCache = if unguardedOnly then rctx.state.unguardedTypeDependencies else rctx.state.typeDependencies
     def cached(res: TypeResolution)(using ResolutionContext): Opt[Binders] =
-      if throughReferences then rctx.state.typeInstanceDependencies.get(res)
-      else bindingCache.get(res).map(S(_))
+      rctx.state.workspace.dependencySummaries.get((res, mode))
     def store(res: TypeResolution, binders: Binders)(using ResolutionContext): Unit =
-      if throughReferences then rctx.state.typeInstanceDependencies(res) = binders
-      else bindingCache(res) = binders.getOrElse(
-        lastWords("Binding dependencies are finite: only template hosts are unbounded"))
+      rctx.state.workspace.dependencySummaries((res, mode)) = binders
     cached(resolution) match
     case S(binders) => R(binders)
     case N =>
@@ -446,7 +440,7 @@ final class NewResolver(prelude: Ctx, config: Config):
     * argument-part selection and absorption across recursive steps can make a
     * rejected cycle finite. Do not describe rejection as proof of non-regularity.
     */
-  private def regularType(root: TypeResolution)(using ResolutionContext): Bool = rctx.state.regularTypes.get(root) match
+  private def regularType(root: TypeResolution)(using ResolutionContext): Bool = rctx.state.workspace.regularTypes.get(root) match
     case S(result) => result
     case N =>
       val visited = mutable.LinkedHashSet.empty[TypeResolution]
@@ -514,7 +508,7 @@ final class NewResolver(prelude: Ctx, config: Config):
       // when an enclosing interface guards the use of an invalid alias.
       visited.foreach(checkGuarded(_, Nil))
       if !guarded then
-        rctx.state.regularTypes(root) = false
+        rctx.state.workspace.regularTypes(root) = false
         return false
       def dependencies(res: TypeResolution): Set[VarSymbol] = typeDependencies(res) match
         case R(binders) => binders
@@ -563,7 +557,7 @@ final class NewResolver(prelude: Ctx, config: Config):
       val result = invalid.isEmpty
       // Failure belongs to this reachable graph, not to unrelated children in
       // it. A later root may observe a regular subgraph of a rejected alias.
-      rctx.state.regularTypes(root) = result
+      rctx.state.workspace.regularTypes(root) = result
       result
 
   /** Wait for the source graph before observing a substituted interface. The

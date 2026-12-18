@@ -63,7 +63,7 @@ class ResolverRetentionTest extends AnyFunSuite:
       value match
         case _: Elaborator | _: CompilerCtx | _: DiagnosticCollector | _: InterfaceExposure | _: SourceDeclarations =>
           fail(s"Retained compilation service at ${path(value)}")
-        case _: ResolutionWorkspace | _: ResolutionWorkspace.PendingDependencies | _: DeclaredType.References |
+        case _: ResolutionWorkspace | _: ResolutionWorkspace.Memo[?, ?] | _: ResolutionWorkspace.PendingDependencies | _: DeclaredType.References |
             _: TraceLogger | _: ImplicitNamespaces | _: ResolvedValues | _: ResolvedValues.Snapshot | _: DiscoveredFields =>
           fail(s"Retained temporary resolution data at ${path(value)}")
         case block: Term.Blk if block.resolvedFields.nonEmpty =>

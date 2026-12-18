@@ -354,7 +354,7 @@ sealed trait TermShape extends Shape, ShapeLike:
     // Repeated scope crossings can build fresh wrappers for the same path.
     // The comparison key includes that path but omits diagnostic witnesses.
     val Marked(base, _) = this
-    val (original, lookup) = state.state.membersCache.getOrElseUpdate((ShapeIdentity.key(this), name),
+    val (original, lookup) = state.state.workspace.membersCache.getOrElseUpdate((ShapeIdentity.key(this), name),
       base -> getMemberImpl(name))
     if original eq base then lookup
     else (original, base) match

@@ -158,8 +158,6 @@ final class NewResolverState(val owner: Elaborator.State):
   // would miss. Count their contents at completion without retaining the hosts.
   private[semantics] var completedCandidateCount: Long = 0L
   private[semantics] var completedListenerCount: Long = 0L
-  val membersCache: Cache[(ShapeIdentity.Key, MemberKey), (NonMarkedShape, MemberLookup)] =
-    new Cache(_.membersCache, identity)
   // Shape components of cache keys use ShapeIdentity.key, like hosts' candidates.
   val spreadInputs: Cache[Object, mutable.Set[ShapeIdentity.Key]] =
     new Cache(_.spreadInputs, _.clone())
@@ -274,12 +272,6 @@ final class NewResolverState(val owner: Elaborator.State):
   // definition. Declared members are located at their class's definition.
   val lexicalBoundaries: Cache[AnyDefinitionSymbol, Set[ResolutionBoundary]] =
     new Cache(_.lexicalBoundaries, identity)
-  val typeDependencies: Cache[TypeResolution, Set[VarSymbol]] =
-    new Cache(_.typeDependencies, identity)
-  // Like typeDependencies, but following the references of synthesized nodes;
-  // N when not fixed by the source graph (see NewResolver.instanceDependencies).
-  val typeInstanceDependencies: Cache[TypeResolution, Opt[Set[VarSymbol]]] =
-    new Cache(_.typeInstanceDependencies, identity)
   // How many type arguments a type reference receives where it is the base of
   // a type application, recorded when the application is interpreted. A generic
   // reference without a record is a bare use. Either is intrinsic to the
@@ -294,10 +286,6 @@ final class NewResolverState(val owner: Elaborator.State):
   // the resolver when it creates the host, in the host's owning graph.
   private[semantics] val templateBinders: Cache[TypeResolution, Opt[Set[VarSymbol]]] =
     new Cache(_.templateBinders, identity)
-  val unguardedTypeDependencies: Cache[TypeResolution, Set[VarSymbol]] =
-    new Cache(_.unguardedTypeDependencies, identity)
-  val regularTypes: Cache[TypeResolution, Bool] =
-    new Cache(_.regularTypes, identity)
   // Every use of the same formula shares one source-free combination (see TypeResolution.synthesized).
   val combinedTypes: Cache[TypeFormula[DeclaredType], DeclaredType] =
     new Cache(_.combinedTypes, identity)
@@ -364,10 +352,6 @@ final class NewResolverState(val owner: Elaborator.State):
   // inside that definition. See NewResolver.recursivePatternSpread.
   private[semantics] val recursivePatternSites: Seen[(ResolutionBoundary, FlowSymbol)] =
     new Seen(_.recursivePatternSites)
-  // Several spreads can share a layout, including an empty layout whose
-  // dependency graph has exponentially more paths than nodes.
-  private[semantics] val tupleSpreadDependencies: Cache[(TupleProvenance, ResolutionBoundary), Bool] =
-    new Cache(_.tupleSpreadDependencies, identity)
   // A range skips repeated traversal of long suffixes. The field set
   // also shares listeners across independent ranges and rebuilt prefixes.
   private[semantics] val recursiveSpreadStarts: Cache[(IterationFlow, TupleLayout.Endpoint, Marks, TypeSubstitution), Int] =
@@ -441,10 +425,6 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.copiedFields, identity)
   val mergedFields: Cache[Set[RecordFieldSymbol], RecordFieldSymbol] =
     new Cache(_.mergedFields, identity)
-  // The target of a selection that reads one of several fields that are the same member (see
-  // RecordFieldAlternativesSymbol). The set of these fields identifies it.
-  val alternativeFields: Cache[Set[RecordFieldSymbol], RecordFieldAlternativesSymbol] =
-    new Cache(_.alternativeFields, identity)
   val aggregateProducers: Seen[Tup | CtxTup | Rcd] =
     new Seen(_.aggregateProducers)
   // Whether a binder is supplied is fixed by its authoritative syntactic site.
@@ -912,7 +892,7 @@ final class ResolutionContext private[semantics] (
     * the fields can come from several units.
     */
   def alternativeField(fields: Ls[RecordFieldSymbol]): RecordFieldAlternativesSymbol =
-    canonical(null, _.alternativeFields, fields.toSet)(new RecordFieldAlternativesSymbol(fields)(using owner))
+    state.workspace.alternativeFields.getOrElseUpdate(fields.toSet, new RecordFieldAlternativesSymbol(fields)(using owner))
   def canonicalInstance(tpe: DeclaredType)(make: => InstanceShape): InstanceShape =
     canonical(tpe.resolution, _.instanceShapes, tpe)(shapeView(tpe.instances)(make))
   /** All activations of a builtin application observe the same primitive result classes. */
