@@ -40,7 +40,7 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
     // A type declaration without a definition has no runtime tag. It
     // admits the same companions as an abstract type parameter.
     case ClassLikeType(sym = tag: NominalTag) if tag.sym.isInstanceOf[TypeAliasSymbol] => Vector(Variable)
-    case c: ClassLikeType if c.args.forall(_ === Wildcard.empty) => Vector.empty
+    case c: ClassLikeType if c.hasUnrestrictedArguments => Vector.empty
     case c: ClassLikeType if c.sym === prim.fnSym && c.ov.isDefined &&
         c.args.head.negPart === emptyInput && c.args(1).posPart === Top && c.args(2).posPart === Bot =>
       Vector.empty

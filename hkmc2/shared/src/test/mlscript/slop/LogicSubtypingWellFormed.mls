@@ -235,3 +235,7 @@ class Qualified[A]() extends View[Qualified[Types.Box[A]]]()
 //│ ╟── Following the parent arguments would repeatedly grow this type parameter.
 //│ ║  l.+1: 	class Qualified[A]() extends View[Qualified[Types.Box[A]]]()
 //│ ╙──      	                ^
+
+// The overload domains are disjoint by tag. Reading the parent's argument
+// to prove that fact would start checking this same overload again.
+class Tagged() extends View[(Tagged -> Int) & (~View[out Any] -> Str)]()

@@ -103,7 +103,7 @@ object ConstraintSolver:
       case _ => false)
 
   private def bareFunction(t: ClassLikeType)(using ctx: KCtx): Bool =
-    t.sym === ctx.prim.fnSym && t.refinement.isEmpty && t.args.forall(_ === Wildcard.empty)
+    t.sym === ctx.prim.fnSym && t.refinement.isEmpty && t.hasUnrestrictedArguments
 
   /** Decomposes a union of record alternatives against a known product row.
     * Each alternative may have one outstanding field comparison after fields

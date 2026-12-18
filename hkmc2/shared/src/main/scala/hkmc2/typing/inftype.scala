@@ -301,6 +301,8 @@ case class ClassLikeType(
   congr: Ls[Bool], ov: Opt[Int]
 ) extends BasicType:
   lazy val fieldsByLabel = refinement.toMap
+  /** Whether this view imposes no bounds on any argument, as for a runtime tag test. */
+  def hasUnrestrictedArguments: Bool = args.forall(_ === Wildcard.empty)
   /** The same inputs as seen by the ancestor declaration. Empty slots describe
     * unrestricted arguments, including erasure-only class patterns.
     * During header validation the checker needs the slot layout itself.
@@ -320,7 +322,9 @@ case class ClassLikeType(
   /** Checks nominal inclusion, the two endpoints of each argument, and the
     * fields required by the target. The caller supplies the component test. */
   private[logicsub] def belowClass(that: ClassLikeType)(below: (Type, Type) => Bool): Bool =
-    (if that.args.isEmpty then sym.isSubtagOf(that.sym)
+    // A tag test must not inspect inherited arguments. Proving that C and
+    // ~Base[?] are disjoint can itself be part of validating C's Base argument.
+    (if that.hasUnrestrictedArguments then sym.isSubtagOf(that.sym)
      else atAncestor(that.sym, checkingHeader = false).exists: view =>
        val slots = view.args.padTo(that.args.length, Wildcard.empty)
        slots.length === that.args.length && slots.lazyZip(that.args).forall((x, y) =>
@@ -360,7 +364,7 @@ case class ClassLikeType(
       // A bare ancestor adds no restriction to its descendant. Argument slots
       // of different declarations have distinct meanings (e.g. Parent[Y,X]).
       // Keep constrained ancestor views as separate intersection factors.
-      def bare(c: ClassLikeType) = c.args.forall(_ === Wildcard.empty) && c.refinement.isEmpty
+      def bare(c: ClassLikeType) = c.hasUnrestrictedArguments && c.refinement.isEmpty
       if bare(this) && cs.exists(_.sym.isStrictSubtagOf(sym)) then S(cs)
       else S(this :: cs.filterNot(c => bare(c) && sym.isStrictSubtagOf(c.sym)))
 
