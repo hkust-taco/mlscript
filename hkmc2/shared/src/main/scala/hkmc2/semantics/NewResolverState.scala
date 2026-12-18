@@ -414,6 +414,15 @@ final class ResolutionContext private[semantics] (
     assert(state.reporter != null, "Resolution requires a diagnostic collector")
     state.reporter.nn(diagnostic)
   def reportResolutionError(src: Term | Pattern, messages: Ls[(Message, Opt[Loc])]): Unit =
+    src match
+      // Only the defining block type-checks the call. A later activation
+      // can report an arity mismatch but must leave completed syntax and
+      // the search for non-callable targets unchanged.
+      case app: App if canResolve(app) => app.isErroneous = true
+      // Erasure also validates type arguments after the block is sealed.
+      // markError keeps those late diagnostics in the owning context.
+      case app: TyApp => markError(app)
+      case _ => ()
     report(ErrorReport(msg"Resolution error in ${src.describe}" -> src.toLoc :: messages, source = Diagnostic.Source.Compilation))
 
   // Annotation constraints record escaping implementations in the consuming
@@ -485,7 +494,11 @@ final class ResolutionContext private[semantics] (
   def resolutionProblem(term: NewSel | App, eager: Bool)(messages: => Ls[(Message, Opt[Loc])]): Unit =
     // Accumulate witnesses for this block's error without replaying errors on
     // completed terms or adding follow-on errors to unrelated failures.
-    if !hasError(term) || state.resolutionProblems.contains(term) then
+    // A previous arity error must not hide a non-callable candidate.
+    val invalid = term match
+      case app: App => app.hasInvalidTarget || state.errors(new Identity(app))
+      case sel: NewSel => hasError(sel)
+    if !invalid || state.resolutionProblems.contains(term) then
       if eager then markError(term)
       state.resolutionProblems.getOrElseUpdate(term, mutable.ListBuffer.empty) += (() =>
         // Keep this observation's graph: an intermediate exporter can have
@@ -739,7 +752,11 @@ final class ResolutionContext private[semantics] (
   def hasError(host: PossiblyErroneous): Bool = host.isErroneous || state.errors(new Identity(host))
   def markError(host: Publisher[?] & PossiblyErroneous): Unit =
     state.errors += new Identity(host)
-    if canResolve(host) then host.isErroneous = true
+    if canResolve(host) then
+      host.isErroneous = true
+      host match
+        case app: App => app.hasInvalidTarget = true
+        case _ => ()
 
   /** Inference may refine an imported result, but the imported code has already
     * been compiled. Its member/constructor targets must remain unchanged.

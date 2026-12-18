@@ -247,6 +247,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
         case s: SplitSymbol => s.subst
         case s: InstSymbol => s.subst
         case s: TermSymbol => s.subst
+        case s: InfVarSymbol => s.subst
       DefineVar(copy, term(rhs))(source.toLoc)
     case sc: SetConfig => sc
 
@@ -557,6 +558,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
     val that = source match
       case Error() => Error()
       case UnitVal() => UnitVal()
+      case OmittedResult() => OmittedResult()
       case DynTy() => DynTy()
       case Missing => return Missing
       case Lit(lit) => Lit(lit)
@@ -587,6 +589,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       case term @ Ref(sym) => copyResolution(term, Ref(sym.subst)(term.tree, term.typ))
       case term @ App(lhs, rhs) =>
         val copy = App(lhs.cloned, rhs.cloned)(term.tree, term.typ, term.resSym)
+        copy.hasInvalidTarget = term.hasInvalidTarget
         copy.callableTargets.shapes.copyFrom(term.callableTargets.shapes)
         copyResolution(term, copy)
       case term @ TyApp(lhs, targs) => copyResolution(term, TyApp(lhs.cloned, targs.map(_.cloned))(term.typ))

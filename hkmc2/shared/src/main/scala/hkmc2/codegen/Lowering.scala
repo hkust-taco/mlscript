@@ -1233,6 +1233,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     
     trm match
     case st.UnitVal() => k(unit.withLocOf(trm))
+    case st.OmittedResult() => k(Value.Lit(Tree.UnitLit(false))(trm.toLoc))
     case st.Lit(lit) =>
       if lit =/= Tree.UnitLit(false) then warnStmt
       k(Value.Lit(lit)(trm.toLoc))
@@ -1374,7 +1375,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           source = Diagnostic.Source.Compilation)
     case st.TyApp(f, ts) => term(f)(k) // * Type arguments are erased
     case app @ st.App(f, arg) =>
-      if app.isErroneous then return compError
+      if app.hasInvalidTarget then return compError
       
       // Collect chains of App nodes: `f(a)(b)(c)` → (f, [a, b, c])
       // This allows lowering curried calls as a single `Call` with multiple arg lists.
@@ -1813,6 +1814,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     state.importSymbol.asSimpleRef.selSN("meta").selSN("url")
 
   def quote(t: st)(k: Result => Block)(using LoweringCtx): Block = t match
+    case OmittedResult() => setupTerm("Lit", Value.Lit(Tree.UnitLit(false))(N) :: Nil)(k)
     case Lit(lit) =>
       setupTerm("Lit", Value.Lit(lit)(N) :: Nil)(k)
     case BuiltinRef(sym) if Elaborator.binaryOps.contains(sym.nme) =>
