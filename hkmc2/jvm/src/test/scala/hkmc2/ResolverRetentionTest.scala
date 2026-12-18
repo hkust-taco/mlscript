@@ -81,6 +81,15 @@ class ResolverRetentionTest extends AnyFunSuite:
           pending.enqueue(child)
     Counts(hosts, listeners, candidates)
 
+  test("the shared lightweight placeholder cannot keep the first compilation alive"):
+    val owner = new Elaborator.State
+    val state = owner.newResolverState
+    given context: ResolutionContext = state.context
+    Term.Missing.addShapeListener(_ => ())
+    context.completeBlock(Term.Missing)
+    state.finish()
+    inspect(Term.Missing, state, owner)
+
   test("cache hits and re-exports preserve inference without retaining compilation services"):
     val cctx = TestFolders.compilerCtx(os.pwd)
     given DebugPrinter = new DebugPrinter()

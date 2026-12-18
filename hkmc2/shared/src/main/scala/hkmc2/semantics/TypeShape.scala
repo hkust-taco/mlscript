@@ -340,7 +340,7 @@ object TypeResolution:
       case S(result) => result
       case N =>
         val result = at(term)
-        if (term ne Term.Missing) && rctx.canResolve(term) then term.typeInterpretation = S(result)
+        if rctx.canResolve(term) then term.typeInterpretation = S(result)
         else rctx.state.foreignInterpretations(term) = result
         initialize(result)
         result

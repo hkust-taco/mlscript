@@ -535,6 +535,10 @@ final class ResolutionContext private[semantics] (
   // Complete only syntax and auxiliary hosts when the block finishes.
   private def bind[A](host: Publisher[A]): Publisher.Data[A] =
     assert(!state.finished, "Cannot bind hosts in a compiled unit")
+    // Lightweight elaboration and synthetic calls share this process-wide
+    // placeholder. Keep its original unowned so even its first listener goes
+    // into a consumer copy, with no path from the singleton back to a unit.
+    if host eq Term.Missing then return host.originalData
     val original = host.initialData(state)
     if original.isOpenIn(state) && !host.isInstanceOf[Symbol] then state.workspace.pending += original
     original
