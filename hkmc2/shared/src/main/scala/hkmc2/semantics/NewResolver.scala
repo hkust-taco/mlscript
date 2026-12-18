@@ -24,6 +24,7 @@ class NewResolver:
   self: Elaborator =>
   import tl.*
   import ResolutionContext.Listener
+  import TupleLayout.Arity
   import ShapeObserver.{ValueListener, ProbeListener}
   
   private def appShapes(using rs: ResolutionContext) = rs.state.appShapes
@@ -52,14 +53,8 @@ class NewResolver:
   
   /** Interpret types through completed symbolic candidates, independently of term overloads. */
   def typeResolution(term: Term)(using rs: ResolutionContext): TypeResolution =
-    rs.state.typeInterpretations.get(term).orElse(term.typeInterpretation) match
-      case S(result) => result
-      case N =>
-        val result = new TypeResolution(term, messages => resolError(term, messages))
-        // Cache before following a recursive alias. Imported legacy annotations
-        // have no stored interpretation: their new inference graph must remain
-        // private to this consumer, including listeners on synthesized hosts.
-        rs.state.typeInterpretations(term) = result
+    TypeResolution.written(term):
+      result =>
         def selectInto(symbol: TypeSymbol, publish: ShapeListener[TypeShape])(using ResolutionContext): Unit =
           term.withoutCaptures match
             case ref: NewResolvable =>
@@ -90,12 +85,8 @@ class NewResolver:
             // A symbol identity determines erasure, but not the environment of
             // its free binders. Keep the selected declaration at its own endpoint
             // and transport it just as a syntactic Capture transports a type.
-            val key = (term, symbol)
-            val base = rctx.state.selectedTypes.get(key).getOrElse:
-              val base = new TypeResolution(term, result.fail)
-              rctx.state.selectedTypes(key) = base
-              selectInto(symbol, base.publish)
-              base
+            val base = TypeResolution.selected(result, symbol): target =>
+              selectInto(symbol, target.publish)
             result.publish(TypeShape.Reference(base, shape.markss, bindings, instances))
         def reject(shape: Shape)(using ResolutionContext): Unit =
           result.fail(msg"${shape.describe.capitalize} cannot be used as a type" -> shape.toLoc :: Nil)
@@ -180,7 +171,6 @@ class NewResolver:
                 case S(symbol) => selectReference(symbol, shape)
                 case N => reject(shape)
             case shape: TermShape => reject(shape)
-        result
 
   /** Wildcard syntax never enters the proper-type graph. Forward references within
     * either bound still use the ordinary type resolver.
@@ -758,9 +748,7 @@ class NewResolver:
       if formula.clauses.size == 1 && formula.orderedAtoms.size == 1 then formula.orderedAtoms.head
       else
         // Keyed by its formula alone, the combination is shared by every use of the same atoms.
-        val shape = TypeShape.Combined(formula)
-        rctx.state.combinedTypes.getOrElseUpdate(formula, DeclaredType.shared(shape)(invalidSynthesizedType))
-          .withInterpretation(shape)
+        TypeResolution.synthesized(TypeShape.Combined(formula))
 
   private def declaredType(resolution: TypeResolution, context: DeclaredType)(using ResolutionContext): DeclaredType =
     declaredType(resolution, context.bindings, context.positive).instantiate(context.instances).withOrigin(context.origin)
@@ -769,14 +757,7 @@ class NewResolver:
     parameterType(rctx.typeParameter(instance))
 
   private def parameterType(parameter: TypeShape.Parameter)(using ResolutionContext): DeclaredType =
-    rctx.state.parameterTypes.getOrElseUpdate(parameter, {
-      // This endpoint is shared across occurrences. Written uses and declaration
-      // notes carry their own locations; the canonical parameter has no source use.
-      val source = SimpleRef(parameter.symbol)(N)
-      val resolution = new TypeResolution(source, messages => resolError(source, messages))
-      resolution.publish(parameter)
-      declaredType(resolution, Map.empty)
-    })
+    TypeResolution.parameter(parameter)
 
   /** Bind a qualified type member to its receiver's particular type argument. For
     * `family.Element` with `type Element = T`, the argument for `T` stays fixed wherever
@@ -784,17 +765,10 @@ class NewResolver:
     */
   private def captureReceiverArgument(argument: TypeArgument)(using ResolutionContext): TypeArgument =
     if argument.input == argument.output then argument else
-      val shape = TypeShape.CapturedArgument(argument)
-      val tpe = rctx.state.capturedArguments.getOrElseUpdate(argument, DeclaredType.shared(shape)(invalidSynthesizedType))
-      TypeArgument.invariant(tpe.withInterpretation(shape))
+      TypeArgument.invariant(TypeResolution.synthesized(TypeShape.CapturedArgument(argument)))
 
   private def extremeType(top: Bool)(using ResolutionContext): DeclaredType =
-    rctx.state.extremeTypes.getOrElseUpdate(top, {
-      val resolution = new TypeResolution(Term.Missing,
-        _ => lastWords("A synthesized extreme type cannot be invalid"))
-      resolution.publish(if top then TypeShape.Top else TypeShape.Bottom)
-      declaredType(resolution, Map.empty)
-    })
+    TypeResolution.extreme(top)
 
   private def missingOutput(source: Term)(using ResolutionContext): DeclaredType =
     extremeType(true).withOrigin(S(TypeInterfaceReason.MissingOutput(source)))
@@ -819,31 +793,9 @@ class NewResolver:
     */
   private def quantifiedType(tpe: DeclaredType, parameters: Ls[VarSymbol])(using ResolutionContext): DeclaredType =
     if parameters.isEmpty then tpe else
-      val resolution = rctx.state.quantifiedTypes.getOrElseUpdate((tpe.resolution, parameters), {
-        val result = new TypeResolution(tpe.resolution.source, tpe.resolution.fail)
-        result.publish(TypeShape.Polymorphic(parameters.map: parameter =>
-          TypeQuantifier(rctx.typeParameter(parameter), N, N)
-        , N, tpe.resolution))
-        result
-      })
-      declaredType(resolution, tpe)
+      declaredType(TypeResolution.quantified(tpe.resolution, parameters), tpe)
 
   private def typeViews(using rs: ResolutionContext) = rs.state.typeViews
-  /** Each missing formal position belongs to its source type use. Keeping one
-    * live host preserves late bounds without allocating a quantified parameter.
-    */
-  private[semantics] def omittedType(source: TypeResolution, parameter: VarSymbol)(using ResolutionContext): DeclaredType =
-    rctx.state.omittedTypes.getOrElseUpdate((source, parameter), {
-      val resolution = new TypeResolution(source.source, source.fail)
-      val bounds = new TermShapeHost
-      // The hole's bounds are templates written where the type use is; an
-      // unrecorded type use (a synthesized or legacy annotation) gives them no
-      // fixed scope.
-      rctx.recordTemplateBinders(resolution, rctx.lexicalBindersOf(source.source))
-      resolution.publish(TypeShape.Hole(bounds.inferenceHost))
-      declaredType(resolution, Map.empty)
-    })
-
   /** Save both interpretations before traversing the template reference. Each
     * interpretation is itself an input/output argument pair, interpreted in the
     * caller's scope. Applications choose their polarity before applying variance;
@@ -914,10 +866,10 @@ class NewResolver:
       case _ => Nil
     if params.nonEmpty then
       val supplied = rctx.appliedTypeArgumentsOf(use.source.withoutCaptures).getOrElse(0)
-      params.drop(supplied).foreach(param => visit(param, omittedType(use, param.sym)))
+      params.drop(supplied).foreach(param => visit(param, TypeResolution.omitted(use, param.sym)))
 
   private def omittedArgument(source: DeclaredType, parameter: TyParam)(using ResolutionContext): TypeArgument =
-    TypeArgument.invariant(omittedType(source.resolution, parameter.sym).instantiate(source.instances))
+    TypeArgument.invariant(TypeResolution.omitted(source.resolution, parameter.sym).instantiate(source.instances))
 
   /** The arguments of `application` for `parameters`, with the declaration variance of each
     * parameter applied to them. A plain written argument, such as `Item` in `Box[Item]` where
@@ -985,16 +937,6 @@ class NewResolver:
             case value: TermShape => exposeTypeHoles(part, value)
             case NoShape => ()
 
-  // Narrowing a nominal receiver by projection does not infer the narrower
-  // class's arguments. This abstract interface is distinct from an inference hole.
-  // A recursive call can feed a projected field back into the same selection.
-  // A fresh type host per receiver would give every pass a distinct candidate.
-  private def abstractType(sel: NewSel)(using ResolutionContext): DeclaredType = rctx.state.abstractTypes.getOrElseUpdate(sel, {
-    val resolution = new TypeResolution(sel, messages => resolError(sel, messages))
-    resolution.publish(TypeShape.Abstract)
-    declaredType(resolution, Map.empty)
-  })
-
   /** An annotation is an abstraction boundary, even when its implementation is
     * available. Subscribe to the type graph, never to values flowing into it.
     * Shared hosts retain subscriptions for forward and recursive type references.
@@ -1038,7 +980,7 @@ class NewResolver:
           case value: TermShape => listenInstanceFlow(value, view)(listener)
           case NoShape => ()
     case instance: InstanceShape => listenTypeViews(instance.tpe, view)(listener)
-    case Marked(tuple: TupleShape, marks) => tuple.collection match
+    case Marked(tuple: TupleShape, marks) => tuple.receiver match
       case S(slice: InstanceShape) =>
         // Select members on the complete collection interface, even when a
         // constraint observes the tuple. The layout and its collection live
@@ -1087,7 +1029,7 @@ class NewResolver:
         case instance: InstanceShape => instanceShape(instantiateType(instance.tpe, instances))
         case rigid: RigidTypeShape => instances.get(rigid.parameter).fold[NonMarkedShape](rigid)(p => instanceShape(instanceType(p)))
         case tuple: TupleShape =>
-          val projected = project(instances, tupleDependencies(tuple), tuple.instances)
+          val projected = project(instances, shapeDependencies(tuple), tuple.instances)
           if projected.isEmpty then tuple else TupleShape.view(tuple, projected.withOverrides(tuple.instances))(this)
         case record: RecordShape =>
           val projected = project(instances, recordDependencies(record), record.instances)
@@ -1259,7 +1201,16 @@ class NewResolver:
       union(lexicalBinders(application.src).map(_ ++ headBinders(application)), shapeSupport(application.receiver))
     case construction: NewShape =>
       union(lexicalBinders(construction.src).map(_ ++ ownBinders(construction.cls.defn.get)), shapeSupport(construction.receiver))
-    case tuple: TupleShape => tupleDependencies(tuple)
+    case tuple: TupleShape =>
+      // A forward target can refine N later. Only settled dependencies
+      // can be reused when projecting another substitution.
+      val facts = rctx.tupleFactsOf(tuple)
+      facts.binders match
+        case known @ S(_) => known
+        case N =>
+          val result = tupleDependencies(tuple)
+          facts.binders = result
+          result
     case record: RecordShape => recordDependencies(record)
     case specialized: SpecializedShape =>
       specialized.arguments.foldLeft(shapeSupport(specialized.declaration))((acc, argument) => union(acc, argumentSupport(argument)))
@@ -1294,6 +1245,13 @@ class NewResolver:
     case cls: ClassLikeDef => cls.sym
     case alias: TypeDef => alias.sym
 
+  /** The spread history and ambient binders a slice inherits from its
+    * source, after accounting for the substitution that source retains.
+    */
+  private[semantics] def restOrigin(tuple: TupleShape)(using ResolutionContext): TupleShape.Origin =
+    rctx.tupleFactsOf(tuple).originOf(tuple):
+      TupleShape.Origin(tuple.provenance, shapeSupport(tuple).toRight(tuple))
+
   private def tupleDependencies(tuple: TupleShape)(using ResolutionContext): Binders =
     // Rest views and spreads retain their fields' original tuple sources.
     def segmentSupport(segment: TupleShape.Segment): Binders = segment match
@@ -1303,11 +1261,23 @@ class NewResolver:
       case TupleShape.UnknownField(_, _) => S(Set.empty)
       case TupleShape.ViewedField(source, instances, _) => ambientSupport(segmentSupport(source), instances)
       case TupleShape.Unknown(_, element) => segmentSupport(element)
-    tuple.elements.foldLeft(tuple.collection.fold[Binders](S(Set.empty))(shapeSupport)): (acc, element) =>
+    // Runtime.Tuple.lazySlice[A] has no free parameters besides the element
+    // argument. Its template has precisely the support of the sliced layout.
+    val collection = tuple.collection match
+      case S(slice: TupleShape.Slice) => shapeSupport(slice.layout)
+      case S(receiver: TermShape) => shapeSupport(receiver)
+      case N => S(Set.empty[VarSymbol])
+    tuple.elements.foldLeft(collection): (acc, element) =>
       union(acc, element match
         case segment: TupleShape.Segment => segmentSupport(segment)
         case TupleShape.Spread(shape, _) => shapeSupport(shape)
-        case TupleShape.Rest(shape, segments) => segments.foldLeft(shapeSupport(shape))((acc, rest) => union(acc, segmentSupport(rest))))
+        case TupleShape.Rest(origin, layout) =>
+          val support = origin.support match
+            case L(parent) => shapeSupport(parent)
+            case R(binders) => S(binders)
+          layout match
+            case _: TupleLayout.Exact => union(support, lexicalBinders(tuple.source))
+            case _ => layout.fields.foldLeft(support)((acc, rest) => union(acc, segmentSupport(rest))))
 
   private def recordDependencies(record: RecordShape)(using ResolutionContext): Binders =
     record.elements.foldLeft[Binders](S(Set.empty)): (acc, element) =>
@@ -1711,14 +1681,8 @@ class NewResolver:
     paramLists.iterator.flatMap(_.allParams).foreach: param =>
       // Aliases can supply additional callable components after this parameter is observed.
       // Keep one accumulating union whose template can mention any component's quantified binders.
-      val resolution = new TypeResolution(sign, messages => resolError(sign, messages))
-      rctx.recordTemplateBinders(resolution, N)
-      // Bottom keeps the accumulating union distinct from an immutable reference
-      // that normalization could substitute away before later components arrive.
-      resolution.publish(TypeShape.Bottom)
-      val tpe = declaredType(resolution, Map.empty)
-      signatureParameters(param.sym) = tpe
-      if param.sign.isEmpty then listenTypeInstances(tpe)(publishParameter(param.sym, _))
+      TypeResolution.importedParameter(param.sym, sign): tpe =>
+        if param.sign.isEmpty then listenTypeInstances(tpe)(publishParameter(param.sym, _))
     matchParameterTypes(sign, paramLists): (param, component) =>
       signatureParameters.get(param.sym).get.resolution.publish(TypeShape.Combined(TypeFormula.atom(component)))
 
@@ -1762,21 +1726,13 @@ class NewResolver:
     */
   private def resultType(source: Term, scope: Binders, instances: TypeSubstitution)(connect: Listener => Unit)
       (using ResolutionContext): DeclaredType =
-    val key = (source, instances)
-    rctx.state.resultTypes.get(key) match
-      case S(tpe) => tpe
-      case N =>
-        val resolution = new TypeResolution(source, messages => resolError(source, messages))
-        // Reading a payload value can require the binders in `scope`. A declared
-        // result arrives already instantiated by `instances` or by the observing
-        // activation, so reading it also reads the sites of the instances these
-        // select for those binders (see closure).
-        rctx.recordTemplateBinders(resolution,
-          closure(scope, binder => instances.get(binder).orElse(rctx.instances.get(binder))))
-        val tpe = declaredType(resolution, Map.empty)
-        rctx.state.resultTypes(key) = tpe
-        connect(value => resolution.publish(TypeShape.Inferred(value)))
-        tpe
+    // Reading a payload value can require the binders in `scope`. A declared
+    // result arrives already instantiated by `instances` or by the observing
+    // activation, so reading it also reads the sites of the instances these
+    // select for those binders (see closure).
+    TypeResolution.result(source, instances,
+      closure(scope, binder => instances.get(binder).orElse(rctx.instances.get(binder)))): result =>
+      connect(value => result.resolution.publish(TypeShape.Inferred(value)))
 
   private def promiseShape(annotation: Annot.Async, payload: DeclaredType)(using ResolutionContext): NominalInstanceView =
     val cls = prelude.builtins.Promise.defn.get
@@ -1812,17 +1768,11 @@ class NewResolver:
   private def listenAwaitedView(value: TermShape, source: Term)(listener: Listener)(using ResolutionContext): Unit =
     // Intern before following nested promises, so recursive fulfillment edges
     // share a host and late candidates still reach the existing consumers.
-    val key = (ShapeIdentity.key(value), rctx.instances)
-    val tpe = rctx.state.awaitedValues.get(key) match
-      case S(result) => result
-      case N =>
-        val resolution = new TypeResolution(source, messages => resolError(source, messages))
-        // The fulfillment values are the value itself, unknown values, or are read
-        // from its promise payload, so they observe at most the value's own support.
-        rctx.recordTemplateBinders(resolution, shapeSupport(value))
-        val result = declaredType(resolution, Map.empty)
-        rctx.state.awaitedValues(key) = result
-        def publish(value: TermShape)(using ResolutionContext): Unit = resolution.publish(TypeShape.Inferred(value))
+    // The fulfillment values are the value itself, unknown values, or are read
+    // from its promise payload, so they observe at most the value's own support.
+    val tpe = TypeResolution.awaited(value, source, shapeSupport(value)):
+      result =>
+        def publish(value: TermShape)(using ResolutionContext): Unit = result.resolution.publish(TypeShape.Inferred(value))
         if !listenPromisePayload(value)(payload => listenAwaitedValue(payload, source)(publish)) then
           value.applicationHead._1 match
             case _: (DynShape | UnknownValueShape | OpaqueTypeShape | RigidTypeShape) => publish(value)
@@ -1834,7 +1784,6 @@ class NewResolver:
               case MemberLookup.Missing => publish(value)
               case _ => publish(UnknownValueShape(source, fromPublicInterface = false)(ShapeProvenance(
                 msg"This value may be a thenable; its fulfillment interface is not known." -> value.toLoc :: Nil)))
-        result
     listenTypeViews(tpe)(listener)
 
   /** Result annotations constrain the body before async lowering. Consumers of
@@ -1891,9 +1840,7 @@ class NewResolver:
     val result = typeEndpoint(bound, marks) match
       case direct: DeclaredType => direct
       case reference: ContextualType =>
-        val shape = TypeShape.Contextual(reference)
-        rctx.state.contextualTypes.getOrElseUpdate(reference, DeclaredType.synthesized(reference.tpe.resolution, shape))
-          .withInterpretation(shape).withOrigin(reference.tpe.origin)
+        TypeResolution.synthesized(TypeShape.Contextual(reference)).withOrigin(reference.tpe.origin)
     inheritNamespaces(result, bound.namespaces)
 
   /** Compose a type's lexical path before either storing or observing the reference.
@@ -2545,12 +2492,12 @@ class NewResolver:
         def constrain(field: TupleShape.Fixed, value: TermShape)(using ResolutionContext): Unit =
           listenTupleFieldArgument(field): argument =>
             argument.foreach(bound => inferTypeArguments(transportType(bound.input, context :: Nil), value, marks, site))
-        val (leading, rest) = tuple.segments.span(_.isInstanceOf[TupleShape.Fixed])
+        val (leading, rest) = tuple.layout.segments.span(_.isInstanceOf[TupleShape.Fixed])
         val (trailing, middle) = rest.reverse.span(_.isInstanceOf[TupleShape.Fixed])
         val positions = leading ::: trailing.reverse
         actual match
           case unknown @ Marked(_: UnknownValueShape, _) =>
-            tuple.segments.foreach(segment => constrain(segment.element, unknown))
+            tuple.layout.fields.foreach(constrain(_, unknown))
           case Marked(supplied: TupleShape, suppliedContext) =>
             val arity = Arity(leading.length, leading.length, middle.nonEmpty, trailing.length)
             zipTupleShapes(Nil, arity, supplied, suppliedContext): (index, shape) =>
@@ -2564,7 +2511,7 @@ class NewResolver:
                 case NoShape => ()
           case _ =>
             listenArrayElements(actual): element =>
-              tuple.segments.foreach(segment => constrain(segment.element, element))
+              tuple.layout.fields.foreach(constrain(_, element))
       case _ => ()
 
   /** Structural constraints follow declared fields only. This supplies generic
@@ -2846,8 +2793,8 @@ class NewResolver:
           case Marked(array: NominalInstanceView, marks) =>
             arrayElementType(array).foreach(restElement(_, marks))
           case Marked(tuple: TupleShape, marks) =>
-            tuple.segments.foreach: segment =>
-              listenTupleFieldArgument(segment.element):
+            tuple.layout.fields.foreach: field =>
+              listenTupleFieldArgument(field):
                 case S(argument) => restElement(argument, marks)
                 case N => arrayElementType(tuple.arrayParent).foreach(restElement(_, marks))
           case _ => ()
@@ -2859,6 +2806,16 @@ class NewResolver:
         if middle.flatMap(_.tpe).isEmpty then
           // Even an empty or still-unresolved rest supplies the Array interface.
           rest(arrayType(TypeArgument.invariant(extremeType(false))))
+
+  /** Resolve the collection interface on first observation. Positional
+    * matches and spreads read the layout directly. They need no union of
+    * the values of every field in every suffix.
+    */
+  private[semantics] def sliceReceiver(slice: TupleShape.Slice)(using caller: ResolutionContext): InstanceShape =
+    given ResolutionContext = caller.inGraph(slice.origin).withInstances(slice.origin.instances)
+    rctx.tupleFactsOf(slice.layout).sliceOf(slice):
+      val element = arrayElementType(slice.layout.arrayParent).get
+      instanceShape(lazySliceType(element))
 
   /** Instantiate the declared result of Runtime.Tuple.lazySlice at the element
     * type of the middle. The runtime imports its implementation from JavaScript,
@@ -2882,10 +2839,6 @@ class NewResolver:
   private def arrayType(element: TypeArgument)(using ResolutionContext): DeclaredType =
     appliedType(prelude.builtins.Array, new ::(element, Nil))
 
-  /** Validating a type node that resolution synthesizes complete cannot report an error. */
-  private def invalidSynthesizedType(messages: Ls[(Message, Opt[Loc])]): Unit =
-    softAssert(false, "A synthesized type cannot fail validation")
-
   /** Synthesized applications need stable resolution identities: reference interning
     * cannot merge newly allocated TypeResolution nodes. One template per constructor
     * reads its symbolic arguments through ordinary bindings. Each application supplies
@@ -2899,29 +2852,7 @@ class NewResolver:
   private def appliedType(symbol: ClassSymbol | TypeAliasSymbol, arguments: NELs[TypeArgument])
       (using ResolutionContext): DeclaredType =
     val parameters = symbol.defn.get.tparams
-    val template = rctx.state.appliedTypeTemplates.getOrElseUpdate(symbol, {
-      val member = symbol.defn.get.bsym
-      // The constructor has no written identifier; its arguments retain their own source origins.
-      val head = Term.MemberRef(member)(N, FlowSymbol.memSym(member))
-      head.resolvedTargets = symbol :: Nil
-      // This head is fully applied and has no lexical binders. Reusing an argument's
-      // source would misclassify it as a bare generic use in that argument's scope.
-      rctx.recordLexicalBinders(head, Set.empty)
-      rctx.recordAppliedTypeArguments(head, parameters.length)
-      val constructor = new TypeResolution(head, invalidSynthesizedType)
-      symbol match
-        case cls: ClassSymbol => constructor.publish(TypeShape.Nominal(cls.defn.get))
-        case alias: TypeAliasSymbol =>
-          constructor.publish(TypeShape.Alias(alias, alias.defn.get.rhs.map(typeResolution)))
-      val args = parameters.map: parameter =>
-        val resolution = new TypeResolution(Term.SimpleRef(parameter.sym)(N), invalidSynthesizedType)
-        resolution.publish(rctx.typeParameter(parameter.sym))
-        resolution
-      // The application has no written source either: its root denotes the fully applied head.
-      val resolution = new TypeResolution(head, invalidSynthesizedType)
-      resolution.publish(TypeShape.Applied(constructor, args.map(TypeArgumentResolution.Type(_))))
-      resolution
-    })
+    val template = TypeResolution.application(symbol)(typeResolution)
     softAssert(parameters.length == arguments.length, "A synthesized type application must supply every parameter")
     declaredType(template, parameters.iterator.map(_.sym).zip(arguments).toMap)
 
@@ -2940,27 +2871,24 @@ class NewResolver:
       zipDeclaredParameters(arity, declared): (index, tpe) =>
         listenTypeInstances(tpe)(shape => publish(index, shape.exit(marks).enter(mss)))
   
-  private def tupleArrayParents(using rs: ResolutionContext) = rs.state.tupleArrayParents
   /** The Array interface for a positional layout has the union of its field shapes as its element type.
     * Eager tuples use this as their runtime parent. Lazy tuples can use its element type for indexing.
     * Cache the parent before following fields because a recursive field may require that same interface.
     */
   private[semantics] def tupleArrayParent(tuple: TupleShape)(using ResolutionContext): NominalInstanceView =
-    tupleArrayParents.get(tuple) match
-      case S(parent) => parent
-      case N =>
-        val cls = prelude.builtins.Array.defn.get
-        softAssert(cls.tparams.length == 1, "The builtin Array must have one element type parameter")
-        val elements = new TypeResolution(tuple.source, messages => resolError(tuple.source, messages))
-        // The elements are the tuple's own contents, observed in its scope and
-        // through the substitution the tuple retains.
-        rctx.recordTemplateBinders(elements, shapeSupport(tuple))
-        val parent = NominalInstanceView(cls, Map(cls.tparams.head.sym -> TypeArgument.invariant(declaredType(elements, Map.empty))), implicitParent(cls))(N, ShapeProvenance.empty)(this)
-        tupleArrayParents(tuple) = parent
-        tuple.segments.foreach: segment =>
-          listenTupleField(segment.element): value =>
-            elements.publish(TypeShape.Inferred(value))
-        parent
+    TypeResolution.tupleParent(tuple) { elements =>
+      val cls = prelude.builtins.Array.defn.get
+      softAssert(cls.tparams.length == 1, "The builtin Array must have one element type parameter")
+      // The elements are the tuple's own contents, observed in its scope and
+      // through the substitution the tuple retains.
+      rctx.recordTemplateBinders(elements, shapeSupport(tuple))
+      val element = TypeArgument.invariant(declaredType(elements, Map.empty))
+      NominalInstanceView(cls, Map(cls.tparams.head.sym -> element), implicitParent(cls))(N, ShapeProvenance.empty)(this)
+    } { elements =>
+      tuple.layout.fields.foreach: field =>
+        listenTupleField(field): value =>
+          elements.publish(TypeShape.Inferred(value))
+    }
 
   /** Mutable literals share Array's existing element parameter, with an allocation
     * mark to keep distinct arrays and enclosing call activations independent.
@@ -2968,15 +2896,13 @@ class NewResolver:
     * can receive writes. No positions or lengths survive this conversion.
     */
   private def mutableArray(source: Term.Mut, underlying: Tup)(using ResolutionContext): TermShape =
-    rctx.state.mutableArrays.get(source) match
-      case S(array) => array
-      case N =>
+    TypeResolution.mutableArray(source):
+      elements =>
         val cls = prelude.builtins.Array.defn.get
         softAssert(cls.tparams.length == 1, "The builtin Array must have one element type parameter")
         val param = cls.tparams.head.sym
         val site = FlowSymbol("mutable array")(using rctx.owner)
         val context = ExitMark(ResolutionBoundary(cls.sym), S(site), NoMarks)
-        val elements = new TypeResolution(source, messages => resolError(source, messages))
         // The parameter host receives this allocation's elements as templates
         // written at the literal, distinguished from other allocations by marks.
         rctx.recordTemplateBinders(elements, lexicalBinders(underlying))
@@ -2987,11 +2913,11 @@ class NewResolver:
         // twice, once here and once in NominalInstanceView.getMemberImpl.
         val element = transportType(declaredType(elements, Map.empty), context :: Nil)
         val shape = NominalInstanceView(cls, Map(param -> TypeArgument.invariant(element)), implicitParent(cls))(N, ShapeProvenance.empty)(this)
-        rctx.state.mutableArrays(source) = shape
-        listenTerm(underlying): tuple =>
-          listenArrayElements(tuple): element =>
-            publishParameter(param, element.enter(context :: Nil))
-        shape
+        def connect(): Unit =
+          listenTerm(underlying): tuple =>
+            listenArrayElements(tuple): element =>
+              publishParameter(param, element.enter(context :: Nil))
+        (shape, connect)
 
   /** A module's members cross no instance boundary of their own. Class and object members
     * leave their instance scope through the receiver (see `OuterCtx.resolutionBoundary`). */
@@ -3208,6 +3134,18 @@ class NewResolver:
             case NoShape => ())
       case _ => listenClassArgument(shape, prelude.builtins.Array.defn.get)(listener)
 
+  /** Does spreading this tuple feed a pattern's result back into its own construction?
+    * Distinct, non-recursive applications of the same pattern retain exact positions.
+    */
+  private def recursivePatternSpread(tuple: TupleShape, marks: Marks)(using ResolutionContext): Bool = marks match
+    case EntryMark(into, entry, ExitMark(from, exit, _)) if into == from && into.symbol.isInstanceOf[PatternSymbol] =>
+      // A recursive use returns into the definition through a capture. A loop
+      // such as `Reduce as Parse` can also pass the result back at the same
+      // site, then match a suffix of it at a recursive site inside Reduce.
+      // A fixed base case contributes no spread dependency and stays exact.
+      (entry == exit || entry.forall(site => rctx.state.recursivePatternSites((into, site)))) && tuple.provenance.spreadsFrom(into)
+    case _ => false
+
   /** Follow the actual iteration protocol. Each spread owns stable selection and
     * application sites; all operand alternatives contribute to one element host.
     * Unknown steps stay permissive and never replace already-known element flows.
@@ -3216,7 +3154,7 @@ class NewResolver:
     // These listeners serve every activation of the operand. A request made
     // with the first caller's substitution would reject later iterator results.
     given ResolutionContext = caller.withInstances(TypeSubstitution.empty)
-    rctx.spreadFlow(source):
+    TypeResolution.iteration(source): elements =>
       def site(name: Str): FlowSymbol = FlowSymbol(name)(using rctx.owner)
       val empty = Tup(Nil)(Tree.Tup(Nil)).withLocOf(source)
       scope.foreach(rctx.recordLexicalBinders(empty, _))
@@ -3226,9 +3164,13 @@ class NewResolver:
         val result = new App(Term.Missing, empty)(tree, N, site(name))
         scope.foreach(rctx.recordLexicalBinders(result, _))
         result
-      val elements = new TypeResolution(source, messages => resolError(source, messages))
       rctx.recordTemplateBinders(elements, scope)
-      val flow = new IterationFlow(elements, call("iterator"), call("next"),
+      // All prefixes spread the same live element host. Construct the
+      // operand while that host is empty so later observations never
+      // normalize the growing union of inferred elements.
+      val element = TupleShape.TypedField(TypeArgument.invariant(declaredType(elements, Map.empty)), Nil)
+      val operand = TupleShape(source, TupleShape.Unknown(source, element) :: Nil)(this)
+      val flow = new IterationFlow(elements, operand, call("iterator"), call("next"),
         site("iterator member"), site("next member"), site("iteration done"), site("iteration value"))
       def select(value: TermShape, key: MemberKey, site: FlowSymbol)(receive: Listener)(using ResolutionContext): Unit =
         listenInstanceViews(value): view =>
@@ -3293,10 +3235,10 @@ class NewResolver:
   /** Subscribe once to complete argument-tuple candidates. A pending spread is not
     * an argument, nor evidence of an arity mismatch; each resolved combination is.
     */
-  def zipArgs(mss: Ls[Marks], ps: ParamList, args: Term, src: Term, funSh: TermShape)(using ResolutionContext): Unit =
+  def zipArgs(mss: Ls[Marks], ps: ParamList, args: Term, src: App | New, funSh: TermShape)(using ResolutionContext): Unit =
     zipArgsIn(mss, ps, args, src, funSh, rctx.instances)
 
-  private def zipArgsIn(mss: Ls[Marks], ps: ParamList, args: Term, src: Term, funSh: TermShape,
+  private def zipArgsIn(mss: Ls[Marks], ps: ParamList, args: Term, src: App | New, funSh: TermShape,
       instances: TypeSubstitution)(using ResolutionContext): Unit =
     val params = ps.allParams
     zipArgumentShapes(mss, Arity(ps), args, src, funSh)(
@@ -3347,113 +3289,40 @@ class NewResolver:
       .orElse(p.sym.getState.newResolverState.signatureParameters.get(p.sym)(using p.sym.getState.newResolverState.context))
       .orElse(p.sign.map(sign => declaredType(typeResolution(sign), Map.empty)))
 
-  /** The number of arguments a parameter list accepts, with `leading` parameters, of which
-    * `leadingRequired` are required, and, if `hasRest`, a variadic parameter followed by `trailing` ones. */
-  private case class Arity(leadingRequired: Int, leading: Int, hasRest: Bool, trailing: Int):
-    require(hasRest || trailing == 0)
-    def required: Int = leadingRequired + trailing
-    def describe: Message =
-      if hasRest then msg"at least ${required.toString} ${"argument".pluralized(required)}"
-      else if required == leading then msg"${required.toString} ${"argument".pluralized(required)}"
-      else msg"${required.toString} to ${leading.toString} arguments"
-  private object Arity:
-    def apply(ps: ParamList): Arity = Arity(ps.leadingRequiredCount, ps.params.length, ps.variadic.nonEmpty, ps.trailingParams.length)
-    def apply(ps: DeclaredParams): Arity = Arity(ps.leadingRequired, ps.params.length, ps.hasRest, ps.trailing.length)
-  
   /** Publish the shapes of the arguments matching each parameter position, where index
     * `arity.leading` denotes the variadic parameter and the following indices its trailing parameters,
     * as in `ParamList.allParams`. Optional parameters already include null at their declarations. */
   private def zipArgumentShapes(mss: Ls[Marks], arity: Arity,
-      args: Term, src: Term, funSh: TermShape)(publish: (Int, TermShape | NoShape) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
+      args: Term, src: App | New, funSh: TermShape)(publish: (Int, TermShape | NoShape) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
     checkArgumentArity(args, arity, src, funSh):
       case (tuple, marks) => zipTupleShapes(mss, arity, tuple, marks)(publish)
 
   private def zipTupleShapes(mss: Ls[Marks], arity: Arity, tuple: TupleShape, marks: Marks)(
       publish: (Int, TermShape | NoShape) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
-    zipTupleFields(arity, tuple)(
+    tuple.assign(arity)(
       (index, field) => listenTupleField(field)(sh => publish(index, sh.exit(marks).enter(mss))),
       rest => publish(arity.leading, rest.exit(marks).enter(mss)))
 
-  /** Calls and tuple patterns match the same leading/rest/trailing layout.
-    * Share position bounds and rest slicing so both preserve possible elements
-    * without assigning them impossible positions or inventing minimum lengths.
-    */
-  private def zipTupleFields(arity: Arity, tuple: TupleShape)(
-      fieldAt: (Int, TupleShape.Fixed) => Unit, restAt: TupleShape => Unit)(using ResolutionContext): Unit =
-    val Arity(leadingRequired, expectedCount, hasRest, trailing) = arity
-    val knownCount = tuple.segments.count(_.isInstanceOf[TupleShape.Fixed])
-    val unknownCount = tuple.segments.length - knownCount
-    val minExtra = (arity.required - knownCount).max(0)
-    val extra = (expectedCount - knownCount).max(0)
-    // Match leading positions from the left and trailing positions from the right.
-    // A fixed field cannot cross the required parameters at the opposite end.
-    // When all unknown segments precede it, they must supply any missing required
-    // arguments. These bounds avoid enumerating spread lengths or their combinations.
-    def assignPositions(segments: Ls[TupleShape.Segment], count: Int, reserved: Int, position: Int => Int): Unit =
-      def assign(segment: TupleShape.Segment, positions: Range): Unit =
-        positions.foreach: index =>
-          fieldAt(position(index), segment.element)
-      def loop(rest: Ls[TupleShape.Segment], before: Int, unknownBefore: Int): Unit = rest match
-        case Nil => ()
-        case (field: TupleShape.Fixed) :: tail =>
-          val unknownAfter = unknownCount - unknownBefore
-          val after = knownCount - before - 1
-          if unknownAfter > 0 || after >= reserved then
-            val first = if unknownBefore > 0 && unknownAfter == 0 then before + minExtra else before
-            val last = if unknownBefore == 0 then before
-              else if hasRest then count - 1 else before + extra
-            assign(field, first until (last + 1).min(count))
-          loop(tail, before + 1, unknownBefore)
-        case (unknown: TupleShape.Unknown) :: tail =>
-          val end = if hasRest then count else (before + extra).min(count)
-          assign(unknown, before until end)
-          loop(tail, before, unknownBefore + 1)
-      loop(segments, 0, 0)
-    assignPositions(tuple.segments, expectedCount, trailing, identity)
-    assignPositions(tuple.segments.reverse, trailing, leadingRequired, index => expectedCount + trailing - index)
-    if hasRest then
-      // If consumption reaches an unknown segment, some subsequent fields
-      // may have been consumed too. Widen their lengths, keeping every field's
-      // deferred element flow. Replacing them with an opaque unknown would lose
-      // member targets and ambiguities; retaining them as fixed fields would
-      // invent a minimum length when the rest is spread into another call.
-      def drop(xs: Ls[TupleShape.Segment], count: Int, approximate: Bool)(using ResolutionContext): Ls[TupleShape.Segment] =
-        if count == 0 then xs
-        else xs match
-          case Nil => Nil
-          case (_: TupleShape.Fixed) :: rest => drop(rest, count - 1, approximate)
-          case (unknown: TupleShape.Unknown) :: Nil =>
-            // Consuming a prefix changes the length, but not the element
-            // shape, when there are no following fields to merge into it.
-            if approximate then unknown :: Nil else Nil
-          case (_: TupleShape.Unknown) :: rest =>
-            val suffix = drop(rest, count, false)
-            if approximate then
-              xs.take(xs.length - suffix.length).map(segment => TupleShape.Unknown(tuple.source, segment.element)) ::: suffix
-            else suffix
-      val remaining = drop(drop(tuple.segments, expectedCount, true).reverse, trailing, true).reverse
-      val rest = if tuple.collection.isEmpty && remaining == tuple.segments then tuple else TupleShape.restView(tuple, remaining)(this)
-      restAt(rest)
-  
-  private def checkArgumentArity(args: Term, arity: Arity, src: Term,
+  private def checkArgumentArity(args: Term, arity: Arity, src: App | New,
       callable: TermShape)(matched: ShapeListener[(TupleShape, Marks)])(using ResolutionContext): Unit =
-    val reportKey = new Object
     listenTermViews(args):
       case Marked(tuple: TupleShape, marks) =>
-        val known = tuple.segments.count(_.isInstanceOf[TupleShape.Fixed])
-        val unknown = known != tuple.segments.length
-        val mismatch = (!unknown && known < arity.required) || (!arity.hasRest && known > arity.leading)
-        if mismatch then
+        val layout = tuple.layout
+        if !layout.accepts(arity) then
+          val known = layout.known
+          val unknown = layout.variable
           // The arguments of a function application go to the declared parameters of the callee, so the
           // application remains meaningful code: it runs as in JavaScript, or fails a runtime arity check.
           // A constructor arity error invalidates the entire `new` expression. Lowering replaces it
           // with a runtime error before the constructor can run with the wrong arguments.
           // This only catches statically known mismatches. A spread of unknown length can supply
           // extra arguments, so constructors cannot reserve argument positions for internal use.
-          src match
-            case nw: Term.New => rctx.markError(nw)
-            case _ => ()
-          if rctx.state.reportedArities.getOrElseUpdate(reportKey, mutable.Set.empty).add(known) then
+          // A spread can produce several tuple lengths. Suppress further
+          // diagnostics here while letting matching tuples reach the parameters.
+          if !src.isErroneous then
+            src match
+              case nw: Term.New => rctx.markError(nw)
+              case _: App => ()
             val count = if unknown then msg"at least ${known}" else msg"${known}"
             resolError(src, callable.arityDiagnostic(msg"${callable.describe.capitalize} expected ${arity.describe}, but got ${count}"))
         else matched((tuple, marks))
@@ -3513,7 +3382,7 @@ class NewResolver:
                   rctx.markError(res)
                   resolError(res, msg"Pattern argument requires an accessible constructor field." -> p.toLoc :: Nil)
                   Nil
-      if !rctx.hasError(res) then
+      if !res.isErroneous then
         // Field reads of the matched value can invoke by-name members here.
         val site = FlowSymbol.pat()(using rctx.owner)
         lexicalBinders(lhs).foreach(rctx.recordSiteBinders(site, _))
@@ -3577,6 +3446,10 @@ class NewResolver:
             case _ => TypeSubstitution.empty
           val exit = ExitMark(ResolutionBoundary(sym), S(useSite), NoMarks)
           val use = DefinedPatternShape(defn, res, exit :: reference.markss ::: captures(lhs), instances)
+          // A reference inside the definition captures its own boundary. Its input can
+          // be a suffix of the result of a different call to the same pattern.
+          if use.marks.exists(_.hasEntry(exit.boundary)) then
+            rctx.state.recursivePatternSites.add((exit.boundary, useSite))
           // The arguments are matched once for each way of reaching the definition,
           // whatever the values that the pattern tests.
           if publish(use) then matchUseArguments(use)
@@ -3593,12 +3466,12 @@ class NewResolver:
               case S(flow) => flow.subscribeToShapes: site =>
                 listenValueHost(site.input): value =>
                   definedPatternResult(use, value): input =>
-                    matchShapePat(input, argument)(patternValues(_, Term.Missing)(enterDefinition(use, _, site.output)))
+                    matchShapePat(input, argument, N)(patternValues(_, Term.Missing)(enterDefinition(use, _, site.output)))
               // The definition was elaborated under legacy resolution, which records no flow.
               // It applies the argument to values that only its own pattern selects.
-              case N => matchShapePat(argumentInput(argument), argument)(_ => ())
+              case N => matchShapePat(argumentInput(argument), argument, N)(_ => ())
           def matchExtraction(value: TermShape, subPattern: Pattern)(using ResolutionContext): Unit =
-            definedPatternResult(use, value)(matchShapePat(_, subPattern)(_ => ()))
+            definedPatternResult(use, value)(matchShapePat(_, subPattern, N)(_ => ()))
           for subPatterns <- extractions do rctx.patternResultsOf(use.defn.sym) match
             case S(results) => use.defn.extractionParams match
               // The single sub-pattern matches the output of a definition without parameters.
@@ -3610,7 +3483,7 @@ class NewResolver:
                   // The elaborator reports an extraction parameter that the pattern does not bind.
                   use.defn.pattern.variables.varMap.get(parameter.sym.name).foreach: binding =>
                     listenValueHost(binding.symbol)(matchExtraction(_, subPattern))
-            case N => subPatterns.foreach(matchShapePat(unknownOutput(res), _)(_ => ()))
+            case N => subPatterns.foreach(matchShapePat(unknownOutput(res), _, N)(_ => ()))
         case _ => ()
     def valuePattern(sh: ShapeObserver.Value)(using ResolutionContext): Unit = shapeParts(sh).value match
       // The pattern of an object reads the `class` property of its operand, which the object has
@@ -3673,6 +3546,10 @@ class NewResolver:
     def extraction(parameter: Param): Term =
       definition.pattern.variables.varMap.get(parameter.sym.name).fold(Term.Error().withLocOf(parameter)): binding =>
         SimpleRef(binding.symbol)(N)
+    // The input host deduplicates before scheduling. Capture this delivery's graph
+    // and activation even if another definition is already processing an input.
+    def onInput(receive: Listener): Unit = listenValueHost(input): value =>
+      rctx.state.runPatternMatch(() => receive(value))
     // The definition returns what `ups.SplitCompiler.compilePattern` makes its `unapply` method
     // return: the output of the pattern, the value of a single extraction parameter, or a tuple
     // of the values of several extraction parameters.
@@ -3684,11 +3561,11 @@ class NewResolver:
         // refinements also describe the interface of a successful match in
         // unreachable code (e.g. a Triangle tested against Circle | Square).
         val unchanged = preservesInput(definition.pattern)
-        listenValueHost(input): value =>
+        onInput: value =>
           val entry = if unchanged then N else value match
             case Marked(_, EntryMark(boundary, site, _)) if boundary.symbol is definition.sym => site
             case _ => lastWords("A pattern input must enter its definition")
-          matchShapePat(value, definition.pattern): output =>
+          matchShapePat(value, definition.pattern, entry): output =>
             results.inferenceHost.publish(PatternReturn(entry, activated(output)))
       case parameters =>
         val output = parameters match
@@ -3699,7 +3576,7 @@ class NewResolver:
             rctx.recordLexicalBinders(tuple, binders)
             tuple
         rctx.recordPatternResults(definition.sym, PatternResults(input, S(output), objectInput))
-        listenValueHost(input)(matchShapePat(_, definition.pattern)(_ => ()))
+        onInput(matchShapePat(_, definition.pattern, N)(_ => ()))
 
   /** Admit the inputs of the exposed pattern definition `definition`, which other compilation
     * units match against it, both by naming it in their patterns and through the methods of its
@@ -3754,28 +3631,27 @@ class NewResolver:
     */
   private def patternParameterValue(ref: Term, parameter: VarSymbol, flow: PatternParameter)
       (using ResolutionContext): InstanceShape =
-    rctx.state.patternParameterValues.getOrElseUpdate(ref, {
+    TypeResolution.matcher(ref) { (domain, result) =>
       val invocation = new PatternInvocation(parameter)
       // These arguments belong to the matcher. The reference itself may also be the body
       // of an async function, whose resultType describes the whole object.
-      def argument(connect: TypeResolution => Unit): TypeArgument =
-        val tpe = new TypeResolution(ref, invalidSynthesizedType)
+      def argument(tpe: TypeResolution, shape: TypeShape): TypeArgument =
         // Matching a pattern argument can exchange types from the scope of any caller.
         rctx.recordTemplateBinders(tpe, N)
-        connect(tpe)
+        tpe.publish(shape)
         TypeArgument.invariant(declaredType(tpe, Map.empty))
-      val input = argument: domain =>
-        val values = new TermShapeHost
-        domain.publish(TypeShape.Domain(values.inferenceHost))
+      // Canonicalizing a captured Pattern[A, B] needs both type nodes before a
+      // caller can supply A. The first value of B can depend on that very input.
+      val values = new TermShapeHost
+      val results = new TermShapeHost
+      val input = argument(domain, TypeShape.Domain(values.inferenceHost))
+      val output = argument(result, TypeShape.Results(results.inferenceHost))
+      val matcher = instanceShape(appliedType(State.patternClsSymbol, new ::(input, output :: Nil)))
+      def connect(): Unit =
         values.listen(sendPatternInput(flow, invocation, _))
-      val output = argument: result =>
-        // Canonicalizing a captured Pattern[A, B] needs both type nodes before a
-        // caller can supply A. The first value of B can depend on that very input.
-        val results = new TermShapeHost
-        result.publish(TypeShape.Results(results.inferenceHost))
         listenPatternArgument(flow, invocation)(results.publish)
-      instanceShape(appliedType(State.patternClsSymbol, new ::(input, output :: Nil)))
-    })
+      (matcher, connect)
+    }
 
   /** Describes the outputs of the patterns that `parameter` stands for where resolution does not
     * know these patterns.
@@ -3982,7 +3858,7 @@ class NewResolver:
           case Pattern.Transform(_, _, _) | Pattern.Composition(false, _, _) => transforms
           case ctor: Pattern.Constructor =>
             // The head has no target to wait for.
-            if rctx.hasError(ctor) then unknown
+            if ctor.isErroneous then unknown
             else ctor.subscribeToShapes: resolution =>
               // The matcher compiles the head for a single target. Following each resolution of
               // a head would repeat the rest of the search for each of them, which multiplies
@@ -4055,19 +3931,32 @@ class NewResolver:
     * nominal class; guards and literal tests may conservatively retain shapes.
     * Both scrutinee and constructor shapes can arrive after this registration.
     * The heads of constructor patterns observe the values reaching their scrutinee
-    * (see scrutineeNamespaces). */
-  def matchShapePat(shape: Shape, pattern: Pattern)(matched: ShapeListener[Shape])(using ResolutionContext, SrcScope): Unit =
+    * (see scrutineeNamespaces).
+    *
+    * A destination identifies where this occurrence sends its results, either the
+    * entry site of the enclosing definition or a slot of a rebuilt value. Supply
+    * one only when all inputs at that destination share the same continuation.
+    */
+  private def matchShapePat(shape: Shape, pattern: Pattern, destination: Opt[FlowSymbol | TempSymbol])
+      (matched: ShapeListener[Shape])(using ResolutionContext, SrcScope): Unit =
     scrutineeNamespaces(shape, pattern)
-    matchObservedShapePat(shape, pattern)(matched)
+    matchObservedShapePat(shape, pattern, destination)(matched)
 
   /** Match a value whose namespaces `pattern` already observed (see scrutineeNamespaces). The views
     * of a declared type, and the patterns testing the same scrutinee as `pattern`, observe none. */
-  private def matchObservedShapePat(shape: Shape, pattern: Pattern)(matched: ShapeListener[Shape])(using ResolutionContext, SrcScope): Unit =
+  private def matchObservedShapePat(shape: Shape, pattern: Pattern, destination: Opt[FlowSymbol | TempSymbol])
+      (matched: ShapeListener[Shape])(using ResolutionContext, SrcScope): Unit =
     shape match
       case value @ Marked(_: InstanceShape, _) if pattern.isInstanceOf[Pattern.Tuple] =>
-        listenInstanceViews(value)(matchObservedShapePat(_, pattern)(matched))
+        listenInstanceViews(value)(matchObservedShapePat(_, pattern, destination)(matched))
         return
       case _ => ()
+    // Every input must reach the matcher. Once a transformation succeeds or a
+    // named pattern receives an input, its result host supplies *all* results for
+    // this destination. Replaying them for every suffix multiplies the work at
+    // each link of a chain such as `Reduce as Parse`.
+    def needsSubscription(source: Pattern.Transform | DefinedPatternShape)(using ResolutionContext): Bool =
+      destination.forall(target => rctx.state.patternSubscriptions.add((source, target, rctx.instances)))
     def unknownOutput: UnknownValueShape = this.unknownOutput(pattern)
     // Negation filters the input, never a transformed output. Only discard a
     // candidate when the whole shape must match the excluded pattern. In
@@ -4096,7 +3985,7 @@ class NewResolver:
             exclude(value, left)(receive)
             exclude(value, right)(receive)
           case Pattern.Negation(inner) if preservesInput(inner) =>
-            matchObservedShapePat(value, inner)(receive)
+            matchObservedShapePat(value, inner, N)(receive)
           case ctor: Pattern.Constructor if isNominal(ctor) =>
             def unrestricted(pat: Pattern): Bool = pat match
               case Pattern.Wildcard() => true
@@ -4117,7 +4006,7 @@ class NewResolver:
           case _ => receive(value)
     pattern match
       case al @ Pattern.Alias(pat, _) =>
-        matchObservedShapePat(shape, pat): sh =>
+        matchObservedShapePat(shape, pat, destination): sh =>
           publishActivated(al.symbol, sh)
           matched(sh)
       case Pattern.Wildcard() | Pattern.Literal(_) => matched(shape)
@@ -4127,7 +4016,7 @@ class NewResolver:
             // Keep the activation marks on the refined value. A range can also
             // receive a value from a recursive call, so reuse its type at this site.
             val cls = Pattern.rangeDomain(lower, prelude.builtins).getOrElse(lastWords("Invalid range domain"))
-            val domain = rctx.state.patternTypes.getOrElseUpdate((range, cls), primitiveType(cls, Lit(lower)))
+            val domain = TypeResolution.tested(range, cls.defn.get, Lit(lower))
             listenTypeViews(domain): view =>
               transportShape(view, marks :: Nil) match
                 case result: TermShape => matched(result)
@@ -4137,12 +4026,12 @@ class NewResolver:
           case sh: TermShape => listenInstanceViews(sh)(refine)
           case _: SymShape => matched(shape)
       case Pattern.Chain(left, right) =>
-        matchObservedShapePat(shape, left)(matchShapePat(_, right)(matched))
+        matchObservedShapePat(shape, left, destination)(matchShapePat(_, right, destination)(matched))
       case conjunction @ Pattern.Composition(false, left, right) =>
         // Both sides test the same input. A chain alone feeds the first output into the second test.
         val pair = rctx.tuplePatternOutput(conjunction)
         def side(pattern: Pattern, index: Int): Unit =
-          matchObservedShapePat(shape, pattern): result =>
+          matchObservedShapePat(shape, pattern, pair.map(_.slots(index))): result =>
             pair.foreach(output => publishActivated(output.slots(index), result))
         side(left, 0)
         side(right, 1)
@@ -4153,17 +4042,17 @@ class NewResolver:
         union.joins.foreach: join =>
           listenValueHost(join.left.symbol)(publishActivated(join, _))
           listenValueHost(join.right.symbol)(publishActivated(join, _))
-        matchObservedShapePat(shape, left)(matched)
-        matchObservedShapePat(shape, right)(matched)
+        matchObservedShapePat(shape, left, destination)(matched)
+        matchObservedShapePat(shape, right, destination)(matched)
       case Pattern.Negation(pat) =>
-        matchObservedShapePat(shape, pat)(_ => ())
+        matchObservedShapePat(shape, pat, N)(_ => ())
         exclude(shape, pat)(matched)
       case Pattern.Concatenation(left, right) =>
         // Prefix matching and concatenating transformed results need their own
         // shape rules. Still check nested bindings; no output interface is assumed.
         val unknown = unknownOutput
-        matchShapePat(unknown, left)(_ => ())
-        matchShapePat(unknown, right)(_ => ())
+        matchShapePat(unknown, left, N)(_ => ())
+        matchShapePat(unknown, right, N)(_ => ())
         matched(unknown)
       case record @ Pattern.Record(fields) =>
         // A record pattern reads the fields of its input like selections do, and its nested
@@ -4176,7 +4065,7 @@ class NewResolver:
         // only has the fields of the pattern (see `ups.SplitCompiler.makeMatchSplit`).
         val output = rctx.recordPatternOutput(record)
         def matchField(value: Shape, pat: Pattern, index: Int)(using ResolutionContext): Unit =
-          matchShapePat(value, pat): result =>
+          matchShapePat(value, pat, output.map(_.slots(index))): result =>
             output.foreach(rebuilt => publishActivated(rebuilt.slots(index), result))
         (rctx.patternReads(record), shape) match
           case (S((site, source)), value: TermShape) => listenInstanceViews(value): view =>
@@ -4189,22 +4078,21 @@ class NewResolver:
             fields.iterator.zipWithIndex.foreach:
               case ((_, pat), index) => matchField(unknown, pat, index)
         matchRebuilt(shape, output)(matched)
-      case Pattern.Transform(pat, parameters, transform) =>
-        // The transform is lowered to a separate lambda. Its source references
-        // already name these parameter symbols, not the aliases used by guards.
-        parameters.foreach: (binding, parameter) =>
-          pipeTerm(Term.SimpleRef(binding)(N), parameter)
+      case trans @ Pattern.Transform(pat, _, transform) =>
         // A transformation can be constant. Its result alone says nothing about
         // whether the input passed the nominal test in this alternative.
-        matchObservedShapePat(shape, pat)(_ => listenTerm(transform)(matched))
-      case Pattern.Guarded(pat, _) => matchObservedShapePat(shape, pat)(matched)
+        matchObservedShapePat(shape, pat, destination): _ =>
+          if needsSubscription(trans) then
+            listenTerm(transform)(matched)
+      case Pattern.Guarded(pat, _) => matchObservedShapePat(shape, pat, destination)(matched)
       // Compilation-strategy annotations do not change the pattern's bindings.
-      case Pattern.Annotated(pat, _) => matchObservedShapePat(shape, pat)(matched)
+      case Pattern.Annotated(pat, _) => matchObservedShapePat(shape, pat, destination)(matched)
       case ctor: Pattern.Constructor =>
         def matchDefinition(use: DefinedPatternShape)(using ResolutionContext): Unit = rctx.patternResultsOf(use.defn.sym) match
           case S(results) =>
             patternValues(shape, ctor.target)(enterDefinition(use, _, results.input))
-            listenPatternResult(results, use.marks)(definedPatternResult(use, _)(matched))
+            if needsSubscription(use) then
+              listenPatternResult(results, use.marks)(definedPatternResult(use, _)(matched))
           // The definition was elaborated under legacy resolution, which records no result.
           case N => matched(unknownOutput)
         def listenConstructor(psh: PatternShape)(using ResolutionContext): Unit = psh match
@@ -4226,14 +4114,15 @@ class NewResolver:
             def check(sh: TermShape, unknown: Opt[TermShape])(using ResolutionContext): Unit =
               if sh.isInstanceOfClass(cls) then
                 for ((bms, pat), index) <- fs.iterator.zipWithIndex do
+                  val slot = output.map(_.slots(index))
                   def argument(result: Shape)(using ResolutionContext): Unit =
-                    output.foreach(rebuilt => publishActivated(rebuilt.slots(index), result))
+                    slot.foreach(publishActivated(_, result))
                   def member(info: MemberLookup, instances: TypeSubstitution)(using ResolutionContext): Unit = info match
                     case MemberLookup.All(members) => members.foreach(member(_, instances))
                     case MemberLookup.Contextual(source, substitution) => member(source, instances.withOverrides(substitution))
                     case MemberLookup.Found(sym: BlockMemberSymbol, marks) =>
                       fromBMS(sym, resSym, marks,
-                        field => matchShapePat(instantiateShape(field, instances), pat)(argument), ctor.target, _ => (), false)
+                        field => matchShapePat(instantiateShape(field, instances), pat, slot)(argument), ctor.target, _ => (), false)
                     case declared: MemberLookup.Declared =>
                       // A binding can carry Box[T]'s field out to a caller that specializes T.
                       listenDeclaredValue(declared, resSym, ctor.target, instances): field =>
@@ -4247,10 +4136,10 @@ class NewResolver:
                                 case _: UnknownValueShape =>
                                   UnknownValueShape(origin.source, origin.fromPublicInterface)(origin.provenance.via(
                                     msg"This constructor field may contain a value of unknown shape." -> declared.member.toLoc)).exit(marks) match
-                                    case value: TermShape => matchObservedShapePat(value, pat)(argument)
+                                    case value: TermShape => matchObservedShapePat(value, pat, slot)(argument)
                                     case NoShape => ()
-                                case _ => matchObservedShapePat(view, pat)(argument)
-                          case _ => matchShapePat(field, pat)(argument)
+                                case _ => matchObservedShapePat(view, pat, slot)(argument)
+                          case _ => matchShapePat(field, pat, slot)(argument)
                     case _ =>
                       // classPattern only publishes fields present in cls.body.
                       // The nominal test above admits only that class's instances,
@@ -4281,11 +4170,7 @@ class NewResolver:
             // inside C, testing against C must not place the refined value
             // outside C's scope before a subsequent field read leaves it.
             def testedClass(using ResolutionContext): DeclaredType =
-              rctx.state.patternTypes.getOrElseUpdate((ctor, cls.sym), {
-                val resolution = new TypeResolution(ctor.target, messages => resolError(ctor.target, messages))
-                resolution.publish(TypeShape.Nominal(cls))
-                declaredType(resolution, Map.empty)
-              })
+              TypeResolution.tested(ctor, cls, ctor.target)
             def subclass(base: ClassLikeDef)(using ResolutionContext): Unit =
               // A base-class annotation or self reference can denote a subclass
               // instance. The test exposes that subclass's declared fields even
@@ -4306,19 +4191,8 @@ class NewResolver:
                 // feed the same unknown back to this test through Array[T].
                 // Fresh argument hosts would make each otherwise identical
                 // refined Array a new candidate and prevent a fixed point.
-                val refined = rctx.state.patternRefinements.getOrElseUpdate((ctor, cls.sym, context, ShapeIdentity.key(sh)), {
-                  val base = testedClass.resolution
-                  val arg = new TypeResolution(unknown.source, messages => resolError(unknown.source, messages))
-                  // An unknown value has no dependencies.
-                  rctx.recordTemplateBinders(arg, S(Set.empty))
-                  val contextual = transportShape(sh, inverseMarks(context))
-                  contextual match
-                    case value: TermShape => arg.publish(TypeShape.Inferred(value))
-                    case NoShape => ()
-                  val applied = new TypeResolution(ctor.target, messages => resolError(ctor.target, messages))
-                  applied.publish(TypeShape.Applied(base, cls.tparams.map(_ => TypeArgumentResolution.Type(arg))))
-                  declaredType(applied, Map.empty)
-                })
+                val refined = TypeResolution.refinement(ctor, cls, context, sh, unknown):
+                  transportShape(sh, inverseMarks(context))
                 atPattern(refined)(check(_, S(sh)))
               case Marked(opaque: OpaqueTypeShape, marks) =>
                 UnknownValueShape(opaque.source, fromPublicInterface = false)(opaque.provenance).exit(marks) match
@@ -4382,12 +4256,11 @@ class NewResolver:
         ctor.subscribeToShapes(listenConstructor)
       case pat @ Pattern.Tuple(leading, spread) =>
         val trailing = spread.fold(Nil)(_._3)
-        val required = leading.length + trailing.length
         val output = rctx.tuplePatternOutput(pat)
         // `index` is the position of `element` among the leading patterns, the middle pattern
         // and the trailing patterns, which is also the position of its output slot.
         def matchElement(value: TermShape, element: Pattern, index: Int)(using ResolutionContext): Unit =
-          matchShapePat(value, element): result =>
+          matchShapePat(value, element, output.map(_.slots(index))): result =>
             output.foreach(rebuilt => publishActivated(rebuilt.slots(index), result))
         // The matcher returns the input unless a sub-pattern changes an element.
         // The spread kind then determines whether to rebuild an array or a lazy concatenation.
@@ -4403,12 +4276,9 @@ class NewResolver:
           val captured = summon[SrcScope].captureFromRoot(slice)(captureType)
           matchElement(instanceShape(captured), rest, leading.length)
         def tupleBindings(tuple: TupleShape, marks: Marks, input: TermShape)(using ResolutionContext): Unit =
-          val segments = tuple.segments
-          val known = segments.count(_.isInstanceOf[TupleShape.Fixed])
-          val uncertain = known != segments.length
-          if (uncertain || known >= required) && (spread.nonEmpty || known <= required) then
+          val arity = Arity(leading.length, leading.length, spread.nonEmpty, trailing.length)
+          if tuple.layout.accepts(arity) then
             val patterns = (leading.iterator ++ spread.iterator.flatMap((_, rest, trailing) => rest :: trailing)).toVector
-            val arity = Arity(leading.length, leading.length, spread.nonEmpty, trailing.length)
             def deliver(index: Int, element: Pattern, value: TermShape)(using ResolutionContext): Unit =
               value.exit(marks) match
                 case candidate: TermShape => matchElement(candidate, element, index)
@@ -4425,14 +4295,10 @@ class NewResolver:
               case element =>
                 if rctx.state.tuplePatternFields.add((pat, index, field, marks, rctx.instances)) then
                   listenTupleField(field)(deliver(index, element, _))
-            zipTupleFields(arity, tuple)(fieldAt, rest =>
+            tuple.assign(arity)(fieldAt, rest =>
               val middle = patterns(arity.leading)
               if lazySpread then
-                val element = arrayElementType(rest.arrayParent).get
-                // A match can forward or spread the positions without ever
-                // looking up a collection member. Keep the signature deferred
-                // until listenInstanceFlow observes the tuple.
-                val slice = TupleShape.lazySlice(rest, instanceShape(lazySliceType(element)))(this)
+                val slice = TupleShape.lazySlice(rest, TupleShape.Slice(rest, rctx))(this)
                 deliver(arity.leading, middle, slice)
               else if tuple.collection.isDefined then matchSlice(middle)
               else deliver(arity.leading, middle, rest))
@@ -4501,7 +4367,7 @@ class NewResolver:
     case _ => N
 
   def matchScrutPat(scrutinee: Term, pattern: Pattern)(using ResolutionContext, SrcScope): Unit = if newResolution then
-    listenTerm(scrutinee)(sh => matchShapePat(sh, pattern)(_ => ()))
+    listenTerm(scrutinee)(sh => matchShapePat(sh, pattern, N)(_ => ()))
   
   /** Both class interpretations use the original class as their scheme owner.
     * Instantiated views must never become new owners of the same source binders.
@@ -4537,12 +4403,6 @@ class NewResolver:
             case _ => inferTypeArguments(instanceType(instance), instantiateShape(bound, substitution), marks, N)
     substitution
 
-  /** The type of the instances of a primitive class, whose views locate their provenance at `source`. */
-  private def primitiveType(cls: ClassSymbol, source: Term)(using ResolutionContext): DeclaredType =
-    val resolution = new TypeResolution(source, messages => resolError(source, messages))
-    resolution.publish(TypeShape.Nominal(cls.defn.get))
-    declaredType(resolution, Map.empty)
-
   /** The declared interface of a primitive class. */
   private def listenPrimitiveInterface(tpe: DeclaredType)(listener: NominalInstanceView => Unit)
       (using ResolutionContext): Unit =
@@ -4564,8 +4424,6 @@ class NewResolver:
       publishedUnknown = true
       publish(UnknownValueShape.at(res))
     val forwarded = mutable.Set.empty[Int]
-    // Unlike literals, which share their class's cached interface, results locate their provenance at the application.
-    val resultTypes = mutable.Map.empty[PrimitiveClass, DeclaredType]
     val operands: Opt[Ls[Term]] = args match
       case Tup(fields) => fields.foldRight(S(Nil): Opt[Ls[Term]]):
         case (Fld(_, value, _), S(rest)) => S(value :: rest)
@@ -4582,7 +4440,7 @@ class NewResolver:
               case PrimitiveClass.Str => builtins.Str
               case PrimitiveClass.Bool => builtins.Bool
               case PrimitiveClass.BigInt => builtins.BigInt
-            listenPrimitiveInterface(resultTypes.getOrElseUpdate(primitive, primitiveType(cls, res)))(publish)
+            listenPrimitiveInterface(TypeResolution.operatorResult(cls, res))(publish)
           case Alternative.Operand(index) => if forwarded.add(index) then listenTerm(terms(index))(publish)
         case N => unknown()
     def primitiveOf(view: TermShape)(using ResolutionContext): Opt[PrimitiveClass] =
@@ -4782,14 +4640,14 @@ class NewResolver:
             log(dbg"appShape: td.body = ${td.body}")
             listenDefinitionResult(td, instances)(returned)
         case _ =>
-          softAssert(rctx.hasError(res))
+          softAssert(res.isErroneous)
       case intro: IntroShape =>
         intro.trm match
         case lam: Lam => listenLambdaResult(lam)(returned)
         case _ =>
-          softAssert(rctx.hasError(res))
+          softAssert(res.isErroneous)
       case _ =>
-        softAssert(rctx.hasError(res))
+        softAssert(res.isErroneous)
     else register
   
   /** Retain the type arguments of the activation that produced a shape. */
@@ -4867,7 +4725,7 @@ class NewResolver:
       case sel: NewSel =>
         rctx.resolutionProblem(sel, config.language.eagerResolution || fromPublicInterface):
           provenance.diagnostic(message, N)
-      case _ if !rctx.hasError(host) =>
+      case _ if !host.isErroneous =>
         rctx.markError(host)
         resolError(host, provenance.diagnostic(message, N))
       case _ => ()
@@ -5118,7 +4976,7 @@ class NewResolver:
   private def lateNamespace(ref: UnresolvedRef, namespaces: ImplicitNamespaces, module: ModuleOrObjectSymbol,
       namespace: Namespace, member: BlockMemberSymbol)(using ResolutionContext): Unit =
     val name = ref.id.name
-    if !rctx.hasError(ref) && !ref.resolvedMembers.exists(_._2 is member) then
+    if !ref.isErroneous && !ref.resolvedMembers.exists(_._2 is member) then
       rctx.markError(ref)
       val selected = namespaces.selectedOrigins
       val candidates = ref.resolvedMembers.reverse.map: (prefix, _) =>
@@ -5178,7 +5036,7 @@ class NewResolver:
       val name = ref.id.name
       val namespaces = rctx.state.implicitNamespaces.get(ref)
       namespaces.foreach(_.settled = true)
-      if !rctx.hasError(ref) then
+      if !ref.isErroneous then
         if ref.resolvedMembers.isEmpty && ref.dynamicPrefixes.isEmpty then
           rctx.markError(ref)
           val notes = namespaces.toList.flatMap: namespaces =>
@@ -5259,7 +5117,7 @@ class NewResolver:
       case _: SimpleRef => listenTerm(trm)(ShapeObserver(value, probe))
       case application @ TyApp(base, args) => listenClass(base, recordTargets)(ref =>
         val count = if ref.supplied.nonEmpty then 0 else ref.definition.tparams.length
-        if count != args.length && rctx.state.typeArgumentArityErrors.add((application, count)) then
+        if count != args.length && !application.isErroneous then
           resolError(trm, msg"Class '${ref.definition.sym.nme}' expected ${count} type ${
             "argument".pluralized(count)}, but got ${args.length}" -> ref.definition.headerLoc :: Nil)
         val supplied = args.map(suppliedArgument)
@@ -5434,7 +5292,7 @@ class NewResolver:
     def signature(annotation: Opt[Term]): MemberLookup =
       // The qualifier locates the declaration in the projection's lexical scope, including
       // captures in a saved projection. The receiver supplies no class type arguments here.
-      val opaque = abstractType(sel)
+      val opaque = TypeResolution.projection(sel)
       MemberLookup.Declared(bms, cd.tparams.map(_.sym -> TypeArgument.invariant(opaque)).toMap,
         declarationMarks ::: cls.marks, annotation)
     receiver match
@@ -5481,7 +5339,7 @@ class NewResolver:
     // that exit; adding a second one here would duplicate its instance boundary.
     listenClass(nw.cls, recordTargets = true)(instantiateClass(nw, _, asParent, lexicalBinders(nw))
     , shape =>
-        if !rctx.hasError(nw) then
+        if !nw.isErroneous then
           rctx.markError(nw)
           resolError(nw, shape.diagnostic(msg"${shape.describe.capitalize} cannot be instantiated with keyword 'new'."))
     // As for applications (see applyShape), `new Some(1)` passes on the probe of `Some`.
@@ -5499,7 +5357,7 @@ class NewResolver:
     // of the subclass. Direct construction requires the object to be open. The erroneous
     // expression keeps the shape of an instance, so its uses report no further error.
     ref.definition match
-      case obj: ModuleOrObjectDef if !asParent && !Inheritance.isExtensible(obj) && !rctx.hasError(nw) =>
+      case obj: ModuleOrObjectDef if !asParent && !Inheritance.isExtensible(obj) && !nw.isErroneous =>
         rctx.markError(nw)
         resolError(nw, msg"Object '${obj.sym.nme}' is not declared 'open', so it cannot be instantiated." -> obj.headerLoc :: Nil)
       case _ => ()
@@ -5528,7 +5386,7 @@ class NewResolver:
         if nw.rft.isEmpty then
           val paramCount = dsh.unappliedParams.length
           val maxLists = paramCount.max(1)
-          if nw.args.length > maxLists then
+          if nw.args.length > maxLists && !nw.isErroneous then
             // Like a surplus argument (see `checkArgumentArity`), a surplus list makes the expression erroneous.
             rctx.markError(nw)
             resolError(nw, dsh.arityDiagnostic(
@@ -6004,7 +5862,7 @@ class NewResolver:
           msg"Expected a term; got ${bms.describe} '${bms.nme}'" -> N :: Nil)
         trm.withoutCaptures match
           case ref: NewResolvable =>
-            if !rctx.hasError(ref) then
+            if !ref.isErroneous then
               rctx.markError(ref)
               reportError
           case _ => reportError
@@ -6325,6 +6183,13 @@ class NewResolver:
   private def listen(trm: Term, discardMarks: Bool)(receive: ShapeListener[Shape])(using ResolutionContext): Unit =
     val listener = activationListener(receive)
     log(dbg"listen: trm = ${trm.showDbg}")
+    // A literal has one immutable shape. Overlapping tuple slices can read it
+    // many times, but only its first read needs to observe the builtin class.
+    trm match
+      case literal: Lit => introShapes.get(literal) match
+        case S(shape) => return listener(shape)
+        case N => ()
+      case _ => ()
     trm.addShapeListener(listener)
     trm match
     case _: SynthSel =>
@@ -6341,7 +6206,7 @@ class NewResolver:
       listenTermViewsOrProbe(cls)(_ => (), listener)
     case application @ TyApp(underlying, args) =>
       def checkArity(callee: TermShape, count: Int)(using ResolutionContext): Unit =
-        if count != args.length && rctx.state.typeArgumentArityErrors.add((application, count)) then
+        if count != args.length && !application.isErroneous then
           resolError(trm, callee.diagnostic(msg"${callee.describe.capitalize} expected ${count} type ${
             "argument".pluralized(count)}, but got ${args.length}"))
       // Like an application (see applyShape), a type application passes on probes.
@@ -6463,7 +6328,7 @@ class NewResolver:
                 expand(rest, operand :: reversed, prefix.withOverrides(rctx.instances))(using rctx.withInstances(producer))
               val inputs = rctx.state.spreadInputs.getOrElseUpdate(spreadKey, mutable.Set.empty)
               sh match
-                case Marked(shape: TupleShape, marks) =>
+                case Marked(shape: TupleShape, marks) if !recursivePatternSpread(shape, marks) =>
                   // Widen an incoming candidate that already contains its own
                   // producer in this context. For `fun growing(n) = ‹...› [n, ...growing(n - 1)] ‹...›`,
                   // this replaces the recursive operand with an arbitrary sequence,
@@ -6473,7 +6338,7 @@ class NewResolver:
                   // Earlier candidates remain valid alternatives. A pending spread
                   // never reaches this branch: it waits for a shape notification.
                   if inputs.add(ShapeIdentity.key(sh)) then
-                    if shape.containsSpread(shape.source, marks) then
+                    if shape.provenance.containsSpread(shape.source, marks) then
                       val spread = TupleShape.unknown(shape.source)(this)
                       // Widening can give several inputs the same prefix. Deduplicate
                       // before installing listeners for the remaining operands.
@@ -6485,8 +6350,8 @@ class NewResolver:
                     val spread = TupleShape(term, TupleShape.Unknown(term, TupleShape.ValueField(DynShape(), Nil)) :: Nil)(this)
                     extend(TupleShape.Spread(spread, marks))
                 case shape =>
-                  // An iterable spread contributes an unknown number of elements,
-                  // so its candidates would differ only in their element values.
+                  // Iterable spreads and recursive pattern spreads contribute an
+                  // unknown number of elements. Join their possible element values.
                   // Distinct element types (e.g. one annotation observed through
                   // different activations) must not each become an operand: a
                   // literal enumerates every combination of its operands, and
@@ -6497,16 +6362,30 @@ class NewResolver:
                   // Combinations of independent operands carry no correlation
                   // between their element values, so no information is lost.
                   val flow = iterationFlow(term, lexicalBinders(tuple))
-                  // The iterator belongs to the operand. Only the resulting
+                  // Element observations belong to the operand. Only the resulting
                   // layout depends on the prefix chosen by earlier spreads.
                   // Each activation observes it under its own substitution,
                   // as for NewResolverState.tuplePatternFields.
                   val observed = rctx.state.spreadInputs.getOrElseUpdate((flow, rctx.instances), mutable.Set.empty)
-                  if observed.add(ShapeIdentity.key(shape)) then listenIterableElements(shape, flow)
-                  val element = TupleShape.TypedField(TypeArgument.invariant(declaredType(flow.elements, Map.empty)), Nil)
-                  val spread = TupleShape(term, TupleShape.Unknown(term, element) :: Nil)(this)
-                  if inputs.add(ShapeIdentity.key(spread)) then
-                    extend(TupleShape.Spread(spread, NoMarks))
+                  if observed.add(ShapeIdentity.key(shape)) then shape match
+                    case Marked(candidate: TupleShape, marks) =>
+                      // A recursive pattern can alternate tuple producers at each
+                      // step. Waiting for the same literal to recur enumerates the
+                      // orders of all those alternatives. Join their elements here,
+                      // preserving the fixed positions outside this operand.
+                      def until(span: TupleLayout.Span): Int =
+                        val starts = rctx.state.recursiveSpreadStarts
+                        val key = (flow, span.endpoint, marks, rctx.instances)
+                        span.claim(starts.get(key))(starts(key) = _)
+                      candidate.layout.visitFields(until): field =>
+                        if rctx.state.recursiveSpreadFields.add((flow, field, marks, rctx.instances)) then
+                          // Compose the path as for an exact spread, including on
+                          // declared fields whose type references remain deferred.
+                          listenTupleField(field.withMarks(marks :: Nil)): value =>
+                            flow.elements.publish(TypeShape.Inferred(value))
+                    case _ => listenIterableElements(shape, flow)
+                  if inputs.add(ShapeIdentity.key(flow.operand)) then
+                    extend(TupleShape.Spread(flow.operand, NoMarks))
             listenTerm(term): value =>
               if compatibleActivations(prefix, rctx.instances) then value match
                 // A known layout supplies every position directly. Expanding
@@ -6559,7 +6438,7 @@ class NewResolver:
       primitive match
         case N => publish(N)
         case S(cls) =>
-          val tpe = rctx.state.primitiveTypes.getOrElseUpdate(cls, primitiveType(cls, intro))
+          val tpe = TypeResolution.primitive(cls, intro)
           listenPrimitiveInterface(tpe)(nominal => publish(S(nominal)))
     case Ref(_: TopLevelSymbol) => listener(DynShape())
     case SelfRef(_: TopLevelSymbol) => listener(DynShape())

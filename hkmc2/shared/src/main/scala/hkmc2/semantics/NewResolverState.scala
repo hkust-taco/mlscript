@@ -26,6 +26,18 @@ object NewResolverState:
       if value != null then value else context.inherited match
         case S(parent) => select(parent.state).peek(key)(using parent)
         case N => null
+    /** Find a component of a partially populated entry in an enclosing graph.
+      * Filling another component locally must not shadow a later definition
+      * of this one in the parent. Never populate the parent's cache on a read.
+      */
+    private[semantics] def inheritedField[A](key: K, read: V => Opt[A])(using context: ResolutionContext): Opt[A] =
+      context.inherited match
+        case N => N
+        case S(parent) =>
+          val cache = select(parent.state)
+          val value = cache.own(key)(using parent)
+          val field = if value == null then N else read(value.nn)
+          if field.isDefined then field else cache.inheritedField(key, read)(using parent)
     private def lookup(key: K)(using context: ResolutionContext): V | Null =
       assert(this eq select(context.state), "A resolver table must belong to the current consumer")
       val value = own(key)
@@ -40,6 +52,9 @@ object NewResolverState:
     def get(key: K)(using ResolutionContext): Opt[V] =
       val value = lookup(key)
       if value == null then N else S(value.nn)
+    /** Entries retained by this context, excluding those visible only through an inherited lookup. */
+    private[semantics] def localSize(using context: ResolutionContext): Int =
+      entries.get(context).fold(0)(_.size)
     def getOrElseUpdate(key: K, value: => V)(using ResolutionContext): V =
       val previous = lookup(key)
       if previous != null then previous.nn else
@@ -50,6 +65,53 @@ object NewResolverState:
       assert(this eq select(context.state), "A resolver table must belong to the current consumer")
       assert(value != null, "Resolver cache values must be non-null")
       entries.getOrElseUpdate(context, mutable.Map.empty)(key) = value
+
+  /** Facts about one tuple in a consuming graph. Resolve each component only
+    * on demand. In particular, a positional match needs no Array element union
+    * or runtime slice signature. An importer fills in its own copy.
+    */
+  private[semantics] final class TupleFacts:
+    // Projection needs the raw dependencies. A residual carries their
+    // closure under the tuple's retained substitution. Freeze its identity
+    // on the first slice, even if a forward target settles afterwards.
+    var binders: Opt[Set[VarSymbol]] = N
+    private var origin: Opt[TupleShape.Origin] = N
+    var array: Opt[NominalInstanceView] = N
+    private var slice: Opt[(ResolutionContext, InstanceShape)] = N
+
+    def originOf(tuple: TupleShape)(make: => TupleShape.Origin)(using ResolutionContext): TupleShape.Origin =
+      origin match
+        case S(value) => value
+        case N =>
+          val value = rctx.state.tupleFacts.inheritedField(tuple, _.origin).getOrElse(make)
+          origin = S(value)
+          value
+
+    def arrayOf(tuple: TupleShape)(using ResolutionContext): Opt[NominalInstanceView] =
+      if array.isEmpty then array = rctx.state.tupleFacts.inheritedField(tuple, _.array)
+      array
+
+    // Two activations can slice the same layout. Each observes the helper
+    // signature with its own bindings, even if it inherits the Array interface.
+    private def receiver(context: ResolutionContext): Opt[(ResolutionContext, InstanceShape)] = slice match
+      case S((ctx, _)) if ctx eq context => slice
+      case _ => N
+    def sliceOf(view: TupleShape.Slice)(make: => InstanceShape)(using ResolutionContext): InstanceShape =
+      receiver(view.origin) match
+        case S((_, value)) => value
+        case N =>
+          val entry = rctx.state.tupleFacts.inheritedField(view.layout, _.receiver(view.origin))
+            .getOrElse((view.origin, make))
+          slice = S(entry)
+          entry._2
+
+    def copy(): TupleFacts =
+      val result = new TupleFacts
+      result.binders = binders
+      result.origin = origin
+      result.array = array
+      result.slice = slice
+      result
 
   final class Seen[A](select: NewResolverState => Seen[A]):
     private val entries = mutable.Map.empty[ResolutionContext, mutable.Set[A]]
@@ -67,7 +129,7 @@ object NewResolverState:
   * they never allocate another resolver state or another set of memo tables.
   */
 final class NewResolverState(val owner: Elaborator.State):
-  import NewResolverState.{Cache, Seen}
+  import NewResolverState.{Cache, Seen, TupleFacts}
 
   private[hkmc2] val resolvedValues = new ResolvedValues
   private[semantics] val memberResults = mutable.Map.empty[TermSymbol, MemberResults]
@@ -90,11 +152,13 @@ final class NewResolverState(val owner: Elaborator.State):
   private[semantics] val views = mutable.Map.empty[ResolutionContext, ResolutionContext]
   private[semantics] val inheritedViews = mutable.Map.empty[(NewResolverState, ResolutionContext), ResolutionContext]
   private[semantics] val copies = mutable.Map.empty[Publisher.Data[?], Publisher.Data[?]]
-  // Each publisher has its own original Data object. Use it as a stable identity
-  // key even when the publisher's syntax has value equality. The pending value
-  // is the data visible through the current graph, which may be a private copy.
-  private[semantics] val pending = mutable.Map.empty[Publisher.Data[?], Publisher.Data[?]]
-  private[semantics] val completedNodes = mutable.Set.empty[Publisher.Data[?]]
+  // Each publisher has its own original Data object, even when its syntax
+  // has value equality. Only originals owned by this block need completion.
+  private[semantics] val pending = mutable.Set.empty[Publisher.Data[?]]
+  // Growth tests include synthesized hosts that a traversal of source terms
+  // would miss. Count their contents at completion without retaining the hosts.
+  private[semantics] var completedCandidateCount: Long = 0L
+  private[semantics] var completedListenerCount: Long = 0L
   private[semantics] val resolutionProblems =
     mutable.LinkedHashMap.empty[NewSel | App, mutable.ListBuffer[() => Ls[(Message, Opt[Loc])]]]
   private[semantics] val wildcardMisses =
@@ -109,17 +173,14 @@ final class NewResolverState(val owner: Elaborator.State):
   // reference's block: a later worksheet block can still reveal a namespace, which
   // must be diagnosed against the settled reference.
   private[semantics] val implicitNamespaces = mutable.HashMap.empty[UnresolvedRef, ImplicitNamespaces]
-  private[semantics] val errors = mutable.Set.empty[Identity[PossiblyErroneous]]
   private[semantics] val shapeIdentities = mutable.HashMap.empty[ShapeIdentity.View, ShapeIdentity.View]
   private[semantics] val substitutions = mutable.HashMap.empty[TypeSubstitution, TypeSubstitution]
   private[semantics] val typeReferences = new DeclaredType.References(substitutions)
-  val membersCache: Cache[(TermShape, MemberKey), MemberLookup] =
+  val membersCache: Cache[(ShapeIdentity.Key, MemberKey), (NonMarkedShape, MemberLookup)] =
     new Cache(_.membersCache, identity)
   // Shape components of cache keys use ShapeIdentity.key, like hosts' candidates.
   val spreadInputs: Cache[Object, mutable.Set[ShapeIdentity.Key]] =
     new Cache(_.spreadInputs, _.clone())
-  val reportedArities: Cache[Object, mutable.Set[Int]] =
-    new Cache(_.reportedArities, _.clone())
   // * The `FlowSymbol`s are currently used to uniquely identify terms
   val appShapes: Cache[(ShapeIdentity.Key, FlowSymbol), AppShape] =
     new Cache(_.appShapes, identity)
@@ -131,8 +192,12 @@ final class NewResolverState(val owner: Elaborator.State):
   // tuple's Array parent); their identities must survive reconstruction. Tuple and
   // record views are keyed by their effective binder substitution, so the same
   // view has one identity whichever sequence of substitutions produced it.
-  private[semantics] val tupleShapes: Cache[(Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TermShape]), TupleShape] =
+  private[semantics] val tupleShapes: Cache[(Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TupleShape.Collection]), TupleShape] =
     new Cache(_.tupleShapes, identity)
+  // Canonicalize direct edges only. The children already identify their
+  // entire provenance, including any dependencies hidden by slicing.
+  private[semantics] val tupleProvenances: Cache[(Term, Ls[TupleProvenance.Edge]), TupleProvenance] =
+    new Cache(_.tupleProvenances, identity)
   private[semantics] val recordShapes: Cache[(Term.Rcd, Ls[RecordShape.Element], TypeSubstitution), RecordShape] =
     new Cache(_.recordShapes, identity)
   // Canonical types include local alias annotations and annotated argument references,
@@ -247,7 +312,7 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.unguardedTypeDependencies, identity)
   val regularTypes: Cache[TypeResolution, Bool] =
     new Cache(_.regularTypes, identity)
-  // Shared by every use of the same formula, so the combinations have no source (see DeclaredType.shared).
+  // Every use of the same formula shares one source-free combination (see TypeResolution.synthesized).
   val combinedTypes: Cache[TypeFormula[DeclaredType], DeclaredType] =
     new Cache(_.combinedTypes, identity)
   val capturedArguments: Cache[TypeArgument, DeclaredType] =
@@ -296,6 +361,37 @@ final class NewResolverState(val owner: Elaborator.State):
   // definition (see NewResolver.checkPatternDefinition).
   private[semantics] val patternResults: Cache[PatternSymbol, PatternResults] =
     new Cache(_.patternResults, identity)
+  // Recursive matching can consume one field at a time. The input hosts already
+  // suppress duplicates, but synchronous delivery would nest a match per field.
+  // Keep the current job at the head until it returns, so only the outermost
+  // caller drains the queue, including jobs from imported definitions.
+  private val patternMatches = mutable.Queue.empty[() => Unit]
+  private[semantics] def runPatternMatch(job: () => Unit): Unit =
+    patternMatches.enqueue(job)
+    if patternMatches.size == 1 then
+      try while patternMatches.nonEmpty do
+        patternMatches.front()
+        patternMatches.dequeue()
+      finally patternMatches.clear()
+  // A result host supplies all successful matches to the same destination
+  // and activation. Replaying it per input would pair every prefix with every suffix.
+  private[semantics] val patternSubscriptions:
+      Seen[(Pattern.Transform | DefinedPatternShape, FlowSymbol | TempSymbol, TypeSubstitution)] =
+    new Seen(_.patternSubscriptions)
+  // A pattern use captures the definition that it names exactly when it occurs
+  // inside that definition. See NewResolver.recursivePatternSpread.
+  private[semantics] val recursivePatternSites: Seen[(ResolutionBoundary, FlowSymbol)] =
+    new Seen(_.recursivePatternSites)
+  // Several spreads can share a layout, including an empty layout whose
+  // dependency graph has exponentially more paths than nodes.
+  private[semantics] val tupleSpreadDependencies: Cache[(TupleProvenance, ResolutionBoundary), Bool] =
+    new Cache(_.tupleSpreadDependencies, identity)
+  // A range skips repeated traversal of long suffixes. The field set
+  // also shares listeners across independent ranges and rebuilt prefixes.
+  private[semantics] val recursiveSpreadStarts: Cache[(IterationFlow, TupleLayout.Endpoint, Marks, TypeSubstitution), Int] =
+    new Cache(_.recursiveSpreadStarts, identity)
+  private[semantics] val recursiveSpreadFields: Seen[(IterationFlow, TupleShape.Fixed, Marks, TypeSubstitution)] =
+    new Seen(_.recursiveSpreadFields)
   // The values that each pattern parameter exchanges with its arguments, recorded before
   // the definition's guards and transformations can refer to the parameter.
   private[semantics] val patternParameters: Cache[VarSymbol, PatternParameter] =
@@ -322,6 +418,8 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.patternRefinements, identity)
   val primitiveTypes: Cache[ClassSymbol, DeclaredType] =
     new Cache(_.primitiveTypes, identity)
+  private[semantics] val operatorResults: Cache[(App, ClassSymbol), DeclaredType] =
+    new Cache(_.operatorResults, identity)
   val extremeTypes: Cache[Bool, DeclaredType] =
     new Cache(_.extremeTypes, identity)
   val abstractTypes: Cache[NewSel, DeclaredType] =
@@ -343,8 +441,8 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.appliedTypeTemplates, identity)
   val contextualTypes: Cache[ContextualType, DeclaredType] =
     new Cache(_.contextualTypes, identity)
-  val tupleArrayParents: Cache[TupleShape, NominalInstanceView] =
-    new Cache(_.tupleArrayParents, identity)
+  private[semantics] val tupleFacts: Cache[TupleShape, TupleFacts] =
+    new Cache(_.tupleFacts, _.copy())
   val parameterTypes: Cache[TypeShape.Parameter, DeclaredType] =
     new Cache(_.parameterTypes, identity)
   val mutableArrays: Cache[Term.Mut, TermShape] =
@@ -375,8 +473,6 @@ final class NewResolverState(val owner: Elaborator.State):
   private[semantics] val explicitTypeArguments = mutable.Set.empty[VarSymbol]
   private[semantics] val typeConstraints: Seen[(DeclaredType, ShapeIdentity.Key, Ls[Marks], Bool)] =
     new Seen(_.typeConstraints)
-  val typeArgumentArityErrors: Seen[(TyApp, Int)] =
-    new Seen(_.typeArgumentArityErrors)
   val arrayIndexErrors: Seen[Term] =
     new Seen(_.arrayIndexErrors)
 
@@ -418,10 +514,7 @@ final class ResolutionContext private[semantics] (
       // Only the defining block type-checks the call. A later activation
       // can report an arity mismatch but must leave completed syntax and
       // the search for non-callable targets unchanged.
-      case app: App if canResolve(app) => app.isErroneous = true
-      // Erasure also validates type arguments after the block is sealed.
-      // markError keeps those late diagnostics in the owning context.
-      case app: TyApp => markError(app)
+      case app: (App | TyApp) if canResolve(app) => app.isErroneous = true
       case _ => ()
     report(ErrorReport(msg"Resolution error in ${src.describe}" -> src.toLoc :: messages, source = Diagnostic.Source.Compilation))
 
@@ -461,7 +554,7 @@ final class ResolutionContext private[semantics] (
     // Explicit references (notably type parameters) need the same intermediate
     // exporter lookup as references through their syntax or symbol host.
     val origin = source.fold(ref)(_.peekReference(ref))
-    if (origin.owner eq state) && !origin.completed then origin
+    if origin.isOpenIn(state) then origin
     else
       // Each key and its copy share A; recover that type when looking up the
       // heterogeneous graph-node map.
@@ -471,17 +564,20 @@ final class ResolutionContext private[semantics] (
     val origin = source.fold(ref)(_.peekReference(ref))
     state.copies.get(origin).fold(origin)(_.asInstanceOf[Publisher.Data[A]])
 
-  private def peek[A](publisher: Publisher[A]): Publisher.Data[A] =
-    peekReference(publisher.originalData)
+  // Bind originals on first use. Symbols stay live across worksheet blocks.
+  // Complete only syntax and auxiliary hosts when the block finishes.
+  private def bind[A](host: Publisher[A]): Publisher.Data[A] =
+    val original = host.initialData(state)
+    if original.isOpenIn(state) && !host.isInstanceOf[Symbol] then state.pending += original
+    original
+
+  /** Whether this block may change the host's resolution. A private inference
+    * copy never grants permission to change the original syntax.
+    */
+  def canResolve(host: Publisher[?]): Bool = bind(host).isOpenIn(state)
 
   private[hkmc2] def data[A](publisher: Publisher[A]): Publisher.Data[A] =
-    val ref = source.fold(publisher.initialData(state))(_.peek(publisher))
-    if ref.owner == null then publisher.initialData(state)
-    // Symbols stay live across worksheet blocks; only syntax and auxiliary hosts
-    // need sealing. Their original data identifies them across graph views.
-    if publisher.isOwnedBy(state) && !publisher.isInstanceOf[Symbol] && !state.completedNodes(publisher.originalData) then
-      state.pending.getOrElseUpdate(publisher.originalData, ref)
-    local(ref)
+    local(bind(publisher))
 
   /** Number of lazily copied graph nodes, for isolation/scale regressions. */
   private[hkmc2] def copiedHostCount: Int = state.copies.size
@@ -492,12 +588,12 @@ final class ResolutionContext private[semantics] (
   // at block completion. Eager problems invalidate the use immediately;
   // delaying their report lets the same error include every relevant witness.
   def resolutionProblem(term: NewSel | App, eager: Bool)(messages: => Ls[(Message, Opt[Loc])]): Unit =
-    // Accumulate witnesses for this block's error without replaying errors on
-    // completed terms or adding follow-on errors to unrelated failures.
-    // A previous arity error must not hide a non-callable candidate.
+    // Collect every witness for a problem first seen in this block, even
+    // when an eager witness has already marked the syntax. A previous arity
+    // error must not hide a non-callable candidate.
     val invalid = term match
-      case app: App => app.hasInvalidTarget || state.errors(new Identity(app))
-      case sel: NewSel => hasError(sel)
+      case app: App => app.hasInvalidTarget
+      case sel: NewSel => sel.isErroneous
     if !invalid || state.resolutionProblems.contains(term) then
       if eager then markError(term)
       state.resolutionProblems.getOrElseUpdate(term, mutable.ListBuffer.empty) += (() =>
@@ -516,7 +612,7 @@ final class ResolutionContext private[semantics] (
     * separate error path, even when a different source supplies a candidate.
     */
   def missingWildcardMember(ref: UnresolvedRef, prefix: Term)(messages: => Ls[(Message, Opt[Loc])]): Unit =
-    if !hasError(ref) then
+    if !ref.isErroneous then
       state.wildcardMisses.getOrElseUpdate(ref, mutable.LinkedHashMap.empty)
         .getOrElseUpdate(prefix, () => messages)
 
@@ -531,7 +627,7 @@ final class ResolutionContext private[semantics] (
     val visited = mutable.Set.empty[Identity[Statement]]
     def pattern(pat: Pattern): Unit =
       pat match
-        case ctor: Pattern.Constructor => data(ctor)
+        case ctor: Pattern.Constructor => bind(ctor)
         case _ => ()
       pat.children.foreach:
         case child: Pattern => pattern(child)
@@ -548,10 +644,10 @@ final class ResolutionContext private[semantics] (
       statement match
         // Bind even unused syntax to this unit. Otherwise its first consumer
         // could become the owner of an imported node's original listener buffer.
-        case term: Term => data(term)
+        case term: Term => bind(term)
         case _ => ()
       statement match
-        case application: App => data(application.callableTargets)
+        case application: App => bind(application.callableTargets)
         case cls: ClassLikeDef =>
           cls.ext.foreach(visit)
           cls.auxParams.foreach(_.subTerms.foreach(visit))
@@ -567,9 +663,14 @@ final class ResolutionContext private[semantics] (
         case New(_, _, refinement) => refinement.foreach(r => visit(r._2.blk))
         case _ => ()
       statement.subStatements.foreach(visit)
+      // Validate each written name and application once, after its children.
+      // A constructor must resolve unambiguously before it can impose an arity.
+      statement match
+        case term: Term => term.typeInterpretation.foreach(_.validate())
+        case _ => ()
     visit(block)
     state.wildcardMisses.foreach: (ref, sources) =>
-      if !hasError(ref) then
+      if !ref.isErroneous then
         val messages = sources.iterator.flatMap: (prefix, witness) =>
           if ref.resolvedMembers.exists(_._1 eq prefix) || ref.dynamicPrefixes.exists(_ eq prefix)
           then witness() else Nil
@@ -593,8 +694,10 @@ final class ResolutionContext private[semantics] (
         case nw: New if nw.args.isEmpty && nw.rft.isEmpty => checkPartialInstantiation(nw)
         case _ => ()
     state.accessSites.clear()
-    state.pending.foreach: (key, value) =>
-      if state.completedNodes.add(key) then value.completed = true
+    state.pending.foreach: host =>
+      state.completedCandidateCount += host.shapes.size
+      state.completedListenerCount += host.listeners.size
+      host.completed = true
     state.pending.clear()
 
   /** Check the accessibility of the definitions that `term`, written in `scope`, refers to once
@@ -613,7 +716,7 @@ final class ResolutionContext private[semantics] (
   /** Check written instantiations once their aliases and forward references have
     * resolved. Using the per-block source sites avoids repeating the warning when
     * generic functions are instantiated or their inference is imported elsewhere. */
-  private def checkPartialInstantiation(term: New): Unit = if !hasError(term) then
+  private def checkPartialInstantiation(term: New): Unit = if !term.isErroneous then
     ClassValueShape.targetsOf(term).map(ClassValueShape.definitionOf).distinct match
       case cls :: Nil =>
         (cls.paramsOpt.toList ::: cls.auxParams) match
@@ -640,7 +743,7 @@ final class ResolutionContext private[semantics] (
     * Finally, a reference that may target an accessible private member must target only that member:
     * see checkPrivateMix below.
     */
-  private def checkAccess(term: NewResolvable | New, scope: SrcScope): Unit = if !hasError(term) then
+  private def checkAccess(term: NewResolvable | New, scope: SrcScope): Unit = if !term.isErroneous then
     val loc = term match
       case ref: MemberRef => ref.toLoc
       case sel: NewSel => sel.id.toLoc
@@ -745,13 +848,7 @@ final class ResolutionContext private[semantics] (
           case _ => ()
       case _: New => ()
 
-  def canResolve(host: Publisher[?]): Bool =
-    data(host)
-    host.isOwnedBy(state) && !state.completedNodes(host.originalData)
-
-  def hasError(host: PossiblyErroneous): Bool = host.isErroneous || state.errors(new Identity(host))
   def markError(host: Publisher[?] & PossiblyErroneous): Unit =
-    state.errors += new Identity(host)
     if canResolve(host) then
       host.isErroneous = true
       host match
@@ -789,8 +886,12 @@ final class ResolutionContext private[semantics] (
     val graph = if origin == null then null else origin.originalData.owner
     val defining = if graph == null then this else inGraph(graph.context)
     cache(state).getOrElseUpdate(key, cache(defining.state).get(key)(using defining).getOrElse(make))(using state.context)
-  def canonicalTuple(key: (Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TermShape]))(make: => TupleShape): TupleShape =
+  def canonicalTuple(key: (Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TupleShape.Collection]))(make: => TupleShape): TupleShape =
     canonical(key._1, _.tupleShapes, key)(shapeView(key._3)(make))
+  private[semantics] def tupleProvenance(source: Term, edges: Ls[TupleProvenance.Edge]): TupleProvenance =
+    canonical(source, _.tupleProvenances, (source, edges))(new TupleProvenance(edges))
+  private[semantics] def tupleFactsOf(tuple: TupleShape): NewResolverState.TupleFacts =
+    state.tupleFacts.getOrElseUpdate(tuple, new NewResolverState.TupleFacts)
   def canonicalRecord(key: (Term.Rcd, Ls[RecordShape.Element], TypeSubstitution))(make: => RecordShape): RecordShape =
     canonical(key._1, _.recordShapes, key)(shapeView(key._3)(make))
   /** The field that the record literal `record` has for its copy of `origin`, a field of a record that it
@@ -819,6 +920,9 @@ final class ResolutionContext private[semantics] (
     canonical(null, _.alternativeFields, fields.toSet)(new RecordFieldAlternativesSymbol(fields)(using owner))
   def canonicalInstance(tpe: DeclaredType)(make: => InstanceShape): InstanceShape =
     canonical(tpe.resolution, _.instanceShapes, tpe)(shapeView(tpe.instances)(make))
+  /** All activations of a builtin application observe the same primitive result classes. */
+  private[semantics] def operatorResult(site: App, cls: ClassSymbol)(make: => DeclaredType): DeclaredType =
+    canonical(site, _.operatorResults, (site, cls))(make)
   def spreadFlow(spread: Term)(make: => IterationFlow): IterationFlow =
     canonical(spread, _.spreadElements, spread)(make)
   def typeParameter(symbol: VarSymbol): TypeShape.Parameter =
@@ -1034,7 +1138,7 @@ private[hkmc2] type TypeInstantiationOwner = AnyDefinitionSymbol | TypeResolutio
   * Publisher storage and listeners remain owned by the consuming resolution graph.
   */
 private[semantics] final class IterationFlow(
-    val elements: TypeResolution, val iterator: Term.App, val next: Term.App,
+    val elements: TypeResolution, val operand: TupleShape, val iterator: Term.App, val next: Term.App,
     val iteratorMember: FlowSymbol, val nextMember: FlowSymbol, val doneMember: FlowSymbol, val valueMember: FlowSymbol)
 
 /** What resolution knows about the implicit namespaces of a reference written in `scope`

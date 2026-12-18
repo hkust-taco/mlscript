@@ -31,6 +31,11 @@ class PublisherTest extends AnyFunSuite:
     assert(!source.canResolve(second))
     val consumer = new Elaborator.State().newResolverState.context
     for context <- source :: consumer :: Nil do
+      // Checking write permission across a block or import boundary must
+      // not copy any of the publisher's candidates or listeners.
+      assert(!context.canResolve(first))
+      assert(!context.canResolve(second))
+      assert(context.copiedHostCount == 0)
       val left = first.inferenceHost(using context)
       val right = second.inferenceHost(using context)
       assert(!(left eq right))

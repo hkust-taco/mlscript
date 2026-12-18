@@ -59,10 +59,12 @@ class ResolvedValuesTest extends AnyFunSuite:
     given CompilerCtx = CompilerCtx.fresh(io.FileSystem.default, TestFolders.compilerPaths(os.pwd), summon[Config])
     val resolver = Elaborator(TraceLogger.silent, directory, Elaborator.Ctx.empty)
     val block = new Term.Blk(Nil, Term.UnitVal())
-    def complete(): Unit =
+    graph.resolvedValues.observeBlock(block, resolver)(())
+    graph.context.completeBlock(block)
+    (1 to 10).foreach: _ =>
       graph.resolvedValues.observeBlock(block, resolver)(())
+      // Reusing completed syntax should neither enqueue new hosts for
+      // completion nor require private copies of the existing ones.
+      assert(graph.pending.isEmpty)
       graph.context.completeBlock(block)
-    complete()
-    val size = graph.completedNodes.size
-    (1 to 10).foreach(_ => complete())
-    assert(graph.completedNodes.size == size)
+      assert(graph.context.copiedHostCount == 0)

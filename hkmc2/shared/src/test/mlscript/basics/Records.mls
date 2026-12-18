@@ -240,12 +240,47 @@ t('group)
 //│ ╟── Function 't' expected 2 arguments, but got 1
 //│ ║  l.XX: 	private fun t(kind, props) =
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.XX: 	      children Iter.each of child => child of
+//│ ║        	                                     ^^^^^^^^
+//│ ║  l.XX: 	        x: args.'x + props.'x
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	        y: args.'y + props.'y
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	        i: args.'i + 1
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of unknown shape cannot be called like a function.
+//│ ╟── Rest parameter 'children' admits elements of unknown shape.
+//│ ║  l.XX: 	    (...children) => (args) =>
+//│ ║        	     ^^^^^^^^^^^
+//│ ╟── This value is exposed by this compilation unit.
+//│ ║  l.+1: 	t('group)
+//│ ╙──      	^^^^^^^^^
 //│ ═══[RUNTIME ERROR] Error: Function 't' expected at least 2 arguments but got 1
 
 let empty = Object.create of null
 //│ empty = {}
 
+// Both arguments to t are present. Returning the function exposes its
+// untyped children again, so an external caller can pass a non-callable child.
+:e
 t('group, empty)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.XX: 	      children Iter.each of child => child of
+//│ ║        	                                     ^^^^^^^^
+//│ ║  l.XX: 	        x: args.'x + props.'x
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	        y: args.'y + props.'y
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	        i: args.'i + 1
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of unknown shape cannot be called like a function.
+//│ ╟── Rest parameter 'children' admits elements of unknown shape.
+//│ ║  l.XX: 	    (...children) => (args) =>
+//│ ║        	     ^^^^^^^^^^^
+//│ ╟── This value is exposed by this compilation unit.
+//│ ║  l.+1: 	t('group, empty)
+//│ ╙──      	^^^^^^^^^^^^^^^^
 //│ = fun
 
 

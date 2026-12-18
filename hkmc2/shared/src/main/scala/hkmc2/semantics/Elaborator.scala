@@ -2030,8 +2030,13 @@ extends Importer:
       val result = withTypeBinders(Term.TyApp(subterm(lhs, baseInterp),
         targs.map(arg => wildcardType(arg).getOrElse(subterm(arg, Tpe))))(N).withLocOf(tree))
       // A term specialization must validate its arguments even when unused.
-      // Type and constructor interpretations have their own argument checks.
-      if newResolution && interp == Trm then listenTerm(result)(_ => ())
+      // Record type applications too. In an unused alias, no signature or
+      // use site would otherwise request the application's interpretation.
+      // Constructor interpretations have their own argument checks.
+      if newResolution then interp match
+        case Trm => listenTerm(result)(_ => ())
+        case Tpe => registerSignature(result)
+        case _ => ()
       result
     case InfixApp(TyTup(tvs), Keywrd(Keyword.`->`), body) =>
       val boundVars = mutable.HashMap.empty[Str, VarSymbol]
@@ -4211,6 +4216,10 @@ extends Importer:
           // avoid redundantly redeclaring symbols in `Scope` during code
           // generation, which triggers the assertion in `Scope.addToBindings`.
           val parameterSymbol = VarSymbol(symbol.id, erasedType = N, mut = false)
+          // A transform and its inner pattern share a lexical scope. Forward
+          // each binding to its lambda parameter once, retaining the activation
+          // on the event. Matching another input needs no new subscription.
+          if newResolution then symbol.subscribeToShapes(event => parameterSymbol.inferenceHost.publish(event))
           (name -> parameterSymbol, symbol -> parameterSymbol)
       .toList.unzip
       Transform(pattern, correspondence, term(rhs, Trm)(using ctx ++ contextEntries))
