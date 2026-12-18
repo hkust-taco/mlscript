@@ -61,7 +61,8 @@ class ResolverRetentionTest extends AnyFunSuite:
     while pending.nonEmpty do
       val value = pending.dequeue()
       value match
-        case _: Elaborator | _: CompilerCtx | _: DiagnosticCollector | _: InterfaceExposure | _: SourceDeclarations =>
+        case _: Elaborator | _: CompilerCtx | _: CompilerCtx.Request | _: CompilerCtx.BuildRecorder |
+            _: Diagnostic.Reporter | _: DiagnosticCollector | _: InterfaceExposure | _: SourceDeclarations | _: codegen.Erasure =>
           fail(s"Retained compilation service at ${path(value)}")
         case _: ResolutionWorkspace | _: ResolutionWorkspace.Memo[?, ?] | _: ResolutionWorkspace.PendingDependencies | _: DeclaredType.References |
             _: TraceLogger | _: ImplicitNamespaces | _: ResolvedValues | _: ResolvedValues.Snapshot | _: DiscoveredFields =>
