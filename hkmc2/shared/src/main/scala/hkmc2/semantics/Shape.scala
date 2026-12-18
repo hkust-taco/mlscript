@@ -353,7 +353,22 @@ end MarkedShape
 sealed trait TermShape extends Shape, ShapeLike:
   // Cache all lookup outcomes per shape, without materializing all inherited members.
   final def getMember(name: MemberKey)(using state: ResolutionContext): MemberLookup =
-    state.state.membersCache.getOrElseUpdate((this, name), getMemberImpl(name))
+    // Repeated scope crossings can build fresh wrappers for the same path.
+    // The comparison key includes that path but omits diagnostic witnesses.
+    val Marked(base, _) = this
+    val (original, lookup) = state.state.membersCache.getOrElseUpdate((ShapeIdentity.key(this), name),
+      base -> getMemberImpl(name))
+    if original eq base then lookup
+    else (original, base) match
+      // Nominal lookup carries the receiver's annotation even on inherited
+      // members. Its arguments and parent may carry their own witnesses.
+      case (first: NominalInstanceView, current: NominalInstanceView)
+          if (first.bindings eq current.bindings) && first.parent == current.parent =>
+        if first.annotation == current.annotation then lookup else lookup.withAnnotation(current.annotation)
+      // Other equal views can have different record declarations, argument
+      // origins or paths explaining an unknown value. Resolve this use with
+      // its own evidence without retaining another entry for the same key.
+      case _ => getMemberImpl(name)
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup
   /** Lookup on this shape as reached through the receiver path `receiver`.
     * Shapes whose members are declared by a nominal class override this to

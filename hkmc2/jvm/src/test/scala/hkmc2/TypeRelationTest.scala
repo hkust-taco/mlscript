@@ -20,10 +20,10 @@ class TypeRelationTest extends AnyFunSuite:
     given prelude: Elaborator.Ctx = Elaborator.Ctx.empty
     val resolver = Elaborator(trace, TestFolders.mainTestDir(os.pwd), prelude)
     def tpe(shape: TypeShape): DeclaredType =
-      val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+      val resolution = testResolution(Term.UnitVal())
       resolution.publish(shape)
       DeclaredType(resolution, Map.empty, TypeSubstitution.empty, true)(N)
-    private val argumentContext = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    private val argumentContext = testResolution(Term.UnitVal())
     def argument(source: TypeArgumentResolution, bindings: Map[VarSymbol, TypeArgument]): TypeArgument =
       val context = DeclaredType(argumentContext, bindings, TypeSubstitution.empty, true)(N)
       resolver.declaredArgument(source, context, true)
@@ -425,7 +425,7 @@ class TypeRelationTest extends AnyFunSuite:
     val (a, at) = h.parameter("A")
     val (b, bt) = h.parameter("B")
     def recursiveRecord(element: DeclaredType): DeclaredType =
-      val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+      val resolution = testResolution(Term.UnitVal())
       val value = Term.UnitVal()
       value.typeInterpretation = S(element.resolution)
       val next = Term.UnitVal()
@@ -460,8 +460,8 @@ class TypeRelationTest extends AnyFunSuite:
     val (a, at) = h.parameter("A")
     val first = IntroShape(Term.UnitVal(), N)
     val second = DynShape()
-    val early = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
-    val late = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val early = testResolution(Term.UnitVal())
+    val late = testResolution(Term.UnitVal())
     early.publish(TypeShape.Tuple(List(at.resolution, late).map(TypeShape.TupleField(_, spread = false))))
     val left = h.resolver.declaredType(early, Map(a -> TypeArgument.invariant(h.tpe(TypeShape.Inferred(first)))))
     val right = h.resolver.declaredType(early, Map(a -> TypeArgument.invariant(h.tpe(TypeShape.Inferred(second)))))
@@ -491,8 +491,8 @@ class TypeRelationTest extends AnyFunSuite:
     import h.given
     val (input, inputType) = h.parameter("Input")
     val (output, outputType) = h.parameter("Output")
-    val inputResolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
-    val outputResolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val inputResolution = testResolution(Term.UnitVal())
+    val outputResolution = testResolution(Term.UnitVal())
     val argument = TypeArgument(
       DeclaredType(inputResolution, Map.empty, TypeSubstitution.empty, true)(N),
       DeclaredType(outputResolution, Map.empty, TypeSubstitution.empty, true)(N))
@@ -529,7 +529,7 @@ class TypeRelationTest extends AnyFunSuite:
   test("cyclic argument endpoints wait for productive bounds without expanding the cycle"):
     val h = new Harness
     import h.given
-    val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val resolution = testResolution(Term.UnitVal())
     val argument = TypeArgument.invariant(DeclaredType(resolution, Map.empty, TypeSubstitution.empty, true)(N))
     val selected = argument.output
     val reference = ContextualType(selected, Nil)
@@ -553,8 +553,8 @@ class TypeRelationTest extends AnyFunSuite:
     val h = new Harness
     import h.given
     val (parameter, _) = h.parameter("T")
-    val first = h.resolver.omittedType(h.tpe(TypeShape.Abstract).resolution, parameter)
-    val second = h.resolver.omittedType(h.tpe(TypeShape.Abstract).resolution, parameter)
+    val first = TypeResolution.omitted(h.tpe(TypeShape.Abstract).resolution, parameter)
+    val second = TypeResolution.omitted(h.tpe(TypeShape.Abstract).resolution, parameter)
     val left = ContextualType(first, Nil)
     val right = ContextualType(second, Nil)
     h.resolver.constrainTypes(left, right, N)
@@ -581,15 +581,15 @@ class TypeRelationTest extends AnyFunSuite:
     import h.given
     val (parameter, _) = h.parameter("T")
     val source = h.tpe(TypeShape.Abstract).resolution
-    val hole = h.resolver.omittedType(source, parameter)
+    val hole = TypeResolution.omitted(source, parameter)
     val output = new TermShapeHost
     h.resolver.listenInstanceViews(h.resolver.instanceShape(hole))(output.publish)
     val exporter = ArrayBuffer.empty[TermShape]
     val detach = output.inferenceHost.observe(exporter += _)
     val left = new Elaborator.State().newResolverState.context.inGraph(h.state)
     val right = new Elaborator.State().newResolverState.context.inGraph(h.state)
-    assert(h.resolver.omittedType(source, parameter)(using left) eq hole)
-    assert(h.resolver.omittedType(source, parameter)(using right) eq hole)
+    assert(TypeResolution.omitted(source, parameter)(using left) eq hole)
+    assert(TypeResolution.omitted(source, parameter)(using right) eq hole)
     val leftValues = ArrayBuffer.empty[TermShape]
     val rightValues = ArrayBuffer.empty[TermShape]
     h.resolver.listenInstanceViews(h.resolver.instanceShape(hole)(using left))(leftValues += _)(using left)
@@ -606,6 +606,66 @@ class TypeRelationTest extends AnyFunSuite:
     assert(left.allocatedTypeInstanceCount == 0)
     assert(right.allocatedTypeInstanceCount == 0)
     detach()
+
+  test("member lookup shares repeated marked receivers and retains each annotation"):
+    // Source diagnostics cannot measure how many entries survive repeated
+    // observations of the same class through an equivalent scope path.
+    val h = new Harness
+    import h.given
+    val name: Tree.Ident = Tree.Ident("Box")
+    val symbol = ClassSymbol(Tree.TypeDef(Cls, name, N), name)
+    val member = BlockMemberSymbol("read", Nil)
+    val method = TermSymbol(Fun, S(symbol), Tree.Ident("read"))
+    val definition = TermDefinition(Fun, member, method, Nil, Nil, N, N, N, TermDefFlags.empty,
+      Modulefulness.none, Nil, N)(N, N, N)
+    val cls = ClassDef.Plain(N, Cls, symbol, BlockMemberSymbol("Box", Nil), Nil, N,
+      ObjBody(Term.Blk(definition :: Nil, Term.UnitVal())), N, Nil, Nil, N, Nil)(N, N, N)
+    h.state.state.lexicalBoundaries(symbol) = Set.empty
+    val boundary = ResolutionBoundary(TermSymbol(Fun, N, Tree.Ident("use")))
+    val cache = h.state.state.membersCache
+    def read(site: FlowSymbol): Unit =
+      val annotation = Term.UnitVal()
+      val box = NominalInstanceView(cls, Map.empty, N)(S(annotation), ShapeProvenance.empty)(h.resolver)
+      val marked = MarkedShape.enter(box, boundary, S(site))
+      marked.getMember("read") match
+        case MemberLookup.Declared(member = target, annotation = origin) =>
+          assert(target eq member)
+          assert(origin.contains(annotation))
+        case _ => fail("Expected the declared method")
+    val site = FlowSymbol.app()
+    (1 to 3000).foreach(_ => read(site))
+    assert(cache.localSize == 1)
+    read(FlowSymbol.app())
+    assert(cache.localSize == 2)
+
+  test("equal receiver views do not exchange field symbols or diagnostic paths through the cache"):
+    val h = new Harness
+    import h.given
+    val source = Term.UnitVal()
+    val fieldType = TypeArgument.invariant(h.tpe(TypeShape.Unit))
+    val parent = h.state
+    val child = new Elaborator.State().newResolverState.context.inGraph(parent)
+    def check(using state: ResolutionContext): Unit =
+      val evidence = ShapeProvenance.empty.withTypeOrigin(Term.UnitVal())
+      val unknown = UnknownValueShape(source, fromPublicInterface = true)(evidence)
+      val field = RcdField.signature(Term.Lit(Tree.StrLit("value")), source, signatureParams = Nil,
+        mut = false, mutableRecord = false, symbol = N)
+      val record: Term.Rcd = Term.Rcd(false, field :: Nil)
+      val declared = RecordTypeShape(Map("value" -> fieldType), Set.empty, Map.empty)(
+        record, Vector(RecordTypeShape.Declaration(record, Map("value" -> field))))
+      val combined = IntersectionView(unknown :: declared :: Nil)
+      combined.getMember("value") match
+        case MemberLookup.All(MemberLookup.Unknown(provenance = path) :: MemberLookup.Typed(field = target) :: Nil) =>
+          assert(path eq evidence)
+          assert(target eq field.tsym)
+        case _ => fail("Expected both components of the intersection")
+    check(using parent)
+    val size = parent.state.membersCache.localSize
+    (1 to 100).foreach: _ =>
+      check(using child)
+      check(using parent)
+    assert(parent.state.membersCache.localSize == size)
+    assert(child.state.membersCache.localSize(using child) == size)
 
   test("closed nominal candidates do not multiply along generic substitution paths"):
     // A worksheet can check the selected member, but cannot detect redundant
@@ -860,8 +920,8 @@ class TypeRelationTest extends AnyFunSuite:
     // reuse after saturation, which their golden output cannot observe.
     val h = new Harness
     import h.given
-    val left = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
-    val right = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val left = testResolution(Term.UnitVal())
+    val right = testResolution(Term.UnitVal())
     def recursive(resolution: TypeResolution): Unit =
       val next = RcdField.signature(Term.Lit(Tree.StrLit("next")), Term.UnitVal(), signatureParams = Nil, mut = false, mutableRecord = false, symbol = N)
       val source: Term.Rcd = Term.Rcd(false, List(next))

@@ -52,6 +52,9 @@ object NewResolverState:
     def get(key: K)(using ResolutionContext): Opt[V] =
       val value = lookup(key)
       if value == null then N else S(value.nn)
+    /** Entries retained by this context, excluding those visible only through an inherited lookup. */
+    private[semantics] def localSize(using context: ResolutionContext): Int =
+      entries.get(context).fold(0)(_.size)
     def getOrElseUpdate(key: K, value: => V)(using ResolutionContext): V =
       val previous = lookup(key)
       if previous != null then previous.nn else
@@ -173,7 +176,7 @@ final class NewResolverState(val owner: Elaborator.State):
   private[semantics] val shapeIdentities = mutable.HashMap.empty[ShapeIdentity.View, ShapeIdentity.View]
   private[semantics] val substitutions = mutable.HashMap.empty[TypeSubstitution, TypeSubstitution]
   private[semantics] val typeReferences = new DeclaredType.References(substitutions)
-  val membersCache: Cache[(TermShape, MemberKey), MemberLookup] =
+  val membersCache: Cache[(ShapeIdentity.Key, MemberKey), (NonMarkedShape, MemberLookup)] =
     new Cache(_.membersCache, identity)
   // Shape components of cache keys use ShapeIdentity.key, like hosts' candidates.
   val spreadInputs: Cache[Object, mutable.Set[ShapeIdentity.Key]] =
@@ -309,7 +312,7 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.unguardedTypeDependencies, identity)
   val regularTypes: Cache[TypeResolution, Bool] =
     new Cache(_.regularTypes, identity)
-  // Shared by every use of the same formula, so the combinations have no source (see DeclaredType.shared).
+  // Every use of the same formula shares one source-free combination (see TypeResolution.synthesized).
   val combinedTypes: Cache[TypeFormula[DeclaredType], DeclaredType] =
     new Cache(_.combinedTypes, identity)
   val capturedArguments: Cache[TypeArgument, DeclaredType] =
@@ -415,9 +418,11 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.patternRefinements, identity)
   val primitiveTypes: Cache[ClassSymbol, DeclaredType] =
     new Cache(_.primitiveTypes, identity)
+  private[semantics] val operatorResults: Cache[(App, ClassSymbol), DeclaredType] =
+    new Cache(_.operatorResults, identity)
   val extremeTypes: Cache[Bool, DeclaredType] =
     new Cache(_.extremeTypes, identity)
-  val abstractTypes: Cache[TypeResolution, DeclaredType] =
+  val abstractTypes: Cache[NewSel, DeclaredType] =
     new Cache(_.abstractTypes, identity)
   val omittedTypes: Cache[(TypeResolution, VarSymbol), DeclaredType] =
     new Cache(_.omittedTypes, identity)
@@ -915,6 +920,9 @@ final class ResolutionContext private[semantics] (
     canonical(null, _.alternativeFields, fields.toSet)(new RecordFieldAlternativesSymbol(fields)(using owner))
   def canonicalInstance(tpe: DeclaredType)(make: => InstanceShape): InstanceShape =
     canonical(tpe.resolution, _.instanceShapes, tpe)(shapeView(tpe.instances)(make))
+  /** All activations of a builtin application observe the same primitive result classes. */
+  private[semantics] def operatorResult(site: App, cls: ClassSymbol)(make: => DeclaredType): DeclaredType =
+    canonical(site, _.operatorResults, (site, cls))(make)
   def spreadFlow(spread: Term)(make: => IterationFlow): IterationFlow =
     canonical(spread, _.spreadElements, spread)(make)
   def typeParameter(symbol: VarSymbol): TypeShape.Parameter =

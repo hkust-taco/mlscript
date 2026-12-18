@@ -21,7 +21,7 @@ class CanonicalTypeTest extends AnyFunSuite:
     val allocation = allocationCounter
     given owner: Elaborator.State = new Elaborator.State
     given context: ResolutionContext = owner.newResolverState.context
-    val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val resolution = testResolution(Term.UnitVal())
     val alias = TypeAliasSymbol(syntax.Tree.Ident("Alias"))
     val witness = NamespaceWitness.Written(Term.UnitVal())
     val plans = Vector(N, S(TypeNamespaces.single(alias, witness)))
@@ -56,7 +56,7 @@ class CanonicalTypeTest extends AnyFunSuite:
     given owner: Elaborator.State = new Elaborator.State
     val source = owner.newResolverState.context
     val consumer = new Elaborator.State().newResolverState.context
-    val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val resolution = testResolution(Term.UnitVal())
     val alias = TypeAliasSymbol(syntax.Tree.Ident("Alias"))
     val annotation = TypeNamespaces.single(alias, NamespaceWitness.Written(Term.UnitVal()))
     val leaf = DeclaredType(resolution, Map.empty, TypeSubstitution.empty, true)(N)(using source)
@@ -86,7 +86,7 @@ class CanonicalTypeTest extends AnyFunSuite:
     val allocation = allocationCounter
     given owner: Elaborator.State = new Elaborator.State
     given context: ResolutionContext = owner.newResolverState.context
-    val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val resolution = testResolution(Term.UnitVal())
     val a = new VarSymbol(syntax.Tree.Ident("A"), mut = false)
     val b = new VarSymbol(syntax.Tree.Ident("B"), mut = false)
     def tree(depth: Int): DeclaredType =
@@ -115,7 +115,7 @@ class CanonicalTypeTest extends AnyFunSuite:
     val allocation = allocationCounter
     given owner: Elaborator.State = new Elaborator.State
     given context: ResolutionContext = owner.newResolverState.context
-    val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val resolution = testResolution(Term.UnitVal())
     val tpe = DeclaredType(resolution, Map.empty, TypeSubstitution.empty, true)(N)
     for arity <- 1 :: 64 :: Nil do
       val parameters = List.fill(arity)(DeclaredParam(S(tpe), FldFlags.empty))
@@ -141,7 +141,7 @@ class CanonicalTypeTest extends AnyFunSuite:
   test("independent constructions share a bounded canonical type DAG"):
     given owner: Elaborator.State = new Elaborator.State
     given context: ResolutionContext = owner.newResolverState.context
-    val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val resolution = testResolution(Term.UnitVal())
     val a = new VarSymbol(syntax.Tree.Ident("A"), mut = false)
     val b = new VarSymbol(syntax.Tree.Ident("B"), mut = false)
     def tree(): DeclaredType =
@@ -160,18 +160,20 @@ class CanonicalTypeTest extends AnyFunSuite:
   test("synthesized observations share a bounded graph of per-use views"):
     given owner: Elaborator.State = new Elaborator.State
     given context: ResolutionContext = owner.newResolverState.context
-    val source = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val source = testResolution(Term.UnitVal())
     val leaf = DeclaredType(source, Map.empty, TypeSubstitution.empty, true)(N)
     val depth = 32
-    def shape(child: DeclaredType): TypeShape =
+    given Raise = diagnostic => fail(diagnostic.theMsg)
+    def shape(child: DeclaredType): TypeShape.Combined =
       TypeShape.Combined(TypeFormula.atom(child).union(TypeFormula.atom(child.withPolarity(false))))
     val layers = (1 to depth).scanLeft(leaf): (child, _) =>
-      DeclaredType.synthesized(source, shape(child))
+      TypeResolution.synthesized(shape(child))
     val retained = scala.collection.mutable.Set.empty[Identity[DeclaredType]]
     for _ <- 0 until 100 do
       var current = DeclaredType(source, Map.empty, TypeSubstitution.empty, true)(N)
       layers.tail.foreach: cached =>
-        current = cached.withInterpretation(shape(current))
+        current = TypeResolution.synthesized(shape(current))
+        assert(current.resolution eq cached.resolution)
         retained += new Identity(current)
     assert(retained.size <= depth)
 
@@ -180,7 +182,7 @@ class CanonicalTypeTest extends AnyFunSuite:
     val source = owner.newResolverState.context
     val consumer = new Elaborator.State().newResolverState.context
     val other = new Elaborator.State().newResolverState.context
-    val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val resolution = testResolution(Term.UnitVal())
     val a = new VarSymbol(syntax.Tree.Ident("A"), mut = false)
     val b = new VarSymbol(syntax.Tree.Ident("B"), mut = false)
     def tree()(using ResolutionContext): DeclaredType =
@@ -206,7 +208,7 @@ class CanonicalTypeTest extends AnyFunSuite:
     given owner: Elaborator.State = new Elaborator.State
     val source = owner.newResolverState.context
     val consumer = new Elaborator.State().newResolverState.context
-    val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val resolution = testResolution(Term.UnitVal())
     val alias = TypeAliasSymbol(syntax.Tree.Ident("Alias"))
     val other = TypeAliasSymbol(syntax.Tree.Ident("Other"))
     val argument = VarSymbol(syntax.Tree.Ident("A"), mut = false)
@@ -236,7 +238,7 @@ class CanonicalTypeTest extends AnyFunSuite:
   test("repeated alias annotations and diagnostic views reuse canonical references"):
     given owner: Elaborator.State = new Elaborator.State
     given context: ResolutionContext = owner.newResolverState.context
-    val resolution = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val resolution = testResolution(Term.UnitVal())
     val alias = TypeAliasSymbol(syntax.Tree.Ident("Alias"))
     val witness = NamespaceWitness.Written(Term.UnitVal())
     val plain = DeclaredType(resolution, Map.empty, TypeSubstitution.empty, true)(N)
