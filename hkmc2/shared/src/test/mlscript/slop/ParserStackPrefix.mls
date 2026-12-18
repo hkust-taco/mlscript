@@ -1,0 +1,53 @@
+:.
+:checkIR
+
+open annotations.{ compile }
+
+// Parse 1 - 2 - ... - n with right association. Each shift leaves a pending
+// subtraction around the remaining input. Only the innermost one can reduce.
+object End
+data class Token(value, tail)
+data class Read(input)
+data class Pending(lhs, rhs)
+data class Result(value)
+
+let visits = 0
+fun visit() = {
+  set visits += 1
+  true
+}
+//│ visits = 0
+
+pattern Context(pattern Hole) =
+  | Hole
+  | Pending(_ where visit(), Context(Hole))
+
+pattern Action =
+  | Read(Token(x, Token("-", rest))) => Pending(x, Read(rest))
+  | Read(Token(x, End)) => Result(x)
+  | Pending(x, Result(y)) => Result(x - y)
+
+pattern Step = Context(Action)
+pattern Parse = Step as Parse | _
+
+fun compare(n) = {
+  let input = Token(n, End)
+  let i = n
+  while i > 1 do
+    set i -= 1
+    set input = Token(i, Token("-", input))
+  let start = Read(input)
+  set visits = 0
+  let ordinary = if start is Parse(Result(x)) then x
+  let prefixVisits = visits
+  set visits = 0
+  let compiled = if start is @compile Parse(Result(y)) then y
+  [ordinary, compiled, prefixVisits, visits]
+}
+
+// Count descents through Pending with a guard that always succeeds.
+// Restarting at the root visits prefixes of lengths 0 through n-1 and
+// n-2 back down to 0. The machine descends through each frame once.
+:expect [[-2, -2, 9, 3], [-4, -4, 49, 7], [-8, -8, 225, 15], [-16, -16, 961, 31]]
+[compare(4), compare(8), compare(16), compare(32)]
+//│ = [[-2, -2, 9, 3], [-4, -4, 49, 7], [-8, -8, 225, 15], [-16, -16, 961, 31]]
