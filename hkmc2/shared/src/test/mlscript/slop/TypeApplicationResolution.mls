@@ -78,3 +78,16 @@ type TooMany = Pair[Int, Int, Str]
 //│ ╟── The type parameters are declared here.
 //│ ║  l.XX: 	class Pair[A, B]()
 //│ ╙──      	^^^^^^^^^^^^^^^^^^
+
+// A projected argument also needs validation inside its bound.
+:e
+private fun projected(x: Pair[out Pair[Int, Str, Int], Str]) = x
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	private fun projected(x: Pair[out Pair[Int, Str, Int], Str]) = x
+//│ ║        	                                  ^^^^^^^^^^^^^^^^^^^
+//│ ╟── Type 'Pair' accepts at most 2 type arguments, but got 3.
+//│ ║  l.+1: 	private fun projected(x: Pair[out Pair[Int, Str, Int], Str]) = x
+//│ ║        	                                  ^^^^^^^^^^^^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.XX: 	class Pair[A, B]()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^

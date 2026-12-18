@@ -526,7 +526,6 @@ final class ResolutionContext private[semantics] (
     */
   def completeBlock(block: Statement): Unit =
     val visited = mutable.Set.empty[Identity[Statement]]
-    val validatedTypes = mutable.Set.empty[TypeResolution]
     def pattern(pat: Pattern): Unit =
       pat match
         case ctor: Pattern.Constructor => data(ctor)
@@ -546,11 +545,7 @@ final class ResolutionContext private[semantics] (
       statement match
         // Bind even unused syntax to this unit. Otherwise its first consumer
         // could become the owner of an imported node's original listener buffer.
-        case term: Term =>
-          data(term)
-          // Forward references and wildcard candidates have settled. Report
-          // errors while the defining block can mark its own applications.
-          term.typeInterpretation.foreach(_.validate(validatedTypes))
+        case term: Term => data(term)
         case _ => ()
       statement match
         case application: App => data(application.callableTargets)
@@ -569,6 +564,11 @@ final class ResolutionContext private[semantics] (
         case New(_, _, refinement) => refinement.foreach(r => visit(r._2.blk))
         case _ => ()
       statement.subStatements.foreach(visit)
+      // Validate each written name and application once, after its children.
+      // A constructor must resolve unambiguously before it can impose an arity.
+      statement match
+        case term: Term => term.typeInterpretation.foreach(_.validate())
+        case _ => ()
     visit(block)
     state.wildcardMisses.foreach: (ref, sources) =>
       if !hasError(ref) then
