@@ -1749,7 +1749,7 @@ extends Importer:
     if newResolution then interp match
       case Trm | Annt => requireTerm(ref)
       case Rcvr(_) => listenReceiver(ref)(_ => ())
-      case Tpe => ref.typeInterpretation = S(typeResolution(ref))
+      case Tpe => typeResolution(ref).requireType()
       case _ => ()
     ref
 

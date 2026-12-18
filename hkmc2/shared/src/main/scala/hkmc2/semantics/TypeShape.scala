@@ -200,15 +200,21 @@ object TypeShape:
   */
 final class TypeResolution private (val source: Term, report: Ls[(Message, Opt[Loc])] => Unit) extends Host[TypeShape]:
   override def toString: Str = s"TypeResolution($source)"
-  private var reported = false
-  def hasErrors: Bool = reported
+  import TypeResolution.Validation
+  private var validation = Validation.Inferred
+  def hasErrors: Bool = validation == Validation.Reported
+
+  // Interpreting a value as a possible type (e.g. a parent selection)
+  // does not oblige it to denote a type. Only written types require validation.
+  private[semantics] def requireType()(using ResolutionContext): Unit =
+    if validation == Validation.Inferred && rctx.canResolve(this) then validation = Validation.Written
   def showDbg(using DebugPrinter): Str = s"type of ${source.showDbg}"
   def publish(shape: TypeShape)(using ResolutionContext): Unit =
     if currentShapes.add(shape) then notifyShapeListeners(shape)
   def listen(listener: ShapeListener[TypeShape])(using ResolutionContext): Unit =
     subscribeToShapes(listener)
-  def fail(messages: Ls[(Message, Opt[Loc])]): Unit = if !reported then
-    reported = true
+  def fail(messages: Ls[(Message, Opt[Loc])]): Unit = if !hasErrors then
+    validation = Validation.Reported
     report(messages)
 
   // Captures and selected declarations can put a name's candidates behind
@@ -226,7 +232,7 @@ final class TypeResolution private (val source: Term, report: Ls[(Message, Opt[L
     * once per use and could cross into other compilation units.
     */
   private[semantics] def validate(): Unit =
-    if originalData.completed then return
+    if originalData.completed || validation != Validation.Written then return
     import TypeShape.*
     import Message.MessageContext
     val resolved = target
@@ -273,6 +279,9 @@ final class TypeResolution private (val source: Term, report: Ls[(Message, Opt[L
   * receive late bounds must be available before following recursive edges.
   */
 object TypeResolution:
+  private enum Validation:
+    case Inferred, Written, Reported
+
   private def at(source: Term)(using context: ResolutionContext): TypeResolution =
     new TypeResolution(source, messages => context.reportResolutionError(source, messages))
 
@@ -307,12 +316,12 @@ object TypeResolution:
     * Their inferred graph and listeners belong to this consumer.
     */
   private[semantics] def written(term: Term)(initialize: TypeResolution => Unit)(using ResolutionContext): TypeResolution =
-    val cache = rctx.state.typeInterpretations
-    cache.get(term).orElse(term.typeInterpretation) match
+    term.typeInterpretation.orElse(rctx.state.foreignInterpretations.get(term)) match
       case S(result) => result
       case N =>
         val result = at(term)
-        cache(term) = result
+        if (term ne Term.Missing) && rctx.canResolve(term) then term.typeInterpretation = S(result)
+        else rctx.state.foreignInterpretations(term) = result
         initialize(result)
         result
 

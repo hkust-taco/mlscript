@@ -257,8 +257,8 @@ final class NewResolverState(val owner: Elaborator.State):
   // Keyed like inference candidates (see ShapeIdentity), so each candidate has one awaited type.
   val awaitedValues: Cache[(ShapeIdentity.Key, TypeSubstitution), DeclaredType] =
     new Cache(_.awaitedValues, identity)
-  val typeInterpretations: Cache[Term, TypeResolution] =
-    new Cache(_.typeInterpretations, identity)
+  val foreignInterpretations: Cache[Term, TypeResolution] =
+    new Cache(_.foreignInterpretations, identity)
   // Qualification can deliver the same declaration in several environments.
   // Its open source type is shared before any environment observes the body.
   val selectedTypes: Cache[(Term, TypeSymbol), TypeResolution] =

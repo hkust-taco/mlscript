@@ -202,7 +202,7 @@ class NewResolver:
     * need their own interpretations: erasure may consume the arrows as physical parameter lists.
     */
   def registerSignature(sign: Term)(using ResolutionContext): Unit =
-    sign.typeInterpretation = S(typeResolution(sign))
+    typeResolution(sign).requireType()
     sign match
       case Forall(params, _, body) =>
         params.foreach: param =>
@@ -2082,7 +2082,7 @@ class NewResolver:
     * `site` is the term that produces these values, where diagnostics report them. */
   private def constrainBy(sign: Term, site: Term)(values: Listener => Unit)(using ResolutionContext): Unit =
     val resolution = typeResolution(sign)
-    sign.typeInterpretation = S(resolution)
+    resolution.requireType()
     val expected = declaredType(resolution, Map.empty)
     values(shape => inferTypeArguments(expected.instantiate(rctx.instances), shape, Nil, S(site)))
 
