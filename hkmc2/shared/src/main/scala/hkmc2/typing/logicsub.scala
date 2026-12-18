@@ -108,8 +108,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           // log(s"Type application: ${cls.nme} with ${targs}")
           typeSymbol(cls) match
             case S(tpeSym) =>
-              if tpeSym.nme === "Any" then Top // FIXME hygiene
-              else if tpeSym.nme === "Nothing" then Bot // FIXME hygiene
+              if tpeSym === ctx.prim.builtins.Any then Top
+              else if tpeSym === ctx.prim.builtins.Nothing then Bot
               else
                 val defn = tpeSym.defn.get
                 if targs.length != defn.tparams.length then return typeArgumentError(ty, defn, targs.length)

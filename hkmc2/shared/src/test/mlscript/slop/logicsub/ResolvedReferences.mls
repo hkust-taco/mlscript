@@ -9,3 +9,9 @@ identity(1)
 // Both occurrences of A refer to the binder in the separate signature.
 fun polymorphicIdentity: [A] -> (A -> A)
 fun polymorphicIdentity(x) = x
+
+// Only the prelude declarations denote the top and bottom types.
+class Any()
+class Nothing()
+fun shadow(a: Any, b: Nothing) = [a, b]
+//│ Signature of shadow: (Any, Nothing) -> Object & {0: Any, 1: Nothing}
