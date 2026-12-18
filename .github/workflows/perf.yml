@@ -73,7 +73,9 @@ jobs:
       - name: Measure
         if: ${{ !inputs.jvm_baseline }}
         # caffeinate keeps the machine awake while it measures.
-        run: caffeinate -dimsu python3 perf/bench.py --build --out perf/results
+        run: |
+          caffeinate -dimsu python3 perf/bench.py --build --out perf/results
+          cat perf/results/patterns.md >> "$GITHUB_STEP_SUMMARY"
 
       # Leave the exclusion list empty if GitHub is unavailable. Keep the token out of builds.
       - name: Find regressions already confirmed on the merged PR

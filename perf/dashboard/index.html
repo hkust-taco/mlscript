@@ -87,12 +87,13 @@ footer{margin-top:32px;color:var(--ink2);font-size:13px}
 <script>
 {
 const APPS = ['parsing', 'nofib'];
-const COLORS = {parsing: 'var(--s1)', nofib: 'var(--s2)', '': 'var(--s0)'};
+const COLORS = {parsing: 'var(--s1)', nofib: 'var(--s2)', ordinary: 'var(--s1)', compiled: 'var(--s2)', '': 'var(--s0)'};
 // Sections, in order; a metric goes to the first section whose test matches its name (app prefix removed).
 const SECTIONS = [
   {id: 'time', short: 'Time', title: 'Time: compiling (JVM and Scala.js) and running the emitted JS', test: (m, unit) => /^(compile|run) \//.test(m) && unit === 'ms'},
   {id: 'memory', short: 'Memory', title: 'Memory: allocation, retained heap and peak RSS while compiling and running', test: m => /^(compile|run) \//.test(m)},
   {id: 'worksheet', short: 'Worksheet session', title: 'Worksheet session: load time and retained memory', test: m => /^worksheet/.test(m)},
+  {id: 'patterns', short: 'Patterns', title: 'Recursive patterns · ordinary and compiled', test: m => m.startsWith('patterns / ')},
   {id: 'other', short: 'Other', title: 'Other', test: () => true},
 ];
 // The headline tiles: [label, metric, apps to average (geometric mean), or '' for a single metric].
@@ -133,16 +134,21 @@ function commits() {
 function split(name) {
   const i = name.indexOf(' / ');
   const app = name.slice(0, i);
-  return APPS.includes(app) ? [app, name.slice(i + 3)] : ['', name];
+  return i > 0 && Object.hasOwn(COLORS, app) ? [app, name.slice(i + 3)] : ['', name];
 }
 
-// The display unit of a chart: seconds or GB when its largest value is at least 1000 ms or MB.
-const scaleFor = (unit, max) => unit === 'ms' && max >= 1000 ? ['s', 1 / 1000] : unit === 'MB' && max >= 1000 ? ['GB', 1 / 1024] : [unit, 1];
+function scaleFor(unit, max) {
+  if (unit === 'us') return max >= 1000 ? ['ms', 1 / 1000] : ['µs', 1];
+  if (unit === 'ms' && max >= 1000) return ['s', 1 / 1000];
+  if (unit === 'MB' && max >= 1000) return ['GB', 1 / 1024];
+  return [unit, 1];
+}
 const chartTitle = m => m.replace(/^compile \/ (.*)$/, 'Compile, $1').replace(/^run \/ JS$/, 'Run, emitted JS')
   .replace(/^run \/ (.*)$/, 'Run, $1').replace(/^worksheet \/ load \/ (.*)$/, 'Load, $1').replace(/^worksheet \/ /, '');
 // Historical series have fixed windows. For a future window with an unknown
 // sample count, retain the published warm-up label.
 function chartHeading(metric) {
+  metric = metric.replace(/^patterns \/ /, '');
   const match = /^compile \/ JVM (warm|allocated)(?: \((\d+) warm-ups\))?$/.exec(metric);
   if (!match) return chartTitle(metric);
   const numbers = {3: '4–11', 12: '13–16', 40: '41–50'}[match[2] || 3];
@@ -151,6 +157,7 @@ function chartHeading(metric) {
 
 const fmt = (v, unit) => {
   if (v == null || isNaN(v)) return '–';
+  if (unit === 'us') return v >= 1000 ? (v / 1000).toFixed(2) + ' ms' : v.toFixed(2) + ' µs';
   if (unit === 'ms' && v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 1 : 2) + ' s';
   if (unit === 'MB' && v >= 1000) return (v / 1024).toFixed(2) + ' GB';
   return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + unit;
@@ -222,7 +229,9 @@ function render() {
 
   // —— Summary ——
   const ratio = (n, a, b) => { const x = val(a, n), y = val(b, n); return x && y ? x / y : NaN; };
-  const counted = unit => names.filter(n => unitOf(n) === unit && !informational(n));
+  // Each ratio compares the same metric in the same unit across two commits.
+  const counted = unit => names.filter(n => !informational(n) &&
+    (unitOf(n) === unit || (unit === 'ms' && unitOf(n) === 'us')));
   const index = (unit, base) => geomean(counted(unit).map(n => ratio(n, last, base)).filter(x => x > 0));
   const tile = (k, latest, rPrev, rFirst, series, changeClass, note = '') => {
     const pts = series.filter(v => v != null && !isNaN(v));
@@ -329,7 +338,7 @@ function drawChart(fig, rows, baselineIndex) {
   const key = a => a ? `${a} / ${metric}` : metric;
   const svg = fig.querySelector('svg');
   const showRanges = $('warm-ranges').checked &&
-    /^compile \/ (?:JS warm|JVM (?:warm|allocated)(?: \(\d+ warm-ups\))?)$/.test(metric);
+    /^(?:patterns \/ )?compile \/ (?:JS warm|JVM (?:warm|allocated)(?: \(\d+ warm-ups\))?)$/.test(metric);
   const byApp = new Map();
   for (const app of available) {
     const name = key(app);
