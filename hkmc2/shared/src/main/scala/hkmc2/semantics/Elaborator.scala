@@ -4216,6 +4216,10 @@ extends Importer:
           // avoid redundantly redeclaring symbols in `Scope` during code
           // generation, which triggers the assertion in `Scope.addToBindings`.
           val parameterSymbol = VarSymbol(symbol.id, erasedType = N, mut = false)
+          // A transform and its inner pattern share a lexical scope. Forward
+          // each binding to its lambda parameter once, retaining the activation
+          // on the event. Matching another input needs no new subscription.
+          if newResolution then symbol.subscribeToShapes(event => parameterSymbol.inferenceHost.publish(event))
           (name -> parameterSymbol, symbol -> parameterSymbol)
       .toList.unzip
       Transform(pattern, correspondence, term(rhs, Trm)(using ctx ++ contextEntries))
