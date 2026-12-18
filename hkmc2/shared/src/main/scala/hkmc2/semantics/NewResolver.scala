@@ -20,9 +20,14 @@ import Elaborator.*
   * detection need every possible target. Approximate complicated relationships
   * by joining their flows, even when lengths or correlations are lost.
   */
-class NewResolver:
-  self: Elaborator =>
-  import tl.*
+final class NewResolver(prelude: Ctx, config: Config):
+  // Exported shapes and their listeners keep these operations. Only the
+  // consumer delivering an event can supply its diagnostics and graph owner.
+  private given (using ResolutionContext): TraceLogger = rctx.trace
+  private given (using ResolutionContext): Raise = rctx.diagnosticReporter
+  private given (using ResolutionContext): Elaborator.State = rctx.owner
+  private val newResolution = config.language.useNewResolution
+  private val unit: Term.UnitVal = Term.UnitVal()
   import ResolutionContext.Listener
   import TupleLayout.Arity
   import ShapeObserver.{ValueListener, ProbeListener}
@@ -1859,7 +1864,7 @@ class NewResolver:
     // consumes a candidate's entry site and the new entry supplies its own.
     // Deferred references use exactly the same transport as ordinary values.
     // The nested trace shows the carrier standing in for `base` (see markCarrier).
-    trace[DeclaredType | ContextualType](dbg"transportType ${base.resolution.showDbg} (previous = ${previous.map(_.showDbg)}, marks = ${marks.map(_.showDbg)})"):
+    rctx.trace.trace[DeclaredType | ContextualType](dbg"transportType ${base.resolution.showDbg} (previous = ${previous.map(_.showDbg)}, marks = ${marks.map(_.showDbg)})"):
       markCarrier.exit(previous).exit(marks) match
         case Marked(_, NoMarks) => base
         case Marked(_, path: SomeMarks) =>
@@ -3779,7 +3784,7 @@ class NewResolver:
     * a head that names a pattern definition. `listenPreservation` gives the answer that follows
     * from the resolution of these heads; this cheaper test spares the patterns that need no search.
     */
-  protected def preservesInput(pat: Pattern): Bool = pat match
+  private[semantics] def preservesInput(pat: Pattern): Bool = pat match
     case Pattern.Wildcard() | Pattern.Literal(_) | Pattern.Range(_, _, _) | Pattern.Negation(_) => true
     case Pattern.Alias(inner, _) => preservesInput(inner)
     case Pattern.Guarded(inner, _) => preservesInput(inner)
@@ -3901,7 +3906,7 @@ class NewResolver:
     * returns `output` returns its input. `patterns` are the patterns whose outputs make the value
     * of `output` (see `listenPreservation`).
     */
-  protected def decideOutput(output: RebuiltOutput[Term], patterns: Ls[Pattern])(using ResolutionContext): Unit =
+  private[semantics] def decideOutput(output: RebuiltOutput[Term], patterns: Ls[Pattern])(using ResolutionContext): Unit =
     listenPreservation(patterns)(keepsInput => output.decision.inferenceHost.publish(keepsInput))
 
   /** Call `receive` with each value of `decision` (see `PatternDecision`) in the activation of the caller. */
@@ -4334,7 +4339,7 @@ class NewResolver:
           case value: TermShape => narrow(value)
           case sym: SymShape => fromSymbol(sym, narrow, Term.Missing, _ => (), false)
       case _ =>
-        raise(ErrorReport(msg"This pattern is not supported during shape resolution." -> pattern.toLoc :: Nil))
+        rctx.report(ErrorReport(msg"This pattern is not supported during shape resolution." -> pattern.toLoc :: Nil))
   
   /** The head of a constructor pattern can name a member of an implicit namespace of the values
     * that reach its scrutinee, as a value can of the types that flow requires of it (see
@@ -4569,7 +4574,7 @@ class NewResolver:
         return
       case _ => ()
     val sh = appShapes.getOrElseUpdate((ShapeIdentity.key(lhs), res.resSym), {
-      log(dbg"appShape: lhs = ${lhs.shwDbg}, args = ${args.showDbg}, res = ${res.showDbg}")
+      rctx.trace.log(dbg"appShape: lhs = ${lhs.shwDbg}, args = ${args.showDbg}, res = ${res.showDbg}")
       new AppShape(lhs, args, res)
     })
     val (head, marks) = lhs.applicationHead
@@ -4587,9 +4592,9 @@ class NewResolver:
         // Protocol observations supply no arguments, so a rest parameter is empty.
         ps.variadic.foreach(v => constrainParameterIn(v.param,
           TupleShape(args, Nil)(this), callPath, instances, N, S(lhs)))
-    log(dbg"appShape isSaturated? ${sh.isSaturated}; head? ${sh.applicationHead._1.shwDbg}, ${sh.applicationHead._2.map(_.showDbg)}")
+    rctx.trace.log(dbg"appShape isSaturated? ${sh.isSaturated}; head? ${sh.applicationHead._1.shwDbg}, ${sh.applicationHead._2.map(_.showDbg)}")
     def register(using ResolutionContext) = publish(sh)
-    log(dbg"lhs ${lhs.isSaturated} ${lhs.unappliedParams.map(_.mapFirst(_.showDbg).mapSecond(_.map(_.showDbg)))}")
+    rctx.trace.log(dbg"lhs ${lhs.isSaturated} ${lhs.unappliedParams.map(_.mapFirst(_.showDbg).mapSecond(_.map(_.showDbg)))}")
     if lhs.isSaturated then
       // Marks transport a value across scopes; they do not apply arguments.
       // Inspect the value beneath them, retaining actual calls/instantiations
@@ -4637,7 +4642,7 @@ class NewResolver:
             // TODO: handle the constructor's scope exits
             register
           case _ =>
-            log(dbg"appShape: td.body = ${td.body}")
+            rctx.trace.log(dbg"appShape: td.body = ${td.body}")
             listenDefinitionResult(td, instances)(returned)
         case _ =>
           softAssert(res.isErroneous)
@@ -5196,14 +5201,14 @@ class NewResolver:
 
   /** `scope` is where `sel` is written, which determines the private members it can select. */
   def newSel(sel: NewSel, scope: SrcScope)(using ResolutionContext): Unit =
-    log(dbg"newSel? sel = ${sel.showDbg}")
+    rctx.trace.log(dbg"newSel? sel = ${sel.showDbg}")
     def visible(info: MemberLookup): MemberLookup = info.visibleFrom(scope.canAccessPrivatesOf, reportInaccessible = true)
     def member(info: MemberLookup, description: Message, diagnostic: Message => Ls[(Message, Opt[Loc])],
         instances: TypeSubstitution)(using ResolutionContext): Unit = info match
       case MemberLookup.All(members) => members.foreach(member(_, description, diagnostic, instances))
       case MemberLookup.Contextual(source, substitution) => member(source, description, diagnostic, instances.withOverrides(substitution))
       case MemberLookup.Found(bms, marks) if rctx.canResolve(sel) || sel.resolvedMembers.contains(bms.memberSymbol) =>
-        log(dbg"newSel member: bms = ${bms.memberSymbol.showDbg}, mss = ${marks.map(_.showDbg)}")
+        rctx.trace.log(dbg"newSel member: bms = ${bms.memberSymbol.showDbg}, mss = ${marks.map(_.showDbg)}")
         rctx.recordResolution(sel, sel.resolvedMembers.contains(bms.memberSymbol))(sel.resolvedMembers ::= bms.memberSymbol)
         publishMember(sel, bms, sel.resSym, marks, instances)
       case MemberLookup.Declared(member, bindings, marks, annotation) if rctx.canResolve(sel) || sel.resolvedMembers.contains(member) =>
@@ -5235,7 +5240,7 @@ class NewResolver:
       // selection, but cannot choose a different member for that old syntax.
       case _ => ()
     def select(shape: TermShape)(using ResolutionContext): Unit =
-      log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
+      rctx.trace.log(dbg"newSel: sel = ${sel.showDbg}, shape = ${shape.shwDbg}")
       admitMemberInput(shape, sel.id.name)
       member(visible(shape.getMember(sel.id.name)), msg"${shape.describe.capitalize}", shape.diagnostic, TypeSubstitution.empty)
     sel.cls match
@@ -5577,7 +5582,7 @@ class NewResolver:
           case N => listenResult(body)(publishActivated(host, _))
 
   def pipeTerm(from: Term, to: ShapeHost)(using ResolutionContext): Unit =
-    log(dbg"pipeTerm: from = ${from.showDbg}, to = ${to.showDbg}; ${to.currentShapes}")
+    rctx.trace.log(dbg"pipeTerm: from = ${from.showDbg}, to = ${to.showDbg}; ${to.currentShapes}")
     listenTerm(from): sh =>
       publishActivated(to, sh)
   
@@ -5602,6 +5607,25 @@ class NewResolver:
   private lazy val objectShape = NominalInstanceView(prelude.builtins.Object.defn.get, Map.empty, N)(N, ShapeProvenance.empty)(this)
   private def implicitParent(defn: ClassLikeDef): Opt[TermShape] =
     if defn.sym is prelude.builtins.Object then N else S(objectShape)
+
+  private[semantics] def seedParameter(symbol: VarSymbol, signature: Term)(using ResolutionContext): Unit =
+    listenTypeInstances(signature): shape =>
+      if symbol.currentShapes.add(shape) then symbol.notifyShapeListeners(shape)
+
+  private[semantics] def publishClassParent(symbol: ClassLikeSymbol & InnerSymbol, definition: ClassLikeDef)
+      (using ResolutionContext): Unit = definition.ext match
+    // TODO Should the base shape also carry the parent application's generics?
+    case S(parent) => listenTerm(parent)(shape => symbol.notifyShapeListeners(BaseShape(definition, S(shape))))
+    case N => symbol.notifyShapeListeners(BaseShape(definition, N))
+
+  private[semantics] def seedField(field: TermSymbol, signature: Term)(using ResolutionContext): Unit =
+    listenTypeInstances(signature)(writeField(field, _, Nil))
+
+  private[semantics] def resolveApplication(application: App)(using ResolutionContext): Unit = application.lhs match
+    // Builtin operators have no shapes of their own; see builtinApplication.
+    case Term.SimpleRef(op: BuiltinSymbol) => builtinApplication(op, application.rhs, application)
+    case Term.Ref(op: BuiltinSymbol) => builtinApplication(op, application.rhs, application)
+    case _ => listenTerm(application.lhs)(shape => appShape(shape, application.rhs, application))
 
   /** Register declaration edges even for unused classes. Parent lookup waits for forward
     * definitions and follows inherited members using the same shapes as ordinary selection.
@@ -5762,9 +5786,9 @@ class NewResolver:
   private def fromBMSAt(bms: BlockMemberSymbol, resSym: FlowSymbol, markss: Ls[Marks], listener: Listener,
       trm: Term, selected: ShapeListener[DefinitionSymbol[?]], receiver: Bool,
       specialization: Opt[(FlowSymbol, Ls[TypeArgument])])(using ResolutionContext): Unit =
-    log(dbg"listenBMS: bms = ${bms.describe}")
+    rctx.trace.log(dbg"listenBMS: bms = ${bms.describe}")
     bms.onComplete: () =>
-      log(dbg"listenedBMS: bms = ${bms.describe}")
+      rctx.trace.log(dbg"listenedBMS: bms = ${bms.describe}")
       valueTarget(bms, receiver) match
       case S(sym: (ModuleOrObjectSymbol | TermSymbol | ClassSymbol | PatternSymbol)) =>
         // Selection is independent of the selected value's shape. In particular,
@@ -5772,7 +5796,7 @@ class NewResolver:
         // Pattern resolution supplies its own interpretation of the selected head.
         selected(sym)
         val wrappedListener: Listener = sh =>
-          log(dbg"fromBMS: bms = ${bms.showDbg}, sh = ${sh.shwDbg}, flow = ${resSym.showDbg}, markss = ${markss.map(_.showDbg)}")
+          rctx.trace.log(dbg"fromBMS: bms = ${bms.showDbg}, sh = ${sh.shwDbg}, flow = ${resSym.showDbg}, markss = ${markss.map(_.showDbg)}")
           val sh0 = sh
           // Modules introduce no value boundary.
           val exited = sym match
@@ -5794,15 +5818,15 @@ class NewResolver:
             case value: TermShape => transportShape(value, markss)
             case NoShape => NoShape) match
             case NoShape =>
-              log(dbg"FILTER OUT ${sh.shwDbg} for ${sym.showDbg} % ${resSym.showDbg}")
+              rctx.trace.log(dbg"FILTER OUT ${sh.shwDbg} for ${sym.showDbg} % ${resSym.showDbg}")
             case sh: TermShape =>
               if sh0.isInstanceOf[MarkedShape[?]]
-              then log(dbg"MATCH ${sh.shwDbg} for ${sym.showDbg} % ${resSym.showDbg}")
-              else log(dbg"PUSH ${sh.shwDbg}")
+              then rctx.trace.log(dbg"MATCH ${sh.shwDbg} for ${sym.showDbg} % ${resSym.showDbg}")
+              else rctx.trace.log(dbg"PUSH ${sh.shwDbg}")
               listener(sh)
         sym.defn match
         case S(td: TermDefinition) if td.physicalParams.isEmpty || (td.k is syntax.RecordField) =>
-          log(dbg"listenTerm: td.body = ${td.body.fold("N")(_.showDbg)}")
+          rctx.trace.log(dbg"listenTerm: td.body = ${td.body.fold("N")(_.showDbg)}")
           val callerInstances = rctx.instances
           val instances = if isByName(td) then instantiateByName(td, resSym,
             ExitMark(ResolutionBoundary(td.tsym), S(resSym), NoMarks) :: markss, specialization, Map.empty)
@@ -6086,7 +6110,7 @@ class NewResolver:
       case TyApp(value, _) => resultFlow(value)
       case _ => sequence(term.subTerms)
 
-  protected def completesNormally(term: Term): Bool = resultFlow(term).normal
+  private[semantics] def completesNormally(term: Term): Bool = resultFlow(term).normal
 
   /** Function results include explicit returns, whereas listenTerm observes only
     * normal completion. Share this rule between calls, result checking, getters,
@@ -6099,7 +6123,7 @@ class NewResolver:
     flow.exits.getOrElse(N, Vector.empty).foreach(value => listenTerm(value)(listener))
 
   def listenTerm(trm: Term)(listener: Listener)(using ResolutionContext): Unit =
-    log(dbg"listenTerm: trm = ${trm.showDbg}")
+    rctx.trace.log(dbg"listenTerm: trm = ${trm.showDbg}")
     listenValue(trm, false)(listener)
 
   /** Member lookups only receive actual values. A namespace probe (see NamespaceProbe) has no
@@ -6182,7 +6206,7 @@ class NewResolver:
 
   private def listen(trm: Term, discardMarks: Bool)(receive: ShapeListener[Shape])(using ResolutionContext): Unit =
     val listener = activationListener(receive)
-    log(dbg"listen: trm = ${trm.showDbg}")
+    rctx.trace.log(dbg"listen: trm = ${trm.showDbg}")
     // A literal has one immutable shape. Overlapping tuple slices can read it
     // many times, but only its first read needs to observe the builtin class.
     trm match
@@ -6432,7 +6456,7 @@ class NewResolver:
         case _ => N
       def publish(parent: Opt[NominalInstanceView])(using ResolutionContext): Unit =
         listener(introShapes.getOrElseUpdate(intro, {
-          log(dbg"introShape: intro = $intro")
+          rctx.trace.log(dbg"introShape: intro = $intro")
           IntroShape(intro, parent)
         }))
       primitive match

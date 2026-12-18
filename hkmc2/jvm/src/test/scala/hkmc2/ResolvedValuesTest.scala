@@ -57,7 +57,7 @@ class ResolvedValuesTest extends AnyFunSuite:
     val directory = TestFolders.mainTestDir(os.pwd)
     given Config = Config.default(directory)
     given CompilerCtx = CompilerCtx.fresh(io.FileSystem.default, TestFolders.compilerPaths(os.pwd), summon[Config])
-    val resolver = Elaborator(TraceLogger.silent, directory, Elaborator.Ctx.empty)
+    val resolver = NewResolver(Elaborator.Ctx.empty, summon[Config])
     val block = new Term.Blk(Nil, Term.UnitVal())
     graph.resolvedValues.observeBlock(block, resolver)(())
     graph.context.completeBlock(block)

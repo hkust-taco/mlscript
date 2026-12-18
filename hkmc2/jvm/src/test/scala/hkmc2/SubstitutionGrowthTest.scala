@@ -411,7 +411,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
     given trace: TraceLogger = TraceLogger.silent
     given Config = Config.default(TestFolders.mainTestDir(os.pwd))
     given CompilerCtx = CompilerCtx.fresh(io.FileSystem.default, TestFolders.compilerPaths(os.pwd), summon[Config])
-    val resolver = Elaborator(trace, TestFolders.mainTestDir(os.pwd), Elaborator.Ctx.empty)
+    val resolver = NewResolver(Elaborator.Ctx.empty, summon[Config])
     val scheme = testResolution(Term.UnitVal())
     def binder(name: Str): VarSymbol =
       val symbol = VarSymbol(Tree.Ident(name), mut = false)
@@ -468,7 +468,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
     val h = new Harness
     import h.given
     val prelude = cctx.getPrelude(cctx.paths.preludeFile).ctx
-    val resolver = Elaborator(h.trace, TestFolders.mainTestDir(os.pwd), prelude)
+    val resolver = NewResolver(prelude, summon[Config])
     val tuple = TupleShape(Term.Tup(Nil)(Tree.DummyTup), Nil)(resolver)
     val instance = TypeSubstitution(h.instance(h.binder("A")) :: Nil)
     val activation = h.state.withInstances(instance)

@@ -195,7 +195,7 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
       resolver.listenInheritedParameterType(method, param, marks):
         // The override already receives its inherited type from the base parameter.
         case S(tpe) => resolver.exposeTypeHoles(tpe, unknown)
-        case N => resolver.publishParameter(param.sym, input.enter(marks))
+        case N => resolver.publishParameter(param.sym, input.enter(marks)(using rctx.trace))
 
   private def parameters(lists: Ls[(ParamList, Ls[Marks])], path: Path, method: Opt[TermDefinition])(using ResolutionContext): Unit =
     lists.foreach: (params, marks) =>

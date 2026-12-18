@@ -138,6 +138,7 @@ final class NewResolverState(val owner: Elaborator.State):
   def isOwnedSym(symbol: Symbol): Bool = symbol.getState is owner
   private[semantics] val contexts = mutable.Map.empty[(ResolutionContext, TypeSubstitution), ResolutionContext]
   private[semantics] var reporter: Raise | Null = null
+  private[semantics] var traceLogger: TraceLogger = TraceLogger.silent(using new DebugPrinter(S(owner)))
   private[semantics] val exposureInputs = mutable.LinkedHashMap.empty[(ShapeIdentity.Key, ResolutionContext), InterfaceExposure.Input]
   /** The overridable members of extensible classes and objects that [[InterfaceExposure]] reached,
     * each with the first exposure path that reached it. Erasure, which knows the parameters an
@@ -506,9 +507,19 @@ final class ResolutionContext private[semantics] (
     if canonical.isEmpty then base
     else state.contexts.getOrElseUpdate((base, canonical),
       new ResolutionContext(state, source, S(base), canonical))
-  def withReporter(raise: Raise): this.type =
+  def resolving[A](raise: Raise, trace: TraceLogger)(action: => A): A =
+    val previousReporter = state.reporter
+    val previousTrace = state.traceLogger
     state.reporter = raise
-    this
+    state.traceLogger = trace
+    try action finally
+      state.reporter = previousReporter
+      state.traceLogger = previousTrace
+  def trace: TraceLogger = state.traceLogger
+  // One adapter serves every operation in this context. It reads the active
+  // consumer's reporter on each call, so successive resolution passes can
+  // install different diagnostic collectors without retaining an earlier one.
+  private[semantics] lazy val diagnosticReporter: Raise = report
   def report(diagnostic: Diagnostic): Unit =
     assert(state.reporter != null, "Resolution requires a diagnostic collector")
     state.reporter.nn(diagnostic)

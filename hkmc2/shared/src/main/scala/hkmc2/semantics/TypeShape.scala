@@ -198,7 +198,7 @@ object TypeShape:
 /** Candidates are published during elaboration. Erasure reads the resulting graph; it
   * never performs lookup or resolves an alias by inspecting an elaborated definition.
   */
-final class TypeResolution private (val source: Term, report: Ls[(Message, Opt[Loc])] => Unit) extends Host[TypeShape]:
+final class TypeResolution private (val source: Term, diagnostic: TypeResolution.Diagnostic) extends Host[TypeShape]:
   override def toString: Str = s"TypeResolution($source)"
   import TypeResolution.Validation
   private var validation = Validation.Inferred
@@ -213,9 +213,12 @@ final class TypeResolution private (val source: Term, report: Ls[(Message, Opt[L
     if currentShapes.add(shape) then notifyShapeListeners(shape)
   def listen(listener: ShapeListener[TypeShape])(using ResolutionContext): Unit =
     subscribeToShapes(listener)
-  def fail(messages: Ls[(Message, Opt[Loc])]): Unit = if !hasErrors then
-    validation = Validation.Reported
-    report(messages)
+  def fail(messages: Ls[(Message, Opt[Loc])])(using ResolutionContext): Unit = if !hasErrors then
+    if rctx.canResolve(this) then validation = Validation.Reported
+    diagnostic match
+      case TypeResolution.Diagnostic.Source => rctx.reportResolutionError(source, messages)
+      case TypeResolution.Diagnostic.Derived(parent) => parent.fail(messages)
+      case TypeResolution.Diagnostic.Synthesized => lastWords("A synthesized type cannot fail validation")
 
   // Captures and selected declarations can put a name's candidates behind
   // a chain of references. These edges only unwrap syntax or point to the
@@ -231,7 +234,7 @@ final class TypeResolution private (val source: Term, report: Ls[(Message, Opt[L
     * locations. Following those edges here would revisit shared definitions
     * once per use and could cross into other compilation units.
     */
-  private[semantics] def validate(): Unit =
+  private[semantics] def validate()(using ResolutionContext): Unit =
     if originalData.completed || validation != Validation.Written then return
     import TypeShape.*
     import Message.MessageContext
@@ -282,15 +285,19 @@ object TypeResolution:
   private enum Validation:
     case Inferred, Written, Reported
 
-  private def at(source: Term)(using context: ResolutionContext): TypeResolution =
-    new TypeResolution(source, messages => context.reportResolutionError(source, messages))
+  private enum Diagnostic:
+    case Source, Synthesized
+    case Derived(parent: TypeResolution)
+
+  private def at(source: Term): TypeResolution =
+    new TypeResolution(source, Diagnostic.Source)
 
   private def derived(source: TypeResolution): TypeResolution =
-    new TypeResolution(source.source, source.fail)
+    new TypeResolution(source.source, Diagnostic.Derived(source))
 
   /** Validating a type node that resolution synthesizes complete cannot report an error. */
-  private def complete(source: Term)(using Raise): TypeResolution =
-    new TypeResolution(source, _ => softAssert(false, "A synthesized type cannot fail validation"))
+  private def complete(source: Term): TypeResolution =
+    new TypeResolution(source, Diagnostic.Synthesized)
 
   private def declared(node: TypeResolution)(using ResolutionContext): DeclaredType =
     DeclaredType(node, Map.empty, TypeSubstitution.empty, true)(N)
@@ -341,7 +348,7 @@ object TypeResolution:
 
   private[semantics] def extreme(top: Bool)(using ResolutionContext): DeclaredType =
     rctx.state.extremeTypes.getOrElseUpdate(top, {
-      val node = new TypeResolution(Term.Missing, _ => lastWords("A synthesized extreme type cannot be invalid"))
+      val node = complete(Term.Missing)
       fixed(node, if top then TypeShape.Top else TypeShape.Bottom)
     })
 
