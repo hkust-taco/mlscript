@@ -367,11 +367,14 @@ final case class SuffixCtx(suffix: Ls[SubOr], cont: KCtx)(using PrimCtx) extends
       val residual = SubOr.appendResidual(cs, suffix)
       if residual.nonEmpty then cont.addub(s, ub, S(residual))
 
-  // A source complement can only contain a pattern, but solving 1 <: A | B
-  // with A rigid can give B the lower bound 1 & ¬A. Opening the scheme
-  // makes A flexible. If B guards a continuation D, propagation then needs
-  // (1 <: A) ∨ D. See LogicSubtypingNegativeGuards.mls.
-  def addlb(lb: Type, s: InfVar)(using CCtx, TL, Raise) = ???
+  // Only a guard runs with a pending suffix. Reachability tests D <: ⊥
+  // and pattern tests D <: P can expose variables only positively in
+  // D & ¬P. This also holds after propagation: isolating X in L <: X | P
+  // gives L & ¬P <: X, and well-formedness requires P to be a pattern.
+  // A general comparison may infer a lower bound only in the final arm,
+  // which err hands back to the continuation without this suffix.
+  def addlb(lb: Type, s: InfVar)(using CCtx, TL, Raise): Unit =
+    assert(false, "A disjunction guard exposed a variable requiring a conditional lower bound")
 
   def err(parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])
       (using CCtx, TL, Raise, Scope) =
