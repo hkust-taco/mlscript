@@ -1258,7 +1258,14 @@ class NewResolver:
       union(lexicalBinders(application.src).map(_ ++ headBinders(application)), shapeSupport(application.receiver))
     case construction: NewShape =>
       union(lexicalBinders(construction.src).map(_ ++ ownBinders(construction.cls.defn.get)), shapeSupport(construction.receiver))
-    case tuple: TupleShape => tupleDependencies(tuple)
+    case tuple: TupleShape =>
+      // Rest parents can share a whole spread graph. Reuse its lexical
+      // dependencies once known. A forward target can refine N later.
+      val binders = rctx.state.tupleBinders
+      binders.get(tuple).orElse:
+        val result = tupleDependencies(tuple)
+        result.foreach(binders(tuple) = _)
+        result
     case record: RecordShape => recordDependencies(record)
     case specialized: SpecializedShape =>
       specialized.arguments.foldLeft(shapeSupport(specialized.declaration))((acc, argument) => union(acc, argumentSupport(argument)))
@@ -1292,6 +1299,26 @@ class NewResolver:
     case td: TermDefinition => td.tsym
     case cls: ClassLikeDef => cls.sym
     case alias: TypeDef => alias.sym
+
+  /** A parent with the same source, spread dependencies and ambient binder
+    * support as the one a rest view would retain. Only the view's own segments
+    * supply positions or values, so two equal suffixes can share the view even
+    * when their parents spread different lengths of the same input.
+    */
+  private[semantics] def restParent(tuple: TupleShape)(using ResolutionContext): TupleShape = tuple.elements match
+    case TupleShape.Rest(parent, _) :: Nil => parent
+    case elements => rctx.restParent(tuple):
+      // containsSpread checks each operand's source and marks, and spreadsFrom
+      // checks entries in the same marks. A slice adds no edge to either query.
+      // Use representatives recursively so a lazy literal's layout also shares
+      // its dependency on the sliced operand.
+      val spreads = elements.collect:
+        case TupleShape.Spread(shape, marks) => TupleShape.Spread(restParent(shape), marks)
+      // tupleDependencies also reads the parent's support, including the
+      // collection and retained substitutions. Keep unresolved parents distinct.
+      if spreads.isEmpty then tuple else shapeSupport(tuple) match
+        case S(support) => rctx.restRepresentative(tuple, spreads, support)
+        case N => tuple
 
   private def tupleDependencies(tuple: TupleShape)(using ResolutionContext): Binders =
     // Rest views and spreads retain their fields' original tuple sources.
@@ -3405,6 +3432,7 @@ class NewResolver:
         positions.foreach: index =>
           fieldAt(position(index), segment.element)
       def loop(rest: Ls[TupleShape.Segment], before: Int, unknownBefore: Int): Unit = rest match
+        case _ if before >= count => ()
         case Nil => ()
         case (field: TupleShape.Fixed) :: tail =>
           val unknownAfter = unknownCount - unknownBefore
@@ -3421,7 +3449,8 @@ class NewResolver:
           loop(tail, before, unknownBefore + 1)
       loop(segments, 0, 0)
     assignPositions(tuple.segments, expectedCount, trailing, identity)
-    assignPositions(tuple.segments.reverse, trailing, leadingRequired, index => expectedCount + trailing - index)
+    if trailing > 0 then
+      assignPositions(tuple.segments.reverse, trailing, leadingRequired, index => expectedCount + trailing - index)
     if hasRest then
       // If consumption reaches an unknown segment, some subsequent fields
       // may have been consumed too. Widen their lengths, keeping every field's
@@ -3442,7 +3471,8 @@ class NewResolver:
             if approximate then
               xs.take(xs.length - suffix.length).map(segment => TupleShape.Unknown(tuple.source, segment.element)) ::: suffix
             else suffix
-      val remaining = drop(drop(tuple.segments, expectedCount, true).reverse, trailing, true).reverse
+      val suffix = drop(tuple.segments, expectedCount, true)
+      val remaining = if trailing == 0 then suffix else drop(suffix.reverse, trailing, true).reverse
       val rest = if tuple.collection.isEmpty && remaining == tuple.segments then tuple else TupleShape.restView(tuple, remaining)(this)
       restAt(rest)
   
@@ -6362,6 +6392,13 @@ class NewResolver:
   private def listen(trm: Term, discardMarks: Bool)(receive: ShapeListener[Shape])(using ResolutionContext): Unit =
     val listener = activationListener(receive)
     log(dbg"listen: trm = ${trm.showDbg}")
+    // A literal has one immutable shape. Overlapping tuple slices can read it
+    // many times, but only its first read needs to observe the builtin class.
+    trm match
+      case literal: Lit => introShapes.get(literal) match
+        case S(shape) => return listener(shape)
+        case N => ()
+      case _ => ()
     trm.addShapeListener(listener)
     trm match
     case _: SynthSel =>

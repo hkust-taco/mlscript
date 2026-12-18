@@ -133,6 +133,14 @@ final class NewResolverState(val owner: Elaborator.State):
   // view has one identity whichever sequence of substitutions produced it.
   private[semantics] val tupleShapes: Cache[(Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TermShape]), TupleShape] =
     new Cache(_.tupleShapes, identity)
+  // Memoize each node of the spread graph separately from the representatives
+  // shared across nodes. A tuple can spread the same subgraph many times.
+  private[semantics] val restParents: Cache[TupleShape, TupleShape] =
+    new Cache(_.restParents, identity)
+  private[semantics] val restRepresentatives: Cache[(Term, Ls[TupleShape.Spread], Set[VarSymbol]), TupleShape] =
+    new Cache(_.restRepresentatives, identity)
+  private[semantics] val tupleBinders: Cache[TupleShape, Set[VarSymbol]] =
+    new Cache(_.tupleBinders, identity)
   private[semantics] val recordShapes: Cache[(Term.Rcd, Ls[RecordShape.Element], TypeSubstitution), RecordShape] =
     new Cache(_.recordShapes, identity)
   // Canonical types include local alias annotations and annotated argument references,
@@ -803,6 +811,10 @@ final class ResolutionContext private[semantics] (
     cache(state).getOrElseUpdate(key, cache(defining.state).get(key)(using defining).getOrElse(make))(using state.context)
   def canonicalTuple(key: (Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TermShape]))(make: => TupleShape): TupleShape =
     canonical(key._1, _.tupleShapes, key)(shapeView(key._3)(make))
+  def restParent(tuple: TupleShape)(make: => TupleShape): TupleShape =
+    canonical(tuple.source, _.restParents, tuple)(make)
+  def restRepresentative(tuple: TupleShape, spreads: Ls[TupleShape.Spread], support: Set[VarSymbol]): TupleShape =
+    canonical(tuple.source, _.restRepresentatives, (tuple.source, spreads, support))(tuple)
   def canonicalRecord(key: (Term.Rcd, Ls[RecordShape.Element], TypeSubstitution))(make: => RecordShape): RecordShape =
     canonical(key._1, _.recordShapes, key)(shapeView(key._3)(make))
   /** The field that the record literal `record` has for its copy of `origin`, a field of a record that it

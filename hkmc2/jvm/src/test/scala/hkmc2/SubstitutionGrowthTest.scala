@@ -207,6 +207,35 @@ class SubstitutionGrowthTest extends AnyFunSuite:
     val subscriptions = sourceListeners(compile(TestFolders.compileTestDir(os.pwd) / "FingerTreeList_StressTest.mls"))
     assert(subscriptions < 25000, s"FingerTreeList_StressTest retained $subscriptions listeners")
 
+  // RecursiveParserSpreads.mls checks the result. Count inputs here because even
+  // a terminating resolver can retain every pair of a reconstructed prefix and
+  // a later suffix. Each such input also costs up to a whole suffix of fields.
+  test("recursive parser spreads keep the number of pattern inputs linear"):
+    val sizes = List(8, 16, 40)
+    val counts = sizes.map: k =>
+      val name = s"T$k"
+      val tokens = List.fill(k)("\"x\"").mkString(", \"+\", ")
+      val src = s"""#lang(0.3.x)
+         |module $name with ...
+         |pattern Reduce =
+         |  | ["x", ..rest] => [1, ..rest]
+         |  | [Int as a, "+", Int as b, ..rest] => [a + b, ..rest]
+         |  | [Int as a, "+", ..Reduce as rest] => [a, "+", ..rest]
+         |  | ["(", Int as x, ")", ..rest] => [x, ..rest]
+         |  | ["(", ..Reduce as rest] => ["(", ..rest]
+         |pattern Parse = Reduce as Parse | _
+         |fun parse(tokens) = if tokens is Parse([e]) then e
+         |val result = parse([$tokens])
+         |""".stripMargin
+      val artifact = compile(sourceFile(name, src))
+      given context: ResolutionContext = artifact.state.newResolverState.context
+      val inputs = new SourceDeclarations(artifact.term).statements.iterator.collect:
+        case pattern: PatternDef => context.patternResultsOf(pattern.sym).get.input.currentShapes.size
+      inputs.sum
+    withClue(s"Pattern inputs for $sizes operands: $counts "):
+      assert(counts.head > 0)
+      sizes.lazyZip(counts).foreach((k, count) => assert(count * sizes.head <= counts.head * k))
+
   // The first spread supplies k layouts. The k iterables at the second spread
   // contribute to a single element flow. Observing each iterable again for each
   // prefix adds k² listeners to the source terms that implement its iteration.
