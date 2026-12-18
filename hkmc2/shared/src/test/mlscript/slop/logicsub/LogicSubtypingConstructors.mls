@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 class Count(val n: 1)
 

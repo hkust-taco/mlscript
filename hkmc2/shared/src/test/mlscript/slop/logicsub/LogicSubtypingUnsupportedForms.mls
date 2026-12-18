@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // The checker reports the statements that it does not support and goes on with
 // the next ones. Uses of the values that they define raise no further diagnostics.

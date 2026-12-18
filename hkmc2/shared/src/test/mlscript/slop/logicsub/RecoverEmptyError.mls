@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 class Success[A](val value: A)
 class Failure[E](val error: E)

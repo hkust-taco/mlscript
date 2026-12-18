@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // Each call supplies its exact ambient region. Inside inner, that region
 // includes the ambient region of wrap. A flexible alias for the inner

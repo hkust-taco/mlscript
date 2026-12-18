@@ -1,4 +1,6 @@
-#config(language: Language(typeCheck: TypeChecking()))
+:.
+// Let LogicSub see the missing tuple fields that the new resolver rejects.
+#lang(useNewResolution: false, allowUnresolvedAccesses: true)
 
 // Projecting the absent fourth field makes at least one component empty.
 // Its nested field must simplify even when an earlier alternative stays unresolved.

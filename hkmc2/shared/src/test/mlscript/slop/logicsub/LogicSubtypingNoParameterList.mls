@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // A lambda supplies the parameters of a definition with no parameter list.
 fun fromLambda = x => x

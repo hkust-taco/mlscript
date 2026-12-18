@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 fun one: Int32(1) -> Int32(1)
 fun one(x) = x

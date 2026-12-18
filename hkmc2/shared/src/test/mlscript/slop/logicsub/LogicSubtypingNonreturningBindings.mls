@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // stop() has no result, so after() cannot contribute a value or its Str effect.
 :w

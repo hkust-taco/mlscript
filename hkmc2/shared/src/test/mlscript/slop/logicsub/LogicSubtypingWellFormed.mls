@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // The body of a written signature must work on either side of a constraint.
 // Preserve each operand's summary even when the type itself simplifies.

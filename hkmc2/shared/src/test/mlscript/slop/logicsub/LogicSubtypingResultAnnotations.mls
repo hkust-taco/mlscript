@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // The written Int constrains the result of the body.
 fun sameInt(x: Int): Int = x

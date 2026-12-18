@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // Only a call to use with true requires the captured value to be an Int.
 fun unused(x) = {

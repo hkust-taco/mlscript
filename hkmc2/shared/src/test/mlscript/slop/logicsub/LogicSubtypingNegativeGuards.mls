@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // With ~A as a result, the continuation would require (~A <: Nothing) or
 // (y <: Int). Its head would yield Any <: A after instantiation.

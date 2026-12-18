@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // Each caller chooses A. Returning 1 also has to work when the caller chooses Str.
 :e

@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // Disjoint overloads can have separate variables in their inputs. Their
 // coverage test must use the erased domains even under a preceding guard.

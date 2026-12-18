@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // Ordinary numbers are binary64 values at run time, and the checker treats distinct
 // literal types as disjoint. Literals that denote the same number share one type.

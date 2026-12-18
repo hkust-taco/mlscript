@@ -1,4 +1,5 @@
-:..
+:.
+#lang(typeCheck: None)
 
 // Both bodies violate their signatures, including the one in the directive's block.
 :e

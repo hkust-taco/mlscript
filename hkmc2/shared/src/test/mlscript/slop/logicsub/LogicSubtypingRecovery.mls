@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // An unsupported record starts recovery. Its use cannot cut off later effects.
 :e

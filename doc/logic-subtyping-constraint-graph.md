@@ -155,7 +155,7 @@ the conditional result until it is consumed. To display it, the printer
 introduces a local result name and gives it the guarded lower bound
 `D <: ⊥ ∨ R <: 'res` in the `Where` clause. The name occurs covariantly,
 so its least solution is `R` when the domain is inhabited and `⊥` otherwise.
-[Known-call regressions](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingDecomposition.mls)
+[Known-call regressions](../hkmc2/shared/src/test/mlscript/slop/logicsub/LogicSubtypingDecomposition.mls)
 
 The reference revision is `2688085c7a` of the paper repository. Within its
 `logic-subtyping/` directory, see `sec/decltype.tex` for disjunction, and
@@ -222,7 +222,7 @@ For a local flexible variable `v`, the solver shares one enclosing variable
 flow to `p`. Narrowing adds `p <: v`, so the upper bounds flow to `p`.
 Propagating a link can produce another obligation involving local types.
 The checker processes these in the same scope until none remain.
-[Inferred captures](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingCaptureLevels.mls) · [Explicit binders](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingExplicitBinders.mls) · [Captured values, bounds and guarded calls](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingRigidTypeParameters.mls)
+[Inferred captures](../hkmc2/shared/src/test/mlscript/slop/logicsub/LogicSubtypingCaptureLevels.mls) · [Explicit binders](../hkmc2/shared/src/test/mlscript/slop/logicsub/LogicSubtypingExplicitBinders.mls) · [Captured values, bounds and guarded calls](../hkmc2/shared/src/test/mlscript/slop/logicsub/LogicSubtypingRigidTypeParameters.mls)
 
 ## Taking a fallback
 
@@ -398,7 +398,7 @@ can therefore use `B` while checking `D`. In `outsideUnion`, the first
 clause is `(X <: Int) ∨ (1 <: R)`. Failure of `X <: Int | Str` activates
 `1 <: R`, which contradicts `R <: Str` in the second fallback. This forces
 `X <: Int | Str`. The first clause survives: a string argument still
-requires `1 <: R`. [Regression tests](../hkmc2/shared/src/test/mlscript/slop/LogicSubtypingDecomposition.mls)
+requires `1 <: R`. [Regression tests](../hkmc2/shared/src/test/mlscript/slop/logicsub/LogicSubtypingDecomposition.mls)
 
 Each fallback has a read-only index of its direct bounds and guarded clauses.
 A premise inside another guard becomes available only on a path that also

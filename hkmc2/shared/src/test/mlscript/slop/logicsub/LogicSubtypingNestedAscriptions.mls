@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // Only the innermost ascription fails. Diagnose the literal once.
 :e

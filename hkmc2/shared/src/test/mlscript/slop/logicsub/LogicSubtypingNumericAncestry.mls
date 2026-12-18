@@ -1,5 +1,4 @@
-:..
-#lang(typeCheck: TypeChecking())
+:.
 
 // Integer literals inherit Num through Int, including literals outside Int31.
 1 as Num
