@@ -246,6 +246,54 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
   val arrSym = classTag(builtins.Array)
   lazy val boolCases = InfCtx.mkTag(litTag(BoolLit(true))) :: InfCtx.mkTag(litTag(BoolLit(false))) :: Nil
   def isBool(t: ClassLikeType): Bool = t.sym === classTag(builtins.Bool) && t.args.isEmpty && t.refinement.isEmpty
+
+  /** A class pattern tests only the runtime tag. Its erased arguments
+    * impose no requirements on the value being matched. */
+  private[logicsub] def classPattern(sym: BaseTypeSymbol): ClassLikeType =
+    val params = sym.defn.get.tparams
+    ClassLikeType(classTag(sym), params.map(_ => Wildcard.empty), Nil, params.map(_ => false), N)
+
+  /** Interpret a source complement, returning the first operand that cannot
+    * be tested at runtime. Check the syntax before substitution or simplification
+    * can hide a parameter, e.g. in `~(Any | A)`. The solver's partial patterns
+    * also admit rigid variables, which can become flexible at instantiation. */
+  private[logicsub] def negatedPattern(term: Term, resolve: Term => Opt[TypeSymbol]): Either[Term, Type] =
+    // Symbol lookup looks through type applications. Only the outermost
+    // application can supply arguments, and every one must be unrestricted.
+    def reference(t: Term): Opt[TypeSymbol] = t.withoutCaptures match
+      case Term.TyApp(_, _) => N
+      case head => resolve(head)
+    def names(t: Term, sym: TypeSymbol): Bool = reference(t).contains(sym)
+    def unrestricted(t: Term): Bool = t.withoutCaptures match
+      case Term.WildcardTy(in, out) => in.forall(names(_, builtins.Nothing)) && out.forall(names(_, builtins.Any))
+      case _ => false
+    def loop(t: Term, negated: Bool): Either[Term, Type] =
+      def atom(ty: Type): Either[Term, Type] = Right(if negated then ~ty else ty)
+      t.withoutCaptures match
+        case Term.Neg(inner) => loop(inner, !negated)
+        case Term.CompType(l, r, union) =>
+          for
+            a <- loop(l, negated)
+            b <- loop(r, negated)
+          yield if union != negated then a | b else a & b
+        case Term.Lit(lit) => atom(InfCtx.mkTag(litTag(lit)))
+        case Term.UnitVal() => atom(unitTy)
+        // The empty domain in ⊥ → ⊤ makes the result and effect constraints vacuous.
+        case Term.FunTy(Term.Tup(Fld(flags, p, N) :: Nil), result, N)
+            if flags === FldFlags.empty && names(p, builtins.Nothing) && names(result, builtins.Any) =>
+          atom(InfCtx.mkTag(fnSym))
+        case other =>
+          val (head, args) = other match
+            case Term.TyApp(cls, ts) => cls -> ts
+            case _ => other -> Nil
+          reference(head) match
+            case S(sym) if sym === builtins.Any && args.isEmpty => atom(Top)
+            case S(sym) if sym === builtins.Nothing && args.isEmpty => atom(Bot)
+            case S(sym: BaseTypeSymbol) if sym.defn.exists(_.tparams.length === args.length) && args.forall(unrestricted) =>
+              atom(classPattern(sym))
+            case _ => Left(other)
+    loop(term, true)
+
   def functionType(args: Ls[Type], ret: Type, eff: Type): ClassLikeType =
     val u = tupTy(args)
     val w = Ls(Wildcard.in(u), Wildcard.out(ret), Wildcard.out(eff))

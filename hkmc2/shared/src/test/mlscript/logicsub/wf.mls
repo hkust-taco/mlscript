@@ -143,17 +143,19 @@ wf(1)
 //│ ╙── because: cannot constrain  1  <:  Str | Bool
 //│ Type: Int
 
-// function negation and record negation are not wf
+// Among arrows, only the all-functions pattern can be negated. The checker
+// does not support record types, including the paper's record patterns.
 
-// :fixme The checker accepts this ill-formed type.
-:breakme
 :e
 fun ill: ~(Int -> Int)
+//│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
+//│ ║  l.+1: 	fun ill: ~(Int -> Int)
+//│ ╙──      	           ^^^^^^^^^^
 
 :fixme
 :e
 fun ill: ~{a: Int}
-//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
 //│ ║  l.+1: 	fun ill: ~{a: Int}
 //│ ╙──      	           ^^^^^^
 
@@ -163,7 +165,7 @@ fun ill: (({a: Int}) -> Int) & (~{a: Int} -> ~Int)
 //│ ╔══[COMPILATION ERROR] Invalid type
 //│ ║  l.+1: 	fun ill: (({a: Int}) -> Int) & (~{a: Int} -> ~Int)
 //│ ╙──      	            ^^^^^^
-//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
 //│ ║  l.+1: 	fun ill: (({a: Int}) -> Int) & (~{a: Int} -> ~Int)
 //│ ╙──      	                                  ^^^^^^
 

@@ -1,12 +1,73 @@
 :..
 #lang(typeCheck: TypeChecking())
 
+// With ~A as a result, the continuation would require (~A <: Nothing) or
+// (y <: Int). Its head would yield Any <: A after instantiation.
+:e
 fun complement: [A] -> A -> ~A
+//│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
+//│ ║  l.+1: 	fun complement: [A] -> A -> ~A
+//│ ╙──      	                             ^
 
-// The guard on y is (~A <: Nothing) or (y <: Int). Its head yields Any <: A.
-:fixme
 fun after(x, y) = {
   let v = complement(x)
   y as Int
 }
-//│ /!!!\ Uncaught error: scala.NotImplementedError: an implementation is missing
+//│ Signature of after: (⊤, Int) -> Int
+
+// A is rigid while checking this body. Even a simplification that erases
+// it must not turn a variable-dependent annotation into a pattern.
+:e
+fun hidden[A](x: A) = x as ~(Any | A)
+//│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
+//│ ║  l.+1: 	fun hidden[A](x: A) = x as ~(Any | A)
+//│ ╙──      	                                   ^
+//│ Signature of hidden: [A] -> (A) -> ‹error›
+
+type Abstract
+
+:e
+fun opaque: ~Abstract
+//│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
+//│ ║  l.+1: 	fun opaque: ~Abstract
+//│ ╙──      	             ^^^^^^^^
+
+class Box[A]()
+
+:e
+fun erased: ~Box[Int]
+//│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
+//│ ║  l.+1: 	fun erased: ~Box[Int]
+//│ ╙──      	             ^^^^^^^^
+
+:e
+class NotAPattern[A]() extends Box[~A]()
+//│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
+//│ ║  l.+1: 	class NotAPattern[A]() extends Box[~A]()
+//│ ╙──      	                                    ^
+
+class Excluded() extends Box[~Int]()
+fun inherited(v: Excluded) = v as Box[~Int]
+//│ Signature of inherited: (Excluded) -> Box[¬Int]
+
+// The unrestricted class tag and the all-functions arrow are runtime tests.
+fun tags: ~(Box[out Any] | (Nothing -> Any))
+tags
+//│ Type: ¬Box & ¬Function
+
+fun nested: ~(Int & ~(1 | 2))
+nested
+//│ Type: ¬Int | 1 | 2
+
+// A variable outside a complement can guard the continuation. Here
+// (A & ~Int <: Nothing) is an upper bound A <: Int.
+fun nonInteger: [A] -> A -> (A & ~Int)
+fun guarded(x, y) = {
+  let z = nonInteger(x)
+  y as Int
+}
+//│ Signature of guarded: ['x, 'app, 'y] -> ('x, 'y) -> 'app
+//│ Where:
+//│   'x <: Int ∨
+//│       Int <: 'app
+//│       'y <: Int

@@ -141,7 +141,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           outer.foreach(sym => nestCtx += sym -> outVar)
           given InfCtx = nestCtx
           genPolyType(tvs, outVar, typeAndSubstType(body, pol))
-        case Neg(t) => ~mono(t, !pol)
+        case Neg(t) => ctx.prim.negatedPattern(t, typeSymbol) match
+          case Right(pattern) => pattern
+          case Left(Term.Error()) => ctx.prim.recovery
+          case Left(invalid) =>
+            error(msg"Only runtime patterns can be negated in a type." -> invalid.toLoc :: Nil, N)
         case CompType(lhs, rhs, union) =>
           if union then mono(lhs, pol) | mono(rhs, pol) else mono(lhs, pol) & mono(rhs, pol)
         case UnitVal() => ctx.prim.unitTy
@@ -776,10 +780,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         Never
       case Split.Cons(Branch(ref, pat, cons), alts) =>
         val pattern = pat match
-          case cp: FlatPattern.ClassLike =>
-            val sym = cp.symbol
-            val params = sym.defn.get.tparams
-            ClassLikeType(ctx.prim.classTag(sym), params.map(_ => Wildcard.empty), Nil, params.map(_ => false), N) :: Nil
+          case cp: FlatPattern.ClassLike => ctx.prim.classPattern(cp.symbol) :: Nil
           case FlatPattern.Lit(literal) =>
             // Floating-point patterns compare numerically. Both signed zeros take the
             // same branch even though their signs are observable in arithmetic.

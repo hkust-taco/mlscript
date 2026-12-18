@@ -123,6 +123,12 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
       val v = value(term)
       TypeArg.forParameter(param.vce, bound(v, !positive), bound(v, positive))
 
+  private def typeSymbol(head: Term): Opt[TypeSymbol] =
+    head.symbol.flatMap(_.asTpe).orElse(head match
+      case MemberRef(s) => s.asTpe
+      case r: Resolvable => r.defn.flatMap(_.sym.asTpe)
+      case _ => None)
+
   private val cache = mutable.HashMap.empty[Term, TypeArg]
   private def value(term: Term): TypeArg = cache.getOrElseUpdate(term, term match
     case Capture(t, _) => value(t)
@@ -131,8 +137,9 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
     case Lit(lit) => InfCtx.mkTag(prim.litTag(lit))
     case UnitVal() => prim.unitTy
     case Term.Neg(t) =>
-      val v = value(t)
-      interval(~v.posPart, ~v.negPart)
+      // The constructor check reports invalid patterns. An ancestor lookup
+      // must never reinterpret them using the descendant's actual arguments.
+      prim.negatedPattern(t, typeSymbol).getOrElse(prim.recovery)
     case CompType(l, r, union) =>
       val a = value(l)
       val b = value(r)
@@ -148,12 +155,7 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
       def arrow(positive: Bool) = prim.functionType(ps.map(bound(_, !positive)), bound(res, positive), bound(effect, positive))
       interval(arrow(false), arrow(true))
     case _ =>
-      val head = term.classHead
-      val symbol = head.symbol.flatMap(_.asTpe).orElse(head match
-        case MemberRef(s) => s.asTpe
-        case r: Resolvable => r.defn.flatMap(_.sym.asTpe)
-        case _ => None)
-      symbol match
+      typeSymbol(term.classHead) match
         case Some(s) if s === prim.builtins.Any => Top
         case Some(s) if s === prim.builtins.Nothing => Bot
         case Some(s) =>
