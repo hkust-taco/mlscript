@@ -307,7 +307,7 @@ object ConstraintSolver:
         def requireEmpty() = requireAlternative(emptyAlternatives(xs.iterator.flatMap(_.strictComponents)))
         if !excluded.v.exists(y => xs.exists(cctx.cache.facts.below(_, y))) then excluded.v match
           case y :: Nil =>
-            val views = xs.flatMap(_.atAncestor(y.sym))
+            val views = xs.flatMap(_.atAncestor(y.sym, checkingHeader = false))
             if views.exists(_.ov.isDefined) then
               // Each overload promises its result only within its own input
               // domain. Intersecting their result slots would lose that guard.
@@ -325,7 +325,7 @@ object ConstraintSolver:
           if isArrow(y) && xs.forall(x => isArrow(x) || bareFunction(x)) =>
         constrainArrows(xs.filterNot(bareFunction), y)
       case Conj(NF.Inter(x :: Nil), NF.Union(y :: Nil), N,N,_,_) =>
-        x.atAncestor(y.sym) match
+        x.atAncestor(y.sym, checkingHeader = false) match
           case Some(src) if y.refinement.forall((l, _) => x.fieldsByLabel.contains(l)) =>
             recordObligations(x, src.args, y, cctx.cache.facts).foreach(ctx.constrain)
           case _ => requireAlternative(emptyAlternatives(x.strictComponents))

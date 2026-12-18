@@ -74,6 +74,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case _: Type => false
     lazy val cache = HashMap.empty[(Term, Bool, InfCtx), Type]
 
+  // An overload can check a lambda several times, and every projection
+  // reinterprets the same field annotation. Report each ill-formed source
+  // combination once, while returning recovery on every interpretation.
+  private lazy val invalidCombinations = HashSet.empty[Term]
+
   private def typeAndSubstType(ty: Term, pol: Bool)
       (using bindings: TypeBindings, ctx: InfCtx, cctx: CCtx)
     : InfType =
@@ -146,8 +151,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case Left(Term.Error()) => ctx.prim.recovery
           case Left(invalid) =>
             error(msg"Only runtime patterns can be negated in a type." -> invalid.toLoc :: Nil, N)
-        case CompType(lhs, rhs, union) =>
-          if union then mono(lhs, pol) | mono(rhs, pol) else mono(lhs, pol) & mono(rhs, pol)
+        case _: Term.CompType =>
+          WellFormed(ctx.prim, cctx.cache.facts).compose[Type](ty)(
+            mono(_, pol), (a, b, union) => if union then a | b else a & b,
+            (t, reason) => if invalidCombinations.add(t) then raise(ErrorReport(reason -> t.toLoc :: Nil)))
         case UnitVal() => ctx.prim.unitTy
         case Lit(x) => InfCtx.litTy(x)
         case _ => typeSymbol(ty) match
@@ -912,7 +919,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         checkedValue(error(msg"Cannot type this ${lhs.describe} as ${rhs.show}" -> lhs.toLoc :: Nil, N))
       else
         val nestCtx = ctx.nest
-        params.lazyZip(args).foreach((param, ty) => nestCtx += param.sym -> ty)
+        params.lazyZip(args).foreach: (param, ty) =>
+          // The expected arrow supplies the binding type, but a written
+          // parameter annotation must itself be a well-formed signature.
+          param.sign.foreach(t => typeType(t)(using ctx))
+          nestCtx += param.sym -> ty
         given InfCtx = nestCtx
         val live = CallDomain.of(args.iterator.flatMap(mono))
         val (_, effects) = nestCtx.evaluation.isolated(live)(checked(annotatedBody(lam), ret))

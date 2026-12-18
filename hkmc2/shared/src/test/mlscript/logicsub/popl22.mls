@@ -178,27 +178,14 @@ fun y: Any -> (Tru | Fls)
 //│ Type: ‹error›
 
 
-// Since classes are merged in union, the following term type checks
+// Both alternatives have the same Prod tag. Its erased arguments cannot discriminate them.
 
-:fixme
+:e
 prod(y(x => x), y(x => x)) as (Prod[Tru, Tru] | Prod[Fls, Fls])
-//│ ╔══[COMPILATION ERROR] Type error in application with expected type Prod[Tru, Tru] | Prod[Fls, Fls]
+//│ ╔══[COMPILATION ERROR] Class types with constrained arguments in a negative union must have disjoint runtime tags.
 //│ ║  l.+1: 	prod(y(x => x), y(x => x)) as (Prod[Tru, Tru] | Prod[Fls, Fls])
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Tru | Fls  <:  ⊥
-//│ ╟── because: cannot constrain  Prod['A, 'B]  <:  Prod[Tru, Tru] | Prod[Fls, Fls]
-//│ ╟── because: cannot constrain  Prod['A, 'B]  <:  Prod[Tru, Tru]
-//│ ╟── because: cannot constrain  'A  <:  Tru
-//│ ╙── because: cannot constrain  Fls  <:  Tru
-//│ ╔══[COMPILATION ERROR] Type error in application with expected type Prod[Tru, Tru] | Prod[Fls, Fls]
-//│ ║  l.+1: 	prod(y(x => x), y(x => x)) as (Prod[Tru, Tru] | Prod[Fls, Fls])
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Tru | Fls  <:  ⊥
-//│ ╟── because: cannot constrain  Prod['A, 'B]  <:  Prod[Tru, Tru] | Prod[Fls, Fls]
-//│ ╟── because: cannot constrain  Prod['A, 'B]  <:  Prod[Fls, Fls]
-//│ ╟── because: cannot constrain  'A  <:  Fls
-//│ ╙── because: cannot constrain  Tru  <:  Fls
-//│ Type: Prod[Tru, Tru] | Prod[Fls, Fls]
+//│ ╙──      	                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Type: ‹error›
 
 prod(y(x => x), y(x => x))
 //│ Type: Prod['A, 'B]

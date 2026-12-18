@@ -5,11 +5,12 @@
 
 fun wf: (Int -> Int) & (Str -> Str)
 
-// :fixme The checker accepts this ill-formed type.
-:breakme
 :e
 fun ill: (Int -> Int) & (Int -> Any)
 fun ill(x) = x
+//│ ╔══[COMPILATION ERROR] Intersected function types must have disjoint parameter patterns.
+//│ ║  l.+1: 	fun ill: (Int -> Int) & (Int -> Any)
+//│ ╙──      	          ^^^^^^^^^^^^^^^^^^^^^^^^^
 
 :fixme
 :e
@@ -21,10 +22,11 @@ fun ill: (({a: Int}) -> Int) & (({b: Int}) -> Int)
 //│ ║  l.+1: 	fun ill: (({a: Int}) -> Int) & (({b: Int}) -> Int)
 //│ ╙──      	                                  ^^^^^^
 
-// :fixme The checker accepts this ill-formed type.
-:breakme
 :e
 fun ill: [A] -> (A -> A) & (Int -> Int)
+//│ ╔══[COMPILATION ERROR] Intersected function types must have disjoint parameter patterns.
+//│ ║  l.+1: 	fun ill: [A] -> (A -> A) & (Int -> Int)
+//│ ╙──      	                 ^^^^^^^^^^^^^^^^^^^^^
 
 :fixme
 fun wf: {a: (Int -> Int) & (Str -> Str)}
@@ -39,20 +41,26 @@ fun ill: {a: (Int -> Int) & (Int -> Any)}
 //│ ║  l.+1: 	fun ill: {a: (Int -> Int) & (Int -> Any)}
 //│ ╙──      	          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-// intersection of the same function type may not always be simplified
+// Check identical domains before intersection simplification can erase a duplicate.
 
-fun wf: (Int -> Int) & (Int -> Int)
+:e
+fun ill: (Int -> Int) & (Int -> Int)
+//│ ╔══[COMPILATION ERROR] Intersected function types must have disjoint parameter patterns.
+//│ ║  l.+1: 	fun ill: (Int -> Int) & (Int -> Int)
+//│ ╙──      	          ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-// :fixme The checker accepts this ill-formed type.
-:breakme
 :e
 fun ill: (Int -> Int) & (Str -> Str) & (Int -> Int)
+//│ ╔══[COMPILATION ERROR] Intersected function types must have disjoint parameter patterns.
+//│ ║  l.+1: 	fun ill: (Int -> Int) & (Str -> Str) & (Int -> Int)
+//│ ╙──      	          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 // same rules apply on negative position
-// :fixme The checker accepts this ill-formed type.
-:breakme
 :e
 fun ill: ((Int -> Int) & (Int -> Any)) -> Str
+//│ ╔══[COMPILATION ERROR] Intersected function types must have disjoint parameter patterns.
+//│ ║  l.+1: 	fun ill: ((Int -> Int) & (Int -> Any)) -> Str
+//│ ╙──      	           ^^^^^^^^^^^^^^^^^^^^^^^^^
 
 // similarly, records union requires pairwise disjointness
 
@@ -110,7 +118,7 @@ fun wf: (({tag: {a: Int, b:Int}}) -> Int) & (({tag: {b: Str, c: Bool}}) -> Bool)
 //│ ║  l.+1: 	fun wf: (({tag: {a: Int, b:Int}}) -> Int) & (({tag: {b: Str, c: Bool}}) -> Bool) & (({tag: {a: Str, c: Str}}) -> Str)
 //│ ╙──      	                                                                                      ^^^^^^^^^^^^^^^^^^^^
 
-// functions union merges
+// A written union cannot offer two general function components.
 
 :fixme
 fun wf: ((({a: Int}) -> Int) | (({b: Str}) -> Str)) & (({b: Int}) -> Int)
@@ -125,23 +133,29 @@ fun wf(u) = u.b
 //│ ║  l.+1: 	fun wf: ((({a: Int}) -> Int) | (({b: Str}) -> Str)) & (({b: Int}) -> Int)
 //│ ╙──      	                                                         ^^^^^^
 
-fun wf: (((Int | Bool) -> Int) | (Bool -> Bool)) & (Str -> Str)
+:e
+fun ill: (((Int | Bool) -> Int) | (Bool -> Bool)) & (Str -> Str)
+//│ ╔══[COMPILATION ERROR] A negative union cannot contain two general function types.
+//│ ║  l.+1: 	fun ill: (((Int | Bool) -> Int) | (Bool -> Bool)) & (Str -> Str)
+//│ ╙──      	           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+fun wf: (Bool -> (Bool | Int)) & (Str -> Str)
 
 wf("")
 //│ Type: Str
 
 wf(true)
-//│ Type: Bool | Int
+//│ Type: Int | Bool
 
 :e
 wf(1)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	wf(1)
 //│ ║        	^^^^^
-//│ ╟── because: cannot constrain  ((Str) -> Str) & ((Int | Bool) -> Int) | ((Str) -> Str) & ((Bool) -> Bool)  <:  (1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ((Str) -> Str) & ((Bool) -> Bool | Int)  <:  (1) ->{'eff} 'app
 //│ ╟── because: cannot constrain  Array & {0: 1}  <:  Array & {0: Str} | Array & {0: Bool}
 //│ ╙── because: cannot constrain  1  <:  Str | Bool
-//│ Type: Int
+//│ Type: ⊥
 
 // Among arrows, only the all-functions pattern can be negated. The checker
 // does not support record types, including the paper's record patterns.
@@ -178,27 +192,27 @@ fun wf: (({a: Int}) -> Int) & (({a: ~Int}) -> ~Int)
 //│ ║  l.+1: 	fun wf: (({a: Int}) -> Int) & (({a: ~Int}) -> ~Int)
 //│ ╙──      	                                 ^^^^^^^
 
-// class declaration has no wf check
+// Check the class parameter at its declaration. Field selection uses the
+// recovery type without repeating that diagnostic.
 
-class F(val f: (Int -> Int) & (Int -> Any))
-
-// wf check on use site
-
-// :fixme The checker accepts this ill-formed type.
-:breakme
 :e
+class F(val f: (Int -> Int) & (Int -> Any))
 fun k(f)=f.F#f
-//│ Signature of k: (F) -> ((Int) -> Int) & ((Int) -> ⊤)
+//│ ╔══[COMPILATION ERROR] Intersected function types must have disjoint parameter patterns.
+//│ ║  l.+1: 	class F(val f: (Int -> Int) & (Int -> Any))
+//│ ╙──      	                ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of k: (F) -> ‹error›
 
 // Class not disjoint with itself
 
 class Pair[A, B](val a: A, val b: B)
 class Tri[A, B, C](val a: A, val b: B, val c: C)
 
-// :fixme The checker accepts this ill-formed type.
-:breakme
 :e
 fun ill: (Pair[Int, Int] -> Int) & (Pair[Str, Str] -> Str)
+//│ ╔══[COMPILATION ERROR] Intersected function types must have disjoint parameter patterns.
+//│ ║  l.+1: 	fun ill: (Pair[Int, Int] -> Int) & (Pair[Str, Str] -> Str)
+//│ ╙──      	          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 fun wf: [A] -> (Pair[A, Any] -> A) & (Tri[A, Any, Any] -> A)
 fun wf(x) = if x is

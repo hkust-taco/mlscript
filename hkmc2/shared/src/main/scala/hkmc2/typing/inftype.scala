@@ -299,8 +299,10 @@ case class ClassLikeType(
 ) extends BasicType:
   lazy val fieldsByLabel = refinement.toMap
   /** The same inputs as seen by the ancestor declaration. Empty slots describe
-    * unrestricted arguments, including erasure-only class patterns. */
-  def atAncestor(tag: ClsTag): Opt[ClassLikeType] =
+    * unrestricted arguments, including erasure-only class patterns.
+    * During header validation the checker needs the slot layout itself.
+    * Solving additionally requires validation of the inherited arguments. */
+  def atAncestor(tag: ClsTag, checkingHeader: Bool): Opt[ClassLikeType] =
     if sym === tag then S(this)
     else if !sym.isStrictSubtagOf(tag) then N
     else
@@ -308,7 +310,7 @@ case class ClassLikeType(
       while result.sym != tag do
         val next = result.sym.parent.get
         val inherited = (result.sym, next) match
-          case (child: NominalTag, base: NominalTag) => child.argumentsAtParent(result.args, base)
+          case (child: NominalTag, base: NominalTag) => child.argumentsAtParent(result.args, base, checkingHeader)
           case _ => Nil
         result = ClassLikeType(next, inherited, refinement, inherited.map(_ => false), N)
       S(result)
@@ -316,7 +318,7 @@ case class ClassLikeType(
     * fields required by the target. The caller supplies the component test. */
   private[logicsub] def belowClass(that: ClassLikeType)(below: (Type, Type) => Bool): Bool =
     (if that.args.isEmpty then sym.isSubtagOf(that.sym)
-     else atAncestor(that.sym).exists: view =>
+     else atAncestor(that.sym, checkingHeader = false).exists: view =>
        val slots = view.args.padTo(that.args.length, Wildcard.empty)
        slots.length === that.args.length && slots.lazyZip(that.args).forall((x, y) =>
          below(x.posPart, y.posPart) && below(y.negPart, x.negPart))) &&

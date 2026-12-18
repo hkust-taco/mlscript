@@ -91,14 +91,22 @@ correlated(1, 1)
 //│ ╙── because: cannot constrain  1  <:  Str
 //│ Type: ⊥
 
-// After the common fields are discharged the two alternatives test different labels.
-fun eitherField: ((Int, Any) -> 1) & ((Any, Str) -> 2)
+// The overloads must agree on which branch handles an (Int, Str) pair.
+:e
+fun overlap: ((Int, Any) -> 1) & ((Any, Str) -> 2)
+//│ ╔══[COMPILATION ERROR] Intersected function types must have disjoint parameter patterns.
+//│ ║  l.+1: 	fun overlap: ((Int, Any) -> 1) & ((Any, Str) -> 2)
+//│ ╙──      	              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+// The second arm can inspect the other field after excluding the first arm.
+fun eitherField: ((Int, Any) -> 1) & ((~Int, Str) -> 2)
 (x, y) => eitherField(x, y)
 //│ Type: ('x, 'y) -> 'app
 //│ Where:
 //│   'x >:< Int => 'y <: ⊥ ∨ 1 <: 'app
-//│   'y <: Str ∨ 'x <: Int
-//│   'x <: ⊥ ∨ Str & 'y <: ⊥ ∨ 2 <: 'app
+//│   'x <: Int ∨
+//│       Str & 'y <: ⊥ ∨ 2 <: 'app
+//│       'y <: Str
 
 eitherField(false, "")
 //│ Type: 2
@@ -108,8 +116,8 @@ eitherField(false, false)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	eitherField(false, false)
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((⊤, Str) -> 2) & ((Int, ⊤) -> 1)  <:  (false, false) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: false, 1: false}  <:  Array & {0: ⊤, 1: Str} | Array & {0: Int, 1: ⊤}
+//│ ╟── because: cannot constrain  ((¬Int, Str) -> 2) & ((Int, ⊤) -> 1)  <:  (false, false) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: false, 1: false}  <:  Array & {0: ¬Int, 1: Str} | Array & {0: Int, 1: ⊤}
 //│ ╟── because: cannot constrain  false  <:  Str
 //│ ╙── because: cannot constrain  false  <:  Int
 //│ Type: ⊥

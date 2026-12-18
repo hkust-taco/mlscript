@@ -1,0 +1,145 @@
+:..
+#lang(typeCheck: TypeChecking())
+
+// The body of a written signature must work on either side of a constraint.
+// Preserve each operand's summary even when the type itself simplifies.
+:e
+fun collapsedUnion: [A, B] -> () -> ((Any | A) | B)
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun collapsedUnion: [A, B] -> () -> ((Any | A) | B)
+//│ ╙──      	                                      ^^^^^^^^^^^^
+
+:e
+fun collapsedIntersection: [A, B] -> ((Nothing & A) & B) -> ()
+//│ ╔══[COMPILATION ERROR] In a positive intersection, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun collapsedIntersection: [A, B] -> ((Nothing & A) & B) -> ()
+//│ ╙──      	                                       ^^^^^^^^^^^^^^^^
+
+:e
+fun mixed[A](x: A & (Int -> Str)) = x
+//│ ╔══[COMPILATION ERROR] In a positive intersection, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun mixed[A](x: A & (Int -> Str)) = x
+//│ ╙──      	                ^^^^^^^^^^^^^^^
+//│ Signature of mixed: (‹error›) -> ‹error›
+
+:e
+fun negative[A](x: A | (Str -> Str)) = x
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun negative[A](x: A | (Str -> Str)) = x
+//│ ╙──      	                   ^^^^^^^^^^^^^^^
+//│ Signature of negative: (‹error›) -> ‹error›
+
+:e
+fun invalidBound: [A, B, C extends (A | B)] -> C -> Int
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun invalidBound: [A, B, C extends (A | B)] -> C -> Int
+//│ ╙──      	                                    ^^^^^
+
+:e
+fun invalidEffect: [A, B] -> () ->{A & B} Int
+//│ ╔══[COMPILATION ERROR] In a positive intersection, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun invalidEffect: [A, B] -> () ->{A & B} Int
+//│ ╙──      	                                   ^^^^^
+
+fun patternBound: [A] -> ((A | Int) & ~Str) -> (A | (Bool & ~false))
+fun functionTag: [A] -> (A & (Nothing -> Any)) -> A
+
+// Neither argument alone is a complete discriminator for every pair.
+fun tuples: ((Int, 1) -> 1) & ((Int, 2) -> 2) & ((Str, Any) -> 3)
+tuples(1, 2)
+//│ Type: 2
+
+// Disjointness can require both Boolean exclusions or a nested union.
+fun splitBool: ((Bool & ~true) -> 1) & ((Bool & ~false) -> 2)
+fun splitUnion: (((Int | Str) & ~Int) -> 1) & ((Bool | Int) -> 2)
+
+:e
+fun nestedOverlap: (((Int | Str) & ~Int) -> 1) & ((Str | Bool) -> 2)
+//│ ╔══[COMPILATION ERROR] Intersected function types must have disjoint parameter patterns.
+//│ ║  l.+1: 	fun nestedOverlap: (((Int | Str) & ~Int) -> 1) & ((Str | Bool) -> 2)
+//│ ╙──      	                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+class Parent[X]()
+
+// The inherited view and the direct view meet at Parent's slot.
+class Child[X]() extends Parent[X]()
+
+:e
+fun throughBase: [A, B] -> (Child[A] & Parent[B]) -> ()
+//│ ╔══[COMPILATION ERROR] In a positive intersection, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun throughBase: [A, B] -> (Child[A] & Parent[B]) -> ()
+//│ ╙──      	                            ^^^^^^^^^^^^^^^^^^^^
+
+:e
+fun writeBounds: [A, B] -> (Parent[in A] & Parent[in B]) -> ()
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun writeBounds: [A, B] -> (Parent[in A] & Parent[in B]) -> ()
+//│ ╙──      	                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+fun nestedSlot: [A, B] -> (Parent[out Parent[out A]] & Parent[out Parent[out B]]) -> ()
+//│ ╔══[COMPILATION ERROR] In a positive intersection, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun nestedSlot: [A, B] -> (Parent[out Parent[out A]] & Parent[out Parent[out B]]) -> ()
+//│ ╙──      	                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+fun allowed: [A] -> (Parent[A] | (Int -> Bool) | Str) -> (Parent[A] & Parent[Int])
+
+// Checking a parent lookup must never rebuild the rejected union from
+// the original header. Doing so would send 1 & ~A into the guard below.
+:e
+class Carrier[A, B](val b: B) extends Parent[A | B]()
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	class Carrier[A, B](val b: B) extends Parent[A | B]()
+//│ ╙──      	                                             ^^^^^
+
+fun make[A]() = {
+  fun unknown: [B] -> () -> Carrier[A, B]
+  let pair = unknown()
+  let req = pair as Parent[in 1]
+  pair.Carrier#b
+}
+//│ Signature of make: () -> ⊥
+
+fun check(y) = {
+  let z = make()
+  y as Int
+}
+//│ Signature of check: (⊤) -> ⊥
+
+// A recursive appearance of the subclass in a parent argument must not
+// recursively expand that same header while checking the intersection.
+class Recursive[A]() extends Parent[Recursive[A] & Parent[Int]]()
+
+class View[out T]()
+
+// These parent views meet at the same pair of arguments after two steps.
+class Loop[A]() extends View[View[Loop[A]]]()
+fun recursiveView: (Loop[Int] & View[Loop[Int]]) -> ()
+
+// A second visit with smaller arguments is ordinary nesting.
+fun nestedView: (Child[Child[Int]] & Parent[out Parent[Int]]) -> ()
+
+// An expanding self-application has no repeated finite pair to discharge.
+class Growing[A]() extends View[View[Growing[View[A]]]]()
+
+:e
+fun growingView: (Growing[Int] & View[Growing[Int]]) -> ()
+//│ ╔══[COMPILATION ERROR] Cannot check an intersection with expanding recursive parent arguments.
+//│ ║  l.+1: 	fun growingView: (Growing[Int] & View[Growing[Int]]) -> ()
+//│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+// A subclass and its parent can describe the same value.
+:e
+fun overlappingTags: (Child[Int] | Parent[Str]) -> ()
+//│ ╔══[COMPILATION ERROR] Class types with constrained arguments in a negative union must have disjoint runtime tags.
+//│ ║  l.+1: 	fun overlappingTags: (Child[Int] | Parent[Str]) -> ()
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^^^^^^^^
+
+// A bidirectional check supplies the lambda parameter type independently
+// of the written annotation. Check that annotation for well-formedness.
+:e
+fun checkedBinder[A, B]() = ((x: A | B) => 1) as (Int -> Int)
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun checkedBinder[A, B]() = ((x: A | B) => 1) as (Int -> Int)
+//│ ╙──      	                                 ^^^^^
+//│ Signature of checkedBinder: () -> (Int) -> Int

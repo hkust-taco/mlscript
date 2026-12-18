@@ -1,10 +1,16 @@
 :..
 #lang(typeCheck: TypeChecking())
 
-// Both alternatives have the same runtime tag. The first covers the source.
 class Box[A]()
+
+// Both alternatives have the same runtime tag. Even though the first covers
+// the source, the written union cannot discriminate their erased arguments.
+:e
 fun intoUnion(b: Box[1]) = b as (Box[1] | Box["s"])
-//│ Signature of intoUnion: (Box[1]) -> Box[1] | Box["s"]
+//│ ╔══[COMPILATION ERROR] Class types with constrained arguments in a negative union must have disjoint runtime tags.
+//│ ║  l.+1: 	fun intoUnion(b: Box[1]) = b as (Box[1] | Box["s"])
+//│ ╙──      	                                 ^^^^^^^^^^^^^^^^^
+//│ Signature of intoUnion: (Box[1]) -> ‹error›
 
 fun giveBool: Any -> Bool
 fun giveBool(x) = true

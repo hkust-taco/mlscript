@@ -84,10 +84,11 @@ test("hi", fls)
 //│ Type: Fls
 
 
-// Check the inferred function against each result promised by these guards.
-test as (((Tru, Tru) -> Tru) & ((Fls, Any) -> Fls) & ((Any, Fls) -> Fls))
+// Check the result promised by each guard. The preceding case covers
+// the overlap where both arguments are false.
+test as (((Tru, Tru) -> Tru) & ((Fls, Any) -> Fls) & ((~Fls, Fls) -> Fls))
 //│ = fun test
-//│ Type: ((Tru, Tru) -> Tru) & ((Fls, ⊤) -> Fls) & ((⊤, Fls) -> Fls)
+//│ Type: ((Tru, Tru) -> Tru) & ((Fls, ⊤) -> Fls) & ((¬Fls, Fls) -> Fls)
 
 :e
 test(tru, fls) as Tru

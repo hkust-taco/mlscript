@@ -89,9 +89,9 @@ nested
 //│   Object & {0: 'x, 1: 'x} <: 'x3
 
 // A union inside an intersection and an arrow inside a union both need parentheses.
-fun grouped: [A, B, C] -> ((A | B) & C, (Int -> Str) | Bool) -> (A | (B & C))
+fun grouped: [A] -> ((A | Int) & Num, (Int -> Str) | Bool) -> (A | (Num & ~Int))
 grouped
-//│ Type: ['A, 'B, 'C] -> (('A | 'B) & 'C, ((Int) -> Str) | Bool) -> 'A | 'B & 'C
+//│ Type: ['A] -> (('A | Int) & Num, ((Int) -> Str) | Bool) -> 'A | Num & ¬Int
 
 fun finish(x) =
   let y = x

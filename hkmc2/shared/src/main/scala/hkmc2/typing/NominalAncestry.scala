@@ -93,7 +93,7 @@ final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
   /** Interprets the arguments written on the direct parent under this instance's
     * parameter bounds. An unavailable argument leaves both endpoints unrestricted.
     * No inference variables are allocated while traversing an inheritance edge. */
-  def argumentsAtParent(args: Ls[TypeArg], base: NominalTag): Ls[TypeArg] =
+  def argumentsAtParent(args: Ls[TypeArg], base: NominalTag, checkingHeader: Bool): Ls[TypeArg] =
     val params = base.definition.toList.flatMap(_.tparams)
     if params.isEmpty then Nil else
       val slots = definition.toList.flatMap(_.tparams)
@@ -104,14 +104,14 @@ final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
         case TyApp(_, ts) => ts
       written match
         case Some(ts) if ts.length === params.length =>
-          val interpret = new ParentArguments(prim, bindings)
+          val interpret = new ParentArguments(prim, bindings, checkingHeader)
           params.lazyZip(ts).map(interpret.argument)
         case _ => params.map(_ => Wildcard.empty)
 
 /** Interprets a parent annotation in both polarities at once. A parameter is
   * read at its upper endpoint and consumed at its lower endpoint. Keeping both
   * is necessary for a nested invariant type or a permutation of parameters. */
-private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, TypeArg]):
+private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, TypeArg], checkingHeader: Bool):
   private def interval(in: Type, out: Type): TypeArg = if in === out then in else Wildcard(in, out)
   private def bound(arg: TypeArg, positive: Bool): Type = if positive then arg.posPart else arg.negPart
 
@@ -141,10 +141,15 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
       // must never reinterpret them using the descendant's actual arguments.
       prim.negatedPattern(t, typeSymbol).getOrElse(prim.recovery)
     case CompType(l, r, union) =>
-      val a = value(l)
-      val b = value(r)
-      if union then interval(a.negPart | b.negPart, a.posPart | b.posPart)
-      else interval(a.negPart & b.negPart, a.posPart & b.posPart)
+      // A forward reference can inspect this header before its constructor
+      // reports the error. Never reintroduce an invalid combination here.
+      def combine(a: TypeArg, b: TypeArg, union: Bool): TypeArg =
+        if union then interval(a.negPart | b.negPart, a.posPart | b.posPart)
+        else interval(a.negPart & b.negPart, a.posPart & b.posPart)
+      // When aligning slots to check this very header, re-entering the
+      // same check would recurse on e.g. C[A] extends P[C[A] & P[Int]].
+      if checkingHeader then combine(value(l), value(r), union)
+      else WellFormed(prim, new StructuralFacts).compose[TypeArg](term)(value, combine, (_, _) => ())
     case FunTy(Tup(params), ret, eff) if params.forall {
         case Fld(flags, _, None) => flags === FldFlags.empty
         case _ => false

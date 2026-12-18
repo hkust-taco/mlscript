@@ -90,10 +90,11 @@ test("hi", false)
 //│ = false
 //│ Type: false
 
-// Check the inferred function against each result promised by these guards.
-test as (((true, true) -> true) & ((false, Any) -> false) & ((Any, false) -> false))
+// Check the result promised by each guard. The preceding case covers
+// the overlap where both arguments are false.
+test as (((true, true) -> true) & ((false, Any) -> false) & ((~false, false) -> false))
 //│ = fun test
-//│ Type: ((true, true) -> true) & ((false, ⊤) -> false) & ((⊤, false) -> false)
+//│ Type: ((true, true) -> true) & ((false, ⊤) -> false) & ((¬false, false) -> false)
 
 :e
 test(true, false) as true

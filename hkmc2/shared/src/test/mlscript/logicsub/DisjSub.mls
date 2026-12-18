@@ -114,50 +114,18 @@ new Pair(1, 2)
 //│   2 <: 'B
 
 // WF check on intersection types
-// :fixme The overload declaration needs a well-formedness check.
-:breakme
 :e
 fun idIIBB: (Pair[Int, Int] -> Int) & (Pair[Bool, Bool] -> Bool)
+//│ ╔══[COMPILATION ERROR] Intersected function types must have disjoint parameter patterns.
+//│ ║  l.+1: 	fun idIIBB: (Pair[Int, Int] -> Int) & (Pair[Bool, Bool] -> Bool)
+//│ ╙──      	             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-:e
+// Uses of the invalid overload should not produce follow-up errors.
 idIIBB(new Pair(1, 2))
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	idIIBB(new Pair(1, 2))
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Pair[out Bool, out Bool]) -> Bool) & ((Pair[out Int, out Int]) -> Int)  <:  (Pair['A, 'B]) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Pair & Pair['A, 'B]}  <:  Array & {0: Pair[out Bool, out Bool]}
-//│ ╟── because: cannot constrain  Pair['A, 'B]  <:  Pair[out Bool, out Bool]
-//│ ╟── because: cannot constrain  'A  <:  Bool
-//│ ╙── because: cannot constrain  1  <:  Bool
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	idIIBB(new Pair(1, 2))
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Pair[out Bool, out Bool]) -> Bool) & ((Pair[out Int, out Int]) -> Int)  <:  (Pair['A, 'B]) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Pair & Pair['A, 'B]}  <:  Array & {0: Pair[out Bool, out Bool]}
-//│ ╟── because: cannot constrain  Pair['A, 'B]  <:  Pair[out Bool, out Bool]
-//│ ╟── because: cannot constrain  'B  <:  Bool
-//│ ╙── because: cannot constrain  2  <:  Bool
-//│ Type: Int | Bool
+//│ Type: ‹error›
 
-:e
 idIIBB(new Pair(1, true))
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	idIIBB(new Pair(1, true))
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Pair[out Bool, out Bool]) -> Bool) & ((Pair[out Int, out Int]) -> Int)  <:  (Pair['A, 'B]) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Pair & Pair['A, 'B]}  <:  Array & {0: Pair[out Bool, out Bool]}
-//│ ╟── because: cannot constrain  Pair['A, 'B]  <:  Pair[out Bool, out Bool]
-//│ ╟── because: cannot constrain  'A  <:  Bool
-//│ ╙── because: cannot constrain  1  <:  Bool
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	idIIBB(new Pair(1, true))
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Pair[out Bool, out Bool]) -> Bool) & ((Pair[out Int, out Int]) -> Int)  <:  (Pair['A, 'B]) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Pair & Pair['A, 'B]}  <:  Array & {0: Pair[out Int, out Int]}
-//│ ╟── because: cannot constrain  Pair['A, 'B]  <:  Pair[out Int, out Int]
-//│ ╟── because: cannot constrain  'B  <:  Int
-//│ ╙── because: cannot constrain  true  <:  Int
-//│ Type: Int | Bool
+//│ Type: ‹error›
 
 
 
