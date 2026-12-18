@@ -70,3 +70,35 @@ class PatternTests(unittest.TestCase):
                 list(confirm.alternating_runs(plan, sides, pairs))
         for checkout in sides.values():
             checkout.measure.assert_called_once_with(["java", "compile", "1", "Runtime.mls", "Workload.mls"])
+
+    def test_a_baseline_that_cannot_compile_the_workloads_leaves_out_only_their_samples(self):
+        workloads, other = patterns.run_name("compiled", patterns.LARGE), "nofib / compile / JVM cold"
+
+        def compile(side):
+            def measure(cmd):
+                # Like PerfCore, emit every module, including those that report errors.
+                for f in cmd[3:]:
+                    Path(sides[side].root, f).with_suffix(".mjs").write_text("")
+                if side == "base":
+                    raise SystemExit("compilation reported errors")
+            return measure
+
+        def run_step(checkout, results, step, app, n):
+            value = 1 if checkout is sides["base"] else 2
+            if step is bench.run_large_patterns:
+                if not any(Path(checkout.root, patterns.directory(app)).glob("*.mjs")):
+                    raise SystemExit("cannot find the emitted modules")
+                results.samples[workloads] = [value]
+            else:
+                results.samples[other] = [value]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sides = {side: Mock(java=["java"], root=str(Path(tmp, side))) for side in ("base", "head")}
+            for side, checkout in sides.items():
+                checkout.measure.side_effect = compile(side)
+            with patch.object(bench, "closure", return_value=[]), patch.object(bench, "run_step", side_effect=run_step):
+                metrics = confirm.measure_again({workloads: 0.1, other: 0.1}, {workloads: "us", other: "ms"},
+                                                sides, 4)
+        self.assertEqual(metrics, [{"name": other, "unit": "ms", "base": [1] * 4, "head": [2] * 4}])
+        for checkout in sides.values():
+            checkout.measure.assert_called_once()
