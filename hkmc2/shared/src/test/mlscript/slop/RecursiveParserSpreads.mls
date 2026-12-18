@@ -3,7 +3,7 @@
 // Each step replaces a token or an expression by an integer. The recursive
 // alternatives step the suffix and rebuild the unchanged prefix. Resolving
 // the parser should terminate without expanding every possible prefix.
-:fixme
+:expect 3
 pattern Reduce =
   | ["x", ..rest] => [1, ..rest]
   | [Int as a, "+", Int as b, ..rest] => [a + b, ..rest]
@@ -13,4 +13,51 @@ pattern Reduce =
 pattern Parse = Reduce as Parse | _
 fun parse(tokens) = if tokens is Parse([e]) then e
 parse(["x", "+", "(", "x", "+", "x", ")"])
-//│ /!!!\ Uncaught error: java.lang.StackOverflowError
+//│ = 3
+
+// Recursive results supply every element of the spread, including elements
+// beyond the first reduction. Their class determines the target of the read.
+:expect 4
+#lang(strictResolution: true)
+class Item(val number: Int)
+private pattern Items =
+  | [] => []
+  | [Int as n, ..Items as tail] => [Item(n), ..tail]
+if [1, 2, 3, 4] is Items([_, _, _, last]) then last.number
+//│ = 4
+
+// Two consecutive applications are distinct. The two headers leave the
+// payload at a known position.
+:expect 5
+#lang(strictResolution: true)
+class Header { fun number = 0 }
+private pattern Prefix = [..tail] => [new Header, ..tail]
+if [Item(5)] is Prefix >> Prefix as prefixed then prefixed.2.number
+//│ = 5
+
+// Each call consumes one field. A finite run of suffixes should not need
+// one nested resolver callback per field.
+:expect 200
+private pattern Counted =
+  | [] => []
+  | [_, ..Counted as tail] => [1, ..tail]
+private fun count() = {
+  let ten = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  let hundred = [
+    ...ten, ...ten, ...ten, ...ten, ...ten
+    ...ten, ...ten, ...ten, ...ten, ...ten
+  ]
+  if [...hundred, ...hundred] is Counted as xs then xs.length
+}
+count()
+//│ = 200
+
+// The base case spreads a fixed tuple. A recursive use must preserve its
+// positions when the tuple has no dependency on the pattern's inputs.
+:expect 6
+#lang(strictResolution: true)
+private pattern Wrap =
+  | [] => [..[Item(6), new Header]]
+  | [_, ..Wrap as rest] => [new Header, ..rest]
+if [0] is Wrap([_, item, _]) then item.number
+//│ = 6

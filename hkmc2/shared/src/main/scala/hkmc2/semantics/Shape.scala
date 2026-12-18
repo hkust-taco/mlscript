@@ -1071,6 +1071,15 @@ final class TupleShape private (val source: Term, val elements: Ls[TupleShape.El
   lazy val segments: Ls[TupleShape.Segment] = sourceSegments.map:
     case field: TupleShape.Fixed => field.instantiate(instances)
     case TupleShape.Unknown(source, element) => TupleShape.Unknown(source, element.instantiate(instances))
+  /** Whether a spread took an input or a capture of `boundary` into this layout.
+    * A fixed spread written in a base case need not depend on the pattern at all.
+    * As in containsSpread, slicing away the fields keeps the dependency.
+    */
+  def spreadsFrom(boundary: ResolutionBoundary)(using ResolutionContext): Bool =
+    rctx.state.tupleSpreadDependencies.getOrElseUpdate((this, boundary), elements.exists:
+      case TupleShape.Spread(shape, marks) => marks.hasEntry(boundary) || shape.spreadsFrom(boundary)
+      case TupleShape.Rest(parent, _) => parent.spreadsFrom(boundary)
+      case _: TupleShape.Segment => false)
   /** Does this candidate already depend on the given producer in the given context?
     * `source` identifies the producer by syntax-node identity; `marks` distinguish
     * its spread contexts. Inspect the selected dependency tree, not flattened

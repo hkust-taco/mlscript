@@ -296,6 +296,35 @@ final class NewResolverState(val owner: Elaborator.State):
   // definition (see NewResolver.checkPatternDefinition).
   private[semantics] val patternResults: Cache[PatternSymbol, PatternResults] =
     new Cache(_.patternResults, identity)
+  // Recursive matching can consume one field at a time. The input hosts already
+  // suppress duplicates, but synchronous delivery would nest a match per field.
+  // Keep the current job at the head until it returns, so only the outermost
+  // caller drains the queue, including jobs from imported definitions.
+  private val patternMatches = mutable.Queue.empty[() => Unit]
+  private[semantics] def runPatternMatch(job: () => Unit): Unit =
+    patternMatches.enqueue(job)
+    if patternMatches.size == 1 then
+      try while patternMatches.nonEmpty do
+        patternMatches.front()
+        patternMatches.dequeue()
+      finally patternMatches.clear()
+  // One binding-to-parameter edge per transformation and activation. Result
+  // subscriptions additionally distinguish the destination of the match.
+  private[semantics] val transformParameters: Seen[(Pattern.Transform, TypeSubstitution)] =
+    new Seen(_.transformParameters)
+  private[semantics] val patternSubscriptions:
+      Seen[(Pattern.Transform | DefinedPatternShape, FlowSymbol | TempSymbol, TypeSubstitution)] =
+    new Seen(_.patternSubscriptions)
+  // A pattern use captures the definition that it names exactly when it occurs
+  // inside that definition. See NewResolver.recursivePatternSpread.
+  private[semantics] val recursivePatternSites: Seen[(ResolutionBoundary, FlowSymbol)] =
+    new Seen(_.recursivePatternSites)
+  // Several spreads can share a layout, including an empty layout whose
+  // dependency graph has exponentially more paths than nodes.
+  private[semantics] val tupleSpreadDependencies: Cache[(TupleShape, ResolutionBoundary), Bool] =
+    new Cache(_.tupleSpreadDependencies, identity)
+  private[semantics] val recursiveSpreadFields: Seen[(IterationFlow, TupleShape.Fixed, Marks, TypeSubstitution)] =
+    new Seen(_.recursiveSpreadFields)
   // The values that each pattern parameter exchanges with its arguments, recorded before
   // the definition's guards and transformations can refer to the parameter.
   private[semantics] val patternParameters: Cache[VarSymbol, PatternParameter] =
