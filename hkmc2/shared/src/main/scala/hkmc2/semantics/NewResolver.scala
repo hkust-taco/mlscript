@@ -588,17 +588,21 @@ final class NewResolver(prelude: Ctx, config: Config):
     typeDependencies(resolution) match
       case R(binders) => listener(binders)
       case L(_) =>
-        rctx.state.pendingTypeDependencies.get(resolution) match
-          case S(host) => host.listen(listener)
+        val origin = rctx
+        val key = (origin, resolution)
+        rctx.state.pendingDependencies.get(key) match
+          case S(pending) => pending.listen(listener)
           case N =>
-            val host = new TypeDependencyHost
-            rctx.state.pendingTypeDependencies(resolution) = host
-            host.listen(listener)
-            def retry()(using ResolutionContext): Unit = typeDependencies(resolution) match
-              case R(binders) => host.publish(binders)
-              case L(pending) => pending.foreach: unresolved =>
-                if rctx.state.dependencySubscriptions.add((resolution, unresolved)) then
-                  unresolved.listen(_ => retry())
+            val pending = new ResolutionWorkspace.PendingDependencies(origin)
+            rctx.state.pendingDependencies(key) = pending
+            pending.listen(listener)
+            def retry(): Unit = if pending.isPending then
+              typeDependencies(resolution)(using origin) match
+                case R(binders) =>
+                  origin.state.pendingDependencies.remove(key)
+                  pending.complete(binders)
+                case L(unresolved) => unresolved.foreach: dependency =>
+                  pending.watch(dependency)(retry())
             retry()
 
   /** Substitute a bound parameter before storing an argument. Otherwise recursive

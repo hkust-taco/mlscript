@@ -73,13 +73,20 @@ class CompilerCtx(
     * and an import chain that leads back to `file` is reported as a cycle. */
   private[hkmc2] def elaborateForAnalysis(file: io.Path, mkRaise: io.Path => Raise): CompilerCtx.ElaboratedSource =
     given Raise = mkRaise(file)
+    withUnitState: state =>
+      given SymbolPrinter = symbolPrinter(using state)
+      val prelude = getPrelude(paths.preludeFile)(using TraceLogger.silent, mkRaise(paths.preludeFile)).ctx
+      // The log of this recorder is dropped with it: no artifact is made for `file`, whose own
+      // diagnostics go to the given `Raise` on every analysis.
+      val dependencies = new CompilerCtx.BuildRecorder(file, outermostRequest(mkRaise))
+      elaborate(file, prelude, dependencies, state, new DebugContext)
+
+  // A cache miss owns the unit through ABI publication, including builds with
+  // errors. End temporary resolution before the cache can expose the result,
+  // and unwind outstanding subscriptions if compilation throws.
+  private def withUnitState[A](build: Elaborator.State => A): A =
     val state = new Elaborator.State
-    given SymbolPrinter = symbolPrinter(using state)
-    val prelude = getPrelude(paths.preludeFile)(using TraceLogger.silent, mkRaise(paths.preludeFile)).ctx
-    // The log of this recorder is dropped with it: no artifact is made for `file`, whose own
-    // diagnostics go to the given `Raise` on every analysis.
-    val dependencies = new CompilerCtx.BuildRecorder(file, outermostRequest(mkRaise))
-    elaborate(file, prelude, dependencies, state, new DebugContext)
+    try build(state) finally state.newResolverState.finish()
 
   /** The outermost request that a request made through this context belongs to: that of the
     * artifact build that the context serves, or else a new one with a sink for each source. */
@@ -244,12 +251,11 @@ class CompilerCtx(
     val lastMod = fs.getLastChangedTimestamp(file)
     val request = outermostRequest(mkRaise)
     
-    def mk =
+    def mk = withUnitState: state =>
       val dependencies = new CompilerCtx.BuildRecorder(file, request)
       given reporter: Diagnostic.Reporter = new Diagnostic.Reporter(dependencies.report)
       val modulePath = moduleResolver.jsTarget(file).toString
       val debug = new DebugContext
-      val state = new Elaborator.State
       given Elaborator.State = state
 
       given Config = rootConfig
@@ -401,13 +407,12 @@ class CompilerCtx(
         softAssert(art.config === rootConfig,
           s"Cached prelude for $file was elaborated under a different root configuration")
         art.lastChangedTimestamp >= lastMod,
-      create =
+      create = withUnitState: state =>
         val diagnostics = collection.mutable.ListBuffer.empty[Diagnostic]
         given Raise = diagnostic =>
           diagnostics += diagnostic
           raise(diagnostic)
         val debug = new DebugContext
-        val state = new Elaborator.State
         given Elaborator.State = state
         given Config = rootConfig
         given CompilerCtx = this

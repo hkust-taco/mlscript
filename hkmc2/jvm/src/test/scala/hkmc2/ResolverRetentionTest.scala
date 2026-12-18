@@ -63,6 +63,8 @@ class ResolverRetentionTest extends AnyFunSuite:
       value match
         case _: Elaborator | _: CompilerCtx | _: DiagnosticCollector | _: InterfaceExposure | _: SourceDeclarations =>
           fail(s"Retained compilation service at ${path(value)}")
+        case _: ResolutionWorkspace.PendingDependencies =>
+          fail(s"Retained a one-shot type dependency at ${path(value)}")
         case unit: Elaborator.State if consumers.exists(_ eq unit) =>
           fail(s"Retained downstream consumer at ${path(value)}")
         case data: Publisher.Data[?] if data.owner eq state =>
