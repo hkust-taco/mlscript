@@ -119,8 +119,6 @@ final class NewResolverState(val owner: Elaborator.State):
   // Shape components of cache keys use ShapeIdentity.key, like hosts' candidates.
   val spreadInputs: Cache[Object, mutable.Set[ShapeIdentity.Key]] =
     new Cache(_.spreadInputs, _.clone())
-  val reportedArities: Cache[Object, mutable.Set[Int]] =
-    new Cache(_.reportedArities, _.clone())
   // * The `FlowSymbol`s are currently used to uniquely identify terms
   val appShapes: Cache[(ShapeIdentity.Key, FlowSymbol), AppShape] =
     new Cache(_.appShapes, identity)

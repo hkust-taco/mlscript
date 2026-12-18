@@ -114,14 +114,18 @@ class TypeInstantiationTest extends AnyFunSuite:
     val first = source.withInstances(source.instantiateTypeParameters(scheme, FlowSymbol.app(), List(parameter), None))
     val second = source.withInstances(source.instantiateTypeParameters(scheme, FlowSymbol.app(), List(parameter), None))
     val key = new Object
-    source.state.reportedArities.update(key, scala.collection.mutable.Set(0))(using source)
-    first.state.reportedArities.get(key)(using first).get += 1
-    assert(second.state.reportedArities.get(key)(using second).get.toSet == Set(0))
+    val initial = DynShape()
+    val local = UnknownValueShape.at(Term.UnitVal())
+    val imported = UnknownValueShape.at(Term.Error())
+    def inputs(context: ResolutionContext) = context.state.spreadInputs.get(key)(using context).get
+    source.state.spreadInputs.update(key, scala.collection.mutable.Set(initial))(using source)
+    inputs(first) += local
+    assert(inputs(second).toSet == Set.single(initial))
     val consumer = new Elaborator.State().newResolverState.context.inGraph(source)
-    consumer.state.reportedArities.get(key)(using consumer).get += 2
-    assert(source.state.reportedArities.get(key)(using source).get.toSet == Set(0))
-    assert(first.state.reportedArities.get(key)(using first).get.toSet == Set(0, 1))
-    assert(consumer.state.reportedArities.get(key)(using consumer).get.toSet == Set(0, 2))
+    inputs(consumer) += imported
+    assert(inputs(source).toSet == Set.single(initial))
+    assert(inputs(first).toSet == Set(initial, local))
+    assert(inputs(consumer).toSet == Set(initial, imported))
 
   test("imported activation views retain consumer substitutions without mutating exporter hosts"):
     given owner: Elaborator.State = new Elaborator.State

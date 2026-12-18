@@ -3292,10 +3292,10 @@ class NewResolver:
   /** Subscribe once to complete argument-tuple candidates. A pending spread is not
     * an argument, nor evidence of an arity mismatch; each resolved combination is.
     */
-  def zipArgs(mss: Ls[Marks], ps: ParamList, args: Term, src: Term, funSh: TermShape)(using ResolutionContext): Unit =
+  def zipArgs(mss: Ls[Marks], ps: ParamList, args: Term, src: App | New, funSh: TermShape)(using ResolutionContext): Unit =
     zipArgsIn(mss, ps, args, src, funSh, rctx.instances)
 
-  private def zipArgsIn(mss: Ls[Marks], ps: ParamList, args: Term, src: Term, funSh: TermShape,
+  private def zipArgsIn(mss: Ls[Marks], ps: ParamList, args: Term, src: App | New, funSh: TermShape,
       instances: TypeSubstitution)(using ResolutionContext): Unit =
     val params = ps.allParams
     zipArgumentShapes(mss, Arity(ps), args, src, funSh)(
@@ -3363,7 +3363,7 @@ class NewResolver:
     * `arity.leading` denotes the variadic parameter and the following indices its trailing parameters,
     * as in `ParamList.allParams`. Optional parameters already include null at their declarations. */
   private def zipArgumentShapes(mss: Ls[Marks], arity: Arity,
-      args: Term, src: Term, funSh: TermShape)(publish: (Int, TermShape | NoShape) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
+      args: Term, src: App | New, funSh: TermShape)(publish: (Int, TermShape | NoShape) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
     checkArgumentArity(args, arity, src, funSh):
       case (tuple, marks) => zipTupleShapes(mss, arity, tuple, marks)(publish)
 
@@ -3434,9 +3434,8 @@ class NewResolver:
       val rest = if tuple.collection.isEmpty && remaining == tuple.segments then tuple else TupleShape.restView(tuple, remaining)(this)
       restAt(rest)
   
-  private def checkArgumentArity(args: Term, arity: Arity, src: Term,
+  private def checkArgumentArity(args: Term, arity: Arity, src: App | New,
       callable: TermShape)(matched: ShapeListener[(TupleShape, Marks)])(using ResolutionContext): Unit =
-    val reportKey = new Object
     listenTermViews(args):
       case Marked(tuple: TupleShape, marks) =>
         val known = tuple.segments.count(_.isInstanceOf[TupleShape.Fixed])
@@ -3449,10 +3448,12 @@ class NewResolver:
           // with a runtime error before the constructor can run with the wrong arguments.
           // This only catches statically known mismatches. A spread of unknown length can supply
           // extra arguments, so constructors cannot reserve argument positions for internal use.
-          src match
-            case nw: Term.New => rctx.markError(nw)
-            case _ => ()
-          if rctx.state.reportedArities.getOrElseUpdate(reportKey, mutable.Set.empty).add(known) then
+          // A spread can produce several tuple lengths. Suppress further
+          // diagnostics here while letting matching tuples reach the parameters.
+          if !src.isErroneous then
+            src match
+              case nw: Term.New => rctx.markError(nw)
+              case _: App => ()
             val count = if unknown then msg"at least ${known}" else msg"${known}"
             resolError(src, callable.arityDiagnostic(msg"${callable.describe.capitalize} expected ${arity.describe}, but got ${count}"))
         else matched((tuple, marks))
@@ -5527,7 +5528,7 @@ class NewResolver:
         if nw.rft.isEmpty then
           val paramCount = dsh.unappliedParams.length
           val maxLists = paramCount.max(1)
-          if nw.args.length > maxLists then
+          if nw.args.length > maxLists && !nw.isErroneous then
             // Like a surplus argument (see `checkArgumentArity`), a surplus list makes the expression erroneous.
             rctx.markError(nw)
             resolError(nw, dsh.arityDiagnostic(
