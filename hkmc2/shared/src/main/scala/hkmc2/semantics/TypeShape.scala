@@ -517,7 +517,7 @@ final class DeclaredType private (private[semantics] val reference: DeclaredType
   protected val valueHash: Int = reference.hashCode
   protected def sameValue(other: ValueKey): Bool = other match
     case that: DeclaredType =>
-      if reference.pool eq that.reference.pool then reference eq that.reference
+      if reference.scope eq that.reference.scope then reference eq that.reference
       else DeclaredType.equivalent(reference, that.reference)
     case _ => false
 
@@ -614,7 +614,7 @@ object DeclaredType:
   private val emptyBindings = new Bindings(Map.empty)
 
   private[semantics] final class Reference private[DeclaredType] (val resolution: TypeResolution, val bindings: Bindings,
-      val instances: TypeSubstitution, val positive: Bool, val namespaces: Ls[TypeAliasSymbol], val pool: References) extends ValueKey:
+      val instances: TypeSubstitution, val positive: Bool, val namespaces: Ls[TypeAliasSymbol], val scope: Object) extends ValueKey:
     protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(resolution),
       bindings.hashCode, instances.hashCode, positive.hashCode, namespaces.hashCode)
     protected def sameValue(other: ValueKey): Bool = other match
@@ -626,13 +626,16 @@ object DeclaredType:
     * once on import and is then compared through canonical child references.
     */
   private[semantics] final class References(substitutions: scala.collection.mutable.Map[TypeSubstitution, TypeSubstitution]):
+    // Canonical child identity is meaningful within one scope. A retained
+    // reference must identify that scope without keeping its interning tables alive.
+    private val scope = new Object
     private val bindings = scala.collection.mutable.HashMap.empty[Bindings, Bindings]
     private val references = scala.collection.mutable.HashMap.empty[Reference, Reference]
     private val imported = new java.util.IdentityHashMap[Reference, Reference]
     private[hkmc2] def size: Int = references.size
     private[hkmc2] def importedCount: Int = imported.size
     def local(reference: Reference): Reference =
-      if reference.pool eq this then reference
+      if reference.scope eq scope then reference
       else
         val known = imported.get(reference)
         if known != null then known
@@ -658,7 +661,7 @@ object DeclaredType:
     private def intern(resolution: TypeResolution, bindings: Bindings, instances: TypeSubstitution,
         positive: Bool, namespaces: Ls[TypeAliasSymbol]): Reference =
       val environment = if instances.isEmpty then TypeSubstitution.empty else substitutions.getOrElseUpdate(instances, instances)
-      val reference = new Reference(resolution, bindings, environment, positive, namespaces, this)
+      val reference = new Reference(resolution, bindings, environment, positive, namespaces, scope)
       references.getOrElseUpdate(reference, reference)
 
   def apply(resolution: TypeResolution, bindings: Map[VarSymbol, TypeArgument],
@@ -673,7 +676,7 @@ object DeclaredType:
   private def equivalent(left: Reference, right: Reference): Bool =
     if left eq right then true
     else if left.hashCode != right.hashCode then false
-    else if left.pool eq right.pool then
+    else if left.scope eq right.scope then
       (left.resolution eq right.resolution) && (left.bindings eq right.bindings) &&
         (left.instances eq right.instances) && left.positive == right.positive && left.namespaces == right.namespaces
     else
