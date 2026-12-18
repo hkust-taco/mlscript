@@ -11,7 +11,10 @@ inline def rctx(using context: ResolutionContext): ResolutionContext = context
 object NewResolverState:
   private[semantics] final case class DefinitionScope(binders: Set[VarSymbol], boundaries: Set[ResolutionBoundary])
 
-  /** Tables belong to a compilation unit; a context only selects a namespace.
+  /** Preserve graph identities that an importer must find again. Before adding
+    * a cache, identify the producer or edge that a miss would duplicate and
+    * check whether its source node already carries that identity.
+    * A context selects a namespace within one compilation unit.
     * An inherited lookup is read-only. Mutable values are copied into the
     * consumer's table before use, so extending an imported graph cannot change
     * its exporter. Allocate a namespace only when it receives an entry.
@@ -117,6 +120,11 @@ object NewResolverState:
       result.slice = slice
       result
 
+  /** Record an operation once in a graph and make that decision visible to
+    * derived contexts. Inserting before subscription prevents synchronous
+    * replay from installing the same edge again. A traversal's cycle guard
+    * belongs to the traversal and should have no inherited entries.
+    */
   final class Seen[A](select: NewResolverState => Seen[A]):
     private val entries = mutable.Map.empty[ResolutionContext, mutable.Set[A]]
     def apply(value: A)(using context: ResolutionContext): Bool =
@@ -129,9 +137,15 @@ object NewResolverState:
       assert(!context.state.finished, "Cannot install an edge in a compiled resolver graph")
       if apply(value) then false else entries.getOrElseUpdate(context, mutable.Set.empty).add(value)
 
-/** Mutable inference storage owned by one compilation unit. Activations and
-  * imported callbacks use immutable ResolutionContexts referring to this store;
-  * they never allocate another resolver state or another set of memo tables.
+/** The reusable inference graph of one compilation unit. Activations and imported
+  * callbacks share this graph through immutable ResolutionContexts. The unit drops
+  * its [[ResolutionWorkspace]] before entering the compiler cache.
+  *
+  * Require a concrete failure or a demonstrated complexity problem for each new
+  * table. Check syntax, candidate identities and existing edges for duplication.
+  * Review the simplest design, key cardinality, and worst-case time and space.
+  * Explain which importer needs the entry after compilation. A listener capture
+  * can retain as much data as a field, so check reachability from finished units.
   */
 final class NewResolverState(val owner: Elaborator.State):
   import NewResolverState.{Cache, Seen, TupleFacts}

@@ -9,10 +9,70 @@ This note describes the resolver's implementation contracts. User-facing rules
 are in the [language reference](reference.md#resolution-interfaces); outstanding
 ports and implementation gaps belong in the [migration worklist](new-resolution-suite-migration.md).
 
+## Reviewing resolver state
+
+**Every table needs a reason to exist.** Apply this review to `NewResolverState`,
+`ResolutionWorkspace`, source metadata, and anything a listener or deferred
+diagnostic retains. Moving an unnecessary table into temporary storage still
+pays for every insert, lookup and allocation.
+
+1. **What breaks without it?** Give a reproducer, an invariant with a counterexample,
+   or a shared input on which recomputation has unacceptable cost. A worksheet
+   quirk alone cannot justify compiler state.
+2. **Who already knows the answer?** Check the syntax, symbol, producer, candidate
+   key and existing graph edges. A node that already records an erroneous application
+   can suppress another arity diagnostic. Tracking every previously reported count,
+   as `reportedArities` did, adds no useful distinction. Continue to propagate later
+   valid candidates. See [ArityDiagnostics.mls](../hkmc2/shared/src/test/mlscript/slop/ArityDiagnostics.mls).
+3. **What distinguishes two entries?** Vary the receiver, source site, import path
+   and activation independently. Keep only the dimensions that change the answer.
+   Explain when a result must exist before replay, who can write it and how many
+   entries a shared DAG or recursive definition can create.
+4. **When is the last read?** Choose the shortest lifetime below. Review both the
+   simple implementation and its worst-case time and space. Check the whole path
+   from a cached artifact, including closures, method references, lazy values,
+   implicit arguments, keys and synthetic outer links.
+
+| Lifetime | Examples and boundary |
+| --- | --- |
+| Traversal | Visited nodes, exposure work queues and watches. Cancel observers even on failure. |
+| Block | Settle references, collect distinct diagnostic witnesses, check access and validate written types. Seal original non-symbol hosts and the block's erasure observations. |
+| Compilation | Keep the consumer's memoized answers, type builders, pending forward work and erasure inputs through their last use. Lowering forces erasure and uses its results. `CompilerCtx.withUnitState` releases the workspace before publishing a module or prelude, including an erroneous one. It also runs cleanup if the build throws. |
+| Artifact | Consumers need source facts, completed decisions, producer and binding identities, ordered candidates, live inference edges and intermediate exporters' private host copies. The compiler also keeps erased signatures, IR, ABI, dependencies and replayable diagnostics. |
+
+Record a declaration's lexical scope once in its defining unit. For a reference
+or selection, use the flow symbol as the key for both the site and its syntax.
+A type node knows whether it needs validation as a written type. Probing the
+type of a parent selection alone creates no such obligation. A foreign legacy
+annotation without a stored interpretation needs a consumer-owned node.
+
+Review diagnostic suppression separately from inference. For example,
+`arrayIndexErrors` suppresses repeated invalid receivers in a graph and its
+derived contexts. Two independent activations can each discover an invalid
+receiver. A single flag on the checked index would let the first activation
+silence the second. Whether diagnostics should distinguish those activations
+is a separate question from how to store the result.
+
+A cache hit must work with no active workspace. Recompute member lookups,
+type dependencies, regularity and spread summaries in the consumer. Within
+that compilation, memoization bounds repeated traversal of shared inputs.
+Retaining a memo across units requires evidence that reuse pays for its retained
+keys, values and lookup machinery. Weak references are suitable only if eviction
+at any time preserves correctness and acceptable worst-case work. Recreating a
+producer or replaying a recursively installed edge can change inference.
+
+The [retention test](../hkmc2/jvm/src/test/scala/hkmc2/ResolverRetentionTest.scala)
+walks strong references by identity from real cache entries and reports a
+retaining path. It also compares the exporter's graph before and after imports.
+Use growth tests for asymptotic claims. Measure retained bytes with a live
+cache separately from allocations, peak memory and runtime.
+
 ## Inference ownership and completed references
 
 [`NewResolverState`](../hkmc2/shared/src/main/scala/hkmc2/semantics/NewResolverState.scala)
-owns the inference graph and caches, once per compilation unit. Listeners have
+owns one reusable graph per compilation unit.
+[`ResolutionWorkspace`](../hkmc2/shared/src/main/scala/hkmc2/semantics/ResolutionWorkspace.scala)
+holds its temporary work. Listeners have
 type `TermShape => ResolutionContext ?=> Unit`. An immutable `ResolutionContext`
 selects the consuming state, import path, and active substitution; changing the
 substitution never creates another resolver state. Imported callbacks access hosts
@@ -22,8 +82,9 @@ not copy or enumerate an exporter's entire resolver maps.
 
 Type-parameter references retain their originating host. This lets exporter-private
 inference on third-party parameters survive re-exporting. Legacy annotation
-interpretations also remain local, rather than attaching consumer callbacks to
-shared prelude syntax.
+interpretations also remain local. Consumer callbacks must leave shared prelude
+syntax untouched. The process-wide `Term.Missing` placeholder has no defining
+unit. Each consumer uses its own host copy, including the first consumer.
 
 Completion seals each file or diff-test block's recorded decisions and original
 host data read by erasure/lowering. Symbol flow and elimination listeners remain
@@ -32,10 +93,12 @@ This applies even between worksheet blocks sharing an elaborator state. An unkno
 reaching a sealed elimination can still report an error without changing its target.
 
 The values that erasure reads for a block's declarations (`ResolvedValues`) are local to
-the resolution of that block. Their subscriptions stay in the inference graph, but a
-delivery after the block completes, or in an importing unit, is not recorded and copies
-no observation host into that unit. Other units only supply values through the exposed
-interface, which `InterfaceExposure` accounts for with unknown inputs before completion.
+the resolution of that block. Their subscriptions carry the slot and a block identity.
+Before expanding a candidate and before recording a view, each callback checks that
+identity in the active consumer. This also rejects views delivered after completion
+without a new source value. Only the workspace holds the collected candidates.
+`InterfaceExposure` accounts for values from other units by supplying unknown
+inputs through the exposed interface before completion.
 `ResolvedValuesTest` checks this isolation.
 
 [`PublisherTest`](../hkmc2/jvm/src/test/scala/hkmc2/PublisherTest.scala)

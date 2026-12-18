@@ -52,7 +52,11 @@ object ResolutionWorkspace:
 /** Data needed only while compiling one unit. Block completion seals syntax
   * and observations, but erasure and lowering still consume the results.
   * A graph callback must obtain this workspace from the delivering context.
-  * Capturing the workspace or one of its collections retains the whole pass.
+  * Capturing the workspace or one of its collections can keep the pass alive.
+  *
+  * Temporary storage also needs justification. Identify the failure or complexity
+  * bound, rule out duplication, and check whether a traversal or block can own
+  * the data. Review allocation and peak size as well as retained memory.
   */
 private[hkmc2] final class ResolutionWorkspace(owner: Elaborator.State):
   private[hkmc2] val resolvedValues = new ResolvedValues
