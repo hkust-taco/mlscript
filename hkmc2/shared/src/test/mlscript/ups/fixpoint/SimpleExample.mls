@@ -305,7 +305,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│     end
 //│   }
 //│   method unapplyStringPrefix$match⁰ = fun unapplyStringPrefix$match¹(input) {
-//│     let output, remaining, input1, unapplyResult, output1, unapplyResult1, outputPair, tmp, lambda1, tmp1, lambda2, tmp2;
+//│     let remaining, output, input1, unapplyResult, output1, unapplyResult1, outputPair, tmp, lambda1, tmp1, lambda2, tmp2;
 //│     match input
 //│       Str⁰ =>
 //│         set unapplyResult1 = Step⁰.[matchPrefix](input);

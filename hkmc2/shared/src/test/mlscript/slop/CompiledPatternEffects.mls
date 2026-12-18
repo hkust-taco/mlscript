@@ -164,6 +164,43 @@ fun guardedAlias(xs) =
 //│ = [false, 0]
 
 
+// Each arm hands x to the shared continuation once. The guard reads it
+// before the match succeeds and the outer transformation reads it again.
+pattern Joined = (([Counted as x] | [_, Counted as x]) where x == 1) => x
+
+:expect [1, 1, false, 3]
+fun joined(xs) = if xs is Joined as result then result else false
+set calls = 0
+[joined([1]), joined([0, 1]), joined([2]), calls]
+//│ = [1, 1, false, 3]
+
+
+// The first choice of the second field fails the test after >>. Both
+// attempts need the first field, whose transformation reads x once.
+fun retry(xs) = xs is [[((Counted as x) => x + 1), ((1 => 0) | (1 => 1))] >> [2, 1]]
+
+:expect [true, 1]
+set calls = 0
+[retry([[1, 1]]), calls]
+//│ = [true, 1]
+
+pattern Forwarded = (Counted as x) => x + 1
+
+fun retryNamed(xs) = xs is [[Forwarded, ((1 => 0) | (1 => 1))] >> [2, 1]]
+
+:expect [true, 1]
+set calls = 0
+[retryNamed([[1, 1]]), calls]
+//│ = [true, 1]
+
+pattern RetryArgument(pattern P) = [[P, ((1 => 0) | (1 => 1))] >> [2, 1]]
+
+:expect [true, 1]
+set calls = 0
+[[[1, 1]] is RetryArgument(Forwarded), calls]
+//│ = [true, 1]
+
+
 // An anonymous argument can also supply a partial transformation.
 :expect false
 if Pair([1], 1) is Wrapper(x => Zero.apply(x)) as result then result else false
@@ -181,6 +218,29 @@ if "ac" is Word as word then word else [false, calls]
 :expect ["Ab", 1]
 [Word.apply("ab"), calls]
 //│ = ["Ab", 1]
+
+
+// A pattern argument can supply the prefix while the suffix backtracks.
+pattern RetryWord(pattern P) = [(P ~ (("b" => "x") | "b")) >> "Ab"]
+
+:expect [true, 1]
+set calls = 0
+[["ab"] is RetryWord(Letter), calls]
+//│ = [true, 1]
+
+
+// A prefix matcher can reach the same fallback twice. A number cannot
+// match a string prefix, so after "b" the inner 0 falls through to _.
+// The chain forces the combined prefix, then the outer 0 rejects it.
+// Falling through to _ again must reuse the result of the first field.
+:noOpt
+fun reuseFallback(xs) =
+  xs is [(((((Letter as x) => x) ~ (("b" ~ 0) | _)) >> _) ~ 0) ~ ""]
+
+:expect [false, 1]
+set calls = 0
+[reuseFallback(["ab"]), calls]
+//│ = [false, 1]
 
 
 // An outer transformation doesn't need the other field's binding.

@@ -67,10 +67,20 @@ object SplitCompiler:
     * Only a concrete scrutinee can serve as the input of a test.
     */
   type Output = Scrut | Deferred
-  /** A suspended output. A shared thunk can be called repeatedly, while
-    * an unshared one needs a cache before an alias can give it another user.
+  /** A suspended output shared by its aliases and the enclosing result.
+    * Each consumer requests a reference while building the split. A consumer
+    * that can call the thunk repeatedly counts as multiple uses on its own.
     */
-  final case class Deferred(thunk: Scrut, shared: Bool)
+  final class Deferred(thunk: Scrut):
+    private var used = false
+    private var shared = false
+    private var fallbacksAtRead = 0L
+    def needsCache(openFallbacks: Long): Bool = shared || (used && fallbacksAtRead != openFallbacks)
+    def ref(openFallbacks: Long, reusable: Bool)(using State): SimpleRef =
+      shared = used || reusable
+      used = true
+      fallbacksAtRead = openFallbacks
+      thunk()
 
   type BindingMap = SeqMap[VarSymbol, Output]
   
@@ -99,8 +109,6 @@ object SplitCompiler:
     def apply(makeConsequent: MakeConsequent, alternative: Split): Split = alternative
   
   extension (first: MakeSplit)
-    def | (second: MakeSplit): MakeSplit = (makeConsequent, alternative) =>
-      first(makeConsequent, second(makeConsequent, alternative))
     def & (second: MakeSplit): SplitSequel[(Output, Output)] = (makeConsequent, alternative) =>
       first(
         (firstOutput, firstBindings) => second(
@@ -188,7 +196,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * a transformation argument or a source-level binding.
     */
   private def read(output: Output): Term = output match
-    case Deferred(thunk, _) => force(thunk())
+    case value: Deferred => force(value.ref(openFallbacks, reusable = false))
     case input: Scrut => input()
 
   /** Wrap `body` in bindings for the pattern variables its reader references.
@@ -208,30 +216,55 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         else Split.Let(substitution.mapVarSym(symbol), read(value), innerSplit)
 
   private def deferredBindings(slots: Ls[(VarSymbol, LazyScrut)]): BindingMap =
-    SeqMap.from(slots.iterator.map((v, slot) => v -> Deferred(slot, shared = true)))
+    SeqMap.from(slots.iterator.map((v, slot) => v -> Deferred(slot)))
 
-  private def suspend(output: Output): Term = output match
-    case Deferred(thunk, _) => thunk()
+  private def suspend(output: Output, reusable: Bool): Term = output match
+    case value: Deferred => value.ref(openFallbacks, reusable)
     case input: Scrut => thunk(input())
 
-  /** Ordinary matching threads each output through one continuation.
-    * Omit unused computations and allocate a cache only where the output
-    * splits into independent uses (see `bindAlias`).
+  // The right arm of a choice is built once, but the left arm can put it
+  // on several failure paths. If the right arm can itself fall through, a
+  // single path can reach the same read twice. Count open fallbacks as we
+  // finish building them. A read inside one sees a smaller count than its
+  // enclosing binding. This conservatively includes unrelated fallbacks
+  // built between the read and the binding, without another split traversal.
+  private var openFallbacks = 0L
+  private def fallback(split: Split): Split =
+    if !split.isFull then openFallbacks += 1
+    split
+
+  extension (first: MakeSplit)
+    private def | (second: MakeSplit): MakeSplit = (makeConsequent, alternative) =>
+      first(makeConsequent, fallback(second(makeConsequent, alternative)))
+
+  /** Suspend a computation for the consumers of one successful match. Omit
+    * unused computations and cache the result if several consumers need it.
     */
   private def defer(name: Str, body: => Term)(next: Output => Split): Split =
     val slot = new LazyScrut(S(name))
-    slot.toLet(thunk(body), next(Deferred(slot, shared = false)))
+    val output = Deferred(slot)
+    // Build the continuation first. A later choice can build it once per arm,
+    // so even a thunk whose body reads an alias once may run more than once.
+    // Cache at the point of reuse, including for thunks returned by workers.
+    // Then each thunk body runs at most once and its reads count individually.
+    val tail = next(output)
+    slot.toLet(if output.needsCache(openFallbacks) then delayed(body) else thunk(body), tail)
 
-  /** An alias can feed a guard, further aliases and the enclosing result.
-    * Share the computation before passing either value to the continuation.
+  /** Return the symbol to bind to a successful matcher's output and the
+    * split that consumes it. A worker hands its caller a thunk that the
+    * caller may force once. Only a second use needs a separate cache.
     */
-  private def bindAlias(symbol: VarSymbol, output: Output, bindings: BindingMap)(next: MakeConsequent): Split =
-    def bind(value: Output) = next(value, bindings + (symbol -> value))
-    output match
-      case Deferred(compute, false) =>
-        val slot = new LazyScrut(S("sharedOutput"))
-        slot.toLet(memoize(compute()), bind(Deferred(slot, shared = true)))
-      case _ => bind(output)
+  private def workerOutput(deferred: Bool)(next: Output => Split): (TempSymbol, Split) =
+    // Destructuring MatchSuccess needs a symbol even for an unused output.
+    val symbol = TempSymbol(N, initErasedType = N, "output")
+    if !deferred then symbol -> next(symbol.toScrut)
+    else
+      val output = Deferred(symbol.toScrut)
+      val tail = next(output)
+      if output.needsCache(openFallbacks) then
+        val raw = TempSymbol(N, initErasedType = N, "computeOutput")
+        raw -> Split.Let(symbol, memoize(raw.safeRef), tail)
+      else symbol -> tail
 
   private def withInput(output: Output)(next: Scrut => Split): Split = output match
     case input: Scrut => next(input)
@@ -788,16 +821,12 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       val unapplyResult = TempSymbol(N, initErasedType = N, "unapplyResult")
       val wrapUnapply = Split.Let(unapplyResult, unapplyCall, _)
       // Then, we need to destruct the produced `MatchSuccess`.
-      val outputSymbol = TempSymbol(N, initErasedType = N, "output").toScrut // TODO: We can use `LazyScrut` for this, but the match result pattern's parameters requires a symbol.
+      val (outputSymbol, consequent) = workerOutput(deferred): output =>
+        matchExtractions(scrutinee, patternSymbol, extractionMatches, output)(makeConsequent)
       val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings") // TODO: This can be automatically removed when no transformation is used.
-      val wrapDestruction = (consequent: Split) =>
-        val pattern = matchSuccessPattern(S(outputSymbol.symbol :: bindingsSymbol :: Nil))
-        Branch(unapplyResult.safeRef, pattern, consequent) ~: alternative
-      // Finally, the inner split that does the work.
-      val output = if deferred then Deferred(outputSymbol, shared = false) else outputSymbol
-      val consequent = matchExtractions(scrutinee, patternSymbol, extractionMatches, output)(makeConsequent)
-      // Here we go!
-      wrapPatternArgumentDefinitions(wrapUnapply(wrapDestruction(consequent)))
+      val pattern = matchSuccessPattern(S(outputSymbol :: bindingsSymbol :: Nil))
+      val matched = Branch(unapplyResult.safeRef, pattern, consequent) ~: alternative
+      wrapPatternArgumentDefinitions(wrapUnapply(matched))
   
   /** Validate recorded constructor candidates for both full and prefix matching. */
   private def resolvedConstructor(ctor: Constructor): Opt[Symbol] =
@@ -854,10 +883,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       // the runtime.
       val unapplyCall = parameterMatch(parameterTerm, scrutinee, prefix = false)
       tempLet(s"matchSuccess_${parameterSymbol.name}", unapplyCall): matchSuccessSymbol =>
-        val outputSymbol = TempSymbol(N, initErasedType = N, "output").toScrut
-        val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings").toScrut
-        val pattern = matchSuccessPattern(S(Ls(outputSymbol.symbol, bindingsSymbol.symbol)))
-        val consequent = makeConsequent(Deferred(outputSymbol, shared = false), SeqMap.empty)
+        val (outputSymbol, consequent) = workerOutput(deferred = true)(makeConsequent(_, SeqMap.empty))
+        val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
+        val pattern = matchSuccessPattern(S(outputSymbol :: bindingsSymbol :: Nil))
         Branch(matchSuccessSymbol.safeRef, pattern, consequent) ~: alternative
   
   /** Complete the match with a Boolean before control returns to the caller. */
@@ -970,6 +998,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       val slots = boundVariables(pattern).map(v => v -> new LazyScrut(S(v.nme)))
       // Carry the winning computations across the join. Only inputs
       // of the guard itself need to run before it accepts the match.
+      // An arm passes each thunk once, but both the guard and the
+      // successful continuation can force it, so it must support reuse.
       val success = check(result(outputs), deferredBindings(slots))
       val used = outputs.used
       val usedSlots = slots.flatMap((v, slot) => slot.toList.map(v -> _))
@@ -981,7 +1011,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val inner = make(
           (output, bindings) =>
             val values = used.iterator.map((_, select) => select(output)) ++
-              usedSlots.iterator.map((v, _) => suspend(bindings(v)))
+              usedSlots.iterator.map((v, _) => suspend(bindings(v), reusable = true))
             Split.Else(tup(values)),
           Split.Else(`null`))
         tempLet("guardInput", Term.SynthIf(inner)): input =>
@@ -1128,7 +1158,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           alternative)
       case alias @ Alias(pattern, _) => (makeConsequent, alternative) =>
         makeMatchSplit(scrutinee, pattern, true)(
-          (output, bindings) => bindAlias(alias.symbol, output, bindings)(makeConsequent),
+          (output, bindings) => makeConsequent(output, bindings + (alias.symbol -> output)),
           alternative)
       case spec @ Transform(pattern, _, _) =>
         if !outputNeeded then makeMatchSplit(scrutinee, pattern, false)
@@ -1157,7 +1187,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           makeMatchSplit(scrutinee, pattern, outputNeeded)
       case Guarded(pattern, guard) =>
         guarded[Output](pattern, guard, makeMatchSplit(scrutinee, pattern, outputNeeded), prefix = false):
-          outputs => Deferred(outputs.request("guardOutput")(suspend), shared = false)
+          outputs => Deferred(outputs.request("guardOutput")(suspend(_, reusable = true)))
   
   private def makeMatchPrefixPatternSplit(
       scrutinee: Scrut,
@@ -1170,12 +1200,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       matchParametersWithArguments(defn, arguments, patternTerm.toLoc)
     warnOnDiscardedExtractionOutputs(patternSymbol, extractionMatches)
     if shouldReject then RejectPrefixSplit else (makeConsequent, alternative) =>
-      val outputSymbol = TempSymbol(N, initErasedType = N, "output").toScrut
       val remainingSymbol = TempSymbol(N, initErasedType = N, "remaining").toScrut
       val deferred = summon[codegen.Erasure].deferredOutputs(patternSymbol)
-      val output = if deferred then Deferred(outputSymbol, shared = false) else outputSymbol
-      val consequent = matchExtractions(scrutinee, patternSymbol, extractionMatches, output):
-        (output, bindings) => makeConsequent(output, remainingSymbol, bindings)
+      val (outputSymbol, consequent) = workerOutput(deferred): output =>
+        matchExtractions(scrutinee, patternSymbol, extractionMatches, output):
+          (output, bindings) => makeConsequent(output, remainingSymbol, bindings)
       val patternBindings = patternArguments.makePatternBindings
       val unapplyCall =
         val args = tup(patternBindings.map(_._1.safeRef) :+ scrutinee())
@@ -1190,7 +1219,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           matchSuccessPattern(S(outputPairSymbol :: bindingsSymbol :: Nil)),
           // Bind the `remaining` variable to the second element of the output
           // of `matchSuccess`.
-          Split.Let(outputSymbol.symbol, callTupleGet(outputPairSymbol.safeRef, 0, "prefix"),
+          Split.Let(outputSymbol, callTupleGet(outputPairSymbol.safeRef, 0, "prefix"),
             Split.Let(remainingSymbol.symbol, callTupleGet(outputPairSymbol.safeRef, 1, "postfix"), consequent))
         ) ~: alternative
       buildPatternArguments(patternBindings, split)
@@ -1212,12 +1241,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings").toScrut
         val pattern = matchSuccessPattern(S(Ls(outputPairSymbol.symbol, bindingsSymbol.symbol)))
         // Destruct the first field of the `MatchSuccess` as a pair.
-        val outputSymbol = TempSymbol(N, initErasedType = N, "output").toScrut // Denotes the pattern's output.
         val remainingSymbol = TempSymbol(N, initErasedType = N, "remaining").toScrut // Denotes the remaining value.
         // Assemble the `Split`s in order from inside to outside.
-        val consequent1 = makeConsequent(Deferred(outputSymbol, shared = false), remainingSymbol, SeqMap.empty)
+        val (outputSymbol, consequent1) = workerOutput(deferred = true)(makeConsequent(_, remainingSymbol, SeqMap.empty))
         val consequent2 = makeTupleBranch(outputPairSymbol(),
-          Ls(outputSymbol.symbol, remainingSymbol.symbol), consequent1, Split.End, N)
+          Ls(outputSymbol, remainingSymbol.symbol), consequent1, Split.End, N)
         Branch(matchSuccessSymbol.safeRef, pattern, consequent2) ~: alternative
   
   /** Construct a UCS split to match the prefix of the given scrutinee.
@@ -1286,7 +1314,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       else (makeConsequent, alternative) =>
         val success: MakePrefixConsequent = (output, remaining, bindings) =>
           makeConsequent(output, remaining, joinedBindings(union, bindings))
-        makeLeft(success, makeRight(success, alternative))
+        makeLeft(success, fallback(makeRight(success, alternative)))
     case Composition(false, left, right) => (makeConsequent, alternative) =>
       // Both sides must match the same input. The left side chooses a prefix,
       // but its output can be a transformed value of any type. Recover the
@@ -1384,7 +1412,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       val make = makeStringPrefixMatchSplit(scrutinee, pattern)
       make.whenAccept:
         (makeConsequent, alternative) => make(
-          (output, remains, bindings) => bindAlias(alias.symbol, output, bindings)(makeConsequent(_, remains, _)),
+          (output, remains, bindings) => makeConsequent(output, remains, bindings + (alias.symbol -> output)),
           alternative)
     case spec @ Transform(pattern, _, _) =>
       val make = makeStringPrefixMatchSplit(scrutinee, pattern)
@@ -1399,7 +1427,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val inner: SplitSequel[(Output, Scrut)] = (success, failure) =>
           make((output, suffix, bindings) => success((output, suffix), bindings), failure)
         val test = guarded(pattern, guard, inner, prefix = true): outputs =>
-          (Deferred(outputs.request("guardOutput")(pair => suspend(pair._1)), shared = false),
+          (Deferred(outputs.request("guardOutput")(pair => suspend(pair._1, reusable = true))),
             outputs.request("guardSuffix")(pair => pair._2()))
         (success, failure) => test((result, bindings) => success(result._1, result._2, bindings), failure)
     case Annotated(pattern, annotations) =>
@@ -1468,8 +1496,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       tempLet("fixedPointResult", callTerm): resultSymbol =>
         val outputSymbol = TempSymbol(N, initErasedType = N, "output").toScrut
         val consequent = outputPattern match
-          case N => makeConsequent(Deferred(outputSymbol, shared = true), SeqMap.empty)
-          case S(subPattern) => withInput(Deferred(outputSymbol, shared = true)): input =>
+          case N => makeConsequent(Deferred(outputSymbol), SeqMap.empty)
+          case S(subPattern) => withInput(Deferred(outputSymbol)): input =>
             makeMatchSplit(input, subPattern, outputNeeded)(makeConsequent, Split.End)
         Branch(
           resultSymbol.safeRef,
@@ -1483,7 +1511,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // The record of bindings that the matcher returns has no field for the variables of pattern arguments.
     val variables = boundVariables(pattern)
     val outputSymbol = TempSymbol(N, initErasedType = N, "patternOutput")
-    val output = Deferred(outputSymbol.toScrut, shared = true)
+    val output = Deferred(outputSymbol.toScrut)
     val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
     // The branch refers to the original alias symbols; the matcher's bindings
     // record supplies their values. Build the branch before the matcher, which
@@ -1567,7 +1595,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       extractions match
         // A pattern without extraction parameters returns its whole output. A single parameter
         // supplies the output directly, and several form a tuple in declaration order.
-        case Nil => if deferred then suspend(output) else read(output)
+        // A worker transfers its thunk to one caller. The public adapter
+        // forces it once and nested matchers protect reuse in `workerOutput`.
+        case Nil => if deferred then suspend(output, reusable = false) else read(output)
         case ps =>
           def result = if ps.tail.isEmpty then getBinding(ps.head) else tup(ps.map(getBinding))
           if deferred then thunk(result) else result
