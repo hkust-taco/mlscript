@@ -258,6 +258,25 @@ class PublisherTest extends AnyFunSuite:
     assert(observed.toList == List(1, 2))
     assert(routed.toList == List(1, 2, 3, 4))
 
+  test("observer cancellation preserves notification order and cleans up a failed replay"):
+    given ResolutionContext = new Elaborator.State().newResolverState.context
+    val host = new IntHost
+    val observed = ArrayBuffer.empty[Int]
+    var cancel: () => Unit = () => fail("No value should replay on an empty host")
+    cancel = host.inferenceHost.observe: value =>
+      observed += value
+      cancel()
+    val listener: ShapeListener[Int] = value => observed += -value
+    val remove = host.inferenceHost.observe(listener)
+    host.inferenceHost.observe(listener)
+    host.publish(1)
+    remove()
+    remove()
+    intercept[IllegalArgumentException]:
+      host.inferenceHost.observe(_ => throw new IllegalArgumentException)
+    host.publish(2)
+    assert(observed.toList == List(1, -1, -1, -2))
+
   test("unknown provenance is lazy and does not affect shape identity"):
     import semantics.{ShapeProvenance, UnknownValueShape, RecordShape}
     import Message.MessageContext

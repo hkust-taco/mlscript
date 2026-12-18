@@ -92,13 +92,23 @@ object Publisher:
     // listeners, and interface exposure usually needs at most one observer.
     val listeners = new ArrayBuffer[ShapeListener[A]](2)
     val shapes: Candidates[A] = Candidates(key)
-    // Pass-local observers never become part of a copied inference graph.
-    private val observers = new ArrayBuffer[ShapeListener[A]](1)
+    // Observers belong to this pass and never travel to a copied graph. An
+    // immutable snapshot lets a callback detach while others are being notified.
+    private var observers = Vector.empty[ShapeListener[A]]
     def observe(listener: ShapeListener[A])(using state: ResolutionContext): () => Unit =
       val data = state.local(this)
-      data.observers += listener
-      data.replay(listener)
-      () => { data.observers -= listener; () }
+      // Two registrations of the same listener have independent lifetimes.
+      val registration: ShapeListener[A] = shape => listener(shape)
+      data.observers :+= registration
+      def detach(): Unit =
+        val index = data.observers.indexWhere(_ eq registration)
+        if index >= 0 then data.observers = data.observers.patch(index, Nil, 1)
+      try data.replay(registration)
+      catch
+        case error: Throwable =>
+          detach()
+          throw error
+      () => detach()
     def copy(state: NewResolverState): Data[A] =
       val result = new Data[A](key)
       result.owner = state
@@ -117,15 +127,12 @@ object Publisher:
     def notify(shape: A)(using ResolutionContext): Unit =
       // Appended listeners receive this candidate through replay.
       val count = listeners.size
-      val observerCount = observers.size
+      val observed = observers
       var i = 0
       while i < count do
         listeners(i)(shape)
         i += 1
-      i = 0
-      while i < observerCount do
-        observers(i)(shape)
-        i += 1
+      observed.foreach[Unit](_(shape))
     def addListener(listener: ShapeListener[A])(using origin: ResolutionContext): Unit =
       origin.local(this).listeners +=
         (shape => (current: ResolutionContext) ?=> listener(shape)(using current.inGraph(origin)))
