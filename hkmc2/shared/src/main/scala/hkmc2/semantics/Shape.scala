@@ -1056,7 +1056,8 @@ class RefinedShape(val base: TermShape, val refinements: Ls[Str -> Term]) extend
   * A lazy literal carries its runtime collection interface. Eager layouts use the builtin Array interface.
   */
 final class TupleShape private (val source: Term, val elements: Ls[TupleShape.Element],
-    val instances: TypeSubstitution, val collection: Opt[TupleShape.Collection])(resolver: NewResolver) extends CoreHeadShape:
+    val instances: TypeSubstitution, val collection: Opt[TupleShape.Collection],
+    private[semantics] val provenance: TupleProvenance)(resolver: NewResolver) extends CoreHeadShape:
   /** The runtime collection supplies non-positional members and determines nominal class membership. */
   def runtimeParent(using ResolutionContext): TermShape =
     receiver.fold[TermShape](arrayParent)(resolver.instantiateShape(_, instances))
@@ -1074,36 +1075,6 @@ final class TupleShape private (val source: Term, val elements: Ls[TupleShape.El
     layout.assign(source, arity)(fieldAt, remaining =>
       if collection.isEmpty && remaining == layout then restAt(this)
       else restAt(TupleShape.restView(this, remaining)(resolver)))
-  /** Whether a spread took an input or a capture of `boundary` into this layout.
-    * A fixed spread written in a base case need not depend on the pattern at all.
-    * As in containsSpread, slicing away the fields keeps the dependency.
-    */
-  def spreadsFrom(boundary: ResolutionBoundary)(using ResolutionContext): Bool =
-    // Every residual of a tuple has exactly the parent's spread edges.
-    // Query the parent directly so taking n suffixes needs one cache entry.
-    val root = elements match
-      case TupleShape.Rest(parent, _) :: Nil => parent
-      case _ => this
-    rctx.state.tupleSpreadDependencies.getOrElseUpdate((root, boundary), root.elements.exists:
-      case TupleShape.Spread(shape, marks) => marks.hasEntry(boundary) || shape.spreadsFrom(boundary)
-      case TupleShape.Rest(parent, _) => parent.spreadsFrom(boundary)
-      case _: TupleShape.Segment => false)
-  /** Does this candidate already depend on the given producer in the given context?
-    * `source` identifies the producer by syntax-node identity; `marks` distinguish
-    * its spread contexts. Inspect the selected dependency tree, not flattened
-    * segments, since flattening would erase the evidence of recursive production.
-    * Rest views retain that evidence even when they consume the relevant fields.
-    *
-    * The tuple listener uses this to widen repeated dependencies: for a producer
-    * like `[n, ...growing(n - 1)]`, repeatedly prefixing its own candidates would
-    * otherwise create unboundedly many shapes. This is an approximation, not a
-    * proof of runtime recursion: contexts have only the precision of their marks.
-    */
-  def containsSpread(source: Term, marks: Marks): Bool = elements.exists:
-    case _: TupleShape.Segment => false
-    case TupleShape.Rest(shape, _) => shape.containsSpread(source, marks)
-    case TupleShape.Spread(shape, inner) =>
-      ((shape.source is source) && inner == marks) || shape.containsSpread(source, marks)
   def describe: Str = "tuple literal"
   override def toString: Str = s"TupleShape($source, $elements, $instances)"
   def toLoc: Opt[Loc] = source.toLoc
@@ -1242,7 +1213,8 @@ object TupleShape:
   private def intern(source: Term, elements: Ls[Element], instances: TypeSubstitution, collection: Opt[TupleShape.Collection])
       (resolver: NewResolver)(using state: ResolutionContext): TupleShape =
     state.canonicalTuple((source, elements, instances, collection)):
-      new TupleShape(source, elements, instances, collection)(resolver)
+      val provenance = TupleProvenance(source, elements)
+      new TupleShape(source, elements, instances, collection, provenance)(resolver)
   /** A lazy tuple has the positions of its concatenated operands and the interface of the runtime collection. */
   def lazyLiteral(source: Term, layout: TupleShape, marks: Marks, receiver: TermShape)(resolver: NewResolver)
       (using state: ResolutionContext): TupleShape =
@@ -1327,23 +1299,32 @@ object TupleShape:
       case _ => false
   def unknown(source: Term)(resolver: NewResolver)(using ResolutionContext): TupleShape =
     TupleShape(source, Unknown(source, UnknownField(source, Nil)) :: Nil)(resolver)
-  /** A representative parent carries recursive dependencies even when the
-    * residual layout no longer contains the fields that introduced them. */
-  private[semantics] final case class Rest(shape: TupleShape, layout: TupleLayout) extends Element:
-    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), shape.hashCode, layout.hashCode)
+  /** The dependencies a residual retains even after it consumes every field.
+    * When a forward target has yet to settle, keep its original tuple distinct
+    * so that later observations can read the completed binder support.
+    */
+  private[semantics] final case class Origin(provenance: TupleProvenance, support: Either[TupleShape, Set[VarSymbol]]) extends ValueKey:
+    // Hash a large set of captured binders once for all slices of this tuple.
+    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), provenance.hashCode, support.hashCode)
     protected def sameValue(other: ValueKey): Bool = other match
-      case that: Rest => shape == that.shape && layout == that.layout
+      case that: Origin => provenance == that.provenance && support == that.support
+      case _ => false
+  private[semantics] final case class Rest(origin: Origin, layout: TupleLayout) extends Element:
+    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), origin.hashCode, layout.hashCode)
+    protected def sameValue(other: ValueKey): Bool = other match
+      case that: Rest => origin == that.origin && layout == that.layout
       case _ => false
   /** A view of `tuple` retaining the fields in `layout`, possibly with their
-    * lengths widened by rest slicing. A view of another view refers to that view's parent:
-    * a view contributes no spreads of its own, so containsSpread gives the same
-    * answer for the parent as for the intermediate view. Nesting views instead
+    * lengths widened by rest slicing. Slicing a slice preserves its original
+    * spread edges and ambient binder requirements. Nesting views
     * would make the candidate's identity record the order in which fields were
     * removed. For `if xs is [x, ...rest] then f(rest); [...rest, x] then f(rest)`
     * on an n-tuple, that yields 2^n candidates for only O(n^2) distinct layouts. */
   private[semantics] def restView(tuple: TupleShape, layout: TupleLayout)(resolver: NewResolver)(using ResolutionContext): TupleShape =
-    val parent = resolver.restParent(tuple)
-    TupleShape(tuple.source, Rest(parent, layout) :: Nil)(resolver)
+    val origin = tuple.elements match
+      case Rest(origin, _) :: Nil => origin
+      case _ => resolver.restOrigin(tuple)
+    TupleShape(tuple.source, Rest(origin, layout) :: Nil)(resolver)
 
 
 /** A record field found by member lookup: a field that the record declares, or the record's own copy of a field

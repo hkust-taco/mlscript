@@ -1087,7 +1087,7 @@ class NewResolver:
         case instance: InstanceShape => instanceShape(instantiateType(instance.tpe, instances))
         case rigid: RigidTypeShape => instances.get(rigid.parameter).fold[NonMarkedShape](rigid)(p => instanceShape(instanceType(p)))
         case tuple: TupleShape =>
-          val projected = project(instances, tupleDependencies(tuple), tuple.instances)
+          val projected = project(instances, shapeDependencies(tuple), tuple.instances)
           if projected.isEmpty then tuple else TupleShape.view(tuple, projected.withOverrides(tuple.instances))(this)
         case record: RecordShape =>
           val projected = project(instances, recordDependencies(record), record.instances)
@@ -1260,13 +1260,15 @@ class NewResolver:
     case construction: NewShape =>
       union(lexicalBinders(construction.src).map(_ ++ ownBinders(construction.cls.defn.get)), shapeSupport(construction.receiver))
     case tuple: TupleShape =>
-      // Rest parents can share a whole spread graph. Reuse its lexical
-      // dependencies once known. A forward target can refine N later.
-      val binders = rctx.state.tupleBinders
-      binders.get(tuple).orElse:
-        val result = tupleDependencies(tuple)
-        result.foreach(binders(tuple) = _)
-        result
+      // A forward target can refine N later. Only settled dependencies
+      // can be reused when projecting another substitution.
+      val facts = rctx.tupleFactsOf(tuple)
+      facts.binders match
+        case known @ S(_) => known
+        case N =>
+          val result = tupleDependencies(tuple)
+          facts.binders = result
+          result
     case record: RecordShape => recordDependencies(record)
     case specialized: SpecializedShape =>
       specialized.arguments.foldLeft(shapeSupport(specialized.declaration))((acc, argument) => union(acc, argumentSupport(argument)))
@@ -1301,25 +1303,12 @@ class NewResolver:
     case cls: ClassLikeDef => cls.sym
     case alias: TypeDef => alias.sym
 
-  /** A parent with the same source, spread dependencies and ambient binder
-    * support as the one a rest view would retain. Only the view's own segments
-    * supply positions or values, so two equal suffixes can share the view even
-    * when their parents spread different lengths of the same input.
+  /** The spread history and ambient binders a slice inherits from its
+    * source, after accounting for the substitution that source retains.
     */
-  private[semantics] def restParent(tuple: TupleShape)(using ResolutionContext): TupleShape = tuple.elements match
-    case TupleShape.Rest(parent, _) :: Nil => parent
-    case elements => rctx.restParent(tuple):
-      // containsSpread checks each operand's source and marks, and spreadsFrom
-      // checks entries in the same marks. A slice adds no edge to either query.
-      // Use representatives recursively so a lazy literal's layout also shares
-      // its dependency on the sliced operand.
-      val spreads = elements.collect:
-        case TupleShape.Spread(shape, marks) => TupleShape.Spread(restParent(shape), marks)
-      // tupleDependencies also reads the parent's support, including the
-      // collection and retained substitutions. Keep unresolved parents distinct.
-      if spreads.isEmpty then tuple else shapeSupport(tuple) match
-        case S(support) => rctx.restRepresentative(tuple, spreads, support)
-        case N => tuple
+  private[semantics] def restOrigin(tuple: TupleShape)(using ResolutionContext): TupleShape.Origin =
+    rctx.tupleFactsOf(tuple).originOf(tuple):
+      TupleShape.Origin(tuple.provenance, shapeSupport(tuple).toRight(tuple))
 
   private def tupleDependencies(tuple: TupleShape)(using ResolutionContext): Binders =
     // Rest views and spreads retain their fields' original tuple sources.
@@ -1340,8 +1329,13 @@ class NewResolver:
       union(acc, element match
         case segment: TupleShape.Segment => segmentSupport(segment)
         case TupleShape.Spread(shape, _) => shapeSupport(shape)
-        case TupleShape.Rest(shape, _: TupleLayout.Exact) => union(shapeSupport(shape), lexicalBinders(tuple.source))
-        case TupleShape.Rest(shape, layout) => layout.fields.foldLeft(shapeSupport(shape))((acc, rest) => union(acc, segmentSupport(rest))))
+        case TupleShape.Rest(origin, layout) =>
+          val support = origin.support match
+            case L(parent) => shapeSupport(parent)
+            case R(binders) => S(binders)
+          layout match
+            case _: TupleLayout.Exact => union(support, lexicalBinders(tuple.source))
+            case _ => layout.fields.foldLeft(support)((acc, rest) => union(acc, segmentSupport(rest))))
 
   private def recordDependencies(record: RecordShape)(using ResolutionContext): Binders =
     record.elements.foldLeft[Binders](S(Set.empty)): (acc, element) =>
@@ -2900,10 +2894,9 @@ class NewResolver:
     */
   private[semantics] def sliceReceiver(slice: TupleShape.Slice)(using caller: ResolutionContext): InstanceShape =
     given ResolutionContext = caller.inGraph(slice.origin).withInstances(slice.origin.instances)
-    rctx.state.sliceReceivers.getOrElseUpdate(slice, {
+    rctx.tupleFactsOf(slice.layout).sliceOf(slice):
       val element = arrayElementType(slice.layout.arrayParent).get
       instanceShape(lazySliceType(element))
-    })
 
   /** Instantiate the declared result of Runtime.Tuple.lazySlice at the element
     * type of the middle. The runtime imports its implementation from JavaScript,
@@ -2985,13 +2978,13 @@ class NewResolver:
       zipDeclaredParameters(arity, declared): (index, tpe) =>
         listenTypeInstances(tpe)(shape => publish(index, shape.exit(marks).enter(mss)))
   
-  private def tupleArrayParents(using rs: ResolutionContext) = rs.state.tupleArrayParents
   /** The Array interface for a positional layout has the union of its field shapes as its element type.
     * Eager tuples use this as their runtime parent. Lazy tuples can use its element type for indexing.
     * Cache the parent before following fields because a recursive field may require that same interface.
     */
   private[semantics] def tupleArrayParent(tuple: TupleShape)(using ResolutionContext): NominalInstanceView =
-    tupleArrayParents.get(tuple) match
+    val facts = rctx.tupleFactsOf(tuple)
+    facts.arrayOf(tuple) match
       case S(parent) => parent
       case N =>
         val cls = prelude.builtins.Array.defn.get
@@ -3001,7 +2994,7 @@ class NewResolver:
         // through the substitution the tuple retains.
         rctx.recordTemplateBinders(elements, shapeSupport(tuple))
         val parent = NominalInstanceView(cls, Map(cls.tparams.head.sym -> TypeArgument.invariant(declaredType(elements, Map.empty))), implicitParent(cls))(N, ShapeProvenance.empty)(this)
-        tupleArrayParents(tuple) = parent
+        facts.array = S(parent)
         tuple.layout.fields.foreach: field =>
           listenTupleField(field): value =>
             elements.publish(TypeShape.Inferred(value))
@@ -3262,7 +3255,7 @@ class NewResolver:
       // such as `Reduce as Parse` can also pass the result back at the same
       // site, then match a suffix of it at a recursive site inside Reduce.
       // A fixed base case contributes no spread dependency and stays exact.
-      (entry == exit || entry.forall(site => rctx.state.recursivePatternSites((into, site)))) && tuple.spreadsFrom(into)
+      (entry == exit || entry.forall(site => rctx.state.recursivePatternSites((into, site)))) && tuple.provenance.spreadsFrom(into)
     case _ => false
 
   /** Follow the actual iteration protocol. Each spread owns stable selection and
@@ -6481,7 +6474,7 @@ class NewResolver:
                   // Earlier candidates remain valid alternatives. A pending spread
                   // never reaches this branch: it waits for a shape notification.
                   if inputs.add(ShapeIdentity.key(sh)) then
-                    if shape.containsSpread(shape.source, marks) then
+                    if shape.provenance.containsSpread(shape.source, marks) then
                       val spread = TupleShape.unknown(shape.source)(this)
                       // Widening can give several inputs the same prefix. Deduplicate
                       // before installing listeners for the remaining operands.

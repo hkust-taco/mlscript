@@ -26,6 +26,18 @@ object NewResolverState:
       if value != null then value else context.inherited match
         case S(parent) => select(parent.state).peek(key)(using parent)
         case N => null
+    /** Find a component of a partially populated entry in an enclosing graph.
+      * Filling another component locally must not shadow a later definition
+      * of this one in the parent. Never populate the parent's cache on a read.
+      */
+    private[semantics] def inheritedField[A](key: K, read: V => Opt[A])(using context: ResolutionContext): Opt[A] =
+      context.inherited match
+        case N => N
+        case S(parent) =>
+          val cache = select(parent.state)
+          val value = cache.own(key)(using parent)
+          val field = if value == null then N else read(value.nn)
+          if field.isDefined then field else cache.inheritedField(key, read)(using parent)
     private def lookup(key: K)(using context: ResolutionContext): V | Null =
       assert(this eq select(context.state), "A resolver table must belong to the current consumer")
       val value = own(key)
@@ -51,6 +63,53 @@ object NewResolverState:
       assert(value != null, "Resolver cache values must be non-null")
       entries.getOrElseUpdate(context, mutable.Map.empty)(key) = value
 
+  /** Facts about one tuple in a consuming graph. Resolve each component only
+    * on demand. In particular, a positional match needs no Array element union
+    * or runtime slice signature. An importer fills in its own copy.
+    */
+  private[semantics] final class TupleFacts:
+    // Projection needs the raw dependencies. A residual carries their
+    // closure under the tuple's retained substitution. Freeze its identity
+    // on the first slice, even if a forward target settles afterwards.
+    var binders: Opt[Set[VarSymbol]] = N
+    private var origin: Opt[TupleShape.Origin] = N
+    var array: Opt[NominalInstanceView] = N
+    private var slice: Opt[(ResolutionContext, InstanceShape)] = N
+
+    def originOf(tuple: TupleShape)(make: => TupleShape.Origin)(using ResolutionContext): TupleShape.Origin =
+      origin match
+        case S(value) => value
+        case N =>
+          val value = rctx.state.tupleFacts.inheritedField(tuple, _.origin).getOrElse(make)
+          origin = S(value)
+          value
+
+    def arrayOf(tuple: TupleShape)(using ResolutionContext): Opt[NominalInstanceView] =
+      if array.isEmpty then array = rctx.state.tupleFacts.inheritedField(tuple, _.array)
+      array
+
+    // Two activations can slice the same layout. Each observes the helper
+    // signature with its own bindings, even if it inherits the Array interface.
+    private def receiver(context: ResolutionContext): Opt[(ResolutionContext, InstanceShape)] = slice match
+      case S((ctx, _)) if ctx eq context => slice
+      case _ => N
+    def sliceOf(view: TupleShape.Slice)(make: => InstanceShape)(using ResolutionContext): InstanceShape =
+      receiver(view.origin) match
+        case S((_, value)) => value
+        case N =>
+          val entry = rctx.state.tupleFacts.inheritedField(view.layout, _.receiver(view.origin))
+            .getOrElse((view.origin, make))
+          slice = S(entry)
+          entry._2
+
+    def copy(): TupleFacts =
+      val result = new TupleFacts
+      result.binders = binders
+      result.origin = origin
+      result.array = array
+      result.slice = slice
+      result
+
   final class Seen[A](select: NewResolverState => Seen[A]):
     private val entries = mutable.Map.empty[ResolutionContext, mutable.Set[A]]
     def apply(value: A)(using context: ResolutionContext): Bool =
@@ -67,7 +126,7 @@ object NewResolverState:
   * they never allocate another resolver state or another set of memo tables.
   */
 final class NewResolverState(val owner: Elaborator.State):
-  import NewResolverState.{Cache, Seen}
+  import NewResolverState.{Cache, Seen, TupleFacts}
 
   private[hkmc2] val resolvedValues = new ResolvedValues
   private[semantics] val memberResults = mutable.Map.empty[TermSymbol, MemberResults]
@@ -133,22 +192,10 @@ final class NewResolverState(val owner: Elaborator.State):
   // view has one identity whichever sequence of substitutions produced it.
   private[semantics] val tupleShapes: Cache[(Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TupleShape.Collection]), TupleShape] =
     new Cache(_.tupleShapes, identity)
-  // Memoize each node of the spread graph separately from the representatives
-  // shared across nodes. A tuple can spread the same subgraph many times.
-  private[semantics] val restParents: Cache[TupleShape, TupleShape] =
-    new Cache(_.restParents, identity)
-  // Different parents that retain the same dependencies can share a
-  // residual. A node cache alone would distinguish every rebuilt prefix.
-  private[semantics] val restRepresentatives: Cache[(Term, Ls[TupleShape.Spread], Set[VarSymbol]), TupleShape] =
-    new Cache(_.restRepresentatives, identity)
-  // Resolving a slice's runtime signature transports its entire inferred
-  // element type. Cache that work on first use, before instance interning.
-  private[semantics] val sliceReceivers: Cache[TupleShape.Slice, InstanceShape] =
-    new Cache(_.sliceReceivers, identity)
-  // Binder projection walks the same shared graph, but also follows
-  // fields and retained substitutions. Only final answers can be reused.
-  private[semantics] val tupleBinders: Cache[TupleShape, Set[VarSymbol]] =
-    new Cache(_.tupleBinders, identity)
+  // Canonicalize direct edges only. The children already identify their
+  // entire provenance, including any dependencies hidden by slicing.
+  private[semantics] val tupleProvenances: Cache[(Term, Ls[TupleProvenance.Edge]), TupleProvenance] =
+    new Cache(_.tupleProvenances, identity)
   private[semantics] val recordShapes: Cache[(Term.Rcd, Ls[RecordShape.Element], TypeSubstitution), RecordShape] =
     new Cache(_.recordShapes, identity)
   // Canonical types include local alias annotations and annotated argument references,
@@ -335,7 +382,7 @@ final class NewResolverState(val owner: Elaborator.State):
     new Seen(_.recursivePatternSites)
   // Several spreads can share a layout, including an empty layout whose
   // dependency graph has exponentially more paths than nodes.
-  private[semantics] val tupleSpreadDependencies: Cache[(TupleShape, ResolutionBoundary), Bool] =
+  private[semantics] val tupleSpreadDependencies: Cache[(TupleProvenance, ResolutionBoundary), Bool] =
     new Cache(_.tupleSpreadDependencies, identity)
   // A range skips repeated traversal of long suffixes. The field set
   // also shares listeners across independent ranges and rebuilt prefixes.
@@ -390,8 +437,8 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.appliedTypeTemplates, identity)
   val contextualTypes: Cache[ContextualType, DeclaredType] =
     new Cache(_.contextualTypes, identity)
-  val tupleArrayParents: Cache[TupleShape, NominalInstanceView] =
-    new Cache(_.tupleArrayParents, identity)
+  private[semantics] val tupleFacts: Cache[TupleShape, TupleFacts] =
+    new Cache(_.tupleFacts, _.copy())
   val parameterTypes: Cache[TypeShape.Parameter, DeclaredType] =
     new Cache(_.parameterTypes, identity)
   val mutableArrays: Cache[Term.Mut, TermShape] =
@@ -821,10 +868,10 @@ final class ResolutionContext private[semantics] (
     cache(state).getOrElseUpdate(key, cache(defining.state).get(key)(using defining).getOrElse(make))(using state.context)
   def canonicalTuple(key: (Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TupleShape.Collection]))(make: => TupleShape): TupleShape =
     canonical(key._1, _.tupleShapes, key)(shapeView(key._3)(make))
-  def restParent(tuple: TupleShape)(make: => TupleShape): TupleShape =
-    canonical(tuple.source, _.restParents, tuple)(make)
-  def restRepresentative(tuple: TupleShape, spreads: Ls[TupleShape.Spread], support: Set[VarSymbol]): TupleShape =
-    canonical(tuple.source, _.restRepresentatives, (tuple.source, spreads, support))(tuple)
+  private[semantics] def tupleProvenance(source: Term, edges: Ls[TupleProvenance.Edge]): TupleProvenance =
+    canonical(source, _.tupleProvenances, (source, edges))(new TupleProvenance(edges))
+  private[semantics] def tupleFactsOf(tuple: TupleShape): NewResolverState.TupleFacts =
+    state.tupleFacts.getOrElseUpdate(tuple, new NewResolverState.TupleFacts)
   def canonicalRecord(key: (Term.Rcd, Ls[RecordShape.Element], TypeSubstitution))(make: => RecordShape): RecordShape =
     canonical(key._1, _.recordShapes, key)(shapeView(key._3)(make))
   /** The field that the record literal `record` has for its copy of `origin`, a field of a record that it

@@ -234,20 +234,24 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       // Counting inputs alone misses a full traversal of every suffix.
       // Follow all the fields a consumer of the pattern inputs would see.
       val starts = scala.collection.mutable.Map.empty[(TupleLayout.Endpoint, Marks), Int]
+      val histories = scala.collection.mutable.Set.empty[TupleProvenance]
+      def observe(node: TupleProvenance): Unit =
+        if histories.add(node) then node.edges.foreach(edge => observe(edge.input))
       var visits = 0
       var count = 0
       inputs.foreach: candidates =>
         count += candidates.size
         candidates.foreach:
           case Marked(tuple: TupleShape, marks) =>
+            observe(tuple.provenance)
             def until(span: TupleLayout.Span): Int =
               val key = (span.endpoint, marks)
               span.claim(starts.get(key))(starts(key) = _)
             tuple.layout.visitFields(until)(_ => visits += 1)
           case _ => ()
-      (count, visits, starts.size)
-    withClue(s"Pattern inputs, field visits and suffix endpoints for $sizes operands: $counts "):
-      val (start, fields, endpoints) = counts.head
+      (count, visits, starts.size, histories.size)
+    withClue(s"Pattern inputs, field visits, suffix endpoints and spread histories for $sizes operands: $counts "):
+      val (start, fields, endpoints, historiesAtStart) = counts.head
       assert(start > 0 && fields > 0)
       sizes.lazyZip(counts).foreach: (k, current) =>
         assert(current._1 * sizes.head <= start * k)
@@ -255,6 +259,9 @@ class SubstitutionGrowthTest extends AnyFunSuite:
         // Every generated input uses the same pattern and only trims from
         // the left. Longer inputs introduce no new right endpoints.
         assert(current._3 == endpoints)
+        // The extra reductions traverse the same marked spread edges.
+        // No prefix length or position should enter the dependency graph.
+        assert(current._4 == historiesAtStart)
 
   // The first spread supplies k layouts. The k iterables at the second spread
   // contribute to a single element flow. Observing each iterable again for each
@@ -401,6 +408,71 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       val source = Term.Tup(Fld(FldFlags.empty, Term.UnitVal(), N) :: Nil)(Tree.DummyTup)
       state.recordLexicalBinders(source, binders)
       TupleShape(source, TupleShape.Field(Fld(FldFlags.empty, Term.UnitVal(), N), Nil) :: Nil)(resolver)
+
+  // Two spreads of the same empty child double the number of paths
+  // without adding any positions. Bound allocation for the two dependency
+  // queries independently of layout size and of wall-clock time.
+  test("spread reachability shares repeated paths through empty tuples"):
+    val allocation = allocationCounter
+    val h = new Harness
+    import h.given
+    val boundary = ResolutionBoundary(TermSymbol(syntax.Fun, N, Tree.Ident("f")))
+    val leaf = TupleShape(Term.UnitVal(), Nil)(h.resolver)
+    for depth <- 4 :: 20 :: Nil do
+      val tuple = (1 to depth).foldLeft(leaf): (child, _) =>
+        val spread = TupleShape.Spread(child, NoMarks)
+        TupleShape(Term.UnitVal(), spread :: spread :: Nil)(h.resolver)
+      val before = allocation.getCurrentThreadAllocatedBytes
+      val contains = tuple.provenance.containsSpread(tuple.source, NoMarks)
+      val enters = tuple.provenance.spreadsFrom(boundary)
+      val bytes = allocation.getCurrentThreadAllocatedBytes - before
+      assert(!contains && !enters)
+      if depth == 20 then assert(bytes <= depth * 4096L, s"Depth $depth allocated $bytes bytes")
+
+  // Cache isolation depends on the order in which activations request
+  // different parts of one tuple. A diff test cannot observe duplication of
+  // the synthesized Array's element host.
+  test("an activation observing binders first shares a later Array interface"):
+    val h = new Harness
+    import h.given
+    val prelude = cctx.getPrelude(cctx.paths.preludeFile).ctx
+    val resolver = Elaborator(h.trace, TestFolders.mainTestDir(os.pwd), prelude)
+    val tuple = TupleShape(Term.Tup(Nil)(Tree.DummyTup), Nil)(resolver)
+    val instance = TypeSubstitution(h.instance(h.binder("A")) :: Nil)
+    val activation = h.state.withInstances(instance)
+    assert(resolver.instantiateShape(tuple, instance)(using activation) eq tuple)
+    val parent = tuple.arrayParent
+    assert(tuple.arrayParent(using activation) eq parent)
+
+  // Two identical layouts can inherit different ambient requirements. Check
+  // projection after slicing away the fields that introduced the binders,
+  // including a type whose target becomes known only after the slice exists.
+  test("tuple residuals preserve retained sites and discover forward binder dependencies"):
+    val h = new Harness
+    import h.given
+    val (a, b, c) = (h.binder("A"), h.binder("B"), h.binder("C"))
+    val (b1, c1) = (h.instance(b), h.instance(c))
+    val instances = TypeSubstitution(b1 :: c1 :: Nil)
+    val source = Term.Tup(Nil)(Tree.DummyTup)
+    def drop(tpe: DeclaredType): TupleShape =
+      val field = TupleShape.TypedField(TypeArgument.invariant(tpe), Nil)
+      val original = TupleShape(source, field :: Nil)(h.resolver)
+      TupleShape.restView(original, TupleLayout.Linear(Nil))(h.resolver)
+    def check(slice: TupleShape, retained: TypeParameterInstance): Unit =
+      val projected = h.resolver.instantiateShape(slice, instances)
+      assert(projected eq TupleShape.view(slice, TypeSubstitution(retained :: Nil))(h.resolver))
+    val argument = h.typeOf(a)
+    def captured(site: VarSymbol): DeclaredType =
+      argument.instantiate(TypeSubstitution(h.instanceAt(a, Set.single(site)) :: Nil))
+    check(drop(captured(b)), b1)
+    check(drop(captured(c)), c1)
+    val pending = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val forward = DeclaredType(pending, Map.empty, TypeSubstitution.empty, true)(N)
+    val late = drop(forward)
+    assert(h.resolver.instantiateShape(late, instances) eq TupleShape.view(late, instances)(h.resolver))
+    pending.publish(rctx.typeParameter(b))
+    check(late, b1)
+    assert(drop(forward) eq late)
 
   // Diff tests cannot distinguish a shared dependency DAG from a traversal of
   // all its paths. Each combination below has two views of the same child, while
