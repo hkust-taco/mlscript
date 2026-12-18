@@ -34,14 +34,6 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def freshWildcard(s: Symbol)(using InfCtx) = Wildcard(freshVar(s, ""),freshVar(s, ""))
   private def freshOuter(sym: Symbol)(using ctx: InfCtx): InfVar =
     InfVar(ctx.lvl + 1, InfVarSymbol(sym, ""), true)
-  private def freshEnv(sym: Symbol)(using ctx: InfCtx): InfVar =
-    val s = InfVarSymbol(sym, "")
-    val state = new InfVarState
-    ctx.varSt += s -> state
-    val env = InfVar(ctx.lvl, s, false)
-    state.upperBounds.prepend(SubOr(env, ctx.outRegAcc, N))
-    state.lowerBounds = ctx.outRegAcc :: Nil
-    env
 
   private def mono(ty: InfType)(using InfCtx): Opt[Type] = ty match
     case x: Type => S(x)
@@ -338,7 +330,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** Renames a scheme's body and bounds together, preserving shared type nodes.
     * Symbol renaming is independent of polarity. In particular an invariant
     * argument's two endpoints share the same copy even in deeply nested types. */
-  private class SchemeRenaming(val names: Map[InfVarSymbol, InfVar], nestedLevel: Int)
+  private class SchemeRenaming(names: Map[InfVarSymbol, Type], nestedLevel: Int)
       extends VariableMap(polarized = false):
     private val general = new java.util.IdentityHashMap[InfType, InfType]
 
@@ -357,25 +349,25 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   /** Copies a quantified value without opening it. A nested binder owns its
     * own variables and their bounds, which can also refer to enclosing binders. */
-  private def copyScheme(p: PolyType, enclosing: Map[InfVarSymbol, InfVar], level: Int)
+  private def copyScheme(p: PolyType, enclosing: Map[InfVarSymbol, Type], level: Int)
       (using InfCtx, CCtx): (PolyType, Map[InfVar, InfVar]) =
     val fresh = (p.tvs.iterator ++ p.outer).map: v =>
       v -> InfVar(level, InfVarSymbol(v.sym.origin, v.sym.hint), v.isSkolem)
     .toMap
     val map = enclosing ++ fresh.iterator.map((v, copy) => v.sym -> copy)
     val rename = SchemeRenaming(map, level + 1)
-    copyBounds(p.tvs, rename, N)
+    copyBounds(p.tvs, fresh, rename, N)
     PolyType(p.tvs.map(fresh), p.outer.map(fresh), p.xbds.map(rename.apply), rename.body(p.body)) -> fresh
 
   /** Copies live scheme bounds onto fresh variables, preserving their order.
     * An open instance registers its guarded bounds in the caller's scope.
     * A frozen scheme keeps private entries until a caller opens it. */
-  private def copyBounds(tvs: Ls[InfVar], rename: SchemeRenaming, active: Opt[ConstraintScope])
+  private def copyBounds(tvs: Ls[InfVar], fresh: InfVar => InfVar, rename: SchemeRenaming, active: Opt[ConstraintScope])
       (using ctx: InfCtx, cc: CCtx): Unit =
     tvs.foreach: v =>
       ctx.varSt.get(v.sym).foreach: st =>
         val ns = new InfVarState
-        ctx.varSt += rename.names(v.sym).sym -> ns
+        ctx.varSt += fresh(v).sym -> ns
         st.upperBounds.reverseIterator.foreach: c =>
           val bound = rename(c)
           active match
@@ -385,14 +377,18 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private def openScheme(x: PolyType)(using ctx: InfCtx, cctx: CCtx) =
     val PolyType(tvs, outer, xbds, body) = x
-    val env = freshEnv(TempSymbol(N, N, "env"))
-    val map = (outer.map(_.sym -> env).toList ++ tvs.map(v =>
+    val map = tvs.iterator.map(v =>
       val nv = InfVar(ctx.lvl, InfVarSymbol(InstSymbol(v.sym), v.sym.hint), false)
       tl.log(s"instantiate ${v.showDbg} ~> ${nv.showDbg}")
       v.sym -> nv
-    )).toMap
-    val rename = SchemeRenaming(map, ctx.lvl + 1)
-    copyBounds(tvs, rename, S(ctx.constraintScope))
+    ).toMap
+    // The caller fixes the ambient region exactly. A flexible alias with
+    // equal bounds would turn a captured outer union into a negative union
+    // of rigid and flexible variables when opening a nested scheme. That
+    // lets a complement of the rigid variable enter an inferred lower bound.
+    val bindings = outer.fold[Map[InfVarSymbol, Type]](map)(v => map.updated(v.sym, ctx.outRegAcc))
+    val rename = SchemeRenaming(bindings, ctx.lvl + 1)
+    copyBounds(tvs, v => map(v.sym), rename, S(ctx.constraintScope))
     // TODO bound scheme
     xbds.foreach(k => ctx.demand(rename(k)))
     (rename.body(body), map)
@@ -411,7 +407,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       if names.length === tvs.length then names.lazyZip(tvs).foreach((name, v) => ctx += name -> map(v.sym))
       else error(msg"Type parameter count does not match the signature." -> cctx.origin.toLoc :: Nil, N)
     val rename = SchemeRenaming(map, ctx.lvl + 1)
-    copyBounds(tvs, rename, S(ctx.constraintScope))
+    copyBounds(tvs, v => map(v.sym), rename, S(ctx.constraintScope))
     // xbds.foreach(k => ctx.constrain(rename(k)))
     rename.body(body)
 
