@@ -336,7 +336,9 @@ sealed trait LambdaImpl:
   val resultSlot = new LambdaResultSlot
 
 enum Term extends Statement, AutoLocated, ShapePublisher:
-  /** Filled by the type interpreter during elaboration; erasure validates the completed result. */
+  /** The type interpreter records candidates during elaboration. The resolver checks
+    * the written type at block completion, before erasure reads its interpretation.
+    */
   private[hkmc2] var typeInterpretation: Opt[TypeResolution] = N
 
   case Error()

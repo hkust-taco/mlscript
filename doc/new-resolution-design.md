@@ -149,6 +149,14 @@ Receiver reconstruction and omitted-argument context precision are
 ## Declared interfaces and exposure checking
 
 Type interpretations retain arrows, type arguments, and lexical captures.
+At block completion the resolver checks each written type after its operands.
+A forward declaration can supply a missing constructor, and a second wildcard
+import can make a name ambiguous. Only a unique constructor determines how
+many arguments an application accepts. For an alias, its own parameters
+determine that count. The resolver checks the alias body once at its declaration.
+[TypeApplicationResolution.mls](../hkmc2/shared/src/test/mlscript/slop/TypeApplicationResolution.mls)
+exercises these checks with code generation disabled.
+
 Generic aliases and inherited declared interfaces substitute their arguments;
 declared member selections carry those contexts without reading implementation
 value flow. An unannotated member read through a declared interface produces an
@@ -161,17 +169,25 @@ separate signatures, tuple constraints, and distinct generic instantiations.
 
 [`InterfaceExposure`](../hkmc2/shared/src/main/scala/hkmc2/semantics/InterfaceExposure.scala)
 checks values reachable through a file's exposed interface before completion.
-Worksheet blocks run this pass only under strict resolution. It seeds unannotated
-parameters with `UnknownValueShape` and follows returned functions, record/tuple
-contents, public instance members, and both interpretations of exposed overloads.
+Each worksheet block using new resolution starts its own pass from its public
+definitions, top-level bindings and result. This runs even with strict resolution
+disabled. The pass seeds unannotated parameters with `UnknownValueShape`
+and follows returned functions, record and tuple contents, public instance
+members, and both interpretations of exposed overloads.
 Callable result annotations constrain returned implementations through their
 declared domains. Private helpers retain local inference unless their values escape.
 
-Discovery uses a queue and temporary observers of shape publishers. Each reached
-shape is processed once, with listeners discovering subsequent candidates;
-there is no repeated whole-graph scan. Observers detach before completion and
-are never copied into consumer states. Imported new-resolution definitions have
-already had their interfaces checked and are not recursively checked by importers.
+Discovery uses a queue and temporary observers of shape publishers. Each pass
+processes each distinct shape once, with listeners discovering subsequent
+candidates. Observers detach before completion and are never copied into
+consumer states. Imported new-resolution definitions have already had their
+interfaces checked and are not recursively checked by importers.
+
+A later block can expose an earlier function again without scanning every
+earlier definition. In [Records.mls](../hkmc2/shared/src/test/mlscript/basics/Records.mls), several
+blocks return the variadic function from `t`. Each result lets an external caller
+supply a non-callable child. Each diagnostic points to the same call to `child`
+and identifies the result that exposed the function in that block.
 
 Unknown values and unresolved spreads carry shared, lazy provenance. Messages,
 locations, and diagnostic chains are materialized only on error; provenance does
