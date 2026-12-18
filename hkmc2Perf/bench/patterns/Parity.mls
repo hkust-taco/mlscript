@@ -1,0 +1,27 @@
+#lang(0.3.x)
+
+open annotations.{ compile }
+
+module Parity {
+  object A
+  object B
+  data class Node(left, value, right)
+
+  // Mutually recursive predicates from mlscript-compile/ups/EvenOddTree.
+  // Count the parity of A across leaves and internal nodes.
+  pattern OddTree =
+    | A
+    | Node(EvenTree, A, EvenTree)
+    | Node(OddTree, A, OddTree)
+    | Node(EvenTree, B, OddTree)
+    | Node(OddTree, B, EvenTree)
+
+  pattern EvenTree =
+    | B
+    | Node(EvenTree, A, OddTree)
+    | Node(OddTree, A, EvenTree)
+    | Node(EvenTree, B, EvenTree)
+    | Node(OddTree, B, OddTree)
+
+  fun odd(t) = t is @compile OddTree
+}

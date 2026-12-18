@@ -1,0 +1,72 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import bench
+import confirm
+import patterns
+import pr_page
+
+
+def samples(sizes, batches, value):
+    return {size: {case: [value] * batches for case in patterns.CASES} for size in sizes}
+
+
+class PatternTests(unittest.TestCase):
+    def test_modes_differ_only_at_five_match_sites(self):
+        with tempfile.TemporaryDirectory() as root:
+            ordinary, compiled = (patterns.prepare(root, mode) for mode in patterns.MODES)
+            self.assertEqual(len(ordinary), len(compiled))
+            matches = 0
+            for plain, annotated in zip(ordinary, compiled):
+                source = Path(root, annotated).read_text()
+                matches += source.count("@compile")
+                self.assertEqual(Path(root, plain).read_text(), source.replace("@compile ", ""))
+            self.assertEqual(matches, 5)
+
+    def test_equal_weight_per_size_and_workload_after_batch_medians(self):
+        process = samples(patterns.SHARED, 3, 1)
+        # One of 15 workload/size pairs is the geometric mean of 2^10 and 2^20.
+        process["32"]["flat"] = [1, 2**10, 2**30]
+        process["32"]["nested"] = [2**20, 2**30, 1]
+        self.assertAlmostEqual(patterns.score(process, patterns.SHARED, 3), 2)
+        del process["32"]["flat"]
+        with self.assertRaises(ValueError):
+            patterns.score(process, patterns.SHARED, 3)
+
+    def test_five_published_metrics_and_detailed_results(self):
+        checkout = Mock(java=["java"])
+        n = dict(bench.iterations(False), jvm_warm_procs=1)
+        results = bench.Results()
+        names = []
+        for step, mode, metrics in bench.steps():
+            if mode not in patterns.MODES:
+                continue
+            names.extend(metrics)
+            if step is bench.jvm_warm:
+                checkout.measure.return_value = (0, 0, {"times_ms": list(range(1, 51))})
+                step(checkout, results, mode, [], n)
+                self.assertEqual(results.samples[metrics[0]], list(range(41, 51)))
+            else:
+                sizes = patterns.SHARED if step is bench.run_patterns else patterns.LARGE
+                checkout.measure.side_effect = [(0, 0, samples(sizes, n["pattern_run"], v)) for v in (1, 100, 2)]
+                step(checkout, results, mode, [], n)
+                checkout.measure.side_effect = None
+                self.assertAlmostEqual(results.time[-1]["value"], 2)
+        published = pr_page.validate({"time": results.time, "memory": results.memory})
+        self.assertEqual([b["name"] for b in published["time"]], names)
+        self.assertEqual(len(names), 5)
+        self.assertIn("| flat | 8192 | — | 2.000 | — |", patterns.report(results))
+
+    def test_only_recheck_requested_group_and_prepare_js_once_per_revision(self):
+        name = patterns.run_name("compiled", patterns.LARGE)
+        plan = confirm.selected_steps([name])
+        self.assertEqual([(step, mode) for step, mode, _ in plan], [(bench.run_large_patterns, "compiled")])
+        sides = {side: Mock(java=["java"], root=side) for side in ("base", "head")}
+        with patch.object(bench, "closure", side_effect=lambda *_: ["Runtime.mls"]), \
+                patch.object(patterns, "prepare", return_value=["Workload.mls"]), patch.object(bench, "run_step"):
+            for pairs in (range(2), range(2, 4)):
+                list(confirm.alternating_runs(plan, sides, pairs))
+        for checkout in sides.values():
+            checkout.measure.assert_called_once_with(["java", "compile", "1", "Runtime.mls", "Workload.mls"])

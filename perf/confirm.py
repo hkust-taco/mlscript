@@ -29,6 +29,7 @@ import sys
 
 import bench
 import compare
+import patterns
 
 # Locks the baseline worktree, and identifies it as the one this script may reset and clean.
 REASON = "MLscript performance baseline"
@@ -133,6 +134,14 @@ def alternating_runs(plan, checkouts, pairs):
     """Yield each side and its results for a range of zero-based pairs, alternating the order."""
     if pairs.start == 0:
         # Prepare emitted modules only once, even if the execution benchmark continues past pair two.
+        modes = {app for step, app, _ in plan if step in (bench.run_patterns, bench.run_large_patterns)}
+        if modes:
+            # Unlike a full run, a runtime-only recheck may start without the MLscript runtime.
+            for c in checkouts.values():
+                files = bench.closure(["hkmc2/shared/src/test/mlscript-compile/Runtime.mls"], c.root)
+                for mode in sorted(modes):
+                    files.extend(patterns.prepare(c.root, mode))
+                c.measure(c.java + ["compile", "1"] + files)
         for step, app, _ in plan:
             if step is bench.run:
                 for c in checkouts.values():
