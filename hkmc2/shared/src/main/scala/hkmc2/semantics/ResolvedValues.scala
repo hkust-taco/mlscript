@@ -196,7 +196,7 @@ private[hkmc2] final class ResolvedValues:
       // Even an unused/unproductive definition has a completed, empty observation.
       host.inferenceHost
       // The condition under which publishing writes the original host data (see ResolutionContext.local).
-      def observing(using ResolutionContext): Bool = host.isOwnedBy(rctx.state) && !host.originalData.completed
+      def observing(using ResolutionContext): Bool = host.originalData.isOpenIn(rctx.state)
       def record(shape: TermShape)(using ResolutionContext): Unit = if observing then host.publish(shape)
       connect(shape => if observing then views(shape, record))
 

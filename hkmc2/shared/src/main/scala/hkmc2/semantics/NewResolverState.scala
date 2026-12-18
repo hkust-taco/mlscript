@@ -90,11 +90,13 @@ final class NewResolverState(val owner: Elaborator.State):
   private[semantics] val views = mutable.Map.empty[ResolutionContext, ResolutionContext]
   private[semantics] val inheritedViews = mutable.Map.empty[(NewResolverState, ResolutionContext), ResolutionContext]
   private[semantics] val copies = mutable.Map.empty[Publisher.Data[?], Publisher.Data[?]]
-  // Each publisher has its own original Data object. Use it as a stable identity
-  // key even when the publisher's syntax has value equality. The pending value
-  // is the data visible through the current graph, which may be a private copy.
-  private[semantics] val pending = mutable.Map.empty[Publisher.Data[?], Publisher.Data[?]]
-  private[semantics] val completedNodes = mutable.Set.empty[Publisher.Data[?]]
+  // Each publisher has its own original Data object, even when its syntax
+  // has value equality. Only originals owned by this block need completion.
+  private[semantics] val pending = mutable.Set.empty[Publisher.Data[?]]
+  // Growth tests include synthesized hosts that a traversal of source terms
+  // would miss. Count their contents at completion without retaining the hosts.
+  private[semantics] var completedCandidateCount: Long = 0L
+  private[semantics] var completedListenerCount: Long = 0L
   private[semantics] val resolutionProblems =
     mutable.LinkedHashMap.empty[NewSel | App, mutable.ListBuffer[() => Ls[(Message, Opt[Loc])]]]
   private[semantics] val wildcardMisses =
@@ -457,7 +459,7 @@ final class ResolutionContext private[semantics] (
     // Explicit references (notably type parameters) need the same intermediate
     // exporter lookup as references through their syntax or symbol host.
     val origin = source.fold(ref)(_.peekReference(ref))
-    if (origin.owner eq state) && !origin.completed then origin
+    if origin.isOpenIn(state) then origin
     else
       // Each key and its copy share A; recover that type when looking up the
       // heterogeneous graph-node map.
@@ -467,17 +469,20 @@ final class ResolutionContext private[semantics] (
     val origin = source.fold(ref)(_.peekReference(ref))
     state.copies.get(origin).fold(origin)(_.asInstanceOf[Publisher.Data[A]])
 
-  private def peek[A](publisher: Publisher[A]): Publisher.Data[A] =
-    peekReference(publisher.originalData)
+  // Bind originals on first use. Symbols stay live across worksheet blocks.
+  // Complete only syntax and auxiliary hosts when the block finishes.
+  private def bind[A](host: Publisher[A]): Publisher.Data[A] =
+    val original = host.initialData(state)
+    if original.isOpenIn(state) && !host.isInstanceOf[Symbol] then state.pending += original
+    original
+
+  /** Whether this block may change the host's resolution. A private inference
+    * copy never grants permission to change the original syntax.
+    */
+  def canResolve(host: Publisher[?]): Bool = bind(host).isOpenIn(state)
 
   private[hkmc2] def data[A](publisher: Publisher[A]): Publisher.Data[A] =
-    val ref = source.fold(publisher.initialData(state))(_.peek(publisher))
-    if ref.owner == null then publisher.initialData(state)
-    // Symbols stay live across worksheet blocks; only syntax and auxiliary hosts
-    // need sealing. Their original data identifies them across graph views.
-    if publisher.isOwnedBy(state) && !publisher.isInstanceOf[Symbol] && !state.completedNodes(publisher.originalData) then
-      state.pending.getOrElseUpdate(publisher.originalData, ref)
-    local(ref)
+    local(bind(publisher))
 
   /** Number of lazily copied graph nodes, for isolation/scale regressions. */
   private[hkmc2] def copiedHostCount: Int = state.copies.size
@@ -527,7 +532,7 @@ final class ResolutionContext private[semantics] (
     val visited = mutable.Set.empty[Identity[Statement]]
     def pattern(pat: Pattern): Unit =
       pat match
-        case ctor: Pattern.Constructor => data(ctor)
+        case ctor: Pattern.Constructor => bind(ctor)
         case _ => ()
       pat.children.foreach:
         case child: Pattern => pattern(child)
@@ -544,10 +549,10 @@ final class ResolutionContext private[semantics] (
       statement match
         // Bind even unused syntax to this unit. Otherwise its first consumer
         // could become the owner of an imported node's original listener buffer.
-        case term: Term => data(term)
+        case term: Term => bind(term)
         case _ => ()
       statement match
-        case application: App => data(application.callableTargets)
+        case application: App => bind(application.callableTargets)
         case cls: ClassLikeDef =>
           cls.ext.foreach(visit)
           cls.auxParams.foreach(_.subTerms.foreach(visit))
@@ -594,8 +599,10 @@ final class ResolutionContext private[semantics] (
         case nw: New if nw.args.isEmpty && nw.rft.isEmpty => checkPartialInstantiation(nw)
         case _ => ()
     state.accessSites.clear()
-    state.pending.foreach: (key, value) =>
-      if state.completedNodes.add(key) then value.completed = true
+    state.pending.foreach: host =>
+      state.completedCandidateCount += host.shapes.size
+      state.completedListenerCount += host.listeners.size
+      host.completed = true
     state.pending.clear()
 
   /** Check the accessibility of the definitions that `term`, written in `scope`, refers to once
@@ -745,10 +752,6 @@ final class ResolutionContext private[semantics] (
               source = Diagnostic.Source.Compilation))
           case _ => ()
       case _: New => ()
-
-  def canResolve(host: Publisher[?]): Bool =
-    data(host)
-    host.isOwnedBy(state) && !state.completedNodes(host.originalData)
 
   def markError(host: Publisher[?] & PossiblyErroneous): Unit =
     if canResolve(host) then
