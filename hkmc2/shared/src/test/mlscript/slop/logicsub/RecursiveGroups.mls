@@ -128,3 +128,49 @@ fun declared(x) = x
 use()
 //│ Signature of use: () -> [1, "ok"]
 //│ Type: [1, "ok"]
+
+// A parameter local to one header must not occur free in a sibling.
+fun begin[A](x: A, done: Bool) = if done then x else finish(x, true)
+fun finish(x, done: Bool) = if done then x else begin(x, true)
+[begin(1, false), finish('s, false)]
+//│ Signature of begin: [A] -> (A, Bool) -> A
+//│ Signature of finish: ['x, A] -> ('x, Bool) -> 'x | A
+//│ Where:
+//│   A <: 'x
+//│   'x <: A
+//│ Type: [1, "s"]
+
+:e
+finish('s, false) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	finish('s, false) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'res  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int
+
+fun top(x, b: Bool) = {
+  fun middle(y) = {
+    fun nested(z) = top(z, true)
+    nested(y)
+  }
+  if b then x as Int else middle(x)
+}
+top(1, false)
+//│ Signature of nested: ['z, 'app, 'eff] -> ('z) ->{'eff} 'app
+//│ Where:
+//│   'top <: ('z, true) ->{'eff} 'app
+//│ Signature of middle: ['y, 'app, 'eff] -> ('y) ->{'eff} 'app
+//│ Where:
+//│   'top <: ('y, true) ->{'eff} 'app
+//│ Signature of top: (Int, Bool) -> Int
+//│ Type: Int
+
+:e
+top('bad, false)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	top('bad, false)
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ["bad", false]  <:  [Int, Bool]
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int

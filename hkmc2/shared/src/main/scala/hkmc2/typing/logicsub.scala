@@ -443,6 +443,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * Bounds and their fallbacks can mention variables absent from the function
     * type; each instantiation needs fresh copies of those variables as well. */
   private def generalize(ty: InfType, outer: Opt[InfVar], lvl: Int, explicit: Ls[InfVar])(using ctx: InfCtx, cc: CCtx): InferredSignature =
+    val parameters = explicit.toSet ++ outer
     val vars = List.newBuilder[InfVar]
     object Collect extends BoundTraverser:
       private val bound = HashSet.empty[InfVar]
@@ -454,7 +455,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case t => super.visitType(t)
       override def visitVariable(v: InfVar): Unit =
         if bound(v) then super.visitVariable(v)
-        else if v.lvl === lvl && !v.isSkolem then
+        // A recursive call can carry a sibling's rigid parameter into
+        // this definition. Abstract it here too. Only this header's own
+        // parameters already have binders in the resulting scheme.
+        else if v.lvl === lvl && !parameters(v) then
           vars += v
           super.visitVariable(v)
     Collect.visitType(ty)
@@ -462,7 +466,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     bounds.foreach(Collect.visitBound)
     val quantified = explicit ::: vars.result()
     ty match
-      case t: Type if explicit.isEmpty => TypeSimplifier.scheme(t, quantified, outer, bounds)
+      case t: Type if !quantified.exists(_.isSkolem) => TypeSimplifier.scheme(t, quantified, outer, bounds)
       case _ =>
         // Keep explicit quantifiers rigid until use. The monomorphic simplifier
         // also cannot eliminate an outer variable using facts local to a nested
