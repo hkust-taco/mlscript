@@ -24,3 +24,10 @@ pattern Steps = Step as Steps | _
 :expect "done"
 if 0 is @compile Steps as answer then answer
 //│ = "done"
+
+// The first arm commits before the caller checks its output.
+pattern First = 0 => 1 | 0 => 2
+
+:expect false
+0 is (@compile First) as 2
+//│ = false

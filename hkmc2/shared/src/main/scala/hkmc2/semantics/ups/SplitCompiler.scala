@@ -1450,6 +1450,58 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         msg"String patterns are not yet supported by efficient compilation." -> pattern.toLoc
       makeStringPrefixMatchSplit(scrutinee, pattern)
   
+  /** A direct split can pass field bindings straight to a transformation.
+    * Keep choices at the top level so each arm has one success continuation.
+    * Named subpatterns must be simple predicates, since expanding recursion
+    * or nested choices here could multiply work at every level.
+    */
+  private def directBody(symbol: PatternSymbol, step: Bool): Opt[SP] =
+    def body(name: PatternSymbol): Opt[SP] =
+      name.defn.collect:
+        case d if d.parameters.isEmpty => d.pattern
+    def predicate(p: SP): Bool = p match
+      case Composition(true, l, r) => predicate(l) && predicate(r)
+      case Constructor(target, N) => target.resolvedSym.exists(_.asPat.isEmpty)
+      case _: (Literal | Range | Wildcard) => true
+      case _ => false
+    def simple(p: SP): Bool = p match
+      case Constructor(target, args) => target.resolvedSym.exists: sym =>
+        sym.asClsLike match
+          case S(name: PatternSymbol) => args.isEmpty && body(name).exists(predicate)
+          case S(_) => args.forall(_.forall(simple))
+          case N => false
+      case Alias(inner, _) => simple(inner)
+      case Tuple(fields, N) => fields.forall(simple)
+      case Guarded(inner, _) => simple(inner)
+      case _: (Literal | Range | Wildcard) => true
+      case _ => false
+    def eligible(p: SP): Bool = p match
+      case Composition(true, l, r) => eligible(l) && eligible(r)
+      case Transform(inner, _, _) => simple(inner)
+      case _ => simple(p)
+    def hasInputs(p: SP): Bool = p match
+      case Composition(true, l, r) => hasInputs(l) || hasInputs(r)
+      case Transform(_, params, _) => params.nonEmpty
+      case _ => false
+    body(symbol).filter(p => eligible(p) && (step || hasInputs(p)))
+
+  /** Emit one function for a bounded match with no exported aliases.
+    * Steps consume their outputs immediately. Other callers can discard
+    * the result, so pass the winning transformation back suspended.
+    */
+  private[ups] def directMatcher(pattern: Pat, step: Bool): Opt[Compiler.Implementation] = pattern match
+    case Pattern.Synonym(Pattern.Instantiation(symbol, Nil)) =>
+      // Keep head-only dispatch in the multi-matcher. It can specialize
+      // literal branches against ranges without performing comparisons.
+      directBody(symbol, step).map: body =>
+        val input = VarSymbol(Ident("input"), erasedType = N, mut = false)
+        val failure = if step then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
+        val split = makeMatchSplit(input.toScrut, body, true)(
+          (output, _) => Split.Else(if step then read(output) else suspend(output, reusable = true)),
+          Split.Else(failure))
+        (TempSymbol(N, initErasedType = N, "matcher"), paramList(param(input)), Term.SynthIf(split))
+    case _ => N
+
   /** This method handles the efficient and non-backtracking pattern compilation.
     * Note that we still have not supported accessing pattern parameters in the
     * naive pattern declaration in the efficient pattern compilation. */
@@ -1543,8 +1595,10 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       else if outputNeeded && !canReuseScrutineeOutput then ResultMode.Full
       else ResultMode.MatchOnly
     // Initiate the compilation.
-    val compiler = new Compiler(using context)
-    val (matcherSymbol, implementations) = compiler.buildMatcher(synonym, resultMode)
+    val direct = if resultMode is ResultMode.Full then directMatcher(synonym, step = false) else N
+    val (matcherSymbol, implementations) = direct match
+      case S(impl) => impl._1 -> (impl :: Nil)
+      case N => (new Compiler(using context)).buildMatcher(synonym, resultMode)
     val innermostSplit = resultMode match
       case ResultMode.MatchOnly =>
         val resultSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "matchSuccess")

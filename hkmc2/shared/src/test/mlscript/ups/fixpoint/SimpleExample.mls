@@ -173,14 +173,14 @@ pattern Steps = @compile (Step as Steps | _)
 //│     set stack = null;
 //│     set finalResult = null;
 //│     loop lbl:
-//│       let scrut0, scrut1, redexResult, rewritten, matched1, frameChild0, frameChild1, frameInert0, frameInert1, frameNode, frameTail, frameHole, unchanged, redexResult1, rewritten1, matched2, sideOk, unchanged1, redexResult2, rewritten2, matched3, tmp, tmp1, tmp2, tmp3, tmp4;
+//│       let scrut0, scrut1, stepResult, rewritten, matched1, frameChild0, frameChild1, frameInert0, frameInert1, frameNode, frameTail, frameHole, unchanged, stepResult1, rewritten1, matched2, sideOk, unchanged1, stepResult2, rewritten2, matched3, tmp, tmp1, tmp2, tmp3, tmp4;
 //│       match mode
 //│         0 =>
-//│           set redexResult = matcher0$(focus);
-//│           set matched1 = !==⁰(redexResult, false);
+//│           set stepResult = matcher0$(focus);
+//│           set matched1 = !==⁰(stepResult, false);
 //│           match matched1
 //│             true =>
-//│               set rewritten = redexResult();
+//│               set rewritten = stepResult();
 //│               set focus = rewritten;
 //│               continue lbl
 //│             else
@@ -221,11 +221,11 @@ pattern Steps = @compile (Step as Steps | _)
 //│                     else
 //│                       set tmp1 = new Add⁰(focus, frameChild1);
 //│                       end
-//│                   set redexResult2 = matcher0$(tmp1);
-//│                   set matched3 = !==⁰(redexResult2, false);
+//│                   set stepResult2 = matcher0$(tmp1);
+//│                   set matched3 = !==⁰(stepResult2, false);
 //│                   match matched3
 //│                     true =>
-//│                       set rewritten2 = redexResult2();
+//│                       set rewritten2 = stepResult2();
 //│                       set stack = frameTail;
 //│                       set focus = rewritten2;
 //│                       set mode = 0;
@@ -259,11 +259,11 @@ pattern Steps = @compile (Step as Steps | _)
 //│                     else
 //│                       set tmp3 = new Add⁰(frameChild0, focus);
 //│                       end
-//│                   set redexResult1 = matcher0$(tmp3);
-//│                   set matched2 = !==⁰(redexResult1, false);
+//│                   set stepResult1 = matcher0$(tmp3);
+//│                   set matched2 = !==⁰(stepResult1, false);
 //│                   match matched2
 //│                     true =>
-//│                       set rewritten1 = redexResult1();
+//│                       set rewritten1 = stepResult1();
 //│                       set stack = frameTail;
 //│                       set focus = rewritten1;
 //│                       set mode = 0;

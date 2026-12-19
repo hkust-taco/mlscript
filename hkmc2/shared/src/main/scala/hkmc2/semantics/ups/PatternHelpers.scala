@@ -27,6 +27,10 @@ final class PatternHelpers(using State) extends TermSynthesizer:
   private lazy val prefix = symbol("matchPrefix")
   def key(isPrefix: Bool): PatternHelper = if isPrefix then prefix else whole
 
+  // A direct step can return any user value. Only this private object
+  // denotes failure, and all calls in a compilation unit share it.
+  lazy val noStep = PatternHelper("noStep", Term.Rcd(true, Nil))
+
   /** Wrap an already evaluated input in a nullary function that returns it. */
   lazy val suspendInput = PatternHelper("suspendPatternInput", {
     val input = VarSymbol(Ident("input"), erasedType = N, mut = false)
