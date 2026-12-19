@@ -49,7 +49,7 @@ class BoundTraverser(using ctx: InfCtx) extends TypeTraverser:
       w.domain.types.foreach(visitType)
       visitType(w.value)
     case t: Type => apply(true)(t)
-    case PolyFunType(args, ret, eff) =>
+    case PolyFunType(args, ret, eff, _) =>
       args.foreach(visitType)
       visitType(ret)
       visitType(eff)
