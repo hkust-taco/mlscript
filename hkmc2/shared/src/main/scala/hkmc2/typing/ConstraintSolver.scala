@@ -191,7 +191,7 @@ object ConstraintSolver:
     // A missing argument is unrestricted. Only target slots require a check.
     val args = srcArgs.padTo(dst.args.length, Wildcard.empty)
     val slots = args.lazyZip(dst.args).flatMap(ctx.subArg)
-    val fields = dst.refinement.iterator.map((l, y) => SubOr(src.fieldsByLabel(l), y, N))
+    val fields = dst.refinement.iterator.map((l, y) => SubOr(src.field(l).get, y, N))
     val post = (slots.iterator ++ fields).filterNot(c => facts.below(c.x, c.y)).toList
     if post.isEmpty then return Nil
     // For a single comparison the compared field's own emptiness already
@@ -352,7 +352,7 @@ object ConstraintSolver:
                 constrainArrows(views.filterNot(bareFunction), y)
               else requireEmpty()
             else views.reduceOption(_.intersectView(_)) match
-              case Some(v) if y.refinement.forall((l, _) => v.fieldsByLabel.contains(l)) =>
+              case Some(v) if y.refinement.forall((l, _) => v.field(l).isDefined) =>
                 recordObligations(v, v.args, y, cctx.cache.facts).foreach(ctx.constrain)
               case _ => requireEmpty()
           case _ => requireEmpty()
@@ -363,8 +363,8 @@ object ConstraintSolver:
         constrainArrows(xs.filterNot(bareFunction), y)
       case Conj(NF.Inter(x :: Nil), NF.Union(y :: Nil), N,N,_,_) =>
         x.atAncestor(y.sym, checkingHeader = false) match
-          case Some(src) if y.refinement.forall((l, _) => x.fieldsByLabel.contains(l)) =>
-            recordObligations(x, src.args, y, cctx.cache.facts).foreach(ctx.constrain)
+          case Some(src) if y.refinement.forall((l, _) => src.field(l).isDefined) =>
+            recordObligations(src, src.args, y, cctx.cache.facts).foreach(ctx.constrain)
           case _ => requireAlternative(emptyAlternatives(x.strictComponents))
       case Conj(NF.Inter(xs @ (x :: _)), NF.Union(y :: Nil), N,N,_,_) =>
         if x.sym === y.sym && x.ov.exists(ov => y.args.isDefinedAt(ov.index) && xs.forall(_.args.isDefinedAt(ov.index))) then

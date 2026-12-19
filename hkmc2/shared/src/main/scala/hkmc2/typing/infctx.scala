@@ -123,6 +123,7 @@ class InfVarState:
   val upperBounds = new StoredBounds
 
 trait KCtx(using val prim: PrimCtx):
+  private[logicsub] def receiver(sym: BaseTypeSymbol): Opt[Receiver]
   /** Declared bounds available when testing a rigid atom in either polarity. */
   def skolemBounds(v: InfVar, positive: Bool): Iterator[Type]
   def subArg(x: TypeArg, y: TypeArg): Ls[SubOr] =
@@ -142,9 +143,24 @@ trait KCtx(using val prim: PrimCtx):
 final class Getter(val arrow: PolyType | PolyFunType)
 type Binding = WhenInhabited[InfType] | Getter
 
-/** The provisional type available inside the body of a function under inference.
-  * Only a body that reads its own binding needs to tie the inferred arrow
-  * back to the monomorphic recursion variable. */
+/** A member's class-level quantifiers surround its method-level quantifiers.
+  * A getter's scheme includes the implicit read and its latent effect. */
+private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool)
+
+/** The receiver parameters left free by the member schemes of a class.
+  * Written parameters have both input and output bounds. An inferred
+  * immutable field supplies only a read bound. */
+private[logicsub] final class Receiver(
+  val parameters: Ls[InfVar], val inputs: Ls[(Tree.Ident, InfVar)],
+  val recursiveInputs: Ls[(Tree.Ident, InfVar)], val recursiveArgs: Ls[Wildcard]
+):
+  val members = HashMap.empty[TermSymbol, MemberType]
+  val pending = HashMap.empty[TermSymbol, RecursiveBinding]
+  val guarantees = HashMap.empty[Tree.Ident, Type]
+
+/** The provisional type available while inferring a recursive component.
+  * Only a binding read by one of the bodies needs to tie its inferred
+  * arrow back to the monomorphic recursion variable. */
 final class RecursiveBinding(value: Binding):
   private var used = false
   def wasRead: Bool = used
@@ -173,13 +189,14 @@ class InfCtx(
   // computation or a branch needs to delimit the accumulated effects.
   private[logicsub] val evaluation: Evaluation = parent.fold(new Evaluation)(_.evaluation)
 
-  // A class can be instantiated before its declaration. Its constructor
-  // must be inferred in the declaring environment, even on a forward use.
-  private[logicsub] lazy val constructors = HashMap.empty[ClassSymbol, () => PolyType]
-  private[logicsub] def constructor(sym: ClassSymbol): Opt[PolyType] =
-    constructors.get(sym) match
-      case S(get) => S(get())
-      case N => parent.flatMap(_.constructor(sym))
+  // The whole group sees provisional constructors until its last body
+  // finishes. Each completed scheme belongs to the declaring environment.
+  private[logicsub] lazy val constructors = HashMap.empty[BaseTypeSymbol, PolyType]
+  private[logicsub] def constructor(sym: BaseTypeSymbol): Opt[PolyType] =
+    constructors.get(sym).orElse(parent.flatMap(_.constructor(sym)))
+  private[logicsub] lazy val receivers = HashMap.empty[BaseTypeSymbol, Receiver]
+  private[logicsub] def receiver(sym: BaseTypeSymbol): Opt[Receiver] =
+    receivers.get(sym).orElse(parent.flatMap(_.receiver(sym)))
 
   /** Guards a typing obligation at the point where evaluation requires it.
     * Recursive solver propagation carries that guard in the clause itself. */
@@ -429,6 +446,7 @@ object InfCtx:
   * Derived upper bounds inherit that alternative. A failed head passes all
   * `suffix` obligations to `cont`. Both fields participate in the solver's visit key. */
 final case class SuffixCtx(suffix: Ls[SubOr], cont: KCtx)(using PrimCtx) extends KCtx:
+  private[logicsub] def receiver(sym: BaseTypeSymbol) = cont.receiver(sym)
   def skolemBounds(v: InfVar, positive: Bool): Iterator[Type] = cont.skolemBounds(v, positive)
   def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]])(using CCtx, TL, Raise) = cs match
     case N => cont.addub(s, ub, S(suffix))

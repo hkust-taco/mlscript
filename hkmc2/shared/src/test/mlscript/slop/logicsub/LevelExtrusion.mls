@@ -1,0 +1,369 @@
+:.
+
+// Cousin methods exchange values through their nearest shared scope.
+:js
+:expect [1, "s"]
+class Left() {
+  fun run(x, done: Bool) = if done then x else new Right().run(x, true)
+}
+class Right() {
+  fun run(x, done: Bool) = if done then x else new Left().run(x, true)
+}
+[new Left().run(1, false), new Right().run('s, false)]
+//│ = [1, "s"]
+//│ Signature of run: ['x, 'app, 'eff] -> ('x, Bool) ->{'eff1 | 'eff} 'x | 'app
+//│ Where:
+//│   'run <: ('x, true) ->{'eff} 'app
+//│ Signature of run: ['x, 'app, 'eff] -> ('x, Bool) ->{'eff1 | 'eff} 'x | 'app
+//│ Where:
+//│   'run <: ('x, true) ->{'eff} 'app
+//│ Type: [1, "s"]
+
+:e
+new Left().run('bad, false) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	new Left().run('bad, false) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x | 'app  <:  Int
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+:e
+new Right().run(1, false) as Str
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str
+//│ ║  l.+1: 	new Right().run(1, false) as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x | 'app  <:  Str
+//│ ╟── because: cannot constrain  'x  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: Str
+
+object Ping {
+  fun send(x, done: Bool) = if done then x as Int else Pong.send(x, true)
+}
+object Pong {
+  fun send(x, done: Bool) = if done then x else Ping.send(x, true)
+}
+Pong.send(42, false)
+//│ Signature of send: ['x, 'app, 'eff] -> ('x, Bool) ->{'eff} Int | 'app
+//│ Where:
+//│   'x <: Int
+//│   'send <: ('x, true) ->{'eff} 'app
+//│ Signature of send: ['x, 'app, 'eff] -> ('x, Bool) ->{'eff} 'x | 'app
+//│ Where:
+//│   'send <: ('x, true) ->{'eff} 'app
+//│ Type: Int
+
+:e
+Pong.send('bad, false)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Pong.send('bad, false)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ["bad", false]  <:  ['x, Bool]
+//│ ╟── because: cannot constrain  "bad"  <:  'x
+//│ ╟── because: cannot constrain  "bad"  <:  'x1
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: 'x | 'app
+//│ Where:
+//│   "bad" <: 'x
+//│   'x <: 'x1
+//│   "bad" <: 'x1
+//│   'x1 <: Int
+//│   'x1 <: 'x2
+//│   "bad" <: 'x2
+//│   'x2 <: 'x3
+//│   "bad" <: 'x3
+//│   'x3 <: 'x4
+//│   "bad" <: 'x4
+//│   'x4 <: 'app1
+//│   Int <: 'app1
+//│   "bad" <: 'app1
+//│   'app1 <: 'app2
+//│   Int <: 'app2
+//│   "bad" <: 'app2
+//│   'app2 <: 'app3
+//│   "bad" <: 'app3
+//│   Int <: 'app3
+//│   'app3 <: 'app4
+//│   "bad" <: 'app4
+//│   Int <: 'app4
+//│   'app4 <: 'app1
+//│   'app2 <: 'app
+//│   "bad" <: 'app
+//│   Int <: 'app
+//│   'x4 <: 'x1
+
+fun make(x) = new Node(x)
+class Node(val x) {
+  fun next(y) = make(y)
+}
+[new Node(1).next('s).x, make(2).x]
+//│ Signature of next: ['y, 'app, 'eff] -> ('y) ->{'eff} 'app
+//│ Where:
+//│   'make <: ('y) ->{'eff} 'app
+//│ Signature of make: ['x] -> ('x) -> Node & {x: 'x}
+//│ Type: ["s", 2]
+
+:e
+new Node(1).next('s).x as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	new Node(1).next('s).x as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int
+
+// A recursive val is evaluated once, even when a method reads it.
+class Chain(val value) {
+  val delayed = (done: Bool) => if done then value else get(true)
+  fun get(done: Bool) = if done then value else delayed(true)
+}
+new Chain('a).get(false)
+//│ Signature of get: ['res] -> (Bool) ->{'eff} 'res
+//│ Where:
+//│   'app <: 'res
+//│   'app <: 'res1
+//│   'res1 <: 'app1
+//│   'app1 <: 'res2
+//│   'res2 <: 'app
+//│   'value <: 'res
+//│   'value <: 'res1
+//│   'value <: 'res2
+//│   'res <: 'res1
+//│   'eff <: 'eff1
+//│   'eff1 <: 'eff2
+//│   'eff2 <: 'eff3
+//│   'eff3 <: 'eff
+//│ Type: "a"
+
+:e
+new Chain('bad).get(false) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	new Chain('bad).get(false) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'res  <:  Int
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+new Node(1).next('s).x as Str
+//│ Type: Str
+
+class Part(val value) {
+  fun run(b: Bool) = if b then value else new Peer().ask(this)
+}
+class Peer() {
+  fun ask(p: Part) = p.run(true)
+}
+new Peer().ask(new Part('s))
+//│ Signature of run: ['app, 'eff] -> (Bool) ->{'eff1 | 'eff} 'value | 'app
+//│ Where:
+//│   'ask <: (Part & {value: 'value}) ->{'eff} 'app
+//│ Signature of ask: ['app, 'eff] -> (Part) ->{'eff} 'app
+//│ Where:
+//│   'run <: (true) ->{'eff} 'app
+//│ Type: ⊤
+
+:e
+new Peer().ask(new Part('s)) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	new Peer().ask(new Part('s)) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'value  <:  ⊥
+//│ ╟── because: cannot constrain  "s"  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: Int
+
+// Passing an inferred class argument into a nested method must constrain
+// the calling definition, even through a second nested function.
+fun forward(x) = {
+  class Local(val n) {
+    fun read() = {
+      fun nested() = n as Int
+      nested()
+    }
+  }
+  new Local(x).read()
+}
+forward(1)
+//│ Signature of nested: () -> Int
+//│ Signature of read: () -> Int
+//│ Signature of forward: ['x, 'app] -> ('x) -> 'app
+//│ Where:
+//│   'x <: ⊥ ∨ Int <: 'app
+//│   'x <: Int
+//│ Type: Int
+
+:e
+forward('bad)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	forward('bad)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  "bad"  <:  'x
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// A mixed group needs a getter's result and effect at the field's level.
+class Lazy(val a, val done: Bool) {
+  val later = () => read
+  fun read = if done then a else later()
+}
+new Lazy(1, true).later()
+//│ Signature of read: ['res] -> 'res
+//│ Where:
+//│   'app <: 'res
+//│   'app <: 'retret
+//│   'retret <: 'app
+//│   'a <: 'res
+//│   'a <: 'retret
+//│   'res <: 'retret
+//│   'eff <: 'effeff
+//│   'effeff <: 'eff
+//│ Type: 1
+
+// Both owners live under a function that supplies the shared capture.
+fun enclosing(x) = {
+  class One() {
+    fun get(b: Bool) = if b then x else new Two().fetch(true)
+  }
+  class Two() {
+    fun fetch(b: Bool) = if b then x as Int else new One().get(true)
+  }
+  new One().get(false)
+}
+enclosing(1)
+//│ Signature of get: ['app, 'eff] -> (Bool) ->{'eff1 | 'eff} 'x | 'app
+//│ Where:
+//│   'fetch <: (true) ->{'eff} 'app
+//│ Signature of fetch: ['app, 'eff] -> (Bool) ->{'eff1 | 'eff} Int | 'app
+//│ Where:
+//│   'get <: (true) ->{'eff} 'app
+//│ Signature of enclosing: ['x] -> ('x) -> 'x | Int
+//│ Where:
+//│   'x <: Int
+//│ Type: Int
+
+:e
+enclosing('bad)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	enclosing('bad)
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  "bad"  <:  'x
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: 'x | Int
+//│ Where:
+//│   "bad" <: 'x
+//│   'x <: Int
+
+// Each class's type parameter is local to the receiver at the call.
+class Source[A](val x: A) {
+  fun run(done: Bool) = if done then x else new Target().read(new Source(1))
+}
+class Target() {
+  fun read(s: Source[Int]) = s.run(true)
+}
+new Target().read(new Source(1)) as Int
+//│ Signature of run: ['A, 'app, 'eff, 'eff1] -> (Bool) ->{'eff2 | 'eff | 'eff1} A1 | 'app
+//│ Where:
+//│   'read <: ⊥ ∨
+//│       1 <: 'A
+//│       'eff3 <: 'eff1
+//│   'read <: (Source['A]) ->{'eff} 'app
+//│ Signature of read: ['app, 'eff] -> (Source[Int]) ->{'eff} 'app
+//│ Where:
+//│   'run <: (true) ->{'eff} 'app
+//│ Type: Int
+
+:e
+new Target().read(new Source('bad))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	new Target().read(new Source('bad))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Source['A]  <:  Source[Int]
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+class Generic[A](val x: A) {
+  fun returnSelf() = this
+  fun use(f: A -> Int) = f(x)
+}
+new Generic(1).returnSelf().x as Int
+//│ Signature of returnSelf: () -> Generic[A]
+//│ Signature of use: ((A) -> Int) -> Int
+//│ Type: Int
+
+:e
+fun badUse(g: Generic[out Int]) = g.use((s: Str) => 1)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fun badUse(g: Generic[out Int]) = g.use((s: Str) => 1)
+//│ ║        	                                  ^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Str) -> 1  <:  ('A) -> Int
+//│ ╟── because: cannot constrain  ['A]  <:  [Str]
+//│ ╟── because: cannot constrain  'A  <:  Str
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Signature of badUse: (Generic[out Int]) -> Int
+
+val instance = new Holder()
+class Holder() {
+  fun recall() = instance
+}
+instance.recall()
+//│ Signature of recall: () -> 'instance
+//│ Where:
+//│   Holder <: 'instance
+//│ Type: Holder
+
+// A getter and a strict function value can depend on each other at top level.
+val delayed = (flag: Bool) => if flag then getter else 1
+fun getter = delayed(false)
+delayed(true)
+//│ Signature of getter: 'app
+//│ Where:
+//│   1 <: 'app
+//│   'app <: 'retret
+//│   1 <: 'retret
+//│   'retret <: 'res
+//│   1 <: 'res
+//│   'res <: 'app
+//│   'eff <: 'effeff
+//│   'effeff <: 'eff1
+//│   'eff1 <: 'eff
+//│ Type: 1
+
+// The sibling expects Int, but this receiver has an arbitrary type argument.
+:e
+class Caller[A](val x: A) {
+  fun run(done: Bool) = if done then x else new Restricted().read(this)
+}
+class Restricted() {
+  fun read(s: Caller[Int]) = s.run(true)
+}
+//│ Signature of run: ['app, 'eff] -> (Bool) ->{'eff1 | 'eff} A | 'app
+//│ Where:
+//│   'read <: (Caller[A]) ->{'eff} 'app
+//│ Signature of read: ['app, 'eff] -> (Caller[Int]) ->{'eff} 'app
+//│ Where:
+//│   'run <: (true) ->{'eff} 'app
+//│ ╔══[COMPILATION ERROR] Type error in block
+//│ ║  l.+5: 	  fun read(s: Caller[Int]) = s.run(true)
+//│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Caller[Int]) ->{'eff} 'app  <:  'read
+//│ ╟── because: cannot constrain  (Caller[Int]) ->{'eff} 'app  <:  (Caller[A]) ->{'eff1} 'app1
+//│ ╟── because: cannot constrain  [Caller[A]]  <:  [Caller[Int]]
+//│ ╟── because: cannot constrain  Caller[A]  <:  Caller[Int]
+//│ ╙── because: cannot constrain  A  <:  Int
+//│ ╔══[COMPILATION ERROR] Type error in block
+//│ ║  l.+5: 	  fun read(s: Caller[Int]) = s.run(true)
+//│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Caller[Int]) ->{'eff} 'app  <:  'read
+//│ ╟── because: cannot constrain  (Caller[Int]) ->{'eff} 'app  <:  (Caller[A]) ->{'eff1} 'app1
+//│ ╟── because: cannot constrain  [Caller[A]]  <:  [Caller[Int]]
+//│ ╟── because: cannot constrain  Caller[A]  <:  Caller[Int]
+//│ ╙── because: cannot constrain  Int  <:  A

@@ -16,9 +16,5 @@ let space = Space
 object Single with
   val one = 1
 
-:e
 Single.one
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for object 'Single'.
-//│ ║  l.+1: 	Single.one
-//│ ╙──      	^^^^^^
-//│ Type: ‹error›
+//│ Type: 1

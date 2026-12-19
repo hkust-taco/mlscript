@@ -412,6 +412,14 @@ case class ClassLikeType(
   congr: Ls[Bool], ov: Opt[Overload]
 ) extends BasicType:
   lazy val fieldsByLabel = refinement.toMap
+
+  /** A nominal annotation forgets the construction's field refinements.
+    * Each instance satisfies the unconditional bounds required by its class. */
+  def field(label: Tree.Ident)(using ctx: KCtx): Opt[Type] = fieldsByLabel.get(label).orElse:
+    sym match
+      case n: NominalTag => n.sym.asClsOrMod.flatMap(ctx.receiver).flatMap(_.guarantees.get(label))
+      case _ => N
+
   /** Whether this view imposes no bounds on any argument, as for a runtime tag test. */
   def hasUnrestrictedArguments: Bool = args.forall(_ === Wildcard.empty)
   /** The same inputs as seen by the ancestor declaration. Empty slots describe

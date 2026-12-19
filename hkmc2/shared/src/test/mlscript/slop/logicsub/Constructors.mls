@@ -26,19 +26,11 @@ fun box() = new Box
 //│ Signature of plainCall: () -> Plain
 //│ Signature of box: ['T] -> () -> Box['T]
 
-// An instantiation requires a declared parameter type for checking the
-// argument. It still evaluates the argument when the annotation is missing.
+// Inferring a class parameter preserves the effect of evaluating its argument.
 class Unannotated(x)
 
-:e
 fun unannotated(f: () ->{Str} Int) = new Unannotated(f())
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker requires a type annotation for this class parameter.
-//│ ║  l.XX: 	class Unannotated(x)
-//│ ║        	                  ^
-//│ ╟── It cannot check this argument against the parameter otherwise.
-//│ ║  l.+1: 	fun unannotated(f: () ->{Str} Int) = new Unannotated(f())
-//│ ╙──      	                                                     ^^^
-//│ Signature of unannotated: (() ->{Str} Int) ->{Str} Unannotated
+//│ Signature of unannotated: (() ->{Str} Int) ->{Str} Unannotated & {x: Int}
 
 // Only the first parameter list of a class gives parameter types.
 class Curried(val a: Int)(val b: Int)
@@ -139,10 +131,10 @@ class Run[E](val g: () ->{E} Int) {
 
 fun runStr(f: () ->{Str} Int) = new Run(f)
 fun runBool(f: () ->{Bool} Int) = new Run(f)
-//│ Signature of runStr: ['E] -> (() ->{Str} Int) ->{'E} Run['E]
+//│ Signature of runStr: ['E] -> (() ->{Str} Int) ->{'E} Run['E] & {x: Int}
 //│ Where:
 //│   Str <: 'E
-//│ Signature of runBool: ['E] -> (() ->{Bool} Int) ->{'E} Run['E]
+//│ Signature of runBool: ['E] -> (() ->{Bool} Int) ->{'E} Run['E] & {x: Int}
 //│ Where:
 //│   Bool <: 'E
 
@@ -170,9 +162,7 @@ class Recursive() {
   let again = new Recursive()
 }
 fun recursive() = new Recursive()
-//│ Signature of recursive: () ->{Str | 'eff} Recursive
-//│ Where:
-//│   Str <: 'eff
+//│ Signature of recursive: () ->{Str} Recursive
 
 fun abort: () ->{Bool} Nothing
 
@@ -199,7 +189,7 @@ fun mustBePure(g) = new Run(g)
 // A subclass invokes its parent with the written type argument.
 class Concrete(g: () ->{Bool} Int) extends Run[Bool](g)
 fun parent(g: () ->{Bool} Int) = new Concrete(g)
-//│ Signature of parent: (() ->{Bool} Int) ->{Bool} Concrete
+//│ Signature of parent: (() ->{Bool} Int) ->{Bool} Concrete & {x: Int}
 
 // The constructor of Second finishes inference before First. Its effect
 // must keep the link to First until both constructors have been checked.
@@ -211,9 +201,7 @@ class Second() {
   let first = new First()
 }
 fun mutual() = new Second()
-//│ Signature of mutual: () ->{'eff} Second
-//│ Where:
-//│   Str <: 'eff
+//│ Signature of mutual: () ->{Str} Second
 
 :e
 fun badMutual: () -> Second

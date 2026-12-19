@@ -283,7 +283,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** The type available to recursive calls until every body in a component
     * has contributed its constraints. Each definition binds its parameters
     * in a private environment at the component's shared level. */
-  private final class PendingFunction(td: TermDefinition, body: Term, group: InfCtx, enclosing: InfCtx)
+  private final class PendingFunction(td: TermDefinition, body: Term, group: InfCtx, enclosing: InfCtx, shared: InfCtx)
       (using scope: Scope):
     private given local: InfCtx = group.nest
     private given cc: CCtx = CCtx.init(body, N)
@@ -295,11 +295,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     private val params = lambda.fold(FunctionParams.fixed(0))(fn => FunctionParams(fn.params))
     private val result = lambda.fold(body)(_.body)
     private val provisional: InfVar | PolyFunType =
-      if lambda.isDefined && params.arity.fixed && args.forall(mono(_).isDefined) then freshVar(td.sym, "")
+      if lambda.isDefined && params.arity.fixed && args.forall(mono(_).isDefined) then freshVar(td.sym, "")(using shared)
       else
         // Recursive calls need the complete parameter layout and the binders of
         // higher-rank arguments. A monomorphic bound loses this information.
-        PolyFunType(args, freshVar(result, "ret"), freshVar(result, "eff"), params)
+        PolyFunType(args, freshVar(result, "ret")(using shared), freshVar(result, "eff")(using shared), params)
     private def binding(ty: PolyFunType | PolyType | InfVar): Binding =
       if lambda.isDefined then WhenInhabited.always(ty) else ty match
         case g: (PolyType | PolyFunType) => new Getter(g)
@@ -335,7 +335,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             inferred
 
     def publish(ty: InfType, outer: InfVar): Unit =
-      val signature = generalize(ty, S(outer), local.lvl, explicit)
+      val signature = generalize(ty, S(outer), explicit)
       enclosing.env.update(td.sym, binding(signature.scheme))
       if lambda.isDefined then onInferredSignature(td.sym, signature)
       else
@@ -356,36 +356,41 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       error(msg"Provide a function signature for this recursive definition. Its result contains a polymorphic function type." -> body.toLoc :: Nil, N)
 
   /** Renames a scheme's body and bounds together, preserving shared type nodes.
-    * Symbol renaming is independent of polarity. In particular an invariant
-    * argument's two endpoints share the same copy even in deeply nested types. */
-  private class SchemeRenaming(names: Map[InfVarSymbol, Type], nestedLevel: Int)
-      extends VariableMap(polarized = false):
-    private val general = new java.util.IdentityHashMap[InfType, InfType]
+    * Opening a binder simply renames its variables. Projecting a member also
+    * replaces the receiver's parameters by their input and output bounds. */
+  private class SchemeRenaming(names: Map[InfVarSymbol, TypeArg], nestedLevel: Int, positive: Bool)
+      extends VariableMap(polarized = names.valuesIterator.exists(_.isInstanceOf[Wildcard])):
+    private val outputs = new java.util.IdentityHashMap[InfType, InfType]
+    private lazy val inputs = new java.util.IdentityHashMap[InfType, InfType]
 
-    protected def variable(v: InfVar, pol: Bool): Type = names.getOrElse(v.sym, v)
+    protected def variable(v: InfVar, pol: Bool): Type = names.get(v.sym) match
+      case S(arg) => if pol == positive then arg.posPart else arg.negPart
+      case N => v
 
-    def body(t: InfType)(using InfCtx, CCtx): InfType =
+    def body(t: InfType, pol: Bool)(using InfCtx, CCtx): InfType =
+      val general = if pol then outputs else inputs
       val prior = general.get(t)
       if prior != null then prior else
         val result = t match
-          case mono: Type => apply(true)(mono)
-          case w: WhenInhabited[InfType] => WhenInhabited.mapped(w, apply(true), body(w.value))
-          case p: PolyType => copyScheme(p, names, nestedLevel)._1
-          case f: PolyFunType => f.copy(args = f.args.map(body), ret = body(f.ret), eff = apply(true)(f.eff))
+          case mono: Type => apply(pol)(mono)
+          case w: WhenInhabited[InfType] => WhenInhabited.mapped(w, apply(pol), body(w.value, pol))
+          case p: PolyType => copyScheme(p, names, nestedLevel, pol == positive)._1
+          case f: PolyFunType =>
+            f.copy(args = f.args.map(body(_, !pol)), ret = body(f.ret, pol), eff = apply(pol)(f.eff))
         general.put(t, result)
         result
 
   /** Copies a quantified value without opening it. A nested binder owns its
     * own variables and their bounds, which can also refer to enclosing binders. */
-  private def copyScheme(p: PolyType, enclosing: Map[InfVarSymbol, Type], level: Int)
+  private def copyScheme(p: PolyType, enclosing: Map[InfVarSymbol, TypeArg], level: Int, positive: Bool)
       (using InfCtx, CCtx): (PolyType, Map[InfVar, InfVar]) =
     val fresh = (p.tvs.iterator ++ p.outer).map: v =>
       v -> InfVar(level, InfVarSymbol(v.sym.origin, v.sym.hint), v.isSkolem)
     .toMap
     val map = enclosing ++ fresh.iterator.map((v, copy) => v.sym -> copy)
-    val rename = SchemeRenaming(map, level + 1)
+    val rename = SchemeRenaming(map, level + 1, positive)
     copyBounds(p.tvs, fresh, rename, N)
-    PolyType(p.tvs.map(fresh), p.outer.map(fresh), p.xbds.map(rename.apply), rename.body(p.body)) -> fresh
+    PolyType(p.tvs.map(fresh), p.outer.map(fresh), p.xbds.map(rename.apply), rename.body(p.body, true)) -> fresh
 
   /** Copies live scheme bounds onto fresh variables, preserving their order.
     * An open instance registers its guarded bounds in the caller's scope.
@@ -403,7 +408,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             case N => ns.upperBounds.prepend(bound)
         ns.lowerBounds = st.lowerBounds.map(rename(true))
 
-  private def openScheme(x: PolyType)(using ctx: InfCtx, cctx: CCtx) =
+  private def openScheme(x: PolyType, captures: Map[InfVarSymbol, TypeArg])(using ctx: InfCtx, cctx: CCtx) =
     val PolyType(tvs, outer, xbds, body) = x
     val map = tvs.iterator.map(v =>
       val nv = InfVar(ctx.lvl, InfVarSymbol(InstSymbol(v.sym), v.sym.hint), false)
@@ -415,13 +420,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // of rigid and flexible variables when opening a nested scheme. That
     // lets a complement of the rigid variable enter an inferred lower bound.
     val bindings = outer.fold[Map[InfVarSymbol, Type]](map)(v => map.updated(v.sym, ctx.outRegAcc))
-    val rename = SchemeRenaming(bindings, ctx.lvl + 1)
+    val rename = SchemeRenaming(captures ++ bindings, ctx.lvl + 1, positive = true)
     copyBounds(tvs, v => map(v.sym), rename, S(ctx.constraintScope))
     // TODO bound scheme
     xbds.foreach(k => ctx.demand(rename(k)))
-    (rename.body(body), map)
+    (rename.body(body, true), map)
 
-  private def instantiate(x: PolyType)(using InfCtx, CCtx) = openScheme(x)._1
+  private def instantiate(x: PolyType)(using InfCtx, CCtx) = openScheme(x, Map.empty)._1
 
   private def skolemize(x: PolyType, outerBinding: Opt[(InfVarSymbol, InfVar)], names: Ls[VarSymbol])(using ctx: InfCtx, cctx: CCtx) =
     val PolyType(tvs, outer, xbds, body) = x
@@ -434,16 +439,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     if names.nonEmpty then
       if names.length === tvs.length then names.lazyZip(tvs).foreach((name, v) => ctx += name -> map(v.sym))
       else error(msg"Type parameter count does not match the signature." -> cctx.origin.toLoc :: Nil, N)
-    val rename = SchemeRenaming(map, ctx.lvl + 1)
+    val rename = SchemeRenaming(map, ctx.lvl + 1, positive = true)
     copyBounds(tvs, v => map(v.sym), rename, S(ctx.constraintScope))
     // xbds.foreach(k => ctx.constrain(rename(k)))
-    rename.body(body)
+    rename.body(body, true)
 
-  /** Quantifies the function's inference variables at its definition level.
-    * Bounds and their fallbacks can mention variables absent from the function
-    * type; each instantiation needs fresh copies of those variables as well. */
-  private def generalize(ty: InfType, outer: Opt[InfVar], lvl: Int, explicit: Ls[InfVar])(using ctx: InfCtx, cc: CCtx): InferredSignature =
-    val parameters = explicit.toSet ++ outer
+  /** Collect the free variables owned by this level. Bounds and fallbacks can
+    * mention variables absent from the result. Each instantiation needs
+    * fresh copies of those variables as well. */
+  private def quantify(ty: InfType, bounds: Ls[SubOr], inputs: Ls[InfVar], parameters: Set[InfVar])
+      (using ctx: InfCtx): Ls[InfVar] =
     val vars = List.newBuilder[InfVar]
     object Collect extends BoundTraverser:
       private val bound = HashSet.empty[InfVar]
@@ -458,13 +463,18 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         // A recursive call can carry a sibling's rigid parameter into
         // this definition. Abstract it here too. Only this header's own
         // parameters already have binders in the resulting scheme.
-        else if v.lvl === lvl && !parameters(v) then
+        else if v.lvl === ctx.lvl && !parameters(v) then
           vars += v
           super.visitVariable(v)
     Collect.visitType(ty)
-    val bounds = ctx.constraintScope.extruded.reverseIterator.toList
+    inputs.foreach(Collect.visitType)
     bounds.foreach(Collect.visitBound)
-    val quantified = explicit ::: vars.result()
+    vars.result()
+
+  private def generalize(ty: InfType, outer: Opt[InfVar], explicit: Ls[InfVar])
+      (using ctx: InfCtx, cc: CCtx): InferredSignature =
+    val bounds = ctx.constraintScope.extruded.reverseIterator.toList
+    val quantified = explicit ::: quantify(ty, bounds, Nil, explicit.toSet ++ outer)
     ty match
       case t: Type if !quantified.exists(_.isSkolem) => TypeSimplifier.scheme(t, quantified, outer, bounds)
       case _ =>
@@ -472,7 +482,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         // also cannot eliminate an outer variable using facts local to a nested
         // forall. Freeze the original scoped graph in both cases.
         val raw = PolyType(quantified, outer, bounds, ty)
-        val (scheme, fresh) = copyScheme(raw, Map.empty, lvl)
+        val (scheme, fresh) = copyScheme(raw, Map.empty, ctx.lvl, positive = true)
         InferredSignature(raw, scheme, fresh)
 
   private type Effects = Vector[WhenInhabited[Type]]
@@ -678,7 +688,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case _ => ()
     val (opened, fresh) = lhs.value match
       case p: PolyType =>
-        val (body, renaming) = openScheme(p)
+        val (body, renaming) = openScheme(p, Map.empty)
         val free = p.xbds.isEmpty && p.tvs.forall(v => ctx.varSt.get(v.sym).forall(st =>
           st.lowerBounds.isEmpty && !st.upperBounds.iterator.hasNext))
         (body, if free then p.tvs.iterator.map(v => renaming(v.sym)).toSet else Set.empty[InfVar])
@@ -813,20 +823,24 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     case _ => Map.empty
 
 
-  /** The declaring class and the type annotation of a field that the checker
-    * can project from an instance: a class parameter with a type annotation. */
-  private def projectableField(declaration: DefinitionSymbol[?]): Opt[(ClassDef, Term)] = declaration match
-    case field: TermSymbol => (field.owner, field.decl) match
-      case (S(cls: ClassSymbol), S(Param(sign = S(sign)))) => cls.defn.map(_ -> sign)
-      case _ => N
-    case _ => N
+  /** A resolved declaration that supplies a type for an instance selection.
+    * A constructor annotation is available even for an imported class.
+    * Inferred members use the receiver scheme checked in the defining block. */
+  private final case class Projection(owner: BaseTypeSymbol, member: TermSymbol, sign: Opt[Term])
 
-  /** The fields that a selection reads, when the checker can project each of
-    * them from the receiver (see projectableField), and otherwise none. A
-    * receiver whose classes declare the field separately gives the selection
-    * several declarations. An explicit projection must name the class that
-    * declares its field. */
-  private def projectedFields(sel: NewSel): Ls[(ClassDef, Term)] =
+  private def projectableField(declaration: DefinitionSymbol[?])(using ctx: InfCtx): Opt[Projection] =
+    declaration match
+      case member: TermSymbol => member.owner match
+        case S(owner: BaseTypeSymbol) => member.decl match
+          case S(Param(sign = sign @ S(_))) => S(Projection(owner, member, sign))
+          case _ if ctx.receiver(owner).exists(r => r.members.contains(member) || r.pending.contains(member)) => S(Projection(owner, member, N))
+          case _ => N
+        case _ => N
+      case _ => N
+
+  /** A receiver with several possible classes needs a projection for each
+    * declaration. An explicit projection must name the declaring class. */
+  private def projectedFields(sel: NewSel)(using InfCtx): Ls[Projection] =
     if sel.isErroneous || sel.tupleIndex.nonEmpty || sel.hasAmbiguousClass then Nil
     else
       val declarations = sel.resolvedTargets.distinct
@@ -834,18 +848,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       if fields.lengthCompare(declarations) =/= 0 then Nil
       else sel.cls match
         case S(qualifier) => fields match
-          case (owner, _) :: Nil if qualifier.resolvedSym.contains(owner.sym) => fields
+          case field :: Nil if qualifier.resolvedSym.contains(field.owner) => fields
           case _ => Nil
         case N => fields
 
-  /** Project constructor fields using fresh bounds for the class arguments of
-    * the receiver. Both an ordinary selection and an explicit projection can
-    * resolve to the same field declaration. `fields` lists the declaring class
-    * and the type annotation of each field that the selection can read, and
-    * must not be empty: the receiver must be an instance of one of these
-    * classes, and the result is the union of the types of the fields of the
-    * classes that the receiver can be an instance of. */
-  private def projectFields(sel: NewSel, receiver: Value, fields: Ls[(ClassDef, Term)])
+  /** Project each member against fresh bounds for the receiver. Use the
+    * receiver's runtime tag to guard each read when several classes declare
+    * the same name. A getter contributes its effect on the read itself. */
+  private def projectFields(sel: NewSel, receiver: Value, fields: Ls[Projection])
       (using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
     val ty = observe(receiver, sel.prefix)
     // The Array declaration gives length the upper bound Int. A tuple
@@ -856,14 +866,32 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case S(length) => return length
           case N => ()
       case _ => ()
-    val views = fields.map: (owner, sign) =>
-      val bindings = Map.newBuilder[LocalSymbol, TypeArg]
-      val args = owner.tparams.map: param =>
-        val arg = freshWildcard(param.sym)
-        bindings += param.sym -> arg
-        arg
-      val view = ClassLikeType(ctx.prim.classTag(owner.sym), args, Nil, args.map(_ => false), N)
-      (view, sign, new TypeBindings(bindings.result()))
+    val views = fields.map: field =>
+      val owner = field.owner
+      val params = owner.defn.get.tparams
+      val args = params.map(p => freshWildcard(p.sym))
+      val base = ClassLikeType(ctx.prim.classTag(owner), args, Nil, args.map(_ => false), N)
+      field.sign match
+        case S(sign) =>
+          val bindings = new TypeBindings(params.lazyZip(args).map((p, a) => p.sym -> a).toMap)
+          base -> (() => typeAndSubstType(sign, pol = true)(using bindings))
+        case N =>
+          val info = ctx.receiver(owner).get
+          info.pending.get(field.member) match
+            case S(recursion) =>
+              base.copy(args = info.recursiveArgs, refinement = info.recursiveInputs) -> (() => recursion.read() match
+                case WhenInhabited(_, value) => value
+                case g: Getter => observe(app(WhenInhabited.always(g.arrow), Nil, sel), sel))
+            case N =>
+              val member = info.members(field.member)
+              require(info.parameters.lengthCompare(args) == 0)
+              val captures = info.parameters.lazyZip(args).map((v, arg) => v.sym -> arg).toMap
+              val (value, names) = openScheme(member.scheme, captures)
+              val inputs = info.inputs.map((label, v) => label -> names(v.sym))
+              def read(): InfType =
+                if member.getter then observe(app(WhenInhabited.always(value), Nil, sel), sel)
+                else value
+              base.copy(refinement = inputs) -> (() => read())
     val instance = tryMkMono(ty, sel.prefix, Top)
     // The solver compares each class of the receiver with the view that has
     // its tag, which bounds the arguments of that view alone.
@@ -873,13 +901,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // must each open the original binder. The discriminator erases the
     // view's type arguments, as a class test does at runtime.
     val possible = if views.tail.isEmpty then views else
-      views.filterNot((view, _, _) => cc.cache.facts.apart(instance, view.discriminator))
+      views.filterNot((view, _) => cc.cache.facts.apart(instance, view.discriminator))
     possible match
       case Nil => Bot
-      case (_, sign, bindings) :: Nil => typeAndSubstType(sign, pol = true)(using bindings)
+      case (_, read) :: Nil => read()
       case _ =>
-        val reads = possible.map: (view, sign, bindings) =>
-          val fieldType = typeAndSubstType(sign, pol = true)(using bindings)
+        val reads = possible.map: (view, read) =>
+          val fieldType = read()
           view -> tryMkMono(fieldType, sel, Top)
         // A common field type is independent of the receiver's class.
         // Keep it visible to reachability and short-circuit checks, which
@@ -928,8 +956,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       recovery
     if failedResolution(t) || failedResolution(cls) || failedResolution(cls.classHead) then
       return unchecked(ctx.prim.recovery)
-    cls.classHead.resolvedSym.flatMap(_.asCls).flatMap(_.defn) match
-      case S(clsDfn) =>
+    cls.classHead.resolvedSym.flatMap(_.asClsOrMod).flatMap(_.defn) match
+      case S(clsDfn: (ClassDef | ModuleOrObjectDef)) =>
         val params = clsDfn.paramsOpt.fold(Nil)(_.params)
         val arity = clsDfn.paramsOpt.fold(TupleArity.fixed(0))(TupleArity.apply)
         def check(raw: Ls[Elem]): InfType =
@@ -941,7 +969,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             else msg"This constructor call supplies ${elems.length} ${"argument".pluralized(elems.length)}."
             unchecked(error(problem -> t.toLoc ::
               msg"The constructor of '${clsDfn.sym.nme}' expects ${arity.describe}." ->
-                clsDfn.ctorLoc.orElse(clsDfn.headerLoc) :: Nil, N))
+                clsDfn.sym.asCls.flatMap(_.defn).flatMap(_.ctorLoc).orElse(clsDfn.headerLoc) :: Nil, N))
           else construct(clsDfn, cls, params, elems)
         args match
           case Nil => check(Nil)
@@ -949,20 +977,20 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           // Only the first parameter list of a class gives parameter types.
           case _ => unchecked(
             error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil, N))
-      case N => unchecked(error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil, N))
+      case _ => unchecked(error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil, N))
 
   /** A constructor's parameters, result and latent effect use one instance
     * of the class signature. The body runs only after all arguments return. */
-  private def construct(clsDfn: ClassDef, cls: Term, params: Ls[Param], argsList: Ls[Elem])
+  private def construct(clsDfn: ClassDef | ModuleOrObjectDef, cls: Term, params: Ls[Param], argsList: Ls[Elem])
       (using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
     // Elaboration rejects spread parameters in class parameter lists.
     require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
-    val scheme = ctx.constructor(clsDfn.sym) match
+    val scheme = ctx.constructor(clsDfn.sym.asClsOrMod.get) match
       case S(p) => p
       case N =>
         argsList.foreach(arg => evaluate(arg.term))
         return error(msg"Constructor type unavailable for ${clsDfn.sym.nme}." -> cls.toLoc :: Nil, N)
-    val (body, names) = openScheme(scheme)
+    val (body, names) = openScheme(scheme, Map.empty)
     // A parent can specify the class arguments independently of the
     // value arguments, including a parameter used only in the effect.
     // Generalization puts the explicit binders before any inferred ones.
@@ -984,15 +1012,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     require(fn.args.length === params.length)
     // The arity check permits dropping only omitted optional parameters.
     val positions = params.iterator.zip(fn.args.iterator).take(argsList.length).toList
-    checkTuple(argsList, positions): (position, elem) =>
-      val (param, expected) = position
-      if param.sign.isDefined then S(expected)
-      else
-        // Uses in the body can constrain an unannotated parameter, but
-        // they do not supply a declared type for checking its argument.
-        error(msg"The logic-subtyping checker requires a type annotation for this class parameter." ->
-          param.toLoc :: msg"It cannot check this argument against the parameter otherwise." -> elem.term.toLoc :: Nil, N)
-        N
+    checkTuple(argsList, positions)((position, _) => S(position._2))
     ctx.evaluation.emit(WhenInhabited.always(fn.eff))
     fn.ret
 
@@ -1278,7 +1298,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * selection resolved to a declaration that the checker lacks support for,
     * the explanation states the unsupported property and locates the first
     * such declaration. */
-  private def selectionLimitation(sel: NewSel): Ls[Message -> Opt[Loc]] =
+  private def selectionLimitation(sel: NewSel)(using InfCtx): Ls[Message -> Opt[Loc]] =
     def unsupported(what: Str) = msg"The logic-subtyping checker does not support $what." -> sel.toLoc
     def declared(kind: Str, member: TermSymbol) =
       msg"${kind.capitalize} '${member.nme}' is declared here." -> member.toLoc
@@ -1321,8 +1341,6 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
     groups.foreach(_.foreach: node =>
       node.statement match
-        case cls: ClassDef =>
-          ctx.constructors(cls.sym) = () => checkClass(cls)
         // The signature of an async or generator function types the payload
         // of its body. No use of the function may read it as the call's type.
         case td: TermDefinition if resultWrapper(td).nonEmpty =>
@@ -1341,15 +1359,29 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
     groups.foreach: members =>
       val recursive = members.tail.nonEmpty || members.head.recursive
+      // A strict binding in the cycle has no generalization level of its
+      // own. Its recursive references must be usable in the surrounding
+      // environment even before the delayed bodies have been checked.
+      val strict = recursive && members.exists(_.statement match
+        case td: TermDefinition => td.k.isInstanceOf[syntax.Val]
+        case _: (DefineVar | Term) => true
+        case _ => false)
       val pending = HashMap.empty[Symbol, PendingFunction]
       val functions = List.newBuilder[(PendingFunction, PolyFunType)]
       lazy val outer = freshOuter(TempSymbol(N, N, "outer"))
-      lazy val group = ctx.nestWithOuter(outer)
+      lazy val group = if members.exists(_.statement match
+          case td: TermDefinition => td.k === Fun
+          case _ => false) then ctx.nestWithOuter(outer) else ctx.nextLevel
+      lazy val shared = if strict then ctx else group
+      val classes = HashMap.empty[Symbol, PendingClass]
+      val constructors = List.newBuilder[(PendingClass, PolyFunType)]
       members.foreach: node =>
         node.statement match
+          case cls: (ClassDef | ModuleOrObjectDef) =>
+            classes(cls.sym) = new PendingClass(cls, group, ctx, shared)
           case td @ TermDefinition(k = Fun, body = S(body)) if !ctx.env.contains(td.sym) &&
               td.params.sizeIs <= 1 && !td.params.exists(_.flags.ctx) =>
-            pending(td.sym) = new PendingFunction(td, implementation(td, body), group, ctx)
+            pending(td.sym) = new PendingFunction(td, implementation(td, body), group, ctx, shared)
           case td: TermDefinition if recursive && td.k.isInstanceOf[syntax.Val] &&
               !generated(td) && !ctx.env.contains(td.sym) =>
             ctx += td.sym -> freshVar(td.sym, "")
@@ -1384,17 +1416,25 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 ctx.env.get(field.sym) match
                   case S(WhenInhabited(_, declared)) => evaluateChecked(value, declared)
                   case _ => ctx.env.update(field.sym, evaluate(value))
-          case cls: ClassDef => ctx.constructors(cls.sym)()
-          case _: (ModuleOrObjectDef | Import | SetConfig) => ()
+          case cls: (ClassDef | ModuleOrObjectDef) =>
+            val plan = classes(cls.sym)
+            val fn = ctx.evaluation.fresh(plan.infer())
+            constructors += plan -> fn
+          case _: (Import | SetConfig) => ()
           // A reference to an abstract type, such as the type that a pattern
           // matches, denotes an opaque nominal type. The declaration itself
           // needs no checking.
           case semantics.TypeDef(rhs = N) => ()
           case stat => unsupportedStatement(stat)
-      if pending.nonEmpty then ctx.evaluation.fresh:
-        val inferred = functions.result().map((fn, ty) => fn -> fn.link(ty))
-        if inferred.exists(_._1.checksCaptures) then ConstraintSolver.extrudeChecked(group, ctx)
-        inferred.foreach((fn, ty) => fn.publish(ty, outer))
+      if pending.nonEmpty || classes.nonEmpty then
+        val completed = constructors.result()
+        ctx.evaluation.fresh:
+          val inferred = functions.result().map((fn, ty) => fn -> fn.link(ty))
+          completed.foreach((cls, _) => cls.linkMembers())
+          if strict || classes.nonEmpty || inferred.exists(_._1.checksCaptures) then ConstraintSolver.extrudeChecked(group, ctx)
+          inferred.foreach((fn, ty) => fn.publish(ty, outer))
+          completed.foreach((cls, fn) => cls.publish(fn))
+        completed.foreach((cls, _) => cls.initializeObject())
   end checkBlock
 
   private def synthesizeValue(t: Term)(using ctx: InfCtx, scope: Scope): Value =
@@ -1417,6 +1457,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case r: (MemberRef | UnresolvedRef | Term.Super) if failedResolution(r) =>
         WhenInhabited.always(ctx.prim.recovery)
       case r: (SimpleRef | MemberRef) => reference(r.sym)
+      case SelfRef(sym) => reference(sym)
       case ModuleFunction(signature) => WhenInhabited.always(signature.toType)
       case sel @ ModuleMember(_) if sel.resolvedSym.flatMap(_.asTrm).flatMap(_.defn).isDefined =>
         reference(sel.resolvedSym.get.asTrm.get.defn.get.sym)
@@ -1462,51 +1503,154 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case LetDecl(sym, _) => ctx += sym -> ctx.prim.recovery
       case _ => ()
 
-  /** Infer a class constructor once in the scope of its declaration. Its
-    * type parameters are rigid while checking the body. Each instantiation
-    * opens a fresh copy of the result and the effects of construction. */
-  private def checkClass(cls: ClassDef)(using ctx: InfCtx, scope: Scope): PolyType =
-    val body = cls.body.blk
-    given CCtx = CCtx.init(body, N)
-    val local = ctx.nextLevel
-    // A forward use can trigger this check under the caller's current
-    // guard. The guard belongs on the call, never on the declaration.
-    val scheme = local.evaluation.fresh:
-      given InfCtx = local
-      val explicit = rigidParameters(cls.tparams.map(_.sym))
-      def bindFields(ps: ParamList): Ls[InfType] =
-        val types = bindParams(ps)
-        ps.allParams.lazyZip(types).foreach((p, t) => p.fldSym.foreach(sym => local += sym -> t))
-        types
-      val types = cls.paramsOpt.fold(List.empty[InfType])(bindFields)
-      val params = cls.paramsOpt.fold(FunctionParams.fixed(0))(FunctionParams.apply)
-      cls.auxParams.foreach(bindFields)
-      val tag = ctx.prim.classTag(cls.sym)
-      tag.expansionError.foreach(messages => raise(ErrorReport(messages)))
-      val instance = ClassLikeType(tag, explicit, Nil, explicit.map(_ => false), N)
-      // Recursive uses can choose their own explicit type arguments, but
-      // share an effect variable until the body determines its lower bound.
-      var recursive = Option.empty[InfVar]
-      ctx.constructors(cls.sym) = () =>
-        val eff = recursive.getOrElse:
-          // A mutually recursive class may finish generalizing first.
-          // Its scheme must keep a reference to this pending effect.
-          val v = freshVar(TempSymbol(S(body), N, "eff"), "")(using ctx)
-          recursive = S(v)
-          v
-        PolyType(explicit, N, Nil, PolyFunType(types, instance, eff, params))
+  /** A constructor and its members share the parameters of the enclosing
+    * instance. Each external selection opens a member scheme under the
+    * receiver's type arguments and inferred field refinements. */
+  private final class PendingClass(cls: ClassDef | ModuleOrObjectDef, group: InfCtx, enclosing: InfCtx, shared: InfCtx)
+      (using scope: Scope):
+    private val body = cls.body.blk
+    private given cc: CCtx = CCtx.init(body, N)
+    private given local: InfCtx = group.nest
+    private val explicit = rigidParameters(cls.tparams.map(_.sym))
+    private def bindFields(ps: ParamList): Ls[InfType] =
+      val types = bindParams(ps)
+      ps.allParams.lazyZip(types).foreach((p, t) => p.fldSym.foreach(sym => local += sym -> t))
+      types
+    private val types = cls.paramsOpt.fold(List.empty[InfType])(bindFields)
+    private val params = cls.paramsOpt.fold(FunctionParams.fixed(0))(FunctionParams.apply)
+    cls.auxParams.foreach(bindFields)
+    private val symbol = cls.sym.asClsOrMod.get
+    private val tag = local.prim.classTag(symbol)
+    tag.expansionError.foreach(messages => raise(ErrorReport(messages)))
+
+    // A parameter without an annotation has a different type for each
+    // construction. Refinements carry that choice without changing the
+    // number or the variance of the written type arguments.
+    private val inputs = cls.paramsOpt.toList.flatMap: ps =>
+      ps.allParams.lazyZip(types).collect:
+        case (p, v: InfVar) if p.sign.isEmpty => p.sym.id -> v
+    private val instance = ClassLikeType(tag, explicit, inputs, explicit.map(_ => false), N)
+    private val recursiveEffect = freshVar(TempSymbol(S(body), N, "eff"), "")(using shared)
+    private val sharedInputs = if shared.lvl === local.lvl then inputs else inputs.map: (label, v) =>
+      val slot = freshVar(v.sym, "")(using shared)
+      constrain(slot, v)
+      label -> slot
+    // A recursive construction checks its arguments against the shared
+    // domain, but its result describes this call's fields. Equating the
+    // two makes a fresh instance inherit the calling receiver's input.
+    private val provisional =
+      val slots = inputs.map((label, v) => label -> freshVar(v.sym, ""))
+      val aliases = inputs.lazyZip(slots).map((input, slot) => input._2 -> slot._2).toMap
+      val domain = types.map:
+        case v: InfVar => aliases.getOrElse(v, v)
+        case other => other
+      val bounds = slots.lazyZip(sharedInputs).map((slot, param) => SubOr(slot._2, param._2, N))
+      val fn = PolyFunType(domain, instance.copy(refinement = slots), recursiveEffect, params)
+      PolyType(explicit ::: slots.map(_._2), N, bounds, fn)
+    private val receiver = new Receiver(explicit, inputs, sharedInputs, cls.tparams.map(p => freshWildcard(p.sym)(using shared)))
+    inputs.foreach((label, _) => receiver.guarantees(label) = Top)
+    enclosing.receivers(symbol) = receiver
+    enclosing.constructors(symbol) = provisional
+    local += symbol -> instance
+    cls match
+      case obj: ModuleOrObjectDef => enclosing += obj.bsym -> instance
+      case _ => ()
+
+    // A selection from another owner in this component cannot capture a
+    // method-local variable. Give it a placeholder in the component's common
+    // scope. Lexical calls use the method group directly, without extrusion.
+    body.stats.foreach:
+      case td: TermDefinition if td.body.isDefined =>
+        val value = freshVar(td.sym, "")(using shared)
+        val recursive: Binding =
+          if td.k === Fun && td.params.isEmpty && !td.body.exists(_.isInstanceOf[Term.Lam]) then
+            new Getter(PolyFunType(Nil, value, freshVar(td.sym, "eff")(using shared), FunctionParams.fixed(0)))
+          else WhenInhabited.always(value)
+        receiver.pending(td.tsym) = new RecursiveBinding(recursive)
+      case _ => ()
+
+    /** Relate every selected member to the type used by its cousins.
+      * Open the nested method in a fresh scope and transfer its bounds
+      * to the shared ancestor before any enclosing signature freezes. */
+    def linkMembers(): Unit =
+      body.stats.foreach:
+        case td: TermDefinition if receiver.pending.get(td.tsym).exists(_.wasRead) =>
+          val target = receiver.pending(td.tsym).read()
+          val nested = local.nextLevel
+          nested.givenIn:
+            // The callee's written class parameters denote the bounds of
+            // the selected receiver, even when the caller has its own
+            // unrelated rigid parameters at the same numeric level.
+            val args = explicit.lazyZip(receiver.recursiveArgs).map((v, arg) => v.sym -> arg).toMap
+            def project(value: InfType): InfType = value match
+              // Check the method's own obligations for an arbitrary receiver
+              // before specializing its public arrow to a particular call.
+              case p: PolyType => project(instantiate(p))
+              case _ if args.isEmpty => value
+              case _ => SchemeRenaming(args, nested.lvl + 1, true).body(value, true)
+            (local.get(td.sym), target) match
+              case (S(WhenInhabited(_, value)), WhenInhabited(_, v: InfVar)) =>
+                constrain(recursiveResult(project(value), body), v)
+              case (S(g: Getter), t: Getter) => subsume(project(g.arrow), t.arrow, CallDomain.always)
+              case _ => die
+          ConstraintSolver.extrudeChecked(nested, local)
+        case _ => ()
+      receiver.pending.clear()
+
+    def infer(): PolyFunType =
       val live = CallDomain.of(params.arity.requiredInputs(types).flatMap(mono))
       val flow = local.evaluation
       val (result, effects) = flow.isolated(live):
-        cls.ext.foreach(evaluate)
+        val inherited = cls.ext.toList.flatMap: parent =>
+          evaluate(parent).value match
+            case row: ClassLikeType => row.refinement
+            case _ => Nil
         evaluate(body)
-        WhenInhabited.result(flow.reach, instance)
+        val fields = body.stats.collect:
+          case td: TermDefinition if td.k === ImmutVal && td.sign.isEmpty &&
+              !td.tsym.decl.exists(_.isInstanceOf[Param]) => td
+        val inferred = fields.flatMap: td =>
+          local.get(td.sym).toList.flatMap:
+            case WhenInhabited(_, value) => mono(value).map(td.tsym.id -> _)
+            case _: Getter => N
+        WhenInhabited.result(flow.reach, instance.copy(refinement = inherited ::: inputs ::: inferred))
       val effect = observeEffects(effects, live, body)
-      recursive.foreach(v => constrain(effect, v))
-      ConstraintSolver.extrudeChecked(local, ctx)
-      generalize(PolyFunType(types, result, effect, params), N, local.lvl, explicit).scheme
-    ctx.constructors(cls.sym) = () => scheme
-    scheme
+      constrain(effect, recursiveEffect)
+      PolyFunType(types, result, effect, params)
+
+    def publish(fn: PolyFunType): Unit =
+      val scheme = generalize(fn, N, explicit).scheme
+      enclosing.constructors(symbol) = scheme
+      // Bounds can point from a constructor input to a returned variable.
+      // Include the input roots even when the member type mentions only the
+      // other endpoint, and reopen them with the receiver's refinements.
+      val roots = inputs.map(_._2)
+      inputs.foreach: (label, v) =>
+        val guaranteed = local.varSt.get(v.sym).iterator.flatMap(_.upperBounds.iterator).collect:
+          case SubOr(_, upper, N) if upper.lvl === 0 => upper
+        receiver.guarantees(label) = guaranteed.foldLeft[Type](Top)(_ & _)
+      body.stats.foreach:
+        case td: TermDefinition =>
+          local.get(td.sym).foreach: binding =>
+            val ty = binding match
+              case WhenInhabited(_, value) => value
+              case g: Getter => g.arrow
+            val variables = quantify(ty, Nil, roots, explicit.toSet)
+            val member = PolyType(variables, N, Nil, ty)
+            receiver.members(td.tsym) = MemberType(member, binding.isInstanceOf[Getter])
+        case _ => ()
+
+    def initializeObject(): Unit = cls match
+      case obj: ModuleOrObjectDef =>
+        instantiate(enclosing.constructors(obj.sym))(using enclosing) match
+          case fn: PolyFunType =>
+            enclosing.evaluation.emit(WhenInhabited.always(fn.eff))
+            val value = flatten(WhenInhabited.always(fn.ret))
+            enclosing.env.update(obj.bsym, value)
+            enclosing.evaluation.returned(value, body)(using enclosing)
+          case _ => die
+      case _ => ()
+  end PendingClass
 
   private def bindParams(ps: ParamList)(using ctx: InfCtx, cc: CCtx): Ls[InfType] =
     ps.allParams.map: param =>
