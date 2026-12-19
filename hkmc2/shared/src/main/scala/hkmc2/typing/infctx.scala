@@ -441,6 +441,16 @@ object InfCtx:
     given PrimCtx = new PrimCtx
     val root = InfCtx(N, HashMap.empty, Bot, Vector.single(new ConstraintScope))(using HashMap.empty)
     bindOperators(root)
+    // The prelude declares Object's constructor without a body. It accepts
+    // any value in its optional slot. The implicit parent of a singleton
+    // with no written base invokes the same constructor with no arguments.
+    val prim = root.prim
+    prim.objSym.definition.foreach: obj =>
+      (obj.paramsOpt.toList ::: obj.auxParams) match
+        case ps :: Nil if ps.allParams.forall(_.sign.isEmpty) =>
+          val fn = PolyFunType(ps.allParams.map(_ => Top), mkTag(prim.objSym), Bot, FunctionParams(ps))
+          root.constructors(prim.builtins.Object) = PolyType(Nil, N, Nil, fn)
+        case _ => ()
     root
 
   /** Give the primitive operators ordinary function types in the outermost scope.

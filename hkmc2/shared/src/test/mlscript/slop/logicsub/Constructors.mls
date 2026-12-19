@@ -266,3 +266,9 @@ fun unconditional() = new Guarded()
 //│       Str <: 'eff
 //│       Guarded <: 'res
 //│ Signature of unconditional: () ->{Str} Guarded
+
+// The external root class declares an optional constructor argument.
+fun emptyObject() = new Object()
+fun objectFrom(f: () ->{Str} Int) = new Object(f())
+//│ Signature of emptyObject: () -> Object
+//│ Signature of objectFrom: (() ->{Str} Int) ->{Str} Object
