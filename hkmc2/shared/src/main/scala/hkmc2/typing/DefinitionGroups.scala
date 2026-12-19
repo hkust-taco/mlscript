@@ -4,7 +4,7 @@ package logicsub
 
 import scala.collection.mutable
 import semantics.*, Term.*
-import syntax.{Fun, Mod}
+import syntax.{Fun, ImmutVal, Mod}
 import utils.*, shorthands.*
 
 /** Orders a block's definitions by their resolved dependencies. Each group can
@@ -16,9 +16,13 @@ import utils.*, shorthands.*
   * of a member from outside that graph needs the enclosing instance signature.
   */
 private[logicsub] object DefinitionGroups:
-  final class Node(val statement: Statement, val index: Int):
+  /** Only a function body or a literal closure can wait until a call to
+    * run. Other initializers must run once in strict statement order. */
+  def delayed(td: TermDefinition): Bool = td.k === Fun || (td.k === ImmutVal && td.sign.isEmpty &&
+    td.body.exists { case Lam(ps, _) => !ps.flags.ctx; case _ => false })
+
+  final class Node(val statement: Statement, val index: Int, val initializer: Bool):
     private[DefinitionGroups] val edges = mutable.LinkedHashSet.empty[Node]
-    var initializer = false
     def recursive: Bool = edges.contains(this)
 
   def apply(stats: Ls[Statement])(using codegen.Erasure): Ls[Ls[Node]] =
@@ -27,7 +31,7 @@ private[logicsub] object DefinitionGroups:
     var previous = Option.empty[Node]
 
     def add(stat: Statement, strict: Bool): Node =
-      val node = new Node(stat, nodes.length)
+      val node = new Node(stat, nodes.length, stat.isInstanceOf[DefineVar] && strict)
       nodes += node
       if strict then
         // One edge suffices to order the whole chain of initializers.
@@ -39,7 +43,6 @@ private[logicsub] object DefinitionGroups:
       case Nil => ()
       case LetDecl(sym, _) :: (binding @ DefineVar(target, _)) :: rest if sym is target =>
         val node = add(binding, strict = true)
-        node.initializer = true
         definitions(sym) = node
         collect(rest)
       case stat :: rest =>
@@ -53,7 +56,7 @@ private[logicsub] object DefinitionGroups:
           case cls: (ClassDef | ModuleOrObjectDef) =>
             definitions(cls.sym) = add(cls, strict = cls.kind isnt syntax.Cls)
           case td: TermDefinition =>
-            val node = add(td, strict = (td.k isnt Fun) && td.body.isDefined)
+            val node = add(td, strict = !delayed(td) && td.body.isDefined)
             if td.body.isDefined || td.tsym.defn.forall(_.body.isEmpty) then
               definitions(td.sym) = node
               definitions(td.tsym) = node

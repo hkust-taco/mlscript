@@ -1,0 +1,83 @@
+:.
+
+val identity = x => x
+[identity(1) as Int, identity('s) as Str]
+//│ Signature of identity: ['x] -> ('x) -> 'x
+//│ Type: [Int, Str]
+
+module Helpers {
+  val id = x => x
+  fun use(x) = id(x)
+}
+[Helpers.use(1) as Int, Helpers.id('s) as Str]
+//│ Signature of id: ['x] -> ('x) -> 'x
+//│ Signature of use: ['x] -> ('x) -> 'x
+//│ Type: [Int, Str]
+
+class Scoped(val init) {
+  val choose = (y, done: Bool) => if done then [init, y] else again(y, true)
+  fun again(y, done: Bool) = if done then [init, y] else choose(y, true)
+  fun both() = [choose(1, true), again('s, true)]
+}
+new Scoped(false).both()
+//│ Signature of choose: ['y] -> ('y, Bool) -> ['init, 'y]
+//│ Signature of again: ['y] -> ('y, Bool) -> ['init, 'y]
+//│ Signature of both: () -> [['init, 1], ['init, "s"]]
+//│ Type: [[false, 1], [false, "s"]]
+
+:e
+new Scoped(false).again('s, true) as [Bool, Int]
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type [Bool, Int]
+//│ ║  l.+1: 	new Scoped(false).again('s, true) as [Bool, Int]
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'init  <:  ⊥
+//│ ╟── because: cannot constrain  false  <:  ⊥
+//│ ╟── because: cannot constrain  ['init1, 'y]  <:  [Bool, Int]
+//│ ╟── because: cannot constrain  'init1  <:  ⊥
+//│ ╟── because: cannot constrain  false  <:  ⊥
+//│ ╟── because: cannot constrain  'y  <:  ⊥
+//│ ╟── because: cannot constrain  "s"  <:  ⊥
+//│ ╟── because: cannot constrain  'y  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: [Bool, Int]
+
+class Parameterized(val input) {
+  fun relay(x?, done?: Bool) = if done is true then input else delayed()
+  val delayed = () => relay(1, true)
+}
+new Parameterized(2).relay()
+//│ Signature of relay: (⊤?, Bool?) -> 'input
+//│ Signature of delayed: () -> 'input
+//│ Type: 2
+
+// This initializer evaluates a call, so the cycle includes a strict value.
+fun keep(f) = f
+class StrictCycle(val n) {
+  val thunk = keep(() => call(1, true))
+  fun call(x?, stop?: Bool) = if stop is true then n else thunk()
+}
+new StrictCycle(1).call()
+//│ Signature of keep: ['f] -> ('f) -> 'f
+//│ Signature of call: ['res] -> (⊤?, Bool?) ->{'eff} 'res
+//│ Where:
+//│   'app <: 'res
+//│   'app <: 'retret
+//│   'retret <: 'app
+//│   'n <: 'res
+//│   'n <: 'retret
+//│   'res <: 'retret
+//│   'eff <: 'effeff
+//│   'effeff <: 'eff
+//│ Type: 1
+
+:e
+new StrictCycle('bad).call() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	new StrictCycle('bad).call() as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'res  <:  Int
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int

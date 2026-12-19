@@ -1373,14 +1373,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       // own. Its recursive references must be usable in the surrounding
       // environment even before the delayed bodies have been checked.
       val strict = recursive && members.exists(_.statement match
-        case td: TermDefinition => td.k.isInstanceOf[syntax.Val]
+        case td: TermDefinition => !DefinitionGroups.delayed(td)
         case _: (DefineVar | Term) => true
         case _ => false)
       val pending = HashMap.empty[Symbol, PendingFunction]
       val functions = List.newBuilder[(PendingFunction, PolyFunType)]
       lazy val outer = freshOuter(TempSymbol(N, N, "outer"))
       lazy val group = if members.exists(_.statement match
-          case td: TermDefinition => td.k === Fun
+          case td: TermDefinition => DefinitionGroups.delayed(td)
           case _ => false) then ctx.nestWithOuter(outer) else ctx.nextLevel
       lazy val shared = if strict then ctx else group
       val classes = HashMap.empty[Symbol, PendingClass]
@@ -1389,7 +1389,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         node.statement match
           case cls: (ClassDef | ModuleOrObjectDef) =>
             classes(cls.sym) = new PendingClass(cls, group, ctx, shared)
-          case td @ TermDefinition(k = Fun, body = S(body)) if !ctx.env.contains(td.sym) &&
+          case td @ TermDefinition(body = S(body)) if DefinitionGroups.delayed(td) && !ctx.env.contains(td.sym) &&
               td.params.sizeIs <= 1 && !td.params.exists(_.flags.ctx) =>
             pending(td.sym) = new PendingFunction(td, implementation(td, body), group, ctx, shared)
           case td: TermDefinition if recursive && td.k.isInstanceOf[syntax.Val] &&
@@ -1405,7 +1405,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           // annotation: a separate signature is another statement of the block.
           case td: TermDefinition if resultWrapper(td).nonEmpty =>
             td.resultWrapperAnnotation.foreach(unsupportedResultWrapper(td, _))
-          case td @ TermDefinition(k = Fun, body = S(body)) if td.params.sizeIs <= 1 =>
+          case td @ TermDefinition(body = S(body)) if DefinitionGroups.delayed(td) && td.params.sizeIs <= 1 =>
             ctx.evaluation.fresh:
               pending.get(td.sym) match
                 case S(fn) => functions += fn -> fn.infer()
