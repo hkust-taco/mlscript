@@ -118,13 +118,13 @@ case @compile (Box(0) | Box(1)) then 1
 //│       set value = caseScrut.value⁰;
 //│       match value
 //│         0 =>
-//│           set inlinedVal1 = { "p_1": true, "p_2": false };
+//│           set inlinedVal1 = mut { "p_1": true, "p_2": false };
 //│           end
 //│         1 =>
-//│           set inlinedVal1 = { "p_1": false, "p_2": true };
+//│           set inlinedVal1 = mut { "p_1": false, "p_2": true };
 //│           end
 //│         else
-//│           set inlinedVal1 = { "p_1": false, "p_2": false };
+//│           set inlinedVal1 = mut { "p_1": false, "p_2": false };
 //│           end
 //│       set result1$ = inlinedVal1.p_1⁰;
 //│       match result1$

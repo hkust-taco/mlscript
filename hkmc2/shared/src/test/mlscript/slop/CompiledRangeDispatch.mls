@@ -129,23 +129,19 @@ fun classify(x) = if x is @compile Level as level then level else 'other
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let classify;
 //│ classify = function classify(x) {
-//│   let patternOutput, inlinedVal, isGreaterThanLower, isLessThanUpper, isGreaterThanLower1, isLessThanUpper1, tmp27;
+//│   let matched, inlinedVal, isGreaterThanLower, isLessThanUpper, isGreaterThanLower1, isLessThanUpper1, tmp27;
 //│   if (x === 2) {
 //│     let lambda;
 //│     lambda = (undefined, function () {
 //│       return "low"
 //│     });
-//│     inlinedVal = globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda, null));
-//│     patternOutput = inlinedVal.output;
-//│     return runtime.safeCall(patternOutput()) /* as! Str */
+//│     inlinedVal = lambda;
 //│   } else if (x === 7) {
 //│     let lambda;
 //│     lambda = (undefined, function () {
 //│       return "seven"
 //│     });
-//│     inlinedVal = globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda, null));
-//│     patternOutput = inlinedVal.output;
-//│     return runtime.safeCall(patternOutput()) /* as! Str */
+//│     inlinedVal = lambda;
 //│   } else if (globalThis.Number.isInteger(x)) {
 //│     let lambda;
 //│     lambda = (undefined, function () {
@@ -157,7 +153,7 @@ fun classify(x) = if x is @compile Level as level then level else 'other
 //│       if (isGreaterThanLower1 === true) {
 //│         isLessThanUpper1 = x < 4;
 //│         if (isLessThanUpper1 === true) {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda, null));
+//│           tmp27 = lambda;
 //│           break σ$x
 //│         }
 //│       }
@@ -168,21 +164,20 @@ fun classify(x) = if x is @compile Level as level then level else 'other
 //│       if (isGreaterThanLower === true) {
 //│         isLessThanUpper = x <= 9;
 //│         if (isLessThanUpper === true) {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda1, null));
+//│           tmp27 = lambda1;
 //│         } else {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchFailure.class("topmost"));
+//│           tmp27 = false;
 //│         }
 //│       } else {
-//│         tmp27 = globalThis.Object.freeze(new runtime.MatchFailure.class("topmost"));
+//│         tmp27 = false;
 //│       }
 //│     }
-//│     if (tmp27 instanceof runtime.MatchSuccess.class) {
-//│       patternOutput = tmp27.output;
-//│       return runtime.safeCall(patternOutput()) /* as! Str */
-//│     }
-//│     return "other";
+//│     inlinedVal = tmp27;
+//│   } else {
+//│     inlinedVal = false;
 //│   }
-//│   globalThis.Object.freeze(new runtime.MatchFailure.class("never"));
+//│   matched = inlinedVal !== false;
+//│   if (matched === true) { return runtime.safeCall(inlinedVal()) /* as! Str */ }
 //│   return "other";
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

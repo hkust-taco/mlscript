@@ -397,7 +397,9 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     * — which is returned — covers them all. */
   private def instantiateGroups(groups: Ls[Ls[SP]]): (Ls[Ls[Pat]], Context) =
     val instantiator = new Instantiator(splitCompiler)
-    val results = groups.map(_.map(pattern => instantiator(pattern, pattern.variables.varMap.valuesIterator)))
+    // No alias escapes a machine step or its final alternatives. Guards
+    // and transformations request their own inputs during instantiation.
+    val results = groups.map(_.map(pattern => instantiator(pattern, Iterator.empty)))
     (results.map(_.map(_._1)), results.flatten.last._2)
 
   /** The post pattern processes the final normal form; the definition's
@@ -752,24 +754,24 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
         val outputSym = TempSymbol(N, initErasedType = N, "stepOutput")
         Branch(phaseSymbol.safeRef, intPattern(index),
           Split.Let(resultSym, callMatcher(stepMatcher, focusSymbol.safeRef, "step result"),
-            Branch(resultSym.safeRef, matchSuccessPattern(S(outputSym :: Nil)),
+            onMatch(resultSym, outputSym, N,
               perform(
                 setStmt(focusSymbol, force(outputSym.safeRef)),
-                setStmt(phaseSymbol, int((index + 1) % size)))
-            // The step failed: record this phase and exit (no phase matches
-            // `size`, which makes the `while` form exit).
-            ) ~: perform(
+                setStmt(phaseSymbol, int((index + 1) % size))),
+              // The step failed: record this phase and exit (no phase matches
+              // `size`, which makes the `while` form exit).
+              perform(
                 setStmt(failPhaseSymbol, int(index)),
-                setStmt(phaseSymbol, int(size))))
+                setStmt(phaseSymbol, int(size)))))
         ) ~: rest
 
     val result = Term.SynthIf(
-      matchers.iterator.zipWithIndex.foldRight(Split.Else(makeMatchFailure()): Split):
+      matchers.iterator.zipWithIndex.foldRight(Split.Else(Term.Lit(BoolLit(false))): Split):
         case (((_, _, postMatcherOpt), index), rest) =>
           val success = postMatcherOpt match
             case S((postMatcher, _)) =>
               callMatcher(postMatcher, focusSymbol.safeRef, "post-processed result")
-            case N => makeMatchSuccess(thunk(focusSymbol.safeRef))
+            case N => thunk(focusSymbol.safeRef)
           Branch(failPhaseSymbol.safeRef, intPattern(index), Split.Else(success)) ~: rest)
 
     val matcherDefinitions =
@@ -790,7 +792,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     * variables, and the `find`/`up` transition split executed in a loop. */
   private def assemble(redexPattern: Pat, classes: Ls[ClassInfo], post: Opt[Pat], requireProgress: Bool)(using Context): Machine =
     // The redex matcher runs in `Full` mode: on success it returns
-    // `MatchSuccess(contractum, bindings)`. Force the output when the
+    // a suspended contractum. Force the output when the
     // next step needs the rewritten subterm. Side conditions only need
     // Booleans (`MatchOnly`), even when a guard needs local bindings.
     val redexCompiler = new Compiler
@@ -805,9 +807,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
       .map:
         case (side, (matcher, _)) => side -> matcher
       .toMap
-    // The post matcher processes the final normal form. It is total (the
-    // definition's trailing wildcard is among its alternatives), so it always
-    // returns a `MatchSuccess` that the `unapply` can yield directly.
+    // The post matcher processes the final normal form using the same
+    // result convention, including failure for a partial post pattern.
     val postMatcherOpt = post.map: postPattern =>
       val postCompiler = new Compiler
       val (postMatcher, postImpls) = postCompiler.buildMatcher(postPattern, ResultMode.Full)
@@ -844,7 +845,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     def childField(index: Int) = s"c$index"
     def inertField(index: Int) = s"i$index"
     def mkFrame(cls: ClassInfo, hole: Int, child: Int => Term, inert: Int => Term, node: Term, tail: Term): Term =
-      Term.Rcd(false,
+      Term.Rcd(true,
         RcdField(str("tag"), int(cls.index)) ::
         List.tabulate(cls.paramCount)(index => RcdField(str(childField(index)), child(index))) :::
         List.tabulate(cls.paramCount)(index => RcdField(str(inertField(index)), inert(index))) :::
@@ -868,8 +869,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
       val resultSym = TempSymbol(N, initErasedType = N, "redexResult")
       val outputSym = TempSymbol(N, initErasedType = N, "contractum")
       Split.Let(resultSym, callMatcher(redexMatcher, scrutinee, "redex match"),
-        Branch(resultSym.safeRef, matchSuccessPattern(S(outputSym :: Nil)),
-          tempLet("rewritten", force(outputSym.safeRef))(onSuccess)) ~: onFailure)
+        onMatch(resultSym, outputSym, N,
+          tempLet("rewritten", force(outputSym.safeRef))(onSuccess), onFailure))
 
     // ---- `find` mode: search the focus downwards for a redex ----
     // The focus is exhausted: switch to `up` mode to re-examine the parent.
@@ -1000,11 +1001,11 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     val success = postMatcherOpt match
       case S((postMatcher, _)) =>
         callMatcher(postMatcher, resultSymbol.safeRef, "post-processed result")
-      case N => makeMatchSuccess(thunk(resultSymbol.safeRef))
+      case N => thunk(resultSymbol.safeRef)
     val result = Term.SynthIf(
       if requireProgress then
         Branch(progressedSymbol.safeRef, Split.Else(success)) ~:
-        Split.Else(makeMatchFailure())
+        Split.Else(Term.Lit(BoolLit(false)))
       else Split.Else(success))
 
     Machine(paramList(param(inputSymbol)), prelude, loop, result)

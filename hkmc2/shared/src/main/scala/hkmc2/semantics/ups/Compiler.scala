@@ -36,12 +36,12 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     /** Produce the default failure value for this matcher result with the same
       * shape that a successful submatcher call would have produced.
       */
-    def default(using ResultMode): Term =
+    def default: Term =
       def failure(label: Label): Term =
-        val empty = emptyMatchResult("empty")
+        val empty = bool(false)
         if orderedLabels(label) then thunk(empty) else empty
       if labels.sizeCompare(1) === 0 then failure(labels.head)
-      else Rcd(false, labels.toList.sorted.map: label =>
+      else Rcd(true, labels.toList.sorted.map: label =>
         RcdField(str(label.asFieldName), failure(label)))
 
     /** Keep structural tests shared. A multi-label matcher delays each
@@ -57,17 +57,10 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
   
   private def isMatchOnly(using mode: ResultMode): Bool = mode is ResultMode.MatchOnly
   
-  private def emptyMatchResult(reason: Str)(using mode: ResultMode): Term =
-    if isMatchOnly then bool(false) else makeMatchFailure(str(reason))
-
   // The matcher parameter already holds the input. Sharing the function that
   // wraps it avoids lifting a separate copy of `() => input` at each success.
   private def suspendInput(scrutinee: LocalVarSymbol): Term =
     app(State.patternHelpers.suspendInput.safeRef, tup(fld(scrutinee.safeRef)), "suspend pattern input")
-  
-  private def nullifyEmptyBindings(bindings: Term): Term = bindings match
-    case Rcd(false, Nil) => `null`
-    case bindings => bindings
   
   extension (label: Label)
     /** This decides the the field name of each label in the match record. */
@@ -77,6 +70,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     /** Get or create a label for the pattern. */
     def label: Label = labelMap.getOrElseUpdate(pattern, {
       val label = labelMap.size
+      if pattern.symbols.nonEmpty then bindingLabels += label
       if pattern.needsControl(summon[Context].orderedTests) then orderedLabels += label
       label
     })
@@ -104,6 +98,9 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
         (label, simp)
   
   private val labelMap: MutMap[Pat, Label] = MutMap()
+  // A caller chooses the result layout before specialization can discard
+  // alternatives. Keep that decision with the original label.
+  private val bindingLabels = collection.mutable.BitSet.empty
   private val orderedLabels = collection.mutable.BitSet.empty
   
   private val multiMatchers: MutMap[(ResultMode, Set[Label]), LocalVarSymbol] = MutMap.empty
@@ -241,19 +238,21 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
         val symbol = TempSymbol(N, initErasedType = N, label.asFieldName + "$")
         val makeSplit = completePattern(pattern, scrutinee, subScrutinees, Nil)
         val split = makeSplit(
-          // There is no topmost transform here, so we emit the direct success
-          // value: `MatchSuccess` in full mode, `true` in match-only mode.
-          makeConsequent = (outputSymbol, bindings) => Split.Else:
+          // Only exported aliases require a wrapper. These records and the
+          // multi-label records never escape into user code, so avoid freezing them.
+          makeConsequent = (output, bindings) => Split.Else:
             if isMatchOnly then bool(true)
-            else makeMatchSuccess(outputSymbol.use, nullifyEmptyBindings(bindings.use)),
-          alternative = Split.Else(emptyMatchResult("topmost")))
+            else if !bindingLabels(label) then output.use
+            else Rcd(true, RcdField(str("output"), output.use) ::
+              RcdField(str("bindings"), bindings.use) :: Nil),
+          alternative = Split.Else(bool(false)))
         val test = if patterns.tail.nonEmpty && orderedLabels(label) then delayed(SynthIf(split)) else SynthIf(split)
         (DefineVar(symbol, test)(N) :: LetDecl(symbol, Nil)(N) :: stmts, (label, symbol.safeRef) :: results)
     // Materialize the matcher's final return value. Singleton matchers return
     // their only field directly; multi-label matchers still return a record.
     val resultTerm = resultTerms match
       case (_, term) :: Nil => term
-      case terms => Rcd(false, terms.reverseIterator.map: (label, term) =>
+      case terms => Rcd(true, terms.reverseIterator.map: (label, term) =>
           RcdField(str(label.asFieldName), term)
         .toList)
     // Lastly, we return the matcher result, directly for singleton matchers
@@ -475,11 +474,8 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
               val innerSplit =
                 makeInnerSplit(outputs, accumulatedBindings)
                   (makeConsequent, Split.End)
-              Split.Let(resultSymbol, target, Branch(
-                scrutinee = resultSymbol.safeRef,
-                pattern = matchSuccessPattern(S(outputSymbol :: bindingsSymbol :: Nil)),
-                continuation = innerSplit
-              ) ~: alternative)): MakeSplit
+              Split.Let(resultSymbol, target, onMatch(resultSymbol, outputSymbol,
+                Option.when(bindingLabels(label))(bindingsSymbol), innerSplit, alternative))): MakeSplit
       makeMakeSplit(Nil, Nil)
 
   /** Keep only the outputs needed to bind the variables of a condition.
@@ -549,8 +545,8 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
                 RcdField(str(outer.name), read(inner))
               val outer = aliases.map(s => RcdField(str(s.name), output.safeRef))
               makeConsequent(output, makeBindings(fields ::: outer))
-          Branch(result.safeRef, matchSuccessPattern(S(output :: bindings :: Nil)),
-            check(condition, success)) ~: alternative
+          onMatch(result, output, Option.when(subject.symbols.nonEmpty)(bindings),
+            check(condition, success), alternative)
 
   private def completePattern(
       pattern: SpPat,
@@ -603,7 +599,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
           alias => RcdField(str(alias.name), suspendInput(scrutinee))
         makeConsequent(suspendInput(scrutinee), makeBindings(bindings))
     // The never case should always fail.
-    case Or(Nil) => (_, _) => Split.Else(emptyMatchResult("never"))
+    case Or(Nil) => (_, _) => Split.Else(bool(false))
     // The disjunction case should check the result from each pattern in order.
     case Or(patterns) =>
       // Make those functions first so that symbols are allocated top-down.
@@ -612,7 +608,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       (makeConsequent, alternative) => functions.foldRight(alternative):
         case (makeSplit, innerSplit) => makeSplit(makeConsequent, innerSplit)
     // The conjunction case should check all results from patterns and only
-    // return `MatchSuccess` if all patterns succeed.
+    // succeed if all patterns succeed.
     case And(patterns) if isMatchOnly =>
       val functions = patterns.map:
         completePattern(_, scrutinee, subScrutinees, Nil)
@@ -662,7 +658,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     case Not(pattern) => (_, _) =>
       // TODO: Think about how to handle negation patterns.
       error(msg"Negation patterns are not supported yet." -> pattern.toLoc)
-      Split.Else(emptyMatchResult("unsupported negation pattern"))
+      Split.Else(bool(false))
     case Rename(pattern, name) =>
       completePattern(pattern, scrutinee, subScrutinees,
         if isMatchOnly then Nil else name :: aliases)
@@ -720,8 +716,8 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
 object Compiler:
   type Label = Int
 
-  /** A full matcher returns a MatchSuccess with a separate thunk for the
-    * output and each binding, or a MatchFailure. A test returns a Boolean.
+  /** A full matcher returns false or a suspended output, paired with
+    * suspended bindings when needed. A test returns a Boolean.
     */
   enum ResultMode:
     case Full, MatchOnly

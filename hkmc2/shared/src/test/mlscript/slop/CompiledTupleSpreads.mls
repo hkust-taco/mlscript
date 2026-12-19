@@ -117,7 +117,7 @@ pattern Broken = [0, ...Total, 9] | _
 
 :re
 if [0, 1, 2, 9] is @compile Broken as result then result
-//│ ═══[RUNTIME ERROR] TypeError: tmp64 is not iterable
+//│ ═══[RUNTIME ERROR] TypeError: tmp60 is not iterable
 
 
 // Peel twice, as in the recursive palindrome. Both matchers must capture

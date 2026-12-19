@@ -1,0 +1,26 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile }
+
+// Failure and an uncomputed slice have internal markers. Both markers
+// and a function can also be successful results, even inside a tuple.
+pattern Result = 0 => false | 1 => null | 2 => (x => x + 1)
+pattern Results = [Result, Result, Result]
+
+:expect [false, null, 4]
+if [0, 1, 2] is @compile Results as [a, b, f] then [a, b, f(3)]
+//│ = [false, null, 4]
+
+:expect false
+[0, 1, 3] is @compile Results
+//│ = false
+
+// Each step consumes the previous result, including false and null.
+pattern Step = 0 => false | false => null | null => 'done
+pattern Steps = Step as Steps | _
+
+:expect "done"
+if 0 is @compile Steps as answer then answer
+//│ = "done"

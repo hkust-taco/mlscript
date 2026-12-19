@@ -1474,7 +1474,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
 
   /** Embed a compiled fixed-point machine at a match site: bind the machine
     * as a local function, call it on the scrutinee, and destructure the
-    * resulting `MatchSuccess`. The optional `outputPattern` comes from the
+    * resulting suspended output. The optional `outputPattern` comes from the
     * output-matching shorthand `x is P(Q) === x is P as Q`.
     *
     * A machine is only ever built when it fully implements the pattern (see
@@ -1499,11 +1499,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           case N => makeConsequent(Deferred(outputSymbol), SeqMap.empty)
           case S(subPattern) => withInput(Deferred(outputSymbol)): input =>
             makeMatchSplit(input, subPattern, outputNeeded)(makeConsequent, Split.End)
-        Branch(
-          resultSymbol.safeRef,
-          matchSuccessPattern(S(outputSymbol.symbol :: Nil)),
-          consequent
-        ) ~: alternative)
+        onMatch(resultSymbol, outputSymbol.symbol, N, consequent, alternative))
 
   private def compilePatternImpl(scrutinee: Scrut, pattern: SP, outputNeeded: Bool): MakeSplit =
   (makeConsequent, alternative) => scoped("ucs:ups:compilation"):
@@ -1526,7 +1522,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     val instantiator = new Instantiator(this)
     val (synonym, context) =
       instantiator(pattern, pattern.variables.varMap.valuesIterator.filter(binding => used(binding.symbol)))
-    // Decide whether the compiled matcher needs to create `MatchSuccess` or can
+    // Decide whether the compiled matcher needs to produce outputs or can
     // represent success and failure using Boolean values.
     //
     // We must stay in `Full` mode when
@@ -1559,15 +1555,10 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           Split.Let(outputSymbol, thunk(scrutinee()), _)
         Split.Let(resultSymbol, resultTerm, Branch(resultSymbol.safeRef, consequent) ~: alternative)
       case ResultMode.Full =>
-        // 1. Bind the call result to a variable.
-        val recordSymbol = TempSymbol(N, initErasedType = N, "matchRecord")
-        val recordTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "result of matcher function")
-        val f1 = Split.Let(recordSymbol, recordTerm, _)
-        // 2. Check if the direct result is a `MatchSuccess` and bind the output.
+        val resultTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "result of matcher function")
         val consequent = consequentWithBindings.getOrElse(makeConsequent(output, SeqMap.empty))
-        val pattern = matchSuccessPattern(S(outputSymbol :: bindingsSymbol :: Nil))
-        val branch = Branch(recordSymbol.safeRef, pattern, consequent)
-        f1(branch ~: alternative)
+        tempLet("matchResult", resultTerm): result =>
+          onMatch(result, outputSymbol, Option.when(used.nonEmpty)(bindingsSymbol), consequent, alternative)
     implementations.iterator.foldRight(innermostSplit):
       case ((symbol, paramList, term), innerSplit) =>
         log(term.showDbg)

@@ -239,6 +239,21 @@ trait TermSynthesizer(using State):
   protected final def makeBindings(fields: Ls[RcdField | RcdSpread]): Term =
     if fields.isEmpty then `null` else Term.Rcd(false, fields)
   
+  /** Branch on a private compiled matcher result. Failure is false, leaving
+    * null available for uncomputed spread slots. Success is the output thunk
+    * itself unless the caller also needs bindings. Even null, false and
+    * functions are unambiguous outputs since they travel inside the thunk.
+    */
+  protected final def onMatch(result: LocalVarSymbol, output: LocalVarSymbol, bindings: Opt[LocalVarSymbol],
+      success: Split, failure: Split)(using Raise): Split =
+    val accepted = app(State.builtinOpsMap("!==").safeRef,
+      tup(fld(result.safeRef), fld(Term.Lit(BoolLit(false)))), "matcher succeeded")
+    val body = bindings match
+      case N => Split.Let(output, result.safeRef, success)
+      case S(fields) => Split.Let(output, entry(result.safeRef, "output"),
+        Split.Let(fields, entry(result.safeRef, "bindings"), success))
+    plainTest(accepted, "matched")(body) ~~: failure
+
   protected final def makeMatchSuccess(output: Term) =
     `new`(matchSuccessClass, tup(fld(output), fld(`null`)) :: Nil, "result of `MatchSuccess`")
   
