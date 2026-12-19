@@ -45,11 +45,13 @@ class CheckoutTests(unittest.TestCase):
 
 
 class ResultsTests(unittest.TestCase):
-    def test_new_measurement_invalidates_previous_confirmation(self):
+    def test_new_measurement_invalidates_previous_comparison(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "confirm.json").write_text(json.dumps({"base": "a" * 40, "rounds": 1, "metrics": []}))
+            Path(tmp, "pr-base.json").write_text(json.dumps({"sha": "a" * 40}))
             bench.write(bench.Results(), tmp, bench.iterations(True))
             self.assertIsNone(pr_page.load_confirmation(tmp))
+            self.assertFalse(Path(tmp, "pr-base.json").exists())
 
 
 class WarmWindowTests(unittest.TestCase):

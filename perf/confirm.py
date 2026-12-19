@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Measures flagged metrics again, alternating with the published hkmc2 baseline.
+"""Measures flagged metrics again, alternating with the comparison baseline.
 
-    python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 4] [--regressions-only]
+    python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 4]
+        [--pr-base <sha> | --regressions-only]
 
-Compares the results that bench.py wrote in <results> with the latest hkmc2 results on the
-dashboard, with the rule of compare.py. If some metrics are flagged, it checks out the baseline
-commit in a Git worktree at <base-dir>, builds it, and measures those metrics again on both
-checkouts, in alternating order (base, head, then head, base, ...), with this checkout's harness.
+With --pr-base, use the exact base of the tested merge, measuring it if the dashboard lacks
+either series. Otherwise use the latest complete hkmc2 results. The worker builds the baseline
+in a Git worktree at <base-dir> if needed. It repeats the measurements flagged by compare.py
+on both checkouts in alternating order (base, head, then head, base, ...) with this harness.
 It writes the samples to <results>/confirm.json, which perf/pr_page.py reports in the PR comment.
 With --regressions-only, used on pushes to hkmc2, it measures again only the flagged slowdowns
 and memory increases, except the metrics named by the PR_CONFIRMATIONS environment variable (a
@@ -14,15 +15,15 @@ JSON list from `perf/report_main.py --pr-confirmations`), which the merged PR's 
 confirmed. It fails if no baseline is published, and does nothing if the baseline is the
 checked-out commit itself; `perf/report_main.py --results` then reports the reproduced regressions.
 
-The baseline was measured on another day, possibly in a different state of the machine (thermal
-state, background activity, OS updates). Measuring both sides in the same job, interleaved, cancels
-most of that drift, so a change that this does not reproduce is noise.
+Interleaving both sides in the same job reduces the effects of drift in machine conditions
+between measurements, especially when the dashboard baseline comes from a different day.
 """
 
 import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import statistics
 import subprocess
@@ -98,6 +99,30 @@ def install_base_dependencies(directory):
         # npm ci removes the contents of node_modules. A reused cache can link to the head checkout.
         modules.unlink()
     subprocess.run(["npm", "ci"], cwd=directory, check=True, stdout=sys.stderr)
+
+
+def build_base(sha, directory, *, scala_js):
+    """Prepare the baseline checkout for measurements with the current harness."""
+    checkout_base(sha, directory)
+    install_base_dependencies(directory)
+    bench.build(directory, scala_js=scala_js)
+    return bench.Checkout(directory)
+
+
+def pr_baseline(data, sha, directory, results_dir):
+    """Pin the tested base for publication even when no metrics warrant a recheck.
+    Return its comparison history and any checkout already built for this run."""
+    history = compare.history_at(data, sha)
+    checkout = None
+    record = {"sha": sha}
+    if history is None:
+        bench.log(f"No complete dashboard results for PR base {sha[:8]}. Measuring it here.")
+        checkout = build_base(sha, directory, scala_js=True)
+        measured = bench.measure(checkout, bench.iterations(False))
+        record["results"] = {"time": measured.time, "memory": measured.memory}
+        history = compare.measured_history({"id": sha}, record["results"])
+    Path(results_dir, "pr-base.json").write_text(json.dumps(record))
+    return history, checkout
 
 
 def recheck_plan(results, data, *, regressions_only, confirmed):
@@ -220,17 +245,25 @@ def main():
     ap.add_argument("--results", required=True)
     ap.add_argument("--base-dir", default=os.path.join(os.path.dirname(bench.ROOT), "perf-base"))
     ap.add_argument("--rounds", type=int, default=PAIRS)
-    ap.add_argument("--regressions-only", action="store_true",
-                    help="On hkmc2 pushes, spend the recheck budget only on regressions.")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--regressions-only", action="store_true",
+                      help="On hkmc2 pushes, spend the recheck budget only on regressions.")
+    mode.add_argument("--pr-base", help="Full base SHA from the pull request event.")
     args = ap.parse_args()
     if not 1 <= args.rounds <= 100:
         ap.error("--rounds must be between 1 and 100")
+    if args.pr_base is not None and not re.fullmatch("[0-9a-f]{40}", args.pr_base):
+        ap.error("--pr-base must be a full commit SHA")
 
     results = compare.load_results(args.results)
     confirmed = set(json.loads(os.environ.get("PR_CONFIRMATIONS") or "[]")) if args.regressions_only else set()
     if confirmed:
         bench.log("Already confirmed on the PR: " + ", ".join(sorted(confirmed)))
-    flags, commit, candidates = recheck_plan(results, compare.fetch_data(),
+    data = compare.fetch_data()
+    baseline = None
+    if args.pr_base:
+        data, baseline = pr_baseline(data, args.pr_base, args.base_dir, args.results)
+    flags, commit, candidates = recheck_plan(results, data,
                                             regressions_only=args.regressions_only, confirmed=confirmed)
     if args.regressions_only and not commit:
         raise SystemExit("No published baseline available for the hkmc2 regression check.")
@@ -240,16 +273,15 @@ def main():
     if not flags:
         bench.log("No metric is flagged; nothing to measure again.")
         return
-    bench.log(f"Measuring again, alternating with hkmc2 at {commit['id'][:8]}: {', '.join(flags)}")
+    bench.log(f"Measuring again, alternating with {commit['id'][:8]}: {', '.join(flags)}")
 
-    checkout_base(commit["id"], args.base_dir)
-    install_base_dependencies(args.base_dir)
-    # The run step uses JavaScript emitted by the JVM compiler. Only steps that
-    # load the Scala.js compiler under Node need its linked bundle.
-    scala_js = any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet)
-                   for step, _, _ in selected_steps(flags))
-    bench.build(args.base_dir, scala_js=scala_js)
-    checkouts = {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()}
+    if baseline is None:
+        # The run step uses JavaScript emitted by the JVM compiler. Only steps that
+        # load the Scala.js compiler under Node need its linked bundle.
+        scala_js = any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet)
+                       for step, _, _ in selected_steps(flags))
+        baseline = build_base(commit["id"], args.base_dir, scala_js=scala_js)
+    checkouts = {"base": baseline, "head": bench.Checkout()}
     metrics = measure_again(flags, candidates, checkouts, args.rounds)
     with open(os.path.join(args.results, "confirm.json"), "w") as f:
         json.dump({"base": commit["id"], "rounds": args.rounds, "metrics": metrics}, f, indent=2)

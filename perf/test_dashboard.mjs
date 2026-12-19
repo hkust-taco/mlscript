@@ -37,8 +37,18 @@ test('PR comparisons use the recorded baseline even outside the visible history'
 
 test('PR pages with no recorded baseline omit comparisons with hkmc2', () => {
   const {meta, summary} = render(null);
-  assert.match(meta.innerHTML, /no hkmc2 results to compare with/);
+  assert.match(meta.innerHTML, /no measurements for the tested PR base/);
   assert.doesNotMatch(summary.innerHTML, /vs hkmc2/);
+});
+
+test('A locally measured base is labeled separately from hkmc2', () => {
+  const base = entry('stack', 1, 'latency', 10, 'ms');
+  base.commit.measured = true;
+  const head = {...entry('feature', 2, 'latency', 11, 'ms'), pr: true};
+  const {meta, summary} = renderData({pr: {base: 'stack', noiseRanges: {}}, entries: {Time: [base, head]}});
+  assert.match(meta.innerHTML, /compared with PR base at <a href="\/stack">/);
+  assert.match(summary.innerHTML, /\+10\.0%<\/span> vs PR base/);
+  assert.doesNotMatch(summary.innerHTML, /hkmc2/);
 });
 
 test('A PR keeps the noise range from before its archived chart history', () => {

@@ -212,7 +212,7 @@ class CommentTests(unittest.TestCase):
 
     def test_without_baseline(self):
         text = pr_page.comment({"time": [bench("t", 1)], "memory": []}, {}, None, {}, None, self.commit, "p", "r")
-        self.assertIn("No `hkmc2` results are available to compare with yet.", text)
+        self.assertIn("No comparison was made.", text)
 
 
 class ConfirmationTests(unittest.TestCase):
@@ -272,6 +272,41 @@ class DataTests(unittest.TestCase):
 
 
 class PublishTests(unittest.TestCase):
+    def test_unpublished_base_survives_retargeting_and_a_later_dashboard_update(self):
+        sha = "a" * 40
+        run = {"repository": {"full_name": "org/repo"}, "created_at": "2026-12-19", "html_url": "run"}
+        pr = {"number": 720, "title": "Feature", "html_url": "pr", "base": {"ref": "hkmc2", "sha": "b" * 40}}
+        commit = {"id": "c" * 40, "url": "head"}
+        measured = {"time": [bench("t", 100)], "memory": [bench("m", 20, "MB")]}
+        results = {"time": [bench("t", 110)], "memory": measured["memory"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            other = {"commit": {"id": pr["base"]["sha"]}, "benches": results["time"]}
+            pr_page.write_page(root / "dev/bench", {"entries": {"Time": [other], "Memory": [other]}})
+            self.assertIsNone(pr_page.comparison_history(root, run, root))
+            record = root / "pr-base.json"
+            record.write_text(json.dumps({"sha": sha}))
+            self.assertIsNone(pr_page.comparison_history(root, run, root))
+            record.write_text(json.dumps({"sha": sha, "results": measured, "url": "unsafe"}))
+            history = pr_page.comparison_history(root, run, root)
+            pr_page.write_report(root, root / "report", results, None, run, pr, commit, history)
+            data = pr_page.compare.parse_data((root / "pr/720/data.js").read_text())
+            self.assertEqual(data["pr"]["base"], sha)
+            self.assertEqual(data["pr"]["noiseRanges"], {})
+            self.assertEqual([e["commit"]["id"] for e in data["entries"]["Time"]], [sha, commit["id"]])
+            for name in ("comment.md", "summary.md"):
+                report = (root / "report" / name).read_text()
+                self.assertIn(f"https://github.com/org/repo/commit/{sha}", report)
+                self.assertIn("+10.0%", report)
+                self.assertNotIn("hkmc2", report)
+
+    def test_rejects_untrusted_baseline_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for record in ({"sha": "../path"}, {"sha": "a" * 40, "results": {"time": [bench("<b>", 1)]}}):
+                Path(tmp, "pr-base.json").write_text(json.dumps(record))
+                with self.assertRaises(ValueError):
+                    pr_page.comparison_history(tmp, {"repository": {"full_name": "o/r"}, "created_at": ""}, tmp)
+
     def test_rejected_push_regenerates_pages_comment_and_summary(self):
         identity = {"GIT_AUTHOR_NAME": "Test", "GIT_COMMITTER_NAME": "Test",
                     "GIT_AUTHOR_EMAIL": "test@example.org", "GIT_COMMITTER_EMAIL": "test@example.org",
@@ -286,9 +321,13 @@ class PublishTests(unittest.TestCase):
             git(root, "init", "--bare", "-b", "gh-pages", remote)
             git(root, "clone", remote, pages)
             git(pages, "commit", "--allow-empty", "-m", "Initial dashboard")
-            base = {"id": "new-base", "url": "https://example.org/base"}
-            history = {"entries": {"Time": [{"commit": base, "benches": [bench("t", 10)]}],
-                                   "Memory": [{"commit": base, "benches": [bench("m", 20, "MB")]}]}}
+            base = {"id": "a" * 40, "url": "https://example.org/base"}
+            (root / "pr-base.json").write_text(json.dumps({"sha": base["id"]}))
+            newer = {"id": "b" * 40, "url": "https://example.org/newer"}
+            history = {"entries": {"Time": [{"commit": base, "benches": [bench("t", 10)]},
+                                             {"commit": newer, "benches": [bench("t", 15)]}],
+                                   "Memory": [{"commit": c, "benches": [bench("m", 20, "MB")]}
+                                              for c in (base, newer)]}}
             pr_page.write_page(pages / "dev/bench", history)
             git(pages, "add", "dev")
             git(pages, "commit", "-m", "Publish hkmc2 measurements")
