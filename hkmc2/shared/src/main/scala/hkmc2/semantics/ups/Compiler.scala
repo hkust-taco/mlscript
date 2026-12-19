@@ -573,8 +573,15 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       originals: Map[Ident, LocalVarSymbol], arguments: Iterator[Term]): Term =
     def construct(values: Iterator[Term]): Term =
       `new`(Compiler.preservedReference(head.constructor), tup(values) :: Nil, s"rebuilt ${head.symbol.nme}")
+    // ADT constructors extend the enclosing data class. Its implicit
+    // super() is harmless only if the base adds no state or initialization.
+    def emptyBase(parent: Term.New): Bool =
+      parent.args.isEmpty && parent.rft.isEmpty &&
+        parent.cls.resolvedSym.flatMap(_.asCls).flatMap(_.defn).exists: base =>
+          base.isData.nonEmpty && base.ext.isEmpty && base.paramsOpt.isEmpty && base.auxParams.isEmpty &&
+            base.body.nonMethods.isEmpty && base.body.blk.res.isInstanceOf[Term.OmittedResult]
     val plain = head.symbol.asCls.flatMap(_.defn).exists: cls =>
-      cls.isData.nonEmpty && cls.ext.isEmpty && cls.auxParams.isEmpty &&
+      cls.isData.nonEmpty && cls.ext.forall(emptyBase) && cls.auxParams.isEmpty &&
         cls.paramsOpt.exists: params =>
           params.variadic.isEmpty && params.params.forall(p => p.flags.isVal && !p.flags.mut) &&
             cls.body.nonMethods.size == params.params.size && cls.body.blk.res.isInstanceOf[Term.OmittedResult]

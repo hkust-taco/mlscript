@@ -67,3 +67,30 @@ pattern Each(pattern P) = Fork(P, P)
 :expect [true, true]
 [Each.apply(Keep, kept) === kept, Each.apply(Rewrite, input).left === kept]
 //│ = [true, true]
+
+// A typical syntax tree uses constructors of a data type.
+data class Expr with
+  constructor
+    NumLit(value: Int)
+    Plus(left: Expr, right: Expr)
+pattern Simplify = Plus(Simplify, Simplify) | NumLit(0 => 1 | _)
+let sum = Plus(NumLit(1), NumLit(2))
+//│ sum = Plus(NumLit(1), NumLit(2))
+
+:expect [true, true, 1]
+let edited = Simplify.apply(Plus(sum, NumLit(0)))
+if edited is Plus(left, NumLit(n)) then [Simplify.apply(sum) === sum, left === sum, n]
+//│ = [true, true, 1]
+//│ edited = Plus(Plus(NumLit(1), NumLit(2)), NumLit(1))
+
+// The parent of a data class can run user code too.
+data class Initialized {
+  set count += 1
+}
+data class Child(value) extends Initialized
+pattern CopyChild = Child(x => x)
+
+:expect [1, 2]
+set count = 0
+[CopyChild.apply(Child(1)).value, count]
+//│ = [1, 2]
