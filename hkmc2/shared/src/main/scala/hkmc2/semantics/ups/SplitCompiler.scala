@@ -1464,21 +1464,23 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case Constructor(target, N) => target.resolvedSym.exists(_.asPat.isEmpty)
       case _: (Literal | Range | Wildcard) => true
       case _ => false
-    def simple(p: SP): Bool = p match
+    def simple(p: SP, inClass: Bool): Bool = p match
       case Constructor(target, args) => target.resolvedSym.exists: sym =>
         sym.asClsLike match
           case S(name: PatternSymbol) => args.isEmpty && body(name).exists(predicate)
-          case S(_) => args.forall(_.forall(simple))
-          case N => args.isEmpty && sym.isInstanceOf[VarSymbol]
-      case Alias(inner, _) => simple(inner)
-      case Tuple(fields, N) => fields.forall(simple)
-      case Guarded(inner, _) => simple(inner)
+          case S(_) => args.forall(_.forall(simple(_, inClass = true)))
+          // A parameter can transform a field. Keep such constructors in
+          // the multi-matcher so unchanged instances can be shared.
+          case N => !inClass && args.isEmpty && sym.isInstanceOf[VarSymbol]
+      case Alias(inner, _) => simple(inner, inClass)
+      case Tuple(fields, N) => fields.forall(simple(_, inClass))
+      case Guarded(inner, _) => simple(inner, inClass)
       case _: (Literal | Range | Wildcard) => true
       case _ => false
     def eligible(p: SP): Bool = p match
       case Composition(true, l, r) => eligible(l) && eligible(r)
-      case Transform(inner, _, _) => simple(inner)
-      case _ => simple(p)
+      case Transform(inner, _, _) => simple(inner, inClass = false)
+      case _ => simple(p, inClass = false)
     def hasInputs(p: SP): Bool = p match
       case Composition(true, l, r) => hasInputs(l) || hasInputs(r)
       case Transform(_, params, _) => params.nonEmpty

@@ -59,3 +59,11 @@ if Counted(0) is @compile Again as result then {
   count + result.value
 }
 //│ = 2
+
+// A caller can supply a transformation that leaves both children alone.
+pattern Keep = x => x
+pattern Each(pattern P) = Fork(P, P)
+
+:expect [true, true]
+[Each.apply(Keep, kept) === kept, Each.apply(Rewrite, input).left === kept]
+//│ = [true, true]
