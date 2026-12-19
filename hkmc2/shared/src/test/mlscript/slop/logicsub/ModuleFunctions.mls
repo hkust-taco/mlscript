@@ -23,7 +23,7 @@ fun use(x: Int) = Operations.read(x)
 // locates the selection, including when Predef is its implicit receiver.
 :e
 print("unchecked")
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this selection.
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'print' of module 'Predef'.
 //│ ║  l.+1: 	print("unchecked")
 //│ ╙──      	^^^^^
 //│ Type: ‹error›
@@ -31,18 +31,18 @@ print("unchecked")
 // The argument of the unchecked call keeps its effect.
 :e
 fun show(f: () ->{Str} Int) = Predef.print(f())
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this selection.
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'print' of module 'Predef'.
 //│ ║  l.+1: 	fun show(f: () ->{Str} Int) = Predef.print(f())
 //│ ╙──      	                              ^^^^^^^^^^^^
 //│ Signature of show: (() ->{Str} Int) ->{Str} ‹error›
 
-// A module declared in the checked block is no receiver value either.
+// The checker types no member of a module declared in the checked block.
 module Local with
   fun twice(x: Int): Int = x + x
 
 :e
 Local.twice(1)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this selection.
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'twice' of module 'Local'.
 //│ ║  l.+1: 	Local.twice(1)
 //│ ╙──      	^^^^^^^^^^^
 //│ Type: ‹error›

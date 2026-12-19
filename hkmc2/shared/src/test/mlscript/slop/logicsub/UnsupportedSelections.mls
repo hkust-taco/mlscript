@@ -1,0 +1,70 @@
+:.
+
+// A selection that the checker cannot type states the unsupported property of
+// the selected member and cites its declaration.
+
+class Entry(val plain, val typed: Int) with
+  fun double() = typed + typed
+  val twice = typed + typed
+//│ Signature of double: () -> Int
+
+:e
+fun readPlain(e: Entry) = e.plain
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support selecting a field without a type annotation.
+//│ ║  l.+1: 	fun readPlain(e: Entry) = e.plain
+//│ ║        	                          ^^^^^^^
+//│ ╟── Field 'plain' is declared here.
+//│ ║  l.XX: 	class Entry(val plain, val typed: Int) with
+//│ ╙──      	                ^^^^^
+//│ Signature of readPlain: (Entry) -> ‹error›
+
+:e
+fun callMethod(e: Entry) = e.double()
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support selecting a method.
+//│ ║  l.+1: 	fun callMethod(e: Entry) = e.double()
+//│ ║        	                           ^^^^^^^^
+//│ ╟── Method 'double' is declared here.
+//│ ║  l.XX: 	  fun double() = typed + typed
+//│ ╙──      	      ^^^^^^
+//│ Signature of callMethod: (Entry) -> ‹error›
+
+:e
+fun readBodyField(e: Entry) = e.twice
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support selecting a field declared in a class body.
+//│ ║  l.+1: 	fun readBodyField(e: Entry) = e.twice
+//│ ║        	                              ^^^^^^^
+//│ ╟── Field 'twice' is declared here.
+//│ ║  l.XX: 	  val twice = typed + typed
+//│ ╙──      	      ^^^^^
+//│ Signature of readBodyField: (Entry) -> ‹error›
+
+// The class of the receiver decides which of the declarations the selection reads.
+class Left(val shared: Int)
+class Right(val shared: Int)
+
+:e
+fun readShared(v: Left | Right) = v.shared
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support selecting a member that has several possible declarations.
+//│ ║  l.+1: 	fun readShared(v: Left | Right) = v.shared
+//│ ║        	                                  ^^^^^^^^
+//│ ╟── Member 'shared' may be declared here.
+//│ ║  l.XX: 	class Left(val shared: Int)
+//│ ║        	               ^^^^^^
+//│ ╟── Member 'shared' may be declared here.
+//│ ║  l.XX: 	class Right(val shared: Int)
+//│ ╙──      	                ^^^^^^
+//│ Signature of readShared: (Left | Right) -> ‹error›
+
+// The checker could soundly read the field through the class that declares it.
+class Parent(val item: Int)
+class Child() extends Parent(1)
+
+:todo
+fun viaChild(c: Child) = c.Child#item
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support projecting a field through a class that inherits it.
+//│ ║  l.+1: 	fun viaChild(c: Child) = c.Child#item
+//│ ║        	                         ^^^^^^^^^^^^
+//│ ╟── Field 'item' is declared in class 'Parent'.
+//│ ║  l.XX: 	class Parent(val item: Int)
+//│ ╙──      	                 ^^^^
+//│ Signature of viaChild: (Child) -> ‹error›

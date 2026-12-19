@@ -97,7 +97,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case S(ty: Type) => ty
         case N => ctx.get(sym) match
           case S(WhenInhabited(d, ty)) if d.isEmpty => ty
-          case _ => error(msg"Variable not found: ${sym.nme}" -> ty.toLoc :: Nil, N)
+          case _ => untyped("type variable", sym, ty)
     trace[InfType](s"${ctx.lvl}. Typing type ${ty.showDbg}", r => s"~> ${r.showDbg}"):
       ty.withoutCaptures match
         case _ if failedResolution(ty) => ctx.prim.recovery
@@ -1019,28 +1019,82 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         yield td -> sign
       case _ => N
 
-  /** Whether a selection reads a member directly from a module. The checker
+  /** The module that a selection directly reads a member from. The checker
     * gives a module no type of its own: ModuleFunction supplies the types of
     * the members that it can check. */
-  private def selectsModuleMember(sel: NewSel): Bool = sel.prefix.withoutCaptures match
-    case ref: MemberRef => ref.resolvedSym.exists(_.asMod.isDefined)
-    case _ => false
+  private object ModuleMember:
+    def unapply(sel: NewSel): Opt[ModuleOrObjectSymbol] = sel.prefix.withoutCaptures match
+      case ref: MemberRef => ref.resolvedSym.flatMap(_.asMod)
+      case _ => N
+
+  /** Reports a use of a definition that the checker gives no type. The use
+    * itself resolved: `kind` and `sym` describe the definition that it found. */
+  private def untyped(kind: Str, sym: Symbol, use: Term)(using InfCtx): Type =
+    error(msg"The logic-subtyping checker has no type for $kind '${sym.nme}'." -> use.toLoc :: Nil, N)
+
+  /** Reports a term reference to a definition that the checker gives no type,
+    * such as a module, an object, a class used as a value, or an operator
+    * without a signature. */
+  private def untypedReference(sym: Symbol, ref: Term)(using InfCtx): Type =
+    val kind = sym match
+      // A class with a parameter list also declares its constructor function.
+      case member: BlockMemberSymbol => member.asClsOrMod.fold(member.describe)(_.describeKind)
+      case definition: DefinitionSymbol[?] => definition.describeKind
+      case _: BuiltinSymbol => "operator"
+      case _ => "variable"
+    untyped(kind, sym, ref)
+
+  /** Explains why the checker cannot type a selection from a value. When the
+    * selection resolved to declarations that the checker lacks support for, the
+    * explanation states the unsupported property and locates the declarations. */
+  private def selectionLimitation(sel: NewSel): Ls[Message -> Opt[Loc]] =
+    def unsupported(what: Str) = msg"The logic-subtyping checker does not support $what." -> sel.toLoc
+    def declared(kind: Str, member: TermSymbol) =
+      msg"${kind.capitalize} '${member.nme}' is declared here." -> member.toLoc
+    val unexplained = unsupported("this selection") :: Nil
+    // A runtime lookup and a tuple index have no member declaration to cite,
+    // and an ambiguous projection class does not identify one.
+    if sel.hasDynamicTarget || sel.keyAccess.nonEmpty || sel.tupleIndex.nonEmpty || sel.hasAmbiguousClass then
+      unexplained
+    else sel.resolvedTargets.distinct match
+      case (member: TermSymbol) :: Nil => (member.owner, member.decl) match
+        // The checker projects an annotated field, unless the selection
+        // names a class other than the one that declares the field.
+        case (S(owner: ClassSymbol), S(Param(sign = S(_)))) =>
+          if sel.cls.exists(!_.resolvedSym.contains(owner)) then
+            unsupported("projecting a field through a class that inherits it") ::
+              msg"Field '${member.nme}' is declared in class '${owner.nme}'." -> member.toLoc :: Nil
+          else unexplained
+        case (S(_: ClassSymbol), S(_: Param)) =>
+          unsupported("selecting a field without a type annotation") :: declared("field", member) :: Nil
+        case (S(_: ClassSymbol), _) if member.k is Fun =>
+          unsupported("selecting a method") :: declared("method", member) :: Nil
+        case (S(_: ClassSymbol), _) =>
+          unsupported("selecting a field declared in a class body") :: declared("field", member) :: Nil
+        case _ => unexplained
+      case candidates @ (_ :: _ :: _) =>
+        unsupported("selecting a member that has several possible declarations") ::
+          // Cite the declarations in source order.
+          candidates.sortBy(_.toLoc.fold(0)(_.spanStart)).map: candidate =>
+            msg"Member '${sel.id.name}' may be declared here." -> candidate.toLoc
+      case _ => unexplained
 
   private def synthesizeValue(t: Term)(using ctx: InfCtx, scope: Scope): Value =
     given CCtx = CCtx.init(t, N)
     def reference(sym: Symbol): Value = ctx.get(sym) match
       case S(g: Getter) => app(WhenInhabited.always(g.arrow), Nil, t)
       case S(result: WhenInhabited[InfType]) => result
-      case N => WhenInhabited.always(error(msg"Variable not found: ${sym.nme}" -> t.toLoc :: Nil, N))
+      case N => WhenInhabited.always(untypedReference(sym, t))
     t.withoutCaptures match
       // Failed calls and instantiations evaluate their arguments in app
       // and newobj. A failed selection or type application has one operand.
       case site: (NewSel | Term.TyApp) if failedResolution(site) =>
         site match
           case Term.TyApp(prefix, _) => evaluate(prefix)
-          // Reading a module has no effect to preserve, and its lookup
-          // would add a missing-variable error to the failed selection.
-          case sel: NewSel => if !selectsModuleMember(sel) then evaluate(sel.prefix)
+          // Reading a module has no effect to preserve, and the checker
+          // would report the module as untyped after the failed selection.
+          case ModuleMember(_) => ()
+          case sel: NewSel => evaluate(sel.prefix)
         WhenInhabited.always(ctx.prim.recovery)
       case r: (MemberRef | UnresolvedRef | Term.Super) if failedResolution(r) =>
         WhenInhabited.always(ctx.prim.recovery)
@@ -1220,9 +1274,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       // the label required of the receiver.
       case DynSel(prefix = prefix, fld = key @ Lit(StrLit(name)), arrayIdx = false, checked = false) =>
         withReceiver(prefix)(structural(prefix, new Tree.Ident(name).withLocOf(key), _))
-      // Typing the module as a receiver would report it as a missing variable.
-      // An implicit Predef receiver also has no source location to report.
-      case sel: NewSel if selectsModuleMember(sel) => unsupported()
+      // The diagnostic names the member, since the checker types other members
+      // of the same module. An implicit Predef receiver also has no source
+      // location at which to report the module as untyped.
+      case sel @ ModuleMember(module) =>
+        error(msg"The logic-subtyping checker has no type for member '${sel.id.name}' of module '${module.nme}'." ->
+          sel.toLoc :: Nil, N)
       case sel: NewSel => withReceiver(sel.prefix): receiver =>
         def unsupportedSelection() = receiver.value match
           // A call may hide the failed receiver behind its result variable.
@@ -1231,7 +1288,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case v: InfVar if ctx.varSt.get(v.sym).exists(st =>
               st.lowerBounds.nonEmpty && st.lowerBounds.forall(_.toBasic === ctx.prim.recovery)) =>
             ctx.prim.recovery
-          case _ => unsupported()
+          case _ => error(selectionLimitation(sel), N)
         if sel.hasDynamicTarget || sel.keyAccess.nonEmpty then unsupportedSelection()
         else if sel.cls.isEmpty && sel.resolvedTargets.forall(_.isInstanceOf[RecordFieldSymbol]) then
           // Tuple indices and structural selections have no nominal owner.
