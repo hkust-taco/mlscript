@@ -657,8 +657,7 @@ class NewResolver:
           // The alias guard grows only on body expansion, so nested Identity
           // applications reduce while unproductive recursive aliases stop.
           lazy val supplied = TypeApplication(arguments.map: res =>
-            appliedTypeArgument(res): polarity =>
-              interpretArgument(res, polarity)((part, occurrence) => loop(part, bindings, aliases, occurrence)))
+            appliedTypeArgument(res, N)((part, occurrence) => loop(part, bindings, aliases, occurrence)))
           applyAlias(loop(base, bindings, aliases, positive), supplied, Set.empty).getOrElse(retain)
         case _ => retain
     loop(resolution, bindings, expanding, positive)
@@ -669,9 +668,13 @@ class NewResolver:
     */
   private[semantics] def declaredArgument(resolution: TypeArgumentResolution, context: DeclaredType, positive: Bool)
       (using ResolutionContext): TypeArgument =
-    val parts = interpretArgument(resolution, positive): (part, polarity) =>
-      declaredType(part, context.bindings, polarity).instantiate(context.instances)
-    TypeArgument(parts.input, parts.output.withOrigin(context.origin))
+    withOutputOrigin(interpretArgument(resolution, positive)(argumentPart(context)), context.origin)
+
+  private def argumentPart(context: DeclaredType)(part: TypeResolution, polarity: Bool)(using ResolutionContext): DeclaredType =
+    declaredType(part, context.bindings, polarity).instantiate(context.instances)
+
+  private def withOutputOrigin(parts: TypeArgument, origin: Opt[TypeInterfaceReason]): TypeArgument =
+    if origin.isEmpty then parts else TypeArgument(parts.input, parts.output.withOrigin(origin))
 
   /** Split a field before substitution selects either endpoint. Flipping an already substituted read type
     * cannot recover its write type: mut {f: A} under A = in S out T has input S and output T.
@@ -817,9 +820,16 @@ class NewResolver:
       AppliedTypeArgument(source, negative.map(transportType(_, marks)), positive.map(transportType(_, marks)))
 
   /** An argument interpreted in both caller polarities, as written at `res`. */
-  private def appliedTypeArgument(res: TypeArgumentResolution)(interpret: Bool => TypeArgument)(using ResolutionContext)
-      : AppliedTypeArgument =
-    AppliedTypeArgument(res, interpret(false), interpret(true))
+  private def appliedTypeArgument(res: TypeArgumentResolution, origin: Opt[TypeInterfaceReason])
+      (interpret: (TypeResolution, Bool) => DeclaredType)(using ResolutionContext): AppliedTypeArgument =
+    val negative = interpretArgument(res, false)(interpret)
+    // A plain argument uses the same two endpoints in reverse order. Normalize
+    // each polarity once, then attach the diagnostic witness to each read.
+    // A wildcard can name different types for its input and output.
+    val positive = res match
+      case TypeArgumentResolution.Type(_) => negative.swap
+      case _: TypeArgumentResolution.Wildcard => interpretArgument(res, true)(interpret)
+    AppliedTypeArgument(res, withOutputOrigin(negative, origin), withOutputOrigin(positive, origin))
 
   private case class TypeApplication(arguments: Ls[AppliedTypeArgument]):
     def move(marks: Ls[Marks])(using ResolutionContext): TypeApplication =
@@ -827,7 +837,7 @@ class NewResolver:
   private val noTypeArguments = TypeApplication(Nil)
 
   private def typeApplication(arguments: Ls[TypeArgumentResolution], context: DeclaredType)(using ResolutionContext): TypeApplication =
-    TypeApplication(arguments.map(res => appliedTypeArgument(res)(declaredArgument(res, context, _))))
+    TypeApplication(arguments.map(res => appliedTypeArgument(res, context.origin)(argumentPart(context))))
 
   /** A step of the interpretation of a type applied to arguments, which the type interpreters
     * share: `tpe` applied to `args` is what the interpreted type denotes. `marks` are the scope
@@ -2139,6 +2149,12 @@ class NewResolver:
             // to its binding scope without crossing the enclosing function a second time.
             case actual: TermShape => listener(actual, captures ::: marks)
             case NoShape => ()
+      def observeConcrete()(using ResolutionContext): Unit = value match
+        // A concrete target stays fixed, but must receive bounds that arrive
+        // through a symbolic source later. Concrete mismatch reporting is
+        // separate from retaining this obligation in the graph.
+        case Marked(_: InstanceShape, _) => observeValue(constrainValue(tpe, _, marks, site, fulfilled))
+        case _ => ()
       def leaf(shape: TypeShape)(using ResolutionContext): Unit = shape match
         case TypeShape.CapturedArgument(arg) => follow(arg.input.instantiate(tpe.instances), noTypeArguments, captures, next)
         case parameter: TypeShape.Parameter =>
@@ -2236,12 +2252,16 @@ class NewResolver:
           if arguments.nonEmpty then constrainNominal(value)
         case TypeShape.Alias(_, N) => observeNamespaces
         case TypeShape.Top => ()
-        case _ => value match
-          // A concrete target stays fixed, but must receive bounds that arrive
-          // through a symbolic source later. Concrete mismatch reporting is
-          // separate from retaining this obligation in the graph.
-          case Marked(_: InstanceShape, _) => observeValue(constrainValue(tpe, _, marks, site, fulfilled))
-          case _ => ()
+        // A tuple's Array parent publishes one Inferred candidate per distinct
+        // element. As an upper bound the whole union has one obligation on the
+        // symbolic source, independent of the candidate. Its first subscription
+        // receives later source values too. Repeating it for every element would
+        // replay every source value against every element before deduplication.
+        case _: TypeShape.Inferred if tpe.interpretation.isEmpty =>
+          tpe.resolution.currentShapes.head match
+            case first: TypeShape.Inferred if first ne shape => ()
+            case _ => observeConcrete()
+        case _ => observeConcrete()
       def fulfillment(params: Ls[TyParam])(using ResolutionContext): Unit =
         softAssert(params.length == 1, "Promise and Awaited each declare one payload parameter")
         val payload = variantArguments(tpe, args, params, tpe.positive).head.output
@@ -3122,10 +3142,9 @@ class NewResolver:
           shape => receive(instantiateShape(shape, instances)),
           bound => declared(bound.instantiate(instances)))(using rctx.withInstances(instances))
 
-  /** Array patterns and rest-parameter constraints read Array's element bound.
-    * Spreads instead observe the iteration protocol below. Never recover array
-    * elements from constructor values: arrays are mutable, and the one-number
-    * constructor creates empty slots.
+  /** Observe Array's element bound for patterns, spreads and rest parameters.
+    * Constructor arguments cannot supply the elements because arrays are
+    * mutable and the one-number constructor creates empty slots.
     */
   private[semantics] def listenArrayElements(shape: TermShape)(listener: Listener)(using ResolutionContext): Bool =
     shape.applicationHead._1 match
@@ -3198,6 +3217,13 @@ class NewResolver:
       flow
 
   private def listenIterableElements(value: TermShape, flow: IterationFlow)(using ResolutionContext): Unit =
+    // The built-in Array[T] iterator yields T. Feed the same shared operand
+    // from its declared bound, preserving substitutions and receiver marks.
+    // Other receivers can supply their own iterator, including via inheritance.
+    value match
+      case Marked(array: NominalInstanceView, _) if array.defn is prelude.builtins.Array.defn.get =>
+        if listenArrayElements(value)(element => flow.elements.publish(TypeShape.Inferred(element))) then return
+      case _ => ()
     val symbols = prelude.builtins.SymbolModule
     // This expression is a diagnostic witness; lookup uses the canonical path.
     val module = Term.MemberRef(symbols.bms)(N, FlowSymbol.memSym(symbols.bms))

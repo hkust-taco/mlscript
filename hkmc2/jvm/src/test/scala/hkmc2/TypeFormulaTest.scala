@@ -27,6 +27,7 @@ class TypeFormulaTest extends AnyFunSuite:
     assert(a.union(b).hashCode == b.union(a).hashCode)
     assert(a.union(b).orderedAtoms == Vector(0, 1))
     assert(b.union(a).orderedAtoms == Vector(1, 0))
+    assert(b.union(a).union(b.union(c)).orderedAtoms == Vector(1, 0, 2))
     assert(a.union(a.intersection(b)).orderedAtoms == Vector(0))
 
   test("all three-atom formulas retain their meaning when substitution identifies atoms"):

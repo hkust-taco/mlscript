@@ -134,7 +134,7 @@ let last = if PathParser.Path.apply(["src", "/", "Main.mls"]) is [_, file] then 
 // Parse remains unannotated.
 :expect 40
 module T40 {
-  type Tokens = [...Array[Int | Str]]
+  type Tokens = Array[Int | Str]
   pattern Reduce: Tokens -> Tokens =
     | ["x", ..rest] => [1, ..rest]
     | [Int as a, "+", Int as b, ..rest] => [a + b, ..rest]
