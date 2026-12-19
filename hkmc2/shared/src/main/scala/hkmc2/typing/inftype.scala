@@ -7,6 +7,7 @@ import syntax.*
 import semantics.*, semantics.Term.*
 import utils.*
 import scala.collection.mutable.{Set => MutSet}
+import scala.collection.immutable.BitSet
 import utils.Scope, Scope.scope
 import Elaborator.State
 
@@ -125,18 +126,74 @@ case class PolyType(tvs: Ls[InfVar], outer: Opt[InfVar], xbds: Ls[SubOr], body: 
     s"[${(lst ::: extra).mkString(", ")}] -> $rendered"
   def showDbg = s"[${(outer.toList ++ tvs).map(_.showDbg).mkString(", ")}] -> ${body.showDbg}"
 
+/** The arities callers can supply and the positions an implementation
+  * may leave unbound. Droppability never shortens the caller's tuple. */
+private[hkmc2] final case class FunctionParams(arity: TupleArity, droppable: BitSet):
+  // Only a suffix can be omitted. This lower bound must survive forwarding
+  // through another callback type, whose implementation may already have
+  // omitted that suffix. A non-droppable rest or trailing position can
+  // occur arbitrarily far to the right and requires unbounded capacity.
+  private val minBindings =
+    var n = arity.slots
+    while n > 0 && droppable(n - 1) do n -= 1
+    if n > arity.leading then Int.MaxValue else n
+
+  /** Whether an implementation with these parameters can serve the expected
+    * callback at every call arity. A bounded arrow promises to ignore all
+    * surplus arguments, even when passed on to a wider callback. A rest or
+    * an extra optional parameter would observe those arguments. Conversely,
+    * a shorter implementation may omit only a droppable suffix. */
+  def implements(expected: FunctionParams): Bool =
+    arity.required <= expected.arity.required &&
+      (expected.arity.hasRest || !arity.hasRest && arity.leading <= expected.arity.leading) &&
+      minBindings >= expected.minBindings
+
+  def render(i: Int, arg: Str): Str = if droppable(i) then s"drop $arg" else arg
+
+private[hkmc2] object FunctionParams:
+  def fixed(n: Int): FunctionParams = FunctionParams(TupleArity.fixed(n), BitSet.empty)
+
+  def apply(ps: ParamList): FunctionParams =
+    FunctionParams(TupleArity(ps), BitSet.empty ++ (ps.allParams.iterator.zipWithIndex.collect:
+      case (p, i) if p.flags.droppable => i))
+
+  def apply(fields: Ls[Elem]): FunctionParams =
+    val (leading, rest) = fields.span(_.isInstanceOf[Fld])
+    val flags = leading.collect { case field: Fld => field.flags }
+    val arity = TupleArity(FldFlags.requiredPrefixLength(flags), leading.length, rest.nonEmpty, rest.drop(1).length)
+    val drops = BitSet.empty ++ (fields.iterator.zipWithIndex.collect:
+      case (field: Fld, i) if field.flags.droppable => i
+      case (spd: Spd, i) if spd.droppable => i)
+    FunctionParams(arity, drops)
+
+/** The discriminating type argument of an overloaded arrow and the
+  * parameter layout retained when the arrow enters the subtype solver. */
+private[hkmc2] enum Overload(val index: Int, val params: FunctionParams):
+  case Signature(layout: FunctionParams) extends Overload(0, layout)
+  case Application(count: Int) extends Overload(0, FunctionParams.fixed(count))
+
+  /** An application through an inference variable demands a call at one
+    * exact arity. It supplies every position, including droppable ones.
+    * Only a callback signature asks which positions the callee may ignore. */
+  def implements(target: Overload): Bool = target match
+    case Application(_) => params.arity == target.params.arity
+    case Signature(expected) => params.implements(expected)
+
 /** An arrow with one type per parameter position. A rest position holds
   * the element type accepted at each repetition. Its local binding receives
   * the collected array. An optional parameter already includes null. */
-case class PolyFunType(args: Ls[InfType], ret: InfType, eff: Type, arity: TupleArity) extends InfType:
+case class PolyFunType(args: Ls[InfType], ret: InfType, eff: Type, params: FunctionParams) extends InfType:
+  def arity: TupleArity = params.arity
   require(arity.slots == args.length)
   lazy val lvl = (ret :: eff :: args).iterator.map(_.lvl).max
   /** Only required positions must be inhabited for some call to be possible.
     * A rest parameter with element type Nothing can receive an empty array. */
   def requiredInputs: Iterator[InfType] =
     arity.requiredInputs(args)
-  /** Specialize the arrow to a concrete argument count. Reserve the trailing
-    * arguments before filling optional positions and the intervening rest. */
+  /** Specialize a direct call to its argument count. Reserve the trailing
+    * arguments before filling optional positions and the intervening rest.
+    * The resulting layout describes this call only. Using it as a first-class
+    * function type could hide parameters that observe surplus arguments. */
   def atArity(n: Int): Opt[PolyFunType] =
     if !arity.accepts(n) then N
     else if arity.fixed then S(this)
@@ -145,19 +202,21 @@ case class PolyFunType(args: Ls[InfType], ret: InfType, eff: Type, arity: TupleA
       val expanded = if !arity.hasRest then args.take(left) else
         val rest = args.drop(arity.leading)
         args.take(left) ::: List.fill(n - left - arity.trailing)(rest.head) ::: rest.tail
-      S(copy(args = expanded, arity = TupleArity.fixed(n)))
+      S(copy(args = expanded, params = FunctionParams.fixed(n)))
   private[logicsub] def renderArgs(render: InfType => Str): Iterator[Str] =
-    if arity.fixed then args.iterator.map(render) else
+    if arity.fixed && params.droppable.isEmpty then args.iterator.map(render) else
       args.iterator.zipWithIndex.map: (arg, i) =>
-        if arity.hasRest && i == arity.leading then s"...Array[${render(arg)}]"
-        else if i < arity.leadingRequired || i >= arity.leading then render(arg) else
-          // The optional marker already includes the null added by elaboration.
-          val base = arg match
-            case Union(t, ClassLikeType(sym = tag: LiteralTag)) if tag.sym.lit == Tree.UnitLit(true) => t
-            case t => t
-          base match
-            case _: InfVar | Top | Bot | ClassLikeType(args = Nil, refinement = Nil) => s"${render(base)}?"
-            case _ => s"(${render(base)})?"
+        val text =
+          if arity.hasRest && i == arity.leading then s"...Array[${render(arg)}]"
+          else if i < arity.leadingRequired || i >= arity.leading then render(arg) else
+            // The optional marker already includes the null added by elaboration.
+            val base = arg match
+              case Union(t, ClassLikeType(sym = tag: LiteralTag)) if tag.sym.lit == Tree.UnitLit(true) => t
+              case t => t
+            base match
+              case _: InfVar | Top | Bot | ClassLikeType(args = Nil, refinement = Nil) => s"${render(base)}?"
+              case _ => s"(${render(base)})?"
+        params.render(i, text)
   def show(using Scope, InfCtx, Raise) =
     showArrow(renderArgs(_.show), ret.show, eff)
   def showDbg = s"(${renderArgs(_.showDbg).mkString(", ")}) ->{${eff.showDbg}} ${ret.showDbg}"
@@ -201,13 +260,14 @@ sealed abstract class Type extends InfType with TypeArg:
           append(n, TypePrecedence.Neg)
         // Arrow notation expresses the input's lower bound and the result's and
         // effect's upper bounds. Other intervals need explicit Function arguments.
-        case ClassLikeType(sym = f, refinement = Nil,
-            args = Wildcard(ClassLikeType(sym = a, args = Nil, refinement = fields), Top) ::
-              Wildcard(Bot, ret) :: Wildcard(Bot, eff) :: Nil)
-            if f === summon[InfCtx].prim.fnSym && a === summon[InfCtx].prim.arrSym &&
-              fields.iterator.zipWithIndex.forall((field, i) => field._1.name === i.toString) =>
+        case ClassLikeType(sym = f, refinement = Nil, ov = S(overload),
+            args = Wildcard(TupleType(fields), Top) :: Wildcard(Bot, ret) :: Wildcard(Bot, eff) :: Nil)
+            if f === summon[InfCtx].prim.fnSym =>
           group(TypePrecedence.Arrow):
-            out ++= showArrow(fields.iterator.map(_._2.show), ret.show, eff)
+            val args = fields.iterator.zipWithIndex.map((field, i) => overload.params.render(i, field._2.show))
+            out ++= showArrow(args, ret.show, eff)
+        case TupleType(fields) =>
+          fields.iterator.map(_._2.show).addString(out, "[", ", ", "]")
         case ClassLikeType(sym = name, args = args, refinement = fields) =>
           // A refinement prints as an intersection, including under negation.
           group(if fields.isEmpty then TypePrecedence.Atom else TypePrecedence.Inter):
@@ -288,10 +348,10 @@ sealed abstract class Type extends InfType with TypeArg:
     _dnf
 
   def |(that: Type): Type = this match
-    case Top => Top
+    case Top => this
     case Bot => that
     case _ => that match
-      case Top => Top
+      case Top => that
       case Bot => this
       case Union(l, r) => this | l | r
       case _ => if this === that then this else Union(this, that)
@@ -317,7 +377,27 @@ sealed abstract class BasicType extends Type:
   lazy val toBasic = this
 final case class InfVar(vlvl: Int, sym: InfVarSymbol, isSkolem: Bool) extends BasicType
 object Bot extends BasicType
-object Top extends BasicType
+object Top extends BasicType with UniversalType
+
+/** Explicit Any and all absent annotations denote the same universal type.
+  * Even inside a record or a conditional constraint, the source location must
+  * never distinguish solver keys. Only a diagnostic inspects the declaration. */
+private[logicsub] sealed trait UniversalType:
+  final override def equals(other: Any): Bool = other.isInstanceOf[UniversalType]
+  final override def hashCode: Int = classOf[UniversalType].hashCode
+
+/** The unannotated parameter or result of a signature used without its body.
+  * A missing result has no parameter. Keep the public header even when a
+  * separate definition supplies an implementation with richer annotations. */
+private[logicsub] final class MissingType(val header: TermDefinition, val parameter: Opt[Param])
+    extends TypeExt with UniversalType:
+  lazy val toBasic: BasicType = Top
+  def diagnostic: Message -> Opt[Loc] =
+    import Message.MessageContext
+    parameter match
+      case S(p) => msg"Parameter '${p.sym.nme}' of '${header.sym.nme}' has no type annotation." -> p.toLoc
+      case N => msg"Function '${header.sym.nme}' has no result type annotation." -> header.headerLoc
+
 case class Union(lhs: Type, rhs: Type) extends BasicType
 case class Inter(lhs: Type, rhs: Type) extends BasicType
 object Inter:
@@ -329,7 +409,7 @@ case class Neg(t: Type) extends BasicType
 case class ClassLikeType(
   sym: ClsTag, args: Ls[TypeArg],
   refinement: Ls[(Tree.Ident, Type)],
-  congr: Ls[Bool], ov: Opt[Int]
+  congr: Ls[Bool], ov: Opt[Overload]
 ) extends BasicType:
   lazy val fieldsByLabel = refinement.toMap
   /** Whether this view imposes no bounds on any argument, as for a runtime tag test. */
@@ -355,6 +435,7 @@ case class ClassLikeType(
   private[logicsub] def belowClass(that: ClassLikeType)(below: (Type, Type) => Bool): Bool =
     // A tag test must not inspect inherited arguments. Proving that C and
     // ~Base[?] are disjoint can itself be part of validating C's Base argument.
+    ov.forall(src => that.ov.forall(dst => src.implements(dst))) &&
     (if that.hasUnrestrictedArguments then sym.isSubtagOf(that.sym)
      else atAncestor(that.sym, checkingHeader = false).exists: view =>
        val slots = view.args.padTo(that.args.length, Wildcard.empty)

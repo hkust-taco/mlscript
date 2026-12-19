@@ -19,11 +19,10 @@ curried(1)(2)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
 //│ Type: ‹error›
 
-:e
+// A bodyless declaration supplies its parameter list even without annotations.
 fun declared(x)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'declared'.
-//│ ║  l.+1: 	fun declared(x)
-//│ ╙──      	^^^^^^^^^^^^^^^
+declared(1)
+//│ Type: ⊤
 
 :e
 let z
@@ -66,7 +65,7 @@ fun spreadArgument(f: () ->{Str} Int) = takesTwo(...[f(), 2])
 //│ Signature of spreadArgument: (() ->{Str} Int) ->{Str} Int
 
 fun spreadElement(f: () ->{Str} Int) = [f(), ...[1]]
-//│ Signature of spreadElement: (() ->{Str} Int) ->{Str} Object & {0: Int, 1: 1}
+//│ Signature of spreadElement: (() ->{Str} Int) ->{Str} [Int, 1]
 
 // An unknown length cannot satisfy a fixed arity for every possible array.
 :e

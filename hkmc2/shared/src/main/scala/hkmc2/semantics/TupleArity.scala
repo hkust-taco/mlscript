@@ -15,8 +15,6 @@ private[hkmc2] final case class TupleArity(leadingRequired: Int, leading: Int, h
   /** Only required positions need an inhabitant for some call to be possible. */
   def requiredInputs[A](args: Ls[A]): Iterator[A] =
     if fixed then args.iterator else args.iterator.take(leadingRequired) ++ args.iterator.drop(leading + 1)
-  def acceptsAll(other: TupleArity): Bool =
-    required <= other.required && (hasRest || !other.hasRest && leading >= other.leading)
   def accepts(count: Int): Bool = count >= required && (hasRest || count <= leading)
   /** Reserve required trailing positions before assigning optional leading ones.
     * A resolver recovering from an invalid call may see fewer than required. */
@@ -39,9 +37,10 @@ private[hkmc2] final case class TupleArity(leadingRequired: Int, leading: Int, h
 
   /** Match a caller's entire interface to this one, including different
     * placements of the rest parameter. Visit each possible pairing once,
-    * without enumerating arities or introducing an upper bound on a spread. */
+    * without enumerating arities or introducing an upper bound on a spread.
+    * The caller checks whether unmatched trailing arguments may be dropped. */
   def align(source: TupleArity)(visit: (Int, Int) => Unit): Unit =
-    require(acceptsAll(source))
+    require(required <= source.required)
     val unbounded = Int.MaxValue
     var i = 0
     while i < source.leading do

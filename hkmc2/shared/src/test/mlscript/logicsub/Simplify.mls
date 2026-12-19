@@ -76,17 +76,17 @@ chain("s") as Int
 fun pair(x) = [x, x]
 fun nested(x) = pair(pair(pair(pair(x))))
 nested
-//│ Signature of pair: ['x] -> ('x) -> Object & {0: 'x, 1: 'x}
-//│ Signature of nested: ['x, 'x1, 'x2, 'x3] -> ('x) -> Object & {0: 'x1, 1: 'x1}
+//│ Signature of pair: ['x] -> ('x) -> ['x, 'x]
+//│ Signature of nested: ['x, 'x1, 'x2, 'x3] -> ('x) -> ['x1, 'x1]
 //│ Where:
-//│   Object & {0: 'x2, 1: 'x2} <: 'x1
-//│   Object & {0: 'x3, 1: 'x3} <: 'x2
-//│   Object & {0: 'x, 1: 'x} <: 'x3
-//│ Type: ['x, 'x1, 'x2, 'x3] -> ('x) -> Object & {0: 'x1, 1: 'x1}
+//│   ['x2, 'x2] <: 'x1
+//│   ['x3, 'x3] <: 'x2
+//│   ['x, 'x] <: 'x3
+//│ Type: ['x, 'x1, 'x2, 'x3] -> ('x) -> ['x1, 'x1]
 //│ Where:
-//│   Object & {0: 'x2, 1: 'x2} <: 'x1
-//│   Object & {0: 'x3, 1: 'x3} <: 'x2
-//│   Object & {0: 'x, 1: 'x} <: 'x3
+//│   ['x2, 'x2] <: 'x1
+//│   ['x3, 'x3] <: 'x2
+//│   ['x, 'x] <: 'x3
 
 // A union inside an intersection and an arrow inside a union both need parentheses.
 fun grouped: [A] -> ((A | Int) & Num, (Int -> Str) | Bool) -> (A | (Num & ~Int))
@@ -100,7 +100,7 @@ finish
 //│ Type: (⊤) -> ()
 
 [finish(1) as (), (), unsafe.undefined, null]
-//│ Type: Object & {0: (), 1: (), 2: undefined, 3: null}
+//│ Type: [(), (), undefined, null]
 
 :e
 unsafe.undefined as ()
@@ -263,7 +263,7 @@ y => pick(0, y)
 //│   'x >:< Int ∧ 'y >:< Str => 'x & Int <: 'res
 
 [pick(0, "s"), pick(false, "s")]
-//│ Type: Object & {0: 0, 1: 2}
+//│ Type: [0, 2]
 
 // Register the guard after the integer lower bound already exists.
 :ns
@@ -271,15 +271,15 @@ let identity = x => x
 let seeded = identity(0)
 let result = if seeded is Int then 1 else "miss"
 [seeded, result]
-//│ Type: Object & {0: 0, 1: 'res}
+//│ Type: [0, 'res]
 //│ Where:
 //│   1 <: 'res
-//│ Raw type: Object & {0: 'x, 1: 'res}
+//│ Raw type: ['x, 'res]
 //│ Where:
 //│   0 <: 'x
 //│   'x <: Int ∨ 'x <: ⊥ ∨ "miss" <: 'res
 //│   1 <: 'res
-//│ Simplified type: Object & {0: 0, 1: 'res}
+//│ Simplified type: [0, 'res]
 //│ Where:
 //│   1 <: 'res
 
@@ -299,7 +299,7 @@ fun underGuard(y) =
 //│       0 <: 'x
 
 [underGuard(false)("s"), underGuard("s")("s")]
-//│ Type: Object & {0: "miss", 1: 1 | "miss"}
+//│ Type: ["miss", 1 | "miss"]
 
 // Taking the fallback retires the guard even when the fallback reports an error.
 :e
@@ -327,7 +327,7 @@ fun enclosing(y) =
   choose
 //│ Signature of dormant: () ->{'eff} 'res
 //│ Where:
-//│   Object & {0: 'y} <: 'input
+//│   ['y] <: 'input
 //│   'y <: ⊥ ∨ 'input <: 'res
 //│ Signature of enclosing: ['y, 'res, 'x] -> ('y) -> ('x) -> 'res
 //│ Where:
@@ -336,10 +336,10 @@ fun enclosing(y) =
 //│   'x <: Int ∨ false <: 'res
 //│   'x >:< Int =>
 //│       'y <: ⊥ ∨ 'input <: 'res
-//│       Object & {0: 'y} <: 'input
+//│       ['y] <: 'input
 
 enclosing("s")(1)
-//│ Type: Object & {0: "s"}
+//│ Type: ["s"]
 
 // Covered alternatives can be literals of a class anywhere in the upper union.
 fun mixed: 1 | 2 | Bool
@@ -387,7 +387,7 @@ guardedMeet(true, "s")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	guardedMeet(true, "s")
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: true, 1: "s"}  <:  Array & {0: 'flag, 1: Int | Str}
+//│ ╟── because: cannot constrain  [true, "s"]  <:  ['flag, Int | Str]
 //│ ╟── because: cannot constrain  true  <:  'flag
 //│ ╟── because: cannot constrain  true  <:  ¬true
 //│ ╟── because: cannot constrain  Int | Str  <:  'res
@@ -475,7 +475,7 @@ fun structuralCover() =
   let nc = narrow as Reg[out Any, out Reg[out Any, out 1]]
   let link = linkRegs(narrow, wide)
   [sinkReg(wide), narrow]
-//│ Signature of structuralCover: ['E] -> () -> Object & {0: (Reg[?, out Int]) -> (), 1: Reg[?, 'E]}
+//│ Signature of structuralCover: ['E] -> () -> [(Reg[?, out Int]) -> (), Reg[?, 'E]]
 //│ Where:
 //│   'E <: Reg[?, out 1]
 
@@ -487,7 +487,7 @@ fun invariantCover() =
   let nc = narrow as Reg[out Any, out Reg[out Any, 1]]
   let link = linkRegs(narrow, wide)
   [sinkReg(wide), narrow]
-//│ Signature of invariantCover: ['E, 'E1] -> () -> Object & {0: ('E) -> (), 1: Reg[?, 'E1]}
+//│ Signature of invariantCover: ['E, 'E1] -> () -> [('E) -> (), Reg[?, 'E1]]
 //│ Where:
 //│   'E <: Reg[?, Int]
 //│   'E1 <: Reg[?, 1]

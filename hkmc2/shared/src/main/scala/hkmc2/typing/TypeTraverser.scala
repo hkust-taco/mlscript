@@ -101,6 +101,7 @@ private[logicsub] abstract class VariableMap(polarized: Bool) extends TypeMap:
     if prior != null then prior else
       val result = t.toBasic match
         case v: InfVar => variable(v, pol)
+        case Top if t.isInstanceOf[MissingType] => t // A missing annotation carries its source on the original node.
         case other => super.apply(pol)(other)
       memo.put(t, result)
       result

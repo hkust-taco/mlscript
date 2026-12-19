@@ -70,6 +70,11 @@ Do not change repository-local or global Git identity configuration.
 
 ## Design Philosophy
 
+**Keep the type system fully erasable.** Skipping type checking after resolution
+must leave the generated code of a well-typed program unchanged. Use resolution
+for all type-directed decisions that affect program behavior or code generation.
+In particular, subtyping must never insert runtime coercions or wrap callbacks.
+
 **Confirm language-design decisions before implementing them.** Propose changes
 to source syntax, language semantics, or public library contracts and obtain the
 user's confirmation unless that specific design is already explicitly approved.

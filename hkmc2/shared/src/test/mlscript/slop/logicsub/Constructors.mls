@@ -64,7 +64,7 @@ fun spread(f: () ->{Str} Int) = new Count(...[f()])
 class Optional(val n?: Int)
 [(new Optional()).n, (new Optional(...[42])).n]
 //│ = [null, 42]
-//│ Type: Object & {0: Int | null, 1: Int | null}
+//│ Type: [Int | null, Int | null]
 
 fun spreadOne(f: () ->{Str} 1) = new Count(...[f()])
 //│ Signature of spreadOne: (() ->{Str} 1) ->{Str} Count

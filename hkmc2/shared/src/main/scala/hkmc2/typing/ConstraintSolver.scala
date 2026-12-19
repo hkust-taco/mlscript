@@ -25,7 +25,17 @@ final class Cache:
   def discharge(scope: ConstraintScope, suffix: Ls[SubOr]): Unit =
     if forced.add(scope -> suffix) then scope.discharge(suffix)
 
-case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])(using Scope):
+case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType],
+    missing: Opt[MissingType])(using Scope):
+  /** Record the source of the current input before normalization. A new
+    * comparison starts its own evidence, so a failed guard or a different
+    * argument of the same call cannot lend its location to the error. */
+  def enter(input: Type, normalized: (Type, Type))(using KCtx): CCtx =
+    val nested = nest(normalized)
+    input match
+      case m: MissingType => nested.copy(missing = S(m))
+      case _ if missing.nonEmpty => nested.copy(missing = N)
+      case _ => nested
   def err(using ctx: KCtx)(using TL, Raise) = 
     given CCtx = this
     ctx.err(parents, origin, exp)
@@ -38,7 +48,7 @@ case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[
     )
 object CCtx:
   inline def init(origin: Term, exp: Opt[InfType])(using Scope) =
-    CCtx(new Cache, Nil, origin, exp)
+    CCtx(new Cache, Nil, origin, exp, N)
 
 object ConstraintSolver:
   private def log(msg: => Any)(using tl: TL) = tl.log(msg, false)
@@ -141,15 +151,31 @@ object ConstraintSolver:
   private def arrowPost(arrow: ClassLikeType, target: ClassLikeType): Ls[SubOr] =
     arrow.args.tail.lazyZip(target.args.tail).map((a, b) => SubOr(a.posPart, b.posPart, N))
 
+  /** The input accepted by this implementation at the target callback's
+    * width. Only an explicitly droppable suffix can be ignored. Giving its
+    * positions type Any preserves the complete argument tuple for overload
+    * discrimination and the guards on results and effects. */
+  private def callbackInput(impl: ClassLikeType, target: ClassLikeType)(using ctx: KCtx): Type =
+    val domain = impl.args.head.negPart
+    (impl.ov, target.ov) match
+      case (S(src), S(dst)) if src.params.droppable.nonEmpty || dst.params.droppable.nonEmpty =>
+        if !src.implements(dst) then Bot
+        else if src.params.arity == dst.params.arity then domain
+        else domain match
+          case TupleType(fields) =>
+            ctx.prim.tupTy(fields.map(_._2).padTo(dst.params.arity.leading, Top))
+          case _ => Bot
+      case _ => domain
+
   // D-Fun. Coverage and domain comparisons apply even if the result is never
   // observed. A result or effect comparison applies only on that arrow's domain.
   private def constrainArrows(arrows: Ls[ClassLikeType], target: ClassLikeType)
       (using ctx: KCtx, cctx: CCtx, tl: TL, raise: Raise): Unit =
     val in = target.args.head.negPart
-    val live = arrows.filterNot(a => cctx.cache.facts.below(a.args.head.negPart, Bot))
-    val cases = live.map: arrow =>
-      val domain = arrow.args.head.negPart
-      (if arrows.tail.isEmpty then Top else domain.discriminator, domain, arrow)
+    val cases = arrows.flatMap: arrow =>
+      val domain = callbackInput(arrow, target)
+      Option.unless(cctx.cache.facts.below(domain, Bot)):
+        (if arrows.tail.isEmpty then Top else domain.discriminator, domain, arrow)
     if cases.isEmpty || arrows.tail.nonEmpty then
       ctx.constrain(SubOr(in, cases.iterator.map(_._1).foldLeft[Type](Bot)(_ | _), N))
     cases.foreach: (pattern, domain, arrow) =>
@@ -192,15 +218,14 @@ object ConstraintSolver:
     * serve directly as the domains in the arrow rule. */
   private[logicsub] def guardedComponents(c: SubOr, facts: StructuralFacts)(using ctx: InfCtx): Ls[SubOr] =
     def unary(fn: ClassLikeType): Opt[Type] = fn.args.head.negPart.toBasic match
-      case ClassLikeType(sym = a, args = Nil, refinement = (label, in) :: Nil)
-          if a === ctx.prim.arrSym && label.name === "0" => Some(in)
+      case TupleType((_, in) :: Nil) if fn.ov.forall(_.params.droppable.isEmpty) => Some(in)
       case _ => None
     if c.cs.isDefined then return c :: Nil
     if facts.below(c.x, c.y) then return Nil
     (c.x.toBasic, c.y.toBasic) match
       case (src: ClassLikeType, dst: ClassLikeType) if isArrow(src) && isArrow(dst) =>
         val in = dst.args.head.negPart
-        SubOr(in, src.args.head.negPart, N) :: SubOr(in, Bot, Some(arrowPost(src, dst))) :: Nil
+        SubOr(in, callbackInput(src, dst), N) :: SubOr(in, Bot, Some(arrowPost(src, dst))) :: Nil
       case (src: ClassLikeType, dst: ClassLikeType) if src.sym === dst.sym && src.sym != ctx.prim.fnSym &&
           dst.refinement.forall(f => src.fieldsByLabel.contains(f._1)) =>
         recordObligations(src, src.args, dst, facts)
@@ -305,7 +330,13 @@ object ConstraintSolver:
         val c = rest.toDnf // always cache the normal form to avoid unexpected cache misses
         log(s"New bound: ${v.showDbg} :> ${c.showDbg}")
         cctx.nest(c -> v.toDnf) givenIn:
-          ctx.addlb(c, v)
+          // A later upper bound can fail after this comparison has ended.
+          // Keep the declaration on the inferred lower bound, while the
+          // normalized pair above remains the solver's visit key.
+          val lower = cctx.missing match
+            case S(m) if c == Disj.top => m
+            case _ => c
+          ctx.addlb(lower, v)
       case Conj(NF.Inter(xs @ (first :: rest)), excluded, N, N, _, _) if rest.exists(_.sym != first.sym) =>
         // Each nominal factor holds on the same value. Combine their views at
         // the requested declaration before comparing slots. A constraint on
@@ -336,8 +367,8 @@ object ConstraintSolver:
             recordObligations(x, src.args, y, cctx.cache.facts).foreach(ctx.constrain)
           case _ => requireAlternative(emptyAlternatives(x.strictComponents))
       case Conj(NF.Inter(xs @ (x :: _)), NF.Union(y :: Nil), N,N,_,_) =>
-        if x.sym === y.sym && x.ov.exists(k => y.args.isDefinedAt(k) && xs.forall(_.args.isDefinedAt(k))) then
-          val k = x.ov.get
+        if x.sym === y.sym && x.ov.exists(ov => y.args.isDefinedAt(ov.index) && xs.forall(_.args.isDefinedAt(ov.index))) then
+          val k = x.ov.get.index
           val u = xs.map(_.args(k).negPart.discriminator)
           val w = u.reduce[Type](_|_)
           val in = y.args(k)
@@ -402,7 +433,7 @@ object ConstraintSolver:
     val p = lhs.toDnf -> rhs.toDnf
     if cctx.cached(p) then log(s"Cached!")
     else tl.trace(s"CONSTRAINT ${lhs.showDbg} <: ${rhs.showDbg}"):
-      cctx.nest(p) givenIn:
+      cctx.enter(lhs, p) givenIn:
         (lhs & ~rhs).toDnf.cs.foreach: c =>
           if c.ps.isEmpty && c.ns.isEmpty then constrainConj(c)
           else constrainRigid(c, Set.empty, Set.empty)
@@ -415,7 +446,7 @@ object ConstraintSolver:
       val p = lhs.toDnf -> rhs
       if cctx.cached(p) then log(s"Cached!")
       else tl.trace(s"CONSTRAINT ${lhs.showDbg} <: ${rhs.showDbg}"):
-        cctx.nest(p) givenIn:
+        cctx.enter(lhs, p) givenIn:
           val choices = lhs.toBasic match
             case x: ClassLikeType if x.refinement.nonEmpty => recordAlternatives(x, alternatives)
             case _ => None
