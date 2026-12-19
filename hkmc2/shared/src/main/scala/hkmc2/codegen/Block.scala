@@ -238,7 +238,9 @@ sealed abstract class Block extends Product:
     case Assign(lhs: LocalVarSymbol, rhs, rest) => Set.single(lhs) ++ rhs.freeVars ++ rest.freeVars
     case AssignField(lhs, nme, rhs, rest) => lhs.freeVars ++ rhs.freeVars ++ rest.freeVars
     case AssignDynField(lhs, fld, kind, rhs, rest) => lhs.freeVars ++ fld.freeVars ++ rhs.freeVars ++ rest.freeVars
-    case Define(defn, rest) => defn.freeVars ++ rest.freeVars
+    // Lifting can produce long runs of small definitions. Extend the cached set
+    // for the remaining block so each definition can share most of that set.
+    case Define(defn, rest) => rest.freeVars ++ defn.freeVars
     case Scoped(syms, body) => body.freeVars -- syms
     case End(msg) => Set.empty
     case Unreachable(msg) => Set.empty
