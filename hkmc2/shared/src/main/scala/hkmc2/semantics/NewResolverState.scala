@@ -15,7 +15,9 @@ object NewResolverState:
     * its exporter. Allocate a namespace only when it receives an entry.
     */
   final class Cache[K, V](select: NewResolverState => Cache[K, V], copy: V => V):
-    private val entries = mutable.Map.empty[ResolutionContext, mutable.Map[K, V]]
+    // Concrete HashMap calls let Scala.js inline the by-name default on
+    // each lookup. The abstract Map calls allocate a thunk even on hits.
+    private val entries = mutable.HashMap.empty[ResolutionContext, mutable.HashMap[K, V]]
     // Null is only a lookup miss; stored values are non-null (including None).
     // Keep hits allocation-free despite looking up both a context and a key.
     private def own(key: K)(using context: ResolutionContext): V | Null =
@@ -64,7 +66,7 @@ object NewResolverState:
     def update(key: K, value: V)(using context: ResolutionContext): Unit =
       assert(this eq select(context.state), "A resolver table must belong to the current consumer")
       assert(value != null, "Resolver cache values must be non-null")
-      entries.getOrElseUpdate(context, mutable.Map.empty)(key) = value
+      entries.getOrElseUpdate(context, mutable.HashMap.empty)(key) = value
 
   /** Facts about one tuple in a consuming graph. Resolve each component only
     * on demand. In particular, a positional match needs no Array element union
@@ -114,7 +116,7 @@ object NewResolverState:
       result
 
   final class Seen[A](select: NewResolverState => Seen[A]):
-    private val entries = mutable.Map.empty[ResolutionContext, mutable.Set[A]]
+    private val entries = mutable.HashMap.empty[ResolutionContext, mutable.Set[A]]
     def apply(value: A)(using context: ResolutionContext): Bool =
       assert(this eq select(context.state), "A resolver table must belong to the current consumer")
       val scope = entries.getOrElse(context, null)
@@ -376,7 +378,7 @@ final class NewResolverState(val owner: Elaborator.State):
   // A result host supplies all successful matches to the same destination
   // and activation. Replaying it per input would pair every prefix with every suffix.
   private[semantics] val patternSubscriptions:
-      Seen[(Pattern.Transform | DefinedPatternShape, FlowSymbol | TempSymbol, TypeSubstitution)] =
+      Seen[(Pattern.Transform | DefinedPatternShape | RebuiltOutput[Term], FlowSymbol | TempSymbol, TypeSubstitution)] =
     new Seen(_.patternSubscriptions)
   // A pattern use captures the definition that it names exactly when it occurs
   // inside that definition. See NewResolver.recursivePatternSpread.
@@ -498,6 +500,7 @@ final class ResolutionContext private[semantics] (
     * context or changes either endpoint's originating graph.
     */
   def withInstances(substitution: TypeSubstitution): ResolutionContext =
+    if substitution eq instances then return this
     val base = contextBase.getOrElse(this)
     val canonical = TypeSubstitution.canonical(substitution)
     if canonical.isEmpty then base
@@ -533,7 +536,8 @@ final class ResolutionContext private[semantics] (
   // Views share the consumer's host copies, but consult the source's bindings and
   // memoized nodes individually. Creating a view never traverses a source map.
   private[hkmc2] def inGraph(graph: ResolutionContext): ResolutionContext =
-    rebase(graph.contextBase.getOrElse(graph), state).withInstances(instances)
+    if graph eq this then this
+    else rebase(graph.contextBase.getOrElse(graph), state).withInstances(instances)
   private def rebase(graph: ResolutionContext, destination: NewResolverState): ResolutionContext =
     // A callback registered in this consuming unit already names its graph.
     // Sending it through the current import view would create X(Y(X(...)))
@@ -1246,13 +1250,13 @@ private[semantics] final class MemberResults extends Host[MemberResult]:
 private[semantics] final class TermShapeHost extends Host[TermShape]:
   def showDbg(using DebugPrinter): Str = "instance views"
   def publish(shape: TermShape)(using ResolutionContext): Unit =
-    if currentShapes.add(shape) then notifyShapeListeners(shape)
+    inferenceHost.publish(shape)
   def listen(listener: ResolutionContext.Listener)(using ResolutionContext): Unit =
     subscribeToShapes(listener)
 
 private[semantics] final class TypeDependencyHost extends Host[Set[VarSymbol]]:
   def showDbg(using DebugPrinter): Str = "type dependencies"
   def publish(binders: Set[VarSymbol])(using ResolutionContext): Unit =
-    if currentShapes.add(binders) then notifyShapeListeners(binders)
+    inferenceHost.publish(binders)
   def listen(listener: ShapeListener[Set[VarSymbol]])(using ResolutionContext): Unit =
     subscribeToShapes(listener)

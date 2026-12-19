@@ -1847,8 +1847,10 @@ class NewResolver:
     * Namespace priorities belong to the use and are kept outside the semantic path.
     */
   private def typeEndpoint(bound: DeclaredType, marks: Ls[Marks])(using ResolutionContext): DeclaredType | ContextualType =
-    val (base, previous) = bound.shapes match
-      case TypeShape.Contextual(reference) :: Nil =>
+    // A recursive spread can supply many alternatives. Only a singleton
+    // can be a contextual reference, so avoid copying the union at each use.
+    val (base, previous) = bound.interpretation.orElse(bound.resolution.currentShapes.single) match
+      case S(TypeShape.Contextual(reference)) =>
         (reference.tpe.instantiate(bound.instances).withOrigin(bound.origin), reference.marks)
       case _ => (bound.withoutNamespaces, Nil)
     softAssert(!base.resolution.currentShapes.exists:
@@ -3910,16 +3912,6 @@ class NewResolver:
     val instances = rctx.instances
     decision.subscribeToShapes(keepsInput => receive(keepsInput)(using rctx.withInstances(instances)))
 
-  /** Deliver to `matched` the output of a class, tuple or record pattern that matches `input`:
-    * `input` itself, or the value of `output` where the pattern returns a new value. A pattern
-    * without `output` is known to return its input.
-    */
-  private def matchRebuilt(input: Shape, output: Opt[RebuiltOutput[Term]])(matched: ShapeListener[Shape])(using ResolutionContext): Unit =
-    output match
-      case N => matched(input)
-      case S(rebuilt) => listenDecision(rebuilt.decision): keepsInput =>
-        if keepsInput then matched(input) else listenTerm(rebuilt.term)(matched)
-
   /** Deliver to `receive` the values of `shape`, which a pattern matches or returns. Reading the
     * value of a symbol reports its errors on `source`.
     */
@@ -3955,8 +3947,15 @@ class NewResolver:
     // named pattern receives an input, its result host supplies *all* results for
     // this destination. Replaying them for every suffix multiplies the work at
     // each link of a chain such as `Reduce as Parse`.
-    def needsSubscription(source: Pattern.Transform | DefinedPatternShape)(using ResolutionContext): Bool =
+    def needsSubscription(source: Pattern.Transform | DefinedPatternShape | RebuiltOutput[Term])(using ResolutionContext): Bool =
       destination.forall(target => rctx.state.patternSubscriptions.add((source, target, rctx.instances)))
+    // A decision can deliver both outcomes. Retain every input for the
+    // preserving case, but observe the shared rebuilt value only once.
+    def matchRebuilt(input: Shape, output: Opt[RebuiltOutput[Term]])(using ResolutionContext): Unit = output match
+      case N => matched(input)
+      case S(rebuilt) => listenDecision(rebuilt.decision): keepsInput =>
+        if keepsInput then matched(input)
+        else if needsSubscription(rebuilt) then listenTerm(rebuilt.term)(matched)
     def unknownOutput: UnknownValueShape = this.unknownOutput(pattern)
     // Negation filters the input, never a transformed output. Only discard a
     // candidate when the whole shape must match the excluded pattern. In
@@ -4036,7 +4035,7 @@ class NewResolver:
         side(left, 0)
         side(right, 1)
         pair match
-          case S(output) => listenTerm(output.term)(matched)
+          case S(output) => if needsSubscription(output) then listenTerm(output.term)(matched)
           case N => matched(unknownOutput)
       case union @ Pattern.Composition(true, left, right) =>
         union.joins.foreach: join =>
@@ -4077,7 +4076,7 @@ class NewResolver:
             softAssert(reads.nonEmpty || fields.isEmpty, "The elaborator records where a record pattern reads its fields")
             fields.iterator.zipWithIndex.foreach:
               case ((_, pat), index) => matchField(unknown, pat, index)
-        matchRebuilt(shape, output)(matched)
+        matchRebuilt(shape, output)
       case trans @ Pattern.Transform(pat, _, transform) =>
         // A transformation can be constant. Its result alone says nothing about
         // whether the input passed the nominal test in this alternative.
@@ -4162,7 +4161,7 @@ class NewResolver:
                     case Pattern.Wildcard() => output.foreach(rebuilt => listenDecision(rebuilt.decision): keepsInput =>
                       if !keepsInput then read)
                     case _ => read
-                matchRebuilt(sh, output)(matched)
+                matchRebuilt(sh, output)
             // A structural annotation describes possible class instances too.
             // A successful class test supplies the tested class's declared
             // interface even when the input did not have a nominal interface.
@@ -4255,7 +4254,6 @@ class NewResolver:
               listenValueHost(parameter)(argument => listenConstraintViews(argument)(matchArgument))
         ctor.subscribeToShapes(listenConstructor)
       case pat @ Pattern.Tuple(leading, spread) =>
-        val trailing = spread.fold(Nil)(_._3)
         val output = rctx.tuplePatternOutput(pat)
         // `index` is the position of `element` among the leading patterns, the middle pattern
         // and the trailing patterns, which is also the position of its output slot.
@@ -4264,7 +4262,7 @@ class NewResolver:
             output.foreach(rebuilt => publishActivated(rebuilt.slots(index), result))
         // The matcher returns the input unless a sub-pattern changes an element.
         // The spread kind then determines whether to rebuild an array or a lazy concatenation.
-        def result(input: TermShape)(using ResolutionContext): Unit = matchRebuilt(input, output)(matched)
+        def result(input: TermShape)(using ResolutionContext): Unit = matchRebuilt(input, output)
         // The prelude and runtime elaborate before the slicing helper is available.
         val lazySpread = spread.exists(_._1 is SpreadKind.Lazy) && State.runtimeSymbolsInitialized
         def matchSlice(rest: Pattern)(using ResolutionContext): Unit =
@@ -4276,9 +4274,9 @@ class NewResolver:
           val captured = summon[SrcScope].captureFromRoot(slice)(captureType)
           matchElement(instanceShape(captured), rest, leading.length)
         def tupleBindings(tuple: TupleShape, marks: Marks, input: TermShape)(using ResolutionContext): Unit =
-          val arity = Arity(leading.length, leading.length, spread.nonEmpty, trailing.length)
+          val arity = pat.arity
           if tuple.layout.accepts(arity) then
-            val patterns = (leading.iterator ++ spread.iterator.flatMap((_, rest, trailing) => rest :: trailing)).toVector
+            val patterns = pat.elements
             def deliver(index: Int, element: Pattern, value: TermShape)(using ResolutionContext): Unit =
               value.exit(marks) match
                 case candidate: TermShape => matchElement(candidate, element, index)
@@ -6152,7 +6150,7 @@ class NewResolver:
     aggregate.replayShapes(listener)
     if first then
       start: shape =>
-        if aggregate.currentShapes.add(shape) then aggregate.notifyShapeListeners(shape)
+        aggregate.inferenceHost.publish(shape)
 
   /** Two activations can contribute to the same result if they agree on every shared binder. */
   private def compatibleActivations(requested: TypeSubstitution, instances: TypeSubstitution): Bool =
@@ -6181,15 +6179,15 @@ class NewResolver:
     listenValueHost(rctx.memberVariable(sym))(receive)
 
   private def listen(trm: Term, discardMarks: Bool)(receive: ShapeListener[Shape])(using ResolutionContext): Unit =
-    val listener = activationListener(receive)
     log(dbg"listen: trm = ${trm.showDbg}")
     // A literal has one immutable shape. Overlapping tuple slices can read it
     // many times, but only its first read needs to observe the builtin class.
     trm match
       case literal: Lit => introShapes.get(literal) match
-        case S(shape) => return listener(shape)
+        case S(shape) => return receive(instantiateShape(shape, rctx.instances))
         case N => ()
       case _ => ()
+    val listener = activationListener(receive)
     trm.addShapeListener(listener)
     trm match
     case _: SynthSel =>

@@ -113,8 +113,6 @@ module DebugCompanion with
 //│ ~> member:Int⁰^class:DebugCompanion⁰
 //│ transportType type of member:Int⁰ (previous = List(), marks = List(↘⟨class:DebugCompanion⁰⟩ϵ))
 //│ | .exit InstanceShape(missing) (↘⟨class:DebugCompanion⁰⟩ϵ)
-//│ | | .exit InstanceShape(missing) (ϵ)
-//│ | | = InstanceShape(missing)
 //│ | = MarkedShape(InstanceShape(missing), ↘⟨class:DebugCompanion⁰⟩ϵ)
 //│ Processing class definition Ident(DebugCompanion)
 //│ | Companion: Some(module:DebugCompanion¹)

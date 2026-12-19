@@ -432,16 +432,20 @@ sealed trait TermShape extends Shape, ShapeLike:
   
   def exit(marks: Marks)(using TL): TermShape | NoShape =
   tl.trace[TermShape | NoShape](dbg".exit $shwDbg (${marks.showDbg})", res => s"= ${res.shwDbg}"):
-    marks match
-    case NoMarks => this
-    case EntryMark(sym, id, rest) =>
-      exit(rest) match
-      case NoShape =>  NoShape
-      case ex: TermShape => MarkedShape.enter(ex, sym, id)
-    case ExitMark(sym, id, rest) =>
-      exit(rest) match
-      case NoShape =>  NoShape
-      case ex: TermShape => MarkedShape.exit(ex, sym, id)
+    this match
+    // An unmarked value has no entry to cancel. Reuse the normalized path
+    // unless the value discards exits (see MarkedShape.exit).
+    case value: NonMarkedShape if !value.isSelfContained => Marked(value, marks)
+    case _ => marks match
+      case NoMarks => this
+      case EntryMark(sym, id, rest) =>
+        exit(rest) match
+        case NoShape =>  NoShape
+        case ex: TermShape => MarkedShape.enter(ex, sym, id)
+      case ExitMark(sym, id, rest) =>
+        exit(rest) match
+        case NoShape =>  NoShape
+        case ex: TermShape => MarkedShape.exit(ex, sym, id)
   
   def exit(revMarkss: Ls[Marks])(using TL): TermShape | NoShape = revMarkss match
     case Nil => this
