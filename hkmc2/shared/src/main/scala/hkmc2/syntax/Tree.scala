@@ -441,6 +441,8 @@ enum Tree extends AutoLocated:
       ProperNew(bodo, rfto).withLocOf(this)
     case InfixApp(Desugared(ProperNew(bodo, N)), Keywrd(Keyword.`with`), rhs: Block) =>
       ProperNew(bodo, S(rhs)).withLocOf(this)
+    case Reft(Desugared(ProperNew(bodo, N)), rhs) =>
+      ProperNew(bodo, S(rhs)).withLocOf(this)
     
     case _ => this
   
