@@ -12,12 +12,67 @@ fun different(a, b) = a != b
 //│ Signature of equal: (⊤, ⊤) -> Bool
 //│ Signature of different: (⊤, ⊤) -> Bool
 
+// A curried import binds its type parameters across both parameter lists.
+:js
+:expect 42
+Predef.andThen((x: Int) => x + 1, (x: Int) => x + 1)(40)
+//│ = 42
+//│ Type: Int
+
 // The signature on a statically selected function includes its latent effect.
 declare module Operations {
   fun read: Int ->{Str} Bool
+  fun accepts(x: Int): Bool
+  fun incomplete(x): Bool
+  fun optional(x?: Int): Bool
+  fun identity[A](x: A): A
+  fun lookup(x: Int): (Int ->{Str} Bool)
 }
 fun use(x: Int) = Operations.read(x)
 //│ Signature of use: (Int) ->{Str} Bool
+
+// An inline header supplies both the domain and result of the selected function.
+fun check(x) = Operations.accepts(x)
+//│ Signature of check: (Int) -> Bool
+
+:e
+Operations.accepts(2.5)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Operations.accepts(2.5)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  2.5  <:  Int
+//│ Type: Bool
+
+// Bind the header's type parameter afresh at each call.
+[Operations.identity(1), Operations.identity("ok")]
+//│ Type: Object & {0: 1, 1: "ok"}
+
+// The arrow in the result annotation describes the returned function.
+fun lookup(x: Int) = Operations.lookup(x)
+//│ Signature of lookup: (Int) -> (Int) ->{Str} Bool
+
+// A result annotation alone gives no type for the argument.
+:e
+Operations.incomplete(1)
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'incomplete' of module 'Operations'.
+//│ ║  l.+1: 	Operations.incomplete(1)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+//│ Type: ‹error›
+
+// Optional and variadic parameters cannot describe a fixed-arity function.
+:e
+Operations.optional()
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'optional' of module 'Operations'.
+//│ ║  l.+1: 	Operations.optional()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ Type: ‹error›
+
+:e
+Predef.foldr
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'foldr' of module 'Predef'.
+//│ ║  l.+1: 	Predef.foldr
+//│ ╙──      	^^^^^^^^^^^^
+//│ Type: ‹error›
 
 // A member without a complete signature has no type to read. The diagnostic
 // locates the selection, including when Predef is its implicit receiver.
