@@ -1,0 +1,46 @@
+:.
+
+// The result annotation describes the value after both calls.
+fun combine(x)(y: Bool): [Int, Bool] = [x, y]
+combine(1)(true)
+//│ Signature of combine: (Int) -> (Bool) -> [Int, Bool]
+//│ Type: [Int, Bool]
+
+:e
+combine('bad)(true)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	combine('bad)(true)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: [Int, Bool]
+
+:js
+:expect [1, "s"]
+class Choice(val stop: Bool) {
+  fun first(x)(done: Bool) = if done then x else second(x)(stop)
+  fun second(x)(done: Bool) = if done then x else first(x)(stop)
+}
+let c = new Choice(true)
+[c.first(1)(false), c.second('s)(false)]
+//│ = [1, "s"]
+//│ c = Choice(true)
+//│ Signature of first: ['x] -> ('x) -> (Bool) -> 'x
+//│ Signature of second: ['x] -> ('x) -> (Bool) -> 'x
+//│ Type: [1, "s"]
+
+:e
+c.second('bad)(false) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	c.second('bad)(false) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// Each application incurs its own latent effect.
+fun delayed(f: Int ->{Str} Bool)(x) = f(x)
+fun firstCall(f: Int ->{Str} Bool) = delayed(f)
+fun bothCalls(f: Int ->{Str} Bool) = delayed(f)(1)
+//│ Signature of delayed: ((Int) ->{Str} Bool) -> (Int) ->{Str} Bool
+//│ Signature of firstCall: ((Int) ->{Str} Bool) -> (Int) ->{Str} Bool
+//│ Signature of bothCalls: ((Int) ->{Str} Bool) ->{Str} Bool

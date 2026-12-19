@@ -7,13 +7,10 @@ val v = 1
 v
 //│ Type: 1
 
-:e
 fun curried(x)(y) = x
 curried(1)(2)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'curried'.
-//│ ║  l.+1: 	fun curried(x)(y) = x
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
-//│ Type: ‹error›
+//│ Signature of curried: ['x] -> ('x) -> (⊤) -> 'x
+//│ Type: 1
 
 // A bodyless declaration supplies its parameter list even without annotations.
 fun declared(x)

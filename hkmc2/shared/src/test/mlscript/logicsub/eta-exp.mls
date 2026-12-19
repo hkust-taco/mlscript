@@ -1,11 +1,8 @@
 :.
 
 
-:fixme
 fun foo(x)(y) = [x as Int, y as Str]
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'foo'.
-//│ ║  l.+1: 	fun foo(x)(y) = [x as Int, y as Str]
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of foo: (Int) -> (Str) -> [Int, Str]
 
 fun foo(x) = y => [x as Int, y as Str]
 //│ Signature of foo: (Int) -> (Str) -> [Int, Str]

@@ -1420,7 +1420,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case cls: (ClassDef | ModuleOrObjectDef) =>
             classes(cls.sym) = new PendingClass(cls, group, ctx, shared)
           case td @ TermDefinition(body = S(body)) if DefinitionGroups.delayed(td) && !ctx.env.contains(td.sym) &&
-              td.params.sizeIs <= 1 && !td.params.exists(_.flags.ctx) =>
+              !td.params.exists(_.flags.ctx) =>
             pending(td.sym) = new PendingFunction(td, implementation(td, body), group, ctx, shared)
           case td: TermDefinition if recursive && td.k.isInstanceOf[syntax.Val] &&
               !generated(td) && !ctx.env.contains(td.sym) =>
@@ -1435,7 +1435,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           // annotation: a separate signature is another statement of the block.
           case td: TermDefinition if resultWrapper(td).nonEmpty =>
             td.resultWrapperAnnotation.foreach(unsupportedResultWrapper(td, _))
-          case td @ TermDefinition(body = S(body)) if DefinitionGroups.delayed(td) && td.params.sizeIs <= 1 =>
+          case td @ TermDefinition(body = S(body)) if DefinitionGroups.delayed(td) =>
             ctx.evaluation.fresh:
               pending.get(td.sym) match
                 case S(fn) => functions += fn -> fn.infer()
