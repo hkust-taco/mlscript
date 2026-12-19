@@ -18,6 +18,10 @@ harness and sampling plan, saves the measurements in `pr-base.json`, and reuses 
 for rechecks. If the publisher cannot recover the tested baseline, it publishes the PR's
 measurements without attributing any changes to the PR.
 
+If the target branch points to a different commit when the publisher writes the report,
+the PR comment, job summary and dashboard flag the difference and show both commits.
+The comparison and any rechecks remain tied to the tested base.
+
 Pushes to `hkmc2` check for regressions even if the PR had no performance run.
 Before selecting up to five regressions to recheck, the worker skips metrics the
 performance bot already marked as reproduced slowdowns on the merged PR's final

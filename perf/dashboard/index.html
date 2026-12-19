@@ -228,6 +228,11 @@ function render() {
       ` · <a href="${esc(PR.home)}">hkmc2 dashboard</a>`
     : `Latest: <a href="${esc(last.commit.url)}">${esc(short(last.commit))}</a> ${esc(title(last.commit))}`) +
     ` · ${esc(new Date(last.commit.timestamp).toLocaleString())} · ${rows.length} of ${all.length} commits shown`;
+  if (PR?.baseChange) {
+    const {tested, ref, tip} = PR.baseChange;
+    $('meta').innerHTML += `<br><strong class="worse">⚠ The PR base changed.</strong> This run used <code>${esc(tested.slice(0, 8))}</code>. ` +
+      `At publication, <code>${esc(ref)}</code> pointed to <code>${esc(tip.slice(0, 8))}</code>.`;
+  }
 
   // —— Summary ——
   const ratio = (n, a, b) => { const x = val(a, n), y = val(b, n); return x && y ? x / y : NaN; };

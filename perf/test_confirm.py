@@ -332,6 +332,12 @@ class PRBaselineTests(unittest.TestCase):
     TIME = {"name": "compiled / patterns / run / JS (4 to 256)", "unit": "us", "value": 46.7}
     MEMORY = {"name": "nofib / compile / JS retained heap", "unit": "MB", "value": 344}
 
+    def test_unavailable_baseline_preserves_the_tested_commit_for_the_warning(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(confirm, "build_base", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                confirm.pr_baseline(None, self.SHA, "base", tmp)
+            self.assertEqual(json.loads(Path(tmp, "pr-base.json").read_text()), {"sha": self.SHA})
+
     def test_pins_published_base_even_without_flags(self):
         results = {"time": [self.TIME], "memory": [self.MEMORY]}
         base, latest = {"id": self.SHA}, {"id": "b" * 40}

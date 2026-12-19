@@ -115,13 +115,16 @@ def pr_baseline(data, sha, directory, results_dir):
     history = compare.history_at(data, sha)
     checkout = None
     record = {"sha": sha}
+    # The publisher can detect a changed target even if measuring the base fails.
+    path = Path(results_dir, "pr-base.json")
+    path.write_text(json.dumps(record))
     if history is None:
         bench.log(f"No complete dashboard results for PR base {sha[:8]}. Measuring it here.")
         checkout = build_base(sha, directory, scala_js=True)
         measured = bench.measure(checkout, bench.iterations(False))
         record["results"] = {"time": measured.time, "memory": measured.memory}
+        path.write_text(json.dumps(record))
         history = compare.measured_history({"id": sha}, record["results"])
-    Path(results_dir, "pr-base.json").write_text(json.dumps(record))
     return history, checkout
 
 

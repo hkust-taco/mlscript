@@ -32,7 +32,18 @@ function render(base) {
 test('PR comparisons use the recorded baseline even outside the visible history', () => {
   const {meta, summary} = render('complete');
   assert.match(meta.innerHTML, /compared with hkmc2 at <a href="\/complete">/);
+  assert.doesNotMatch(meta.innerHTML, /The PR base changed/);
   assert.match(summary.innerHTML, /latency<\/a><\/td><td>10\.0 ms<\/td><td>15\.0 ms<\/td><td class="worse">\+50\.0%/);
+});
+
+test('A change of target at publication leaves comparisons on the tested base', () => {
+  const baseChange = {tested: 'aaaaaaaa', ref: 'stack/<next>', tip: 'bbbbbbbb'};
+  const {meta, summary} = renderData({pr: {base: baseChange.tested, baseChange}, entries: {Time: [
+    entry(baseChange.tested, 1, 'latency', 10, 'ms'),
+    {...entry('feature', 2, 'latency', 11, 'ms'), pr: true},
+  ]}});
+  assert.match(meta.innerHTML, /The PR base changed.*aaaaaaaa.*stack\/&lt;next&gt;.*bbbbbbbb/);
+  assert.match(summary.innerHTML, /\+10\.0%/);
 });
 
 test('PR pages with no recorded baseline omit comparisons with hkmc2', () => {

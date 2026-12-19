@@ -90,7 +90,7 @@ class CommentTests(unittest.TestCase):
 
     def comment(self, results, base, ranges=None, confirmation=None):
         return pr_page.comment(results, base, self.base_commit, ranges or {}, confirmation, self.commit,
-                               "https://example.com/page", "https://example.com/run")
+                               "https://example.com/page", "https://example.com/run", "")
 
     def test_lists_the_largest_changes_over_the_threshold(self):
         results = {"time": [bench(f"t{i}", 100 + 10 * i) for i in range(8)], "memory": [bench("m", 100, "MB")]}
@@ -211,7 +211,7 @@ class CommentTests(unittest.TestCase):
         self.assertNotIn("measured again", text)
 
     def test_without_baseline(self):
-        text = pr_page.comment({"time": [bench("t", 1)], "memory": []}, {}, None, {}, None, self.commit, "p", "r")
+        text = pr_page.comment({"time": [bench("t", 1)], "memory": []}, {}, None, {}, None, self.commit, "p", "r", "")
         self.assertIn("No comparison was made.", text)
 
 
@@ -272,6 +272,12 @@ class DataTests(unittest.TestCase):
 
 
 class PublishTests(unittest.TestCase):
+    def test_warning_requires_two_distinct_commits_and_quotes_the_branch_name(self):
+        target = {"sha": "a" * 40, "ref": "stack/`topic`"}
+        for tested in (target["sha"], None):
+            self.assertEqual(pr_page.base_warning(tested, target, "org/repo"), "")
+        self.assertIn("`` stack/`topic` ``", pr_page.base_warning("b" * 40, target, "org/repo"))
+
     def test_unpublished_base_survives_retargeting_and_a_later_dashboard_update(self):
         sha = "a" * 40
         run = {"repository": {"full_name": "org/repo"}, "created_at": "2026-12-19", "html_url": "run"}
@@ -283,22 +289,25 @@ class PublishTests(unittest.TestCase):
             root = Path(tmp)
             other = {"commit": {"id": pr["base"]["sha"]}, "benches": results["time"]}
             pr_page.write_page(root / "dev/bench", {"entries": {"Time": [other], "Memory": [other]}})
-            self.assertIsNone(pr_page.comparison_history(root, run, root))
+            self.assertEqual(pr_page.comparison_history(root, run, root), (None, None))
             record = root / "pr-base.json"
             record.write_text(json.dumps({"sha": sha}))
-            self.assertIsNone(pr_page.comparison_history(root, run, root))
+            self.assertEqual(pr_page.comparison_history(root, run, root), (sha, None))
             record.write_text(json.dumps({"sha": sha, "results": measured, "url": "unsafe"}))
-            history = pr_page.comparison_history(root, run, root)
-            pr_page.write_report(root, root / "report", results, None, run, pr, commit, history)
+            pr_page.write_report(root, root / "report", results, None, run, pr, commit, root)
             data = pr_page.compare.parse_data((root / "pr/720/data.js").read_text())
             self.assertEqual(data["pr"]["base"], sha)
+            self.assertEqual(data["pr"]["baseChange"], {"tested": sha, "ref": "hkmc2", "tip": "b" * 40})
             self.assertEqual(data["pr"]["noiseRanges"], {})
             self.assertEqual([e["commit"]["id"] for e in data["entries"]["Time"]], [sha, commit["id"]])
             for name in ("comment.md", "summary.md"):
                 report = (root / "report" / name).read_text()
+                self.assertIn("> [!WARNING]", report)
                 self.assertIn(f"https://github.com/org/repo/commit/{sha}", report)
+                self.assertIn(f"https://github.com/org/repo/commit/{pr['base']['sha']}", report)
                 self.assertIn("+10.0%", report)
-                self.assertNotIn("hkmc2", report)
+                self.assertNotIn("| Metric | hkmc2 |", report)
+                self.assertNotIn("last 20", report)
 
     def test_rejects_untrusted_baseline_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -337,7 +346,9 @@ class PublishTests(unittest.TestCase):
 
             (root / "time.json").write_text(json.dumps([bench("t", 15)]))
             (root / "memory.json").write_text(json.dumps([bench("m", 20, "MB")]))
-            pr = {"number": 7, "title": "Feature", "html_url": "https://example.org/pr/7"}
+            pr = {"number": 7, "title": "Feature", "html_url": "https://example.org/pr/7",
+                  "base": {"ref": "hkmc2", "sha": base["id"]}}
+            advanced = {**pr, "base": {"ref": "hkmc2", "sha": newer["id"]}}
             commit = {"sha": "0123456789", "commit": {"message": "Feature", "committer": {"date": "2026-01-01"}}}
             run = {"head_sha": commit["sha"], "html_url": "https://example.org/run",
                    "repository": {"id": 1, "full_name": "org/repo"},
@@ -346,7 +357,7 @@ class PublishTests(unittest.TestCase):
             event.write_text(json.dumps({"workflow_run": run}))
             argv = ["pr_page.py", "--publish", "--pages", str(pages), "--out", str(out),
                     "--event", str(event), "--results", str(root)]
-            with patch.object(sys, "argv", argv), patch.object(pr_page, "api", side_effect=[pr, commit]), \
+            with patch.object(sys, "argv", argv), patch.object(pr_page, "api", side_effect=[pr, commit, advanced]), \
                     patch.object(pr_page.time, "sleep") as sleep:
                 pr_page.main()
             sleep.assert_called_once()
@@ -354,8 +365,11 @@ class PublishTests(unittest.TestCase):
             for path in ("pr/7/data.js", "pr/7/01234567/data.js"):
                 data = pr_page.compare.parse_data(git(remote, "show", "gh-pages:" + path))
                 self.assertEqual(data["pr"]["base"], base["id"])
+                self.assertEqual(data["pr"]["baseChange"]["tip"], newer["id"])
                 self.assertEqual([e["commit"]["id"] for e in data["entries"]["Time"]], [base["id"], commit["sha"]])
             for name in ("comment.md", "summary.md"):
                 report = (out / name).read_text()
                 self.assertIn(base["url"], report)
+                self.assertIn("> [!WARNING]", report)
+                self.assertIn(newer["id"], report)
                 self.assertIn("+50.0%", report)

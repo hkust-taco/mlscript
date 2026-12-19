@@ -83,12 +83,12 @@ SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def comparison_history(results_dir, run, pages):
-    """Resolve the baseline recorded by the worker. The PR may have been retargeted
-    since checkout, and the dashboard may have advanced during measurement or publication."""
+    """Return the tested base SHA and any measurements available for it.
+    The PR may have been retargeted since checkout, and the dashboard may have advanced."""
     path = Path(results_dir, "pr-base.json")
     if not path.exists():
         # An older worker or a failed comparison can leave only the head results.
-        return None
+        return None, None
     record = json.loads(path.read_text())
     if not isinstance(record, dict) or not isinstance(record.get("sha"), str) or not SHA.fullmatch(record["sha"]):
         raise ValueError("pr-base.json: expected a full base commit SHA")
@@ -98,11 +98,11 @@ def comparison_history(results_dir, run, pages):
         repo = run["repository"]["full_name"]
         commit = {"id": sha, "url": f"https://github.com/{repo}/commit/{sha}",
                   "timestamp": run["created_at"], "message": "PR base measured in this run"}
-        return compare.measured_history(commit, validate(record["results"]))
+        return sha, compare.measured_history(commit, validate(record["results"]))
     data_js = Path(pages, "dev", "bench", "data.js")
     if data_js.exists():
-        return compare.history_at(compare.parse_data(data_js.read_text()), sha)
-    return None
+        return sha, compare.history_at(compare.parse_data(data_js.read_text()), sha)
+    return sha, None
 
 
 def validate_confirmation(confirmation):
@@ -271,11 +271,26 @@ def metric_row(bench, old, change, marked):
             f"{change:+.1%}{compare.mark(change, marked)} |")
 
 
-def comment(results, base, base_commit, ranges, confirmation, commit, page_url, run_url):
+def base_warning(tested, target, repo):
+    """Warn when the PR targets a different commit at publication, even without baseline measurements."""
+    if not tested or tested == target["sha"]:
+        return ""
+    ref, tip = target["ref"], target["sha"]
+    # Git allows backticks in branch names. Keep the whole ref inside one Markdown code span.
+    fence = "`" * (1 + max(map(len, re.findall(r"`+", ref)), default=0))
+    branch = f"{fence} {ref} {fence}" if "`" in ref else f"`{ref}`"
+    url = f"https://github.com/{repo}/commit"
+    return (f"> [!WARNING]\n> **The PR base changed.** This run used [`{tested[:8]}`]({url}/{tested}). "
+            f"At publication, {branch} pointed to [`{tip[:8]}`]({url}/{tip}).")
+
+
+def comment(results, base, base_commit, ranges, confirmation, commit, page_url, run_url, warning):
     """A short Markdown summary of the run, linking its page. `ranges` are the noise ranges of the
     metrics on hkmc2 (see compare.noise_ranges), and `confirmation` is the validated output of
     perf/confirm.py, or None."""
     lines = [comment_heading(commit), ""]
+    if warning:
+        lines += [warning, ""]
     if not base_commit:
         lines.append("Measurements for the tested PR base are unavailable. No comparison was made.")
     else:
@@ -355,8 +370,10 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
     return "\n".join(lines) + "\n"
 
 
-def write_report(pages, out, results, confirmation, run, pr, commit, history):
+def write_report(pages, out, results, confirmation, run, pr, commit, results_dir):
     """Write the PR pages, comment and summary against the tested base."""
+    tested, history = comparison_history(results_dir, run, pages)
+    warning = base_warning(tested, pr["base"], run["repository"]["full_name"])
     base, base_commit = compare.baseline(history)
     ranges = compare.noise_ranges(history, base_commit)
 
@@ -374,6 +391,8 @@ def write_report(pages, out, results, confirmation, run, pr, commit, history):
         json.dump(runs, f, separators=(",", ":"), ensure_ascii=False)
 
     data = pr_data(history, runs, pr, base_commit, ranges)
+    if warning:
+        data["pr"]["baseChange"] = {"tested": tested, "ref": pr["base"]["ref"], "tip": pr["base"]["sha"]}
     run_dir = commit["id"][:8]
     write_page(os.path.join(pr_dir, run_dir), data)
     write_page(pr_dir, data)
@@ -383,10 +402,12 @@ def write_report(pages, out, results, confirmation, run, pr, commit, history):
     with open(os.path.join(out, "pr"), "w") as f:
         f.write(str(pr["number"]))
     with open(os.path.join(out, "comment.md"), "w") as f:
-        f.write(comment(results, base, base_commit, ranges, confirmation, commit, page_url, run["html_url"]))
+        f.write(comment(results, base, base_commit, ranges, confirmation, commit, page_url, run["html_url"], warning))
     with open(os.path.join(out, "summary.md"), "w") as f:
-        f.write(f"### Performance of PR #{pr['number']} at `{commit['id'][:8]}`\n\n[Dashboard of this run]({page_url})\n\n"
-                + compare.table(results, base, base_commit, ranges))
+        f.write(f"### Performance of PR #{pr['number']} at `{commit['id'][:8]}`\n\n[Dashboard of this run]({page_url})\n\n")
+        if warning:
+            f.write(warning + "\n\n")
+        f.write(compare.table(results, base, base_commit, ranges))
 
 
 def main():
@@ -416,8 +437,9 @@ def main():
             time.sleep(attempt * 5)
             subprocess.run([*git, "fetch", "origin", "refs/heads/gh-pages"], check=True)
             subprocess.run([*git, "checkout", "--detach", "FETCH_HEAD"], check=True)
-        history = comparison_history(args.results, run, args.pages)
-        write_report(args.pages, args.out, results, confirmation, run, pr, commit, history)
+            # The target branch can advance or change during a publication retry.
+            pr = api(f"/repos/{repo}/pulls/{pr['number']}")
+        write_report(args.pages, args.out, results, confirmation, run, pr, commit, args.results)
         if not args.publish:
             return
         subprocess.run([*git, "add", "pr"], check=True)
