@@ -443,8 +443,6 @@ final class NewResolverState(val owner: Elaborator.State):
   private[semantics] val explicitTypeArguments = mutable.Set.empty[VarSymbol]
   private[semantics] val typeConstraints: Seen[(DeclaredType, ShapeIdentity.Key, Ls[Marks], Bool)] =
     new Seen(_.typeConstraints)
-  val arrayIndexErrors: Seen[Term] =
-    new Seen(_.arrayIndexErrors)
 
 object ResolutionContext:
   type Listener = TermShape => ResolutionContext ?=> Unit

@@ -3057,7 +3057,9 @@ final class NewResolver(prelude: Ctx, config: Config):
               case value: TermShape => listener(value)
               case NoShape => ()
         case _ =>
-          if rctx.state.arrayIndexErrors.add(sel) then
+          // Suppress only the report. A later receiver can supply elements to this same index.
+          if !sel.isErroneous then
+            rctx.markError(sel)
             resolError(sel, receiver.diagnostic(msg"${receiver.describe.capitalize} does not support checked array indexing.") :::
               (msg"Use '![...]' for a dynamic access." -> N) :: Nil)
     , listener)

@@ -46,15 +46,15 @@ A type node knows whether it needs validation as a written type. Probing the
 type of a parent selection alone creates no such obligation. A foreign legacy
 annotation without a stored interpretation needs a consumer-owned node.
 
-Review diagnostic suppression separately from inference. `arrayIndexErrors`
-guards only the report at a checked index. A report suppresses further reports
-in that context and its descendants. Independent activations can each report.
+Review diagnostic suppression separately from inference. In the defining
+block, the first unsupported receiver sets the checked index's error flag.
+Later valid receivers must still supply element shapes. A consumer
+can report a new failure without changing completed syntax.
 [CheckedIndexDiagnostics.mls](../hkmc2/shared/src/test/mlscript/slop/CheckedIndexDiagnostics.mls)
-shows why activation identity is a poor test for new evidence. Two different
-invalid arguments produce one error. Making an unrelated tag parameter generic
-produces two, even when both calls pass the same invalid value and both errors
-point to its definition. The difference in output alone does not justify
-keeping a table per activation.
+shows why activation identity is a poor test for new evidence. Making an
+unrelated tag parameter generic can create two activations even when both
+calls pass the same invalid value. Reporting once per activation would
+point to the same definition twice.
 
 A cache hit must work with no active workspace. Recompute member lookups,
 type dependencies, regularity and spread summaries in the consumer. Within
