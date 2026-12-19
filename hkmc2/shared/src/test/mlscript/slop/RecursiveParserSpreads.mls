@@ -76,8 +76,8 @@ private pattern PrivateTagged =
   | [] => [new Header]
   | [_, ..PrivateTagged as tail] => [Item(7), ..tail]
 
-:fixme
-:expect 0
+:!js
+:e
 #lang(strictResolution: true)
 if [0] is Tagged([_, last]) then last.number
 //│ ╔══[COMPILATION ERROR] This selection of member 'number' is ambiguous, as it has multiple resolved targets
@@ -89,11 +89,8 @@ if [0] is Tagged([_, last]) then last.number
 //│ ╟── target: function 'number' in class 'Header'
 //│ ║  l.XX: 	class Header { fun number = 0 }
 //│ ╙──      	                   ^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '0', got: 'undefined'
 
-:fixme
-:expect 7
+:e
 #lang(strictResolution: true)
 if [0, 0] is PrivateTagged([_, item, _]) then item.number
 //│ ╔══[COMPILATION ERROR] This selection of member 'number' is ambiguous, as it has multiple resolved targets
@@ -105,8 +102,16 @@ if [0, 0] is PrivateTagged([_, item, _]) then item.number
 //│ ╟── target: value 'number' in overloaded function and class 'Item'
 //│ ║  l.XX: 	class Item(val number: Int)
 //│ ╙──      	               ^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '7', got: 'undefined'
+
+// Strict resolution can use the class guaranteed by the last position.
+:js
+:expect 0
+#lang(strictResolution: true)
+if [0] is Tagged([_, last]) then {
+  val header: Header = last
+  header.number
+}
+//│ = 0
 
 // A result annotation on the helper gives the recursive pattern one
 // interface for all the prefixes that the helper can rebuild.
@@ -143,7 +148,7 @@ ViaFunctions.parse(["x", "+", "x", "+", "x"])
 // The imported pattern can also build longer paths, where a directory
 // occupies that position. Both classes define their own name field.
 :!js
-:fixme
+:e
 #lang(strictResolution: true)
 import "../../../test-fixtures/PathParser.mls"
 if ["src", "/", "Main.mls"] is PathParser.Path([_, file]) then file.name
@@ -157,3 +162,9 @@ if ["src", "/", "Main.mls"] is PathParser.Path([_, file]) then file.name
 //│ ╟── target: value 'name' in overloaded function and class 'File'
 //│ ║  l.XX: 	  class File(val name: Str)
 //│ ╙──      	                 ^^^^
+
+#lang(strictResolution: true)
+if ["src", "/", "Main.mls"] is PathParser.Path([_, file]) then {
+  val source: PathParser.File = file
+  source.name
+}

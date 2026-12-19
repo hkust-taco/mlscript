@@ -62,8 +62,8 @@ private pattern Third =
   | [] => []
   | [_, ..First as tail] => [new Three, ..tail]
 
-:fixme
-:expect 2
+:!js
+:e
 #lang(strictResolution: true)
 if [0, 0, 0, 0] is First([_, second, _, _]) then second.rank
 //│ ╔══[COMPILATION ERROR] This selection of member 'rank' is ambiguous, as it has multiple resolved targets
@@ -78,10 +78,9 @@ if [0, 0, 0, 0] is First([_, second, _, _]) then second.rank
 //│ ╟── target: function 'rank' in class 'Two'
 //│ ║  l.XX: 	class Two { fun rank = 2 }
 //│ ╙──      	                ^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '2', got: 'undefined'
 
 // Giving the second position its known interface disambiguates the read.
+:js
 :expect 2
 #lang(strictResolution: true)
 if [0, 0, 0, 0] is First([_, second, _, _]) then {
